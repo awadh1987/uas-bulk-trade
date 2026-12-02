@@ -1672,7 +1672,7 @@ export function SystemTab({
               {isAr ? "إعدادات مساحة المنشأة (Tenant Config)" : "Tenant Admin Config"}
             </option>
             <option value="client-portal">
-              {isAr ? "بوابة العملاء وإعدادات الإشعارات" : "Client Portal & Notification Settings"}
+              {isAr ? "إدارة بوابة العملاء والكتالوج والإشعارات" : "Client Portal Admin, Catalog & Notifications"}
             </option>
             <option value="devices">
               {isAr ? "أجهزة المنشأة والمزامنة (Devices)" : "Tenant Devices Control"}
@@ -1749,7 +1749,7 @@ export function SystemTab({
               }`}
           >
             <MessageSquare className="w-4 h-4" />
-            <span>{isAr ? "بوابة العملاء وإعدادات الإشعارات" : "Client Portal & Notifications"}</span>
+            <span>{isAr ? "إدارة بوابة العملاء والكتالوج والإشعارات" : "Client Portal Admin, Catalog & Notifications"}</span>
           </button>
           <button
             type="button"
@@ -1838,7 +1838,8 @@ export function SystemTab({
 
       {activeSubTab === "client-portal" && (
         <TenantClientPortalAdminPanel
-          initialSection="settings"
+          mode="full_admin"
+          initialSection="catalog"
           canManageSettings={Boolean(
             !readOnly &&
             (canManageUsers ||

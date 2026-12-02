@@ -69,6 +69,7 @@ interface CustomersTabProps {
   canEditRecords?: boolean;
   onOpenSaleVoucher: (s: UasSaleTransaction) => void;
   onExportCustomerExcel: (customerFilter: string) => void;
+  onOpenSystemPortalAdmin?: (section?: "catalog" | "settings") => void;
   onRefreshState?: () => Promise<void>;
   onToast?: (msg: string) => void;
 }
@@ -235,11 +236,17 @@ export function CustomersTab({
   canEditRecords = true,
   onOpenSaleVoucher,
   onExportCustomerExcel,
+  onOpenSystemPortalAdmin,
   onRefreshState,
   onToast,
 }: CustomersTabProps) {
   const formUid = useId();
   const terms = getSectorTerms(sector, "ar");
+  const canOpenSystemPortalAdmin = Boolean(
+    canEdit(currentUser, "system") ||
+    currentUser?.role === "SUPER_ADMIN" ||
+    currentUser?.role === "CHIEF_ACCOUNTANT"
+  );
   const [selectedCustomer, setSelectedCustomer] = useState("ALL");
   const [customers, setCustomers] = useState<CustomerMasterItem[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
@@ -928,12 +935,22 @@ export function CustomersTab({
           <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
             <TenantClientPortalAdminPanel
               key={viewSection}
+              mode="sales_desk"
               initialSection={viewSection === "whatsapp" ? "whatsapp" : "requests"}
-              canManageSettings={Boolean(
-                canEdit(currentUser, "system") ||
-                currentUser?.role === "SUPER_ADMIN" ||
-                currentUser?.role === "CHIEF_ACCOUNTANT"
-              )}
+              canManageSettings={false}
+              onOpenFullPortalAdmin={
+                canOpenSystemPortalAdmin
+                  ? (sec) => {
+                      if (onOpenSystemPortalAdmin) {
+                        onOpenSystemPortalAdmin(sec === "settings" ? "settings" : "catalog");
+                      } else if (typeof window !== "undefined") {
+                        window.sessionStorage.setItem("uas_system_subtab", "client-portal");
+                        window.sessionStorage.setItem("uas_portal_admin_section", sec || "catalog");
+                        window.location.hash = "#/system/client-portal";
+                      }
+                    }
+                  : undefined
+              }
               staffSignature={currentUser?.name ? `${currentUser.username || currentUser.name}${currentUser.department || currentUser.role ? ` (${currentUser.department || currentUser.role})` : ""}` : undefined}
               onRefreshState={onRefreshState}
               onToast={(m) => onToast?.(m)}

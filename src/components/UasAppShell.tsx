@@ -400,9 +400,22 @@ export function UasAppShell() {
         const rawHash = window.location.hash.replace(/^#\/?/, "");
         if (rawHash) {
           const parts = rawHash.split("/");
-          if (parts[0]) {
+          if (parts[0] === "requests") {
+            targetTab = "customers";
+            setCustomersInitialSection("portal");
+            targetSalesView = "customers";
+          } else if (parts[0]) {
             targetTab = parts[0] as TabId;
             targetSubTab = parts[1] || null;
+            if (parts[0] === "customers") {
+              if (parts[1] === "requests" || parts[1] === "portal") {
+                setCustomersInitialSection("portal");
+                targetSalesView = "customers";
+              } else if (parts[1] === "cards" || parts[1] === "ledgers") {
+                setCustomersInitialSection("cards");
+                targetSalesView = "customers";
+              }
+            }
           }
         }
         const pathRoute = resolveWorkspaceRouteSection(window.location.pathname, window.location.search);
@@ -589,7 +602,10 @@ export function UasAppShell() {
         const currentSub = window.sessionStorage.getItem("uas_system_subtab") || "branding";
         expectedHash = `#/system/${currentSub}`;
       } else if (activeTab === "customers") {
-        expectedHash = "#/customers";
+        expectedHash =
+          customersInitialSection === "portal" && window.location.hash === "#/requests"
+            ? "#/requests"
+            : "#/customers";
       } else if (activeTab === "commercial") {
         expectedHash = "#/commercial";
       }
@@ -690,9 +706,23 @@ export function UasAppShell() {
         }
         return;
       }
+      if (hTab === "requests") {
+        if (canAccessModule(currentUser, "customers")) {
+          preferHarvestPathRef.current = false;
+          setCustomersInitialSection("portal");
+          setActiveTab("customers");
+          setSalesViewMode("customers");
+        }
+        return;
+      }
       if (hTab === "customers") {
         if (canAccessModule(currentUser, "customers")) {
           preferHarvestPathRef.current = false;
+          if (hSub === "requests" || hSub === "portal") {
+            setCustomersInitialSection("portal");
+          } else if (hSub === "cards" || hSub === "ledgers") {
+            setCustomersInitialSection("cards");
+          }
           setActiveTab("customers");
           setSalesViewMode("customers");
         }
@@ -1212,6 +1242,26 @@ export function UasAppShell() {
     },
     [activeUser, currentUser?.mustChangePassword, lang, showToast]
   );
+
+  function openFullClientPortalAdmin(section: "catalog" | "settings" = "catalog") {
+    if (!canAccessModule(activeUser, "system")) {
+      showToast(
+        lang === "ar"
+          ? "ليست لديك صلاحية للوصول إلى إدارة بوابة العملاء في النظام"
+          : "You do not have permission to access System Portal Administration"
+      );
+      return;
+    }
+    if (typeof window !== "undefined") {
+      window.sessionStorage.setItem("uas_system_subtab", "client-portal");
+      window.sessionStorage.setItem("uas_portal_admin_section", section);
+    }
+    preferHarvestPathRef.current = false;
+    setActiveTab("system");
+    if (typeof window !== "undefined") {
+      window.location.hash = "#/system/client-portal";
+    }
+  }
 
   function handleQuickJump(tab: TabId, targetId: string) {
     setQuickSheetOpen(false);
@@ -2162,6 +2212,11 @@ export function UasAppShell() {
                           setSalesViewMode("customers");
                           setActiveTab("customers");
                         }}
+                        onOpenSystemPortalAdmin={
+                          canAccessModule(activeUser, "system")
+                            ? openFullClientPortalAdmin
+                            : undefined
+                        }
                         onRefreshState={refreshFromServer}
                         onToast={showToast}
                       />
@@ -2179,6 +2234,11 @@ export function UasAppShell() {
                         readOnly={userReadOnly}
                         canEditRecords={canEdit(currentUser, "customers")}
                         onOpenSaleVoucher={openSaleVoucher}
+                        onOpenSystemPortalAdmin={
+                          canAccessModule(activeUser, "system")
+                            ? openFullClientPortalAdmin
+                            : undefined
+                        }
                         onExportCustomerExcel={(customerFilter) => {
                           exportFullWorkbookToExcel(state, { customerFilter });
                           showToast("تم تصدير كشف العملاء إلى Excel بنجاح");

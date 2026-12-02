@@ -219,4 +219,34 @@ describe("Trading-First Defaults & Strict HARVEST Sector Scoping", () => {
     const harvIdx = sidebar.indexOf('data-testid="workspace-sector-tab-harvest"');
     assert.ok(commIdx > 0 && harvIdx > 0 && commIdx < harvIdx);
   });
+
+  it("keeps full Client Portal Admin inside SystemTab while scoping Sales & Customers portal views to orders", () => {
+    const portalAdminSrc = readSrc("src/components/portal-admin/TenantClientPortalAdminPanel.tsx");
+    assert.ok(portalAdminSrc.includes('export type PortalAdminPanelMode = "full_admin" | "sales_desk"'));
+    assert.ok(portalAdminSrc.includes("{!isSalesDesk && activeSection === \"catalog\""));
+    assert.ok(portalAdminSrc.includes("{!isSalesDesk && activeSection === \"registrations\""));
+    assert.ok(portalAdminSrc.includes("{!isSalesDesk && activeSection === \"accounts\""));
+    assert.ok(portalAdminSrc.includes("{!isSalesDesk && activeSection === \"payment_channels\""));
+    assert.ok(portalAdminSrc.includes("{!isSalesDesk && activeSection === \"settings\""));
+    assert.ok(portalAdminSrc.includes('data-testid="open-full-portal-admin-btn"'));
+
+    const systemSrc = readSrc("src/components/tabs/SystemTab.tsx");
+    assert.ok(systemSrc.includes('mode="full_admin"'));
+    assert.ok(systemSrc.includes('initialSection="catalog"'));
+
+    const customersSrc = readSrc("src/components/tabs/CustomersTab.tsx");
+    assert.ok(customersSrc.includes('mode="sales_desk"'));
+    assert.ok(customersSrc.includes("canManageSettings={false}"));
+    assert.ok(customersSrc.includes("onOpenFullPortalAdmin={"));
+
+    const salesSrc = readSrc("src/components/tabs/SalesTab.tsx");
+    assert.ok(salesSrc.includes('mode="sales_desk"'));
+    assert.ok(salesSrc.includes("canManageSettings={false}"));
+    assert.ok(salesSrc.includes("طلبات بوابة العملاء الواردة"));
+
+    const shellSrc = readSrc("src/components/UasAppShell.tsx");
+    assert.ok(shellSrc.includes('if (parts[0] === "requests")'));
+    assert.ok(shellSrc.includes('if (hTab === "requests")'));
+    assert.ok(shellSrc.includes("openFullClientPortalAdmin"));
+  });
 });

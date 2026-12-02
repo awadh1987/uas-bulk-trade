@@ -97,6 +97,7 @@ interface SalesTabProps {
   onDeleteSale: (id: string) => Promise<void>;
   onOpenSaleVoucher: (s: UasSaleTransaction) => void;
   onOpenClientPortalAdmin?: () => void;
+  onOpenSystemPortalAdmin?: (section?: "catalog" | "settings") => void;
   onRefreshState?: () => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -137,6 +138,7 @@ export function SalesTab({
   onDeleteSale,
   onOpenSaleVoucher,
   onOpenClientPortalAdmin,
+  onOpenSystemPortalAdmin,
   onRefreshState,
   onToast,
 }: SalesTabProps) {
@@ -551,7 +553,7 @@ export function SalesTab({
               }`}
           >
             <Users className="w-3.5 h-3.5" />
-            <span>بوابة العملاء والتحكم والأسعار</span>
+            <span>طلبات بوابة العملاء الواردة</span>
           </button>
         </div>
         {onOpenClientPortalAdmin && salesSubView === "portal" && (
@@ -568,8 +570,12 @@ export function SalesTab({
       {salesSubView === "portal" ? (
         <div data-testid="sales-embedded-client-portal" className="card-surface rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
           <TenantClientPortalAdminPanel
+            mode="sales_desk"
             initialSection="requests"
-            canManageSettings={canEditRecords}
+            canManageSettings={false}
+            onOpenFullPortalAdmin={
+              onOpenSystemPortalAdmin ? () => onOpenSystemPortalAdmin("catalog") : undefined
+            }
             staffSignature={currentUser?.name ? `${currentUser.username || currentUser.name}${currentUser.department || currentUser.role ? ` (${currentUser.department || currentUser.role})` : ""}` : undefined}
             onRefreshState={onRefreshState}
             onToast={onToast}

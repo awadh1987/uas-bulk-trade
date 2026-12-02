@@ -171,8 +171,7 @@ interface WhatsAppDraftRecord {
   createdAtDisplay?: string;
 }
 
-interface TenantClientPortalAdminPanelProps {
-  initialSection?:
+export type PortalAdminSectionId =
   | "registrations"
   | "requests"
   | "catalog"
@@ -181,7 +180,14 @@ interface TenantClientPortalAdminPanelProps {
   | "whatsapp"
   | "accounts"
   | "settings";
+
+export type PortalAdminPanelMode = "full_admin" | "sales_desk";
+
+interface TenantClientPortalAdminPanelProps {
+  initialSection?: PortalAdminSectionId;
+  mode?: PortalAdminPanelMode;
   canManageSettings?: boolean;
+  onOpenFullPortalAdmin?: (targetSection?: PortalAdminSectionId) => void;
   staffSignature?: string;
   onRefreshState?: () => Promise<void>;
   onToast: (msg: string) => void;
@@ -189,15 +195,43 @@ interface TenantClientPortalAdminPanelProps {
 
 export function TenantClientPortalAdminPanel({
   initialSection = "requests",
+  mode = "full_admin",
   canManageSettings = true,
+  onOpenFullPortalAdmin,
   staffSignature,
   onRefreshState,
   onToast,
 }: TenantClientPortalAdminPanelProps) {
   const formUid = useId();
-  const [section, setSection] = useState<
-    "registrations" | "requests" | "catalog" | "payments" | "payment_channels" | "whatsapp" | "accounts" | "settings"
-  >(initialSection);
+  const isSalesDesk = mode === "sales_desk";
+  const [section, setSection] = useState<PortalAdminSectionId>(() => {
+    if (isSalesDesk) {
+      return initialSection === "payments" || initialSection === "whatsapp"
+        ? initialSection
+        : "requests";
+    }
+    if (typeof window !== "undefined") {
+      const pending = window.sessionStorage.getItem("uas_portal_admin_section");
+      if (
+        pending === "registrations" ||
+        pending === "requests" ||
+        pending === "catalog" ||
+        pending === "payments" ||
+        pending === "payment_channels" ||
+        pending === "whatsapp" ||
+        pending === "accounts" ||
+        pending === "settings"
+      ) {
+        window.sessionStorage.removeItem("uas_portal_admin_section");
+        return pending;
+      }
+    }
+    return initialSection;
+  });
+  const activeSection: PortalAdminSectionId =
+    isSalesDesk && section !== "requests" && section !== "payments" && section !== "whatsapp"
+      ? "requests"
+      : section;
   const [reqReturnPerms, setReqReturnPerms] = useState<Record<string, Partial<ReturnEditPermissions>>>({});
   const [loading, setLoading] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
@@ -313,14 +347,16 @@ export function TenantClientPortalAdminPanel({
       if (requestsDebouncedSearch) rQs.set("search", requestsDebouncedSearch);
 
       const [cRes, rRes, wRes, fRes, pRes] = await Promise.all([
-        fetch(`/api/portal-admin/clients?${cQs.toString()}`, { cache: "no-store" }),
+        isSalesDesk
+          ? Promise.resolve(null)
+          : fetch(`/api/portal-admin/clients?${cQs.toString()}`, { cache: "no-store" }),
         fetch(`/api/portal-admin/requests?${rQs.toString()}`, { cache: "no-store" }),
         fetch(`/api/whatsapp-outbox?status=${encodeURIComponent(waStatusFilter)}`, { cache: "no-store" }),
         fetch("/api/portal-admin/form-config", { cache: "no-store" }),
         fetch("/api/portal-admin/payments?status=PENDING_VERIFICATION&pageSize=1", { cache: "no-store" }),
       ]);
 
-      if (cRes.ok) {
+      if (cRes && cRes.ok) {
         const cData = (await cRes.json()) as {
           clients?: StaffClientAccount[];
           pagination?: PaymentPaginationMeta;
@@ -365,7 +401,7 @@ export function TenantClientPortalAdminPanel({
     } finally {
       setLoading(false);
     }
-  }, [waStatusFilter, showHiddenStaffRequests, clientsPage, clientsDebouncedSearch, requestsPage, requestsDebouncedSearch, onToast]);
+  }, [isSalesDesk, waStatusFilter, showHiddenStaffRequests, clientsPage, clientsDebouncedSearch, requestsPage, requestsDebouncedSearch, onToast]);
 
   useEffect(() => {
     let active = true;
@@ -664,25 +700,32 @@ export function TenantClientPortalAdminPanel({
     <div className="space-y-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
         <div className="flex flex-wrap items-center gap-1.5">
-          {[
-            { id: "requests" as const, label: `طلبات العملاء الواردة (${openRequestsCount})`, Icon: PackageCheck },
-            { id: "payments" as const, label: `إيصالات السداد (${pendingPaymentsCount})`, Icon: CreditCard },
-            { id: "catalog" as const, label: "لوحة الأصناف والفرز والأسعار", Icon: Layers },
-            { id: "registrations" as const, label: `تسجيلات العملاء (${pendingClientsCount} معلق)`, Icon: UserCheck },
-            { id: "whatsapp" as const, label: `الإشعارات (${pendingWaCount})`, Icon: MessageSquare },
-            { id: "accounts" as const, label: "إدارة حسابات العملاء والقطاعات", Icon: UserCheck },
-            ...(canManageSettings
-              ? [
-                { id: "payment_channels" as const, label: "بوابات وحسابات الاستلام", Icon: Wallet },
-                { id: "settings" as const, label: "تخصيص النماذج والإشعارات", Icon: Settings },
-              ]
-              : []),
-          ].map(({ id, label, Icon }) => (
+          {(isSalesDesk
+            ? [
+              { id: "requests" as const, label: `طلبات العملاء الواردة (${openRequestsCount})`, Icon: PackageCheck },
+              { id: "payments" as const, label: `إيصالات السداد (${pendingPaymentsCount})`, Icon: CreditCard },
+              { id: "whatsapp" as const, label: `الإشعارات (${pendingWaCount})`, Icon: MessageSquare },
+            ]
+            : [
+              { id: "catalog" as const, label: "لوحة الأصناف والفرز والأسعار", Icon: Layers },
+              { id: "requests" as const, label: `طلبات العملاء الواردة (${openRequestsCount})`, Icon: PackageCheck },
+              { id: "payments" as const, label: `إيصالات السداد (${pendingPaymentsCount})`, Icon: CreditCard },
+              { id: "registrations" as const, label: `تسجيلات العملاء (${pendingClientsCount} معلق)`, Icon: UserCheck },
+              { id: "accounts" as const, label: "إدارة حسابات العملاء والقطاعات", Icon: UserCheck },
+              { id: "whatsapp" as const, label: `الإشعارات (${pendingWaCount})`, Icon: MessageSquare },
+              ...(canManageSettings
+                ? [
+                  { id: "payment_channels" as const, label: "بوابات وحسابات الاستلام", Icon: Wallet },
+                  { id: "settings" as const, label: "تخصيص النماذج والإشعارات", Icon: Settings },
+                ]
+                : []),
+            ]
+          ).map(({ id, label, Icon }) => (
             <button
               key={id}
               type="button"
               onClick={() => setSection(id)}
-              className={`px-3 py-1.5 rounded-xl font-extrabold inline-flex items-center gap-1.5 transition ${section === id
+              className={`px-3 py-1.5 rounded-xl font-extrabold inline-flex items-center gap-1.5 transition ${activeSection === id
                 ? "accent-bg shadow-sm"
                 : "border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
                 }`}
@@ -694,7 +737,18 @@ export function TenantClientPortalAdminPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {section === "requests" && (
+          {isSalesDesk && onOpenFullPortalAdmin && (
+            <button
+              type="button"
+              data-testid="open-full-portal-admin-btn"
+              onClick={() => onOpenFullPortalAdmin("catalog")}
+              className="px-3 py-1.5 rounded-xl border border-indigo-300 dark:border-indigo-700 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-[11px] font-extrabold inline-flex items-center gap-1.5 transition"
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span>إدارة البوابة والكتالوج والأسعار</span>
+            </button>
+          )}
+          {activeSection === "requests" && (
             <>
               <button
                 type="button"
@@ -760,7 +814,7 @@ export function TenantClientPortalAdminPanel({
       </div>
 
       {/* SECTION 0: TENANT CATALOG, GRADING & PRICING BOARD */}
-      {section === "catalog" && (
+      {!isSalesDesk && activeSection === "catalog" && (
         <PortalCatalogBoardAdminSection
           formConfig={formCfg}
           hideTestRecords={hideTestRecords}
@@ -769,7 +823,7 @@ export function TenantClientPortalAdminPanel({
       )}
 
       {/* SECTION 0B: PAYMENT RECEIPT VERIFICATION QUEUE */}
-      {section === "payments" && (
+      {activeSection === "payments" && (
         <PortalAdminPaymentGateSection
           mode="payments"
           canManageChannels={canManageSettings}
@@ -779,7 +833,7 @@ export function TenantClientPortalAdminPanel({
       )}
 
       {/* SECTION 0C: TENANT PAYMENT CHANNELS SETUP */}
-      {section === "payment_channels" && canManageSettings && (
+      {!isSalesDesk && activeSection === "payment_channels" && canManageSettings && (
         <PortalAdminPaymentGateSection
           mode="channels"
           canManageChannels={canManageSettings}
@@ -789,7 +843,7 @@ export function TenantClientPortalAdminPanel({
       )}
 
       {/* SECTION 1: INCOMING REQUESTS, CLIENT MONTHLY DIRECTORIES, AMENDMENTS, RETURN LOOP & HANDOVER */}
-      {section === "requests" && (() => {
+      {activeSection === "requests" && (() => {
         const sectorScopedRequests =
           sectorFilter === "ALL"
             ? visibleRequests
@@ -1631,9 +1685,9 @@ export function TenantClientPortalAdminPanel({
       })()}
 
       {/* SECTION 2: NEW CLIENT REGISTRATIONS */}
-      {section === "accounts" && <ClientAccountsControlPanel onToast={onToast} signature={staffSignature} />}
+      {!isSalesDesk && activeSection === "accounts" && <ClientAccountsControlPanel onToast={onToast} signature={staffSignature} />}
 
-      {section === "registrations" && (
+      {!isSalesDesk && activeSection === "registrations" && (
         <div className="space-y-3">
           <div className="p-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 flex flex-wrap items-center justify-between gap-2">
             <div className="relative flex-1 min-w-[220px] max-w-md">
@@ -1872,7 +1926,7 @@ export function TenantClientPortalAdminPanel({
       )}
 
       {/* SECTION 3: WHATSAPP APPROVAL & EDIT-BEFORE-SEND QUEUE */}
-      {section === "whatsapp" && (
+      {activeSection === "whatsapp" && (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <select id={`${formUid}-f30`} name="select_field_30" aria-label="اختيار قيمة"
@@ -1982,7 +2036,7 @@ export function TenantClientPortalAdminPanel({
       )}
 
       {/* SECTION 4: TENANT FORM & PER-TENANT WHATSAPP SETTINGS */}
-      {section === "settings" && canManageSettings && (
+      {!isSalesDesk && activeSection === "settings" && canManageSettings && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {formCfg && (
             <form
