@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import type { LanguageCode } from "@/types/uas";
@@ -22,6 +22,8 @@ const SIZE_CLASSES: Record<"md" | "lg" | "xl", string> = {
   xl: "max-w-3xl",
 };
 
+const drawerNoopSubscribe = () => () => {};
+
 export function SlideOverDrawer({
   open,
   onClose,
@@ -31,11 +33,7 @@ export function SlideOverDrawer({
   children,
   footer,
 }: SlideOverDrawerProps) {
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const mounted = useSyncExternalStore(drawerNoopSubscribe, () => true, () => false);
 
   useEffect(() => {
     if (!open) return;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { fmtNum, formatCurrencyVal, type CurrencyCode } from "@/lib/formulas";
 import { getDict } from "@/lib/i18n";
@@ -25,6 +25,8 @@ interface VoucherModalProps {
   onSendWhatsApp: (voucher: VoucherModalPayload) => void;
 }
 
+const voucherNoopSubscribe = () => () => {};
+
 export function VoucherModal({
   voucher,
   lang,
@@ -36,11 +38,7 @@ export function VoucherModal({
   onClose,
   onSendWhatsApp,
 }: VoucherModalProps) {
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const mounted = useSyncExternalStore(voucherNoopSubscribe, () => true, () => false);
 
   useEffect(() => {
     if (!voucher) return;
