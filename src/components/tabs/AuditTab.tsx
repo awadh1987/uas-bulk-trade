@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useId, useEffect, useMemo, useState } from "react";
 import type { UasAuditLog, UasProject } from "@/types/uas";
 import { EmptyState } from "@/components/EmptyState";
 import { type TradingSectorMode } from "@/lib/sectorTerminology";
@@ -96,6 +96,7 @@ export function AuditTab({
   onExportExcel,
   onToast,
 }: AuditTabProps) {
+  const formUid = useId();
   const pairs = useMemo(() => {
     const list: Array<{ key: string; label: string }> = [];
     projects.forEach((p) => {
@@ -284,7 +285,7 @@ export function AuditTab({
             <div className="flex items-center justify-between gap-2">
               <h4 className="font-extrabold text-sm">الفترات الشهرية (Accounting Periods)</h4>
               <div className="flex items-center gap-1.5">
-                <input
+                <input id={`${formUid}-f4`} name="number_field_4" aria-label="إدخال قيمة رقمية"
                   type="number"
                   value={periodYear}
                   onChange={(e) => setPeriodYear(Number(e.target.value) || new Date().getUTCFullYear())}
@@ -301,7 +302,7 @@ export function AuditTab({
                 )}
               </div>
             </div>
-            <input
+            <input id={`${formUid}-f5`} name="text_field_5" aria-label="سبب إعادة فتح فترة مقفلة نهائياً (مطلوب لمدير النظام الأعلى)"
               type="text"
               value={reopenNote}
               onChange={(e) => setReopenNote(e.target.value)}
@@ -406,8 +407,8 @@ export function AuditTab({
                 إضافة قيد تسوية محاسبي معتمد (Adjustment Entry)
               </h4>
               <div>
-                <label className="block font-semibold mb-1">الفرع / الفترة التشغيلية</label>
-                <select
+                <label htmlFor={`${formUid}-f1`} className="block font-semibold mb-1">الفرع / الفترة التشغيلية</label>
+                <select id={`${formUid}-f1`} name="select_field_1"
                   value={selectedKey || pairs[0]?.key || ""}
                   onChange={(e) => setSelectedKey(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -420,8 +421,8 @@ export function AuditTab({
                 </select>
               </div>
               <div>
-                <label className="block font-semibold mb-1">بيان قيد التسوية</label>
-                <input
+                <label htmlFor={`${formUid}-f2`} className="block font-semibold mb-1">بيان قيد التسوية</label>
+                <input id={`${formUid}-f2`} name="text_field_2"
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
                   type="text"
@@ -430,8 +431,8 @@ export function AuditTab({
                 />
               </div>
               <div>
-                <label className="block font-semibold mb-1">قيمة التسوية (ريال)</label>
-                <input
+                <label htmlFor={`${formUid}-f3`} className="block font-semibold mb-1">قيمة التسوية (ريال)</label>
+                <input id={`${formUid}-f3`} name="number_field_3"
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
                   type="number"

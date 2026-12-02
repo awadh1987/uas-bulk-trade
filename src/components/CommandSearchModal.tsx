@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useId, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import {
   BookOpen,
@@ -68,6 +68,7 @@ export function CommandSearchModal({
   onNavigate,
   onSelectProject,
 }: CommandSearchModalProps) {
+  const formUid = useId();
   const isAr = lang === "ar";
   const isHarvest = isHarvestSector(activeTradingSector);
   const mounted = useSyncExternalStore(searchModalNoopSubscribe, () => true, () => false);
@@ -318,7 +319,7 @@ export function CommandSearchModal({
         {/* Search Input */}
         <div className="flex items-center gap-3 px-4 py-3.5 border-b border-slate-200 dark:border-slate-700">
           <Search className="w-5 h-5 text-emerald-600 shrink-0" />
-          <input
+          <input id={`${formUid}-f1`} name="text_field_1" aria-label="حقل إدخال"
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}

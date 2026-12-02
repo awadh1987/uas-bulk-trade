@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useId, useCallback, useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import {
   ClipboardList,
@@ -218,6 +218,7 @@ function todayYmd(): string {
 }
 
 export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead, clientName }: ClientTradeCenterProps) {
+  const formUid = useId();
   const [tab, setTab] = useState<TradeTab>("catalog");
   const [loading, setLoading] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
@@ -674,14 +675,14 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
         ))}
       </div>
       {fulfillment === "delivery" ? (
-        <input
+        <input id={`${formUid}-f1`} name="input_field_1" aria-label="عنوان التوصيل بالتفصيل *"
           value={deliveryAddress}
           onChange={(e) => setDeliveryAddress(e.target.value)}
           placeholder="عنوان التوصيل بالتفصيل *"
           className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2"
         />
       ) : (
-        <input
+        <input id={`${formUid}-f2`} name="input_field_2" aria-label="الفرع المفضل للاستلام (اختياري)"
           value={pickupLocation}
           onChange={(e) => setPickupLocation(e.target.value)}
           placeholder="الفرع المفضل للاستلام (اختياري)"
@@ -690,7 +691,7 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
       )}
       <label className="flex items-center gap-2">
         <span className="font-bold whitespace-nowrap">تاريخ التسليم المطلوب</span>
-        <input
+        <input id={`${formUid}-f3`} name="date_field_3"
           type="date"
           min={todayYmd()}
           value={requestedDate}
@@ -698,7 +699,7 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
           className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2"
         />
       </label>
-      <input
+      <input id={`${formUid}-f4`} name="input_field_4" aria-label="ملاحظات للمنشأة (اختياري)"
         value={clientNotes}
         onChange={(e) => setClientNotes(e.target.value)}
         placeholder="ملاحظات للمنشأة (اختياري)"
@@ -750,13 +751,13 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <div className="lg:col-span-2 space-y-3">
             <div className="flex flex-wrap gap-2 text-xs">
-              <input
+              <input id={`${formUid}-f5`} name="input_field_5" aria-label="ابحث بالاسم أو الباركود أو العلامة التجارية"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="ابحث بالاسم أو الباركود أو العلامة التجارية..."
                 className="flex-1 min-w-[180px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2"
               />
-              <select
+              <select id={`${formUid}-f6`} name="select_field_6" aria-label="اختيار قيمة"
                 value={categoryFilter}
                 onChange={(e) => setCategoryFilter(e.target.value)}
                 className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-2 font-bold"
@@ -852,7 +853,7 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
                     </button>
                   </div>
                   <div className="grid grid-cols-2 gap-1">
-                    <select
+                    <select id={`${formUid}-f7-${idx}`} name={`select_field_7_${idx}`} aria-label="اختيار قيمة"
                       value={c.unitCode}
                       onChange={(e) => {
                         const nu = c.item.units.find((u) => u.unitCode === e.target.value);
@@ -869,7 +870,7 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
                         </option>
                       ))}
                     </select>
-                    <select
+                    <select id={`${formUid}-f8-${idx}`} name={`select_field_8_${idx}`} aria-label="اختيار قيمة"
                       value={c.saleMode}
                       onChange={(e) => updateCart(c.key, { saleMode: e.target.value === "PARTIAL" ? "PARTIAL" : "BULK" })}
                       className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-1"
@@ -879,7 +880,7 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
                     </select>
                   </div>
                   {c.item.variants.length > 0 && (
-                    <select
+                    <select id={`${formUid}-f9-${idx}`} name={`select_field_9_${idx}`} aria-label="اختيار قيمة"
                       value={c.variantId}
                       onChange={(e) => updateCart(c.key, { variantId: e.target.value })}
                       className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-1"
@@ -892,8 +893,8 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
                       ))}
                     </select>
                   )}
-                  {c.item.optionGroups.map((g) => (
-                    <select
+                  {c.item.optionGroups.map((g, __idx1) => (
+                    <select id={`${formUid}-f10-${idx}-${__idx1}`} name={`select_field_10_${idx}_${__idx1}`} aria-label="اختيار قيمة"
                       key={g.id}
                       value={c.optionValueIds[g.id] || ""}
                       onChange={(e) => updateCart(c.key, { optionValueIds: { ...c.optionValueIds, [g.id]: e.target.value } })}
@@ -917,7 +918,7 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
                     >
                       <Minus className="w-3 h-3" />
                     </button>
-                    <input
+                    <input id={`${formUid}-f11-${idx}`} name={`number_field_11_${idx}`} aria-label="إدخال قيمة رقمية"
                       type="number"
                       min={unit.minOrderQty}
                       step={unit.stepQty}
@@ -997,13 +998,13 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
           <p className="text-slate-500">سجّل بضائع غير موجودة في الكتالوج وسيقوم فريق المبيعات بمراجعتها وتسعيرها والرد عليك عبر المحادثة.</p>
           {regLines.map((l, idx) => (
             <div key={l.key} className="grid grid-cols-1 sm:grid-cols-5 gap-2 items-center">
-              <input
+              <input id={`${formUid}-f12-${idx}`} name={`input_field_12_${idx}`} aria-label={`وصف البضاعة ${idx + 1} *`}
                 value={l.itemTitle}
                 onChange={(e) => setRegLines((p) => p.map((x) => (x.key === l.key ? { ...x, itemTitle: e.target.value } : x)))}
                 placeholder={`وصف البضاعة ${idx + 1} *`}
                 className="sm:col-span-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2"
               />
-              <input
+              <input id={`${formUid}-f13-${idx}`} name={`number_field_13_${idx}`} aria-label="الكمية"
                 type="number"
                 min="0.01"
                 step="any"
@@ -1012,14 +1013,14 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
                 placeholder="الكمية"
                 className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 font-mono"
               />
-              <input
+              <input id={`${formUid}-f14-${idx}`} name={`input_field_14_${idx}`} aria-label="الوحدة (كرتون / كيس / أخرى)"
                 value={l.unitLabel}
                 onChange={(e) => setRegLines((p) => p.map((x) => (x.key === l.key ? { ...x, unitLabel: e.target.value } : x)))}
                 placeholder="الوحدة (كرتون / كيس / أخرى)"
                 className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2"
               />
               <div className="flex gap-1">
-                <input
+                <input id={`${formUid}-f15-${idx}`} name={`number_field_15_${idx}`} aria-label="سعر مقترح"
                   type="number"
                   min="0"
                   step="any"
@@ -1059,7 +1060,7 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
       {tab === "orders" && (
         <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <select
+            <select id={`${formUid}-f16`} name="select_field_16" aria-label="اختيار قيمة"
               value={lifecycleFilter}
               onChange={(e) => setLifecycleFilter(e.target.value)}
               className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 font-bold"
@@ -1305,7 +1306,7 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
                   <Truck className="w-4 h-4" />
                   <span>تأكيد الاستلام (POD)</span>
                 </div>
-                <input
+                <input id={`${formUid}-f17`} name="input_field_17" aria-label="ملاحظات الاستلام (مطلوبة عند الاعتراض)"
                   value={podNotes}
                   onChange={(e) => setPodNotes(e.target.value)}
                   placeholder="ملاحظات الاستلام (مطلوبة عند الاعتراض)"
@@ -1345,12 +1346,12 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
                   ))}
                 </div>
                 {returnForm.kind === "RETURN" ? (
-                  detail.lines.map((l) => (
+                  detail.lines.map((l, __idx0) => (
                     <label key={l.id} className="flex items-center justify-between gap-2">
                       <span>
                         {l.itemTitle} <span className="text-slate-400">(حتى {fmtNum(l.deliveredQty ?? l.confirmedQty ?? l.requestedQty)} {l.displayUnitLabel})</span>
                       </span>
-                      <input
+                      <input id={`${formUid}-f18-${__idx0}`} name={`number_field_18_${__idx0}`}
                         type="number"
                         min="0"
                         step="any"
@@ -1362,7 +1363,7 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
                     </label>
                   ))
                 ) : (
-                  <input
+                  <input id={`${formUid}-f19`} name="number_field_19" aria-label="مبلغ الخصم المطلوب"
                     type="number"
                     min="0"
                     step="any"
@@ -1373,7 +1374,7 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
                   />
                 )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <select
+                  <select id={`${formUid}-f20`} name="select_field_20" aria-label="اختيار قيمة"
                     value={returnForm.reasonCode}
                     onChange={(e) => setReturnForm((f) => ({ ...f, reasonCode: e.target.value }))}
                     className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-2 font-bold"
@@ -1384,7 +1385,7 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
                       </option>
                     ))}
                   </select>
-                  <select
+                  <select id={`${formUid}-f21`} name="select_field_21" aria-label="اختيار قيمة"
                     value={returnForm.settlement}
                     onChange={(e) => setReturnForm((f) => ({ ...f, settlement: e.target.value }))}
                     className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-2 font-bold"
@@ -1396,7 +1397,7 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
                     ))}
                   </select>
                 </div>
-                <input
+                <input id={`${formUid}-f22`} name="input_field_22" aria-label="تفاصيل السبب (مطلوبة عند اختيار أخرى)"
                   value={returnForm.reasonNote}
                   onChange={(e) => setReturnForm((f) => ({ ...f, reasonNote: e.target.value }))}
                   placeholder="تفاصيل السبب (مطلوبة عند اختيار أخرى)"
@@ -1465,7 +1466,7 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
                 {messages.length === 0 && <div className="text-center text-slate-400">لا توجد رسائل بعد.</div>}
               </div>
               <div className="flex gap-2">
-                <input
+                <input id={`${formUid}-f23`} name="input_field_23" aria-label="اكتب رسالتك للمنشأة"
                   value={messageDraft}
                   onChange={(e) => setMessageDraft(e.target.value)}
                   onKeyDown={(e) => {

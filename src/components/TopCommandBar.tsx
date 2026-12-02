@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useId, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bell,
   Bot,
@@ -127,6 +127,7 @@ export function TopCommandBar({
   pendingConflictsCount = 0,
   onLogout,
 }: TopCommandBarProps) {
+  const formUid = useId();
   const isAr = lang === "ar";
   const dict = getDict(lang, activeTradingSector);
   const breadcrumb = getBreadcrumb(activeTab, lang, activeTradingSector);
@@ -271,7 +272,7 @@ export function TopCommandBar({
         {/* Global Project Filter Pill (Desktop >= xl) */}
         {!mobileSimulatorActive && (
           <div className="hidden xl:flex items-center shrink-0">
-            <select
+            <select id={`${formUid}-f1`} name="select_field_1"
               aria-label={dict.activeProjectLbl}
               value={selectedProjectId}
               onChange={(e) => onProjectChange(e.target.value)}
@@ -479,7 +480,7 @@ export function TopCommandBar({
                   {isAr ? "العملة والمظهر واللغة" : "Currency, Theme & Language"}
                 </div>
                 <div className="grid grid-cols-2 gap-2">
-                  <select
+                  <select id={`${formUid}-f2`} name="select_field_2"
                     aria-label="Currency"
                     value={currency}
                     onChange={(e) => onCurrencyChange(e.target.value as CurrencyCode)}
@@ -490,7 +491,7 @@ export function TopCommandBar({
                     <option value="USD">USD</option>
                   </select>
 
-                  <select
+                  <select id={`${formUid}-f3`} name="select_field_3"
                     aria-label="Theme"
                     value={theme}
                     onChange={(e) => onThemeChange(e.target.value as ThemeName)}
@@ -613,7 +614,7 @@ export function TopCommandBar({
 
               {/* Project Filter inside dropdown for narrow viewports (< xl) */}
               <div className="xl:hidden px-2 py-1.5 space-y-1.5 border-y border-slate-100 dark:border-slate-800">
-                <select
+                <select id={`${formUid}-f4`} name="select_field_4" aria-label="اختيار قيمة"
                   value={selectedProjectId}
                   onChange={(e) => onProjectChange(e.target.value)}
                   className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent px-2 py-1 text-[11px] font-bold"
@@ -625,7 +626,7 @@ export function TopCommandBar({
                     </option>
                   ))}
                 </select>
-                <select
+                <select id={`${formUid}-f5`} name="select_field_5"
                   aria-label={isAr ? "القطاع الفرعي" : "Sub-Project"}
                   value={selectedSubProjectId}
                   onChange={(e) => onSubProjectChange?.(e.target.value)}
@@ -638,7 +639,7 @@ export function TopCommandBar({
                     </option>
                   ))}
                 </select>
-                <select
+                <select id={`${formUid}-f6`} name="select_field_6" aria-label="اختيار قيمة"
                   value={selectedHarvest}
                   onChange={(e) => onHarvestChange(e.target.value)}
                   className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent px-2 py-1 text-[11px] font-bold"

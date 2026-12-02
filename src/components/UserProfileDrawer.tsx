@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useId, useRef, useState } from "react";
 import {
   Briefcase,
   Camera,
@@ -115,6 +115,7 @@ function UserProfileDrawerContent({
   onToast,
   onLogout,
 }: UserProfileDrawerProps) {
+  const formUid = useId();
   const isAr = lang === "ar";
   const isHarvest = isHarvestSector(activeTradingSector);
   const moduleOptions = buildModuleOptions(isHarvest);
@@ -576,10 +577,10 @@ function UserProfileDrawerContent({
           <form onSubmit={handleSaveProfile} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
-                <label className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
+                <label htmlFor={`${formUid}-f1`} className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
                   {isAr ? "الاسم الشخصي للعرض (اختياري)" : "Personal Display Name (Optional)"}
                 </label>
-                <input
+                <input id={`${formUid}-f1`} name="text_field_1"
                   type="text"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
@@ -594,10 +595,10 @@ function UserProfileDrawerContent({
               </div>
 
               <div>
-                <label className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
+                <label htmlFor={`${formUid}-f2`} className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
                   {isAr ? "رقم الهاتف المحمول" : "Mobile Phone"}
                 </label>
-                <PhoneContactInput
+                <PhoneContactInput id={`${formUid}-f2`} name="phonecontactinput_field_2"
                   isAr={isAr}
                   value={phone}
                   onChange={setPhone}
@@ -607,10 +608,10 @@ function UserProfileDrawerContent({
               </div>
 
               <div>
-                <label className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
+                <label htmlFor={`${formUid}-f3`} className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
                   {isAr ? "البريد الإلكتروني" : "Email Address"}
                 </label>
-                <input
+                <input id={`${formUid}-f3`} name="email_field_3"
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -620,10 +621,10 @@ function UserProfileDrawerContent({
               </div>
 
               <div>
-                <label className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
+                <label htmlFor={`${formUid}-f4`} className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
                   {isAr ? "حرف الأفاتار التعبيري" : "Avatar Character"}
                 </label>
-                <input
+                <input id={`${formUid}-f4`} name="text_field_4"
                   type="text"
                   maxLength={2}
                   value={avatarChar}
@@ -635,7 +636,7 @@ function UserProfileDrawerContent({
 
             {/* Avatar Color Picker */}
             <div>
-              <label className="block font-bold mb-1.5 text-slate-700 dark:text-slate-300">
+              <label htmlFor={`${formUid}-f5`} className="block font-bold mb-1.5 text-slate-700 dark:text-slate-300">
                 {isAr ? "لون الأفاتار المميز" : "Avatar Accent Color"}
               </label>
               <div className="flex items-center gap-2 flex-wrap">
@@ -654,7 +655,7 @@ function UserProfileDrawerContent({
                     {avatarColor === c && <Check className="w-3.5 h-3.5 text-white" />}
                   </button>
                 ))}
-                <input
+                <input id={`${formUid}-f5`} name="color_field_5"
                   type="color"
                   value={avatarColor}
                   onChange={(e) => setAvatarColor(e.target.value)}
@@ -666,7 +667,7 @@ function UserProfileDrawerContent({
 
             {/* Avatar Photo Upload & Optional URL */}
             <div className="space-y-2">
-              <label className="block font-bold text-slate-700 dark:text-slate-300">
+              <label htmlFor={`${formUid}-f6`} className="block font-bold text-slate-700 dark:text-slate-300">
                 {isAr ? "الصورة الشخصية الحقيقية (Profile Photo)" : "Profile Photo"}
               </label>
               <div className="p-3 rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-900/40 flex flex-wrap items-center justify-between gap-3">
@@ -694,7 +695,7 @@ function UserProfileDrawerContent({
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <input
+                  <input id={`${formUid}-f6`} name="file_field_6"
                     ref={avatarFileInputRef}
                     type="file"
                     accept="image/png,image/jpeg,image/webp,image/gif"
@@ -731,7 +732,7 @@ function UserProfileDrawerContent({
                   )}
                 </div>
               </div>
-              <input
+              <input id={`${formUid}-f14`} name="text_field_14" aria-label={isAr ? "أو أدخل رابط صورة مباشر (https://... أو /api/...)" : "Or paste direct image URL (optional)"}
                 type="text"
                 value={avatarUrl}
                 onChange={(e) => setAvatarUrl(e.target.value)}
@@ -780,11 +781,11 @@ function UserProfileDrawerContent({
           <form onSubmit={handleSaveProfile} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block font-bold mb-1 text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                <label htmlFor={`${formUid}-f7`} className="block font-bold mb-1 text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                   <Globe className="w-3.5 h-3.5 text-emerald-600" />
                   <span>{isAr ? "اللغة المفضلة للواجهة" : "Preferred Language"}</span>
                 </label>
-                <select
+                <select id={`${formUid}-f7`} name="select_field_7"
                   value={prefLang}
                   onChange={(e) => setPrefLang(e.target.value as LanguageCode)}
                   className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2 text-xs font-bold"
@@ -795,11 +796,11 @@ function UserProfileDrawerContent({
               </div>
 
               <div>
-                <label className="block font-bold mb-1 text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                <label htmlFor={`${formUid}-f8`} className="block font-bold mb-1 text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                   <Paintbrush className="w-3.5 h-3.5 text-emerald-600" />
                   <span>{isAr ? "سمة المظهر واللون (Theme)" : "Display Theme"}</span>
                 </label>
-                <select
+                <select id={`${formUid}-f8`} name="select_field_8"
                   value={prefTheme}
                   onChange={(e) => setPrefTheme(e.target.value as ThemeName)}
                   className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2 text-xs font-bold"
@@ -813,11 +814,11 @@ function UserProfileDrawerContent({
               </div>
 
               <div>
-                <label className="block font-bold mb-1 text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                <label htmlFor={`${formUid}-f9`} className="block font-bold mb-1 text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                   <span>💰</span>
                   <span>{isAr ? "العملة الافتراضية للقوائم" : "Default Display Currency"}</span>
                 </label>
-                <select
+                <select id={`${formUid}-f9`} name="select_field_9"
                   value={prefCurrency}
                   onChange={(e) => setPrefCurrency(e.target.value as CurrencyCode)}
                   className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2 text-xs font-bold font-mono"
@@ -829,11 +830,11 @@ function UserProfileDrawerContent({
               </div>
 
               <div>
-                <label className="block font-bold mb-1 text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                <label htmlFor={`${formUid}-f10`} className="block font-bold mb-1 text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                   <LayoutDashboard className="w-3.5 h-3.5 text-emerald-600" />
                   <span>{isAr ? "القسم الافتراضي عند فتح النظام" : "Default Home Module"}</span>
                 </label>
-                <select
+                <select id={`${formUid}-f10`} name="select_field_10"
                   value={prefDefaultModule}
                   onChange={(e) => setPrefDefaultModule(e.target.value)}
                   className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2 text-xs font-bold"
@@ -890,11 +891,11 @@ function UserProfileDrawerContent({
 
             <div className="space-y-3">
               <div>
-                <label className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
+                <label htmlFor={`${formUid}-f11`} className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
                   {isAr ? "كلمة المرور الحالية" : "Current Password"}
                 </label>
                 <div className="relative">
-                  <input
+                  <input id={`${formUid}-f11`} name="input_field_11"
                     type={showCurrentPass ? "text" : "password"}
                     value={currentPassword}
                     onChange={(e) => setCurrentPassword(e.target.value)}
@@ -914,11 +915,11 @@ function UserProfileDrawerContent({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
+                  <label htmlFor={`${formUid}-f12`} className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
                     {isAr ? "كلمة المرور الجديدة" : "New Password"}
                   </label>
                   <div className="relative">
-                    <input
+                    <input id={`${formUid}-f12`} name="input_field_12"
                       type={showNewPass ? "text" : "password"}
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
@@ -941,10 +942,10 @@ function UserProfileDrawerContent({
                 </div>
 
                 <div>
-                  <label className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
+                  <label htmlFor={`${formUid}-f13`} className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
                     {isAr ? "تأكيد كلمة المرور الجديدة" : "Confirm New Password"}
                   </label>
-                  <input
+                  <input id={`${formUid}-f13`} name="password_field_13"
                     type="password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}

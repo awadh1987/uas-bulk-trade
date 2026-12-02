@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useId, useMemo, useState } from "react";
 import { AlertTriangle, Pencil, Plus, RefreshCw } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
@@ -47,6 +47,7 @@ export function InventoryTab({
   onRefreshState,
   onToast,
 }: InventoryTabProps) {
+  const formUid = useId();
   const isHarvest = isHarvestSector(sector);
   const terms = getSectorTerms(sector, "ar");
   const [projectId, setProjectId] = useState(projects[0]?.id || "");
@@ -214,8 +215,8 @@ export function InventoryTab({
       >
         <form onSubmit={handleSubmit} className="space-y-3 text-xs">
           <div>
-            <label className="block font-semibold mb-1">المشروع</label>
-            <select
+            <label htmlFor={`${formUid}-f1`} className="block font-semibold mb-1">المشروع</label>
+            <select id={`${formUid}-f1`} name="select_field_1"
               value={activeProj?.id || ""}
               onChange={(e) => handleProjChange(e.target.value)}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -229,10 +230,10 @@ export function InventoryTab({
           </div>
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label className="block font-semibold">القطاع / المشروع الفرعي (Cost Center)</label>
+              <label htmlFor={`${formUid}-f2`} className="block font-semibold">القطاع / المشروع الفرعي (Cost Center)</label>
               <span className="text-[10px] text-slate-400">اختياري</span>
             </div>
-            <select
+            <select id={`${formUid}-f2`} name="select_field_2"
               value={subProjectId}
               onChange={(e) => setSubProjectId(e.target.value)}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -246,8 +247,8 @@ export function InventoryTab({
             </select>
           </div>
           <div>
-            <label className="block font-semibold mb-1">{terms.cycleLabel}</label>
-            <SelectWithOther
+            <label htmlFor={`${formUid}-f3`} className="block font-semibold mb-1">{terms.cycleLabel}</label>
+            <SelectWithOther id={`${formUid}-f3`} name="selectwithother_field_3"
               value={harvest}
               onChange={setHarvest}
               options={activeProj?.harvests || []}
@@ -257,8 +258,8 @@ export function InventoryTab({
             />
           </div>
           <div>
-            <label className="block font-semibold mb-1">{terms.gradeLabel}</label>
-            <SelectWithOther
+            <label htmlFor={`${formUid}-f4`} className="block font-semibold mb-1">{terms.gradeLabel}</label>
+            <SelectWithOther id={`${formUid}-f4`} name="selectwithother_field_4"
               value={grade}
               onChange={setGrade}
               options={
@@ -289,8 +290,8 @@ export function InventoryTab({
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block font-semibold mb-1">{terms.inboundQtyLabel}</label>
-              <input
+              <label htmlFor={`${formUid}-f5`} className="block font-semibold mb-1">{terms.inboundQtyLabel}</label>
+              <input id={`${formUid}-f5`} name="number_field_5"
                 value={harvestedBundles}
                 onChange={(e) => setHarvestedBundles(e.target.value)}
                 type="number"
@@ -300,8 +301,8 @@ export function InventoryTab({
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">الفاقد / التالف</label>
-              <input
+              <label htmlFor={`${formUid}-f6`} className="block font-semibold mb-1">الفاقد / التالف</label>
+              <input id={`${formUid}-f6`} name="number_field_6"
                 value={shrinkageBundles}
                 onChange={(e) => setShrinkageBundles(e.target.value)}
                 type="number"
@@ -312,8 +313,8 @@ export function InventoryTab({
             </div>
           </div>
           <div>
-            <label className="block font-semibold mb-1">{isHarvest ? "ملاحظات الفرز" : "ملاحظات الدفعة"}</label>
-            <input
+            <label htmlFor={`${formUid}-f7`} className="block font-semibold mb-1">{isHarvest ? "ملاحظات الفرز" : "ملاحظات الدفعة"}</label>
+            <input id={`${formUid}-f7`} name="text_field_7"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               type="text"

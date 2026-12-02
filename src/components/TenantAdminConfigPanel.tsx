@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useId, useCallback, useEffect, useState } from "react";
 import {
   Building2,
   Check,
@@ -37,6 +37,7 @@ export function TenantAdminConfigPanel({
   onRefreshState,
   onToast,
 }: TenantAdminConfigPanelProps) {
+  const formUid = useId();
   const isAr = lang === "ar";
   const [config, setConfig] = useState<UasTenantAdminConfig | null>(null);
   const [loading, setLoading] = useState(true);
@@ -292,10 +293,10 @@ export function TenantAdminConfigPanel({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block font-bold mb-1">
+              <label htmlFor={`${formUid}-f1`} className="block font-bold mb-1">
                 {isAr ? "اسم المنشأة (عربي)" : "Legal Name (Arabic)"}
               </label>
-              <input
+              <input id={`${formUid}-f1`} name="text_field_1"
                 type="text"
                 value={config.legalNameAr}
                 onChange={(e) => setConfig({ ...config, legalNameAr: e.target.value })}
@@ -304,10 +305,10 @@ export function TenantAdminConfigPanel({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">
+              <label htmlFor={`${formUid}-f2`} className="block font-bold mb-1">
                 {isAr ? "اسم المنشأة (إنجليزي)" : "Legal Name (English)"}
               </label>
-              <input
+              <input id={`${formUid}-f2`} name="text_field_2"
                 type="text"
                 value={config.legalNameEn}
                 onChange={(e) => setConfig({ ...config, legalNameEn: e.target.value })}
@@ -319,10 +320,10 @@ export function TenantAdminConfigPanel({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block font-bold mb-1">
+              <label htmlFor={`${formUid}-f3`} className="block font-bold mb-1">
                 {isAr ? "الوصف التعريفي أسفل الاسم (عربي)" : "Brand Subtitle / Tagline (Arabic)"}
               </label>
-              <input
+              <input id={`${formUid}-f3`} name="text_field_3"
                 type="text"
                 value={config.taglineAr ?? ""}
                 onChange={(e) => setConfig({ ...config, taglineAr: e.target.value })}
@@ -332,10 +333,10 @@ export function TenantAdminConfigPanel({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">
+              <label htmlFor={`${formUid}-f4`} className="block font-bold mb-1">
                 {isAr ? "الوصف التعريفي أسفل الاسم (إنجليزي)" : "Brand Subtitle / Tagline (English)"}
               </label>
-              <input
+              <input id={`${formUid}-f4`} name="text_field_4"
                 type="text"
                 value={config.taglineEn ?? ""}
                 onChange={(e) => setConfig({ ...config, taglineEn: e.target.value })}
@@ -393,7 +394,7 @@ export function TenantAdminConfigPanel({
                     <label className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5">
                       <Upload className="w-3.5 h-3.5" />
                       <span>{isAr ? "رفع شعار المنشأة" : "Upload Logo"}</span>
-                      <input
+                      <input id={`${formUid}-f16`} name="file_field_16"
                         type="file"
                         accept="image/*,.svg"
                         className="hidden"
@@ -403,7 +404,7 @@ export function TenantAdminConfigPanel({
                     <label className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5">
                       <Upload className="w-3.5 h-3.5" />
                       <span>{isAr ? "رفع أيقونة التبويب (Favicon)" : "Upload Favicon"}</span>
-                      <input
+                      <input id={`${formUid}-f17`} name="file_field_17"
                         type="file"
                         accept="image/*,.ico,.svg"
                         className="hidden"
@@ -418,18 +419,18 @@ export function TenantAdminConfigPanel({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block font-bold mb-1">
+              <label htmlFor={`${formUid}-f5`} className="block font-bold mb-1">
                 {isAr ? "لون الهوية" : "Brand Accent Color"}
               </label>
               <div className="flex items-center gap-2">
-                <input
+                <input id={`${formUid}-f5`} name="color_field_5"
                   type="color"
                   value={config.brandColor || "#059669"}
                   onChange={(e) => setConfig({ ...config, brandColor: e.target.value })}
                   disabled={readOnly}
                   className="h-9 w-12 rounded-lg border border-slate-300 cursor-pointer"
                 />
-                <input
+                <input id={`${formUid}-f18`} name="text_field_18" aria-label="حقل إدخال"
                   type="text"
                   value={config.brandColor}
                   onChange={(e) => setConfig({ ...config, brandColor: e.target.value })}
@@ -439,10 +440,10 @@ export function TenantAdminConfigPanel({
               </div>
             </div>
             <div>
-              <label className="block font-bold mb-1">
+              <label htmlFor={`${formUid}-f6`} className="block font-bold mb-1">
                 {isAr ? "بريد الدعم الفني للمنشأة" : "Support Email"}
               </label>
-              <input
+              <input id={`${formUid}-f6`} name="email_field_6"
                 type="email"
                 value={config.supportEmail}
                 onChange={(e) => setConfig({ ...config, supportEmail: e.target.value })}
@@ -454,10 +455,10 @@ export function TenantAdminConfigPanel({
           </div>
 
           <div>
-            <label className="block font-bold mb-1">
+            <label htmlFor={`${formUid}-f7`} className="block font-bold mb-1">
               {isAr ? "إشعار الترحيب / الامتثال على صفحة الدخول (عربي)" : "Welcome / Compliance Notice (Arabic)"}
             </label>
-            <textarea
+            <textarea id={`${formUid}-f7`} name="textarea_field_7"
               rows={2}
               value={config.welcomeNoticeAr}
               onChange={(e) => setConfig({ ...config, welcomeNoticeAr: e.target.value })}
@@ -468,10 +469,10 @@ export function TenantAdminConfigPanel({
           </div>
 
           <div>
-            <label className="block font-bold mb-1">
+            <label htmlFor={`${formUid}-f8`} className="block font-bold mb-1">
               {isAr ? "إشعار الترحيب / الامتثال (إنجليزي)" : "Welcome / Compliance Notice (English)"}
             </label>
-            <textarea
+            <textarea id={`${formUid}-f8`} name="textarea_field_8"
               rows={2}
               value={config.welcomeNoticeEn}
               onChange={(e) => setConfig({ ...config, welcomeNoticeEn: e.target.value })}
@@ -483,8 +484,8 @@ export function TenantAdminConfigPanel({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block font-bold mb-1">{isAr ? "هاتف التواصل" : "Contact Phone"}</label>
-              <PhoneContactInput
+              <label htmlFor={`${formUid}-f9`} className="block font-bold mb-1">{isAr ? "هاتف التواصل" : "Contact Phone"}</label>
+              <PhoneContactInput id={`${formUid}-f9`} name="phonecontactinput_field_9"
                 isAr={isAr}
                 value={config.contactPhone}
                 onChange={(val) => setConfig({ ...config, contactPhone: val })}
@@ -494,8 +495,8 @@ export function TenantAdminConfigPanel({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">{isAr ? "رقم التواصل والإشعارات" : "Notification Phone"}</label>
-              <PhoneContactInput
+              <label htmlFor={`${formUid}-f10`} className="block font-bold mb-1">{isAr ? "رقم التواصل والإشعارات" : "Notification Phone"}</label>
+              <PhoneContactInput id={`${formUid}-f10`} name="phonecontactinput_field_10"
                 isAr={isAr}
                 format="whatsapp_digits"
                 value={config.contactWhatsApp}
@@ -509,7 +510,7 @@ export function TenantAdminConfigPanel({
 
           <div className="flex flex-wrap gap-4 pt-1">
             <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
-              <input
+              <input id={`${formUid}-f19`} name="checkbox_field_19"
                 type="checkbox"
                 checked={config.showPublicVerify}
                 onChange={(e) => setConfig({ ...config, showPublicVerify: e.target.checked })}
@@ -518,7 +519,7 @@ export function TenantAdminConfigPanel({
               <span>{isAr ? "إظهار التحقق العام QR" : "Show Public QR Verification"}</span>
             </label>
             <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
-              <input
+              <input id={`${formUid}-f20`} name="checkbox_field_20"
                 type="checkbox"
                 checked={config.showPublicMetrics}
                 onChange={(e) => setConfig({ ...config, showPublicMetrics: e.target.checked })}
@@ -542,8 +543,8 @@ export function TenantAdminConfigPanel({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block font-bold mb-1">{isAr ? "اللغة الافتراضية" : "Default Language"}</label>
-              <select
+              <label htmlFor={`${formUid}-f11`} className="block font-bold mb-1">{isAr ? "اللغة الافتراضية" : "Default Language"}</label>
+              <select id={`${formUid}-f11`} name="select_field_11"
                 value={config.defaultLang}
                 onChange={(e) =>
                   setConfig({ ...config, defaultLang: e.target.value === "en" ? "en" : "ar" })
@@ -556,8 +557,8 @@ export function TenantAdminConfigPanel({
               </select>
             </div>
             <div>
-              <label className="block font-bold mb-1">{isAr ? "العملة الأساسية" : "Base Currency"}</label>
-              <select
+              <label htmlFor={`${formUid}-f12`} className="block font-bold mb-1">{isAr ? "العملة الأساسية" : "Base Currency"}</label>
+              <select id={`${formUid}-f12`} name="select_field_12"
                 value={config.defaultCurrency}
                 onChange={(e) =>
                   setConfig({
@@ -577,10 +578,10 @@ export function TenantAdminConfigPanel({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block font-bold mb-1">
+              <label htmlFor={`${formUid}-f13`} className="block font-bold mb-1">
                 {isAr ? "تاريخ قفل الفترة المحاسبية" : "Period Lock Date"}
               </label>
-              <input
+              <input id={`${formUid}-f13`} name="date_field_13"
                 type="date"
                 value={config.periodLockDate || ""}
                 onChange={(e) => setConfig({ ...config, periodLockDate: e.target.value || null })}
@@ -590,7 +591,7 @@ export function TenantAdminConfigPanel({
             </div>
             <div className="flex items-end pb-2">
               <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
-                <input
+                <input id={`${formUid}-f21`} name="checkbox_field_21"
                   type="checkbox"
                   checked={config.requireApprovalWorkflow}
                   onChange={(e) =>
@@ -615,10 +616,10 @@ export function TenantAdminConfigPanel({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block font-bold mb-1">
+                <label htmlFor={`${formUid}-f14`} className="block font-bold mb-1">
                   {isAr ? "نمط المزامنة الافتراضي للأجهزة" : "Default Device Sync Mode"}
                 </label>
-                <select
+                <select id={`${formUid}-f14`} name="select_field_14"
                   value={config.defaultDeviceSyncMode}
                   onChange={(e) =>
                     setConfig({
@@ -634,10 +635,10 @@ export function TenantAdminConfigPanel({
                 </select>
               </div>
               <div>
-                <label className="block font-bold mb-1">
+                <label htmlFor={`${formUid}-f15`} className="block font-bold mb-1">
                   {isAr ? "فترة المزامنة التلقائية (ثانية)" : "Auto-Sync Interval (sec)"}
                 </label>
-                <input
+                <input id={`${formUid}-f15`} name="number_field_15"
                   type="number"
                   min={15}
                   max={3600}
@@ -656,7 +657,7 @@ export function TenantAdminConfigPanel({
 
             <div className="flex flex-wrap gap-4 pt-1">
               <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
-                <input
+                <input id={`${formUid}-f22`} name="checkbox_field_22"
                   type="checkbox"
                   checked={config.autoSyncEnabled}
                   onChange={(e) => setConfig({ ...config, autoSyncEnabled: e.target.checked })}
@@ -666,7 +667,7 @@ export function TenantAdminConfigPanel({
               </label>
 
               <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
-                <input
+                <input id={`${formUid}-f23`} name="checkbox_field_23"
                   type="checkbox"
                   checked={config.requireDeviceApproval}
                   onChange={(e) =>

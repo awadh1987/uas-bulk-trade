@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useId, useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   Activity,
   AlertTriangle,
@@ -259,6 +260,7 @@ export function PlatformControlPanel({
   onToast,
   showStandaloneLinks = true,
 }: PlatformControlPanelProps) {
+  const formUid = useId();
   const isAr = lang === "ar";
   const dir = isAr ? "rtl" : "ltr";
 
@@ -706,13 +708,13 @@ export function PlatformControlPanel({
 
         {showStandaloneLinks && (
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <a
+            <Link
               href="/control-panel"
               className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               <span>{isAr ? "فتح لوحة التحكم المستقلة" : "Open /control-panel"}</span>
-            </a>
+            </Link>
           </div>
         )}
       </div>
@@ -792,7 +794,7 @@ export function PlatformControlPanel({
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
             <div className="relative flex-1 max-w-md">
               <Search className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" />
-              <input
+              <input id={`${formUid}-f11`} name="search_field_11" aria-label="بحث"
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -802,7 +804,7 @@ export function PlatformControlPanel({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <select
+              <select id={`${formUid}-f12`} name="select_field_12" aria-label="اختيار قيمة"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
                 className="min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 text-xs font-bold"
@@ -814,7 +816,7 @@ export function PlatformControlPanel({
                 <option value="expired">{isAr ? "منتهي" : "Expired"}</option>
               </select>
 
-              <select
+              <select id={`${formUid}-f13`} name="select_field_13" aria-label="اختيار قيمة"
                 value={planFilter}
                 onChange={(e) => setPlanFilter(e.target.value)}
                 className="min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 text-xs font-bold"
@@ -1206,10 +1208,10 @@ export function PlatformControlPanel({
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
-                        <label className="block text-[11px] font-bold mb-1">
+                        <label htmlFor={`${formUid}-f1`} className="block text-[11px] font-bold mb-1">
                           {isAr ? "الباقة" : "Plan"}
                         </label>
-                        <select
+                        <select id={`${formUid}-f1`} name="select_field_1"
                           value={editPlan}
                           onChange={(e) => setEditPlan(e.target.value as LicensePlanId)}
                           className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 text-xs font-bold"
@@ -1221,10 +1223,10 @@ export function PlatformControlPanel({
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-bold mb-1">
+                        <label htmlFor={`${formUid}-f2`} className="block text-[11px] font-bold mb-1">
                           {isAr ? "حد المقاعد (المستخدمون)" : "Max Seats"}
                         </label>
-                        <input
+                        <input id={`${formUid}-f2`} name="number_field_2"
                           type="number"
                           min={1}
                           max={10000}
@@ -1235,10 +1237,10 @@ export function PlatformControlPanel({
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-bold mb-1">
+                        <label htmlFor={`${formUid}-f3`} className="block text-[11px] font-bold mb-1">
                           {isAr ? "تاريخ الانتهاء" : "Expires At"}
                         </label>
-                        <input
+                        <input id={`${formUid}-f3`} name="date_field_3"
                           type="date"
                           dir="ltr"
                           value={editExpiresAt}
@@ -1312,7 +1314,7 @@ export function PlatformControlPanel({
 
                     <div className="space-y-2.5 text-xs">
                       <label className="flex items-center gap-2 font-semibold cursor-pointer">
-                        <input
+                        <input id={`${formUid}-f14`} name="checkbox_field_14"
                           type="checkbox"
                           checked={rotateImmediateRevoke}
                           onChange={(e) => setRotateImmediateRevoke(e.target.checked)}
@@ -1327,10 +1329,10 @@ export function PlatformControlPanel({
 
                       {!rotateImmediateRevoke && (
                         <div>
-                          <label className="block text-[11px] font-bold mb-1">
+                          <label htmlFor={`${formUid}-f4`} className="block text-[11px] font-bold mb-1">
                             {isAr ? "فترة سماح المفتاح السابق (ساعات)" : "Prior Key Grace Period (hours)"}
                           </label>
-                          <input
+                          <input id={`${formUid}-f4`} name="number_field_4"
                             type="number"
                             min={1}
                             max={720}
@@ -1342,7 +1344,7 @@ export function PlatformControlPanel({
                       )}
 
                       <label className="flex items-center gap-2 font-semibold cursor-pointer">
-                        <input
+                        <input id={`${formUid}-f15`} name="checkbox_field_15"
                           type="checkbox"
                           checked={rotateResetAdminPass}
                           onChange={(e) => setRotateResetAdminPass(e.target.checked)}
@@ -1822,10 +1824,10 @@ export function PlatformControlPanel({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-bold mb-1">
+              <label htmlFor={`${formUid}-f5`} className="block text-xs font-bold mb-1">
                 {isAr ? "اسم المنشأة *" : "Company Name *"}
               </label>
-              <input
+              <input id={`${formUid}-f5`} name="text_field_5"
                 type="text"
                 required
                 value={newCompanyName}
@@ -1845,10 +1847,10 @@ export function PlatformControlPanel({
             </div>
 
             <div>
-              <label className="block text-xs font-bold mb-1">
+              <label htmlFor={`${formUid}-f6`} className="block text-xs font-bold mb-1">
                 {isAr ? "النطاق الفرعي (Slug) *" : "Tenant Slug *"}
               </label>
-              <input
+              <input id={`${formUid}-f6`} name="text_field_6"
                 type="text"
                 required
                 dir="ltr"
@@ -1871,10 +1873,10 @@ export function PlatformControlPanel({
             </div>
 
             <div>
-              <label className="block text-xs font-bold mb-1">
+              <label htmlFor={`${formUid}-f7`} className="block text-xs font-bold mb-1">
                 {isAr ? "بريد المدير" : "Admin Email"}
               </label>
-              <input
+              <input id={`${formUid}-f7`} name="email_field_7"
                 type="email"
                 dir="ltr"
                 value={newAdminEmail}
@@ -1888,8 +1890,8 @@ export function PlatformControlPanel({
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-bold mb-1">{isAr ? "الباقة" : "Plan"}</label>
-                <select
+                <label htmlFor={`${formUid}-f8`} className="block text-xs font-bold mb-1">{isAr ? "الباقة" : "Plan"}</label>
+                <select id={`${formUid}-f8`} name="select_field_8"
                   value={newPlan}
                   onChange={(e) => setNewPlan(e.target.value as LicensePlanId)}
                   className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 text-xs font-bold"
@@ -1900,8 +1902,8 @@ export function PlatformControlPanel({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-bold mb-1">{isAr ? "الانتهاء" : "Expires At"}</label>
-                <input
+                <label htmlFor={`${formUid}-f9`} className="block text-xs font-bold mb-1">{isAr ? "الانتهاء" : "Expires At"}</label>
+                <input id={`${formUid}-f9`} name="date_field_9"
                   type="date"
                   dir="ltr"
                   value={newExpiresAt}
@@ -1964,7 +1966,7 @@ export function PlatformControlPanel({
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div className="relative flex-1 max-w-md">
               <Search className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" />
-              <input
+              <input id={`${formUid}-f16`} name="search_field_16" aria-label={isAr ? "بحث في سجل التدقيق..." : "Search audit events..."}
                 type="search"
                 value={auditSearch}
                 onChange={(e) => setAuditSearch(e.target.value)}
@@ -1974,7 +1976,7 @@ export function PlatformControlPanel({
             </div>
 
             <div className="flex items-center gap-2">
-              <select
+              <select id={`${formUid}-f17`} name="select_field_17" aria-label="اختيار قيمة"
                 value={auditEntityFilter}
                 onChange={(e) => setAuditEntityFilter(e.target.value)}
                 className="min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 text-xs font-bold"
@@ -2053,10 +2055,10 @@ export function PlatformControlPanel({
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold mb-1">
+              <label htmlFor={`${formUid}-f10`} className="block text-[11px] font-bold mb-1">
                 {confirmDialog.reasonLabel || (isAr ? "ملاحظة / سبب (اختياري)" : "Reason / Note (optional)")}
               </label>
-              <input
+              <input id={`${formUid}-f10`} name="text_field_10"
                 type="text"
                 value={confirmReason}
                 onChange={(e) => setConfirmReason(e.target.value)}

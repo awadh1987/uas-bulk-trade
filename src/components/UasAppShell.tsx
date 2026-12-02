@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useId, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Eye, Globe, Lock, Receipt, Users } from "lucide-react";
 import { CoaTreeTab } from "@/components/CoaTreeTab";
 import { CommercialSectorWorkspace } from "@/components/CommercialSectorWorkspace";
@@ -121,6 +121,7 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 export function UasAppShell() {
+  const formUid = useId();
   const isHydrated = useSyncExternalStore(shellNoopSubscribe, () => true, () => false);
   const [state, setState] = useState<UasBootstrapState>(INITIAL_FALLBACK_STATE);
   const [loading, setLoading] = useState(true);
@@ -1765,7 +1766,7 @@ export function UasAppShell() {
                     <div className="card-surface rounded-2xl p-2 flex flex-col md:flex-row md:flex-wrap md:items-center md:justify-between gap-2 no-print">
                       {/* Mobile / Narrow Viewport Accessible Sub-Tab Dropdown */}
                       <div className="md:hidden w-full">
-                        <select
+                        <select id={`${formUid}-f1`} name="app-subtabs-select"
                           data-testid="app-subtabs-select"
                           aria-label={lang === "ar" ? "القسم الفرعي" : "Module Section"}
                           value={
@@ -1814,7 +1815,7 @@ export function UasAppShell() {
                       {(activeTab === "sales" || activeTab === "customers") && (
                         <>
                           <div className="md:hidden w-full">
-                            <select
+                            <select id={`${formUid}-f2`} name="sales-view-mode-select"
                               data-testid="sales-view-mode-select"
                               aria-label={lang === "ar" ? "عرض المبيعات" : "Sales View Mode"}
                               value={

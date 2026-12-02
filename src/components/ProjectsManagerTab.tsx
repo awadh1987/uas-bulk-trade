@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useId, useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -151,6 +151,7 @@ export function ProjectsManagerTab({
   onRefreshState,
   onToast,
 }: ProjectsManagerTabProps) {
+  const formUid = useId();
   const isAr = lang === "ar";
   const isHarvest = isHarvestSector(sector);
   const terms = getSectorTerms(sector, lang);
@@ -865,7 +866,7 @@ export function ProjectsManagerTab({
         />
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          {displayList.map((proj) => {
+          {displayList.map((proj, __idx0) => {
             const pct = Math.min(100, Math.max(0, proj.metrics.utilizationPct));
             const isArchived = proj.isActive === false;
             return (
@@ -1098,7 +1099,7 @@ export function ProjectsManagerTab({
                   </div>
                   {proj.harvestCycles.length > 0 && (
                     <div className="md:hidden mb-2">
-                      <select
+                      <select id={`${formUid}-f36-${__idx0}`} name={`select_field_36_${__idx0}`}
                         data-testid={`project-cycles-select-${proj.id}`}
                         aria-label={`${isHarvest ? "دورات الحصاد" : "الدورات التشغيلية"} لمشروع ${proj.name}`}
                         disabled={readOnly || !canLock}
@@ -1290,7 +1291,7 @@ export function ProjectsManagerTab({
         subtitle={isAr ? "تعريف المشروع وربطه بمالكه وموازنته التقديرية" : "Define project, owner vendor & budget"}
       >
         <form onSubmit={handleCreateProject} className="space-y-3 text-xs">
-          <SelectWithOther
+          <SelectWithOther id={`${formUid}-f37`} name="selectwithother_field_37"
             value={type}
             onChange={setType}
             options={[
@@ -1302,7 +1303,7 @@ export function ProjectsManagerTab({
             className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
           />
           {type === "مشروع فرعي" && (
-            <select
+            <select id={`${formUid}-f38`} name="select_field_38" aria-label="اختيار قيمة"
               value={parentProjectId}
               onChange={(e) => setParentProjectId(e.target.value)}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1314,7 +1315,7 @@ export function ProjectsManagerTab({
               ))}
             </select>
           )}
-          <input
+          <input id={`${formUid}-f39`} name="input_field_39" aria-label="اسم المشروع *"
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="اسم المشروع *"
@@ -1322,7 +1323,7 @@ export function ProjectsManagerTab({
           />
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label className="font-bold">مالك المشروع / المؤجر (مورد 2111xx)</label>
+              <label htmlFor={`${formUid}-f1`} className="font-bold">مالك المشروع / المؤجر (مورد 2111xx)</label>
               <button
                 type="button"
                 onClick={() => setVendorModalTarget("project")}
@@ -1332,7 +1333,7 @@ export function ProjectsManagerTab({
                 <span>مورد / مالك جديد</span>
               </button>
             </div>
-            <select
+            <select id={`${formUid}-f1`} name="select_field_1"
               value={vendorId}
               onChange={(e) => setVendorId(e.target.value)}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1346,14 +1347,14 @@ export function ProjectsManagerTab({
             </select>
           </div>
           <div className="grid grid-cols-2 gap-2">
-            <input
+            <input id={`${formUid}-f40`} name="number_field_40" aria-label="الموازنة (YER)"
               type="number"
               value={budgetTotal}
               onChange={(e) => setBudgetTotal(e.target.value)}
               placeholder="الموازنة (YER)"
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2 tabular-nums"
             />
-            <input
+            <input id={`${formUid}-f41`} name="number_field_41" aria-label={isHarvest ? "عدد القطفات" : "عدد الدورات التشغيلية"}
               type="number"
               value={plannedHarvests}
               onChange={(e) => setPlannedHarvests(e.target.value)}
@@ -1363,7 +1364,7 @@ export function ProjectsManagerTab({
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2 tabular-nums"
             />
           </div>
-          <input
+          <input id={`${formUid}-f42`} name="input_field_42" aria-label="ملاحظات المشروع"
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder="ملاحظات المشروع..."
@@ -1384,8 +1385,8 @@ export function ProjectsManagerTab({
       >
         <form onSubmit={handleSaveEditProject} className="space-y-3 text-xs">
           <div>
-            <label className="block font-bold mb-1">اسم المشروع *</label>
-            <input
+            <label htmlFor={`${formUid}-f2`} className="block font-bold mb-1">اسم المشروع *</label>
+            <input id={`${formUid}-f2`} name="input_field_2"
               value={editProjName}
               onChange={(e) => setEditProjName(e.target.value)}
               required
@@ -1394,7 +1395,7 @@ export function ProjectsManagerTab({
           </div>
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label className="font-bold">مالك المشروع (المورد)</label>
+              <label htmlFor={`${formUid}-f3`} className="font-bold">مالك المشروع (المورد)</label>
               <button
                 type="button"
                 onClick={() => setVendorModalTarget("editProject")}
@@ -1404,7 +1405,7 @@ export function ProjectsManagerTab({
                 <span>مورد جديد</span>
               </button>
             </div>
-            <select
+            <select id={`${formUid}-f3`} name="select_field_3"
               value={editProjVendorId}
               onChange={(e) => setEditProjVendorId(e.target.value)}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1419,8 +1420,8 @@ export function ProjectsManagerTab({
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block font-bold mb-1">الموازنة التقديرية (YER)</label>
-              <input
+              <label htmlFor={`${formUid}-f4`} className="block font-bold mb-1">الموازنة التقديرية (YER)</label>
+              <input id={`${formUid}-f4`} name="number_field_4"
                 type="number"
                 value={editProjBudget}
                 onChange={(e) => setEditProjBudget(e.target.value)}
@@ -1428,8 +1429,8 @@ export function ProjectsManagerTab({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">الحالة</label>
-              <SelectWithOther
+              <label htmlFor={`${formUid}-f5`} className="block font-bold mb-1">الحالة</label>
+              <SelectWithOther id={`${formUid}-f5`} name="selectwithother_field_5"
                 value={editProjStatus}
                 onChange={setEditProjStatus}
                 options={[
@@ -1443,7 +1444,7 @@ export function ProjectsManagerTab({
               />
             </div>
           </div>
-          <input
+          <input id={`${formUid}-f43`} name="input_field_43" aria-label="ملاحظات المشروع"
             value={editProjNotes}
             onChange={(e) => setEditProjNotes(e.target.value)}
             placeholder="ملاحظات المشروع..."
@@ -1466,8 +1467,8 @@ export function ProjectsManagerTab({
           {!editingAcqId && (
             <>
               <div>
-                <label className="block font-bold mb-1">المشروع *</label>
-                <select
+                <label htmlFor={`${formUid}-f6`} className="block font-bold mb-1">المشروع *</label>
+                <select id={`${formUid}-f6`} name="select_field_6"
                   value={acqProjectId}
                   onChange={(e) => setAcqProjectId(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1481,7 +1482,7 @@ export function ProjectsManagerTab({
               </div>
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="font-bold">مالك المشروع (المورد)</label>
+                  <label htmlFor={`${formUid}-f7`} className="font-bold">مالك المشروع (المورد)</label>
                   <button
                     type="button"
                     onClick={() => setVendorModalTarget("acquisition")}
@@ -1491,7 +1492,7 @@ export function ProjectsManagerTab({
                     <span>مورد / مالك جديد</span>
                   </button>
                 </div>
-                <select
+                <select id={`${formUid}-f7`} name="select_field_7"
                   value={acqVendorId}
                   onChange={(e) => setAcqVendorId(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1508,8 +1509,8 @@ export function ProjectsManagerTab({
           )}
 
           <div>
-            <label className="block font-bold mb-1">عنوان العقد / الفترة *</label>
-            <input
+            <label htmlFor={`${formUid}-f8`} className="block font-bold mb-1">عنوان العقد / الفترة *</label>
+            <input id={`${formUid}-f8`} name="text_field_8"
               type="text"
               required
               value={acqTitle}
@@ -1521,8 +1522,8 @@ export function ProjectsManagerTab({
 
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block font-bold mb-1">تاريخ البدء *</label>
-              <input
+              <label htmlFor={`${formUid}-f9`} className="block font-bold mb-1">تاريخ البدء *</label>
+              <input id={`${formUid}-f9`} name="date_field_9"
                 type="date"
                 value={acqStartDate}
                 disabled={Boolean(editingAcqId) && !canEditDate}
@@ -1531,8 +1532,8 @@ export function ProjectsManagerTab({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">تاريخ الانتهاء *</label>
-              <input
+              <label htmlFor={`${formUid}-f10`} className="block font-bold mb-1">تاريخ الانتهاء *</label>
+              <input id={`${formUid}-f10`} name="date_field_10"
                 type="date"
                 value={acqEndDate}
                 disabled={Boolean(editingAcqId) && !canEditDate}
@@ -1544,8 +1545,8 @@ export function ProjectsManagerTab({
 
           <div className="grid grid-cols-3 gap-2">
             <div className="col-span-2">
-              <label className="block font-bold mb-1">قيمة التعاقد *</label>
-              <input
+              <label htmlFor={`${formUid}-f11`} className="block font-bold mb-1">قيمة التعاقد *</label>
+              <input id={`${formUid}-f11`} name="number_field_11"
                 type="number"
                 min={1}
                 value={acqAmount}
@@ -1554,8 +1555,8 @@ export function ProjectsManagerTab({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">العملة</label>
-              <select
+              <label htmlFor={`${formUid}-f12`} className="block font-bold mb-1">العملة</label>
+              <select id={`${formUid}-f12`} name="select_field_12"
                 value={acqCurrency}
                 onChange={(e) => setAcqCurrency(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1570,7 +1571,7 @@ export function ProjectsManagerTab({
           {!editingAcqId && (
             <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 space-y-2 border border-slate-200 dark:border-slate-700">
               <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
-                <input
+                <input id={`${formUid}-f44`} name="checkbox_field_44"
                   type="checkbox"
                   checked={acqAutoBill}
                   onChange={(e) => setAcqAutoBill(e.target.checked)}
@@ -1580,7 +1581,7 @@ export function ProjectsManagerTab({
               </label>
               {acqAutoBill && (
                 <label className="inline-flex items-center gap-2 font-bold cursor-pointer block">
-                  <input
+                  <input id={`${formUid}-f45`} name="checkbox_field_45"
                     type="checkbox"
                     checked={acqCapitalize}
                     onChange={(e) => setAcqCapitalize(e.target.checked)}
@@ -1594,8 +1595,8 @@ export function ProjectsManagerTab({
 
           {editingAcqId && (
             <div>
-              <label className="block font-bold mb-1">حالة العقد</label>
-              <SelectWithOther
+              <label htmlFor={`${formUid}-f13`} className="block font-bold mb-1">حالة العقد</label>
+              <SelectWithOther id={`${formUid}-f13`} name="selectwithother_field_13"
                 value={acqStatus}
                 onChange={setAcqStatus}
                 options={[
@@ -1610,7 +1611,7 @@ export function ProjectsManagerTab({
             </div>
           )}
 
-          <input
+          <input id={`${formUid}-f46`} name="text_field_46" aria-label="شروط وملاحظات التعاقد"
             type="text"
             value={acqNotes}
             onChange={(e) => setAcqNotes(e.target.value)}
@@ -1643,8 +1644,8 @@ export function ProjectsManagerTab({
             </div>
 
             <div>
-              <label className="block font-bold mb-1">الخزينة / البنك / المحفظة المسدد منها *</label>
-              <select
+              <label htmlFor={`${formUid}-f14`} className="block font-bold mb-1">الخزينة / البنك / المحفظة المسدد منها *</label>
+              <select id={`${formUid}-f14`} name="select_field_14"
                 value={payTreasuryId}
                 onChange={(e) => setPayTreasuryId(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1659,8 +1660,8 @@ export function ProjectsManagerTab({
 
             {payCycle.vendorBills.length > 0 && (
               <div>
-                <label className="block font-bold mb-1">الفاتورة المرتبطة (اختياري)</label>
-                <select
+                <label htmlFor={`${formUid}-f15`} className="block font-bold mb-1">الفاتورة المرتبطة (اختياري)</label>
+                <select id={`${formUid}-f15`} name="select_field_15"
                   value={payBillId}
                   onChange={(e) => setPayBillId(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1677,8 +1678,8 @@ export function ProjectsManagerTab({
 
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block font-bold mb-1">مبلغ الدفعة ({payCycle.currency}) *</label>
-                <input
+                <label htmlFor={`${formUid}-f16`} className="block font-bold mb-1">مبلغ الدفعة ({payCycle.currency}) *</label>
+                <input id={`${formUid}-f16`} name="number_field_16"
                   type="number"
                   min={1}
                   step="0.01"
@@ -1688,8 +1689,8 @@ export function ProjectsManagerTab({
                 />
               </div>
               <div>
-                <label className="block font-bold mb-1">رسوم التحويل (531200)</label>
-                <input
+                <label htmlFor={`${formUid}-f17`} className="block font-bold mb-1">رسوم التحويل (531200)</label>
+                <input id={`${formUid}-f17`} name="number_field_17"
                   type="number"
                   min={0}
                   step="0.01"
@@ -1702,8 +1703,8 @@ export function ProjectsManagerTab({
 
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block font-bold mb-1">تاريخ السداد</label>
-                <input
+                <label htmlFor={`${formUid}-f18`} className="block font-bold mb-1">تاريخ السداد</label>
+                <input id={`${formUid}-f18`} name="date_field_18"
                   type="date"
                   value={payDate}
                   disabled={!canEditDate}
@@ -1712,8 +1713,8 @@ export function ProjectsManagerTab({
                 />
               </div>
               <div>
-                <label className="block font-bold mb-1">مرجع التحويل / الشيك</label>
-                <input
+                <label htmlFor={`${formUid}-f19`} className="block font-bold mb-1">مرجع التحويل / الشيك</label>
+                <input id={`${formUid}-f19`} name="text_field_19"
                   type="text"
                   value={payRef}
                   onChange={(e) => setPayRef(e.target.value)}
@@ -1723,7 +1724,7 @@ export function ProjectsManagerTab({
               </div>
             </div>
 
-            <input
+            <input id={`${formUid}-f47`} name="text_field_47" aria-label="بيان الدفعة"
               type="text"
               value={payNotes}
               onChange={(e) => setPayNotes(e.target.value)}
@@ -1746,8 +1747,8 @@ export function ProjectsManagerTab({
       >
         <form onSubmit={handleAddSubProject} className="space-y-3 text-xs">
           <div>
-            <label className="block font-bold mb-1">المشروع الرئيسي التابع له *</label>
-            <select
+            <label htmlFor={`${formUid}-f20`} className="block font-bold mb-1">المشروع الرئيسي التابع له *</label>
+            <select id={`${formUid}-f20`} name="select_field_20"
               value={subTargetProjectId}
               onChange={(e) => setSubTargetProjectId(e.target.value)}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1761,8 +1762,8 @@ export function ProjectsManagerTab({
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block font-bold mb-1">كود القطاع الفرعي (اختياري)</label>
-              <input
+              <label htmlFor={`${formUid}-f21`} className="block font-bold mb-1">كود القطاع الفرعي (اختياري)</label>
+              <input id={`${formUid}-f21`} name="input_field_21"
                 value={subCode}
                 onChange={(e) => setSubCode(e.target.value)}
                 placeholder="تلقائي SUB-XX"
@@ -1770,8 +1771,8 @@ export function ProjectsManagerTab({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">حالة القطاع</label>
-              <SelectWithOther
+              <label htmlFor={`${formUid}-f22`} className="block font-bold mb-1">حالة القطاع</label>
+              <SelectWithOther id={`${formUid}-f22`} name="selectwithother_field_22"
                 value={subStatus}
                 onChange={setSubStatus}
                 options={[
@@ -1786,8 +1787,8 @@ export function ProjectsManagerTab({
             </div>
           </div>
           <div>
-            <label className="block font-bold mb-1">اسم القطاع بالعربية *</label>
-            <input
+            <label htmlFor={`${formUid}-f23`} className="block font-bold mb-1">اسم القطاع بالعربية *</label>
+            <input id={`${formUid}-f23`} name="input_field_23"
               required
               value={subNameAr}
               onChange={(e) => setSubNameAr(e.target.value)}
@@ -1796,8 +1797,8 @@ export function ProjectsManagerTab({
             />
           </div>
           <div>
-            <label className="block font-bold mb-1">اسم القطاع بالإنجليزية (اختياري)</label>
-            <input
+            <label htmlFor={`${formUid}-f24`} className="block font-bold mb-1">اسم القطاع بالإنجليزية (اختياري)</label>
+            <input id={`${formUid}-f24`} name="input_field_24"
               value={subNameEn}
               onChange={(e) => setSubNameEn(e.target.value)}
               placeholder="e.g. Sector C - North Well"
@@ -1805,8 +1806,8 @@ export function ProjectsManagerTab({
             />
           </div>
           <div>
-            <label className="block font-bold mb-1">موازنة القطاع التقديرية (YER) *</label>
-            <input
+            <label htmlFor={`${formUid}-f25`} className="block font-bold mb-1">موازنة القطاع التقديرية (YER) *</label>
+            <input id={`${formUid}-f25`} name="number_field_25"
               type="number"
               min={0}
               step="1"
@@ -1817,8 +1818,8 @@ export function ProjectsManagerTab({
             />
           </div>
           <div>
-            <label className="block font-bold mb-1">المقاول أو المورد المشرف (اختياري)</label>
-            <select
+            <label htmlFor={`${formUid}-f26`} className="block font-bold mb-1">المقاول أو المورد المشرف (اختياري)</label>
+            <select id={`${formUid}-f26`} name="select_field_26"
               value={subVendorId}
               onChange={(e) => setSubVendorId(e.target.value)}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1832,8 +1833,8 @@ export function ProjectsManagerTab({
             </select>
           </div>
           <div>
-            <label className="block font-bold mb-1">ملاحظات وبيانات القطاع</label>
-            <textarea
+            <label htmlFor={`${formUid}-f27`} className="block font-bold mb-1">ملاحظات وبيانات القطاع</label>
+            <textarea id={`${formUid}-f27`} name="textarea_field_27"
               rows={2}
               value={subNotes}
               onChange={(e) => setSubNotes(e.target.value)}
@@ -1856,8 +1857,8 @@ export function ProjectsManagerTab({
       >
         <form onSubmit={handleSaveEditSubProject} className="space-y-3 text-xs">
           <div>
-            <label className="block font-bold mb-1">المشروع الرئيسي التابع له *</label>
-            <select
+            <label htmlFor={`${formUid}-f28`} className="block font-bold mb-1">المشروع الرئيسي التابع له *</label>
+            <select id={`${formUid}-f28`} name="select_field_28"
               value={editSubProjectId}
               onChange={(e) => setEditSubProjectId(e.target.value)}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1871,8 +1872,8 @@ export function ProjectsManagerTab({
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block font-bold mb-1">كود القطاع</label>
-              <input
+              <label htmlFor={`${formUid}-f29`} className="block font-bold mb-1">كود القطاع</label>
+              <input id={`${formUid}-f29`} name="input_field_29"
                 value={editSubCode}
                 onChange={(e) => setEditSubCode(e.target.value)}
                 placeholder="SUB-01"
@@ -1880,8 +1881,8 @@ export function ProjectsManagerTab({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">الحالة</label>
-              <SelectWithOther
+              <label htmlFor={`${formUid}-f30`} className="block font-bold mb-1">الحالة</label>
+              <SelectWithOther id={`${formUid}-f30`} name="selectwithother_field_30"
                 value={editSubStatus}
                 onChange={setEditSubStatus}
                 options={[
@@ -1896,8 +1897,8 @@ export function ProjectsManagerTab({
             </div>
           </div>
           <div>
-            <label className="block font-bold mb-1">اسم القطاع بالعربية *</label>
-            <input
+            <label htmlFor={`${formUid}-f31`} className="block font-bold mb-1">اسم القطاع بالعربية *</label>
+            <input id={`${formUid}-f31`} name="input_field_31"
               required
               value={editSubNameAr}
               onChange={(e) => setEditSubNameAr(e.target.value)}
@@ -1906,8 +1907,8 @@ export function ProjectsManagerTab({
             />
           </div>
           <div>
-            <label className="block font-bold mb-1">اسم القطاع بالإنجليزية</label>
-            <input
+            <label htmlFor={`${formUid}-f32`} className="block font-bold mb-1">اسم القطاع بالإنجليزية</label>
+            <input id={`${formUid}-f32`} name="input_field_32"
               value={editSubNameEn}
               onChange={(e) => setEditSubNameEn(e.target.value)}
               placeholder="Sector Name in English"
@@ -1915,8 +1916,8 @@ export function ProjectsManagerTab({
             />
           </div>
           <div>
-            <label className="block font-bold mb-1">موازنة القطاع التقديرية (YER) *</label>
-            <input
+            <label htmlFor={`${formUid}-f33`} className="block font-bold mb-1">موازنة القطاع التقديرية (YER) *</label>
+            <input id={`${formUid}-f33`} name="number_field_33"
               type="number"
               min={0}
               step="1"
@@ -1926,8 +1927,8 @@ export function ProjectsManagerTab({
             />
           </div>
           <div>
-            <label className="block font-bold mb-1">المقاول أو المورد المشرف (اختياري)</label>
-            <select
+            <label htmlFor={`${formUid}-f34`} className="block font-bold mb-1">المقاول أو المورد المشرف (اختياري)</label>
+            <select id={`${formUid}-f34`} name="select_field_34"
               value={editSubVendorId}
               onChange={(e) => setEditSubVendorId(e.target.value)}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1941,8 +1942,8 @@ export function ProjectsManagerTab({
             </select>
           </div>
           <div>
-            <label className="block font-bold mb-1">ملاحظات وبيانات القطاع</label>
-            <textarea
+            <label htmlFor={`${formUid}-f35`} className="block font-bold mb-1">ملاحظات وبيانات القطاع</label>
+            <textarea id={`${formUid}-f35`} name="textarea_field_35"
               rows={2}
               value={editSubNotes}
               onChange={(e) => setEditSubNotes(e.target.value)}
@@ -1977,7 +1978,7 @@ export function ProjectsManagerTab({
         }
       >
         <form onSubmit={handleCreateHarvest} className="space-y-3 text-xs">
-          <select
+          <select id={`${formUid}-f48`} name="select_field_48" aria-label="اختيار قيمة"
             value={harvestProjId}
             onChange={(e) => setHarvestProjId(e.target.value)}
             className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1988,7 +1989,7 @@ export function ProjectsManagerTab({
               </option>
             ))}
           </select>
-          <input
+          <input id={`${formUid}-f49`} name="input_field_49" aria-label={isHarvest ? "مثال: القطفة الرابعة - شتاء 2026" : "مثال: دورة التوريد الرابعة - 2026"}
             value={harvestName}
             onChange={(e) => setHarvestName(e.target.value)}
             placeholder={

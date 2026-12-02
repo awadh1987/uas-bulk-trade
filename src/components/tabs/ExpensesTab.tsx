@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useId, useState } from "react";
 import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
@@ -89,6 +89,7 @@ export function ExpensesTab({
   onRefreshState,
   onToast,
 }: ExpensesTabProps) {
+  const formUid = useId();
   const isHarvest = isHarvestSector(sector);
   const terms = getSectorTerms(sector, "ar");
   const [refreshing, setRefreshing] = useState(false);
@@ -204,8 +205,8 @@ export function ExpensesTab({
       >
         <form onSubmit={handleSubmit} className="space-y-3 text-xs">
           <div>
-            <label className="block font-semibold mb-1">المشروع</label>
-            <select
+            <label htmlFor={`${formUid}-f1`} className="block font-semibold mb-1">المشروع</label>
+            <select id={`${formUid}-f1`} name="select_field_1"
               value={activeProj?.id || ""}
               onChange={(e) => handleProjChange(e.target.value)}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -219,10 +220,10 @@ export function ExpensesTab({
           </div>
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label className="block font-semibold">القطاع / المشروع الفرعي (Cost Center)</label>
+              <label htmlFor={`${formUid}-f2`} className="block font-semibold">القطاع / المشروع الفرعي (Cost Center)</label>
               <span className="text-[10px] text-slate-400">اختياري</span>
             </div>
-            <select
+            <select id={`${formUid}-f2`} name="select_field_2"
               value={subProjectId}
               onChange={(e) => setSubProjectId(e.target.value)}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -236,8 +237,8 @@ export function ExpensesTab({
             </select>
           </div>
           <div>
-            <label className="block font-semibold mb-1">{terms.cycleLabel}</label>
-            <SelectWithOther
+            <label htmlFor={`${formUid}-f3`} className="block font-semibold mb-1">{terms.cycleLabel}</label>
+            <SelectWithOther id={`${formUid}-f3`} name="selectwithother_field_3"
               value={harvest}
               onChange={setHarvest}
               options={activeProj?.harvests || []}
@@ -247,8 +248,8 @@ export function ExpensesTab({
             />
           </div>
           <div>
-            <label className="block font-semibold mb-1">نوع المصروف التشغيلي</label>
-            <SelectWithOther
+            <label htmlFor={`${formUid}-f4`} className="block font-semibold mb-1">نوع المصروف التشغيلي</label>
+            <SelectWithOther id={`${formUid}-f4`} name="selectwithother_field_4"
               value={category}
               onChange={setCategory}
               options={[
@@ -289,8 +290,8 @@ export function ExpensesTab({
             defaultParentCode="512100"
           />
           <div>
-            <label className="block font-semibold mb-1">البيان / التفصيل</label>
-            <input
+            <label htmlFor={`${formUid}-f5`} className="block font-semibold mb-1">البيان / التفصيل</label>
+            <input id={`${formUid}-f5`} name="text_field_5"
               value={subType}
               onChange={(e) => setSubType(e.target.value)}
               type="text"
@@ -300,8 +301,8 @@ export function ExpensesTab({
           </div>
           <div className="grid grid-cols-3 gap-2">
             <div>
-              <label className="block font-semibold mb-1">{meta.qtyLabel}</label>
-              <input
+              <label htmlFor={`${formUid}-f6`} className="block font-semibold mb-1">{meta.qtyLabel}</label>
+              <input id={`${formUid}-f6`} name="number_field_6"
                 value={qty}
                 onChange={(e) => setQty(e.target.value)}
                 type="number"
@@ -311,8 +312,8 @@ export function ExpensesTab({
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">{meta.priceLabel}</label>
-              <input
+              <label htmlFor={`${formUid}-f7`} className="block font-semibold mb-1">{meta.priceLabel}</label>
+              <input id={`${formUid}-f7`} name="number_field_7"
                 value={unitPrice}
                 onChange={(e) => setUnitPrice(e.target.value)}
                 type="number"
@@ -322,8 +323,8 @@ export function ExpensesTab({
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">الإجمالي</label>
-              <input
+              <label htmlFor={`${formUid}-f8`} className="block font-semibold mb-1">الإجمالي</label>
+              <input id={`${formUid}-f8`} name="text_field_8"
                 value={fmtNum(previewTotal)}
                 type="text"
                 readOnly
@@ -333,13 +334,13 @@ export function ExpensesTab({
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block font-semibold mb-1">
+              <label htmlFor={`${formUid}-f9`} className="block font-semibold mb-1">
                 التاريخ{" "}
                 {editingId && !canEditDate && (
                   <span className="text-[10px] text-amber-600">(مقفل حسب الصلاحية)</span>
                 )}
               </label>
-              <UasDateInput
+              <UasDateInput id={`${formUid}-f9`} name="uasdateinput_field_9"
                 value={date}
                 onChange={setDate}
                 disabled={Boolean(editingId) && !canEditDate}
@@ -347,8 +348,8 @@ export function ExpensesTab({
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">ملاحظات</label>
-              <input
+              <label htmlFor={`${formUid}-f10`} className="block font-semibold mb-1">ملاحظات</label>
+              <input id={`${formUid}-f10`} name="text_field_10"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 type="text"
@@ -378,7 +379,7 @@ export function ExpensesTab({
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2 no-print">
-            <select
+            <select id={`${formUid}-f11`} name="select_field_11" aria-label="اختيار قيمة"
               value={filterCat}
               onChange={(e) => setFilterCat(e.target.value)}
               className="rounded-xl border border-slate-300 bg-transparent px-2.5 py-1.5 text-xs font-semibold"

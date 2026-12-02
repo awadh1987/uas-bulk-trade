@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { Plus } from "lucide-react";
 
 export interface CostCenterOption {
@@ -28,6 +28,8 @@ export interface CostCenterSelectorProps {
   value: string;
   onChange: (costCenterId: string) => void;
   label?: string;
+  id?: string;
+  name?: string;
   disabled?: boolean;
   className?: string;
   /** Only show leaf-level (generation >= 2) centers; group roots are hidden by default. */
@@ -42,10 +44,15 @@ export function CostCenterSelector({
   value,
   onChange,
   label = "مركز التكلفة / Cost Center",
+  id,
+  name,
   disabled,
   className = "",
   includeGroups = false,
 }: CostCenterSelectorProps) {
+  const reactId = useId();
+  const selectId = id || `cost-center-${reactId}`;
+  const selectName = name || id || "costCenterId";
   const [centers, setCenters] = useState<CostCenterOption[]>([]);
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
@@ -105,8 +112,10 @@ export function CostCenterSelector({
 
   return (
     <div className={`space-y-1.5 w-full ${className}`}>
-      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">{label}</label>
+      <label htmlFor={selectId} className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">{label}</label>
       <select
+        id={selectId}
+        name={selectName}
         value={adding ? OTHER_TOKEN : value}
         disabled={disabled}
         onChange={(e) => {
@@ -130,13 +139,19 @@ export function CostCenterSelector({
       {adding && (
         <div className="rounded-xl border border-emerald-400 bg-emerald-50/30 dark:bg-emerald-950/20 p-2 space-y-1.5">
           <input
+            id={`${selectId}-custom-name`}
+            name={`${selectName}_custom_name`}
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             placeholder="اسم مركز التكلفة المخصص / Custom center name"
+            aria-label="اسم مركز التكلفة المخصص"
             className="w-full rounded-lg border border-emerald-300 bg-transparent px-2.5 py-1.5 text-xs font-semibold"
           />
           <div className="flex gap-2">
             <select
+              id={`${selectId}-custom-type`}
+              name={`${selectName}_custom_type`}
+              aria-label="نوع مركز التكلفة"
               value={newType}
               onChange={(e) => setNewType(e.target.value)}
               className="flex-1 rounded-lg border border-slate-300 bg-transparent px-2 py-1.5 text-[11px] font-semibold"

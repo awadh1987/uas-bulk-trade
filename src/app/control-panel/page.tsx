@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useId, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -21,6 +21,7 @@ import { PlatformControlPanel } from "@/components/PlatformControlPanel";
 import { isPlatformAdminSurfaceEnabled } from "@/lib/buildTarget";
 
 export default function ControlPanelPage() {
+  const formUid = useId();
   const [lang, setLang] = useState<"ar" | "en">("ar");
   const isAr = lang === "ar";
   const surfaceEnabled = isPlatformAdminSurfaceEnabled();
@@ -228,10 +229,10 @@ export default function ControlPanelPage() {
             </p>
             <form onSubmit={handleLogin} className="space-y-3">
               <div>
-                <label className="block text-xs font-bold mb-1">
+                <label htmlFor={`${formUid}-f1`} className="block text-xs font-bold mb-1">
                   {isAr ? "البريد الإلكتروني أو اسم المستخدم" : "Email or Username"}
                 </label>
-                <input
+                <input id={`${formUid}-f1`} name="text_field_1"
                   type="text"
                   dir="ltr"
                   required
@@ -241,10 +242,10 @@ export default function ControlPanelPage() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold mb-1">
+                <label htmlFor={`${formUid}-f2`} className="block text-xs font-bold mb-1">
                   {isAr ? "كلمة المرور" : "Password"}
                 </label>
-                <input
+                <input id={`${formUid}-f2`} name="password_field_2"
                   type="password"
                   required
                   value={loginPassword}

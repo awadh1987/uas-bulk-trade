@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import {
   ArrowRight,
   Calendar,
@@ -43,6 +43,7 @@ export function ClientCatalogPricingBoard({
   onAddToOrder,
   onGoToOrder,
 }: ClientCatalogPricingBoardProps) {
+  const formUid = useId();
   const [searchQuery, setSearchQuery] = useState("");
   const [gradeFilter, setGradeFilter] = useState("ALL");
   const [unitFilter, setUnitFilter] = useState("ALL");
@@ -183,14 +184,14 @@ export function ClientCatalogPricingBoard({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-          <input
+          <input id={`${formUid}-f2`} name="text_field_2" aria-label="بحث باسم الصنف أو الفرز"
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="بحث باسم الصنف أو الفرز..."
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2"
           />
-          <select
+          <select id={`${formUid}-f3`} name="select_field_3" aria-label="اختيار قيمة"
             value={gradeFilter}
             onChange={(e) => setGradeFilter(e.target.value)}
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
@@ -202,7 +203,7 @@ export function ClientCatalogPricingBoard({
               </option>
             ))}
           </select>
-          <select
+          <select id={`${formUid}-f4`} name="select_field_4" aria-label="اختيار قيمة"
             value={unitFilter}
             onChange={(e) => setUnitFilter(e.target.value)}
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
@@ -214,7 +215,7 @@ export function ClientCatalogPricingBoard({
               </option>
             ))}
           </select>
-          <select
+          <select id={`${formUid}-f5`} name="select_field_5" aria-label="اختيار قيمة"
             value={availFilter}
             onChange={(e) => setAvailFilter(e.target.value)}
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
@@ -261,7 +262,7 @@ export function ClientCatalogPricingBoard({
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {filteredItems.map((it) => {
+            {filteredItems.map((it, __idx0) => {
               const qtyVal = Math.max(0.5, Number(qtyByItem[it.id] ?? "1") || 1);
               const { totalAmount: estTotal } = computeSaleTotals(qtyVal, it.unitPrice, 0);
               const isOut = it.availabilityStatus === "UNAVAILABLE";
@@ -374,8 +375,8 @@ export function ClientCatalogPricingBoard({
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
                     <div className="flex items-center gap-2">
-                      <label className="text-[11px] font-bold text-slate-500">الكمية:</label>
-                      <input
+                      <label htmlFor={`${formUid}-f1-${__idx0}`} className="text-[11px] font-bold text-slate-500">الكمية:</label>
+                      <input id={`${formUid}-f1-${__idx0}`} name={`number_field_1_${__idx0}`}
                         type="number"
                         step="any"
                         min="0.5"

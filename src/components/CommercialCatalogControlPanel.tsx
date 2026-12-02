@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useId, useCallback, useEffect, useState } from "react";
 import {
   Boxes,
   Check,
@@ -137,6 +137,7 @@ export function CommercialCatalogControlPanel({
   onRefreshParent,
   onToast,
 }: CommercialCatalogControlPanelProps) {
+  const formUid = useId();
   const [items, setItems] = useState<ControlItem[]>([]);
   const [presets, setPresets] = useState<PresetDef[]>([]);
   const [warehouses, setWarehouses] = useState<Array<{ id: string; nameAr: string }>>([]);
@@ -526,14 +527,14 @@ export function CommercialCatalogControlPanel({
 
         {/* Search & Sector Preset Bar */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
-          <input
+          <input id={`${formUid}-f1`} name="input_field_1" aria-label="بحث بالاسم، SKU، الباركود، العلامة التجارية أو الوسوم"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="بحث بالاسم، SKU، الباركود، العلامة التجارية أو الوسوم..."
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
           />
           <div className="flex items-center gap-2 md:col-span-2">
-            <select
+            <select id={`${formUid}-f2`} name="select_field_2" aria-label="اختيار قيمة"
               value={selectedPreset}
               onChange={(e) => setSelectedPreset(e.target.value)}
               className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
@@ -594,7 +595,7 @@ export function CommercialCatalogControlPanel({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <input
+            <input id={`${formUid}-f3`} name="file_field_3" aria-label="رفع ملف"
               type="file"
               accept=".xlsx,.xls,.csv"
               onChange={(e) => {
@@ -663,45 +664,45 @@ export function CommercialCatalogControlPanel({
           onSubmit={handleCreateFullItem}
           className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs"
         >
-          <input
+          <input id={`${formUid}-f4`} name="input_field_4" aria-label="اسم الصنف التجاري *"
             value={newNameAr}
             onChange={(e) => setNewNameAr(e.target.value)}
             required
             placeholder="اسم الصنف التجاري *"
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
           />
-          <input
+          <input id={`${formUid}-f5`} name="input_field_5" aria-label="SKU (تلقائي إذا ترك فارغاً)"
             value={newSku}
             onChange={(e) => setNewSku(e.target.value)}
             placeholder="SKU (تلقائي إذا ترك فارغاً)"
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 font-mono"
           />
-          <input
+          <input id={`${formUid}-f6`} name="input_field_6" aria-label="العلامة التجارية / المصنع"
             value={newBrand}
             onChange={(e) => setNewBrand(e.target.value)}
             placeholder="العلامة التجارية / المصنع"
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
           />
-          <input
+          <input id={`${formUid}-f7`} name="input_field_7" aria-label="التصنيف (أو اكتب تصنيف مخصص)"
             value={newCategoryCustom}
             onChange={(e) => setNewCategoryCustom(e.target.value)}
             placeholder="التصنيف (أو اكتب تصنيف مخصص)"
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
           />
-          <input
+          <input id={`${formUid}-f8`} name="input_field_8" aria-label="الوحدة الأساسية (حبة / كجم)"
             value={newBaseUnitCustom}
             onChange={(e) => setNewBaseUnitCustom(e.target.value)}
             placeholder="الوحدة الأساسية (حبة / كجم)"
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
           />
           <div className="flex gap-1.5">
-            <input
+            <input id={`${formUid}-f9`} name="input_field_9" aria-label="وحدة الجملة (كرتون)"
               value={newPackLabel}
               onChange={(e) => setNewPackLabel(e.target.value)}
               placeholder="وحدة الجملة (كرتون)"
               className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5"
             />
-            <input
+            <input id={`${formUid}-f10`} name="number_field_10" aria-label="المعامل"
               type="number"
               min="1"
               step="any"
@@ -711,7 +712,7 @@ export function CommercialCatalogControlPanel({
               className="w-20 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
             />
           </div>
-          <input
+          <input id={`${formUid}-f11`} name="number_field_11" aria-label="سعر الجملة للوحدة الكبرى"
             type="number"
             min="0"
             step="any"
@@ -720,7 +721,7 @@ export function CommercialCatalogControlPanel({
             placeholder="سعر الجملة للوحدة الكبرى"
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 font-mono"
           />
-          <input
+          <input id={`${formUid}-f12`} name="number_field_12" aria-label="سعر التجزئة للوحدة الأساسية"
             type="number"
             min="0"
             step="any"
@@ -729,7 +730,7 @@ export function CommercialCatalogControlPanel({
             placeholder="سعر التجزئة للوحدة الأساسية"
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 font-mono"
           />
-          <input
+          <input id={`${formUid}-f13`} name="number_field_13" aria-label="الرصيد الافتتاحي (أساسي)"
             type="number"
             min="0"
             step="any"
@@ -766,7 +767,7 @@ export function CommercialCatalogControlPanel({
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-            {items.map((item) => {
+            {items.map((item, __idx0) => {
               const renderEditableNum = (
                 field: "wholesalePrice" | "retailPrice" | "minOrderQty" | "minStockAlert",
                 currentVal: number
@@ -774,7 +775,7 @@ export function CommercialCatalogControlPanel({
                 const isEd = editingCell?.itemId === item.id && editingCell.field === field;
                 if (isEd) {
                   return (
-                    <input
+                    <input id={`${formUid}-f14-${__idx0}`} name={`number_field_14_${__idx0}`} aria-label="إدخال قيمة رقمية"
                       autoFocus
                       type="number"
                       step="any"
@@ -856,7 +857,7 @@ export function CommercialCatalogControlPanel({
                     </button>
                   </td>
                   <td className="p-2">
-                    <select
+                    <select id={`${formUid}-f15-${__idx0}`} name={`select_field_15_${__idx0}`} aria-label="اختيار قيمة"
                       value={item.status || "ACTIVE"}
                       onChange={(e) => void commitInlineCell(item.id, "status", e.target.value)}
                       className="rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent px-1.5 py-0.5 text-[11px] font-bold"
@@ -973,7 +974,7 @@ export function CommercialCatalogControlPanel({
                   onSubmit={handleDrawerBucketSubmit}
                   className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 grid grid-cols-1 sm:grid-cols-2 gap-2"
                 >
-                  <select
+                  <select id={`${formUid}-f16`} name="select_field_16" aria-label="اختيار قيمة"
                     value={bucketOp}
                     onChange={(e) => setBucketOp(e.target.value as typeof bucketOp)}
                     className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
@@ -983,7 +984,7 @@ export function CommercialCatalogControlPanel({
                     <option value="RESERVE">حجز كمية لطلب</option>
                     <option value="TRANSFER">تحويل بين المستودعات</option>
                   </select>
-                  <select
+                  <select id={`${formUid}-f17`} name="select_field_17" aria-label="اختيار قيمة"
                     value={bucketWhId}
                     onChange={(e) => setBucketWhId(e.target.value)}
                     className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
@@ -995,7 +996,7 @@ export function CommercialCatalogControlPanel({
                     ))}
                   </select>
                   {bucketOp === "TRANSFER" && (
-                    <select
+                    <select id={`${formUid}-f18`} name="select_field_18" aria-label="اختيار قيمة"
                       value={bucketToWhId}
                       onChange={(e) => setBucketToWhId(e.target.value)}
                       className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
@@ -1010,7 +1011,7 @@ export function CommercialCatalogControlPanel({
                         ))}
                     </select>
                   )}
-                  <input
+                  <input id={`${formUid}-f19`} name="number_field_19" aria-label="الكمية الأساسية"
                     type="number"
                     step="any"
                     value={bucketQty}
@@ -1018,7 +1019,7 @@ export function CommercialCatalogControlPanel({
                     placeholder="الكمية الأساسية"
                     className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-mono"
                   />
-                  <input
+                  <input id={`${formUid}-f20`} name="input_field_20" aria-label="ملاحظة الحركة"
                     value={bucketNote}
                     onChange={(e) => setBucketNote(e.target.value)}
                     placeholder="ملاحظة الحركة"
@@ -1040,7 +1041,7 @@ export function CommercialCatalogControlPanel({
                   className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-2"
                 >
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <select
+                    <select id={`${formUid}-f21`} name="select_field_21" aria-label="اختيار قيمة"
                       value={optGroupName}
                       onChange={(e) => setOptGroupName(e.target.value)}
                       className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
@@ -1051,7 +1052,7 @@ export function CommercialCatalogControlPanel({
                       <option value="أخرى / مخصص">أخرى / مخصص</option>
                     </select>
                     {optGroupName === "أخرى / مخصص" && (
-                      <input
+                      <input id={`${formUid}-f22`} name="input_field_22" aria-label="اسم مجموعة الخيارات المخصصة"
                         value={optCustomGroupName}
                         onChange={(e) => setOptCustomGroupName(e.target.value)}
                         placeholder="اسم مجموعة الخيارات المخصصة"
@@ -1059,7 +1060,7 @@ export function CommercialCatalogControlPanel({
                       />
                     )}
                   </div>
-                  <input
+                  <input id={`${formUid}-f23`} name="input_field_23" aria-label="قيم الخيارات مفصولة بفاصلة (مثال: صغير، وسط، عائلي)"
                     value={optValuesCsv}
                     onChange={(e) => setOptValuesCsv(e.target.value)}
                     placeholder="قيم الخيارات مفصولة بفاصلة (مثال: صغير، وسط، عائلي)"
@@ -1094,14 +1095,14 @@ export function CommercialCatalogControlPanel({
                   onSubmit={handleDrawerAddOffer}
                   className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 grid grid-cols-1 sm:grid-cols-2 gap-2"
                 >
-                  <input
+                  <input id={`${formUid}-f24`} name="input_field_24" aria-label="عنوان العرض الخاص *"
                     value={offerTitle}
                     onChange={(e) => setOfferTitle(e.target.value)}
                     required
                     placeholder="عنوان العرض الخاص *"
                     className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5"
                   />
-                  <select
+                  <select id={`${formUid}-f25`} name="select_field_25" aria-label="اختيار قيمة"
                     value={offerType}
                     onChange={(e) => setOfferType(e.target.value as typeof offerType)}
                     className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
@@ -1112,14 +1113,14 @@ export function CommercialCatalogControlPanel({
                   </select>
                   {offerType === "BUY_X_GET_Y" ? (
                     <>
-                      <input
+                      <input id={`${formUid}-f26`} name="number_field_26" aria-label="الكمية الأساسية (X)"
                         type="number"
                         value={offerBuyQty}
                         onChange={(e) => setOfferBuyQty(e.target.value)}
                         placeholder="الكمية الأساسية (X)"
                         className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-mono"
                       />
-                      <input
+                      <input id={`${formUid}-f27`} name="number_field_27" aria-label="كمية البونص المجانية (Y)"
                         type="number"
                         value={offerBonusQty}
                         onChange={(e) => setOfferBonusQty(e.target.value)}
@@ -1128,7 +1129,7 @@ export function CommercialCatalogControlPanel({
                       />
                     </>
                   ) : (
-                    <input
+                    <input id={`${formUid}-f28`} name="number_field_28" aria-label="نسبة الخصم %"
                       type="number"
                       step="any"
                       value={offerDiscountPct}
@@ -1138,7 +1139,7 @@ export function CommercialCatalogControlPanel({
                     />
                   )}
                   {offerType === "CLIENT_TIER" && (
-                    <input
+                    <input id={`${formUid}-f29`} name="input_field_29" aria-label="شريحة العميل (مثال: VIP)"
                       value={offerClientTier}
                       onChange={(e) => setOfferClientTier(e.target.value)}
                       placeholder="شريحة العميل (مثال: VIP)"

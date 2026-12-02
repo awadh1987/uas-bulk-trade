@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useId, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Archive,
   Edit3,
@@ -238,6 +238,7 @@ export function CustomersTab({
   onRefreshState,
   onToast,
 }: CustomersTabProps) {
+  const formUid = useId();
   const terms = getSectorTerms(sector, "ar");
   const [selectedCustomer, setSelectedCustomer] = useState("ALL");
   const [customers, setCustomers] = useState<CustomerMasterItem[]>([]);
@@ -457,8 +458,8 @@ export function CustomersTab({
       >
         <form onSubmit={handleSaveCustomerEdit} className="space-y-3 text-xs">
           <div>
-            <label className="block font-bold mb-1">اسم العميل (عربي) *</label>
-            <input
+            <label htmlFor={`${formUid}-f1`} className="block font-bold mb-1">اسم العميل (عربي) *</label>
+            <input id={`${formUid}-f1`} name="text_field_1"
               type="text"
               required
               value={editNameAr}
@@ -467,8 +468,8 @@ export function CustomersTab({
             />
           </div>
           <div>
-            <label className="block font-bold mb-1">Client Name (English)</label>
-            <input
+            <label htmlFor={`${formUid}-f2`} className="block font-bold mb-1">Client Name (English)</label>
+            <input id={`${formUid}-f2`} name="text_field_2"
               type="text"
               value={editNameEn}
               onChange={(e) => setEditNameEn(e.target.value)}
@@ -477,8 +478,8 @@ export function CustomersTab({
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
-              <label className="block font-bold mb-1">رقم الهاتف</label>
-              <PhoneContactInput
+              <label htmlFor={`${formUid}-f3`} className="block font-bold mb-1">رقم الهاتف</label>
+              <PhoneContactInput id={`${formUid}-f3`} name="phonecontactinput_field_3"
                 value={editPhone}
                 onChange={setEditPhone}
                 onContactSelected={(c) => {
@@ -495,8 +496,8 @@ export function CustomersTab({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">الحد الائتماني (YER)</label>
-              <input
+              <label htmlFor={`${formUid}-f4`} className="block font-bold mb-1">الحد الائتماني (YER)</label>
+              <input id={`${formUid}-f4`} name="number_field_4"
                 type="number"
                 min={0}
                 value={editCreditLimit}
@@ -506,15 +507,15 @@ export function CustomersTab({
             </div>
           </div>
           <div>
-            <label className="block font-bold mb-1">العنوان</label>
-            <input
+            <label htmlFor={`${formUid}-f5`} className="block font-bold mb-1">العنوان</label>
+            <input id={`${formUid}-f5`} name="text_field_5"
               type="text"
               value={editAddress}
               onChange={(e) => setEditAddress(e.target.value)}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
             />
           </div>
-          <CostCenterSelector value={editCostCenterId} onChange={setEditCostCenterId} />
+          <CostCenterSelector id={`${formUid}-f6`} name="costcenterselector_field_6" value={editCostCenterId} onChange={setEditCostCenterId} />
           <SaveDraftButton
             module="SALES"
             formType="CUSTOMER"
@@ -551,7 +552,7 @@ export function CustomersTab({
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2 no-print">
-            <select
+            <select id={`${formUid}-f7`} name="select_field_7" aria-label="اختيار قيمة"
               value={selectedCustomer}
               onChange={(e) => setSelectedCustomer(e.target.value)}
               className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 text-xs font-bold"
@@ -667,7 +668,7 @@ export function CustomersTab({
                 : "تصدير كشف حساب إجمالي ملخص بدون تفاصيل الأصناف"
             }
           >
-            <input
+            <input id={`${formUid}-f8`} name="toggle-sale-details"
               type="checkbox"
               data-testid="toggle-sale-details"
               checked={includeSaleDetails}

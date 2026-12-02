@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Download, RefreshCw } from "lucide-react";
 import { safeFetchJson, getStoredTenantId } from "@/lib/apiClient";
+import type { PublicDownloadsResponse } from "@/lib/downloadsTypes";
 import { getOfflineQueue, getSyncMeta, type OfflineMutationItem, type OfflineSyncMetaRow } from "@/lib/offlineDb";
 import { isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
 import type { TabId, UasSyncConflict } from "@/types/uas";
@@ -68,12 +69,37 @@ export function MobileTab({
 
   useEffect(() => {
     let active = true;
-    fetch("/downloads/version.json", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: ApkVersionMeta | null) => {
+    (async () => {
+      try {
+        const res = await safeFetchJson<PublicDownloadsResponse>("/api/public/downloads", {
+          cache: "no-store",
+        });
+        const androidPkg = res.ok
+          ? res.data?.packages?.find((p) => p.platform === "android")
+          : undefined;
+        if (androidPkg) {
+          if (active) {
+            setApkMeta({
+              version: androidPkg.version || "1.0.0",
+              versionCode: 1,
+              appName: "UAS Enterprise ERP",
+              fileName: androidPkg.fileName,
+              fileSize: androidPkg.sizeBytes || undefined,
+              fileSizeFormatted: androidPkg.exists ? androidPkg.sizeFormatted : undefined,
+              updatedAt: androidPkg.updatedAt || undefined,
+              downloadUrl: androidPkg.downloadUrl,
+            });
+          }
+          return;
+        }
+        const manifestRes = await fetch("/downloads/version.json", { cache: "no-store" });
+        if (!manifestRes.ok) return;
+        const data = (await manifestRes.json()) as ApkVersionMeta | null;
         if (active && data) setApkMeta(data);
-      })
-      .catch(() => {});
+      } catch {
+        // Ignore offline/unavailable download metadata without noisy errors
+      }
+    })();
     return () => {
       active = false;
     };
@@ -162,7 +188,7 @@ export function MobileTab({
               1. تطبيق ويب تقدمي قابل للتثبيت (PWA)
             </div>
             <p className="text-slate-500 leading-relaxed">
-              يدعم التثبيت المباشر على شاشة الهاتف الرئيسية (Add to Home Screen) على أندرويد و iOS بدون متجر، مع عمل كامل بدون إنترنت في المزارع عبر IndexedDB.
+              يدعم التثبيت المباشر على شاشة الهاتف الرئيسية (Add to Home Screen) على أندرويد و iOS بدون متجر، مع عمل كامل بدون إنترنت {isHarvest ? "في المزارع والميدان" : "في المستودعات والميدان"} عبر IndexedDB.
             </p>
             <button
               onClick={onTriggerPwaInstall}
@@ -190,8 +216,8 @@ export function MobileTab({
             </p>
             <div className="space-y-2 pt-1">
               <a
-                href={apkMeta?.downloadUrl || "/downloads/uas-latest.apk"}
-                download={apkMeta?.fileName || "UAS-Mobile-Release.apk"}
+                href={apkMeta?.downloadUrl || "/downloads/UAS-Mobile-Release-qat.world.apk"}
+                download={apkMeta?.fileName || "UAS-Mobile-Release-qat.world.apk"}
                 className="w-full py-2.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs inline-flex items-center justify-center gap-2 transition shadow-sm"
               >
                 <Download className="w-4 h-4 shrink-0" />

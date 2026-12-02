@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useId, useCallback, useEffect, useState } from "react";
 import {
   CheckCircle2,
   Download,
@@ -49,6 +49,7 @@ export function PortalCatalogBoardAdminSection({
   hideTestRecords,
   onToast,
 }: PortalCatalogBoardAdminSectionProps) {
+  const formUid = useId();
   const [items, setItems] = useState<StaffCatalogBoardItemView[]>([]);
   const [stats, setStats] = useState<ClientCatalogBoardStats | null>(null);
   const [suggestions, setSuggestions] = useState<InventorySuggestion[]>([]);
@@ -398,8 +399,8 @@ export function PortalCatalogBoardAdminSection({
 
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
           <div>
-            <label className="block font-bold mb-1">وسم القائمة / التحديث</label>
-            <input
+            <label htmlFor={`${formUid}-f1`} className="block font-bold mb-1">وسم القائمة / التحديث</label>
+            <input id={`${formUid}-f1`} name="text_field_1"
               type="text"
               value={batchFreshness}
               onChange={(e) => setBatchFreshness(e.target.value)}
@@ -408,14 +409,14 @@ export function PortalCatalogBoardAdminSection({
             />
           </div>
           <div>
-            <label className="block font-bold mb-1">
+            <label htmlFor={`${formUid}-f2`} className="block font-bold mb-1">
               {sectorType === "HARVEST" ? "تاريخ القائمة / القطفة (يوم/شهر/سنة)" : "تاريخ القائمة (يوم/شهر/سنة)"}
             </label>
-            <UasDateInput value={batchEffectiveDate} onChange={setBatchEffectiveDate} />
+            <UasDateInput id={`${formUid}-f2`} name="uasdateinput_field_2" value={batchEffectiveDate} onChange={setBatchEffectiveDate} />
           </div>
           <div>
-            <label className="block font-bold mb-1">ملاحظة الصلاحية</label>
-            <input
+            <label htmlFor={`${formUid}-f3`} className="block font-bold mb-1">ملاحظة الصلاحية</label>
+            <input id={`${formUid}-f3`} name="text_field_3"
               type="text"
               value={batchValidityNote}
               onChange={(e) => setBatchValidityNote(e.target.value)}
@@ -481,8 +482,8 @@ export function PortalCatalogBoardAdminSection({
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
           {suggestions.length > 0 && (
             <div className="sm:col-span-4">
-              <label className="block font-bold mb-1">اختيار سريع من دليل الأصناف</label>
-              <select
+              <label htmlFor={`${formUid}-f4`} className="block font-bold mb-1">اختيار سريع من دليل الأصناف</label>
+              <select id={`${formUid}-f4`} name="select_field_4"
                 value={inventoryItemId}
                 onChange={(e) => {
                   const id = e.target.value;
@@ -516,8 +517,8 @@ export function PortalCatalogBoardAdminSection({
           )}
 
           <div className={suggestions.length > 0 ? "sm:col-span-4" : "sm:col-span-6"}>
-            <label className="block font-bold mb-1">اسم الصنف المعروض للعميل *</label>
-            <input
+            <label htmlFor={`${formUid}-f5`} className="block font-bold mb-1">اسم الصنف المعروض للعميل *</label>
+            <input id={`${formUid}-f5`} name="text_field_5"
               type="text"
               required
               value={titleAr}
@@ -532,9 +533,9 @@ export function PortalCatalogBoardAdminSection({
           </div>
 
           <div className="sm:col-span-4">
-            <label className="block font-bold mb-1">الدرجة / الفرز *</label>
+            <label htmlFor={`${formUid}-f6`} className="block font-bold mb-1">الدرجة / الفرز *</label>
             <div className="flex gap-1.5">
-              <select
+              <select id={`${formUid}-f6`} name="select_field_6"
                 value={gradeChoice}
                 onChange={(e) => setGradeChoice(e.target.value)}
                 className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
@@ -547,7 +548,7 @@ export function PortalCatalogBoardAdminSection({
                 <option value="OTHER">أخرى (تحديد مخصص)</option>
               </select>
               {gradeChoice === "OTHER" && (
-                <input
+                <input id={`${formUid}-f23`} name="text_field_23" aria-label="الفرز"
                   type="text"
                   required
                   value={customGrade}
@@ -560,8 +561,8 @@ export function PortalCatalogBoardAdminSection({
           </div>
 
           <div className="sm:col-span-3">
-            <label className="block font-bold mb-1">الوحدة *</label>
-            <select
+            <label htmlFor={`${formUid}-f7`} className="block font-bold mb-1">الوحدة *</label>
+            <select id={`${formUid}-f7`} name="select_field_7"
               value={unitCode}
               onChange={(e) => setUnitCode(e.target.value)}
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
@@ -573,7 +574,7 @@ export function PortalCatalogBoardAdminSection({
               ))}
             </select>
             {unitCode === "OTHER" && (
-              <input
+              <input id={`${formUid}-f24`} name="text_field_24" aria-label="اخرى: اسم الوحدة المخصصة"
                 type="text"
                 required
                 value={customUnitLabel}
@@ -585,8 +586,8 @@ export function PortalCatalogBoardAdminSection({
           </div>
 
           <div className="sm:col-span-3">
-            <label className="block font-bold mb-1">سعر الوحدة المعلن (ريال) *</label>
-            <input
+            <label htmlFor={`${formUid}-f8`} className="block font-bold mb-1">سعر الوحدة المعلن (ريال) *</label>
+            <input id={`${formUid}-f8`} name="number_field_8"
               type="number"
               required
               min="0"
@@ -599,8 +600,8 @@ export function PortalCatalogBoardAdminSection({
           </div>
 
           <div className="sm:col-span-3">
-            <label className="block font-bold mb-1">حالة التوفر *</label>
-            <select
+            <label htmlFor={`${formUid}-f9`} className="block font-bold mb-1">حالة التوفر *</label>
+            <select id={`${formUid}-f9`} name="select_field_9"
               value={availabilityStatus}
               onChange={(e) => setAvailabilityStatus(e.target.value as CatalogAvailabilityStatus)}
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
@@ -612,8 +613,8 @@ export function PortalCatalogBoardAdminSection({
           </div>
 
           <div className="sm:col-span-3">
-            <label className="block font-bold mb-1">موقع استلام افتراضي (استلام من:)</label>
-            <select
+            <label htmlFor={`${formUid}-f10`} className="block font-bold mb-1">موقع استلام افتراضي (استلام من:)</label>
+            <select id={`${formUid}-f10`} name="select_field_10"
               value={pickupLocation}
               onChange={(e) => setPickupLocation(e.target.value)}
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
@@ -630,8 +631,8 @@ export function PortalCatalogBoardAdminSection({
           </div>
 
           <div className="sm:col-span-4">
-            <label className="block font-bold mb-1">وسم القائمة / الطزاجة</label>
-            <input
+            <label htmlFor={`${formUid}-f11`} className="block font-bold mb-1">وسم القائمة / الطزاجة</label>
+            <input id={`${formUid}-f11`} name="text_field_11"
               type="text"
               value={freshnessLabel}
               onChange={(e) => setFreshnessLabel(e.target.value)}
@@ -641,15 +642,15 @@ export function PortalCatalogBoardAdminSection({
           </div>
 
           <div className="sm:col-span-4">
-            <label className="block font-bold mb-1">
+            <label htmlFor={`${formUid}-f12`} className="block font-bold mb-1">
               {sectorType === "HARVEST" ? "تاريخ القائمة / القطفة" : "تاريخ القائمة"}
             </label>
-            <UasDateInput value={effectiveDate} onChange={setEffectiveDate} />
+            <UasDateInput id={`${formUid}-f12`} name="uasdateinput_field_12" value={effectiveDate} onChange={setEffectiveDate} />
           </div>
 
           <div className="sm:col-span-4">
-            <label className="block font-bold mb-1">ملاحظة الصلاحية / المواصفات</label>
-            <input
+            <label htmlFor={`${formUid}-f13`} className="block font-bold mb-1">ملاحظة الصلاحية / المواصفات</label>
+            <input id={`${formUid}-f13`} name="text_field_13"
               type="text"
               value={validityNote}
               onChange={(e) => setValidityNote(e.target.value)}
@@ -659,8 +660,8 @@ export function PortalCatalogBoardAdminSection({
           </div>
 
           <div className="sm:col-span-3">
-            <label className="block font-bold mb-1">القطاع</label>
-            <select
+            <label htmlFor={`${formUid}-f14`} className="block font-bold mb-1">القطاع</label>
+            <select id={`${formUid}-f14`} name="select_field_14"
               value={sectorType}
               onChange={(e) => {
                 const next = e.target.value === "COMMERCIAL" ? "COMMERCIAL" : "HARVEST";
@@ -678,8 +679,8 @@ export function PortalCatalogBoardAdminSection({
             </select>
           </div>
           <div className="sm:col-span-3">
-            <label className="block font-bold mb-1">التصنيف التجاري</label>
-            <select
+            <label htmlFor={`${formUid}-f15`} className="block font-bold mb-1">التصنيف التجاري</label>
+            <select id={`${formUid}-f15`} name="select_field_15"
               value={categoryGroup}
               onChange={(e) => setCategoryGroup(e.target.value)}
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
@@ -692,8 +693,8 @@ export function PortalCatalogBoardAdminSection({
             </select>
           </div>
           <div className="sm:col-span-3">
-            <label className="block font-bold mb-1">الكمية المتاحة بالمخزون</label>
-            <input
+            <label htmlFor={`${formUid}-f16`} className="block font-bold mb-1">الكمية المتاحة بالمخزون</label>
+            <input id={`${formUid}-f16`} name="number_field_16"
               type="number"
               min="0"
               step="any"
@@ -704,9 +705,9 @@ export function PortalCatalogBoardAdminSection({
             />
           </div>
           <div className="sm:col-span-3">
-            <label className="block font-bold mb-1">نمط البيع وسعر التجزئة</label>
+            <label htmlFor={`${formUid}-f17`} className="block font-bold mb-1">نمط البيع وسعر التجزئة</label>
             <div className="flex gap-1.5">
-              <select
+              <select id={`${formUid}-f17`} name="select_field_17"
                 value={saleMode}
                 onChange={(e) => setSaleMode(e.target.value as "BOTH" | "BULK" | "PARTIAL")}
                 className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 font-bold"
@@ -715,7 +716,7 @@ export function PortalCatalogBoardAdminSection({
                 <option value="BULK">جملة فقط</option>
                 <option value="PARTIAL">تجزئة/جزئي</option>
               </select>
-              <input
+              <input id={`${formUid}-f25`} name="number_field_25" aria-label="سعر التجزئة"
                 type="number"
                 min="0"
                 step="any"
@@ -731,8 +732,8 @@ export function PortalCatalogBoardAdminSection({
         {/* Commercial Product Metadata (Safe Display Fields Only — No Internal Costs) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
           <div>
-            <label className="block font-bold mb-1">الشركة المنتجة (اختياري)</label>
-            <input
+            <label htmlFor={`${formUid}-f18`} className="block font-bold mb-1">الشركة المنتجة (اختياري)</label>
+            <input id={`${formUid}-f18`} name="text_field_18"
               type="text"
               value={producerCompany}
               onChange={(e) => setProducerCompany(e.target.value)}
@@ -741,8 +742,8 @@ export function PortalCatalogBoardAdminSection({
             />
           </div>
           <div>
-            <label className="block font-bold mb-1">بلد المنشأ (اختياري)</label>
-            <input
+            <label htmlFor={`${formUid}-f19`} className="block font-bold mb-1">بلد المنشأ (اختياري)</label>
+            <input id={`${formUid}-f19`} name="text_field_19"
               type="text"
               value={countryOfOrigin}
               onChange={(e) => setCountryOfOrigin(e.target.value)}
@@ -751,16 +752,16 @@ export function PortalCatalogBoardAdminSection({
             />
           </div>
           <div>
-            <label className="block font-bold mb-1">تاريخ الإنتاج (اختياري)</label>
-            <UasDateInput value={productionDate} onChange={setProductionDate} />
+            <label htmlFor={`${formUid}-f20`} className="block font-bold mb-1">تاريخ الإنتاج (اختياري)</label>
+            <UasDateInput id={`${formUid}-f20`} name="uasdateinput_field_20" value={productionDate} onChange={setProductionDate} />
           </div>
           <div>
-            <label className="block font-bold mb-1">تاريخ الانتهاء (اختياري)</label>
-            <UasDateInput value={expiryDate} onChange={setExpiryDate} />
+            <label htmlFor={`${formUid}-f21`} className="block font-bold mb-1">تاريخ الانتهاء (اختياري)</label>
+            <UasDateInput id={`${formUid}-f21`} name="uasdateinput_field_21" value={expiryDate} onChange={setExpiryDate} />
           </div>
           <div>
-            <label className="block font-bold mb-1">نسبة الضريبة %</label>
-            <input
+            <label htmlFor={`${formUid}-f22`} className="block font-bold mb-1">نسبة الضريبة %</label>
+            <input id={`${formUid}-f22`} name="number_field_22"
               type="number"
               step="any"
               min="0"
@@ -775,7 +776,7 @@ export function PortalCatalogBoardAdminSection({
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
           <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
-            <input
+            <input id={`${formUid}-f26`} name="checkbox_field_26"
               type="checkbox"
               checked={isPublished}
               onChange={(e) => setIsPublished(e.target.checked)}

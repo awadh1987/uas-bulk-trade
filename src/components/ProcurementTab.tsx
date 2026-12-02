@@ -4,7 +4,7 @@ import { CostCenterSelector } from "@/components/CostCenterSelector";
 import { SaveDraftButton } from "@/components/SaveDraftButton";
 import { PhoneContactInput } from "@/components/PhoneContactInput";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useId, useCallback, useEffect, useState } from "react";
 import {
   Archive,
   CheckCircle2,
@@ -151,6 +151,7 @@ export function ProcurementTab({
   onRefreshState,
   onToast,
 }: ProcurementTabProps) {
+  const formUid = useId();
   const isHarvest = isHarvestSector(sector);
   const [subTab, setSubTab] = useState<"pos" | "bills" | "payments" | "vendors">(() => {
     if (typeof window !== "undefined") {
@@ -778,7 +779,7 @@ export function ProcurementTab({
           <div className="flex flex-wrap items-center gap-1.5 text-xs w-full md:w-auto">
             {/* Mobile / Narrow Viewport Procurement Sub-Tab Dropdown */}
             <div className="md:hidden flex-1 min-w-[200px]">
-              <select
+              <select id={`${formUid}-f24`} name="procurement-subtab-select"
                 data-testid="procurement-subtab-select"
                 aria-label="أقسام المشتريات"
                 value={subTab}
@@ -1441,13 +1442,13 @@ export function ProcurementTab({
       >
         <form onSubmit={handleCreatePo} className="space-y-3 text-xs">
           <div>
-            <label className="block font-semibold mb-1">
+            <label htmlFor={`${formUid}-f1`} className="block font-semibold mb-1">
               التاريخ{" "}
               {editingPoId && !canEditDate && (
                 <span className="text-[10px] text-amber-600">(مقفل حسب الصلاحية)</span>
               )}
             </label>
-            <UasDateInput
+            <UasDateInput id={`${formUid}-f1`} name="uasdateinput_field_1"
               value={poDate}
               onChange={setPoDate}
               disabled={Boolean(editingPoId) && !canEditDate}
@@ -1456,7 +1457,7 @@ export function ProcurementTab({
           </div>
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label className="font-semibold">المورد</label>
+              <label htmlFor={`${formUid}-f2`} className="font-semibold">المورد</label>
               <button
                 type="button"
                 onClick={() => setQuickVendorTarget("po")}
@@ -1466,7 +1467,7 @@ export function ProcurementTab({
                 <span>مورد جديد</span>
               </button>
             </div>
-            <select
+            <select id={`${formUid}-f2`} name="select_field_2"
               value={poVendorId}
               onChange={(e) => setPoVendorId(e.target.value)}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1479,8 +1480,8 @@ export function ProcurementTab({
             </select>
           </div>
           <div>
-            <label className="block font-semibold mb-1">المشروع</label>
-            <select
+            <label htmlFor={`${formUid}-f3`} className="block font-semibold mb-1">المشروع</label>
+            <select id={`${formUid}-f3`} name="select_field_3"
               value={poProjectId}
               onChange={(e) => {
                 setPoProjectId(e.target.value);
@@ -1497,8 +1498,8 @@ export function ProcurementTab({
           </div>
           {activePoProj?.subProjects && activePoProj.subProjects.length > 0 && (
             <div>
-              <label className="block font-semibold mb-1">القطاع / المشروع الفرعي</label>
-              <select
+              <label htmlFor={`${formUid}-f4`} className="block font-semibold mb-1">القطاع / المشروع الفرعي</label>
+              <select id={`${formUid}-f4`} name="select_field_4"
                 value={poSubProjectId}
                 onChange={(e) => setPoSubProjectId(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1513,8 +1514,8 @@ export function ProcurementTab({
             </div>
           )}
           <div>
-            <label className="block font-semibold mb-1">وصف الصنف / التوريد *</label>
-            <input
+            <label htmlFor={`${formUid}-f5`} className="block font-semibold mb-1">وصف الصنف / التوريد *</label>
+            <input id={`${formUid}-f5`} name="input_field_5"
               value={poDesc}
               onChange={(e) => setPoDesc(e.target.value)}
               placeholder="مثال: أسمدة ومغذيات زراعية"
@@ -1523,8 +1524,8 @@ export function ProcurementTab({
           </div>
           <div className="grid grid-cols-3 gap-2">
             <div>
-              <label className="block font-semibold mb-1">الوحدة</label>
-              <SelectWithOther
+              <label htmlFor={`${formUid}-f6`} className="block font-semibold mb-1">الوحدة</label>
+              <SelectWithOther id={`${formUid}-f6`} name="selectwithother_field_6"
                 value={poUnit}
                 onChange={setPoUnit}
                 options={[
@@ -1547,8 +1548,8 @@ export function ProcurementTab({
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">الكمية</label>
-              <input
+              <label htmlFor={`${formUid}-f7`} className="block font-semibold mb-1">الكمية</label>
+              <input id={`${formUid}-f7`} name="number_field_7"
                 type="number"
                 value={poQty}
                 onChange={(e) => setPoQty(e.target.value)}
@@ -1556,8 +1557,8 @@ export function ProcurementTab({
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">سعر الوحدة</label>
-              <input
+              <label htmlFor={`${formUid}-f8`} className="block font-semibold mb-1">سعر الوحدة</label>
+              <input id={`${formUid}-f8`} name="number_field_8"
                 type="number"
                 value={poUnitPrice}
                 onChange={(e) => setPoUnitPrice(e.target.value)}
@@ -1567,8 +1568,8 @@ export function ProcurementTab({
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block font-semibold mb-1">العملة</label>
-              <select
+              <label htmlFor={`${formUid}-f9`} className="block font-semibold mb-1">العملة</label>
+              <select id={`${formUid}-f9`} name="select_field_9"
                 value={poCurrency}
                 onChange={(e) => setPoCurrency(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1585,7 +1586,7 @@ export function ProcurementTab({
               </div>
             </div>
           </div>
-          <input
+          <input id={`${formUid}-f25`} name="input_field_25" aria-label="ملاحظات أمر الشراء"
             value={poNotes}
             onChange={(e) => setPoNotes(e.target.value)}
             placeholder="ملاحظات أمر الشراء..."
@@ -1608,13 +1609,13 @@ export function ProcurementTab({
       >
         <form onSubmit={handleCreateBill} className="space-y-3 text-xs">
           <div>
-            <label className="block font-semibold mb-1">
+            <label htmlFor={`${formUid}-f10`} className="block font-semibold mb-1">
               التاريخ{" "}
               {editingBillId && !canEditDate && (
                 <span className="text-[10px] text-amber-600">(مقفل حسب الصلاحية)</span>
               )}
             </label>
-            <UasDateInput
+            <UasDateInput id={`${formUid}-f10`} name="uasdateinput_field_10"
               value={billDate}
               onChange={setBillDate}
               disabled={Boolean(editingBillId) && !canEditDate}
@@ -1623,7 +1624,7 @@ export function ProcurementTab({
           </div>
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label className="font-semibold">المورد</label>
+              <label htmlFor={`${formUid}-f11`} className="font-semibold">المورد</label>
               {!editingBillId && (
                 <button
                   type="button"
@@ -1635,7 +1636,7 @@ export function ProcurementTab({
                 </button>
               )}
             </div>
-            <select
+            <select id={`${formUid}-f11`} name="select_field_11"
               value={billVendorId}
               onChange={(e) => setBillVendorId(e.target.value)}
               disabled={Boolean(editingBillId)}
@@ -1649,8 +1650,8 @@ export function ProcurementTab({
             </select>
           </div>
           <div>
-            <label className="block font-semibold mb-1">المشروع</label>
-            <select
+            <label htmlFor={`${formUid}-f12`} className="block font-semibold mb-1">المشروع</label>
+            <select id={`${formUid}-f12`} name="select_field_12"
               value={billProjectId}
               onChange={(e) => {
                 setBillProjectId(e.target.value);
@@ -1667,10 +1668,10 @@ export function ProcurementTab({
           </div>
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label className="block font-semibold">القطاع / المشروع الفرعي (Cost Center)</label>
+              <label htmlFor={`${formUid}-f13`} className="block font-semibold">القطاع / المشروع الفرعي (Cost Center)</label>
               <span className="text-[10px] text-slate-400">اختياري</span>
             </div>
-            <select
+            <select id={`${formUid}-f13`} name="select_field_13"
               value={billSubProjectId}
               onChange={(e) => setBillSubProjectId(e.target.value)}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1684,8 +1685,8 @@ export function ProcurementTab({
             </select>
           </div>
           <div>
-            <label className="block font-semibold mb-1">أمر الشراء المرتبط (اختياري للمطابقة)</label>
-            <select
+            <label htmlFor={`${formUid}-f14`} className="block font-semibold mb-1">أمر الشراء المرتبط (اختياري للمطابقة)</label>
+            <select id={`${formUid}-f14`} name="select_field_14"
               value={billPoId}
               onChange={(e) => setBillPoId(e.target.value)}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1723,8 +1724,8 @@ export function ProcurementTab({
             defaultParentCode="113200"
           />
           <div>
-            <label className="block font-semibold mb-1">إجمالي الفاتورة (YER) *</label>
-            <input
+            <label htmlFor={`${formUid}-f15`} className="block font-semibold mb-1">إجمالي الفاتورة (YER) *</label>
+            <input id={`${formUid}-f15`} name="number_field_15"
               type="number"
               value={billAmount}
               onChange={(e) => setBillAmount(e.target.value)}
@@ -1732,7 +1733,7 @@ export function ProcurementTab({
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2 tabular-nums"
             />
           </div>
-          <CostCenterSelector value={billCostCenterId} onChange={setBillCostCenterId} />
+          <CostCenterSelector id={`${formUid}-f26`} name="costcenterselector_field_26" value={billCostCenterId} onChange={setBillCostCenterId} />
           <SaveDraftButton
             module="PROCUREMENT"
             formType="PURCHASE_BILL"
@@ -1744,7 +1745,7 @@ export function ProcurementTab({
             onToast={onToast}
             className="w-full"
           />
-          <input
+          <input id={`${formUid}-f27`} name="input_field_27" aria-label="ملاحظات / رقم فاتورة المورد"
             value={billNotes}
             onChange={(e) => setBillNotes(e.target.value)}
             placeholder="ملاحظات / رقم فاتورة المورد..."
@@ -1767,13 +1768,13 @@ export function ProcurementTab({
       >
         <form onSubmit={handleCreatePayment} className="space-y-3 text-xs">
           <div>
-            <label className="block font-semibold mb-1">
+            <label htmlFor={`${formUid}-f16`} className="block font-semibold mb-1">
               التاريخ{" "}
               {editingPaymentId && !canEditDate && (
                 <span className="text-[10px] text-amber-600">(مقفل حسب الصلاحية)</span>
               )}
             </label>
-            <UasDateInput
+            <UasDateInput id={`${formUid}-f16`} name="uasdateinput_field_16"
               value={payDate}
               onChange={setPayDate}
               disabled={Boolean(editingPaymentId) && !canEditDate}
@@ -1782,7 +1783,7 @@ export function ProcurementTab({
           </div>
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label className="font-semibold">المورد</label>
+              <label htmlFor={`${formUid}-f17`} className="font-semibold">المورد</label>
               {!editingPaymentId && (
                 <button
                   type="button"
@@ -1794,7 +1795,7 @@ export function ProcurementTab({
                 </button>
               )}
             </div>
-            <select
+            <select id={`${formUid}-f17`} name="select_field_17"
               value={payVendorId}
               onChange={(e) => setPayVendorId(e.target.value)}
               disabled={Boolean(editingPaymentId)}
@@ -1808,8 +1809,8 @@ export function ProcurementTab({
             </select>
           </div>
           <div>
-            <label className="block font-semibold mb-1">الفاتورة (اختياري)</label>
-            <select
+            <label htmlFor={`${formUid}-f18`} className="block font-semibold mb-1">الفاتورة (اختياري)</label>
+            <select id={`${formUid}-f18`} name="select_field_18"
               value={payBillId}
               onChange={(e) => {
                 const bid = e.target.value;
@@ -1835,8 +1836,8 @@ export function ProcurementTab({
             </select>
           </div>
           <div>
-            <label className="block font-semibold mb-1">المشروع المرتبط بالصرف (اختياري)</label>
-            <select
+            <label htmlFor={`${formUid}-f19`} className="block font-semibold mb-1">المشروع المرتبط بالصرف (اختياري)</label>
+            <select id={`${formUid}-f19`} name="select_field_19"
               value={payProjectId}
               onChange={(e) => {
                 setPayProjectId(e.target.value);
@@ -1855,10 +1856,10 @@ export function ProcurementTab({
           {payProjectId && (
             <div>
               <div className="flex items-center justify-between mb-1">
-                <label className="block font-semibold">القطاع / المشروع الفرعي (Cost Center)</label>
+                <label htmlFor={`${formUid}-f20`} className="block font-semibold">القطاع / المشروع الفرعي (Cost Center)</label>
                 <span className="text-[10px] text-slate-400">اختياري</span>
               </div>
-              <select
+              <select id={`${formUid}-f20`} name="select_field_20"
                 value={paySubProjectId}
                 onChange={(e) => setPaySubProjectId(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1873,8 +1874,8 @@ export function ProcurementTab({
             </div>
           )}
           <div>
-            <label className="block font-semibold mb-1">حساب الخزينة / البنك الدافع</label>
-            <select
+            <label htmlFor={`${formUid}-f21`} className="block font-semibold mb-1">حساب الخزينة / البنك الدافع</label>
+            <select id={`${formUid}-f21`} name="select_field_21"
               value={payTreasuryId}
               onChange={(e) => setPayTreasuryId(e.target.value)}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1887,8 +1888,8 @@ export function ProcurementTab({
             </select>
           </div>
           <div>
-            <label className="block font-semibold mb-1">المبلغ المدفوع *</label>
-            <input
+            <label htmlFor={`${formUid}-f22`} className="block font-semibold mb-1">المبلغ المدفوع *</label>
+            <input id={`${formUid}-f22`} name="number_field_22"
               type="number"
               value={payAmount}
               onChange={(e) => setPayAmount(e.target.value)}
@@ -1896,13 +1897,13 @@ export function ProcurementTab({
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2 tabular-nums"
             />
           </div>
-          <input
+          <input id={`${formUid}-f28`} name="input_field_28" aria-label="رقم الحوالة / المرجع البنكي"
             value={payRef}
             onChange={(e) => setPayRef(e.target.value)}
             placeholder="رقم الحوالة / المرجع البنكي"
             className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
           />
-          <CostCenterSelector value={payCostCenterId} onChange={setPayCostCenterId} />
+          <CostCenterSelector id={`${formUid}-f29`} name="costcenterselector_field_29" value={payCostCenterId} onChange={setPayCostCenterId} />
           <SaveDraftButton
             module="PROCUREMENT"
             formType="PAYMENT_VOUCHER"
@@ -1914,7 +1915,7 @@ export function ProcurementTab({
             onToast={onToast}
             className="w-full"
           />
-          <input
+          <input id={`${formUid}-f30`} name="input_field_30" aria-label="البيان"
             value={payNotes}
             onChange={(e) => setPayNotes(e.target.value)}
             placeholder="البيان..."
@@ -1936,22 +1937,22 @@ export function ProcurementTab({
         subtitle="ربط آلي بشجرة الحسابات ضمن ذمم الموردين (2111xx)"
       >
         <form onSubmit={handleCreateVendor} className="space-y-3 text-xs">
-          <input
+          <input id={`${formUid}-f31`} name="input_field_31" aria-label="اسم المورد / الشركة *"
             value={vNameAr}
             onChange={(e) => setVNameAr(e.target.value)}
             required
             placeholder="اسم المورد / الشركة *"
             className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
           />
-          <input
+          <input id={`${formUid}-f32`} name="input_field_32" aria-label="Vendor Name (English - Optional)"
             value={vNameEn}
             onChange={(e) => setVNameEn(e.target.value)}
             placeholder="Vendor Name (English - Optional)"
             className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
           />
           <div>
-            <label className="block font-bold mb-1">رقم هاتف المورد</label>
-            <PhoneContactInput
+            <label htmlFor={`${formUid}-f23`} className="block font-bold mb-1">رقم هاتف المورد</label>
+            <PhoneContactInput id={`${formUid}-f23`} name="phonecontactinput_field_23"
               value={vPhone}
               onChange={setVPhone}
               onContactSelected={(c) => {
@@ -1967,13 +1968,13 @@ export function ProcurementTab({
               inputClassName="flex-1 min-w-0 rounded-xl border border-slate-300 bg-transparent px-3 py-2 font-mono text-right"
             />
           </div>
-          <input
+          <input id={`${formUid}-f33`} name="input_field_33" aria-label="الرقم الضريبي (اختياري)"
             value={vTax}
             onChange={(e) => setVTax(e.target.value)}
             placeholder="الرقم الضريبي (اختياري)"
             className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
           />
-          <CostCenterSelector value={vCostCenterId} onChange={setVCostCenterId} />
+          <CostCenterSelector id={`${formUid}-f34`} name="costcenterselector_field_34" value={vCostCenterId} onChange={setVCostCenterId} />
           <SaveDraftButton
             module="PROCUREMENT"
             formType="VENDOR"

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useId, useCallback, useEffect, useState } from "react";
 import {
   Building2,
   CheckCircle2,
@@ -67,6 +67,7 @@ export function PortalAdminPaymentGateSection({
   onToast,
   onChanged,
 }: PortalAdminPaymentGateSectionProps) {
+  const formUid = useId();
   // Verification Queue State
   const [payments, setPayments] = useState<AdminPaymentReceiptView[]>([]);
   const [paymentsPagination, setPaymentsPagination] = useState<PaymentPaginationMeta>({
@@ -345,8 +346,8 @@ export function PortalAdminPaymentGateSection({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block font-bold mb-1">الفئة *</label>
-                  <select
+                  <label htmlFor={`${formUid}-f1`} className="block font-bold mb-1">الفئة *</label>
+                  <select id={`${formUid}-f1`} name="select_field_1"
                     value={chCategory}
                     onChange={(e) => {
                       const nextCat = e.target.value as "WALLET" | "BANK" | "CASH_DEPOSIT";
@@ -365,8 +366,8 @@ export function PortalAdminPaymentGateSection({
                   </select>
                 </div>
                 <div>
-                  <label className="block font-bold mb-1">المزود الجاهز / النوع</label>
-                  <select
+                  <label htmlFor={`${formUid}-f2`} className="block font-bold mb-1">المزود الجاهز / النوع</label>
+                  <select id={`${formUid}-f2`} name="select_field_2"
                     value={chProviderCode}
                     onChange={(e) => {
                       const code = e.target.value;
@@ -390,8 +391,8 @@ export function PortalAdminPaymentGateSection({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div className="sm:col-span-2">
-                  <label className="block font-bold mb-1">اسم القناة الظاهر للعميل *</label>
-                  <input
+                  <label htmlFor={`${formUid}-f3`} className="block font-bold mb-1">اسم القناة الظاهر للعميل *</label>
+                  <input id={`${formUid}-f3`} name="text_field_3"
                     type="text"
                     required
                     value={chNameAr}
@@ -401,8 +402,8 @@ export function PortalAdminPaymentGateSection({
                   />
                 </div>
                 <div>
-                  <label className="block font-bold mb-1">العملة</label>
-                  <select
+                  <label htmlFor={`${formUid}-f4`} className="block font-bold mb-1">العملة</label>
+                  <select id={`${formUid}-f4`} name="select_field_4"
                     value={chCurrency}
                     onChange={(e) => setChCurrency(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
@@ -416,8 +417,8 @@ export function PortalAdminPaymentGateSection({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block font-bold mb-1">رقم المحفظة / الحساب البنكي *</label>
-                  <input
+                  <label htmlFor={`${formUid}-f5`} className="block font-bold mb-1">رقم المحفظة / الحساب البنكي *</label>
+                  <input id={`${formUid}-f5`} name="text_field_5"
                     type="text"
                     required
                     dir="ltr"
@@ -428,8 +429,8 @@ export function PortalAdminPaymentGateSection({
                   />
                 </div>
                 <div>
-                  <label className="block font-bold mb-1">اسم المستفيد / صاحب الحساب *</label>
-                  <input
+                  <label htmlFor={`${formUid}-f6`} className="block font-bold mb-1">اسم المستفيد / صاحب الحساب *</label>
+                  <input id={`${formUid}-f6`} name="text_field_6"
                     type="text"
                     required
                     value={chBeneficiaryName}
@@ -441,8 +442,8 @@ export function PortalAdminPaymentGateSection({
               </div>
 
               <div>
-                <label className="block font-bold mb-1">حساب الخزينة / البنك المحاسبي المقابل (GL) *</label>
-                <select
+                <label htmlFor={`${formUid}-f7`} className="block font-bold mb-1">حساب الخزينة / البنك المحاسبي المقابل (GL) *</label>
+                <select id={`${formUid}-f7`} name="select_field_7"
                   required
                   value={chTreasuryAccountId}
                   onChange={(e) => setChTreasuryAccountId(e.target.value)}
@@ -458,8 +459,8 @@ export function PortalAdminPaymentGateSection({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block font-bold mb-1">الفرع / IBAN (اختياري)</label>
-                  <input
+                  <label htmlFor={`${formUid}-f8`} className="block font-bold mb-1">الفرع / IBAN (اختياري)</label>
+                  <input id={`${formUid}-f8`} name="text_field_8"
                     type="text"
                     value={chIbanOrBranch}
                     onChange={(e) => setChIbanOrBranch(e.target.value)}
@@ -467,8 +468,8 @@ export function PortalAdminPaymentGateSection({
                   />
                 </div>
                 <div>
-                  <label className="block font-bold mb-1">ترتيب العرض</label>
-                  <input
+                  <label htmlFor={`${formUid}-f9`} className="block font-bold mb-1">ترتيب العرض</label>
+                  <input id={`${formUid}-f9`} name="number_field_9"
                     type="number"
                     min="1"
                     value={chDisplayOrder}
@@ -479,8 +480,8 @@ export function PortalAdminPaymentGateSection({
               </div>
 
               <div>
-                <label className="block font-bold mb-1">تعليمات التحويل للعميل (اختياري)</label>
-                <input
+                <label htmlFor={`${formUid}-f10`} className="block font-bold mb-1">تعليمات التحويل للعميل (اختياري)</label>
+                <input id={`${formUid}-f10`} name="text_field_10"
                   type="text"
                   value={chInstructionsAr}
                   onChange={(e) => setChInstructionsAr(e.target.value)}
@@ -490,7 +491,7 @@ export function PortalAdminPaymentGateSection({
               </div>
 
               <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
-                <input
+                <input id={`${formUid}-f11`} name="checkbox_field_11"
                   type="checkbox"
                   checked={chIsActive}
                   onChange={(e) => setChIsActive(e.target.checked)}
@@ -603,7 +604,7 @@ export function PortalAdminPaymentGateSection({
     <div className="space-y-3 text-xs">
       <div className="p-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <select id={`${formUid}-f12`} name="select_field_12" aria-label="اختيار قيمة"
             value={statusFilter}
             onChange={(e) => {
               setStatusFilter(e.target.value);
@@ -619,7 +620,7 @@ export function PortalAdminPaymentGateSection({
           </select>
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
-            <input
+            <input id={`${formUid}-f13`} name="text_field_13" aria-label="بحث برقم الإشعار، المرجع، أو العميل"
               type="text"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
@@ -645,7 +646,7 @@ export function PortalAdminPaymentGateSection({
         </div>
       ) : (
         <div className="space-y-3">
-          {payments.map((p) => {
+          {payments.map((p, __idx0) => {
             const isActionable =
               p.status === "PENDING_VERIFICATION" || p.status === "RETURNED_FOR_CLARIFICATION";
             return (
@@ -732,7 +733,7 @@ export function PortalAdminPaymentGateSection({
 
                 {isActionable && (
                   <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                    <input
+                    <input id={`${formUid}-f14-${__idx0}`} name={`text_field_14_${__idx0}`} aria-label="ملاحظة الاعتماد أو سبب الإعادة للتوضيح / الرفض"
                       type="text"
                       value={notesByPaymentId[p.id] || ""}
                       onChange={(e) =>

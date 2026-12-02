@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useId, useCallback, useEffect, useState } from "react";
 import { CheckCircle2, FileClock, Play, RefreshCw, Trash2, X } from "lucide-react";
 import {
   DRAFTS_CHANGED_EVENT,
@@ -49,6 +49,7 @@ export function SharedDraftsCenterDrawer({
   onNavigateTab,
   onToast,
 }: SharedDraftsCenterDrawerProps) {
+  const formUid = useId();
   const [drafts, setDrafts] = useState<WorkspaceDraftItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [moduleFilter, setModuleFilter] = useState("ALL");
@@ -72,7 +73,14 @@ export function SharedDraftsCenterDrawer({
   }, [moduleFilter, currentUser.id, currentUser.role]);
 
   useEffect(() => {
-    if (open) void loadDrafts();
+    if (!open) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadDrafts();
+    });
+    return () => {
+      active = false;
+    };
   }, [open, loadDrafts]);
 
   useEffect(() => {
@@ -176,7 +184,7 @@ export function SharedDraftsCenterDrawer({
 
         {/* Filters */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-          <select
+          <select id={`${formUid}-f1`} name="select_field_1" aria-label="اختيار قيمة"
             value={moduleFilter}
             onChange={(e) => setModuleFilter(e.target.value)}
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-2 font-bold"
@@ -187,7 +195,7 @@ export function SharedDraftsCenterDrawer({
               </option>
             ))}
           </select>
-          <select
+          <select id={`${formUid}-f2`} name="select_field_2" aria-label="اختيار قيمة"
             value={creatorFilter}
             onChange={(e) => setCreatorFilter(e.target.value)}
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-2 font-bold"

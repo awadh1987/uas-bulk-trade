@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useId, useCallback, useEffect, useMemo, useState } from "react";
 import { CostCenterSelector } from "@/components/CostCenterSelector";
 import { FiscalYearClosingModal } from "@/components/FiscalYearClosingModal";
 import {
@@ -101,6 +101,7 @@ export function GeneralLedgerTab({
   canEditDate = false,
   onToast,
 }: GeneralLedgerTabProps) {
+  const formUid = useId();
   const [entries, setEntries] = useState<JournalEntryRecord[]>([]);
   const [postingAccounts, setPostingAccounts] = useState<AccountOption[]>([]);
   const [summary, setSummary] = useState({ count: 0, totalDebitBase: 0, totalCreditBase: 0, isLedgerBalanced: true });
@@ -554,13 +555,13 @@ export function GeneralLedgerTab({
           >
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
               <div>
-                <label className="block font-semibold mb-1">
+                <label htmlFor={`${formUid}-f1`} className="block font-semibold mb-1">
                   التاريخ{" "}
                   {editingEntryId && !canEditDate && (
                     <span className="text-[10px] text-amber-600">(مقفل حسب الصلاحية)</span>
                   )}
                 </label>
-                <UasDateInput
+                <UasDateInput id={`${formUid}-f1`} name="uasdateinput_field_1"
                   value={date}
                   onChange={setDate}
                   disabled={Boolean(editingEntryId) && !canEditDate}
@@ -568,8 +569,8 @@ export function GeneralLedgerTab({
                 />
               </div>
               <div>
-                <label className="block font-semibold mb-1">المرجع (Reference)</label>
-                <input
+                <label htmlFor={`${formUid}-f2`} className="block font-semibold mb-1">المرجع (Reference)</label>
+                <input id={`${formUid}-f2`} name="text_field_2"
                   type="text"
                   value={reference}
                   onChange={(e) => setReference(e.target.value)}
@@ -578,8 +579,8 @@ export function GeneralLedgerTab({
                 />
               </div>
               <div>
-                <label className="block font-semibold mb-1">المشروع العام للقيد</label>
-                <select
+                <label htmlFor={`${formUid}-f3`} className="block font-semibold mb-1">المشروع العام للقيد</label>
+                <select id={`${formUid}-f3`} name="select_field_3"
                   value={headerProjectId}
                   onChange={(e) => {
                     const pid = e.target.value;
@@ -600,8 +601,8 @@ export function GeneralLedgerTab({
                 </select>
               </div>
               <div>
-                <label className="block font-semibold mb-1">القطاع الفرعي العام للقيد</label>
-                <select
+                <label htmlFor={`${formUid}-f4`} className="block font-semibold mb-1">القطاع الفرعي العام للقيد</label>
+                <select id={`${formUid}-f4`} name="select_field_4"
                   value={headerSubProjectId}
                   onChange={(e) => {
                     const spid = e.target.value;
@@ -621,8 +622,8 @@ export function GeneralLedgerTab({
                 </select>
               </div>
               <div className="sm:col-span-4">
-                <label className="block font-semibold mb-1">البيان المحاسبي العام *</label>
-                <input
+                <label htmlFor={`${formUid}-f5`} className="block font-semibold mb-1">البيان المحاسبي العام *</label>
+                <input id={`${formUid}-f5`} name="text_field_5"
                   type="text"
                   value={narrationAr}
                   onChange={(e) => setNarrationAr(e.target.value)}
@@ -634,7 +635,7 @@ export function GeneralLedgerTab({
             </div>
 
             <div className="max-w-md">
-              <CostCenterSelector value={costCenterId} onChange={setCostCenterId} label="مركز التكلفة الافتراضي للقيد / Entry Cost Center" />
+              <CostCenterSelector id={`${formUid}-f6`} name="costcenterselector_field_6" value={costCenterId} onChange={setCostCenterId} label="مركز التكلفة الافتراضي للقيد / Entry Cost Center" />
             </div>
 
             <div className="space-y-2 overflow-x-auto">
@@ -655,7 +656,7 @@ export function GeneralLedgerTab({
                   {draftLines.map((line, idx) => (
                     <tr key={idx}>
                       <td className="py-2 pl-2">
-                        <select
+                        <select id={`${formUid}-f7-${idx}`} name={`select_field_7_${idx}`} aria-label="اختيار قيمة"
                           value={line.accountId}
                           onChange={(e) =>
                             setDraftLines((prev) =>
@@ -672,7 +673,7 @@ export function GeneralLedgerTab({
                         </select>
                       </td>
                       <td className="py-2 pl-2">
-                        <select
+                        <select id={`${formUid}-f8-${idx}`} name={`select_field_8_${idx}`} aria-label="اختيار قيمة"
                           value={line.projectId}
                           onChange={(e) =>
                             setDraftLines((prev) =>
@@ -690,7 +691,7 @@ export function GeneralLedgerTab({
                         </select>
                       </td>
                       <td className="py-2 pl-2">
-                        <select
+                        <select id={`${formUid}-f9-${idx}`} name={`select_field_9_${idx}`} aria-label="اختيار قيمة"
                           value={line.subProjectId || ""}
                           onChange={(e) =>
                             setDraftLines((prev) =>
@@ -708,7 +709,7 @@ export function GeneralLedgerTab({
                         </select>
                       </td>
                       <td className="py-2 pl-2">
-                        <select
+                        <select id={`${formUid}-f10-${idx}`} name={`select_field_10_${idx}`} aria-label="اختيار قيمة"
                           value={line.currency}
                           onChange={(e) =>
                             setDraftLines((prev) =>
@@ -723,7 +724,7 @@ export function GeneralLedgerTab({
                         </select>
                       </td>
                       <td className="py-2 pl-2">
-                        <input
+                        <input id={`${formUid}-f11-${idx}`} name={`number_field_11_${idx}`} aria-label="إدخال قيمة رقمية"
                           type="number"
                           min={0}
                           step="any"
@@ -739,7 +740,7 @@ export function GeneralLedgerTab({
                         />
                       </td>
                       <td className="py-2 pl-2">
-                        <input
+                        <input id={`${formUid}-f12-${idx}`} name={`number_field_12_${idx}`} aria-label="إدخال قيمة رقمية"
                           type="number"
                           min={0}
                           step="any"
@@ -755,7 +756,7 @@ export function GeneralLedgerTab({
                         />
                       </td>
                       <td className="py-2 pl-2">
-                        <input
+                        <input id={`${formUid}-f13-${idx}`} name={`text_field_13_${idx}`} aria-label="بيان السطر"
                           type="text"
                           value={line.memo}
                           onChange={(e) =>
@@ -814,7 +815,7 @@ export function GeneralLedgerTab({
                   <Plus className="w-3.5 h-3.5" />
                   <span>+ حساب جديد بالدليل</span>
                 </button>
-                <input
+                <input id={`${formUid}-f14`} name="text_field_14" aria-label="اسم ملف المرفق (اختياري، مثال: invoice.pdf)"
                   type="text"
                   value={attachmentName}
                   onChange={(e) => setAttachmentName(e.target.value)}
@@ -904,14 +905,14 @@ export function GeneralLedgerTab({
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
-            <input
+            <input id={`${formUid}-f15`} name="input_field_15" aria-label="بحث برقم القيد، المرجع، البيان"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="بحث برقم القيد، المرجع، البيان..."
               className="w-full rounded-xl border border-slate-300 bg-transparent pr-8 pl-3 py-2"
             />
           </div>
-          <select
+          <select id={`${formUid}-f16`} name="select_field_16" aria-label="اختيار قيمة"
             value={filterAccountId}
             onChange={(e) => setFilterAccountId(e.target.value)}
             className="rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -923,13 +924,13 @@ export function GeneralLedgerTab({
               </option>
             ))}
           </select>
-          <UasDateInput
+          <UasDateInput id={`${formUid}-f17`} name="uasdateinput_field_17"
             value={filterFrom}
             onChange={setFilterFrom}
             placeholder="من: يوم / شهر / سنة"
             ariaLabel="من تاريخ"
           />
-          <UasDateInput
+          <UasDateInput id={`${formUid}-f18`} name="uasdateinput_field_18"
             value={filterTo}
             onChange={setFilterTo}
             placeholder="إلى: يوم / شهر / سنة"

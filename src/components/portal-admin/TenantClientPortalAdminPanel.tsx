@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useId, useCallback, useEffect, useState } from "react";
 import {
   Archive,
   Check,
@@ -194,6 +194,7 @@ export function TenantClientPortalAdminPanel({
   onRefreshState,
   onToast,
 }: TenantClientPortalAdminPanelProps) {
+  const formUid = useId();
   const [section, setSection] = useState<
     "registrations" | "requests" | "catalog" | "payments" | "payment_channels" | "whatsapp" | "accounts" | "settings"
   >(initialSection);
@@ -865,7 +866,7 @@ export function TenantClientPortalAdminPanel({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   {canStaffArchiveHide && (
-                    <input
+                    <input id={`${formUid}-req-${r.id}-f11`} name={`checkbox_field_11_${r.id}`}
                       type="checkbox"
                       aria-label={`تحديد الطلب ${r.requestNumber}`}
                       checked={Boolean(selectedStaffReqIds[r.id])}
@@ -1083,8 +1084,8 @@ export function TenantClientPortalAdminPanel({
               {!isLockedTerminal && (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/40">
                   <div>
-                    <label className="block font-bold mb-1">تعديل الاستلام من:</label>
-                    <select
+                    <label htmlFor={`${formUid}-req-${r.id}-f1`} className="block font-bold mb-1">تعديل الاستلام من:</label>
+                    <select id={`${formUid}-req-${r.id}-f1`} name={`select_field_1_${r.id}`}
                       value={currentPickupChoice}
                       onChange={(e) =>
                         setReqPickupLocationEdits((prev) => ({ ...prev, [r.id]: e.target.value }))
@@ -1101,7 +1102,7 @@ export function TenantClientPortalAdminPanel({
                       <option value="__OTHER__">أخرى / موقع مخصص</option>
                     </select>
                     {currentPickupChoice === "__OTHER__" && (
-                      <input
+                      <input id={`${formUid}-req-${r.id}-f12`} name={`text_field_12_${r.id}`} aria-label="اكتب موقع الاستلام"
                         type="text"
                         value={
                           reqCustomPickupEdits[r.id] !== undefined
@@ -1117,8 +1118,8 @@ export function TenantClientPortalAdminPanel({
                     )}
                   </div>
                   <div>
-                    <label className="block font-bold mb-1">تعديل ملاحظات الاستلام</label>
-                    <input
+                    <label htmlFor={`${formUid}-req-${r.id}-f2`} className="block font-bold mb-1">تعديل ملاحظات الاستلام</label>
+                    <input id={`${formUid}-req-${r.id}-f2`} name={`text_field_2_${r.id}`}
                       type="text"
                       value={
                         reqPickupNotesEdits[r.id] !== undefined
@@ -1133,8 +1134,8 @@ export function TenantClientPortalAdminPanel({
                     />
                   </div>
                   <div>
-                    <label className="block font-bold mb-1">ملاحظات المراجع للعميل (عند الإعادة)</label>
-                    <input
+                    <label htmlFor={`${formUid}-req-${r.id}-f3`} className="block font-bold mb-1">ملاحظات المراجع للعميل (عند الإعادة)</label>
+                    <input id={`${formUid}-req-${r.id}-f3`} name={`text_field_3_${r.id}`}
                       type="text"
                       data-testid={`staff-reviewer-remarks-${r.id}`}
                       value={
@@ -1150,11 +1151,11 @@ export function TenantClientPortalAdminPanel({
                     />
                   </div>
                   <div className="sm:col-span-2" data-testid={`staff-return-permissions-${r.id}`}>
-                    <label className="block font-bold mb-1">صلاحيات تعديل الطلب عند الإعادة للعميل</label>
+                    <div className="block font-bold mb-1">صلاحيات تعديل الطلب عند الإعادة للعميل</div>
                     <div className="flex flex-wrap gap-x-4 gap-y-1">
-                      {(Object.keys(RETURN_EDIT_PERMISSION_LABELS_AR) as Array<keyof ReturnEditPermissions>).map((key) => (
+                      {(Object.keys(RETURN_EDIT_PERMISSION_LABELS_AR) as Array<keyof ReturnEditPermissions>).map((key, __idx0) => (
                         <label key={key} className="inline-flex items-center gap-1.5 font-semibold">
-                          <input
+                          <input id={`${formUid}-req-${r.id}-f13-${__idx0}`} name={`checkbox_field_13_${r.id}_${__idx0}`}
                             type="checkbox"
                             checked={(reqReturnPerms[r.id]?.[key] ?? DEFAULT_RETURN_EDIT_PERMISSIONS[key]) === true}
                             onChange={(e) =>
@@ -1187,7 +1188,7 @@ export function TenantClientPortalAdminPanel({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-                    {liveLines.map(({ line: l, total }) => {
+                    {liveLines.map(({ line: l, total }, __idx0) => {
                       const reqSector = (r.sectorType || "").toUpperCase() === "HARVEST" ? "HARVEST" : "COMMERCIAL";
                       const unitVal = lineUnitEdits[l.id] || l.unitCode || (reqSector === "HARVEST" ? "QAT_BUNCH" : "CARTON");
                       return (
@@ -1196,7 +1197,7 @@ export function TenantClientPortalAdminPanel({
                             {isLockedTerminal ? (
                               l.itemTitle
                             ) : (
-                              <input
+                              <input id={`${formUid}-req-${r.id}-f14-${__idx0}`} name={`text_field_14_${r.id}_${__idx0}`} aria-label="اسم الصنف"
                                 type="text"
                                 value={lineTitleEdits[l.id] ?? l.itemTitle}
                                 onChange={(e) =>
@@ -1212,7 +1213,7 @@ export function TenantClientPortalAdminPanel({
                               l.displayUnitLabel
                             ) : (
                               <>
-                                <select
+                                <select id={`${formUid}-req-${r.id}-f15-${__idx0}`} name={`select_field_15_${r.id}_${__idx0}`} aria-label="اختيار قيمة"
                                   value={unitVal}
                                   onChange={(e) =>
                                     setLineUnitEdits((prev) => ({ ...prev, [l.id]: e.target.value }))
@@ -1229,7 +1230,7 @@ export function TenantClientPortalAdminPanel({
                                   ))}
                                 </select>
                                 {unitVal === "OTHER" && (
-                                  <input
+                                  <input id={`${formUid}-req-${r.id}-f16-${__idx0}`} name={`text_field_16_${r.id}_${__idx0}`} aria-label="اخرى:"
                                     type="text"
                                     value={lineCustomUnitEdits[l.id] ?? (l.customUnitLabel || "")}
                                     onChange={(e) =>
@@ -1247,7 +1248,7 @@ export function TenantClientPortalAdminPanel({
                           </td>
                           <td className="p-2 font-mono">{fmtNum(l.requestedQty)}</td>
                           <td className="p-2">
-                            <input
+                            <input id={`${formUid}-req-${r.id}-f17-${__idx0}`} name={`number_field_17_${r.id}_${__idx0}`} aria-label="إدخال قيمة رقمية"
                               type="number"
                               step="any"
                               disabled={isLockedTerminal}
@@ -1259,7 +1260,7 @@ export function TenantClientPortalAdminPanel({
                             />
                           </td>
                           <td className="p-2">
-                            <input
+                            <input id={`${formUid}-req-${r.id}-f18-${__idx0}`} name={`number_field_18_${r.id}_${__idx0}`} aria-label="إدخال قيمة رقمية"
                               type="number"
                               step="any"
                               disabled={isLockedTerminal}
@@ -1305,7 +1306,7 @@ export function TenantClientPortalAdminPanel({
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <select
+                      <select id={`${formUid}-req-${r.id}-f19`} name={`select_field_19_${r.id}`} aria-label="اختيار قيمة"
                         value={reqProjectChoice[r.id] || projects[0]?.id || ""}
                         onChange={(e) =>
                           setReqProjectChoice((prev) => ({ ...prev, [r.id]: e.target.value }))
@@ -1318,7 +1319,7 @@ export function TenantClientPortalAdminPanel({
                           </option>
                         ))}
                       </select>
-                      <select
+                      <select id={`${formUid}-req-${r.id}-f20`} name={`select_field_20_${r.id}`} aria-label="اختيار قيمة"
                         value={reqTreasuryChoice[r.id] || treasuries[0]?.id || ""}
                         onChange={(e) =>
                           setReqTreasuryChoice((prev) => ({ ...prev, [r.id]: e.target.value }))
@@ -1331,7 +1332,7 @@ export function TenantClientPortalAdminPanel({
                           </option>
                         ))}
                       </select>
-                      <input
+                      <input id={`${formUid}-req-${r.id}-f21`} name={`number_field_21_${r.id}`} aria-label="دائن / مدفوع الآن"
                         type="number"
                         step="any"
                         min="0"
@@ -1343,7 +1344,7 @@ export function TenantClientPortalAdminPanel({
                         className="w-36 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1 font-mono"
                       />
                       <label className="inline-flex items-center gap-1 cursor-pointer">
-                        <input
+                        <input id={`${formUid}-req-${r.id}-f22`} name={`checkbox_field_22_${r.id}`}
                           type="checkbox"
                           checked={reqReserveFlag[r.id] ?? r.reserveStock}
                           onChange={(e) =>
@@ -1429,7 +1430,7 @@ export function TenantClientPortalAdminPanel({
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
-                  <input
+                  <input id={`${formUid}-f23`} name="text_field_23" aria-label="بحث برقم الطلب أو اسم العميل"
                     type="text"
                     value={requestsSearchInput}
                     onChange={(e) => setRequestsSearchInput(e.target.value)}
@@ -1437,7 +1438,7 @@ export function TenantClientPortalAdminPanel({
                     className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pr-8 pl-3 py-1.5"
                   />
                 </div>
-                <select
+                <select id={`${formUid}-f24`} name="staff-dir-client-filter" aria-label="اختيار قيمة"
                   data-testid="staff-dir-client-filter"
                   value={selectedClientDir}
                   onChange={(e) => setSelectedClientDir(e.target.value)}
@@ -1450,7 +1451,7 @@ export function TenantClientPortalAdminPanel({
                     </option>
                   ))}
                 </select>
-                <select
+                <select id={`${formUid}-f25`} name="staff-dir-month-filter" aria-label="اختيار قيمة"
                   data-testid="staff-dir-month-filter"
                   value={selectedMonthDir}
                   onChange={(e) => setSelectedMonthDir(e.target.value)}
@@ -1463,7 +1464,7 @@ export function TenantClientPortalAdminPanel({
                     </option>
                   ))}
                 </select>
-                <select
+                <select id={`${formUid}-f26`} name="select_field_26" aria-label="اختيار قيمة"
                   value={sectorFilter}
                   onChange={(e) =>
                     setSectorFilter(e.target.value as "ALL" | "HARVEST" | "COMMERCIAL")
@@ -1637,7 +1638,7 @@ export function TenantClientPortalAdminPanel({
           <div className="p-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 flex flex-wrap items-center justify-between gap-2">
             <div className="relative flex-1 min-w-[220px] max-w-md">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
-              <input
+              <input id={`${formUid}-f27`} name="text_field_27" aria-label="بحث باسم العميل، الجوال، البريد، أو الاسم التجاري"
                 type="text"
                 value={clientsSearchInput}
                 onChange={(e) => setClientsSearchInput(e.target.value)}
@@ -1708,7 +1709,7 @@ export function TenantClientPortalAdminPanel({
               لا توجد طلبات تسجيل عملاء عبر البوابة حالياً.
             </div>
           ) : (
-            visibleClients.map((c) => (
+            visibleClients.map((c, __idx0) => (
               <div
                 key={c.id}
                 className="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3"
@@ -1772,7 +1773,7 @@ export function TenantClientPortalAdminPanel({
 
                   {c.status === "PENDING_APPROVAL" && (
                     <div className="flex flex-wrap items-center gap-2">
-                      <select
+                      <select id={`${formUid}-f28-${__idx0}`} name={`select_field_28_${__idx0}`} aria-label="اختيار قيمة"
                         value={linkCustEdits[c.id] || ""}
                         onChange={(e) =>
                           setLinkCustEdits((prev) => ({ ...prev, [c.id]: e.target.value }))
@@ -1786,7 +1787,7 @@ export function TenantClientPortalAdminPanel({
                           </option>
                         ))}
                       </select>
-                      <input
+                      <input id={`${formUid}-f29-${__idx0}`} name={`number_field_29_${__idx0}`} aria-label="الحد الائتماني"
                         type="number"
                         min="0"
                         placeholder="الحد الائتماني"
@@ -1874,7 +1875,7 @@ export function TenantClientPortalAdminPanel({
       {section === "whatsapp" && (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <select
+            <select id={`${formUid}-f30`} name="select_field_30" aria-label="اختيار قيمة"
               value={waStatusFilter}
               onChange={(e) => setWaStatusFilter(e.target.value)}
               className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 font-bold"
@@ -1892,7 +1893,7 @@ export function TenantClientPortalAdminPanel({
               لا توجد رسائل في قائمة اعتماد وإرسال الإشعارات ضمن هذا الفلتر.
             </div>
           ) : (
-            visibleWaDrafts.map((d) => {
+            visibleWaDrafts.map((d, __idx0) => {
               const currentText =
                 waEdits[d.id] !== undefined ? waEdits[d.id] : d.finalMessageText;
               const canAct = d.status === "PENDING_APPROVAL" || d.status === "FAILED";
@@ -1933,7 +1934,7 @@ export function TenantClientPortalAdminPanel({
                     )}
                   </div>
 
-                  <textarea
+                  <textarea id={`${formUid}-f31-${__idx0}`} name={`textarea_field_31_${__idx0}`} aria-label="إدخال نص"
                     rows={4}
                     disabled={!canAct}
                     value={currentText}
@@ -1999,8 +2000,8 @@ export function TenantClientPortalAdminPanel({
             >
               <h4 className="font-black text-sm">إعدادات نماذج بوابة العملاء</h4>
               <div>
-                <label className="block font-bold mb-1">سياسة اعتماد العملاء الجدد</label>
-                <select
+                <label htmlFor={`${formUid}-f4`} className="block font-bold mb-1">سياسة اعتماد العملاء الجدد</label>
+                <select id={`${formUid}-f4`} name="select_field_4"
                   value={formCfg.approvalPolicy}
                   onChange={(e) =>
                     setFormCfg({
@@ -2015,8 +2016,8 @@ export function TenantClientPortalAdminPanel({
                 </select>
               </div>
               <div>
-                <label className="block font-bold mb-1">عنوان نموذج الطلب</label>
-                <input
+                <label htmlFor={`${formUid}-f5`} className="block font-bold mb-1">عنوان نموذج الطلب</label>
+                <input id={`${formUid}-f5`} name="text_field_5"
                   type="text"
                   value={formCfg.requestHeadingAr}
                   onChange={(e) => setFormCfg({ ...formCfg, requestHeadingAr: e.target.value })}
@@ -2024,7 +2025,7 @@ export function TenantClientPortalAdminPanel({
                 />
               </div>
               <label className="inline-flex items-center gap-2 cursor-pointer font-bold">
-                <input
+                <input id={`${formUid}-f32`} name="checkbox_field_32"
                   type="checkbox"
                   checked={formCfg.allowCustomPickup}
                   onChange={(e) => setFormCfg({ ...formCfg, allowCustomPickup: e.target.checked })}
@@ -2032,7 +2033,7 @@ export function TenantClientPortalAdminPanel({
                 <span>السماح بإدخال موقع استلام مخصص (أخرى)</span>
               </label>
               <label className="inline-flex items-center gap-2 cursor-pointer font-bold">
-                <input
+                <input id={`${formUid}-f33`} name="checkbox_field_33"
                   type="checkbox"
                   checked={formCfg.allowUnlistedItems}
                   onChange={(e) => setFormCfg({ ...formCfg, allowUnlistedItems: e.target.checked })}
@@ -2048,7 +2049,7 @@ export function TenantClientPortalAdminPanel({
                       className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-700 px-2.5 py-1.5"
                     >
                       <span className="font-bold truncate">{u.labelAr}</span>
-                      <input
+                      <input id={`${formUid}-f34-${idx}`} name={`number_field_34_${idx}`} aria-label="السعر الافتراضي"
                         type="number"
                         step="any"
                         min="0"
@@ -2075,7 +2076,7 @@ export function TenantClientPortalAdminPanel({
                 <div className="font-black text-slate-800 dark:text-slate-100">
                   تخصيص نماذج القطاعات (القطاع التجاري / القطاع الزراعي)
                 </div>
-                {(["COMMERCIAL", "HARVEST"] as const).map((secKey) => {
+                {(["COMMERCIAL", "HARVEST"] as const).map((secKey, __idx0) => {
                   const secLabel = secKey === "HARVEST" ? "القطاع الزراعي" : "القطاع التجاري";
                   const currentSec = formCfg.sectorForms?.[secKey] || {
                     headingAr: secKey === "HARVEST" ? "طلب بضاعة جديدة" : "طلب تجاري (جملة / تجزئة)",
@@ -2117,7 +2118,7 @@ export function TenantClientPortalAdminPanel({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-black text-xs">{secLabel}</span>
                         <label className="inline-flex items-center gap-1.5 text-[11px] font-bold cursor-pointer">
-                          <input
+                          <input id={`${formUid}-f35-${__idx0}`} name={`checkbox_field_35_${__idx0}`}
                             type="checkbox"
                             checked={currentSec.allowUnlistedItems !== false}
                             onChange={(e) => updateSec({ allowUnlistedItems: e.target.checked })}
@@ -2126,14 +2127,14 @@ export function TenantClientPortalAdminPanel({
                         </label>
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <input
+                        <input id={`${formUid}-f36-${__idx0}`} name={`text_field_36_${__idx0}`} aria-label={`عنوان نموذج ${secLabel}`}
                           type="text"
                           value={currentSec.headingAr}
                           onChange={(e) => updateSec({ headingAr: e.target.value })}
                           placeholder={`عنوان نموذج ${secLabel}`}
                           className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
                         />
-                        <input
+                        <input id={`${formUid}-f37-${__idx0}`} name={`text_field_37_${__idx0}`} aria-label={`وصف مختصر لنموذج ${secLabel}`}
                           type="text"
                           value={currentSec.subtitleAr}
                           onChange={(e) => updateSec({ subtitleAr: e.target.value })}
@@ -2168,7 +2169,7 @@ export function TenantClientPortalAdminPanel({
                         </div>
                         {currentSec.customFields.map((cf, cfIdx) => (
                           <div key={cf.key} className="grid grid-cols-1 sm:grid-cols-4 gap-1.5 items-center">
-                            <input
+                            <input id={`${formUid}-f38-${__idx0}-${cfIdx}`} name={`text_field_38_${__idx0}_${cfIdx}`} aria-label="اسم الحقل بالعربية"
                               type="text"
                               value={cf.labelAr}
                               onChange={(e) => {
@@ -2180,7 +2181,7 @@ export function TenantClientPortalAdminPanel({
                               placeholder="اسم الحقل بالعربية"
                               className="sm:col-span-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] font-bold"
                             />
-                            <select
+                            <select id={`${formUid}-f39-${__idx0}-${cfIdx}`} name={`select_field_39_${__idx0}_${cfIdx}`} aria-label="اختيار قيمة"
                               value={cf.type || "text"}
                               onChange={(e) => {
                                 const nextType: "text" | "number" | "select" =
@@ -2202,7 +2203,7 @@ export function TenantClientPortalAdminPanel({
                             </select>
                             <div className="flex items-center justify-between gap-2">
                               <label className="inline-flex items-center gap-1 text-[10px] font-bold">
-                                <input
+                                <input id={`${formUid}-f40-${__idx0}-${cfIdx}`} name={`checkbox_field_40_${__idx0}_${cfIdx}`}
                                   type="checkbox"
                                   checked={Boolean(cf.required)}
                                   onChange={(e) => {
@@ -2227,7 +2228,7 @@ export function TenantClientPortalAdminPanel({
                               </button>
                             </div>
                             {cf.type === "select" && (
-                              <input
+                              <input id={`${formUid}-f41-${__idx0}-${cfIdx}`} name={`text_field_41_${__idx0}_${cfIdx}`} aria-label="خيارات القائمة مفصولة بفاصلة (مثال: عاجل، عادي)"
                                 type="text"
                                 value={(cf.options || []).join("، ")}
                                 onChange={(e) => {
@@ -2293,8 +2294,8 @@ export function TenantClientPortalAdminPanel({
             >
               <h4 className="font-black text-sm">إعدادات بوابة الإشعارات المعزولة للمنشأة</h4>
               <div>
-                <label className="block font-bold mb-1">قناة الإرسال</label>
-                <select
+                <label htmlFor={`${formUid}-f6`} className="block font-bold mb-1">قناة الإرسال</label>
+                <select id={`${formUid}-f6`} name="select_field_6"
                   value={waSettings.provider}
                   onChange={(e) =>
                     setWaSettings({
@@ -2312,8 +2313,8 @@ export function TenantClientPortalAdminPanel({
               {waSettings.provider !== "WHATSAPP_WEB_LINK" && (
                 <>
                   <div>
-                    <label className="block font-bold mb-1">رابط البوابة / Webhook URL</label>
-                    <input
+                    <label htmlFor={`${formUid}-f7`} className="block font-bold mb-1">رابط البوابة / Webhook URL</label>
+                    <input id={`${formUid}-f7`} name="url_field_7"
                       type="url"
                       dir="ltr"
                       value={waSettings.gatewayUrl}
@@ -2322,10 +2323,10 @@ export function TenantClientPortalAdminPanel({
                     />
                   </div>
                   <div>
-                    <label className="block font-bold mb-1">
+                    <label htmlFor={`${formUid}-f8`} className="block font-bold mb-1">
                       مفتاح API {waSettings.hasApiToken ? `(محفوظ: ${waSettings.maskedApiToken})` : ""}
                     </label>
-                    <input
+                    <input id={`${formUid}-f8`} name="password_field_8"
                       type="password"
                       dir="ltr"
                       value={waApiTokenInput}
@@ -2338,8 +2339,8 @@ export function TenantClientPortalAdminPanel({
               )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
-                  <label className="block font-bold mb-1">رقم المرسل</label>
-                  <PhoneContactInput
+                  <label htmlFor={`${formUid}-f9`} className="block font-bold mb-1">رقم المرسل</label>
+                  <PhoneContactInput id={`${formUid}-f9`} name="phonecontactinput_field_9"
                     format="whatsapp_digits"
                     value={waSettings.senderPhone}
                     onChange={(val) => setWaSettings({ ...waSettings, senderPhone: val })}
@@ -2354,8 +2355,8 @@ export function TenantClientPortalAdminPanel({
                   />
                 </div>
                 <div>
-                  <label className="block font-bold mb-1">رمز الدولة الافتراضي</label>
-                  <input
+                  <label htmlFor={`${formUid}-f10`} className="block font-bold mb-1">رمز الدولة الافتراضي</label>
+                  <input id={`${formUid}-f10`} name="text_field_10"
                     type="text"
                     dir="ltr"
                     value={waSettings.defaultCountryCode}

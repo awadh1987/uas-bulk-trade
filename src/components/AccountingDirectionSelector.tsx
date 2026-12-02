@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useState } from "react";
 import { ChevronRight, FolderTree, PlusCircle, Search, Sparkles } from "lucide-react";
 
 export interface CustomAccountPayload {
@@ -45,6 +45,7 @@ interface AccountingDirectionSelectorProps {
   required?: boolean;
   disabled?: boolean;
   className?: string;
+  id?: string;
 }
 
 export function AccountingDirectionSelector({
@@ -57,7 +58,10 @@ export function AccountingDirectionSelector({
   required = false,
   disabled = false,
   className = "",
+  id,
 }: AccountingDirectionSelectorProps) {
+  const reactId = useId();
+  const baseId = id || `acc-dir-${reactId}`;
   const [accounts, setAccounts] = useState<AccountOptionNode[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -252,9 +256,9 @@ export function AccountingDirectionSelector({
     <div className={`space-y-1.5 ${className}`}>
       {label && (
         <div className="flex items-center justify-between text-xs">
-          <label className="font-bold text-slate-700 dark:text-slate-300">
+          <span id={`${baseId}-label`} className="font-bold text-slate-700 dark:text-slate-300">
             {label} {required && <span className="text-rose-500">*</span>}
-          </label>
+          </span>
           <button
             type="button"
             disabled={disabled}
@@ -286,6 +290,7 @@ export function AccountingDirectionSelector({
           <button
             type="button"
             disabled={disabled || loading}
+            aria-labelledby={label ? `${baseId}-label` : undefined}
             onClick={() => setIsOpen((prev) => !prev)}
             className="w-full text-right rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs transition flex items-center justify-between hover:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 disabled:opacity-60"
           >
@@ -323,11 +328,14 @@ export function AccountingDirectionSelector({
               <div className="relative shrink-0">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
                 <input
+                  id={`${baseId}-search`}
+                  name="accountDirectionSearch"
                   type="text"
                   autoFocus
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="ابحث بالرمز أو اسم الحساب أو المجموعة..."
+                  aria-label="ابحث بالرمز أو اسم الحساب أو المجموعة"
                   className="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 pr-8 pl-3 py-1.5 text-xs focus:outline-none"
                 />
               </div>
@@ -422,19 +430,23 @@ export function AccountingDirectionSelector({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
-              <label className="block text-[11px] font-bold mb-1">اسم الحساب المخصص بالعربية *</label>
+              <label htmlFor={`${baseId}-custom-name-ar`} className="block text-[11px] font-bold mb-1">اسم الحساب المخصص بالعربية *</label>
               <input
+                id={`${baseId}-custom-name-ar`}
+                name="customAccountNameAr"
                 type="text"
                 required
                 value={customNameAr}
                 onChange={(e) => handleCustomFieldChange({ nameAr: e.target.value })}
-                placeholder="مثال: مصروف وقود مولدات إضافي / سماد عضوي مركب"
+                placeholder="مثال: مصروف شحن ونقل بضائع / مصروف وقود مولدات إضافي"
                 className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs"
               />
             </div>
             <div>
-              <label className="block text-[11px] font-bold mb-1">الاسم بالإنجليزية (اختياري)</label>
+              <label htmlFor={`${baseId}-custom-name-en`} className="block text-[11px] font-bold mb-1">الاسم بالإنجليزية (اختياري)</label>
               <input
+                id={`${baseId}-custom-name-en`}
+                name="customAccountNameEn"
                 type="text"
                 value={customNameEn}
                 onChange={(e) => handleCustomFieldChange({ nameEn: e.target.value })}
@@ -446,10 +458,12 @@ export function AccountingDirectionSelector({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <div className="sm:col-span-2">
-              <label className="block text-[11px] font-bold mb-1">
+              <label htmlFor={`${baseId}-custom-parent`} className="block text-[11px] font-bold mb-1">
                 الحساب الأب (المجموعة من الجيل 1 إلى 5) *
               </label>
               <select
+                id={`${baseId}-custom-parent`}
+                name="customAccountParentCode"
                 value={effectiveParentCode}
                 onChange={(e) => handleCustomFieldChange({ parentCode: e.target.value })}
                 className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold"
@@ -462,8 +476,10 @@ export function AccountingDirectionSelector({
               </select>
             </div>
             <div>
-              <label className="block text-[11px] font-bold mb-1">الرمز المقترح (آلي)</label>
+              <label htmlFor={`${baseId}-custom-code`} className="block text-[11px] font-bold mb-1">الرمز المقترح (آلي)</label>
               <input
+                id={`${baseId}-custom-code`}
+                name="customAccountCode"
                 type="text"
                 value={activeCustomCode}
                 onChange={(e) => handleCustomFieldChange({ code: e.target.value })}

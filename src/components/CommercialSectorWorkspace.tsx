@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useId, useCallback, useEffect, useState } from "react";
 import {
   Boxes,
   CheckCircle2,
@@ -132,6 +132,7 @@ export function CommercialSectorWorkspace({
   onToast,
   onSwitchToHarvestSector,
 }: CommercialSectorWorkspaceProps) {
+  const formUid = useId();
   const [subTab, setSubTab] = useState<"orders" | "catalog" | "warehouse" | "dispatch" | "core2">(() => {
     if (typeof window !== "undefined") {
       const stored = window.sessionStorage.getItem("uas_commercial_subtab");
@@ -544,8 +545,8 @@ export function CommercialSectorWorkspace({
             className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
           >
             <div className="sm:col-span-3">
-              <label className="block font-bold mb-1">اسم الصنف التجاري *</label>
-              <input
+              <label htmlFor={`${formUid}-f1`} className="block font-bold mb-1">اسم الصنف التجاري *</label>
+              <input id={`${formUid}-f1`} name="input_field_1"
                 required
                 value={catTitle}
                 onChange={(e) => setCatTitle(e.target.value)}
@@ -554,8 +555,8 @@ export function CommercialSectorWorkspace({
               />
             </div>
             <div className="sm:col-span-2">
-              <label className="block font-bold mb-1">الفئة التجارية</label>
-              <select
+              <label htmlFor={`${formUid}-f2`} className="block font-bold mb-1">الفئة التجارية</label>
+              <select id={`${formUid}-f2`} name="select_field_2"
                 value={catGroup}
                 onChange={(e) =>
                   setCatGroup(e.target.value as "FOOD" | "NON_FOOD" | "FUEL" | "GENERAL_COMMERCIAL")
@@ -569,14 +570,14 @@ export function CommercialSectorWorkspace({
               </select>
             </div>
             <div className="sm:col-span-2">
-              <label className="block font-bold mb-1">وحدة وسعر الجملة (Bulk)</label>
+              <label htmlFor={`${formUid}-f3`} className="block font-bold mb-1">وحدة وسعر الجملة (Bulk)</label>
               <div className="flex gap-1">
-                <input
+                <input id={`${formUid}-f3`} name="input_field_3"
                   value={catBulkLabel}
                   onChange={(e) => setCatBulkLabel(e.target.value)}
                   className="w-1/2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5"
                 />
-                <input
+                <input id={`${formUid}-f14`} name="number_field_14" aria-label="السعر"
                   type="number"
                   min="0"
                   required
@@ -588,14 +589,14 @@ export function CommercialSectorWorkspace({
               </div>
             </div>
             <div className="sm:col-span-2">
-              <label className="block font-bold mb-1">تجزئة / جزئي (Partial)</label>
+              <label htmlFor={`${formUid}-f4`} className="block font-bold mb-1">تجزئة / جزئي (Partial)</label>
               <div className="flex gap-1">
-                <input
+                <input id={`${formUid}-f4`} name="input_field_4"
                   value={catPartialLabel}
                   onChange={(e) => setCatPartialLabel(e.target.value)}
                   className="w-1/2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5"
                 />
-                <input
+                <input id={`${formUid}-f15`} name="number_field_15" aria-label="السعر"
                   type="number"
                   min="0"
                   value={catPartialPrice}
@@ -606,8 +607,8 @@ export function CommercialSectorWorkspace({
               </div>
             </div>
             <div className="sm:col-span-1">
-              <label className="block font-bold mb-1">الرصيد</label>
-              <input
+              <label htmlFor={`${formUid}-f5`} className="block font-bold mb-1">الرصيد</label>
+              <input id={`${formUid}-f5`} name="number_field_5"
                 type="number"
                 min="0"
                 value={catQty}
@@ -616,7 +617,7 @@ export function CommercialSectorWorkspace({
               />
             </div>
             <div className="sm:col-span-2 flex gap-1.5">
-              <input
+              <input id={`${formUid}-f16`} name="input_field_16" aria-label="استلام من:"
                 value={catPickup}
                 onChange={(e) => setCatPickup(e.target.value)}
                 placeholder="استلام من:"
@@ -631,33 +632,33 @@ export function CommercialSectorWorkspace({
               </button>
             </div>
             <div className="sm:col-span-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 items-center">
-              <input
+              <input id={`${formUid}-f17`} name="input_field_17" aria-label="الشركة المنتجة"
                 value={catProducer}
                 onChange={(e) => setCatProducer(e.target.value)}
                 placeholder="الشركة المنتجة"
                 className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5"
               />
-              <input
+              <input id={`${formUid}-f18`} name="input_field_18" aria-label="بلد المنشأ"
                 value={catOrigin}
                 onChange={(e) => setCatOrigin(e.target.value)}
                 placeholder="بلد المنشأ"
                 className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5"
               />
-              <input
+              <input id={`${formUid}-f19`} name="date_field_19" aria-label="تاريخ الإنتاج"
                 type="date"
                 title="تاريخ الإنتاج"
                 value={catProdDate}
                 onChange={(e) => setCatProdDate(e.target.value)}
                 className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
               />
-              <input
+              <input id={`${formUid}-f20`} name="date_field_20" aria-label="تاريخ الانتهاء"
                 type="date"
                 title="تاريخ الانتهاء"
                 value={catExpDate}
                 onChange={(e) => setCatExpDate(e.target.value)}
                 className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
               />
-              <input
+              <input id={`${formUid}-f21`} name="number_field_21" aria-label="سعر الشراء"
                 type="number"
                 step="any"
                 min="0"
@@ -666,7 +667,7 @@ export function CommercialSectorWorkspace({
                 placeholder="سعر الشراء"
                 className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
               />
-              <input
+              <input id={`${formUid}-f22`} name="number_field_22" aria-label="تكلفة التوصيل"
                 type="number"
                 step="any"
                 min="0"
@@ -675,7 +676,7 @@ export function CommercialSectorWorkspace({
                 placeholder="تكلفة التوصيل"
                 className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
               />
-              <input
+              <input id={`${formUid}-f23`} name="number_field_23" aria-label="الضريبة %"
                 type="number"
                 step="any"
                 min="0"
@@ -749,8 +750,8 @@ export function CommercialSectorWorkspace({
             className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end"
           >
             <div>
-              <label className="block font-bold mb-1">الصنف المخزني</label>
-              <select
+              <label htmlFor={`${formUid}-f6`} className="block font-bold mb-1">الصنف المخزني</label>
+              <select id={`${formUid}-f6`} name="select_field_6"
                 value={grnItemId}
                 onChange={(e) => setGrnItemId(e.target.value)}
                 className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
@@ -763,8 +764,8 @@ export function CommercialSectorWorkspace({
               </select>
             </div>
             <div>
-              <label className="block font-bold mb-1">المستودع</label>
-              <select
+              <label htmlFor={`${formUid}-f7`} className="block font-bold mb-1">المستودع</label>
+              <select id={`${formUid}-f7`} name="select_field_7"
                 value={grnWarehouseId}
                 onChange={(e) => setGrnWarehouseId(e.target.value)}
                 className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
@@ -777,8 +778,8 @@ export function CommercialSectorWorkspace({
               </select>
             </div>
             <div>
-              <label className="block font-bold mb-1">المورد (اختياري)</label>
-              <select
+              <label htmlFor={`${formUid}-f8`} className="block font-bold mb-1">المورد (اختياري)</label>
+              <select id={`${formUid}-f8`} name="select_field_8"
                 value={grnVendorId}
                 onChange={(e) => setGrnVendorId(e.target.value)}
                 className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
@@ -792,8 +793,8 @@ export function CommercialSectorWorkspace({
               </select>
             </div>
             <div>
-              <label className="block font-bold mb-1">كمية الاستلام (GRN)</label>
-              <input
+              <label htmlFor={`${formUid}-f9`} className="block font-bold mb-1">كمية الاستلام (GRN)</label>
+              <input id={`${formUid}-f9`} name="number_field_9"
                 type="number"
                 min="0.01"
                 step="any"
@@ -803,8 +804,8 @@ export function CommercialSectorWorkspace({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">التكلفة للوحدة</label>
-              <input
+              <label htmlFor={`${formUid}-f10`} className="block font-bold mb-1">التكلفة للوحدة</label>
+              <input id={`${formUid}-f10`} name="number_field_10"
                 type="number"
                 min="0"
                 step="any"
@@ -950,8 +951,8 @@ export function CommercialSectorWorkspace({
             className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end"
           >
             <div>
-              <label className="block font-bold mb-1">ربط بطلب عميل تجاري</label>
-              <select
+              <label htmlFor={`${formUid}-f11`} className="block font-bold mb-1">ربط بطلب عميل تجاري</label>
+              <select id={`${formUid}-f11`} name="select_field_11"
                 value={dispReqId}
                 onChange={(e) => setDispReqId(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 font-bold"
@@ -965,8 +966,8 @@ export function CommercialSectorWorkspace({
               </select>
             </div>
             <div>
-              <label className="block font-bold mb-1">السائق / الموزع</label>
-              <input
+              <label htmlFor={`${formUid}-f12`} className="block font-bold mb-1">السائق / الموزع</label>
+              <input id={`${formUid}-f12`} name="input_field_12"
                 value={dispDriver}
                 onChange={(e) => setDispDriver(e.target.value)}
                 placeholder="اسم السائق أو المسؤول"
@@ -974,8 +975,8 @@ export function CommercialSectorWorkspace({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">المركبة / رقم اللوحة</label>
-              <input
+              <label htmlFor={`${formUid}-f13`} className="block font-bold mb-1">المركبة / رقم اللوحة</label>
+              <input id={`${formUid}-f13`} name="input_field_13"
                 value={dispVehicle}
                 onChange={(e) => setDispVehicle(e.target.value)}
                 placeholder="مثال: دينا 4521"
@@ -989,7 +990,7 @@ export function CommercialSectorWorkspace({
           </form>
 
           <div className="space-y-3">
-            {dispatches.map((d) => (
+            {dispatches.map((d, __idx0) => (
               <div
                 key={d.id}
                 className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-2.5"
@@ -1010,7 +1011,7 @@ export function CommercialSectorWorkspace({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <input
+                  <input id={`${formUid}-f24-${__idx0}`} name={`text_field_24_${__idx0}`} aria-label="ملاحظات إثبات التسليم (POD) أو المرتجع"
                     type="text"
                     value={podEdits[d.id] ?? d.podNotes ?? ""}
                     onChange={(e) => setPodEdits((prev) => ({ ...prev, [d.id]: e.target.value }))}

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useId, useCallback, useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, Edit3, FolderTree, Plus, RefreshCw, Search } from "lucide-react";
 import { QuickMasterCreateModal } from "@/components/QuickMasterCreateModal";
 import { fmtNum } from "@/lib/formulas";
@@ -60,6 +60,7 @@ export function CoaTreeTab({
   canEdit = true,
   onToast,
 }: CoaTreeTabProps) {
+  const formUid = useId();
   const [tree, setTree] = useState<CoaNodeItem[]>([]);
   const [flat, setFlat] = useState<Omit<CoaNodeItem, "children">[]>([]);
   const [loading, setLoading] = useState(true);
@@ -463,7 +464,7 @@ export function CoaTreeTab({
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
-              <input
+              <input id={`${formUid}-f7`} name="text_field_7" aria-label="بحث بالرمز أو الاسم"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 type="text"
@@ -551,8 +552,8 @@ export function CoaTreeTab({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block font-semibold mb-1">رمز الحساب *</label>
-                <input
+                <label htmlFor={`${formUid}-f1`} className="block font-semibold mb-1">رمز الحساب *</label>
+                <input id={`${formUid}-f1`} name="input_field_1"
                   value={editCode}
                   onChange={(e) => setEditCode(e.target.value)}
                   required
@@ -560,8 +561,8 @@ export function CoaTreeTab({
                 />
               </div>
               <div>
-                <label className="block font-semibold mb-1">اسم الحساب (عربي) *</label>
-                <input
+                <label htmlFor={`${formUid}-f2`} className="block font-semibold mb-1">اسم الحساب (عربي) *</label>
+                <input id={`${formUid}-f2`} name="input_field_2"
                   value={editNameAr}
                   onChange={(e) => setEditNameAr(e.target.value)}
                   required
@@ -569,8 +570,8 @@ export function CoaTreeTab({
                 />
               </div>
               <div>
-                <label className="block font-semibold mb-1">Account Name (English)</label>
-                <input
+                <label htmlFor={`${formUid}-f3`} className="block font-semibold mb-1">Account Name (English)</label>
+                <input id={`${formUid}-f3`} name="input_field_3"
                   value={editNameEn}
                   onChange={(e) => setEditNameEn(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 bg-white dark:bg-slate-900 px-3 py-2"
@@ -635,8 +636,8 @@ export function CoaTreeTab({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block font-semibold mb-1">اسم الحساب (عربي) *</label>
-                <input
+                <label htmlFor={`${formUid}-f4`} className="block font-semibold mb-1">اسم الحساب (عربي) *</label>
+                <input id={`${formUid}-f4`} name="input_field_4"
                   value={newNameAr}
                   onChange={(e) => setNewNameAr(e.target.value)}
                   required
@@ -645,8 +646,8 @@ export function CoaTreeTab({
                 />
               </div>
               <div>
-                <label className="block font-semibold mb-1">Account Name (English)</label>
-                <input
+                <label htmlFor={`${formUid}-f5`} className="block font-semibold mb-1">Account Name (English)</label>
+                <input id={`${formUid}-f5`} name="input_field_5"
                   value={newNameEn}
                   onChange={(e) => setNewNameEn(e.target.value)}
                   placeholder="e.g. Saba Islamic Bank"
@@ -654,8 +655,8 @@ export function CoaTreeTab({
                 />
               </div>
               <div>
-                <label className="block font-semibold mb-1">الرمز المحاسبي (اختياري - آلي)</label>
-                <input
+                <label htmlFor={`${formUid}-f6`} className="block font-semibold mb-1">الرمز المحاسبي (اختياري - آلي)</label>
+                <input id={`${formUid}-f6`} name="input_field_6"
                   value={newCode}
                   onChange={(e) => setNewCode(e.target.value)}
                   placeholder="يتم توليده آلياً عند الترك فارغاً"

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useId, useState } from "react";
 import {
   Archive,
   ArrowLeftRight,
@@ -162,6 +162,7 @@ export function TreasuryTab({
   onExportExcel,
   onToast,
 }: TreasuryTabProps) {
+  const formUid = useId();
   // Installment voucher drawer state
   const [type, setType] = useState<"CUSTOMER_RECEIPT" | "WORKER_PAYOUT">("CUSTOMER_RECEIPT");
   const [targetId, setTargetId] = useState(sales[0]?.id || "");
@@ -715,7 +716,7 @@ export function TreasuryTab({
           <div className="w-full md:w-auto">
             {/* Mobile / Narrow Action Dropdown */}
             <div className="md:hidden w-full">
-              <select
+              <select id={`${formUid}-f34`} name="treasury-actions-select"
                 data-testid="treasury-actions-select"
                 aria-label="إجراءات الخزينة والبنوك"
                 value=""
@@ -1012,8 +1013,8 @@ export function TreasuryTab({
         <form onSubmit={handleSaveTreasury} className="space-y-3 text-xs">
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block font-bold mb-1">النوع *</label>
-              <SelectWithOther
+              <label htmlFor={`${formUid}-f1`} className="block font-bold mb-1">النوع *</label>
+              <SelectWithOther id={`${formUid}-f1`} name="selectwithother_field_1"
                 value={tType}
                 onChange={setTType}
                 options={[
@@ -1027,8 +1028,8 @@ export function TreasuryTab({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">العملة *</label>
-              <select
+              <label htmlFor={`${formUid}-f2`} className="block font-bold mb-1">العملة *</label>
+              <select id={`${formUid}-f2`} name="select_field_2"
                 value={tCurrency}
                 disabled={Boolean(editingTreasuryId)}
                 onChange={(e) => setTCurrency(e.target.value)}
@@ -1043,8 +1044,8 @@ export function TreasuryTab({
 
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block font-bold mb-1">الاسم (عربي) *</label>
-              <input
+              <label htmlFor={`${formUid}-f3`} className="block font-bold mb-1">الاسم (عربي) *</label>
+              <input id={`${formUid}-f3`} name="text_field_3"
                 type="text"
                 required
                 value={tNameAr}
@@ -1054,8 +1055,8 @@ export function TreasuryTab({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">Name (English)</label>
-              <input
+              <label htmlFor={`${formUid}-f4`} className="block font-bold mb-1">Name (English)</label>
+              <input id={`${formUid}-f4`} name="text_field_4"
                 type="text"
                 value={tNameEn}
                 onChange={(e) => setTNameEn(e.target.value)}
@@ -1067,8 +1068,8 @@ export function TreasuryTab({
 
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block font-bold mb-1">البنك / مزود المحفظة</label>
-              <input
+              <label htmlFor={`${formUid}-f5`} className="block font-bold mb-1">البنك / مزود المحفظة</label>
+              <input id={`${formUid}-f5`} name="text_field_5"
                 type="text"
                 value={tProviderAr}
                 onChange={(e) => setTProviderAr(e.target.value)}
@@ -1077,8 +1078,8 @@ export function TreasuryTab({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">اسم صاحب الحساب</label>
-              <input
+              <label htmlFor={`${formUid}-f6`} className="block font-bold mb-1">اسم صاحب الحساب</label>
+              <input id={`${formUid}-f6`} name="text_field_6"
                 type="text"
                 value={tHolder}
                 onChange={(e) => setTHolder(e.target.value)}
@@ -1090,8 +1091,8 @@ export function TreasuryTab({
 
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block font-bold mb-1">رقم الحساب / المحفظة</label>
-              <input
+              <label htmlFor={`${formUid}-f7`} className="block font-bold mb-1">رقم الحساب / المحفظة</label>
+              <input id={`${formUid}-f7`} name="text_field_7"
                 type="text"
                 value={tAccountNo}
                 onChange={(e) => setTAccountNo(e.target.value)}
@@ -1100,8 +1101,8 @@ export function TreasuryTab({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">IBAN / SWIFT</label>
-              <input
+              <label htmlFor={`${formUid}-f8`} className="block font-bold mb-1">IBAN / SWIFT</label>
+              <input id={`${formUid}-f8`} name="text_field_8"
                 type="text"
                 value={tIban}
                 onChange={(e) => setTIban(e.target.value)}
@@ -1113,8 +1114,8 @@ export function TreasuryTab({
 
           <div className="grid grid-cols-3 gap-2">
             <div>
-              <label className="block font-bold mb-1">الفرع / الوكيل</label>
-              <input
+              <label htmlFor={`${formUid}-f9`} className="block font-bold mb-1">الفرع / الوكيل</label>
+              <input id={`${formUid}-f9`} name="text_field_9"
                 type="text"
                 value={tBranch}
                 onChange={(e) => setTBranch(e.target.value)}
@@ -1122,8 +1123,8 @@ export function TreasuryTab({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">نسبة عمولة التحويل %</label>
-              <input
+              <label htmlFor={`${formUid}-f10`} className="block font-bold mb-1">نسبة عمولة التحويل %</label>
+              <input id={`${formUid}-f10`} name="number_field_10"
                 type="number"
                 step="0.01"
                 min={0}
@@ -1133,8 +1134,8 @@ export function TreasuryTab({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">الحد اليومي</label>
-              <input
+              <label htmlFor={`${formUid}-f11`} className="block font-bold mb-1">الحد اليومي</label>
+              <input id={`${formUid}-f11`} name="number_field_11"
                 type="number"
                 min={0}
                 value={tDailyLimit}
@@ -1148,8 +1149,8 @@ export function TreasuryTab({
           {!editingTreasuryId && (
             <div className="grid grid-cols-2 gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
               <div>
-                <label className="block font-bold mb-1">الرصيد الافتتاحي (مقابل 311000)</label>
-                <input
+                <label htmlFor={`${formUid}-f12`} className="block font-bold mb-1">الرصيد الافتتاحي (مقابل 311000)</label>
+                <input id={`${formUid}-f12`} name="number_field_12"
                   type="number"
                   min={0}
                   value={tOpeningBalance}
@@ -1158,8 +1159,8 @@ export function TreasuryTab({
                 />
               </div>
               <div>
-                <label className="block font-bold mb-1">تاريخ الرصيد الافتتاحي</label>
-                <input
+                <label htmlFor={`${formUid}-f13`} className="block font-bold mb-1">تاريخ الرصيد الافتتاحي</label>
+                <input id={`${formUid}-f13`} name="date_field_13"
                   type="date"
                   value={tOpeningDate}
                   disabled={!canEditDate}
@@ -1196,8 +1197,8 @@ export function TreasuryTab({
             {gatewaySectionOpen && (
               <div className="p-3 border-t border-indigo-200 dark:border-indigo-800/50 space-y-3">
                 <div>
-                  <label className="block font-bold mb-1">مزود البوابة البنكية (Gateway Provider)</label>
-                  <select
+                  <label htmlFor={`${formUid}-f14`} className="block font-bold mb-1">مزود البوابة البنكية (Gateway Provider)</label>
+                  <select id={`${formUid}-f14`} name="select_field_14"
                     value={tGatewayProvider}
                     onChange={(e) => setTGatewayProvider(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
@@ -1214,8 +1215,8 @@ export function TreasuryTab({
                   <>
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <label className="block font-bold mb-1">معرّف التاجر (Merchant ID)</label>
-                        <input
+                        <label htmlFor={`${formUid}-f15`} className="block font-bold mb-1">معرّف التاجر (Merchant ID)</label>
+                        <input id={`${formUid}-f15`} name="text_field_15"
                           type="text"
                           value={tGatewayMerchantId}
                           onChange={(e) => setTGatewayMerchantId(e.target.value)}
@@ -1224,8 +1225,8 @@ export function TreasuryTab({
                         />
                       </div>
                       <div>
-                        <label className="block font-bold mb-1">عنوان نقطة النهاية (Endpoint URL)</label>
-                        <input
+                        <label htmlFor={`${formUid}-f16`} className="block font-bold mb-1">عنوان نقطة النهاية (Endpoint URL)</label>
+                        <input id={`${formUid}-f16`} name="url_field_16"
                           type="url"
                           value={tGatewayEndpointUrl}
                           onChange={(e) => setTGatewayEndpointUrl(e.target.value)}
@@ -1237,7 +1238,7 @@ export function TreasuryTab({
 
                     <div>
                       <div className="flex items-center justify-between mb-1">
-                        <label className="block font-bold">المفتاح السري / رمز الاعتماد (API Secret)</label>
+                        <label htmlFor={`${formUid}-f17`} className="block font-bold">المفتاح السري / رمز الاعتماد (API Secret)</label>
                         <button
                           type="button"
                           onClick={() => setShowSecret((p) => !p)}
@@ -1247,7 +1248,7 @@ export function TreasuryTab({
                           <span>{showSecret ? "إخفاء الرمز" : "إظهار الرمز"}</span>
                         </button>
                       </div>
-                      <input
+                      <input id={`${formUid}-f17`} name="input_field_17"
                         type={showSecret ? "text" : "password"}
                         value={tGatewayCredentialsEnc}
                         onChange={(e) => setTGatewayCredentialsEnc(e.target.value)}
@@ -1258,7 +1259,7 @@ export function TreasuryTab({
 
                     <div className="p-2 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
                       <label className="inline-flex items-center gap-2 font-bold cursor-pointer text-amber-900 dark:text-amber-200">
-                        <input
+                        <input id={`${formUid}-f35`} name="checkbox_field_35"
                           type="checkbox"
                           checked={tIsSandbox}
                           onChange={(e) => setTIsSandbox(e.target.checked)}
@@ -1275,7 +1276,7 @@ export function TreasuryTab({
 
           <div className="flex flex-wrap items-center gap-4 pt-1">
             <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
-              <input
+              <input id={`${formUid}-f36`} name="checkbox_field_36"
                 type="checkbox"
                 checked={tDefReceipts}
                 onChange={(e) => setTDefReceipts(e.target.checked)}
@@ -1284,7 +1285,7 @@ export function TreasuryTab({
               <span>افتراضي للمقبوضات</span>
             </label>
             <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
-              <input
+              <input id={`${formUid}-f37`} name="checkbox_field_37"
                 type="checkbox"
                 checked={tDefPayments}
                 onChange={(e) => setTDefPayments(e.target.checked)}
@@ -1293,7 +1294,7 @@ export function TreasuryTab({
               <span>افتراضي للمدفوعات</span>
             </label>
             <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
-              <input
+              <input id={`${formUid}-f38`} name="checkbox_field_38"
                 type="checkbox"
                 checked={tIsActive}
                 onChange={(e) => setTIsActive(e.target.checked)}
@@ -1303,7 +1304,7 @@ export function TreasuryTab({
             </label>
           </div>
 
-          <input
+          <input id={`${formUid}-f39`} name="text_field_39" aria-label="ملاحظات إضافية"
             type="text"
             value={tNotes}
             onChange={(e) => setTNotes(e.target.value)}
@@ -1366,8 +1367,8 @@ export function TreasuryTab({
       >
         <form onSubmit={handleTransferSubmit} className="space-y-3 text-xs">
           <div>
-            <label className="block font-bold mb-1">من حساب (المصدر) *</label>
-            <select
+            <label htmlFor={`${formUid}-f18`} className="block font-bold mb-1">من حساب (المصدر) *</label>
+            <select id={`${formUid}-f18`} name="select_field_18"
               value={txFromId}
               onChange={(e) => setTxFromId(e.target.value)}
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2"
@@ -1380,8 +1381,8 @@ export function TreasuryTab({
             </select>
           </div>
           <div>
-            <label className="block font-bold mb-1">إلى حساب (الوجهة) *</label>
-            <select
+            <label htmlFor={`${formUid}-f19`} className="block font-bold mb-1">إلى حساب (الوجهة) *</label>
+            <select id={`${formUid}-f19`} name="select_field_19"
               value={txToId}
               onChange={(e) => setTxToId(e.target.value)}
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2"
@@ -1396,10 +1397,10 @@ export function TreasuryTab({
 
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block font-bold mb-1">
+              <label htmlFor={`${formUid}-f20`} className="block font-bold mb-1">
                 المبلغ المحوّل ({fromAcc?.currencyCode || "YER"}) *
               </label>
-              <input
+              <input id={`${formUid}-f20`} name="number_field_20"
                 type="number"
                 min={1}
                 step="0.01"
@@ -1409,8 +1410,8 @@ export function TreasuryTab({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">سعر الصرف المخصص (اختياري)</label>
-              <input
+              <label htmlFor={`${formUid}-f21`} className="block font-bold mb-1">سعر الصرف المخصص (اختياري)</label>
+              <input id={`${formUid}-f21`} name="number_field_21"
                 type="number"
                 step="0.01"
                 value={txRateOverride}
@@ -1423,7 +1424,7 @@ export function TreasuryTab({
 
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
             <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
-              <input
+              <input id={`${formUid}-f40`} name="checkbox_field_40"
                 type="checkbox"
                 checked={txApplyDefaultFee}
                 onChange={(e) => setTxApplyDefaultFee(e.target.checked)}
@@ -1435,8 +1436,8 @@ export function TreasuryTab({
               </span>
             </label>
             <div>
-              <label className="block font-bold mb-1">أو تحديد رسوم تحويل يدوية (531200)</label>
-              <input
+              <label htmlFor={`${formUid}-f22`} className="block font-bold mb-1">أو تحديد رسوم تحويل يدوية (531200)</label>
+              <input id={`${formUid}-f22`} name="number_field_22"
                 type="number"
                 min={0}
                 step="0.01"
@@ -1450,8 +1451,8 @@ export function TreasuryTab({
 
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block font-bold mb-1">التاريخ</label>
-              <input
+              <label htmlFor={`${formUid}-f23`} className="block font-bold mb-1">التاريخ</label>
+              <input id={`${formUid}-f23`} name="date_field_23"
                 type="date"
                 value={txDate}
                 disabled={!canEditDate}
@@ -1460,8 +1461,8 @@ export function TreasuryTab({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">المرجع البنكي / رقم الحوالة</label>
-              <input
+              <label htmlFor={`${formUid}-f24`} className="block font-bold mb-1">المرجع البنكي / رقم الحوالة</label>
+              <input id={`${formUid}-f24`} name="text_field_24"
                 type="text"
                 value={txReference}
                 onChange={(e) => setTxReference(e.target.value)}
@@ -1471,7 +1472,7 @@ export function TreasuryTab({
             </div>
           </div>
 
-          <input
+          <input id={`${formUid}-f41`} name="text_field_41" aria-label="بيان التحويل المالي"
             type="text"
             value={txNotes}
             onChange={(e) => setTxNotes(e.target.value)}
@@ -1539,7 +1540,7 @@ export function TreasuryTab({
                   <FileSpreadsheet className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                   <span>تصدير ملف تحويلات بنكية (Bulk Bank File)</span>
                 </div>
-                <select
+                <select id={`${formUid}-f42`} name="select_field_42" aria-label="اختيار قيمة"
                   value={batchFormat}
                   onChange={(e) => setBatchFormat(e.target.value as "xlsx" | "csv")}
                   className="rounded-lg border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] font-bold"
@@ -1582,7 +1583,7 @@ export function TreasuryTab({
               </p>
 
               <label className="block cursor-pointer">
-                <input
+                <input id={`${formUid}-f43`} name="file_field_43"
                   type="file"
                   accept=".xlsx,.xls,.csv"
                   onChange={handleAutoReconcileUpload}
@@ -1685,8 +1686,8 @@ export function TreasuryTab({
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block font-bold mb-1">رصيد الكشف (YER)</label>
-                    <input
+                    <label htmlFor={`${formUid}-f25`} className="block font-bold mb-1">رصيد الكشف (YER)</label>
+                    <input id={`${formUid}-f25`} name="number_field_25"
                       type="number"
                       step="0.01"
                       value={stmtBalance}
@@ -1695,8 +1696,8 @@ export function TreasuryTab({
                     />
                   </div>
                   <div>
-                    <label className="block font-bold mb-1">تاريخ الكشف</label>
-                    <input
+                    <label htmlFor={`${formUid}-f26`} className="block font-bold mb-1">تاريخ الكشف</label>
+                    <input id={`${formUid}-f26`} name="date_field_26"
                       type="date"
                       value={stmtDate}
                       onChange={(e) => setStmtDate(e.target.value)}
@@ -1710,7 +1711,7 @@ export function TreasuryTab({
                     {fmtNum((Number(stmtBalance) || 0) - reconcileData.treasury.glBookBalanceYER)} YER
                   </span>
                 </div>
-                <input
+                <input id={`${formUid}-f44`} name="text_field_44" aria-label="ملاحظات المطابقة الدورية"
                   type="text"
                   value={stmtNotes}
                   onChange={(e) => setStmtNotes(e.target.value)}
@@ -1803,8 +1804,8 @@ export function TreasuryTab({
       >
         <form onSubmit={handleSubmit} className="space-y-3 text-xs">
           <div>
-            <label className="block font-semibold mb-1">نوع العملية</label>
-            <select
+            <label htmlFor={`${formUid}-f27`} className="block font-semibold mb-1">نوع العملية</label>
+            <select id={`${formUid}-f27`} name="select_field_27"
               value={type}
               onChange={(e) =>
                 handleTypeChange(e.target.value as "CUSTOMER_RECEIPT" | "WORKER_PAYOUT")
@@ -1820,8 +1821,8 @@ export function TreasuryTab({
             </select>
           </div>
           <div>
-            <label className="block font-semibold mb-1">الفاتورة / السجل المرتبط</label>
-            <select
+            <label htmlFor={`${formUid}-f28`} className="block font-semibold mb-1">الفاتورة / السجل المرتبط</label>
+            <select id={`${formUid}-f28`} name="select_field_28"
               value={effectiveTargetId}
               onChange={(e) => setTargetId(e.target.value)}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1840,8 +1841,8 @@ export function TreasuryTab({
             </select>
           </div>
           <div>
-            <label className="block font-semibold mb-1">الصندوق / البنك / المحفظة</label>
-            <select
+            <label htmlFor={`${formUid}-f29`} className="block font-semibold mb-1">الصندوق / البنك / المحفظة</label>
+            <select id={`${formUid}-f29`} name="select_field_29"
               value={treasuryId}
               onChange={(e) => setTreasuryId(e.target.value)}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1855,8 +1856,8 @@ export function TreasuryTab({
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block font-semibold mb-1">المبلغ (بالريال اليمني YER)</label>
-              <input
+              <label htmlFor={`${formUid}-f30`} className="block font-semibold mb-1">المبلغ (بالريال اليمني YER)</label>
+              <input id={`${formUid}-f30`} name="number_field_30"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 type="number"
@@ -1866,8 +1867,8 @@ export function TreasuryTab({
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">رقم السند</label>
-              <input
+              <label htmlFor={`${formUid}-f31`} className="block font-semibold mb-1">رقم السند</label>
+              <input id={`${formUid}-f31`} name="text_field_31"
                 value={voucherNo}
                 onChange={(e) => setVoucherNo(e.target.value)}
                 type="text"
@@ -1877,8 +1878,8 @@ export function TreasuryTab({
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block font-semibold mb-1">التاريخ</label>
-              <input
+              <label htmlFor={`${formUid}-f32`} className="block font-semibold mb-1">التاريخ</label>
+              <input id={`${formUid}-f32`} name="date_field_32"
                 value={date}
                 disabled={!canEditDate}
                 onChange={(e) => setDate(e.target.value)}
@@ -1887,8 +1888,8 @@ export function TreasuryTab({
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">ملاحظات الدفعة</label>
-              <input
+              <label htmlFor={`${formUid}-f33`} className="block font-semibold mb-1">ملاحظات الدفعة</label>
+              <input id={`${formUid}-f33`} name="text_field_33"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 type="text"
@@ -1897,7 +1898,7 @@ export function TreasuryTab({
               />
             </div>
           </div>
-          <CostCenterSelector value={costCenterId} onChange={setCostCenterId} />
+          <CostCenterSelector id={`${formUid}-f45`} name="costcenterselector_field_45" value={costCenterId} onChange={setCostCenterId} />
           <SaveDraftButton
             module="TREASURY"
             formType={type === "CUSTOMER_RECEIPT" ? "RECEIPT_VOUCHER" : "PAYMENT_VOUCHER"}

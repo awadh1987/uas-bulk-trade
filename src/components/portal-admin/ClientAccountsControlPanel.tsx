@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useId, useCallback, useEffect, useState } from "react";
 import {
   SECTOR_MODE_LABEL_AR,
   normalizeSectorMode,
@@ -41,6 +41,7 @@ const STATUS_FILTERS = ["ALL", "ACTIVE", "SUSPENDED", "ARCHIVED", "PENDING_APPRO
 
 /** Tenant-side Sector Access Control Panel + full client account management (إدارة حسابات العملاء). */
 export function ClientAccountsControlPanel({ onToast, signature }: Props) {
+  const formUid = useId();
   const [defaultMode, setDefaultMode] = useState<SectorMode>("BOTH");
   const [allowPref, setAllowPref] = useState(false);
   const [clients, setClients] = useState<ManagedClient[]>([]);
@@ -189,7 +190,7 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
         <div className="flex flex-wrap items-end gap-3">
           <label className="space-y-1">
             <span className="block font-bold">الوضع الافتراضي للمنشأة</span>
-            <select
+            <select id={`${formUid}-f1`} name="tenant-default-sector-mode"
               value={defaultMode}
               onChange={(e) => setDefaultMode(normalizeSectorMode(e.target.value))}
               data-testid="tenant-default-sector-mode"
@@ -203,7 +204,7 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
             </select>
           </label>
           <label className="inline-flex items-center gap-2 font-bold">
-            <input type="checkbox" checked={allowPref} onChange={(e) => setAllowPref(e.target.checked)} />
+            <input id={`${formUid}-f2`} name="checkbox_field_2" type="checkbox" checked={allowPref} onChange={(e) => setAllowPref(e.target.checked)} />
             السماح للعميل باختيار القطاع عند التسجيل
           </label>
           <button
@@ -231,7 +232,7 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
                 {s === "ALL" ? "الكل" : STATUS_LABEL[s]}
               </button>
             ))}
-            <input
+            <input id={`${formUid}-f3`} name="search_field_3" aria-label="بحث بالاسم أو الجوال"
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -244,7 +245,7 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
         {selectedIds.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 p-2 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300" data-testid="bulk-sector-bar">
             <span className="font-bold">تحديد {selectedIds.length} عميل — تعيين القطاعات:</span>
-            <select
+            <select id={`${formUid}-f4`} name="select_field_4" aria-label="اختيار قيمة"
               value={bulkMode}
               onChange={(e) => setBulkMode(e.target.value)}
               className="rounded-lg border border-slate-300 bg-white dark:bg-slate-900 px-2 py-1 font-bold"
@@ -295,7 +296,7 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
               </tr>
             </thead>
             <tbody>
-              {clients.map((c) => {
+              {clients.map((c, __idx0) => {
                 const auditStamp = c.archivedAt
                   ? `أرشفة: ${formatIsoToDmyTime(c.archivedAt)}`
                   : c.suspendedAt
@@ -306,7 +307,7 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
                 return (
                 <tr key={c.id} className="border-t border-slate-200 dark:border-slate-800" data-testid={`managed-client-${c.id}`}>
                   <td className="p-2">
-                    <input
+                    <input id={`${formUid}-f5-${__idx0}`} name={`checkbox_field_5_${__idx0}`} aria-label="تحديد الخيار"
                       type="checkbox"
                       checked={Boolean(selected[c.id])}
                       onChange={(e) => setSelected((p) => ({ ...p, [c.id]: e.target.checked }))}
@@ -325,7 +326,7 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
                     )}
                   </td>
                   <td className="p-2">
-                    <select
+                    <select id={`${formUid}-f6-${__idx0}`} name={`select_field_6_${__idx0}`} aria-label="اختيار قيمة"
                       value={c.sectorMode || "INHERIT"}
                       disabled={busy}
                       onChange={(e) => void post({ clientAccountId: c.id, action: "SET_SECTORS", sectorMode: e.target.value })}

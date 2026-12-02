@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { BookUser, Phone, Search, X } from "lucide-react";
 import {
   normalizePickedPhoneNumber,
@@ -29,6 +29,7 @@ export interface PhoneContactInputProps {
   inputMode?: "tel" | "text" | "numeric";
   id?: string;
   name?: string;
+  ariaLabel?: string;
   autoComplete?: string;
 }
 
@@ -52,8 +53,12 @@ export function PhoneContactInput({
   inputMode = "tel",
   id,
   name,
+  ariaLabel,
   autoComplete = "tel",
 }: PhoneContactInputProps) {
+  const reactId = useId();
+  const inputId = id || `phone-input-${reactId}`;
+  const inputName = name || id || `phone-${reactId}`;
   const [busy, setBusy] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerMode, setPickerMode] = useState<"fallback" | "multi_number">("fallback");
@@ -147,8 +152,9 @@ export function PhoneContactInput({
     <div className={`space-y-1 ${className}`}>
       <div className="flex items-stretch gap-1.5">
         <input
-          id={id}
-          name={name}
+          id={inputId}
+          name={inputName}
+          aria-label={ariaLabel || placeholder || (isAr ? "رقم الهاتف" : "Phone number")}
           data-testid={testId}
           type="tel"
           inputMode={inputMode}
@@ -248,10 +254,13 @@ export function PhoneContactInput({
                     <div className="relative">
                       <Search className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-2.5" />
                       <input
+                        id={`${inputId}-contact-search`}
+                        name={`${inputName}_contact_search`}
                         type="text"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         placeholder={isAr ? "ابحث بالاسم أو رقم الجوال..." : "Search name or phone..."}
+                        aria-label={isAr ? "ابحث بالاسم أو رقم الجوال" : "Search name or phone"}
                         className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent pr-8 pl-3 py-2"
                       />
                     </div>

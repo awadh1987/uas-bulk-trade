@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useId, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -79,6 +79,7 @@ export function LoginView({
   onLoginSuccess,
   onToast,
 }: LoginViewProps) {
+  const formUid = useId();
   const isAr = lang === "ar";
   const [isInstalledApp, setIsInstalledApp] = useState(true);
   const [downloadsAvail, setDownloadsAvail] = useState<{ windows: boolean; android: boolean }>({
@@ -568,7 +569,7 @@ export function LoginView({
                 >
                   {isAr ? "البريد الإلكتروني أو اسم المستخدم" : "Email or Username"}
                 </label>
-                <input
+                <input name="loginIdentifierInput"
                   id="loginIdentifierInput"
                   type="text"
                   value={identifier}
@@ -588,7 +589,7 @@ export function LoginView({
                   {isAr ? "كلمة المرور" : "Password"}
                 </label>
                 <div className="relative">
-                  <input
+                  <input name="loginPasswordInput"
                     id="loginPasswordInput"
                     type={showPassword ? "text" : "password"}
                     value={password}
@@ -611,7 +612,7 @@ export function LoginView({
 
               <div className="flex items-center justify-between text-xs pt-1">
                 <label className="inline-flex items-center gap-2 cursor-pointer select-none font-semibold text-slate-600 dark:text-slate-400">
-                  <input
+                  <input id={`${formUid}-f8`} name="checkbox_field_8"
                     type="checkbox"
                     checked={rememberDevice}
                     onChange={(e) => setRememberDevice(e.target.checked)}
@@ -710,13 +711,13 @@ export function LoginView({
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-[11px] font-bold text-slate-500">
+                    <label htmlFor={`${formUid}-f1`} className="text-[11px] font-bold text-slate-500">
                       {isAr
                         ? "عنوان خادم المكتب بالشبكة المحلية (LAN IP) أو دومين السحابة:"
                         : "Office LAN IP or Cloud URL:"}
                     </label>
                     <div className="flex gap-1.5">
-                      <input
+                      <input id={`${formUid}-f1`} name="text_field_1"
                         type="text"
                         value={customServerUrl}
                         onChange={(e) => setCustomServerUrl(e.target.value)}
@@ -914,10 +915,10 @@ export function LoginView({
                 )}
 
                 <div>
-                  <label className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
+                  <label htmlFor={`${formUid}-f2`} className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
                     {isAr ? "اسم المنشأة المرخصة (Company Name):" : "Licensed Company Name:"}
                   </label>
-                  <input
+                  <input id={`${formUid}-f2`} name="text_field_2"
                     type="text"
                     value={recoveryCompanyName}
                     onChange={(e) => setRecoveryCompanyName(e.target.value)}
@@ -928,7 +929,7 @@ export function LoginView({
                 </div>
 
                 <div>
-                  <label className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
+                  <label htmlFor={`${formUid}-f3`} className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
                     {isAr ? "ملف الترخيص (license.uas) أو رمز التفعيل (UASKEY-...):" : "License File (license.uas) or UASKEY Token:"}
                   </label>
                   <div className="space-y-2">
@@ -937,7 +938,7 @@ export function LoginView({
                       <span className="font-bold text-xs text-slate-600 dark:text-slate-300">
                         {recoveryFileName ? recoveryFileName : isAr ? "رفع ملف license.uas" : "Upload license.uas"}
                       </span>
-                      <input
+                      <input id={`${formUid}-f9`} name="file_field_9"
                         type="file"
                         accept=".uas,.json"
                         className="hidden"
@@ -953,7 +954,7 @@ export function LoginView({
                     </label>
 
                     <div className="relative">
-                      <textarea
+                      <textarea id={`${formUid}-f3`} name="textarea_field_3"
                         value={recoveryKeyOrJson}
                         onChange={(e) => setRecoveryKeyOrJson(e.target.value)}
                         placeholder="UASKEY-..."
@@ -966,10 +967,10 @@ export function LoginView({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
+                    <label htmlFor={`${formUid}-f4`} className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
                       {isAr ? "كلمة المرور الجديدة:" : "New Password:"}
                     </label>
-                    <input
+                    <input id={`${formUid}-f4`} name="password_field_4"
                       type="password"
                       value={recoveryNewPassword}
                       onChange={(e) => setRecoveryNewPassword(e.target.value)}
@@ -980,10 +981,10 @@ export function LoginView({
                     />
                   </div>
                   <div>
-                    <label className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
+                    <label htmlFor={`${formUid}-f5`} className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
                       {isAr ? "تأكيد كلمة المرور:" : "Confirm Password:"}
                     </label>
-                    <input
+                    <input id={`${formUid}-f5`} name="password_field_5"
                       type="password"
                       value={recoveryConfirmPassword}
                       onChange={(e) => setRecoveryConfirmPassword(e.target.value)}

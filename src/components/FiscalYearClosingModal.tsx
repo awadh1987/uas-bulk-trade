@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useId, useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -43,6 +43,7 @@ export function FiscalYearClosingModal({
   onToast,
   actor,
 }: FiscalYearClosingModalProps) {
+  const formUid = useId();
   const [years, setYears] = useState<FiscalYearRow[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [step, setStep] = useState<1 | 2 | 3>(1);
@@ -95,10 +96,16 @@ export function FiscalYearClosingModal({
   }, [runPrecheck]);
 
   useEffect(() => {
-    if (open) {
+    if (!open) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
       setStep(1);
       void loadYears();
-    }
+    });
+    return () => {
+      active = false;
+    };
   }, [open, loadYears]);
 
   async function handleCreateYear() {
@@ -196,8 +203,8 @@ export function FiscalYearClosingModal({
         {/* Fiscal Year Selector Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 flex-1 min-w-[240px]">
-            <label className="font-bold shrink-0">السنة المالية:</label>
-            <select
+            <label htmlFor={`${formUid}-f1`} className="font-bold shrink-0">السنة المالية:</label>
+            <select id={`${formUid}-f1`} name="select_field_1"
               value={selectedId}
               onChange={(e) => {
                 setSelectedId(e.target.value);
@@ -234,11 +241,11 @@ export function FiscalYearClosingModal({
 
         {showCreate && (
           <div className="rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/20 p-3 grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
-            <input value={newCode} onChange={(e) => setNewCode(e.target.value)} placeholder="FY-2027" className="rounded-lg border border-slate-300 bg-transparent px-2.5 py-1.5 font-mono" />
-            <input value={newNameAr} onChange={(e) => setNewNameAr(e.target.value)} placeholder="السنة المالية 2027" className="rounded-lg border border-slate-300 bg-transparent px-2.5 py-1.5" />
-            <input type="date" value={newStart} onChange={(e) => setNewStart(e.target.value)} className="rounded-lg border border-slate-300 bg-transparent px-2.5 py-1.5" />
+            <input id={`${formUid}-f2`} name="input_field_2" aria-label="FY-2027" value={newCode} onChange={(e) => setNewCode(e.target.value)} placeholder="FY-2027" className="rounded-lg border border-slate-300 bg-transparent px-2.5 py-1.5 font-mono" />
+            <input id={`${formUid}-f3`} name="input_field_3" aria-label="السنة المالية 2027" value={newNameAr} onChange={(e) => setNewNameAr(e.target.value)} placeholder="السنة المالية 2027" className="rounded-lg border border-slate-300 bg-transparent px-2.5 py-1.5" />
+            <input id={`${formUid}-f4`} name="date_field_4" aria-label="اختيار التاريخ" type="date" value={newStart} onChange={(e) => setNewStart(e.target.value)} className="rounded-lg border border-slate-300 bg-transparent px-2.5 py-1.5" />
             <div className="flex gap-1.5">
-              <input type="date" value={newEnd} onChange={(e) => setNewEnd(e.target.value)} className="flex-1 rounded-lg border border-slate-300 bg-transparent px-2 py-1.5" />
+              <input id={`${formUid}-f5`} name="date_field_5" aria-label="اختيار التاريخ" type="date" value={newEnd} onChange={(e) => setNewEnd(e.target.value)} className="flex-1 rounded-lg border border-slate-300 bg-transparent px-2 py-1.5" />
               <button type="button" onClick={() => void handleCreateYear()} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold">
                 حفظ
               </button>

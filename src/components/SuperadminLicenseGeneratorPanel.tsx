@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useId, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -208,6 +208,7 @@ export function SuperadminLicenseGeneratorPanel({
   onToast,
   showStandaloneLink = true,
 }: SuperadminLicenseGeneratorPanelProps) {
+  const formUid = useId();
   const isAr = lang === "ar";
   const dir = isAr ? "rtl" : "ltr";
 
@@ -506,12 +507,12 @@ export function SuperadminLicenseGeneratorPanel({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* Company Name */}
           <div className="space-y-1.5">
-            <label className="block font-bold text-xs text-slate-700 dark:text-slate-200">
+            <label htmlFor={`${formUid}-f1`} className="block font-bold text-xs text-slate-700 dark:text-slate-200">
               {isAr ? "اسم المنشأة / الشركة *" : "Company Name *"}
             </label>
             <div className="relative">
               <Building2 className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" />
-              <input
+              <input id={`${formUid}-f1`} name="text_field_1"
                 type="text"
                 required
                 value={companyName}
@@ -526,12 +527,12 @@ export function SuperadminLicenseGeneratorPanel({
 
           {/* Tenant Slug */}
           <div className="space-y-1.5">
-            <label className="block font-bold text-xs text-slate-700 dark:text-slate-200">
+            <label htmlFor={`${formUid}-f2`} className="block font-bold text-xs text-slate-700 dark:text-slate-200">
               {isAr ? "النطاق الفرعي (Tenant Slug) *" : "Tenant Slug *"}
             </label>
             <div className="relative">
               <Globe2 className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" />
-              <input
+              <input id={`${formUid}-f2`} name="text_field_2"
                 type="text"
                 required
                 dir="ltr"
@@ -561,12 +562,12 @@ export function SuperadminLicenseGeneratorPanel({
 
           {/* Admin Email */}
           <div className="space-y-1.5">
-            <label className="block font-bold text-xs text-slate-700 dark:text-slate-200">
+            <label htmlFor={`${formUid}-f3`} className="block font-bold text-xs text-slate-700 dark:text-slate-200">
               {isAr ? "بريد مدير المنشأة (اختياري)" : "Admin Email (optional)"}
             </label>
             <div className="relative">
               <Mail className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" />
-              <input
+              <input id={`${formUid}-f3`} name="email_field_3"
                 type="email"
                 dir="ltr"
                 value={adminEmail}
@@ -579,12 +580,12 @@ export function SuperadminLicenseGeneratorPanel({
 
           {/* Expiry Date */}
           <div className="space-y-1.5">
-            <label className="block font-bold text-xs text-slate-700 dark:text-slate-200">
+            <label htmlFor={`${formUid}-f4`} className="block font-bold text-xs text-slate-700 dark:text-slate-200">
               {isAr ? "تاريخ انتهاء الترخيص" : "Expiry Date"}
             </label>
             <div className="relative">
               <Calendar className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" />
-              <input
+              <input id={`${formUid}-f4`} name="date_field_4"
                 type="date"
                 dir="ltr"
                 value={expiresAt}
@@ -597,9 +598,9 @@ export function SuperadminLicenseGeneratorPanel({
 
         {/* Plan Selector */}
         <div className="space-y-1.5">
-          <label className="block font-bold text-xs text-slate-700 dark:text-slate-200">
+          <div className="block font-bold text-xs text-slate-700 dark:text-slate-200">
             {isAr ? "باقة الترخيص (Plan)" : "License Plan"}
-          </label>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             {PLAN_OPTIONS.map((opt) => {
               const selected = plan === opt.id;
@@ -814,7 +815,7 @@ export function SuperadminLicenseGeneratorPanel({
           <div className="flex items-center gap-2 w-full sm:w-auto">
             <div className="relative flex-1 sm:w-64">
               <Search className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" />
-              <input
+              <input id={`${formUid}-f5`} name="search_field_5" aria-label={isAr ? "بحث بالاسم أو النطاق..." : "Filter by slug or company..."}
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}

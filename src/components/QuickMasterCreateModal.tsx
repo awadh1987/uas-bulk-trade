@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import React, { useId, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { BookOpen, Plus, Store, UserPlus, X } from "lucide-react";
 import type { UasUser } from "@/types/uas";
@@ -116,6 +116,7 @@ export function QuickMasterCreateModal({
   onCreatedCoa,
   onToast,
 }: QuickMasterCreateModalProps) {
+  const formUid = useId();
   const [submitting, setSubmitting] = useState(false);
 
   // Vendor / Customer shared fields
@@ -357,10 +358,10 @@ export function QuickMasterCreateModal({
           {mode === "coa" && (
             <div className="space-y-2.5">
               <div>
-                <label className="block font-bold mb-1">
+                <label htmlFor={`${formUid}-f1`} className="block font-bold mb-1">
                   الحساب الأب (المسار الهرمي من الجيل 1 إلى 5) *
                 </label>
-                <select
+                <select id={`${formUid}-f1`} name="select_field_1"
                   value={parentId}
                   onChange={(e) => handleParentChange(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 font-medium"
@@ -384,8 +385,8 @@ export function QuickMasterCreateModal({
 
               {parentId === "__GEN1_ROOT__" && (
                 <div>
-                  <label className="block font-bold mb-1">نوع الفئة المحاسبية *</label>
-                  <SelectWithOther
+                  <label htmlFor={`${formUid}-f2`} className="block font-bold mb-1">نوع الفئة المحاسبية *</label>
+                  <SelectWithOther id={`${formUid}-f2`} name="selectwithother_field_2"
                     value={rootType}
                     onChange={setRootType}
                     options={[
@@ -444,8 +445,8 @@ export function QuickMasterCreateModal({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block font-bold mb-1">الاسم العربي *</label>
-              <input
+              <label htmlFor={`${formUid}-f3`} className="block font-bold mb-1">الاسم العربي *</label>
+              <input id={`${formUid}-f3`} name="text_field_3"
                 type="text"
                 required
                 value={nameAr}
@@ -461,8 +462,8 @@ export function QuickMasterCreateModal({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">English Name</label>
-              <input
+              <label htmlFor={`${formUid}-f4`} className="block font-bold mb-1">English Name</label>
+              <input id={`${formUid}-f4`} name="text_field_4"
                 type="text"
                 value={nameEn}
                 onChange={(e) => setNameEn(e.target.value)}
@@ -474,8 +475,8 @@ export function QuickMasterCreateModal({
 
           {mode === "coa" ? (
             <div>
-              <label className="block font-bold mb-1">الرمز المحاسبي (اختياري — يتولد آلياً)</label>
-              <input
+              <label htmlFor={`${formUid}-f5`} className="block font-bold mb-1">الرمز المحاسبي (اختياري — يتولد آلياً)</label>
+              <input id={`${formUid}-f5`} name="text_field_5"
                 type="text"
                 value={coaCode}
                 onChange={(e) => setCoaCode(e.target.value)}
@@ -487,8 +488,8 @@ export function QuickMasterCreateModal({
             <>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold mb-1">رقم الهاتف *</label>
-                  <PhoneContactInput
+                  <label htmlFor={`${formUid}-f6`} className="block font-bold mb-1">رقم الهاتف *</label>
+                  <PhoneContactInput id={`${formUid}-f6`} name="phonecontactinput_field_6"
                     value={phone}
                     onChange={setPhone}
                     onContactSelected={(c) => {
@@ -500,8 +501,8 @@ export function QuickMasterCreateModal({
                 </div>
                 {mode === "vendor" ? (
                   <div>
-                    <label className="block font-bold mb-1">الرقم الضريبي</label>
-                    <input
+                    <label htmlFor={`${formUid}-f7`} className="block font-bold mb-1">الرقم الضريبي</label>
+                    <input id={`${formUid}-f7`} name="text_field_7"
                       type="text"
                       value={taxReg}
                       onChange={(e) => setTaxReg(e.target.value)}
@@ -511,8 +512,8 @@ export function QuickMasterCreateModal({
                   </div>
                 ) : (
                   <div>
-                    <label className="block font-bold mb-1">الحد الائتماني (YER)</label>
-                    <input
+                    <label htmlFor={`${formUid}-f8`} className="block font-bold mb-1">الحد الائتماني (YER)</label>
+                    <input id={`${formUid}-f8`} name="number_field_8"
                       type="number"
                       min={0}
                       value={creditLimit}
@@ -525,8 +526,8 @@ export function QuickMasterCreateModal({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold mb-1">العنوان</label>
-                  <input
+                  <label htmlFor={`${formUid}-f9`} className="block font-bold mb-1">العنوان</label>
+                  <input id={`${formUid}-f9`} name="text_field_9"
                     type="text"
                     value={address}
                     onChange={(e) => setAddress(e.target.value)}
@@ -536,8 +537,8 @@ export function QuickMasterCreateModal({
                 </div>
                 {mode === "vendor" && (
                   <div>
-                    <label className="block font-bold mb-1">البريد الإلكتروني</label>
-                    <input
+                    <label htmlFor={`${formUid}-f10`} className="block font-bold mb-1">البريد الإلكتروني</label>
+                    <input id={`${formUid}-f10`} name="email_field_10"
                       type="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
@@ -547,7 +548,7 @@ export function QuickMasterCreateModal({
                   </div>
                 )}
               </div>
-              <CostCenterSelector value={costCenterId} onChange={setCostCenterId} />
+              <CostCenterSelector id={`${formUid}-f11`} name="costcenterselector_field_11" value={costCenterId} onChange={setCostCenterId} />
             </>
           )}
 

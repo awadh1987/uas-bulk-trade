@@ -1,7 +1,7 @@
 "use client";
 import { isInstalledClientApp } from "@/lib/runtimePlatform";
 
-import React, { useEffect, useState, useSyncExternalStore } from "react";
+import React, { useId, useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import {
   Building2,
@@ -127,6 +127,7 @@ export function LandingPage({
   onToggleLang,
   onChangeTheme,
 }: LandingPageProps) {
+  const formUid = useId();
   const profile = state.enterpriseProfile;
   const isAr = lang === "ar";
   const isInstalledApp = useSyncExternalStore(
@@ -559,7 +560,7 @@ export function LandingPage({
                 </div>
 
                 <form onSubmit={handleVerify} className="flex gap-2">
-                  <input
+                  <input id={`${formUid}-f1`} name="text_field_1" aria-label={isAr ? "أدخل رقم السند أو الفاتورة..." : "Enter voucher or invoice code..."}
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     type="text"

@@ -1,8 +1,11 @@
 "use client";
 
+import { useId } from "react";
+
 import { masterAgentPromptText } from "@/lib/agentPrompt";
 
 export function PromptTab({ onToast }: { onToast: (msg: string) => void }) {
+  const formUid = useId();
   async function copyPrompt() {
     try {
       await navigator.clipboard.writeText(masterAgentPromptText);
@@ -28,7 +31,7 @@ export function PromptTab({ onToast }: { onToast: (msg: string) => void }) {
             📋 نسخ أمر وكيل البرمجة (Copy Prompt)
           </button>
         </div>
-        <textarea
+        <textarea id={`${formUid}-f1`} name="textarea_field_1" aria-label="إدخال نص"
           readOnly
           rows={20}
           dir="ltr"

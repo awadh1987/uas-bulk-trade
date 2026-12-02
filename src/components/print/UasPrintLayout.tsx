@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { Download, Printer, X } from "lucide-react";
 import {
   buildUasPrintHtml,
@@ -28,6 +28,7 @@ const FORMAT_OPTIONS: Array<{ value: PrintPaperFormat; label: string }> = [
  * and switch between A4 Portrait / A4 Landscape / 80mm Thermal before printing or saving to PDF.
  */
 export function UasPrintLayout({ open, spec, onClose }: UasPrintLayoutProps) {
+  const formUid = useId();
   const [formatOverride, setFormatOverride] = useState<PrintPaperFormat | null>(null);
   const [printing, setPrinting] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
@@ -86,7 +87,7 @@ export function UasPrintLayout({ open, spec, onClose }: UasPrintLayoutProps) {
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <select
+            <select id={`${formUid}-f1`} name="select_field_1" aria-label="اختيار قيمة"
               value={effectiveSpec.format}
               onChange={(e) => setFormatOverride(e.target.value as PrintPaperFormat)}
               className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-bold"

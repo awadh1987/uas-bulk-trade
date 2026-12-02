@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Calendar, X } from "lucide-react";
 import { formatIsoToDmy, parseDmyOrIsoToIso } from "@/lib/uiFormatters";
 
@@ -41,6 +41,9 @@ export function UasDateInput({
   max,
   testId,
 }: UasDateInputProps) {
+  const reactId = useId();
+  const inputId = id || `uas-date-${reactId}`;
+  const inputName = name || id || `uas-date-${reactId}`;
   const [draft, setDraft] = useState(() => formatIsoToDmy(value));
   const [focused, setFocused] = useState(false);
   const [invalid, setInvalid] = useState(false);
@@ -82,15 +85,14 @@ export function UasDateInput({
 
   return (
     <div
-      className={`relative flex items-center rounded-xl border bg-white dark:bg-slate-900 ${
-        invalid
-          ? "border-rose-400 focus-within:ring-2 focus-within:ring-rose-500/30"
-          : "border-slate-300 dark:border-slate-700 focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/20"
-      } ${className}`}
+      className={`relative flex items-center rounded-xl border bg-white dark:bg-slate-900 ${invalid
+        ? "border-rose-400 focus-within:ring-2 focus-within:ring-rose-500/30"
+        : "border-slate-300 dark:border-slate-700 focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/20"
+        } ${className}`}
     >
       <input
-        id={id}
-        name={name}
+        id={inputId}
+        name={inputName}
         data-testid={testId}
         type="text"
         inputMode="numeric"
@@ -125,9 +127,8 @@ export function UasDateInput({
           setFocused(false);
           commitDraft(draft);
         }}
-        className={`w-full bg-transparent px-3 py-2 text-xs font-mono text-slate-900 dark:text-white placeholder:text-slate-400 placeholder:font-sans focus:outline-none text-center ${
-          allowClear && value ? "pe-14" : "pe-9"
-        } ${inputClassName}`}
+        className={`w-full bg-transparent px-3 py-2 text-xs font-mono text-slate-900 dark:text-white placeholder:text-slate-400 placeholder:font-sans focus:outline-none text-center ${allowClear && value ? "pe-14" : "pe-9"
+          } ${inputClassName}`}
       />
 
       {allowClear && value && !disabled && (
@@ -160,9 +161,12 @@ export function UasDateInput({
       {/* Hidden synchronized native date picker for quick calendar popup */}
       <input
         ref={nativePickerRef}
+        id={`${inputId}-native`}
+        name={`${inputName}-native`}
         type="date"
         tabIndex={-1}
         aria-hidden="true"
+        aria-label={ariaLabel || placeholder}
         disabled={disabled}
         min={min}
         max={max}

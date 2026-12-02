@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useId, useCallback, useEffect, useState } from "react";
 import { Coins, Plus, RefreshCw, Scale, CheckCircle2, ArrowRightLeft } from "lucide-react";
 import { safeFetchJson } from "@/lib/apiClient";
 import { fmtNum } from "@/lib/formulas";
@@ -54,6 +54,7 @@ export function MultiCurrencyFxPanel({
   readOnly = false,
   onToast,
 }: MultiCurrencyFxPanelProps) {
+  const formUid = useId();
   const isAr = lang === "ar";
   const [currencies, setCurrencies] = useState<CurrencyItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -100,8 +101,15 @@ export function MultiCurrencyFxPanel({
   }, []);
 
   useEffect(() => {
-    loadCurrencies();
-    loadRevaluationPreview();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      void loadCurrencies();
+      void loadRevaluationPreview();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadCurrencies, loadRevaluationPreview]);
 
   async function handleSaveCurrencyOrRate(e: React.FormEvent) {
@@ -287,7 +295,7 @@ export function MultiCurrencyFxPanel({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
-              <select
+              <select id={`${formUid}-f1`} name="select_field_1" aria-label="اختيار قيمة"
                 value={selectedPreset}
                 onChange={(e) => setSelectedPreset(e.target.value)}
                 className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
@@ -304,7 +312,7 @@ export function MultiCurrencyFxPanel({
                 </option>
               </select>
 
-              <input
+              <input id={`${formUid}-f2`} name="number_field_2" aria-label={isAr ? "سعر الشراء (Buy)" : "Buy Rate"}
                 type="number"
                 step="any"
                 min="0"
@@ -313,7 +321,7 @@ export function MultiCurrencyFxPanel({
                 placeholder={isAr ? "سعر الشراء (Buy)" : "Buy Rate"}
                 className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-mono"
               />
-              <input
+              <input id={`${formUid}-f3`} name="number_field_3" aria-label={isAr ? "السعر الوسطي (Mid) *" : "Mid Rate *"}
                 type="number"
                 step="any"
                 min="0"
@@ -323,7 +331,7 @@ export function MultiCurrencyFxPanel({
                 placeholder={isAr ? "السعر الوسطي (Mid) *" : "Mid Rate *"}
                 className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-mono font-bold"
               />
-              <input
+              <input id={`${formUid}-f4`} name="number_field_4" aria-label={isAr ? "سعر البيع (Sell)" : "Sell Rate"}
                 type="number"
                 step="any"
                 min="0"
@@ -352,7 +360,7 @@ export function MultiCurrencyFxPanel({
 
             {selectedPreset === "OTHER" && (
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
-                <input
+                <input id={`${formUid}-f5`} name="text_field_5" aria-label={isAr ? "رمز العملة (مثلاً EUR, EGP) *" : "Currency Code (e.g. EUR) *"}
                   type="text"
                   required
                   value={customCode}
@@ -360,7 +368,7 @@ export function MultiCurrencyFxPanel({
                   placeholder={isAr ? "رمز العملة (مثلاً EUR, EGP) *" : "Currency Code (e.g. EUR) *"}
                   className="rounded-lg border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-mono font-bold uppercase"
                 />
-                <input
+                <input id={`${formUid}-f6`} name="text_field_6" aria-label={isAr ? "الاسم بالعربية (مثلاً يورو) *" : "Arabic Name *"}
                   type="text"
                   required
                   value={customNameAr}
@@ -368,7 +376,7 @@ export function MultiCurrencyFxPanel({
                   placeholder={isAr ? "الاسم بالعربية (مثلاً يورو) *" : "Arabic Name *"}
                   className="rounded-lg border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 px-2.5 py-2"
                 />
-                <input
+                <input id={`${formUid}-f7`} name="text_field_7" aria-label={isAr ? "الاسم بالإنجليزية (Euro)" : "English Name"}
                   type="text"
                   value={customNameEn}
                   onChange={(e) => setCustomNameEn(e.target.value)}
@@ -376,14 +384,14 @@ export function MultiCurrencyFxPanel({
                   className="rounded-lg border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 px-2.5 py-2"
                 />
                 <div className="flex gap-2">
-                  <input
+                  <input id={`${formUid}-f8`} name="text_field_8" aria-label={isAr ? "الرمز (€)" : "Symbol (€)"}
                     type="text"
                     value={customSymbol}
                     onChange={(e) => setCustomSymbol(e.target.value)}
                     placeholder={isAr ? "الرمز (€)" : "Symbol (€)"}
                     className="w-1/2 rounded-lg border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
                   />
-                  <input
+                  <input id={`${formUid}-f9`} name="number_field_9" aria-label={isAr ? "منازل عشرية" : "Decimals"}
                     type="number"
                     min="0"
                     max="4"

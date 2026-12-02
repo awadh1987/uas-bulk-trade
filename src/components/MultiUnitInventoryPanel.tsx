@@ -3,7 +3,7 @@
 import { CostCenterSelector } from "@/components/CostCenterSelector";
 import { SaveDraftButton } from "@/components/SaveDraftButton";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useId, useCallback, useEffect, useState } from "react";
 import { Archive, ArrowDownUp, Boxes, Layers, Pencil, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { safeFetchJson } from "@/lib/apiClient";
 import { fmtNum } from "@/lib/formulas";
@@ -121,6 +121,7 @@ export function MultiUnitInventoryPanel({
   onRefreshState,
   onToast,
 }: MultiUnitInventoryPanelProps) {
+  const formUid = useId();
   const isAr = lang === "ar";
   const notify = useCallback((msg: string) => onToast?.(msg), [onToast]);
 
@@ -698,7 +699,7 @@ export function MultiUnitInventoryPanel({
                   : "Format: Name, SKU, Producer, Country, ProdDate, ExpDate, Unit, Category, Qty, PurchasePrice, DispatchCost, Tax%, Wholesale, Retail"}
               </span>
             </div>
-            <textarea
+            <textarea id={`${formUid}-f18`} name="textarea_field_18" aria-label="إدخال نص"
               rows={4}
               value={bulkImportText}
               onChange={(e) => setBulkImportText(e.target.value)}
@@ -752,7 +753,7 @@ export function MultiUnitInventoryPanel({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-              <input
+              <input id={`${formUid}-f19`} name="text_field_19" aria-label={isAr ? "اسم الصنف بالعربية *" : "Item Name (AR) *"}
                 type="text"
                 required
                 value={nameAr}
@@ -760,21 +761,21 @@ export function MultiUnitInventoryPanel({
                 placeholder={isAr ? "اسم الصنف بالعربية *" : "Item Name (AR) *"}
                 className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
               />
-              <input
+              <input id={`${formUid}-f20`} name="text_field_20" aria-label={isAr ? "الاسم بالإنجليزية" : "Item Name (EN)"}
                 type="text"
                 value={nameEn}
                 onChange={(e) => setNameEn(e.target.value)}
                 placeholder={isAr ? "الاسم بالإنجليزية" : "Item Name (EN)"}
                 className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2"
               />
-              <input
+              <input id={`${formUid}-f21`} name="text_field_21" aria-label={isAr ? "رمز الصنف SKU (تلقائي إذا فارغ)" : "SKU (Auto if empty)"}
                 type="text"
                 value={sku}
                 onChange={(e) => setSku(e.target.value)}
                 placeholder={isAr ? "رمز الصنف SKU (تلقائي إذا فارغ)" : "SKU (Auto if empty)"}
                 className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-mono"
               />
-              <input
+              <input id={`${formUid}-f22`} name="text_field_22" aria-label={isAr ? "الباركود" : "Barcode"}
                 type="text"
                 value={barcode}
                 onChange={(e) => setBarcode(e.target.value)}
@@ -787,10 +788,10 @@ export function MultiUnitInventoryPanel({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
               {!sectorFilter && (
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-500 mb-0.5">
+                  <label htmlFor={`${formUid}-f1`} className="block text-[11px] font-bold text-slate-500 mb-0.5">
                     {isAr ? "القطاع" : "Sector"}
                   </label>
-                  <select
+                  <select id={`${formUid}-f1`} name="select_field_1"
                     value={itemSectorType}
                     onChange={(e) =>
                       setItemSectorType(e.target.value === "COMMERCIAL" ? "COMMERCIAL" : "HARVEST")
@@ -803,10 +804,10 @@ export function MultiUnitInventoryPanel({
                 </div>
               )}
               <div>
-                <label className="block text-[11px] font-bold text-slate-500 mb-0.5">
+                <label htmlFor={`${formUid}-f2`} className="block text-[11px] font-bold text-slate-500 mb-0.5">
                   {isAr ? "الشركة المنتجة" : "Producer Company"}
                 </label>
-                <input
+                <input id={`${formUid}-f2`} name="text_field_2"
                   type="text"
                   value={producerCompany}
                   onChange={(e) => setProducerCompany(e.target.value)}
@@ -815,10 +816,10 @@ export function MultiUnitInventoryPanel({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-slate-500 mb-0.5">
+                <label htmlFor={`${formUid}-f3`} className="block text-[11px] font-bold text-slate-500 mb-0.5">
                   {isAr ? "بلد المنشأ" : "Country of Origin"}
                 </label>
-                <input
+                <input id={`${formUid}-f3`} name="text_field_3"
                   type="text"
                   value={countryOfOrigin}
                   onChange={(e) => setCountryOfOrigin(e.target.value)}
@@ -827,10 +828,10 @@ export function MultiUnitInventoryPanel({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-slate-500 mb-0.5">
+                <label htmlFor={`${formUid}-f4`} className="block text-[11px] font-bold text-slate-500 mb-0.5">
                   {isAr ? "تاريخ الإنتاج" : "Production Date"}
                 </label>
-                <input
+                <input id={`${formUid}-f4`} name="date_field_4"
                   type="date"
                   value={productionDate}
                   onChange={(e) => setProductionDate(e.target.value)}
@@ -838,10 +839,10 @@ export function MultiUnitInventoryPanel({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-slate-500 mb-0.5">
+                <label htmlFor={`${formUid}-f5`} className="block text-[11px] font-bold text-slate-500 mb-0.5">
                   {isAr ? "تاريخ الانتهاء" : "Expiry Date"}
                 </label>
-                <input
+                <input id={`${formUid}-f5`} name="date_field_5"
                   type="date"
                   value={expiryDate}
                   onChange={(e) => setExpiryDate(e.target.value)}
@@ -849,10 +850,10 @@ export function MultiUnitInventoryPanel({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-slate-500 mb-0.5">
+                <label htmlFor={`${formUid}-f6`} className="block text-[11px] font-bold text-slate-500 mb-0.5">
                   {isAr ? "الكمية الافتتاحية" : "Opening Qty"}
                 </label>
-                <input
+                <input id={`${formUid}-f6`} name="number_field_6"
                   type="number"
                   step="any"
                   min="0"
@@ -863,10 +864,10 @@ export function MultiUnitInventoryPanel({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-slate-500 mb-0.5">
+                <label htmlFor={`${formUid}-f7`} className="block text-[11px] font-bold text-slate-500 mb-0.5">
                   {isAr ? "تكلفة الشحن / الترحيل" : "Dispatch Cost"}
                 </label>
-                <input
+                <input id={`${formUid}-f7`} name="number_field_7"
                   type="number"
                   step="any"
                   min="0"
@@ -877,10 +878,10 @@ export function MultiUnitInventoryPanel({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-slate-500 mb-0.5">
+                <label htmlFor={`${formUid}-f8`} className="block text-[11px] font-bold text-slate-500 mb-0.5">
                   {isAr ? "نسبة الضريبة %" : "Tax Rate %"}
                 </label>
-                <input
+                <input id={`${formUid}-f8`} name="number_field_8"
                   type="number"
                   step="any"
                   min="0"
@@ -897,8 +898,8 @@ export function MultiUnitInventoryPanel({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {/* Category */}
               <div className="space-y-1">
-                <label className="text-[11px] font-bold text-slate-500">{isAr ? "التصنيف (Category)" : "Category"}</label>
-                <select
+                <label htmlFor={`${formUid}-f9`} className="text-[11px] font-bold text-slate-500">{isAr ? "التصنيف (Category)" : "Category"}</label>
+                <select id={`${formUid}-f9`} name="select_field_9"
                   value={categoryId}
                   onChange={(e) => setCategoryId(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
@@ -909,7 +910,7 @@ export function MultiUnitInventoryPanel({
                   <option value="OTHER">{isAr ? "➕ أخرى / مخصص (Other)" : "➕ Other / Custom"}</option>
                 </select>
                 {categoryId === "OTHER" && (
-                  <input
+                  <input id={`${formUid}-f23`} name="text_field_23" aria-label={isAr ? "اكتب اسم التصنيف المخصص..." : "Custom category name..."}
                     type="text"
                     required
                     value={customCategoryName}
@@ -922,8 +923,8 @@ export function MultiUnitInventoryPanel({
 
               {/* Item Type */}
               <div className="space-y-1">
-                <label className="text-[11px] font-bold text-slate-500">{isAr ? "نوع الصنف (Item Type)" : "Item Type"}</label>
-                <select
+                <label htmlFor={`${formUid}-f10`} className="text-[11px] font-bold text-slate-500">{isAr ? "نوع الصنف (Item Type)" : "Item Type"}</label>
+                <select id={`${formUid}-f10`} name="select_field_10"
                   value={itemType}
                   onChange={(e) => setItemType(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
@@ -934,7 +935,7 @@ export function MultiUnitInventoryPanel({
                   <option value="OTHER">{isAr ? "➕ أخرى / مخصص (Other)" : "➕ Other / Custom"}</option>
                 </select>
                 {itemType === "OTHER" && (
-                  <input
+                  <input id={`${formUid}-f24`} name="text_field_24" aria-label={isAr ? "اكتب نوع الصنف المخصص..." : "Custom item type..."}
                     type="text"
                     required
                     value={customItemType}
@@ -947,8 +948,8 @@ export function MultiUnitInventoryPanel({
 
               {/* Base Unit */}
               <div className="space-y-1">
-                <label className="text-[11px] font-bold text-slate-500">{isAr ? "الوحدة الأساسية (Base UOM)" : "Base Unit"}</label>
-                <select
+                <label htmlFor={`${formUid}-f11`} className="text-[11px] font-bold text-slate-500">{isAr ? "الوحدة الأساسية (Base UOM)" : "Base Unit"}</label>
+                <select id={`${formUid}-f11`} name="select_field_11"
                   value={baseUnitId}
                   onChange={(e) => setBaseUnitId(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
@@ -959,7 +960,7 @@ export function MultiUnitInventoryPanel({
                   <option value="OTHER">{isAr ? "➕ وحدة أخرى مخصصة (Other)" : "➕ Other / Custom Unit"}</option>
                 </select>
                 {baseUnitId === "OTHER" && (
-                  <input
+                  <input id={`${formUid}-f25`} name="text_field_25" aria-label={isAr ? "اكتب اسم الوحدة الأساسية (مثلاً: قدح، جالون)..." : "Custom base unit..."}
                     type="text"
                     required
                     value={customBaseUnitName}
@@ -972,8 +973,8 @@ export function MultiUnitInventoryPanel({
 
               {/* Grade */}
               <div className="space-y-1">
-                <label className="text-[11px] font-bold text-slate-500">{isAr ? "الدرجة / الجودة (Grade)" : "Grade"}</label>
-                <select
+                <label htmlFor={`${formUid}-f12`} className="text-[11px] font-bold text-slate-500">{isAr ? "الدرجة / الجودة (Grade)" : "Grade"}</label>
+                <select id={`${formUid}-f12`} name="select_field_12"
                   value={grade}
                   onChange={(e) => setGrade(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
@@ -984,7 +985,7 @@ export function MultiUnitInventoryPanel({
                   <option value="OTHER">{isAr ? "➕ أخرى / مخصص (Other)" : "➕ Other / Custom"}</option>
                 </select>
                 {grade === "OTHER" && (
-                  <input
+                  <input id={`${formUid}-f26`} name="text_field_26" aria-label={isAr ? "اكتب الدرجة المخصصة..." : "Custom grade..."}
                     type="text"
                     required
                     value={customGrade}
@@ -997,8 +998,8 @@ export function MultiUnitInventoryPanel({
 
               {/* Origin */}
               <div className="space-y-1">
-                <label className="text-[11px] font-bold text-slate-500">{isAr ? "المصدر / المنشأ (Origin)" : "Origin"}</label>
-                <select
+                <label htmlFor={`${formUid}-f13`} className="text-[11px] font-bold text-slate-500">{isAr ? "المصدر / المنشأ (Origin)" : "Origin"}</label>
+                <select id={`${formUid}-f13`} name="select_field_13"
                   value={origin}
                   onChange={(e) => setOrigin(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
@@ -1008,7 +1009,7 @@ export function MultiUnitInventoryPanel({
                   <option value="OTHER">{isAr ? "➕ أخرى / مخصص (Other)" : "➕ Other / Custom"}</option>
                 </select>
                 {origin === "OTHER" && (
-                  <input
+                  <input id={`${formUid}-f27`} name="text_field_27" aria-label={isAr ? "اكتب المصدر المخصص..." : "Custom origin..."}
                     type="text"
                     required
                     value={customOrigin}
@@ -1021,8 +1022,8 @@ export function MultiUnitInventoryPanel({
 
               {/* Default Warehouse */}
               <div className="space-y-1">
-                <label className="text-[11px] font-bold text-slate-500">{isAr ? "المستودع الافتراضي" : "Default Warehouse"}</label>
-                <select
+                <label htmlFor={`${formUid}-f14`} className="text-[11px] font-bold text-slate-500">{isAr ? "المستودع الافتراضي" : "Default Warehouse"}</label>
+                <select id={`${formUid}-f14`} name="select_field_14"
                   value={defaultWarehouseId}
                   onChange={(e) => setDefaultWarehouseId(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
@@ -1033,7 +1034,7 @@ export function MultiUnitInventoryPanel({
                   <option value="OTHER">{isAr ? "➕ مستودع آخر مخصص (Other)" : "➕ Other / Custom Warehouse"}</option>
                 </select>
                 {defaultWarehouseId === "OTHER" && (
-                  <input
+                  <input id={`${formUid}-f28`} name="text_field_28" aria-label={isAr ? "اكتب اسم المستودع الجديد..." : "New warehouse name..."}
                     type="text"
                     required
                     value={customWarehouseName}
@@ -1049,7 +1050,7 @@ export function MultiUnitInventoryPanel({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <label className="space-y-1">
                 <span className="text-[11px] font-bold text-slate-500">{isAr ? "سعر الشراء (للوحدة الأساسية)" : "Purchase Price"}</span>
-                <input
+                <input id={`${formUid}-f29`} name="number_field_29"
                   type="number"
                   step="any"
                   value={purchasePrice}
@@ -1060,7 +1061,7 @@ export function MultiUnitInventoryPanel({
               </label>
               <label className="space-y-1">
                 <span className="text-[11px] font-bold text-slate-500">{isAr ? "سعر الجملة" : "Wholesale Price"}</span>
-                <input
+                <input id={`${formUid}-f30`} name="number_field_30"
                   type="number"
                   step="any"
                   value={wholesalePrice}
@@ -1071,7 +1072,7 @@ export function MultiUnitInventoryPanel({
               </label>
               <label className="space-y-1">
                 <span className="text-[11px] font-bold text-slate-500">{isAr ? "سعر التجزئة" : "Retail Price"}</span>
-                <input
+                <input id={`${formUid}-f31`} name="number_field_31"
                   type="number"
                   step="any"
                   value={retailPrice}
@@ -1101,7 +1102,7 @@ export function MultiUnitInventoryPanel({
 
               {conversions.map((row, idx) => (
                 <div key={idx} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 items-center pt-1">
-                  <select
+                  <select id={`${formUid}-f32-${idx}`} name={`select_field_32_${idx}`} aria-label="اختيار قيمة"
                     value={row.unitId}
                     onChange={(e) => {
                       const next = [...conversions];
@@ -1117,7 +1118,7 @@ export function MultiUnitInventoryPanel({
                   </select>
 
                   {row.unitId === "OTHER" ? (
-                    <input
+                    <input id={`${formUid}-f33-${idx}`} name={`text_field_33_${idx}`} aria-label={isAr ? "اسم الوحدة المخصصة..." : "Custom unit label..."}
                       type="text"
                       required
                       value={row.customUnitLabel}
@@ -1130,7 +1131,7 @@ export function MultiUnitInventoryPanel({
                       className="rounded-lg border border-indigo-400 bg-transparent px-2 py-1.5"
                     />
                   ) : (
-                    <input
+                    <input id={`${formUid}-f34-${idx}`} name={`text_field_34_${idx}`} aria-label={isAr ? "باركود الوحدة" : "Unit Barcode"}
                       type="text"
                       value={row.barcode}
                       onChange={(e) => {
@@ -1143,7 +1144,7 @@ export function MultiUnitInventoryPanel({
                     />
                   )}
 
-                  <input
+                  <input id={`${formUid}-f35-${idx}`} name={`number_field_35_${idx}`} aria-label={isAr ? "المعامل للوحدة الأساسية *" : "Factor to Base *"}
                     type="number"
                     step="any"
                     min="0.0001"
@@ -1158,7 +1159,7 @@ export function MultiUnitInventoryPanel({
                     className="rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono font-bold"
                   />
 
-                  <input
+                  <input id={`${formUid}-f36-${idx}`} name={`number_field_36_${idx}`} aria-label={isAr ? "سعر بيع الوحدة" : "Unit Sell Price"}
                     type="number"
                     step="any"
                     value={row.sellPrice}
@@ -1330,10 +1331,10 @@ export function MultiUnitInventoryPanel({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
               <div className="sm:col-span-2 lg:col-span-2 min-w-0">
-                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                <label htmlFor={`${formUid}-f15`} className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
                   {isAr ? "الصنف المخزني" : "Inventory Item"}
                 </label>
-                <select
+                <select id={`${formUid}-f15`} name="select_field_15"
                   dir={isAr ? "rtl" : "ltr"}
                   aria-label={isAr ? "الصنف المخزني" : "Inventory Item"}
                   title={
@@ -1360,10 +1361,10 @@ export function MultiUnitInventoryPanel({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                <label htmlFor={`${formUid}-f16`} className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
                   {isAr ? "نوع الحركة" : "Movement Type"}
                 </label>
-                <select
+                <select id={`${formUid}-f16`} name="select_field_16"
                   value={movType}
                   onChange={(e) => setMovType(e.target.value)}
                   className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
@@ -1377,10 +1378,10 @@ export function MultiUnitInventoryPanel({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                <label htmlFor={`${formUid}-f17`} className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
                   {isAr ? "وحدة القياس" : "Unit"}
                 </label>
-                <select
+                <select id={`${formUid}-f17`} name="select_field_17"
                   value={movUnitId}
                   onChange={(e) => setMovUnitId(e.target.value)}
                   className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
@@ -1399,7 +1400,7 @@ export function MultiUnitInventoryPanel({
                 </select>
               </div>
 
-              <input
+              <input id={`${formUid}-f37`} name="number_field_37" aria-label={isAr ? "الكمية" : "Qty"}
                 type="number"
                 step="any"
                 min="0.0001"
@@ -1410,7 +1411,7 @@ export function MultiUnitInventoryPanel({
                 className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-mono font-bold"
               />
 
-              <input
+              <input id={`${formUid}-f38`} name="number_field_38" aria-label={isAr ? "تكلفة الوحدة" : "Unit Cost"}
                 type="number"
                 step="any"
                 min="0"
@@ -1420,7 +1421,7 @@ export function MultiUnitInventoryPanel({
                 className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-mono"
               />
 
-              <input
+              <input id={`${formUid}-f39`} name="text_field_39" aria-label={isAr ? "رقم السند / المرجع" : "Voucher / Ref #"}
                 type="text"
                 value={movReference}
                 onChange={(e) => setMovReference(e.target.value)}
@@ -1428,7 +1429,7 @@ export function MultiUnitInventoryPanel({
                 className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-mono"
               />
 
-              <input
+              <input id={`${formUid}-f40`} name="text_field_40" aria-label={isAr ? "استلام من: / الجهة / ملاحظات" : "Source / Destination / Notes"}
                 type="text"
                 value={movNotes}
                 onChange={(e) => setMovNotes(e.target.value)}
@@ -1436,7 +1437,7 @@ export function MultiUnitInventoryPanel({
                 className="sm:col-span-2 w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2"
               />
 
-              <CostCenterSelector value={movCostCenterId} onChange={setMovCostCenterId} />
+              <CostCenterSelector id={`${formUid}-f41`} name="costcenterselector_field_41" value={movCostCenterId} onChange={setMovCostCenterId} />
               <SaveDraftButton
                 module="INVENTORY"
                 formType="STOCK_MOVEMENT"
@@ -1457,7 +1458,7 @@ export function MultiUnitInventoryPanel({
 
             {movUnitId === "OTHER" && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <input
+                <input id={`${formUid}-f42`} name="text_field_42" aria-label={isAr ? "اسم الوحدة المخصصة..." : "Custom unit name..."}
                   type="text"
                   required
                   value={movCustomUnitLabel}
@@ -1465,7 +1466,7 @@ export function MultiUnitInventoryPanel({
                   placeholder={isAr ? "اسم الوحدة المخصصة..." : "Custom unit name..."}
                   className="rounded-lg border border-indigo-400 bg-white dark:bg-slate-900 px-2.5 py-1.5"
                 />
-                <input
+                <input id={`${formUid}-f43`} name="number_field_43" aria-label={isAr ? "معامل التحويل للوحدة الأساسية *" : "Factor to base *"}
                   type="number"
                   step="any"
                   min="0.0001"
@@ -1478,7 +1479,7 @@ export function MultiUnitInventoryPanel({
               </div>
             )}
             {movWarehouseId === "OTHER" && (
-              <input
+              <input id={`${formUid}-f44`} name="text_field_44" aria-label={isAr ? "اسم المستودع المخصص..." : "Custom warehouse name..."}
                 type="text"
                 required
                 value={movCustomWarehouse}

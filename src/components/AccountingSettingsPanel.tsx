@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useId, useCallback, useEffect, useState } from "react";
 import { Calendar, FileText, Lock, RefreshCw, Save, Settings2 } from "lucide-react";
 import { safeFetchJson } from "@/lib/apiClient";
 import { FiscalYearClosingModal } from "@/components/FiscalYearClosingModal";
@@ -50,6 +50,7 @@ export function AccountingSettingsPanel({
   readOnly = false,
   onToast,
 }: AccountingSettingsPanelProps) {
+  const formUid = useId();
   const isAr = lang === "ar";
   const [config, setConfig] = useState<AccountingSettingsConfig>(
     structuredClone(DEFAULT_ACCOUNTING_SETTINGS)
@@ -81,7 +82,13 @@ export function AccountingSettingsPanel({
   }, []);
 
   useEffect(() => {
-    loadSettings();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadSettings();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadSettings]);
 
   async function handleSave(e: React.FormEvent) {
@@ -191,7 +198,7 @@ export function AccountingSettingsPanel({
             <span className="font-bold text-slate-600 dark:text-slate-300">
               {isAr ? "بداية السنة المالية" : "Fiscal Year Start"}
             </span>
-            <input
+            <input id={`${formUid}-f1`} name="date_field_1"
               type="date"
               value={config.fiscalYearStart}
               onChange={(e) => setConfig({ ...config, fiscalYearStart: e.target.value })}
@@ -202,7 +209,7 @@ export function AccountingSettingsPanel({
             <span className="font-bold text-slate-600 dark:text-slate-300">
               {isAr ? "نهاية السنة المالية" : "Fiscal Year End"}
             </span>
-            <input
+            <input id={`${formUid}-f2`} name="date_field_2"
               type="date"
               value={config.fiscalYearEnd}
               onChange={(e) => setConfig({ ...config, fiscalYearEnd: e.target.value })}
@@ -214,7 +221,7 @@ export function AccountingSettingsPanel({
               <Lock className="w-3.5 h-3.5" />
               <span>{isAr ? "تاريخ إقفال الفترة المحاسبية" : "Period Lock Date"}</span>
             </span>
-            <input
+            <input id={`${formUid}-f3`} name="date_field_3"
               type="date"
               value={config.periodLockDate || ""}
               onChange={(e) => setConfig({ ...config, periodLockDate: e.target.value || null })}
@@ -228,7 +235,7 @@ export function AccountingSettingsPanel({
             <span className="font-bold text-slate-600 dark:text-slate-300">
               {isAr ? "طريقة تسعير المخزون" : "Inventory Costing Method"}
             </span>
-            <select
+            <select id={`${formUid}-f4`} name="select_field_4"
               value={config.costingMethod}
               onChange={(e) =>
                 setConfig({
@@ -247,7 +254,7 @@ export function AccountingSettingsPanel({
             <span className="font-bold text-slate-600 dark:text-slate-300">
               {isAr ? "سياسة الرصيد المخزني السالب" : "Negative Stock Policy"}
             </span>
-            <select
+            <select id={`${formUid}-f5`} name="select_field_5"
               value={config.negativeStockPolicy}
               onChange={(e) =>
                 setConfig({
@@ -266,7 +273,7 @@ export function AccountingSettingsPanel({
             <span className="font-bold text-slate-600 dark:text-slate-300">
               {isAr ? "تنسيق الطباعة الافتراضي" : "Default Print Format"}
             </span>
-            <select
+            <select id={`${formUid}-f6`} name="select_field_6"
               value={isStandardPrint ? config.printLayout : "OTHER"}
               onChange={(e) => setConfig({ ...config, printLayout: e.target.value })}
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
@@ -276,7 +283,7 @@ export function AccountingSettingsPanel({
               <option value="OTHER">{isAr ? "أخرى / مخصص (Other)" : "Other / Custom"}</option>
             </select>
             {(!isStandardPrint || config.printLayout === "OTHER") && (
-              <input
+              <input id={`${formUid}-f7`} name="text_field_7"
                 type="text"
                 value={customPrintLayout}
                 onChange={(e) => setCustomPrintLayout(e.target.value)}
@@ -287,7 +294,7 @@ export function AccountingSettingsPanel({
           </label>
 
           <label className="flex items-center gap-2 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer self-end">
-            <input
+            <input id={`${formUid}-f8`} name="checkbox_field_8"
               type="checkbox"
               checked={config.requireApprovalWorkflow}
               onChange={(e) => setConfig({ ...config, requireApprovalWorkflow: e.target.checked })}
@@ -308,7 +315,7 @@ export function AccountingSettingsPanel({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-          {SEQUENCE_KEYS.map(({ key, labelAr, labelEn }) => {
+          {SEQUENCE_KEYS.map(({ key, labelAr, labelEn }, __idx0) => {
             const seq = config.documentSequences[key];
             return (
               <div
@@ -317,7 +324,7 @@ export function AccountingSettingsPanel({
               >
                 <div className="font-bold">{isAr ? labelAr : labelEn}</div>
                 <div className="flex gap-2">
-                  <input
+                  <input id={`${formUid}-f9-${__idx0}`} name={`text_field_9_${__idx0}`} aria-label="Prefix"
                     type="text"
                     value={seq.prefix}
                     onChange={(e) =>
@@ -332,7 +339,7 @@ export function AccountingSettingsPanel({
                     className="w-1/2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono font-bold"
                     placeholder="Prefix"
                   />
-                  <input
+                  <input id={`${formUid}-f10-${__idx0}`} name={`number_field_10_${__idx0}`} aria-label="Next #"
                     type="number"
                     min="1"
                     value={seq.nextNumber}
@@ -362,12 +369,12 @@ export function AccountingSettingsPanel({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-          {CONTROL_ACCOUNT_LABELS.map(({ key, labelAr, labelEn }) => (
+          {CONTROL_ACCOUNT_LABELS.map(({ key, labelAr, labelEn }, __idx0) => (
             <label key={key} className="space-y-1">
               <span className="font-bold text-[11px] text-slate-600 dark:text-slate-300">
                 {isAr ? labelAr : labelEn}
               </span>
-              <input
+              <input id={`${formUid}-f11-${__idx0}`} name={`text_field_11_${__idx0}`}
                 type="text"
                 value={config.controlAccounts[key] || ""}
                 onChange={(e) =>

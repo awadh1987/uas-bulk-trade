@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useId, useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   Building2,
@@ -138,6 +138,7 @@ export function LicenseActivationModal({
   onAutoLogin,
   onToast,
 }: LicenseActivationModalProps) {
+  const formUid = useId();
   const isAr = lang === "ar";
   const [activeTab, setActiveTab] = useState<"activate" | "seats" | "request" | "mode">("activate");
   const [copiedCode, setCopiedCode] = useState(false);
@@ -1021,12 +1022,12 @@ export function LicenseActivationModal({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  <label htmlFor={`${formUid}-f1`} className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
                     {isAr
                       ? "اسم المنشأة المطابق للترخيص (Company Name)"
                       : "Confirmed Company Name"}
                   </label>
-                  <input
+                  <input id={`${formUid}-f1`} name="license-company-name-input"
                     type="text"
                     data-testid="license-company-name-input"
                     value={companyNameInput}
@@ -1041,12 +1042,12 @@ export function LicenseActivationModal({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  <label htmlFor={`${formUid}-f2`} className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
                     {isAr
                       ? "البريد الإلكتروني للمستخدم (User Seat Email)"
                       : "User Email for Device Seat"}
                   </label>
-                  <input
+                  <input id={`${formUid}-f2`} name="license-user-email-input"
                     type="email"
                     data-testid="license-user-email-input"
                     value={userEmailInput}
@@ -1082,7 +1083,7 @@ export function LicenseActivationModal({
               <label className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl accent-bg text-xs font-bold cursor-pointer shadow-sm hover:opacity-95 transition">
                 <Upload className="w-3.5 h-3.5" />
                 <span>{activating ? (isAr ? "جاري التحقق..." : "Validating...") : isAr ? "اختيار ملف license.uas" : "Choose license.uas"}</span>
-                <input
+                <input id={`${formUid}-f3`} name="file_field_3"
                   type="file"
                   accept=".uas,.json,application/json,text/plain,*/*"
                   onChange={handleFileUpload}
@@ -1102,7 +1103,7 @@ export function LicenseActivationModal({
               </div>
 
               <form onSubmit={handleSerialActivate} className="flex gap-2">
-                <input
+                <input id={`${formUid}-f4`} name="text_field_4" aria-label="UASKEY-"
                   type="text"
                   value={serialKey}
                   onChange={(e) => setSerialKey(e.target.value)}
@@ -1239,14 +1240,14 @@ export function LicenseActivationModal({
                 </p>
 
                 <div className="flex flex-col sm:flex-row gap-2">
-                  <input
+                  <input id={`${formUid}-f5`} name="email_field_5" aria-label={isAr ? "البريد الإلكتروني للمستخدم (user@company.com)" : "User email (user@company.com)"}
                     type="email"
                     value={manualReleaseEmail}
                     onChange={(e) => setManualReleaseEmail(e.target.value)}
                     placeholder={isAr ? "البريد الإلكتروني للمستخدم (user@company.com)" : "User email (user@company.com)"}
                     className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono font-bold"
                   />
-                  <select
+                  <select id={`${formUid}-f6`} name="select_field_6" aria-label="اختيار قيمة"
                     value={manualReleasePlatform}
                     onChange={(e) => setManualReleasePlatform(e.target.value as SeatPlatform | "all")}
                     className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-bold"
@@ -1433,7 +1434,7 @@ export function LicenseActivationModal({
                   </div>
                 </div>
                 <div className="flex flex-col sm:flex-row gap-2">
-                  <input
+                  <input id={`${formUid}-f7`} name="url_field_7" aria-label={isAr ? "أدخل عنوان خادم الشبكة المحلية..." : "Enter Office LAN Server URL..."}
                     type="url"
                     dir="ltr"
                     value={lanUrlInput}
@@ -1467,7 +1468,7 @@ export function LicenseActivationModal({
                   </span>
                 </div>
                 <div className="flex flex-col sm:flex-row gap-2">
-                  <input
+                  <input id={`${formUid}-f8`} name="url_field_8" aria-label={effectiveDefaultCloudUrl}
                     type="url"
                     dir="ltr"
                     value={cloudUrlInput}

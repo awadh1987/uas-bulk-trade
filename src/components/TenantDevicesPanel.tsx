@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useId, useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   Ban,
@@ -56,6 +56,7 @@ export function TenantDevicesPanel({
   readOnly = false,
   onToast,
 }: TenantDevicesPanelProps) {
+  const formUid = useId();
   const isAr = lang === "ar";
   const [devices, setDevices] = useState<UasTenantDevice[]>([]);
   const [latestCursor, setLatestCursor] = useState(0);
@@ -280,7 +281,7 @@ export function TenantDevicesPanel({
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3">
-          {devices.map((dev) => {
+          {devices.map((dev, __idx0) => {
             const isBusy = busyDeviceId === dev.deviceId;
             const statusClass =
               dev.status === "ACTIVE"
@@ -410,7 +411,7 @@ export function TenantDevicesPanel({
                       <span className="text-[11px] font-bold text-slate-500">
                         {isAr ? "سياسة المزامنة:" : "Sync Policy:"}
                       </span>
-                      <select
+                      <select id={`${formUid}-f1-${__idx0}`} name={`select_field_1_${__idx0}`}
                         aria-label={isAr ? "سياسة المزامنة" : "Sync Policy"}
                         value={effectiveSyncPolicy}
                         disabled={isBusy}

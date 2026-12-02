@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import {
   ArcElement,
   BarElement,
@@ -62,6 +62,7 @@ export function DashboardTab({
   onRefreshState,
   onToast,
 }: DashboardTabProps) {
+  const formUid = useId();
   const [refreshing, setRefreshing] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
   const isHarvest = isHarvestSector(sector);
@@ -438,7 +439,7 @@ export function DashboardTab({
       <div className="card-surface rounded-2xl p-4 overflow-x-auto">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h3 className="text-sm font-bold">{dict.projSummaryTableTitle}</h3>
-          <input
+          <input id={`${formUid}-f1`} name="text_field_1" aria-label={isHarvest ? "ابحث باسم المشروع أو القطفة..." : "ابحث باسم المشروع أو الفرع أو الدفعة..."}
             value={searchVal}
             onChange={(e) => setSearchVal(e.target.value)}
             type="text"

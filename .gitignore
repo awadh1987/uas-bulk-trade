@@ -34,7 +34,7 @@ license.uas
 tenants_registry.json
 prisma/tenants/
 /tenants/
-public/downloads/version.json
+!public/downloads/version.json
 # Runtime tenant databases, backups, and issued license artifacts
 /backups/
 /prisma/backups/

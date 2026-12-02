@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useId, useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -40,6 +40,7 @@ export function NotificationCenterDrawer({
   onNavigateTab,
   onToast,
 }: NotificationCenterDrawerProps) {
+  const formUid = useId();
   const isAr = lang === "ar";
   const [notifications, setNotifications] = useState<UasNotificationEvent[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -76,9 +77,14 @@ export function NotificationCenterDrawer({
   }, [currentUser.id, severityFilter, channelFilter, onUnreadCountChange]);
 
   useEffect(() => {
-    if (open) {
-      void refreshNotifications();
-    }
+    if (!open) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void refreshNotifications();
+    });
+    return () => {
+      active = false;
+    };
   }, [open, refreshNotifications]);
 
   async function handleMarkRead(notif: UasNotificationEvent) {
@@ -202,7 +208,7 @@ export function NotificationCenterDrawer({
 
         {/* Channel & Severity Filter Pills */}
         <div className="grid grid-cols-2 gap-2">
-          <select
+          <select id={`${formUid}-f1`} name="select_field_1" aria-label="اختيار قيمة"
             value={channelFilter}
             onChange={(e) => setChannelFilter(e.target.value)}
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-bold"
@@ -214,7 +220,7 @@ export function NotificationCenterDrawer({
             <option value="general">{isAr ? "المحاسبة العامة (General)" : "General"}</option>
           </select>
 
-          <select
+          <select id={`${formUid}-f2`} name="select_field_2" aria-label="اختيار قيمة"
             value={severityFilter}
             onChange={(e) => setSeverityFilter(e.target.value)}
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-bold"

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useId, useEffect, useMemo, useState } from "react";
 import {
   ArcElement,
   BarElement,
@@ -313,6 +313,7 @@ export function FinancialReportsTab({
   enterpriseProfile,
   onToast,
 }: FinancialReportsTabProps) {
+  const formUid = useId();
   const [reportTab, setReportTab] = useState<
     | "tb"
     | "pl"
@@ -718,7 +719,7 @@ export function FinancialReportsTab({
 
           <div className="flex flex-wrap gap-2 no-print items-center">
             <div className="md:hidden w-full sm:w-auto">
-              <select
+              <select id={`${formUid}-f1`} name="financial-currency-mode-select"
                 data-testid="financial-currency-mode-select"
                 aria-label="وضع عرض العملة"
                 value={currencyDisplayMode}
@@ -968,7 +969,7 @@ export function FinancialReportsTab({
 
         {/* Filters */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 text-xs no-print">
-          <select
+          <select id={`${formUid}-f2`} name="select_field_2" aria-label="اختيار قيمة"
             value={costCenterFilter}
             onChange={(e) => setCostCenterFilter(e.target.value)}
             className="w-full min-w-0 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500"
@@ -980,7 +981,7 @@ export function FinancialReportsTab({
               </option>
             ))}
           </select>
-          <select
+          <select id={`${formUid}-f3`} name="select_field_3" aria-label="اختيار قيمة"
             value={localProjectId}
             onChange={(e) => {
               setProjectIdOverride(e.target.value);
@@ -995,7 +996,7 @@ export function FinancialReportsTab({
               </option>
             ))}
           </select>
-          <select
+          <select id={`${formUid}-f4`} name="select_field_4" aria-label="اختيار قيمة"
             value={localSubProjectId}
             onChange={(e) => setSubProjectIdOverride(e.target.value)}
             className="w-full min-w-0 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500"
@@ -1007,7 +1008,7 @@ export function FinancialReportsTab({
               </option>
             ))}
           </select>
-          <select
+          <select id={`${formUid}-f5`} name="select_field_5" aria-label="اختيار قيمة"
             value={coaLevel}
             onChange={(e) => setCoaLevel(Number(e.target.value))}
             className="w-full min-w-0 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500"
@@ -1019,13 +1020,13 @@ export function FinancialReportsTab({
             <option value={2}>عرض حتى الجيل 2 (الحسابات العامة الرئيسية)</option>
             <option value={1}>عرض الجيل 1 فقط (الحسابات الرئيسية)</option>
           </select>
-          <UasDateInput
+          <UasDateInput id={`${formUid}-f6`} name="uasdateinput_field_6"
             value={fromDate}
             onChange={setFromDate}
             placeholder="من: يوم / شهر / سنة"
             ariaLabel="من تاريخ"
           />
-          <UasDateInput
+          <UasDateInput id={`${formUid}-f7`} name="uasdateinput_field_7"
             value={toDate}
             onChange={setToDate}
             placeholder="إلى: يوم / شهر / سنة"
@@ -1036,7 +1037,7 @@ export function FinancialReportsTab({
         {/* Comparative Period Bar */}
         <div className="flex flex-wrap items-center gap-3 text-xs no-print">
           <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
-            <input
+            <input id={`${formUid}-f8`} name="checkbox_field_8"
               type="checkbox"
               checked={compareEnabled}
               onChange={(e) => setCompareEnabled(e.target.checked)}
@@ -1047,14 +1048,14 @@ export function FinancialReportsTab({
           {compareEnabled && (
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-slate-500">من:</span>
-              <UasDateInput
+              <UasDateInput id={`${formUid}-f9`} name="uasdateinput_field_9"
                 value={compareFromDate}
                 onChange={setCompareFromDate}
                 placeholder="من: يوم / شهر / سنة"
                 ariaLabel="بداية الفترة المقارنة"
               />
               <span className="text-slate-500">إلى:</span>
-              <UasDateInput
+              <UasDateInput id={`${formUid}-f10`} name="uasdateinput_field_10"
                 value={compareToDate}
                 onChange={setCompareToDate}
                 placeholder="إلى: يوم / شهر / سنة"
@@ -1067,7 +1068,7 @@ export function FinancialReportsTab({
         {/* Sub-Report Switcher */}
         <div className="no-print">
           <div className="md:hidden">
-            <select
+            <select id={`${formUid}-f11`} name="financial-report-tab-select"
               data-testid="financial-report-tab-select"
               aria-label="اختر التقرير المالي"
               value={reportTab}
@@ -1615,12 +1616,12 @@ export function FinancialReportsTab({
         {!loading && reportTab === "statements" && (
           <div className="space-y-3 text-xs" dir="rtl">
             <div className="flex flex-wrap gap-2">
-              <select value={stmtType} onChange={(e) => { setStmtType(e.target.value as "CUSTOMER" | "VENDOR" | "ACCOUNT"); setStmtEntityId(""); setStatement(null); }} className="rounded-xl border px-3 py-2 font-bold">
+              <select id={`${formUid}-f12`} name="select_field_12" aria-label="اختيار قيمة" value={stmtType} onChange={(e) => { setStmtType(e.target.value as "CUSTOMER" | "VENDOR" | "ACCOUNT"); setStmtEntityId(""); setStatement(null); }} className="rounded-xl border px-3 py-2 font-bold">
                 <option value="CUSTOMER">كشف حساب عميل (Customer)</option>
                 <option value="VENDOR">كشف حساب مورد (Vendor)</option>
                 <option value="ACCOUNT">كشف حساب أستاذ عام (GL Account)</option>
               </select>
-              <select value={stmtEntityId} onChange={(e) => { const nextId = e.target.value; setStmtEntityId(nextId); if (!nextId) setStatement(null); }} className="rounded-xl border px-3 py-2 font-bold min-w-[220px]">
+              <select id={`${formUid}-f13`} name="select_field_13" aria-label="اختيار قيمة" value={stmtEntityId} onChange={(e) => { const nextId = e.target.value; setStmtEntityId(nextId); if (!nextId) setStatement(null); }} className="rounded-xl border px-3 py-2 font-bold min-w-[220px]">
                 <option value="">-- اختر الحساب --</option>
                 {(stmtType === "CUSTOMER" ? stmtOptions.customers : stmtType === "VENDOR" ? stmtOptions.vendors : stmtOptions.accounts).map((o) => (
                   <option key={o.id} value={o.id}>{o.code} • {o.nameAr}</option>
@@ -1740,14 +1741,14 @@ export function FinancialReportsTab({
               <form onSubmit={handleRegisterFixedAsset} className="p-4 rounded-2xl border space-y-2.5">
                 <h4 className="font-extrabold text-sm">إضافة أصل ثابت جديد (Register Asset)</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <input
+                  <input id={`${formUid}-f14`} name="text_field_14" aria-label="اسم الأصل (مثال: رافعة مستودع)"
                     type="text"
                     value={newAssetNameAr}
                     onChange={(e) => setNewAssetNameAr(e.target.value)}
                     placeholder="اسم الأصل (مثال: رافعة مستودع)"
                     className="rounded-xl border border-slate-300 bg-transparent px-3 py-2"
                   />
-                  <select
+                  <select id={`${formUid}-f15`} name="select_field_15" aria-label="اختيار قيمة"
                     value={newAssetCategory}
                     onChange={(e) => setNewAssetCategory(e.target.value)}
                     className="rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1756,14 +1757,14 @@ export function FinancialReportsTab({
                     <option value="FLEET_VEHICLE">سيارات ومركبات نقل (121301)</option>
                     <option value="WAREHOUSE_BUILDING">مستودعات ومباني (121101)</option>
                   </select>
-                  <input
+                  <input id={`${formUid}-f16`} name="number_field_16" aria-label="تكلفة الشراء (YER)"
                     type="number"
                     value={newAssetCost}
                     onChange={(e) => setNewAssetCost(e.target.value)}
                     placeholder="تكلفة الشراء (YER)"
                     className="rounded-xl border border-slate-300 bg-transparent px-3 py-2 font-mono"
                   />
-                  <input
+                  <input id={`${formUid}-f17`} name="number_field_17" aria-label="العمر الإنتاجي بالأشهر (60)"
                     type="number"
                     value={newAssetLifeMonths}
                     onChange={(e) => setNewAssetLifeMonths(e.target.value)}
@@ -1788,7 +1789,7 @@ export function FinancialReportsTab({
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <input
+                  <input id={`${formUid}-f18`} name="month_field_18" aria-label="حقل إدخال"
                     type="month"
                     value={deprPeriodCode}
                     onChange={(e) => setDeprPeriodCode(e.target.value)}

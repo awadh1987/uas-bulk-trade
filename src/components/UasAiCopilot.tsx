@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useId, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -243,6 +243,7 @@ export function UasAiCopilot({
   onApplyState,
   onToast,
 }: UasAiCopilotProps) {
+  const formUid = useId();
   const isHydrated = useSyncExternalStore(copilotNoopSubscribe, () => true, () => false);
   const [docRtl, setDocRtl] = useState<boolean>(() => {
     if (typeof document !== "undefined") {
@@ -2843,7 +2844,7 @@ export function UasAiCopilot({
             <label htmlFor="uas-copilot-pane-select" className="text-[11px] font-black text-slate-500 dark:text-slate-400 shrink-0">
               {isAr ? "النافذة:" : "View:"}
             </label>
-            <select
+            <select name="uas-copilot-pane-select"
               id="uas-copilot-pane-select"
               data-testid="copilot-pane-select"
               value={activePane}
@@ -2907,7 +2908,7 @@ export function UasAiCopilot({
                     )}
                   </button>
 
-                  <select
+                  <select id={`${formUid}-f2`} name="copilot-context-actions-select"
                     data-testid="copilot-context-actions-select"
                     aria-label={isAr ? "إجراءات السياق والملخص" : "Context & Briefing Actions"}
                     value=""
@@ -3018,7 +3019,7 @@ export function UasAiCopilot({
               <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-3 sm:p-3.5 space-y-3">
                 {/* Quick Actions Dropdown */}
                 <div className="flex items-center gap-2">
-                  <select
+                  <select id={`${formUid}-f3`} name="copilot-quick-actions-select" aria-label="اختيار قيمة"
                     data-testid="copilot-quick-actions-select"
                     value=""
                     disabled={busy}
@@ -3042,7 +3043,7 @@ export function UasAiCopilot({
                 </div>
 
                 {/* Messages */}
-                {displayedMessages.map((msg) => (
+                {displayedMessages.map((msg, __idx0) => (
                   <div
                     key={msg.id}
                     className={`group relative flex flex-col ${msg.role === "user" ? "items-end" : "items-start"
@@ -3088,7 +3089,7 @@ export function UasAiCopilot({
 
                       {editingMessageId === msg.id ? (
                         <div className="space-y-2 pt-1 w-full">
-                          <textarea
+                          <textarea id={`${formUid}-f4-${__idx0}`} name={`textarea_field_4_${__idx0}`} aria-label="إدخال نص"
                             value={editingText}
                             onChange={(e) => setEditingText(e.target.value)}
                             rows={2}
@@ -3835,7 +3836,7 @@ export function UasAiCopilot({
                       {/* Citations & Navigation Links Dropdown */}
                       {msg.citations && msg.citations.length > 0 && (
                         <div className="pt-1.5">
-                          <select
+                          <select id={`${formUid}-f5-${__idx0}`} name={`select_field_5_${__idx0}`} aria-label="اختيار قيمة"
                             data-testid={`copilot-citations-select-${msg.id}`}
                             value=""
                             onChange={(e) => {
@@ -3903,7 +3904,7 @@ export function UasAiCopilot({
                   )}
 
                   <div className="grid grid-cols-2 gap-2 text-[11px]">
-                    <input
+                    <input id={`${formUid}-f6`} name="text_field_6" aria-label={isAr ? "اسم المورد / العميل" : "Vendor / Customer"}
                       type="text"
                       value={pendingDocDraft.partyName}
                       onChange={(e) =>
@@ -3912,13 +3913,13 @@ export function UasAiCopilot({
                       placeholder={isAr ? "اسم المورد / العميل" : "Vendor / Customer"}
                       className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 font-bold"
                     />
-                    <input
+                    <input id={`${formUid}-f7`} name="date_field_7" aria-label="اختيار التاريخ"
                       type="date"
                       value={pendingDocDraft.date}
                       onChange={(e) => updatePendingDraft((d) => ({ ...d, date: e.target.value }))}
                       className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 font-mono"
                     />
-                    <input
+                    <input id={`${formUid}-f8`} name="text_field_8" aria-label={isAr ? "رقم المرجع / الفاتورة" : "Reference #"}
                       type="text"
                       value={pendingDocDraft.reference}
                       onChange={(e) =>
@@ -3927,7 +3928,7 @@ export function UasAiCopilot({
                       placeholder={isAr ? "رقم المرجع / الفاتورة" : "Reference #"}
                       className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 font-mono"
                     />
-                    <select
+                    <select id={`${formUid}-f9`} name="select_field_9" aria-label="اختيار قيمة"
                       value={pendingDocDraft.currency}
                       onChange={(e) =>
                         updatePendingDraft((d) => ({ ...d, currency: e.target.value }))
@@ -3944,7 +3945,7 @@ export function UasAiCopilot({
                   <div className="space-y-1 max-h-32 overflow-y-auto">
                     {pendingDocDraft.lines.map((ln, idx) => (
                       <div key={idx} className="grid grid-cols-12 gap-1 text-[10px]">
-                        <input
+                        <input id={`${formUid}-f10-${idx}`} name={`text_field_10_${idx}`} aria-label="حقل إدخال"
                           type="text"
                           value={ln.accountCode}
                           onChange={(e) =>
@@ -3957,7 +3958,7 @@ export function UasAiCopilot({
                           }
                           className="col-span-3 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-1 font-mono font-bold"
                         />
-                        <input
+                        <input id={`${formUid}-f11-${idx}`} name={`number_field_11_${idx}`} aria-label="Dr"
                           type="number"
                           value={ln.debit}
                           onChange={(e) =>
@@ -3971,7 +3972,7 @@ export function UasAiCopilot({
                           placeholder="Dr"
                           className="col-span-4 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-1 font-mono"
                         />
-                        <input
+                        <input id={`${formUid}-f12-${idx}`} name={`number_field_12_${idx}`} aria-label="Cr"
                           type="number"
                           value={ln.credit}
                           onChange={(e) =>
@@ -4074,7 +4075,7 @@ export function UasAiCopilot({
                 <div className="flex items-center justify-between text-[10px] text-slate-500">
                   <div className="flex items-center gap-1.5">
                     <span>{isAr ? "لغة الميكروفون:" : "Voice Mic Locale:"}</span>
-                    <select
+                    <select id={`${formUid}-f13`} name="select_field_13" aria-label="اختيار قيمة"
                       value={voiceLang}
                       onChange={(e) =>
                         setVoiceLang(e.target.value as "ar-SA" | "ar-YE" | "en-US" | "en-GB")
@@ -4102,14 +4103,14 @@ export function UasAiCopilot({
                   </span>
                 </div>
 
-                <input
+                <input id={`${formUid}-f14`} name="file_field_14" aria-label="رفع ملف"
                   ref={docFileInputRef}
                   type="file"
                   accept=".pdf,.txt,.csv,image/*"
                   className="hidden"
                   onChange={(e) => void handleDocumentFileSelected(e.target.files?.[0])}
                 />
-                <input
+                <input id={`${formUid}-f15`} name="file_field_15" aria-label="رفع ملف"
                   ref={visionCameraInputRef}
                   type="file"
                   accept="image/*"
@@ -4117,7 +4118,7 @@ export function UasAiCopilot({
                   className="hidden"
                   onChange={(e) => void handleVisionImageSelected(e.target.files?.[0])}
                 />
-                <input
+                <input id={`${formUid}-f16`} name="file_field_16" aria-label="رفع ملف"
                   ref={visionImageInputRef}
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
@@ -4284,7 +4285,7 @@ export function UasAiCopilot({
                     {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
                   </button>
 
-                  <input
+                  <input id={`${formUid}-f17`} name="text_field_17" aria-label={isAr ? "اكتب أو تحدث بأمرك..." : "Ask or command..."}
                     ref={textInputRef}
                     type="text"
                     value={inputPrompt}
@@ -4356,7 +4357,7 @@ export function UasAiCopilot({
               {/* Search Input */}
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute top-2.5 start-2.5" />
-                <input
+                <input id={`${formUid}-f18`} name="copilot-threads-search-input" aria-label={isAr ? "بحث في المحادثات والأرشيف..." : "Search threads & archive..."}
                   type="text"
                   data-testid="copilot-threads-search-input"
                   value={threadSearch}
@@ -4572,7 +4573,7 @@ export function UasAiCopilot({
               {/* Instant Offline Manual Search */}
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute top-2.5 start-3" />
-                <input
+                <input id={`${formUid}-f19`} name="copilot-manual-search-input" aria-label="حقل إدخال"
                   type="text"
                   data-testid="copilot-manual-search-input"
                   value={manualSearch}
@@ -4607,7 +4608,7 @@ export function UasAiCopilot({
                 <>
                   {/* Chapter Dropdown (1..7) */}
                   <div>
-                    <select
+                    <select id={`${formUid}-f20`} name="copilot-manual-chapter-select" aria-label="اختيار قيمة"
                       data-testid="copilot-manual-chapter-select"
                       value={selectedChapterNum}
                       onChange={(e) => setSelectedChapterNum(Number(e.target.value))}
@@ -4674,7 +4675,7 @@ export function UasAiCopilot({
                   {isAr ? "إضافة قاعدة أو معلومة جديدة يدوياً" : "Manually Add Memory Rule"}
                 </div>
                 <div className="flex flex-col sm:flex-row gap-2">
-                  <select
+                  <select id={`${formUid}-f21`} name="select_field_21" aria-label="اختيار قيمة"
                     value={newMemoryCategory}
                     onChange={(e) => setNewMemoryCategory(e.target.value as CopilotMemoryCategory)}
                     className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 text-[11px]"
@@ -4686,7 +4687,7 @@ export function UasAiCopilot({
                     <option value="workflow_preference">{isAr ? "تفضيل شخصي" : "User Preference"}</option>
                     <option value="dialect_preference">{isAr ? "لهجة وتفضيلات أسلوب" : "Dialect & Style"}</option>
                   </select>
-                  <input
+                  <input id={`${formUid}-f22`} name="copilot-memory-add-input" aria-label="حقل إدخال"
                     type="text"
                     data-testid="copilot-memory-add-input"
                     value={newMemoryContent}
@@ -4716,7 +4717,7 @@ export function UasAiCopilot({
               {/* Search Memories */}
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute top-2.5 start-3" />
-                <input
+                <input id={`${formUid}-f23`} name="text_field_23" aria-label={isAr ? "بحث في القواعد والمعلومات المحفوظة..." : "Search learned rules & facts..."}
                   type="text"
                   value={memorySearch}
                   onChange={(e) => setMemorySearch(e.target.value)}
@@ -4853,7 +4854,7 @@ export function UasAiCopilot({
 
               {/* Archive Filters */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-2.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-[11px]">
-                <select
+                <select id={`${formUid}-f24`} name="archive-filter-doctype" aria-label="اختيار قيمة"
                   data-testid="archive-filter-doctype"
                   value={archiveDocType}
                   onChange={(e) => setArchiveDocType(e.target.value as "all" | VisionDocumentType)}
@@ -4872,7 +4873,7 @@ export function UasAiCopilot({
                   <option value="expense_or_supplier_receipt">{isAr ? "سند مصروف / فاتورة مورد" : "Expense / Supplier Receipt"}</option>
                   <option value="sales_or_customer_slip">{isAr ? "بيان بيع / سند عميل" : "Sales / Customer Slip"}</option>
                 </select>
-                <input
+                <input id={`${formUid}-f25`} name="archive-filter-linked" aria-label={isAr ? "رقم القيد / السند / الدفعة المرتبطة..." : "Linked voucher / batch code..."}
                   type="text"
                   data-testid="archive-filter-linked"
                   value={archiveLinkedCode}
@@ -4880,14 +4881,14 @@ export function UasAiCopilot({
                   placeholder={isAr ? "رقم القيد / السند / الدفعة المرتبطة..." : "Linked voucher / batch code..."}
                   className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5"
                 />
-                <input
+                <input id={`${formUid}-f26`} name="archive-filter-datefrom" aria-label="اختيار التاريخ"
                   type="date"
                   data-testid="archive-filter-datefrom"
                   value={archiveDateFrom}
                   onChange={(e) => setArchiveDateFrom(e.target.value)}
                   className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5"
                 />
-                <input
+                <input id={`${formUid}-f27`} name="archive-filter-dateto" aria-label="اختيار التاريخ"
                   type="date"
                   data-testid="archive-filter-dateto"
                   value={archiveDateTo}
@@ -4895,7 +4896,7 @@ export function UasAiCopilot({
                   className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5"
                 />
                 <div className="sm:col-span-2 flex gap-1.5">
-                  <input
+                  <input id={`${formUid}-f28`} name="archive-filter-query" aria-label={isAr ? "بحث باسم المورد، العميل، المشروع، أو الملاحظات..." : "Keyword (party, project, notes)..."}
                     type="text"
                     data-testid="archive-filter-query"
                     value={archiveSearch}
@@ -5018,6 +5019,7 @@ function ManualSectionCard({
   onNavigateTab: (tab: TabId) => void;
   onOpenLicenseModal: () => void;
 }) {
+  const formUid = useId();
   return (
     <div className="p-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2">
       <div className="font-black text-xs text-slate-900 dark:text-slate-100">
@@ -5039,7 +5041,7 @@ function ManualSectionCard({
       {(section.relatedAction === "open_license_modal" || section.targetTab) && (
         <div className="pt-1">
           <div className="md:hidden">
-            <select
+            <select id={`${formUid}-f29`} name="select_field_29" aria-label="اختيار قيمة"
               data-testid={`manual-section-jump-${section.id}`}
               value=""
               onChange={(e) => {

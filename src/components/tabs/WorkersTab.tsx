@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useId, useMemo, useState } from "react";
 import {
   Archive,
   Pencil,
@@ -107,6 +107,7 @@ export function WorkersTab({
   onRefreshState,
   onToast,
 }: WorkersTabProps) {
+  const formUid = useId();
   const isHarvest = isHarvestSector(sector);
   const terms = getSectorTerms(sector, "ar");
   const [projectId, setProjectId] = useState(projects[0]?.id || "");
@@ -374,8 +375,8 @@ export function WorkersTab({
       >
         <form onSubmit={handleSubmit} className="space-y-3 text-xs">
           <div>
-            <label className="block font-semibold mb-1">المشروع</label>
-            <select
+            <label htmlFor={`${formUid}-f1`} className="block font-semibold mb-1">المشروع</label>
+            <select id={`${formUid}-f1`} name="select_field_1"
               value={activeProj?.id || ""}
               onChange={(e) => handleProjChange(e.target.value)}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -389,10 +390,10 @@ export function WorkersTab({
           </div>
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label className="block font-semibold">القطاع / المشروع الفرعي (Cost Center)</label>
+              <label htmlFor={`${formUid}-f2`} className="block font-semibold">القطاع / المشروع الفرعي (Cost Center)</label>
               <span className="text-[10px] text-slate-400">اختياري</span>
             </div>
-            <select
+            <select id={`${formUid}-f2`} name="select_field_2"
               value={subProjectId}
               onChange={(e) => setSubProjectId(e.target.value)}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -406,8 +407,8 @@ export function WorkersTab({
             </select>
           </div>
           <div>
-            <label className="block font-semibold mb-1">{terms.cycleLabel}</label>
-            <SelectWithOther
+            <label htmlFor={`${formUid}-f3`} className="block font-semibold mb-1">{terms.cycleLabel}</label>
+            <SelectWithOther id={`${formUid}-f3`} name="selectwithother_field_3"
               value={harvest}
               onChange={setHarvest}
               options={activeProj?.harvests || []}
@@ -417,8 +418,8 @@ export function WorkersTab({
             />
           </div>
           <div>
-            <label className="block font-semibold mb-1">اسم العامل</label>
-            <input
+            <label htmlFor={`${formUid}-f4`} className="block font-semibold mb-1">اسم العامل</label>
+            <input id={`${formUid}-f4`} name="text_field_4"
               value={name}
               onChange={(e) => setName(e.target.value)}
               type="text"
@@ -427,8 +428,8 @@ export function WorkersTab({
             />
           </div>
           <div>
-            <label className="block font-semibold mb-1">رقم هاتف العامل (اختياري)</label>
-            <PhoneContactInput
+            <label htmlFor={`${formUid}-f5`} className="block font-semibold mb-1">رقم هاتف العامل (اختياري)</label>
+            <PhoneContactInput id={`${formUid}-f5`} name="phonecontactinput_field_5"
               value={workerPhone}
               onChange={setWorkerPhone}
               onContactSelected={(c) => {
@@ -447,8 +448,8 @@ export function WorkersTab({
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block font-semibold mb-1">الأجر اليومي (ريال)</label>
-              <input
+              <label htmlFor={`${formUid}-f6`} className="block font-semibold mb-1">الأجر اليومي (ريال)</label>
+              <input id={`${formUid}-f6`} name="number_field_6"
                 value={dailyWage}
                 onChange={(e) => setDailyWage(e.target.value)}
                 type="number"
@@ -459,8 +460,8 @@ export function WorkersTab({
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">عدد الأيام</label>
-              <input
+              <label htmlFor={`${formUid}-f7`} className="block font-semibold mb-1">عدد الأيام</label>
+              <input id={`${formUid}-f7`} name="number_field_7"
                 value={days}
                 onChange={(e) => setDays(e.target.value)}
                 type="number"
@@ -473,8 +474,8 @@ export function WorkersTab({
           </div>
           <div className="grid grid-cols-3 gap-2">
             <div>
-              <label className="block font-semibold mb-1">الإجمالي (=F*G)</label>
-              <input
+              <label htmlFor={`${formUid}-f8`} className="block font-semibold mb-1">الإجمالي (=F*G)</label>
+              <input id={`${formUid}-f8`} name="text_field_8"
                 value={fmtNum(preview.totalWage)}
                 type="text"
                 readOnly
@@ -482,8 +483,8 @@ export function WorkersTab({
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">دائن / مدفوع</label>
-              <input
+              <label htmlFor={`${formUid}-f9`} className="block font-semibold mb-1">دائن / مدفوع</label>
+              <input id={`${formUid}-f9`} name="number_field_9"
                 value={credit}
                 onChange={(e) => setCredit(e.target.value)}
                 type="number"
@@ -494,8 +495,8 @@ export function WorkersTab({
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">مدين / متبقي (=H-I)</label>
-              <input
+              <label htmlFor={`${formUid}-f10`} className="block font-semibold mb-1">مدين / متبقي (=H-I)</label>
+              <input id={`${formUid}-f10`} name="text_field_10"
                 value={fmtNum(preview.debitBalance)}
                 type="text"
                 readOnly
@@ -505,13 +506,13 @@ export function WorkersTab({
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block font-semibold mb-1">
+              <label htmlFor={`${formUid}-f11`} className="block font-semibold mb-1">
                 التاريخ{" "}
                 {editingId && !canEditDate && (
                   <span className="text-[10px] text-amber-600">(مقفل حسب الصلاحية)</span>
                 )}
               </label>
-              <UasDateInput
+              <UasDateInput id={`${formUid}-f11`} name="uasdateinput_field_11"
                 value={date}
                 onChange={setDate}
                 disabled={Boolean(editingId) && !canEditDate}
@@ -519,8 +520,8 @@ export function WorkersTab({
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">ملاحظات</label>
-              <input
+              <label htmlFor={`${formUid}-f12`} className="block font-semibold mb-1">ملاحظات</label>
+              <input id={`${formUid}-f12`} name="text_field_12"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 type="text"
@@ -538,7 +539,7 @@ export function WorkersTab({
             onChange={setAccountingDir}
           />
 
-          <CostCenterSelector value={costCenterId} onChange={setCostCenterId} />
+          <CostCenterSelector id={`${formUid}-f13`} name="costcenterselector_field_13" value={costCenterId} onChange={setCostCenterId} />
           <SaveDraftButton
             module="WORKERS"
             formType="WORKER_WAGE"
@@ -796,7 +797,7 @@ export function WorkersTab({
               <p className="text-xs text-slate-500">فرز العمال وتصدير التقارير إلى إكسل و بي دي إف</p>
             </div>
             <div className="flex flex-wrap items-center gap-2 no-print">
-              <select
+              <select id={`${formUid}-f14`} name="select_field_14" aria-label="اختيار قيمة"
                 value={filterWorker}
                 onChange={(e) => setFilterWorker(e.target.value)}
                 className="rounded-xl border border-slate-300 bg-transparent px-3 py-1.5 text-xs font-semibold"

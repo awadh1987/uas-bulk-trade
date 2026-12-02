@@ -180,7 +180,7 @@ export function ForcePasswordChangeModal({
               {isAr ? "كلمة المرور المؤقتة / الحالية" : "Current / Temporary Password"}
             </label>
             <div className="relative">
-              <input
+              <input name="forceCurrentPass"
                 id="forceCurrentPass"
                 type={showCurrent ? "text" : "password"}
                 value={currentPassword}
@@ -209,7 +209,7 @@ export function ForcePasswordChangeModal({
               {isAr ? "كلمة المرور الجديدة (6 خانات على الأقل)" : "New Password (min 6 characters)"}
             </label>
             <div className="relative">
-              <input
+              <input name="forceNewPass"
                 id="forceNewPass"
                 type={showNew ? "text" : "password"}
                 value={newPassword}
@@ -238,7 +238,7 @@ export function ForcePasswordChangeModal({
             <label htmlFor="forceConfirmPass" className="block font-extrabold mb-1 text-slate-700 dark:text-slate-300">
               {isAr ? "تأكيد كلمة المرور الجديدة" : "Confirm New Password"}
             </label>
-            <input
+            <input name="forceConfirmPass"
               id="forceConfirmPass"
               type={showNew ? "text" : "password"}
               value={confirmPassword}

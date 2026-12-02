@@ -36,12 +36,15 @@ export function SelectWithOther({
   customInputClassName = "",
   className = "",
   id,
+  name,
+  "aria-label": ariaLabelProp,
   required,
   disabled,
   ...selectProps
 }: SelectWithOtherProps) {
   const autoId = useId();
   const selectId = id || `select-with-other-${autoId}`;
+  const selectName = name || id || `select-with-other-${autoId}`;
   const customInputRef = useRef<HTMLInputElement>(null);
 
   // Normalize options
@@ -69,14 +72,21 @@ export function SelectWithOther({
 
   // Synchronize when value changes externally
   useEffect(() => {
-    if (isCustomFromProps) {
-      setExplicitOther(true);
-      setCustomText(value);
-    } else if (isStandardValue) {
-      setExplicitOther(false);
-    } else if (value === OTHER_VALUE_TOKEN) {
-      setExplicitOther(true);
-    }
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      if (isCustomFromProps) {
+        setExplicitOther(true);
+        setCustomText(value);
+      } else if (isStandardValue) {
+        setExplicitOther(false);
+      } else if (value === OTHER_VALUE_TOKEN) {
+        setExplicitOther(true);
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, [value, isStandardValue, isCustomFromProps]);
 
   const showCustomInput = explicitOther || isCustomFromProps;
@@ -125,13 +135,15 @@ export function SelectWithOther({
   return (
     <div className={`space-y-1.5 w-full ${wrapperClassName}`}>
       <select
+        {...selectProps}
         id={selectId}
+        name={selectName}
+        aria-label={ariaLabelProp || selectProps.title || emptyLabel}
         value={selectDisplayValue}
         onChange={handleSelectChange}
         disabled={disabled}
         required={required && !showCustomInput}
         className={className}
-        {...selectProps}
       >
         {allowEmpty && (
           <option value="">{emptyLabel}</option>
@@ -152,6 +164,8 @@ export function SelectWithOther({
           <div className="relative flex items-center">
             <input
               ref={customInputRef}
+              id={`${selectId}-custom`}
+              name={`${selectName}_custom`}
               type="text"
               required={required}
               disabled={disabled}
@@ -159,6 +173,7 @@ export function SelectWithOther({
               onChange={handleCustomInputChange}
               onBlur={handleCustomInputBlur}
               placeholder={customPlaceholder}
+              aria-label={customPlaceholder}
               className={`w-full rounded-xl border border-emerald-400 dark:border-emerald-600/70 bg-emerald-50/30 dark:bg-emerald-950/20 px-3 py-2 pr-9 text-xs font-semibold focus:outline-hidden focus:ring-2 focus:ring-emerald-500 transition ${customInputClassName}`}
             />
             <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-emerald-600 dark:text-emerald-400">

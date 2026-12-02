@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useId, useState, useEffect, useMemo } from "react";
 import {
   CheckCircle2,
   Loader2,
@@ -63,6 +63,7 @@ export function BankPayoutModal({
   onSuccess,
   onToast,
 }: BankPayoutModalProps) {
+  const formUid = useId();
   const [selectedTreasuryId, setSelectedTreasuryId] = useState("");
   const [beneficiaryName, setBeneficiaryName] = useState("");
   const [beneficiaryAccountOrPhone, setBeneficiaryAccountOrPhone] = useState("");
@@ -278,10 +279,10 @@ export function BankPayoutModal({
             <form onSubmit={handleExecutePayout} className="space-y-3.5">
               {/* Treasury Account Selector */}
               <div>
-                <label className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
+                <label htmlFor={`${formUid}-f1`} className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
                   حساب المصدر (البنك أو المحفظة) *
                 </label>
-                <select
+                <select id={`${formUid}-f1`} name="select_field_1"
                   value={selectedTreasuryId}
                   onChange={(e) => setSelectedTreasuryId(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-xs"
@@ -315,10 +316,10 @@ export function BankPayoutModal({
               {/* Beneficiary Name & Account */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
+                  <label htmlFor={`${formUid}-f2`} className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
                     اسم المستفيد *
                   </label>
-                  <input
+                  <input id={`${formUid}-f2`} name="text_field_2"
                     type="text"
                     required
                     value={beneficiaryName}
@@ -328,10 +329,10 @@ export function BankPayoutModal({
                   />
                 </div>
                 <div>
-                  <label className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
+                  <label htmlFor={`${formUid}-f3`} className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
                     رقم الحساب / المحفظة / الهاتف *
                   </label>
-                  <PhoneContactInput
+                  <PhoneContactInput id={`${formUid}-f3`} name="phonecontactinput_field_3"
                     required
                     value={beneficiaryAccountOrPhone}
                     onChange={setBeneficiaryAccountOrPhone}
@@ -347,10 +348,10 @@ export function BankPayoutModal({
               {/* Amount & Currency */}
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
+                  <label htmlFor={`${formUid}-f4`} className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
                     المبلغ المراد تحويله *
                   </label>
-                  <input
+                  <input id={`${formUid}-f4`} name="number_field_4"
                     type="number"
                     required
                     min={1}
@@ -362,10 +363,10 @@ export function BankPayoutModal({
                   />
                 </div>
                 <div>
-                  <label className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
+                  <label htmlFor={`${formUid}-f5`} className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
                     العملة
                   </label>
-                  <select
+                  <select id={`${formUid}-f5`} name="select_field_5"
                     value={currencyCode}
                     onChange={(e) => setCurrencyCode(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-xs"
@@ -393,10 +394,10 @@ export function BankPayoutModal({
 
               {/* Notes */}
               <div>
-                <label className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
+                <label htmlFor={`${formUid}-f6`} className="block font-bold mb-1 text-slate-700 dark:text-slate-300">
                   بيان العملية / ملاحظات
                 </label>
-                <input
+                <input id={`${formUid}-f6`} name="text_field_6"
                   type="text"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}

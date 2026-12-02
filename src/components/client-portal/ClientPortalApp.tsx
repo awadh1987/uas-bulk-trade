@@ -1,7 +1,7 @@
 "use client";
 
 import { resolveCanonicalPortalPath, resolvePortalRouteSection } from "@/lib/clientPortal/portalRoutes";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useId, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import * as XLSX from "xlsx";
 import {
@@ -482,6 +482,7 @@ export function ClientPortalApp({
   initialPortalSection?: PortalSectionTab;
   initialSector?: "HARVEST" | "COMMERCIAL";
 }) {
+  const formUid = useId();
   const [loadingConfig, setLoadingConfig] = useState(true);
   const [tenantNameAr, setTenantNameAr] = useState("بوابة العملاء");
   const [tenantSlug, setTenantSlug] = useState("default");
@@ -2544,8 +2545,8 @@ export function ClientPortalApp({
                 {authTab === "login" ? (
                   <form onSubmit={handleLoginSubmit} className="space-y-3.5 text-xs">
                     <div>
-                      <label className="block font-bold mb-1">رقم الجوال أو البريد الإلكتروني</label>
-                      <input
+                      <label htmlFor={`${formUid}-f1`} className="block font-bold mb-1">رقم الجوال أو البريد الإلكتروني</label>
+                      <input id={`${formUid}-f1`} name="text_field_1"
                         type="text"
                         required
                         value={loginIdentifier}
@@ -2556,7 +2557,7 @@ export function ClientPortalApp({
                     </div>
                     <div>
                       <div className="flex items-center justify-between mb-1">
-                        <label className="block font-bold">كلمة المرور / رمز PIN</label>
+                        <label htmlFor={`${formUid}-f2`} className="block font-bold">كلمة المرور / رمز PIN</label>
                         <button
                           type="button"
                           data-testid="portal-forgot-password-link"
@@ -2572,7 +2573,7 @@ export function ClientPortalApp({
                           نسيت كلمة المرور؟
                         </button>
                       </div>
-                      <input
+                      <input id={`${formUid}-f2`} name="password_field_2"
                         type="password"
                         required
                         value={loginPassword}
@@ -2616,8 +2617,8 @@ export function ClientPortalApp({
                           أدخل رقم الجوال أو البريد الإلكتروني المسجل في بوابة هذه المنشأة لإصدار رمز تحقق صالح لمرة واحدة (يُرسل إشعار بعد مراجعة الإدارة أو عبر البريد المهيأ).
                         </p>
                         <div>
-                          <label className="block font-bold mb-1">رقم الجوال أو البريد الإلكتروني *</label>
-                          <PhoneContactInput
+                          <label htmlFor={`${formUid}-f3`} className="block font-bold mb-1">رقم الجوال أو البريد الإلكتروني *</label>
+                          <PhoneContactInput id={`${formUid}-f3`} name="phonecontactinput_field_3"
                             testId="portal-forgot-identifier"
                             required
                             value={forgotIdentifier}
@@ -2636,8 +2637,8 @@ export function ClientPortalApp({
                     ) : (
                       <form onSubmit={handleForgotConfirmSubmit} className="space-y-3">
                         <div>
-                          <label className="block font-bold mb-1">رقم الجوال أو البريد الإلكتروني *</label>
-                          <input
+                          <label htmlFor={`${formUid}-f4`} className="block font-bold mb-1">رقم الجوال أو البريد الإلكتروني *</label>
+                          <input id={`${formUid}-f4`} name="text_field_4"
                             type="text"
                             required
                             value={forgotIdentifier}
@@ -2647,8 +2648,8 @@ export function ClientPortalApp({
                           />
                         </div>
                         <div>
-                          <label className="block font-bold mb-1">رمز التحقق ذو الـ 6 أرقام *</label>
-                          <input
+                          <label htmlFor={`${formUid}-f5`} className="block font-bold mb-1">رمز التحقق ذو الـ 6 أرقام *</label>
+                          <input id={`${formUid}-f5`} name="text_field_5"
                             type="text"
                             required
                             dir="ltr"
@@ -2660,8 +2661,8 @@ export function ClientPortalApp({
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                           <div>
-                            <label className="block font-bold mb-1">كلمة المرور الجديدة *</label>
-                            <input
+                            <label htmlFor={`${formUid}-f6`} className="block font-bold mb-1">كلمة المرور الجديدة *</label>
+                            <input id={`${formUid}-f6`} name="password_field_6"
                               type="password"
                               required
                               minLength={4}
@@ -2672,8 +2673,8 @@ export function ClientPortalApp({
                             />
                           </div>
                           <div>
-                            <label className="block font-bold mb-1">تأكيد كلمة المرور الجديدة *</label>
-                            <input
+                            <label htmlFor={`${formUid}-f7`} className="block font-bold mb-1">تأكيد كلمة المرور الجديدة *</label>
+                            <input id={`${formUid}-f7`} name="password_field_7"
                               type="password"
                               required
                               minLength={4}
@@ -2698,8 +2699,8 @@ export function ClientPortalApp({
                   <form onSubmit={handleRegisterSubmit} className="space-y-3 text-xs">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block font-bold mb-1">الاسم الكامل / الاسم التجاري *</label>
-                        <input
+                        <label htmlFor={`${formUid}-f8`} className="block font-bold mb-1">الاسم الكامل / الاسم التجاري *</label>
+                        <input id={`${formUid}-f8`} name="text_field_8"
                           type="text"
                           required
                           value={regFullName}
@@ -2709,8 +2710,8 @@ export function ClientPortalApp({
                         />
                       </div>
                       <div>
-                        <label className="block font-bold mb-1">الاسم التجاري المختصر (اختياري)</label>
-                        <input
+                        <label htmlFor={`${formUid}-f9`} className="block font-bold mb-1">الاسم التجاري المختصر (اختياري)</label>
+                        <input id={`${formUid}-f9`} name="text_field_9"
                           type="text"
                           value={regTradeName}
                           onChange={(e) => setRegTradeName(e.target.value)}
@@ -2722,8 +2723,8 @@ export function ClientPortalApp({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block font-bold mb-1">رقم الجوال * (يمني أو دولي)</label>
-                        <PhoneContactInput
+                        <label htmlFor={`${formUid}-f10`} className="block font-bold mb-1">رقم الجوال * (يمني أو دولي)</label>
+                        <PhoneContactInput id={`${formUid}-f10`} name="phonecontactinput_field_10"
                           testId="portal-reg-phone"
                           required
                           value={regPhone}
@@ -2735,8 +2736,8 @@ export function ClientPortalApp({
                         />
                       </div>
                       <div>
-                        <label className="block font-bold mb-1">البريد الإلكتروني *</label>
-                        <input
+                        <label htmlFor={`${formUid}-f11`} className="block font-bold mb-1">البريد الإلكتروني *</label>
+                        <input id={`${formUid}-f11`} name="email_field_11"
                           type="email"
                           required
                           dir="ltr"
@@ -2750,8 +2751,8 @@ export function ClientPortalApp({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block font-bold mb-1">نوع العميل *</label>
-                        <select
+                        <label htmlFor={`${formUid}-f12`} className="block font-bold mb-1">نوع العميل *</label>
+                        <select id={`${formUid}-f12`} name="select_field_12"
                           value={regClientType}
                           onChange={(e) => setRegClientType(e.target.value)}
                           className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
@@ -2763,7 +2764,7 @@ export function ClientPortalApp({
                           ))}
                         </select>
                         {regClientType === "OTHER" && (
-                          <input
+                          <input id={`${formUid}-f36`} name="text_field_36" aria-label="حدد نوع العميل"
                             type="text"
                             required
                             value={regCustomClientType}
@@ -2774,8 +2775,8 @@ export function ClientPortalApp({
                         )}
                       </div>
                       <div>
-                        <label className="block font-bold mb-1">موقع الاستلام المفضل</label>
-                        <select
+                        <label htmlFor={`${formUid}-f13`} className="block font-bold mb-1">موقع الاستلام المفضل</label>
+                        <select id={`${formUid}-f13`} name="select_field_13"
                           value={regPreferredPickup}
                           onChange={(e) => setRegPreferredPickup(e.target.value)}
                           className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
@@ -2792,8 +2793,8 @@ export function ClientPortalApp({
                     </div>
 
                     <div>
-                      <label className="block font-bold mb-1">كلمة المرور / رمز PIN (4 خانات فأكثر) *</label>
-                      <input
+                      <label htmlFor={`${formUid}-f14`} className="block font-bold mb-1">كلمة المرور / رمز PIN (4 خانات فأكثر) *</label>
+                      <input id={`${formUid}-f14`} name="password_field_14"
                         type="password"
                         required
                         minLength={4}
@@ -2807,8 +2808,8 @@ export function ClientPortalApp({
                     {(formConfig as { allowSectorPreferenceOnRegister?: boolean; defaultSectorMode?: string } | null)?.allowSectorPreferenceOnRegister &&
                       ((formConfig as { defaultSectorMode?: string } | null)?.defaultSectorMode || "BOTH") === "BOTH" && (
                         <div>
-                          <label className="block font-bold mb-1">القطاع المفضل (اختياري)</label>
-                          <select
+                          <label htmlFor={`${formUid}-f15`} className="block font-bold mb-1">القطاع المفضل (اختياري)</label>
+                          <select id={`${formUid}-f15`} name="portal-reg-sector-preference"
                             data-testid="portal-reg-sector-preference"
                             value={regSectorPreference}
                             onChange={(e) =>
@@ -2826,13 +2827,13 @@ export function ClientPortalApp({
                         </div>
                       )}
 
-                    {(formConfig?.customRegistrationFields || []).map((f) => (
+                    {(formConfig?.customRegistrationFields || []).map((f, __idx0) => (
                       <div key={f.key}>
-                        <label className="block font-bold mb-1">
+                        <label htmlFor={`${formUid}-f16-${__idx0}`} className="block font-bold mb-1">
                           {f.labelAr} {f.required ? "*" : ""}
                         </label>
                         {f.type === "select" && Array.isArray(f.options) && f.options.length > 0 ? (
-                          <select
+                          <select id={`${formUid}-f16-${__idx0}`} name={`select_field_16_${__idx0}`}
                             required={f.required}
                             value={regCustomFields[f.key] || ""}
                             onChange={(e) =>
@@ -2848,7 +2849,7 @@ export function ClientPortalApp({
                             ))}
                           </select>
                         ) : (
-                          <input
+                          <input id={`${formUid}-f16-${__idx0}`} name={`input_field_17_${__idx0}`}
                             type={f.type === "number" ? "number" : "text"}
                             required={f.required}
                             placeholder={f.placeholder || f.labelAr}
@@ -3213,8 +3214,8 @@ export function ClientPortalApp({
                   {activeSector === "COMMERCIAL" && (
                     <div className="p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block font-bold mb-1">تصنيف البضائع في القطاع التجاري</label>
-                        <select
+                        <label htmlFor={`${formUid}-f18`} className="block font-bold mb-1">تصنيف البضائع في القطاع التجاري</label>
+                        <select id={`${formUid}-f18`} name="select_field_18"
                           value={commercialCategoryGroup}
                           onChange={(e) =>
                             setCommercialCategoryGroup(
@@ -3230,8 +3231,8 @@ export function ClientPortalApp({
                         </select>
                       </div>
                       <div>
-                        <label className="block font-bold mb-1">نوع تقديم الطلب التجاري</label>
-                        <select
+                        <label htmlFor={`${formUid}-f19`} className="block font-bold mb-1">نوع تقديم الطلب التجاري</label>
+                        <select id={`${formUid}-f19`} name="select_field_19"
                           value={submissionType}
                           onChange={(e) =>
                             setSubmissionType(
@@ -3327,8 +3328,8 @@ export function ClientPortalApp({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block font-extrabold mb-1">استلام من:</label>
-                      <select
+                      <label htmlFor={`${formUid}-f20`} className="block font-extrabold mb-1">استلام من:</label>
+                      <select id={`${formUid}-f20`} name="select_field_20"
                         value={pickupCode}
                         disabled={editLocks.pickupLocation}
                         onChange={(e) => setPickupCode(e.target.value)}
@@ -3341,7 +3342,7 @@ export function ClientPortalApp({
                         ))}
                       </select>
                       {isCustomPickupSelected && (
-                        <input
+                        <input id={`${formUid}-f37`} name="text_field_37" aria-label="اكتب موقع الاستلام المخصص"
                           type="text"
                           required
                           disabled={editLocks.pickupLocation}
@@ -3353,8 +3354,8 @@ export function ClientPortalApp({
                       )}
                     </div>
                     <div>
-                      <label className="block font-bold mb-1">ملاحظات الاستلام / الموعد المفضل (اختياري)</label>
-                      <input
+                      <label htmlFor={`${formUid}-f21`} className="block font-bold mb-1">ملاحظات الاستلام / الموعد المفضل (اختياري)</label>
+                      <input id={`${formUid}-f21`} name="text_field_21"
                         type="text"
                         value={pickupNotes}
                         disabled={editLocks.pickupNotes}
@@ -3375,13 +3376,13 @@ export function ClientPortalApp({
                     if (mergedCustomFields.length === 0) return null;
                     return (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {mergedCustomFields.map((cf) => (
+                        {mergedCustomFields.map((cf, __idx0) => (
                           <div key={cf.key}>
-                            <label className="block font-bold mb-1">
+                            <label htmlFor={`${formUid}-f22-${__idx0}`} className="block font-bold mb-1">
                               {cf.labelAr} {cf.required ? "*" : ""}
                             </label>
                             {cf.type === "select" && Array.isArray(cf.options) && cf.options.length > 0 ? (
-                              <select
+                              <select id={`${formUid}-f22-${__idx0}`} name={`select_field_22_${__idx0}`}
                                 required={cf.required}
                                 value={reqCustomData[cf.key] || ""}
                                 onChange={(e) =>
@@ -3397,7 +3398,7 @@ export function ClientPortalApp({
                                 ))}
                               </select>
                             ) : (
-                              <input
+                              <input id={`${formUid}-f22-${__idx0}`} name={`input_field_23_${__idx0}`}
                                 type={cf.type === "number" ? "number" : "text"}
                                 required={cf.required}
                                 placeholder={cf.placeholder || cf.labelAr}
@@ -3520,7 +3521,7 @@ export function ClientPortalApp({
                           <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                             <div className="sm:col-span-4 space-y-1.5">
                               {sectorCatalogItems.length > 0 && (
-                                <select
+                                <select id={`${formUid}-f38-${idx}`} name={`select_field_38_${idx}`}
                                   aria-label="اختيار من الأصناف"
                                   disabled={editLocks.lines}
                                   value={row.itemId}
@@ -3556,7 +3557,7 @@ export function ClientPortalApp({
                                     true) && <option value="__CUSTOM__">صنف آخر غير مدرج</option>}
                                 </select>
                               )}
-                              <input
+                              <input id={`${formUid}-f39-${idx}`} name={`text_field_39_${idx}`} aria-label="حقل إدخال"
                                 type="text"
                                 required
                                 disabled={editLocks.lines}
@@ -3578,8 +3579,8 @@ export function ClientPortalApp({
                             </div>
 
                             <div className="sm:col-span-2">
-                              <label className="block text-[10px] text-slate-500 mb-1">الكمية *</label>
-                              <input
+                              <label htmlFor={`${formUid}-f24-${idx}`} className="block text-[10px] text-slate-500 mb-1">الكمية *</label>
+                              <input id={`${formUid}-f24-${idx}`} name={`number_field_24_${idx}`}
                                 type="number"
                                 step="any"
                                 min="0.01"
@@ -3598,7 +3599,7 @@ export function ClientPortalApp({
                             </div>
 
                             <div className="sm:col-span-2 space-y-1.5">
-                              <label className="block text-[10px] text-slate-500 mb-1">الوحدة *</label>
+                              <label htmlFor={`${formUid}-f25-${idx}`} className="block text-[10px] text-slate-500 mb-1">الوحدة *</label>
                               {(() => {
                                 const availableUnits = getSectorUnitOptions(
                                   formConfig?.unitOptions || [],
@@ -3608,7 +3609,7 @@ export function ClientPortalApp({
                                   ? row.unitCode
                                   : availableUnits[0]?.code || "CARTON";
                                 return (
-                                  <select
+                                  <select id={`${formUid}-f25-${idx}`} name={`select_field_25_${idx}`}
                                     value={selectedUnitCode}
                                     disabled={editLocks.unit}
                                     onChange={(e) => {
@@ -3647,7 +3648,7 @@ export function ClientPortalApp({
                                   <span className="text-[11px] font-black text-emerald-700 dark:text-emerald-300 shrink-0">
                                     اخرى:
                                   </span>
-                                  <input
+                                  <input id={`${formUid}-f40-${idx}`} name={`text_field_40_${idx}`} aria-label="اكتب اسم الوحدة"
                                     type="text"
                                     required
                                     disabled={editLocks.unit}
@@ -3669,8 +3670,8 @@ export function ClientPortalApp({
                             </div>
 
                             <div className="sm:col-span-2">
-                              <label className="block text-[10px] text-slate-500 mb-1">سعر الوحدة (ريال)</label>
-                              <input
+                              <label htmlFor={`${formUid}-f26-${idx}`} className="block text-[10px] text-slate-500 mb-1">سعر الوحدة (ريال)</label>
+                              <input id={`${formUid}-f26-${idx}`} name={`number_field_26_${idx}`}
                                 type="number"
                                 step="any"
                                 min="0"
@@ -3689,8 +3690,8 @@ export function ClientPortalApp({
                             </div>
 
                             <div className="sm:col-span-2">
-                              <label className="block text-[10px] text-slate-500 mb-1">ملاحظات</label>
-                              <input
+                              <label htmlFor={`${formUid}-f27-${idx}`} className="block text-[10px] text-slate-500 mb-1">ملاحظات</label>
+                              <input id={`${formUid}-f27-${idx}`} name={`text_field_27_${idx}`}
                                 type="text"
                                 value={row.notes}
                                 onChange={(e) =>
@@ -3843,7 +3844,7 @@ export function ClientPortalApp({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-center">
-                  <select
+                  <select id={`${formUid}-f41`} name="select_field_41" aria-label="اختيار قيمة"
                     value={reqFilterStatus}
                     onChange={(e) => setReqFilterStatus(e.target.value)}
                     className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
@@ -3856,7 +3857,7 @@ export function ClientPortalApp({
                     <option value="COMPLETED">تم الاستلام</option>
                     <option value="CANCELLED">ملغى</option>
                   </select>
-                  <select
+                  <select id={`${formUid}-f42`} name="select_field_42" aria-label="اختيار قيمة"
                     value={reqArchiveView}
                     onChange={(e) =>
                       setReqArchiveView(e.target.value as "ALL" | "ACTIVE" | "ARCHIVED")
@@ -3867,9 +3868,9 @@ export function ClientPortalApp({
                     <option value="ACTIVE">غير المؤرشفة فقط</option>
                     <option value="ARCHIVED">الأرشيف فقط</option>
                   </select>
-                  <UasDateInput value={reqFilterFrom} onChange={setReqFilterFrom} placeholder="من: يوم / شهر / سنة" />
-                  <UasDateInput value={reqFilterTo} onChange={setReqFilterTo} placeholder="إلى: يوم / شهر / سنة" />
-                  <input
+                  <UasDateInput id={`${formUid}-f43`} name="uasdateinput_field_43" value={reqFilterFrom} onChange={setReqFilterFrom} placeholder="من: يوم / شهر / سنة" />
+                  <UasDateInput id={`${formUid}-f44`} name="uasdateinput_field_44" value={reqFilterTo} onChange={setReqFilterTo} placeholder="إلى: يوم / شهر / سنة" />
+                  <input id={`${formUid}-f45`} name="text_field_45" aria-label="بحث برقم الطلب أو الصنف"
                     type="text"
                     value={reqFilterQuery}
                     onChange={(e) => setReqFilterQuery(e.target.value)}
@@ -3955,7 +3956,7 @@ export function ClientPortalApp({
                         if (reqArchiveView === "ARCHIVED") return Boolean(r.isArchivedByClient);
                         return true;
                       })
-                      .map((r) => {
+                      .map((r, __idx0) => {
                         const stepperStages = [
                           { key: "PENDING_REVIEW", label: "قيد المراجعة" },
                           { key: "RETURNED_TO_CLIENT", label: "معاد للموافقة" },
@@ -3993,7 +3994,7 @@ export function ClientPortalApp({
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex items-center gap-2 flex-wrap">
                                 {canArchiveHide && (
-                                  <input
+                                  <input id={`${formUid}-f46-${__idx0}`} name={`checkbox_field_46_${__idx0}`}
                                     type="checkbox"
                                     aria-label={`تحديد ${r.requestNumber}`}
                                     checked={Boolean(selectedReqIds[r.id])}
@@ -4277,7 +4278,7 @@ export function ClientPortalApp({
                                 )}
 
                                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                                  <input
+                                  <input id={`${formUid}-f47-${__idx0}`} name={`text_field_47_${__idx0}`} aria-label="ملاحظة اختيارية (أو سبب طلب التعديل عند الرفض)"
                                     type="text"
                                     value={amendReplyNotes[r.id] || ""}
                                     onChange={(e) =>
@@ -4496,8 +4497,8 @@ export function ClientPortalApp({
                           {formatRefreshTimestamp(stmtRefreshedAt)}
                         </span>
                       )}
-                      <UasDateInput value={stmtFrom} onChange={setStmtFrom} placeholder="من: يوم / شهر / سنة" />
-                      <UasDateInput value={stmtTo} onChange={setStmtTo} placeholder="إلى: يوم / شهر / سنة" />
+                      <UasDateInput id={`${formUid}-f48`} name="uasdateinput_field_48" value={stmtFrom} onChange={setStmtFrom} placeholder="من: يوم / شهر / سنة" />
+                      <UasDateInput id={`${formUid}-f49`} name="uasdateinput_field_49" value={stmtTo} onChange={setStmtTo} placeholder="إلى: يوم / شهر / سنة" />
                       <button
                         type="button"
                         disabled={stmtLoading}
@@ -4912,7 +4913,7 @@ export function ClientPortalApp({
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
-                        <input
+                        <input id={`${formUid}-f50`} name="portal-avatar-file-input" aria-label="رفع ملف"
                           ref={avatarFileInputRef}
                           type="file"
                           accept="image/png,image/jpeg,image/webp,image/gif"
@@ -4966,8 +4967,8 @@ export function ClientPortalApp({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block font-bold mb-1">الاسم الكامل</label>
-                      <input
+                      <label htmlFor={`${formUid}-f28`} className="block font-bold mb-1">الاسم الكامل</label>
+                      <input id={`${formUid}-f28`} name="text_field_28"
                         type="text"
                         required
                         value={profName}
@@ -4976,8 +4977,8 @@ export function ClientPortalApp({
                       />
                     </div>
                     <div>
-                      <label className="block font-bold mb-1">الاسم التجاري</label>
-                      <input
+                      <label htmlFor={`${formUid}-f29`} className="block font-bold mb-1">الاسم التجاري</label>
+                      <input id={`${formUid}-f29`} name="text_field_29"
                         type="text"
                         value={profTradeName}
                         onChange={(e) => setProfTradeName(e.target.value)}
@@ -4985,8 +4986,8 @@ export function ClientPortalApp({
                       />
                     </div>
                     <div>
-                      <label className="block font-bold mb-1">رقم الجوال (ثابت وموثق)</label>
-                      <input
+                      <label htmlFor={`${formUid}-f30`} className="block font-bold mb-1">رقم الجوال (ثابت وموثق)</label>
+                      <input id={`${formUid}-f30`} name="text_field_30"
                         type="text"
                         disabled
                         dir="ltr"
@@ -4995,8 +4996,8 @@ export function ClientPortalApp({
                       />
                     </div>
                     <div>
-                      <label className="block font-bold mb-1">البريد الإلكتروني</label>
-                      <input
+                      <label htmlFor={`${formUid}-f31`} className="block font-bold mb-1">البريد الإلكتروني</label>
+                      <input id={`${formUid}-f31`} name="email_field_31"
                         type="email"
                         required
                         dir="ltr"
@@ -5007,8 +5008,8 @@ export function ClientPortalApp({
                     </div>
                   </div>
                   <div>
-                    <label className="block font-bold mb-1">موقع الاستلام المفضل (استلام من:)</label>
-                    <input
+                    <label htmlFor={`${formUid}-f32`} className="block font-bold mb-1">موقع الاستلام المفضل (استلام من:)</label>
+                    <input id={`${formUid}-f32`} name="text_field_32"
                       type="text"
                       list="portal-pickup-suggestions"
                       value={profPickup}
@@ -5045,8 +5046,8 @@ export function ClientPortalApp({
                     تغيير كلمة المرور يؤدي تلقائياً إلى إنهاء جميع الجلسات المفتوحة على الأجهزة الأخرى حفاظاً على أمان حسابك.
                   </p>
                   <div>
-                    <label className="block font-bold mb-1">كلمة المرور الحالية / المؤقتة *</label>
-                    <input
+                    <label htmlFor={`${formUid}-f33`} className="block font-bold mb-1">كلمة المرور الحالية / المؤقتة *</label>
+                    <input id={`${formUid}-f33`} name="password_field_33"
                       type="password"
                       required
                       value={currPassInput}
@@ -5056,8 +5057,8 @@ export function ClientPortalApp({
                     />
                   </div>
                   <div>
-                    <label className="block font-bold mb-1">كلمة المرور الجديدة (4 خانات فأكثر) *</label>
-                    <input
+                    <label htmlFor={`${formUid}-f34`} className="block font-bold mb-1">كلمة المرور الجديدة (4 خانات فأكثر) *</label>
+                    <input id={`${formUid}-f34`} name="password_field_34"
                       type="password"
                       required
                       minLength={4}
@@ -5068,8 +5069,8 @@ export function ClientPortalApp({
                     />
                   </div>
                   <div>
-                    <label className="block font-bold mb-1">تأكيد كلمة المرور الجديدة *</label>
-                    <input
+                    <label htmlFor={`${formUid}-f35`} className="block font-bold mb-1">تأكيد كلمة المرور الجديدة *</label>
+                    <input id={`${formUid}-f35`} name="password_field_35"
                       type="password"
                       required
                       minLength={4}

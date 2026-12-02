@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useId, useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { createPortal } from "react-dom";
 import { SvgAvatar } from "@/components/SvgAvatar";
@@ -393,6 +393,7 @@ export function SystemTab({
   onOpenLogin,
   onToast,
 }: SystemTabProps) {
+  const formUid = useId();
   const isAr = lang === "ar";
   const isHarvest = isHarvestSector(sector);
   const erpDomains = buildErpDomains(isHarvest);
@@ -1651,7 +1652,7 @@ export function SystemTab({
       <div className="border-b border-slate-200 dark:border-slate-700/80 pb-3 no-print">
         {/* Mobile / Narrow Viewport Accessible Admin Dropdown */}
         <div className="md:hidden">
-          <select
+          <select id={`${formUid}-f36`} name="system-subtab-select"
             data-testid="system-subtab-select"
             aria-label={isAr ? "قسم إدارة النظام" : "System Administration Section"}
             value={activeSubTab}
@@ -1886,8 +1887,8 @@ export function SystemTab({
               إعدادات النظام والشعار (System Settings &amp; Logo)
             </h3>
             <div>
-              <label className="block font-semibold mb-1">اسم النظام / المؤسسة</label>
-              <input
+              <label htmlFor={`${formUid}-f1`} className="block font-semibold mb-1">اسم النظام / المؤسسة</label>
+              <input id={`${formUid}-f1`} name="text_field_1"
                 value={orgName}
                 onChange={(e) => setOrgNameDraft(e.target.value)}
                 type="text"
@@ -1895,8 +1896,8 @@ export function SystemTab({
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">رمز الشعار (System Logo Text)</label>
-              <input
+              <label htmlFor={`${formUid}-f2`} className="block font-semibold mb-1">رمز الشعار (System Logo Text)</label>
+              <input id={`${formUid}-f2`} name="text_field_2"
                 value={logoText}
                 onChange={(e) => setLogoTextDraft(e.target.value)}
                 type="text"
@@ -1906,8 +1907,8 @@ export function SystemTab({
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block font-semibold mb-1">لغة النظام (Language)</label>
-                <select
+                <label htmlFor={`${formUid}-f3`} className="block font-semibold mb-1">لغة النظام (Language)</label>
+                <select id={`${formUid}-f3`} name="select_field_3"
                   value={lang}
                   onChange={(e) => onChangeLang(e.target.value as LanguageCode)}
                   className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1917,8 +1918,8 @@ export function SystemTab({
                 </select>
               </div>
               <div>
-                <label className="block font-semibold mb-1">مظهر النظام (Themes)</label>
-                <select
+                <label htmlFor={`${formUid}-f4`} className="block font-semibold mb-1">مظهر النظام (Themes)</label>
+                <select id={`${formUid}-f4`} name="select_field_4"
                   value={theme}
                   onChange={(e) => onChangeTheme(e.target.value as ThemeName)}
                   className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
@@ -1932,13 +1933,13 @@ export function SystemTab({
               </div>
             </div>
             <div className="pt-1 border-t border-slate-200/70 dark:border-slate-700/60">
-              <label className="block font-semibold mb-1">
+              <label htmlFor={`${formUid}-f5`} className="block font-semibold mb-1">
                 {isAr
                   ? "حد تنبيه امتلاء القرص (%) / Disk Alert Threshold (%)"
                   : "Disk Alert Threshold (%) / حد تنبيه امتلاء القرص"}
               </label>
               <div className="flex items-center gap-2">
-                <input
+                <input id={`${formUid}-f5`} name="disk-alert-threshold-input"
                   type="number"
                   min={50}
                   max={95}
@@ -1992,8 +1993,8 @@ export function SystemTab({
               الملف الشخصي وإعادة تعيين كلمة المرور (User Profile &amp; Password Reset)
             </h4>
             <div>
-              <label className="block font-semibold mb-1">الاسم الكامل (User Information)</label>
-              <input
+              <label htmlFor={`${formUid}-f6`} className="block font-semibold mb-1">الاسم الكامل (User Information)</label>
+              <input id={`${formUid}-f6`} name="text_field_6"
                 value={profileName}
                 onChange={(e) => setProfileNameDraft(e.target.value)}
                 type="text"
@@ -2001,10 +2002,10 @@ export function SystemTab({
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">
+              <label htmlFor={`${formUid}-f7`} className="block font-semibold mb-1">
                 الحرف الرمزي للصورة (Profile Picture Avatar)
               </label>
-              <input
+              <input id={`${formUid}-f7`} name="text_field_7"
                 value={profileAvatarChar}
                 onChange={(e) => setProfileAvatarDraft(e.target.value)}
                 type="text"
@@ -2013,10 +2014,10 @@ export function SystemTab({
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">
+              <label htmlFor={`${formUid}-f8`} className="block font-semibold mb-1">
                 كلمة المرور الجديدة (Password Reset)
               </label>
-              <input
+              <input id={`${formUid}-f8`} name="password_field_8"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 type="password"
@@ -2080,7 +2081,7 @@ export function SystemTab({
               </p>
 
               <div className="flex flex-wrap gap-2.5" dir="ltr">
-                <input
+                <input id={`${formUid}-f37`} name="url_field_37" aria-label={defaultTenantCloudUrl}
                   type="url"
                   value={serverUrlDraft}
                   onChange={(e) => setServerUrlDraft(e.target.value)}
@@ -2129,7 +2130,7 @@ export function SystemTab({
                 </div>
 
                 <div className="flex flex-wrap gap-2" dir="ltr">
-                  <input
+                  <input id={`${formUid}-f38`} name="editable-lan-url-input" aria-label="حقل إدخال"
                     ref={lanInputRef}
                     data-testid="editable-lan-url-input"
                     type="url"
@@ -2317,7 +2318,7 @@ export function SystemTab({
                   <label className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-emerald-500 font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer transition">
                     <Upload className="w-3.5 h-3.5 text-emerald-600" />
                     <span>{isAr ? "استعادة من ملف" : "Restore from File"}</span>
-                    <input
+                    <input id={`${formUid}-f39`} name="file_field_39"
                       type="file"
                       accept=".uasbak,.db,.dump,.json"
                       className="hidden"
@@ -2621,10 +2622,10 @@ export function SystemTab({
               <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-800 space-y-3 text-xs">
                 {resetScope === "section" && (
                   <div>
-                    <label className="block text-slate-500 mb-1 font-bold">
+                    <label htmlFor={`${formUid}-f9`} className="block text-slate-500 mb-1 font-bold">
                       {isAr ? "حدد القسم المراد تصفيره:" : "Select Target Module:"}
                     </label>
-                    <select
+                    <select id={`${formUid}-f9`} name="select_field_9"
                       value={resetSectionModule}
                       onChange={(e) => setResetSectionModule(e.target.value as ResetSectionModule)}
                       className="w-full sm:w-80 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 font-bold"
@@ -2641,10 +2642,10 @@ export function SystemTab({
                 {resetScope === "unit" && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-slate-500 mb-1 font-bold">
+                      <label htmlFor={`${formUid}-f10`} className="block text-slate-500 mb-1 font-bold">
                         {isAr ? "نوع الوحدة:" : "Unit Type:"}
                       </label>
-                      <select
+                      <select id={`${formUid}-f10`} name="select_field_10"
                         value={resetUnitType}
                         onChange={(e) => setResetUnitType(e.target.value as ResetUnitType)}
                         className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 font-bold"
@@ -2654,10 +2655,10 @@ export function SystemTab({
                       </select>
                     </div>
                     <div>
-                      <label className="block text-slate-500 mb-1 font-bold">
+                      <label htmlFor={`${formUid}-f11`} className="block text-slate-500 mb-1 font-bold">
                         {isAr ? "معرف / اسم الوحدة:" : "Target Unit ID:"}
                       </label>
-                      <input
+                      <input id={`${formUid}-f11`} name="text_field_11"
                         type="text"
                         value={resetUnitId}
                         onChange={(e) => setResetUnitId(e.target.value)}
@@ -2670,10 +2671,10 @@ export function SystemTab({
 
                 {resetScope === "factory" && (
                   <div>
-                    <label className="block text-slate-500 mb-1 font-bold">
+                    <label htmlFor={`${formUid}-f12`} className="block text-slate-500 mb-1 font-bold">
                       {isAr ? "تهيئة شجرة الحسابات (COA Configuration):" : "Chart of Accounts Initial State:"}
                     </label>
-                    <select
+                    <select id={`${formUid}-f12`} name="select_field_12"
                       value={resetCoaMode}
                       onChange={(e) => setResetCoaMode(e.target.value as FactoryCoaMode)}
                       className="w-full sm:w-80 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 font-bold"
@@ -2696,7 +2697,7 @@ export function SystemTab({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <input
+                    <input id={`${formUid}-f40`} name="reset-confirmation-input" aria-label={isAr ? "اكتب عبارة التأكيد هنا..." : "Type confirmation phrase here..."}
                       type="text"
                       data-testid="reset-confirmation-input"
                       value={resetConfirmationInput}
@@ -2927,21 +2928,21 @@ export function SystemTab({
                 onSubmit={handleAddUserSubmit}
                 className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs bg-slate-50 dark:bg-slate-800/50 p-3 rounded-xl"
               >
-                <input
+                <input id={`${formUid}-f41`} name="text_field_41" aria-label="اسم المستخدم الجديد"
                   value={newUserName}
                   onChange={(e) => setNewUserName(e.target.value)}
                   type="text"
                   placeholder="اسم المستخدم الجديد"
                   className="rounded-lg border border-slate-300 bg-transparent px-2.5 py-1.5"
                 />
-                <input
+                <input id={`${formUid}-f42`} name="email_field_42" aria-label="البريد أو المعرف"
                   value={newUserEmail}
                   onChange={(e) => setNewUserEmail(e.target.value)}
                   type="email"
                   placeholder="البريد أو المعرف"
                   className="rounded-lg border border-slate-300 bg-transparent px-2.5 py-1.5"
                 />
-                <select
+                <select id={`${formUid}-f43`} name="select_field_43" aria-label="اختيار قيمة"
                   value={newUserRole}
                   onChange={(e) => setNewUserRole(e.target.value)}
                   className="rounded-lg border border-slate-300 bg-transparent px-2.5 py-1.5"
@@ -2970,7 +2971,7 @@ export function SystemTab({
                   : `Visible Users: ${users.filter((u) => (showArchivedUsers ? true : !u.archivedAt)).length} (Archived: ${users.filter((u) => Boolean(u.archivedAt)).length})`}
               </div>
               <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-xs font-bold cursor-pointer select-none">
-                <input
+                <input id={`${formUid}-f44`} name="checkbox_field_44"
                   type="checkbox"
                   checked={showArchivedUsers}
                   onChange={(e) => setShowArchivedUsers(e.target.checked)}
@@ -3339,7 +3340,7 @@ export function SystemTab({
                   <span>{isAr ? "شعار النظام الموحد (UAS Logo)" : "UAS System Logo"}</span>
                 </div>
                 <label className="inline-flex items-center gap-2 cursor-pointer font-bold">
-                  <input
+                  <input id={`${formUid}-f45`} name="checkbox_field_45"
                     type="checkbox"
                     checked={cmsDraft.showUasLogo ?? true}
                     disabled={readOnly || !canManageCms}
@@ -3383,7 +3384,7 @@ export function SystemTab({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
-                <input
+                <input id={`${formUid}-f46`} name="text_field_46" aria-label={isAr ? "رابط صورة أو SVG مخصص (اختياري)..." : "Custom image/SVG URL (optional)..."}
                   type="text"
                   value={cmsDraft.uasLogoCustomUrl ?? ""}
                   disabled={readOnly || !canManageCms}
@@ -3400,7 +3401,7 @@ export function SystemTab({
                 <label className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5">
                   <Upload className="w-3.5 h-3.5" />
                   <span>{isAr ? "رفع صورة" : "Upload"}</span>
-                  <input
+                  <input id={`${formUid}-f47`} name="file_field_47"
                     type="file"
                     accept="image/*,.svg"
                     disabled={readOnly || !canManageCms}
@@ -3421,7 +3422,7 @@ export function SystemTab({
                   <span>{isAr ? "شعار المؤسسة المخصص (Enterprise Logo)" : "Enterprise Custom Logo"}</span>
                 </div>
                 <label className="inline-flex items-center gap-2 cursor-pointer font-bold">
-                  <input
+                  <input id={`${formUid}-f48`} name="checkbox_field_48"
                     type="checkbox"
                     checked={cmsDraft.showEnterpriseLogo ?? false}
                     disabled={readOnly || !canManageCms}
@@ -3468,7 +3469,7 @@ export function SystemTab({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
-                <input
+                <input id={`${formUid}-f49`} name="text_field_49" aria-label={isAr ? "رابط شعار المؤسسة أو رفع ملف..." : "Enterprise image/SVG URL..."}
                   type="text"
                   value={cmsDraft.enterpriseLogoCustomUrl ?? ""}
                   disabled={readOnly || !canManageCms}
@@ -3485,7 +3486,7 @@ export function SystemTab({
                 <label className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5">
                   <Upload className="w-3.5 h-3.5" />
                   <span>{isAr ? "رفع صورة" : "Upload"}</span>
-                  <input
+                  <input id={`${formUid}-f50`} name="file_field_50"
                     type="file"
                     accept="image/*,.svg"
                     disabled={readOnly || !canManageCms}
@@ -3541,7 +3542,7 @@ export function SystemTab({
                           : "Using default UAS favicon until a custom logo or favicon is uploaded."}
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
-                    <input
+                    <input id={`${formUid}-f51`} name="text_field_51" aria-label="حقل إدخال"
                       type="text"
                       value={cmsDraft.faviconUrl ?? ""}
                       disabled={readOnly || !canManageCms}
@@ -3561,7 +3562,7 @@ export function SystemTab({
                     <label className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5">
                       <Upload className="w-3.5 h-3.5" />
                       <span>{isAr ? "رفع أيقونة" : "Upload Icon"}</span>
-                      <input
+                      <input id={`${formUid}-f52`} name="file_field_52"
                         type="file"
                         accept="image/*,.ico,.svg"
                         disabled={readOnly || !canManageCms}
@@ -3592,10 +3593,10 @@ export function SystemTab({
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block font-bold mb-1">
+                      <label htmlFor={`${formUid}-f13`} className="block font-bold mb-1">
                         {isAr ? "الشعار اللفظي / الوصف (عربي)" : "Tagline (Arabic)"}
                       </label>
-                      <input
+                      <input id={`${formUid}-f13`} name="text_field_13"
                         type="text"
                         value={cmsDraft.taglineAr ?? ""}
                         disabled={readOnly || !canManageCms}
@@ -3607,10 +3608,10 @@ export function SystemTab({
                       />
                     </div>
                     <div>
-                      <label className="block font-bold mb-1">
+                      <label htmlFor={`${formUid}-f14`} className="block font-bold mb-1">
                         {isAr ? "الشعار اللفظي / الوصف (إنجليزي)" : "Tagline (English)"}
                       </label>
-                      <input
+                      <input id={`${formUid}-f14`} name="text_field_14"
                         type="text"
                         value={cmsDraft.taglineEn ?? ""}
                         disabled={readOnly || !canManageCms}
@@ -3630,10 +3631,10 @@ export function SystemTab({
           {/* Legal Identity & Theme Color */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-200 dark:border-slate-700">
             <div>
-              <label className="block font-bold mb-1">
+              <label htmlFor={`${formUid}-f15`} className="block font-bold mb-1">
                 {isAr ? "الاسم القانوني للمؤسسة (عربي)" : "Legal Name (AR)"}
               </label>
-              <input
+              <input id={`${formUid}-f15`} name="text_field_15"
                 type="text"
                 value={cmsDraft.legalNameAr ?? ""}
                 disabled={readOnly || !canManageCms}
@@ -3643,10 +3644,10 @@ export function SystemTab({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">
+              <label htmlFor={`${formUid}-f16`} className="block font-bold mb-1">
                 {isAr ? "الاسم القانوني (English)" : "Legal Name (EN)"}
               </label>
-              <input
+              <input id={`${formUid}-f16`} name="text_field_16"
                 type="text"
                 value={cmsDraft.legalNameEn ?? ""}
                 disabled={readOnly || !canManageCms}
@@ -3656,10 +3657,10 @@ export function SystemTab({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">
+              <label htmlFor={`${formUid}-f17`} className="block font-bold mb-1">
                 {isAr ? "الرقم الضريبي (Tax ID)" : "Tax Number"}
               </label>
-              <input
+              <input id={`${formUid}-f17`} name="text_field_17"
                 type="text"
                 value={cmsDraft.taxNumber ?? ""}
                 disabled={readOnly || !canManageCms}
@@ -3669,10 +3670,10 @@ export function SystemTab({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">
+              <label htmlFor={`${formUid}-f18`} className="block font-bold mb-1">
                 {isAr ? "السجل التجاري (Commercial Reg)" : "Commercial Reg"}
               </label>
-              <input
+              <input id={`${formUid}-f18`} name="text_field_18"
                 type="text"
                 value={cmsDraft.commercialReg ?? ""}
                 disabled={readOnly || !canManageCms}
@@ -3682,10 +3683,10 @@ export function SystemTab({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">
+              <label htmlFor={`${formUid}-f19`} className="block font-bold mb-1">
                 {isAr ? "البريد الإلكتروني الرسمي" : "Official Email"}
               </label>
-              <input
+              <input id={`${formUid}-f19`} name="email_field_19"
                 type="email"
                 value={cmsDraft.email ?? ""}
                 disabled={readOnly || !canManageCms}
@@ -3695,10 +3696,10 @@ export function SystemTab({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">
+              <label htmlFor={`${formUid}-f20`} className="block font-bold mb-1">
                 {isAr ? "العنوان الرسمي المسجل" : "Registered Address"}
               </label>
-              <input
+              <input id={`${formUid}-f20`} name="text_field_20"
                 type="text"
                 value={cmsDraft.address ?? ""}
                 disabled={readOnly || !canManageCms}
@@ -3708,18 +3709,18 @@ export function SystemTab({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">
+              <label htmlFor={`${formUid}-f21`} className="block font-bold mb-1">
                 {isAr ? "لون الهوية الرئيسي" : "Brand Accent Color"}
               </label>
               <div className="flex items-center gap-2">
-                <input
+                <input id={`${formUid}-f21`} name="color_field_21"
                   type="color"
                   value={cmsDraft.brandColor || "#059669"}
                   disabled={readOnly || !canManageCms}
                   onChange={(e) => updateCmsDraft((p) => ({ ...p, brandColor: e.target.value }))}
                   className="w-10 h-9 rounded-lg border border-slate-300 bg-transparent p-0.5 cursor-pointer"
                 />
-                <input
+                <input id={`${formUid}-f53`} name="text_field_53" aria-label="حقل إدخال"
                   type="text"
                   value={cmsDraft.brandColor || "#059669"}
                   disabled={readOnly || !canManageCms}
@@ -3730,7 +3731,7 @@ export function SystemTab({
             </div>
             <div className="flex flex-col justify-end gap-2 pb-1">
               <label className="inline-flex items-center gap-2 cursor-pointer font-bold">
-                <input
+                <input id={`${formUid}-f54`} name="checkbox_field_54"
                   type="checkbox"
                   checked={cmsDraft.showPublicMetrics ?? true}
                   disabled={readOnly || !canManageCms}
@@ -3740,7 +3741,7 @@ export function SystemTab({
                 <span>{isAr ? "عرض المؤشرات العامة للزوار" : "Show Public KPIs"}</span>
               </label>
               <label className="inline-flex items-center gap-2 cursor-pointer font-bold">
-                <input
+                <input id={`${formUid}-f55`} name="checkbox_field_55"
                   type="checkbox"
                   checked={cmsDraft.showPublicVerify ?? true}
                   disabled={readOnly || !canManageCms}
@@ -3759,8 +3760,8 @@ export function SystemTab({
                 {isAr ? "المحتوى العربي للصفحة الرئيسية (AR CMS)" : "Arabic Landing CMS"}
               </h4>
               <div>
-                <label className="block font-bold mb-1">{isAr ? "شارة الهيرو (عربي)" : "Hero Badge (AR)"}</label>
-                <input
+                <label htmlFor={`${formUid}-f22`} className="block font-bold mb-1">{isAr ? "شارة الهيرو (عربي)" : "Hero Badge (AR)"}</label>
+                <input id={`${formUid}-f22`} name="text_field_22"
                   type="text"
                   value={cmsDraft.heroBadgeAr ?? ""}
                   disabled={readOnly || !canManageCms}
@@ -3769,8 +3770,8 @@ export function SystemTab({
                 />
               </div>
               <div>
-                <label className="block font-bold mb-1">{isAr ? "العنوان الرئيسي (عربي)" : "Hero Title (AR)"}</label>
-                <input
+                <label htmlFor={`${formUid}-f23`} className="block font-bold mb-1">{isAr ? "العنوان الرئيسي (عربي)" : "Hero Title (AR)"}</label>
+                <input id={`${formUid}-f23`} name="text_field_23"
                   type="text"
                   value={cmsDraft.heroTitleAr ?? ""}
                   disabled={readOnly || !canManageCms}
@@ -3779,8 +3780,8 @@ export function SystemTab({
                 />
               </div>
               <div>
-                <label className="block font-bold mb-1">{isAr ? "الوصف المختصر (عربي)" : "Hero Subtitle (AR)"}</label>
-                <textarea
+                <label htmlFor={`${formUid}-f24`} className="block font-bold mb-1">{isAr ? "الوصف المختصر (عربي)" : "Hero Subtitle (AR)"}</label>
+                <textarea id={`${formUid}-f24`} name="textarea_field_24"
                   rows={2}
                   value={cmsDraft.heroSubtitleAr ?? ""}
                   disabled={readOnly || !canManageCms}
@@ -3789,8 +3790,8 @@ export function SystemTab({
                 />
               </div>
               <div>
-                <label className="block font-bold mb-1">{isAr ? "عن المؤسسة والرسالة (عربي)" : "About / Mission (AR)"}</label>
-                <textarea
+                <label htmlFor={`${formUid}-f25`} className="block font-bold mb-1">{isAr ? "عن المؤسسة والرسالة (عربي)" : "About / Mission (AR)"}</label>
+                <textarea id={`${formUid}-f25`} name="textarea_field_25"
                   rows={2}
                   value={cmsDraft.aboutMissionAr ?? ""}
                   disabled={readOnly || !canManageCms}
@@ -3799,8 +3800,8 @@ export function SystemTab({
                 />
               </div>
               <div>
-                <label className="block font-bold mb-1">{isAr ? "نص زر الدخول الرئيسي (عربي)" : "Primary CTA Text (AR)"}</label>
-                <input
+                <label htmlFor={`${formUid}-f26`} className="block font-bold mb-1">{isAr ? "نص زر الدخول الرئيسي (عربي)" : "Primary CTA Text (AR)"}</label>
+                <input id={`${formUid}-f26`} name="text_field_26"
                   type="text"
                   value={cmsDraft.ctaPrimaryTextAr ?? ""}
                   disabled={readOnly || !canManageCms}
@@ -3815,8 +3816,8 @@ export function SystemTab({
                 {isAr ? "المحتوى الإنجليزي والتواصل (EN & Contact CMS)" : "English & Contact CMS"}
               </h4>
               <div>
-                <label className="block font-bold mb-1">{isAr ? "شارة الهيرو (EN)" : "Hero Badge (EN)"}</label>
-                <input
+                <label htmlFor={`${formUid}-f27`} className="block font-bold mb-1">{isAr ? "شارة الهيرو (EN)" : "Hero Badge (EN)"}</label>
+                <input id={`${formUid}-f27`} name="text_field_27"
                   type="text"
                   value={cmsDraft.heroBadgeEn ?? ""}
                   disabled={readOnly || !canManageCms}
@@ -3825,8 +3826,8 @@ export function SystemTab({
                 />
               </div>
               <div>
-                <label className="block font-bold mb-1">{isAr ? "العنوان الرئيسي (EN)" : "Hero Title (EN)"}</label>
-                <input
+                <label htmlFor={`${formUid}-f28`} className="block font-bold mb-1">{isAr ? "العنوان الرئيسي (EN)" : "Hero Title (EN)"}</label>
+                <input id={`${formUid}-f28`} name="text_field_28"
                   type="text"
                   value={cmsDraft.heroTitleEn ?? ""}
                   disabled={readOnly || !canManageCms}
@@ -3835,8 +3836,8 @@ export function SystemTab({
                 />
               </div>
               <div>
-                <label className="block font-bold mb-1">{isAr ? "الوصف المختصر (EN)" : "Hero Subtitle (EN)"}</label>
-                <textarea
+                <label htmlFor={`${formUid}-f29`} className="block font-bold mb-1">{isAr ? "الوصف المختصر (EN)" : "Hero Subtitle (EN)"}</label>
+                <textarea id={`${formUid}-f29`} name="textarea_field_29"
                   rows={2}
                   value={cmsDraft.heroSubtitleEn ?? ""}
                   disabled={readOnly || !canManageCms}
@@ -3845,8 +3846,8 @@ export function SystemTab({
                 />
               </div>
               <div>
-                <label className="block font-bold mb-1">{isAr ? "عن المؤسسة والرسالة (EN)" : "About / Mission (EN)"}</label>
-                <textarea
+                <label htmlFor={`${formUid}-f30`} className="block font-bold mb-1">{isAr ? "عن المؤسسة والرسالة (EN)" : "About / Mission (EN)"}</label>
+                <textarea id={`${formUid}-f30`} name="textarea_field_30"
                   rows={2}
                   value={cmsDraft.aboutMissionEn ?? ""}
                   disabled={readOnly || !canManageCms}
@@ -3855,8 +3856,8 @@ export function SystemTab({
                 />
               </div>
               <div>
-                <label className="block font-bold mb-1">{isAr ? "نص زر الدخول الرئيسي (EN)" : "Primary CTA Text (EN)"}</label>
-                <input
+                <label htmlFor={`${formUid}-f31`} className="block font-bold mb-1">{isAr ? "نص زر الدخول الرئيسي (EN)" : "Primary CTA Text (EN)"}</label>
+                <input id={`${formUid}-f31`} name="text_field_31"
                   type="text"
                   value={cmsDraft.ctaPrimaryTextEn ?? ""}
                   disabled={readOnly || !canManageCms}
@@ -3870,8 +3871,8 @@ export function SystemTab({
           {/* Public Contact Channels */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-slate-200 dark:border-slate-700">
             <div>
-              <label className="block font-bold mb-1">{isAr ? "هاتف التواصل العام" : "Contact Phone"}</label>
-              <PhoneContactInput
+              <label htmlFor={`${formUid}-f32`} className="block font-bold mb-1">{isAr ? "هاتف التواصل العام" : "Contact Phone"}</label>
+              <PhoneContactInput id={`${formUid}-f32`} name="phonecontactinput_field_32"
                 isAr={isAr}
                 value={cmsDraft.contactPhone ?? ""}
                 disabled={readOnly || !canManageCms}
@@ -3881,8 +3882,8 @@ export function SystemTab({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">{isAr ? "رقم التواصل والإشعارات" : "Notification Number"}</label>
-              <PhoneContactInput
+              <label htmlFor={`${formUid}-f33`} className="block font-bold mb-1">{isAr ? "رقم التواصل والإشعارات" : "Notification Number"}</label>
+              <PhoneContactInput id={`${formUid}-f33`} name="phonecontactinput_field_33"
                 isAr={isAr}
                 format="whatsapp_digits"
                 value={cmsDraft.contactWhatsApp ?? ""}
@@ -3893,8 +3894,8 @@ export function SystemTab({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">{isAr ? "العنوان العام (المقر)" : "Public Office Address"}</label>
-              <input
+              <label htmlFor={`${formUid}-f34`} className="block font-bold mb-1">{isAr ? "العنوان العام (المقر)" : "Public Office Address"}</label>
+              <input id={`${formUid}-f34`} name="text_field_34"
                 type="text"
                 value={cmsDraft.contactAddress ?? ""}
                 disabled={readOnly || !canManageCms}
@@ -3958,9 +3959,9 @@ export function SystemTab({
 
             {/* Mode Selector */}
             <div className="space-y-2">
-              <label className="font-extrabold text-xs block text-slate-700 dark:text-slate-300">
+              <div className="font-extrabold text-xs block text-slate-700 dark:text-slate-300">
                 نمط احتساب الصلاحيات (Permission Calculation Mode):
-              </label>
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <button
                   type="button"
@@ -4018,11 +4019,11 @@ export function SystemTab({
 
                 {/* Domain Access */}
                 <div className="space-y-2">
-                  <label className="font-extrabold text-xs block text-slate-800 dark:text-slate-200">
+                  <div className="font-extrabold text-xs block text-slate-800 dark:text-slate-200">
                     ١. الأقسام والمجالات المصرح بالدخول إليها (Domain Access):
-                  </label>
+                  </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {erpDomains.map((domain) => {
+                    {erpDomains.map((domain, __idx0) => {
                       const isAllowed = permAllowedGroups.includes(domain.id);
                       return (
                         <label
@@ -4032,7 +4033,7 @@ export function SystemTab({
                             : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:border-slate-300"
                             }`}
                         >
-                          <input
+                          <input id={`${formUid}-f56-${__idx0}`} name={`checkbox_field_56_${__idx0}`}
                             type="checkbox"
                             checked={isAllowed}
                             onChange={(e) => {
@@ -4058,11 +4059,11 @@ export function SystemTab({
 
                 {/* Granular Action Rights */}
                 <div className="space-y-2">
-                  <label className="font-extrabold text-xs block text-slate-800 dark:text-slate-200">
+                  <div className="font-extrabold text-xs block text-slate-800 dark:text-slate-200">
                     ٢. حقوق العمليات التفصيلية (Granular Action Rights):
-                  </label>
+                  </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {actionPermDefinitions.map((perm) => {
+                    {actionPermDefinitions.map((perm, __idx0) => {
                       const isChecked = Boolean(permActions[perm.key]);
                       return (
                         <label
@@ -4072,7 +4073,7 @@ export function SystemTab({
                             : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:border-slate-300"
                             }`}
                         >
-                          <input
+                          <input id={`${formUid}-f57-${__idx0}`} name={`checkbox_field_57_${__idx0}`}
                             type="checkbox"
                             checked={isChecked}
                             onChange={(e) => {
@@ -4114,9 +4115,9 @@ export function SystemTab({
             {/* Project Scope Assignment */}
             <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-700">
               <div className="flex items-center justify-between">
-                <label className="font-extrabold text-xs text-slate-800 dark:text-slate-200">
+                <div className="font-extrabold text-xs text-slate-800 dark:text-slate-200">
                   ٣. نطاق المشاريع المسندة (Project Scope):
-                </label>
+                </div>
                 <div className="flex items-center gap-2 text-xs">
                   <button
                     type="button"
@@ -4142,7 +4143,7 @@ export function SystemTab({
 
               {projects.length > 0 ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-900/30">
-                  {projects.map((p) => {
+                  {projects.map((p, __idx0) => {
                     const checked = permAssignedProjects.includes(p.id);
                     return (
                       <label
@@ -4152,7 +4153,7 @@ export function SystemTab({
                           : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-300"
                           }`}
                       >
-                        <input
+                        <input id={`${formUid}-f58-${__idx0}`} name={`checkbox_field_58_${__idx0}`}
                           type="checkbox"
                           checked={checked}
                           onChange={(e) => {
@@ -4186,7 +4187,7 @@ export function SystemTab({
                 </div>
               </div>
               <label className="inline-flex items-center gap-2 cursor-pointer font-bold">
-                <input
+                <input id={`${formUid}-f59`} name="checkbox_field_59"
                   type="checkbox"
                   checked={permIsActive}
                   onChange={(e) => setPermIsActive(e.target.checked)}
@@ -4291,11 +4292,11 @@ export function SystemTab({
                   </div>
                 )}
                 <div>
-                  <label className="block font-extrabold text-xs mb-1.5 text-slate-700 dark:text-slate-300">
+                  <label htmlFor={`${formUid}-f35`} className="block font-extrabold text-xs mb-1.5 text-slate-700 dark:text-slate-300">
                     كلمة المرور الجديدة (New Password):
                   </label>
                   <div className="flex items-center gap-2">
-                    <input
+                    <input id={`${formUid}-f35`} name="text_field_35"
                       type="text"
                       value={resetNewPass}
                       onChange={(e) => {
@@ -4333,7 +4334,7 @@ export function SystemTab({
 
                 {/* Force Password Change Checkbox */}
                 <label className="flex items-start gap-2.5 p-3 rounded-xl border border-amber-200 dark:border-amber-800/40 bg-amber-50/60 dark:bg-amber-950/20 cursor-pointer">
-                  <input
+                  <input id={`${formUid}-f60`} name="checkbox_field_60"
                     type="checkbox"
                     checked={resetMustChange}
                     onChange={(e) => setResetMustChange(e.target.checked)}

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useId, useMemo, useRef, useState } from "react";
 import * as XLSX from "xlsx";
 import {
   AlertTriangle,
@@ -49,6 +49,7 @@ export function BulkItemImportModal({
   formConfig,
   onApplyRows,
 }: BulkItemImportModalProps) {
+  const formUid = useId();
   const [rawText, setRawText] = useState("");
   const [parsedRows, setParsedRows] = useState<ParsedBulkRequestRow[]>([]);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -141,7 +142,7 @@ export function BulkItemImportModal({
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-2">
-            <input
+            <input id={`${formUid}-f2`} name="file_field_2" aria-label="رفع ملف"
               ref={fileInputRef}
               type="file"
               accept=".csv,.tsv,.txt,.xlsx,.xls"
@@ -179,10 +180,10 @@ export function BulkItemImportModal({
         </div>
 
         <div>
-          <label className="block font-bold mb-1">
+          <label htmlFor={`${formUid}-f1`} className="block font-bold mb-1">
             أو الصق الأصناف هنا (سطر لكل صنف: الصنف، الكمية، الوحدة، سعر الوحدة، ملاحظات)
           </label>
-          <textarea
+          <textarea id={`${formUid}-f1`} name="portal-bulk-import-textarea"
             rows={5}
             data-testid="portal-bulk-import-textarea"
             value={rawText}
@@ -235,7 +236,7 @@ export function BulkItemImportModal({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-                  {parsedRows.map((row) => (
+                  {parsedRows.map((row, __idx0) => (
                     <tr key={row.rowIndex} className={row.rowError ? "bg-rose-50/50 dark:bg-rose-950/20" : ""}>
                       <td className="p-2">{row.rowIndex}</td>
                       <td className="p-2 font-bold">
@@ -247,7 +248,7 @@ export function BulkItemImportModal({
                       <td className="p-2 font-mono">{row.requestedQty}</td>
                       <td className="p-2">
                         {row.unitCode === "OTHER" && row.needsCustomUnitConfirmation ? (
-                          <input
+                          <input id={`${formUid}-f3-${__idx0}`} name={`text_field_3_${__idx0}`} aria-label="اكتب الوحدة المخصصة"
                             type="text"
                             placeholder="اكتب الوحدة المخصصة..."
                             value={row.customUnitLabel}
@@ -273,7 +274,7 @@ export function BulkItemImportModal({
                         )}
                       </td>
                       <td className="p-2">
-                        <input
+                        <input id={`${formUid}-f4-${__idx0}`} name={`number_field_4_${__idx0}`} aria-label="تأكيد السعر"
                           type="number"
                           step="any"
                           min="0"

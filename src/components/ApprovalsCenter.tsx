@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useId, useCallback, useEffect, useState } from "react";
 import {
   CheckCircle2,
   CornerUpLeft,
@@ -73,6 +73,7 @@ export function ApprovalsCenter({
   currentUser,
   onToast,
 }: ApprovalsCenterProps) {
+  const formUid = useId();
   const [requests, setRequests] = useState<ApprovalRequestItem[]>([]);
   const [statusFilter, setStatusFilter] = useState("PENDING");
   const [loading, setLoading] = useState(false);
@@ -94,7 +95,14 @@ export function ApprovalsCenter({
   }, [statusFilter]);
 
   useEffect(() => {
-    if (open) void loadRequests();
+    if (!open) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadRequests();
+    });
+    return () => {
+      active = false;
+    };
   }, [open, loadRequests]);
 
   async function handleDecide(
@@ -206,7 +214,7 @@ export function ApprovalsCenter({
         )}
 
         <div className="space-y-3">
-          {requests.map((r) => (
+          {requests.map((r, __idx0) => (
             <div
               key={r.id}
               className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3 bg-slate-50/50 dark:bg-slate-900/40 text-xs"
@@ -269,7 +277,7 @@ export function ApprovalsCenter({
 
               {r.status === "PENDING" ? (
                 <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-                  <input
+                  <input id={`${formUid}-f1-${__idx0}`} name={`input_field_1_${__idx0}`} aria-label="ملاحظات المراجع / سبب القرار (اختياري)"
                     value={notesById[r.id] || ""}
                     onChange={(e) => setNotesById((p) => ({ ...p, [r.id]: e.target.value }))}
                     placeholder="ملاحظات المراجع / سبب القرار (اختياري)..."

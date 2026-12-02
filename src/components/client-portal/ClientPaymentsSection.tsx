@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useId, useState } from "react";
 import {
   Building2,
   Camera,
@@ -154,6 +154,7 @@ export function ClientPaymentsSection({
   apiUrl,
   onToast,
 }: ClientPaymentsSectionProps) {
+  const formUid = useId();
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewMime, setPreviewMime] = useState<string>("image/png");
   const [previewTitle, setPreviewTitle] = useState<string>("");
@@ -326,7 +327,7 @@ export function ClientPaymentsSection({
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
-              <input
+              <input id={`${formUid}-f7`} name="text_field_7" aria-label="بحث برقم الإشعار أو المرجع"
                 type="text"
                 value={searchQuery}
                 onChange={(e) => onSearchQueryChange(e.target.value)}
@@ -334,7 +335,7 @@ export function ClientPaymentsSection({
                 className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent pr-8 pl-3 py-1.5 text-xs"
               />
             </div>
-            <select
+            <select id={`${formUid}-f8`} name="select_field_8" aria-label="اختيار قيمة"
               value={statusFilter}
               onChange={(e) => onStatusFilterChange(e.target.value)}
               className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 font-bold"
@@ -544,6 +545,7 @@ export function SubmitPaymentModal({
   apiUrl,
   onToast,
 }: SubmitPaymentModalProps) {
+  const formUid = useId();
   const todayIso = new Date().toISOString().slice(0, 10);
   const nowHm = new Date().toTimeString().slice(0, 5);
 
@@ -687,8 +689,8 @@ export function SubmitPaymentModal({
         <form onSubmit={handleSubmit} className="space-y-3">
           {!resubmitTarget && (
             <div>
-              <label className="block font-bold mb-1">قناة / حساب الاستلام *</label>
-              <select
+              <label htmlFor={`${formUid}-f1`} className="block font-bold mb-1">قناة / حساب الاستلام *</label>
+              <select id={`${formUid}-f1`} name="portal-payment-channel-select"
                 data-testid="portal-payment-channel-select"
                 value={selectedChannel?.id || ""}
                 onChange={(e) => {
@@ -732,8 +734,8 @@ export function SubmitPaymentModal({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block font-bold mb-1">المبلغ المدفوع ({selectedChannel?.currency || currency}) *</label>
-              <input
+              <label htmlFor={`${formUid}-f2`} className="block font-bold mb-1">المبلغ المدفوع ({selectedChannel?.currency || currency}) *</label>
+              <input id={`${formUid}-f2`} name="portal-payment-amount-input"
                 type="number"
                 step="any"
                 min="0.01"
@@ -746,8 +748,8 @@ export function SubmitPaymentModal({
               />
             </div>
             <div>
-              <label className="block font-bold mb-1">رقم المرجع / الحوالة / السند *</label>
-              <input
+              <label htmlFor={`${formUid}-f3`} className="block font-bold mb-1">رقم المرجع / الحوالة / السند *</label>
+              <input id={`${formUid}-f3`} name="portal-payment-ref-input"
                 type="text"
                 required
                 dir="ltr"
@@ -762,12 +764,12 @@ export function SubmitPaymentModal({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block font-bold mb-1">تاريخ التحويل (يوم / شهر / سنة)</label>
-              <UasDateInput value={transferDate} onChange={setTransferDate} />
+              <label htmlFor={`${formUid}-f4`} className="block font-bold mb-1">تاريخ التحويل (يوم / شهر / سنة)</label>
+              <UasDateInput id={`${formUid}-f4`} name="uasdateinput_field_4" value={transferDate} onChange={setTransferDate} />
             </div>
             <div>
-              <label className="block font-bold mb-1">وقت التحويل (HH:mm)</label>
-              <input
+              <label htmlFor={`${formUid}-f5`} className="block font-bold mb-1">وقت التحويل (HH:mm)</label>
+              <input id={`${formUid}-f5`} name="time_field_5"
                 type="time"
                 dir="ltr"
                 value={transferTime}
@@ -779,9 +781,9 @@ export function SubmitPaymentModal({
 
           {openBills.length > 0 && (
             <div>
-              <label className="block font-bold mb-1">ربط بفواتير مفتوحة (اختياري — وإلا يُسجّل دفعة على الحساب)</label>
+              <div className="block font-bold mb-1">ربط بفواتير مفتوحة (اختياري — وإلا يُسجّل دفعة على الحساب)</div>
               <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto p-2 rounded-xl border border-slate-200 dark:border-slate-800">
-                {openBills.map((b) => {
+                {openBills.map((b, __idx0) => {
                   const checked = linkedInvoiceIds.includes(b.id);
                   return (
                     <label
@@ -792,7 +794,7 @@ export function SubmitPaymentModal({
                           : "border-slate-200 dark:border-slate-700"
                       }`}
                     >
-                      <input
+                      <input id={`${formUid}-f9-${__idx0}`} name={`checkbox_field_9_${__idx0}`}
                         type="checkbox"
                         checked={checked}
                         onChange={(e) =>
@@ -811,14 +813,14 @@ export function SubmitPaymentModal({
           )}
 
           <div>
-            <label className="block font-bold mb-1">
+            <label htmlFor={`${formUid}-f6`} className="block font-bold mb-1">
               صورة / ملف الإيصال (JPG, PNG, WEBP, PDF حتى 10MB) {!resubmitTarget ? "*" : "(اختياري عند التعديل)"}
             </label>
             <div className="flex flex-wrap items-center gap-2">
               <label className="px-3 py-2 rounded-xl border border-emerald-500 text-emerald-700 dark:text-emerald-300 font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-emerald-50 dark:hover:bg-emerald-950/40">
                 <Upload className="w-3.5 h-3.5" />
                 <span>اختيار ملف / معرض الصور</span>
-                <input
+                <input id={`${formUid}-f10`} name="file_field_10"
                   type="file"
                   accept="image/jpeg,image/png,image/webp,application/pdf"
                   className="hidden"
@@ -828,7 +830,7 @@ export function SubmitPaymentModal({
               <label className="px-3 py-2 rounded-xl border border-indigo-400 text-indigo-700 dark:text-indigo-300 font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-indigo-50 dark:hover:bg-indigo-950/40">
                 <Camera className="w-3.5 h-3.5" />
                 <span>تصوير الإيصال</span>
-                <input
+                <input id={`${formUid}-f11`} name="file_field_11"
                   type="file"
                   accept="image/*"
                   capture="environment"
@@ -846,8 +848,8 @@ export function SubmitPaymentModal({
           </div>
 
           <div>
-            <label className="block font-bold mb-1">ملاحظات العميل (اختياري)</label>
-            <input
+            <label htmlFor={`${formUid}-f6`} className="block font-bold mb-1">ملاحظات العميل (اختياري)</label>
+            <input id={`${formUid}-f6`} name="text_field_6"
               type="text"
               value={clientNotes}
               onChange={(e) => setClientNotes(e.target.value)}

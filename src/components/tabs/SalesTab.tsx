@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useId, useEffect, useMemo, useState } from "react";
 import {
   DollarSign,
   Package,
@@ -140,6 +140,7 @@ export function SalesTab({
   onRefreshState,
   onToast,
 }: SalesTabProps) {
+  const formUid = useId();
   const isHarvest = isHarvestSector(sector);
   const terms = getSectorTerms(sector, "ar");
   const presetGrades = isHarvest ? HARVEST_PRESET_GRADES : COMMERCIAL_PRESET_GRADES;
@@ -788,8 +789,8 @@ export function SalesTab({
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block font-semibold mb-1">اسم/صفة مسؤول البيع</label>
-                    <input
+                    <label htmlFor={`${formUid}-f1`} className="block font-semibold mb-1">اسم/صفة مسؤول البيع</label>
+                    <input id={`${formUid}-f1`} name="text_field_1"
                       type="text"
                       value={salesOfficerTitle}
                       onChange={(e) => setSalesOfficerTitle(e.target.value)}
@@ -798,8 +799,8 @@ export function SalesTab({
                     />
                   </div>
                   <div>
-                    <label className="block font-semibold mb-1">مسمى الوردية / الحوش</label>
-                    <input
+                    <label htmlFor={`${formUid}-f2`} className="block font-semibold mb-1">مسمى الوردية / الحوش</label>
+                    <input id={`${formUid}-f2`} name="text_field_2"
                       type="text"
                       value={dailyBatchLabel}
                       onChange={(e) => {
@@ -816,8 +817,8 @@ export function SalesTab({
               {/* Project & Sub-Project */}
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block font-semibold mb-1">المشروع الزراعي</label>
-                  <select
+                  <label htmlFor={`${formUid}-f3`} className="block font-semibold mb-1">المشروع الزراعي</label>
+                  <select id={`${formUid}-f3`} name="select_field_3"
                     value={activeProj?.id || ""}
                     onChange={(e) => handleProjChange(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 bg-transparent px-2.5 py-2 font-bold"
@@ -831,12 +832,12 @@ export function SalesTab({
                 </div>
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="block font-semibold">
+                    <label htmlFor={`${formUid}-f4`} className="block font-semibold">
                       <bdi dir="auto">القطاع الفرعي (Sub-Project)</bdi>
                     </label>
                     <span className="text-[10px] text-slate-400">مركز تكلفة</span>
                   </div>
-                  <select
+                  <select id={`${formUid}-f4`} name="select_field_4"
                     value={subProjectId}
                     onChange={(e) => setSubProjectId(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 bg-transparent px-2.5 py-2"
@@ -854,8 +855,8 @@ export function SalesTab({
               {/* Cycle & Dynamic Grade / Item */}
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block font-semibold mb-1">{terms.cycleLabel}</label>
-                  <SelectWithOther
+                  <label htmlFor={`${formUid}-f5`} className="block font-semibold mb-1">{terms.cycleLabel}</label>
+                  <SelectWithOther id={`${formUid}-f5`} name="selectwithother_field_5"
                     value={harvest}
                     onChange={setHarvest}
                     options={activeProj?.harvests || []}
@@ -865,8 +866,8 @@ export function SalesTab({
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">{terms.gradeLabel}</label>
-                  <SelectWithOther
+                  <label htmlFor={`${formUid}-f6`} className="block font-semibold mb-1">{terms.gradeLabel}</label>
+                  <SelectWithOther id={`${formUid}-f6`} name="selectwithother_field_6"
                     value={
                       selectedGradePreset === "أخرى (تحديد مخصص)"
                         ? customGradeText || "__other__"
@@ -898,7 +899,7 @@ export function SalesTab({
                 {clientOptions.length > 0 && (
                   <div>
                     <div className="flex items-center justify-between mb-1">
-                      <label className="font-semibold">اختيار عميل مسجل (شجرة الذمم)</label>
+                      <label htmlFor={`${formUid}-f7`} className="font-semibold">اختيار عميل مسجل (شجرة الذمم)</label>
                       <button
                         type="button"
                         onClick={() => setQuickClientOpen(true)}
@@ -908,7 +909,7 @@ export function SalesTab({
                         <span>عميل جديد</span>
                       </button>
                     </div>
-                    <select
+                    <select id={`${formUid}-f7`} name="select_field_7"
                       value=""
                       onChange={(e) => {
                         const selected = clientOptions.find((c) => c.id === e.target.value);
@@ -931,7 +932,7 @@ export function SalesTab({
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <div className="flex items-center justify-between mb-1">
-                      <label className="font-semibold">اسم العميل</label>
+                      <label htmlFor="saleCustomerInput" className="font-semibold">اسم العميل</label>
                       {clientOptions.length === 0 && (
                         <button
                           type="button"
@@ -943,7 +944,7 @@ export function SalesTab({
                         </button>
                       )}
                     </div>
-                    <input
+                    <input name="saleCustomerInput"
                       id="saleCustomerInput"
                       value={customer}
                       onChange={(e) => setCustomer(e.target.value)}
@@ -953,8 +954,8 @@ export function SalesTab({
                     />
                   </div>
                   <div>
-                    <label className="block font-semibold mb-1">رقم هاتف العميل</label>
-                    <PhoneContactInput
+                    <label htmlFor={`${formUid}-f9`} className="block font-semibold mb-1">رقم هاتف العميل</label>
+                    <PhoneContactInput id={`${formUid}-f9`} name="phonecontactinput_field_9"
                       testId="sales-customer-phone"
                       value={phone}
                       onChange={setPhone}
@@ -990,8 +991,8 @@ export function SalesTab({
               {/* Pricing & Quantities */}
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block font-semibold mb-1">الكمية المباعة (وحدات القياس)</label>
-                  <input
+                  <label htmlFor={`${formUid}-f10`} className="block font-semibold mb-1">الكمية المباعة (وحدات القياس)</label>
+                  <input id={`${formUid}-f10`} name="number_field_10"
                     value={bundles}
                     onChange={(e) => setBundles(e.target.value)}
                     type="number"
@@ -1001,8 +1002,8 @@ export function SalesTab({
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">سعر الوحدة</label>
-                  <input
+                  <label htmlFor={`${formUid}-f11`} className="block font-semibold mb-1">سعر الوحدة</label>
+                  <input id={`${formUid}-f11`} name="number_field_11"
                     value={price}
                     onChange={(e) => setPrice(e.target.value)}
                     type="number"
@@ -1037,7 +1038,7 @@ export function SalesTab({
                       </div>
                       {canOverrideStock && (
                         <label className="flex items-center gap-2 pt-1 font-bold cursor-pointer">
-                          <input
+                          <input id={`${formUid}-f19`} name="checkbox_field_19"
                             type="checkbox"
                             checked={allowNegativeStock}
                             onChange={(e) => setAllowNegativeStock(e.target.checked)}
@@ -1054,8 +1055,8 @@ export function SalesTab({
               {/* Total, Credit (Cash), Debit (Receivable) */}
               <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block font-semibold mb-1">الإجمالي (=P*Q)</label>
-                  <input
+                  <label htmlFor={`${formUid}-f12`} className="block font-semibold mb-1">الإجمالي (=P*Q)</label>
+                  <input id={`${formUid}-f12`} name="text_field_12"
                     value={fmtNum(preview.totalAmount)}
                     type="text"
                     readOnly
@@ -1063,8 +1064,8 @@ export function SalesTab({
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">دائن (مقبوض نقد/بنك)</label>
-                  <input
+                  <label htmlFor={`${formUid}-f13`} className="block font-semibold mb-1">دائن (مقبوض نقد/بنك)</label>
+                  <input id={`${formUid}-f13`} name="number_field_13"
                     value={credit}
                     onChange={(e) => setCredit(e.target.value)}
                     type="number"
@@ -1074,8 +1075,8 @@ export function SalesTab({
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">مدين (متبقي آجل)</label>
-                  <input
+                  <label htmlFor={`${formUid}-f14`} className="block font-semibold mb-1">مدين (متبقي آجل)</label>
+                  <input id={`${formUid}-f14`} name="text_field_14"
                     value={fmtNum(preview.debitReceivable)}
                     type="text"
                     readOnly
@@ -1110,10 +1111,10 @@ export function SalesTab({
               {/* Treasury / Cash Destination Account */}
               {Number(credit) > 0 && (
                 <div>
-                  <label className="block font-semibold mb-1">
+                  <label htmlFor={`${formUid}-f15`} className="block font-semibold mb-1">
                     الخزينة / الحساب البنكي المودع به (حساب التحصيل)
                   </label>
-                  <select
+                  <select id={`${formUid}-f15`} name="select_field_15"
                     value={treasuryAccountId}
                     onChange={(e) => setTreasuryAccountId(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2 font-bold"
@@ -1130,13 +1131,13 @@ export function SalesTab({
               {/* Date & Voucher No */}
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block font-semibold mb-1">
+                  <label htmlFor={`${formUid}-f16`} className="block font-semibold mb-1">
                     تاريخ عملية البيع{" "}
                     {editingId && !canEditDate && (
                       <span className="text-[10px] text-amber-600">(مقفل حسب الصلاحية)</span>
                     )}
                   </label>
-                  <UasDateInput
+                  <UasDateInput id={`${formUid}-f16`} name="uasdateinput_field_16"
                     value={date}
                     onChange={setDate}
                     disabled={Boolean(editingId) && !canEditDate}
@@ -1144,8 +1145,8 @@ export function SalesTab({
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">رقم سند القبض</label>
-                  <input
+                  <label htmlFor={`${formUid}-f17`} className="block font-semibold mb-1">رقم سند القبض</label>
+                  <input id={`${formUid}-f17`} name="text_field_17"
                     value={voucherNo}
                     onChange={(e) => setVoucherNo(e.target.value)}
                     type="text"
@@ -1155,8 +1156,8 @@ export function SalesTab({
               </div>
 
               <div>
-                <label className="block font-semibold mb-1">ملاحظات</label>
-                <input
+                <label htmlFor={`${formUid}-f18`} className="block font-semibold mb-1">ملاحظات</label>
+                <input id={`${formUid}-f18`} name="text_field_18"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   type="text"
@@ -1165,7 +1166,7 @@ export function SalesTab({
                 />
               </div>
 
-              <CostCenterSelector value={costCenterId} onChange={setCostCenterId} />
+              <CostCenterSelector id={`${formUid}-f20`} name="costcenterselector_field_20" value={costCenterId} onChange={setCostCenterId} />
               <SaveDraftButton
                 module="SALES"
                 formType="SALES_INVOICE"
@@ -1225,7 +1226,7 @@ export function SalesTab({
                       <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
                     </button>
                   )}
-                  <select
+                  <select id={`${formUid}-f21`} name="sales-actions-select"
                     data-testid="sales-actions-select"
                     aria-label="خيارات سجل المبيعات"
                     value=""
@@ -1439,7 +1440,7 @@ export function SalesTab({
             {/* Dynamic Multi-Filter Bar */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs no-print border-t border-b border-slate-200 dark:border-slate-800 py-3 items-center">
               {/* Project Filter */}
-              <select
+              <select id={`${formUid}-f22`} name="select_field_22" aria-label="اختيار قيمة"
                 value={filterProject}
                 onChange={(e) => {
                   setFilterProject(e.target.value);
@@ -1456,7 +1457,7 @@ export function SalesTab({
               </select>
 
               {/* Sub-Project Filter */}
-              <select
+              <select id={`${formUid}-f23`} name="select_field_23" aria-label="اختيار قيمة"
                 value={filterSubProject}
                 onChange={(e) => setFilterSubProject(e.target.value)}
                 className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-semibold"
@@ -1472,7 +1473,7 @@ export function SalesTab({
               </select>
 
               {/* Sales Officer Filter */}
-              <select
+              <select id={`${formUid}-f24`} name="select_field_24" aria-label="اختيار قيمة"
                 value={filterOfficer}
                 onChange={(e) => setFilterOfficer(e.target.value)}
                 className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-semibold"
@@ -1486,7 +1487,7 @@ export function SalesTab({
               </select>
 
               {/* Date Filter (dd / mm / yyyy) */}
-              <UasDateInput
+              <UasDateInput id={`${formUid}-f25`} name="uasdateinput_field_25"
                 value={filterDate}
                 onChange={setFilterDate}
                 placeholder="تصفية: يوم / شهر / سنة"
@@ -1497,7 +1498,7 @@ export function SalesTab({
               {/* Free Text Search */}
               <div className="relative">
                 <Search className="w-3.5 h-3.5 absolute right-2.5 top-3 text-slate-400" />
-                <input
+                <input id={`${formUid}-f26`} name="text_field_26" aria-label="بحث بالرقم أو العميل أو السند"
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}

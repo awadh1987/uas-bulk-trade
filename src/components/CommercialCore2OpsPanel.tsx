@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useId, useCallback, useEffect, useState } from "react";
 import {
   Boxes,
   CheckCircle2,
@@ -154,6 +154,7 @@ const PO_STATUS_AR: Record<string, string> = {
 };
 
 export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPanelProps) {
+  const formUid = useId();
   const [tab, setTab] = useState<Core2SubTab>("triage");
   const [loading, setLoading] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
@@ -393,24 +394,24 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
         <div className="space-y-3">
           <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-5 gap-2 items-end">
             <div>
-              <label className="block font-bold mb-1">المورد</label>
-              <select value={poVendorId} onChange={(e) => setPoVendorId(e.target.value)} className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5">
+              <label htmlFor={`${formUid}-f1`} className="block font-bold mb-1">المورد</label>
+              <select id={`${formUid}-f1`} name="select_field_1" value={poVendorId} onChange={(e) => setPoVendorId(e.target.value)} className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5">
                 {vendors.map((v) => (
                   <option key={v.id} value={v.id}>{v.nameAr}</option>
                 ))}
               </select>
             </div>
             <div>
-              <label className="block font-bold mb-1">بيان الصنف</label>
-              <input value={poDesc} onChange={(e) => setPoDesc(e.target.value)} placeholder="بضاعة شراء جديدة" className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5" />
+              <label htmlFor={`${formUid}-f2`} className="block font-bold mb-1">بيان الصنف</label>
+              <input id={`${formUid}-f2`} name="input_field_2" value={poDesc} onChange={(e) => setPoDesc(e.target.value)} placeholder="بضاعة شراء جديدة" className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5" />
             </div>
             <div>
-              <label className="block font-bold mb-1">الكمية</label>
-              <input type="number" value={poQty} onChange={(e) => setPoQty(e.target.value)} className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5" />
+              <label htmlFor={`${formUid}-f3`} className="block font-bold mb-1">الكمية</label>
+              <input id={`${formUid}-f3`} name="number_field_3" type="number" value={poQty} onChange={(e) => setPoQty(e.target.value)} className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5" />
             </div>
             <div>
-              <label className="block font-bold mb-1">سعر الوحدة</label>
-              <input type="number" value={poPrice} onChange={(e) => setPoPrice(e.target.value)} className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5" />
+              <label htmlFor={`${formUid}-f4`} className="block font-bold mb-1">سعر الوحدة</label>
+              <input id={`${formUid}-f4`} name="number_field_4" type="number" value={poPrice} onChange={(e) => setPoPrice(e.target.value)} className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5" />
             </div>
             <button
               type="button"
@@ -487,9 +488,9 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
           <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-2">
             <div className="font-extrabold">تخطيط رحلة توزيع من الشحنات الجاهزة ({readyOutbounds.length})</div>
             <div className="flex flex-wrap gap-2">
-              {readyOutbounds.map((r) => (
+              {readyOutbounds.map((r, __idx0) => (
                 <label key={r.id} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border cursor-pointer">
-                  <input
+                  <input id={`${formUid}-f5-${__idx0}`} name={`checkbox_field_5_${__idx0}`}
                     type="checkbox"
                     checked={selectedOutIds.includes(r.id)}
                     onChange={(e) =>
@@ -503,8 +504,8 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
               ))}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <input value={driverName} onChange={(e) => setDriverName(e.target.value)} placeholder="اسم السائق" className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5" />
-              <input value={vehicleInfo} onChange={(e) => setVehicleInfo(e.target.value)} placeholder="المركبة / اللوحة" className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5" />
+              <input id={`${formUid}-f6`} name="input_field_6" aria-label="اسم السائق" value={driverName} onChange={(e) => setDriverName(e.target.value)} placeholder="اسم السائق" className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5" />
+              <input id={`${formUid}-f7`} name="input_field_7" aria-label="المركبة / اللوحة" value={vehicleInfo} onChange={(e) => setVehicleInfo(e.target.value)} placeholder="المركبة / اللوحة" className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5" />
               <button
                 type="button"
                 onClick={() =>
