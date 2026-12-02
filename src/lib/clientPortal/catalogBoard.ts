@@ -103,15 +103,15 @@ export function sanitizeClientCatalogBoardItem(row: {
         ? String(row.publishedAt)
         : null;
 
-    const rowSector: TradingSectorMode =
-      String(row.sectorType || "").trim().toUpperCase() === "HARVEST"
-        ? "HARVEST"
-        : String(row.sectorType || "").trim().toUpperCase() === "COMMERCIAL"
-          ? "COMMERCIAL"
-          : resolveDefaultTradingSector();
-    const rowDefUnit = resolveDefaultUnitForSector(rowSector);
+  const rowSector: TradingSectorMode =
+    String(row.sectorType || "").trim().toUpperCase() === "HARVEST"
+      ? "HARVEST"
+      : String(row.sectorType || "").trim().toUpperCase() === "COMMERCIAL"
+        ? "COMMERCIAL"
+        : resolveDefaultTradingSector();
+  const rowDefUnit = resolveDefaultUnitForSector(rowSector);
 
-    return {
+  return {
     id: row.id,
     inventoryItemId: row.inventoryItemId ?? null,
     harvestBatchId: row.harvestBatchId ?? null,
