@@ -1,6 +1,7 @@
 import * as XLSX from "xlsx";
 import { computeNetOperatingProfit } from "@/lib/formulas";
 import { reconcileHarvestInventory } from "@/lib/harvestReconciliation";
+import { isHarvestSector, resolveDefaultTradingSector, type TradingSectorMode } from "@/lib/sectorTerminology";
 import { exportOrShareBinaryFile } from "@/lib/nativeBridge";
 import {
   getActiveClientExportActor,
@@ -104,8 +105,13 @@ export function exportFullWorkbookToExcel(
     customerFilter?: string;
     tenantSlug?: string | null;
     exportedBy?: ExportActorMeta | null;
+    sector?: TradingSectorMode;
   }
 ): void {
+  const isHarvest = isHarvestSector(options?.sector ?? resolveDefaultTradingSector());
+  const cycleColHeader = isHarvest ? "القطفة" : "الدفعة / الفترة";
+  const countColHeader = isHarvest ? "عدد القطفات" : "عدد الدورات";
+  const inboundColHeader = isHarvest ? "المقطوف" : "الوارد";
   const wb = XLSX.utils.book_new();
   wb.Workbook = { Views: [{ RTL: true }] };
 
@@ -135,7 +141,7 @@ export function exportFullWorkbookToExcel(
       "اسم المشروع": p.name,
       "النوع": p.type,
       "قيمة المشروع": Number(p.estimatedValue),
-      "عدد القطفات": (p.harvests || []).length,
+      [countColHeader]: (p.harvests || []).length,
       "إجمالي المبيعات": sTotal,
       "المصروفات التشغيلية": eTotal,
       "أجور العمال": wTotal,
@@ -195,7 +201,7 @@ export function exportFullWorkbookToExcel(
           : "—"),
       "العملة / Currency": ext.currencyCode || ext.currency || "YER",
       "سعر الصرف / FX Rate": Number(ext.exchangeRate || 1),
-      "القطفة": s.harvest,
+      [cycleColHeader]: s.harvest,
       "رقم العملية التسلسلي": s.sequenceNumber || s.batch,
       "الوردية / الدفعة": s.dailyBatchLabel || s.batch,
       "مسؤول المبيعات": s.salesOfficerTitle || "—",
@@ -239,7 +245,7 @@ export function exportFullWorkbookToExcel(
     "الاسم": w.name,
     "المشروع": projectNameById(w.projectId),
     "القطاع الفرعي": subProjectNameById(w.projectId, w.subProjectId) || "—",
-    "القطفة": w.harvest,
+    [cycleColHeader]: w.harvest,
     "الأجر اليومي": Number(w.dailyWage),
     "عدد الأيام": Number(w.days),
     "الإجمالي": Number(w.total),
@@ -267,7 +273,7 @@ export function exportFullWorkbookToExcel(
           : "—"),
       "العملة / Currency": ext.currencyCode || ext.currency || "YER",
       "سعر الصرف / FX Rate": Number(ext.exchangeRate || 1),
-      "القطفة": e.harvest,
+      [cycleColHeader]: e.harvest,
       "الفئة": e.category,
       "البيان": e.subType,
       "الكمية": Number(e.qty || 0),
@@ -312,16 +318,16 @@ export function exportFullWorkbookToExcel(
   const invReport = reconcileHarvestInventory(state.inventoryBatches, state.sales);
   const invRows = invReport.rows.map((r) => ({
     "المشروع": projectNameById(r.batch.projectId),
-    "القطفة": r.batch.harvest,
+    [cycleColHeader]: r.batch.harvest,
     "الدرجة": r.batch.grade,
-    "المقطوف": r.harvestedBundles,
+    [inboundColHeader]: r.harvestedBundles,
     "المباع": r.soldBundles,
     "الفاقد": r.shrinkageBundles,
     "المتبقي": r.remainingBundles,
   }));
   XLSX.utils.book_append_sheet(
     wb,
-    createRtlSheet(invRows, ["المقطوف", "المباع", "الفاقد", "المتبقي"]),
+    createRtlSheet(invRows, [inboundColHeader, "المباع", "الفاقد", "المتبقي"]),
     "Inventory"
   );
 

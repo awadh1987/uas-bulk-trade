@@ -1,6 +1,17 @@
 import { prisma } from "@/lib/prisma";
 import { normalizeSectorMode, type SectorMode } from "@/lib/clientPortal/portalPolicy";
-export { getSectorUnitOptions } from "../sectorTerminology";
+import {
+  COMMERCIAL_DEFAULT_UNIT_OPTIONS,
+  getSectorUnitOptions,
+  resolveDefaultTradingSector,
+  resolveDefaultUnitForSector,
+  type TradingSectorMode,
+} from "../sectorTerminology";
+export {
+  COMMERCIAL_DEFAULT_UNIT_OPTIONS,
+  getSectorUnitOptions,
+  resolveDefaultUnitForSector,
+};
 
 export interface PickupOptionConfig {
   code: string;
@@ -69,7 +80,7 @@ export const DEFAULT_SECTOR_FORMS: {
 } = {
   HARVEST: {
     headingAr: "تسجيل طلب — القطاع الزراعي",
-    subtitleAr: "طلب أصناف الفرز اليومية وعلاقيات القات مع تحديد موقع الاستلام المباشر",
+    subtitleAr: "طلب المحاصيل الزراعية وأصناف الفرز اليومية مع تحديد موقع الاستلام المباشر",
     allowUnlistedItems: true,
     customFields: [],
   },
@@ -97,14 +108,7 @@ export const DEFAULT_TENANT_FORM_CONFIG: TenantFormConfig = {
     { code: "WH_MAIN", labelAr: "مخزن رقم 1", labelEn: "Warehouse #1", type: "WAREHOUSE" },
     { code: "OTHER", labelAr: "أخرى", labelEn: "Other", type: "OTHER" },
   ],
-  unitOptions: [
-    { code: "CARTON", labelAr: "كرتون", labelEn: "Carton" },
-    { code: "BAG", labelAr: "كيس", labelEn: "Bag" },
-    { code: "PIECE", labelAr: "حبة", labelEn: "Piece" },
-    { code: "KG", labelAr: "كجم", labelEn: "Kg" },
-    { code: "QAT_BUNCH", labelAr: "علاقية قات", labelEn: "Qat Bunch" },
-    { code: "OTHER", labelAr: "أخرى", labelEn: "Other" },
-  ],
+  unitOptions: COMMERCIAL_DEFAULT_UNIT_OPTIONS.map((u) => ({ ...u })),
   clientTypes: [
     { code: "WHOLESALE", labelAr: "تاجر جملة", labelEn: "Wholesale" },
     { code: "RETAIL", labelAr: "محل تجزئة", labelEn: "Retail" },
@@ -165,16 +169,11 @@ function sanitizeUnitOptions(input: unknown): PortalUnitOption[] {
       ...(defaultUnitPrice !== undefined ? { defaultUnitPrice } : {}),
     });
   }
-  if (!clean.some((u) => u.code === "QAT_BUNCH" || u.labelAr.includes("علاقية قات"))) {
-    clean.push({ code: "QAT_BUNCH", labelAr: "علاقية قات", labelEn: "Qat Bunch" });
-  }
   if (!clean.some((u) => u.code === "OTHER")) {
     clean.push({ code: "OTHER", labelAr: "أخرى", labelEn: "Other" });
   } else {
-    // Keep OTHER at the end when appending QAT_BUNCH
     const otherIdx = clean.findIndex((u) => u.code === "OTHER");
-    const qatIdx = clean.findIndex((u) => u.code === "QAT_BUNCH");
-    if (otherIdx >= 0 && qatIdx > otherIdx) {
+    if (otherIdx >= 0 && otherIdx < clean.length - 1) {
       const [otherOpt] = clean.splice(otherIdx, 1);
       clean.push(otherOpt);
     }
@@ -230,9 +229,14 @@ export function normalizeTenantFormConfig(raw: unknown): TenantFormConfig {
   const normalizeSector = (key: "HARVEST" | "COMMERCIAL"): SectorFormSectionConfig => {
     const def = DEFAULT_SECTOR_FORMS[key];
     const src = rawSectors[key] || {};
+    const rawSubtitle = String(src.subtitleAr || "").trim();
+    const cleanSubtitle =
+      key === "HARVEST" && rawSubtitle.includes("علاقيات القات")
+        ? def.subtitleAr
+        : rawSubtitle || def.subtitleAr;
     return {
       headingAr: String(src.headingAr || "").trim() || def.headingAr,
-      subtitleAr: String(src.subtitleAr || "").trim() || def.subtitleAr,
+      subtitleAr: cleanSubtitle,
       allowUnlistedItems:
         src.allowUnlistedItems === undefined ? def.allowUnlistedItems : Boolean(src.allowUnlistedItems),
       customFields: sanitizeCustomFields(src.customFields),
@@ -265,16 +269,27 @@ export function normalizeTenantFormConfig(raw: unknown): TenantFormConfig {
   };
 }
 
-export async function getTenantFormConfig(): Promise<TenantFormConfig> {
+export async function getTenantFormConfig(opts?: {
+  sector?: TradingSectorMode;
+}): Promise<TenantFormConfig> {
+  const effectiveSector = opts?.sector ?? resolveDefaultTradingSector();
   try {
     const row = await prisma.tenantIntegrationSetting.findUnique({
       where: { id: PORTAL_FORM_SETTING_ID },
     });
-    if (!row?.configJson) return { ...DEFAULT_TENANT_FORM_CONFIG };
-    const parsed = JSON.parse(row.configJson) as unknown;
-    return normalizeTenantFormConfig(parsed);
+    const normalized = row?.configJson
+      ? normalizeTenantFormConfig(JSON.parse(row.configJson) as unknown)
+      : normalizeTenantFormConfig(null);
+    return {
+      ...normalized,
+      unitOptions: getSectorUnitOptions(normalized.unitOptions, effectiveSector),
+    };
   } catch {
-    return { ...DEFAULT_TENANT_FORM_CONFIG };
+    const fallback = normalizeTenantFormConfig(null);
+    return {
+      ...fallback,
+      unitOptions: getSectorUnitOptions(fallback.unitOptions, effectiveSector),
+    };
   }
 }
 

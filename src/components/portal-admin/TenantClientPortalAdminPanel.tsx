@@ -52,6 +52,7 @@ import { filterOutSyntheticTestRecords, isSyntheticTestRecord } from "@/lib/test
 import type { AmendmentDiffEntry } from "@/lib/clientPortal/portalTypes";
 import type { TenantFormConfig } from "@/lib/clientPortal/portalConfig";
 import type { TenantWhatsAppSettingsPublic } from "@/lib/whatsapp/outboxService";
+import { getSectorUnitOptions } from "@/lib/sectorTerminology";
 
 interface StaffClientAccount {
   id: string;
@@ -441,9 +442,10 @@ export function TenantClientPortalAdminPanel({
     reqItem: StaffRequestItem,
     action: "CONFIRM" | "MARK_READY" | "HANDOVER" | "AMEND" | "RETURN_TO_CLIENT" | "REJECT" | "CANCEL"
   ) {
+    const reqIsHarvest = (reqItem.sectorType || "").toUpperCase() === "HARVEST";
     const extraLines = addedLinesByReq[reqItem.id] || [];
     const existingLinePayloads = reqItem.lines.map((l) => {
-      const nextUnitCode = lineUnitEdits[l.id] || l.unitCode || "QAT_BUNCH";
+      const nextUnitCode = lineUnitEdits[l.id] || l.unitCode || (reqIsHarvest ? "QAT_BUNCH" : "CARTON");
       const nextCustomUnit =
         lineCustomUnitEdits[l.id] !== undefined
           ? lineCustomUnitEdits[l.id]
@@ -980,8 +982,8 @@ export function TenantClientPortalAdminPanel({
                                 requestedQty: 1,
                                 confirmedQty: 1,
                                 unitCode: (r.sectorType || "").toUpperCase() === "HARVEST" ? "QAT_BUNCH" : "CARTON",
-                                unitLabel: (r.sectorType || "").toUpperCase() === "HARVEST" ? "علاقية قات" : "كرتون",
-                                displayUnitLabel: (r.sectorType || "").toUpperCase() === "HARVEST" ? "علاقية قات" : "كرتون",
+                                unitLabel: (r.sectorType || "").toUpperCase() === "HARVEST" ? "علاقية" : "كرتون",
+                                displayUnitLabel: (r.sectorType || "").toUpperCase() === "HARVEST" ? "علاقية" : "كرتون",
                                 unitPrice: 0,
                                 lineTotal: 0,
                                 isNew: true,
@@ -1186,7 +1188,8 @@ export function TenantClientPortalAdminPanel({
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
                     {liveLines.map(({ line: l, total }) => {
-                      const unitVal = lineUnitEdits[l.id] || l.unitCode || "QAT_BUNCH";
+                      const reqSector = (r.sectorType || "").toUpperCase() === "HARVEST" ? "HARVEST" : "COMMERCIAL";
+                      const unitVal = lineUnitEdits[l.id] || l.unitCode || (reqSector === "HARVEST" ? "QAT_BUNCH" : "CARTON");
                       return (
                         <tr key={l.id}>
                           <td className="p-2 font-bold">
@@ -1216,7 +1219,10 @@ export function TenantClientPortalAdminPanel({
                                   }
                                   className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 font-bold"
                                 >
-                                  {(formCfg?.unitOptions || []).map((u) => (
+                                  {getSectorUnitOptions(
+                                    formCfg?.unitOptions || [],
+                                    (r.sectorType || "").toUpperCase() === "HARVEST" ? "HARVEST" : "COMMERCIAL"
+                                  ).map((u) => (
                                     <option key={u.code} value={u.code}>
                                       {u.labelAr}
                                     </option>

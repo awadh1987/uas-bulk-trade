@@ -1893,8 +1893,8 @@ model ClientGoodsRequestLine {
   itemTitle          String
   requestedQty       Decimal
   confirmedQty       Decimal?
-  unitCode           String             @default("QAT_BUNCH") // QAT_BUNCH | BUNDLE | BAG | CARTON | KG | OTHER
-  unitLabel          String             @default("علاقية قات")
+  unitCode           String             @default("CARTON") // CARTON | BUNDLE | BAG | PIECE | KG | LITER | OTHER | QAT_BUNCH
+  unitLabel          String             @default("كرتون")
   customUnitLabel    String?
   unitPrice          Decimal            @default(0)
   lineTotal          Decimal            @default(0)
@@ -2084,16 +2084,16 @@ model PortalCatalogBoardItem {
   titleEn            String?
   gradeLabel         String    @default("درجة أولى")
   categoryLabel      String    @default("أصناف عامة")
-  sectorType         String    @default("HARVEST") // HARVEST | COMMERCIAL
-  categoryGroup      String    @default("HARVEST") // HARVEST | FOOD | NON_FOOD | FUEL | GENERAL_COMMERCIAL
+  sectorType         String    @default("COMMERCIAL") // COMMERCIAL | HARVEST
+  categoryGroup      String    @default("GENERAL_COMMERCIAL") // GENERAL_COMMERCIAL | FOOD | NON_FOOD | FUEL | HARVEST
   saleMode           String    @default("BOTH") // BULK | PARTIAL | BOTH
   producerCompany    String?
   countryOfOrigin    String?
   productionDate     String?
   expiryDate         String?
   taxRate            Decimal   @default(0)
-  unitCode           String    @default("QAT_BUNCH")
-  unitLabel          String    @default("علاقية قات")
+  unitCode           String    @default("CARTON")
+  unitLabel          String    @default("كرتون")
   customUnitLabel    String?
   unitPrice          Decimal   @default(0)
   bulkUnitLabel      String?

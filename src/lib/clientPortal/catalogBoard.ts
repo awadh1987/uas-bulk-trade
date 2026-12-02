@@ -4,6 +4,11 @@ import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { formatIsoToDmy } from "@/lib/uiFormatters";
 import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
 import {
+  resolveDefaultTradingSector,
+  resolveDefaultUnitForSector,
+  type TradingSectorMode,
+} from "@/lib/sectorTerminology";
+import {
   CATALOG_AVAILABILITY_LABELS,
   PORTAL_GRADE_PRESETS,
   computeClientCatalogBoardStats,
@@ -34,11 +39,15 @@ function resolveDisplayUnitLabel(row: {
   unitCode: string;
   unitLabel: string;
   customUnitLabel?: string | null;
+  sectorType?: string | null;
 }): string {
   if (row.unitCode === "OTHER" && row.customUnitLabel?.trim()) {
     return row.customUnitLabel.trim();
   }
-  return row.unitLabel || "علاقية قات";
+  const fallbackLabel = resolveDefaultUnitForSector(
+    row.sectorType || resolveDefaultTradingSector()
+  ).labelAr;
+  return row.unitLabel || fallbackLabel;
 }
 
 /**
@@ -94,7 +103,15 @@ export function sanitizeClientCatalogBoardItem(row: {
         ? String(row.publishedAt)
         : null;
 
-  return {
+    const rowSector: TradingSectorMode =
+      String(row.sectorType || "").trim().toUpperCase() === "HARVEST"
+        ? "HARVEST"
+        : String(row.sectorType || "").trim().toUpperCase() === "COMMERCIAL"
+          ? "COMMERCIAL"
+          : resolveDefaultTradingSector();
+    const rowDefUnit = resolveDefaultUnitForSector(rowSector);
+
+    return {
     id: row.id,
     inventoryItemId: row.inventoryItemId ?? null,
     harvestBatchId: row.harvestBatchId ?? null,
@@ -105,16 +122,16 @@ export function sanitizeClientCatalogBoardItem(row: {
     titleEn: row.titleEn ?? null,
     gradeLabel: row.gradeLabel || "درجة أولى",
     categoryLabel: row.categoryLabel || "أصناف عامة",
-    sectorType: row.sectorType || "HARVEST",
-    categoryGroup: row.categoryGroup || "HARVEST",
+    sectorType: rowSector,
+    categoryGroup: row.categoryGroup || (rowSector === "COMMERCIAL" ? "GENERAL_COMMERCIAL" : "HARVEST"),
     saleMode: row.saleMode || "BOTH",
     producerCompany: row.producerCompany ?? null,
     countryOfOrigin: row.countryOfOrigin ?? null,
     productionDate: row.productionDate ? String(row.productionDate).slice(0, 10) : null,
     expiryDate: row.expiryDate ? String(row.expiryDate).slice(0, 10) : null,
     taxRate: Math.max(0, Number(row.taxRate || 0)),
-    unitCode: row.unitCode || "QAT_BUNCH",
-    unitLabel: row.unitLabel || "علاقية قات",
+    unitCode: row.unitCode || rowDefUnit.code,
+    unitLabel: row.unitLabel || rowDefUnit.labelAr,
     customUnitLabel: row.customUnitLabel ?? null,
     displayUnitLabel: resolveDisplayUnitLabel(row),
     unitPrice: Math.max(0, Number(row.unitPrice || 0)),
@@ -263,20 +280,26 @@ export async function listStaffCatalogBoard(): Promise<{
   return {
     items,
     stats: computeClientCatalogBoardStats(publishedOnly),
-    inventorySuggestions: invRows.map((it) => ({
-      id: it.id,
-      sku: it.sku,
-      nameAr: it.nameAr,
-      nameEn: it.nameEn,
-      grade: it.grade,
-      sellPrice: Number(it.wholesalePrice || it.retailPrice || 0),
-      baseUnitCode: it.baseUnit?.code || "QAT_BUNCH",
-      baseUnitLabel: it.baseUnit?.nameAr || "علاقية قات",
-      sectorType:
+    inventorySuggestions: invRows.map((it) => {
+      const itSector =
         String(it.sectorType || "").toUpperCase() === "COMMERCIAL"
           ? "COMMERCIAL"
-          : "HARVEST",
-    })),
+          : String(it.sectorType || "").toUpperCase() === "HARVEST"
+            ? "HARVEST"
+            : resolveDefaultTradingSector();
+      const itDefUnit = resolveDefaultUnitForSector(itSector);
+      return {
+        id: it.id,
+        sku: it.sku,
+        nameAr: it.nameAr,
+        nameEn: it.nameEn,
+        grade: it.grade,
+        sellPrice: Number(it.wholesalePrice || it.retailPrice || 0),
+        baseUnitCode: it.baseUnit?.code || itDefUnit.code,
+        baseUnitLabel: it.baseUnit?.nameAr || itDefUnit.labelAr,
+        sectorType: itSector,
+      };
+    }),
   };
 }
 
@@ -328,16 +351,19 @@ export async function upsertStaffCatalogBoardItem(params: {
   }
 
   const unitPrice = Math.max(0, Number(params.unitPrice) || 0);
-  const unitCode = String(params.unitCode || "QAT_BUNCH").trim().toUpperCase() || "QAT_BUNCH";
+  const sectorType =
+    String(params.sectorType || "").trim().toUpperCase() === "COMMERCIAL"
+      ? "COMMERCIAL"
+      : String(params.sectorType || "").trim().toUpperCase() === "HARVEST"
+        ? "HARVEST"
+        : resolveDefaultTradingSector();
+  const defUnit = resolveDefaultUnitForSector(sectorType);
+  const unitCode = String(params.unitCode || defUnit.code).trim().toUpperCase() || defUnit.code;
   const customUnitLabel = params.customUnitLabel?.trim() || null;
   if (unitCode === "OTHER" && !customUnitLabel) {
     throw new Error("يرجى كتابة اسم الوحدة المخصصة عند اختيار (أخرى)");
   }
 
-  const sectorType =
-    String(params.sectorType || "HARVEST").trim().toUpperCase() === "COMMERCIAL"
-      ? "COMMERCIAL"
-      : "HARVEST";
   const categoryGroup = String(
     params.categoryGroup || (sectorType === "COMMERCIAL" ? "GENERAL_COMMERCIAL" : "HARVEST")
   )
@@ -385,7 +411,7 @@ export async function upsertStaffCatalogBoardItem(params: {
     unitLabel:
       unitCode === "OTHER"
         ? customUnitLabel || "أخرى"
-        : String(params.unitLabel || "علاقية قات").trim() || "علاقية قات",
+        : String(params.unitLabel || defUnit.labelAr).trim() || defUnit.labelAr,
     customUnitLabel: unitCode === "OTHER" ? customUnitLabel : null,
     unitPrice,
     bulkUnitLabel: params.bulkUnitLabel?.trim() || null,
@@ -530,6 +556,7 @@ export async function seedCatalogBoardFromInventory(params: {
       nameAr: true,
       nameEn: true,
       grade: true,
+      sectorType: true,
       wholesalePrice: true,
       retailPrice: true,
       baseUnit: { select: { code: true, nameAr: true } },
@@ -555,6 +582,13 @@ export async function seedCatalogBoardFromInventory(params: {
     for (let i = 0; i < invItems.length; i++) {
       const it = invItems[i];
       if (existingInvIds.has(it.id) || existingTitles.has(it.nameAr.trim())) continue;
+      const itemSector =
+        String(it.sectorType || "").toUpperCase() === "COMMERCIAL"
+          ? "COMMERCIAL"
+          : String(it.sectorType || "").toUpperCase() === "HARVEST"
+            ? "HARVEST"
+            : resolveDefaultTradingSector();
+      const itemDefUnit = resolveDefaultUnitForSector(itemSector);
       await tx.portalCatalogBoardItem.create({
         data: {
           inventoryItemId: it.id,
@@ -563,8 +597,10 @@ export async function seedCatalogBoardFromInventory(params: {
           titleEn: it.nameEn,
           gradeLabel: it.grade || "درجة أولى",
           categoryLabel: "مستوردة من دليل المخزون",
-          unitCode: (it.baseUnit?.code || "QAT_BUNCH").toUpperCase(),
-          unitLabel: it.baseUnit?.nameAr || "علاقية قات",
+          sectorType: itemSector,
+          categoryGroup: itemSector === "COMMERCIAL" ? "GENERAL_COMMERCIAL" : "HARVEST",
+          unitCode: (it.baseUnit?.code || itemDefUnit.code).toUpperCase(),
+          unitLabel: it.baseUnit?.nameAr || itemDefUnit.labelAr,
           unitPrice: Math.max(0, Number(it.wholesalePrice || it.retailPrice || 0)),
           currency: "YER",
           availabilityStatus: "AVAILABLE",

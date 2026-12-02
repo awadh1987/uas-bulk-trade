@@ -1,4 +1,5 @@
 import { round4Decimal as round4 } from "@/lib/decimalMath";
+import { isHarvestSector, resolveDefaultUnitForSector, type TradingSectorMode } from "@/lib/sectorTerminology";
 
 export interface CatalogItemLike {
   id: string;
@@ -37,15 +38,16 @@ export function createDraftLineKey(prefix = "line"): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export function createBlankOrderLine(): IsolatedOrderDraftLine {
+export function createBlankOrderLine(sector: TradingSectorMode = "COMMERCIAL"): IsolatedOrderDraftLine {
+  const defUnit = resolveDefaultUnitForSector(sector);
   return {
     localKey: createDraftLineKey("blank"),
     catalogBoardItemId: null,
     itemId: "",
     itemTitle: "",
     requestedQty: 1,
-    unitCode: "QAT_BUNCH",
-    unitLabel: "علاقية قات",
+    unitCode: defUnit.code,
+    unitLabel: defUnit.labelAr,
     customUnitLabel: "",
     unitPrice: 0,
     saleMode: "BULK",
@@ -89,11 +91,15 @@ export function appendCatalogBoardItemLine(
       ? Math.max(0, Number(item.partialUnitPrice || 0))
       : Math.max(0, Number(item.unitPrice || 0));
 
-  const unitCode = String(item.unitCode || "QAT_BUNCH").trim().toUpperCase() || "QAT_BUNCH";
+  const sectorDefaultUnit = resolveDefaultUnitForSector(
+    isHarvestSector(item.sectorType) ? "HARVEST" : "COMMERCIAL"
+  );
+  const unitCode =
+    String(item.unitCode || sectorDefaultUnit.code).trim().toUpperCase() || sectorDefaultUnit.code;
   const resolvedUnitLabel =
     chosenSaleMode === "PARTIAL" && item.partialUnitLabel
       ? item.partialUnitLabel
-      : String(item.unitLabel || "علاقية قات").trim() || "علاقية قات";
+      : String(item.unitLabel || sectorDefaultUnit.labelAr).trim() || sectorDefaultUnit.labelAr;
 
   const customUnitLabel =
     unitCode === "OTHER"

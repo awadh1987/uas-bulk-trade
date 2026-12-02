@@ -127,6 +127,42 @@ export interface SectorUnitOptionLike {
   defaultUnitPrice?: number;
 }
 
+export const COMMERCIAL_DEFAULT_UNIT_OPTIONS: SectorUnitOptionLike[] = [
+  { code: "CARTON", labelAr: "كرتون", labelEn: "Carton" },
+  { code: "BUNDLE", labelAr: "ربطة", labelEn: "Bundle" },
+  { code: "BAG", labelAr: "كيس", labelEn: "Bag" },
+  { code: "PIECE", labelAr: "حبة", labelEn: "Piece" },
+  { code: "KG", labelAr: "كجم", labelEn: "Kg" },
+  { code: "LITER", labelAr: "لتر", labelEn: "Liter" },
+  { code: "OTHER", labelAr: "أخرى", labelEn: "Other" },
+];
+
+export function resolveDefaultUnitForSector(sector?: string | null): {
+  code: string;
+  labelAr: string;
+  labelEn: string;
+} {
+  if (isHarvestSector(sector)) {
+    return {
+      code: "QAT_BUNCH",
+      labelAr: "علاقية",
+      labelEn: "Harvest Bunch",
+    };
+  }
+  return { code: "CARTON", labelAr: "كرتون", labelEn: "Carton" };
+}
+
+function isQatUnitOption(u: SectorUnitOptionLike): boolean {
+  const code = String(u.code || "").trim().toUpperCase();
+  const labelAr = String(u.labelAr || "");
+  const labelEn = String(u.labelEn || "");
+  return (
+    code === "QAT_BUNCH" ||
+    /(علاقية|علاقيات|قات)/.test(labelAr) ||
+    /\bqat\b/i.test(labelEn)
+  );
+}
+
 /**
  * Client-safe filter that excludes agricultural QAT_BUNCH ("علاقية قات") units
  * when COMMERCIAL sector is active, and prioritizes QAT_BUNCH in HARVEST sector.
@@ -137,25 +173,55 @@ export function getSectorUnitOptions<T extends SectorUnitOptionLike>(
 ): T[] {
   const list = Array.isArray(unitOptions) ? unitOptions : [];
   if (sector === "HARVEST") {
-    const qatUnits = list.filter(
-      (u) => u.code === "QAT_BUNCH" || u.labelAr.includes("علاقية قات")
+    const qatUnits = list.filter((u) => isQatUnitOption(u));
+    const headQat =
+      qatUnits.length > 0
+        ? qatUnits
+        : [resolveDefaultUnitForSector("HARVEST") as T];
+    const headCodes = new Set(headQat.map((u) => String(u.code || "").toUpperCase()));
+    const restNonOther = list.filter(
+      (u) => !headCodes.has(String(u.code || "").toUpperCase()) && String(u.code || "").toUpperCase() !== "OTHER"
     );
-    const rest = list.filter(
-      (u) => !(u.code === "QAT_BUNCH" || u.labelAr.includes("علاقية قات"))
-    );
-    return [...qatUnits, ...rest];
+    const otherOpt =
+      list.find((u) => String(u.code || "").toUpperCase() === "OTHER") ||
+      ({ code: "OTHER", labelAr: "أخرى", labelEn: "Other" } as T);
+    return [...headQat, ...restNonOther, otherOpt];
   }
-  const commercialList = list.filter(
-    (u) => !(u.code === "QAT_BUNCH" || u.labelAr.includes("علاقية") || u.labelAr.includes("قات"))
+
+  const nonQatList = list.filter((u) => !isQatUnitOption(u));
+  const byCode = new Map<string, T>();
+  for (const item of nonQatList) {
+    const code = String(item.code || "").trim().toUpperCase();
+    if (code && !byCode.has(code)) {
+      byCode.set(code, { ...item, code } as T);
+    }
+  }
+
+  const orderedCodes = ["CARTON", "BUNDLE", "BAG", "PIECE", "KG", "LITER"];
+  const result: T[] = [];
+  const used = new Set<string>();
+
+  for (const code of orderedCodes) {
+    const canonical = COMMERCIAL_DEFAULT_UNIT_OPTIONS.find((d) => d.code === code)!;
+    const existing = byCode.get(code);
+    result.push(
+      existing
+        ? existing
+        : ({ code: canonical.code, labelAr: canonical.labelAr, labelEn: canonical.labelEn } as T)
+    );
+    used.add(code);
+  }
+
+  for (const item of nonQatList) {
+    const code = String(item.code || "").trim().toUpperCase();
+    if (!code || used.has(code) || code === "OTHER") continue;
+    result.push(item);
+    used.add(code);
+  }
+
+  const existingOther = byCode.get("OTHER");
+  result.push(
+    existingOther || ({ code: "OTHER", labelAr: "أخرى", labelEn: "Other" } as T)
   );
-  if (commercialList.length > 0) {
-    return commercialList;
-  }
-  return [
-    { code: "CARTON", labelAr: "كرتون", labelEn: "Carton" } as T,
-    { code: "BAG", labelAr: "كيس", labelEn: "Bag" } as T,
-    { code: "PIECE", labelAr: "حبة", labelEn: "Piece" } as T,
-    { code: "KG", labelAr: "كجم", labelEn: "Kg" } as T,
-    { code: "OTHER", labelAr: "أخرى", labelEn: "Other" } as T,
-  ];
+  return result;
 }

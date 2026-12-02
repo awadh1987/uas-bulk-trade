@@ -334,7 +334,7 @@ export async function publishHarvestBatchesToCatalogBoard(params: {
             categoryGroup: "HARVEST",
             saleMode: "BOTH",
             unitCode: "QAT_BUNCH",
-            unitLabel: "علاقية قات",
+            unitLabel: "علاقية",
             unitPrice: explicitPrice !== undefined && explicitPrice >= 0 ? explicitPrice : 0,
             publishedQty: netHarvested,
             remainingQty,

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { NextRequest } from "next/server";
 import {
   getSectorTerms,
   getSectorUnitOptions,
@@ -9,16 +10,13 @@ import {
   resolveDefaultTradingSector,
 } from "../src/lib/sectorTerminology";
 import { getDict } from "../src/lib/i18n";
-import {
-  ERP_GROUPS,
-  getErpGroupsForSector,
-  getSidebarSectionsForSector,
-} from "../src/lib/erpNavigation";
+import { ERP_GROUPS, getErpGroupsForSector, getSidebarSectionsForSector } from "../src/lib/erpNavigation";
 import {
   DEFAULT_TENANT_FORM_CONFIG,
   type PortalUnitOption,
 } from "../src/lib/clientPortal/portalConfig";
 import { generateBulkImportSampleText } from "../src/lib/clientPortal/bulkRequestParser";
+import { GET as portalConfigGET } from "../src/app/api/client-portal/config/route";
 
 const REPO_ROOT = process.cwd();
 const readSrc = (rel: string) => fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
@@ -75,10 +73,42 @@ describe("Trading-First Defaults & Strict HARVEST Sector Scoping", () => {
     assert.ok(harvestGroups.some((g) => g.labelAr.includes("فرز المحصول")));
   });
 
-  it("excludes QAT_BUNCH (علاقية قات) from COMMERCIAL unit dropdowns while keeping it in HARVEST", () => {
+  it("excludes QAT_BUNCH (علاقية قات) from COMMERCIAL unit dropdowns and defaults while keeping HARVEST separate", () => {
+    const legacyMixed: PortalUnitOption[] = [
+      { code: "QAT_BUNCH", labelAr: "علاقية قات", labelEn: "Qat Bunch" },
+      { code: "KG", labelAr: "كجم", labelEn: "Kg", defaultUnitPrice: 2500 },
+      { code: "OTHER", labelAr: "أخرى", labelEn: "Other" },
+    ];
+    const commFromMixed = getSectorUnitOptions(legacyMixed, "COMMERCIAL");
+    assert.equal(
+      commFromMixed.some(
+        (u: PortalUnitOption) =>
+          u.code === "QAT_BUNCH" || u.labelAr.includes("علاقية") || u.labelAr.includes("قات")
+      ),
+      false
+    );
+    assert.deepEqual(
+      commFromMixed.map((u: PortalUnitOption) => u.code),
+      ["CARTON", "BUNDLE", "BAG", "PIECE", "KG", "LITER", "OTHER"]
+    );
+    assert.equal(commFromMixed.find((u: PortalUnitOption) => u.code === "KG")?.defaultUnitPrice, 2500);
+
     const commUnits = getSectorUnitOptions(DEFAULT_TENANT_FORM_CONFIG.unitOptions, "COMMERCIAL");
-    assert.equal(commUnits.some((u: PortalUnitOption) => u.code === "QAT_BUNCH" || u.labelAr.includes("علاقية")), false);
+    assert.equal(
+      commUnits.some(
+        (u: PortalUnitOption) =>
+          u.code === "QAT_BUNCH" || u.labelAr.includes("علاقية") || u.labelAr.includes("قات")
+      ),
+      false
+    );
     assert.equal(commUnits[0]?.code, "CARTON");
+    assert.equal(commUnits[0]?.labelAr, "كرتون");
+    assert.equal(
+      DEFAULT_TENANT_FORM_CONFIG.unitOptions.some(
+        (u: PortalUnitOption) => u.code === "QAT_BUNCH" || u.labelAr.includes("قات")
+      ),
+      false
+    );
 
     const harvestUnits = getSectorUnitOptions(DEFAULT_TENANT_FORM_CONFIG.unitOptions, "HARVEST");
     assert.equal(harvestUnits[0]?.code, "QAT_BUNCH");
@@ -87,7 +117,8 @@ describe("Trading-First Defaults & Strict HARVEST Sector Scoping", () => {
     assert.equal(/قات|علاقية|قطفة/.test(commSample), false);
 
     const harvestSample = generateBulkImportSampleText("HARVEST");
-    assert.ok(harvestSample.includes("علاقية قات"));
+    assert.ok(harvestSample.includes("علاقية"));
+    assert.equal(harvestSample.includes("قات"), false);
   });
 
   it("orders Commercial Sector before Agricultural Sector in SidebarNav and ClientPortalApp and removes Qat placeholders", () => {
@@ -101,7 +132,12 @@ describe("Trading-First Defaults & Strict HARVEST Sector Scoping", () => {
     const portHarvIdx = portal.indexOf('data-testid="portal-sector-tab-harvest"');
     assert.ok(portCommIdx > 0 && portHarvIdx > 0 && portCommIdx < portHarvIdx);
 
-    assert.ok(DEFAULT_TENANT_FORM_CONFIG.unitOptions.some((u) => u.code === "QAT_BUNCH"));
+    assert.equal(portal.includes("قات صوطي"), false);
+    assert.equal(portal.includes("علاقية قات"), false);
+    const portalSectionPage = readSrc("src/app/client/portal/[section]/page.tsx");
+    assert.ok(portalSectionPage.includes("initialSector={routeSpec.sector}"));
+
+    assert.equal(DEFAULT_TENANT_FORM_CONFIG.unitOptions[0]?.code, "CARTON");
     assert.ok(DEFAULT_TENANT_FORM_CONFIG.unitOptions.some((u) => u.code === "OTHER"));
     assert.ok(portal.includes("قائمة الأسعار والأصناف"));
     assert.ok(portal.includes("استيراد أصناف بالجملة"));
@@ -110,6 +146,41 @@ describe("Trading-First Defaults & Strict HARVEST Sector Scoping", () => {
 
     assert.equal(/القات/.test(readSrc("src/components/LoginView.tsx")), false);
     assert.equal(/القات/.test(readSrc("src/components/SuperadminLicenseGeneratorPanel.tsx")), false);
+  });
+
+  it("serves commercial-first /api/client-portal/config with zero QAT_BUNCH or علاقية قات for trading-ye.online", async () => {
+    const prevPub = process.env.NEXT_PUBLIC_APP_URL;
+    const prevDom = process.env.APP_DOMAIN;
+    try {
+      process.env.NEXT_PUBLIC_APP_URL = "https://trading-ye.online";
+      process.env.APP_DOMAIN = "trading-ye.online";
+
+      for (const reqUrl of [
+        "https://trading-ye.online/api/client-portal/config",
+        "https://trading-ye.online/api/client-portal/config?sector=COMMERCIAL",
+      ]) {
+        const res = await portalConfigGET(
+          new NextRequest(reqUrl, {
+            method: "GET",
+            headers: { host: "trading-ye.online" },
+          })
+        );
+        assert.equal(res.status, 200);
+        const bodyText = await res.text();
+        assert.equal(bodyText.includes("علاقية قات"), false);
+        assert.equal(bodyText.includes("QAT_BUNCH"), false);
+        const payload = JSON.parse(bodyText) as {
+          formConfig: { unitOptions: PortalUnitOption[] };
+        };
+        assert.equal(payload.formConfig.unitOptions[0]?.code, "CARTON");
+        assert.equal(payload.formConfig.unitOptions[0]?.labelAr, "كرتون");
+      }
+    } finally {
+      if (prevPub === undefined) delete process.env.NEXT_PUBLIC_APP_URL;
+      else process.env.NEXT_PUBLIC_APP_URL = prevPub;
+      if (prevDom === undefined) delete process.env.APP_DOMAIN;
+      else process.env.APP_DOMAIN = prevDom;
+    }
   });
 
   it("regroups SidebarNav into trading-first collapsible dropdown sections cleanly scoped by sector", () => {

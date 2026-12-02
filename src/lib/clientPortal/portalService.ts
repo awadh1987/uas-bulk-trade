@@ -42,6 +42,12 @@ import {
 } from "@/lib/clientPortal/globalClientService";
 import { getActiveTenantId, getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import { getTenantFormConfig } from "@/lib/clientPortal/portalConfig";
+import {
+  isHarvestSector,
+  resolveDefaultTradingSector,
+  resolveDefaultUnitForSector,
+  type TradingSectorMode,
+} from "@/lib/sectorTerminology";
 import { createWhatsAppDraftTx } from "@/lib/whatsapp/outboxService";
 import { ensure6GenerationCoaHierarchy } from "@/lib/accountingCoreEngine";
 import { computeSaleTotals } from "@/lib/formulas";
@@ -605,13 +611,15 @@ export async function authenticateClientPortalAccount(params: {
 
   async function prepareValidatedRequestLines(
     rawLines: RawClientRequestLineInput[],
-    opts?: { allowProposedPrice?: boolean; allowedLineIds?: Set<string> }
+    opts?: { allowProposedPrice?: boolean; allowedLineIds?: Set<string>; sectorType?: TradingSectorMode }
   ) {
     if (!Array.isArray(rawLines) || rawLines.length === 0) {
       throw new Error("يرجى إضافة صنف واحد على الأقل للطلب");
     }
 
-    const formCfg = await getTenantFormConfig();
+    const effectiveSector: TradingSectorMode = opts?.sectorType ?? resolveDefaultTradingSector();
+    const defaultUnit = resolveDefaultUnitForSector(effectiveSector);
+    const formCfg = await getTenantFormConfig({ sector: effectiveSector });
     const preparedLines: Array<{
       existingId?: string;
       lineOrder: number;
@@ -636,7 +644,7 @@ export async function authenticateClientPortalAccount(params: {
         throw new Error(`الكمية في السطر ${i + 1} يجب أن تكون أكبر من صفر`);
       }
 
-      const unitCode = String(raw.unitCode || "QAT_BUNCH").trim().toUpperCase();
+      const unitCode = String(raw.unitCode || defaultUnit.code).trim().toUpperCase();
       const isOtherUnit = unitCode === "OTHER";
       const customUnitLabel = isOtherUnit ? String(raw.customUnitLabel || "").trim() : null;
       if (isOtherUnit && !customUnitLabel) {
@@ -725,7 +733,7 @@ export async function authenticateClientPortalAccount(params: {
 
       const unitLabel = isOtherUnit
         ? customUnitLabel || "أخرى"
-        : String(raw.unitLabel || unitOption?.labelAr || "علاقية قات").trim();
+        : String(raw.unitLabel || unitOption?.labelAr || defaultUnit.labelAr).trim();
       const { totalAmount: lineTotal } = computeSaleTotals(qty, unitPrice, 0);
       const validExistingId =
         raw.id && opts?.allowedLineIds?.has(String(raw.id)) ? String(raw.id) : undefined;
@@ -779,7 +787,9 @@ export async function authenticateClientPortalAccount(params: {
     );
     const sectorType = assertSectorAllowed(
       effectiveSectorMode,
-      String(params.sectorType || "").trim() ? params.sectorType : lockedSectorForMode(effectiveSectorMode) || "HARVEST"
+      String(params.sectorType || "").trim()
+        ? params.sectorType
+        : lockedSectorForMode(effectiveSectorMode) || resolveDefaultTradingSector()
     );
     const submissionType =
       String(params.submissionType || "").trim() === "client_goods_registration"
@@ -798,6 +808,7 @@ export async function authenticateClientPortalAccount(params: {
 
     const preparedLines = await prepareValidatedRequestLines(params.lines, {
       allowProposedPrice: submissionType === "client_goods_registration",
+      sectorType: isHarvestSector(sectorType) ? "HARVEST" : "COMMERCIAL",
     });
 
     const totalEstimated = preparedLines.reduce((s, l) => dAdd(s, l.lineTotal, 4), 0);
@@ -1825,7 +1836,7 @@ export async function authenticateClientPortalAccount(params: {
     if (unitCode === "OTHER" && customUnitLabel?.trim()) {
       return customUnitLabel.trim();
     }
-    return unitLabel || "علاقية قات";
+    return unitLabel || resolveDefaultUnitForSector(resolveDefaultTradingSector()).labelAr;
   }
 
   function buildRequestSnapshotFromValues(input: {
@@ -1970,6 +1981,7 @@ export async function authenticateClientPortalAccount(params: {
 
   async function resolveUpdatedRequestLinesAndPickup(params: {
     reqRecord: {
+      sectorType?: string | null;
       pickupType: string;
       pickupLocation: string;
       pickupNotes: string | null;
@@ -2011,7 +2023,12 @@ export async function authenticateClientPortalAccount(params: {
     resolvedLines: ResolvedStaffLineItem[];
     totalConfirmed: number;
   }> {
-    const formCfg = await getTenantFormConfig();
+    const reqSector: TradingSectorMode =
+      String(params.reqRecord.sectorType || "").trim().toUpperCase() === "HARVEST"
+        ? "HARVEST"
+        : resolveDefaultTradingSector();
+    const defaultUnit = resolveDefaultUnitForSector(reqSector);
+    const formCfg = await getTenantFormConfig({ sector: reqSector });
     const nextPickupTypeRaw = String(params.pickupType || params.reqRecord.pickupType || "MARKET")
       .trim()
       .toUpperCase();
@@ -2043,7 +2060,7 @@ export async function authenticateClientPortalAccount(params: {
       const patch = patchById.get(existingLine.id);
       if (patch?.remove) continue;
 
-      const unitCode = String(patch?.unitCode || existingLine.unitCode || "QAT_BUNCH")
+      const unitCode = String(patch?.unitCode || existingLine.unitCode || defaultUnit.code)
         .trim()
         .toUpperCase();
       const isOtherUnit = unitCode === "OTHER";
@@ -2056,7 +2073,7 @@ export async function authenticateClientPortalAccount(params: {
       const unitOption = formCfg.unitOptions.find((u) => u.code === unitCode);
       const unitLabel = isOtherUnit
         ? customUnitLabel || "أخرى"
-        : String(patch?.unitLabel || unitOption?.labelAr || existingLine.unitLabel || "علاقية قات").trim();
+        : String(patch?.unitLabel || unitOption?.labelAr || existingLine.unitLabel || defaultUnit.labelAr).trim();
 
       const itemTitle = String(patch?.itemTitle ?? existingLine.itemTitle ?? "").trim();
       if (!itemTitle) throw new Error("اسم الصنف مطلوب في جميع السطور");
@@ -2097,7 +2114,7 @@ export async function authenticateClientPortalAccount(params: {
       if (!itemTitle) continue;
       const cQty = Math.max(0, Number(patch.confirmedQty ?? 1));
       if (cQty <= 0) throw new Error(`الكمية للصنف المضاف (${itemTitle}) يجب أن تكون أكبر من صفر`);
-      const unitCode = String(patch.unitCode || "QAT_BUNCH").trim().toUpperCase();
+      const unitCode = String(patch.unitCode || defaultUnit.code).trim().toUpperCase();
       const isOtherUnit = unitCode === "OTHER";
       const customUnitLabel = isOtherUnit ? String(patch.customUnitLabel || "").trim() || null : null;
       if (isOtherUnit && !customUnitLabel) {
@@ -2106,7 +2123,7 @@ export async function authenticateClientPortalAccount(params: {
       const unitOption = formCfg.unitOptions.find((u) => u.code === unitCode);
       const unitLabel = isOtherUnit
         ? customUnitLabel || "أخرى"
-        : String(patch.unitLabel || unitOption?.labelAr || "علاقية قات").trim();
+        : String(patch.unitLabel || unitOption?.labelAr || defaultUnit.labelAr).trim();
       const uPrice = Math.max(0, Number(patch.unitPrice || 0));
       const { totalAmount: lTotal } = computeSaleTotals(cQty, uPrice, 0);
 

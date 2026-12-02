@@ -11,6 +11,7 @@ import {
 } from "@/lib/clientPortal/portalService";
 import { stripPolicyPrefix } from "@/lib/clientPortal/portalPolicy";
 import { resolveTenantCloudUrl } from "@/lib/serverConnection";
+import { resolveDefaultTradingSector, resolveDefaultUnitForSector } from "@/lib/sectorTerminology";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +36,9 @@ export const PATCH = withTenantRoute(async function PATCH(
       const rawLines = Array.isArray(body.lines)
         ? (body.lines as Array<Record<string, unknown>>)
         : [];
+      const defaultUnit = resolveDefaultUnitForSector(
+        body.sectorType ? String(body.sectorType) : resolveDefaultTradingSector()
+      );
       const updated = await updatePendingClientRequest({
         requestId: id,
         clientAccountId: auth.account.id,
@@ -52,8 +56,8 @@ export const PATCH = withTenantRoute(async function PATCH(
           itemId: l.itemId ? String(l.itemId) : null,
           itemTitle: String(l.itemTitle || ""),
           requestedQty: Number(l.requestedQty || 0),
-          unitCode: String(l.unitCode || "QAT_BUNCH"),
-          unitLabel: String(l.unitLabel || "علاقية قات"),
+          unitCode: String(l.unitCode || defaultUnit.code),
+          unitLabel: String(l.unitLabel || defaultUnit.labelAr),
           customUnitLabel: l.customUnitLabel ? String(l.customUnitLabel) : null,
           unitPrice: l.unitPrice !== undefined ? Number(l.unitPrice) : undefined,
           saleMode: l.saleMode ? String(l.saleMode) : undefined,

@@ -84,7 +84,7 @@ export const SUB_LEDGER_CONTROL_SPECS: Record<SubLedgerEntityType, ControlSpec> 
   },
   WORKER: {
     accountType: "LIABILITY", gen4Code: "212100", gen4Parent: "212000",
-    gen4NameAr: "مستحقات عمال الأجر اليومي والقطفات", gen4NameEn: "Harvest & Daily Labor Payables",
+    gen4NameAr: "مستحقات عمال الأجر اليومي والتشغيل", gen4NameEn: "Daily & Operational Labor Payables",
     gen5Code: "212190", gen5NameAr: "مستحقات العمال والموظفين (حساب رقابي)", gen5NameEn: "Workers Accrued Wages (Control)",
     namePrefixAr: "مستحقات العامل ", namePrefixEn: "Labor Payable - ", ccPrefix: "WRK", ccGroupNameAr: "مراكز تكلفة العمال", ccGroupNameEn: "Worker Cost Centers", centerType: "OTHER",
   },

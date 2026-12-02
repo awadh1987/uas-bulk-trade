@@ -644,7 +644,7 @@ export function forbiddenError(message = "⛔ غير مصرح لك بهذا ال
 export function lockedError() {
   return NextResponse.json(
     {
-      error: "🔒 هذه القطفة مغلقة محاسبياً! لا يمكن التعديل أو الحذف إلا بعد فتح القطفة أو عبر قيد تسوية",
+      error: "🔒 هذه الفترة المحاسبية مغلقة! لا يمكن التعديل أو الحذف إلا بعد فتح الفترة أو عبر قيد تسوية",
       code: "HARVEST_LOCKED",
     },
     { status: 423 }

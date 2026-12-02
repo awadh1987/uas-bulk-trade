@@ -73,7 +73,7 @@ export function PortalCatalogBoardAdminSection({
   const [gradeChoice, setGradeChoice] = useState<string>("درجة أولى");
   const [customGrade, setCustomGrade] = useState("");
   const [categoryLabel, setCategoryLabel] = useState(
-    isDefaultHarvest ? "أصناف القات والطازج" : "بضائع الجملة والتجزئة"
+    isDefaultHarvest ? "المحاصيل الزراعية والطازج" : "بضائع الجملة والتجزئة"
   );
   const [unitCode, setUnitCode] = useState(isDefaultHarvest ? "QAT_BUNCH" : "CARTON");
   const [customUnitLabel, setCustomUnitLabel] = useState("");
@@ -145,7 +145,7 @@ export function PortalCatalogBoardAdminSection({
     setTitleAr("");
     setGradeChoice("درجة أولى");
     setCustomGrade("");
-    setCategoryLabel(isDefaultHarvest ? "أصناف القات والطازج" : "بضائع الجملة والتجزئة");
+    setCategoryLabel(isDefaultHarvest ? "المحاصيل الزراعية والطازج" : "بضائع الجملة والتجزئة");
     setUnitCode(isDefaultHarvest ? "QAT_BUNCH" : "CARTON");
     setCustomUnitLabel("");
     setUnitPrice("");
@@ -183,7 +183,7 @@ export function PortalCatalogBoardAdminSection({
       setCustomGrade(it.gradeLabel);
     }
     setCategoryLabel(it.categoryLabel || "أصناف عامة");
-    setUnitCode(it.unitCode || "QAT_BUNCH");
+    setUnitCode(it.unitCode || (it.sectorType === "HARVEST" ? "QAT_BUNCH" : "CARTON"));
     setCustomUnitLabel(it.customUnitLabel || "");
     setUnitPrice(String(it.unitPrice || 0));
     setSectorType(it.sectorType === "COMMERCIAL" ? "COMMERCIAL" : "HARVEST");
@@ -234,7 +234,7 @@ export function PortalCatalogBoardAdminSection({
           unitLabel:
             unitCode === "OTHER"
               ? customUnitLabel.trim() || "أخرى"
-              : uOpt?.labelAr || (sectorType === "HARVEST" ? "علاقية قات" : "كرتون"),
+              : uOpt?.labelAr || (sectorType === "HARVEST" ? "علاقية" : "كرتون"),
           customUnitLabel: unitCode === "OTHER" ? customUnitLabel.trim() : null,
           unitPrice: Number(unitPrice || 0),
           sectorType,
@@ -524,7 +524,7 @@ export function PortalCatalogBoardAdminSection({
               onChange={(e) => setTitleAr(e.target.value)}
               placeholder={
                 sectorType === "HARVEST"
-                  ? "مثال: قات صوطي قطفة صباحية"
+                  ? "مثال: محصول زراعي قطفة صباحية"
                   : "مثال: أرز بسمتي درجة أولى - كيس 40 كجم"
               }
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 font-bold"

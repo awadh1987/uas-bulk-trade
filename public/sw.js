@@ -1,4 +1,4 @@
-const CACHE_NAME = "uas-pwa-cache-v3";
+const CACHE_NAME = "uas-pwa-cache-v4";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",
@@ -83,7 +83,23 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Static assets (_next/static, icons, manifest): stale-while-revalidate
+  // Network-first for _next/static bundles so deployed UI fixes load immediately
+  if (url.pathname.startsWith("/_next/static/")) {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match(request))
+    );
+    return;
+  }
+
+  // Other static assets (icons, manifest): stale-while-revalidate
   event.respondWith(
     caches.match(request).then((cached) => {
       const networkFetch = fetch(request)

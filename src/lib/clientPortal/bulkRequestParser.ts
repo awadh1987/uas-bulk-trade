@@ -2,6 +2,7 @@ import * as XLSX from "xlsx";
 import { computeSaleTotals } from "@/lib/formulas";
 import type { ClientCatalogBoardItemView } from "@/lib/clientPortal/portalTypes";
 import type { TenantFormConfig } from "@/lib/clientPortal/portalConfig";
+import { COMMERCIAL_DEFAULT_UNIT_OPTIONS } from "@/lib/sectorTerminology";
 
 export interface CatalogItemMatchSource {
   id: string;
@@ -124,17 +125,10 @@ function resolveUnitSelection(
   needsCustomUnitConfirmation: boolean;
 } {
   const unitText = rawUnit.trim();
-  const unitOptions = formConfig?.unitOptions || [
-    { code: "QAT_BUNCH", labelAr: "علاقية قات", labelEn: "Qat Bunch" },
-    { code: "PIECE", labelAr: "حبة", labelEn: "Piece" },
-    { code: "BAG", labelAr: "كيس", labelEn: "Bag" },
-    { code: "CARTON", labelAr: "كرتون", labelEn: "Carton" },
-    { code: "KG", labelAr: "كجم", labelEn: "Kg" },
-    { code: "OTHER", labelAr: "أخرى", labelEn: "Other" },
-  ];
+  const unitOptions = formConfig?.unitOptions || COMMERCIAL_DEFAULT_UNIT_OPTIONS;
 
   if (!unitText) {
-    const fallback = unitOptions[0] || { code: "QAT_BUNCH", labelAr: "علاقية قات" };
+    const fallback = unitOptions[0] || { code: "CARTON", labelAr: "كرتون" };
     return {
       unitCode: fallback.code,
       unitLabel: fallback.labelAr,
@@ -464,8 +458,8 @@ export function generateBulkImportSampleText(
   if (sector === "HARVEST") {
     return [
       "الصنف, الكمية, الوحدة, سعر الوحدة, ملاحظات",
-      "قات صوطي درجة أولى, 5, علاقية قات, 4500, تغليف صباحي",
-      "قات نهمي نخب ممتاز, 3, كيس, 12000, فرز خاص",
+      "محصول زراعي درجة أولى, 5, علاقية, 4500, تغليف صباحي",
+      "بن يمني نخب ممتاز, 3, كيس, 12000, فرز خاص",
       "قطفة مسائية خاصة, 4, ربطة ملكي, 3200, وحدة مخصصة",
     ].join("\n");
   }
@@ -486,14 +480,14 @@ export function buildBulkImportTemplateWorkbook(
     sector === "HARVEST"
       ? [
           {
-            الصنف: "قات صوطي درجة أولى",
+            الصنف: "محصول زراعي درجة أولى",
             الكمية: 5,
-            الوحدة: "علاقية قات",
+            الوحدة: "علاقية",
             "سعر الوحدة": 4500,
             ملاحظات: "تغليف صباحي",
           },
           {
-            الصنف: "قات نهمي نخب ممتاز",
+            الصنف: "بن يمني نخب ممتاز",
             الكمية: 3,
             الوحدة: "كيس",
             "سعر الوحدة": 12000,
@@ -595,10 +589,10 @@ export function buildQuickRepeatBasket(params: {
         key,
         itemId: entry.itemId || boardOrCatalog.itemId || null,
         itemTitle: cleanTitle,
-        unitCode: entry.unitCode || "QAT_BUNCH",
-        unitLabel: entry.unitLabel || "علاقية قات",
+        unitCode: entry.unitCode || "CARTON",
+        unitLabel: entry.unitLabel || "كرتون",
         customUnitLabel: entry.customUnitLabel ?? null,
-        displayUnitLabel: entry.displayUnitLabel || entry.unitLabel || "علاقية قات",
+        displayUnitLabel: entry.displayUnitLabel || entry.unitLabel || "كرتون",
         lastQty: effectiveQty,
         unitPrice: effectivePrice,
         lineTotal,
@@ -643,10 +637,10 @@ export function buildQuickRepeatBasket(params: {
         itemId: null,
         itemTitle: it.description,
         qty: it.quantity,
-        unitCode: "QAT_BUNCH",
-        unitLabel: "علاقية قات",
+        unitCode: "CARTON",
+        unitLabel: "كرتون",
         customUnitLabel: null,
-        displayUnitLabel: "علاقية قات",
+        displayUnitLabel: "كرتون",
         unitPrice: it.unitPrice,
         orderedAt: b.date,
       });

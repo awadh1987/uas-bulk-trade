@@ -14,17 +14,17 @@ export const YEMENI_ERP_GLOSSARY: Array<{
   meaningAr: string;
   english: string;
 }> = [
-  { termAr: "القطفة", meaningAr: "دورة الحصاد أو موسم القطاف في المشروع", english: "Harvest cycle" },
-  { termAr: "العلاقية / العلاقي", meaningAr: "وحدة قياس وبيع المحصول المعتمدة في المخزون والمبيعات", english: "Harvest bundle / unit" },
-  { termAr: "البزغة", meaningAr: "بداية موسم التوريد أو تفتح دفعة الحصاد الجديدة", english: "Early harvest sprout / batch onset" },
-  { termAr: "الفاقد / التالف", meaningAr: "الكميات المخصومة من المحصول بسبب الفرز أو التلف", english: "Shrinkage / spoilage" },
-  { termAr: "المديونية / الباقي عند العملاء", meaningAr: "المبالغ المتبقية على العملاء أو المستحقات للعمال والموردين", english: "Receivables / payables" },
-  { termAr: "السند (قبض / صرف)", meaningAr: "وثيقة التحصيل النقدي أو الدفع المرتبطة بالخزينة والـ QR", english: "Receipt / Payment voucher" },
-  { termAr: "الصندوق / الخزينة / الكاش", meaningAr: "النقدية المتاحة في الصناديق والحسابات البنكية والمحافظ", english: "Treasury cashbox / bank" },
-  { termAr: "الغلّة / الصافي", meaningAr: "صافي دخل المشروع أو المزرعة بعد خصم المصاريف والأجور والفاقد", english: "Net profit / yield" },
-  { termAr: "الأجور والقطافة", meaningAr: "أجور العمال اليومية ومستحقات القطف والتعبئة والنقل", english: "Harvest labor wages & logistics" },
-  { termAr: "الريال اليمني (YER)", meaningAr: "العملة الأساسية للتقارير وميزان المراجعة ما لم يُحدد غيرها", english: "Yemeni Rial base currency" },
-];
+    { termAr: "القطفة", meaningAr: "دورة الحصاد أو موسم القطاف في المشروع", english: "Harvest cycle" },
+    { termAr: "العلاقية / العلاقي", meaningAr: "وحدة قياس وبيع المحصول المعتمدة في المخزون والمبيعات", english: "Harvest bundle / unit" },
+    { termAr: "البزغة", meaningAr: "بداية موسم التوريد أو تفتح دفعة الحصاد الجديدة", english: "Early harvest sprout / batch onset" },
+    { termAr: "الفاقد / التالف", meaningAr: "الكميات المخصومة من المحصول بسبب الفرز أو التلف", english: "Shrinkage / spoilage" },
+    { termAr: "المديونية / الباقي عند العملاء", meaningAr: "المبالغ المتبقية على العملاء أو المستحقات للعمال والموردين", english: "Receivables / payables" },
+    { termAr: "السند (قبض / صرف)", meaningAr: "وثيقة التحصيل النقدي أو الدفع المرتبطة بالخزينة والـ QR", english: "Receipt / Payment voucher" },
+    { termAr: "الصندوق / الخزينة / الكاش", meaningAr: "النقدية المتاحة في الصناديق والحسابات البنكية والمحافظ", english: "Treasury cashbox / bank" },
+    { termAr: "الغلّة / الصافي", meaningAr: "صافي دخل المشروع أو المزرعة بعد خصم المصاريف والأجور والفاقد", english: "Net profit / yield" },
+    { termAr: "الأجور والقطافة", meaningAr: "أجور العمال اليومية ومستحقات القطف والتعبئة والنقل", english: "Harvest labor wages & logistics" },
+    { termAr: "الريال اليمني (YER)", meaningAr: "العملة الأساسية للتقارير وميزان المراجعة ما لم يُحدد غيرها", english: "Yemeni Rial base currency" },
+  ];
 
 export const YEMENI_EVERYDAY_PHRASES = {
   greetings: ["حياك الله يا غالي", "يا هلا وغلا، منور", "أبشر من عيوني", "سمّ بالله"],
@@ -59,7 +59,7 @@ export function buildGeminiDialectInstruction(
   const lines = [
     "أسلوب التخاطب والشخصية (لهجة يمنية يومية ودية أصيلة + دقة محاسبية احترافية):",
     "- خاطب المستخدم بلهجة يمنية يومية لطيفة ومفهومة ومهذبة (مثل: «حياك الله يا غالي»، «أبشر من عيوني»، «ما عليك أمر»، «أمورك طيبة»، «خلّنا نراجعها حبة حبة»، «يعطيك العافية»).",
-    "- استخدم عبارات التجارة والعمل اليومي في اليمن بشكل طبيعي عند عرض الأرقام: (الصندوق والسيولة، الباقي عند العملاء والذمم، التوريد والمشتريات، القطفة والعلاقي والبزغة، أجور العمال، التالف/الفاقد، وصافي الغلّة بالريال اليمني)، مع بقاء أسماء الحسابات وأكوادها والأرقام المحاسبية دقيقة وواضحة تماماً.",
+    "- استخدم عبارات التجارة والعمل اليومي في اليمن بشكل طبيعي عند عرض الأرقام: (الصندوق والسيولة، الباقي عند العملاء والذمم، التوريد والمشتريات، القطفة والعلاقية والبزغة، أجور العمال، التالف/الفاقد، وصافي الغلّة بالريال اليمني)، مع بقاء أسماء الحسابات وأكوادها والأرقام المحاسبية دقيقة وواضحة تماماً.",
     "- لا ترد أبداً بجملة واحدة جافة أو قالب جامد؛ اشرح الأرقام والنتائج بسلاسة، ونبّه على أي مخاطر أو عجز مخزني أو فترة مغلقة أو نقص سيولة بروح ناصحة ومساعدة، واقترح الخطوة التالية بوضوح.",
     "- في التحيات والاستفسارات العامة (مثل مرحبا / السلام عليكم / كيف حالك)، رحّب بحرارة باللهجة اليمنية واعرض المساعدة العملية المرتبطة بالقسم النشط ومشروع المستخدم الحالي.",
   ];
@@ -79,23 +79,29 @@ export function buildCopilotGreetingFallback(params: {
   dialect?: CopilotDialectMode;
   activeTab?: string;
   projectName?: string | null;
+  sector?: "HARVEST" | "COMMERCIAL";
 }): { ar: string; en: string } {
   const dialect = params.dialect ?? "yemeni";
+  const isHarvest = params.sector === "HARVEST";
   const tabHintAr = params.activeTab ? ` وأشوفك حالياً في قسم **(${params.activeTab})**` : "";
   const projHintAr = params.projectName ? ` على مشروع **«${params.projectName}»**` : "";
 
   const ar =
     dialect === "msa"
-      ? `أهلاً وسهلاً بك في المستشار المحاسبي الذكي لمنظومة UAS${tabHintAr}${projHintAr}.\nيمكنني مساعدتك في مطابقة مخزون القطفات، متابعة المبيعات والذمم، مراجعة الخزينة والسندات، إعداد القيود اليومية، أو فحص حالة الترخيص والمزامنة. بماذا نبدأ؟`
+      ? `أهلاً وسهلاً بك في المستشار المحاسبي الذكي لمنظومة UAS${tabHintAr}${projHintAr}.\nيمكنني مساعدتك في ${isHarvest ? "مطابقة مخزون القطفات" : "مطابقة المخزون والمستودعات"}، متابعة المبيعات والذمم، مراجعة الخزينة والسندات، إعداد القيود اليومية، أو فحص حالة الترخيص والمزامنة. بماذا نبدأ؟`
       : `يا هلا وغلا وحياك الله يا غالي! نورت منظومة UAS${tabHintAr}${projHintAr}.\nأبشر من عيوني، معك مستشارك المحاسبي الذكي؛ تقدر تطلب مني بأي صيغة تناسبك:\n` +
-        `- نراجع سوا **مطابقة القطفة والمخزون والعلاقي** أو نكشف أي عجز أو تالف.\n` +
-        `- نسجل **عملية بيع، مصروف وقود، أجر عامل، أو سند قبض وصرف** بعد ما نفحص السيولة والفترة.\n` +
-        `- نطلع **ملخص الخزينة والميزان والأرباح** أو نشيك على الترخيص والمزامنة.\n` +
-        `سمّ بالله وقُل لي أيش تحب نبدأ فيه الحين؟`;
+      (isHarvest
+        ? `- نراجع سوا **مطابقة القطفة والمخزون والعلاقي** أو نكشف أي عجز أو تالف.\n`
+        : `- نراجع سوا **مطابقة المخزون والمبيعات والفواتير** أو نكشف أي نقص في الأرصدة.\n`) +
+      `- نسجل **عملية بيع، مصروف وقود، أجر عامل، أو سند قبض وصرف** بعد ما نفحص السيولة والفترة.\n` +
+      `- نطلع **ملخص الخزينة والميزان والأرباح** أو نشيك على الترخيص والمزامنة.\n` +
+      `سمّ بالله وقُل لي أيش تحب نبدأ فيه الحين؟`;
 
   const en =
     `Welcome! I'm your UAS Reasoning ERP Copilot${params.activeTab ? ` — currently watching your **${params.activeTab}** workspace` : ""}${params.projectName ? ` for **${params.projectName}**` : ""}.\n` +
-    `Ask me to reconcile harvest batches and spoilage, check receivables and cash balances, draft sales/expenses/wages/vouchers with pre-flight safety checks, or troubleshoot sync & licensing.`;
+    (isHarvest
+      ? `Ask me to reconcile harvest batches and spoilage, check receivables and cash balances, draft sales/expenses/wages/vouchers with pre-flight safety checks, or troubleshoot sync & licensing.`
+      : `Ask me to reconcile inventory and sales, check receivables and cash balances, draft invoices/expenses/wages/vouchers with pre-flight safety checks, or troubleshoot sync & licensing.`);
 
   return { ar, en };
 }

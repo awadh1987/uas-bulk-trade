@@ -106,7 +106,23 @@ import {
   setStoredTenantId,
 } from "@/lib/apiClient";
 import type { TenantFormConfig } from "@/lib/clientPortal/portalConfig";
-import { getSectorUnitOptions, resolveDefaultTradingSector } from "@/lib/sectorTerminology";
+import {
+  getSectorUnitOptions,
+  resolveDefaultTradingSector,
+  resolveDefaultUnitForSector,
+} from "@/lib/sectorTerminology";
+
+function resolveLineUnitForSector(
+  rawCode?: string | null,
+  sector: "HARVEST" | "COMMERCIAL" = "COMMERCIAL"
+): string {
+  const clean = String(rawCode || "").trim().toUpperCase();
+  if (sector === "COMMERCIAL") {
+    if (!clean || clean === "QAT_BUNCH") return "CARTON";
+    return clean;
+  }
+  return clean || "QAT_BUNCH";
+}
 
 const CLIENT_TOKEN_STORAGE_KEY = "uas_client_portal_token_v1";
 
@@ -459,10 +475,12 @@ export function ClientPortalApp({
   onBackHomeAction,
   initialAuthTab,
   initialPortalSection,
+  initialSector,
 }: {
   onBackHomeAction?: () => void;
   initialAuthTab?: "login" | "register" | "forgot";
   initialPortalSection?: PortalSectionTab;
+  initialSector?: "HARVEST" | "COMMERCIAL";
 }) {
   const [loadingConfig, setLoadingConfig] = useState(true);
   const [tenantNameAr, setTenantNameAr] = useState("بوابة العملاء");
@@ -567,10 +585,10 @@ export function ClientPortalApp({
   const [pickupNotes, setPickupNotes] = useState("");
   const [reqCustomData, setReqCustomData] = useState<Record<string, string>>({});
   const [activeSector, setActiveSector] = useState<"HARVEST" | "COMMERCIAL">(() =>
-    resolveDefaultTradingSector()
+    initialSector || resolveDefaultTradingSector()
   );
   const [lines, setLines] = useState<DraftLineRow[]>(() => {
-    const defSec = resolveDefaultTradingSector();
+    const defSec = initialSector || resolveDefaultTradingSector();
     return [
       {
         rowKey: "row-1",
@@ -706,13 +724,22 @@ export function ClientPortalApp({
     setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 4500);
   }, []);
 
-  const loadConfig = useCallback(async () => {
+  const loadConfig = useCallback(async (sectorOverride?: "HARVEST" | "COMMERCIAL") => {
     setLoadingConfig(true);
     try {
-      const res = await fetch(apiUrl("/api/client-portal/config"), {
-        cache: "no-store",
-        headers: resolveClientHeaders(),
-      });
+      const routedSector =
+        typeof window !== "undefined"
+          ? resolvePortalRouteSection(window.location.pathname)?.sector
+          : undefined;
+      const targetSector =
+        sectorOverride || initialSector || routedSector || resolveDefaultTradingSector();
+      const res = await fetch(
+        apiUrl(`/api/client-portal/config?sector=${encodeURIComponent(targetSector)}`),
+        {
+          cache: "no-store",
+          headers: resolveClientHeaders(),
+        }
+      );
       if (res.ok) {
         const data = (await res.json()) as {
           tenantNameAr?: string;
@@ -753,7 +780,7 @@ export function ClientPortalApp({
     } finally {
       setLoadingConfig(false);
     }
-  }, []);
+  }, [initialSector]);
 
   const refreshCatalogBoard = useCallback(async () => {
     setBoardLoading(true);
@@ -1225,8 +1252,9 @@ export function ClientPortalApp({
         },
       ]);
       setReqPage(1);
+      void loadConfig(nextSector);
     },
-    [activeSector]
+    [activeSector, loadConfig]
   );
 
   // Single-sector accounts are locked directly into their allowed sector (no switcher).
@@ -1263,7 +1291,13 @@ export function ClientPortalApp({
           savedAt?: string;
         };
         if (Array.isArray(saved.lines) && saved.lines.some((l) => l.itemTitle?.trim())) {
-          setLines((prev) => (prev.some((p) => p.itemTitle.trim() !== "") ? prev : saved.lines!));
+          const normalizedSavedLines = saved.lines.map((l) => ({
+            ...l,
+            unitCode: resolveLineUnitForSector(l.unitCode, activeSector),
+          }));
+          setLines((prev) =>
+            prev.some((p) => p.itemTitle.trim() !== "") ? prev : normalizedSavedLines
+          );
           if (saved.pickupCode) setPickupCode(saved.pickupCode);
           if (saved.customPickupText !== undefined) setCustomPickupText(saved.customPickupText);
           if (saved.pickupNotes !== undefined) setPickupNotes(saved.pickupNotes);
@@ -1277,7 +1311,7 @@ export function ClientPortalApp({
     return () => {
       active = false;
     };
-  }, [draftStorageKey]);
+  }, [draftStorageKey, activeSector]);
 
   // Auto-persist active order draft locally for mobile / intermittent network safety
   useEffect(() => {
@@ -1666,15 +1700,16 @@ export function ClientPortalApp({
         (c) => (l.itemId && c.id === l.itemId) || c.nameAr === l.itemTitle
       );
       const itemId = matchedItem ? matchedItem.id : l.itemId || "__CUSTOM__";
+      const nextUnitCode = resolveLineUnitForSector(l.unitCode, activeSector);
       const liveUnitPrice =
-        resolveLineDefaultUnitPrice(itemId, l.unitCode, catalogItems, formConfig) ||
+        resolveLineDefaultUnitPrice(itemId, nextUnitCode, catalogItems, formConfig, activeSector) ||
         (l.unitPrice > 0 ? String(l.unitPrice) : "");
       return {
         rowKey: `reorder-${Date.now()}-${idx}`,
         itemId,
         itemTitle: l.itemTitle,
         requestedQty: String(l.confirmedQty ?? l.requestedQty ?? 1),
-        unitCode: l.unitCode || "QAT_BUNCH",
+        unitCode: nextUnitCode,
         customUnitLabel: l.customUnitLabel || "",
         unitPrice: liveUnitPrice,
         notes: l.notes || "",
@@ -1696,7 +1731,7 @@ export function ClientPortalApp({
         itemId: matchedItem ? matchedItem.id : "__CUSTOM__",
         itemTitle: matchedItem?.nameAr || rawTitle || it.description,
         requestedQty: String(it.quantity || 1),
-        unitCode: "QAT_BUNCH",
+        unitCode: resolveLineUnitForSector(matchedItem?.baseUnit?.code, activeSector),
         customUnitLabel: "",
         unitPrice: it.unitPrice > 0 ? String(it.unitPrice) : "",
         notes: `إعادة طلب من الفاتورة ${bill.invoiceNumber}`,
@@ -1719,7 +1754,7 @@ export function ClientPortalApp({
         itemId: l.itemId || "__CUSTOM__",
         itemTitle: l.itemTitle,
         requestedQty: String(l.confirmedQty ?? l.requestedQty),
-        unitCode: l.unitCode || "QAT_BUNCH",
+        unitCode: resolveLineUnitForSector(l.unitCode, activeSector),
         customUnitLabel: l.customUnitLabel || "",
         unitPrice: l.unitPrice > 0 ? String(l.unitPrice) : "",
         saleMode: l.saleMode === "PARTIAL" ? "PARTIAL" : "BULK",
@@ -1807,8 +1842,8 @@ export function ClientPortalApp({
               itemId: l.itemId && l.itemId !== "__CUSTOM__" ? l.itemId : null,
               itemTitle: l.itemTitle.trim(),
               requestedQty: Number(l.requestedQty),
-              unitCode: l.unitCode,
-              unitLabel: uOpt?.labelAr || (activeSector === "HARVEST" ? "علاقية قات" : "كرتون"),
+              unitCode: resolveLineUnitForSector(l.unitCode, activeSector),
+              unitLabel: uOpt?.labelAr || resolveDefaultUnitForSector(activeSector).labelAr,
               customUnitLabel: l.unitCode === "OTHER" ? l.customUnitLabel.trim() : null,
               unitPrice: Number.isFinite(pNum) && pNum > 0 ? pNum : undefined,
               saleMode: l.saleMode || "BULK",
@@ -1848,7 +1883,7 @@ export function ClientPortalApp({
           itemId: "",
           itemTitle: "",
           requestedQty: "1",
-          unitCode: "QAT_BUNCH",
+          unitCode: resolveDefaultUnitForSector(activeSector).code,
           customUnitLabel: "",
           unitPrice: "",
           notes: "",
@@ -1872,7 +1907,7 @@ export function ClientPortalApp({
         itemId: "",
         itemTitle: "",
         requestedQty: "1",
-        unitCode: "QAT_BUNCH",
+        unitCode: resolveDefaultUnitForSector(activeSector).code,
         customUnitLabel: "",
         unitPrice: "",
         notes: "",
@@ -1924,7 +1959,7 @@ export function ClientPortalApp({
           itemId: nl.itemId || "",
           itemTitle: nl.itemTitle,
           requestedQty: String(nl.requestedQty),
-          unitCode: nl.unitCode || "QAT_BUNCH",
+          unitCode: resolveLineUnitForSector(nl.unitCode, activeSector),
           customUnitLabel: nl.customUnitLabel || "",
           unitPrice: nl.unitPrice > 0 ? String(nl.unitPrice) : "",
           saleMode: nl.saleMode === "PARTIAL" ? "PARTIAL" : "BULK",
@@ -1941,7 +1976,7 @@ export function ClientPortalApp({
       itemId: r.itemId || "__CUSTOM__",
       itemTitle: r.itemTitle,
       requestedQty: String(r.requestedQty),
-      unitCode: r.unitCode || "QAT_BUNCH",
+      unitCode: resolveLineUnitForSector(r.unitCode, activeSector),
       customUnitLabel: r.customUnitLabel || "",
       unitPrice: r.unitPrice > 0 ? String(r.unitPrice) : "",
       notes: r.notes || "",
@@ -1971,7 +2006,7 @@ export function ClientPortalApp({
           itemId: it.itemId || "__CUSTOM__",
           itemTitle: it.itemTitle,
           requestedQty: String(it.lastQty || 1),
-          unitCode: it.unitCode || "QAT_BUNCH",
+          unitCode: resolveLineUnitForSector(it.unitCode, activeSector),
           customUnitLabel: it.customUnitLabel || "",
           unitPrice: it.unitPrice > 0 ? String(it.unitPrice) : "",
           notes: "من سلة الأصناف المتكررة",
@@ -1988,7 +2023,7 @@ export function ClientPortalApp({
       itemId: it.itemId || "__CUSTOM__",
       itemTitle: it.itemTitle,
       requestedQty: String(it.lastQty || 1),
-      unitCode: it.unitCode || "QAT_BUNCH",
+      unitCode: resolveLineUnitForSector(it.unitCode, activeSector),
       customUnitLabel: it.customUnitLabel || "",
       unitPrice: it.unitPrice > 0 ? String(it.unitPrice) : "",
       notes: "سلة الأصناف المتكررة",
@@ -3502,7 +3537,7 @@ export function ClientPortalApp({
                                             unitPrice:
                                               nextId === "__CUSTOM__"
                                                 ? ""
-                                                : resolveLineDefaultUnitPrice(nextId, x.unitCode, sectorCatalogItems, formConfig) || x.unitPrice,
+                                                : resolveLineDefaultUnitPrice(nextId, x.unitCode, sectorCatalogItems, formConfig, activeSector) || x.unitPrice,
                                           }
                                           : x
                                       )
@@ -3536,7 +3571,7 @@ export function ClientPortalApp({
                                 placeholder={
                                   activeSector === "COMMERCIAL"
                                     ? "اسم الصنف التجاري (مثال: أرز بسمتي 10 كجم)"
-                                    : "اسم الصنف (مثال: قات صوطي درجة أولى)"
+                                    : "اسم المحصول الزراعي (مثال: بن يمني / محصول درجة أولى)"
                                 }
                                 className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold disabled:opacity-50"
                               />
@@ -3564,33 +3599,49 @@ export function ClientPortalApp({
 
                             <div className="sm:col-span-2 space-y-1.5">
                               <label className="block text-[10px] text-slate-500 mb-1">الوحدة *</label>
-                              <select
-                                value={row.unitCode}
-                                disabled={editLocks.unit}
-                                onChange={(e) => {
-                                  const nextUnit = e.target.value;
-                                  setLines((prev) =>
-                                    prev.map((x) =>
-                                      x.rowKey === row.rowKey
-                                        ? {
-                                          ...x,
-                                          unitCode: nextUnit,
-                                          unitPrice:
-                                            resolveLineDefaultUnitPrice(x.itemId, nextUnit, catalogItems, formConfig) ||
-                                            x.unitPrice,
-                                        }
-                                        : x
-                                    )
-                                  );
-                                }}
-                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
-                              >
-                                {getSectorUnitOptions(formConfig?.unitOptions || [], activeSector).map((u) => (
-                                  <option key={u.code} value={u.code}>
-                                    {u.labelAr}
-                                  </option>
-                                ))}
-                              </select>
+                              {(() => {
+                                const availableUnits = getSectorUnitOptions(
+                                  formConfig?.unitOptions || [],
+                                  activeSector
+                                );
+                                const selectedUnitCode = availableUnits.some((u) => u.code === row.unitCode)
+                                  ? row.unitCode
+                                  : availableUnits[0]?.code || "CARTON";
+                                return (
+                                  <select
+                                    value={selectedUnitCode}
+                                    disabled={editLocks.unit}
+                                    onChange={(e) => {
+                                      const nextUnit = e.target.value;
+                                      setLines((prev) =>
+                                        prev.map((x) =>
+                                          x.rowKey === row.rowKey
+                                            ? {
+                                              ...x,
+                                              unitCode: nextUnit,
+                                              unitPrice:
+                                                resolveLineDefaultUnitPrice(
+                                                  x.itemId,
+                                                  nextUnit,
+                                                  catalogItems,
+                                                  formConfig,
+                                                  activeSector
+                                                ) || x.unitPrice,
+                                            }
+                                            : x
+                                        )
+                                      );
+                                    }}
+                                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
+                                  >
+                                    {availableUnits.map((u) => (
+                                      <option key={u.code} value={u.code}>
+                                        {u.labelAr}
+                                      </option>
+                                    ))}
+                                  </select>
+                                );
+                              })()}
                               {row.unitCode === "OTHER" && (
                                 <div className="flex items-center gap-1.5">
                                   <span className="text-[11px] font-black text-emerald-700 dark:text-emerald-300 shrink-0">

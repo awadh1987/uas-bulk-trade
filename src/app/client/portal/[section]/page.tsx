@@ -15,6 +15,12 @@ export default async function ClientPortalSectionPage({
   params: Promise<{ section: string }>;
 }) {
   const { section } = await params;
-  if (!CLIENT_PORTAL_ROUTE_SECTIONS[section]) notFound();
-  return <ClientPortalApp />;
+  const routeSpec = CLIENT_PORTAL_ROUTE_SECTIONS[section];
+  if (!routeSpec) notFound();
+  return (
+    <ClientPortalApp
+      initialPortalSection={routeSpec.tab}
+      initialSector={routeSpec.sector}
+    />
+  );
 }
