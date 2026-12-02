@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { useId, useMemo, useRef, useState } from "react";
 import { PenLine } from "lucide-react";
 
 export interface SelectWithOtherOption {
@@ -70,26 +70,9 @@ export function SelectWithOther({
   const [explicitOther, setExplicitOther] = useState(isCustomFromProps || value === OTHER_VALUE_TOKEN);
   const [customText, setCustomText] = useState(isCustomFromProps ? value : "");
 
-  // Synchronize when value changes externally
-  useEffect(() => {
-    let active = true;
-    Promise.resolve().then(() => {
-      if (!active) return;
-      if (isCustomFromProps) {
-        setExplicitOther(true);
-        setCustomText(value);
-      } else if (isStandardValue) {
-        setExplicitOther(false);
-      } else if (value === OTHER_VALUE_TOKEN) {
-        setExplicitOther(true);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [value, isStandardValue, isCustomFromProps]);
-
-  const showCustomInput = explicitOther || isCustomFromProps;
+  // Derived during render (no effect): custom input shows for custom prop values or an explicit "Other" choice
+  const showCustomInput = isCustomFromProps || (explicitOther && !isStandardValue);
+  const customInputValue = isCustomFromProps ? value : customText;
 
   // Handle select change
   const handleSelectChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -169,7 +152,7 @@ export function SelectWithOther({
               type="text"
               required={required}
               disabled={disabled}
-              value={customText}
+              value={customInputValue}
               onChange={handleCustomInputChange}
               onBlur={handleCustomInputBlur}
               placeholder={customPlaceholder}

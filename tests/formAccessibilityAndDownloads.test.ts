@@ -29,7 +29,7 @@ function getAttrs(node: ts.JsxElement | ts.JsxSelfClosingElement): ts.JsxAttribu
 
 function getAttr(attrs: ts.JsxAttributes, name: string): ts.JsxAttribute | null {
   for (const prop of attrs.properties) {
-    if (ts.isJsxAttribute(prop) && prop.name && prop.name.text === name) return prop;
+    if (ts.isJsxAttribute(prop) && prop.name && ts.isIdentifier(prop.name) && prop.name.text === name) return prop;
   }
   return null;
 }
