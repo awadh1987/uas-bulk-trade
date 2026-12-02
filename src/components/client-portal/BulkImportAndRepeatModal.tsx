@@ -257,11 +257,11 @@ export function BulkItemImportModal({
                                 prev.map((x) =>
                                   x.rowIndex === row.rowIndex
                                     ? {
-                                        ...x,
-                                        customUnitLabel: val,
-                                        displayUnitLabel: val || "أخرى",
-                                        needsCustomUnitConfirmation: !val.trim(),
-                                      }
+                                      ...x,
+                                      customUnitLabel: val,
+                                      displayUnitLabel: val || "أخرى",
+                                      needsCustomUnitConfirmation: !val.trim(),
+                                    }
                                     : x
                                 )
                               );
@@ -285,20 +285,19 @@ export function BulkItemImportModal({
                               prev.map((x) =>
                                 x.rowIndex === row.rowIndex
                                   ? {
-                                      ...x,
-                                      unitPrice: p,
-                                      lineTotal: computeSaleTotals(x.requestedQty, p, 0).totalAmount,
-                                      needsPriceConfirmation: p <= 0,
-                                    }
+                                    ...x,
+                                    unitPrice: p,
+                                    lineTotal: computeSaleTotals(x.requestedQty, p, 0).totalAmount,
+                                    needsPriceConfirmation: p <= 0,
+                                  }
                                   : x
                               )
                             );
                           }}
-                          className={`w-24 rounded-lg border px-2 py-0.5 font-mono bg-transparent ${
-                            row.needsPriceConfirmation
-                              ? "border-amber-400"
-                              : "border-slate-300 dark:border-slate-700"
-                          }`}
+                          className={`w-24 rounded-lg border px-2 py-0.5 font-mono bg-transparent ${row.needsPriceConfirmation
+                            ? "border-amber-400"
+                            : "border-slate-300 dark:border-slate-700"
+                            }`}
                         />
                       </td>
                       <td className="p-2 font-mono font-bold text-emerald-700 dark:text-emerald-300">
