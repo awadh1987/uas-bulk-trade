@@ -1893,7 +1893,9 @@ export function UasAiCopilot({
     const prompt =
       rawTypedPrompt ||
       (isAr
-        ? "استخرج بيانات هذه الصورة وجهّز مسودة القيد أو السند أو كشف القطفة"
+        ? isHarvestMode
+          ? "استخرج بيانات هذه الصورة وجهّز مسودة القيد أو السند أو كشف القطفة"
+          : "استخرج بيانات هذه الصورة وجهّز مسودة القيد أو السند أو الفاتورة"
         : "Extract fields from this image and prepare the matching draft card");
 
     if (!activeThreadId) {
@@ -1955,10 +1957,14 @@ export function UasAiCopilot({
           // ignore storage quota
         }
 
-        const offlineVisionNoticeAr =
-          "📵 **ملاحظة وضع الأوفلاين:** تحليل الصور بالذكاء الاصطناعي (Vision OCR) يتطلب اتصالاً بالإنترنت مع خادم `qat.world`. تم حفظ الصورة المرفقة محلياً لهذه المنشأة لربطها عند المزامنة، ويمكنك كتابة بيانات القطفة أو السند مباشرةً في الدردشة لتجهيزها محلياً دون إنترنت.";
-        const offlineVisionNoticeEn =
-          "📵 **Offline Notice:** Multimodal Vision OCR requires an online connection to `qat.world`. Your image reference was saved locally for linking upon sync, and you can type the receipt or harvest details directly in chat to stage a local draft.";
+        const cloudHost =
+          (typeof window !== "undefined" && window.location.host) || "trading-ye.online";
+        const offlineVisionNoticeAr = isHarvestMode
+          ? `📵 **ملاحظة وضع الأوفلاين:** تحليل الصور بالذكاء الاصطناعي (Vision OCR) يتطلب اتصالاً بالإنترنت مع خادم \`${cloudHost}\`. تم حفظ الصورة المرفقة محلياً لهذه المنشأة لربطها عند المزامنة، ويمكنك كتابة بيانات القطفة أو السند مباشرةً في الدردشة لتجهيزها محلياً دون إنترنت.`
+          : `📵 **ملاحظة وضع الأوفلاين:** تحليل الصور بالذكاء الاصطناعي (Vision OCR) يتطلب اتصالاً بالإنترنت مع خادم \`${cloudHost}\`. تم حفظ الصورة المرفقة محلياً لهذه المنشأة لربطها عند المزامنة، ويمكنك كتابة بيانات الفاتورة أو السند مباشرةً في الدردشة لتجهيزها محلياً دون إنترنت.`;
+        const offlineVisionNoticeEn = isHarvestMode
+          ? `📵 **Offline Notice:** Multimodal Vision OCR requires an online connection to \`${cloudHost}\`. Your image reference was saved locally for linking upon sync, and you can type the receipt or harvest details directly in chat to stage a local draft.`
+          : `📵 **Offline Notice:** Multimodal Vision OCR requires an online connection to \`${cloudHost}\`. Your image reference was saved locally for linking upon sync, and you can type the invoice or receipt details directly in chat to stage a local draft.`;
         if (rawTypedPrompt) {
           agentRes = await runUasAiAgent(rawTypedPrompt, {
             user: currentUser ?? "SUPER_ADMIN",
@@ -2364,15 +2370,26 @@ export function UasAiCopilot({
     UAS_SUPPORT_CHAPTERS[0];
 
   const activeTab = mergedWorkspaceContext.activeTab || "dashboard";
+  const isHarvestMode = mergedWorkspaceContext.activeTradingSector === "HARVEST";
   const tabQuickPromptsAr: Partial<Record<TabId, string[]>> = {
-    inventory: [
-      "مطابقة الحصاد والمخزون والفاقد",
-      "سجل دفعة حصاد 50 علاقي رقم 1",
-    ],
-    sales: [
-      "مطابقة الحصاد والمخزون والمبيعات",
-      "سند قبض من شركة الأمل بمبلغ 40000",
-    ],
+    inventory: isHarvestMode
+      ? [
+          "مطابقة الحصاد والمخزون والفاقد",
+          "سجل دفعة حصاد 50 علاقي رقم 1",
+        ]
+      : [
+          "مطابقة المخزون والمستودعات والفاقد",
+          "فحص أرصدة الأصناف والدفعات المتاحة",
+        ],
+    sales: isHarvestMode
+      ? [
+          "مطابقة الحصاد والمخزون والمبيعات",
+          "سند قبض من شركة الأمل بمبلغ 40000",
+        ]
+      : [
+          "مطابقة المخزون والمبيعات والذمم",
+          "سند قبض من شركة الأمل بمبلغ 40000",
+        ],
     expenses: [
       "سجل مصروف وقود بمبلغ 25000",
       "ملخص المشروع الحالي والموازنة",
@@ -2387,7 +2404,7 @@ export function UasAiCopilot({
     ],
     audit: [
       "فحص الفترات المغلقة وسجل التدقيق",
-      "إغلاق القطفة محاسبياً",
+      isHarvestMode ? "إغلاق القطفة محاسبياً" : "إغلاق الفترة المحاسبية الحالية",
     ],
     system: [
       "تشخيص حالة الترخيص ومقاعد الـ 7 مستخدمين",
@@ -2395,14 +2412,24 @@ export function UasAiCopilot({
     ],
   };
   const tabQuickPromptsEn: Partial<Record<TabId, string[]>> = {
-    inventory: [
-      "Reconcile harvest inventory & shrinkage",
-      "Record harvest batch 50 bundles Grade 1",
-    ],
-    sales: [
-      "Reconcile harvest stock vs sales",
-      "Receipt voucher from Al-Amal Co for 40000",
-    ],
+    inventory: isHarvestMode
+      ? [
+          "Reconcile harvest inventory & shrinkage",
+          "Record harvest batch 50 bundles Grade 1",
+        ]
+      : [
+          "Reconcile warehouse inventory & shrinkage",
+          "Check available item batches & stock balances",
+        ],
+    sales: isHarvestMode
+      ? [
+          "Reconcile harvest stock vs sales",
+          "Receipt voucher from Al-Amal Co for 40000",
+        ]
+      : [
+          "Reconcile warehouse stock vs sales & receivables",
+          "Receipt voucher from Al-Amal Co for 40000",
+        ],
     expenses: [
       "Record fuel expense 25000 YER",
       "Analyze current workspace & budget",
@@ -2417,7 +2444,7 @@ export function UasAiCopilot({
     ],
     audit: [
       "Audit trail and locked periods",
-      "Lock current harvest period",
+      isHarvestMode ? "Lock current harvest period" : "Lock current accounting period",
     ],
     system: [
       "Diagnose system health and 7-user license seats",
@@ -2430,7 +2457,9 @@ export function UasAiCopilot({
       "تحليل الوضع الحالي عبر الأقسام",
       ...(tabQuickPromptsAr[activeTab] || []),
       "أنشئ عميل جديد شركة النور هاتف 771234567 وحد ائتماني 500000",
-      "أنشئ مشروع جديد مزرعة الجوف بموازنة 3000000",
+      isHarvestMode
+        ? "أنشئ مشروع جديد مزرعة الجوف بموازنة 3000000"
+        : "أنشئ مشروع جديد فرع صنعاء التجاري بموازنة 3000000",
       "اعرض ملخص ميزان المراجعة وقائمة الدخل",
       "تشخيص حالة الترخيص ومقاعد الـ 7 مستخدمين",
     ]
@@ -2438,7 +2467,9 @@ export function UasAiCopilot({
       "Analyze current workspace briefing",
       ...(tabQuickPromptsEn[activeTab] || []),
       "Create customer Al-Noor Co phone 771234567 credit limit 500000",
-      "Create project Al-Jawf Farm budget 3000000",
+      isHarvestMode
+        ? "Create project Al-Jawf Farm budget 3000000"
+        : "Create project Sanaa Commercial Branch budget 3000000",
       "Generate Trial Balance and P&L report summary",
       "Diagnose system health and 7-user license seats",
     ];
@@ -3428,7 +3459,15 @@ export function UasAiCopilot({
                                 </span>
                               </div>
                               <div className="flex justify-between items-center">
-                                <span className="text-slate-500">{isAr ? "دورات الحصاد:" : "Harvest Cycles:"}</span>
+                                <span className="text-slate-500">
+                                  {isAr
+                                    ? isHarvestMode
+                                      ? "دورات الحصاد:"
+                                      : "الدورات التشغيلية:"
+                                    : isHarvestMode
+                                      ? "Harvest Cycles:"
+                                      : "Operational Cycles:"}
+                                </span>
                                 <span className="font-mono">
                                   {String(msg.confirmationCard.executionPayload?.plannedHarvests || 1)} دورات
                                 </span>
@@ -4196,7 +4235,15 @@ export function UasAiCopilot({
                       disabled={visionCompressBusy || busy}
                       onClick={() => visionCameraInputRef.current?.click()}
                       className="px-2 py-2.5 rounded-xl border bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-emerald-700 dark:text-emerald-300 hover:border-emerald-500 transition shrink-0 disabled:opacity-50 inline-flex items-center gap-1 text-[10px] font-bold"
-                      title={isAr ? "تصوير بالكاميرا (كشف قطفة / سند / فاتورة)" : "Camera Capture (Receipt / Harvest Sheet)"}
+                      title={
+                        isAr
+                          ? isHarvestMode
+                            ? "تصوير بالكاميرا (كشف قطفة / سند / فاتورة)"
+                            : "تصوير بالكاميرا (فاتورة / سند / كشف استلام)"
+                          : isHarvestMode
+                            ? "Camera Capture (Receipt / Harvest Sheet)"
+                            : "Camera Capture (Invoice / Receipt / Delivery Slip)"
+                      }
                     >
                       <Camera className={`w-3.5 h-3.5 ${visionCompressBusy ? "animate-pulse" : ""}`} />
                       <span>{isAr ? "كاميرا" : "Camera"}</span>
@@ -4646,7 +4693,9 @@ export function UasAiCopilot({
                     onChange={(e) => setNewMemoryContent(e.target.value)}
                     placeholder={
                       isAr
-                        ? "مثال: العلاقية درجة أولى تساوي 10 ربطات وتُسجل على فرع صنعاء..."
+                        ? isHarvestMode
+                          ? "مثال: العلاقية درجة أولى تساوي 10 ربطات وتُسجل على فرع صنعاء..."
+                          : "مثال: الكرتون يساوي 12 عبوة ويُسجل على مستودع الجملة..."
                         : "e.g. Delivery fees for Sanaa always post to Freight Expense..."
                     }
                     className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 text-[11px]"
@@ -4783,8 +4832,12 @@ export function UasAiCopilot({
                   </div>
                   <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
                     {isAr
-                      ? `تصفية حسب نوع المستند، التاريخ، أو القيد/القطفة المرتبطة (${activeTenantSlug}).`
-                      : `Filter by document type, date range, or linked voucher / harvest batch (${activeTenantSlug}).`}
+                      ? isHarvestMode
+                        ? `تصفية حسب نوع المستند، التاريخ، أو القيد/القطفة المرتبطة (${activeTenantSlug}).`
+                        : `تصفية حسب نوع المستند، التاريخ، أو القيد/الدفعة المرتبطة (${activeTenantSlug}).`
+                      : isHarvestMode
+                        ? `Filter by document type, date range, or linked voucher / harvest batch (${activeTenantSlug}).`
+                        : `Filter by document type, date range, or linked voucher / stock batch (${activeTenantSlug}).`}
                   </div>
                 </div>
                 <button
@@ -4807,7 +4860,15 @@ export function UasAiCopilot({
                   className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5"
                 >
                   <option value="all">{isAr ? "كل أنواع المستندات" : "All Document Types"}</option>
-                  <option value="harvest_tally_sheet">{isAr ? "كشف قطفات / حصاد" : "Harvest Tally Sheet"}</option>
+                  <option value="harvest_tally_sheet">
+                    {isAr
+                      ? isHarvestMode
+                        ? "كشف قطفات / حصاد"
+                        : "كشف استلام / جرد مخزني"
+                      : isHarvestMode
+                        ? "Harvest Tally Sheet"
+                        : "Stock Tally / Receiving Sheet"}
+                  </option>
                   <option value="expense_or_supplier_receipt">{isAr ? "سند مصروف / فاتورة مورد" : "Expense / Supplier Receipt"}</option>
                   <option value="sales_or_customer_slip">{isAr ? "بيان بيع / سند عميل" : "Sales / Customer Slip"}</option>
                 </select>
@@ -4855,8 +4916,12 @@ export function UasAiCopilot({
               {archiveScans.length === 0 ? (
                 <div className="p-4 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 text-center text-slate-500 text-[11px]">
                   {isAr
-                    ? "لا توجد مستندات ممسوحة مطابقة حالياً. استخدم زر الكاميرا أو الصورة في المحادثة لأرشفة السندات وكشوف القطفات."
-                    : "No archived scans found matching the filters. Capture or upload a receipt/harvest sheet in Copilot chat to archive it."}
+                    ? isHarvestMode
+                      ? "لا توجد مستندات ممسوحة مطابقة حالياً. استخدم زر الكاميرا أو الصورة في المحادثة لأرشفة السندات وكشوف القطفات."
+                      : "لا توجد مستندات ممسوحة مطابقة حالياً. استخدم زر الكاميرا أو الصورة في المحادثة لأرشفة السندات والفواتير وكشوف الاستلام."
+                    : isHarvestMode
+                      ? "No archived scans found matching the filters. Capture or upload a receipt/harvest sheet in Copilot chat to archive it."
+                      : "No archived scans found matching the filters. Capture or upload an invoice or receipt in Copilot chat to archive it."}
                 </div>
               ) : (
                 <div className="space-y-2">
@@ -4894,7 +4959,8 @@ export function UasAiCopilot({
                           )}
                           {att.totalBundles !== undefined && att.totalBundles > 0 && (
                             <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 font-bold">
-                              {att.totalBundles} {isAr ? "علاقية" : "bundles"}
+                              {att.totalBundles}{" "}
+                              {isAr ? (isHarvestMode ? "علاقية" : "وحدة") : isHarvestMode ? "bundles" : "units"}
                             </span>
                           )}
                           {(att.linkedRecord || att.linkedEntryNumber) && (

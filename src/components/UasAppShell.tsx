@@ -59,6 +59,7 @@ import { resolveEffectiveTab, resolveGroupForTab } from "@/lib/erpNavigation";
 import { exportFullWorkbookToExcel } from "@/lib/excelExport";
 import { fmtNum, type CurrencyCode } from "@/lib/formulas";
 import { getDict } from "@/lib/i18n";
+import { getSectorTerms, isHarvestSector, resolveDefaultTradingSector } from "@/lib/sectorTerminology";
 import {
   canAccessModule,
   canApprove,
@@ -160,7 +161,9 @@ export function UasAppShell() {
   const [licenseStatus, setLicenseStatus] = useState<LicenseStatusData | null>(null);
   const [licenseModalOpen, setLicenseModalOpen] = useState(false);
   const [quickSheetOpen, setQuickSheetOpen] = useState(false);
-  const [activeTradingSector, setActiveTradingSector] = useState<"HARVEST" | "COMMERCIAL">("HARVEST");
+  const [activeTradingSector, setActiveTradingSector] = useState<"HARVEST" | "COMMERCIAL">(() =>
+    resolveDefaultTradingSector()
+  );
   const [voucherModal, setVoucherModal] = useState<VoucherModalPayload | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [deferredInstallPrompt, setDeferredInstallPrompt] =
@@ -387,6 +390,7 @@ export function UasAppShell() {
       let targetTab: TabId | null = null;
       let targetSubTab: string | null = null;
       let targetSalesView: "sales" | "customers" = "sales";
+      let targetSectorFromPath: "HARVEST" | "COMMERCIAL" | undefined;
 
       if (typeof window !== "undefined") {
         savedUserId = window.localStorage.getItem("uas_user");
@@ -404,6 +408,7 @@ export function UasAppShell() {
         if (pathRoute) {
           targetTab = pathRoute.tab;
           if (pathRoute.sector) {
+            targetSectorFromPath = pathRoute.sector;
             setActiveTradingSector(pathRoute.sector);
           }
           if (pathRoute.customersSection) {
@@ -459,37 +464,61 @@ export function UasAppShell() {
           window.localStorage.setItem("uas_view_mode", finalViewMode);
         }
 
-        const finalTab = targetTab || (matchedUser.defaultModule as TabId) || "dashboard";
-        if (finalTab === "commercial") {
+        const resolvedDefaultSector = resolveDefaultTradingSector();
+        const storedSectorRaw =
+          typeof window !== "undefined" ? window.sessionStorage.getItem("uas_trading_sector") : null;
+        let resolvedSector: "HARVEST" | "COMMERCIAL" =
+          targetSectorFromPath ||
+          (storedSectorRaw === "HARVEST" || storedSectorRaw === "COMMERCIAL"
+            ? storedSectorRaw
+            : resolvedDefaultSector);
+
+        if (targetTab === "commercial") {
           if (canAccessModule(matchedUser, "commercial")) {
+            resolvedSector = "COMMERCIAL";
             setActiveTradingSector("COMMERCIAL");
             setActiveTab("commercial");
           } else {
             const fallback = getAccessibleTabs(matchedUser)[0] || "dashboard";
+            resolvedSector = "HARVEST";
             setActiveTradingSector("HARVEST");
             setActiveTab(fallback);
           }
-        } else if (finalTab === "customers") {
-          setActiveTradingSector("HARVEST");
-          if (canAccessModule(matchedUser, "customers")) {
-            setActiveTab("customers");
-            setSalesViewMode("customers");
-          } else {
-            const fallback = getAccessibleTabs(matchedUser)[0] || "dashboard";
-            setActiveTab(fallback);
-          }
         } else {
-          setActiveTradingSector("HARVEST");
-          const resolved = resolveEffectiveTab(finalTab, matchedUser);
-          if (canAccessModule(matchedUser, resolved)) {
-            setActiveTab(resolved);
-            if (resolved === "sales") {
-              setSalesViewMode(targetSalesView);
+          const defaultSectorTab =
+            resolvedSector === "COMMERCIAL" && canAccessModule(matchedUser, "commercial")
+              ? ("commercial" as TabId)
+              : ("dashboard" as TabId);
+          const finalTab = targetTab || (matchedUser.defaultModule as TabId) || defaultSectorTab;
+          if (finalTab === "commercial" && canAccessModule(matchedUser, "commercial")) {
+            resolvedSector = "COMMERCIAL";
+            setActiveTradingSector("COMMERCIAL");
+            setActiveTab("commercial");
+          } else if (finalTab === "customers") {
+            setActiveTradingSector(resolvedSector);
+            if (canAccessModule(matchedUser, "customers")) {
+              setActiveTab("customers");
+              setSalesViewMode("customers");
+            } else {
+              const fallback = getAccessibleTabs(matchedUser)[0] || "dashboard";
+              setActiveTab(fallback);
             }
           } else {
-            const fallback = getAccessibleTabs(matchedUser)[0] || "dashboard";
-            setActiveTab(fallback);
+            setActiveTradingSector(resolvedSector);
+            const resolved = resolveEffectiveTab(finalTab, matchedUser);
+            if (canAccessModule(matchedUser, resolved)) {
+              setActiveTab(resolved);
+              if (resolved === "sales") {
+                setSalesViewMode(targetSalesView);
+              }
+            } else {
+              const fallback = getAccessibleTabs(matchedUser)[0] || "dashboard";
+              setActiveTab(fallback);
+            }
           }
+        }
+        if (typeof window !== "undefined") {
+          window.sessionStorage.setItem("uas_trading_sector", resolvedSector);
         }
 
         if (targetTab === "system" && targetSubTab) {
@@ -560,7 +589,7 @@ export function UasAppShell() {
         expectedHash = `#/system/${currentSub}`;
       } else if (activeTab === "customers") {
         expectedHash = "#/customers";
-      } else if (activeTradingSector === "COMMERCIAL") {
+      } else if (activeTab === "commercial") {
         expectedHash = "#/commercial";
       }
       if (canSyncCleanPath && typeof window.history.replaceState === "function") {
@@ -593,7 +622,7 @@ export function UasAppShell() {
       if (canSyncCleanPath && typeof window.history.replaceState === "function") {
         const targetPortalPath = resolveCanonicalPortalPath({
           portalTab: clientPortalInitialSection || "new_request",
-          activeSector: "HARVEST",
+          activeSector: resolveDefaultTradingSector(),
         });
         const currentClean = window.location.pathname.replace(/\/+$/, "") || "/";
         const targetClean = targetPortalPath.replace(/\/+$/, "") || "/";
@@ -654,6 +683,7 @@ export function UasAppShell() {
       if (hTab === "commercial") {
         if (canAccessModule(currentUser, "commercial")) {
           preferHarvestPathRef.current = false;
+          window.sessionStorage.setItem("uas_trading_sector", "COMMERCIAL");
           setActiveTradingSector("COMMERCIAL");
           setActiveTab("commercial");
         }
@@ -662,7 +692,6 @@ export function UasAppShell() {
       if (hTab === "customers") {
         if (canAccessModule(currentUser, "customers")) {
           preferHarvestPathRef.current = false;
-          setActiveTradingSector("HARVEST");
           setActiveTab("customers");
           setSalesViewMode("customers");
         }
@@ -696,7 +725,6 @@ export function UasAppShell() {
           if (hTab !== "dashboard") {
             preferHarvestPathRef.current = false;
           }
-          setActiveTradingSector("HARVEST");
           setActiveTab(resolved);
           if (resolved === "sales") {
             setSalesViewMode("sales");
@@ -857,7 +885,9 @@ export function UasAppShell() {
   const userCanManageTreasury = canManageTreasury(activeUser);
   const userCanEditDate = canEditDate(activeUser);
   const roleMeta = getRoleMeta(activeUser);
-  const dict = getDict(lang);
+  const dict = getDict(lang, activeTradingSector);
+  const sectorTerms = getSectorTerms(activeTradingSector, lang);
+  const isHarvestMode = isHarvestSector(activeTradingSector);
 
   const scopedProjects = useMemo(
     () => filterAssignedProjects(activeUser, state.projects),
@@ -1030,7 +1060,7 @@ export function UasAppShell() {
       partyName: s.customer,
       phone: s.phone,
       projectHarvest: `${projName} (${s.harvest})`,
-      detailLineLabel: "النوع والعلاقيات",
+      detailLineLabel: isHarvestMode ? "النوع والعلاقيات" : "الصنف والكمية",
       detailLineValue: `${s.grade} — ${fmtNum(s.bundles)} × ${fmtNum(s.price)} ريال (${s.batch})`,
       totalAmount: s.total,
       creditAmount: s.credit,
@@ -1128,7 +1158,6 @@ export function UasAppShell() {
       if (nextTab === "commercial") {
         if (!canAccessModule(activeUser, "commercial")) {
           const fallback = getAccessibleTabs(activeUser)[0] || "dashboard";
-          setActiveTradingSector("HARVEST");
           setActiveTab(fallback);
           showToast(
             lang === "ar"
@@ -1138,11 +1167,13 @@ export function UasAppShell() {
           return;
         }
         preferHarvestPathRef.current = false;
+        if (typeof window !== "undefined") {
+          window.sessionStorage.setItem("uas_trading_sector", "COMMERCIAL");
+        }
         setActiveTradingSector("COMMERCIAL");
         setActiveTab("commercial");
         return;
       }
-      setActiveTradingSector("HARVEST");
       if (nextTab !== "dashboard") {
         preferHarvestPathRef.current = false;
       }
@@ -1282,6 +1313,20 @@ export function UasAppShell() {
       setSelectedProjectId("ALL");
       setSelectedHarvest("ALL");
     }
+    if (!pendingProjectId && !u.defaultModule) {
+      const defaultSec = resolveDefaultTradingSector();
+      if (
+        defaultSec === "COMMERCIAL" &&
+        canAccessModule(u, "commercial") &&
+        (typeof window === "undefined" || !window.sessionStorage.getItem("uas_active_tab"))
+      ) {
+        if (typeof window !== "undefined") {
+          window.sessionStorage.setItem("uas_trading_sector", "COMMERCIAL");
+        }
+        setActiveTradingSector("COMMERCIAL");
+        setActiveTab("commercial");
+      }
+    }
     if (!canAccessModule(u, activeTab)) {
       const fallback = getAccessibleTabs(u)[0] || "dashboard";
       setActiveTab(fallback);
@@ -1320,6 +1365,7 @@ export function UasAppShell() {
         "uas_user",
         "uas_view_mode",
         "uas_active_tab",
+        "uas_trading_sector",
         "uas_sales_view_mode",
         "uas_system_subtab",
       ];
@@ -1354,7 +1400,7 @@ export function UasAppShell() {
     );
   }
 
-  const activeGroup = resolveGroupForTab(activeTab);
+  const activeGroup = resolveGroupForTab(activeTab, activeTradingSector);
   const visibleSubTabs = activeGroup.subTabs.filter((sub) =>
     canAccessModule(activeUser, sub.id)
   );
@@ -1389,6 +1435,7 @@ export function UasAppShell() {
       <VoucherModal
         voucher={voucherModal}
         lang={lang}
+        sector={activeTradingSector}
         currency={currency}
         exchangeRates={state.exchangeRates}
         logoText={state.settings.logoText}
@@ -1402,6 +1449,7 @@ export function UasAppShell() {
         onClose={() => setSearchModalOpen(false)}
         state={state}
         lang={lang}
+        activeTradingSector={activeTradingSector}
         currentUser={activeUser}
         onNavigate={(tab) => navigateToTab(tab)}
         onSelectProject={(pid) => {
@@ -1544,6 +1592,9 @@ export function UasAppShell() {
               navigateToTab("sales");
             }}
             onSelectSector={(sector) => {
+              if (typeof window !== "undefined") {
+                window.sessionStorage.setItem("uas_trading_sector", sector);
+              }
               if (sector === "COMMERCIAL") {
                 navigateToTab("commercial");
               } else {
@@ -1597,6 +1648,7 @@ export function UasAppShell() {
               mobileSimulatorActive={mobileSimulatorActive}
               sidebarCollapsed={sidebarCollapsed}
               activeTab={activeTab}
+              activeTradingSector={activeTradingSector}
               projects={scopedProjects}
               selectedProjectId={selectedProjectId}
               selectedSubProjectId={selectedSubProjectId}
@@ -1699,6 +1751,9 @@ export function UasAppShell() {
                   onToast={showToast}
                   onSwitchToHarvestSector={() => {
                     preferHarvestPathRef.current = true;
+                    if (typeof window !== "undefined") {
+                      window.sessionStorage.setItem("uas_trading_sector", "HARVEST");
+                    }
                     setActiveTradingSector("HARVEST");
                     navigateToTab("dashboard");
                   }}
@@ -1858,6 +1913,7 @@ export function UasAppShell() {
                       <DashboardTab
                         state={state}
                         lang={lang}
+                        sector={activeTradingSector}
                         currency={currency}
                         selectedProjectId={selectedProjectId}
                         selectedSubProjectId={selectedSubProjectId}
@@ -1903,6 +1959,7 @@ export function UasAppShell() {
                         projects={scopedProjects}
                         treasuryAccounts={state.treasuryAccounts}
                         currentUser={currentUser}
+                        sector={activeTradingSector}
                         selectedProjectId={selectedProjectId}
                         selectedSubProjectId={selectedSubProjectId}
                         readOnly={userReadOnly}
@@ -1931,6 +1988,7 @@ export function UasAppShell() {
                         treasuryAccounts={state.treasuryAccounts}
                         currentUser={currentUser}
                         lang={lang}
+                        sector={activeTradingSector}
                         readOnly={userReadOnly}
                         canLock={userCanLock}
                         canApprove={userCanApprove}
@@ -1950,8 +2008,8 @@ export function UasAppShell() {
                             "/api/projects/harvests",
                             "POST",
                             payload,
-                            `قطفة: ${payload.name}`,
-                            "تمت إضافة القطفة/المرشة بنجاح"
+                            `${sectorTerms.cycleShort}: ${payload.name}`,
+                            isHarvestMode ? "تمت إضافة القطفة/المرشة بنجاح" : "تمت إضافة الدفعة/الدورة بنجاح"
                           )
                         }
                         onTogglePeriodLock={async (key) => {
@@ -1961,9 +2019,7 @@ export function UasAppShell() {
                             "POST",
                             { key },
                             `قفل فترة ${key}`,
-                            nextLocked
-                              ? "🔒 تم إغلاق القطفة محاسبياً ومنع التعديل المباشر"
-                              : "🔓 تم فتح القطفة للتعديل"
+                            nextLocked ? sectorTerms.lockPeriodToast : sectorTerms.unlockPeriodToast
                           );
                         }}
                         onRefreshState={refreshFromServer}
@@ -1975,6 +2031,7 @@ export function UasAppShell() {
                       <ExpensesTab
                         projects={scopedProjects}
                         expenses={filteredExpenses}
+                        sector={activeTradingSector}
                         readOnly={userReadOnly}
                         canEditRecords={canEdit(currentUser, "expenses")}
                         canEditDate={userCanEditDate}
@@ -2018,6 +2075,7 @@ export function UasAppShell() {
                         treasuryAccounts={state.treasuryAccounts}
                         currentUser={currentUser}
                         enterpriseProfile={state.enterpriseProfile}
+                        sector={activeTradingSector}
                         readOnly={userReadOnly}
                         canEditRecords={canEdit(currentUser, "workers")}
                         canEditDate={userCanEditDate}
@@ -2066,6 +2124,7 @@ export function UasAppShell() {
                         treasuryAccounts={state.treasuryAccounts}
                         currentUser={currentUser}
                         enterpriseProfile={state.enterpriseProfile}
+                        sector={activeTradingSector}
                         readOnly={userReadOnly}
                         canEditRecords={canEdit(currentUser, "sales")}
                         canEditDate={userCanEditDate}
@@ -2114,6 +2173,7 @@ export function UasAppShell() {
                         allSales={state.sales}
                         currentUser={currentUser}
                         enterpriseProfile={state.enterpriseProfile}
+                        sector={activeTradingSector}
                         initialSection={customersInitialSection}
                         readOnly={userReadOnly}
                         canEditRecords={canEdit(currentUser, "customers")}
@@ -2132,6 +2192,7 @@ export function UasAppShell() {
                         settings={state.settings}
                         enterpriseProfile={state.enterpriseProfile}
                         lang={lang}
+                        sector={activeTradingSector}
                         theme={theme}
                         currentUser={currentUser}
                         users={state.users}
@@ -2297,6 +2358,7 @@ export function UasAppShell() {
                         projects={scopedProjects}
                         inventoryBatches={filteredInventoryBatches}
                         sales={state.sales}
+                        sector={activeTradingSector}
                         readOnly={userReadOnly}
                         canEditRecords={canEdit(currentUser, "inventory")}
                         onAddInventoryBatch={(payload) =>
@@ -2305,7 +2367,7 @@ export function UasAppShell() {
                             "POST",
                             payload,
                             `مخزون ${payload.harvest}`,
-                            "تم تسجيل دفعة الحصاد في المخزون بنجاح"
+                            isHarvestMode ? "تم تسجيل دفعة الحصاد في المخزون بنجاح" : "تم تسجيل دفعة المخزون بنجاح"
                           )
                         }
                         onEditInventoryBatch={(payload) =>
@@ -2314,7 +2376,7 @@ export function UasAppShell() {
                             "PATCH",
                             payload,
                             `تعديل مخزون ${payload.harvest}`,
-                            "تم تعديل دفعة الحصاد والمخزون بنجاح"
+                            isHarvestMode ? "تم تعديل دفعة الحصاد والمخزون بنجاح" : "تم تعديل دفعة المخزون بنجاح"
                           )
                         }
                         onRefreshState={refreshFromServer}
@@ -2327,6 +2389,7 @@ export function UasAppShell() {
                         projects={scopedProjects}
                         lockedPeriods={state.lockedPeriods}
                         auditLogs={state.auditLogs}
+                        sector={activeTradingSector}
                         readOnly={userReadOnly}
                         canLock={userCanLock}
                         canPost={userCanPost}
@@ -2337,9 +2400,7 @@ export function UasAppShell() {
                             "POST",
                             { key },
                             `قفل فترة ${key}`,
-                            nextLocked
-                              ? "🔒 تم إغلاق القطفة محاسبياً ومنع التعديل المباشر"
-                              : "🔓 تم فتح القطفة للتعديل"
+                            nextLocked ? sectorTerms.lockPeriodToast : sectorTerms.unlockPeriodToast
                           );
                         }}
                         onPostAdjustment={(payload) =>
@@ -2364,6 +2425,7 @@ export function UasAppShell() {
                         canInstallPwa={Boolean(deferredInstallPrompt)}
                         offlineMode={offlineMode}
                         offlineQueueCount={offlineQueueCount}
+                        sector={activeTradingSector}
                         onToggleMobileSim={() => {
                           const next = !mobileSimulatorActive;
                           setMobileSimulatorActive(next);
@@ -2390,6 +2452,7 @@ export function UasAppShell() {
 
           <MobileBottomNav
             activeTab={activeTab}
+            activeTradingSector={activeTradingSector}
             lang={lang}
             quickSheetOpen={quickSheetOpen}
             currentUser={currentUser}
@@ -2407,6 +2470,7 @@ export function UasAppShell() {
             onClose={() => setProfileDrawerOpen(false)}
             currentUser={currentUser}
             lang={lang}
+            activeTradingSector={activeTradingSector}
             theme={theme}
             currency={currency}
             projects={state.projects}
@@ -2482,6 +2546,7 @@ export function UasAppShell() {
           offlineMode={offlineMode}
           workspaceContext={{
             activeTab,
+            activeTradingSector,
             selectedProjectId: selectedProjectId === "ALL" ? null : selectedProjectId,
             selectedSubProjectId: selectedSubProjectId === "ALL" ? null : selectedSubProjectId,
             selectedHarvest: selectedHarvest === "ALL" ? null : selectedHarvest,

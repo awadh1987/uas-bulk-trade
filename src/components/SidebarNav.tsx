@@ -21,7 +21,7 @@ import {
 import { SvgAvatar } from "@/components/SvgAvatar";
 import { DualLogoBadge } from "@/components/DualLogoBadge";
 import { resolveEffectiveTagline } from "@/lib/branding";
-import { ERP_GROUPS, resolveGroupForTab } from "@/lib/erpNavigation";
+import { getErpGroupsForSector, resolveGroupForTab } from "@/lib/erpNavigation";
 import { canAccessModule, getRoleMeta, isReadOnly } from "@/lib/permissions";
 import type { ErpGroupId, LanguageCode, TabId, UasEnterpriseProfile, UasUser } from "@/types/uas";
 
@@ -85,11 +85,11 @@ export function SidebarNav({
   onLogout,
 }: SidebarNavProps) {
   const isAr = lang === "ar";
-  const activeGroup = resolveGroupForTab(activeTab);
+  const activeGroup = resolveGroupForTab(activeTab, activeTradingSector);
   const roleMeta = getRoleMeta(currentUser);
   const readOnly = isReadOnly(currentUser);
 
-  const visibleGroups = ERP_GROUPS.filter(
+  const visibleGroups = getErpGroupsForSector(activeTradingSector).filter(
     (g) => g.id !== "commercial" && canAccessModule(currentUser, g.id)
   );
   const CollapseIcon = isAr
@@ -97,8 +97,8 @@ export function SidebarNav({
       ? ChevronLeft
       : ChevronRight
     : collapsed
-    ? ChevronRight
-    : ChevronLeft;
+      ? ChevronRight
+      : ChevronLeft;
 
   const sidePositionClass = isAr ? "right-0 border-l" : "left-0 border-r";
 
@@ -108,9 +108,8 @@ export function SidebarNav({
       <div className="flex flex-col h-full select-none">
         {/* Brand Header */}
         <div
-          className={`h-[60px] px-3.5 border-b border-slate-200 dark:border-slate-700/80 flex items-center ${
-            isIconRail ? "justify-center" : "justify-between"
-          } gap-2 shrink-0`}
+          className={`h-[60px] px-3.5 border-b border-slate-200 dark:border-slate-700/80 flex items-center ${isIconRail ? "justify-center" : "justify-between"
+            } gap-2 shrink-0`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <DualLogoBadge
@@ -172,11 +171,10 @@ export function SidebarNav({
             {(canAccessModule(currentUser, "sales") || canAccessModule(currentUser, "customers")) && (
               <div
                 data-testid="workspace-part-sales-portal"
-                className={`rounded-xl border p-2 space-y-1.5 transition ${
-                  activeTab === "sales" || activeTab === "customers"
+                className={`rounded-xl border p-2 space-y-1.5 transition ${activeTab === "sales" || activeTab === "customers"
                     ? "border-emerald-500/70 bg-emerald-50/70 dark:bg-emerald-950/35"
                     : "border-slate-200 dark:border-slate-700/70 bg-slate-50/60 dark:bg-slate-800/40"
-                }`}
+                  }`}
               >
                 {!isIconRail ? (
                   <>
@@ -193,11 +191,10 @@ export function SidebarNav({
                             onSelectClientPortal();
                             if (isMobileDrawer) onCloseMobile();
                           }}
-                          className={`w-full text-start px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold leading-snug transition ${
-                            activeTab === "customers" && customersSection === "portal"
+                          className={`w-full text-start px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold leading-snug transition ${activeTab === "customers" && customersSection === "portal"
                               ? "accent-bg shadow-xs"
                               : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-                          }`}
+                            }`}
                         >
                           {isAr ? "بوابة العملاء" : "Client Portal"}
                         </button>
@@ -210,11 +207,10 @@ export function SidebarNav({
                             onSelectClientLedgers();
                             if (isMobileDrawer) onCloseMobile();
                           }}
-                          className={`w-full text-start px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold leading-snug transition ${
-                            activeTab === "customers" && customersSection !== "portal"
+                          className={`w-full text-start px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold leading-snug transition ${activeTab === "customers" && customersSection !== "portal"
                               ? "accent-bg shadow-xs"
                               : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-                          }`}
+                            }`}
                         >
                           {isAr ? "حسابات العملاء" : "Client Ledgers"}
                         </button>
@@ -227,11 +223,10 @@ export function SidebarNav({
                             onSelectSalesInvoices();
                             if (isMobileDrawer) onCloseMobile();
                           }}
-                          className={`w-full text-start px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold leading-snug transition ${
-                            activeTab === "sales" && salesViewMode !== "customers"
+                          className={`w-full text-start px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold leading-snug transition ${activeTab === "sales" && salesViewMode !== "customers"
                               ? "accent-bg shadow-xs"
                               : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-                          }`}
+                            }`}
                         >
                           {isAr ? "فواتير المبيعات" : "Sales Invoices"}
                         </button>
@@ -261,13 +256,11 @@ export function SidebarNav({
                   onSelectSubTab("procurement");
                   if (isMobileDrawer) onCloseMobile();
                 }}
-                className={`group relative w-full flex items-center ${
-                  isIconRail ? "justify-center px-2" : "justify-start px-3"
-                } py-2.5 rounded-xl text-xs font-extrabold transition leading-snug ${
-                  activeTab === "procurement"
+                className={`group relative w-full flex items-center ${isIconRail ? "justify-center px-2" : "justify-start px-3"
+                  } py-2.5 rounded-xl text-xs font-extrabold transition leading-snug ${activeTab === "procurement"
                     ? "bg-sky-600 text-white shadow-sm"
                     : "text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700/70 hover:bg-slate-100 dark:hover:bg-slate-800/80"
-                }`}
+                  }`}
               >
                 <Receipt className="w-4 h-4 shrink-0" />
                 {!isIconRail && (
@@ -275,9 +268,8 @@ export function SidebarNav({
                 )}
                 {isIconRail && (
                   <span
-                    className={`pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute ${
-                      isAr ? "right-full mr-3" : "left-full ml-3"
-                    } z-50 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold whitespace-nowrap shadow-lg`}
+                    className={`pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute ${isAr ? "right-full mr-3" : "left-full ml-3"
+                      } z-50 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold whitespace-nowrap shadow-lg`}
                   >
                     {isAr ? "المشتريات والموردون" : "Procurement & Vendors"}
                   </span>
@@ -285,39 +277,7 @@ export function SidebarNav({
               </button>
             )}
 
-            {/* 3. Agricultural Sector */}
-            <button
-              type="button"
-              data-testid="workspace-sector-tab-harvest"
-              title={isIconRail ? (isAr ? "القطاع الزراعي" : "Agricultural Sector") : undefined}
-              onClick={() => {
-                onSelectSector("HARVEST");
-                if (isMobileDrawer) onCloseMobile();
-              }}
-              className={`group relative w-full flex items-center ${
-                isIconRail ? "justify-center px-2" : "justify-start px-3"
-              } py-2.5 rounded-xl text-xs font-extrabold transition leading-snug ${
-                activeTab === "dashboard" && activeTradingSector === "HARVEST"
-                  ? "accent-bg shadow-sm"
-                  : "text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700/70 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
-              }`}
-            >
-              <Sprout className="w-4 h-4 shrink-0" />
-              {!isIconRail && (
-                <span className="ms-2.5">{isAr ? "القطاع الزراعي" : "Agricultural Sector"}</span>
-              )}
-              {isIconRail && (
-                <span
-                  className={`pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute ${
-                    isAr ? "right-full mr-3" : "left-full ml-3"
-                  } z-50 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold whitespace-nowrap shadow-lg`}
-                >
-                  {isAr ? "القطاع الزراعي" : "Agricultural Sector"}
-                </span>
-              )}
-            </button>
-
-            {/* 4. Commercial Sector */}
+            {/* 3. Commercial Sector (Primary on commercial deployments) */}
             {canAccessModule(currentUser, "commercial") && (
               <button
                 type="button"
@@ -327,13 +287,11 @@ export function SidebarNav({
                   onSelectSector("COMMERCIAL");
                   if (isMobileDrawer) onCloseMobile();
                 }}
-                className={`group relative w-full flex items-center ${
-                  isIconRail ? "justify-center px-2" : "justify-start px-3"
-                } py-2.5 rounded-xl text-xs font-extrabold transition leading-snug ${
-                  activeTab === "commercial"
+                className={`group relative w-full flex items-center ${isIconRail ? "justify-center px-2" : "justify-start px-3"
+                  } py-2.5 rounded-xl text-xs font-extrabold transition leading-snug ${activeTab === "commercial"
                     ? "bg-amber-600 text-white shadow-sm"
                     : "text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700/70 hover:bg-amber-50 dark:hover:bg-amber-950/30"
-                }`}
+                  }`}
               >
                 <ShoppingBag className="w-4 h-4 shrink-0" />
                 {!isIconRail && (
@@ -341,15 +299,43 @@ export function SidebarNav({
                 )}
                 {isIconRail && (
                   <span
-                    className={`pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute ${
-                      isAr ? "right-full mr-3" : "left-full ml-3"
-                    } z-50 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold whitespace-nowrap shadow-lg`}
+                    className={`pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute ${isAr ? "right-full mr-3" : "left-full ml-3"
+                      } z-50 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold whitespace-nowrap shadow-lg`}
                   >
                     {isAr ? "القطاع التجاري" : "Commercial Sector"}
                   </span>
                 )}
               </button>
             )}
+
+            {/* 4. Agricultural Sector */}
+            <button
+              type="button"
+              data-testid="workspace-sector-tab-harvest"
+              title={isIconRail ? (isAr ? "القطاع الزراعي" : "Agricultural Sector") : undefined}
+              onClick={() => {
+                onSelectSector("HARVEST");
+                if (isMobileDrawer) onCloseMobile();
+              }}
+              className={`group relative w-full flex items-center ${isIconRail ? "justify-center px-2" : "justify-start px-3"
+                } py-2.5 rounded-xl text-xs font-extrabold transition leading-snug ${activeTab === "dashboard" && activeTradingSector === "HARVEST"
+                  ? "accent-bg shadow-sm"
+                  : "text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700/70 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
+                }`}
+            >
+              <Sprout className="w-4 h-4 shrink-0" />
+              {!isIconRail && (
+                <span className="ms-2.5">{isAr ? "القطاع الزراعي" : "Agricultural Sector"}</span>
+              )}
+              {isIconRail && (
+                <span
+                  className={`pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute ${isAr ? "right-full mr-3" : "left-full ml-3"
+                    } z-50 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold whitespace-nowrap shadow-lg`}
+                >
+                  {isAr ? "القطاع الزراعي" : "Agricultural Sector"}
+                </span>
+              )}
+            </button>
           </div>
 
           <div className="my-2 border-t border-slate-200 dark:border-slate-700/80" />
@@ -372,13 +358,11 @@ export function SidebarNav({
                     onSelectGroup(group.id, targetDefaultTab);
                     if (isMobileDrawer) onCloseMobile();
                   }}
-                  className={`group relative w-full flex items-center ${
-                    isIconRail ? "justify-center px-2" : "justify-start px-3"
-                  } py-2.5 rounded-xl text-xs font-extrabold transition ${
-                    isActiveGroup
+                  className={`group relative w-full flex items-center ${isIconRail ? "justify-center px-2" : "justify-start px-3"
+                    } py-2.5 rounded-xl text-xs font-extrabold transition ${isActiveGroup
                       ? "accent-bg shadow-sm"
                       : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80"
-                  }`}
+                    }`}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
                   {!isIconRail && <span className="ms-2.5 truncate">{label}</span>}
@@ -386,9 +370,8 @@ export function SidebarNav({
                   {/* Floating Tooltip in 72px Collapsed Rail */}
                   {isIconRail && (
                     <span
-                      className={`pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute ${
-                        isAr ? "right-full mr-3" : "left-full ml-3"
-                      } z-50 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold whitespace-nowrap shadow-lg`}
+                      className={`pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute ${isAr ? "right-full mr-3" : "left-full ml-3"
+                        } z-50 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold whitespace-nowrap shadow-lg`}
                     >
                       {label}
                     </span>
@@ -410,11 +393,10 @@ export function SidebarNav({
                             onSelectSubTab(sub.id);
                             if (isMobileDrawer) onCloseMobile();
                           }}
-                          className={`w-full text-start px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition ${
-                            isSubActive
+                          className={`w-full text-start px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition ${isSubActive
                               ? "accent-badge font-extrabold"
                               : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100/70 dark:hover:bg-slate-800/50"
-                          }`}
+                            }`}
                         >
                           {isAr ? sub.labelAr : sub.labelEn}
                         </button>
@@ -509,9 +491,8 @@ export function SidebarNav({
       {/* Desktop Fixed Collapsible Sidebar (hidden in mobile simulator or < md) */}
       {!mobileSimulatorActive && (
         <aside
-          className={`hidden md:flex flex-col fixed top-0 bottom-0 ${sidePositionClass} border-slate-200 dark:border-slate-700/80 card-surface z-30 transition-all duration-200 no-print ${
-            collapsed ? "w-[72px]" : "w-[264px]"
-          }`}
+          className={`hidden md:flex flex-col fixed top-0 bottom-0 ${sidePositionClass} border-slate-200 dark:border-slate-700/80 card-surface z-30 transition-all duration-200 no-print ${collapsed ? "w-[72px]" : "w-[264px]"
+            }`}
         >
           {sidebarContent(false)}
         </aside>

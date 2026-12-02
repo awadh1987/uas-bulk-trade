@@ -10,6 +10,7 @@ import { fmtNum } from "@/lib/formulas";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
 import { formatIsoToDmyTime, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { filterOutSyntheticTestRecords, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
+import { resolveDefaultTradingSector } from "@/lib/sectorTerminology";
 
 interface UomRecord {
   id: string;
@@ -136,7 +137,7 @@ export function MultiUnitInventoryPanel({
   const [bulkImportText, setBulkImportText] = useState("");
   const [importingBulk, setImportingBulk] = useState(false);
   const [itemSectorType, setItemSectorType] = useState<"HARVEST" | "COMMERCIAL">(
-    sectorFilter || "HARVEST"
+    () => sectorFilter || resolveDefaultTradingSector()
   );
   const [sku, setSku] = useState("");
   const [barcode, setBarcode] = useState("");
@@ -476,7 +477,9 @@ export function MultiUnitInventoryPanel({
           countryOfOrigin: parts[3] || undefined,
           productionDate: parts[4] || undefined,
           expiryDate: parts[5] || undefined,
-          unitLabel: parts[6] || (sectorFilter === "COMMERCIAL" ? "كرتون" : "علاقية قات"),
+          unitLabel:
+            parts[6] ||
+            ((sectorFilter || itemSectorType) === "COMMERCIAL" ? "كرتون" : "علاقية قات"),
           categoryLabel: parts[7] || undefined,
           openingQty: Number(parts[8] || 0),
           purchasePrice: Number(parts[9] || 0),
@@ -794,8 +797,8 @@ export function MultiUnitInventoryPanel({
                     }
                     className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
                   >
-                    <option value="HARVEST">{isAr ? "القطاع الزراعي" : "Agricultural Sector"}</option>
                     <option value="COMMERCIAL">{isAr ? "القطاع التجاري" : "Commercial Sector"}</option>
+                    <option value="HARVEST">{isAr ? "القطاع الزراعي" : "Agricultural Sector"}</option>
                   </select>
                 </div>
               )}

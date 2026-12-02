@@ -454,9 +454,9 @@ export function LoginView({
   const tenantUrl =
     tenantSlug && tenantSlug !== "default"
       ? resolveTenantCloudUrl(
-          tenantSlug,
-          typeof window !== "undefined" ? window.location.origin : undefined
-        )
+        tenantSlug,
+        typeof window !== "undefined" ? window.location.origin : undefined
+      )
       : null;
   const welcomeNotice = isAr
     ? enterpriseProfile?.welcomeNoticeAr
@@ -922,7 +922,7 @@ export function LoginView({
                     value={recoveryCompanyName}
                     onChange={(e) => setRecoveryCompanyName(e.target.value)}
                     required
-                    placeholder={isAr ? "مثال: مؤسسة القات للإنتاج الزراعي" : "e.g. UAS Enterprise Co"}
+                    placeholder={isAr ? "مثال: شركة التوريدات وتجارة الجملة والتجزئة" : "e.g. UAS Enterprise Co"}
                     className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-900/50 px-3 py-2 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
                   />
                 </div>

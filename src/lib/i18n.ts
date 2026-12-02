@@ -1,12 +1,13 @@
 import type { LanguageCode } from "@/types/uas";
+import { isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
 
 export const i18n = {
   ar: {
-    appSubtitle: "إدارة المشاريع، القطفات، المصروفات التشغيلية، أجور العمال، والمبيعات",
+    appSubtitle: "إدارة التجارة والمشاريع، المستودعات والدفعات، المصروفات التشغيلية، والمبيعات",
     activeProjectLbl: "المشروع:",
-    activeHarvestLbl: "القطفة/المرشة:",
+    activeHarvestLbl: "الدفعة/الفترة:",
     allProjects: "جميع المشاريع (الكل)",
-    allHarvests: "كل القطفات/المرشات",
+    allHarvests: "كافة الدفعات / الفترات",
     switchUserBtn: "تبديل / خروج",
     onlineBadge: "🟢 متصل (Online)",
     offlineBadge: "🟠 وضع ميداني بدون إنترنت (Offline PWA)",
@@ -18,19 +19,19 @@ export const i18n = {
     navLedger: "دفتر اليومية العام",
     navProcurement: "المشتريات والموردون",
     navReports: "القوائم المالية والموازنة",
-    navProjects: "المشاريع والقطفات",
+    navProjects: "المشاريع والفروع والدورات",
     navExpenses: "المصروفات التشغيلية",
     navWorkers: "أجور وحسابات العمال",
     navSales: "المبيعات والإيرادات",
     navCustomers: "فواتير وكشف العملاء",
     navTreasury: "الصندوق والبنوك والدفعات",
-    navInventory: "المخزون وفرز العلاقيات",
-    navAudit: "الرقابة وإغلاق القطفات",
+    navInventory: "المخزون والمستودعات والأصناف",
+    navAudit: "الرقابة وإقفال الفترات",
     navMobile: "تطبيق الجوال (APK / iOS)",
     navSystem: "لوحة تحكم النظام",
     navPrompt: "أمر وكيل البرمجة (Agent Prompt)",
     grpDashboard: "لوحة المشاريع والملخصات",
-    grpProjects: "المشاريع والقطفات",
+    grpProjects: "المشاريع والفروع والدورات",
     grpCommercial: "التجارة وسلسلة الإمداد",
     grpOperations: "العمليات الميدانية والعمالة",
     grpAccounting: "المحاسبة والخزينة",
@@ -38,7 +39,7 @@ export const i18n = {
     grpSystem: "إدارة النظام والهوية",
     subProcurement: "المشتريات والموردون",
     subSalesCustomers: "المبيعات والعملاء",
-    subInventory: "المخزون وفرز المحصول",
+    subInventory: "المخزون والمستودعات والأصناف",
     subExpenses: "المصروفات التشغيلية",
     subWorkers: "العمال والأجور اليومية",
     subCoa: "شجرة الحسابات (5-Tier)",
@@ -53,7 +54,7 @@ export const i18n = {
     quickSearchPlaceholder: "بحث سريع (Ctrl+K): سند، قيد، عميل، مورد، حساب، صفحة...",
     dashTitle: "ملخصات شاملة جميع المشاريع والربح والخسارة",
     dashSubtitle:
-      "إحصائيات فورية وفرز وتصدير إلى إكسل (Excel) و بي دي إف (PDF) لجميع المشاريع والقطفات",
+      "إحصائيات فورية وتصفية وتصدير إلى إكسل (Excel) و بي دي إف (PDF) لجميع المشاريع والفروع والدورات",
     btnExportExcel: "تصدير النظام إلى Excel (.xlsx)",
     btnExportPDF: "تصدير تقرير PDF / طباعة",
     kpiProjectValue: "إجمالي قيمة المشاريع",
@@ -66,7 +67,7 @@ export const i18n = {
       "منصة التقارير والفرز الموحدة (حسب متطلبات ورقة Projects Dashboard & Summary)",
     chartProjectTitle: "مقارنة المبيعات والمصروفات وصافي الربح لكل مشروع",
     chartExpenseTitle: "توزيع التكاليف والمصروفات التشغيلية والأجور",
-    projSummaryTableTitle: "جدول ملخص المشاريع والقطفات والربح والخسارة",
+    projSummaryTableTitle: "جدول ملخص المشاريع والفروع والربح والخسارة",
     addProjectTitle: "إضافة مشروع جديد (رئيسي / فرعي)",
     mNavHome: "الرئيسية",
     mNavSales: "المبيعات",
@@ -78,11 +79,11 @@ export const i18n = {
   },
   en: {
     appSubtitle:
-      "Projects, Harvest Cycles, Operating Expenses, Worker Payroll, Sales & Treasury",
+      "Commercial Trading, Warehouses, Batches, Operating Expenses, Payroll, Sales & Treasury",
     activeProjectLbl: "Project:",
-    activeHarvestLbl: "Harvest/Spray:",
+    activeHarvestLbl: "Batch/Period:",
     allProjects: "All Projects",
-    allHarvests: "All Harvests",
+    allHarvests: "All Batches / Periods",
     switchUserBtn: "Switch / Logout",
     onlineBadge: "🟢 Online",
     offlineBadge: "🟠 Offline Field PWA",
@@ -94,19 +95,19 @@ export const i18n = {
     navLedger: "General Ledger",
     navProcurement: "Procurement & Vendors",
     navReports: "Financial Statements",
-    navProjects: "Projects & Harvests",
+    navProjects: "Projects, Branches & Cycles",
     navExpenses: "Operating Expenses",
     navWorkers: "Worker Wages & Accounts",
     navSales: "Sales & Revenues",
     navCustomers: "Customer Invoices & Statements",
     navTreasury: "Treasury, Banks & Installments",
-    navInventory: "Inventory & Bundle Grading",
+    navInventory: "Inventory, Warehouses & Items",
     navAudit: "Period Lock & Audit Log",
     navMobile: "Mobile App (APK / iOS)",
     navSystem: "System Control Panel",
     navPrompt: "Coding Agent Prompt",
     grpDashboard: "Projects Dashboard",
-    grpProjects: "Projects & Harvests",
+    grpProjects: "Projects, Branches & Cycles",
     grpCommercial: "Commerce & Supply Chain",
     grpOperations: "Field Ops & Payroll",
     grpAccounting: "Accounting & Treasury",
@@ -114,7 +115,7 @@ export const i18n = {
     grpSystem: "System & Identity",
     subProcurement: "Procurement & Vendors",
     subSalesCustomers: "Sales & Customers",
-    subInventory: "Inventory & Grading",
+    subInventory: "Inventory & Warehouses",
     subExpenses: "Operating Expenses",
     subWorkers: "Workers & Daily Wages",
     subCoa: "Chart of Accounts (5-Tier)",
@@ -129,7 +130,7 @@ export const i18n = {
     quickSearchPlaceholder: "Quick Search (Ctrl+K): voucher, account, vendor, client, module...",
     dashTitle: "Comprehensive Multi-Project Summary & Profit/Loss",
     dashSubtitle:
-      "Real-time metrics, filtering, and Excel (.xlsx) & PDF export across all projects and harvests",
+      "Real-time metrics, filtering, and Excel (.xlsx) & PDF export across all projects, branches, and cycles",
     btnExportExcel: "Export Workbook to Excel (.xlsx)",
     btnExportPDF: "Export PDF / Print Report",
     kpiProjectValue: "Total Projects Value",
@@ -142,7 +143,7 @@ export const i18n = {
       "Unified Reports & Filtering Hub (Projects Dashboard & Summary)",
     chartProjectTitle: "Sales vs. Expenses vs. Net Profit by Project",
     chartExpenseTitle: "Operating Expenses & Labor Cost Breakdown",
-    projSummaryTableTitle: "Projects, Harvests & Profit/Loss Summary Table",
+    projSummaryTableTitle: "Projects, Branches & Profit/Loss Summary Table",
     addProjectTitle: "Add New Project (Main / Sub)",
     mNavHome: "Home",
     mNavSales: "Sales",
@@ -154,9 +155,39 @@ export const i18n = {
   },
 } as const;
 
-export type I18nDict = typeof i18n.ar;
+export type I18nDict = { [K in keyof typeof i18n.ar]: string };
 
-export function getDict(lang: LanguageCode) {
-  return i18n[lang] || i18n.ar;
+export function getDict(lang: LanguageCode, sector: TradingSectorMode = "COMMERCIAL"): I18nDict {
+  const base = (i18n[lang] || i18n.ar) as I18nDict;
+  if (!isHarvestSector(sector)) {
+    return base;
+  }
+  if (lang === "en") {
+    return {
+      ...base,
+      appSubtitle: "Projects, Harvest Cycles, Operating Expenses, Worker Payroll, Sales & Treasury",
+      activeHarvestLbl: "Harvest/Spray:",
+      allHarvests: "All Harvests",
+      navProjects: "Projects & Harvests",
+      navInventory: "Inventory & Bundle Grading",
+      grpProjects: "Projects & Harvests",
+      subInventory: "Inventory & Grading",
+      dashSubtitle: "Real-time metrics, filtering, and Excel (.xlsx) & PDF export across all projects and harvests",
+      projSummaryTableTitle: "Projects, Harvests & Profit/Loss Summary Table",
+    };
+  }
+  return {
+    ...base,
+    appSubtitle: "إدارة المشاريع، القطفات، المصروفات التشغيلية، أجور العمال، والمبيعات",
+    activeHarvestLbl: "القطفة/المرشة:",
+    allHarvests: "كل القطفات/المرشات",
+    navProjects: "المشاريع والقطفات",
+    navInventory: "المخزون وفرز العلاقيات",
+    navAudit: "الرقابة وإغلاق القطفات",
+    grpProjects: "المشاريع والقطفات",
+    subInventory: "المخزون وفرز المحصول",
+    dashSubtitle: "إحصائيات فورية وفرز وتصدير إلى إكسل (Excel) و بي دي إف (PDF) لجميع المشاريع والقطفات",
+    projSummaryTableTitle: "جدول ملخص المشاريع والقطفات والربح والخسارة",
+  };
 }
 

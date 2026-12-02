@@ -3,10 +3,12 @@
 import { BarChart3, Home, Landmark, LogOut, Menu, Plus, ShoppingBag, X } from "lucide-react";
 import { getDict } from "@/lib/i18n";
 import { canAccessModule, isReadOnly } from "@/lib/permissions";
+import { isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
 import type { LanguageCode, TabId, UasUser } from "@/types/uas";
 
 interface MobileBottomNavProps {
   activeTab: TabId;
+  activeTradingSector?: TradingSectorMode;
   lang: LanguageCode;
   quickSheetOpen: boolean;
   currentUser: UasUser;
@@ -21,6 +23,7 @@ interface MobileBottomNavProps {
 
 export function MobileBottomNav({
   activeTab,
+  activeTradingSector = "COMMERCIAL",
   lang,
   quickSheetOpen,
   currentUser,
@@ -32,8 +35,9 @@ export function MobileBottomNav({
   onOpenMobileSidebar,
   onLogout,
 }: MobileBottomNavProps) {
-  const dict = getDict(lang);
+  const dict = getDict(lang, activeTradingSector);
   const isAr = lang === "ar";
+  const isHarvest = isHarvestSector(activeTradingSector);
   const readOnly = isReadOnly(currentUser);
 
   const isCommercial = ["commercial", "procurement", "sales", "customers", "inventory"].includes(activeTab);
@@ -91,7 +95,15 @@ export function MobileBottomNav({
                 >
                   <div className="text-lg">💰</div>
                   <div className="font-extrabold">{isAr ? "عملية بيع جديدة" : "New Sale"}</div>
-                  <div className="text-[10px] text-slate-500">{isAr ? "علاقيات + سند قبض" : "Bundles + Receipt"}</div>
+                  <div className="text-[10px] text-slate-500">
+                    {isHarvest
+                      ? isAr
+                        ? "علاقيات + سند قبض"
+                        : "Bundles + Receipt"
+                      : isAr
+                        ? "فاتورة بيع + سند قبض"
+                        : "Sale + Receipt"}
+                  </div>
                 </button>
               )}
               {canAccessModule(currentUser, "treasury") && (

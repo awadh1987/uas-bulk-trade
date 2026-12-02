@@ -1,5 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import { normalizeSectorMode, type SectorMode } from "@/lib/clientPortal/portalPolicy";
+import { getSectorUnitOptions } from "@/lib/sectorTerminology";
+
+export { getSectorUnitOptions };
 
 export interface PickupOptionConfig {
   code: string;
@@ -97,11 +100,11 @@ export const DEFAULT_TENANT_FORM_CONFIG: TenantFormConfig = {
     { code: "OTHER", labelAr: "أخرى", labelEn: "Other", type: "OTHER" },
   ],
   unitOptions: [
-    { code: "QAT_BUNCH", labelAr: "علاقية قات", labelEn: "Qat Bunch" },
-    { code: "PIECE", labelAr: "حبة", labelEn: "Piece" },
-    { code: "BAG", labelAr: "كيس", labelEn: "Bag" },
     { code: "CARTON", labelAr: "كرتون", labelEn: "Carton" },
+    { code: "BAG", labelAr: "كيس", labelEn: "Bag" },
+    { code: "PIECE", labelAr: "حبة", labelEn: "Piece" },
     { code: "KG", labelAr: "كجم", labelEn: "Kg" },
+    { code: "QAT_BUNCH", labelAr: "علاقية قات", labelEn: "Qat Bunch" },
     { code: "OTHER", labelAr: "أخرى", labelEn: "Other" },
   ],
   clientTypes: [
@@ -165,10 +168,18 @@ function sanitizeUnitOptions(input: unknown): PortalUnitOption[] {
     });
   }
   if (!clean.some((u) => u.code === "QAT_BUNCH" || u.labelAr.includes("علاقية قات"))) {
-    clean.unshift({ code: "QAT_BUNCH", labelAr: "علاقية قات", labelEn: "Qat Bunch" });
+    clean.push({ code: "QAT_BUNCH", labelAr: "علاقية قات", labelEn: "Qat Bunch" });
   }
   if (!clean.some((u) => u.code === "OTHER")) {
     clean.push({ code: "OTHER", labelAr: "أخرى", labelEn: "Other" });
+  } else {
+    // Keep OTHER at the end when appending QAT_BUNCH
+    const otherIdx = clean.findIndex((u) => u.code === "OTHER");
+    const qatIdx = clean.findIndex((u) => u.code === "QAT_BUNCH");
+    if (otherIdx >= 0 && qatIdx > otherIdx) {
+      const [otherOpt] = clean.splice(otherIdx, 1);
+      clean.push(otherOpt);
+    }
   }
   return clean;
 }

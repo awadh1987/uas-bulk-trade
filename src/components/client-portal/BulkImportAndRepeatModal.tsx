@@ -32,6 +32,7 @@ interface BulkItemImportModalProps {
   open: boolean;
   onClose: () => void;
   tenantSlug: string;
+  sector?: "HARVEST" | "COMMERCIAL";
   boardItems: ClientCatalogBoardItemView[];
   catalogItems: CatalogItemMatchSource[];
   formConfig: TenantFormConfig | null;
@@ -42,6 +43,7 @@ export function BulkItemImportModal({
   open,
   onClose,
   tenantSlug,
+  sector = "COMMERCIAL",
   boardItems,
   catalogItems,
   formConfig,
@@ -88,7 +90,7 @@ export function BulkItemImportModal({
   }
 
   function handleDownloadTemplate() {
-    const wb = buildBulkImportTemplateWorkbook();
+    const wb = buildBulkImportTemplateWorkbook(sector);
     const filename = buildTenantExportFilename({
       tenantSlug,
       module: "BulkOrderTemplate",
@@ -156,7 +158,7 @@ export function BulkItemImportModal({
             </button>
             <button
               type="button"
-              onClick={() => handleParseText(generateBulkImportSampleText())}
+              onClick={() => handleParseText(generateBulkImportSampleText(sector))}
               className="px-3 py-1.5 rounded-xl border border-emerald-500 text-emerald-700 dark:text-emerald-300 font-bold inline-flex items-center gap-1"
             >
               <Sparkles className="w-3.5 h-3.5" />
@@ -185,7 +187,11 @@ export function BulkItemImportModal({
             data-testid="portal-bulk-import-textarea"
             value={rawText}
             onChange={(e) => handleParseText(e.target.value)}
-            placeholder={`مثال:\nقات صوطي درجة أولى, 5, علاقية قات, 4500\nقات نهمي, 3, كيس, 12000, فرز خاص`}
+            placeholder={
+              sector === "HARVEST"
+                ? `مثال:\nقات صوطي درجة أولى, 5, علاقية قات, 4500\nقات نهمي, 3, كيس, 12000, فرز خاص`
+                : `مثال:\nأرز بسمتي درجة أولى 40 كجم, 10, كيس, 18500\nزيت طبخ عبوة 1.8 لتر, 5, كرتون, 14000, تسليم مستودع`
+            }
             className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900 p-3 font-mono text-xs"
           />
         </div>

@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import type { UasAuditLog, UasProject } from "@/types/uas";
 import { EmptyState } from "@/components/EmptyState";
+import { type TradingSectorMode } from "@/lib/sectorTerminology";
 import { formatIsoToDmy } from "@/lib/uiFormatters";
 
 function createIdempotencyKey(prefix: string): string {
@@ -68,6 +69,7 @@ interface AuditTabProps {
   projects: UasProject[];
   lockedPeriods: Record<string, boolean>;
   auditLogs: UasAuditLog[];
+  sector?: TradingSectorMode;
   readOnly?: boolean;
   canLock?: boolean;
   canPost?: boolean;

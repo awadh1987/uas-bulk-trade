@@ -38,6 +38,7 @@ import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
 import { UasDateInput } from "@/components/UasDateInput";
 import { formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { filterOutSyntheticTestRecords, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
+import { isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
 
 interface VendorItem {
   id: string;
@@ -123,6 +124,7 @@ interface ProcurementTabProps {
   projects: UasProject[];
   treasuryAccounts: UasTreasuryAccount[];
   currentUser: UasUser;
+  sector?: TradingSectorMode;
   selectedProjectId: string;
   selectedSubProjectId?: string;
   readOnly?: boolean;
@@ -138,6 +140,7 @@ export function ProcurementTab({
   projects,
   treasuryAccounts,
   currentUser,
+  sector = "COMMERCIAL",
   selectedProjectId,
   selectedSubProjectId = "ALL",
   readOnly = false,
@@ -148,6 +151,7 @@ export function ProcurementTab({
   onRefreshState,
   onToast,
 }: ProcurementTabProps) {
+  const isHarvest = isHarvestSector(sector);
   const [subTab, setSubTab] = useState<"pos" | "bills" | "payments" | "vendors">("pos");
   const [drawerKind, setDrawerKind] = useState<null | "po" | "bill" | "payment" | "vendor">(null);
   const [vendors, setVendors] = useState<VendorItem[]>([]);
@@ -1504,16 +1508,18 @@ export function ProcurementTab({
                 value={poUnit}
                 onChange={setPoUnit}
                 options={[
+                  "كرتون",
                   "كيس",
                   "حبة",
+                  "طرد",
                   "كجم",
                   "لتر",
                   "طن",
                   "درزن",
-                  "علاقية",
                   "صندوق",
                   "متر",
                   "برميل",
+                  ...(isHarvest ? ["علاقية"] : []),
                 ]}
                 otherOptionLabel="وحدة مخصصة"
                 customPlaceholder="أدخل وحدة القياس..."

@@ -8,6 +8,7 @@ import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
 import { UasDateInput } from "@/components/UasDateInput";
 import { computeOperatingExpenseTotal, fmtNum } from "@/lib/formulas";
 import { formatIsoToDmy, formatRefreshTimestamp } from "@/lib/uiFormatters";
+import { getSectorTerms, isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
 import type { UasOperatingExpense, UasProject } from "@/types/uas";
 import {
   AccountingDirectionSelector,
@@ -33,6 +34,7 @@ type ExpensePayload = {
 interface ExpensesTabProps {
   projects: UasProject[];
   expenses: UasOperatingExpense[];
+  sector?: TradingSectorMode;
   readOnly?: boolean;
   canEditRecords?: boolean;
   canEditDate?: boolean;
@@ -77,6 +79,7 @@ const CATEGORY_META: Record<
 export function ExpensesTab({
   projects,
   expenses,
+  sector = "COMMERCIAL",
   readOnly = false,
   canEditRecords = false,
   canEditDate = false,
@@ -86,11 +89,13 @@ export function ExpensesTab({
   onRefreshState,
   onToast,
 }: ExpensesTabProps) {
+  const isHarvest = isHarvestSector(sector);
+  const terms = getSectorTerms(sector, "ar");
   const [refreshing, setRefreshing] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
   const [projectId, setProjectId] = useState(projects[0]?.id || "");
   const activeProj = projects.find((p) => p.id === projectId) || projects[0];
-  const [harvest, setHarvest] = useState(activeProj?.harvests[0] || "القطفة الأولى");
+  const [harvest, setHarvest] = useState(activeProj?.harvests[0] || terms.defaultCycleName);
   const [subProjectId, setSubProjectId] = useState<string>("");
   const [category, setCategory] = useState("وقود/محروقات");
   const [subType, setSubType] = useState("");
@@ -120,7 +125,7 @@ export function ExpensesTab({
     const defProj = projects[0];
     setProjectId(defProj?.id || "");
     setSubProjectId("");
-    setHarvest(defProj?.harvests[0] || "القطفة الأولى");
+    setHarvest(defProj?.harvests[0] || terms.defaultCycleName);
     setCategory("وقود/محروقات");
     setSubType("");
     setExpenseAccountId(undefined);
@@ -154,7 +159,7 @@ export function ExpensesTab({
     e.preventDefault();
     const pid = activeProj?.id || projectId;
     const harv =
-      activeProj?.harvests.includes(harvest) ? harvest : activeProj?.harvests[0] || "القطفة الأولى";
+      activeProj?.harvests.includes(harvest) ? harvest : activeProj?.harvests[0] || terms.defaultCycleName;
     const payload: ExpensePayload = {
       projectId: pid,
       subProjectId: subProjectId || undefined,
@@ -231,13 +236,13 @@ export function ExpensesTab({
             </select>
           </div>
           <div>
-            <label className="block font-semibold mb-1">القطفة / المرشة</label>
+            <label className="block font-semibold mb-1">{terms.cycleLabel}</label>
             <SelectWithOther
               value={harvest}
               onChange={setHarvest}
               options={activeProj?.harvests || []}
-              otherOptionLabel="قطفة / مرشة مخصصة"
-              customPlaceholder="أدخل اسم القطفة أو المرشة المخصصة..."
+              otherOptionLabel={terms.customCycleOption}
+              customPlaceholder={terms.customCyclePlaceholder}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
             />
           </div>
@@ -424,13 +429,17 @@ export function ExpensesTab({
         {visibleExpenses.length === 0 ? (
           <EmptyState
             title="لا توجد مصروفات تشغيلية مسجلة"
-            description="اضغط على (إضافة مصروف) لتسجيل المصروفات الميدانية وربطها بالمشروع والقطفة."
+            description={
+              isHarvest
+                ? "اضغط على (إضافة مصروف) لتسجيل المصروفات الميدانية وربطها بالمشروع والقطفة."
+                : "اضغط على (إضافة مصروف) لتسجيل المصروفات التشغيلية وربطها بالمشروع والدفعة."
+            }
           />
         ) : (
           <table className="w-full text-xs text-right border-collapse">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800/90">
-                <th className="p-2.5">المشروع / القطفة</th>
+                <th className="p-2.5">{terms.projectCycleCol}</th>
                 <th className="p-2.5">البند</th>
                 <th className="p-2.5">البيان</th>
                 <th className="p-2.5">الكمية/اللتر</th>

@@ -16,9 +16,9 @@ export interface CostCenterOption {
 const TYPE_LABELS: Record<string, string> = {
   BRANCH: "فرع / Branch",
   PROJECT: "مشروع / Project",
-  FARM: "مزرعة / Farm",
   DEPARTMENT: "قسم / Department",
   FLEET: "أسطول / Fleet",
+  FARM: "مزرعة / Farm",
   OTHER: "أخرى / مخصص (Other)",
 };
 
@@ -65,7 +65,13 @@ export function CostCenterSelector({
   }, []);
 
   useEffect(() => {
-    void load();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void load();
+    });
+    return () => {
+      active = false;
+    };
   }, [load]);
 
   async function createCustom() {

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { fmtNum, formatCurrencyVal, type CurrencyCode } from "@/lib/formulas";
 import { getDict } from "@/lib/i18n";
+import { getSectorTerms, type TradingSectorMode } from "@/lib/sectorTerminology";
 import {
   printUasDocument,
   resolveLetterheadFromProfile,
@@ -15,6 +16,7 @@ import { QrVerificationBlock } from "./QrVerificationBlock";
 interface VoucherModalProps {
   voucher: VoucherModalPayload | null;
   lang: LanguageCode;
+  sector?: TradingSectorMode;
   currency: CurrencyCode;
   exchangeRates: Record<string, number>;
   logoText: string;
@@ -26,6 +28,7 @@ interface VoucherModalProps {
 export function VoucherModal({
   voucher,
   lang,
+  sector = "COMMERCIAL",
   currency,
   exchangeRates,
   logoText,
@@ -58,7 +61,8 @@ export function VoucherModal({
   }, [voucher, onClose]);
 
   if (!voucher || !mounted) return null;
-  const dict = getDict(lang);
+  const dict = getDict(lang, sector);
+  const terms = getSectorTerms(sector, lang);
 
   return createPortal(
     <div
@@ -114,7 +118,7 @@ export function VoucherModal({
               <strong>رقم الهاتف / التاريخ:</strong> {voucher.phone} — {voucher.date}
             </div>
             <div>
-              <strong>المشروع / القطفة:</strong> {voucher.projectHarvest}
+              <strong>{terms.projectCycleCol}:</strong> {voucher.projectHarvest}
             </div>
             <div>
               <strong>{voucher.detailLineLabel}:</strong> {voucher.detailLineValue}
@@ -132,7 +136,7 @@ export function VoucherModal({
           </div>
 
           {(voucher.kind === "installment" || voucher.kind === "vendor_payment") &&
-          voucher.singleAmountYER !== undefined ? (
+            voucher.singleAmountYER !== undefined ? (
             <div className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/50 text-center">
               <div className="text-xs text-emerald-700">قيمة السند ({voucher.voucherNo})</div>
               <div className="text-lg font-extrabold text-emerald-700">
@@ -199,7 +203,7 @@ export function VoucherModal({
                 metadata: [
                   { labelAr: voucher.partyLabel, value: voucher.partyName },
                   { labelAr: "الهاتف", labelEn: "Phone", value: voucher.phone || "—" },
-                  { labelAr: "المشروع / القطفة", labelEn: "Project", value: voucher.projectHarvest },
+                  { labelAr: terms.projectCycleCol, labelEn: "Project", value: voucher.projectHarvest },
                   { labelAr: voucher.detailLineLabel, value: voucher.detailLineValue },
                   ...(voucher.treasuryName
                     ? [{ labelAr: "الخزينة / البنك", labelEn: "Treasury", value: voucher.treasuryName }]
@@ -207,35 +211,35 @@ export function VoucherModal({
                 ],
                 summaryCards:
                   (voucher.kind === "installment" || voucher.kind === "vendor_payment") &&
-                  voucher.singleAmountYER !== undefined
+                    voucher.singleAmountYER !== undefined
                     ? [
-                        {
-                          labelAr: `قيمة السند (${voucher.voucherNo})`,
-                          labelEn: "Voucher Amount",
-                          value: formatCurrencyVal(voucher.singleAmountYER, currency, exchangeRates),
-                          tone: "emerald",
-                        },
-                      ]
+                      {
+                        labelAr: `قيمة السند (${voucher.voucherNo})`,
+                        labelEn: "Voucher Amount",
+                        value: formatCurrencyVal(voucher.singleAmountYER, currency, exchangeRates),
+                        tone: "emerald",
+                      },
+                    ]
                     : [
-                        {
-                          labelAr: voucher.kind === "worker" ? "إجمالي الأجر المستحق" : "الإجمالي الكلي",
-                          labelEn: "Total",
-                          value: `${fmtNum(voucher.totalAmount)} YER`,
-                          tone: "neutral",
-                        },
-                        {
-                          labelAr: voucher.kind === "worker" ? "المسلم للعامل (دائن)" : "مقبوض دائن",
-                          labelEn: "Credit",
-                          value: `${fmtNum(voucher.creditAmount)} YER`,
-                          tone: "emerald",
-                        },
-                        {
-                          labelAr: voucher.kind === "worker" ? "المتبقي للعامل (مدين)" : "متبقي مدين",
-                          labelEn: "Debit",
-                          value: `${fmtNum(voucher.debitAmount)} YER`,
-                          tone: "rose",
-                        },
-                      ],
+                      {
+                        labelAr: voucher.kind === "worker" ? "إجمالي الأجر المستحق" : "الإجمالي الكلي",
+                        labelEn: "Total",
+                        value: `${fmtNum(voucher.totalAmount)} YER`,
+                        tone: "neutral",
+                      },
+                      {
+                        labelAr: voucher.kind === "worker" ? "المسلم للعامل (دائن)" : "مقبوض دائن",
+                        labelEn: "Credit",
+                        value: `${fmtNum(voucher.creditAmount)} YER`,
+                        tone: "emerald",
+                      },
+                      {
+                        labelAr: voucher.kind === "worker" ? "المتبقي للعامل (مدين)" : "متبقي مدين",
+                        labelEn: "Debit",
+                        value: `${fmtNum(voucher.debitAmount)} YER`,
+                        tone: "rose",
+                      },
+                    ],
                 notes: voucher.notes,
                 qrHash: voucher.qrPayload,
               })

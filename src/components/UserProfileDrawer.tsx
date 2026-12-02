@@ -50,11 +50,14 @@ import type {
   UasUser,
 } from "@/types/uas";
 
+import { isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
+
 interface UserProfileDrawerProps {
   open: boolean;
   onClose: () => void;
   currentUser: UasUser;
   lang: LanguageCode;
+  activeTradingSector?: TradingSectorMode;
   theme: ThemeName;
   currency: CurrencyCode;
   projects?: UasProject[];
@@ -77,15 +80,21 @@ const AVATAR_COLOR_PALETTE = [
   "#475569", // Slate
 ];
 
-const MODULE_OPTIONS: Array<{ id: TabId; labelAr: string; labelEn: string }> = [
-  { id: "dashboard", labelAr: "لوحة التحكم الرئيسية", labelEn: "Executive Dashboard" },
-  { id: "commercial", labelAr: "المبيعات والمشتريات والعملاء", labelEn: "Commercial & Sales" },
-  { id: "operations", labelAr: "العمليات والمصروفات والعمال", labelEn: "Operations & Farm Expenses" },
-  { id: "finance", labelAr: "المالية والأستاذ العام والخزينة", labelEn: "Finance & General Ledger" },
-  { id: "projects", labelAr: "إدارة المشاريع والقطفات", labelEn: "Projects & Harvest Cycles" },
-  { id: "reports", labelAr: "التقارير والقوائم المالية", labelEn: "Financial Reports & P&L" },
-  { id: "system", labelAr: "إدارة النظام والأمان", labelEn: "System Admin & Security" },
-];
+const buildModuleOptions = (
+  isHarvest: boolean
+): Array<{ id: TabId; labelAr: string; labelEn: string }> => [
+    { id: "dashboard", labelAr: "لوحة التحكم الرئيسية", labelEn: "Executive Dashboard" },
+    { id: "commercial", labelAr: "المبيعات والمشتريات والعملاء", labelEn: "Commercial & Sales" },
+    { id: "operations", labelAr: "العمليات والمصروفات والعمال", labelEn: isHarvest ? "Operations & Farm Expenses" : "Operations & Payroll" },
+    { id: "finance", labelAr: "المالية والأستاذ العام والخزينة", labelEn: "Finance & General Ledger" },
+    {
+      id: "projects",
+      labelAr: isHarvest ? "إدارة المشاريع والقطفات" : "إدارة المشاريع والفروع",
+      labelEn: isHarvest ? "Projects & Harvest Cycles" : "Projects, Branches & Cycles",
+    },
+    { id: "reports", labelAr: "التقارير والقوائم المالية", labelEn: "Financial Reports & P&L" },
+    { id: "system", labelAr: "إدارة النظام والأمان", labelEn: "System Admin & Security" },
+  ];
 
 export function UserProfileDrawer(props: UserProfileDrawerProps) {
   if (!props.open) return null;
@@ -97,6 +106,7 @@ function UserProfileDrawerContent({
   onClose,
   currentUser,
   lang,
+  activeTradingSector = "COMMERCIAL",
   projects = [],
   onUserUpdated,
   onChangeLang,
@@ -106,6 +116,8 @@ function UserProfileDrawerContent({
   onLogout,
 }: UserProfileDrawerProps) {
   const isAr = lang === "ar";
+  const isHarvest = isHarvestSector(activeTradingSector);
+  const moduleOptions = buildModuleOptions(isHarvest);
   const roleMeta = getRoleMeta(currentUser);
   const [activeSubTab, setActiveSubTab] = useState<"profile" | "preferences" | "security" | "access">("profile");
 
@@ -344,7 +356,7 @@ function UserProfileDrawerContent({
   // Group label dictionary
   const GROUP_LABELS: Record<string, { ar: string; en: string }> = {
     public: { ar: "العامة (الرئيسية)", en: "Public" },
-    projects: { ar: "المشاريع والقطفات", en: "Projects" },
+    projects: { ar: isHarvest ? "المشاريع والقطفات" : "المشاريع والفروع", en: "Projects" },
     commercial: { ar: "التجاري (مبيعات ومشتريات)", en: "Commercial" },
     operations: { ar: "العمليات والمصروفات والعمال", en: "Operations" },
     finance: { ar: "المالية والأستاذ العام والخزينة", en: "Finance" },
@@ -360,7 +372,7 @@ function UserProfileDrawerContent({
     { labelAr: "الاعتماد المالي لأوامر الشراء", labelEn: "Financial Approval", active: canApprove(currentUser) },
     { labelAr: "ترحيل قيود اليومية العامة (GL)", labelEn: "Post General Ledger", active: canPostLedger(currentUser) },
     { labelAr: "إدارة الخزائن والحسابات البنكية", labelEn: "Manage Treasury & Banks", active: canManageTreasury(currentUser) },
-    { labelAr: "إقفال وفتح الفترات والقطفات", labelEn: "Lock & Unlock Periods", active: canLockPeriod(currentUser) },
+    { labelAr: isHarvest ? "إقفال وفتح الفترات والقطفات" : "إقفال وفتح الفترات المحاسبية", labelEn: "Lock & Unlock Periods", active: canLockPeriod(currentUser) },
     { labelAr: "إدارة الهوية وبوابة CMS", labelEn: "Manage Landing CMS", active: canManageLandingCms(currentUser) },
     { labelAr: "إدارة المستخدمين والصلاحيات", labelEn: "Manage Users & Security", active: canManageUsers(currentUser) },
   ];
@@ -826,7 +838,7 @@ function UserProfileDrawerContent({
                   onChange={(e) => setPrefDefaultModule(e.target.value)}
                   className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2 text-xs font-bold"
                 >
-                  {MODULE_OPTIONS.map((m) => (
+                  {moduleOptions.map((m) => (
                     <option key={m.id} value={m.id}>
                       {isAr ? m.labelAr : m.labelEn}
                     </option>

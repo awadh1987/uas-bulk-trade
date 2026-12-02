@@ -84,28 +84,28 @@ const PLAN_OPTIONS: {
   metaAr: string;
   metaEn: string;
 }[] = [
-  {
-    id: "enterprise",
-    labelAr: "المؤسسي (Enterprise)",
-    labelEn: "Enterprise",
-    metaAr: "7 مستخدمين · 3 فروع · 10 مقاعد LAN",
-    metaEn: "7 users · 3 branches · 10 LAN seats",
-  },
-  {
-    id: "pro",
-    labelAr: "الاحترافي (Pro)",
-    labelEn: "Pro",
-    metaAr: "5 مستخدمين · فرعان · 7 مقاعد LAN",
-    metaEn: "5 users · 2 branches · 7 LAN seats",
-  },
-  {
-    id: "starter",
-    labelAr: "الأساسي (Starter)",
-    labelEn: "Starter",
-    metaAr: "مستخدمين · فرع واحد · 3 مقاعد LAN",
-    metaEn: "2 users · 1 branch · 3 LAN seats",
-  },
-];
+    {
+      id: "enterprise",
+      labelAr: "المؤسسي (Enterprise)",
+      labelEn: "Enterprise",
+      metaAr: "7 مستخدمين · 3 فروع · 10 مقاعد LAN",
+      metaEn: "7 users · 3 branches · 10 LAN seats",
+    },
+    {
+      id: "pro",
+      labelAr: "الاحترافي (Pro)",
+      labelEn: "Pro",
+      metaAr: "5 مستخدمين · فرعان · 7 مقاعد LAN",
+      metaEn: "5 users · 2 branches · 7 LAN seats",
+    },
+    {
+      id: "starter",
+      labelAr: "الأساسي (Starter)",
+      labelEn: "Starter",
+      metaAr: "مستخدمين · فرع واحد · 3 مقاعد LAN",
+      metaEn: "2 users · 1 branch · 3 LAN seats",
+    },
+  ];
 
 function sanitizeSlugDraft(raw: string): string {
   return raw
@@ -263,7 +263,7 @@ export function SuperadminLicenseGeneratorPanel({
       if (!res.ok || !res.data?.success) {
         setListError(
           res.data?.error ||
-            (isAr ? "تعذر تحميل سجل التراخيص والمنشآت" : "Failed to load issued licenses")
+          (isAr ? "تعذر تحميل سجل التراخيص والمنشآت" : "Failed to load issued licenses")
         );
         return;
       }
@@ -280,7 +280,7 @@ export function SuperadminLicenseGeneratorPanel({
       if (!res.ok || !res.data?.success) {
         setListError(
           res.data?.error ||
-            "تعذر تحميل سجل التراخيص والمنشآت / Failed to load issued licenses"
+          "تعذر تحميل سجل التراخيص والمنشآت / Failed to load issued licenses"
         );
         setLoadingTenants(false);
         return;
@@ -335,9 +335,9 @@ export function SuperadminLicenseGeneratorPanel({
     if (!check.valid) {
       setFormError(
         check.error ||
-          (isAr
-            ? "النطاق الفرعي غير صالح (3 إلى 32 حرفاً إنجليزياً صغيراً أو أرقاماً أو شرطة)"
-            : "Invalid tenant slug")
+        (isAr
+          ? "النطاق الفرعي غير صالح (3 إلى 32 حرفاً إنجليزياً صغيراً أو أرقاماً أو شرطة)"
+          : "Invalid tenant slug")
       );
       return;
     }
@@ -427,7 +427,7 @@ export function SuperadminLicenseGeneratorPanel({
         const errPayload = (await res.json().catch(() => ({}))) as { error?: string };
         notify(
           errPayload.error ||
-            (isAr ? "تعذر تنزيل ملف الترخيص" : "Failed to download license file")
+          (isAr ? "تعذر تنزيل ملف الترخيص" : "Failed to download license file")
         );
         return;
       }
@@ -517,7 +517,7 @@ export function SuperadminLicenseGeneratorPanel({
                 value={companyName}
                 onChange={(e) => handleCompanyChange(e.target.value)}
                 placeholder={
-                  isAr ? "مثال: وكالة الجابري لتجارة القات" : "e.g. Al-Jabri Trading Co."
+                  isAr ? "مثال: شركة الجابري للتجارة والتوريدات" : "e.g. Al-Jabri Trading Co."
                 }
                 className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent ps-9 pe-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
@@ -608,11 +608,10 @@ export function SuperadminLicenseGeneratorPanel({
                   key={opt.id}
                   type="button"
                   onClick={() => setPlan(opt.id)}
-                  className={`min-h-[54px] rounded-xl border p-3 text-start transition flex flex-col justify-center gap-0.5 ${
-                    selected
-                      ? "border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/40 ring-2 ring-emerald-500/30"
-                      : "border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/60"
-                  }`}
+                  className={`min-h-[54px] rounded-xl border p-3 text-start transition flex flex-col justify-center gap-0.5 ${selected
+                    ? "border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/40 ring-2 ring-emerald-500/30"
+                    : "border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/60"
+                    }`}
                 >
                   <div className="font-black text-xs flex items-center justify-between gap-2">
                     <span>{isAr ? opt.labelAr : opt.labelEn}</span>
@@ -983,20 +982,18 @@ export function SuperadminLicenseGeneratorPanel({
                       <td className="py-3 px-3">
                         <div className="flex items-center gap-1.5 text-[10px] font-mono">
                           <span
-                            className={`px-1.5 py-0.5 rounded ${
-                              t.hasUasFile
-                                ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300"
-                                : "bg-slate-100 text-slate-400 dark:bg-slate-800"
-                            }`}
+                            className={`px-1.5 py-0.5 rounded ${t.hasUasFile
+                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300"
+                              : "bg-slate-100 text-slate-400 dark:bg-slate-800"
+                              }`}
                           >
                             .uas
                           </span>
                           <span
-                            className={`px-1.5 py-0.5 rounded ${
-                              t.hasTxtFile
-                                ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300"
-                                : "bg-slate-100 text-slate-400 dark:bg-slate-800"
-                            }`}
+                            className={`px-1.5 py-0.5 rounded ${t.hasTxtFile
+                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300"
+                              : "bg-slate-100 text-slate-400 dark:bg-slate-800"
+                              }`}
                           >
                             .uaskey.txt
                           </span>

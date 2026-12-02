@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import {
   BookOpen,
@@ -18,11 +18,14 @@ import { resolveGroupForTab } from "@/lib/erpNavigation";
 import { canAccessModule } from "@/lib/permissions";
 import type { LanguageCode, TabId, UasBootstrapState, UasUser } from "@/types/uas";
 
+import { isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
+
 interface CommandSearchModalProps {
   open: boolean;
   onClose: () => void;
   state: UasBootstrapState;
   lang: LanguageCode;
+  activeTradingSector?: TradingSectorMode;
   currentUser: UasUser;
   onNavigate: (tab: TabId) => void;
   onSelectProject: (projectId: string) => void;
@@ -53,16 +56,21 @@ interface RemoteVendorItem {
   phone: string;
 }
 
+const searchModalNoopSubscribe = () => () => {};
+
 export function CommandSearchModal({
   open,
   onClose,
   state,
   lang,
+  activeTradingSector = "COMMERCIAL",
   currentUser,
   onNavigate,
   onSelectProject,
 }: CommandSearchModalProps) {
   const isAr = lang === "ar";
+  const isHarvest = isHarvestSector(activeTradingSector);
+  const mounted = useSyncExternalStore(searchModalNoopSubscribe, () => true, () => false);
   const [query, setQuery] = useState("");
   const [coaItems, setCoaItems] = useState<RemoteCoaItem[]>([]);
   const [vendorItems, setVendorItems] = useState<RemoteVendorItem[]>([]);
@@ -105,11 +113,11 @@ export function CommandSearchModal({
 
     const navTargets: Array<{ tab: TabId; titleAr: string; titleEn: string; groupAr: string; groupEn: string }> = [
       { tab: "dashboard", titleAr: "لوحة المشاريع والملخصات", titleEn: "Projects Dashboard & KPIs", groupAr: "الرئيسية", groupEn: "Overview" },
-      { tab: "projects", titleAr: "المشاريع والقطفات والموازنة", titleEn: "Projects, Budgets & Harvests", groupAr: "المشاريع", groupEn: "Projects" },
+      { tab: "projects", titleAr: isHarvest ? "المشاريع والقطفات والموازنة" : "المشاريع والفروع والموازنة", titleEn: isHarvest ? "Projects, Budgets & Harvests" : "Projects, Branches & Budgets", groupAr: "المشاريع", groupEn: "Projects" },
       { tab: "procurement", titleAr: "المشتريات والموردون", titleEn: "Procurement & Vendors", groupAr: "التجارة", groupEn: "Commerce" },
-      { tab: "sales", titleAr: "المبيعات والفواتير", titleEn: "Harvest Sales & Invoices", groupAr: "التجارة", groupEn: "Commerce" },
+      { tab: "sales", titleAr: "المبيعات والفواتير", titleEn: isHarvest ? "Harvest Sales & Invoices" : "Sales & Invoices", groupAr: "التجارة", groupEn: "Commerce" },
       { tab: "customers", titleAr: "كشوفات العملاء", titleEn: "Customer Ledgers", groupAr: "التجارة", groupEn: "Commerce" },
-      { tab: "inventory", titleAr: "المخزون وفرز المحصول", titleEn: "Harvest Inventory & Grading", groupAr: "التجارة", groupEn: "Commerce" },
+      { tab: "inventory", titleAr: isHarvest ? "المخزون وفرز المحصول" : "المخزون والمستودعات والأصناف", titleEn: isHarvest ? "Harvest Inventory & Grading" : "Inventory, Warehouses & Items", groupAr: "التجارة", groupEn: "Commerce" },
       { tab: "expenses", titleAr: "المصروفات التشغيلية", titleEn: "Operating Expenses", groupAr: "العمليات", groupEn: "Operations" },
       { tab: "workers", titleAr: "العمال والأجور اليومية", titleEn: "Workers & Daily Wages", groupAr: "العمليات", groupEn: "Operations" },
       { tab: "coa", titleAr: "شجرة الحسابات (5-Tier COA)", titleEn: "5-Tier Chart of Accounts", groupAr: "المحاسبة", groupEn: "Accounting" },
@@ -123,7 +131,7 @@ export function CommandSearchModal({
 
     for (const nav of navTargets) {
       if (!canAccessModule(currentUser, nav.tab)) continue;
-      const groupDef = resolveGroupForTab(nav.tab);
+      const groupDef = resolveGroupForTab(nav.tab, activeTradingSector);
       const subDef = groupDef.subTabs.find((s) => s.id === nav.tab);
       const namespace = subDef?.subdomain || groupDef.domainPath;
       if (
@@ -263,12 +271,19 @@ export function CommandSearchModal({
     }
 
     return items.slice(0, 18);
-  }, [query, state, currentUser, isAr, vendorItems, coaItems, onNavigate, onSelectProject, onClose]);
-
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  }, [
+    query,
+    state,
+    currentUser,
+    isAr,
+    isHarvest,
+    activeTradingSector,
+    vendorItems,
+    coaItems,
+    onNavigate,
+    onSelectProject,
+    onClose,
+  ]);
 
   if (!open || !mounted) return null;
 

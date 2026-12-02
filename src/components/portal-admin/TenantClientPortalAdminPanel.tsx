@@ -473,7 +473,7 @@ export function TenantClientPortalAdminPanel({
     const addedPayloads = extraLines
       .filter((xl) => !removedLineIds[xl.id] && (lineTitleEdits[xl.id] ?? xl.itemTitle).trim())
       .map((xl) => {
-        const nextUnitCode = lineUnitEdits[xl.id] || xl.unitCode || "QAT_BUNCH";
+        const nextUnitCode = lineUnitEdits[xl.id] || xl.unitCode || "CARTON";
         const nextCustomUnit =
           lineCustomUnitEdits[xl.id] !== undefined
             ? lineCustomUnitEdits[xl.id]
@@ -489,7 +489,7 @@ export function TenantClientPortalAdminPanel({
           unitLabel:
             nextUnitCode === "OTHER"
               ? nextCustomUnit.trim() || "أخرى"
-              : unitOpt?.labelAr || "علاقية قات",
+              : unitOpt?.labelAr || "كرتون",
           customUnitLabel: nextUnitCode === "OTHER" ? nextCustomUnit.trim() : null,
           unitPrice:
             linePriceEdits[xl.id] !== undefined ? Number(linePriceEdits[xl.id]) : Number(xl.unitPrice || 0),
@@ -979,9 +979,9 @@ export function TenantClientPortalAdminPanel({
                                 itemTitle: "",
                                 requestedQty: 1,
                                 confirmedQty: 1,
-                                unitCode: "QAT_BUNCH",
-                                unitLabel: "علاقية قات",
-                                displayUnitLabel: "علاقية قات",
+                                unitCode: (r.sectorType || "").toUpperCase() === "HARVEST" ? "QAT_BUNCH" : "CARTON",
+                                unitLabel: (r.sectorType || "").toUpperCase() === "HARVEST" ? "علاقية قات" : "كرتون",
+                                displayUnitLabel: (r.sectorType || "").toUpperCase() === "HARVEST" ? "علاقية قات" : "كرتون",
                                 unitPrice: 0,
                                 lineTotal: 0,
                                 isNew: true,
@@ -1465,8 +1465,8 @@ export function TenantClientPortalAdminPanel({
                   className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
                 >
                   <option value="ALL">كلا القطاعين</option>
-                  <option value="HARVEST">القطاع الزراعي</option>
                   <option value="COMMERCIAL">القطاع التجاري</option>
+                  <option value="HARVEST">القطاع الزراعي</option>
                 </select>
               </div>
 
@@ -2067,9 +2067,9 @@ export function TenantClientPortalAdminPanel({
               {/* Per-Sector Request Form Customization (Harvest vs Commercial) */}
               <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
                 <div className="font-black text-slate-800 dark:text-slate-100">
-                  تخصيص نماذج القطاعات (القطاع الزراعي / القطاع التجاري)
+                  تخصيص نماذج القطاعات (القطاع التجاري / القطاع الزراعي)
                 </div>
-                {(["HARVEST", "COMMERCIAL"] as const).map((secKey) => {
+                {(["COMMERCIAL", "HARVEST"] as const).map((secKey) => {
                   const secLabel = secKey === "HARVEST" ? "القطاع الزراعي" : "القطاع التجاري";
                   const currentSec = formCfg.sectorForms?.[secKey] || {
                     headingAr: secKey === "HARVEST" ? "طلب بضاعة جديدة" : "طلب تجاري (جملة / تجزئة)",

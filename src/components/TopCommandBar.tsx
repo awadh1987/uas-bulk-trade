@@ -28,6 +28,7 @@ import { getBreadcrumb, resolveGroupForTab } from "@/lib/erpNavigation";
 import type { CurrencyCode } from "@/lib/formulas";
 import { getDict } from "@/lib/i18n";
 import { getRoleMeta, isReadOnly } from "@/lib/permissions";
+import type { TradingSectorMode } from "@/lib/sectorTerminology";
 import type {
   LanguageCode,
   TabId,
@@ -48,6 +49,7 @@ interface TopCommandBarProps {
   mobileSimulatorActive: boolean;
   sidebarCollapsed: boolean;
   activeTab: TabId;
+  activeTradingSector?: TradingSectorMode;
   projects: UasProject[];
   selectedProjectId: string;
   selectedSubProjectId?: string;
@@ -92,6 +94,7 @@ export function TopCommandBar({
   mobileSimulatorActive,
   sidebarCollapsed,
   activeTab,
+  activeTradingSector = "COMMERCIAL",
   projects,
   selectedProjectId,
   selectedSubProjectId = "ALL",
@@ -125,9 +128,9 @@ export function TopCommandBar({
   onLogout,
 }: TopCommandBarProps) {
   const isAr = lang === "ar";
-  const dict = getDict(lang);
-  const breadcrumb = getBreadcrumb(activeTab, lang);
-  const activeGroup = resolveGroupForTab(activeTab);
+  const dict = getDict(lang, activeTradingSector);
+  const breadcrumb = getBreadcrumb(activeTab, lang, activeTradingSector);
+  const activeGroup = resolveGroupForTab(activeTab, activeTradingSector);
   const activeSub = activeGroup.subTabs.find((s) => s.id === activeTab);
   const roleMeta = getRoleMeta(currentUser);
   const readOnly = isReadOnly(currentUser);
@@ -159,8 +162,8 @@ export function TopCommandBar({
         ? activeSub.labelAr
         : activeSub.labelEn
       : isAr
-      ? activeGroup.labelAr
-      : activeGroup.labelEn;
+        ? activeGroup.labelAr
+        : activeGroup.labelEn;
   }, [activeTab, activeSub, activeGroup, isAr]);
 
   useEffect(() => {
@@ -202,9 +205,8 @@ export function TopCommandBar({
           type="button"
           onClick={onOpenMobileSidebar}
           aria-label="Open navigation menu"
-          className={`${
-            mobileSimulatorActive ? "inline-flex" : "inline-flex md:hidden"
-          } p-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition shrink-0`}
+          className={`${mobileSimulatorActive ? "inline-flex" : "inline-flex md:hidden"
+            } p-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition shrink-0`}
         >
           <Menu className="w-4 h-4" />
         </button>
@@ -354,11 +356,10 @@ export function TopCommandBar({
               setUtilitiesOpen((prev) => !prev);
             }}
             title={isAr ? "الأدوات، الحالة، الاعتمادات والمزامنة" : "Workspace Utilities, Status & Sync"}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold transition ${
-              offlineMode || pendingConflictsCount > 0
-                ? "border-amber-400/70 bg-amber-50/80 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300"
-                : "border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/70 hover:border-emerald-500 text-slate-700 dark:text-slate-200"
-            }`}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold transition ${offlineMode || pendingConflictsCount > 0
+              ? "border-amber-400/70 bg-amber-50/80 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300"
+              : "border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/70 hover:border-emerald-500 text-slate-700 dark:text-slate-200"
+              }`}
           >
             {offlineMode ? (
               <WifiOff className="w-3.5 h-3.5 text-amber-600 shrink-0" />
@@ -380,9 +381,8 @@ export function TopCommandBar({
             <div
               data-testid="topbar-utilities-popover"
               role="menu"
-              className={`absolute ${
-                isAr ? "left-0" : "right-0"
-              } mt-2 w-80 max-w-[92vw] rounded-2xl card-surface shadow-2xl border border-slate-200 dark:border-slate-700 p-3 z-50 space-y-3`}
+              className={`absolute ${isAr ? "left-0" : "right-0"
+                } mt-2 w-80 max-w-[92vw] rounded-2xl card-surface shadow-2xl border border-slate-200 dark:border-slate-700 p-3 z-50 space-y-3`}
             >
               {/* Status & Sync Section */}
               <div className="space-y-1.5">
@@ -394,11 +394,10 @@ export function TopCommandBar({
                     type="button"
                     onClick={onToggleOffline}
                     title={transportBadge || (offlineMode ? dict.offlineBadge : dict.onlineBadge)}
-                    className={`flex-1 px-2.5 py-2 text-[11px] font-bold inline-flex items-center justify-center gap-1.5 ${
-                      offlineMode
-                        ? "bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
-                        : "text-emerald-700 dark:text-emerald-300"
-                    }`}
+                    className={`flex-1 px-2.5 py-2 text-[11px] font-bold inline-flex items-center justify-center gap-1.5 ${offlineMode
+                      ? "bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                      : "text-emerald-700 dark:text-emerald-300"
+                      }`}
                   >
                     {offlineMode ? <WifiOff className="w-3.5 h-3.5" /> : <Wifi className="w-3.5 h-3.5" />}
                     <span>
@@ -567,9 +566,8 @@ export function TopCommandBar({
           {profileOpen && (
             <div
               role="menu"
-              className={`absolute ${
-                isAr ? "left-0" : "right-0"
-              } mt-2 w-64 rounded-2xl card-surface shadow-2xl border border-slate-200 dark:border-slate-700 p-2 z-50 space-y-1`}
+              className={`absolute ${isAr ? "left-0" : "right-0"
+                } mt-2 w-64 rounded-2xl card-surface shadow-2xl border border-slate-200 dark:border-slate-700 p-2 z-50 space-y-1`}
             >
               <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800 space-y-1">
                 <div className="text-xs font-black truncate">

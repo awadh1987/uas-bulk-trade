@@ -23,6 +23,7 @@ import {
   type StaffCatalogBoardItemView,
 } from "@/lib/clientPortal/portalTypes";
 import type { TenantFormConfig } from "@/lib/clientPortal/portalConfig";
+import { getSectorUnitOptions, resolveDefaultTradingSector } from "@/lib/sectorTerminology";
 import { filterOutSyntheticTestRecords, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
 import { formatIsoToDmy, formatMoney, formatRefreshTimestamp } from "@/lib/uiFormatters";
 
@@ -67,14 +68,20 @@ export function PortalCatalogBoardAdminSection({
   const [inventoryItemId, setInventoryItemId] = useState("");
   const [sku, setSku] = useState("");
   const [titleAr, setTitleAr] = useState("");
+  const defaultSector = resolveDefaultTradingSector();
+  const isDefaultHarvest = defaultSector === "HARVEST";
   const [gradeChoice, setGradeChoice] = useState<string>("درجة أولى");
   const [customGrade, setCustomGrade] = useState("");
-  const [categoryLabel, setCategoryLabel] = useState("أصناف القات والطازج");
-  const [unitCode, setUnitCode] = useState("QAT_BUNCH");
+  const [categoryLabel, setCategoryLabel] = useState(
+    isDefaultHarvest ? "أصناف القات والطازج" : "بضائع الجملة والتجزئة"
+  );
+  const [unitCode, setUnitCode] = useState(isDefaultHarvest ? "QAT_BUNCH" : "CARTON");
   const [customUnitLabel, setCustomUnitLabel] = useState("");
   const [unitPrice, setUnitPrice] = useState("");
-  const [sectorType, setSectorType] = useState<"HARVEST" | "COMMERCIAL">("HARVEST");
-  const [categoryGroup, setCategoryGroup] = useState("HARVEST");
+  const [sectorType, setSectorType] = useState<"HARVEST" | "COMMERCIAL">(defaultSector);
+  const [categoryGroup, setCategoryGroup] = useState(
+    isDefaultHarvest ? "HARVEST" : "GENERAL_COMMERCIAL"
+  );
   const [saleMode, setSaleMode] = useState<"BOTH" | "BULK" | "PARTIAL">("BOTH");
   const [partialUnitLabel, setPartialUnitLabel] = useState("");
   const [partialUnitPrice, setPartialUnitPrice] = useState("");
@@ -138,12 +145,12 @@ export function PortalCatalogBoardAdminSection({
     setTitleAr("");
     setGradeChoice("درجة أولى");
     setCustomGrade("");
-    setCategoryLabel("أصناف القات والطازج");
-    setUnitCode("QAT_BUNCH");
+    setCategoryLabel(isDefaultHarvest ? "أصناف القات والطازج" : "بضائع الجملة والتجزئة");
+    setUnitCode(isDefaultHarvest ? "QAT_BUNCH" : "CARTON");
     setCustomUnitLabel("");
     setUnitPrice("");
-    setSectorType("HARVEST");
-    setCategoryGroup("HARVEST");
+    setSectorType(defaultSector);
+    setCategoryGroup(isDefaultHarvest ? "HARVEST" : "GENERAL_COMMERCIAL");
     setSaleMode("BOTH");
     setPartialUnitLabel("");
     setPartialUnitPrice("");
@@ -224,7 +231,10 @@ export function PortalCatalogBoardAdminSection({
           gradeLabel: finalGrade,
           categoryLabel,
           unitCode,
-          unitLabel: unitCode === "OTHER" ? customUnitLabel.trim() || "أخرى" : uOpt?.labelAr || "علاقية قات",
+          unitLabel:
+            unitCode === "OTHER"
+              ? customUnitLabel.trim() || "أخرى"
+              : uOpt?.labelAr || (sectorType === "HARVEST" ? "علاقية قات" : "كرتون"),
           customUnitLabel: unitCode === "OTHER" ? customUnitLabel.trim() : null,
           unitPrice: Number(unitPrice || 0),
           sectorType,
@@ -398,7 +408,9 @@ export function PortalCatalogBoardAdminSection({
             />
           </div>
           <div>
-            <label className="block font-bold mb-1">تاريخ القائمة / القطفة (يوم/شهر/سنة)</label>
+            <label className="block font-bold mb-1">
+              {sectorType === "HARVEST" ? "تاريخ القائمة / القطفة (يوم/شهر/سنة)" : "تاريخ القائمة (يوم/شهر/سنة)"}
+            </label>
             <UasDateInput value={batchEffectiveDate} onChange={setBatchEffectiveDate} />
           </div>
           <div>
@@ -510,7 +522,11 @@ export function PortalCatalogBoardAdminSection({
               required
               value={titleAr}
               onChange={(e) => setTitleAr(e.target.value)}
-              placeholder="مثال: قات صوطي قطفة صباحية"
+              placeholder={
+                sectorType === "HARVEST"
+                  ? "مثال: قات صوطي قطفة صباحية"
+                  : "مثال: أرز بسمتي درجة أولى - كيس 40 كجم"
+              }
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 font-bold"
             />
           </div>
@@ -550,7 +566,7 @@ export function PortalCatalogBoardAdminSection({
               onChange={(e) => setUnitCode(e.target.value)}
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
             >
-              {(formConfig?.unitOptions || []).map((u) => (
+              {getSectorUnitOptions(formConfig?.unitOptions || [], sectorType).map((u) => (
                 <option key={u.code} value={u.code}>
                   {u.labelAr}
                 </option>
@@ -625,7 +641,9 @@ export function PortalCatalogBoardAdminSection({
           </div>
 
           <div className="sm:col-span-4">
-            <label className="block font-bold mb-1">تاريخ القائمة / القطفة</label>
+            <label className="block font-bold mb-1">
+              {sectorType === "HARVEST" ? "تاريخ القائمة / القطفة" : "تاريخ القائمة"}
+            </label>
             <UasDateInput value={effectiveDate} onChange={setEffectiveDate} />
           </div>
 
@@ -655,8 +673,8 @@ export function PortalCatalogBoardAdminSection({
               }}
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
             >
-              <option value="HARVEST">القطاع الزراعي</option>
               <option value="COMMERCIAL">القطاع التجاري</option>
+              <option value="HARVEST">القطاع الزراعي</option>
             </select>
           </div>
           <div className="sm:col-span-3">
@@ -666,11 +684,11 @@ export function PortalCatalogBoardAdminSection({
               onChange={(e) => setCategoryGroup(e.target.value)}
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
             >
-              <option value="HARVEST">محصول زراعي وفرز</option>
+              <option value="GENERAL_COMMERCIAL">تجارة عامة جملة وتجزئة</option>
               <option value="FOOD">مواد غذائية (Food)</option>
               <option value="NON_FOOD">بضائع استهلاكية / غير غذائية</option>
               <option value="FUEL">محروقات ووقود (Fuel)</option>
-              <option value="GENERAL_COMMERCIAL">تجارة عامة جملة وتجزئة</option>
+              {sectorType === "HARVEST" && <option value="HARVEST">محصول زراعي وفرز</option>}
             </select>
           </div>
           <div className="sm:col-span-3">

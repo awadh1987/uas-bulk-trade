@@ -4,11 +4,13 @@ import React, { useMemo, useState } from "react";
 import { Search } from "lucide-react";
 import { fmtNum } from "@/lib/formulas";
 import { getDict } from "@/lib/i18n";
+import { getSectorTerms, isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
 import type { LanguageCode, UasProject } from "@/types/uas";
 
 interface ProjectsTabProps {
   projects: UasProject[];
   lang: LanguageCode;
+  sector?: TradingSectorMode;
   onAddProject: (payload: {
     name: string;
     type: string;
@@ -24,11 +26,14 @@ interface ProjectsTabProps {
 export function ProjectsTab({
   projects,
   lang,
+  sector = "COMMERCIAL",
   onAddProject,
   onAddHarvest,
   onToast,
 }: ProjectsTabProps) {
-  const dict = getDict(lang);
+  const isHarvest = isHarvestSector(sector);
+  const terms = getSectorTerms(sector, lang);
+  const dict = getDict(lang, sector);
   const [type, setType] = useState("مشروع رئيسي");
   const [parentProjectId, setParentProjectId] = useState(projects[0]?.id || "");
   const [name, setName] = useState("");
@@ -93,7 +98,11 @@ export function ProjectsTab({
     e.preventDefault();
     const pid = harvestProjId || projects[0]?.id;
     if (!pid || !harvestName.trim()) {
-      onToast("يرجى اختيار المشروع وإدخال اسم القطفة/المرشة");
+      onToast(
+        isHarvest
+          ? "يرجى اختيار المشروع وإدخال اسم القطفة/المرشة"
+          : "يرجى اختيار المشروع وإدخال اسم الدفعة/الدورة"
+      );
       return;
     }
     const ok = await onAddHarvest({ projectId: pid, name: harvestName.trim() });
@@ -155,7 +164,9 @@ export function ProjectsTab({
                 />
               </div>
               <div>
-                <label className="block font-semibold mb-1">عدد القطفات/مرشات</label>
+                <label className="block font-semibold mb-1">
+                  {isHarvest ? "عدد القطفات/مرشات" : "عدد الدورات/الدفعات"}
+                </label>
                 <input
                   value={plannedHarvests}
                   onChange={(e) => setPlannedHarvests(e.target.value)}
@@ -173,7 +184,7 @@ export function ProjectsTab({
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 type="text"
-                placeholder="مثال: بقعة قات الجبري"
+                placeholder={isHarvest ? "مثال: بقعة قات الجبري" : "مثال: فرع تجارة الجملة الرئيسي"}
                 className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
               />
             </div>
@@ -182,12 +193,14 @@ export function ProjectsTab({
             </button>
           </form>
 
-          {/* Add Harvest / Spray */}
+          {/* Add Cycle / Batch */}
           <form
             onSubmit={handleCreateHarvest}
             className="pt-4 border-t border-slate-200 dark:border-slate-700 space-y-3 text-xs"
           >
-            <h4 className="font-extrabold">إضافة قطفة / مرشة جديدة لمشروع</h4>
+            <h4 className="font-extrabold">
+              {isHarvest ? "إضافة قطفة / مرشة جديدة لمشروع" : "إضافة دورة / دفعة تشغيلية جديدة لمشروع"}
+            </h4>
             <div>
               <label className="block font-semibold mb-1">اختر المشروع</label>
               <select
@@ -203,12 +216,14 @@ export function ProjectsTab({
               </select>
             </div>
             <div>
-              <label className="block font-semibold mb-1">اسم القطفة / المرشة</label>
+              <label className="block font-semibold mb-1">
+                {isHarvest ? "اسم القطفة / المرشة" : "اسم الدفعة / الدورة"}
+              </label>
               <input
                 value={harvestName}
                 onChange={(e) => setHarvestName(e.target.value)}
                 type="text"
-                placeholder="مثال: القطفة الرابعة / مرشة وقائية"
+                placeholder={isHarvest ? "مثال: القطفة الرابعة / مرشة وقائية" : "مثال: دفعة الربع الرابع 2026"}
                 className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
               />
             </div>
@@ -216,7 +231,7 @@ export function ProjectsTab({
               type="submit"
               className="w-full py-2 rounded-xl border border-emerald-600 text-emerald-600 font-bold hover:bg-emerald-50"
             >
-              + إضافة قطفة / مرشة
+              {isHarvest ? "+ إضافة قطفة / مرشة" : "+ إضافة دورة / دفعة"}
             </button>
           </form>
         </div>
@@ -225,9 +240,13 @@ export function ProjectsTab({
         <div className="lg:col-span-2 card-surface rounded-2xl p-5 space-y-4 overflow-x-auto">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-sm font-extrabold">قائمة المشاريع والقطفات المسجلة</h3>
+              <h3 className="text-sm font-extrabold">
+                {isHarvest ? "قائمة المشاريع والقطفات المسجلة" : "قائمة المشاريع والفروع والدورات المسجلة"}
+              </h3>
               <p className="text-xs text-slate-500">
-                إدارة وتصفية المشاريع الرئيسية والفرعية ومواسم القطف والرش الميداني
+                {isHarvest
+                  ? "إدارة وتصفية المشاريع الرئيسية والفرعية ومواسم القطف والرش الميداني"
+                  : "إدارة وتصفية المشاريع الرئيسية والفروع والدورات التشغيلية"}
               </p>
             </div>
             <span className="accent-badge text-xs px-2.5 py-1 rounded-lg font-bold">
@@ -235,7 +254,7 @@ export function ProjectsTab({
             </span>
           </div>
 
-          {/* Agricultural Harvest & Sector Filter Bar */}
+          {/* Cycle & Sector Filter Bar */}
           <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 text-xs">
             {/* Filter by Project */}
             <select
@@ -252,17 +271,17 @@ export function ProjectsTab({
               ))}
             </select>
 
-            {/* Filter by Harvest / Spray */}
+            {/* Filter by Cycle */}
             <select
-              aria-label="تصفية بالقطفة أو المرشة"
+              aria-label={isHarvest ? "تصفية بالقطفة أو المرشة" : "تصفية بالدفعة أو الدورة"}
               value={filterHarvest}
               onChange={(e) => setFilterHarvest(e.target.value)}
               className="rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-1.5 font-bold focus:outline-none"
             >
-              <option value="ALL">كل القطافات والمرشات (All Harvests)</option>
+              <option value="ALL">{terms.allCycles}</option>
               {allHarvests.map((h) => (
                 <option key={h} value={h}>
-                  🌿 {h}
+                  {isHarvest ? "🌿" : "📦"} {h}
                 </option>
               ))}
             </select>
@@ -274,7 +293,7 @@ export function ProjectsTab({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="بحث في أسماء المشاريع أو القطفات..."
+                placeholder={isHarvest ? "بحث في أسماء المشاريع أو القطفات..." : "بحث في أسماء المشاريع أو الدورات..."}
                 className="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 ps-8 pe-3 py-1.5 text-xs focus:outline-none"
               />
             </div>

@@ -1,5 +1,6 @@
 import type { ErpGroupId, LanguageCode, TabId, UasUser } from "@/types/uas";
 import { canAccessModule } from "@/lib/permissions";
+import { isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
 
 export interface ErpSubTabDef {
   id: TabId;
@@ -34,10 +35,10 @@ export const ERP_GROUPS: ErpGroupDef[] = [
     id: "projects",
     domainPath: "projects/portfolio",
     defaultTab: "projects",
-    labelAr: "المشاريع والاستحواذ والقطفات",
-    labelEn: "Projects & Acquisitions",
-    descriptionAr: "المشاريع الرئيسية والفرعية وعقود الاستحواذ وإقفال القطفات",
-    descriptionEn: "Main/Sub Projects, Owner Acquisition Cycles & Harvest Locks",
+    labelAr: "المشاريع والفروع والدورات",
+    labelEn: "Projects, Branches & Cycles",
+    descriptionAr: "المشاريع الرئيسية والفروع وعقود الاستحواذ وإقفال الفترات",
+    descriptionEn: "Main/Sub Projects, Branches, Acquisitions & Period Locks",
     subTabs: [],
   },
   {
@@ -57,10 +58,10 @@ export const ERP_GROUPS: ErpGroupDef[] = [
     id: "inventory",
     domainPath: "commercial/inventory",
     defaultTab: "inventory",
-    labelAr: "المخزون وفرز المحصول",
-    labelEn: "Inventory & Harvest Sorting",
-    descriptionAr: "مطابقة مخزون القطفات والفرز والمستودعات وربطه المباشر بقائمة أسعار العملاء",
-    descriptionEn: "Harvest Batch Sorting, Multi-Unit Warehouses & Live Catalog Sync",
+    labelAr: "المخزون والمستودعات والأصناف",
+    labelEn: "Inventory, Warehouses & Items",
+    descriptionAr: "إدارة المستودعات والأصناف ومطابقة الدفعات وربطها المباشر بقائمة أسعار العملاء",
+    descriptionEn: "Multi-Unit Warehouses, Batch Reconciliation & Live Catalog Sync",
     subTabs: [],
   },
   {
@@ -119,17 +120,48 @@ export const ERP_GROUPS: ErpGroupDef[] = [
   },
 ];
 
-export function resolveGroupForTab(tab: TabId): ErpGroupDef {
+export function getErpGroupsForSector(sector: TradingSectorMode = "COMMERCIAL"): ErpGroupDef[] {
+  if (!isHarvestSector(sector)) {
+    return ERP_GROUPS;
+  }
+  return ERP_GROUPS.map((g) => {
+    if (g.id === "projects") {
+      return {
+        ...g,
+        labelAr: "المشاريع والاستحواذ والقطفات",
+        labelEn: "Projects & Harvest Cycles",
+        descriptionAr: "المشاريع الرئيسية والفرعية وعقود الاستحواذ وإقفال القطفات",
+        descriptionEn: "Main/Sub Projects, Owner Acquisition Cycles & Harvest Locks",
+      };
+    }
+    if (g.id === "inventory") {
+      return {
+        ...g,
+        labelAr: "المخزون وفرز المحصول",
+        labelEn: "Inventory & Harvest Sorting",
+        descriptionAr: "مطابقة مخزون القطفات والفرز والمستودعات وربطه المباشر بقائمة أسعار العملاء",
+        descriptionEn: "Harvest Batch Sorting, Multi-Unit Warehouses & Live Catalog Sync",
+      };
+    }
+    return g;
+  });
+}
+
+export function resolveGroupForTab(
+  tab: TabId,
+  sector: TradingSectorMode = "COMMERCIAL"
+): ErpGroupDef {
+  const groups = getErpGroupsForSector(sector);
   if (tab === "customers") {
-    return ERP_GROUPS.find((g) => g.id === "commercial")!;
+    return groups.find((g) => g.id === "commercial")!;
   }
   if (tab === "accounting") {
-    return ERP_GROUPS.find((g) => g.id === "finance")!;
+    return groups.find((g) => g.id === "finance")!;
   }
-  const direct = ERP_GROUPS.find(
+  const direct = groups.find(
     (g) => g.id === tab || g.defaultTab === tab || g.subTabs.some((s) => s.id === tab)
   );
-  return direct || ERP_GROUPS[0];
+  return direct || groups[0];
 }
 
 export function resolveEffectiveTab(tab: TabId, user?: UasUser | null): TabId {
@@ -145,9 +177,13 @@ export function resolveEffectiveTab(tab: TabId, user?: UasUser | null): TabId {
   return tab;
 }
 
-export function getBreadcrumb(tab: TabId, lang: LanguageCode): { groupLabel: string; subLabel?: string } {
+export function getBreadcrumb(
+  tab: TabId,
+  lang: LanguageCode,
+  sector: TradingSectorMode = "COMMERCIAL"
+): { groupLabel: string; subLabel?: string } {
   const isAr = lang === "ar";
-  const group = resolveGroupForTab(tab);
+  const group = resolveGroupForTab(tab, sector);
   const groupLabel = isAr ? group.labelAr : group.labelEn;
   if (tab === "customers") {
     return {

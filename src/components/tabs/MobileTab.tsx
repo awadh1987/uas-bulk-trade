@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Download, RefreshCw } from "lucide-react";
 import { safeFetchJson, getStoredTenantId } from "@/lib/apiClient";
 import { getOfflineQueue, getSyncMeta, type OfflineMutationItem, type OfflineSyncMetaRow } from "@/lib/offlineDb";
+import { isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
 import type { TabId, UasSyncConflict } from "@/types/uas";
 
 interface ApkVersionMeta {
@@ -21,6 +22,7 @@ interface MobileTabProps {
   canInstallPwa: boolean;
   offlineMode: boolean;
   offlineQueueCount: number;
+  sector?: TradingSectorMode;
   onToggleMobileSim: () => void;
   onOpenQuickSheet: () => void;
   onTriggerPwaInstall: () => void;
@@ -33,6 +35,7 @@ export function MobileTab({
   canInstallPwa,
   offlineMode,
   offlineQueueCount,
+  sector = "COMMERCIAL",
   onToggleMobileSim,
   onOpenQuickSheet,
   onTriggerPwaInstall,
@@ -40,6 +43,7 @@ export function MobileTab({
   onSwitchTab,
   onToast,
 }: MobileTabProps) {
+  const isHarvest = isHarvestSector(sector);
   const [queueItems, setQueueItems] = useState<OfflineMutationItem[]>([]);
   const [apkMeta, setApkMeta] = useState<ApkVersionMeta | null>(null);
   const [syncMeta, setSyncMeta] = useState<OfflineSyncMetaRow | null>(null);
@@ -244,7 +248,10 @@ export function MobileTab({
                 ✅ <strong>شريط تنقل سفلي ثابت (Bottom App Bar):</strong> وصول بيد واحدة لأهم 5 أقسام رئيسية.
               </li>
               <li>
-                ✅ <strong>زر الإدخال السريع العائم (+ FAB):</strong> تسجيل عملية بيع أو مصروف وقود أو دفعة عميل في 5 ثوانٍ من المزرعة.
+                ✅ <strong>زر الإدخال السريع العائم (+ FAB):</strong>{" "}
+                {isHarvest
+                  ? "تسجيل عملية بيع أو مصروف وقود أو دفعة عميل في 5 ثوانٍ من المزرعة."
+                  : "تسجيل عملية بيع أو مصروف أو دفعة عميل في 5 ثوانٍ من الميدان أو المستودع."}
               </li>
               <li>
                 ✅ <strong>توافق اللمس والشاشات الصغيرة:</strong> أزرار وحقول مكبرة (44px+) ومحاكي شاشة هاتف ذكي مدمج (412px).

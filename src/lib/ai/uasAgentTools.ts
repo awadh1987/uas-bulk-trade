@@ -80,6 +80,7 @@ export type UasAgentToolName =
 
 export interface UasWorkspaceContext {
   activeTab?: TabId;
+  activeTradingSector?: "HARVEST" | "COMMERCIAL";
   selectedProjectId?: string | null;
   selectedSubProjectId?: string | null;
   selectedHarvest?: string | null;

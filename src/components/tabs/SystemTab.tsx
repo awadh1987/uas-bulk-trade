@@ -81,6 +81,7 @@ import { TenantClientPortalAdminPanel } from "@/components/portal-admin/TenantCl
 import { PhoneContactInput } from "@/components/PhoneContactInput";
 import { isPlatformAdminSurfaceEnabled } from "@/lib/buildTarget";
 import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
+import { isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
 
 const SuperadminLicenseGeneratorPanel =
   process.env.NEXT_PUBLIC_ENABLE_PLATFORM_ADMIN === "0"
@@ -133,57 +134,61 @@ import type {
   FactoryCoaMode,
 } from "@/lib/scopedResetEngine";
 
-const ERP_DOMAINS: { id: ErpGroupId; labelAr: string; labelEn: string; descAr: string }[] = [
-  {
-    id: "public",
-    labelAr: "البوابة العامة والمؤشرات",
-    labelEn: "Public Portal & KPIs",
-    descAr: "لوحة المعلومات العامة وصفحة الترحيب",
-  },
-  {
-    id: "projects",
-    labelAr: "المشاريع والمواسم الزراعية",
-    labelEn: "Projects & Harvests",
-    descAr: "المشاريع والمواسم والقطفات والمشاريع الفرعية",
-  },
-  {
-    id: "commercial",
-    labelAr: "المشتريات والمبيعات والمخزون",
-    labelEn: "Commercial & Supply Chain",
-    descAr: "المشتريات، المبيعات المتعددة، العملاء، والمخازن",
-  },
-  {
-    id: "operations",
-    labelAr: "المصروفات التشغيلية والعمالة",
-    labelEn: "Operations & Labor",
-    descAr: "مصاريف التشغيل والمحروقات وأجور العمالة",
-  },
-  {
-    id: "finance",
-    labelAr: "الخزينة والأستاذ العام والحسابات",
-    labelEn: "Finance & General Ledger",
-    descAr: "الصناديق والبنوك، شجرة الحسابات الستة، والقيود",
-  },
-  {
-    id: "intelligence",
-    labelAr: "التقارير وسجل التدقيق",
-    labelEn: "Intelligence & Audit",
-    descAr: "القوائم المالية التحليلية وسجل التدقيق المؤسسي",
-  },
-  {
-    id: "admin",
-    labelAr: "إدارة النظام والمستخدمين",
-    labelEn: "System Admin & Users",
-    descAr: "إعدادات النظام، الهوية المؤسسية، والتحكم بالصلاحيات",
-  },
-];
+const buildErpDomains = (
+  isHarvest: boolean
+): { id: ErpGroupId; labelAr: string; labelEn: string; descAr: string }[] => [
+    {
+      id: "public",
+      labelAr: "البوابة العامة والمؤشرات",
+      labelEn: "Public Portal & KPIs",
+      descAr: "لوحة المعلومات العامة وصفحة الترحيب",
+    },
+    {
+      id: "projects",
+      labelAr: isHarvest ? "المشاريع والمواسم الزراعية" : "المشاريع والفروع والدورات",
+      labelEn: isHarvest ? "Projects & Harvests" : "Projects, Branches & Cycles",
+      descAr: isHarvest
+        ? "المشاريع والمواسم والقطفات والمشاريع الفرعية"
+        : "المشاريع والفروع والدورات التشغيلية والمشاريع الفرعية",
+    },
+    {
+      id: "commercial",
+      labelAr: "المشتريات والمبيعات والمخزون",
+      labelEn: "Commercial & Supply Chain",
+      descAr: "المشتريات، المبيعات المتعددة، العملاء، والمخازن",
+    },
+    {
+      id: "operations",
+      labelAr: "المصروفات التشغيلية والعمالة",
+      labelEn: "Operations & Labor",
+      descAr: "مصاريف التشغيل والمحروقات وأجور العمالة",
+    },
+    {
+      id: "finance",
+      labelAr: "الخزينة والأستاذ العام والحسابات",
+      labelEn: "Finance & General Ledger",
+      descAr: "الصناديق والبنوك، شجرة الحسابات الستة، والقيود",
+    },
+    {
+      id: "intelligence",
+      labelAr: "التقارير وسجل التدقيق",
+      labelEn: "Intelligence & Audit",
+      descAr: "القوائم المالية التحليلية وسجل التدقيق المؤسسي",
+    },
+    {
+      id: "admin",
+      labelAr: "إدارة النظام والمستخدمين",
+      labelEn: "System Admin & Users",
+      descAr: "إعدادات النظام، الهوية المؤسسية، والتحكم بالصلاحيات",
+    },
+  ];
 
-const ACTION_PERM_DEFINITIONS: {
+const buildActionPermDefinitions = (isHarvest: boolean): {
   key: keyof GranularActionPermissions;
   labelAr: string;
   labelEn: string;
   descAr: string;
-}[] = [
+}[] => [
     {
       key: "canCreate",
       labelAr: "إنشاء القيود والمعاملات",
@@ -222,9 +227,11 @@ const ACTION_PERM_DEFINITIONS: {
     },
     {
       key: "canLockPeriod",
-      labelAr: "إقفال القطفات والدورات",
+      labelAr: isHarvest ? "إقفال القطفات والدورات" : "إقفال الفترات والدورات",
       labelEn: "Lock Periods & Cycles",
-      descAr: "تجميد الفترات المحاسبية وإقفال القطفات",
+      descAr: isHarvest
+        ? "تجميد الفترات المحاسبية وإقفال القطفات"
+        : "تجميد الفترات المحاسبية وإقفال الدورات",
     },
     {
       key: "canManageTreasury",
@@ -298,6 +305,7 @@ interface SystemTabProps {
   settings: UasSystemSettings;
   enterpriseProfile?: UasEnterpriseProfile | null;
   lang: LanguageCode;
+  sector?: TradingSectorMode;
   theme: ThemeName;
   currentUser: UasUser;
   users: UasUser[];
@@ -365,6 +373,7 @@ export function SystemTab({
   settings,
   enterpriseProfile,
   lang,
+  sector = "COMMERCIAL",
   theme,
   currentUser,
   users,
@@ -385,6 +394,9 @@ export function SystemTab({
   onToast,
 }: SystemTabProps) {
   const isAr = lang === "ar";
+  const isHarvest = isHarvestSector(sector);
+  const erpDomains = buildErpDomains(isHarvest);
+  const actionPermDefinitions = buildActionPermDefinitions(isHarvest);
   const isRootPlatformHost =
     typeof window === "undefined" || !extractSubdomainSlugFromHost(window.location.host);
   const platformAdminEnabled = isPlatformAdminSurfaceEnabled();
@@ -3171,7 +3183,7 @@ export function SystemTab({
                   <th className="p-2.5">الإدارة / القسم</th>
                   <th className="p-2.5 text-center">الاعتماد المالي</th>
                   <th className="p-2.5 text-center">الترحيل للـ GL</th>
-                  <th className="p-2.5 text-center">إقفال القطفات</th>
+                  <th className="p-2.5 text-center">{isHarvest ? "إقفال القطفات" : "إقفال الفترات"}</th>
                   <th className="p-2.5 text-center">قراءة فقط</th>
                   <th className="p-2.5">الوحدات المصرح بها</th>
                 </tr>
@@ -4010,7 +4022,7 @@ export function SystemTab({
                     ١. الأقسام والمجالات المصرح بالدخول إليها (Domain Access):
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {ERP_DOMAINS.map((domain) => {
+                    {erpDomains.map((domain) => {
                       const isAllowed = permAllowedGroups.includes(domain.id);
                       return (
                         <label
@@ -4050,7 +4062,7 @@ export function SystemTab({
                     ٢. حقوق العمليات التفصيلية (Granular Action Rights):
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {ACTION_PERM_DEFINITIONS.map((perm) => {
+                    {actionPermDefinitions.map((perm) => {
                       const isChecked = Boolean(permActions[perm.key]);
                       return (
                         <label

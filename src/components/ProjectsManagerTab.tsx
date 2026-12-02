@@ -17,6 +17,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { fmtNum } from "@/lib/formulas";
+import { getSectorTerms, isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
 import type { LanguageCode, UasProject, UasTreasuryAccount, UasUser } from "@/types/uas";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { EmptyState } from "@/components/EmptyState";
@@ -112,6 +113,7 @@ interface ProjectsManagerTabProps {
   treasuryAccounts?: UasTreasuryAccount[];
   currentUser?: UasUser;
   lang: LanguageCode;
+  sector?: TradingSectorMode;
   readOnly?: boolean;
   canLock?: boolean;
   canApprove?: boolean;
@@ -137,6 +139,7 @@ export function ProjectsManagerTab({
   treasuryAccounts = [],
   currentUser,
   lang,
+  sector = "COMMERCIAL",
   readOnly = false,
   canLock = true,
   canApprove = true,
@@ -149,6 +152,8 @@ export function ProjectsManagerTab({
   onToast,
 }: ProjectsManagerTabProps) {
   const isAr = lang === "ar";
+  const isHarvest = isHarvestSector(sector);
+  const terms = getSectorTerms(sector, lang);
   const [apiProjects, setApiProjects] = useState<ApiProjectItem[]>([]);
   const [vendors, setVendors] = useState<OwnerVendorOption[]>([]);
   const [acquisitions, setAcquisitions] = useState<AcquisitionCycleItem[]>([]);
@@ -516,7 +521,7 @@ export function ProjectsManagerTab({
     e.preventDefault();
     const pid = harvestProjId || projects[0]?.id;
     if (!pid || !harvestName.trim()) {
-      onToast("يرجى اختيار المشروع وإدخال اسم القطفة");
+      onToast(isHarvest ? "يرجى اختيار المشروع وإدخال اسم القطفة" : "يرجى اختيار المشروع وإدخال اسم الدفعة أو الدورة");
       return;
     }
     const ok = await onAddHarvest({ projectId: pid, name: harvestName.trim() });
@@ -533,8 +538,8 @@ export function ProjectsManagerTab({
     setAcqProjectId(defaultProj?.id || "");
     setAcqVendorId(
       (defaultProj && "vendorId" in defaultProj ? defaultProj.vendorId : "") ||
-        vendors[0]?.id ||
-        ""
+      vendors[0]?.id ||
+      ""
     );
     setAcqTitle("");
     setAcqStartDate("2026-11-01");
@@ -575,31 +580,31 @@ export function ProjectsManagerTab({
       body: JSON.stringify(
         isEdit
           ? {
-              id: editingAcqId,
-              cycleTitle: acqTitle.trim(),
-              startDate: acqStartDate,
-              endDate: acqEndDate,
-              contractAmount: Number(acqAmount) || 0,
-              currency: acqCurrency,
-              status: acqStatus,
-              notes: acqNotes.trim() || null,
-              actor,
-            }
+            id: editingAcqId,
+            cycleTitle: acqTitle.trim(),
+            startDate: acqStartDate,
+            endDate: acqEndDate,
+            contractAmount: Number(acqAmount) || 0,
+            currency: acqCurrency,
+            status: acqStatus,
+            notes: acqNotes.trim() || null,
+            actor,
+          }
           : {
-              action: "CREATE_CYCLE",
-              projectId: acqProjectId,
-              vendorId: acqVendorId || undefined,
-              cycleTitle: acqTitle.trim(),
-              startDate: acqStartDate,
-              endDate: acqEndDate,
-              contractAmount: Number(acqAmount) || 0,
-              currency: acqCurrency,
-              status: acqStatus,
-              autoGenerateBill: acqAutoBill,
-              capitalizeAsset: acqCapitalize,
-              notes: acqNotes.trim() || undefined,
-              actor,
-            }
+            action: "CREATE_CYCLE",
+            projectId: acqProjectId,
+            vendorId: acqVendorId || undefined,
+            cycleTitle: acqTitle.trim(),
+            startDate: acqStartDate,
+            endDate: acqEndDate,
+            contractAmount: Number(acqAmount) || 0,
+            currency: acqCurrency,
+            status: acqStatus,
+            autoGenerateBill: acqAutoBill,
+            capitalizeAsset: acqCapitalize,
+            notes: acqNotes.trim() || undefined,
+            actor,
+          }
       ),
     });
     const data = (await res.json()) as { error?: string };
@@ -700,37 +705,37 @@ export function ProjectsManagerTab({
     apiProjects.length > 0
       ? apiProjects
       : projects.map((p) => ({
-          id: p.id,
-          code: p.code || p.id.toUpperCase(),
-          name: p.name,
-          nameAr: p.nameAr || p.name,
-          nameEn: p.nameEn || p.name,
-          type: p.type,
-          vendorId: p.vendorId || null,
-          ownerVendor: p.ownerVendorName
-            ? { id: p.vendorId || "", code: "", nameAr: p.ownerVendorName, phone: "" }
-            : null,
-          budgetTotal: p.budgetTotal ?? p.estimatedValue,
-          status: p.status || "ACTIVE",
-          notes: p.notes,
-          isActive: (p as unknown as { isActive?: boolean }).isActive ?? true,
-          archivedAt: (p as unknown as { archivedAt?: string | null }).archivedAt ?? null,
-          subProjects: p.subProjects || [],
-          harvestCycles: (p.harvestCycles || []).map((hc) => ({
-            id: hc.id,
-            cycleNumber: hc.cycleNumber || hc.sortOrder,
-            name: hc.name,
-            isLocked: hc.isLocked,
-          })),
-          metrics: {
-            revenue: 0,
-            actualCost: 0,
-            netProfit: 0,
-            variance: p.budgetTotal ?? p.estimatedValue,
-            utilizationPct: 0,
-            isOverBudget: false,
-          },
-        }));
+        id: p.id,
+        code: p.code || p.id.toUpperCase(),
+        name: p.name,
+        nameAr: p.nameAr || p.name,
+        nameEn: p.nameEn || p.name,
+        type: p.type,
+        vendorId: p.vendorId || null,
+        ownerVendor: p.ownerVendorName
+          ? { id: p.vendorId || "", code: "", nameAr: p.ownerVendorName, phone: "" }
+          : null,
+        budgetTotal: p.budgetTotal ?? p.estimatedValue,
+        status: p.status || "ACTIVE",
+        notes: p.notes,
+        isActive: (p as unknown as { isActive?: boolean }).isActive ?? true,
+        archivedAt: (p as unknown as { archivedAt?: string | null }).archivedAt ?? null,
+        subProjects: p.subProjects || [],
+        harvestCycles: (p.harvestCycles || []).map((hc) => ({
+          id: hc.id,
+          cycleNumber: hc.cycleNumber || hc.sortOrder,
+          name: hc.name,
+          isLocked: hc.isLocked,
+        })),
+        metrics: {
+          revenue: 0,
+          actualCost: 0,
+          netProfit: 0,
+          variance: p.budgetTotal ?? p.estimatedValue,
+          utilizationPct: 0,
+          isOverBudget: false,
+        },
+      }));
 
   const displayList: ApiProjectItem[] = rawList.filter((p) =>
     showArchivedProjects ? true : p.isActive !== false
@@ -804,7 +809,15 @@ export function ProjectsManagerTab({
               className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold flex items-center gap-1.5"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>{isAr ? "قطفة جديدة" : "New Harvest"}</span>
+              <span>
+                {isHarvest
+                  ? isAr
+                    ? "قطفة جديدة"
+                    : "New Harvest"
+                  : isAr
+                    ? "دورة / دفعة جديدة"
+                    : "New Batch / Cycle"}
+              </span>
             </button>
           </div>
         )}
@@ -823,19 +836,18 @@ export function ProjectsManagerTab({
         <button
           type="button"
           onClick={() => setShowArchivedProjects((p) => !p)}
-          className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold transition ${
-            showArchivedProjects
-              ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-700"
-              : "bg-slate-200/50 dark:bg-slate-700/50 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-600"
-          }`}
+          className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold transition ${showArchivedProjects
+            ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-700"
+            : "bg-slate-200/50 dark:bg-slate-700/50 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-600"
+            }`}
         >
           {showArchivedProjects
             ? isAr
               ? "إخفاء المشاريع المؤرشفة"
               : "Hide Archived Projects"
             : isAr
-            ? "إظهار المشاريع المؤرشفة"
-            : "Show Archived Projects"}
+              ? "إظهار المشاريع المؤرشفة"
+              : "Show Archived Projects"}
         </button>
       </div>
 
@@ -843,7 +855,11 @@ export function ProjectsManagerTab({
       {displayList.length === 0 ? (
         <EmptyState
           title="لا توجد مشاريع مضافة"
-          description="أضف مشروعك الزراعي الأول لبدء تتبع القطفات والموازنة والعمليات."
+          description={
+            isHarvest
+              ? "أضف مشروعك الزراعي الأول لبدء تتبع القطفات والموازنة والعمليات."
+              : "أضف مشروعك أو فرعك التجاري الأول لبدء تتبع الدورات والموازنة والعمليات."
+          }
           actionLabel={!readOnly ? "إضافة مشروع جديد" : undefined}
           onAction={!readOnly ? () => setDrawerMode("project") : undefined}
         />
@@ -855,11 +871,10 @@ export function ProjectsManagerTab({
             return (
               <div
                 key={proj.id}
-                className={`card-surface rounded-2xl p-5 space-y-4 text-xs transition ${
-                  isArchived
-                    ? "border-amber-300/60 bg-amber-50/15 dark:bg-amber-950/10 dark:border-amber-800/40 opacity-80"
-                    : ""
-                }`}
+                className={`card-surface rounded-2xl p-5 space-y-4 text-xs transition ${isArchived
+                  ? "border-amber-300/60 bg-amber-50/15 dark:bg-amber-950/10 dark:border-amber-800/40 opacity-80"
+                  : ""
+                  }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
@@ -949,13 +964,12 @@ export function ProjectsManagerTab({
                   </div>
                   <div className="w-full h-2.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
                     <div
-                      className={`h-full transition-all ${
-                        proj.metrics.isOverBudget
-                          ? "bg-rose-600"
-                          : pct > 80
+                      className={`h-full transition-all ${proj.metrics.isOverBudget
+                        ? "bg-rose-600"
+                        : pct > 80
                           ? "bg-amber-500"
                           : "bg-emerald-600"
-                      }`}
+                        }`}
                       style={{ width: `${pct}%` }}
                     />
                   </div>
@@ -1012,13 +1026,12 @@ export function ProjectsManagerTab({
                                     {sp.code}
                                   </span>
                                   <span
-                                    className={`text-[9px] font-bold px-1.5 py-0.2 rounded-full ${
-                                      sp.status === "COMPLETED"
-                                        ? "bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300"
-                                        : sp.status === "PAUSED"
+                                    className={`text-[9px] font-bold px-1.5 py-0.2 rounded-full ${sp.status === "COMPLETED"
+                                      ? "bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300"
+                                      : sp.status === "PAUSED"
                                         ? "bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300"
                                         : "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
-                                    }`}
+                                      }`}
                                   >
                                     {sp.status === "COMPLETED" ? "مكتمل" : sp.status === "PAUSED" ? "موقوف" : "نشط"}
                                   </span>
@@ -1059,9 +1072,8 @@ export function ProjectsManagerTab({
                               </div>
                               <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden">
                                 <div
-                                  className={`h-full transition-all ${
-                                    isOver ? "bg-rose-500" : spPct > 80 ? "bg-amber-500" : "bg-emerald-500"
-                                  }`}
+                                  className={`h-full transition-all ${isOver ? "bg-rose-500" : spPct > 80 ? "bg-amber-500" : "bg-emerald-500"
+                                    }`}
                                   style={{ width: `${Math.min(100, spPct)}%` }}
                                 />
                               </div>
@@ -1077,14 +1089,18 @@ export function ProjectsManagerTab({
                   )}
                 </div>
 
-                {/* Harvest Cycles with Lock Switches */}
+                {/* Harvest / Operational Cycles with Lock Switches */}
                 <div>
-                  <div className="font-bold text-slate-500 mb-1.5">دورات الحصاد والقطفات (إغلاق الفترة المحاسبية):</div>
+                  <div className="font-bold text-slate-500 mb-1.5">
+                    {isHarvest
+                      ? "دورات الحصاد والقطفات (إغلاق الفترة المحاسبية):"
+                      : "الدورات والفترات التشغيلية (إغلاق الفترة المحاسبية):"}
+                  </div>
                   {proj.harvestCycles.length > 0 && (
                     <div className="md:hidden mb-2">
                       <select
                         data-testid={`project-cycles-select-${proj.id}`}
-                        aria-label={`دورات الحصاد لمشروع ${proj.name}`}
+                        aria-label={`${isHarvest ? "دورات الحصاد" : "الدورات التشغيلية"} لمشروع ${proj.name}`}
                         disabled={readOnly || !canLock}
                         value=""
                         onChange={async (e) => {
@@ -1097,8 +1113,12 @@ export function ProjectsManagerTab({
                       >
                         <option value="">
                           {readOnly || !canLock
-                            ? "استعراض دورات الحصاد..."
-                            : "اختر دورة حصاد لتبديل الإقفال/الفتح..."}
+                            ? isHarvest
+                              ? "استعراض دورات الحصاد..."
+                              : "استعراض الدورات التشغيلية..."
+                            : isHarvest
+                              ? "اختر دورة حصاد لتبديل الإقفال/الفتح..."
+                              : "اختر دورة تشغيلية لتبديل الإقفال/الفتح..."}
                         </option>
                         {proj.harvestCycles.map((hc) => (
                           <option key={hc.id} value={hc.name}>
@@ -1114,17 +1134,22 @@ export function ProjectsManagerTab({
                         key={hc.id}
                         type="button"
                         disabled={readOnly || !canLock}
-                        title={readOnly || !canLock ? "صلاحية إقفال القطفة مقيدة" : undefined}
+                        title={
+                          readOnly || !canLock
+                            ? isHarvest
+                              ? "صلاحية إقفال القطفة مقيدة"
+                              : "صلاحية إقفال الفترة مقيدة"
+                            : undefined
+                        }
                         onClick={async () => {
                           if (readOnly || !canLock) return;
                           await onTogglePeriodLock(`${proj.id}::${hc.name}`);
                           await loadPortfolioData();
                         }}
-                        className={`px-3 py-1.5 rounded-xl border font-bold flex items-center gap-1.5 transition disabled:opacity-65 ${
-                          hc.isLocked
-                            ? "border-rose-300 bg-rose-50 text-rose-700"
-                            : "border-emerald-300 bg-emerald-50/70 text-emerald-800"
-                        }`}
+                        className={`px-3 py-1.5 rounded-xl border font-bold flex items-center gap-1.5 transition disabled:opacity-65 ${hc.isLocked
+                          ? "border-rose-300 bg-rose-50 text-rose-700"
+                          : "border-emerald-300 bg-emerald-50/70 text-emerald-800"
+                          }`}
                       >
                         {hc.isLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
                         <span>{hc.name}</span>
@@ -1334,7 +1359,7 @@ export function ProjectsManagerTab({
               onChange={(e) => setPlannedHarvests(e.target.value)}
               min={1}
               max={20}
-              placeholder="عدد القطفات"
+              placeholder={isHarvest ? "عدد القطفات" : "عدد الدورات التشغيلية"}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2 tabular-nums"
             />
           </div>
@@ -1944,8 +1969,12 @@ export function ProjectsManagerTab({
       <SlideOverDrawer
         open={drawerMode === "harvest" && !readOnly}
         onClose={() => setDrawerMode(null)}
-        title="إضافة قطفة / مرشة جديدة"
-        subtitle="إنشاء دورة حصاد جديدة ضمن المشروع المختار"
+        title={isHarvest ? "إضافة قطفة / مرشة جديدة" : "إضافة دورة / دفعة تشغيلية جديدة"}
+        subtitle={
+          isHarvest
+            ? "إنشاء دورة حصاد جديدة ضمن المشروع المختار"
+            : "إنشاء دورة تشغيلية أو دفعة جديدة ضمن المشروع أو الفرع المختار"
+        }
       >
         <form onSubmit={handleCreateHarvest} className="space-y-3 text-xs">
           <select
@@ -1962,11 +1991,15 @@ export function ProjectsManagerTab({
           <input
             value={harvestName}
             onChange={(e) => setHarvestName(e.target.value)}
-            placeholder="مثال: القطفة الرابعة - شتاء 2026"
+            placeholder={
+              isHarvest
+                ? "مثال: القطفة الرابعة - شتاء 2026"
+                : "مثال: دورة التوريد الرابعة - 2026"
+            }
             className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
           />
           <button type="submit" className="w-full py-2.5 rounded-xl accent-bg font-bold">
-            + إضافة القطفة
+            + إضافة {terms.cycleShort}
           </button>
         </form>
       </SlideOverDrawer>

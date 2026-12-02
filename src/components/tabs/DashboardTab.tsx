@@ -15,6 +15,7 @@ import { RefreshCw } from "lucide-react";
 import { computeNetOperatingProfit, fmtNum, formatCurrencyVal, type CurrencyCode } from "@/lib/formulas";
 import { formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { getDict } from "@/lib/i18n";
+import { isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
 import {
   printUasDocument,
   resolveLetterheadFromProfile,
@@ -33,6 +34,7 @@ ChartJS.register(CategoryScale, LinearScale, BarElement, ArcElement, Tooltip, Le
 interface DashboardTabProps {
   state: UasBootstrapState;
   lang: LanguageCode;
+  sector?: TradingSectorMode;
   currency: CurrencyCode;
   selectedProjectId: string;
   selectedSubProjectId?: string;
@@ -48,6 +50,7 @@ interface DashboardTabProps {
 export function DashboardTab({
   state,
   lang,
+  sector = "COMMERCIAL",
   currency,
   selectedProjectId,
   selectedSubProjectId = "ALL",
@@ -61,7 +64,8 @@ export function DashboardTab({
 }: DashboardTabProps) {
   const [refreshing, setRefreshing] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
-  const dict = getDict(lang);
+  const isHarvest = isHarvestSector(sector);
+  const dict = getDict(lang, sector);
   const [searchVal, setSearchVal] = useState("");
 
   const formatAmt = (amountYER: number) =>
@@ -207,14 +211,18 @@ export function DashboardTab({
   }
 
   const reportItems = [
-    { num: 1, label: "إجمالي قيمة المشروع لكل قطفة", badge: "فرز/تصدير" },
-    { num: 2, label: "تقرير الربح والخسارة (P&L)", badge: "فرز/تصدير" },
-    { num: 3, label: "ملخصات شاملة جميع المشاريع", badge: "فرز/تصدير" },
+    {
+      num: 1,
+      label: isHarvest ? "إجمالي قيمة المشروع لكل قطفة" : "إجمالي قيمة المشروع/الفرع لكل دورة",
+      badge: isHarvest ? "فرز/تصدير" : "تصفية/تصدير",
+    },
+    { num: 2, label: "تقرير الربح والخسارة (P&L)", badge: "تصفية/تصدير" },
+    { num: 3, label: "ملخصات شاملة جميع المشاريع", badge: "تصفية/تصدير" },
     { num: 4, label: "الرسوم البيانية التحليلية", badge: "عرض" },
-    { num: 5, label: "تقارير تفصيلية للعمليات", badge: "فرز/تصدير" },
+    { num: 5, label: "تقارير تفصيلية للعمليات", badge: "تصفية/تصدير" },
     { num: 6, label: "تصدير شامل إلى Excel و PDF", badge: "تصدير" },
-    { num: 7, label: "فرز العملاء وتصدير التقارير", badge: "عملاء" },
-    { num: 8, label: "فرز العمال وتصدير التقارير", badge: "عمال" },
+    { num: 7, label: "كشف العملاء وتصدير التقارير", badge: "عملاء" },
+    { num: 8, label: "كشف العمال وتصدير التقارير", badge: "عمال" },
   ];
 
   const searchedProjects = state.projects.filter((p) => {
@@ -434,7 +442,11 @@ export function DashboardTab({
             value={searchVal}
             onChange={(e) => setSearchVal(e.target.value)}
             type="text"
-            placeholder="ابحث باسم المشروع أو القطفة..."
+            placeholder={
+              isHarvest
+                ? "ابحث باسم المشروع أو القطفة..."
+                : "ابحث باسم المشروع أو الفرع أو الدفعة..."
+            }
             className="rounded-xl border border-slate-300 bg-transparent px-3 py-1.5 text-xs"
           />
         </div>
@@ -444,7 +456,7 @@ export function DashboardTab({
               <th className="p-2.5">المشروع</th>
               <th className="p-2.5">النوع</th>
               <th className="p-2.5">قيمة المشروع التقديرية</th>
-              <th className="p-2.5">عدد القطفات</th>
+              <th className="p-2.5">{isHarvest ? "عدد القطفات" : "عدد الدورات"}</th>
               <th className="p-2.5">إجمالي المبيعات</th>
               <th className="p-2.5">المقبوض (دائن)</th>
               <th className="p-2.5">ديون العملاء (مدين)</th>

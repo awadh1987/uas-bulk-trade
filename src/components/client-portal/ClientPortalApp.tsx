@@ -106,6 +106,7 @@ import {
   setStoredTenantId,
 } from "@/lib/apiClient";
 import type { TenantFormConfig } from "@/lib/clientPortal/portalConfig";
+import { getSectorUnitOptions, resolveDefaultTradingSector } from "@/lib/sectorTerminology";
 
 const CLIENT_TOKEN_STORAGE_KEY = "uas_client_portal_token_v1";
 
@@ -362,9 +363,11 @@ function resolveLineDefaultUnitPrice(
   itemId: string,
   unitCode: string,
   catalog: CatalogItemOption[],
-  cfg: TenantFormConfig | null
+  cfg: TenantFormConfig | null,
+  sector: "HARVEST" | "COMMERCIAL" = "COMMERCIAL"
 ): string {
-  const code = String(unitCode || "QAT_BUNCH").toUpperCase();
+  const fallbackUnit = sector === "HARVEST" ? "QAT_BUNCH" : "CARTON";
+  const code = String(unitCode || fallbackUnit).toUpperCase();
   const cat = catalog.find((c) => c.id === itemId);
   if (cat) {
     const byUnit = cat.unitPrices?.[code];
@@ -563,26 +566,25 @@ export function ClientPortalApp({
   const [customPickupText, setCustomPickupText] = useState("");
   const [pickupNotes, setPickupNotes] = useState("");
   const [reqCustomData, setReqCustomData] = useState<Record<string, string>>({});
-  const [lines, setLines] = useState<DraftLineRow[]>([
-    {
-      rowKey: "row-1",
-      itemId: "",
-      itemTitle: "",
-      requestedQty: "1",
-      unitCode: "QAT_BUNCH",
-      customUnitLabel: "",
-      unitPrice: "",
-      notes: "",
-    },
-  ]);
-  const [submittingReq, setSubmittingReq] = useState(false);
-  const [activeSector, setActiveSector] = useState<"HARVEST" | "COMMERCIAL">(() => {
-    if (typeof window !== "undefined") {
-      const routed = resolvePortalRouteSection(window.location.pathname);
-      if (routed?.sector) return routed.sector;
-    }
-    return "HARVEST";
+  const [activeSector, setActiveSector] = useState<"HARVEST" | "COMMERCIAL">(() =>
+    resolveDefaultTradingSector()
+  );
+  const [lines, setLines] = useState<DraftLineRow[]>(() => {
+    const defSec = resolveDefaultTradingSector();
+    return [
+      {
+        rowKey: "row-1",
+        itemId: "",
+        itemTitle: "",
+        requestedQty: "1",
+        unitCode: defSec === "HARVEST" ? "QAT_BUNCH" : "CARTON",
+        customUnitLabel: "",
+        unitPrice: "",
+        notes: "",
+      },
+    ];
   });
+  const [submittingReq, setSubmittingReq] = useState(false);
   const [submissionType, setSubmissionType] = useState<"catalog_order" | "client_goods_registration">("catalog_order");
   const [commercialCategoryGroup, setCommercialCategoryGroup] = useState<"FOOD" | "NON_FOOD" | "FUEL" | "GENERAL_COMMERCIAL">("FOOD");
   const [editingRequestId, setEditingRequestId] = useState<string | null>(null);
@@ -1054,9 +1056,15 @@ export function ClientPortalApp({
     let active = true;
     Promise.resolve().then(() => {
       if (!active) return;
-      if (typeof window !== "undefined" && !isInstalledClientApp()) {
-        const env = resolvePortalTenantEnv();
-        setStoredTenantId(env.slug || "default");
+      if (typeof window !== "undefined") {
+        const routed = resolvePortalRouteSection(window.location.pathname);
+        if (routed?.sector) {
+          setActiveSector(routed.sector);
+        }
+        if (!isInstalledClientApp()) {
+          const env = resolvePortalTenantEnv();
+          setStoredTenantId(env.slug || "default");
+        }
       }
       void loadConfig();
       void syncProfile(false);
@@ -1209,8 +1217,8 @@ export function ClientPortalApp({
           itemId: "",
           itemTitle: "",
           requestedQty: "1",
-          unitCode: nextSector === "COMMERCIAL" ? "OTHER" : "QAT_BUNCH",
-          customUnitLabel: nextSector === "COMMERCIAL" ? "كرتون" : "",
+          unitCode: nextSector === "COMMERCIAL" ? "CARTON" : "QAT_BUNCH",
+          customUnitLabel: "",
           unitPrice: "",
           saleMode: "BULK",
           notes: "",
@@ -1800,7 +1808,7 @@ export function ClientPortalApp({
               itemTitle: l.itemTitle.trim(),
               requestedQty: Number(l.requestedQty),
               unitCode: l.unitCode,
-              unitLabel: uOpt?.labelAr || "علاقية قات",
+              unitLabel: uOpt?.labelAr || (activeSector === "HARVEST" ? "علاقية قات" : "كرتون"),
               customUnitLabel: l.unitCode === "OTHER" ? l.customUnitLabel.trim() : null,
               unitPrice: Number.isFinite(pNum) && pNum > 0 ? pNum : undefined,
               saleMode: l.saleMode || "BULK",
@@ -2776,9 +2784,9 @@ export function ClientPortalApp({
                             className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
                           >
                             <option value="">حسب الإعداد الافتراضي للمنشأة</option>
-                            <option value="BOTH">القطاع الزراعي + القطاع التجاري</option>
-                            <option value="HARVEST_ONLY">القطاع الزراعي فقط</option>
                             <option value="COMMERCIAL_ONLY">القطاع التجاري فقط</option>
+                            <option value="BOTH">القطاع التجاري + القطاع الزراعي</option>
+                            <option value="HARVEST_ONLY">القطاع الزراعي فقط</option>
                           </select>
                         </div>
                       )}
@@ -2877,28 +2885,9 @@ export function ClientPortalApp({
               </div>
             )}
 
-            {/* Dual Trading Sector Top Switcher (Section 1 Harvest vs Section 2 Commercial) */}
+            {/* Dual Trading Sector Top Switcher (Commercial First vs Harvest) */}
             {showSectorSwitcher && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5" data-testid="portal-sector-switcher">
-                <button
-                  type="button"
-                  data-testid="portal-sector-tab-harvest"
-                  onClick={() => switchPortalSector("HARVEST")}
-                  className={`p-3.5 rounded-2xl border text-right transition flex items-center justify-between gap-2 ${activeSector === "HARVEST"
-                    ? "border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/40 shadow-sm"
-                    : "card-surface border-slate-200 dark:border-slate-700 hover:border-emerald-300"
-                    }`}
-                >
-                  <div>
-                    <div className="font-black text-xs sm:text-sm text-slate-900 dark:text-white">
-                      القطاع الزراعي
-                    </div>
-                  </div>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${activeSector === "HARVEST" ? "accent-bg" : "bg-slate-100 dark:bg-slate-800 text-slate-500"}`}>
-                    {activeSector === "HARVEST" ? "نشط" : "فتح"}
-                  </span>
-                </button>
-
                 <button
                   type="button"
                   data-testid="portal-sector-tab-commercial"
@@ -2915,6 +2904,25 @@ export function ClientPortalApp({
                   </div>
                   <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${activeSector === "COMMERCIAL" ? "bg-amber-600 text-white" : "bg-slate-100 dark:bg-slate-800 text-slate-500"}`}>
                     {activeSector === "COMMERCIAL" ? "نشط" : "فتح"}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="portal-sector-tab-harvest"
+                  onClick={() => switchPortalSector("HARVEST")}
+                  className={`p-3.5 rounded-2xl border text-right transition flex items-center justify-between gap-2 ${activeSector === "HARVEST"
+                    ? "border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/40 shadow-sm"
+                    : "card-surface border-slate-200 dark:border-slate-700 hover:border-emerald-300"
+                    }`}
+                >
+                  <div>
+                    <div className="font-black text-xs sm:text-sm text-slate-900 dark:text-white">
+                      القطاع الزراعي
+                    </div>
+                  </div>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${activeSector === "HARVEST" ? "accent-bg" : "bg-slate-100 dark:bg-slate-800 text-slate-500"}`}>
+                    {activeSector === "HARVEST" ? "نشط" : "فتح"}
                   </span>
                 </button>
               </div>
@@ -3403,7 +3411,8 @@ export function ClientPortalApp({
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
+                            const defaultUnit = activeSector === "HARVEST" ? "QAT_BUNCH" : "CARTON";
                             setLines((prev) => [
                               ...prev,
                               {
@@ -3411,13 +3420,19 @@ export function ClientPortalApp({
                                 itemId: "",
                                 itemTitle: "",
                                 requestedQty: "1",
-                                unitCode: "QAT_BUNCH",
+                                unitCode: defaultUnit,
                                 customUnitLabel: "",
-                                unitPrice: resolveLineDefaultUnitPrice("", "QAT_BUNCH", catalogItems, formConfig),
+                                unitPrice: resolveLineDefaultUnitPrice(
+                                  "",
+                                  defaultUnit,
+                                  catalogItems,
+                                  formConfig,
+                                  activeSector
+                                ),
                                 notes: "",
                               },
-                            ])
-                          }
+                            ]);
+                          }}
                           disabled={editLocks.lines}
                           className="px-3 py-1.5 rounded-xl border border-emerald-500 text-emerald-700 dark:text-emerald-300 font-extrabold inline-flex items-center gap-1 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 disabled:opacity-40 disabled:cursor-not-allowed"
                         >
@@ -3570,7 +3585,7 @@ export function ClientPortalApp({
                                 }}
                                 className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
                               >
-                                {(formConfig?.unitOptions || []).map((u) => (
+                                {getSectorUnitOptions(formConfig?.unitOptions || [], activeSector).map((u) => (
                                   <option key={u.code} value={u.code}>
                                     {u.labelAr}
                                   </option>
@@ -3689,6 +3704,7 @@ export function ClientPortalApp({
               open={showBulkImportModal}
               onClose={() => setShowBulkImportModal(false)}
               tenantSlug={tenantSlug}
+              sector={activeSector}
               boardItems={boardItems.filter((item) =>
                 activeSector === "COMMERCIAL"
                   ? (item.sectorType || "HARVEST").toUpperCase() === "COMMERCIAL"

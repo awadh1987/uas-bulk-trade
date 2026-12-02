@@ -33,6 +33,7 @@ import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { PhoneContactInput } from "@/components/PhoneContactInput";
 import { TenantClientPortalAdminPanel } from "@/components/portal-admin/TenantClientPortalAdminPanel";
 import { canEdit } from "@/lib/permissions";
+import { getSectorTerms, type TradingSectorMode } from "@/lib/sectorTerminology";
 import type { UasEnterpriseProfile, UasProject, UasSaleTransaction, UasUser } from "@/types/uas";
 
 interface CustomerMasterItem {
@@ -62,6 +63,7 @@ interface CustomersTabProps {
   allSales: UasSaleTransaction[];
   currentUser?: UasUser;
   enterpriseProfile?: UasEnterpriseProfile | null;
+  sector?: TradingSectorMode;
   initialSection?: "cards" | "ledger" | "both" | "portal" | "whatsapp";
   readOnly?: boolean;
   canEditRecords?: boolean;
@@ -76,10 +78,20 @@ export function buildCustomerStatementPrintSpec(params: {
   visibleRows: UasSaleTransaction[];
   projects: UasProject[];
   includeSaleDetails: boolean;
+  sector?: TradingSectorMode;
   documentDate?: string;
   enterpriseProfile?: UasEnterpriseProfile | null;
 }): UasPrintDocumentSpec {
-  const { selectedCustomer, visibleRows, projects, includeSaleDetails, documentDate, enterpriseProfile } = params;
+  const {
+    selectedCustomer,
+    visibleRows,
+    projects,
+    includeSaleDetails,
+    sector = "COMMERCIAL",
+    documentDate,
+    enterpriseProfile,
+  } = params;
+  const terms = getSectorTerms(sector, "ar");
   const totSales = visibleRows.reduce((s, r) => s + Number(r.total || 0), 0);
   const totPaid = visibleRows.reduce((s, r) => s + Number(r.credit || 0), 0);
   const totDue = visibleRows.reduce((s, r) => s + Number(r.debit || 0), 0);
@@ -126,7 +138,7 @@ export function buildCustomerStatementPrintSpec(params: {
       { key: "date", labelAr: "التاريخ", labelEn: "Date" },
       { key: "voucherNo", labelAr: "السند", labelEn: "Voucher" },
       { key: "customer", labelAr: "العميل", labelEn: "Customer" },
-      { key: "harvest", labelAr: "المشروع / القطفة", labelEn: "Project / Harvest" },
+      { key: "harvest", labelAr: terms.projectCycleCol, labelEn: terms.cycleShort === "القطفة" ? "Project / Harvest" : "Project / Batch" },
       { key: "grade", labelAr: "الصنف / النوع", labelEn: "Grade / Item" },
       { key: "bundles", labelAr: "الكمية / الحزم", labelEn: "Qty / Units", numeric: true },
       { key: "price", labelAr: "سعر الوحدة", labelEn: "Unit Price", numeric: true },
@@ -217,6 +229,7 @@ export function CustomersTab({
   allSales,
   currentUser,
   enterpriseProfile,
+  sector = "COMMERCIAL",
   initialSection = "cards",
   readOnly = false,
   canEditRecords = true,
@@ -225,6 +238,7 @@ export function CustomersTab({
   onRefreshState,
   onToast,
 }: CustomersTabProps) {
+  const terms = getSectorTerms(sector, "ar");
   const [selectedCustomer, setSelectedCustomer] = useState("ALL");
   const [customers, setCustomers] = useState<CustomerMasterItem[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
@@ -567,6 +581,7 @@ export function CustomersTab({
                   visibleRows,
                   projects,
                   includeSaleDetails,
+                  sector,
                   enterpriseProfile,
                 });
                 void printUasDocument(spec);
@@ -862,7 +877,7 @@ export function CustomersTab({
                   <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100/70 dark:bg-slate-800/60">
                     <th className="p-2.5">اسم العميل</th>
                     <th className="p-2.5">رقم الهاتف</th>
-                    <th className="p-2.5">المشروع / القطفة</th>
+                    <th className="p-2.5">{terms.projectCycleCol}</th>
                     <th className="p-2.5">عملية البيع</th>
                     <th className="p-2.5">النوع</th>
                     <th className="p-2.5">الكمية / وحدة القياس</th>

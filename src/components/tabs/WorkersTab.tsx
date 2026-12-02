@@ -19,6 +19,7 @@ import { UasDateInput } from "@/components/UasDateInput";
 import { computeWorkerWageTotals, fmtNum } from "@/lib/formulas";
 import { formatIsoToDmy, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { filterOutSyntheticTestRecords, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
+import { getSectorTerms, isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
 import {
   printUasDocument,
   resolveLetterheadFromProfile,
@@ -74,6 +75,7 @@ interface WorkersTabProps {
   treasuryAccounts?: UasTreasuryAccount[];
   currentUser?: UasUser;
   enterpriseProfile?: UasEnterpriseProfile | null;
+  sector?: TradingSectorMode;
   readOnly?: boolean;
   canEditRecords?: boolean;
   canEditDate?: boolean;
@@ -93,6 +95,7 @@ export function WorkersTab({
   treasuryAccounts = [],
   currentUser,
   enterpriseProfile,
+  sector = "COMMERCIAL",
   readOnly = false,
   canEditRecords = false,
   canEditDate = false,
@@ -104,6 +107,8 @@ export function WorkersTab({
   onRefreshState,
   onToast,
 }: WorkersTabProps) {
+  const isHarvest = isHarvestSector(sector);
+  const terms = getSectorTerms(sector, "ar");
   const [projectId, setProjectId] = useState(projects[0]?.id || "");
   const activeProj = projects.find((p) => p.id === projectId) || projects[0];
   const [harvest, setHarvest] = useState(activeProj?.harvests[0] || "");
@@ -197,7 +202,7 @@ export function WorkersTab({
     }
     const pid = activeProj?.id || projectId;
     const harv =
-      activeProj?.harvests.includes(harvest) ? harvest : activeProj?.harvests[0] || "القطفة الأولى";
+      activeProj?.harvests.includes(harvest) ? harvest : activeProj?.harvests[0] || terms.defaultCycleName;
 
     // Non-blocking Duplicate Entry Warning
     if (!editingId) {
@@ -401,13 +406,13 @@ export function WorkersTab({
             </select>
           </div>
           <div>
-            <label className="block font-semibold mb-1">القطفة / المرشة</label>
+            <label className="block font-semibold mb-1">{terms.cycleLabel}</label>
             <SelectWithOther
               value={harvest}
               onChange={setHarvest}
               options={activeProj?.harvests || []}
-              otherOptionLabel="قطفة / مرشة مخصصة"
-              customPlaceholder="أدخل اسم القطفة أو المرشة المخصصة..."
+              otherOptionLabel={terms.customCycleOption}
+              customPlaceholder={terms.customCyclePlaceholder}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
             />
           </div>
@@ -839,7 +844,7 @@ export function WorkersTab({
                         columns: [
                           { key: "date", labelAr: "التاريخ", labelEn: "Date" },
                           { key: "name", labelAr: "اسم العامل", labelEn: "Worker" },
-                          { key: "harvest", labelAr: "القطفة", labelEn: "Harvest" },
+                          { key: "harvest", labelAr: terms.cycleShort, labelEn: isHarvest ? "Harvest" : "Batch" },
                           { key: "dailyWage", labelAr: "الأجر اليومي", labelEn: "Daily Wage", numeric: true },
                           { key: "days", labelAr: "الأيام", labelEn: "Days", numeric: true },
                           { key: "total", labelAr: "الإجمالي", labelEn: "Total", numeric: true },
@@ -896,7 +901,7 @@ export function WorkersTab({
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800/90">
                   <th className="p-2.5">الاسم</th>
-                  <th className="p-2.5">المشروع / القطفة</th>
+                  <th className="p-2.5">{terms.projectCycleCol}</th>
                   <th className="p-2.5">الأجر اليومي</th>
                   <th className="p-2.5">عدد الأيام</th>
                   <th className="p-2.5">الإجمالي</th>
@@ -947,7 +952,7 @@ export function WorkersTab({
                               beneficiaryAccountOrPhone: "",
                               amount: w.debit > 0 ? w.debit : w.total,
                               currencyCode: "YER",
-                              notes: `صرف أجر عامل: ${w.name} — قطفة: ${w.harvest}`,
+                              notes: `صرف أجر عامل: ${w.name} — ${terms.cycleShort}: ${w.harvest}`,
                             });
                             setPayoutModalOpen(true);
                           }}
