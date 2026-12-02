@@ -4,7 +4,7 @@ import React from "react";
 import {
   BarChart3,
   Boxes,
-  Briefcase,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Landmark,
@@ -21,7 +21,13 @@ import {
 import { SvgAvatar } from "@/components/SvgAvatar";
 import { DualLogoBadge } from "@/components/DualLogoBadge";
 import { resolveEffectiveTagline } from "@/lib/branding";
-import { getErpGroupsForSector, resolveGroupForTab } from "@/lib/erpNavigation";
+import {
+  getSidebarSectionsForSector,
+  type SidebarSectionDef,
+  type SidebarSectionId,
+  type SidebarSectionItemDef,
+  type SidebarSectionItemId,
+} from "@/lib/erpNavigation";
 import { canAccessModule, getRoleMeta, isReadOnly } from "@/lib/permissions";
 import type { ErpGroupId, LanguageCode, TabId, UasEnterpriseProfile, UasUser } from "@/types/uas";
 
@@ -50,15 +56,14 @@ interface SidebarNavProps {
   onLogout?: () => void;
 }
 
-const GROUP_ICONS: Record<ErpGroupId, React.ComponentType<{ className?: string }>> = {
-  public: LayoutDashboard,
-  projects: Sprout,
-  commercial: ShoppingBag,
-  inventory: Boxes,
-  operations: Briefcase,
-  finance: Landmark,
-  intelligence: BarChart3,
-  admin: Settings2,
+const SECTION_ICONS: Record<SidebarSectionId, React.ComponentType<{ className?: string }>> = {
+  overview_sectors: LayoutDashboard,
+  sales_portal: Users,
+  procurement_vendors: Receipt,
+  inventory_operations: Boxes,
+  finance_accounting: Landmark,
+  reports_audit: BarChart3,
+  system_admin: Settings2,
 };
 
 export function SidebarNav({
@@ -75,7 +80,6 @@ export function SidebarNav({
   currentUser,
   onToggleCollapse,
   onCloseMobile,
-  onSelectGroup,
   onSelectSubTab,
   onSelectClientPortal,
   onSelectClientLedgers,
@@ -85,13 +89,336 @@ export function SidebarNav({
   onLogout,
 }: SidebarNavProps) {
   const isAr = lang === "ar";
-  const activeGroup = resolveGroupForTab(activeTab, activeTradingSector);
   const roleMeta = getRoleMeta(currentUser);
   const readOnly = isReadOnly(currentUser);
 
-  const visibleGroups = getErpGroupsForSector(activeTradingSector).filter(
-    (g) => g.id !== "commercial" && canAccessModule(currentUser, g.id)
-  );
+  const [procSubTab, setProcSubTab] = React.useState<"pos" | "bills" | "payments" | "vendors">("pos");
+  const [commSubTab, setCommSubTab] = React.useState<"orders" | "catalog" | "dispatch">("orders");
+  const currentContext = `${activeTab}:${activeTradingSector}`;
+  const [sectionToggles, setSectionToggles] = React.useState<
+    Partial<Record<SidebarSectionId, { open: boolean; atContext: string }>>
+  >({});
+
+  const visibleSections = getSidebarSectionsForSector(activeTradingSector)
+    .map((section) => ({
+      ...section,
+      items: section.items.filter(
+        (item) => !item.requiredModule || canAccessModule(currentUser, item.requiredModule)
+      ),
+    }))
+    .filter((section) => section.items.length > 0);
+
+  const dispatchSubTabEvent = (
+    storageKey: string,
+    eventName: string,
+    value: string
+  ) => {
+    if (typeof window !== "undefined") {
+      try {
+        window.sessionStorage.setItem(storageKey, value);
+      } catch {
+        // ignore storage restrictions
+      }
+      window.dispatchEvent(new CustomEvent(eventName, { detail: value }));
+    }
+  };
+
+  const isItemActive = (itemId: SidebarSectionItemId): boolean => {
+    switch (itemId) {
+      case "sector_commercial":
+        return activeTab === "commercial" && commSubTab === "orders";
+      case "dashboard":
+        return activeTab === "dashboard" && activeTradingSector !== "HARVEST";
+      case "sector_harvest":
+        return activeTab === "dashboard" && activeTradingSector === "HARVEST";
+      case "sales_invoices":
+        return activeTab === "sales" && salesViewMode !== "customers";
+      case "client_ledgers":
+        return activeTab === "customers" && customersSection !== "portal";
+      case "client_portal":
+        return activeTab === "customers" && customersSection === "portal";
+      case "commercial_orders":
+        return activeTab === "commercial" && commSubTab === "catalog";
+      case "proc_pos":
+        return activeTab === "procurement" && procSubTab === "pos";
+      case "proc_bills":
+        return activeTab === "procurement" && procSubTab === "bills";
+      case "proc_payments":
+        return activeTab === "procurement" && procSubTab === "payments";
+      case "proc_vendors":
+        return activeTab === "procurement" && procSubTab === "vendors";
+      case "commercial_dispatch":
+        return activeTab === "commercial" && commSubTab === "dispatch";
+      case "coa":
+        return activeTab === "coa" || activeTab === "accounting";
+      default:
+        return activeTab === itemId;
+    }
+  };
+
+  const handleItemClick = (itemId: SidebarSectionItemId, isMobileDrawer: boolean) => {
+    switch (itemId) {
+      case "sector_commercial":
+        setCommSubTab("orders");
+        dispatchSubTabEvent("uas_commercial_subtab", "uas:commercial-subtab", "orders");
+        onSelectSector("COMMERCIAL");
+        break;
+      case "dashboard":
+        onSelectSubTab("dashboard");
+        break;
+      case "sector_harvest":
+        onSelectSector("HARVEST");
+        break;
+      case "sales_invoices":
+        onSelectSalesInvoices();
+        break;
+      case "client_ledgers":
+        onSelectClientLedgers();
+        break;
+      case "client_portal":
+        onSelectClientPortal();
+        break;
+      case "commercial_orders":
+        setCommSubTab("catalog");
+        dispatchSubTabEvent("uas_commercial_subtab", "uas:commercial-subtab", "catalog");
+        onSelectSector("COMMERCIAL");
+        break;
+      case "proc_pos":
+      case "proc_bills":
+      case "proc_payments":
+      case "proc_vendors": {
+        const sub = itemId.replace("proc_", "") as "pos" | "bills" | "payments" | "vendors";
+        setProcSubTab(sub);
+        dispatchSubTabEvent("uas_procurement_subtab", "uas:procurement-subtab", sub);
+        onSelectSubTab("procurement");
+        break;
+      }
+      case "commercial_dispatch":
+        setCommSubTab("dispatch");
+        dispatchSubTabEvent("uas_commercial_subtab", "uas:commercial-subtab", "dispatch");
+        onSelectSector("COMMERCIAL");
+        break;
+      default:
+        onSelectSubTab(itemId as TabId);
+        break;
+    }
+    if (isMobileDrawer) {
+      onCloseMobile();
+    }
+  };
+
+  const isSectionExpanded = (section: SidebarSectionDef, isSectionActive: boolean): boolean => {
+    const entry = sectionToggles[section.id];
+    if (!entry) {
+      return isSectionActive || section.defaultExpanded;
+    }
+    if (isSectionActive && !entry.open && entry.atContext !== currentContext) {
+      return true;
+    }
+    return entry.open;
+  };
+
+  const toggleSection = (section: SidebarSectionDef, isSectionActive: boolean) => {
+    const currentlyOpen = isSectionExpanded(section, isSectionActive);
+    setSectionToggles((prev) => ({
+      ...prev,
+      [section.id]: { open: !currentlyOpen, atContext: currentContext },
+    }));
+  };
+
+  const getSubItemClass = (active: boolean, itemId: SidebarSectionItemId): string => {
+    if (active) {
+      if (itemId === "sector_commercial") {
+        return "bg-amber-600 text-white shadow-xs font-extrabold";
+      }
+      return "accent-bg shadow-xs font-extrabold";
+    }
+    if (itemId === "sector_commercial") {
+      return "text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-amber-950/30 font-bold";
+    }
+    return "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100/80 dark:hover:bg-slate-800/60 font-bold";
+  };
+
+  const renderSectionItemButton = (
+    item: SidebarSectionItemDef,
+    isMobileDrawer: boolean
+  ) => {
+    const active = isItemActive(item.id);
+    const label = isAr ? item.labelAr : item.labelEn;
+    const itemIcon =
+      item.id === "sector_commercial" ? (
+        <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+      ) : item.id === "sector_harvest" ? (
+        <Sprout className="w-3.5 h-3.5 shrink-0" />
+      ) : null;
+    const sharedClass = `w-full text-start px-2.5 py-1.5 rounded-lg text-[11px] leading-snug transition flex items-center gap-1.5 ${getSubItemClass(
+      active,
+      item.id
+    )}`;
+
+    if (item.id === "sector_commercial") {
+      return (
+        <button
+          key={item.id}
+          type="button"
+          data-testid="workspace-sector-tab-commercial"
+          onClick={() => handleItemClick(item.id, isMobileDrawer)}
+          className={sharedClass}
+        >
+          {itemIcon}
+          <span className="truncate">{label}</span>
+        </button>
+      );
+    }
+    if (item.id === "sector_harvest") {
+      return (
+        <button
+          key={item.id}
+          type="button"
+          data-testid="workspace-sector-tab-harvest"
+          onClick={() => handleItemClick(item.id, isMobileDrawer)}
+          className={sharedClass}
+        >
+          {itemIcon}
+          <span className="truncate">{label}</span>
+        </button>
+      );
+    }
+    if (item.id === "sales_invoices") {
+      return (
+        <button
+          key={item.id}
+          type="button"
+          data-testid="workspace-nav-sales-invoices"
+          onClick={() => handleItemClick(item.id, isMobileDrawer)}
+          className={sharedClass}
+        >
+          <span className="truncate">{label}</span>
+        </button>
+      );
+    }
+    if (item.id === "client_ledgers") {
+      return (
+        <button
+          key={item.id}
+          type="button"
+          data-testid="workspace-nav-client-ledgers"
+          onClick={() => handleItemClick(item.id, isMobileDrawer)}
+          className={sharedClass}
+        >
+          <span className="truncate">{label}</span>
+        </button>
+      );
+    }
+    if (item.id === "client_portal") {
+      return (
+        <button
+          key={item.id}
+          type="button"
+          data-testid="workspace-nav-client-portal"
+          onClick={() => handleItemClick(item.id, isMobileDrawer)}
+          className={sharedClass}
+        >
+          <span className="truncate">{label}</span>
+        </button>
+      );
+    }
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => handleItemClick(item.id, isMobileDrawer)}
+        className={sharedClass}
+      >
+        <span className="truncate">{label}</span>
+      </button>
+    );
+  };
+
+  const renderSection = (section: SidebarSectionDef, isMobileDrawer: boolean, isIconRail: boolean) => {
+    const Icon = SECTION_ICONS[section.id];
+    const isSectionActive = section.items.some((item) => isItemActive(item.id));
+    const isOpen = isSectionExpanded(section, isSectionActive);
+    const label = isAr ? section.labelAr : section.labelEn;
+    const primaryItem = section.items[0];
+
+    const body = isIconRail ? (
+      <button
+        type="button"
+        title={label}
+        onClick={() => primaryItem && handleItemClick(primaryItem.id, isMobileDrawer)}
+        className={`group relative w-full flex justify-center px-2 py-2.5 rounded-xl text-xs font-extrabold transition ${
+          isSectionActive
+            ? "accent-bg shadow-sm"
+            : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80"
+        }`}
+      >
+        <Icon className="w-4 h-4 shrink-0" />
+        <span
+          className={`pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute ${
+            isAr ? "right-full mr-3" : "left-full ml-3"
+          } z-50 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold whitespace-nowrap shadow-lg`}
+        >
+          {label}
+        </span>
+      </button>
+    ) : (
+      <div
+        className={`rounded-xl border transition ${
+          isSectionActive
+            ? "border-emerald-500/60 bg-emerald-50/55 dark:bg-emerald-950/30"
+            : "border-slate-200/80 dark:border-slate-700/70 bg-slate-50/45 dark:bg-slate-800/35"
+        }`}
+      >
+        <button
+          type="button"
+          aria-expanded={isOpen}
+          onClick={() => toggleSection(section, isSectionActive)}
+          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 text-xs font-black text-slate-800 dark:text-slate-100 hover:bg-slate-100/70 dark:hover:bg-slate-800/60 rounded-xl transition"
+        >
+          <span className="flex items-center gap-2 min-w-0">
+            <Icon
+              className={`w-4 h-4 shrink-0 ${
+                isSectionActive
+                  ? "text-emerald-600 dark:text-emerald-400"
+                  : "text-slate-500 dark:text-slate-400"
+              }`}
+            />
+            <span className="truncate leading-snug">{label}</span>
+          </span>
+          <ChevronDown
+            className={`w-3.5 h-3.5 shrink-0 text-slate-400 transition-transform duration-200 ${
+              isOpen ? "rotate-180" : ""
+            }`}
+          />
+        </button>
+
+        {isOpen && (
+          <div className="px-2 pb-2 pt-0.5">
+            <div className="ms-2 ps-2 border-s-2 border-emerald-500/30 space-y-1">
+              {section.items.map((item) => renderSectionItemButton(item, isMobileDrawer))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+
+    if (section.id === "sales_portal") {
+      return (
+        <div key={section.id} data-testid="workspace-part-sales-portal">
+          {body}
+        </div>
+      );
+    }
+    if (section.id === "procurement_vendors") {
+      return (
+        <div key={section.id} data-testid="workspace-part-procurement">
+          {body}
+        </div>
+      );
+    }
+    return <div key={section.id}>{body}</div>;
+  };
   const CollapseIcon = isAr
     ? collapsed
       ? ChevronLeft
@@ -164,249 +491,12 @@ export function SidebarNav({
         </div>
 
         {/* Navigation Groups */}
-        <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-2">
-          {/* Organized 4-Part Primary Sidebar Navigation */}
-          <div data-testid="workspace-4part-nav" className="space-y-1.5">
-            {/* 1. Sales & Client Portal */}
-            {(canAccessModule(currentUser, "sales") || canAccessModule(currentUser, "customers")) && (
-              <div
-                data-testid="workspace-part-sales-portal"
-                className={`rounded-xl border p-2 space-y-1.5 transition ${activeTab === "sales" || activeTab === "customers"
-                    ? "border-emerald-500/70 bg-emerald-50/70 dark:bg-emerald-950/35"
-                    : "border-slate-200 dark:border-slate-700/70 bg-slate-50/60 dark:bg-slate-800/40"
-                  }`}
-              >
-                {!isIconRail ? (
-                  <>
-                    <div className="flex items-center gap-2 px-1 text-xs font-black text-slate-800 dark:text-slate-100 leading-snug">
-                      <Users className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                      <span>{isAr ? "المبيعات وبوابة العملاء" : "Sales & Client Portal"}</span>
-                    </div>
-                    <div className="ms-2 ps-2 border-s-2 border-emerald-500/35 space-y-1">
-                      {canAccessModule(currentUser, "customers") && (
-                        <button
-                          type="button"
-                          data-testid="workspace-nav-client-portal"
-                          onClick={() => {
-                            onSelectClientPortal();
-                            if (isMobileDrawer) onCloseMobile();
-                          }}
-                          className={`w-full text-start px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold leading-snug transition ${activeTab === "customers" && customersSection === "portal"
-                              ? "accent-bg shadow-xs"
-                              : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-                            }`}
-                        >
-                          {isAr ? "بوابة العملاء" : "Client Portal"}
-                        </button>
-                      )}
-                      {canAccessModule(currentUser, "customers") && (
-                        <button
-                          type="button"
-                          data-testid="workspace-nav-client-ledgers"
-                          onClick={() => {
-                            onSelectClientLedgers();
-                            if (isMobileDrawer) onCloseMobile();
-                          }}
-                          className={`w-full text-start px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold leading-snug transition ${activeTab === "customers" && customersSection !== "portal"
-                              ? "accent-bg shadow-xs"
-                              : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-                            }`}
-                        >
-                          {isAr ? "حسابات العملاء" : "Client Ledgers"}
-                        </button>
-                      )}
-                      {canAccessModule(currentUser, "sales") && (
-                        <button
-                          type="button"
-                          data-testid="workspace-nav-sales-invoices"
-                          onClick={() => {
-                            onSelectSalesInvoices();
-                            if (isMobileDrawer) onCloseMobile();
-                          }}
-                          className={`w-full text-start px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold leading-snug transition ${activeTab === "sales" && salesViewMode !== "customers"
-                              ? "accent-bg shadow-xs"
-                              : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-                            }`}
-                        >
-                          {isAr ? "فواتير المبيعات" : "Sales Invoices"}
-                        </button>
-                      )}
-                    </div>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    title={isAr ? "المبيعات وبوابة العملاء" : "Sales & Client Portal"}
-                    onClick={onSelectSalesInvoices}
-                    className="group relative w-full flex justify-center py-1.5 rounded-lg text-emerald-600 dark:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-                  >
-                    <Users className="w-4 h-4 shrink-0" />
-                  </button>
-                )}
-              </div>
+        <nav className="flex-1 overflow-y-auto px-2.5 py-3">
+          <div data-testid="workspace-4part-nav" className="space-y-2">
+            {visibleSections.map((section) =>
+              renderSection(section, isMobileDrawer, isIconRail)
             )}
-
-            {/* 2. Procurement & Vendors */}
-            {canAccessModule(currentUser, "procurement") && (
-              <button
-                type="button"
-                data-testid="workspace-part-procurement"
-                title={isIconRail ? (isAr ? "المشتريات والموردون" : "Procurement & Vendors") : undefined}
-                onClick={() => {
-                  onSelectSubTab("procurement");
-                  if (isMobileDrawer) onCloseMobile();
-                }}
-                className={`group relative w-full flex items-center ${isIconRail ? "justify-center px-2" : "justify-start px-3"
-                  } py-2.5 rounded-xl text-xs font-extrabold transition leading-snug ${activeTab === "procurement"
-                    ? "bg-sky-600 text-white shadow-sm"
-                    : "text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700/70 hover:bg-slate-100 dark:hover:bg-slate-800/80"
-                  }`}
-              >
-                <Receipt className="w-4 h-4 shrink-0" />
-                {!isIconRail && (
-                  <span className="ms-2.5">{isAr ? "المشتريات والموردون" : "Procurement & Vendors"}</span>
-                )}
-                {isIconRail && (
-                  <span
-                    className={`pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute ${isAr ? "right-full mr-3" : "left-full ml-3"
-                      } z-50 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold whitespace-nowrap shadow-lg`}
-                  >
-                    {isAr ? "المشتريات والموردون" : "Procurement & Vendors"}
-                  </span>
-                )}
-              </button>
-            )}
-
-            {/* 3. Commercial Sector (Primary on commercial deployments) */}
-            {canAccessModule(currentUser, "commercial") && (
-              <button
-                type="button"
-                data-testid="workspace-sector-tab-commercial"
-                title={isIconRail ? (isAr ? "القطاع التجاري" : "Commercial Sector") : undefined}
-                onClick={() => {
-                  onSelectSector("COMMERCIAL");
-                  if (isMobileDrawer) onCloseMobile();
-                }}
-                className={`group relative w-full flex items-center ${isIconRail ? "justify-center px-2" : "justify-start px-3"
-                  } py-2.5 rounded-xl text-xs font-extrabold transition leading-snug ${activeTab === "commercial"
-                    ? "bg-amber-600 text-white shadow-sm"
-                    : "text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700/70 hover:bg-amber-50 dark:hover:bg-amber-950/30"
-                  }`}
-              >
-                <ShoppingBag className="w-4 h-4 shrink-0" />
-                {!isIconRail && (
-                  <span className="ms-2.5">{isAr ? "القطاع التجاري" : "Commercial Sector"}</span>
-                )}
-                {isIconRail && (
-                  <span
-                    className={`pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute ${isAr ? "right-full mr-3" : "left-full ml-3"
-                      } z-50 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold whitespace-nowrap shadow-lg`}
-                  >
-                    {isAr ? "القطاع التجاري" : "Commercial Sector"}
-                  </span>
-                )}
-              </button>
-            )}
-
-            {/* 4. Agricultural Sector */}
-            <button
-              type="button"
-              data-testid="workspace-sector-tab-harvest"
-              title={isIconRail ? (isAr ? "القطاع الزراعي" : "Agricultural Sector") : undefined}
-              onClick={() => {
-                onSelectSector("HARVEST");
-                if (isMobileDrawer) onCloseMobile();
-              }}
-              className={`group relative w-full flex items-center ${isIconRail ? "justify-center px-2" : "justify-start px-3"
-                } py-2.5 rounded-xl text-xs font-extrabold transition leading-snug ${activeTab === "dashboard" && activeTradingSector === "HARVEST"
-                  ? "accent-bg shadow-sm"
-                  : "text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700/70 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
-                }`}
-            >
-              <Sprout className="w-4 h-4 shrink-0" />
-              {!isIconRail && (
-                <span className="ms-2.5">{isAr ? "القطاع الزراعي" : "Agricultural Sector"}</span>
-              )}
-              {isIconRail && (
-                <span
-                  className={`pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute ${isAr ? "right-full mr-3" : "left-full ml-3"
-                    } z-50 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold whitespace-nowrap shadow-lg`}
-                >
-                  {isAr ? "القطاع الزراعي" : "Agricultural Sector"}
-                </span>
-              )}
-            </button>
           </div>
-
-          <div className="my-2 border-t border-slate-200 dark:border-slate-700/80" />
-
-          {visibleGroups.map((group) => {
-            const Icon = GROUP_ICONS[group.id];
-            const isActiveGroup = activeTab !== "commercial" && activeGroup.id === group.id;
-            const accessibleSubs = group.subTabs.filter((s) =>
-              canAccessModule(currentUser, s.id)
-            );
-            const targetDefaultTab = accessibleSubs[0]?.id || group.defaultTab;
-            const label = isAr ? group.labelAr : group.labelEn;
-
-            return (
-              <div key={group.id} className="space-y-1">
-                <button
-                  type="button"
-                  title={isIconRail ? label : undefined}
-                  onClick={() => {
-                    onSelectGroup(group.id, targetDefaultTab);
-                    if (isMobileDrawer) onCloseMobile();
-                  }}
-                  className={`group relative w-full flex items-center ${isIconRail ? "justify-center px-2" : "justify-start px-3"
-                    } py-2.5 rounded-xl text-xs font-extrabold transition ${isActiveGroup
-                      ? "accent-bg shadow-sm"
-                      : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80"
-                    }`}
-                >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  {!isIconRail && <span className="ms-2.5 truncate">{label}</span>}
-
-                  {/* Floating Tooltip in 72px Collapsed Rail */}
-                  {isIconRail && (
-                    <span
-                      className={`pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute ${isAr ? "right-full mr-3" : "left-full ml-3"
-                        } z-50 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold whitespace-nowrap shadow-lg`}
-                    >
-                      {label}
-                    </span>
-                  )}
-                </button>
-
-                {/* Expanded Sub-Items */}
-                {!isIconRail && isActiveGroup && accessibleSubs.length > 0 && (
-                  <div className="ms-4 ps-3 border-s-2 border-emerald-500/30 space-y-1 py-0.5">
-                    {accessibleSubs.map((sub) => {
-                      const isSubActive =
-                        activeTab === sub.id ||
-                        (sub.id === "sales" && activeTab === "customers");
-                      return (
-                        <button
-                          key={sub.id}
-                          type="button"
-                          onClick={() => {
-                            onSelectSubTab(sub.id);
-                            if (isMobileDrawer) onCloseMobile();
-                          }}
-                          className={`w-full text-start px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition ${isSubActive
-                              ? "accent-badge font-extrabold"
-                              : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100/70 dark:hover:bg-slate-800/50"
-                            }`}
-                        >
-                          {isAr ? sub.labelAr : sub.labelEn}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })}
         </nav>
 
         {/* Sidebar Footer: Active User & Role Card */}

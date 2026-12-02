@@ -4,14 +4,19 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import {
   getSectorTerms,
+  getSectorUnitOptions,
   isHarvestSector,
   resolveDefaultTradingSector,
 } from "../src/lib/sectorTerminology";
 import { getDict } from "../src/lib/i18n";
-import { ERP_GROUPS, getErpGroupsForSector } from "../src/lib/erpNavigation";
+import {
+  ERP_GROUPS,
+  getErpGroupsForSector,
+  getSidebarSectionsForSector,
+} from "../src/lib/erpNavigation";
 import {
   DEFAULT_TENANT_FORM_CONFIG,
-  getSectorUnitOptions,
+  type PortalUnitOption,
 } from "../src/lib/clientPortal/portalConfig";
 import { generateBulkImportSampleText } from "../src/lib/clientPortal/bulkRequestParser";
 
@@ -72,7 +77,7 @@ describe("Trading-First Defaults & Strict HARVEST Sector Scoping", () => {
 
   it("excludes QAT_BUNCH (علاقية قات) from COMMERCIAL unit dropdowns while keeping it in HARVEST", () => {
     const commUnits = getSectorUnitOptions(DEFAULT_TENANT_FORM_CONFIG.unitOptions, "COMMERCIAL");
-    assert.equal(commUnits.some((u) => u.code === "QAT_BUNCH" || u.labelAr.includes("علاقية")), false);
+    assert.equal(commUnits.some((u: PortalUnitOption) => u.code === "QAT_BUNCH" || u.labelAr.includes("علاقية")), false);
     assert.equal(commUnits[0]?.code, "CARTON");
 
     const harvestUnits = getSectorUnitOptions(DEFAULT_TENANT_FORM_CONFIG.unitOptions, "HARVEST");
@@ -105,5 +110,42 @@ describe("Trading-First Defaults & Strict HARVEST Sector Scoping", () => {
 
     assert.equal(/القات/.test(readSrc("src/components/LoginView.tsx")), false);
     assert.equal(/القات/.test(readSrc("src/components/SuperadminLicenseGeneratorPanel.tsx")), false);
+  });
+
+  it("regroups SidebarNav into trading-first collapsible dropdown sections cleanly scoped by sector", () => {
+    const agriPattern = /(قطفة|القطفات|علاقيات|فرز المحصول)/;
+    const commSections = getSidebarSectionsForSector("COMMERCIAL");
+    assert.deepEqual(
+      commSections.map((s) => s.id),
+      [
+        "overview_sectors",
+        "sales_portal",
+        "procurement_vendors",
+        "inventory_operations",
+        "finance_accounting",
+        "reports_audit",
+        "system_admin",
+      ]
+    );
+    assert.equal(commSections[0].defaultExpanded, true);
+    assert.equal(commSections[1].defaultExpanded, true);
+    for (const secondary of commSections.slice(2)) {
+      assert.equal(secondary.defaultExpanded, false);
+    }
+
+    const overviewItemIds = commSections[0].items.map((item) => item.id);
+    assert.ok(overviewItemIds.indexOf("sector_commercial") < overviewItemIds.indexOf("sector_harvest"));
+    assert.equal(agriPattern.test(JSON.stringify(commSections)), false);
+
+    const harvestSections = getSidebarSectionsForSector("HARVEST");
+    const harvestSerialized = JSON.stringify(harvestSections);
+    assert.ok(harvestSerialized.includes("القطفات"));
+    assert.ok(harvestSerialized.includes("فرز المحصول"));
+
+    const sidebar = readSrc("src/components/SidebarNav.tsx");
+    assert.ok(sidebar.includes("ChevronDown"));
+    const commIdx = sidebar.indexOf('data-testid="workspace-sector-tab-commercial"');
+    const harvIdx = sidebar.indexOf('data-testid="workspace-sector-tab-harvest"');
+    assert.ok(commIdx > 0 && harvIdx > 0 && commIdx < harvIdx);
   });
 });

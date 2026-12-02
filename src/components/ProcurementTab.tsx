@@ -152,7 +152,27 @@ export function ProcurementTab({
   onToast,
 }: ProcurementTabProps) {
   const isHarvest = isHarvestSector(sector);
-  const [subTab, setSubTab] = useState<"pos" | "bills" | "payments" | "vendors">("pos");
+  const [subTab, setSubTab] = useState<"pos" | "bills" | "payments" | "vendors">(() => {
+    if (typeof window !== "undefined") {
+      const stored = window.sessionStorage.getItem("uas_procurement_subtab");
+      if (stored === "pos" || stored === "bills" || stored === "payments" || stored === "vendors") {
+        return stored;
+      }
+    }
+    return "pos";
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      if (detail === "pos" || detail === "bills" || detail === "payments" || detail === "vendors") {
+        setSubTab(detail);
+      }
+    };
+    window.addEventListener("uas:procurement-subtab", handler);
+    return () => window.removeEventListener("uas:procurement-subtab", handler);
+  }, []);
   const [drawerKind, setDrawerKind] = useState<null | "po" | "bill" | "payment" | "vendor">(null);
   const [vendors, setVendors] = useState<VendorItem[]>([]);
   const [pos, setPos] = useState<PurchaseOrderItem[]>([]);

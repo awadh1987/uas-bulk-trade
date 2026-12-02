@@ -1,8 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { normalizeSectorMode, type SectorMode } from "@/lib/clientPortal/portalPolicy";
-import { getSectorUnitOptions } from "@/lib/sectorTerminology";
-
-export { getSectorUnitOptions };
+export { getSectorUnitOptions } from "../sectorTerminology";
 
 export interface PickupOptionConfig {
   code: string;

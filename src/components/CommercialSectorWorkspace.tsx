@@ -132,9 +132,39 @@ export function CommercialSectorWorkspace({
   onToast,
   onSwitchToHarvestSector,
 }: CommercialSectorWorkspaceProps) {
-  const [subTab, setSubTab] = useState<"orders" | "catalog" | "warehouse" | "dispatch" | "core2">(
-    "orders"
-  );
+  const [subTab, setSubTab] = useState<"orders" | "catalog" | "warehouse" | "dispatch" | "core2">(() => {
+    if (typeof window !== "undefined") {
+      const stored = window.sessionStorage.getItem("uas_commercial_subtab");
+      if (
+        stored === "orders" ||
+        stored === "catalog" ||
+        stored === "warehouse" ||
+        stored === "dispatch" ||
+        stored === "core2"
+      ) {
+        return stored;
+      }
+    }
+    return "orders";
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      if (
+        detail === "orders" ||
+        detail === "catalog" ||
+        detail === "warehouse" ||
+        detail === "dispatch" ||
+        detail === "core2"
+      ) {
+        setSubTab(detail);
+      }
+    };
+    window.addEventListener("uas:commercial-subtab", handler);
+    return () => window.removeEventListener("uas:commercial-subtab", handler);
+  }, []);
   const [loading, setLoading] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
   const [commercialCatalog, setCommercialCatalog] = useState<ClientCatalogBoardItemView[]>([]);

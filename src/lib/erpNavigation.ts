@@ -1,6 +1,6 @@
-import type { ErpGroupId, LanguageCode, TabId, UasUser } from "@/types/uas";
-import { canAccessModule } from "@/lib/permissions";
-import { isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
+import type { ErpGroupId, LanguageCode, TabId, UasUser } from "../types/uas";
+import { canAccessModule } from "./permissions";
+import { isHarvestSector, type TradingSectorMode } from "./sectorTerminology";
 
 export interface ErpSubTabDef {
   id: TabId;
@@ -196,5 +196,271 @@ export function getBreadcrumb(
     groupLabel,
     subLabel: sub ? (isAr ? sub.labelAr : sub.labelEn) : undefined,
   };
+}
+
+export type SidebarSectionId =
+  | "overview_sectors"
+  | "sales_portal"
+  | "procurement_vendors"
+  | "inventory_operations"
+  | "finance_accounting"
+  | "reports_audit"
+  | "system_admin";
+
+export type SidebarSectionItemId =
+  | "sector_commercial"
+  | "dashboard"
+  | "sector_harvest"
+  | "sales_invoices"
+  | "client_ledgers"
+  | "client_portal"
+  | "commercial_orders"
+  | "proc_pos"
+  | "proc_bills"
+  | "proc_payments"
+  | "proc_vendors"
+  | "inventory"
+  | "commercial_dispatch"
+  | "projects"
+  | "expenses"
+  | "workers"
+  | "coa"
+  | "ledger"
+  | "treasury"
+  | "reports"
+  | "audit"
+  | "system"
+  | "mobile"
+  | "prompt";
+
+export interface SidebarSectionItemDef {
+  id: SidebarSectionItemId;
+  labelAr: string;
+  labelEn: string;
+  requiredModule?: TabId;
+  testId?: string;
+}
+
+export interface SidebarSectionDef {
+  id: SidebarSectionId;
+  labelAr: string;
+  labelEn: string;
+  defaultExpanded: boolean;
+  testId?: string;
+  items: SidebarSectionItemDef[];
+}
+
+export function getSidebarSectionsForSector(
+  sector: TradingSectorMode = "COMMERCIAL"
+): SidebarSectionDef[] {
+  const isHarvest = isHarvestSector(sector);
+  return [
+    {
+      id: "overview_sectors",
+      labelAr: "نظرة عامة والقطاعات",
+      labelEn: "Overview & Sectors",
+      defaultExpanded: true,
+      items: [
+        {
+          id: "sector_commercial",
+          labelAr: "القطاع التجاري",
+          labelEn: "Commercial Sector",
+          requiredModule: "commercial",
+          testId: "workspace-sector-tab-commercial",
+        },
+        {
+          id: "dashboard",
+          labelAr: "لوحة المؤشرات والملخصات",
+          labelEn: "Executive Dashboard",
+          requiredModule: "dashboard",
+        },
+        {
+          id: "sector_harvest",
+          labelAr: "القطاع الزراعي",
+          labelEn: "Agricultural Sector",
+          testId: "workspace-sector-tab-harvest",
+        },
+      ],
+    },
+    {
+      id: "sales_portal",
+      labelAr: "المبيعات وبوابة العملاء",
+      labelEn: "Sales & Client Portal",
+      defaultExpanded: true,
+      testId: "workspace-part-sales-portal",
+      items: [
+        {
+          id: "sales_invoices",
+          labelAr: "فواتير المبيعات",
+          labelEn: "Sales Invoices",
+          requiredModule: "sales",
+          testId: "workspace-nav-sales-invoices",
+        },
+        {
+          id: "client_ledgers",
+          labelAr: "حسابات وكشوفات العملاء",
+          labelEn: "Client Ledgers",
+          requiredModule: "customers",
+          testId: "workspace-nav-client-ledgers",
+        },
+        {
+          id: "client_portal",
+          labelAr: "بوابة العملاء",
+          labelEn: "Client Portal",
+          requiredModule: "customers",
+          testId: "workspace-nav-client-portal",
+        },
+        {
+          id: "commercial_orders",
+          labelAr: "طلبات العملاء والتسعير",
+          labelEn: "Client Orders & Catalog",
+          requiredModule: "commercial",
+        },
+      ],
+    },
+    {
+      id: "procurement_vendors",
+      labelAr: "المشتريات والموردون",
+      labelEn: "Procurement & Vendors",
+      defaultExpanded: false,
+      testId: "workspace-part-procurement",
+      items: [
+        {
+          id: "proc_pos",
+          labelAr: "أوامر الشراء والاستلام",
+          labelEn: "Purchase Orders & Receiving",
+          requiredModule: "procurement",
+        },
+        {
+          id: "proc_bills",
+          labelAr: "فواتير الموردين",
+          labelEn: "Vendor Bills",
+          requiredModule: "procurement",
+        },
+        {
+          id: "proc_payments",
+          labelAr: "سندات الصرف والمدفوعات",
+          labelEn: "Vendor Payouts",
+          requiredModule: "procurement",
+        },
+        {
+          id: "proc_vendors",
+          labelAr: "دليل وحسابات الموردين",
+          labelEn: "Vendors Directory",
+          requiredModule: "procurement",
+        },
+      ],
+    },
+    {
+      id: "inventory_operations",
+      labelAr: "المخزون والعمليات التشغيلية",
+      labelEn: "Inventory & Operations",
+      defaultExpanded: false,
+      items: [
+        {
+          id: "inventory",
+          labelAr: isHarvest ? "المخزون وفرز المحصول" : "المخزون والمستودعات والأصناف",
+          labelEn: isHarvest ? "Inventory & Harvest Sorting" : "Inventory & Warehouses",
+          requiredModule: "inventory",
+        },
+        {
+          id: "commercial_dispatch",
+          labelAr: "الوارد والصادر والإرساليات",
+          labelEn: "Inbound, Outbound & Dispatch",
+          requiredModule: "commercial",
+        },
+        {
+          id: "projects",
+          labelAr: isHarvest ? "المشاريع والاستحواذ والقطفات" : "المشاريع والفروع والدورات",
+          labelEn: isHarvest ? "Projects & Harvest Cycles" : "Projects, Branches & Cycles",
+          requiredModule: "projects",
+        },
+        {
+          id: "expenses",
+          labelAr: "المصروفات التشغيلية",
+          labelEn: "Operating Expenses",
+          requiredModule: "expenses",
+        },
+        {
+          id: "workers",
+          labelAr: "العمال والأجور اليومية",
+          labelEn: "Workers & Daily Wages",
+          requiredModule: "workers",
+        },
+      ],
+    },
+    {
+      id: "finance_accounting",
+      labelAr: "المالية والمحاسبة والخزينة",
+      labelEn: "Finance & Accounting",
+      defaultExpanded: false,
+      items: [
+        {
+          id: "coa",
+          labelAr: "شجرة الحسابات (5-Tier COA)",
+          labelEn: "Chart of Accounts (5-Tier)",
+          requiredModule: "coa",
+        },
+        {
+          id: "ledger",
+          labelAr: "دفتر اليومية العام",
+          labelEn: "General Ledger",
+          requiredModule: "ledger",
+        },
+        {
+          id: "treasury",
+          labelAr: "الخزينة والبنوك والمحافظ",
+          labelEn: "Treasury, Banks & Wallets",
+          requiredModule: "treasury",
+        },
+      ],
+    },
+    {
+      id: "reports_audit",
+      labelAr: "التقارير والرقابة المالية",
+      labelEn: "Reports & Audit",
+      defaultExpanded: false,
+      items: [
+        {
+          id: "reports",
+          labelAr: "القوائم المالية والموازنة",
+          labelEn: "Financial Statements",
+          requiredModule: "reports",
+        },
+        {
+          id: "audit",
+          labelAr: isHarvest ? "الرقابة وإغلاق القطفات" : "الرقابة وسجل التدقيق",
+          labelEn: isHarvest ? "Audit & Harvest Locks" : "Audit Trail & Adjustments",
+          requiredModule: "audit",
+        },
+      ],
+    },
+    {
+      id: "system_admin",
+      labelAr: "النظام والإدارة",
+      labelEn: "System & Admin",
+      defaultExpanded: false,
+      items: [
+        {
+          id: "system",
+          labelAr: "الهوية والصلاحيات وCMS",
+          labelEn: "Branding, RBAC & CMS",
+          requiredModule: "system",
+        },
+        {
+          id: "mobile",
+          labelAr: "تطبيق الجوال والمزامنة",
+          labelEn: "Mobile App & PWA Sync",
+          requiredModule: "mobile",
+        },
+        {
+          id: "prompt",
+          labelAr: "موجه الوكيل الذكي",
+          labelEn: "Agent Prompt",
+          requiredModule: "prompt",
+        },
+      ],
+    },
+  ];
 }
 
