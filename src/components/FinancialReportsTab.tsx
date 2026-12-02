@@ -15,12 +15,19 @@ import { BarChart3, CheckCircle2, FileSpreadsheet, Printer, RefreshCw, Scale, Al
 import { exportFinancialStatementsToExcel } from "@/lib/excelExport";
 import { fmtNum } from "@/lib/formulas";
 import { UasDateInput } from "@/components/UasDateInput";
-import { formatRefreshTimestamp } from "@/lib/uiFormatters";
+import { formatIsoToDmy, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import {
   printUasDocument,
   resolveLetterheadFromProfile,
 } from "@/lib/print/uasDocumentPrinter";
 import type { UasEnterpriseProfile, UasProject } from "@/types/uas";
+
+function createReportIdempotencyKey(prefix: string): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+}
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, ArcElement, Tooltip, Legend);
 
@@ -116,7 +123,13 @@ interface BalanceSheetPayload {
 interface CashFlowPayload {
   indirectMethod: {
     netProfit: number;
-    adjustments: { changeInReceivables: number; changeInInventory: number; changeInPayables: number };
+    adjustments: {
+      changeInReceivables: number;
+      changeInInventory: number;
+      changeInPayables: number;
+      depreciationAndAmortization?: number;
+      disposalGainLossAdjustment?: number;
+    };
     operatingCashFlow: number;
     investingCashFlow: number;
     financingCashFlow: number;
@@ -198,16 +211,76 @@ interface FinancialRatiosPayload {
 
 interface DrilldownLine {
   lineId: string;
+  journalEntryId?: string;
   entryNumber: string;
   date: string;
   reference?: string | null;
   narrationAr: string;
+  memo?: string | null;
   sourceType?: string | null;
   accountCode: string;
   accountNameAr: string;
   costCenterCode?: string | null;
   debitBase: number;
   creditBase: number;
+}
+
+interface DisclosureNotePayload {
+  number: number;
+  titleAr: string;
+  titleEn: string;
+  summaryAr: string;
+  metrics: Record<string, number | string | boolean>;
+}
+
+interface FixedAssetPayload {
+  id: string;
+  assetCode: string;
+  nameAr: string;
+  category: string;
+  acquisitionDate: string;
+  acquisitionCost: number | string;
+  accumulatedDepreciation: number | string;
+  netBookValue: number | string;
+  usefulLifeMonths: number;
+  status: string;
+}
+
+interface FixedAssetListResponse {
+  assets: FixedAssetPayload[];
+  totals: {
+    totalCost: number;
+    totalAccumulated: number;
+    totalNetBookValue: number;
+    activeCount: number;
+  };
+}
+
+interface ReconciliationSidePayload {
+  subLedgerBalance: number;
+  glBalance: number;
+  variance: number;
+  isTied: boolean;
+  details: Record<string, number>;
+}
+
+interface ReconciliationPayload {
+  asOfDate: string;
+  ar: ReconciliationSidePayload;
+  ap: ReconciliationSidePayload;
+  inventory: ReconciliationSidePayload & { grnClearingGlBalance: number };
+  treasury: ReconciliationSidePayload;
+  isAllReconciled: boolean;
+}
+
+interface VoucherDetailPayload {
+  entryNumber: string;
+  date: string;
+  narrationAr: string;
+  totalDebit: number;
+  totalCredit: number;
+  sourceDocument: Record<string, unknown> | null;
+  lines: DrilldownLine[];
 }
 
 interface CostCenterReportRow {
@@ -241,7 +314,20 @@ export function FinancialReportsTab({
   onToast,
 }: FinancialReportsTabProps) {
   const [reportTab, setReportTab] = useState<
-    "tb" | "pl" | "bs" | "cf" | "equity" | "aging" | "statements" | "tax" | "ratios" | "budget" | "cc"
+    | "tb"
+    | "pl"
+    | "bs"
+    | "cf"
+    | "equity"
+    | "aging"
+    | "statements"
+    | "tax"
+    | "ratios"
+    | "budget"
+    | "cc"
+    | "disclosures"
+    | "assets"
+    | "reconciliation"
   >("tb");
   const [costCenterFilter, setCostCenterFilter] = useState("ALL");
   const [costCenterList, setCostCenterList] = useState<Array<{ id: string; code: string; nameAr: string; generation: number }>>([]);
@@ -276,8 +362,18 @@ export function FinancialReportsTab({
   const [statement, setStatement] = useState<StatementPayload | null>(null);
   const [taxSummary, setTaxSummary] = useState<TaxSummaryPayload | null>(null);
   const [ratios, setRatios] = useState<FinancialRatiosPayload | null>(null);
+  const [disclosures, setDisclosures] = useState<DisclosureNotePayload[]>([]);
+  const [fixedAssetsData, setFixedAssetsData] = useState<FixedAssetListResponse | null>(null);
+  const [reconciliationData, setReconciliationData] = useState<ReconciliationPayload | null>(null);
+  const [deprPeriodCode, setDeprPeriodCode] = useState(() => new Date().toISOString().slice(0, 7));
+  const [newAssetNameAr, setNewAssetNameAr] = useState("");
+  const [newAssetCategory, setNewAssetCategory] = useState("EQUIPMENT");
+  const [newAssetCost, setNewAssetCost] = useState("");
+  const [newAssetLifeMonths, setNewAssetLifeMonths] = useState("60");
+  const [assetBusy, setAssetBusy] = useState(false);
   const [drilldownTitle, setDrilldownTitle] = useState<string | null>(null);
   const [drilldownLines, setDrilldownLines] = useState<DrilldownLine[]>([]);
+  const [voucherDetail, setVoucherDetail] = useState<VoucherDetailPayload | null>(null);
   const [drilldownLoading, setDrilldownLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshTick, setRefreshTick] = useState(0);
@@ -313,8 +409,13 @@ export function FinancialReportsTab({
       fetch(`/api/accounting/reports/aging?type=${agingType}&${qs.toString()}`, { cache: "no-store" }),
       fetch(`/api/accounting/reports/tax-summary?${qs.toString()}`, { cache: "no-store" }),
       fetch(`/api/accounting/reports/ratios?${qs.toString()}`, { cache: "no-store" }),
+      fetch(`/api/accounting/reports/disclosures?${qs.toString()}`, { cache: "no-store" }),
+      fetch("/api/accounting/fixed-assets", { cache: "no-store" }),
+      fetch(`/api/accounting/reconciliation?${toDate ? `asOfDate=${encodeURIComponent(toDate)}` : ""}`, {
+        cache: "no-store",
+      }),
     ])
-      .then(async ([tbRes, plRes, bsRes, ccRes, cfRes, eqRes, agRes, taxRes, ratRes]) => {
+      .then(async ([tbRes, plRes, bsRes, ccRes, cfRes, eqRes, agRes, taxRes, ratRes, discRes, faRes, recRes]) => {
         if (!active) return;
         if (tbRes.ok) setTb((await tbRes.json()) as TrialBalancePayload);
         if (plRes.ok) setPl((await plRes.json()) as IncomeStatementPayload);
@@ -325,6 +426,12 @@ export function FinancialReportsTab({
         if (agRes.ok) setAgingReport((await agRes.json()) as AgingPayload);
         if (taxRes.ok) setTaxSummary((await taxRes.json()) as TaxSummaryPayload);
         if (ratRes.ok) setRatios((await ratRes.json()) as FinancialRatiosPayload);
+        if (discRes.ok) {
+          const d = (await discRes.json()) as { notes?: DisclosureNotePayload[] };
+          setDisclosures(d.notes || []);
+        }
+        if (faRes.ok) setFixedAssetsData((await faRes.json()) as FixedAssetListResponse);
+        if (recRes.ok) setReconciliationData((await recRes.json()) as ReconciliationPayload);
         setLastRefreshedAt(new Date().toISOString());
         setLoading(false);
       })
@@ -384,6 +491,7 @@ export function FinancialReportsTab({
     setDrilldownTitle(`${accountCode} — ${accountNameAr}`);
     setDrilldownLoading(true);
     setDrilldownLines([]);
+    setVoucherDetail(null);
     try {
       const qs = new URLSearchParams({ accountCode });
       if (fromDate) qs.set("fromDate", fromDate);
@@ -398,6 +506,130 @@ export function FinancialReportsTab({
       }
     } finally {
       setDrilldownLoading(false);
+    }
+  }
+
+  async function openVoucherDrilldown(journalEntryId: string) {
+    setDrilldownLoading(true);
+    try {
+      const res = await fetch(
+        `/api/accounting/reports/drilldown?journalEntryId=${encodeURIComponent(journalEntryId)}`,
+        { cache: "no-store" }
+      );
+      if (res.ok) {
+        const d = (await res.json()) as {
+          entry?: {
+            entryNumber: string;
+            date: string;
+            narrationAr: string;
+            totalDebit: number;
+            totalCredit: number;
+          };
+          sourceDocument?: Record<string, unknown> | null;
+          lines?: DrilldownLine[];
+        };
+        if (d.entry) {
+          setVoucherDetail({
+            entryNumber: d.entry.entryNumber,
+            date: d.entry.date,
+            narrationAr: d.entry.narrationAr,
+            totalDebit: d.entry.totalDebit,
+            totalCredit: d.entry.totalCredit,
+            sourceDocument: d.sourceDocument || null,
+            lines: d.lines || [],
+          });
+        }
+      }
+    } finally {
+      setDrilldownLoading(false);
+    }
+  }
+
+  async function handleRegisterFixedAsset(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newAssetNameAr.trim() || Number(newAssetCost) <= 0) {
+      onToast("يرجى إدخال اسم الأصل الثابت وتكلفته بشكل صحيح");
+      return;
+    }
+    setAssetBusy(true);
+    try {
+      const res = await fetch("/api/accounting/fixed-assets", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-idempotency-key": createReportIdempotencyKey("fa-reg"),
+        },
+        body: JSON.stringify({
+          action: "REGISTER_ASSET",
+          nameAr: newAssetNameAr.trim(),
+          category: newAssetCategory,
+          acquisitionCost: Number(newAssetCost),
+          usefulLifeMonths: Number(newAssetLifeMonths) || 60,
+          fundingSource: "OPENING_CAPITAL",
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        onToast(data.error || "تعذر تسجيل الأصل الثابت");
+        return;
+      }
+      setNewAssetNameAr("");
+      setNewAssetCost("");
+      setRefreshTick((t) => t + 1);
+      onToast("✅ تم تسجيل الأصل الثابت وترحيل قيده المحاسبي");
+    } finally {
+      setAssetBusy(false);
+    }
+  }
+
+  async function handleRunDepreciation() {
+    if (!deprPeriodCode.trim()) return;
+    setAssetBusy(true);
+    try {
+      const res = await fetch("/api/accounting/fixed-assets", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-idempotency-key": createReportIdempotencyKey(`fa-depr-${deprPeriodCode}`),
+        },
+        body: JSON.stringify({
+          action: "RUN_DEPRECIATION",
+          periodCode: deprPeriodCode.trim(),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        postedCount?: number;
+        totalDepreciation?: number;
+      };
+      if (!res.ok) {
+        onToast(data.error || "تعذر ترحيل الإهلاك الشهري");
+        return;
+      }
+      setRefreshTick((t) => t + 1);
+      onToast(
+        `✅ تم ترحيل إهلاك الفترة ${deprPeriodCode}: ${data.postedCount ?? 0} أصل (${fmtNum(data.totalDepreciation ?? 0)} YER)`
+      );
+    } finally {
+      setAssetBusy(false);
+    }
+  }
+
+  async function handleSyncTreasuryGl() {
+    try {
+      const res = await fetch("/api/treasury", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "reconcile_gl" }),
+      });
+      if (!res.ok) {
+        onToast("تعذر مزامنة أرصدة الخزائن مع الأستاذ العام");
+        return;
+      }
+      setRefreshTick((t) => t + 1);
+      onToast("✅ تمت مزامنة أرصدة الخزائن مع الأستاذ العام بنجاح");
+    } catch {
+      onToast("تعذر مزامنة أرصدة الخزائن مع الأستاذ العام");
     }
   }
 
@@ -422,32 +654,32 @@ export function FinancialReportsTab({
 
   const budgetChartData = pl
     ? {
-        labels: pl.projectBreakdown.map((p) => p.nameAr),
-        datasets: [
-          {
-            label: "الموازنة (Budget)",
-            data: pl.projectBreakdown.map((p) => p.budgetTotal),
-            backgroundColor: "#94a3b8",
-            borderRadius: 6,
-          },
-          {
-            label: "التكاليف الفعلية (Actual)",
-            data: pl.projectBreakdown.map((p) => p.actualCost),
-            backgroundColor: "#f59e0b",
-            borderRadius: 6,
-          },
-          {
-            label: "الإيرادات (Revenue)",
-            data: pl.projectBreakdown.map((p) => p.revenue),
-            backgroundColor: "#10b981",
-            borderRadius: 6,
-          },
-        ],
-      }
+      labels: pl.projectBreakdown.map((p) => p.nameAr),
+      datasets: [
+        {
+          label: "الموازنة (Budget)",
+          data: pl.projectBreakdown.map((p) => p.budgetTotal),
+          backgroundColor: "#94a3b8",
+          borderRadius: 6,
+        },
+        {
+          label: "التكاليف الفعلية (Actual)",
+          data: pl.projectBreakdown.map((p) => p.actualCost),
+          backgroundColor: "#f59e0b",
+          borderRadius: 6,
+        },
+        {
+          label: "الإيرادات (Revenue)",
+          data: pl.projectBreakdown.map((p) => p.revenue),
+          backgroundColor: "#10b981",
+          borderRadius: 6,
+        },
+      ],
+    }
     : null;
 
   return (
-    <section className="space-y-5">
+    <section className="space-y-5 pb-24">
       {/* Printable Enterprise Header */}
       <div className="hidden print:flex flex-col items-center justify-center border-b pb-4 mb-4 text-center">
         <h1 className="text-xl font-black">
@@ -501,22 +733,20 @@ export function FinancialReportsTab({
               <button
                 type="button"
                 onClick={() => setCurrencyDisplayMode("BASE_YER")}
-                className={`px-2.5 py-1.5 transition ${
-                  currencyDisplayMode === "BASE_YER"
+                className={`px-2.5 py-1.5 transition ${currencyDisplayMode === "BASE_YER"
                     ? "accent-bg"
                     : "bg-transparent text-slate-600 dark:text-slate-300"
-                }`}
+                  }`}
               >
                 عملة الأساس (YER)
               </button>
               <button
                 type="button"
                 onClick={() => setCurrencyDisplayMode("TX_CURRENCY")}
-                className={`px-2.5 py-1.5 transition ${
-                  currencyDisplayMode === "TX_CURRENCY"
+                className={`px-2.5 py-1.5 transition ${currencyDisplayMode === "TX_CURRENCY"
                     ? "accent-bg"
                     : "bg-transparent text-slate-600 dark:text-slate-300"
-                }`}
+                  }`}
               >
                 عملة المعاملة (FX)
               </button>
@@ -855,6 +1085,9 @@ export function FinancialReportsTab({
               <option value="ratios">المؤشرات والنسب المالية</option>
               <option value="budget">الموازنة مقابل الفعلي (Budget Variance)</option>
               <option value="cc">تقرير مراكز التكلفة (Cost Center P&amp;L)</option>
+              <option value="disclosures">الإيضاحات المتممة للقوائم المالية</option>
+              <option value="assets">سجل الأصول الثابتة والإهلاك</option>
+              <option value="reconciliation">مطابقة الأستاذ الفرعي والعام</option>
             </select>
           </div>
           <div className="hidden md:flex flex-wrap gap-2 text-xs">
@@ -870,13 +1103,15 @@ export function FinancialReportsTab({
               { id: "ratios" as const, label: "المؤشرات والنسب المالية" },
               { id: "budget" as const, label: "الموازنة مقابل الفعلي (Budget Variance)" },
               { id: "cc" as const, label: "تقرير مراكز التكلفة (Cost Center P&L)" },
+              { id: "disclosures" as const, label: "الإيضاحات المتممة للقوائم المالية" },
+              { id: "assets" as const, label: "سجل الأصول الثابتة والإهلاك" },
+              { id: "reconciliation" as const, label: "مطابقة الأستاذ الفرعي والعام" },
             ].map((t) => (
               <button
                 key={t.id}
                 onClick={() => setReportTab(t.id)}
-                className={`px-3.5 py-2 rounded-xl font-extrabold ${
-                  reportTab === t.id ? "accent-bg" : "border border-slate-300"
-                }`}
+                className={`px-3.5 py-2 rounded-xl font-extrabold ${reportTab === t.id ? "accent-bg" : "border border-slate-300"
+                  }`}
               >
                 {t.label}
               </button>
@@ -931,9 +1166,8 @@ export function FinancialReportsTab({
         {!loading && reportTab === "tb" && tb && (
           <div className="space-y-3">
             <div
-              className={`p-3 rounded-xl border text-xs font-extrabold flex items-center justify-between ${
-                tb.isBalanced ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-rose-50 border-rose-200 text-rose-800"
-              }`}
+              className={`p-3 rounded-xl border text-xs font-extrabold flex items-center justify-between ${tb.isBalanced ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-rose-50 border-rose-200 text-rose-800"
+                }`}
             >
               <span className="flex items-center gap-1.5">
                 {tb.isBalanced ? <CheckCircle2 className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
@@ -966,9 +1200,8 @@ export function FinancialReportsTab({
                     <tr
                       key={r.id}
                       onClick={() => void openAccountDrilldown(r.code, r.nameAr)}
-                      className={`cursor-pointer hover:bg-emerald-50/50 dark:hover:bg-slate-800/70 transition-colors ${
-                        r.level <= 2 ? "font-extrabold bg-slate-50/70 dark:bg-slate-800/50" : ""
-                      }`}
+                      className={`cursor-pointer hover:bg-emerald-50/50 dark:hover:bg-slate-800/70 transition-colors ${r.level <= 2 ? "font-extrabold bg-slate-50/70 dark:bg-slate-800/50" : ""
+                        }`}
                     >
                       <td className="py-2 font-mono text-sky-700 underline decoration-dotted">{r.code}</td>
                       <td className="py-2" style={{ paddingInlineStart: `${(r.level - 1) * 12}px` }}>
@@ -1081,9 +1314,8 @@ export function FinancialReportsTab({
         {!loading && reportTab === "bs" && bs && (
           <div className="space-y-4 text-xs">
             <div
-              className={`p-3 rounded-xl border font-extrabold flex items-center justify-between ${
-                bs.isBalanced ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-rose-50 border-rose-200 text-rose-800"
-              }`}
+              className={`p-3 rounded-xl border font-extrabold flex items-center justify-between ${bs.isBalanced ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-rose-50 border-rose-200 text-rose-800"
+                }`}
             >
               <span className="flex items-center gap-1.5">
                 <Scale className="w-4 h-4" />
@@ -1203,9 +1435,8 @@ export function FinancialReportsTab({
                       </td>
                       <td className="py-2.5">
                         <span
-                          className={`px-2 py-0.5 rounded-full font-bold ${
-                            p.isOverBudget ? "bg-rose-100 text-rose-800" : "bg-emerald-100 text-emerald-800"
-                          }`}
+                          className={`px-2 py-0.5 rounded-full font-bold ${p.isOverBudget ? "bg-rose-100 text-rose-800" : "bg-emerald-100 text-emerald-800"
+                            }`}
                         >
                           <bdi dir="ltr">{p.utilizationPct.toFixed(1)}%</bdi>
                         </span>
@@ -1267,9 +1498,8 @@ export function FinancialReportsTab({
                             </td>
                             <td className="py-2.5 px-3">
                               <span
-                                className={`px-2 py-0.5 rounded-full font-bold text-[11px] ${
-                                  sp.isOverBudget ? "bg-rose-100 text-rose-800" : "bg-emerald-100 text-emerald-800"
-                                }`}
+                                className={`px-2 py-0.5 rounded-full font-bold text-[11px] ${sp.isOverBudget ? "bg-rose-100 text-rose-800" : "bg-emerald-100 text-emerald-800"
+                                  }`}
                               >
                                 <bdi dir="ltr">{sp.utilizationPct.toFixed(1)}%</bdi>
                               </span>
@@ -1313,6 +1543,8 @@ export function FinancialReportsTab({
               <div className="p-4 rounded-2xl border space-y-2">
                 <h4 className="font-extrabold border-b pb-2">الطريقة غير المباشرة (Indirect Method)</h4>
                 <div className="flex justify-between py-1"><span>صافي الربح</span><strong className="font-mono"><bdi dir="ltr">{fmtNum(cf.indirectMethod.netProfit)}</bdi></strong></div>
+                <div className="flex justify-between py-1"><span>الاستهلاك والإهلاك (غير نقدي)</span><strong className="font-mono"><bdi dir="ltr">{fmtNum(cf.indirectMethod.adjustments.depreciationAndAmortization ?? 0)}</bdi></strong></div>
+                <div className="flex justify-between py-1"><span>تسوية أرباح / خسائر استبعاد الأصول</span><strong className="font-mono"><bdi dir="ltr">{fmtNum(cf.indirectMethod.adjustments.disposalGainLossAdjustment ?? 0)}</bdi></strong></div>
                 <div className="flex justify-between py-1"><span>التغير في المدينين والأرصدة المدينة</span><strong className="font-mono"><bdi dir="ltr">{fmtNum(cf.indirectMethod.adjustments.changeInReceivables)}</bdi></strong></div>
                 <div className="flex justify-between py-1"><span>التغير في المخزون</span><strong className="font-mono"><bdi dir="ltr">{fmtNum(cf.indirectMethod.adjustments.changeInInventory)}</bdi></strong></div>
                 <div className="flex justify-between py-1"><span>التغير في الدائنين</span><strong className="font-mono"><bdi dir="ltr">{fmtNum(cf.indirectMethod.adjustments.changeInPayables)}</bdi></strong></div>
@@ -1450,6 +1682,222 @@ export function FinancialReportsTab({
             <div className="p-4 rounded-xl border"><div className="text-slate-500 font-bold">أيام التحصيل DSO / السداد DPO</div><div className="text-lg font-black">{ratios.efficiency.arDaysDso.toFixed(0)} / {ratios.efficiency.apDaysDpo.toFixed(0)} يوم</div></div>
           </div>
         )}
+
+        {/* 12. STATUTORY DISCLOSURE NOTES */}
+        {!loading && reportTab === "disclosures" && (
+          <div className="space-y-3 text-xs" dir="rtl">
+            {disclosures.length === 0 ? (
+              <div className="py-8 text-center text-slate-500">لا توجد إيضاحات متاحة حالياً.</div>
+            ) : (
+              disclosures.map((note) => (
+                <div key={note.number} className="p-4 rounded-2xl border space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+                    <div className="font-extrabold text-sm">
+                      إيضاح ({note.number}): {note.titleAr}
+                    </div>
+                    <span className="text-[11px] font-mono text-slate-500">{note.titleEn}</span>
+                  </div>
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed">{note.summaryAr}</p>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-2 pt-1">
+                    {Object.entries(note.metrics).map(([k, v]) => (
+                      <div key={k} className="p-2 rounded-xl bg-slate-50 dark:bg-slate-800/50 border">
+                        <div className="text-[10px] text-slate-500 font-mono">{k}</div>
+                        <div className="font-mono font-bold text-xs">
+                          <bdi dir="ltr">{typeof v === "number" ? fmtNum(v) : String(v)}</bdi>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {/* 13. FIXED ASSETS & DEPRECIATION */}
+        {!loading && reportTab === "assets" && (
+          <div className="space-y-4 text-xs" dir="rtl">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <div className="p-3.5 rounded-xl border">
+                <div className="text-slate-500 font-bold">إجمالي التكلفة التاريخية</div>
+                <div className="text-base font-black"><bdi dir="ltr">{fmtNum(fixedAssetsData?.totals.totalCost ?? 0)} YER</bdi></div>
+              </div>
+              <div className="p-3.5 rounded-xl border">
+                <div className="text-slate-500 font-bold">مجمع الإهلاك المتراكم (122101)</div>
+                <div className="text-base font-black text-amber-700"><bdi dir="ltr">{fmtNum(fixedAssetsData?.totals.totalAccumulated ?? 0)} YER</bdi></div>
+              </div>
+              <div className="p-3.5 rounded-xl border">
+                <div className="text-slate-500 font-bold">صافي القيمة الدفترية (NBV)</div>
+                <div className="text-base font-black text-emerald-700"><bdi dir="ltr">{fmtNum(fixedAssetsData?.totals.totalNetBookValue ?? 0)} YER</bdi></div>
+              </div>
+              <div className="p-3.5 rounded-xl border">
+                <div className="text-slate-500 font-bold">عدد الأصول النشطة</div>
+                <div className="text-base font-black">{fixedAssetsData?.totals.activeCount ?? 0}</div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <form onSubmit={handleRegisterFixedAsset} className="p-4 rounded-2xl border space-y-2.5">
+                <h4 className="font-extrabold text-sm">إضافة أصل ثابت جديد (Register Asset)</h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={newAssetNameAr}
+                    onChange={(e) => setNewAssetNameAr(e.target.value)}
+                    placeholder="اسم الأصل (مثال: رافعة مستودع)"
+                    className="rounded-xl border border-slate-300 bg-transparent px-3 py-2"
+                  />
+                  <select
+                    value={newAssetCategory}
+                    onChange={(e) => setNewAssetCategory(e.target.value)}
+                    className="rounded-xl border border-slate-300 bg-transparent px-3 py-2"
+                  >
+                    <option value="EQUIPMENT">معدات وتجهيزات (121201)</option>
+                    <option value="FLEET_VEHICLE">سيارات ومركبات نقل (121301)</option>
+                    <option value="WAREHOUSE_BUILDING">مستودعات ومباني (121101)</option>
+                  </select>
+                  <input
+                    type="number"
+                    value={newAssetCost}
+                    onChange={(e) => setNewAssetCost(e.target.value)}
+                    placeholder="تكلفة الشراء (YER)"
+                    className="rounded-xl border border-slate-300 bg-transparent px-3 py-2 font-mono"
+                  />
+                  <input
+                    type="number"
+                    value={newAssetLifeMonths}
+                    onChange={(e) => setNewAssetLifeMonths(e.target.value)}
+                    placeholder="العمر الإنتاجي بالأشهر (60)"
+                    className="rounded-xl border border-slate-300 bg-transparent px-3 py-2 font-mono"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={assetBusy}
+                  className="px-4 py-2 rounded-xl accent-bg font-bold disabled:opacity-50"
+                >
+                  + إثبات الأصل الثابت بالقيد المحاسبي
+                </button>
+              </form>
+
+              <div className="p-4 rounded-2xl border space-y-2.5 flex flex-col justify-between">
+                <div>
+                  <h4 className="font-extrabold text-sm">ترحيل الإهلاك الشهري (Run Monthly Depreciation)</h4>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    يتم احتساب الإهلاك الشهري بطريقة القسط الثابت مع ضمان عدم التكرار لنفس الفترة.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="month"
+                    value={deprPeriodCode}
+                    onChange={(e) => setDeprPeriodCode(e.target.value)}
+                    className="rounded-xl border border-slate-300 bg-transparent px-3 py-2 font-mono"
+                  />
+                  <button
+                    type="button"
+                    disabled={assetBusy}
+                    onClick={handleRunDepreciation}
+                    className="px-4 py-2 rounded-xl accent-bg font-bold disabled:opacity-50"
+                  >
+                    ترحيل إهلاك الفترة ({deprPeriodCode})
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border">
+              <table className="w-full text-right text-xs">
+                <thead className="bg-slate-100 dark:bg-slate-800 font-extrabold">
+                  <tr>
+                    <th className="p-2.5">الرمز</th>
+                    <th className="p-2.5">الأصل</th>
+                    <th className="p-2.5">التصنيف</th>
+                    <th className="p-2.5">تاريخ الاقتناء</th>
+                    <th className="p-2.5">التكلفة</th>
+                    <th className="p-2.5">مجمع الإهلاك</th>
+                    <th className="p-2.5">القيمة الدفترية</th>
+                    <th className="p-2.5">الحالة</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {(fixedAssetsData?.assets || []).length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="p-6 text-center text-slate-500">
+                        لا توجد أصول ثابتة مسجلة حالياً.
+                      </td>
+                    </tr>
+                  ) : (
+                    (fixedAssetsData?.assets || []).map((a) => (
+                      <tr key={a.id}>
+                        <td className="p-2.5 font-mono font-bold">{a.assetCode}</td>
+                        <td className="p-2.5 font-bold">{a.nameAr}</td>
+                        <td className="p-2.5 font-mono text-[11px]">{a.category}</td>
+                        <td className="p-2.5 font-mono">{formatIsoToDmy(a.acquisitionDate)}</td>
+                        <td className="p-2.5 font-mono"><bdi dir="ltr">{fmtNum(Number(a.acquisitionCost))}</bdi></td>
+                        <td className="p-2.5 font-mono text-amber-700"><bdi dir="ltr">{fmtNum(Number(a.accumulatedDepreciation))}</bdi></td>
+                        <td className="p-2.5 font-mono text-emerald-700 font-bold"><bdi dir="ltr">{fmtNum(Number(a.netBookValue))}</bdi></td>
+                        <td className="p-2.5 font-mono font-bold">{a.status}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* 14. SUB-LEDGER VS GL RECONCILIATION */}
+        {!loading && reportTab === "reconciliation" && reconciliationData && (
+          <div className="space-y-4 text-xs" dir="rtl">
+            <div className="flex flex-wrap items-center justify-between gap-2 p-3.5 rounded-2xl border">
+              <div className="font-extrabold">
+                حالة المطابقة الشاملة حتى تاريخ{" "}
+                <span className="font-mono">{formatIsoToDmy(reconciliationData.asOfDate)}</span>:{" "}
+                <span className={reconciliationData.isAllReconciled ? "text-emerald-700" : "text-rose-600"}>
+                  {reconciliationData.isAllReconciled ? "✅ مطابقة بالكامل (Zero Variance)" : "⚠️ توجد فروقات مطابقة"}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleSyncTreasuryGl}
+                className="px-3.5 py-1.5 rounded-xl accent-bg font-bold"
+              >
+                مزامنة أرصدة الخزائن مع الأستاذ العام
+              </button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+              {[
+                { key: "ar", title: "ذمم العملاء (AR vs 112xxx)", side: reconciliationData.ar },
+                { key: "ap", title: "ذمم الموردين (AP vs 211xxx)", side: reconciliationData.ap },
+                {
+                  key: "inv",
+                  title: "المخزون ومقاصة الاستلام (113xxx / 215101)",
+                  side: reconciliationData.inventory,
+                },
+                { key: "tr", title: "الخزائن والبنوك (Treasury vs 111xxx)", side: reconciliationData.treasury },
+              ].map((card) => (
+                <div key={card.key} className="p-4 rounded-2xl border space-y-1.5">
+                  <div className="font-extrabold">{card.title}</div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">الأستاذ الفرعي:</span>
+                    <strong className="font-mono"><bdi dir="ltr">{fmtNum(card.side.subLedgerBalance)}</bdi></strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">الأستاذ العام (GL):</span>
+                    <strong className="font-mono"><bdi dir="ltr">{fmtNum(card.side.glBalance)}</bdi></strong>
+                  </div>
+                  <div className="flex justify-between border-t pt-1">
+                    <span className="text-slate-500">الفرق:</span>
+                    <strong className={`font-mono ${card.side.isTied ? "text-emerald-700" : "text-rose-600"}`}>
+                      <bdi dir="ltr">{fmtNum(card.side.variance)}</bdi>
+                    </strong>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* GL Account & Voucher Drill-Down Modal */}
@@ -1459,15 +1907,75 @@ export function FinancialReportsTab({
             <div className="p-4 border-b flex items-center justify-between">
               <div className="flex items-center gap-2 font-extrabold text-sm">
                 <Eye className="w-4 h-4 text-emerald-600" />
-                <span>تحليل حركات الحساب (Drill-Down): {drilldownTitle}</span>
+                <span>
+                  {voucherDetail
+                    ? `تفاصيل القيد والمستند: ${voucherDetail.entryNumber}`
+                    : `تحليل حركات الحساب (Drill-Down): ${drilldownTitle}`}
+                </span>
               </div>
-              <button onClick={() => setDrilldownTitle(null)} className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-2">
+                {voucherDetail && (
+                  <button
+                    type="button"
+                    onClick={() => setVoucherDetail(null)}
+                    className="px-2.5 py-1 rounded-lg border text-xs font-bold hover:bg-slate-100"
+                  >
+                    عودة لحركات الحساب
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    setVoucherDetail(null);
+                    setDrilldownTitle(null);
+                  }}
+                  className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
-            <div className="p-4 overflow-y-auto flex-1 text-xs">
+            <div className="p-4 overflow-y-auto flex-1 text-xs space-y-3">
               {drilldownLoading ? (
                 <div className="py-8 text-center text-slate-500">جاري تحميل حركات الأستاذ العام...</div>
+              ) : voucherDetail ? (
+                <div className="space-y-3">
+                  <div className="p-3 rounded-xl border bg-slate-50 dark:bg-slate-800/50 space-y-1">
+                    <div className="flex flex-wrap justify-between gap-2 font-extrabold">
+                      <span>رقم القيد: <span className="font-mono">{voucherDetail.entryNumber}</span></span>
+                      <span className="font-mono">{formatIsoToDmy(voucherDetail.date)}</span>
+                    </div>
+                    <div>{voucherDetail.narrationAr}</div>
+                    {voucherDetail.sourceDocument && (
+                      <div className="pt-1 text-[11px] text-emerald-700 font-bold">
+                        المستند المرتبط: {String(voucherDetail.sourceDocument.kind || "")} —{" "}
+                        <span className="font-mono">{String(voucherDetail.sourceDocument.documentNumber || "")}</span>{" "}
+                        ({String(voucherDetail.sourceDocument.partyName || "")})
+                      </div>
+                    )}
+                  </div>
+                  <table className="w-full text-right border-collapse">
+                    <thead className="bg-slate-50 dark:bg-slate-800 border-b font-extrabold">
+                      <tr>
+                        <th className="p-2">رمز الحساب</th>
+                        <th className="p-2">اسم الحساب</th>
+                        <th className="p-2">البيان</th>
+                        <th className="p-2">مدين (YER)</th>
+                        <th className="p-2">دائن (YER)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {voucherDetail.lines.map((l) => (
+                        <tr key={l.lineId}>
+                          <td className="p-2 font-mono font-bold">{l.accountCode}</td>
+                          <td className="p-2">{l.accountNameAr}</td>
+                          <td className="p-2">{l.memo || l.narrationAr}</td>
+                          <td className="p-2 font-mono text-emerald-700 font-bold"><bdi dir="ltr">{fmtNum(l.debitBase)}</bdi></td>
+                          <td className="p-2 font-mono text-rose-700 font-bold"><bdi dir="ltr">{fmtNum(l.creditBase)}</bdi></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               ) : drilldownLines.length === 0 ? (
                 <div className="py-8 text-center text-slate-500">لا توجد قيود مرحلة ضمن النطاق المحدد.</div>
               ) : (
@@ -1485,8 +1993,20 @@ export function FinancialReportsTab({
                   <tbody className="divide-y">
                     {drilldownLines.map((l) => (
                       <tr key={l.lineId}>
-                        <td className="p-2 font-mono">{l.date.slice(0, 10)}</td>
-                        <td className="p-2 font-mono font-bold">{l.entryNumber}</td>
+                        <td className="p-2 font-mono">{formatIsoToDmy(l.date)}</td>
+                        <td className="p-2 font-mono font-bold">
+                          {l.journalEntryId ? (
+                            <button
+                              type="button"
+                              onClick={() => void openVoucherDrilldown(l.journalEntryId!)}
+                              className="text-sky-700 underline hover:text-sky-900"
+                            >
+                              {l.entryNumber}
+                            </button>
+                          ) : (
+                            l.entryNumber
+                          )}
+                        </td>
                         <td className="p-2 font-mono text-[11px]">{l.reference || l.sourceType || "—"}</td>
                         <td className="p-2">{l.narrationAr}</td>
                         <td className="p-2 font-mono text-emerald-700 font-bold"><bdi dir="ltr">{fmtNum(l.debitBase)}</bdi></td>

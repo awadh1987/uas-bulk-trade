@@ -1,0 +1,1196 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  Boxes,
+  Check,
+  Download,
+  FileSpreadsheet,
+  Layers,
+  Plus,
+  RefreshCw,
+  SlidersHorizontal,
+  Sparkles,
+  Tag,
+  Upload,
+} from "lucide-react";
+import { fmtNum } from "@/lib/formulas";
+import { formatIsoToDmyTime, formatRefreshTimestamp } from "@/lib/uiFormatters";
+import { SlideOverDrawer } from "@/components/SlideOverDrawer";
+import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
+
+interface ControlUnitTier {
+  id: string;
+  unitId: string;
+  unitCode?: string | null;
+  unitName?: string | null;
+  customUnitLabel?: string | null;
+  factorToBase: number | string;
+  multiplierToBase?: number | string;
+  allowBulk?: boolean;
+  allowPartial?: boolean;
+  bulkUnitPrice?: number | string | null;
+  partialUnitPrice?: number | string | null;
+  minOrderQty?: number | string;
+  stepQty?: number | string;
+  unit?: { id: string; code: string; nameAr: string };
+}
+
+interface ControlOffer {
+  id: string;
+  titleAr: string;
+  offerType: string;
+  saleModeTarget: string;
+  clientTier?: string | null;
+  discountPct: number | string;
+  discountAmount?: number | string;
+  specialUnitPrice?: number | string | null;
+  buyQty?: number | string | null;
+  bonusQty?: number | string | null;
+  badgeLabelAr?: string | null;
+  isActive: boolean;
+}
+
+interface ControlOptionGroup {
+  id: string;
+  code: string;
+  nameAr: string;
+  values: Array<{ id: string; valueCode: string; labelAr: string; priceDelta: number | string }>;
+}
+
+interface ControlItem {
+  id: string;
+  sku: string;
+  barcode?: string | null;
+  nameAr: string;
+  nameEn: string;
+  brand?: string | null;
+  subCategory?: string | null;
+  status: string;
+  wholesalePrice: number | string;
+  retailPrice: number | string;
+  minOrderQty: number | string;
+  stepQty: number | string;
+  minStockAlert: number | string;
+  trackBatchOrLot?: boolean;
+  trackExpiry?: boolean;
+  onHandBaseQty: number;
+  reservedBaseQty: number;
+  outboundStagedBaseQty: number;
+  availableBaseQty: number;
+  compoundBreakdown: string;
+  hasActiveOffer?: boolean;
+  baseUnit?: { id: string; code: string; nameAr: string };
+  category?: { id: string; code: string; nameAr: string } | null;
+  defaultWarehouse?: { id: string; code: string; nameAr: string } | null;
+  conversions?: ControlUnitTier[];
+  optionGroups?: ControlOptionGroup[];
+  specialOffers?: ControlOffer[];
+  balances?: Array<{
+    id: string;
+    warehouseId: string;
+    onHandBaseQty: number | string;
+    reservedBaseQty: number | string;
+    outboundStagedBaseQty: number | string;
+    availableBaseQty: number | string;
+    warehouse?: { id: string; nameAr: string };
+  }>;
+  movements?: Array<{
+    id: string;
+    movementType: string;
+    baseQtyDelta: number | string;
+    notes?: string | null;
+    createdAt: string;
+    warehouse?: { nameAr: string };
+  }>;
+}
+
+interface PresetDef {
+  code: string;
+  nameAr: string;
+  nameEn: string;
+}
+
+interface ImportPreview {
+  totalRows: number;
+  validCount: number;
+  invalidCount: number;
+  batchId?: string;
+  errors: Array<{ rowNumber: number; sku: string; nameAr: string; messages: string[] }>;
+  errorReportCsvBase64?: string | null;
+}
+
+interface CommercialCatalogControlPanelProps {
+  onRefreshParent?: () => Promise<void>;
+  onToast?: (msg: string) => void;
+}
+
+const ITEM_STATUS_AR: Record<string, string> = {
+  ACTIVE: "نشط",
+  SEASONAL: "موسمي",
+  OUT_OF_STOCK: "نفذت الكمية",
+  PAUSED: "موقوف مؤقتاً",
+  ARCHIVED: "مؤرشف",
+};
+
+export function CommercialCatalogControlPanel({
+  onRefreshParent,
+  onToast,
+}: CommercialCatalogControlPanelProps) {
+  const [items, setItems] = useState<ControlItem[]>([]);
+  const [presets, setPresets] = useState<PresetDef[]>([]);
+  const [warehouses, setWarehouses] = useState<Array<{ id: string; nameAr: string }>>([]);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [lastRefreshedAt, setLastRefreshedAt] = useState("");
+  const [selectedPreset, setSelectedPreset] = useState("FOOD_GROCERY");
+
+  // Inline Per-Cell Edit state
+  const [editingCell, setEditingCell] = useState<{
+    itemId: string;
+    field: "wholesalePrice" | "retailPrice" | "minOrderQty" | "minStockAlert";
+    draftValue: string;
+  } | null>(null);
+
+  // Quick Add Item Modal/Form (supports "OTHER" inline custom unit/category)
+  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [newSku, setNewSku] = useState("");
+  const [newNameAr, setNewNameAr] = useState("");
+  const [newBrand, setNewBrand] = useState("");
+  const [newCategoryCustom, setNewCategoryCustom] = useState("");
+  const [newBaseUnitCustom, setNewBaseUnitCustom] = useState("حبة");
+  const [newPackLabel, setNewPackLabel] = useState("كرتون");
+  const [newPackMultiplier, setNewPackMultiplier] = useState("24");
+  const [newBulkPrice, setNewBulkPrice] = useState("");
+  const [newPartialPrice, setNewPartialPrice] = useState("");
+  const [newOpeningBaseQty, setNewOpeningBaseQty] = useState("0");
+
+  // Excel / CSV Import Wizard
+  const [showImportWizard, setShowImportWizard] = useState(false);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
+  const [importing, setImporting] = useState(false);
+
+  // Per-Item Rich Control Drawer
+  const [drawerItem, setDrawerItem] = useState<ControlItem | null>(null);
+  const [drawerTab, setDrawerTab] = useState<"stock" | "options" | "offers" | "ledger">("stock");
+
+  // Stock bucket form inside drawer
+  const [bucketOp, setBucketOp] = useState<"RECEIVE" | "ADJUST" | "TRANSFER" | "RESERVE">("RECEIVE");
+  const [bucketWhId, setBucketWhId] = useState("");
+  const [bucketToWhId, setBucketToWhId] = useState("");
+  const [bucketQty, setBucketQty] = useState("10");
+  const [bucketNote, setBucketNote] = useState("");
+
+  // Option group form inside drawer
+  const [optGroupName, setOptGroupName] = useState("أخرى / مخصص");
+  const [optCustomGroupName, setOptCustomGroupName] = useState("");
+  const [optValuesCsv, setOptValuesCsv] = useState("قياسي، حجم عائلي");
+
+  // Special offer form inside drawer
+  const [offerTitle, setOfferTitle] = useState("");
+  const [offerType, setOfferType] = useState<"PERCENTAGE" | "BUY_X_GET_Y" | "CLIENT_TIER">("PERCENTAGE");
+  const [offerDiscountPct, setOfferDiscountPct] = useState("10");
+  const [offerBuyQty, setOfferBuyQty] = useState("10");
+  const [offerBonusQty, setOfferBonusQty] = useState("1");
+  const [offerClientTier, setOfferClientTier] = useState("VIP");
+
+  const loadControl = useCallback(
+    async (manual = false) => {
+      setLoading(true);
+      try {
+        const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : "";
+        const res = await fetch(`/api/ops/inventory/control${qs}`, { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          items?: ControlItem[];
+          presets?: PresetDef[];
+          warehouses?: Array<{ id: string; nameAr: string }>;
+        };
+        setItems(data.items || []);
+        setPresets(data.presets || []);
+        setWarehouses(data.warehouses || []);
+        if (!bucketWhId && data.warehouses && data.warehouses.length > 0) {
+          setBucketWhId(data.warehouses[0].id);
+        }
+        setLastRefreshedAt(new Date().toISOString());
+        if (manual) onToast?.("✅ تم تحديث لوحة الأصناف والمخزون الذكية");
+      } catch {
+        if (manual) onToast?.("تعذر تحديث لوحة التحكم بالأصناف");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [search, bucketWhId, onToast]
+  );
+
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadControl(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadControl]);
+
+  const downloadFromApi = async (url: string, fallbackName: string) => {
+    try {
+      const res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) {
+        onToast?.("تعذر تنزيل الملف من الخادم");
+        return;
+      }
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objUrl;
+      const disposition = res.headers.get("content-disposition") || "";
+      const fileMatch = disposition.match(/filename="?([^"]+)"?/i);
+      a.download = fileMatch?.[1] || fallbackName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(objUrl);
+    } catch {
+      onToast?.("تعذر تنزيل الملف من الخادم");
+    }
+  };
+
+  const openItemDrawer = async (itemId: string, tab: "stock" | "options" | "offers" | "ledger" = "stock") => {
+    setDrawerTab(tab);
+    try {
+      const res = await fetch(`/api/ops/inventory/control?itemId=${encodeURIComponent(itemId)}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { item?: ControlItem };
+      if (data.item) setDrawerItem(data.item);
+    } catch {
+      onToast?.("تعذر فتح بطاقة التحكم للصنف");
+    }
+  };
+
+  const commitInlineCell = async (
+    itemId: string,
+    field: "wholesalePrice" | "retailPrice" | "minOrderQty" | "minStockAlert" | "status" | "offerToggle",
+    value: unknown
+  ) => {
+    try {
+      const res = await fetch("/api/ops/inventory/control", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ itemId, field, value }),
+      });
+      const data = (await res.json()) as { error?: string; item?: ControlItem };
+      if (!res.ok) {
+        onToast?.(data.error || "تعذر تعديل الخلية");
+        return;
+      }
+      setEditingCell(null);
+      if (data.item) {
+        setItems((prev) => prev.map((it) => (it.id === data.item!.id ? data.item! : it)));
+        if (drawerItem?.id === data.item.id) setDrawerItem(data.item);
+      }
+      onToast?.("✅ تم تحديث الخلية وتوثيق التعديل في السجل الرقابي");
+    } catch {
+      onToast?.("تعذر الاتصال بالخادم لتحديث الخلية");
+    }
+  };
+
+  const handleApplyPreset = async () => {
+    const res = await fetch("/api/ops/inventory/control", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "APPLY_SECTOR_PRESET", presetCode: selectedPreset }),
+    });
+    const data = (await res.json()) as { error?: string };
+    if (!res.ok) {
+      onToast?.(data.error || "تعذر تطبيق القالب التجاري");
+      return;
+    }
+    onToast?.("✅ تم تجهيز تصنيفات ووحدات القالب التجاري بنجاح");
+    await loadControl(false);
+  };
+
+  const handleCreateFullItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await fetch("/api/ops/inventory/control", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "UPSERT_ITEM_FULL",
+        sku: newSku || undefined,
+        nameAr: newNameAr,
+        brand: newBrand || undefined,
+        customCategoryName: newCategoryCustom || undefined,
+        customBaseUnitName: newBaseUnitCustom || "حبة",
+        wholesalePrice: Number(newPartialPrice || 0),
+        retailPrice: Number(newPartialPrice || 0),
+        openingQtyBase: Number(newOpeningBaseQty || 0),
+        units: [
+          {
+            customUnitLabel: newPackLabel || "كرتون",
+            unitName: newPackLabel || "كرتون",
+            multiplierToBase: Math.max(1, Number(newPackMultiplier || 1)),
+            allowBulk: true,
+            allowPartial: false,
+            bulkUnitPrice: Number(newBulkPrice || 0),
+            partialUnitPrice: Number(newPartialPrice || 0),
+          },
+        ],
+      }),
+    });
+    const data = (await res.json()) as { error?: string };
+    if (!res.ok) {
+      onToast?.(data.error || "تعذر إضافة الصنف التجاري");
+      return;
+    }
+    setNewSku("");
+    setNewNameAr("");
+    setNewBulkPrice("");
+    setNewPartialPrice("");
+    setShowCreateForm(false);
+    onToast?.("✅ تم إنشاء بطاقة الصنف التجارية وتجهيز وحداتها بنجاح");
+    await Promise.all([loadControl(false), onRefreshParent?.()]);
+  };
+
+  const runExcelImport = async (mode: "DRY_RUN" | "COMMIT", commitValidOnly = false) => {
+    if (!importFile) {
+      onToast?.("يرجى اختيار ملف Excel أو CSV أولاً");
+      return;
+    }
+    setImporting(true);
+    try {
+      const form = new FormData();
+      form.append("file", importFile);
+      form.append("mode", mode);
+      form.append("commitValidOnly", String(commitValidOnly));
+      const res = await fetch("/api/ops/inventory/import", {
+        method: "POST",
+        headers: {
+          ...(mode === "COMMIT"
+            ? { "X-Idempotency-Key": `imp-${importFile.name}-${importFile.size}-${Date.now()}` }
+            : {}),
+        },
+        body: form,
+      });
+      const data = (await res.json()) as ImportPreview & {
+        committedCount?: number;
+        error?: string;
+      };
+      setImportPreview(data);
+      if (res.ok && mode === "COMMIT") {
+        onToast?.(`✅ تم اعتماد واستيراد ${data.committedCount || 0} صنفاً بنجاح`);
+        await Promise.all([loadControl(false), onRefreshParent?.()]);
+      } else if (!res.ok) {
+        onToast?.(data.error || "توجد صفوف تحتاج مراجعة قبل الاعتماد");
+      }
+    } catch {
+      onToast?.("تعذر قراءة أو رفع ملف الاستيراد");
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const handleDrawerBucketSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!drawerItem || !bucketWhId) return;
+    const res = await fetch("/api/ops/inventory/control", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "BUCKET_ACTION",
+        bucketAction: bucketOp,
+        itemId: drawerItem.id,
+        warehouseId: bucketWhId,
+        toWarehouseId: bucketOp === "TRANSFER" ? bucketToWhId : undefined,
+        qtyBase: Number(bucketQty || 0),
+        deltaBaseQty: bucketOp === "ADJUST" ? Number(bucketQty || 0) : undefined,
+        notes: bucketNote || undefined,
+      }),
+    });
+    const data = (await res.json()) as { error?: string };
+    if (!res.ok) {
+      onToast?.(data.error || "تعذر تنفيذ حركة المخزون");
+      return;
+    }
+    onToast?.("✅ تم تحديث أرصدة المخزن بنجاح");
+    await Promise.all([openItemDrawer(drawerItem.id, "stock"), loadControl(false), onRefreshParent?.()]);
+  };
+
+  const handleDrawerSaveOptions = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!drawerItem) return;
+    const effectiveGroup =
+      optGroupName === "أخرى / مخصص" ? optCustomGroupName.trim() : optGroupName.trim();
+    const values = optValuesCsv
+      .split(/[،,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((labelAr) => ({ labelAr }));
+
+    const res = await fetch("/api/ops/inventory/control", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "UPSERT_OPTION_MATRIX",
+        itemId: drawerItem.id,
+        optionGroups: effectiveGroup ? [{ nameAr: effectiveGroup, isCustom: true, values }] : [],
+      }),
+    });
+    const data = (await res.json()) as { error?: string };
+    if (!res.ok) {
+      onToast?.(data.error || "تعذر حفظ الخيارات");
+      return;
+    }
+    onToast?.("✅ تم تحديث مصفوفة الخيارات المتعددة");
+    await Promise.all([openItemDrawer(drawerItem.id, "options"), loadControl(false)]);
+  };
+
+  const handleDrawerAddOffer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!drawerItem || !offerTitle.trim()) return;
+    const res = await fetch("/api/ops/inventory/control", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "UPSERT_SPECIAL_OFFER",
+        itemId: drawerItem.id,
+        titleAr: offerTitle,
+        offerType,
+        saleModeTarget: "BOTH",
+        discountPct: offerType === "PERCENTAGE" || offerType === "CLIENT_TIER" ? Number(offerDiscountPct || 0) : 0,
+        buyQty: offerType === "BUY_X_GET_Y" ? Number(offerBuyQty || 10) : undefined,
+        bonusQty: offerType === "BUY_X_GET_Y" ? Number(offerBonusQty || 1) : undefined,
+        clientTier: offerType === "CLIENT_TIER" ? offerClientTier : undefined,
+      }),
+    });
+    const data = (await res.json()) as { error?: string };
+    if (!res.ok) {
+      onToast?.(data.error || "تعذر إضافة العرض الخاص");
+      return;
+    }
+    setOfferTitle("");
+    onToast?.("✅ تم إضافة وتفعيل العرض الخاص");
+    await Promise.all([openItemDrawer(drawerItem.id, "offers"), loadControl(false)]);
+  };
+
+  return (
+    <section dir="rtl" className="space-y-4 pb-16">
+      {/* Control Toolbar */}
+      <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-black text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <SlidersHorizontal className="w-4 h-4 text-emerald-600" />
+              <span>لوحة التحكم الذكية للكتالوج والأصناف المتعددة (مستوى الصنف والخلية)</span>
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              انقر نقراً مزدوجاً على أي خلية سعر أو حد أدنى أو حالة لتعديلها فوراً مع التوثيق الرقابي.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {lastRefreshedAt && (
+              <span className="text-[10px] font-mono text-slate-400">
+                آخر تحديث: {formatRefreshTimestamp(lastRefreshedAt)}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => void loadControl(true)}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+              <span>{loading ? "جاري التحديث..." : "تحديث"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowImportWizard((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-indigo-300 text-indigo-700 dark:text-indigo-300 text-xs font-bold"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>استيراد Excel / CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowCreateForm((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl accent-bg text-xs font-extrabold"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>+ صنف تجاري شامل</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Search & Sector Preset Bar */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="بحث بالاسم، SKU، الباركود، العلامة التجارية أو الوسوم..."
+            className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
+          />
+          <div className="flex items-center gap-2 md:col-span-2">
+            <select
+              value={selectedPreset}
+              onChange={(e) => setSelectedPreset(e.target.value)}
+              className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
+            >
+              {presets.map((p) => (
+                <option key={p.code} value={p.code}>
+                  قالب نشاط: {p.nameAr}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={handleApplyPreset}
+              className="px-3 py-1.5 rounded-xl border border-emerald-300 text-emerald-700 dark:text-emerald-300 font-bold"
+            >
+              تجهيز القالب
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Optional Excel / CSV Import Wizard */}
+      {showImportWizard && (
+        <div className="card-surface rounded-2xl p-4 border border-indigo-200 dark:border-indigo-900 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="font-black text-indigo-800 dark:text-indigo-200 flex items-center gap-1.5">
+              <Upload className="w-4 h-4" />
+              <span>معالج استيراد كتالوج الأصناف من Excel / CSV (تحقق مسبق + اعتماد ذري)</span>
+            </h4>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  void downloadFromApi(
+                    "/api/ops/inventory/import?action=template&format=xlsx",
+                    "uas-catalog-import-template.xlsx"
+                  )
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 font-bold"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>قالب Excel (.xlsx)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void downloadFromApi(
+                    "/api/ops/inventory/import?action=template&format=csv",
+                    "uas-catalog-import-template.csv"
+                  )
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 font-bold"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>قالب CSV</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              onChange={(e) => {
+                setImportFile(e.target.files?.[0] || null);
+                setImportPreview(null);
+              }}
+              className="text-xs"
+            />
+            <button
+              type="button"
+              disabled={importing || !importFile}
+              onClick={() => void runExcelImport("DRY_RUN")}
+              className="px-3 py-1.5 rounded-xl border border-indigo-400 font-bold"
+            >
+              معاينة وفحص الصفوف (Dry-Run)
+            </button>
+            <button
+              type="button"
+              disabled={importing || !importFile}
+              onClick={() => void runExcelImport("COMMIT", false)}
+              className="px-3 py-1.5 rounded-xl accent-bg font-extrabold"
+            >
+              اعتماد وحفظ الكل ذرياً
+            </button>
+          </div>
+
+          {importPreview && (
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-900/50 p-3 space-y-2 border border-slate-200 dark:border-slate-700">
+              <div className="flex flex-wrap gap-4 font-bold">
+                <span>الإجمالي: {importPreview.totalRows}</span>
+                <span className="text-emerald-600">صالح: {importPreview.validCount}</span>
+                <span className="text-rose-600">به أخطاء: {importPreview.invalidCount}</span>
+              </div>
+              {importPreview.errors && importPreview.errors.length > 0 && (
+                <div className="space-y-1 max-h-40 overflow-y-auto text-[11px] text-rose-700 dark:text-rose-300">
+                  {importPreview.errors.slice(0, 10).map((er) => (
+                    <div key={`${er.rowNumber}-${er.sku}`}>
+                      صف {er.rowNumber} ({er.sku || "بدون SKU"}): {er.messages.join(" — ")}
+                    </div>
+                  ))}
+                  {importPreview.batchId && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void downloadFromApi(
+                          `/api/ops/inventory/import?batchId=${encodeURIComponent(importPreview.batchId!)}&download=errors&format=xlsx`,
+                          "uas-catalog-import-errors.xlsx"
+                        )
+                      }
+                      className="inline-flex items-center gap-1 underline font-bold"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>تحميل تقرير الصفوف الخاطئة (.xlsx)</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Full Commercial Item Creation Form */}
+      {showCreateForm && (
+        <form
+          onSubmit={handleCreateFullItem}
+          className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs"
+        >
+          <input
+            value={newNameAr}
+            onChange={(e) => setNewNameAr(e.target.value)}
+            required
+            placeholder="اسم الصنف التجاري *"
+            className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
+          />
+          <input
+            value={newSku}
+            onChange={(e) => setNewSku(e.target.value)}
+            placeholder="SKU (تلقائي إذا ترك فارغاً)"
+            className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 font-mono"
+          />
+          <input
+            value={newBrand}
+            onChange={(e) => setNewBrand(e.target.value)}
+            placeholder="العلامة التجارية / المصنع"
+            className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
+          />
+          <input
+            value={newCategoryCustom}
+            onChange={(e) => setNewCategoryCustom(e.target.value)}
+            placeholder="التصنيف (أو اكتب تصنيف مخصص)"
+            className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
+          />
+          <input
+            value={newBaseUnitCustom}
+            onChange={(e) => setNewBaseUnitCustom(e.target.value)}
+            placeholder="الوحدة الأساسية (حبة / كجم)"
+            className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
+          />
+          <div className="flex gap-1.5">
+            <input
+              value={newPackLabel}
+              onChange={(e) => setNewPackLabel(e.target.value)}
+              placeholder="وحدة الجملة (كرتون)"
+              className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5"
+            />
+            <input
+              type="number"
+              min="1"
+              step="any"
+              value={newPackMultiplier}
+              onChange={(e) => setNewPackMultiplier(e.target.value)}
+              placeholder="المعامل"
+              className="w-20 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
+            />
+          </div>
+          <input
+            type="number"
+            min="0"
+            step="any"
+            value={newBulkPrice}
+            onChange={(e) => setNewBulkPrice(e.target.value)}
+            placeholder="سعر الجملة للوحدة الكبرى"
+            className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 font-mono"
+          />
+          <input
+            type="number"
+            min="0"
+            step="any"
+            value={newPartialPrice}
+            onChange={(e) => setNewPartialPrice(e.target.value)}
+            placeholder="سعر التجزئة للوحدة الأساسية"
+            className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 font-mono"
+          />
+          <input
+            type="number"
+            min="0"
+            step="any"
+            value={newOpeningBaseQty}
+            onChange={(e) => setNewOpeningBaseQty(e.target.value)}
+            placeholder="الرصيد الافتتاحي (أساسي)"
+            className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 font-mono"
+          />
+          <div className="sm:col-span-3 flex justify-end gap-2">
+            <button type="button" onClick={() => setShowCreateForm(false)} className="px-3 py-1.5 rounded-xl border text-xs">
+              إلغاء
+            </button>
+            <button type="submit" className="px-4 py-1.5 rounded-xl accent-bg font-extrabold text-xs">
+              حفظ وتجهيز البطاقة
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Per-Cell Quick-Edit Inventory Grid */}
+      <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 overflow-x-auto">
+        <table className="w-full text-right border-collapse text-xs">
+          <thead>
+            <tr className="border-b bg-slate-100 dark:bg-slate-800">
+              <th className="p-2">الصنف / SKU</th>
+              <th className="p-2">الأرصدة (الفعلي / المحجوز / المتاح)</th>
+              <th className="p-2">سعر الجملة</th>
+              <th className="p-2">سعر التجزئة</th>
+              <th className="p-2">الحد الأدنى</th>
+              <th className="p-2">حد الطلب</th>
+              <th className="p-2">العروض</th>
+              <th className="p-2">الحالة</th>
+              <th className="p-2">تحكم</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
+            {items.map((item) => {
+              const renderEditableNum = (
+                field: "wholesalePrice" | "retailPrice" | "minOrderQty" | "minStockAlert",
+                currentVal: number
+              ) => {
+                const isEd = editingCell?.itemId === item.id && editingCell.field === field;
+                if (isEd) {
+                  return (
+                    <input
+                      autoFocus
+                      type="number"
+                      step="any"
+                      value={editingCell.draftValue}
+                      onChange={(e) =>
+                        setEditingCell({ ...editingCell, draftValue: e.target.value })
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          void commitInlineCell(item.id, field, Number(editingCell.draftValue));
+                        } else if (e.key === "Escape") {
+                          setEditingCell(null);
+                        }
+                      }}
+                      onBlur={() => setEditingCell(null)}
+                      className="w-20 rounded border border-emerald-500 bg-white dark:bg-slate-900 px-1.5 py-0.5 font-mono text-xs"
+                    />
+                  );
+                }
+                return (
+                  <button
+                    type="button"
+                    title="انقر نقراً مزدوجاً للتعديل الفوري"
+                    onDoubleClick={() =>
+                      setEditingCell({
+                        itemId: item.id,
+                        field,
+                        draftValue: String(currentVal),
+                      })
+                    }
+                    className="font-mono font-bold hover:underline cursor-pointer px-1.5 py-0.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <bdi dir="ltr">{fmtNum(currentVal)}</bdi>
+                  </button>
+                );
+              };
+
+              return (
+                <tr key={item.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30">
+                  <td className="p-2">
+                    <button
+                      type="button"
+                      onClick={() => void openItemDrawer(item.id, "stock")}
+                      className="text-right font-extrabold text-emerald-700 dark:text-emerald-300 hover:underline"
+                    >
+                      {item.nameAr}
+                    </button>
+                    <div className="text-[10px] text-slate-400 font-mono">
+                      {item.sku} {item.brand ? `• ${item.brand}` : ""}
+                    </div>
+                  </td>
+                  <td className="p-2">
+                    <button
+                      type="button"
+                      onClick={() => void openItemDrawer(item.id, "stock")}
+                      className="text-right space-y-0.5"
+                    >
+                      <div className="font-bold text-[11px]">{item.compoundBreakdown}</div>
+                      <div className="text-[10px] font-mono text-slate-500">
+                        فعلي: {fmtNum(item.onHandBaseQty)} | محجوز: {fmtNum(item.reservedBaseQty)} | متاح:{" "}
+                        <strong className="text-emerald-600">{fmtNum(item.availableBaseQty)}</strong>
+                      </div>
+                    </button>
+                  </td>
+                  <td className="p-2">{renderEditableNum("wholesalePrice", Number(item.wholesalePrice || 0))}</td>
+                  <td className="p-2">{renderEditableNum("retailPrice", Number(item.retailPrice || 0))}</td>
+                  <td className="p-2">{renderEditableNum("minOrderQty", Number(item.minOrderQty || 1))}</td>
+                  <td className="p-2">{renderEditableNum("minStockAlert", Number(item.minStockAlert || 0))}</td>
+                  <td className="p-2">
+                    <button
+                      type="button"
+                      onClick={() => void commitInlineCell(item.id, "offerToggle", !item.hasActiveOffer)}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${item.hasActiveOffer
+                        ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                        : "bg-slate-100 text-slate-500 dark:bg-slate-800"
+                        }`}
+                    >
+                      {item.hasActiveOffer ? "عرض مفعل" : "تفعيل عرض"}
+                    </button>
+                  </td>
+                  <td className="p-2">
+                    <select
+                      value={item.status || "ACTIVE"}
+                      onChange={(e) => void commitInlineCell(item.id, "status", e.target.value)}
+                      className="rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent px-1.5 py-0.5 text-[11px] font-bold"
+                    >
+                      {Object.entries(ITEM_STATUS_AR).map(([k, label]) => (
+                        <option key={k} value={k}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="p-2">
+                    <ActionOverflowMenu
+                      size="xs"
+                      items={[
+                        {
+                          id: "stock",
+                          label: "أرصدة المخازن والتحويل",
+                          icon: <Boxes className="w-3.5 h-3.5" />,
+                          skipConfirm: true,
+                          onClick: () => void openItemDrawer(item.id, "stock"),
+                        },
+                        {
+                          id: "options",
+                          label: "مصفوفة الخيارات والوحدات",
+                          icon: <Layers className="w-3.5 h-3.5" />,
+                          skipConfirm: true,
+                          onClick: () => void openItemDrawer(item.id, "options"),
+                        },
+                        {
+                          id: "offers",
+                          label: "العروض الخاصة وشرائح العملاء",
+                          icon: <Tag className="w-3.5 h-3.5" />,
+                          skipConfirm: true,
+                          onClick: () => void openItemDrawer(item.id, "offers"),
+                        },
+                        {
+                          id: "pause",
+                          label: "إيقاف الصنف مؤقتاً",
+                          tone: "warning",
+                          confirmTitle: "تأكيد إيقاف الصنف",
+                          confirmMessage: `هل تريد إيقاف بيع الصنف "${item.nameAr}" مؤقتاً؟`,
+                          onClick: () => void commitInlineCell(item.id, "status", "PAUSED"),
+                        },
+                      ]}
+                    />
+                  </td>
+                </tr>
+              );
+            })}
+            {items.length === 0 && (
+              <tr>
+                <td colSpan={9} className="p-6 text-center text-slate-400">
+                  لا توجد أصناف مطابقة بعد — استخدم استيراد Excel أو زر &quot;+ صنف تجاري شامل&quot;.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Per-Item Rich Control Drawer */}
+      <SlideOverDrawer
+        open={Boolean(drawerItem)}
+        onClose={() => setDrawerItem(null)}
+        title={drawerItem ? `بطاقة التحكم الشاملة: ${drawerItem.nameAr}` : ""}
+        subtitle={drawerItem ? `${drawerItem.sku} • ${drawerItem.compoundBreakdown}` : ""}
+        size="xl"
+      >
+        {drawerItem && (
+          <div dir="rtl" className="space-y-4 text-xs pb-10">
+            <div className="flex flex-wrap gap-1.5 border-b border-slate-200 dark:border-slate-700 pb-2">
+              {[
+                { id: "stock", label: "الأرصدة والمخازن", icon: <Boxes className="w-3.5 h-3.5" /> },
+                { id: "options", label: "الخيارات المتعددة والوحدات", icon: <Layers className="w-3.5 h-3.5" /> },
+                { id: "offers", label: "العروض الخاصة وشرائح العملاء", icon: <Sparkles className="w-3.5 h-3.5" /> },
+                { id: "ledger", label: "حركة الصنف", icon: <Check className="w-3.5 h-3.5" /> },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setDrawerTab(t.id as typeof drawerTab)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold ${drawerTab === t.id
+                    ? "accent-bg"
+                    : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
+                    }`}
+                >
+                  {t.icon}
+                  <span>{t.label}</span>
+                </button>
+              ))}
+            </div>
+
+            {drawerTab === "stock" && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {[
+                    { label: "الرصيد الفعلي", value: drawerItem.onHandBaseQty },
+                    { label: "المحجوز للطلبات", value: drawerItem.reservedBaseQty },
+                    { label: "قيد التجهيز للشحن", value: drawerItem.outboundStagedBaseQty },
+                    { label: "المتاح للبيع (ATP)", value: drawerItem.availableBaseQty },
+                  ].map((stat) => (
+                    <div
+                      key={stat.label}
+                      className="rounded-xl border border-slate-200 dark:border-slate-700 p-2.5"
+                    >
+                      <div className="text-[10px] text-slate-500">{stat.label}</div>
+                      <div className="text-sm font-black font-mono mt-0.5">{fmtNum(stat.value)}</div>
+                    </div>
+                  ))}
+                </div>
+
+                <form
+                  onSubmit={handleDrawerBucketSubmit}
+                  className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 grid grid-cols-1 sm:grid-cols-2 gap-2"
+                >
+                  <select
+                    value={bucketOp}
+                    onChange={(e) => setBucketOp(e.target.value as typeof bucketOp)}
+                    className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
+                  >
+                    <option value="RECEIVE">استلام / إضافة رصيد</option>
+                    <option value="ADJUST">تسوية كمية (+ / -)</option>
+                    <option value="RESERVE">حجز كمية لطلب</option>
+                    <option value="TRANSFER">تحويل بين المستودعات</option>
+                  </select>
+                  <select
+                    value={bucketWhId}
+                    onChange={(e) => setBucketWhId(e.target.value)}
+                    className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
+                  >
+                    {warehouses.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.nameAr}
+                      </option>
+                    ))}
+                  </select>
+                  {bucketOp === "TRANSFER" && (
+                    <select
+                      value={bucketToWhId}
+                      onChange={(e) => setBucketToWhId(e.target.value)}
+                      className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
+                    >
+                      <option value="">إلى مستودع...</option>
+                      {warehouses
+                        .filter((w) => w.id !== bucketWhId)
+                        .map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.nameAr}
+                          </option>
+                        ))}
+                    </select>
+                  )}
+                  <input
+                    type="number"
+                    step="any"
+                    value={bucketQty}
+                    onChange={(e) => setBucketQty(e.target.value)}
+                    placeholder="الكمية الأساسية"
+                    className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-mono"
+                  />
+                  <input
+                    value={bucketNote}
+                    onChange={(e) => setBucketNote(e.target.value)}
+                    placeholder="ملاحظة الحركة"
+                    className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5"
+                  />
+                  <div className="sm:col-span-2 flex justify-end">
+                    <button type="submit" className="px-4 py-1.5 rounded-xl accent-bg font-extrabold">
+                      تنفيذ الحركة على الرصيد
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            {drawerTab === "options" && (
+              <div className="space-y-3">
+                <form
+                  onSubmit={handleDrawerSaveOptions}
+                  className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-2"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <select
+                      value={optGroupName}
+                      onChange={(e) => setOptGroupName(e.target.value)}
+                      className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
+                    >
+                      <option value="النكهة / الصنف">النكهة / الصنف</option>
+                      <option value="الحجم / الوزن">الحجم / الوزن</option>
+                      <option value="الدرجة">الدرجة</option>
+                      <option value="أخرى / مخصص">أخرى / مخصص</option>
+                    </select>
+                    {optGroupName === "أخرى / مخصص" && (
+                      <input
+                        value={optCustomGroupName}
+                        onChange={(e) => setOptCustomGroupName(e.target.value)}
+                        placeholder="اسم مجموعة الخيارات المخصصة"
+                        className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5"
+                      />
+                    )}
+                  </div>
+                  <input
+                    value={optValuesCsv}
+                    onChange={(e) => setOptValuesCsv(e.target.value)}
+                    placeholder="قيم الخيارات مفصولة بفاصلة (مثال: صغير، وسط، عائلي)"
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5"
+                  />
+                  <button type="submit" className="px-4 py-1.5 rounded-xl accent-bg font-extrabold">
+                    حفظ مجموعة الخيارات
+                  </button>
+                </form>
+
+                {(drawerItem.conversions || []).length > 0 && (
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-1.5">
+                    <div className="font-bold">وحدات التعبئة المرتبطة:</div>
+                    {drawerItem.conversions!.map((c) => (
+                      <div key={c.id} className="flex justify-between font-mono text-[11px]">
+                        <span>
+                          {c.unitName || c.customUnitLabel || c.unit?.nameAr} (×{fmtNum(Number(c.multiplierToBase ?? c.factorToBase))})
+                        </span>
+                        <span>
+                          جملة: {fmtNum(Number(c.bulkUnitPrice ?? 0))} | تجزئة: {fmtNum(Number(c.partialUnitPrice ?? 0))}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {drawerTab === "offers" && (
+              <div className="space-y-3">
+                <form
+                  onSubmit={handleDrawerAddOffer}
+                  className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 grid grid-cols-1 sm:grid-cols-2 gap-2"
+                >
+                  <input
+                    value={offerTitle}
+                    onChange={(e) => setOfferTitle(e.target.value)}
+                    required
+                    placeholder="عنوان العرض الخاص *"
+                    className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5"
+                  />
+                  <select
+                    value={offerType}
+                    onChange={(e) => setOfferType(e.target.value as typeof offerType)}
+                    className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
+                  >
+                    <option value="PERCENTAGE">نسبة خصم %</option>
+                    <option value="BUY_X_GET_Y">بونص (اشترِ X واحصل على Y)</option>
+                    <option value="CLIENT_TIER">تسعير شريحة عميل</option>
+                  </select>
+                  {offerType === "BUY_X_GET_Y" ? (
+                    <>
+                      <input
+                        type="number"
+                        value={offerBuyQty}
+                        onChange={(e) => setOfferBuyQty(e.target.value)}
+                        placeholder="الكمية الأساسية (X)"
+                        className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-mono"
+                      />
+                      <input
+                        type="number"
+                        value={offerBonusQty}
+                        onChange={(e) => setOfferBonusQty(e.target.value)}
+                        placeholder="كمية البونص المجانية (Y)"
+                        className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-mono"
+                      />
+                    </>
+                  ) : (
+                    <input
+                      type="number"
+                      step="any"
+                      value={offerDiscountPct}
+                      onChange={(e) => setOfferDiscountPct(e.target.value)}
+                      placeholder="نسبة الخصم %"
+                      className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-mono"
+                    />
+                  )}
+                  {offerType === "CLIENT_TIER" && (
+                    <input
+                      value={offerClientTier}
+                      onChange={(e) => setOfferClientTier(e.target.value)}
+                      placeholder="شريحة العميل (مثال: VIP)"
+                      className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5"
+                    />
+                  )}
+                  <div className="sm:col-span-2 flex justify-end">
+                    <button type="submit" className="px-4 py-1.5 rounded-xl accent-bg font-extrabold">
+                      + إضافة العرض الخاص
+                    </button>
+                  </div>
+                </form>
+
+                <div className="space-y-1.5">
+                  {(drawerItem.specialOffers || []).map((o) => (
+                    <div
+                      key={o.id}
+                      className="flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2"
+                    >
+                      <div>
+                        <span className="font-bold">{o.titleAr}</span>{" "}
+                        <span className="text-[10px] text-slate-400">({o.offerType})</span>
+                      </div>
+                      <span className="font-bold text-emerald-600">{o.isActive ? "مفعل" : "موقوف"}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {drawerTab === "ledger" && (
+              <div className="space-y-1.5">
+                {(drawerItem.movements || []).map((m) => (
+                  <div
+                    key={m.id}
+                    className="flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2"
+                  >
+                    <div>
+                      <span className="font-bold">{m.movementType}</span> — {m.warehouse?.nameAr || "—"}
+                      <div className="text-[10px] text-slate-400">{m.notes || "—"}</div>
+                    </div>
+                    <div className="text-left font-mono">
+                      <div className="font-bold">{fmtNum(Number(m.baseQtyDelta))}</div>
+                      <div className="text-[10px] text-slate-400">{formatIsoToDmyTime(m.createdAt)}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </SlideOverDrawer>
+    </section>
+  );
+}

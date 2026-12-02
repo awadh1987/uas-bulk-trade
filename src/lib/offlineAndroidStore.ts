@@ -273,8 +273,14 @@ export function getOfflineSyncQueue(storage?: OfflineStorageLike | null): Offlin
 export function getEndpointSyncPriority(endpoint: string): number {
   const ep = endpoint.toLowerCase();
 
-  // Tier 1: Currencies, Exchange Rates, Fiscal Years, System Settings
-  if (ep.includes("/api/currencies") || ep.includes("/api/exchange-rates") || ep.includes("/api/fiscal-years") || ep.includes("/api/system")) {
+  // Tier 1: Currencies, Exchange Rates, Fiscal Years, Accounting Periods, System Settings
+  if (
+    ep.includes("/api/currencies") ||
+    ep.includes("/api/exchange-rates") ||
+    ep.includes("/api/fiscal-years") ||
+    ep.includes("/api/accounting/periods") ||
+    ep.includes("/api/system")
+  ) {
     return 10;
   }
   // Tier 2: Cost Centers
@@ -289,7 +295,7 @@ export function getEndpointSyncPriority(endpoint: string): number {
   ) {
     return 30;
   }
-  // Tier 4: Master Entities & Catalog (COA Accounts, Customers, Vendors, Workers, Projects, Items, Conversions, Harvest Batches)
+  // Tier 4: Master Entities & Intensive Commercial Catalog (COA, Parties, Items, Control Panel, Excel Import)
   if (
     ep.includes("/api/coa") ||
     ep.includes("/api/accounting/coa") ||
@@ -301,6 +307,8 @@ export function getEndpointSyncPriority(endpoint: string): number {
     ep.includes("/api/projects") ||
     ep.includes("/api/inventory/items") ||
     ep.includes("/api/inventory/conversions") ||
+    ep.includes("/api/ops/inventory/control") ||
+    ep.includes("/api/ops/inventory/import") ||
     (ep.startsWith("/api/inventory") && !ep.includes("/movements"))
   ) {
     return 40;
@@ -309,13 +317,22 @@ export function getEndpointSyncPriority(endpoint: string): number {
   if (ep.includes("/api/approvals/rules") || (ep.includes("/api/drafts") && !ep.includes("/promote"))) {
     return 50;
   }
-  // Tier 6: Core Operational Transactions & Movements
+  // Tier 5.5: Client Portal Submissions & Orders (must sync before triage, threads, or RMA returns)
+  if (ep.includes("/api/portal/submissions") || ep.includes("/api/portal/orders")) {
+    return 55;
+  }
+  // Tier 6: Core Operational Transactions, Core 2 Supply/Dispatch & Fixed Assets
   if (
     ep.includes("/api/sales") ||
     ep.includes("/api/procurement") ||
     ep.includes("/api/treasury") ||
     ep.includes("/api/expenses") ||
     ep.includes("/api/inventory/movements") ||
+    ep.includes("/api/ops/triage") ||
+    ep.includes("/api/ops/inbound") ||
+    ep.includes("/api/ops/outbound") ||
+    ep.includes("/api/ops/dispatch") ||
+    ep.includes("/api/accounting/fixed-assets") ||
     ep.includes("/api/ledger") ||
     ep.includes("/api/accounting/journal") ||
     ep.includes("/api/installments") ||
@@ -323,8 +340,18 @@ export function getEndpointSyncPriority(endpoint: string): number {
   ) {
     return 60;
   }
-  // Tier 7: Approval Decisions & Draft Promotions
-  if (ep.includes("/api/approvals/decide") || ep.includes("/api/approvals") || ep.includes("/api/drafts/promote")) {
+  // Tier 6.5: End-to-End Portal Threads & Merchant Replies (depend on parent order/submission)
+  if (ep.includes("/api/portal/threads") || ep.includes("/api/portal-admin/threads")) {
+    return 65;
+  }
+  // Tier 7: RMA Returns / Billing Deductions, Approval Decisions & Draft Promotions
+  if (
+    ep.includes("/api/portal/returns") ||
+    ep.includes("/api/ops/returns") ||
+    ep.includes("/api/approvals/decide") ||
+    ep.includes("/api/approvals") ||
+    ep.includes("/api/drafts/promote")
+  ) {
     return 70;
   }
 

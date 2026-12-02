@@ -9,9 +9,14 @@ import {
   appendAuditLogTx,
   findHarvestCycle,
   getBootstrapState,
-  isHarvestLockedTx,
 } from "@/lib/serverBootstrap";
-import { authorizeApiAction, jsonError, lockedError } from "@/lib/apiHelpers";
+import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
+import {
+  authorizeApiAction,
+  isCommercialPeriodLockError,
+  jsonError,
+  periodLockedError,
+} from "@/lib/apiHelpers";
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
   try {
@@ -48,9 +53,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         : undefined;
 
     const result = await prisma.$transaction(async (tx) => {
-      if (await isHarvestLockedTx(tx, projectId, harvestName)) {
-        return { locked: true as const };
-      }
+      await assertCommercialPostingDateOpenTx(tx, expenseDate);
 
       const cycle = await findHarvestCycle(tx, projectId, harvestName);
       const expense = await tx.operatingExpense.create({
@@ -102,17 +105,15 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         details: `${category}: ${subType} — ${totalAmount.toLocaleString("en-US")} ريال (${harvestName})`,
       });
 
-      return { locked: false as const, expense };
+      return { expense };
     });
-
-    if (result.locked) {
-      return lockedError();
-    }
 
     const state = await getBootstrapState();
     return NextResponse.json({ createdId: result.expense.id, state }, { status: 201 });
   } catch (error) {
     console.error("POST /api/expenses error:", error);
+    const msg = error instanceof Error ? error.message : "تعذر حفظ المصروف التشغيلي";
+    if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     return jsonError("تعذر حفظ المصروف التشغيلي", 500);
   }
 });
@@ -158,7 +159,7 @@ async function handleExpensePatch(req: NextRequest) {
     return NextResponse.json({ expense: updated, state });
   } catch (error) {
     const msg = error instanceof Error ? error.message : "تعذر تعديل المصروف التشغيلي";
-    if (msg.includes("HARVEST_LOCKED")) return lockedError();
+    if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     return jsonError(msg, msg.includes("NOT_FOUND") ? 404 : 400);
   }
 }

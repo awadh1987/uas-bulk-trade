@@ -36,7 +36,8 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const pageSize = Math.min(200, Math.max(1, Number.parseInt(searchParams.get("pageSize") || searchParams.get("limit") || "50", 10) || 50));
 
     const whereClause: Record<string, unknown> = {
-      ...(status && status !== "ALL" ? { status } : {}),
+      // Client-side drafts are private to the End User until submitted
+      ...(status && status !== "ALL" ? { status } : { status: { not: "DRAFT" } }),
       ...(!includeHidden ? { isHiddenByStaff: false } : {}),
       ...(!includeArchived ? { isArchived: false } : {}),
       ...(sectorType && sectorType !== "ALL" ? { sectorType } : {}),

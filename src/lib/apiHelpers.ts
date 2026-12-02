@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { defaultPrisma, prisma } from "@/lib/prisma";
 import { getActiveTenantId, normalizeTenantId } from "@/lib/tenant/tenantContext";
 import {
+  canAccessModule,
   canApprove,
   canCreate,
   canDeleteVoid,
@@ -172,9 +173,38 @@ export async function resolveVerifiedActor(
     ? normalizeTenantId(actor.sessionTenantId)
     : activeTenantId;
 
+  if (!actor.sessionVerified) {
+    let dbRole: UserRole | null = null;
+    if (actor.userId) {
+      const matched = await prisma.user.findFirst({
+        where: {
+          OR: [{ id: actor.userId }, { username: actor.userId }],
+        },
+        select: { role: true },
+      });
+      if (matched) {
+        dbRole = normalizeRole(matched.role);
+      }
+    }
+
+    const roleSpoof =
+      (Boolean(actor.claimedRole) && dbRole !== null && actor.claimedRole !== dbRole) ||
+      (!actor.userId && Boolean(actor.claimedRole));
+
+    return {
+      userId: null,
+      userDisplay: "غير مصرح",
+      userRole: "EXTERNAL_AUDITOR",
+      user: null,
+      sessionVerified: false,
+      authenticated: false,
+      ...(roleSpoof ? { spoofAttempt: true } : {}),
+    };
+  }
+
   let dbUser = null;
 
-  if (actor.sessionVerified && tokenTenantId !== activeTenantId) {
+  if (tokenTenantId !== activeTenantId) {
     // Only a live, active root ("default") SUPER_ADMIN may operate across provisioned tenants.
     // Tenant-scoped tokens (even tenant SUPER_ADMINs) are strictly confined to their own `tid`.
     if (tokenTenantId !== "default") {
@@ -391,7 +421,7 @@ export async function resolveVerifiedActor(
 
 export interface ApiAuthCheck {
   moduleId?: ModuleIdentifier;
-  action?: "create" | "edit" | "delete" | "approve" | "post" | "treasury" | "cms";
+  action?: "view" | "create" | "edit" | "delete" | "approve" | "post" | "treasury" | "cms";
   dateChanged?: boolean;
 }
 
@@ -533,10 +563,16 @@ export async function authorizeApiAction(
 
   const target = actor.user;
 
-  if (check.action && isReadOnly(target)) {
+  if (check.action && check.action !== "view" && isReadOnly(target)) {
     return {
       ok: false,
       response: forbiddenError("🔒 حساب المدقق المالي للقراءة فقط — لا يمكن إجراء تعديلات أو إضافات"),
+    };
+  }
+  if ((!check.action || check.action === "view") && check.moduleId && !canAccessModule(target, check.moduleId)) {
+    return {
+      ok: false,
+      response: forbiddenError("⛔ ليس لديك صلاحية الاطلاع على هذا القسم"),
     };
   }
   if (check.dateChanged && !canEditDate(target)) {
@@ -610,6 +646,29 @@ export function lockedError() {
     {
       error: "🔒 هذه القطفة مغلقة محاسبياً! لا يمكن التعديل أو الحذف إلا بعد فتح القطفة أو عبر قيد تسوية",
       code: "HARVEST_LOCKED",
+    },
+    { status: 423 }
+  );
+}
+
+export function isCommercialPeriodLockError(message: string): boolean {
+  const m = String(message || "");
+  return (
+    m.includes("PERIOD_LOCKED") ||
+    m.includes("PERIOD_HARD_CLOSED") ||
+    m.includes("PERIOD_SOFT_CLOSED") ||
+    m.includes("FISCAL_YEAR_CLOSED")
+  );
+}
+
+export function periodLockedError(
+  message = "🔒 هذه الفترة المحاسبية مقفلة! لا يمكن الترحيل أو التعديل أو الحذف إلا بعد إعادة فتح الفترة أو عبر قيد تسوية معتمد",
+  code = "PERIOD_LOCKED"
+) {
+  return NextResponse.json(
+    {
+      error: message,
+      code,
     },
     { status: 423 }
   );

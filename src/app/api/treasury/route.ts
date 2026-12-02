@@ -2,15 +2,19 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import {
   createTreasuryAccount,
+  syncTreasuryBalancesFromGlTx,
   updateTreasuryAccount,
 } from "@/lib/accounting/ledgerService";
-import { getBootstrapState } from "@/lib/serverBootstrap";
+import { appendAuditLogTx, getBootstrapState } from "@/lib/serverBootstrap";
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
 
 export const dynamic = "force-dynamic";
 
-export const GET = withTenantRoute(async function GET() {
+export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "treasury", action: "view" });
+    if (!auth.ok) return auth.response;
+
     const treasuries = await prisma.treasuryAccount.findMany({
       orderBy: { id: "asc" },
       include: {
@@ -40,6 +44,21 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       dateChanged: Boolean(body.openingDate),
     });
     if (!auth.ok) return auth.response;
+
+    if (String(body.action || "").trim() === "reconcile_gl") {
+      const reconciled = await prisma.$transaction(async (tx) => {
+        const rows = await syncTreasuryBalancesFromGlTx(tx);
+        await appendAuditLogTx(tx, {
+          ...auth.actor,
+          actionType: "مطابقة ومزامنة أرصدة الخزينة مع الأستاذ العام",
+          entityReference: "TreasuryAccount:GL_SYNC",
+          details: `Accounts checked: ${rows.length}, Adjusted: ${rows.filter((r) => r.updated).length}`,
+        });
+        return rows;
+      });
+      const state = await getBootstrapState();
+      return NextResponse.json({ ok: true, reconciled, state });
+    }
 
     const type = String(body.type || "VAULT").toUpperCase() as "VAULT" | "BANK" | "WALLET";
     const nameAr = String(body.nameAr || body.name || "").trim();

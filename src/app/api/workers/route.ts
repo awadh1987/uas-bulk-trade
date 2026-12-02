@@ -10,9 +10,14 @@ import {
   appendAuditLogTx,
   findHarvestCycle,
   getBootstrapState,
-  isHarvestLockedTx,
 } from "@/lib/serverBootstrap";
-import { authorizeApiAction, jsonError, lockedError } from "@/lib/apiHelpers";
+import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
+import {
+  authorizeApiAction,
+  isCommercialPeriodLockError,
+  jsonError,
+  periodLockedError,
+} from "@/lib/apiHelpers";
 import { withIdempotency } from "@/lib/idempotencyGuard";
 import {
   archiveMasterRecord,
@@ -52,9 +57,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       const { totalWage, debitBalance } = computeWorkerWageTotals(dailyWage, daysWorked, creditAmount);
 
       const result = await prisma.$transaction(async (tx) => {
-        if (await isHarvestLockedTx(tx, projectId, harvestName)) {
-          return { locked: true as const };
-        }
+        await assertCommercialPostingDateOpenTx(tx, workDate);
 
         const cycle = await findHarvestCycle(tx, projectId, harvestName);
         const worker = await ensureWorkerWithAccountTx(tx, {
@@ -114,15 +117,15 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           details: `${name} (${daysWorked} × ${dailyWage} = ${totalWage.toLocaleString("en-US")} ريال، دائن: ${creditAmount.toLocaleString("en-US")})`,
         });
 
-        return { locked: false as const, entry };
+        return { entry };
       });
-
-      if (result.locked) return lockedError();
 
       const state = await getBootstrapState();
       return NextResponse.json({ createdId: result.entry.id, state }, { status: 201 });
     } catch (error) {
       console.error("POST /api/workers error:", error);
+      const msg = error instanceof Error ? error.message : "تعذر حفظ سجل العامل";
+      if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
       return jsonError("تعذر حفظ سجل العامل", 500);
     }
   });
@@ -169,7 +172,7 @@ async function handleWorkerPatch(req: NextRequest) {
     return NextResponse.json({ workerEntry: updated, state });
   } catch (error) {
     const msg = error instanceof Error ? error.message : "تعذر تعديل سجل العامل";
-    if (msg.includes("HARVEST_LOCKED")) return lockedError();
+    if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     return jsonError(msg, msg.includes("NOT_FOUND") ? 404 : 400);
   }
 }
@@ -182,8 +185,11 @@ export const PUT = withTenantRoute(async function PUT(req: NextRequest) {
   return handleWorkerPatch(req);
 });
 
-export const GET = withTenantRoute(async function GET() {
+export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "workers", action: "view" });
+    if (!auth.ok) return auth.response;
+
     const workers = await prisma.worker.findMany({
       orderBy: { name: "asc" },
       include: {

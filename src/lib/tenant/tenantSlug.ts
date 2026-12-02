@@ -288,13 +288,36 @@ export function buildTenantWorkspaceUrl(
   return `https://${cleanSlug}.${cleanRoot}`;
 }
 
+function resolveSupportedRootDomains(explicitRootDomain?: string): string[] {
+  const roots = new Set<string>();
+  const addRoot = (raw?: string | null) => {
+    const clean = String(raw || "")
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//, "")
+      .split("/")[0]
+      ?.split(":")[0]
+      ?.replace(/^www\./, "");
+    if (clean && clean !== "localhost") {
+      roots.add(clean);
+    }
+  };
+
+  addRoot(explicitRootDomain);
+  addRoot(process.env.APP_DOMAIN);
+  addRoot(process.env.NEXT_PUBLIC_APP_DOMAIN);
+  addRoot("trading-ye.online");
+  addRoot(DEFAULT_ROOT_DOMAIN);
+  return Array.from(roots);
+}
+
 /**
  * Extracts a validated tenant subdomain slug from a Host or X-Forwarded-Host header.
- * Returns null for apex domain (qat.world), www.qat.world, raw IP addresses, bare localhost, or reserved subdomains.
+ * Returns null for apex domains (trading-ye.online, qat.world), www.*, raw IP addresses, bare localhost, or reserved subdomains.
  */
 export function extractSubdomainSlugFromHost(
   hostHeader?: string | null,
-  rootDomain: string = DEFAULT_ROOT_DOMAIN
+  rootDomain?: string
 ): string | null {
   if (!hostHeader) return null;
   // X-Forwarded-Host can be comma-separated; take first host
@@ -312,22 +335,33 @@ export function extractSubdomainSlugFromHost(
     return null;
   }
 
-  const cleanRoot = rootDomain.trim().toLowerCase();
-  if (hostname === cleanRoot || hostname === `www.${cleanRoot}` || hostname === "localhost") {
+  if (hostname === "localhost") {
     return null;
+  }
+
+  const supportedRoots = resolveSupportedRootDomains(rootDomain);
+  for (const cleanRoot of supportedRoots) {
+    if (hostname === cleanRoot || hostname === `www.${cleanRoot}`) {
+      return null;
+    }
   }
 
   let candidate = "";
-  if (hostname.endsWith(`.${cleanRoot}`)) {
-    candidate = hostname.slice(0, -(cleanRoot.length + 1));
-  } else if (hostname.endsWith(".localhost")) {
+  for (const cleanRoot of supportedRoots) {
+    if (hostname.endsWith(`.${cleanRoot}`)) {
+      candidate = hostname.slice(0, -(cleanRoot.length + 1));
+      break;
+    }
+  }
+  if (!candidate && hostname.endsWith(".localhost")) {
     candidate = hostname.slice(0, -".localhost".length);
-  } else {
+  }
+  if (!candidate) {
     return null;
   }
 
-  // Only single-label subdomains (<slug>.qat.world)
-  if (!candidate || candidate.includes(".")) {
+  // Only single-label subdomains (<slug>.trading-ye.online or <slug>.qat.world)
+  if (candidate.includes(".")) {
     return null;
   }
 

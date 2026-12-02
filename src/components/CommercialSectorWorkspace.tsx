@@ -17,6 +17,8 @@ import { fmtNum } from "@/lib/formulas";
 import { formatIsoToDmy, formatIsoToDmyTime, formatMoney, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import type { ClientCatalogBoardItemView } from "@/lib/clientPortal/portalTypes";
 import { MultiUnitInventoryPanel } from "@/components/MultiUnitInventoryPanel";
+import { CommercialCatalogControlPanel } from "@/components/CommercialCatalogControlPanel";
+import { CommercialCore2OpsPanel } from "@/components/CommercialCore2OpsPanel";
 
 interface CommercialStockBucket {
   id: string;
@@ -130,7 +132,7 @@ export function CommercialSectorWorkspace({
   onToast,
   onSwitchToHarvestSector,
 }: CommercialSectorWorkspaceProps) {
-  const [subTab, setSubTab] = useState<"orders" | "catalog" | "warehouse" | "dispatch">(
+  const [subTab, setSubTab] = useState<"orders" | "catalog" | "warehouse" | "dispatch" | "core2">(
     "orders"
   );
   const [loading, setLoading] = useState(false);
@@ -412,6 +414,7 @@ export function CommercialSectorWorkspace({
           { id: "catalog" as const, label: `الكتالوج متعدد الفئات (${commercialCatalog.length})`, Icon: Layers },
           { id: "warehouse" as const, label: `المستودعات والوارد (GRN / Buckets)`, Icon: Boxes },
           { id: "dispatch" as const, label: `التجهيز والرحلات وإثبات التسليم (${dispatches.length})`, Icon: Truck },
+          { id: "core2" as const, label: "محرك الإمداد والتجهيز والمرتجعات (Core 2)", Icon: Boxes },
         ].map(({ id, label, Icon }) => (
           <button
             key={id}
@@ -901,6 +904,11 @@ export function CommercialSectorWorkspace({
             onRefreshState={() => loadCommercial(false)}
             onToast={onToast}
           />
+
+          <CommercialCatalogControlPanel
+            onRefreshParent={() => loadCommercial(false)}
+            onToast={onToast}
+          />
         </div>
       )}
 
@@ -997,6 +1005,10 @@ export function CommercialSectorWorkspace({
             ))}
           </div>
         </div>
+      )}
+
+      {subTab === "core2" && (
+        <CommercialCore2OpsPanel onToast={onToast} onRefreshState={onRefreshState} />
       )}
     </section>
   );

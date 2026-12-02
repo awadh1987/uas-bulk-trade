@@ -5,6 +5,7 @@ import {
   recordAuditDiffTx,
 } from "@/lib/accounting/ledgerService";
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
+import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import { withIdempotency } from "@/lib/idempotencyGuard";
 import {
   archiveMasterRecord,
@@ -16,6 +17,10 @@ export const dynamic = "force-dynamic";
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "customers", action: "view" });
+    if (!auth.ok) return auth.response;
+
+    const tenantSlug = getActiveTenantSlug();
     const { searchParams } = new URL(req.url);
     const search = (searchParams.get("search") || searchParams.get("q") || "").trim();
     const hasPaging = searchParams.has("page") || searchParams.has("pageSize") || searchParams.has("limit") || Boolean(search);
@@ -24,6 +29,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 
     const whereClause = search
       ? {
+        tenantSlug,
         OR: [
           { nameAr: { contains: search } },
           { name: { contains: search } },
@@ -31,7 +37,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           { phone: { contains: search } },
         ],
       }
-      : undefined;
+      : { tenantSlug };
 
     const [total, customers] = await Promise.all([
       prisma.customer.count({ where: whereClause }),
@@ -110,6 +116,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           phone: body.phone ? String(body.phone).trim() : undefined,
           address: body.address ? String(body.address).trim() : undefined,
           costCenterId: body.costCenterId ? String(body.costCenterId).trim() : undefined,
+          tenantSlug: getActiveTenantSlug(),
         });
 
         if (body.creditLimit !== undefined) {
@@ -154,7 +161,8 @@ async function handleUpdateCustomer(req: NextRequest) {
     const id = String(body.id || "").trim();
     if (!id) return jsonError("معرف العميل مطلوب للتحديث", 400);
 
-    const existing = await prisma.customer.findUnique({ where: { id } });
+    const tenantSlug = getActiveTenantSlug();
+    const existing = await prisma.customer.findFirst({ where: { id, tenantSlug } });
     if (!existing) return jsonError("العميل غير موجود", 404);
 
     const nextNameAr =
@@ -242,6 +250,10 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
     const id = searchParams.get("id") || String(body.id || "");
     const action = String(body.action || searchParams.get("action") || "SAFE_DELETE").toUpperCase();
     if (!id) return jsonError("معرف العميل مطلوب للحذف", 400);
+
+    const tenantSlug = getActiveTenantSlug();
+    const scopedCustomer = await prisma.customer.findFirst({ where: { id, tenantSlug }, select: { id: true } });
+    if (!scopedCustomer) return jsonError("العميل غير موجود", 404);
 
     const actor = {
       userId: auth.actor.userId,

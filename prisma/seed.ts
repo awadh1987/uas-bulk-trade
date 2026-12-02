@@ -24,7 +24,7 @@ function sha256Audit(payload: string): string {
 
 async function main() {
   console.log(
-    "Seeding Unified Accounting System (UAS) — Clean Zero-Transaction Enterprise Baseline...",
+    "Seeding UAS Bulk & Partial Goods Trading Platform — Clean Zero-Transaction Commercial Baseline...",
   );
 
   // 1. Clear all tables in strict dependency-safe order for idempotent seeding
@@ -120,7 +120,7 @@ async function main() {
         fullName: "مدير النظام العام / System Owner",
         displayName: "",
         phone: "",
-        email: "admin@uas-ye.com",
+        email: "admin@trading-ye.online",
         passwordHash: defaultPassHash,
         role: "SUPER_ADMIN",
         department: "الإدارة العليا وتقنية المعلومات",

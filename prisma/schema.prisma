@@ -50,8 +50,8 @@ model Account {
   glWarehouses        Warehouse[] @relation("WarehouseGlAccount")
   glProjects          Project[]   @relation("ProjectGlAccount")
 
-  isActive            Boolean     @default(true)
-  archivedAt          DateTime?
+  isActive   Boolean   @default(true)
+  archivedAt DateTime?
 }
 
 model JournalEntry {
@@ -77,8 +77,8 @@ model JournalEntry {
   createdById String
   createdBy   User               @relation(fields: [createdById], references: [id], onDelete: Restrict)
 
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
   documentStatus    String   @default("POSTED") // DRAFT | PENDING_APPROVAL | APPROVED | POSTED | AMENDMENT_PENDING | REJECTED | VOIDED
   revisionNumber    Int      @default(1)
   isReversed        Boolean  @default(false)
@@ -175,10 +175,10 @@ model EnterpriseProfile {
   ctaPrimaryTextEn  String  @default("Enter ERP Workspace")
 
   // Tenant Branded Workspace & Landing Portal fields
-  tenantSlug        String?
-  welcomeNoticeAr   String  @default("")
-  welcomeNoticeEn   String  @default("")
-  supportEmail      String  @default("")
+  tenantSlug      String?
+  welcomeNoticeAr String  @default("")
+  welcomeNoticeEn String  @default("")
+  supportEmail    String  @default("")
 
   updatedAt DateTime @updatedAt
 }
@@ -290,8 +290,8 @@ model Project {
   costCenterId String?
   costCenter   CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
 
-  isActive     Boolean     @default(true)
-  archivedAt   DateTime?
+  isActive   Boolean   @default(true)
+  archivedAt DateTime?
 }
 
 model ProjectAcquisitionCycle {
@@ -376,6 +376,7 @@ model HarvestCycle {
 
 model Vendor {
   id              String  @id @default(cuid())
+  tenantSlug      String  @default("default")
   code            String  @unique
   nameAr          String
   nameEn          String?
@@ -401,12 +402,15 @@ model Vendor {
   costCenterId String?
   costCenter   CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
 
-  isActive     Boolean     @default(true)
-  archivedAt   DateTime?
+  isActive   Boolean   @default(true)
+  archivedAt DateTime?
+
+  @@index([tenantSlug, isActive])
 }
 
 model PurchaseOrder {
   id                 String                   @id @default(cuid())
+  tenantSlug         String                   @default("default")
   poNumber           String                   @unique // e.g. "PO-2026-0042"
   vendorId           String
   vendor             Vendor                   @relation(fields: [vendorId], references: [id], onDelete: Restrict)
@@ -416,14 +420,18 @@ model PurchaseOrder {
   subProject         SubProject?              @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
   acquisitionCycleId String?
   acquisitionCycle   ProjectAcquisitionCycle? @relation(fields: [acquisitionCycleId], references: [id], onDelete: SetNull)
+  warehouseId        String?
 
-  date       DateTime @default(now())
-  status     String   @default("DRAFT") // DRAFT | PENDING_APPROVAL | APPROVED | POSTED | PAID | VOIDED
-  subTotal   Decimal  @default(0)
-  taxTotal   Decimal  @default(0)
-  grandTotal Decimal  @default(0)
-  currency   String   @default("YER")
-  notes      String?
+  date           DateTime  @default(now())
+  expectedDate   String?
+  status         String    @default("DRAFT") // DRAFT | PENDING_APPROVAL | APPROVED | POSTED | PAID | VOIDED
+  workflowStatus String    @default("po_draft") // po_draft | po_sent | grn_receiving | grn_posted | cancelled
+  sentAt         DateTime?
+  subTotal       Decimal   @default(0)
+  taxTotal       Decimal   @default(0)
+  grandTotal     Decimal   @default(0)
+  currency       String    @default("YER")
+  notes          String?
 
   items         PurchaseOrderItem[]
   bills         VendorBill[]
@@ -431,40 +439,59 @@ model PurchaseOrder {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([tenantSlug, workflowStatus, createdAt])
 }
 
 model PurchaseOrderItem {
-  id              String        @id @default(cuid())
-  purchaseOrderId String
-  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
-  description     String
-  unit            String
-  quantity        Decimal
-  unitPrice       Decimal
-  totalPrice      Decimal
+  id               String        @id @default(cuid())
+  purchaseOrderId  String
+  purchaseOrder    PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  itemId           String?
+  variantId        String?
+  description      String
+  unit             String
+  unitCode         String?
+  multiplierToBase Decimal       @default(1)
+  orderedBaseQty   Decimal       @default(0)
+  receivedBaseQty  Decimal       @default(0)
+  quantity         Decimal
+  unitPrice        Decimal
+  totalPrice       Decimal
 }
 
 model GoodsReceipt {
   id              String        @id @default(cuid())
+  tenantSlug      String        @default("default")
   grnNumber       String        @unique // e.g. "GRN-2026-0012"
   purchaseOrderId String
   purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
   warehouseId     String?
   journalEntryId  String?
+  status          String        @default("grn_posted") // grn_receiving | grn_posted
+  qualityStatus   String        @default("PASSED") // PASSED | PARTIAL | QUARANTINE
+  receivedById    String?
+  receivedByName  String?
   receivedDate    DateTime      @default(now())
+  postedAt        DateTime?
   receivedTotal   Decimal       @default(0)
   hasVariance     Boolean       @default(false)
   itemsSummary    String? // JSON summary of received quantities vs ordered
   itemsJson       String? // Optional line items received into warehouse inventory
   warehouseNotes  String?
   createdAt       DateTime      @default(now())
+
+  @@index([tenantSlug, status, createdAt])
 }
 
 model VendorBill {
   id                 String                   @id @default(cuid())
+  tenantSlug         String                   @default("default")
   billNumber         String                   @unique // e.g. "BILL-2026-0089"
   billType           String                   @default("BILL") // BILL | CREDIT_NOTE | DEBIT_NOTE
   originalBillId     String?
+  allocationsJson    String?
+  unappliedAmount    Decimal                  @default(0)
   vendorId           String
   vendor             Vendor                   @relation(fields: [vendorId], references: [id], onDelete: Restrict)
   projectId          String
@@ -503,6 +530,8 @@ model VendorBill {
   costCenter     CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
   documentStatus String      @default("POSTED") // DRAFT | PENDING_APPROVAL | APPROVED | POSTED | AMENDMENT_PENDING | REJECTED | VOIDED
   revisionNumber Int         @default(1)
+
+  @@index([tenantSlug, vendorId, date])
 }
 
 model VendorBillItem {
@@ -526,16 +555,18 @@ model VendorBillItem {
 }
 
 model PaymentVoucher {
-  id            String          @id @default(cuid())
-  voucherNumber String          @unique // e.g. "PV-2026-0034"
-  date          DateTime        @default(now())
-  vendorId      String
-  vendor        Vendor          @relation(fields: [vendorId], references: [id], onDelete: Restrict)
-  billId        String?
-  bill          VendorBill?     @relation(fields: [billId], references: [id], onDelete: SetNull)
+  id              String          @id @default(cuid())
+  tenantSlug      String          @default("default")
+  voucherNumber   String          @unique // e.g. "PV-2026-0034"
+  date            DateTime        @default(now())
+  vendorId        String
+  vendor          Vendor          @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  billId          String?
+  bill            VendorBill?     @relation(fields: [billId], references: [id], onDelete: SetNull)
   allocationsJson String?
-  treasuryId    String
-  treasury      TreasuryAccount @relation(fields: [treasuryId], references: [id], onDelete: Restrict)
+  unappliedAmount Decimal         @default(0)
+  treasuryId      String
+  treasury        TreasuryAccount @relation(fields: [treasuryId], references: [id], onDelete: Restrict)
 
   amount             Decimal
   transferFee        Decimal                  @default(0)
@@ -561,6 +592,8 @@ model PaymentVoucher {
   costCenter     CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
   documentStatus String      @default("POSTED") // DRAFT | PENDING_APPROVAL | APPROVED | POSTED | AMENDMENT_PENDING | REJECTED | VOIDED
   revisionNumber Int         @default(1)
+
+  @@index([tenantSlug, vendorId, date])
 }
 
 // ---------------------------------------------------------
@@ -591,27 +624,29 @@ model Customer {
   costCenterId String?
   costCenter   CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
 
-  isActive     Boolean     @default(true)
-  archivedAt   DateTime?
+  isActive   Boolean   @default(true)
+  archivedAt DateTime?
 
   @@index([tenantSlug, phone])
   @@index([tenantSlug, isActive])
 }
 
 model SalesInvoice {
-  id             String        @id @default(cuid())
-  tenantSlug     String        @default("default")
-  invoiceNumber  String        @unique
-  invoiceType    String        @default("INVOICE") // INVOICE | CREDIT_NOTE | DEBIT_NOTE
+  id                String        @id @default(cuid())
+  tenantSlug        String        @default("default")
+  invoiceNumber     String        @unique
+  invoiceType       String        @default("INVOICE") // INVOICE | CREDIT_NOTE | DEBIT_NOTE
   originalInvoiceId String?
-  customerId     String
-  customer       Customer      @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  projectId      String
-  project        Project       @relation(fields: [projectId], references: [id], onDelete: Restrict)
-  subProjectId   String?
-  subProject     SubProject?   @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
-  harvestCycleId String?
-  harvestCycle   HarvestCycle? @relation(fields: [harvestCycleId], references: [id], onDelete: SetNull)
+  allocationsJson   String?
+  unappliedAmount   Decimal       @default(0)
+  customerId        String
+  customer          Customer      @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  projectId         String
+  project           Project       @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  subProjectId      String?
+  subProject        SubProject?   @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
+  harvestCycleId    String?
+  harvestCycle      HarvestCycle? @relation(fields: [harvestCycleId], references: [id], onDelete: SetNull)
 
   sequenceNumber     String? // e.g. "SO-2026-0001"
   dailyBatchLabel    String?
@@ -642,7 +677,7 @@ model SalesInvoice {
 
   items     SalesInvoiceItem[]
   receipts  ReceiptVoucher[]
-  createdAt DateTime         @default(now())
+  createdAt DateTime           @default(now())
 
   costCenterId   String?
   costCenter     CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
@@ -679,16 +714,18 @@ model ReceiptVoucher {
   tenantSlug             String          @default("default")
   voucherNumber          String          @unique
   linkedPaymentReceiptId String?         @unique
+  referenceNumber        String?
   date                   DateTime        @default(now())
-  customerId    String
-  customer      Customer        @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  invoiceId     String?
-  invoice       SalesInvoice?   @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
-  allocationsJson String?
-  treasuryId    String
-  treasury      TreasuryAccount @relation(fields: [treasuryId], references: [id], onDelete: Restrict)
-  subProjectId  String?
-  subProject    SubProject?     @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
+  customerId             String
+  customer               Customer        @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  invoiceId              String?
+  invoice                SalesInvoice?   @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  allocationsJson        String?
+  unappliedAmount        Decimal         @default(0)
+  treasuryId             String
+  treasury               TreasuryAccount @relation(fields: [treasuryId], references: [id], onDelete: Restrict)
+  subProjectId           String?
+  subProject             SubProject?     @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
 
   amount             Decimal
   currency           String   @default("YER")
@@ -707,6 +744,7 @@ model ReceiptVoucher {
   revisionNumber Int         @default(1)
 
   @@index([tenantSlug, customerId, createdAt])
+  @@index([tenantSlug, referenceNumber])
 }
 
 // ---------------------------------------------------------
@@ -754,39 +792,39 @@ model HarvestInventoryBatch {
 // ---------------------------------------------------------
 
 model TreasuryAccount {
-  id                 String   @id @default(cuid())
-  code               String   @unique
-  name               String
-  nameAr             String
-  nameEn             String
-  type               String   @default("VAULT") // VAULT | BANK | WALLET
-  providerNameAr     String   @default("")
-  providerNameEn     String   @default("")
-  accountHolderName  String   @default("")
-  accountNumber      String
-  ibanOrSwift        String   @default("")
-  branchOrAgent      String   @default("")
-  transferFeePercent Decimal  @default(0)
-  dailyLimit         Decimal  @default(0)
-  isDefaultReceipts  Boolean  @default(false)
-  isDefaultPayments  Boolean  @default(false)
-  isActive           Boolean  @default(true)
-  notes              String   @default("")
-  accountId          String   @unique
-  account            Account  @relation(fields: [accountId], references: [id], onDelete: Restrict)
-  balance            Decimal  @default(0)
-  balanceYER         Decimal  @default(0)
-  currency           String   @default("YER")
-  currencyCode       String   @default("YER")
-  gatewayProvider    String   @default("MANUAL") // MANUAL | KURAIMI_API | JAWALI_API | JEEB_API | ONECASH_API | FLOOSAK_API | CUSTOM_WEBHOOK
-  gatewayMerchantId  String?
-  gatewayEndpointUrl String?
+  id                    String    @id @default(cuid())
+  code                  String    @unique
+  name                  String
+  nameAr                String
+  nameEn                String
+  type                  String    @default("VAULT") // VAULT | BANK | WALLET
+  providerNameAr        String    @default("")
+  providerNameEn        String    @default("")
+  accountHolderName     String    @default("")
+  accountNumber         String
+  ibanOrSwift           String    @default("")
+  branchOrAgent         String    @default("")
+  transferFeePercent    Decimal   @default(0)
+  dailyLimit            Decimal   @default(0)
+  isDefaultReceipts     Boolean   @default(false)
+  isDefaultPayments     Boolean   @default(false)
+  isActive              Boolean   @default(true)
+  notes                 String    @default("")
+  accountId             String    @unique
+  account               Account   @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  balance               Decimal   @default(0)
+  balanceYER            Decimal   @default(0)
+  currency              String    @default("YER")
+  currencyCode          String    @default("YER")
+  gatewayProvider       String    @default("MANUAL") // MANUAL | KURAIMI_API | JAWALI_API | JEEB_API | ONECASH_API | FLOOSAK_API | CUSTOM_WEBHOOK
+  gatewayMerchantId     String?
+  gatewayEndpointUrl    String?
   gatewayCredentialsEnc String?
-  isSandbox          Boolean  @default(true)
-  dailyUsedAmount    Decimal  @default(0)
-  lastDailyResetDate String?  // YYYY-MM-DD
-  archivedAt         DateTime?
-  updatedAt          DateTime @updatedAt
+  isSandbox             Boolean   @default(true)
+  dailyUsedAmount       Decimal   @default(0)
+  lastDailyResetDate    String? // YYYY-MM-DD
+  archivedAt            DateTime?
+  updatedAt             DateTime  @updatedAt
 
   paymentVouchers   PaymentVoucher[]
   receiptVouchers   ReceiptVoucher[]
@@ -836,8 +874,8 @@ model Worker {
   costCenterId String?
   costCenter   CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
 
-  isActive     Boolean     @default(true)
-  archivedAt   DateTime?
+  isActive   Boolean   @default(true)
+  archivedAt DateTime?
 }
 
 model WorkerWageEntry {
@@ -1083,19 +1121,20 @@ model ItemCategory {
 }
 
 model Warehouse {
-  id            String          @id @default(cuid())
-  code          String          @unique
-  nameAr        String
-  nameEn        String
-  location      String?
-  isDefault     Boolean         @default(false)
-  isCustom      Boolean         @default(false)
-  isActive      Boolean         @default(true)
-  archivedAt    DateTime?
-  defaultItems  InventoryItem[] @relation("ItemDefaultWarehouse")
-  stockBalances StockBalance[]
-  movements     StockMovement[]
-  createdAt     DateTime        @default(now())
+  id              String                @id @default(cuid())
+  code            String                @unique
+  nameAr          String
+  nameEn          String
+  location        String?
+  isDefault       Boolean               @default(false)
+  isCustom        Boolean               @default(false)
+  isActive        Boolean               @default(true)
+  archivedAt      DateTime?
+  defaultItems    InventoryItem[]       @relation("ItemDefaultWarehouse")
+  stockBalances   StockBalance[]
+  variantBalances VariantStockBalance[]
+  movements       StockMovement[]
+  createdAt       DateTime              @default(now())
 
   glAccountId  String?
   glAccount    Account?    @relation("WarehouseGlAccount", fields: [glAccountId], references: [id], onDelete: SetNull)
@@ -1104,45 +1143,64 @@ model Warehouse {
 }
 
 model InventoryItem {
-  id                 String               @id @default(cuid())
-  sku                String               @unique
-  barcode            String?
-  nameAr             String
-  nameEn             String
-  categoryId         String?
-  category           ItemCategory?        @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  itemType           String               @default("STOCKABLE") // STOCKABLE | SERVICE | CONSUMABLE | or custom type
-  sectorType         String               @default("HARVEST") // HARVEST | COMMERCIAL
-  grade              String? // Open string supporting custom grades
-  origin             String? // Open string supporting custom origins
-  producerCompany    String? // الشركة المنتجة / المصنّعة
-  countryOfOrigin    String? // بلد المنشأ
-  productionDate     String? // تاريخ الإنتاج YYYY-MM-DD
-  expiryDate         String? // تاريخ الانتهاء YYYY-MM-DD
-  baseUnitId         String
-  baseUnit           UnitOfMeasure        @relation("ItemBaseUnit", fields: [baseUnitId], references: [id], onDelete: Restrict)
-  defaultWarehouseId String?
-  defaultWarehouse   Warehouse?           @relation("ItemDefaultWarehouse", fields: [defaultWarehouseId], references: [id], onDelete: SetNull)
-  purchasePrice      Decimal              @default(0)
-  dispatchCost       Decimal              @default(0) // تكلفة التوصيل / الشحن
-  taxRate            Decimal              @default(0) // نسبة الضريبة %
-  wholesalePrice     Decimal              @default(0)
-  retailPrice        Decimal              @default(0)
-  minSellPrice       Decimal              @default(0)
-  minStockAlert      Decimal              @default(0)
-  maxStockLevel      Decimal              @default(0)
-  inventoryAccountId String?
-  cogsAccountId      String?
-  revenueAccountId   String?
-  isActive           Boolean              @default(true)
-  archivedAt         DateTime?
-  conversions        ItemUnitConversion[]
-  balances           StockBalance[]
-  movements          StockMovement[]
-  createdAt          DateTime             @default(now())
-  updatedAt          DateTime             @updatedAt
+  id                    String                @id @default(cuid())
+  tenantSlug            String                @default("default")
+  sku                   String                @unique
+  barcode               String?
+  nameAr                String
+  nameEn                String
+  brand                 String?
+  categoryId            String?
+  category              ItemCategory?         @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  subCategory           String?
+  tagsJson              String                @default("[]")
+  substituteItemIdsJson String                @default("[]")
+  itemType              String                @default("STOCKABLE") // STOCKABLE | SERVICE | CONSUMABLE | or custom type
+  sectorType            String                @default("COMMERCIAL") // COMMERCIAL | HARVEST
+  grade                 String? // Open string supporting custom grades
+  origin                String? // Open string supporting custom origins
+  producerCompany       String? // الشركة المنتجة / المصنّعة
+  countryOfOrigin       String? // بلد المنشأ
+  productionDate        String? // تاريخ الإنتاج YYYY-MM-DD
+  expiryDate            String? // تاريخ الانتهاء YYYY-MM-DD
+  trackBatchOrLot       Boolean               @default(false)
+  trackExpiry           Boolean               @default(false)
+  status                String                @default("ACTIVE") // ACTIVE | SEASONAL | OUT_OF_STOCK | PAUSED | ARCHIVED
+  baseUnitId            String
+  baseUnit              UnitOfMeasure         @relation("ItemBaseUnit", fields: [baseUnitId], references: [id], onDelete: Restrict)
+  defaultWarehouseId    String?
+  defaultWarehouse      Warehouse?            @relation("ItemDefaultWarehouse", fields: [defaultWarehouseId], references: [id], onDelete: SetNull)
+  purchasePrice         Decimal               @default(0)
+  dispatchCost          Decimal               @default(0) // تكلفة التوصيل / الشحن
+  taxRate               Decimal               @default(0) // نسبة الضريبة %
+  wholesalePrice        Decimal               @default(0)
+  retailPrice           Decimal               @default(0)
+  minSellPrice          Decimal               @default(0)
+  minOrderQty           Decimal               @default(1)
+  stepQty               Decimal               @default(1)
+  allowBulk             Boolean               @default(true)
+  allowPartial          Boolean               @default(true)
+  minStockAlert         Decimal               @default(0)
+  maxStockLevel         Decimal               @default(0)
+  inventoryAccountId    String?
+  cogsAccountId         String?
+  revenueAccountId      String?
+  isActive              Boolean               @default(true)
+  archivedAt            DateTime?
+  conversions           ItemUnitConversion[]
+  balances              StockBalance[]
+  movements             StockMovement[]
+  optionGroups          ItemOptionGroup[]
+  variants              ItemVariant[]
+  specialOffers         ItemSpecialOffer[]
+  variantBalances       VariantStockBalance[]
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
 
   @@index([sectorType, isActive])
+  @@index([tenantSlug, sectorType, isActive])
+  @@index([tenantSlug, status])
+  @@index([tenantSlug, barcode])
 }
 
 model ItemUnitConversion {
@@ -1151,11 +1209,22 @@ model ItemUnitConversion {
   item                  InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
   unitId                String
   unit                  UnitOfMeasure @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  unitCode              String?
+  unitName              String?
   customUnitLabel       String?
   factorToBase          Decimal // Must be > 0, e.g. 1 bundle = 10 pieces, 1 carton = 240 pieces
+  multiplierToBase      Decimal       @default(1)
   barcode               String?
   purchasePrice         Decimal?
   sellPrice             Decimal?
+  allowBulk             Boolean       @default(true)
+  allowPartial          Boolean       @default(false)
+  bulkUnitPrice         Decimal?
+  partialUnitPrice      Decimal?
+  minOrderQty           Decimal       @default(1)
+  stepQty               Decimal       @default(1)
+  sortOrder             Int           @default(0)
+  isActive              Boolean       @default(true)
   isDefaultSalesUnit    Boolean       @default(false)
   isDefaultPurchaseUnit Boolean       @default(false)
 
@@ -1163,16 +1232,22 @@ model ItemUnitConversion {
 }
 
 model StockBalance {
-  id              String        @id @default(cuid())
-  itemId          String
-  item            InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
-  warehouseId     String
-  warehouse       Warehouse     @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
-  qtyOnHandBase   Decimal       @default(0)
-  avgUnitCostBase Decimal       @default(0)
-  updatedAt       DateTime      @updatedAt
+  id                    String        @id @default(cuid())
+  tenantSlug            String        @default("default")
+  itemId                String
+  item                  InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  warehouseId           String
+  warehouse             Warehouse     @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  qtyOnHandBase         Decimal       @default(0)
+  onHandBaseQty         Decimal       @default(0)
+  reservedBaseQty       Decimal       @default(0)
+  outboundStagedBaseQty Decimal       @default(0)
+  availableBaseQty      Decimal       @default(0)
+  avgUnitCostBase       Decimal       @default(0)
+  updatedAt             DateTime      @updatedAt
 
   @@unique([itemId, warehouseId])
+  @@index([tenantSlug, itemId, warehouseId])
 }
 
 model StockMovement {
@@ -1199,6 +1274,138 @@ model StockMovement {
   revisionNumber Int         @default(1)
 
   @@index([itemId, warehouseId, createdAt])
+}
+
+model ItemOptionGroup {
+  id         String            @id @default(cuid())
+  tenantSlug String            @default("default")
+  itemId     String
+  item       InventoryItem     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  code       String
+  nameAr     String
+  nameEn     String?
+  isCustom   Boolean           @default(false)
+  sortOrder  Int               @default(0)
+  values     ItemOptionValue[]
+  createdAt  DateTime          @default(now())
+
+  @@index([itemId, sortOrder])
+}
+
+model ItemOptionValue {
+  id         String          @id @default(cuid())
+  groupId    String
+  group      ItemOptionGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  valueCode  String
+  labelAr    String
+  labelEn    String?
+  isCustom   Boolean         @default(false)
+  priceDelta Decimal         @default(0)
+  sortOrder  Int             @default(0)
+
+  @@index([groupId, sortOrder])
+}
+
+model ItemVariant {
+  id                   String                @id @default(cuid())
+  tenantSlug           String                @default("default")
+  itemId               String
+  item                 InventoryItem         @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  sku                  String
+  barcode              String?
+  titleAr              String
+  titleEn              String?
+  optionValuesJson     String                @default("{}")
+  unitCode             String?
+  multiplierToBase     Decimal               @default(1)
+  allowBulk            Boolean               @default(true)
+  allowPartial         Boolean               @default(true)
+  bulkPriceOverride    Decimal?
+  partialPriceOverride Decimal?
+  purchaseCostOverride Decimal?
+  minOrderQty          Decimal               @default(1)
+  stepQty              Decimal               @default(1)
+  isActive             Boolean               @default(true)
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  stockBalances        VariantStockBalance[]
+
+  @@unique([tenantSlug, sku])
+  @@index([itemId, isActive])
+}
+
+model VariantStockBalance {
+  id                    String        @id @default(cuid())
+  tenantSlug            String        @default("default")
+  itemId                String
+  item                  InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  variantId             String
+  variant               ItemVariant   @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  warehouseId           String
+  warehouse             Warehouse     @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  onHandBaseQty         Decimal       @default(0)
+  reservedBaseQty       Decimal       @default(0)
+  outboundStagedBaseQty Decimal       @default(0)
+  availableBaseQty      Decimal       @default(0)
+  avgUnitCostBase       Decimal       @default(0)
+  updatedAt             DateTime      @updatedAt
+
+  @@unique([variantId, warehouseId])
+  @@index([tenantSlug, itemId, warehouseId])
+}
+
+model ItemSpecialOffer {
+  id               String        @id @default(cuid())
+  tenantSlug       String        @default("default")
+  itemId           String
+  item             InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  variantId        String?
+  titleAr          String
+  titleEn          String?
+  offerType        String        @default("PERCENTAGE") // PERCENTAGE | FIXED_DISCOUNT | FIXED_PRICE | VOLUME_SLAB | BUY_X_GET_Y | CLIENT_TIER | FLASH_CLEARANCE
+  saleModeTarget   String        @default("BOTH") // BULK | PARTIAL | BOTH
+  clientTier       String?
+  discountPct      Decimal       @default(0)
+  discountAmount   Decimal       @default(0)
+  specialUnitPrice Decimal?
+  minQty           Decimal       @default(1)
+  unitCode         String?
+  buyQty           Decimal?
+  bonusQty         Decimal?
+  bonusUnitCode    String?
+  slabRulesJson    String        @default("[]")
+  startsAt         DateTime?
+  endsAt           DateTime?
+  badgeLabelAr     String?
+  isActive         Boolean       @default(true)
+  createdById      String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  @@index([tenantSlug, itemId, isActive])
+}
+
+model CatalogImportBatch {
+  id                String   @id @default(cuid())
+  tenantSlug        String   @default("default")
+  batchNumber       String   @unique
+  idempotencyKey    String?  @unique
+  fileName          String
+  fileFormat        String   @default("XLSX") // XLSX | CSV | JSON
+  mode              String   @default("DRY_RUN") // DRY_RUN | COMMIT
+  status            String   @default("VALIDATED") // VALIDATED | PARTIAL_ERRORS | COMMITTED | FAILED
+  totalRows         Int      @default(0)
+  validRows         Int      @default(0)
+  invalidRows       Int      @default(0)
+  committedItems    Int      @default(0)
+  columnMappingJson String   @default("{}")
+  errorsJson        String   @default("[]")
+  summaryJson       String   @default("{}")
+  createdById       String?
+  createdByName     String?
+  createdAt         DateTime @default(now())
+
+  @@index([tenantSlug, createdAt])
 }
 
 model CostCenter {
@@ -1234,13 +1441,13 @@ model CostCenter {
 }
 
 model FiscalYear {
-  id                        String         @id @default(cuid())
-  code                      String         @unique // e.g., "FY-2026", "FY-2027"
+  id                        String             @id @default(cuid())
+  code                      String             @unique // e.g., "FY-2026", "FY-2027"
   nameAr                    String
   nameEn                    String
   startDate                 DateTime
   endDate                   DateTime
-  status                    String         @default("OPEN") // OPEN | CLOSING_IN_PROGRESS | CLOSED
+  status                    String             @default("OPEN") // OPEN | CLOSING_IN_PROGRESS | CLOSED
   closingJournalEntryId     String?
   openingJournalEntryId     String?
   retainedEarningsAccountId String?
@@ -1380,15 +1587,15 @@ model ApprovalRequest {
 }
 
 model IdempotencyRecord {
-  id             String    @id @default(cuid())
-  idempotencyKey String    @unique
+  id             String   @id @default(cuid())
+  idempotencyKey String   @unique
   endpoint       String
   method         String
   userId         String?
   statusCode     Int
   responseJson   String
   expiresAt      DateTime
-  createdAt      DateTime  @default(now())
+  createdAt      DateTime @default(now())
 
   @@index([idempotencyKey])
   @@index([expiresAt])
@@ -1399,7 +1606,7 @@ model BankPaymentDispatch {
   dispatchNumber            String          @unique // DSP-YYYY-XXXX
   treasuryAccountId         String
   treasuryAccount           TreasuryAccount @relation(fields: [treasuryAccountId], references: [id], onDelete: Restrict)
-  sourceVoucherType         String          // PAYMENT_VOUCHER | VENDOR_BILL | WORKER_WAGE | TREASURY_TRANSFER
+  sourceVoucherType         String // PAYMENT_VOUCHER | VENDOR_BILL | WORKER_WAGE | TREASURY_TRANSFER
   sourceVoucherId           String
   beneficiaryName           String
   beneficiaryAccountOrPhone String
@@ -1408,7 +1615,7 @@ model BankPaymentDispatch {
   currencyCode              String          @default("YER")
   exchangeRate              Decimal         @default(1)
   baseAmount                Decimal
-  provider                  String          // MANUAL | KURAIMI_API | JAWALI_API | JEEB_API | ONECASH_API | FLOOSAK_API | CUSTOM_WEBHOOK
+  provider                  String // MANUAL | KURAIMI_API | JAWALI_API | JEEB_API | ONECASH_API | FLOOSAK_API | CUSTOM_WEBHOOK
   externalReferenceId       String?
   status                    String          @default("QUEUED") // QUEUED | PENDING_OTP | EXECUTED | FAILED | RECONCILED
   rawResponseJson           String?
@@ -1436,7 +1643,7 @@ model SyncChangeLog {
   cursor         Int      @id @default(autoincrement())
   entityType     String
   entityId       String
-  operation      String   // CREATE | UPDATE | DELETE | POST | VOID
+  operation      String // CREATE | UPDATE | DELETE | POST | VOID
   payloadJson    String
   idempotencyKey String?  @unique
   deviceId       String?
@@ -1468,7 +1675,7 @@ model SyncConflict {
 
 model NotificationEvent {
   id               String    @id @default(cuid())
-  eventType        String    // JOURNAL_POSTED | APPROVAL_REQUIRED | LOW_STOCK | SYNC_COMPLETED | SYNC_CONFLICT | BACKUP_COMPLETED | RESTORE_COMPLETED | DEVICE_LOCKED | PASSWORD_RESET | SYSTEM_ALERT
+  eventType        String // JOURNAL_POSTED | APPROVAL_REQUIRED | LOW_STOCK | SYNC_COMPLETED | SYNC_CONFLICT | BACKUP_COMPLETED | RESTORE_COMPLETED | DEVICE_LOCKED | PASSWORD_RESET | SYSTEM_ALERT
   channel          String    @default("general") // approvals | sync | security | general
   severity         String    @default("INFO") // INFO | SUCCESS | WARNING | CRITICAL
   titleAr          String
@@ -1495,7 +1702,7 @@ model TenantDevice {
   deviceId          String    @unique
   tenantSlug        String    @default("default")
   activationKey     String?
-  platform          String    // web | windows | android | ios
+  platform          String // web | windows | android | ios
   appVersion        String    @default("1.0.0")
   osVersion         String    @default("")
   deviceLabel       String    @default("")
@@ -1511,7 +1718,7 @@ model TenantDevice {
   lastCursor        Int       @default(0)
   lastSyncAt        DateTime?
   lastSyncError     String?
-  pendingCommand    String?   // SYNC_NOW | FORCE_FULL_RESYNC | WIPE_CREDENTIALS
+  pendingCommand    String? // SYNC_NOW | FORCE_FULL_RESYNC | WIPE_CREDENTIALS
   pendingCommandAt  DateTime?
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
@@ -1591,68 +1798,79 @@ model ClientPasswordResetToken {
 }
 
 model ClientGoodsRequest {
-  id                  String                @id @default(cuid())
-  tenantSlug          String                @default("default")
-  requestNumber       String                @unique
-  clientAccountId     String
-  clientAccount       ClientPortalAccount   @relation(fields: [clientAccountId], references: [id], onDelete: Cascade)
-  customerId          String?
-  status              String                @default("PENDING_REVIEW") // PENDING_REVIEW | RETURNED_TO_CLIENT | CONFIRMED | READY_FOR_PICKUP | COMPLETED | CANCELLED | REJECTED
-  pickupType          String                @default("MARKET") // MARKET | BRANCH | WAREHOUSE | OTHER
-  pickupLocation      String                @default("السوق")
-  pickupNotes         String?
-  customDataJson      String                @default("{}")
-  reserveStock        Boolean               @default(false)
-  reservedSummaryJson String                @default("[]")
-  totalEstimated      Decimal               @default(0)
-  totalConfirmed      Decimal               @default(0)
-  currency            String                @default("YER")
-  projectId           String?
-  subProjectId        String?
-  harvestName         String?
-  linkedInvoiceId     String?
-  linkedSaleId        String?
-  linkedReceiptId     String?
-  linkedSalesRecordId String?
-  linkedDraftId       String?
-  creditPaidPlanned   Decimal               @default(0)
-  debitPlanned        Decimal               @default(0)
-  approvedByUserId    String?
-  approvedByName      String?
-  approvedAt          DateTime?
-  reviewedById        String?
-  reviewedByName      String?
-  reviewedAt          DateTime?
-  readyAt             DateTime?
-  handedOverById      String?
-  handedOverByName    String?
-  handedOverAt        DateTime?
-  staffNotes          String?
-  reviewerRemarks     String?
-  amendmentDiffJson   String                @default("[]")
-  beforeSnapshotJson  String?
-  afterSnapshotJson   String?
-  revisionNumber      Int                   @default(1)
-  returnedToClientAt  DateTime?
-  returnedByUserId    String?
-  returnedByName      String?
-  returnEditPermissionsJson String @default("{}")
-  clientResponseStatus String?
-  clientResponseNote  String?
-  clientRespondedAt   DateTime?
-  sectorType          String                @default("HARVEST") // HARVEST | COMMERCIAL
-  submissionType      String                @default("catalog_order") // catalog_order | client_goods_registration
-  isArchived          Boolean               @default(false)
-  archivedAt          DateTime?
-  archivedBy          String?
-  isArchivedByClient  Boolean               @default(false)
-  archivedByClientAt  DateTime?
-  isHiddenByClient    Boolean               @default(false)
-  hiddenByClientAt    DateTime?
-  isHiddenByStaff     Boolean               @default(false)
-  hiddenByStaffAt     DateTime?
-  createdAt           DateTime              @default(now())
-  updatedAt           DateTime              @updatedAt
+  id                        String              @id @default(cuid())
+  tenantSlug                String              @default("default")
+  requestNumber             String              @unique
+  clientAccountId           String
+  clientAccount             ClientPortalAccount @relation(fields: [clientAccountId], references: [id], onDelete: Cascade)
+  customerId                String?
+  status                    String              @default("PENDING_REVIEW") // PENDING_REVIEW | RETURNED_TO_CLIENT | CONFIRMED | READY_FOR_PICKUP | COMPLETED | CANCELLED | REJECTED
+  pickupType                String              @default("MARKET") // MARKET | BRANCH | WAREHOUSE | OTHER
+  pickupLocation            String              @default("السوق")
+  pickupNotes               String?
+  customDataJson            String              @default("{}")
+  reserveStock              Boolean             @default(false)
+  reservedSummaryJson       String              @default("[]")
+  totalEstimated            Decimal             @default(0)
+  totalConfirmed            Decimal             @default(0)
+  currency                  String              @default("YER")
+  projectId                 String?
+  subProjectId              String?
+  harvestName               String?
+  linkedInvoiceId           String?
+  linkedSaleId              String?
+  linkedReceiptId           String?
+  linkedSalesRecordId       String?
+  linkedDraftId             String?
+  creditPaidPlanned         Decimal             @default(0)
+  debitPlanned              Decimal             @default(0)
+  approvedByUserId          String?
+  approvedByName            String?
+  approvedAt                DateTime?
+  reviewedById              String?
+  reviewedByName            String?
+  reviewedAt                DateTime?
+  readyAt                   DateTime?
+  handedOverById            String?
+  handedOverByName          String?
+  handedOverAt              DateTime?
+  staffNotes                String?
+  reviewerRemarks           String?
+  amendmentDiffJson         String              @default("[]")
+  beforeSnapshotJson        String?
+  afterSnapshotJson         String?
+  revisionNumber            Int                 @default(1)
+  returnedToClientAt        DateTime?
+  returnedByUserId          String?
+  returnedByName            String?
+  returnEditPermissionsJson String              @default("{}")
+  clientResponseStatus      String?
+  clientResponseNote        String?
+  clientRespondedAt         DateTime?
+  sectorType                String              @default("HARVEST") // HARVEST | COMMERCIAL
+  submissionType            String              @default("catalog_order") // catalog_order | client_goods_registration
+  fulfillmentPreference     String              @default("branch_pickup") // delivery | branch_pickup
+  requestedDeliveryDate     String? // YYYY-MM-DD
+  deliveryAddress           String?
+  lifecycleStatus           String              @default("submitted") // draft | submitted | under_review | confirmed | outbound_picking | dispatched | delivered | partially_delivered | cancelled
+  submittedAt               DateTime?
+  dispatchedAt              DateTime?
+  deliveredAt               DateTime?
+  podConfirmedAt            DateTime?
+  podConfirmedByName        String?
+  podOutcome                String? // RECEIVED_IN_FULL | RECEIVED_PARTIAL | DISPUTED
+  podNotes                  String?
+  isArchived                Boolean             @default(false)
+  archivedAt                DateTime?
+  archivedBy                String?
+  isArchivedByClient        Boolean             @default(false)
+  archivedByClientAt        DateTime?
+  isHiddenByClient          Boolean             @default(false)
+  hiddenByClientAt          DateTime?
+  isHiddenByStaff           Boolean             @default(false)
+  hiddenByStaffAt           DateTime?
+  createdAt                 DateTime            @default(now())
+  updatedAt                 DateTime            @updatedAt
 
   lines ClientGoodsRequestLine[]
 
@@ -1682,14 +1900,140 @@ model ClientGoodsRequestLine {
   lineTotal          Decimal            @default(0)
   saleMode           String             @default("BULK") // BULK | PARTIAL
   notes              String?
+  variantId          String?
+  optionValuesJson   String             @default("{}")
+  multiplierToBase   Decimal            @default(1)
+  baseQty            Decimal            @default(0)
+  appliedOfferId     String?
+  discountTotal      Decimal            @default(0)
+  bonusQty           Decimal            @default(0)
+  deliveredQty       Decimal?
 
   @@index([requestId])
+}
+
+model ClientPortalThreadMessage {
+  id               String    @id @default(cuid())
+  tenantSlug       String    @default("default")
+  clientAccountId  String
+  requestId        String?
+  returnRequestId  String?
+  contextType      String    @default("ORDER") // ORDER | SUBMISSION | RETURN | GENERAL
+  senderType       String    @default("CLIENT") // CLIENT | STAFF | SYSTEM
+  senderId         String?
+  senderName       String
+  messageType      String    @default("TEXT") // TEXT | OFFER_CARD | STATUS | POD
+  body             String
+  attachmentsJson  String    @default("[]")
+  offerJson        String?
+  offerStatus      String? // PENDING | ACCEPTED | REJECTED
+  offerRespondedAt DateTime?
+  readByClientAt   DateTime?
+  readByStaffAt    DateTime?
+  createdAt        DateTime  @default(now())
+
+  @@index([tenantSlug, clientAccountId, createdAt])
+  @@index([tenantSlug, requestId, createdAt])
+  @@index([tenantSlug, returnRequestId, createdAt])
+}
+
+model ClientReturnRequest {
+  id                    String    @id @default(cuid())
+  tenantSlug            String    @default("default")
+  returnNumber          String    @unique
+  clientAccountId       String
+  customerId            String?
+  requestId             String
+  requestKind           String    @default("RETURN") // RETURN | BILLING_DEDUCTION
+  status                String    @default("SUBMITTED") // SUBMITTED | UNDER_REVIEW | APPROVED | REJECTED | COMPLETED | CANCELLED
+  settlementPreference  String    @default("billing_deduction") // billing_deduction | cash_bank_refund | replacement
+  reasonCode            String    @default("OTHER") // DAMAGED_IN_TRANSIT | NOT_AS_SPECIFIED | NEAR_EXPIRY | EXCESS_QUANTITY | COMMERCIAL_AGREEMENT | OTHER
+  reasonNote            String?
+  linesJson             String    @default("[]")
+  totalRequested        Decimal   @default(0)
+  currency              String    @default("YER")
+  attachmentsJson       String    @default("[]")
+  staffNotes            String?
+  reviewedByName        String?
+  reviewedAt            DateTime?
+  qcStatus              String    @default("PENDING_QC") // PENDING_QC | PASSED_RESTOCK | DAMAGED_SCRAP | MIXED
+  warehouseId           String?
+  restockBaseQty        Decimal   @default(0)
+  scrapBaseQty          Decimal   @default(0)
+  qcNotes               String?
+  inspectedByName       String?
+  inspectedAt           DateTime?
+  approvedAmount        Decimal   @default(0)
+  settlementStatus      String    @default("PENDING") // PENDING | SETTLED | REPLACED | REJECTED
+  creditNoteInvoiceId   String?
+  refundJournalEntryId  String?
+  restockJournalEntryId String?
+  treasuryAccountId     String?
+  replacementRequestId  String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([tenantSlug, clientAccountId, createdAt])
+  @@index([tenantSlug, requestId])
+  @@index([tenantSlug, status, createdAt])
+}
+
+model CommercialOutboundOrder {
+  id              String    @id @default(cuid())
+  tenantSlug      String    @default("default")
+  outboundNumber  String    @unique
+  requestId       String
+  warehouseId     String
+  status          String    @default("pending_pick") // pending_pick | picking | packed_staged | dispatched | delivered | partial_return | cancelled
+  hasUnitSplit    Boolean   @default(false)
+  hasShortPick    Boolean   @default(false)
+  shortPickReason String?
+  splitNotesJson  String    @default("[]")
+  linesJson       String    @default("[]")
+  dispatchTripId  String?
+  pickedByName    String?
+  pickedAt        DateTime?
+  packedByName    String?
+  stagedAt        DateTime?
+  notes           String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([tenantSlug, status, createdAt])
+  @@index([tenantSlug, requestId])
+  @@index([dispatchTripId])
+}
+
+model CommercialDispatchTrip {
+  id                   String    @id @default(cuid())
+  tenantSlug           String    @default("default")
+  tripNumber           String    @unique
+  manifestNumber       String    @unique
+  warehouseId          String?
+  status               String    @default("trip_planned") // trip_planned | in_transit | delivered | partial_return | cancelled
+  driverName           String
+  driverPhone          String?
+  vehicleInfo          String
+  plateNumber          String?
+  routeNotes           String?
+  outboundOrderIdsJson String    @default("[]")
+  manifestJson         String    @default("{}")
+  podSummaryJson       String    @default("{}")
+  plannedAt            DateTime  @default(now())
+  departedAt           DateTime?
+  completedAt          DateTime?
+  createdById          String?
+  createdByName        String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@index([tenantSlug, status, createdAt])
 }
 
 model WhatsAppOutboxMessage {
   id                   String    @id @default(cuid())
   draftNumber          String    @unique
-  eventType            String    // CLIENT_APPROVED | REQUEST_RECEIVED | REQUEST_CONFIRMED | READY_FOR_PICKUP | HANDOVER_INVOICE | PAYMENT_RECEIPT | BALANCE_SUMMARY | CUSTOM
+  eventType            String // CLIENT_APPROVED | REQUEST_RECEIVED | REQUEST_CONFIRMED | READY_FOR_PICKUP | HANDOVER_INVOICE | PAYMENT_RECEIPT | BALANCE_SUMMARY | CUSTOM
   clientAccountId      String?
   customerId           String?
   requestId            String?
@@ -1715,18 +2059,18 @@ model WhatsAppOutboxMessage {
 }
 
 model TenantIntegrationSetting {
-  id                   String   @id @default("whatsapp") // e.g. "whatsapp" | "portal_form"
-  provider             String   @default("WHATSAPP_WEB_LINK") // WHATSAPP_WEB_LINK | CLOUD_API | CUSTOM_WEBHOOK
-  gatewayUrl           String?
-  credentialsEnc       String?
-  senderPhone          String?
-  defaultCountryCode   String   @default("967")
-  autoDraftEventsJson  String   @default("{}")
-  templatesJson        String   @default("{}")
-  configJson           String   @default("{}")
-  isActive             Boolean  @default(true)
-  updatedById          String?
-  updatedAt            DateTime @updatedAt
+  id                  String   @id @default("whatsapp") // e.g. "whatsapp" | "portal_form"
+  provider            String   @default("WHATSAPP_WEB_LINK") // WHATSAPP_WEB_LINK | CLOUD_API | CUSTOM_WEBHOOK
+  gatewayUrl          String?
+  credentialsEnc      String?
+  senderPhone         String?
+  defaultCountryCode  String   @default("967")
+  autoDraftEventsJson String   @default("{}")
+  templatesJson       String   @default("{}")
+  configJson          String   @default("{}")
+  isActive            Boolean  @default(true)
+  updatedById         String?
+  updatedAt           DateTime @updatedAt
 }
 
 model PortalCatalogBoardItem {
@@ -1835,18 +2179,18 @@ model TenantRegistry {
 }
 
 model GlobalClientIdentity {
-  id              String                   @id @default(cuid())
-  normalizedPhone String                   @unique
-  normalizedEmail String                   @unique
+  id              String    @id @default(cuid())
+  normalizedPhone String    @unique
+  normalizedEmail String    @unique
   fullName        String
   tradeName       String?
   passwordHash    String
   avatarUrl       String?
-  avatarColor     String                   @default("#059669")
-  sessionVersion  Int                      @default(1)
+  avatarColor     String    @default("#059669")
+  sessionVersion  Int       @default(1)
   lastLoginAt     DateTime?
-  createdAt       DateTime                 @default(now())
-  updatedAt       DateTime                 @updatedAt
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   memberships GlobalClientMembership[]
 
@@ -1887,7 +2231,7 @@ model GlobalClientMembership {
 model TenantPaymentChannel {
   id                    String   @id @default(cuid())
   tenantSlug            String   @default("default")
-  category              String   // WALLET | BANK | CASH_DEPOSIT
+  category              String // WALLET | BANK | CASH_DEPOSIT
   providerCode          String   @default("CUSTOM") // JAWALI | KURAIMI_JAWAL | ONE_CASH | FLOOSAK | CASH | MOBILE_MONEY | KURAIMI_BANK | TADHAMON | CAC_BANK | SABA_ISLAMIC | BRANCH_DEPOSIT | CUSTOM
   displayNameAr         String
   displayNameEn         String?
@@ -1918,7 +2262,7 @@ model ClientPaymentReceipt {
   clientAccount          ClientPortalAccount @relation(fields: [clientAccountId], references: [id], onDelete: Cascade)
   customerId             String?
   channelId              String
-  channelCategory        String              // WALLET | BANK | CASH_DEPOSIT
+  channelCategory        String // WALLET | BANK | CASH_DEPOSIT
   channelNameAr          String
   treasuryAccountId      String
   amount                 Decimal
@@ -1954,6 +2298,61 @@ model ClientPaymentReceipt {
   @@index([customerId, status])
 }
 
+// =============================================================================
+// Phase 5: Fixed Assets & Monthly Depreciation Register (IAS 16)
+// =============================================================================
 
+model FixedAsset {
+  id                        String                   @id @default(cuid())
+  tenantSlug                String                   @default("default")
+  assetCode                 String                   @unique
+  nameAr                    String
+  nameEn                    String                   @default("")
+  category                  String                   @default("EQUIPMENT") // WAREHOUSE_BUILDING | FLEET_VEHICLE | EQUIPMENT | IT_HARDWARE | FURNITURE | LAND | OTHER
+  acquisitionDate           DateTime
+  inServiceDate             DateTime
+  acquisitionCost           Decimal
+  salvageValue              Decimal                  @default(0)
+  usefulLifeMonths          Int                      @default(60)
+  depreciationMethod        String                   @default("STRAIGHT_LINE") // STRAIGHT_LINE | DECLINING_BALANCE | NONE
+  accumulatedDepreciation   Decimal                  @default(0)
+  netBookValue              Decimal
+  status                    String                   @default("ACTIVE") // ACTIVE | FULLY_DEPRECIATED | DISPOSED | PENDING_APPROVAL
+  assetAccountCode          String                   @default("121201")
+  accumDeprAccountCode      String                   @default("122101")
+  deprExpenseAccountCode    String                   @default("533101")
+  costCenterId              String?
+  projectId                 String?
+  vendorId                  String?
+  treasuryId                String?
+  acquisitionJournalEntryId String?
+  disposedAt                DateTime?
+  disposalProceeds          Decimal?
+  disposalJournalEntryId    String?
+  notes                     String?
+  createdById               String?
+  createdAt                 DateTime                 @default(now())
+  updatedAt                 DateTime                 @updatedAt
+  depreciationRuns          FixedAssetDepreciation[]
 
+  @@index([tenantSlug, status, category])
+}
 
+model FixedAssetDepreciation {
+  id                String     @id @default(cuid())
+  tenantSlug        String     @default("default")
+  assetId           String
+  asset             FixedAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  periodCode        String
+  depreciationDate  DateTime
+  amount            Decimal
+  accumulatedAfter  Decimal
+  netBookValueAfter Decimal
+  journalEntryId    String?
+  status            String     @default("POSTED") // POSTED | REVERSED
+  createdById       String?
+  createdAt         DateTime   @default(now())
+
+  @@unique([assetId, periodCode])
+  @@index([tenantSlug, periodCode])
+}

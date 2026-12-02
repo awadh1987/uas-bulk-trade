@@ -30,7 +30,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       await Promise.all([
         listStaffCatalogBoard(),
         prisma.clientGoodsRequest.findMany({
-          where: { sectorType: "COMMERCIAL" },
+          where: { sectorType: "COMMERCIAL", tenantSlug: scope.tenantSlug, status: { not: "DRAFT" } },
           include: {
             clientAccount: {
               select: {
@@ -49,7 +49,10 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           take: 200,
         }),
         prisma.stockBalance.findMany({
-          where: { item: { sectorType: "COMMERCIAL" } },
+          where: {
+            tenantSlug: scope.tenantSlug,
+            item: { sectorType: "COMMERCIAL" },
+          },
           include: {
             item: { include: { baseUnit: true, category: true } },
             warehouse: true,
@@ -115,13 +118,14 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     }
 
     const stockBuckets = stockRows.map((sb) => {
-      const onHandBaseQty = Math.max(0, Number(sb.qtyOnHandBase || 0));
-      const reservedBaseQty = 0;
-      const outboundStagedBaseQty = stagedByItem.get(sb.itemId) || 0;
-      const availableBaseQty = Math.max(
-        0,
-        onHandBaseQty - reservedBaseQty - outboundStagedBaseQty
-      );
+      const legacyOnHand = Math.max(0, Number(sb.qtyOnHandBase || 0));
+      const persistedOnHand = Math.max(0, Number(sb.onHandBaseQty || 0));
+      const onHandBaseQty = persistedOnHand === 0 && legacyOnHand !== 0 ? legacyOnHand : persistedOnHand;
+      const reservedBaseQty = Math.max(0, Number(sb.reservedBaseQty || 0));
+      const persistedStaged = Math.max(0, Number(sb.outboundStagedBaseQty || 0));
+      const outboundStagedBaseQty = persistedStaged > 0 ? persistedStaged : stagedByItem.get(sb.itemId) || 0;
+      const computedAvail = onHandBaseQty - reservedBaseQty - outboundStagedBaseQty;
+      const availableBaseQty = Math.max(0, Number(sb.availableBaseQty || computedAvail));
       return {
         id: sb.id,
         itemId: sb.itemId,

@@ -1,14 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
-import { authorizeApiAction, forbiddenError, jsonError } from "@/lib/apiHelpers";
+import {
+  authorizeApiAction,
+  forbiddenError,
+  isCommercialPeriodLockError,
+  jsonError,
+  periodLockedError,
+} from "@/lib/apiHelpers";
 import { withIdempotency } from "@/lib/idempotencyGuard";
 import { hasGranularPermission } from "@/lib/permissions";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
-import {
-  assertNotInLockedPeriod,
-  parseAccountingSettings,
-} from "@/lib/accountingSettings";
+import { parseAccountingSettings } from "@/lib/accountingSettings";
+import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
 import {
   createHierarchicalAccount,
   postJournalEntry,
@@ -142,10 +146,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
     const settingsRow = await prisma.systemSettings.findUnique({ where: { id: "default" } });
     const settings = parseAccountingSettings(settingsRow);
-    const lockCheck = assertNotInLockedPeriod(revalDateStr, settings.periodLockDate);
-    if (!lockCheck.ok) {
-      return jsonError(lockCheck.error, 403);
-    }
+    await assertCommercialPostingDateOpenTx(
+      prisma,
+      new Date(`${revalDateStr.slice(0, 10)}T12:00:00.000Z`)
+    );
 
     const spotRatesOverride =
       body.spotRates && typeof body.spotRates === "object"
@@ -300,7 +304,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
   } catch (error) {
     console.error("POST /api/accounting/fx-revaluation error:", error);
     const msg = error instanceof Error ? error.message : "تعذر ترحيل قيد إعادة التقييم / Failed to post FX revaluation";
-    return jsonError(msg, msg.includes("CLOSED") || msg.includes("PERIOD_LOCKED") ? 403 : 500);
+    if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
+    return jsonError(msg, msg.includes("CLOSED") ? 403 : 500);
   }
   });
 });

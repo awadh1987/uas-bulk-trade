@@ -15,14 +15,13 @@ import {
   provisionEntityGen6AccountAndCostCenter,
   resolveLineCostCenter,
 } from "@/lib/accountingCoreEngine";
-import { assertDateNotInClosedFiscalYear } from "@/lib/fiscalYearClosingEngine";
-import { assertDateInOpenAccountingPeriod } from "@/lib/accounting/periodEngine";
+import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
+import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import { computeDocumentTaxTx } from "@/lib/accounting/taxEngine";
 import { evaluateAndRouteApprovalTx } from "@/lib/approvalEngine";
 import { consumeStockLayersOutTx, recordStockLayerInTx } from "@/lib/inventoryGlBridge";
 import { convertToBaseQty } from "@/lib/multiUnitInventoryEngine";
 import {
-  assertNotInLockedPeriod,
   DEFAULT_CONTROL_ACCOUNTS,
   generateNextDocumentNumber,
   parseAccountingSettings,
@@ -109,6 +108,8 @@ export interface PostVendorBillInput {
   acquisitionCycleId?: string | null;
   billType?: "BILL" | "CREDIT_NOTE" | "DEBIT_NOTE";
   originalBillId?: string | null;
+  allocations?: Array<{ billId: string; amount: number }>;
+  overrideThreeWayMatch?: boolean;
   items?: PostVendorBillItemInput[];
   totalAmount: number;
   currency?: string;
@@ -180,6 +181,7 @@ export interface PostSalesInvoiceInput {
   harvestCycleId?: string | null;
   invoiceType?: "INVOICE" | "CREDIT_NOTE" | "DEBIT_NOTE";
   originalInvoiceId?: string | null;
+  allocations?: Array<{ invoiceId: string; amount: number }>;
   items?: PostSalesInvoiceItemInput[];
   amount: number;
   currency?: string;
@@ -202,6 +204,7 @@ export interface PostSalesInvoiceInput {
   costCenterId?: string | null;
   createdById?: string;
   skipApprovalCheck?: boolean;
+  tenantSlug?: string | null;
   tx?: Prisma.TransactionClient;
 }
 
@@ -215,6 +218,7 @@ export interface PostCustomerReceiptInput {
   amount: number;
   currency?: string;
   date?: Date | string;
+  referenceNumber?: string | null;
   notes?: string;
   costCenterId?: string | null;
   createdById?: string;
@@ -511,10 +515,20 @@ export async function ensureChildPostingAccount(
 
 export async function ensureCustomerWithAccountTx(
   tx: Prisma.TransactionClient,
-  input: { name: string; phone?: string; nameEn?: string; address?: string; costCenterId?: string | null }
+  input: {
+    name: string;
+    phone?: string;
+    nameEn?: string;
+    address?: string;
+    costCenterId?: string | null;
+    tenantSlug?: string | null;
+  }
 ) {
   const cleanName = input.name.trim();
-  const existing = await tx.customer.findUnique({ where: { name: cleanName } });
+  const activeTenantSlug = (input.tenantSlug || getActiveTenantSlug() || "default").trim().toLowerCase() || "default";
+  const existing =
+    (await tx.customer.findFirst({ where: { name: cleanName, tenantSlug: activeTenantSlug } })) ||
+    (await tx.customer.findUnique({ where: { name: cleanName } }));
   if (existing) {
     if (input.phone && input.phone !== existing.phone) {
       return tx.customer.update({ where: { id: existing.id }, data: { phone: input.phone } });
@@ -531,6 +545,7 @@ export async function ensureCustomerWithAccountTx(
   return tx.customer.create({
     data: {
       id: customerId,
+      tenantSlug: activeTenantSlug,
       glAccountId: accountId,
       costCenterId: prov.costCenterId,
       code: `CUST-${String(count + 1).padStart(3, "0")}-${Date.now().toString().slice(-3)}`,
@@ -650,22 +665,10 @@ export async function postJournalEntry(input: PostJournalEntryInput) {
     const parsedSettings = parseAccountingSettings(settingsRow);
     const controlAccounts = parsedSettings.controlAccounts;
 
-    if (
-      !input.allowLockedAdjustment &&
-      entryType !== "YEAR_END_CLOSING" &&
-      entryType !== "OPENING"
-    ) {
-      await assertDateNotInClosedFiscalYear(tx, entryDate);
-      const lockCheck = assertNotInLockedPeriod(entryDate, parsedSettings.periodLockDate);
-      if (!lockCheck.ok) {
-        throw new Error(`PERIOD_LOCKED: ${lockCheck.error}`);
-      }
-      await assertDateInOpenAccountingPeriod(tx, entryDate, {
+    if (entryType !== "YEAR_END_CLOSING" && entryType !== "OPENING") {
+      await assertCommercialPostingDateOpenTx(tx, entryDate, {
         allowSoftCloseOverride: Boolean(input.allowLockedAdjustment),
-      });
-    } else if (entryType !== "YEAR_END_CLOSING" && entryType !== "OPENING") {
-      await assertDateInOpenAccountingPeriod(tx, entryDate, {
-        allowSoftCloseOverride: true,
+        allowPeriodLockOverride: Boolean(input.allowLockedAdjustment),
       });
     }
 
@@ -724,21 +727,14 @@ export async function postJournalEntry(input: PostJournalEntryInput) {
         throw new Error("DUAL_SIDED_LINE: A single journal line cannot carry both Debit and Credit.");
       }
 
-      if (line.harvestCycleId && !input.allowLockedAdjustment) {
-        const cycle = await tx.harvestCycle.findUnique({ where: { id: line.harvestCycleId } });
-        if (cycle?.isLocked) {
-          throw new Error(`HARVEST_LOCKED: Cycle "${cycle.name}" is locked for direct postings.`);
-        }
-      }
-
       const currency = (line.currency || "YER").toUpperCase();
       if (currency !== "YER") hasNonYerCurrency = true;
       const rate =
         currency === "YER"
           ? 1
           : line.exchangeRate && line.exchangeRate > 0
-          ? line.exchangeRate
-          : await getExchangeRateToYER(tx, currency);
+            ? line.exchangeRate
+            : await getExchangeRateToYER(tx, currency);
 
       const foreignDebit =
         line.foreignDebit !== undefined ? round4(Number(line.foreignDebit) || 0) : debit;
@@ -887,6 +883,9 @@ export async function postJournalEntry(input: PostJournalEntryInput) {
       "INVENTORY_MOVEMENT",
       "BANK_GATEWAY_PAYOUT",
       "BANK_GATEWAY_COLLECTION",
+      "FIXED_ASSET_ACQUISITION",
+      "FIXED_ASSET_DEPRECIATION",
+      "FIXED_ASSET_DISPOSAL",
       "YEAR_END_CLOSING",
       "OPENING",
     ]);
@@ -973,6 +972,8 @@ export async function reverseJournalEntry(input: {
   journalEntryId: string;
   createdById?: string;
   reason?: string;
+  date?: Date | string;
+  allowLockedAdjustment?: boolean;
   tx?: Prisma.TransactionClient;
 }) {
   return runAtomic(input.tx, async (tx) => {
@@ -985,9 +986,25 @@ export async function reverseJournalEntry(input: {
       throw new Error("JOURNAL_ALREADY_VOIDED");
     }
 
+    if (!input.allowLockedAdjustment) {
+      await assertCommercialPostingDateOpenTx(tx, original.date);
+    }
+    const reversalDate = input.date
+      ? new Date(input.date)
+      : input.allowLockedAdjustment
+        ? new Date()
+        : original.date;
+    await assertCommercialPostingDateOpenTx(tx, reversalDate, {
+      allowSoftCloseOverride: Boolean(input.allowLockedAdjustment),
+      allowPeriodLockOverride: Boolean(input.allowLockedAdjustment),
+    });
+
+    const headerCostCenterId =
+      original.lines.find((l) => l.costCenterId)?.costCenterId ?? null;
+
     const reversal = await postJournalEntry({
       tx,
-      date: new Date(),
+      date: reversalDate,
       reference: `REV-${original.entryNumber}`,
       narrationAr: `قيد عكسي لإلغاء القيد ${original.entryNumber}${input.reason ? `: ${input.reason}` : ""}`,
       narrationEn: `Reversal of ${original.entryNumber}${input.reason ? `: ${input.reason}` : ""}`,
@@ -995,9 +1012,11 @@ export async function reverseJournalEntry(input: {
       sourceId: original.id,
       projectId: original.projectId,
       subProjectId: original.subProjectId,
+      costCenterId: headerCostCenterId,
       createdById: input.createdById,
       status: "POSTED",
-      allowLockedAdjustment: true,
+      allowLockedAdjustment: Boolean(input.allowLockedAdjustment),
+      skipApprovalCheck: true,
       lines: original.lines.map((l) => ({
         accountId: l.accountId,
         debit: toNum(l.credit),
@@ -1060,9 +1079,9 @@ export async function postVendorBill(input: PostVendorBillInput) {
     const computedFromItems =
       input.items && input.items.length > 0
         ? input.items.reduce(
-            (sum, item) => dAdd(sum, dMul(Number(item.quantity), Number(item.unitPrice), 4), 4),
-            0
-          )
+          (sum, item) => dAdd(sum, dMul(Number(item.quantity), Number(item.unitPrice), 4), 4),
+          0
+        )
         : 0;
     const rawAmount = round4(input.totalAmount > 0 ? input.totalAmount : computedFromItems);
     if (rawAmount <= 0) throw new Error("INVALID_BILL_AMOUNT");
@@ -1137,6 +1156,108 @@ export async function postVendorBill(input: PostVendorBillInput) {
 
     const totalAmount = round4(grossAmount);
     const payableToVendor = round4(dSub(totalAmount, whtAmount, 4));
+
+    // Step 2.3 / Phase 5: Centralized 3-Way Matching Enforcement (PO vs GRN vs Bill)
+    if (input.purchaseOrderId && billType === "BILL") {
+      const [po, settingsRow] = await Promise.all([
+        tx.purchaseOrder.findUnique({
+          where: { id: input.purchaseOrderId },
+          include: {
+            goodsReceipts: true,
+            bills: {
+              where: { status: { not: "VOIDED" }, documentStatus: { not: "VOIDED" }, billType: "BILL" },
+              select: { id: true, subTotal: true, totalAmount: true },
+            },
+          },
+        }),
+        tx.systemSettings.findUnique({ where: { id: "default" } }),
+      ]);
+      if (!po) throw new Error("PO_NOT_FOUND");
+
+      const settings = parseAccountingSettings(settingsRow);
+      if (settings.enforceThreeWayMatch && !input.overrideThreeWayMatch) {
+        const postedGrns = po.goodsReceipts.filter(
+          (g) => g.status === "grn_posted" || g.journalEntryId !== null || toNum(g.receivedTotal) > 0
+        );
+        if (postedGrns.length === 0) {
+          throw new Error(
+            `THREE_WAY_MATCH_GRN_REQUIRED: لا يمكن اعتماد فاتورة لأمر الشراء (${po.poNumber}) قبل ترحيل سند استلام مخزني (GRN).`
+          );
+        }
+        const poNetTotal = toNum(po.subTotal) || toNum(po.grandTotal);
+        const postedGrnTotal = postedGrns.reduce((s, g) => dAdd(s, toNum(g.receivedTotal), 4), 0);
+        const priorBilledNet = po.bills.reduce((s, b) => dAdd(s, toNum(b.subTotal) || toNum(b.totalAmount), 4), 0);
+        const cumulativeBilledNet = dAdd(priorBilledNet, netAmount, 4);
+        const allowedTolerance = Math.max(
+          settings.threeWayToleranceAmount,
+          (poNetTotal * settings.threeWayTolerancePct) / 100
+        );
+        if (
+          netAmount - postedGrnTotal > allowedTolerance ||
+          cumulativeBilledNet - postedGrnTotal > allowedTolerance ||
+          cumulativeBilledNet - poNetTotal > allowedTolerance
+        ) {
+          throw new Error(
+            `THREE_WAY_MATCH_VARIANCE_EXCEEDED: إجمالي الفواتير الصافية (${cumulativeBilledNet}) يتجاوز تفاوت المطابقة الثلاثية المسموح (${allowedTolerance.toFixed(2)}) مع أمر الشراء (${poNetTotal}) والاستلام (${postedGrnTotal}).`
+          );
+        }
+      }
+    }
+
+    // Validate multi-bill allocations for Purchase CREDIT_NOTE
+    const billAllocList: Array<{ billId: string; amount: number; origCurr: string; currentPaid: number; currentTotal: number }> = [];
+    let unappliedBillCredit = 0;
+    const isCreditNote = billType === "CREDIT_NOTE";
+    if (isCreditNote) {
+      const requestedAllocs =
+        input.allocations && input.allocations.length > 0
+          ? input.allocations.filter((a) => a.billId && Number(a.amount) > 0)
+          : [];
+      if (requestedAllocs.length > 0) {
+        const totalAlloc = requestedAllocs.reduce((s, a) => dAdd(s, Number(a.amount), 4), 0);
+        if (totalAlloc > payableToVendor + 0.01) {
+          throw new Error(`OVER_ALLOCATION: إجمالي توزيع الإشعار الدائن (${totalAlloc}) يتجاوز قيمته (${payableToVendor}).`);
+        }
+        for (const alloc of requestedAllocs) {
+          const origBill = await tx.vendorBill.findUnique({ where: { id: alloc.billId } });
+          if (!origBill) throw new Error(`BILL_NOT_FOUND:${alloc.billId}`);
+          if (origBill.vendorId !== vendor.id) throw new Error("BILL_VENDOR_MISMATCH");
+          if (origBill.status === "VOIDED" || origBill.documentStatus === "VOIDED" || origBill.billType === "CREDIT_NOTE") {
+            throw new Error(`INVALID_ALLOCATION_TARGET:${origBill.billNumber}`);
+          }
+          if (Number(alloc.amount) > toNum(origBill.balanceDue) + 0.01) {
+            throw new Error(
+              `ALLOCATION_EXCEEDS_BALANCE_DUE: المبلغ الموزع (${alloc.amount}) يتجاوز الرصيد المستحق على الفاتورة ${origBill.billNumber} (${toNum(origBill.balanceDue)}).`
+            );
+          }
+          billAllocList.push({
+            billId: origBill.id,
+            amount: round4(Number(alloc.amount)),
+            origCurr: (origBill.currency || "YER").toUpperCase(),
+            currentPaid: toNum(origBill.paidAmount),
+            currentTotal: toNum(origBill.totalAmount),
+          });
+        }
+        unappliedBillCredit = Math.max(0, dSub(payableToVendor, totalAlloc, 4));
+      } else if (input.originalBillId) {
+        const origBill = await tx.vendorBill.findUnique({ where: { id: input.originalBillId } });
+        if (origBill && origBill.status !== "VOIDED" && toNum(origBill.balanceDue) > 0.005) {
+          const applyAmt = Math.min(payableToVendor, toNum(origBill.balanceDue));
+          billAllocList.push({
+            billId: origBill.id,
+            amount: round4(applyAmt),
+            origCurr: (origBill.currency || "YER").toUpperCase(),
+            currentPaid: toNum(origBill.paidAmount),
+            currentTotal: toNum(origBill.totalAmount),
+          });
+          unappliedBillCredit = Math.max(0, dSub(payableToVendor, applyAmt, 4));
+        } else {
+          unappliedBillCredit = payableToVendor;
+        }
+      } else {
+        unappliedBillCredit = payableToVendor;
+      }
+    }
 
     // Check if linked PO already posted GRN/IR inventory accrual
     let hasPostedGrnAccrual = false;
@@ -1236,6 +1357,17 @@ export async function postVendorBill(input: PostVendorBillInput) {
           subProjectId: input.subProjectId ?? null,
         });
       }
+      if (whtAmount > 0.005) {
+        jeLines.push({
+          accountCode: controlAccounts.whtPayableAccount || "214201",
+          debit: whtAmount,
+          currency,
+          exchangeRate: rate,
+          memo: `عكس ضريبة استقطاع - ${billNumber}`,
+          projectId: project.id,
+          subProjectId: input.subProjectId ?? null,
+        });
+      }
     }
 
     let je = await postJournalEntry({
@@ -1254,11 +1386,18 @@ export async function postVendorBill(input: PostVendorBillInput) {
       lines: jeLines,
     });
 
+    const activeBillTenantSlug =
+      (input.tenantSlug || getActiveTenantSlug() || "default").trim().toLowerCase() || "default";
+
     const bill = await tx.vendorBill.create({
       data: {
+        tenantSlug: activeBillTenantSlug,
         billNumber,
         billType,
         originalBillId: input.originalBillId ?? null,
+        originalBillId: input.originalBillId ?? (billAllocList[0]?.billId ?? null),
+        allocationsJson: billAllocList.length > 0 ? JSON.stringify(billAllocList.map((a) => ({ billId: a.billId, amount: a.amount }))) : null,
+        unappliedAmount: isCreditNote ? unappliedBillCredit : 0,
         vendorId: vendor.id,
         projectId: project.id,
         subProjectId: input.subProjectId ?? null,
@@ -1343,59 +1482,85 @@ export async function postVendorBill(input: PostVendorBillInput) {
     }
 
     if (input.purchaseOrderId) {
-      await tx.purchaseOrder.update({
-        where: { id: input.purchaseOrderId },
-        data: { status: "POSTED" },
+      if (input.purchaseOrderId && !isCreditNote) {
+        await tx.purchaseOrder.update({
+          where: { id: input.purchaseOrderId },
+          data: { status: "POSTED" },
+        });
+      }
+
+      const approval = await evaluateAndRouteApprovalTx(tx, {
+        module: "PROCUREMENT",
+        actionType: "CREATE_AND_POST",
+        targetType: "VendorBill",
+        targetId: bill.id,
+        documentNumber: bill.billNumber,
+        summaryAr: `اعتماد فاتورة المورد ${bill.billNumber} - ${vendor.nameAr}`,
+        summaryEn: `Vendor Bill ${bill.billNumber} - ${vendor.nameEn || vendor.nameAr}`,
+        amountBase: dMul(payableToVendor, rate, 4),
+        currencyCode: currency,
+        afterSnapshot: { billNumber: bill.billNumber, totalAmount: payableToVendor, currency },
+        requestedById: input.createdById,
+        skipApprovalCheck: input.skipApprovalCheck,
       });
-    }
 
-    const approval = await evaluateAndRouteApprovalTx(tx, {
-      module: "PROCUREMENT",
-      actionType: "CREATE_AND_POST",
-      targetType: "VendorBill",
-      targetId: bill.id,
-      documentNumber: bill.billNumber,
-      summaryAr: `اعتماد فاتورة المورد ${bill.billNumber} - ${vendor.nameAr}`,
-      summaryEn: `Vendor Bill ${bill.billNumber} - ${vendor.nameEn || vendor.nameAr}`,
-      amountBase: dMul(payableToVendor, rate, 4),
-      currencyCode: currency,
-      afterSnapshot: { billNumber: bill.billNumber, totalAmount: payableToVendor, currency },
-      requestedById: input.createdById,
-      skipApprovalCheck: input.skipApprovalCheck,
-    });
+      if (approval.requiresApproval) {
+        je = await tx.journalEntry.update({
+          where: { id: je.id },
+          data: { status: "PENDING_APPROVAL", documentStatus: "PENDING_APPROVAL" },
+          include: { lines: { include: { account: true } }, attachments: true },
+        });
+        await tx.vendorBill.update({
+          where: { id: bill.id },
+          data: { status: "PENDING_APPROVAL", documentStatus: "PENDING_APPROVAL" },
+        });
+      } else if (isCreditNote && billAllocList.length > 0) {
+        for (const alloc of billAllocList) {
+          const origBill = await tx.vendorBill.findUnique({ where: { id: alloc.billId } });
+          if (origBill && origBill.status !== "VOIDED") {
+            const nextPaid = dAdd(toNum(origBill.paidAmount), alloc.amount, 4);
+            const nextDue = Math.max(0, dSub(toNum(origBill.totalAmount), nextPaid, 4));
+            await tx.vendorBill.update({
+              where: { id: origBill.id },
+              data: {
+                paidAmount: nextPaid,
+                balanceDue: nextDue,
+                status: nextDue <= 0.005 ? "PAID" : "PARTIALLY_PAID",
+              },
+            });
+          }
+        }
+      }
 
-    if (approval.requiresApproval) {
-      je = await tx.journalEntry.update({
-        where: { id: je.id },
-        data: { status: "PENDING_APPROVAL", documentStatus: "PENDING_APPROVAL" },
-        include: { lines: { include: { account: true } }, attachments: true },
+      const actorId = await resolveActorId(tx, input.createdById);
+      await tx.auditLog.create({
+        data: {
+          userId: actorId,
+          action: approval.requiresApproval ? "CREATE" : "POST",
+          entity: "VendorBill",
+          entityId: bill.id,
+          details: { billNumber: bill.billNumber, totalAmount: payableToVendor, taxAmount, whtAmount, currency, journalEntryNumber: je.entryNumber },
+          details: {
+            billNumber: bill.billNumber,
+            totalAmount: payableToVendor,
+            taxAmount,
+            whtAmount,
+            currency,
+            journalEntryNumber: je.entryNumber,
+            ...(input.overrideThreeWayMatch ? { threeWayMatchOverride: true } : {}),
+          },
+        },
       });
-      await tx.vendorBill.update({
-        where: { id: bill.id },
-        data: { status: "PENDING_APPROVAL", documentStatus: "PENDING_APPROVAL" },
-      });
-    }
 
-    const actorId = await resolveActorId(tx, input.createdById);
-    await tx.auditLog.create({
-      data: {
-        userId: actorId,
-        action: approval.requiresApproval ? "CREATE" : "POST",
-        entity: "VendorBill",
-        entityId: bill.id,
-        details: { billNumber: bill.billNumber, totalAmount: payableToVendor, taxAmount, whtAmount, currency, journalEntryNumber: je.entryNumber },
-      },
-    });
-
-    const finalBill = approval.requiresApproval
-      ? await tx.vendorBill.findUniqueOrThrow({
+      const finalBill = approval.requiresApproval
+        ? await tx.vendorBill.findUniqueOrThrow({
           where: { id: bill.id },
           include: { vendor: true, project: true, subProject: true, purchaseOrder: true, items: true },
         })
-      : bill;
+        : bill;
 
-    return { bill: finalBill, journalEntry: je, approvalRequest: approval.request };
-  });
+      return { bill: finalBill, journalEntry: je, approvalRequest: approval.request };
+    });
 }
 
 /**
@@ -1432,12 +1597,36 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
     let settledBillForeignAmt = amount;
     let bookedBillRate = rate;
 
+    const activePayTenantSlug =
+      (input.tenantSlug || getActiveTenantSlug() || "default").trim().toLowerCase() || "default";
+    const trimmedRef = input.referenceNumber ? input.referenceNumber.trim() : null;
+    if (trimmedRef) {
+      const dupPay = await tx.paymentVoucher.findFirst({
+        where: {
+          tenantSlug: activePayTenantSlug,
+          vendorId: vendor.id,
+          referenceNumber: trimmedRef,
+          documentStatus: { notIn: ["VOIDED", "REJECTED"] },
+        },
+        select: { id: true, voucherNumber: true },
+      });
+      if (dupPay) {
+        throw new Error(
+          `DUPLICATE_PAYMENT_REFERENCE: رقم المرجع (${trimmedRef}) مستخدم مسبقاً في سند الصرف ${dupPay.voucherNumber}.`
+        );
+      }
+    }
+
     const allocList =
       input.allocations && input.allocations.length > 0
         ? input.allocations.filter((a) => a.billId && Number(a.amount) > 0)
         : input.billId
-        ? [{ billId: input.billId, amount }]
-        : [];
+          ? [{ billId: input.billId, amount }]
+          : [];
+
+    const totalAllocated = allocList.reduce((s, a) => dAdd(s, Number(a.amount), 4), 0);
+    const unappliedAmount = Math.max(0, round4(dSub(amount, totalAllocated, 4)));
+    const validatedBillUpdates: Array<{ billId: string; nextPaid: number; nextDue: number; nextStatus: string }> = [];
 
     if (allocList.length > 0) {
       const totalAllocated = allocList.reduce((s, a) => dAdd(s, Number(a.amount), 4), 0);
@@ -1451,6 +1640,13 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
       for (const alloc of allocList) {
         const bill = await tx.vendorBill.findUnique({ where: { id: alloc.billId } });
         if (!bill) throw new Error(`BILL_NOT_FOUND:${alloc.billId}`);
+        if (bill.vendorId !== vendor.id) throw new Error(`BILL_VENDOR_MISMATCH:${bill.billNumber}`);
+        if (bill.status === "VOIDED" || bill.documentStatus === "VOIDED" || bill.billType === "CREDIT_NOTE") {
+          throw new Error(`INVALID_ALLOCATION_TARGET:${bill.billNumber}`);
+        }
+        if (toNum(bill.balanceDue) <= 0.005) {
+          throw new Error(`BILL_ALREADY_PAID: الفاتورة (${bill.billNumber}) مسددة بالكامل مسبقاً.`);
+        }
         projectId = projectId || bill.projectId;
         subProjectId = subProjectId || bill.subProjectId;
         acquisitionCycleId = acquisitionCycleId || bill.acquisitionCycleId;
@@ -1458,6 +1654,12 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
         const currentBillSpotRate = await getExchangeRateToYER(tx, bCurr);
         const allocBase = dMul(Number(alloc.amount), rate, 4);
         const amountInBillCurr = currency === bCurr ? Number(alloc.amount) : dDiv(allocBase, currentBillSpotRate, 4);
+
+        if (amountInBillCurr > toNum(bill.balanceDue) + 0.01) {
+          throw new Error(
+            `ALLOCATION_EXCEEDS_BALANCE_DUE: المبلغ الموزع (${amountInBillCurr}) يتجاوز الرصيد المستحق على الفاتورة ${bill.billNumber} (${toNum(bill.balanceDue)}).`
+          );
+        }
 
         if (!primaryProcessed) {
           linkedBillCurrency = bCurr;
@@ -1484,191 +1686,217 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
             balanceDue: nextDue,
             status: nextDue <= 0.005 ? "PAID" : "PARTIALLY_PAID",
           },
-        });
-      }
+          validatedBillUpdates.push({
+            billId: bill.id,
+            nextPaid,
+            nextDue,
+            nextStatus: nextDue <= 0.005 ? "PAID" : "PARTIALLY_PAID",
+          });
+        }
     }
 
-    const treasuryRate = await getExchangeRateToYER(tx, treasury.currency);
-    const totalOutInTreasuryCurr = dDiv(totalOutYER, treasuryRate, 4);
-    await tx.treasuryAccount.update({
-      where: { id: treasury.id },
-      data: {
-        balance: dSub(treasury.balance, totalOutInTreasuryCurr, 4),
-        balanceYER: dSub(treasury.balanceYER, totalOutYER, 4),
-      },
-    });
+      const treasuryRate = await getExchangeRateToYER(tx, treasury.currency);
+      const totalOutInTreasuryCurr = dDiv(totalOutYER, treasuryRate, 4);
+      await tx.treasuryAccount.update({
+        where: { id: treasury.id },
+        data: {
+          balance: dSub(treasury.balance, totalOutInTreasuryCurr, 4),
+          balanceYER: dSub(treasury.balanceYER, totalOutYER, 4),
+        },
+      });
 
-    const apEffectiveSettlementRate =
-      settledBillForeignAmt > 0 ? dDiv(amountYER, settledBillForeignAmt, 6) : rate;
-    const realizedFx =
-      input.billId && linkedBillCurrency !== "YER" && Math.abs(apEffectiveSettlementRate - bookedBillRate) > 0.0001
-        ? computeRealizedFxGainLoss({
+      const apEffectiveSettlementRate =
+        settledBillForeignAmt > 0 ? dDiv(amountYER, settledBillForeignAmt, 6) : rate;
+      const realizedFx =
+        input.billId && linkedBillCurrency !== "YER" && Math.abs(apEffectiveSettlementRate - bookedBillRate) > 0.0001
+          ? computeRealizedFxGainLoss({
             foreignAmount: settledBillForeignAmt,
             bookedRate: bookedBillRate,
             settlementRate: apEffectiveSettlementRate,
             side: "PAYABLE",
           })
-        : null;
+          : null;
 
-    const feeAccountCode = controlAccounts.bankFeeAccount || "531201";
-    const fxGainCode = controlAccounts.realizedFxGainAccount || "421101";
-    const fxLossCode = controlAccounts.realizedFxLossAccount || "532101";
+      const feeAccountCode = controlAccounts.bankFeeAccount || "531201";
+      const fxGainCode = controlAccounts.realizedFxGainAccount || "421101";
+      const fxLossCode = controlAccounts.realizedFxLossAccount || "532101";
 
-    let fxLine: JournalLineInput | null = null;
-    if (realizedFx && realizedFx.gainAmount > 0.005) {
-      const fxGainAcc = await ensureControlAccountTx(tx, fxGainCode, {
-        nameAr: "أرباح فروق عملة محققة",
-        nameEn: "Realized FX Gain",
-        type: "REVENUE",
-        parentCode: "421100",
-      });
-      fxLine = {
-        accountId: fxGainAcc.id,
-        credit: realizedFx.gainAmount,
-        currency: "YER",
-        exchangeRate: 1,
-        memo: `أرباح فروق عملة محققة لسند الصرف ${voucherNumber}`,
-        projectId,
-        subProjectId,
-      };
-    } else if (realizedFx && realizedFx.lossAmount > 0.005) {
-      const fxLossAcc = await ensureControlAccountTx(tx, fxLossCode, {
-        nameAr: "خسائر فروق عملة محققة",
-        nameEn: "Realized FX Loss",
-        type: "EXPENSE",
-        parentCode: "532100",
-      });
-      fxLine = {
-        accountId: fxLossAcc.id,
-        debit: realizedFx.lossAmount,
-        currency: "YER",
-        exchangeRate: 1,
-        memo: `خسائر فروق عملة محققة لسند الصرف ${voucherNumber}`,
-        projectId,
-        subProjectId,
-      };
-    }
+      let fxLine: JournalLineInput | null = null;
+      if (realizedFx && realizedFx.gainAmount > 0.005) {
+        const fxGainAcc = await ensureControlAccountTx(tx, fxGainCode, {
+          nameAr: "أرباح فروق عملة محققة",
+          nameEn: "Realized FX Gain",
+          type: "REVENUE",
+          parentCode: "421100",
+        });
+        fxLine = {
+          accountId: fxGainAcc.id,
+          credit: realizedFx.gainAmount,
+          currency: "YER",
+          exchangeRate: 1,
+          memo: `أرباح فروق عملة محققة لسند الصرف ${voucherNumber}`,
+          projectId,
+          subProjectId,
+        };
+      } else if (realizedFx && realizedFx.lossAmount > 0.005) {
+        const fxLossAcc = await ensureControlAccountTx(tx, fxLossCode, {
+          nameAr: "خسائر فروق عملة محققة",
+          nameEn: "Realized FX Loss",
+          type: "EXPENSE",
+          parentCode: "532100",
+        });
+        fxLine = {
+          accountId: fxLossAcc.id,
+          debit: realizedFx.lossAmount,
+          currency: "YER",
+          exchangeRate: 1,
+          memo: `خسائر فروق عملة محققة لسند الصرف ${voucherNumber}`,
+          projectId,
+          subProjectId,
+        };
+      }
 
-    const lines: JournalLineInput[] = [
-      {
-        accountId: vendor.accountId,
-        debit: realizedFx ? settledBillForeignAmt : amount,
-        baseDebit: realizedFx ? realizedFx.bookedBase : undefined,
-        currency: realizedFx ? linkedBillCurrency : currency,
-        exchangeRate: realizedFx ? bookedBillRate : rate,
-        memo: input.notes || `سداد للمورد ${vendor.nameAr}`,
-        projectId,
-        subProjectId,
-      },
-      ...(transferFee > 0
-        ? [
-          {
-            accountCode: feeAccountCode,
-            debit: transferFee,
-            currency,
-            exchangeRate: rate,
-            memo: `رسوم تحويل سند الصرف ${voucherNumber}`,
-            projectId,
-            subProjectId,
-          },
-        ]
-        : []),
-      ...(fxLine ? [fxLine] : []),
-      {
-        accountId: treasury.accountId,
-        credit: totalOut,
-        currency,
-        exchangeRate: rate,
-        memo: `صرف من ${treasury.nameAr}`,
-        projectId,
-      },
-    ];
+      const lines: JournalLineInput[] = [
+        {
+          accountId: vendor.accountId,
+          debit: realizedFx ? settledBillForeignAmt : amount,
+          baseDebit: realizedFx ? realizedFx.bookedBase : undefined,
+          currency: realizedFx ? linkedBillCurrency : currency,
+          exchangeRate: realizedFx ? bookedBillRate : rate,
+          memo: input.notes || `سداد للمورد ${vendor.nameAr}`,
+          projectId,
+          subProjectId,
+        },
+        ...(transferFee > 0
+          ? [
+            {
+              accountCode: feeAccountCode,
+              debit: transferFee,
+              currency,
+              exchangeRate: rate,
+              memo: `رسوم تحويل سند الصرف ${voucherNumber}`,
+              projectId,
+              subProjectId,
+            },
+          ]
+          : []),
+        ...(fxLine ? [fxLine] : []),
+        {
+          accountId: treasury.accountId,
+          credit: totalOut,
+          currency,
+          exchangeRate: rate,
+          memo: `صرف من ${treasury.nameAr}`,
+          projectId,
+        },
+      ];
 
-    const costCenterId = input.costCenterId ?? vendor.costCenterId ?? null;
+      const costCenterId = input.costCenterId ?? vendor.costCenterId ?? null;
 
-    let je = await postJournalEntry({
-      tx,
-      date: payDate,
-      costCenterId,
-      reference: voucherNumber,
-      narrationAr: `سند صرف ${voucherNumber} للمورد ${vendor.nameAr} من ${treasury.nameAr}`,
-      narrationEn: `Payment Voucher ${voucherNumber} to ${vendor.nameEn || vendor.nameAr}`,
-      sourceType: "VENDOR_PAYMENT",
-      projectId,
-      subProjectId,
-      createdById: input.createdById,
-      status: "POSTED",
-      skipApprovalCheck: true,
-      lines,
-    });
-
-    const qrVerificationHash = computeQrVerificationCode(
-      `PV:${voucherNumber}|VND:${vendor.id}|AMT:${amountYER}|DATE:${payDate.toISOString().slice(0, 10)}`
-    );
-
-    const voucher = await tx.paymentVoucher.create({
-      data: {
-        voucherNumber,
+      let je = await postJournalEntry({
+        tx,
         date: payDate,
-        vendorId: vendor.id,
-        billId: input.billId ?? (allocList[0]?.billId ?? null),
-        allocationsJson: allocList.length > 0 ? JSON.stringify(allocList) : null,
-        treasuryId: treasury.id,
-        amount,
-        transferFee,
-        currency,
-        currencyCode: currency,
-        exchangeRate: rate,
-        foreignAmount: amount,
-        baseAmount: amountYER,
-        referenceNumber: input.referenceNumber || null,
-        notes: input.notes || null,
+        costCenterId,
+        reference: voucherNumber,
+        narrationAr: `سند صرف ${voucherNumber} للمورد ${vendor.nameAr} من ${treasury.nameAr}`,
+        narrationEn: `Payment Voucher ${voucherNumber} to ${vendor.nameEn || vendor.nameAr}`,
+        sourceType: "VENDOR_PAYMENT",
         projectId,
         subProjectId,
-        acquisitionCycleId,
-        costCenterId,
-        journalEntryId: je.id,
-        qrVerificationHash,
-      },
-      include: { vendor: true, bill: true, treasury: true },
-    });
-
-    const approval = await evaluateAndRouteApprovalTx(tx, {
-      module: "TREASURY",
-      actionType: "CREATE_AND_POST",
-      targetType: "PaymentVoucher",
-      targetId: voucher.id,
-      documentNumber: voucherNumber,
-      summaryAr: `اعتماد سند الصرف ${voucherNumber} للمورد ${vendor.nameAr}`,
-      summaryEn: `Payment Voucher ${voucherNumber} to ${vendor.nameEn || vendor.nameAr}`,
-      amountBase: amountYER,
-      currencyCode: currency,
-      afterSnapshot: { voucherNumber, amount, currency, amountYER },
-      requestedById: input.createdById,
-      skipApprovalCheck: input.skipApprovalCheck,
-    });
-
-    if (approval.requiresApproval) {
-      je = await tx.journalEntry.update({
-        where: { id: je.id },
-        data: { status: "PENDING_APPROVAL", documentStatus: "PENDING_APPROVAL" },
-        include: { lines: { include: { account: true } }, attachments: true },
+        createdById: input.createdById,
+        status: "POSTED",
+        skipApprovalCheck: true,
+        lines,
       });
-    }
 
-    const actorId = await resolveActorId(tx, input.createdById);
-    await tx.auditLog.create({
-      data: {
-        userId: actorId,
-        action: approval.requiresApproval ? "CREATE" : "POST",
-        entity: "PaymentVoucher",
-        entityId: voucher.id,
-        details: { voucherNumber, amount, currency, amountYER, treasuryId: treasury.id },
-      },
+      const qrVerificationHash = computeQrVerificationCode(
+        `PV:${voucherNumber}|VND:${vendor.id}|AMT:${amountYER}|DATE:${payDate.toISOString().slice(0, 10)}`
+      );
+
+      const voucher = await tx.paymentVoucher.create({
+        data: {
+          tenantSlug: activePayTenantSlug,
+          voucherNumber,
+          date: payDate,
+          vendorId: vendor.id,
+          billId: input.billId ?? (allocList[0]?.billId ?? null),
+          allocationsJson: allocList.length > 0 ? JSON.stringify(allocList) : null,
+          unappliedAmount,
+          treasuryId: treasury.id,
+          amount,
+          transferFee,
+          currency,
+          currencyCode: currency,
+          exchangeRate: rate,
+          foreignAmount: amount,
+          baseAmount: amountYER,
+          referenceNumber: input.referenceNumber || null,
+          referenceNumber: trimmedRef,
+          notes: input.notes || null,
+          projectId,
+          subProjectId,
+          acquisitionCycleId,
+          costCenterId,
+          journalEntryId: je.id,
+          qrVerificationHash,
+        },
+        include: { vendor: true, bill: true, treasury: true },
+      });
+
+      const approval = await evaluateAndRouteApprovalTx(tx, {
+        module: "TREASURY",
+        actionType: "CREATE_AND_POST",
+        targetType: "PaymentVoucher",
+        targetId: voucher.id,
+        documentNumber: voucherNumber,
+        summaryAr: `اعتماد سند الصرف ${voucherNumber} للمورد ${vendor.nameAr}`,
+        summaryEn: `Payment Voucher ${voucherNumber} to ${vendor.nameEn || vendor.nameAr}`,
+        amountBase: amountYER,
+        currencyCode: currency,
+        afterSnapshot: { voucherNumber, amount, currency, amountYER },
+        requestedById: input.createdById,
+        skipApprovalCheck: input.skipApprovalCheck,
+      });
+
+      if (approval.requiresApproval) {
+        je = await tx.journalEntry.update({
+          where: { id: je.id },
+          data: { status: "PENDING_APPROVAL", documentStatus: "PENDING_APPROVAL" },
+          include: { lines: { include: { account: true } }, attachments: true },
+        });
+      } else {
+        for (const u of validatedBillUpdates) {
+          await tx.vendorBill.update({
+            where: { id: u.billId },
+            data: {
+              paidAmount: u.nextPaid,
+              balanceDue: u.nextDue,
+              status: u.nextStatus,
+            },
+          });
+        }
+        await tx.treasuryAccount.update({
+          where: { id: treasury.id },
+          data: {
+            balance: dSub(treasury.balance, totalOutInTreasuryCurr, 4),
+            balanceYER: dSub(treasury.balanceYER, totalOutYER, 4),
+          },
+        });
+      }
+
+      const actorId = await resolveActorId(tx, input.createdById);
+      await tx.auditLog.create({
+        data: {
+          userId: actorId,
+          action: approval.requiresApproval ? "CREATE" : "POST",
+          entity: "PaymentVoucher",
+          entityId: voucher.id,
+          details: { voucherNumber, amount, currency, amountYER, treasuryId: treasury.id },
+        },
+      });
+
+      return { voucher, journalEntry: je, approvalRequest: approval.request };
     });
-
-    return { voucher, journalEntry: je, approvalRequest: approval.request };
-  });
 }
 
 /**
@@ -1684,19 +1912,14 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
     const project = await tx.project.findUnique({ where: { id: input.projectId } });
     if (!project) throw new Error("PROJECT_NOT_FOUND");
 
-    if (input.harvestCycleId) {
-      const cycle = await tx.harvestCycle.findUnique({ where: { id: input.harvestCycleId } });
-      if (cycle?.isLocked) throw new Error("HARVEST_LOCKED");
-    }
-
     const invoiceType = input.invoiceType || "INVOICE";
     const isCreditNote = invoiceType === "CREDIT_NOTE";
     const computedFromItems =
       input.items && input.items.length > 0
         ? input.items.reduce(
-            (sum, item) => dAdd(sum, dMul(Number(item.quantity), Number(item.unitPrice), 4), 4),
-            0
-          )
+          (sum, item) => dAdd(sum, dMul(Number(item.quantity), Number(item.unitPrice), 4), 4),
+          0
+        )
         : 0;
     const rawAmount = round4(input.amount > 0 ? input.amount : computedFromItems);
     if (rawAmount <= 0) throw new Error("INVALID_INVOICE_AMOUNT");
@@ -1771,6 +1994,50 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
 
     const totalAmount = round4(grossAmount);
     const receivableFromCustomer = round4(dSub(totalAmount, whtAmount, 4));
+
+    // Validate multi-invoice allocations for Sales CREDIT_NOTE
+    const invoiceAllocList: Array<{ invoiceId: string; amount: number }> = [];
+    let unappliedInvCredit = 0;
+    if (isCreditNote) {
+      const requestedAllocs =
+        input.allocations && input.allocations.length > 0
+          ? input.allocations.filter((a) => a.invoiceId && Number(a.amount) > 0)
+          : [];
+      if (requestedAllocs.length > 0) {
+        const totalAlloc = requestedAllocs.reduce((s, a) => dAdd(s, Number(a.amount), 4), 0);
+        if (totalAlloc > receivableFromCustomer + 0.01) {
+          throw new Error(
+            `OVER_ALLOCATION: إجمالي توزيع الإشعار الدائن (${totalAlloc}) يتجاوز قيمته (${receivableFromCustomer}).`
+          );
+        }
+        for (const alloc of requestedAllocs) {
+          const origInv = await tx.salesInvoice.findUnique({ where: { id: alloc.invoiceId } });
+          if (!origInv) throw new Error(`INVOICE_NOT_FOUND:${alloc.invoiceId}`);
+          if (origInv.customerId !== customer.id) throw new Error("INVOICE_CUSTOMER_MISMATCH");
+          if (origInv.status === "VOIDED" || origInv.documentStatus === "VOIDED" || origInv.invoiceType === "CREDIT_NOTE") {
+            throw new Error(`INVALID_ALLOCATION_TARGET:${origInv.invoiceNumber}`);
+          }
+          if (Number(alloc.amount) > toNum(origInv.balanceDue) + 0.01) {
+            throw new Error(
+              `ALLOCATION_EXCEEDS_BALANCE_DUE: المبلغ الموزع (${alloc.amount}) يتجاوز الرصيد المستحق على الفاتورة ${origInv.invoiceNumber} (${toNum(origInv.balanceDue)}).`
+            );
+          }
+          invoiceAllocList.push({ invoiceId: origInv.id, amount: round4(Number(alloc.amount)) });
+        }
+        unappliedInvCredit = Math.max(0, dSub(receivableFromCustomer, totalAlloc, 4));
+      } else if (input.originalInvoiceId) {
+        const origInv = await tx.salesInvoice.findUnique({ where: { id: input.originalInvoiceId } });
+        if (origInv && origInv.status !== "VOIDED" && toNum(origInv.balanceDue) > 0.005) {
+          const applyAmt = Math.min(receivableFromCustomer, toNum(origInv.balanceDue));
+          invoiceAllocList.push({ invoiceId: origInv.id, amount: round4(applyAmt) });
+          unappliedInvCredit = Math.max(0, dSub(receivableFromCustomer, applyAmt, 4));
+        } else {
+          unappliedInvCredit = receivableFromCustomer;
+        }
+      } else {
+        unappliedInvCredit = receivableFromCustomer;
+      }
+    }
 
     // Step 2.3: Enforce Customer.creditLimit before issuing credit exposure
     const creditLimit = toNum(customer.creditLimit);
@@ -1882,6 +2149,18 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
           harvestCycleId: input.harvestCycleId ?? null,
         });
       }
+      if (whtAmount > 0.005) {
+        invLines.push({
+          accountCode: controlAccounts.taxReceivableAccount || "114301",
+          credit: whtAmount,
+          currency,
+          exchangeRate: rate,
+          memo: `عكس ضريبة مستقطعة - ${invoiceNumber}`,
+          projectId: project.id,
+          subProjectId: input.subProjectId ?? null,
+          harvestCycleId: input.harvestCycleId ?? null,
+        });
+      }
       invLines.push({
         accountId: customer.accountId,
         credit: receivableFromCustomer,
@@ -1963,11 +2242,11 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
             ...(itemRec.inventoryAccountId
               ? { accountId: itemRec.inventoryAccountId }
               : {
-                  accountCode:
-                    itemRec.itemType === "CONSUMABLE"
-                      ? controlAccounts.inventoryInputsAccount || "113201"
-                      : controlAccounts.inventoryAssetAccount || "113101",
-                }),
+                accountCode:
+                  itemRec.itemType === "CONSUMABLE"
+                    ? controlAccounts.inventoryInputsAccount || "113201"
+                    : controlAccounts.inventoryAssetAccount || "113101",
+              }),
             credit: consumed.totalCost,
             projectId: project.id,
             subProjectId: input.subProjectId ?? null,
@@ -2000,11 +2279,17 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
       `INV:${invoiceNumber}|CUST:${customer.nameAr}|AMT:${receivableFromCustomer}`
     );
 
+    const activeTenantSlug = (input.tenantSlug || getActiveTenantSlug() || "default").trim().toLowerCase() || "default";
+
     const invoice = await tx.salesInvoice.create({
       data: {
+        tenantSlug: activeTenantSlug,
         invoiceNumber,
         invoiceType,
         originalInvoiceId: input.originalInvoiceId ?? null,
+        originalInvoiceId: input.originalInvoiceId ?? (invoiceAllocList[0]?.invoiceId ?? null),
+        allocationsJson: invoiceAllocList.length > 0 ? JSON.stringify(invoiceAllocList) : null,
+        unappliedAmount: isCreditNote ? unappliedInvCredit : 0,
         sequenceNumber: input.sequenceNumber ?? null,
         dailyBatchLabel: input.dailyBatchLabel ?? null,
         salesOfficerId: input.salesOfficerId ?? null,
@@ -2086,13 +2371,29 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
         where: { id: invoice.id },
         data: { status: "PENDING_APPROVAL", documentStatus: "PENDING_APPROVAL" },
       });
+    } else if (isCreditNote && invoiceAllocList.length > 0) {
+      for (const alloc of invoiceAllocList) {
+        const origInv = await tx.salesInvoice.findUnique({ where: { id: alloc.invoiceId } });
+        if (origInv && origInv.status !== "VOIDED") {
+          const nextPaid = dAdd(toNum(origInv.paidAmount), alloc.amount, 4);
+          const nextDue = Math.max(0, dSub(toNum(origInv.totalAmount), nextPaid, 4));
+          await tx.salesInvoice.update({
+            where: { id: origInv.id },
+            data: {
+              paidAmount: nextPaid,
+              balanceDue: nextDue,
+              status: nextDue <= 0.005 ? "PAID" : "PARTIALLY_PAID",
+            },
+          });
+        }
+      }
     }
 
     const finalInvoice = approval.requiresApproval
       ? await tx.salesInvoice.findUniqueOrThrow({
-          where: { id: invoice.id },
-          include: { customer: true, project: true, harvestCycle: true, items: true },
-        })
+        where: { id: invoice.id },
+        include: { customer: true, project: true, harvestCycle: true, items: true },
+      })
       : invoice;
 
     return { invoice: finalInvoice, journalEntry: je, cogsJournalEntryId, approvalRequest: approval.request };
@@ -2129,12 +2430,34 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
     let settledInvForeignAmt = amount;
     let bookedInvRate = rate;
 
+    const activeTenantSlug = (input.tenantSlug || getActiveTenantSlug() || "default").trim().toLowerCase() || "default";
+    const trimmedRef = input.referenceNumber ? input.referenceNumber.trim() : null;
+    if (trimmedRef) {
+      const dupRcp = await tx.receiptVoucher.findFirst({
+        where: {
+          tenantSlug: activeTenantSlug,
+          referenceNumber: trimmedRef,
+          documentStatus: { notIn: ["VOIDED", "REJECTED"] },
+        },
+        select: { id: true, voucherNumber: true },
+      });
+      if (dupRcp) {
+        throw new Error(
+          `DUPLICATE_COLLECTION_DOCUMENT: رقم مرجع التحصيل (${trimmedRef}) مستخدم مسبقاً في سند القبض ${dupRcp.voucherNumber}.`
+        );
+      }
+    }
+
     const allocList =
       input.allocations && input.allocations.length > 0
         ? input.allocations.filter((a) => a.invoiceId && Number(a.amount) > 0)
         : input.invoiceId
-        ? [{ invoiceId: input.invoiceId, amount }]
-        : [];
+          ? [{ invoiceId: input.invoiceId, amount }]
+          : [];
+
+    const totalAllocated = allocList.reduce((s, a) => dAdd(s, Number(a.amount), 4), 0);
+    const unappliedAmount = Math.max(0, round4(dSub(amount, totalAllocated, 4)));
+    const validatedInvUpdates: Array<{ invoiceId: string; nextPaid: number; nextDue: number; nextStatus: string }> = [];
 
     if (allocList.length > 0) {
       const totalAllocated = allocList.reduce((s, a) => dAdd(s, Number(a.amount), 4), 0);
@@ -2148,6 +2471,13 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
       for (const alloc of allocList) {
         const inv = await tx.salesInvoice.findUnique({ where: { id: alloc.invoiceId } });
         if (!inv) throw new Error(`INVOICE_NOT_FOUND:${alloc.invoiceId}`);
+        if (inv.customerId !== customer.id) throw new Error(`INVOICE_CUSTOMER_MISMATCH:${inv.invoiceNumber}`);
+        if (inv.status === "VOIDED" || inv.documentStatus === "VOIDED" || inv.invoiceType === "CREDIT_NOTE") {
+          throw new Error(`INVALID_ALLOCATION_TARGET:${inv.invoiceNumber}`);
+        }
+        if (toNum(inv.balanceDue) <= 0.005) {
+          throw new Error(`INVOICE_ALREADY_PAID: الفاتورة (${inv.invoiceNumber}) محصلة بالكامل مسبقاً.`);
+        }
         projectId = projectId || inv.projectId;
         subProjectId = subProjectId || inv.subProjectId;
         harvestCycleId = harvestCycleId || inv.harvestCycleId;
@@ -2155,6 +2485,12 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
         const currentInvSpotRate = await getExchangeRateToYER(tx, iCurr);
         const allocBase = dMul(Number(alloc.amount), rate, 4);
         const amountInInvCurr = currency === iCurr ? Number(alloc.amount) : dDiv(allocBase, currentInvSpotRate, 4);
+
+        if (amountInInvCurr > toNum(inv.balanceDue) + 0.01) {
+          throw new Error(
+            `ALLOCATION_EXCEEDS_BALANCE_DUE: المبلغ الموزع (${amountInInvCurr}) يتجاوز الرصيد المستحق على الفاتورة ${inv.invoiceNumber} (${toNum(inv.balanceDue)}).`
+          );
+        }
 
         if (!primaryProcessed) {
           linkedInvCurrency = iCurr;
@@ -2181,167 +2517,194 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
             balanceDue: nextDue,
             status: nextDue <= 0.005 ? "PAID" : "PARTIALLY_PAID",
           },
-        });
-      }
+          validatedInvUpdates.push({
+            invoiceId: inv.id,
+            nextPaid,
+            nextDue,
+            nextStatus: nextDue <= 0.005 ? "PAID" : "PARTIALLY_PAID",
+          });
+        }
     }
 
-    const treasuryRate = await getExchangeRateToYER(tx, treasury.currency);
-    const amountInTreasuryCurr = dDiv(amountYER, treasuryRate, 4);
-    await tx.treasuryAccount.update({
-      where: { id: treasury.id },
-      data: {
-        balance: dAdd(treasury.balance, amountInTreasuryCurr, 4),
-        balanceYER: dAdd(treasury.balanceYER, amountYER, 4),
-      },
-    });
+      const treasuryRate = await getExchangeRateToYER(tx, treasury.currency);
+      const amountInTreasuryCurr = dDiv(amountYER, treasuryRate, 4);
+      await tx.treasuryAccount.update({
+        where: { id: treasury.id },
+        data: {
+          balance: dAdd(treasury.balance, amountInTreasuryCurr, 4),
+          balanceYER: dAdd(treasury.balanceYER, amountYER, 4),
+        },
+      });
 
-    const arEffectiveSettlementRate =
-      settledInvForeignAmt > 0 ? dDiv(amountYER, settledInvForeignAmt, 6) : rate;
-    const realizedFx =
-      input.invoiceId && linkedInvCurrency !== "YER" && Math.abs(arEffectiveSettlementRate - bookedInvRate) > 0.0001
-        ? computeRealizedFxGainLoss({
+      const arEffectiveSettlementRate =
+        settledInvForeignAmt > 0 ? dDiv(amountYER, settledInvForeignAmt, 6) : rate;
+      const realizedFx =
+        input.invoiceId && linkedInvCurrency !== "YER" && Math.abs(arEffectiveSettlementRate - bookedInvRate) > 0.0001
+          ? computeRealizedFxGainLoss({
             foreignAmount: settledInvForeignAmt,
             bookedRate: bookedInvRate,
             settlementRate: arEffectiveSettlementRate,
             side: "RECEIVABLE",
           })
-        : null;
+          : null;
 
-    const fxGainCode = controlAccounts.realizedFxGainAccount || "421101";
-    const fxLossCode = controlAccounts.realizedFxLossAccount || "532101";
+      const fxGainCode = controlAccounts.realizedFxGainAccount || "421101";
+      const fxLossCode = controlAccounts.realizedFxLossAccount || "532101";
 
-    let fxLine: JournalLineInput | null = null;
-    if (realizedFx && realizedFx.gainAmount > 0.005) {
-      const fxGainAcc = await ensureControlAccountTx(tx, fxGainCode, {
-        nameAr: "أرباح فروق عملة محققة",
-        nameEn: "Realized FX Gain",
-        type: "REVENUE",
-        parentCode: "421100",
-      });
-      fxLine = {
-        accountId: fxGainAcc.id,
-        credit: realizedFx.gainAmount,
-        currency: "YER",
-        exchangeRate: 1,
-        memo: `أرباح فروق عملة محققة لسند القبض ${voucherNumber}`,
-        projectId,
-        subProjectId,
-        harvestCycleId,
-      };
-    } else if (realizedFx && realizedFx.lossAmount > 0.005) {
-      const fxLossAcc = await ensureControlAccountTx(tx, fxLossCode, {
-        nameAr: "خسائر فروق عملة محققة",
-        nameEn: "Realized FX Loss",
-        type: "EXPENSE",
-        parentCode: "532100",
-      });
-      fxLine = {
-        accountId: fxLossAcc.id,
-        debit: realizedFx.lossAmount,
-        currency: "YER",
-        exchangeRate: 1,
-        memo: `خسائر فروق عملة محققة لسند القبض ${voucherNumber}`,
-        projectId,
-        subProjectId,
-        harvestCycleId,
-      };
-    }
-
-    const costCenterId = input.costCenterId ?? customer.costCenterId ?? null;
-
-    let je = await postJournalEntry({
-      tx,
-      date: rcpDate,
-      costCenterId,
-      reference: voucherNumber,
-      narrationAr: `سند قبض ${voucherNumber} من العميل ${customer.nameAr} إلى ${treasury.nameAr}`,
-      narrationEn: `Receipt Voucher ${voucherNumber} from ${customer.nameEn || customer.nameAr}`,
-      sourceType: "CUSTOMER_RECEIPT",
-      projectId,
-      subProjectId,
-      createdById: input.createdById,
-      status: "POSTED",
-      skipApprovalCheck: true,
-      lines: [
-        {
-          accountId: treasury.accountId,
-          debit: amount,
-          currency,
-          exchangeRate: rate,
-          memo: `توريد إلى ${treasury.nameAr}`,
+      let fxLine: JournalLineInput | null = null;
+      if (realizedFx && realizedFx.gainAmount > 0.005) {
+        const fxGainAcc = await ensureControlAccountTx(tx, fxGainCode, {
+          nameAr: "أرباح فروق عملة محققة",
+          nameEn: "Realized FX Gain",
+          type: "REVENUE",
+          parentCode: "421100",
+        });
+        fxLine = {
+          accountId: fxGainAcc.id,
+          credit: realizedFx.gainAmount,
+          currency: "YER",
+          exchangeRate: 1,
+          memo: `أرباح فروق عملة محققة لسند القبض ${voucherNumber}`,
           projectId,
           subProjectId,
           harvestCycleId,
-        },
-        ...(fxLine ? [fxLine] : []),
-        {
-          accountId: customer.accountId,
-          credit: realizedFx ? settledInvForeignAmt : amount,
-          baseCredit: realizedFx ? realizedFx.bookedBase : undefined,
-          currency: realizedFx ? linkedInvCurrency : currency,
-          exchangeRate: realizedFx ? bookedInvRate : rate,
-          memo: input.notes || `تحصيل من العميل ${customer.nameAr}`,
+        };
+      } else if (realizedFx && realizedFx.lossAmount > 0.005) {
+        const fxLossAcc = await ensureControlAccountTx(tx, fxLossCode, {
+          nameAr: "خسائر فروق عملة محققة",
+          nameEn: "Realized FX Loss",
+          type: "EXPENSE",
+          parentCode: "532100",
+        });
+        fxLine = {
+          accountId: fxLossAcc.id,
+          debit: realizedFx.lossAmount,
+          currency: "YER",
+          exchangeRate: 1,
+          memo: `خسائر فروق عملة محققة لسند القبض ${voucherNumber}`,
           projectId,
           subProjectId,
           harvestCycleId,
-        },
-      ],
-    });
+        };
+      }
 
-    const qrVerificationHash = computeQrVerificationCode(
-      `INST:${voucherNumber}|PARTY:${customer.nameAr}|AMT:${amountYER}|DATE:${rcpDate.toISOString().slice(0, 10)}`
-    );
+      const costCenterId = input.costCenterId ?? customer.costCenterId ?? null;
 
-    const receipt = await tx.receiptVoucher.create({
-      data: {
-        ...(input.tenantSlug ? { tenantSlug: input.tenantSlug } : {}),
-        ...(input.linkedPaymentReceiptId ? { linkedPaymentReceiptId: input.linkedPaymentReceiptId } : {}),
-        voucherNumber,
+      let je = await postJournalEntry({
+        tx,
         date: rcpDate,
-        customerId: customer.id,
-        invoiceId: input.invoiceId ?? (allocList[0]?.invoiceId ?? null),
-        allocationsJson: allocList.length > 0 ? JSON.stringify(allocList) : null,
-        treasuryId: treasury.id,
-        subProjectId,
-        amount,
-        currency,
-        currencyCode: currency,
-        exchangeRate: rate,
-        foreignAmount: amount,
-        baseAmount: amountYER,
-        notes: input.notes || null,
         costCenterId,
-        journalEntryId: je.id,
-        qrVerificationHash,
-      },
-      include: { customer: true, invoice: true, treasury: true },
-    });
-
-    const approval = await evaluateAndRouteApprovalTx(tx, {
-      module: "TREASURY",
-      actionType: "CREATE_AND_POST",
-      targetType: "ReceiptVoucher",
-      targetId: receipt.id,
-      documentNumber: voucherNumber,
-      summaryAr: `اعتماد سند القبض ${voucherNumber} من ${customer.nameAr}`,
-      summaryEn: `Receipt Voucher ${voucherNumber} from ${customer.nameEn || customer.nameAr}`,
-      amountBase: amountYER,
-      currencyCode: currency,
-      afterSnapshot: { voucherNumber, amount, currency, amountYER },
-      requestedById: input.createdById,
-      skipApprovalCheck: input.skipApprovalCheck,
-    });
-
-    if (approval.requiresApproval) {
-      je = await tx.journalEntry.update({
-        where: { id: je.id },
-        data: { status: "PENDING_APPROVAL", documentStatus: "PENDING_APPROVAL" },
-        include: { lines: { include: { account: true } }, attachments: true },
+        reference: voucherNumber,
+        narrationAr: `سند قبض ${voucherNumber} من العميل ${customer.nameAr} إلى ${treasury.nameAr}`,
+        narrationEn: `Receipt Voucher ${voucherNumber} from ${customer.nameEn || customer.nameAr}`,
+        sourceType: "CUSTOMER_RECEIPT",
+        projectId,
+        subProjectId,
+        createdById: input.createdById,
+        status: "POSTED",
+        skipApprovalCheck: true,
+        lines: [
+          {
+            accountId: treasury.accountId,
+            debit: amount,
+            currency,
+            exchangeRate: rate,
+            memo: `توريد إلى ${treasury.nameAr}`,
+            projectId,
+            subProjectId,
+            harvestCycleId,
+          },
+          ...(fxLine ? [fxLine] : []),
+          {
+            accountId: customer.accountId,
+            credit: realizedFx ? settledInvForeignAmt : amount,
+            baseCredit: realizedFx ? realizedFx.bookedBase : undefined,
+            currency: realizedFx ? linkedInvCurrency : currency,
+            exchangeRate: realizedFx ? bookedInvRate : rate,
+            memo: input.notes || `تحصيل من العميل ${customer.nameAr}`,
+            projectId,
+            subProjectId,
+            harvestCycleId,
+          },
+        ],
       });
-    }
 
-    return { receipt, journalEntry: je, approvalRequest: approval.request };
-  });
+      const qrVerificationHash = computeQrVerificationCode(
+        `INST:${voucherNumber}|PARTY:${customer.nameAr}|AMT:${amountYER}|DATE:${rcpDate.toISOString().slice(0, 10)}`
+      );
+
+      const activeTenantSlug = (input.tenantSlug || getActiveTenantSlug() || "default").trim().toLowerCase() || "default";
+
+      const receipt = await tx.receiptVoucher.create({
+        data: {
+          tenantSlug: activeTenantSlug,
+          ...(input.linkedPaymentReceiptId ? { linkedPaymentReceiptId: input.linkedPaymentReceiptId } : {}),
+          voucherNumber,
+          referenceNumber: trimmedRef,
+          date: rcpDate,
+          customerId: customer.id,
+          invoiceId: input.invoiceId ?? (allocList[0]?.invoiceId ?? null),
+          allocationsJson: allocList.length > 0 ? JSON.stringify(allocList) : null,
+          unappliedAmount,
+          treasuryId: treasury.id,
+          subProjectId,
+          amount,
+          currency,
+          currencyCode: currency,
+          exchangeRate: rate,
+          foreignAmount: amount,
+          baseAmount: amountYER,
+          notes: input.notes || null,
+          costCenterId,
+          journalEntryId: je.id,
+          qrVerificationHash,
+        },
+        include: { customer: true, invoice: true, treasury: true },
+      });
+
+      const approval = await evaluateAndRouteApprovalTx(tx, {
+        module: "TREASURY",
+        actionType: "CREATE_AND_POST",
+        targetType: "ReceiptVoucher",
+        targetId: receipt.id,
+        documentNumber: voucherNumber,
+        summaryAr: `اعتماد سند القبض ${voucherNumber} من ${customer.nameAr}`,
+        summaryEn: `Receipt Voucher ${voucherNumber} from ${customer.nameEn || customer.nameAr}`,
+        amountBase: amountYER,
+        currencyCode: currency,
+        afterSnapshot: { voucherNumber, amount, currency, amountYER },
+        requestedById: input.createdById,
+        skipApprovalCheck: input.skipApprovalCheck,
+      });
+
+      if (approval.requiresApproval) {
+        je = await tx.journalEntry.update({
+          where: { id: je.id },
+          data: { status: "PENDING_APPROVAL", documentStatus: "PENDING_APPROVAL" },
+          include: { lines: { include: { account: true } }, attachments: true },
+        });
+      } else {
+        for (const u of validatedInvUpdates) {
+          await tx.salesInvoice.update({
+            where: { id: u.invoiceId },
+            data: {
+              paidAmount: u.nextPaid,
+              balanceDue: u.nextDue,
+              status: u.nextStatus,
+            },
+          });
+        }
+        await tx.treasuryAccount.update({
+          where: { id: treasury.id },
+          data: {
+            balance: dAdd(treasury.balance, amountInTreasuryCurr, 4),
+            balanceYER: dAdd(treasury.balanceYER, amountYER, 4),
+          },
+        });
+      }
+
+      return { receipt, journalEntry: je, approvalRequest: approval.request };
+    });
 }
 
 /**
@@ -2392,7 +2755,7 @@ export async function postOperatingExpenseJournalTx(
   const targetTreasury = input.treasuryAccountId
     ? await tx.treasuryAccount.findUnique({ where: { id: input.treasuryAccountId } })
     : (await tx.treasuryAccount.findUnique({ where: { id: "t1" } })) ||
-      (await tx.treasuryAccount.findFirst({ where: { isDefaultPayments: true, isActive: true } }));
+    (await tx.treasuryAccount.findFirst({ where: { isDefaultPayments: true, isActive: true } }));
 
   const creditAccountId = targetTreasury?.accountId;
   const expProject = await tx.project.findUnique({ where: { id: input.projectId }, select: { costCenterId: true } });
@@ -2408,27 +2771,27 @@ export async function postOperatingExpenseJournalTx(
     },
     ...(taxBreak.taxAmount > 0.005
       ? [
-          {
-            accountCode: taxBreak.purchaseTaxAccountCode || controlAccounts.taxReceivableAccount || "114301",
-            debit: taxBreak.taxAmount,
-            projectId: input.projectId,
-            subProjectId: input.subProjectId ?? null,
-            harvestCycleId: input.harvestCycleId ?? null,
-            memo: `ضريبة مدخلات مصروف - ${input.subType}`,
-          },
-        ]
+        {
+          accountCode: taxBreak.purchaseTaxAccountCode || controlAccounts.taxReceivableAccount || "114301",
+          debit: taxBreak.taxAmount,
+          projectId: input.projectId,
+          subProjectId: input.subProjectId ?? null,
+          harvestCycleId: input.harvestCycleId ?? null,
+          memo: `ضريبة مدخلات مصروف - ${input.subType}`,
+        },
+      ]
       : []),
     ...(taxBreak.whtAmount > 0.005
       ? [
-          {
-            accountCode: taxBreak.whtAccountCode || controlAccounts.whtPayableAccount || "214201",
-            credit: taxBreak.whtAmount,
-            projectId: input.projectId,
-            subProjectId: input.subProjectId ?? null,
-            harvestCycleId: input.harvestCycleId ?? null,
-            memo: `ضريبة استقطاع مصروف - ${input.subType}`,
-          },
-        ]
+        {
+          accountCode: taxBreak.whtAccountCode || controlAccounts.whtPayableAccount || "214201",
+          credit: taxBreak.whtAmount,
+          projectId: input.projectId,
+          subProjectId: input.subProjectId ?? null,
+          harvestCycleId: input.harvestCycleId ?? null,
+          memo: `ضريبة استقطاع مصروف - ${input.subType}`,
+        },
+      ]
       : []),
     {
       ...(creditAccountId
@@ -2586,7 +2949,7 @@ export async function postWorkerWageJournalTx(
     const payoutTreasury = input.treasuryAccountId
       ? await tx.treasuryAccount.findUnique({ where: { id: input.treasuryAccountId } })
       : (await tx.treasuryAccount.findUnique({ where: { id: "t1" } })) ||
-        (await tx.treasuryAccount.findFirst({ where: { isDefaultPayments: true, isActive: true } }));
+      (await tx.treasuryAccount.findFirst({ where: { isDefaultPayments: true, isActive: true } }));
 
     await postJournalEntry({
       tx,
@@ -3277,7 +3640,7 @@ export async function generateFinancialReports(filters: FinancialReportFilters =
       })
   );
 
-  // Balance Sheet: cumulative up to toDate (ignores fromDate), anchored at latest YEAR_END_ROLLOVER OPENING entry <= toDate
+  // Balance Sheet: cumulative up to toDate (ignores fromDate), anchored ONLY at latest fiscal-year rollover OPENING entry <= toDate
   let asOfEnd: Date | undefined;
   if (filters.toDate) {
     asOfEnd = new Date(filters.toDate);
@@ -3285,31 +3648,42 @@ export async function generateFinancialReports(filters: FinancialReportFilters =
       asOfEnd.setUTCHours(23, 59, 59, 999);
     }
   }
+  const fyRollovers = await prisma.fiscalYear.findMany({
+    where: { openingJournalEntryId: { not: null } },
+    select: { openingJournalEntryId: true },
+  });
+  const rolloverIds = fyRollovers
+    .map((f) => f.openingJournalEntryId)
+    .filter((id): id is string => Boolean(id));
+
   const latestOpeningEntry = await prisma.journalEntry.findFirst({
     where: {
       status: "POSTED",
       documentStatus: "POSTED",
       entryType: "OPENING",
       ...(asOfEnd ? { date: { lte: asOfEnd } } : {}),
+      OR: [
+        ...(rolloverIds.length > 0 ? [{ id: { in: rolloverIds } }] : []),
+        { sourceType: "YEAR_END_ROLLOVER" },
+        { entryNumber: { startsWith: "OPN-" } },
+        { reference: { startsWith: "OPEN-FY" } },
+      ],
     },
     orderBy: { date: "desc" },
     select: { date: true },
   });
 
   const bsFromDate = latestOpeningEntry?.date ?? undefined;
-  const sameAsReportRange =
-    !filters.fromDate &&
-    ((!bsFromDate && !filters.fromDate) ||
-      (bsFromDate && filters.fromDate && new Date(filters.fromDate).getTime() === bsFromDate.getTime()));
+  const sameAsReportRange = !filters.fromDate && !bsFromDate && !filters.includeYearEndClosing;
   const bsFlat = sameAsReportRange
     ? flat
     : (
-        await getCoaTreeWithBalances({
-          ...filters,
-          fromDate: bsFromDate,
-          includeYearEndClosing: false,
-        })
-      ).flat;
+      await getCoaTreeWithBalances({
+        ...filters,
+        fromDate: bsFromDate,
+        includeYearEndClosing: false,
+      })
+    ).flat;
   const bsPostingRows = bsFlat.filter((n) => n.isPosting);
   const bsRevenue = round4(
     bsPostingRows
@@ -3686,6 +4060,109 @@ export async function updateTreasuryAccount(input: UpdateTreasuryAccountInput) {
 
     return updated;
   });
+}
+
+export interface TreasuryGlSyncRow {
+  treasuryId: string;
+  code: string;
+  currency: string;
+  previousBalance: number;
+  previousBalanceYER: number;
+  glBalance: number;
+  glBalanceYER: number;
+  varianceForeign: number;
+  varianceYER: number;
+  updated: boolean;
+}
+
+/**
+ * Reconciles & synchronizes stored TreasuryAccount balances (`balance`, `balanceYER`)
+ * against posted GL JournalEntryLines on each treasury's linked Control/Gen-6 GL account.
+ */
+export async function syncTreasuryBalancesFromGlTx(
+  tx: Prisma.TransactionClient | typeof prisma = prisma
+): Promise<TreasuryGlSyncRow[]> {
+  const treasuries = await tx.treasuryAccount.findMany({ orderBy: { id: "asc" } });
+  const results: TreasuryGlSyncRow[] = [];
+
+  for (const tr of treasuries) {
+    const trCur = (tr.currency || "YER").toUpperCase();
+    const lines = await tx.journalEntryLine.findMany({
+      where: {
+        accountId: tr.accountId,
+        journalEntry: {
+          status: "POSTED",
+          documentStatus: "POSTED",
+          entryType: { not: "YEAR_END_CLOSING" },
+        },
+      },
+      select: {
+        debit: true,
+        credit: true,
+        foreignDebit: true,
+        foreignCredit: true,
+        debitBase: true,
+        creditBase: true,
+        baseDebit: true,
+        baseCredit: true,
+        currency: true,
+        currencyCode: true,
+      },
+    });
+
+    let glBase = 0;
+    let glForeign = 0;
+    for (const l of lines) {
+      const drBase = toNum(l.baseDebit) || toNum(l.debitBase);
+      const crBase = toNum(l.baseCredit) || toNum(l.creditBase);
+      glBase = dAdd(glBase, dSub(drBase, crBase, 4), 4);
+
+      if (trCur !== "YER") {
+        const lineCur = (l.currencyCode || l.currency || "YER").toUpperCase();
+        if (lineCur === trCur) {
+          const drFor = toNum(l.foreignDebit) || toNum(l.debit);
+          const crFor = toNum(l.foreignCredit) || toNum(l.credit);
+          glForeign = dAdd(glForeign, dSub(drFor, crFor, 4), 4);
+        } else {
+          const rate = await getExchangeRateToYER(tx, trCur);
+          glForeign = dAdd(glForeign, dDiv(dSub(drBase, crBase, 4), rate, 4), 4);
+        }
+      }
+    }
+
+    const glBalanceYER = round4Decimal(glBase);
+    const glBalance = trCur === "YER" ? glBalanceYER : round4Decimal(glForeign);
+    const prevBal = round4Decimal(toNum(tr.balance));
+    const prevYER = round4Decimal(toNum(tr.balanceYER));
+    const varianceForeign = round4Decimal(dSub(glBalance, prevBal, 4));
+    const varianceYER = round4Decimal(dSub(glBalanceYER, prevYER, 4));
+    const needsUpdate = Math.abs(varianceForeign) > 0.005 || Math.abs(varianceYER) > 0.005;
+
+    if (needsUpdate) {
+      await tx.treasuryAccount.update({
+        where: { id: tr.id },
+        data: {
+          balance: glBalance,
+          balanceYER: glBalanceYER,
+        },
+      });
+    }
+
+    results.push({
+      treasuryId: tr.id,
+      code: tr.code,
+      currency: trCur,
+      previousBalance: prevBal,
+      previousBalanceYER: prevYER,
+      glBalance,
+      glBalanceYER,
+      varianceForeign,
+      varianceYER,
+      updated: needsUpdate,
+    });
+  }
+
+  return results;
 }
 
 export interface TreasuryTransferInput {
@@ -4124,33 +4601,25 @@ export async function updateJournalEntry(input: {
           "POSTED_JOURNAL_IMMUTABLE: Cannot modify the posting date of a POSTED journal entry in-place. Reverse and re-post instead."
         );
       }
+      if (
+        (input.projectId !== undefined && input.projectId !== existing.projectId) ||
+        (input.subProjectId !== undefined && input.subProjectId !== existing.subProjectId)
+      ) {
+        throw new Error(
+          "POSTED_JOURNAL_IMMUTABLE: Cannot modify project or sub-project attribution of a POSTED journal entry in-place."
+        );
+      }
     }
 
-    if (!input.allowLockedAdjustment) {
-      const settingsRow = await tx.systemSettings.findUnique({ where: { id: "default" } });
-      const settings = parseAccountingSettings(settingsRow);
-      const existingLockCheck = assertNotInLockedPeriod(existing.date, settings.periodLockDate);
-      if (!existingLockCheck.ok) {
-        throw new Error(existingLockCheck.error || "PERIOD_LOCKED");
-      }
-      const nextLockCheck = assertNotInLockedPeriod(nextDate, settings.periodLockDate);
-      if (!nextLockCheck.ok) {
-        throw new Error(nextLockCheck.error || "PERIOD_LOCKED");
-      }
-
-      await assertDateNotInClosedFiscalYear(tx, existing.date);
-      if (dateActuallyChanged) {
-        await assertDateNotInClosedFiscalYear(tx, nextDate);
-      }
-
-      for (const oldLine of existing.lines) {
-        if (oldLine.harvestCycleId) {
-          const cycle = await tx.harvestCycle.findUnique({ where: { id: oldLine.harvestCycleId } });
-          if (cycle?.isLocked) {
-            throw new Error(`HARVEST_LOCKED: Cycle "${cycle.name}" is locked for direct edits.`);
-          }
-        }
-      }
+    await assertCommercialPostingDateOpenTx(tx, existing.date, {
+      allowSoftCloseOverride: Boolean(input.allowLockedAdjustment),
+      allowPeriodLockOverride: Boolean(input.allowLockedAdjustment),
+    });
+    if (dateActuallyChanged) {
+      await assertCommercialPostingDateOpenTx(tx, nextDate, {
+        allowSoftCloseOverride: Boolean(input.allowLockedAdjustment),
+        allowPeriodLockOverride: Boolean(input.allowLockedAdjustment),
+      });
     }
 
     const nextNarrationAr = input.narrationAr?.trim() || existing.narrationAr;
@@ -4196,22 +4665,17 @@ export async function updateJournalEntry(input: {
         if (debit === 0 && credit === 0) throw new Error("ZERO_LINE_AMOUNT");
         if (debit > 0 && credit > 0) throw new Error("DUAL_SIDED_LINE");
 
-        if (line.harvestCycleId && !input.allowLockedAdjustment) {
-          const cycle = await tx.harvestCycle.findUnique({ where: { id: line.harvestCycleId } });
-          if (cycle?.isLocked) {
-            throw new Error(`HARVEST_LOCKED: Cycle "${cycle.name}" is locked for direct edits.`);
-          }
-        }
-
         const currency = (line.currency || "YER").toUpperCase();
         const rate =
-          line.exchangeRate && line.exchangeRate > 0
-            ? line.exchangeRate
-            : await getExchangeRateToYER(tx, currency);
-        const debitBase = round4(debit * rate);
-        const creditBase = round4(credit * rate);
-        totalDebitBase = round4(totalDebitBase + debitBase);
-        totalCreditBase = round4(totalCreditBase + creditBase);
+          currency === "YER"
+            ? 1
+            : line.exchangeRate && line.exchangeRate > 0
+              ? line.exchangeRate
+              : await getExchangeRateToYER(tx, currency);
+        const debitBase = dMul(debit, rate, 4);
+        const creditBase = dMul(credit, rate, 4);
+        totalDebitBase = dAdd(totalDebitBase, debitBase, 4);
+        totalCreditBase = dAdd(totalCreditBase, creditBase, 4);
 
         const resolvedCostCenterId = resolveLineCostCenter({
           line: line.costCenterId,
@@ -4240,7 +4704,7 @@ export async function updateJournalEntry(input: {
         });
       }
 
-      if (Math.abs(totalDebitBase - totalCreditBase) > 0.005) {
+      if (Math.abs(dSub(totalDebitBase, totalCreditBase, 4)) > 0.005) {
         throw new Error(
           `UNBALANCED_JOURNAL_ENTRY: Sum(Debits)=${totalDebitBase} !== Sum(Credits)=${totalCreditBase}`
         );
@@ -4328,10 +4792,7 @@ export async function updateOperatingExpenseAtomic(input: {
     const existing = await tx.operatingExpense.findUnique({ where: { id: input.id } });
     if (!existing) throw new Error("EXPENSE_NOT_FOUND");
 
-    const oldCycle = await tx.harvestCycle.findFirst({
-      where: { projectId: existing.projectId, name: existing.harvestName },
-    });
-    if (oldCycle?.isLocked) throw new Error("HARVEST_LOCKED");
+    await assertCommercialPostingDateOpenTx(tx, existing.expenseDate);
 
     const nextProjectId = input.projectId?.trim() || existing.projectId;
     const nextSubProjectId =
@@ -4344,7 +4805,6 @@ export async function updateOperatingExpenseAtomic(input: {
     const nextCycle = await tx.harvestCycle.findFirst({
       where: { projectId: nextProjectId, name: nextHarvest },
     });
-    if (nextCycle?.isLocked) throw new Error("HARVEST_LOCKED");
 
     const nextCategory = input.category?.trim() || existing.category;
     const nextSubType = input.subType?.trim() || existing.subType;
@@ -4353,6 +4813,9 @@ export async function updateOperatingExpenseAtomic(input: {
       input.unitPrice !== undefined ? Number(input.unitPrice) : toNum(existing.unitPrice);
     const nextTotal = computeOperatingExpenseTotal(nextQty, nextUnitPrice);
     const nextDate = input.date?.trim() || existing.expenseDate;
+    if (nextDate !== existing.expenseDate) {
+      await assertCommercialPostingDateOpenTx(tx, nextDate);
+    }
     const nextNotes = input.notes !== undefined ? input.notes.trim() : existing.notes;
 
     const directionChanged = Boolean(
@@ -4482,10 +4945,7 @@ export async function updateWorkerWageAtomic(input: {
     const existing = await tx.workerWageEntry.findUnique({ where: { id: input.id } });
     if (!existing) throw new Error("WORKER_WAGE_NOT_FOUND");
 
-    const oldCycle = await tx.harvestCycle.findFirst({
-      where: { projectId: existing.projectId, name: existing.harvestName },
-    });
-    if (oldCycle?.isLocked) throw new Error("HARVEST_LOCKED");
+    await assertCommercialPostingDateOpenTx(tx, existing.workDate);
 
     const nextProjectId = input.projectId?.trim() || existing.projectId;
     const nextSubProjectId =
@@ -4498,7 +4958,6 @@ export async function updateWorkerWageAtomic(input: {
     const nextCycle = await tx.harvestCycle.findFirst({
       where: { projectId: nextProjectId, name: nextHarvest },
     });
-    if (nextCycle?.isLocked) throw new Error("HARVEST_LOCKED");
 
     const nextName = input.name?.trim() || existing.workerName;
     const nextDailyWage =
@@ -4513,6 +4972,9 @@ export async function updateWorkerWageAtomic(input: {
       nextCredit
     );
     const nextDate = input.date?.trim() || existing.workDate;
+    if (nextDate !== existing.workDate) {
+      await assertCommercialPostingDateOpenTx(tx, nextDate);
+    }
     const nextNotes = input.notes !== undefined ? input.notes.trim() : existing.notes;
 
     const worker = await ensureWorkerWithAccountTx(tx, {
@@ -4653,10 +5115,7 @@ export async function updateSaleTransactionAtomic(input: {
     const existing = await tx.saleTransaction.findUnique({ where: { id: input.id } });
     if (!existing) throw new Error("SALE_NOT_FOUND");
 
-    const oldCycle = await tx.harvestCycle.findFirst({
-      where: { projectId: existing.projectId, name: existing.harvestName },
-    });
-    if (oldCycle?.isLocked) throw new Error("HARVEST_LOCKED");
+    await assertCommercialPostingDateOpenTx(tx, existing.saleDate);
 
     const nextProjectId = input.projectId?.trim() || existing.projectId;
     const nextSubProjectId =
@@ -4669,7 +5128,6 @@ export async function updateSaleTransactionAtomic(input: {
     const nextCycle = await tx.harvestCycle.findFirst({
       where: { projectId: nextProjectId, name: nextHarvest },
     });
-    if (nextCycle?.isLocked) throw new Error("HARVEST_LOCKED");
 
     const nextCustomerName = input.customer?.trim() || existing.customerName;
     const nextPhone = input.phone?.trim() || existing.customerPhone;
@@ -4683,6 +5141,9 @@ export async function updateSaleTransactionAtomic(input: {
       nextCredit
     );
     const nextDate = input.date?.trim() || existing.saleDate;
+    if (nextDate !== existing.saleDate) {
+      await assertCommercialPostingDateOpenTx(tx, nextDate);
+    }
     const nextBatch = input.batch?.trim() || existing.saleBatchLabel;
     const nextGrade = input.grade?.trim() || existing.productGrade;
     const nextVoucherNo = input.voucherNo?.trim() || existing.receiptVoucherNo;

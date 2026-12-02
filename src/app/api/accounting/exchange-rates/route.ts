@@ -9,6 +9,8 @@ export const dynamic = "force-dynamic";
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
     await ensureSqliteDatabaseReady();
+    const auth = await authorizeApiAction({}, req, { action: "view" });
+    if (!auth.ok) return auth.response;
     const currencyCode = req.nextUrl.searchParams.get("currencyCode")?.trim().toUpperCase() || "";
     const asOfParam = req.nextUrl.searchParams.get("date")?.trim() || "";
 

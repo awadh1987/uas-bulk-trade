@@ -28,6 +28,8 @@ export async function ensureDefaultWarehousesSeeded() {
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
     await ensureSqliteDatabaseReady();
+    const auth = await authorizeApiAction({}, req, { moduleId: "inventory", action: "view" });
+    if (!auth.ok) return auth.response;
     await ensureDefaultWarehousesSeeded();
     const showArchived = req.nextUrl?.searchParams?.get("includeArchived") === "true";
     const warehouses = await prisma.warehouse.findMany({

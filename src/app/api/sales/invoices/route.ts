@@ -7,16 +7,31 @@ import {
   reverseJournalEntry,
 } from "@/lib/accounting/ledgerService";
 import { mapProjectIdToSalesRevenueCode } from "@/lib/accounting/coaCatalog";
-import { authorizeApiAction, jsonError, lockedError } from "@/lib/apiHelpers";
+import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
+import {
+  authorizeApiAction,
+  isCommercialPeriodLockError,
+  jsonError,
+  periodLockedError,
+} from "@/lib/apiHelpers";
+import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
+import { withIdempotency } from "@/lib/idempotencyGuard";
 
 export const dynamic = "force-dynamic";
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "sales", action: "view" });
+    if (!auth.ok) return auth.response;
+
+    const tenantSlug = getActiveTenantSlug();
     const { searchParams } = new URL(req.url);
     const projectId = searchParams.get("projectId");
     const invoices = await prisma.salesInvoice.findMany({
-      where: projectId && projectId !== "ALL" ? { projectId } : undefined,
+      where: {
+        tenantSlug,
+        ...(projectId && projectId !== "ALL" ? { projectId } : {}),
+      },
       include: {
         customer: { select: { id: true, code: true, nameAr: true, phone: true } },
         project: { select: { id: true, code: true, nameAr: true } },
@@ -40,93 +55,106 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 });
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
-  try {
-    const body = (await req.json()) as Record<string, unknown>;
-    const auth = await authorizeApiAction(body, req, {
-      moduleId: "sales",
-      action: "create",
-      dateChanged: Boolean(body.date),
-    });
-    if (!auth.ok) return auth.response;
-    const actor = auth.actor;
+  return withIdempotency(req, async (r) => {
+    try {
+      const body = (await r.json()) as Record<string, unknown>;
+      const auth = await authorizeApiAction(body, r, {
+        moduleId: "sales",
+        action: "create",
+        dateChanged: Boolean(body.date),
+      });
+      if (!auth.ok) return auth.response;
+      const actor = auth.actor;
 
-    const customerId = String(body.customerId || "").trim();
-    const projectId = String(body.projectId || "").trim();
-    const subProjectId = body.subProjectId ? String(body.subProjectId).trim() : null;
-    const harvestCycleId = body.harvestCycleId ? String(body.harvestCycleId).trim() : null;
-    const invTypeRaw = String(body.invoiceType || "INVOICE").toUpperCase();
-    const invoiceType =
-      invTypeRaw === "CREDIT_NOTE" || invTypeRaw === "DEBIT_NOTE" ? invTypeRaw : "INVOICE";
-    const originalInvoiceId = body.originalInvoiceId ? String(body.originalInvoiceId).trim() : null;
-    const rawItems = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : undefined;
-    const parsedItems = rawItems?.map((it) => ({
-      description: String(it.description || "صنف مبيعات").trim(),
-      quantity: Number(it.quantity) || 1,
-      unitPrice: Number(it.unitPrice) || 0,
-      itemId: it.itemId ? String(it.itemId).trim() : null,
-      warehouseId: it.warehouseId ? String(it.warehouseId).trim() : null,
-      unitId: it.unitId ? String(it.unitId).trim() : null,
-      taxCodeId: it.taxCodeId ? String(it.taxCodeId).trim() : null,
-      whtCodeId: it.whtCodeId ? String(it.whtCodeId).trim() : null,
-    }));
-    const itemsTotal = parsedItems?.reduce((s, it) => s + it.quantity * it.unitPrice, 0) ?? 0;
-    const amount = Number(body.amount) || itemsTotal;
-    const currency = String(body.currency || "YER").toUpperCase();
-    const notes = body.notes ? String(body.notes).trim() : undefined;
-
-    if (!customerId || !projectId || amount <= 0) {
-      return jsonError("يرجى تحديد العميل والمشروع وإدخال المبلغ", 400);
-    }
-
-    const customAccount =
-      body.customAccount && typeof body.customAccount === "object"
-        ? (body.customAccount as { nameAr: string; nameEn?: string; parentCode: string; code?: string })
+      const customerId = String(body.customerId || "").trim();
+      const projectId = String(body.projectId || "").trim();
+      const subProjectId = body.subProjectId ? String(body.subProjectId).trim() : null;
+      const harvestCycleId = body.harvestCycleId ? String(body.harvestCycleId).trim() : null;
+      const invTypeRaw = String(body.invoiceType || "INVOICE").toUpperCase();
+      const invoiceType =
+        invTypeRaw === "CREDIT_NOTE" || invTypeRaw === "DEBIT_NOTE" ? invTypeRaw : "INVOICE";
+      const originalInvoiceId = body.originalInvoiceId ? String(body.originalInvoiceId).trim() : null;
+      const allocations = Array.isArray(body.allocations)
+        ? (body.allocations as Array<Record<string, unknown>>)
+          .filter((a) => a.invoiceId && Number(a.amount) > 0)
+          .map((a) => ({ invoiceId: String(a.invoiceId).trim(), amount: Number(a.amount) }))
         : undefined;
-    const revenueAccountCode = body.revenueAccountCode ? String(body.revenueAccountCode).trim() : undefined;
-    const revenueAccountId = body.revenueAccountId ? String(body.revenueAccountId).trim() : undefined;
-    const treasuryAccountId = body.treasuryAccountId ? String(body.treasuryAccountId).trim() : undefined;
-    const sequenceNumber = body.sequenceNumber ? String(body.sequenceNumber).trim() : undefined;
-    const dailyBatchLabel = body.dailyBatchLabel ? String(body.dailyBatchLabel).trim() : undefined;
-    const salesOfficerId = body.salesOfficerId ? String(body.salesOfficerId).trim() : undefined;
-    const salesOfficerTitle = body.salesOfficerTitle ? String(body.salesOfficerTitle).trim() : undefined;
-    const overrideCreditLimit =
-      Boolean(body.overrideCreditLimit) &&
-      (actor.userRole === "SUPER_ADMIN" || actor.userRole === "CHIEF_ACCOUNTANT");
+      const rawItems = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : undefined;
+      const parsedItems = rawItems?.map((it) => ({
+        description: String(it.description || "صنف مبيعات").trim(),
+        quantity: Number(it.quantity) || 1,
+        unitPrice: Number(it.unitPrice) || 0,
+        itemId: it.itemId ? String(it.itemId).trim() : null,
+        warehouseId: it.warehouseId ? String(it.warehouseId).trim() : null,
+        unitId: it.unitId ? String(it.unitId).trim() : null,
+        taxCodeId: it.taxCodeId ? String(it.taxCodeId).trim() : null,
+        whtCodeId: it.whtCodeId ? String(it.whtCodeId).trim() : null,
+      }));
+      const itemsTotal = parsedItems?.reduce((s, it) => s + it.quantity * it.unitPrice, 0) ?? 0;
+      const amount = Number(body.amount) || itemsTotal;
+      const currency = String(body.currency || "YER").toUpperCase();
+      const notes = body.notes ? String(body.notes).trim() : undefined;
 
-    const result = await postSalesInvoice({
-      customerId,
-      projectId,
-      subProjectId,
-      harvestCycleId,
-      invoiceType,
-      originalInvoiceId,
-      items: parsedItems,
-      amount,
-      currency,
-      date: body.date ? String(body.date) : new Date(),
-      dueDate: body.dueDate ? String(body.dueDate) : null,
-      taxCodeId: body.taxCodeId ? String(body.taxCodeId).trim() : null,
-      whtCodeId: body.whtCodeId ? String(body.whtCodeId).trim() : null,
-      taxInclusive: Boolean(body.taxInclusive),
-      overrideCreditLimit,
-      notes,
-      revenueAccountId,
-      revenueAccountCode,
-      customAccount,
-      sequenceNumber,
-      dailyBatchLabel,
-      salesOfficerId,
-      salesOfficerTitle,
-      treasuryAccountId,
-      costCenterId: body.costCenterId ? String(body.costCenterId) : null,
-      createdById: actor.userId ?? undefined,
-    });
-    return NextResponse.json(result, { status: 201 });
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : "تعذر إصدار فاتورة المبيعات";
-    if (msg.includes("HARVEST_LOCKED")) return lockedError();
-    return jsonError(msg, 400);
-  }
+      if (!customerId || !projectId || amount <= 0) {
+        return jsonError("يرجى تحديد العميل والمشروع وإدخال المبلغ", 400);
+      }
+
+      const customAccount =
+        body.customAccount && typeof body.customAccount === "object"
+          ? (body.customAccount as { nameAr: string; nameEn?: string; parentCode: string; code?: string })
+          : undefined;
+      const revenueAccountCode = body.revenueAccountCode ? String(body.revenueAccountCode).trim() : undefined;
+      const revenueAccountId = body.revenueAccountId ? String(body.revenueAccountId).trim() : undefined;
+      const treasuryAccountId = body.treasuryAccountId ? String(body.treasuryAccountId).trim() : undefined;
+      const sequenceNumber = body.sequenceNumber ? String(body.sequenceNumber).trim() : undefined;
+      const dailyBatchLabel = body.dailyBatchLabel ? String(body.dailyBatchLabel).trim() : undefined;
+      const salesOfficerId = body.salesOfficerId ? String(body.salesOfficerId).trim() : undefined;
+      const salesOfficerTitle = body.salesOfficerTitle ? String(body.salesOfficerTitle).trim() : undefined;
+      const overrideCreditLimit =
+        Boolean(body.overrideCreditLimit) &&
+        (actor.userRole === "SUPER_ADMIN" || actor.userRole === "CHIEF_ACCOUNTANT");
+
+      const result = await postSalesInvoice({
+        customerId,
+        projectId,
+        subProjectId,
+        harvestCycleId,
+        invoiceType,
+        originalInvoiceId,
+        allocations,
+        items: parsedItems,
+        amount,
+        currency,
+        date: body.date ? String(body.date) : new Date(),
+        dueDate: body.dueDate ? String(body.dueDate) : null,
+        taxCodeId: body.taxCodeId ? String(body.taxCodeId).trim() : null,
+        whtCodeId: body.whtCodeId ? String(body.whtCodeId).trim() : null,
+        taxInclusive: Boolean(body.taxInclusive),
+        overrideCreditLimit,
+        notes,
+        revenueAccountId,
+        revenueAccountCode,
+        customAccount,
+        sequenceNumber,
+        dailyBatchLabel,
+        salesOfficerId,
+        salesOfficerTitle,
+        treasuryAccountId,
+        costCenterId: body.costCenterId ? String(body.costCenterId) : null,
+        createdById: actor.userId ?? undefined,
+        tenantSlug: getActiveTenantSlug(),
+      });
+      return NextResponse.json(result, { status: 201 });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "تعذر إصدار فاتورة المبيعات";
+      if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
+      const conflict =
+        msg.includes("CREDIT_LIMIT_EXCEEDED") ||
+        msg.includes("ALLOCATION_EXCEEDS_BALANCE_DUE") ||
+        msg.includes("OVER_ALLOCATION");
+      return jsonError(msg, conflict ? 409 : 400);
+    }
+  });
 });
 
 async function handleInvoiceUpdate(req: NextRequest) {
@@ -135,13 +163,13 @@ async function handleInvoiceUpdate(req: NextRequest) {
     const id = String(body.id || "").trim();
     if (!id) return jsonError("معرف فاتورة المبيعات مطلوب", 400);
 
-    const existing = await prisma.salesInvoice.findUnique({
-      where: { id },
+    const tenantSlug = getActiveTenantSlug();
+    const existing = await prisma.salesInvoice.findFirst({
+      where: { id, tenantSlug },
       include: { customer: true, project: true, harvestCycle: true },
     });
     if (!existing) return jsonError("فاتورة المبيعات غير موجودة", 404);
     if (existing.status === "VOIDED") return jsonError("لا يمكن تعديل فاتورة ملغاة", 400);
-    if (existing.harvestCycle?.isLocked) return lockedError();
 
     const dateChanged =
       body.date !== undefined &&
@@ -175,11 +203,6 @@ async function handleInvoiceUpdate(req: NextRequest) {
     const nextNotes =
       body.notes !== undefined ? (body.notes ? String(body.notes).trim() : null) : existing.notes;
 
-    if (nextCycleId && nextCycleId !== existing.harvestCycleId) {
-      const targetCycle = await prisma.harvestCycle.findUnique({ where: { id: nextCycleId } });
-      if (targetCycle?.isLocked) return lockedError();
-    }
-
     const financialChanged =
       dateChanged ||
       Math.abs(nextAmount - Number(existing.totalAmount)) > 0.005 ||
@@ -188,6 +211,10 @@ async function handleInvoiceUpdate(req: NextRequest) {
       nextCycleId !== existing.harvestCycleId;
 
     const updated = await prisma.$transaction(async (tx) => {
+      await assertCommercialPostingDateOpenTx(tx, existing.date);
+      if (dateChanged) {
+        await assertCommercialPostingDateOpenTx(tx, nextDate);
+      }
       let nextJournalEntryId = existing.journalEntryId;
       if (financialChanged && existing.journalEntryId) {
         await reverseJournalEntry({
@@ -281,7 +308,7 @@ async function handleInvoiceUpdate(req: NextRequest) {
     return NextResponse.json({ invoice: updated });
   } catch (error) {
     const msg = error instanceof Error ? error.message : "تعذر تعديل فاتورة المبيعات";
-    if (msg.includes("HARVEST_LOCKED")) return lockedError();
+    if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     return jsonError(msg, 400);
   }
 }

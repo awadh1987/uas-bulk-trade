@@ -1210,6 +1210,7 @@ export function UasAppShell() {
       window.localStorage.setItem("uas_user", u.id);
       window.localStorage.setItem("uas_view_mode", "erp");
     }
+    void refreshFromServer();
     if (u.mustChangePassword) {
       setPendingProjectId(null);
       setViewMode("erp");

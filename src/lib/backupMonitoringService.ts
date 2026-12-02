@@ -16,7 +16,7 @@ import { emitNotification } from "@/lib/notifications/notificationService";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { isSqliteRuntime } from "@/lib/sqliteBootstrap";
 import { getActiveTenantId, runWithTenant } from "@/lib/tenant/tenantContext";
-import { isPostgresRuntime } from "@/lib/tenant/tenantDbManager";
+import { isPostgresRuntime, resolveTenantSchemaName } from "@/lib/tenant/tenantDbManager";
 import {
   listRegisteredTenants,
   type TenantMetadata,
@@ -114,10 +114,17 @@ function getAppRootDir(): string {
 
 export function getBackupAlertsStateFilePath(): string {
   const explicitDir = (process.env.UAS_DATA_DIR || "").trim();
-  const dataDir = explicitDir
-    ? path.resolve(/*turbopackIgnore: true*/ explicitDir)
+  if (explicitDir) {
+    return path.resolve(
+      /*turbopackIgnore: true*/ path.resolve(/*turbopackIgnore: true*/ explicitDir),
+      "backup-alerts-state.json"
+    );
+  }
+  const backupsEnv = (process.env.UAS_BACKUPS_DIR || process.env.BACKUP_DIR || "").trim();
+  const baseDir = backupsEnv
+    ? getBackupsDirectory()
     : path.join(/*turbopackIgnore: true*/ getAppRootDir(), "data");
-  return path.resolve(/*turbopackIgnore: true*/ dataDir, "backup-alerts-state.json");
+  return path.resolve(/*turbopackIgnore: true*/ baseDir, "backup-alerts-state.json");
 }
 
 export function loadBackupAlertsState(): BackupAlertsState {
@@ -171,9 +178,10 @@ export function saveBackupAlertsState(state: BackupAlertsState): void {
 export function inspectDiskUsage(targetPaths?: string[]): DiskUsageSnapshot {
   const appRoot = getAppRootDir();
   const backupsDir = getBackupsDirectory();
-  const candidates = targetPaths && targetPaths.length > 0
-    ? targetPaths
-    : [backupsDir, appRoot, "/var/backups/uas"];
+  const candidates =
+    targetPaths && targetPaths.length > 0
+      ? targetPaths
+      : Array.from(new Set([backupsDir, appRoot, "/var/backups/trading-ye"]));
 
   const mounts: DiskMountStats[] = [];
   const seenKeys = new Set<string>();
@@ -443,11 +451,12 @@ export async function dispatchBackupOrDiskAlert(params: {
 }
 
 const SYNTHETIC_TEST_TENANT_PATTERN =
-  /^(phase\d+_|sync_gov_test_|al_jabri_test_|tenant_(alpha|gamma)_|dynamic_reg_|devgov_|bkp_(test|other)_|aljabri_qa_|other_qa_|alwaha_|autologin_|align_|brandtest_|p3h-|p4-)/i;
+  /^(phase\d+_|p[1-6][-_]|sync_gov_test_|al_jabri_test_|tenant[-_](alpha|beta|gamma)|dynamic_reg_|devgov_|bkp_(test|other)_|aljabri_qa_|other_qa_|aljabri[-_]\d+|other[-_]\d+|mon[-_]test[-_]|alwaha_|autologin_|align_|brandtest_|p3h-|p4-)/i;
 
 export function filterActiveTenantsForScheduledBackup(
   registered: TenantMetadata[],
-  existingPgDatabases?: Set<string>
+  existingPgDatabases?: Set<string>,
+  existingPgSchemas?: Set<string>
 ): TenantMetadata[] {
   const active = registered.filter((t) => (t.status || "ACTIVE") === "ACTIVE");
   return active.filter((t) => {
@@ -457,11 +466,21 @@ export function filterActiveTenantsForScheduledBackup(
       SYNTHETIC_TEST_TENANT_PATTERN.test(normId) ||
       SYNTHETIC_TEST_TENANT_PATTERN.test(t.slug || "");
     if (isSynthetic) {
+      if (existingPgSchemas && !t.postgresDb) {
+        const expectedSchema = t.schemaOrDb || resolveTenantSchemaName(t.slug || normId);
+        return Boolean(t.licenseId) && existingPgSchemas.has(expectedSchema);
+      }
       if (!existingPgDatabases || !t.postgresDb) return false;
       return Boolean(t.licenseId) && existingPgDatabases.has(t.postgresDb);
     }
     if (existingPgDatabases && t.postgresDb && !existingPgDatabases.has(t.postgresDb)) {
       return false;
+    }
+    if (existingPgSchemas && !t.postgresDb) {
+      const expectedSchema = t.schemaOrDb || resolveTenantSchemaName(t.slug || normId);
+      if (!existingPgSchemas.has(expectedSchema)) {
+        return false;
+      }
     }
     return true;
   });
@@ -482,6 +501,7 @@ export async function runScheduledBackupsAndMonitoring(opts?: {
 }): Promise<ScheduledBackupRunSummary> {
   const now = opts?.now ?? new Date();
   let existingPgDbs: Set<string> | undefined;
+  let existingPgSchemas: Set<string> | undefined;
 
   if (!opts?.tenants && isPostgresRuntime()) {
     try {
@@ -492,11 +512,19 @@ export async function runScheduledBackupsAndMonitoring(opts?: {
     } catch {
       existingPgDbs = undefined;
     }
+    try {
+      const schemaRows = await defaultPrisma.$queryRawUnsafe<Array<{ nspname: string }>>(
+        `SELECT nspname FROM pg_namespace;`
+      );
+      existingPgSchemas = new Set((schemaRows || []).map((r) => r.nspname));
+    } catch {
+      existingPgSchemas = undefined;
+    }
   }
 
   const targetTenants = opts?.tenants
     ? opts.tenants
-    : filterActiveTenantsForScheduledBackup(listRegisteredTenants(), existingPgDbs);
+    : filterActiveTenantsForScheduledBackup(listRegisteredTenants(), existingPgDbs, existingPgSchemas);
 
   const realDisk = inspectDiskUsage();
   const effectiveDiskUsagePercent =

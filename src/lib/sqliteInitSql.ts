@@ -1,4 +1,4 @@
-// Auto-generated from prisma/schema.prisma by scripts/generate-sqlite-migration.mjs
+// Auto-generated from prisma/schema.prisma
 // Pinned to Prisma 6.19.3 SQLite DDL — used as zero-dependency fallback for pure-runtime self-healing.
 
 export const INITIAL_MIGRATION_NAME = "20261117000000_init";
@@ -285,6 +285,7 @@ CREATE TABLE "HarvestCycle" (
 -- CreateTable
 CREATE TABLE "Vendor" (
     "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
     "code" TEXT NOT NULL,
     "nameAr" TEXT NOT NULL,
     "nameEn" TEXT,
@@ -307,13 +308,18 @@ CREATE TABLE "Vendor" (
 -- CreateTable
 CREATE TABLE "PurchaseOrder" (
     "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
     "poNumber" TEXT NOT NULL,
     "vendorId" TEXT NOT NULL,
     "projectId" TEXT NOT NULL,
     "subProjectId" TEXT,
     "acquisitionCycleId" TEXT,
+    "warehouseId" TEXT,
     "date" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "expectedDate" TEXT,
     "status" TEXT NOT NULL DEFAULT 'DRAFT',
+    "workflowStatus" TEXT NOT NULL DEFAULT 'po_draft',
+    "sentAt" DATETIME,
     "subTotal" DECIMAL NOT NULL DEFAULT 0,
     "taxTotal" DECIMAL NOT NULL DEFAULT 0,
     "grandTotal" DECIMAL NOT NULL DEFAULT 0,
@@ -331,8 +337,14 @@ CREATE TABLE "PurchaseOrder" (
 CREATE TABLE "PurchaseOrderItem" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "purchaseOrderId" TEXT NOT NULL,
+    "itemId" TEXT,
+    "variantId" TEXT,
     "description" TEXT NOT NULL,
     "unit" TEXT NOT NULL,
+    "unitCode" TEXT,
+    "multiplierToBase" DECIMAL NOT NULL DEFAULT 1,
+    "orderedBaseQty" DECIMAL NOT NULL DEFAULT 0,
+    "receivedBaseQty" DECIMAL NOT NULL DEFAULT 0,
     "quantity" DECIMAL NOT NULL,
     "unitPrice" DECIMAL NOT NULL,
     "totalPrice" DECIMAL NOT NULL,
@@ -342,11 +354,17 @@ CREATE TABLE "PurchaseOrderItem" (
 -- CreateTable
 CREATE TABLE "GoodsReceipt" (
     "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
     "grnNumber" TEXT NOT NULL,
     "purchaseOrderId" TEXT NOT NULL,
     "warehouseId" TEXT,
     "journalEntryId" TEXT,
+    "status" TEXT NOT NULL DEFAULT 'grn_posted',
+    "qualityStatus" TEXT NOT NULL DEFAULT 'PASSED',
+    "receivedById" TEXT,
+    "receivedByName" TEXT,
     "receivedDate" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "postedAt" DATETIME,
     "receivedTotal" DECIMAL NOT NULL DEFAULT 0,
     "hasVariance" BOOLEAN NOT NULL DEFAULT false,
     "itemsSummary" TEXT,
@@ -359,9 +377,12 @@ CREATE TABLE "GoodsReceipt" (
 -- CreateTable
 CREATE TABLE "VendorBill" (
     "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
     "billNumber" TEXT NOT NULL,
     "billType" TEXT NOT NULL DEFAULT 'BILL',
     "originalBillId" TEXT,
+    "allocationsJson" TEXT,
+    "unappliedAmount" DECIMAL NOT NULL DEFAULT 0,
     "vendorId" TEXT NOT NULL,
     "projectId" TEXT NOT NULL,
     "subProjectId" TEXT,
@@ -418,11 +439,13 @@ CREATE TABLE "VendorBillItem" (
 -- CreateTable
 CREATE TABLE "PaymentVoucher" (
     "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
     "voucherNumber" TEXT NOT NULL,
     "date" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "vendorId" TEXT NOT NULL,
     "billId" TEXT,
     "allocationsJson" TEXT,
+    "unappliedAmount" DECIMAL NOT NULL DEFAULT 0,
     "treasuryId" TEXT NOT NULL,
     "amount" DECIMAL NOT NULL,
     "transferFee" DECIMAL NOT NULL DEFAULT 0,
@@ -480,6 +503,8 @@ CREATE TABLE "SalesInvoice" (
     "invoiceNumber" TEXT NOT NULL,
     "invoiceType" TEXT NOT NULL DEFAULT 'INVOICE',
     "originalInvoiceId" TEXT,
+    "allocationsJson" TEXT,
+    "unappliedAmount" DECIMAL NOT NULL DEFAULT 0,
     "customerId" TEXT NOT NULL,
     "projectId" TEXT NOT NULL,
     "subProjectId" TEXT,
@@ -545,10 +570,12 @@ CREATE TABLE "ReceiptVoucher" (
     "tenantSlug" TEXT NOT NULL DEFAULT 'default',
     "voucherNumber" TEXT NOT NULL,
     "linkedPaymentReceiptId" TEXT,
+    "referenceNumber" TEXT,
     "date" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "customerId" TEXT NOT NULL,
     "invoiceId" TEXT,
     "allocationsJson" TEXT,
+    "unappliedAmount" DECIMAL NOT NULL DEFAULT 0,
     "treasuryId" TEXT NOT NULL,
     "subProjectId" TEXT,
     "amount" DECIMAL NOT NULL,
@@ -930,19 +957,27 @@ CREATE TABLE "Warehouse" (
 -- CreateTable
 CREATE TABLE "InventoryItem" (
     "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
     "sku" TEXT NOT NULL,
     "barcode" TEXT,
     "nameAr" TEXT NOT NULL,
     "nameEn" TEXT NOT NULL,
+    "brand" TEXT,
     "categoryId" TEXT,
+    "subCategory" TEXT,
+    "tagsJson" TEXT NOT NULL DEFAULT '[]',
+    "substituteItemIdsJson" TEXT NOT NULL DEFAULT '[]',
     "itemType" TEXT NOT NULL DEFAULT 'STOCKABLE',
-    "sectorType" TEXT NOT NULL DEFAULT 'HARVEST',
+    "sectorType" TEXT NOT NULL DEFAULT 'COMMERCIAL',
     "grade" TEXT,
     "origin" TEXT,
     "producerCompany" TEXT,
     "countryOfOrigin" TEXT,
     "productionDate" TEXT,
     "expiryDate" TEXT,
+    "trackBatchOrLot" BOOLEAN NOT NULL DEFAULT false,
+    "trackExpiry" BOOLEAN NOT NULL DEFAULT false,
+    "status" TEXT NOT NULL DEFAULT 'ACTIVE',
     "baseUnitId" TEXT NOT NULL,
     "defaultWarehouseId" TEXT,
     "purchasePrice" DECIMAL NOT NULL DEFAULT 0,
@@ -951,6 +986,10 @@ CREATE TABLE "InventoryItem" (
     "wholesalePrice" DECIMAL NOT NULL DEFAULT 0,
     "retailPrice" DECIMAL NOT NULL DEFAULT 0,
     "minSellPrice" DECIMAL NOT NULL DEFAULT 0,
+    "minOrderQty" DECIMAL NOT NULL DEFAULT 1,
+    "stepQty" DECIMAL NOT NULL DEFAULT 1,
+    "allowBulk" BOOLEAN NOT NULL DEFAULT true,
+    "allowPartial" BOOLEAN NOT NULL DEFAULT true,
     "minStockAlert" DECIMAL NOT NULL DEFAULT 0,
     "maxStockLevel" DECIMAL NOT NULL DEFAULT 0,
     "inventoryAccountId" TEXT,
@@ -970,11 +1009,22 @@ CREATE TABLE "ItemUnitConversion" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "itemId" TEXT NOT NULL,
     "unitId" TEXT NOT NULL,
+    "unitCode" TEXT,
+    "unitName" TEXT,
     "customUnitLabel" TEXT,
     "factorToBase" DECIMAL NOT NULL,
+    "multiplierToBase" DECIMAL NOT NULL DEFAULT 1,
     "barcode" TEXT,
     "purchasePrice" DECIMAL,
     "sellPrice" DECIMAL,
+    "allowBulk" BOOLEAN NOT NULL DEFAULT true,
+    "allowPartial" BOOLEAN NOT NULL DEFAULT false,
+    "bulkUnitPrice" DECIMAL,
+    "partialUnitPrice" DECIMAL,
+    "minOrderQty" DECIMAL NOT NULL DEFAULT 1,
+    "stepQty" DECIMAL NOT NULL DEFAULT 1,
+    "sortOrder" INTEGER NOT NULL DEFAULT 0,
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
     "isDefaultSalesUnit" BOOLEAN NOT NULL DEFAULT false,
     "isDefaultPurchaseUnit" BOOLEAN NOT NULL DEFAULT false,
     CONSTRAINT "ItemUnitConversion_itemId_fkey" FOREIGN KEY ("itemId") REFERENCES "InventoryItem" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
@@ -984,9 +1034,14 @@ CREATE TABLE "ItemUnitConversion" (
 -- CreateTable
 CREATE TABLE "StockBalance" (
     "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
     "itemId" TEXT NOT NULL,
     "warehouseId" TEXT NOT NULL,
     "qtyOnHandBase" DECIMAL NOT NULL DEFAULT 0,
+    "onHandBaseQty" DECIMAL NOT NULL DEFAULT 0,
+    "reservedBaseQty" DECIMAL NOT NULL DEFAULT 0,
+    "outboundStagedBaseQty" DECIMAL NOT NULL DEFAULT 0,
+    "availableBaseQty" DECIMAL NOT NULL DEFAULT 0,
     "avgUnitCostBase" DECIMAL NOT NULL DEFAULT 0,
     "updatedAt" DATETIME NOT NULL,
     CONSTRAINT "StockBalance_itemId_fkey" FOREIGN KEY ("itemId") REFERENCES "InventoryItem" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
@@ -1015,6 +1070,128 @@ CREATE TABLE "StockMovement" (
     CONSTRAINT "StockMovement_warehouseId_fkey" FOREIGN KEY ("warehouseId") REFERENCES "Warehouse" ("id") ON DELETE RESTRICT ON UPDATE CASCADE,
     CONSTRAINT "StockMovement_enteredUnitId_fkey" FOREIGN KEY ("enteredUnitId") REFERENCES "UnitOfMeasure" ("id") ON DELETE RESTRICT ON UPDATE CASCADE,
     CONSTRAINT "StockMovement_costCenterId_fkey" FOREIGN KEY ("costCenterId") REFERENCES "CostCenter" ("id") ON DELETE SET NULL ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "ItemOptionGroup" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "itemId" TEXT NOT NULL,
+    "code" TEXT NOT NULL,
+    "nameAr" TEXT NOT NULL,
+    "nameEn" TEXT,
+    "isCustom" BOOLEAN NOT NULL DEFAULT false,
+    "sortOrder" INTEGER NOT NULL DEFAULT 0,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "ItemOptionGroup_itemId_fkey" FOREIGN KEY ("itemId") REFERENCES "InventoryItem" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "ItemOptionValue" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "groupId" TEXT NOT NULL,
+    "valueCode" TEXT NOT NULL,
+    "labelAr" TEXT NOT NULL,
+    "labelEn" TEXT,
+    "isCustom" BOOLEAN NOT NULL DEFAULT false,
+    "priceDelta" DECIMAL NOT NULL DEFAULT 0,
+    "sortOrder" INTEGER NOT NULL DEFAULT 0,
+    CONSTRAINT "ItemOptionValue_groupId_fkey" FOREIGN KEY ("groupId") REFERENCES "ItemOptionGroup" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "ItemVariant" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "itemId" TEXT NOT NULL,
+    "sku" TEXT NOT NULL,
+    "barcode" TEXT,
+    "titleAr" TEXT NOT NULL,
+    "titleEn" TEXT,
+    "optionValuesJson" TEXT NOT NULL DEFAULT '{}',
+    "unitCode" TEXT,
+    "multiplierToBase" DECIMAL NOT NULL DEFAULT 1,
+    "allowBulk" BOOLEAN NOT NULL DEFAULT true,
+    "allowPartial" BOOLEAN NOT NULL DEFAULT true,
+    "bulkPriceOverride" DECIMAL,
+    "partialPriceOverride" DECIMAL,
+    "purchaseCostOverride" DECIMAL,
+    "minOrderQty" DECIMAL NOT NULL DEFAULT 1,
+    "stepQty" DECIMAL NOT NULL DEFAULT 1,
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL,
+    CONSTRAINT "ItemVariant_itemId_fkey" FOREIGN KEY ("itemId") REFERENCES "InventoryItem" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "VariantStockBalance" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "itemId" TEXT NOT NULL,
+    "variantId" TEXT NOT NULL,
+    "warehouseId" TEXT NOT NULL,
+    "onHandBaseQty" DECIMAL NOT NULL DEFAULT 0,
+    "reservedBaseQty" DECIMAL NOT NULL DEFAULT 0,
+    "outboundStagedBaseQty" DECIMAL NOT NULL DEFAULT 0,
+    "availableBaseQty" DECIMAL NOT NULL DEFAULT 0,
+    "avgUnitCostBase" DECIMAL NOT NULL DEFAULT 0,
+    "updatedAt" DATETIME NOT NULL,
+    CONSTRAINT "VariantStockBalance_itemId_fkey" FOREIGN KEY ("itemId") REFERENCES "InventoryItem" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "VariantStockBalance_variantId_fkey" FOREIGN KEY ("variantId") REFERENCES "ItemVariant" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "VariantStockBalance_warehouseId_fkey" FOREIGN KEY ("warehouseId") REFERENCES "Warehouse" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "ItemSpecialOffer" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "itemId" TEXT NOT NULL,
+    "variantId" TEXT,
+    "titleAr" TEXT NOT NULL,
+    "titleEn" TEXT,
+    "offerType" TEXT NOT NULL DEFAULT 'PERCENTAGE',
+    "saleModeTarget" TEXT NOT NULL DEFAULT 'BOTH',
+    "clientTier" TEXT,
+    "discountPct" DECIMAL NOT NULL DEFAULT 0,
+    "discountAmount" DECIMAL NOT NULL DEFAULT 0,
+    "specialUnitPrice" DECIMAL,
+    "minQty" DECIMAL NOT NULL DEFAULT 1,
+    "unitCode" TEXT,
+    "buyQty" DECIMAL,
+    "bonusQty" DECIMAL,
+    "bonusUnitCode" TEXT,
+    "slabRulesJson" TEXT NOT NULL DEFAULT '[]',
+    "startsAt" DATETIME,
+    "endsAt" DATETIME,
+    "badgeLabelAr" TEXT,
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "createdById" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL,
+    CONSTRAINT "ItemSpecialOffer_itemId_fkey" FOREIGN KEY ("itemId") REFERENCES "InventoryItem" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "CatalogImportBatch" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "batchNumber" TEXT NOT NULL,
+    "idempotencyKey" TEXT,
+    "fileName" TEXT NOT NULL,
+    "fileFormat" TEXT NOT NULL DEFAULT 'XLSX',
+    "mode" TEXT NOT NULL DEFAULT 'DRY_RUN',
+    "status" TEXT NOT NULL DEFAULT 'VALIDATED',
+    "totalRows" INTEGER NOT NULL DEFAULT 0,
+    "validRows" INTEGER NOT NULL DEFAULT 0,
+    "invalidRows" INTEGER NOT NULL DEFAULT 0,
+    "committedItems" INTEGER NOT NULL DEFAULT 0,
+    "columnMappingJson" TEXT NOT NULL DEFAULT '{}',
+    "errorsJson" TEXT NOT NULL DEFAULT '[]',
+    "summaryJson" TEXT NOT NULL DEFAULT '{}',
+    "createdById" TEXT,
+    "createdByName" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 -- CreateTable
@@ -1312,6 +1489,9 @@ CREATE TABLE "ClientPortalAccount" (
     "mustChangePassword" BOOLEAN NOT NULL DEFAULT false,
     "passwordUpdatedAt" DATETIME,
     "sessionVersion" INTEGER NOT NULL DEFAULT 1,
+    "sectorMode" TEXT NOT NULL DEFAULT 'INHERIT',
+    "suspendedAt" DATETIME,
+    "archivedAt" DATETIME,
     "deviceLimit" INTEGER NOT NULL DEFAULT 3,
     "clientType" TEXT NOT NULL DEFAULT 'DIRECT_CLIENT',
     "customClientType" TEXT,
@@ -1389,11 +1569,23 @@ CREATE TABLE "ClientGoodsRequest" (
     "returnedToClientAt" DATETIME,
     "returnedByUserId" TEXT,
     "returnedByName" TEXT,
+    "returnEditPermissionsJson" TEXT NOT NULL DEFAULT '{}',
     "clientResponseStatus" TEXT,
     "clientResponseNote" TEXT,
     "clientRespondedAt" DATETIME,
     "sectorType" TEXT NOT NULL DEFAULT 'HARVEST',
     "submissionType" TEXT NOT NULL DEFAULT 'catalog_order',
+    "fulfillmentPreference" TEXT NOT NULL DEFAULT 'branch_pickup',
+    "requestedDeliveryDate" TEXT,
+    "deliveryAddress" TEXT,
+    "lifecycleStatus" TEXT NOT NULL DEFAULT 'submitted',
+    "submittedAt" DATETIME,
+    "dispatchedAt" DATETIME,
+    "deliveredAt" DATETIME,
+    "podConfirmedAt" DATETIME,
+    "podConfirmedByName" TEXT,
+    "podOutcome" TEXT,
+    "podNotes" TEXT,
     "isArchived" BOOLEAN NOT NULL DEFAULT false,
     "archivedAt" DATETIME,
     "archivedBy" TEXT,
@@ -1425,7 +1617,123 @@ CREATE TABLE "ClientGoodsRequestLine" (
     "lineTotal" DECIMAL NOT NULL DEFAULT 0,
     "saleMode" TEXT NOT NULL DEFAULT 'BULK',
     "notes" TEXT,
+    "variantId" TEXT,
+    "optionValuesJson" TEXT NOT NULL DEFAULT '{}',
+    "multiplierToBase" DECIMAL NOT NULL DEFAULT 1,
+    "baseQty" DECIMAL NOT NULL DEFAULT 0,
+    "appliedOfferId" TEXT,
+    "discountTotal" DECIMAL NOT NULL DEFAULT 0,
+    "bonusQty" DECIMAL NOT NULL DEFAULT 0,
+    "deliveredQty" DECIMAL,
     CONSTRAINT "ClientGoodsRequestLine_requestId_fkey" FOREIGN KEY ("requestId") REFERENCES "ClientGoodsRequest" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "ClientPortalThreadMessage" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "clientAccountId" TEXT NOT NULL,
+    "requestId" TEXT,
+    "returnRequestId" TEXT,
+    "contextType" TEXT NOT NULL DEFAULT 'ORDER',
+    "senderType" TEXT NOT NULL DEFAULT 'CLIENT',
+    "senderId" TEXT,
+    "senderName" TEXT NOT NULL,
+    "messageType" TEXT NOT NULL DEFAULT 'TEXT',
+    "body" TEXT NOT NULL,
+    "attachmentsJson" TEXT NOT NULL DEFAULT '[]',
+    "offerJson" TEXT,
+    "offerStatus" TEXT,
+    "offerRespondedAt" DATETIME,
+    "readByClientAt" DATETIME,
+    "readByStaffAt" DATETIME,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- CreateTable
+CREATE TABLE "ClientReturnRequest" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "returnNumber" TEXT NOT NULL,
+    "clientAccountId" TEXT NOT NULL,
+    "customerId" TEXT,
+    "requestId" TEXT NOT NULL,
+    "requestKind" TEXT NOT NULL DEFAULT 'RETURN',
+    "status" TEXT NOT NULL DEFAULT 'SUBMITTED',
+    "settlementPreference" TEXT NOT NULL DEFAULT 'billing_deduction',
+    "reasonCode" TEXT NOT NULL DEFAULT 'OTHER',
+    "reasonNote" TEXT,
+    "linesJson" TEXT NOT NULL DEFAULT '[]',
+    "totalRequested" DECIMAL NOT NULL DEFAULT 0,
+    "currency" TEXT NOT NULL DEFAULT 'YER',
+    "attachmentsJson" TEXT NOT NULL DEFAULT '[]',
+    "staffNotes" TEXT,
+    "reviewedByName" TEXT,
+    "reviewedAt" DATETIME,
+    "qcStatus" TEXT NOT NULL DEFAULT 'PENDING_QC',
+    "warehouseId" TEXT,
+    "restockBaseQty" DECIMAL NOT NULL DEFAULT 0,
+    "scrapBaseQty" DECIMAL NOT NULL DEFAULT 0,
+    "qcNotes" TEXT,
+    "inspectedByName" TEXT,
+    "inspectedAt" DATETIME,
+    "approvedAmount" DECIMAL NOT NULL DEFAULT 0,
+    "settlementStatus" TEXT NOT NULL DEFAULT 'PENDING',
+    "creditNoteInvoiceId" TEXT,
+    "refundJournalEntryId" TEXT,
+    "restockJournalEntryId" TEXT,
+    "treasuryAccountId" TEXT,
+    "replacementRequestId" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL
+);
+
+-- CreateTable
+CREATE TABLE "CommercialOutboundOrder" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "outboundNumber" TEXT NOT NULL,
+    "requestId" TEXT NOT NULL,
+    "warehouseId" TEXT NOT NULL,
+    "status" TEXT NOT NULL DEFAULT 'pending_pick',
+    "hasUnitSplit" BOOLEAN NOT NULL DEFAULT false,
+    "hasShortPick" BOOLEAN NOT NULL DEFAULT false,
+    "shortPickReason" TEXT,
+    "splitNotesJson" TEXT NOT NULL DEFAULT '[]',
+    "linesJson" TEXT NOT NULL DEFAULT '[]',
+    "dispatchTripId" TEXT,
+    "pickedByName" TEXT,
+    "pickedAt" DATETIME,
+    "packedByName" TEXT,
+    "stagedAt" DATETIME,
+    "notes" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL
+);
+
+-- CreateTable
+CREATE TABLE "CommercialDispatchTrip" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "tripNumber" TEXT NOT NULL,
+    "manifestNumber" TEXT NOT NULL,
+    "warehouseId" TEXT,
+    "status" TEXT NOT NULL DEFAULT 'trip_planned',
+    "driverName" TEXT NOT NULL,
+    "driverPhone" TEXT,
+    "vehicleInfo" TEXT NOT NULL,
+    "plateNumber" TEXT,
+    "routeNotes" TEXT,
+    "outboundOrderIdsJson" TEXT NOT NULL DEFAULT '[]',
+    "manifestJson" TEXT NOT NULL DEFAULT '{}',
+    "podSummaryJson" TEXT NOT NULL DEFAULT '{}',
+    "plannedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "departedAt" DATETIME,
+    "completedAt" DATETIME,
+    "createdById" TEXT,
+    "createdByName" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL
 );
 
 -- CreateTable
@@ -1663,6 +1971,57 @@ CREATE TABLE "ClientPaymentReceipt" (
     CONSTRAINT "ClientPaymentReceipt_clientAccountId_fkey" FOREIGN KEY ("clientAccountId") REFERENCES "ClientPortalAccount" ("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
 
+-- CreateTable
+CREATE TABLE "FixedAsset" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "assetCode" TEXT NOT NULL,
+    "nameAr" TEXT NOT NULL,
+    "nameEn" TEXT NOT NULL DEFAULT '',
+    "category" TEXT NOT NULL DEFAULT 'EQUIPMENT',
+    "acquisitionDate" DATETIME NOT NULL,
+    "inServiceDate" DATETIME NOT NULL,
+    "acquisitionCost" DECIMAL NOT NULL,
+    "salvageValue" DECIMAL NOT NULL DEFAULT 0,
+    "usefulLifeMonths" INTEGER NOT NULL DEFAULT 60,
+    "depreciationMethod" TEXT NOT NULL DEFAULT 'STRAIGHT_LINE',
+    "accumulatedDepreciation" DECIMAL NOT NULL DEFAULT 0,
+    "netBookValue" DECIMAL NOT NULL,
+    "status" TEXT NOT NULL DEFAULT 'ACTIVE',
+    "assetAccountCode" TEXT NOT NULL DEFAULT '121201',
+    "accumDeprAccountCode" TEXT NOT NULL DEFAULT '122101',
+    "deprExpenseAccountCode" TEXT NOT NULL DEFAULT '533101',
+    "costCenterId" TEXT,
+    "projectId" TEXT,
+    "vendorId" TEXT,
+    "treasuryId" TEXT,
+    "acquisitionJournalEntryId" TEXT,
+    "disposedAt" DATETIME,
+    "disposalProceeds" DECIMAL,
+    "disposalJournalEntryId" TEXT,
+    "notes" TEXT,
+    "createdById" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL
+);
+
+-- CreateTable
+CREATE TABLE "FixedAssetDepreciation" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "assetId" TEXT NOT NULL,
+    "periodCode" TEXT NOT NULL,
+    "depreciationDate" DATETIME NOT NULL,
+    "amount" DECIMAL NOT NULL,
+    "accumulatedAfter" DECIMAL NOT NULL,
+    "netBookValueAfter" DECIMAL NOT NULL,
+    "journalEntryId" TEXT,
+    "status" TEXT NOT NULL DEFAULT 'POSTED',
+    "createdById" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "FixedAssetDepreciation_assetId_fkey" FOREIGN KEY ("assetId") REFERENCES "FixedAsset" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
 -- CreateIndex
 CREATE UNIQUE INDEX "Account_code_key" ON "Account"("code");
 
@@ -1691,13 +2050,25 @@ CREATE UNIQUE INDEX "Vendor_code_key" ON "Vendor"("code");
 CREATE UNIQUE INDEX "Vendor_accountId_key" ON "Vendor"("accountId");
 
 -- CreateIndex
+CREATE INDEX "Vendor_tenantSlug_isActive_idx" ON "Vendor"("tenantSlug", "isActive");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "PurchaseOrder_poNumber_key" ON "PurchaseOrder"("poNumber");
+
+-- CreateIndex
+CREATE INDEX "PurchaseOrder_tenantSlug_workflowStatus_createdAt_idx" ON "PurchaseOrder"("tenantSlug", "workflowStatus", "createdAt");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "GoodsReceipt_grnNumber_key" ON "GoodsReceipt"("grnNumber");
 
 -- CreateIndex
+CREATE INDEX "GoodsReceipt_tenantSlug_status_createdAt_idx" ON "GoodsReceipt"("tenantSlug", "status", "createdAt");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "VendorBill_billNumber_key" ON "VendorBill"("billNumber");
+
+-- CreateIndex
+CREATE INDEX "VendorBill_tenantSlug_vendorId_date_idx" ON "VendorBill"("tenantSlug", "vendorId", "date");
 
 -- CreateIndex
 CREATE INDEX "VendorBillItem_billId_idx" ON "VendorBillItem"("billId");
@@ -1707,6 +2078,9 @@ CREATE INDEX "VendorBillItem_itemId_idx" ON "VendorBillItem"("itemId");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "PaymentVoucher_voucherNumber_key" ON "PaymentVoucher"("voucherNumber");
+
+-- CreateIndex
+CREATE INDEX "PaymentVoucher_tenantSlug_vendorId_date_idx" ON "PaymentVoucher"("tenantSlug", "vendorId", "date");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "Customer_code_key" ON "Customer"("code");
@@ -1746,6 +2120,9 @@ CREATE UNIQUE INDEX "ReceiptVoucher_linkedPaymentReceiptId_key" ON "ReceiptVouch
 
 -- CreateIndex
 CREATE INDEX "ReceiptVoucher_tenantSlug_customerId_createdAt_idx" ON "ReceiptVoucher"("tenantSlug", "customerId", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "ReceiptVoucher_tenantSlug_referenceNumber_idx" ON "ReceiptVoucher"("tenantSlug", "referenceNumber");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "InventoryLot_lotNumber_key" ON "InventoryLot"("lotNumber");
@@ -1796,13 +2173,55 @@ CREATE UNIQUE INDEX "InventoryItem_sku_key" ON "InventoryItem"("sku");
 CREATE INDEX "InventoryItem_sectorType_isActive_idx" ON "InventoryItem"("sectorType", "isActive");
 
 -- CreateIndex
+CREATE INDEX "InventoryItem_tenantSlug_sectorType_isActive_idx" ON "InventoryItem"("tenantSlug", "sectorType", "isActive");
+
+-- CreateIndex
+CREATE INDEX "InventoryItem_tenantSlug_status_idx" ON "InventoryItem"("tenantSlug", "status");
+
+-- CreateIndex
+CREATE INDEX "InventoryItem_tenantSlug_barcode_idx" ON "InventoryItem"("tenantSlug", "barcode");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "ItemUnitConversion_itemId_unitId_key" ON "ItemUnitConversion"("itemId", "unitId");
+
+-- CreateIndex
+CREATE INDEX "StockBalance_tenantSlug_itemId_warehouseId_idx" ON "StockBalance"("tenantSlug", "itemId", "warehouseId");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "StockBalance_itemId_warehouseId_key" ON "StockBalance"("itemId", "warehouseId");
 
 -- CreateIndex
 CREATE INDEX "StockMovement_itemId_warehouseId_createdAt_idx" ON "StockMovement"("itemId", "warehouseId", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "ItemOptionGroup_itemId_sortOrder_idx" ON "ItemOptionGroup"("itemId", "sortOrder");
+
+-- CreateIndex
+CREATE INDEX "ItemOptionValue_groupId_sortOrder_idx" ON "ItemOptionValue"("groupId", "sortOrder");
+
+-- CreateIndex
+CREATE INDEX "ItemVariant_itemId_isActive_idx" ON "ItemVariant"("itemId", "isActive");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "ItemVariant_tenantSlug_sku_key" ON "ItemVariant"("tenantSlug", "sku");
+
+-- CreateIndex
+CREATE INDEX "VariantStockBalance_tenantSlug_itemId_warehouseId_idx" ON "VariantStockBalance"("tenantSlug", "itemId", "warehouseId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "VariantStockBalance_variantId_warehouseId_key" ON "VariantStockBalance"("variantId", "warehouseId");
+
+-- CreateIndex
+CREATE INDEX "ItemSpecialOffer_tenantSlug_itemId_isActive_idx" ON "ItemSpecialOffer"("tenantSlug", "itemId", "isActive");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "CatalogImportBatch_batchNumber_key" ON "CatalogImportBatch"("batchNumber");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "CatalogImportBatch_idempotencyKey_key" ON "CatalogImportBatch"("idempotencyKey");
+
+-- CreateIndex
+CREATE INDEX "CatalogImportBatch_tenantSlug_createdAt_idx" ON "CatalogImportBatch"("tenantSlug", "createdAt");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "CostCenter_code_key" ON "CostCenter"("code");
@@ -1961,6 +2380,48 @@ CREATE INDEX "ClientGoodsRequest_sectorType_status_idx" ON "ClientGoodsRequest"(
 CREATE INDEX "ClientGoodsRequestLine_requestId_idx" ON "ClientGoodsRequestLine"("requestId");
 
 -- CreateIndex
+CREATE INDEX "ClientPortalThreadMessage_tenantSlug_clientAccountId_createdAt_idx" ON "ClientPortalThreadMessage"("tenantSlug", "clientAccountId", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "ClientPortalThreadMessage_tenantSlug_requestId_createdAt_idx" ON "ClientPortalThreadMessage"("tenantSlug", "requestId", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "ClientPortalThreadMessage_tenantSlug_returnRequestId_createdAt_idx" ON "ClientPortalThreadMessage"("tenantSlug", "returnRequestId", "createdAt");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "ClientReturnRequest_returnNumber_key" ON "ClientReturnRequest"("returnNumber");
+
+-- CreateIndex
+CREATE INDEX "ClientReturnRequest_tenantSlug_clientAccountId_createdAt_idx" ON "ClientReturnRequest"("tenantSlug", "clientAccountId", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "ClientReturnRequest_tenantSlug_requestId_idx" ON "ClientReturnRequest"("tenantSlug", "requestId");
+
+-- CreateIndex
+CREATE INDEX "ClientReturnRequest_tenantSlug_status_createdAt_idx" ON "ClientReturnRequest"("tenantSlug", "status", "createdAt");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "CommercialOutboundOrder_outboundNumber_key" ON "CommercialOutboundOrder"("outboundNumber");
+
+-- CreateIndex
+CREATE INDEX "CommercialOutboundOrder_tenantSlug_status_createdAt_idx" ON "CommercialOutboundOrder"("tenantSlug", "status", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "CommercialOutboundOrder_tenantSlug_requestId_idx" ON "CommercialOutboundOrder"("tenantSlug", "requestId");
+
+-- CreateIndex
+CREATE INDEX "CommercialOutboundOrder_dispatchTripId_idx" ON "CommercialOutboundOrder"("dispatchTripId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "CommercialDispatchTrip_tripNumber_key" ON "CommercialDispatchTrip"("tripNumber");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "CommercialDispatchTrip_manifestNumber_key" ON "CommercialDispatchTrip"("manifestNumber");
+
+-- CreateIndex
+CREATE INDEX "CommercialDispatchTrip_tenantSlug_status_createdAt_idx" ON "CommercialDispatchTrip"("tenantSlug", "status", "createdAt");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "WhatsAppOutboxMessage_draftNumber_key" ON "WhatsAppOutboxMessage"("draftNumber");
 
 -- CreateIndex
@@ -2048,4 +2509,18 @@ CREATE INDEX "ClientPaymentReceipt_tenantSlug_status_createdAt_idx" ON "ClientPa
 CREATE INDEX "ClientPaymentReceipt_customerId_status_idx" ON "ClientPaymentReceipt"("customerId", "status");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "ClientPaymentReceipt_tenantSlug_channelId_normalizedReference_key" ON "ClientPaymentReceipt"("tenantSlug", "channelId", "normalizedReference");`;
+CREATE UNIQUE INDEX "ClientPaymentReceipt_tenantSlug_channelId_normalizedReference_key" ON "ClientPaymentReceipt"("tenantSlug", "channelId", "normalizedReference");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "FixedAsset_assetCode_key" ON "FixedAsset"("assetCode");
+
+-- CreateIndex
+CREATE INDEX "FixedAsset_tenantSlug_status_category_idx" ON "FixedAsset"("tenantSlug", "status", "category");
+
+-- CreateIndex
+CREATE INDEX "FixedAssetDepreciation_tenantSlug_periodCode_idx" ON "FixedAssetDepreciation"("tenantSlug", "periodCode");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "FixedAssetDepreciation_assetId_periodCode_key" ON "FixedAssetDepreciation"("assetId", "periodCode");
+
+`;

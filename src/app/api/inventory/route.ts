@@ -5,16 +5,23 @@ import {
   appendAuditLogTx,
   findHarvestCycle,
   getBootstrapState,
-  isHarvestLockedTx,
 } from "@/lib/serverBootstrap";
-import { authorizeApiAction, jsonError, lockedError } from "@/lib/apiHelpers";
+import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
+import {
+  authorizeApiAction,
+  isCommercialPeriodLockError,
+  jsonError,
+  periodLockedError,
+} from "@/lib/apiHelpers";
 import { validateHarvestStockAfterBatchUpdateTx } from "@/lib/harvestStockGuard";
 import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
 
 export const dynamic = "force-dynamic";
 
-export const GET = withTenantRoute(async function GET() {
+export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "inventory", action: "view" });
+    if (!auth.ok) return auth.response;
     const state = await getBootstrapState();
     return NextResponse.json({ inventoryBatches: state.inventoryBatches });
   } catch (error) {
@@ -46,9 +53,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     }
 
     const result = await prisma.$transaction(async (tx) => {
-      if (await isHarvestLockedTx(tx, projectId, harvestName)) {
-        return { locked: true as const };
-      }
+      await assertCommercialPostingDateOpenTx(tx, new Date());
 
       const cycle = await findHarvestCycle(tx, projectId, harvestName);
       const batch = await tx.harvestInventoryBatch.create({
@@ -73,15 +78,15 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
       await syncPublishedCatalogStockTx(tx).catch(() => null);
 
-      return { locked: false as const, batch };
+      return { batch };
     });
-
-    if (result.locked) return lockedError();
 
     const state = await getBootstrapState();
     return NextResponse.json({ createdId: result.batch.id, state }, { status: 201 });
   } catch (error) {
     console.error("POST /api/inventory error:", error);
+    const msg = error instanceof Error ? error.message : "تعذر تسجيل دفعة المخزون";
+    if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     return jsonError("تعذر تسجيل دفعة المخزون", 500);
   }
 });
@@ -101,19 +106,10 @@ async function handleInventoryUpdate(req: NextRequest) {
     const result = await prisma.$transaction(async (tx) => {
       const existing = await tx.harvestInventoryBatch.findUnique({ where: { id } });
       if (!existing) return { status: "NOT_FOUND" as const };
-
-      if (await isHarvestLockedTx(tx, existing.projectId, existing.harvestName)) {
-        return { status: "LOCKED" as const };
-      }
+      await assertCommercialPostingDateOpenTx(tx, existing.createdAt);
 
       const nextProjectId = body.projectId ? String(body.projectId).trim() : existing.projectId;
       const nextHarvestName = body.harvest ? String(body.harvest).trim() : existing.harvestName;
-      if (
-        (nextProjectId !== existing.projectId || nextHarvestName !== existing.harvestName) &&
-        (await isHarvestLockedTx(tx, nextProjectId, nextHarvestName))
-      ) {
-        return { status: "LOCKED" as const };
-      }
 
       const nextSubProjectId =
         body.subProjectId !== undefined
@@ -200,12 +196,12 @@ async function handleInventoryUpdate(req: NextRequest) {
     });
 
     if (result.status === "NOT_FOUND") return jsonError("دفعة المخزون غير موجودة", 404);
-    if (result.status === "LOCKED") return lockedError();
 
     const state = await getBootstrapState();
     return NextResponse.json({ batch: result.batch, state });
   } catch (error) {
     const msg = error instanceof Error ? error.message : "";
+    if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     if (msg.includes("NEGATIVE_STOCK_OVERRIDE_FORBIDDEN")) {
       return jsonError(msg, 403);
     }

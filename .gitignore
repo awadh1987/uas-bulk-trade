@@ -45,3 +45,8 @@ data/branding/
 data/control-panel/
 public/uploads/
 .env.production
+
+# Runtime user-home caches when HOME=/var/www/trading-ye
+.cache/
+.config/
+.npm/

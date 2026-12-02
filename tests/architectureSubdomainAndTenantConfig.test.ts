@@ -14,6 +14,7 @@ import {
   normalizeTenantId,
   resetTenantClientsForTests,
   resolveTenantDbFilePath,
+  resolveTenantSchemaName,
   runWithTenant,
   transliterateArabicToAscii,
   unregisterTenant,
@@ -27,7 +28,7 @@ import {
 import { POST as loginPOST } from "../src/app/api/auth/login/route";
 import { issueSessionToken } from "../src/lib/authSession";
 import { hashPassword } from "../src/lib/serverBootstrap";
-import { prisma } from "../src/lib/prisma";
+import { defaultPrisma, prisma } from "../src/lib/prisma";
 import {
   canonicalizeLicensePayload,
   validateLicenseStructure,
@@ -50,6 +51,16 @@ const TEST_SLUG_TENANT = `al-jabri-test-${Date.now().toString().slice(-6)}`;
 describe("Multi-Tenant Subdomain-on-Key, Slug Validation & Tenant Routing", () => {
   after(async () => {
     await resetTenantClientsForTests();
+    const normSlugTenant = normalizeTenantId(TEST_SLUG_TENANT);
+    const schemaName = resolveTenantSchemaName(normSlugTenant);
+    try {
+      await defaultPrisma.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE;`);
+    } catch {
+      // ignore if SQLite or absent
+    }
+    unregisterTenant(normSlugTenant);
+    await defaultPrisma.tenantRegistry.deleteMany({ where: { tenantId: normSlugTenant } }).catch(() => {});
+    await defaultPrisma.$disconnect().catch(() => {});
     const dbPath = resolveTenantDbFilePath(TEST_SLUG_TENANT);
     if (dbPath && fs.existsSync(dbPath)) {
       for (const f of [dbPath, `${dbPath}-shm`, `${dbPath}-wal`]) {
@@ -500,7 +511,7 @@ describe("Multi-Tenant Subdomain-on-Key, Slug Validation & Tenant Routing", () =
     }
   });
 
-  it("isolates tenant licenses under persistent data/licenses/<slug>/license.uas outside .next/standalone", async () => {
+  it("isolates tenant licenses under persistent data/licenses/<slug>/license.uas outside .next/standalone", async (t) => {
     // 1. Standalone cwd resolution must walk above .next/standalone
     const standaloneCwd = path.join(os.tmpdir(), "uas-qat", ".next", "standalone");
     const expectedRoot = path.join(os.tmpdir(), "uas-qat");
@@ -536,8 +547,42 @@ describe("Multi-Tenant Subdomain-on-Key, Slug Validation & Tenant Routing", () =
       });
 
       const rootLicPath = path.resolve(process.cwd(), "license.uas");
-      assert.ok(fs.existsSync(rootLicPath), "Repo root license.uas required for signed activation test");
-      const validSignedLic = JSON.parse(fs.readFileSync(rootLicPath, "utf8")) as UasSignedLicense;
+      let validSignedLic: UasSignedLicense;
+      if (fs.existsSync(rootLicPath)) {
+        validSignedLic = JSON.parse(fs.readFileSync(rootLicPath, "utf8")) as UasSignedLicense;
+      } else {
+        const ephemKeys = crypto.generateKeyPairSync("ed25519");
+        const origVerify = crypto.verify.bind(crypto);
+        t.mock.method(
+          crypto,
+          "verify",
+          (
+            algorithm: string | null | undefined,
+            data: NodeJS.ArrayBufferView,
+            _key: Parameters<typeof crypto.verify>[2],
+            signature: NodeJS.ArrayBufferView
+          ) => origVerify(algorithm, data, ephemKeys.publicKey, signature)
+        );
+        const testPayload = {
+          license_id: "UAS-2026-TEST-ISO",
+          customer_name: "وكالة الجابري لتجارة القات",
+          company_name: "وكالة الجابري لتجارة القات",
+          name_ar: "وكالة الجابري لتجارة القات",
+          name_en: "Al-Jabri",
+          hwid: "*",
+          allowed_modes: ["local" as const, "lan" as const, "cloud" as const],
+          max_branches: 3,
+          max_lan_seats: 10,
+          max_users: 7,
+          per_user_devices: { windows: 1, android: 1 },
+          issued_at: new Date(Date.now() - 60_000).toISOString(),
+          expires_at: new Date(Date.now() + 86400_000 * 30).toISOString(),
+        };
+        const signature = crypto
+          .sign(null, Buffer.from(canonicalizeLicensePayload(testPayload), "utf8"), ephemKeys.privateKey)
+          .toString("base64");
+        validSignedLic = { ...testPayload, signature };
+      }
       const validUasKey = `UASKEY-${Buffer.from(JSON.stringify(validSignedLic), "utf8").toString("base64")}`;
 
       await runWithTenant(aljabriId, async () => {

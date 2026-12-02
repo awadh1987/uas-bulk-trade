@@ -4,9 +4,16 @@ import {
   reverseJournalEntry,
   updateSaleTransactionAtomic,
 } from "@/lib/accounting/ledgerService";
-import { appendAuditLogTx, getBootstrapState, isHarvestLockedTx } from "@/lib/serverBootstrap";
-import { authorizeApiAction, jsonError, lockedError } from "@/lib/apiHelpers";
+import { appendAuditLogTx, getBootstrapState } from "@/lib/serverBootstrap";
+import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
+import {
+  authorizeApiAction,
+  isCommercialPeriodLockError,
+  jsonError,
+  periodLockedError,
+} from "@/lib/apiHelpers";
 import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
+import { dDiv, dSub, round4Decimal } from "@/lib/decimalMath";
 
 async function handleSaleByIdUpdate(
   req: NextRequest,
@@ -62,7 +69,7 @@ async function handleSaleByIdUpdate(
     return NextResponse.json({ sale: updated, state });
   } catch (error) {
     const msg = error instanceof Error ? error.message : "تعذر تعديل عملية البيع";
-    if (msg.includes("HARVEST_LOCKED")) return lockedError();
+    if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     if (msg.includes("NEGATIVE_STOCK_OVERRIDE_FORBIDDEN")) return jsonError(msg, 403);
     return jsonError(msg, msg.includes("NOT_FOUND") ? 404 : 400);
   }
@@ -104,9 +111,7 @@ export const DELETE = withTenantRoute(async function DELETE(
     const result = await prisma.$transaction(async (tx) => {
       const rec = await tx.saleTransaction.findUnique({ where: { id } });
       if (!rec) return { status: "NOT_FOUND" as const };
-      if (await isHarvestLockedTx(tx, rec.projectId, rec.harvestName)) {
-        return { status: "LOCKED" as const };
-      }
+      await assertCommercialPostingDateOpenTx(tx, rec.saleDate);
 
       const reversedJeIds = new Set<string>();
       const reverseIfPosted = async (journalEntryId: string, reason: string) => {
@@ -150,8 +155,8 @@ export const DELETE = withTenantRoute(async function DELETE(
           await tx.treasuryAccount.update({
             where: { id: tr.id },
             data: {
-              balance: Number(tr.balance) - instAmt / trRate,
-              balanceYER: Number(tr.balanceYER) - instAmt,
+              balance: round4Decimal(dSub(Number(tr.balance), dDiv(instAmt, trRate, 4), 4)),
+              balanceYER: round4Decimal(dSub(Number(tr.balanceYER), instAmt, 4)),
             },
           });
         }
@@ -159,7 +164,7 @@ export const DELETE = withTenantRoute(async function DELETE(
       }
 
       // 2. Reverse remaining direct cash receipt from treasury if collected at sale creation
-      const directCashPaid = Math.max(0, Number(rec.creditPaid) - installmentPaidTotal);
+      const directCashPaid = Math.max(0, dSub(Number(rec.creditPaid), installmentPaidTotal, 4));
       if (directCashPaid > 0.005) {
         const directTreasury = rec.treasuryAccountId
           ? await tx.treasuryAccount.findUnique({ where: { id: rec.treasuryAccountId } })
@@ -169,8 +174,10 @@ export const DELETE = withTenantRoute(async function DELETE(
           await tx.treasuryAccount.update({
             where: { id: directTreasury.id },
             data: {
-              balance: Number(directTreasury.balance) - directCashPaid / trRate,
-              balanceYER: Number(directTreasury.balanceYER) - directCashPaid,
+              balance: round4Decimal(
+                dSub(Number(directTreasury.balance), dDiv(directCashPaid, trRate, 4), 4)
+              ),
+              balanceYER: round4Decimal(dSub(Number(directTreasury.balanceYER), directCashPaid, 4)),
             },
           });
         }
@@ -200,13 +207,13 @@ export const DELETE = withTenantRoute(async function DELETE(
     });
 
     if (result.status === "NOT_FOUND") return jsonError("عملية البيع غير موجودة", 404);
-    if (result.status === "LOCKED") return lockedError();
 
     const state = await getBootstrapState();
     return NextResponse.json({ state });
   } catch (error) {
     console.error("DELETE /api/sales/[id] error:", error);
     const msg = error instanceof Error ? error.message : "تعذر عكس وحذف عملية البيع";
+    if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     return jsonError(msg, 400);
   }
 });

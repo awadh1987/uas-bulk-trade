@@ -7,13 +7,23 @@ import {
   reverseJournalEntry,
 } from "@/lib/accounting/ledgerService";
 import { parseAccountingSettings } from "@/lib/accountingSettings";
-import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
+import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
+import {
+  authorizeApiAction,
+  isCommercialPeriodLockError,
+  jsonError,
+  periodLockedError,
+} from "@/lib/apiHelpers";
 import { withIdempotency } from "@/lib/idempotencyGuard";
+import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 
 export const dynamic = "force-dynamic";
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "procurement", action: "view" });
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(req.url);
     const projectId = searchParams.get("projectId");
     const vendorId = searchParams.get("vendorId");
@@ -48,10 +58,10 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       const threeWayStatus = !b.purchaseOrder
         ? "DIRECT_BILL"
         : b.purchaseOrder.goodsReceipts.length === 0
-        ? "AWAITING_GRN"
-        : Math.abs(billTotal - (grnTotal ?? 0)) <= 0.01 && Math.abs((poTotal ?? 0) - billTotal) <= 0.01
-        ? "MATCHED"
-        : "VARIANCE_DETECTED";
+          ? "AWAITING_GRN"
+          : Math.abs(billTotal - (grnTotal ?? 0)) <= 0.01 && Math.abs((poTotal ?? 0) - billTotal) <= 0.01
+            ? "MATCHED"
+            : "VARIANCE_DETECTED";
 
       return {
         id: b.id,
@@ -137,6 +147,15 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         return jsonError("يرجى تحديد المورد والمشروع وإدخال مبلغ الفاتورة", 400);
       }
 
+      const overrideThreeWayMatch =
+        Boolean(body.overrideThreeWayMatch) &&
+        (actor.userRole === "SUPER_ADMIN" || actor.userRole === "CHIEF_ACCOUNTANT");
+      const allocations = Array.isArray(body.allocations)
+        ? (body.allocations as Array<Record<string, unknown>>)
+          .filter((a) => a.billId && Number(a.amount) > 0)
+          .map((a) => ({ billId: String(a.billId).trim(), amount: Number(a.amount) }))
+        : undefined;
+
       // Step 2.3: Configurable 3-Way Matching Enforcement (PO vs GRN vs Bill)
       if (purchaseOrderId && billType === "BILL") {
         const [po, settingsRow] = await Promise.all([
@@ -149,26 +168,27 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         if (!po) return jsonError("أمر الشراء المرتبط غير موجود", 404);
 
         const settings = parseAccountingSettings(settingsRow);
-        const canOverride =
-          Boolean(body.overrideThreeWayMatch) &&
-          (actor.userRole === "SUPER_ADMIN" || actor.userRole === "CHIEF_ACCOUNTANT");
+        const canOverride = overrideThreeWayMatch;
 
         if (settings.enforceThreeWayMatch && !canOverride) {
-          if (po.goodsReceipts.length === 0) {
+          const postedGrns = po.goodsReceipts.filter(
+            (g) => g.status === "grn_posted" || g.journalEntryId !== null || Number(g.receivedTotal) > 0
+          );
+          if (postedGrns.length === 0) {
             return jsonError(
               `THREE_WAY_MATCH_GRN_REQUIRED: لا يمكن اعتماد فاتورة لأمر الشراء (${po.poNumber}) قبل تسجيل سند استلام مخزني (GRN).`,
               400
             );
           }
           const poTotal = Number(po.grandTotal);
-          const grnTotal = po.goodsReceipts.reduce((s, g) => s + Number(g.receivedTotal), 0);
+          const grnTotal = postedGrns.reduce((s, g) => s + Number(g.receivedTotal), 0);
           const allowedTolerance = Math.max(
             settings.threeWayToleranceAmount,
             (poTotal * settings.threeWayTolerancePct) / 100
           );
           if (
-            Math.abs(totalAmount - grnTotal) > allowedTolerance ||
-            Math.abs(totalAmount - poTotal) > allowedTolerance
+            totalAmount - grnTotal > allowedTolerance ||
+            totalAmount - poTotal > allowedTolerance
           ) {
             return jsonError(
               `THREE_WAY_MATCH_VARIANCE_EXCEEDED: مبلغ الفاتورة (${totalAmount}) يتجاوز تفاوت المطابقة الثلاثية المسموح (${allowedTolerance.toFixed(2)}) مع أمر الشراء (${poTotal}) والاستلام (${grnTotal}).`,
@@ -186,6 +206,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         acquisitionCycleId,
         billType,
         originalBillId,
+        allocations,
+        overrideThreeWayMatch,
         items: parsedItems,
         totalAmount,
         currency,
@@ -201,6 +223,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         notes,
         costCenterId: body.costCenterId ? String(body.costCenterId) : null,
         createdById: actor.userId ?? undefined,
+        tenantSlug: getActiveTenantSlug(),
       });
 
       return NextResponse.json(
@@ -209,7 +232,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       );
     } catch (error) {
       const msg = error instanceof Error ? error.message : "تعذر إصدار فاتورة المورد";
-      return jsonError(msg, msg.includes("NOT_FOUND") ? 404 : 400);
+      if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
+      return jsonError(msg, msg.includes("NOT_FOUND") ? 404 : msg.includes("OVER_ALLOCATION") || msg.includes("ALLOCATION_EXCEEDS") ? 409 : 400);
     }
   });
 });
@@ -267,6 +291,10 @@ async function handleBillUpdate(req: NextRequest) {
       (nextDebitAccountId && nextDebitAccountId !== existing.debitAccountId);
 
     const updated = await prisma.$transaction(async (tx) => {
+      await assertCommercialPostingDateOpenTx(tx, existing.date);
+      if (dateChanged) {
+        await assertCommercialPostingDateOpenTx(tx, nextDate);
+      }
       let nextJournalEntryId = existing.journalEntryId;
 
       if (financialChanged && existing.journalEntryId) {
@@ -374,6 +402,7 @@ async function handleBillUpdate(req: NextRequest) {
     return NextResponse.json({ bill: updated });
   } catch (error) {
     const msg = error instanceof Error ? error.message : "تعذر تعديل فاتورة المورد";
+    if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     return jsonError(msg, msg.includes("NOT_FOUND") ? 404 : 400);
   }
 }
@@ -424,6 +453,7 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
     }
 
     await prisma.$transaction(async (tx) => {
+      await assertCommercialPostingDateOpenTx(tx, existing.date);
       if (existing.journalEntryId) {
         const existingJe = await tx.journalEntry.findUnique({
           where: { id: existing.journalEntryId },
@@ -476,6 +506,7 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
     });
   } catch (error) {
     const msg = error instanceof Error ? error.message : "تعذر إلغاء فاتورة المورد";
+    if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     return jsonError(msg, 400);
   }
 });

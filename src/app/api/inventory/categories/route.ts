@@ -18,9 +18,11 @@ export async function ensureDefaultCategoriesSeeded() {
   }
 }
 
-export const GET = withTenantRoute(async function GET() {
+export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
     await ensureSqliteDatabaseReady();
+    const auth = await authorizeApiAction({}, req, { moduleId: "inventory", action: "view" });
+    if (!auth.ok) return auth.response;
     await ensureDefaultCategoriesSeeded();
     const categories = await prisma.itemCategory.findMany({
       orderBy: [{ isCustom: "asc" }, { nameAr: "asc" }],

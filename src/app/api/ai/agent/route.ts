@@ -32,7 +32,10 @@ import { learnFromCopilotTurn } from "@/lib/ai/copilotLearner";
 
 export const dynamic = "force-dynamic";
 
-export const GET = withTenantRoute(async function GET() {
+export const GET = withTenantRoute(async function GET(req: NextRequest) {
+  const auth = await authorizeApiAction({}, req, { moduleId: "dashboard", action: "view" });
+  if (!auth.ok) return auth.response;
+
   const geminiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
   return NextResponse.json({
     success: true,

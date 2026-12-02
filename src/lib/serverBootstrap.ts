@@ -486,6 +486,32 @@ function mapSales(sales: SaleTransaction[]): UasSaleTransaction[] {
   }));
 }
 
+export async function getPublicBootstrapState(): Promise<UasBootstrapState> {
+  await ensureSqliteDatabaseReady();
+
+  const [enterpriseProfile, settingsRow, rates] = await Promise.all([
+    prisma.enterpriseProfile.findUnique({ where: { id: "default" } }),
+    prisma.systemSettings.findUnique({ where: { id: "default" } }),
+    prisma.currencyRate.findMany(),
+  ]);
+
+  return {
+    enterpriseProfile: mapEnterpriseProfile(enterpriseProfile),
+    settings: mapSettings(settingsRow),
+    exchangeRates: mapExchangeRates(rates),
+    treasuryAccounts: [],
+    installments: [],
+    inventoryBatches: [],
+    lockedPeriods: {},
+    auditLogs: [],
+    users: [],
+    projects: [],
+    expenses: [],
+    workers: [],
+    sales: [],
+  };
+}
+
 export async function getBootstrapState(): Promise<UasBootstrapState> {
   await ensureSqliteDatabaseReady();
 

@@ -19,6 +19,7 @@ import {
   resolveTenantBrandingDir,
 } from "../src/lib/brandingAssets";
 import { canonicalizeLicensePayload, type UasSignedLicense } from "../src/lib/licensing";
+import { issueSessionToken } from "../src/lib/authSession";
 import {
   ensureTenantRegistered,
   normalizeTenantId,
@@ -295,8 +296,8 @@ describe("Tenant Branding, Custom Favicon/Logo, Editable Tagline & English-Only 
     assert.equal(defaultFavRes.status, 200);
     assert.equal(defaultFavRes.headers.get("content-type"), "image/png");
 
-    // 2. Save custom SVG logo + custom tagline via PUT /api/system/branding
-    const updateRes = await brandingPUT(
+    // 1b. Unverified header-only x-uas-user-id: u1 (without signed session token) MUST be rejected with 401
+    const unverifiedRes = await brandingPUT(
       new NextRequest(`https://${testSlug}.qat.world/api/system/branding`, {
         method: "PUT",
         headers: {
@@ -304,6 +305,28 @@ describe("Tenant Branding, Custom Favicon/Logo, Editable Tagline & English-Only 
           "content-type": "application/json",
           "x-uas-user-id": "u1",
           "x-uas-role": "SUPER_ADMIN",
+        },
+        body: JSON.stringify({
+          taglineAr: "محاولة بدون توكن",
+        }),
+      })
+    );
+    assert.equal(unverifiedRes.status, 401);
+
+    const adminToken = issueSessionToken({
+      userId: "u1",
+      userRole: "SUPER_ADMIN",
+      tenantId: testTenantId,
+    });
+
+    // 2. Save custom SVG logo + custom tagline via PUT /api/system/branding
+    const updateRes = await brandingPUT(
+      new NextRequest(`https://${testSlug}.qat.world/api/system/branding`, {
+        method: "PUT",
+        headers: {
+          host: `${testSlug}.qat.world`,
+          "content-type": "application/json",
+          authorization: `Bearer ${adminToken}`,
         },
         body: JSON.stringify({
           enterpriseLogoCustomUrl: SAMPLE_SVG_DATA_URL,
@@ -362,8 +385,7 @@ describe("Tenant Branding, Custom Favicon/Logo, Editable Tagline & English-Only 
         headers: {
           host: `${testSlug}.qat.world`,
           "content-type": "application/json",
-          "x-uas-user-id": "u1",
-          "x-uas-role": "SUPER_ADMIN",
+          authorization: `Bearer ${adminToken}`,
         },
         body: JSON.stringify({
           faviconUrl: SAMPLE_PNG_DATA_URL,
@@ -389,8 +411,7 @@ describe("Tenant Branding, Custom Favicon/Logo, Editable Tagline & English-Only 
         method: "DELETE",
         headers: {
           host: `${testSlug}.qat.world`,
-          "x-uas-user-id": "u1",
-          "x-uas-role": "SUPER_ADMIN",
+          authorization: `Bearer ${adminToken}`,
         },
       })
     );

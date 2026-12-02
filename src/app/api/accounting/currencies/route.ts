@@ -41,9 +41,11 @@ async function ensureDefaultCurrenciesSeeded() {
   }
 }
 
-export const GET = withTenantRoute(async function GET() {
+export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
     await ensureSqliteDatabaseReady();
+    const auth = await authorizeApiAction({}, req, { action: "view" });
+    if (!auth.ok) return auth.response;
     await ensureDefaultCurrenciesSeeded();
 
     const currencies = await prisma.currency.findMany({
@@ -168,6 +170,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
   }
 });
 
-export async function PUT(req: NextRequest) {
+export const PUT = withTenantRoute(async function PUT(req: NextRequest) {
   return POST(req);
-}
+});

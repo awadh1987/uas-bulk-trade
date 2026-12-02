@@ -20,6 +20,8 @@ const config: CapacitorConfig = {
       "localhost",
       "qat.world",
       "*.qat.world",
+      "trading-ye.online",
+      "*.trading-ye.online",
     ],
   },
   android: {

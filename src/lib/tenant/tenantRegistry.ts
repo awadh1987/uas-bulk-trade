@@ -457,10 +457,12 @@ export function updateTenantMetadata(
       | "maxSeats"
       | "licenseId"
       | "allowedModes"
-      | "companyName"
+    | "companyName"
       | "nameAr"
       | "nameEn"
       | "isolationMode"
+      | "postgresDb"
+      | "schemaOrDb"
     >
   >
 ): TenantMetadata | null {
@@ -481,8 +483,17 @@ export function updateTenantMetadata(
     ...(patch.nameAr !== undefined ? { nameAr: patch.nameAr } : {}),
     ...(patch.nameEn !== undefined ? { nameEn: patch.nameEn } : {}),
     ...(patch.isolationMode !== undefined ? { isolationMode: patch.isolationMode } : {}),
+    ...(patch.schemaOrDb !== undefined ? { schemaOrDb: patch.schemaOrDb } : {}),
     updatedAt: new Date().toISOString(),
   };
+
+  if ("postgresDb" in patch) {
+    if (patch.postgresDb) {
+      updated.postgresDb = patch.postgresDb;
+    } else {
+      delete updated.postgresDb;
+    }
+  }
 
   indexTenantMetadata(updated);
   saveRegistryToDisk();
@@ -522,6 +533,17 @@ function isPostgresRuntimeUrl(): boolean {
     .replace(/^["']|["']$/g, "")
     .toLowerCase();
   return url.startsWith("postgresql://") || url.startsWith("postgres://");
+}
+
+function resolveTenantPgDbPrefix(): string {
+  const url = (process.env.DATABASE_URL || "")
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .toLowerCase();
+  if (/\/trading_ye_prod(?:\?|$)/.test(url)) {
+    return "trading_ye_";
+  }
+  return "uas_";
 }
 
 function resolveSchemaOrDbIdentifier(normId: string): string {
@@ -580,13 +602,14 @@ export function registerTenant(params: {
     existing?.isolationMode ||
     (isLegacySchemaTenant ? "SCHEMA" : "DEDICATED_DB");
 
+  const pgPrefix = resolveTenantPgDbPrefix();
   const resolvedPostgresDb =
-    normId === "default" || resolvedIsolationMode === "POOLED_RLS"
+    normId === "default" || resolvedIsolationMode === "POOLED_RLS" || resolvedIsolationMode === "SCHEMA"
       ? undefined
       : params.postgresDb ??
       existing?.postgresDb ??
       (isPostgresRuntimeUrl() && !isLegacySchemaTenant
-        ? `uas_${normId.replace(/^uas_/, "")}`
+        ? `${pgPrefix}${normId.replace(/^(?:uas_|trading_ye_)/, "")}`
         : undefined);
 
   const resolvedSqliteDbPath =

@@ -136,43 +136,406 @@ function loadMigrationFilesFromDisk(): MigrationFile[] {
   ];
 }
 
-function splitSqlStatements(rawSql: string): string[] {
+export function splitSqlStatements(rawSql: string): string[] {
   // Strip UTF-8 BOM if present
   const clean = rawSql.replace(/^\uFEFF/, "");
   const statements: string[] = [];
   let current = "";
   let inSingleQuote = false;
   let inDoubleQuote = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+  let dollarTag: string | null = null;
 
-  const lines = clean.split(/\r?\n/);
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!inSingleQuote && !inDoubleQuote && (trimmed.startsWith("--") || trimmed === "")) {
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    const next = i + 1 < clean.length ? clean[i + 1] : "";
+
+    if (inLineComment) {
+      current += ch;
+      if (ch === "\n") inLineComment = false;
       continue;
     }
 
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (ch === "'" && !inDoubleQuote) {
-        inSingleQuote = !inSingleQuote;
-        current += ch;
-      } else if (ch === '"' && !inSingleQuote) {
-        inDoubleQuote = !inDoubleQuote;
-        current += ch;
-      } else if (ch === ";" && !inSingleQuote && !inDoubleQuote) {
-        const stmt = current.trim();
-        if (stmt) statements.push(stmt);
-        current = "";
+    if (inBlockComment) {
+      current += ch;
+      if (ch === "*" && next === "/") {
+        current += "/";
+        i++;
+        inBlockComment = false;
+      }
+      continue;
+    }
+
+    if (dollarTag !== null) {
+      if (ch === "$" && clean.startsWith(dollarTag, i)) {
+        current += dollarTag;
+        i += dollarTag.length - 1;
+        dollarTag = null;
       } else {
         current += ch;
       }
+      continue;
     }
-    current += "\n";
+
+    if (inSingleQuote) {
+      current += ch;
+      if (ch === "'") {
+        if (next === "'") {
+          current += "'";
+          i++;
+        } else {
+          inSingleQuote = false;
+        }
+      }
+      continue;
+    }
+
+    if (inDoubleQuote) {
+      current += ch;
+      if (ch === '"') {
+        if (next === '"') {
+          current += '"';
+          i++;
+        } else {
+          inDoubleQuote = false;
+        }
+      }
+      continue;
+    }
+
+    if (ch === "-" && next === "-") {
+      inLineComment = true;
+      current += "--";
+      i++;
+      continue;
+    }
+
+    if (ch === "/" && next === "*") {
+      inBlockComment = true;
+      current += "/*";
+      i++;
+      continue;
+    }
+
+    if (ch === "$") {
+      const rest = clean.slice(i);
+      const tagMatch = rest.match(/^\$([A-Za-z_][A-Za-z0-9_]*)?\$/);
+      if (tagMatch) {
+        dollarTag = tagMatch[0];
+        current += dollarTag;
+        i += dollarTag.length - 1;
+        continue;
+      }
+    }
+
+    if (ch === "'") {
+      inSingleQuote = true;
+      current += ch;
+      continue;
+    }
+
+    if (ch === '"') {
+      inDoubleQuote = true;
+      current += ch;
+      continue;
+    }
+
+    if (ch === ";") {
+      const stmt = current.trim();
+      if (stmt) statements.push(stmt);
+      current = "";
+      continue;
+    }
+
+    current += ch;
   }
 
   const tail = current.trim();
   if (tail) statements.push(tail);
   return statements;
+}
+
+function stripLeadingSqlComments(stmt: string): string {
+  let s = stmt.trim();
+  for (; ;) {
+    if (s.startsWith("--")) {
+      const nl = s.indexOf("\n");
+      if (nl < 0) return "";
+      s = s.slice(nl + 1).trim();
+      continue;
+    }
+    if (s.startsWith("/*")) {
+      const end = s.indexOf("*/");
+      if (end < 0) return "";
+      s = s.slice(end + 2).trim();
+      continue;
+    }
+    break;
+  }
+  return s;
+}
+
+const SQLITE_RESERVED_BUILTIN_TYPES = new Set([
+  "TEXT",
+  "INTEGER",
+  "INT",
+  "BIGINT",
+  "SMALLINT",
+  "REAL",
+  "FLOAT",
+  "DOUBLE",
+  "DECIMAL",
+  "NUMERIC",
+  "BOOLEAN",
+  "DATETIME",
+  "DATE",
+  "TIME",
+  "BLOB",
+  "SERIAL",
+  "BIGSERIAL",
+  "SMALLSERIAL",
+]);
+
+function mapUnquotedSqlSegments(sql: string, transform: (unquoted: string) => string): string {
+  const parts: string[] = [];
+  let buf = "";
+  let inSingle = false;
+  let inDouble = false;
+
+  const flushUnquoted = () => {
+    if (buf) {
+      parts.push(transform(buf));
+      buf = "";
+    }
+  };
+
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i];
+    const next = i + 1 < sql.length ? sql[i + 1] : "";
+
+    if (!inDouble && ch === "'") {
+      if (!inSingle) {
+        flushUnquoted();
+        inSingle = true;
+        buf = "'";
+      } else {
+        buf += "'";
+        if (next === "'") {
+          buf += "'";
+          i++;
+        } else {
+          parts.push(buf);
+          buf = "";
+          inSingle = false;
+        }
+      }
+      continue;
+    }
+
+    if (!inSingle && ch === '"') {
+      if (!inDouble) {
+        flushUnquoted();
+        inDouble = true;
+        buf = '"';
+      } else {
+        buf += '"';
+        if (next === '"') {
+          buf += '"';
+          i++;
+        } else {
+          parts.push(buf);
+          buf = "";
+          inDouble = false;
+        }
+      }
+      continue;
+    }
+
+    buf += ch;
+  }
+
+  if (inSingle || inDouble) {
+    parts.push(buf);
+  } else {
+    flushUnquoted();
+  }
+  return parts.join("");
+}
+
+/**
+ * Splits PostgreSQL multi-clause `ALTER TABLE "T" ADD COLUMN ..., ADD COLUMN ..., ALTER COLUMN ...`
+ * statements into single-action `ALTER TABLE` statements so SQLite can apply each `ADD COLUMN`
+ * individually while PostgreSQL-only clauses (e.g., `ALTER COLUMN`) are dropped safely.
+ */
+export function expandAlterTableClausesForSqlite(rawStmt: string): string[] {
+  const s = stripLeadingSqlComments(rawStmt);
+  if (!s) return [];
+
+  const match = s.match(
+    /^(ALTER\s+TABLE)\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?((?:"[^"]+"\s*\.\s*|[A-Za-z_][A-Za-z0-9_]*\s*\.\s*)?(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_]*))\s+([\s\S]+)$/i
+  );
+  if (!match) return [s];
+
+  const prefix = `ALTER TABLE ${match[2].replace(/\s+/g, "")}`;
+  const actionsBody = match[3];
+  const clauses: string[] = [];
+  let current = "";
+  let parenDepth = 0;
+  let inSingle = false;
+  let inDouble = false;
+
+  for (let i = 0; i < actionsBody.length; i++) {
+    const ch = actionsBody[i];
+    const next = i + 1 < actionsBody.length ? actionsBody[i + 1] : "";
+
+    if (!inDouble && ch === "'") {
+      current += ch;
+      if (inSingle && next === "'") {
+        current += "'";
+        i++;
+      } else {
+        inSingle = !inSingle;
+      }
+      continue;
+    }
+    if (!inSingle && ch === '"') {
+      current += ch;
+      if (inDouble && next === '"') {
+        current += '"';
+        i++;
+      } else {
+        inDouble = !inDouble;
+      }
+      continue;
+    }
+    if (!inSingle && !inDouble) {
+      if (ch === "(") parenDepth++;
+      else if (ch === ")" && parenDepth > 0) parenDepth--;
+      else if (ch === "," && parenDepth === 0) {
+        const trimmed = current.trim();
+        if (trimmed) clauses.push(trimmed);
+        current = "";
+        continue;
+      }
+    }
+    current += ch;
+  }
+  const tail = current.trim();
+  if (tail) clauses.push(tail);
+
+  if (
+    clauses.length <= 1 ||
+    !clauses.every((c) => /^(?:ADD|DROP|ALTER|RENAME|OWNER|ENABLE|DISABLE|(?:NO\s+)?FORCE)\b/i.test(c))
+  ) {
+    return [s];
+  }
+
+  return clauses.map((c) => `${prefix} ${c.replace(/^ADD\s+(?:COLUMN\s+)?IF\s+NOT\s+EXISTS\s+/i, "ADD COLUMN ")}`);
+}
+
+/**
+ * Converts a single PostgreSQL DDL/DML statement into a SQLite-compatible statement,
+ * or returns `null` when the statement is PostgreSQL-only (SCHEMA, POLICY, RLS, GRANT,
+ * REVOKE, TYPE/ENUM, DO $$, CONSTRAINT-altering DDL, etc.).
+ */
+export function sanitizePostgresStatementForSqlite(rawStmt: string): string | null {
+  const s = stripLeadingSqlComments(rawStmt);
+  if (!s) return null;
+
+  // Skip PostgreSQL-only administrative, RLS, enum, function, trigger, and constraint statements
+  if (
+    /^(?:CREATE|ALTER|DROP)\s+SCHEMA\b/i.test(s) ||
+    /^(?:CREATE|ALTER|DROP)\s+POLICY\b/i.test(s) ||
+    /^(?:CREATE|ALTER|DROP)\s+TYPE\b/i.test(s) ||
+    /^(?:CREATE|DROP)\s+EXTENSION\b/i.test(s) ||
+    /^(?:CREATE|ALTER|DROP)\s+ROLE\b/i.test(s) ||
+    /^(?:CREATE(?:\s+OR\s+REPLACE)?|DROP)\s+FUNCTION\b/i.test(s) ||
+    /^(?:CREATE|DROP)\s+TRIGGER\b/i.test(s) ||
+    /^DO\s+\$/i.test(s) ||
+    /^(?:GRANT|REVOKE)\b/i.test(s) ||
+    /^COMMENT\s+ON\b/i.test(s) ||
+    /^SET\b/i.test(s) ||
+    /^SELECT\s+pg_catalog\.set_config\b/i.test(s) ||
+    /^ALTER\s+TABLE\b[\s\S]*\b(?:ENABLE|DISABLE|NO\s+FORCE|FORCE)\s+ROW\s+LEVEL\s+SECURITY\b/i.test(s) ||
+    /^ALTER\s+TABLE\b[\s\S]*\b(?:ADD|DROP)\s+CONSTRAINT\b/i.test(s) ||
+    /^ALTER\s+TABLE\b[\s\S]*\bALTER\s+COLUMN\b/i.test(s) ||
+    /^ALTER\s+TABLE\b[\s\S]*\bOWNER\s+TO\b/i.test(s)
+  ) {
+    return null;
+  }
+
+  let out = s
+    // Strip explicit public schema prefixes
+    .replace(/"public"\./g, "")
+    .replace(/\bpublic\.(?="[A-Za-z_])/g, "")
+    // SQLite ALTER TABLE ADD COLUMN does not accept IF NOT EXISTS
+    .replace(/^(ALTER\s+TABLE\s+\S+\s+ADD\s+(?:COLUMN\s+)?)IF\s+NOT\s+EXISTS\s+/i, "$1")
+    // Strip PostgreSQL type casts such as 'VIEWER'::"Role" or '{}'::jsonb
+    .replace(/::"[A-Za-z0-9_]+"/g, "")
+    .replace(/::[a-zA-Z0-9_]+(?:\[\])?/g, "")
+    // Convert quoted enum/custom type references on columns: "col" "Role" -> "col" TEXT
+    .replace(/("[^"]+"\s+)"([A-Za-z_][A-Za-z0-9_]*)"/g, (match, colPart: string, typeName: string) => {
+      return SQLITE_RESERVED_BUILTIN_TYPES.has(typeName.toUpperCase())
+        ? match
+        : `${colPart}TEXT`;
+    });
+
+  // Transform unquoted PostgreSQL DDL type keywords/clauses only (never mutate quoted column names like "timestamp")
+  out = mapUnquotedSqlSegments(out, (seg) =>
+    seg
+      .replace(/\bUSING\s+(?:BTREE|HASH|GIN|GIST|SPGIST|BRIN)\b/gi, "")
+      .replace(/\bTIMESTAMPTZ\b/gi, "DATETIME")
+      .replace(
+        /\bTIMESTAMP\b(?:\s*\(\s*\d+\s*\))?(?:\s+(?:WITH|WITHOUT)\s+TIME\s+ZONE)?/gi,
+        "DATETIME"
+      )
+      .replace(/\b(?:DECIMAL|NUMERIC)\b\s*\(\s*\d+\s*,\s*\d+\s*\)/gi, "DECIMAL")
+      .replace(/\bDOUBLE\s+PRECISION\b/gi, "REAL")
+      .replace(/\bFLOAT8\b/gi, "REAL")
+      .replace(/\bJSONB?\b/gi, "TEXT")
+      .replace(/\bBYTEA\b/gi, "BLOB")
+  );
+
+  // Handle SERIAL / BIGSERIAL primary keys in CREATE TABLE
+  if (/^CREATE\s+TABLE\b/i.test(out)) {
+    const serialCols: string[] = [];
+    out = out.replace(
+      /"([A-Za-z_][A-Za-z0-9_]*)"\s+(?:BIG|SMALL)?SERIAL\s+NOT\s+NULL/gi,
+      (_match, colName: string) => {
+        serialCols.push(colName);
+        return `"${colName}" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT`;
+      }
+    );
+
+    for (const colName of serialCols) {
+      const esc = colName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      out = out.replace(
+        new RegExp(
+          `,?\\s*(?:CONSTRAINT\\s+"[^"]+"\\s+)?PRIMARY\\s+KEY\\s*\\(\\s*"${esc}"\\s*\\)`,
+          "gi"
+        ),
+        ""
+      );
+    }
+
+    // Remove any trailing comma left directly before the closing parenthesis of CREATE TABLE
+    out = out.replace(/,(\s*\))$/m, "$1");
+  }
+
+  return makeStatementIdempotent(out);
+}
+
+export function prepareSqliteMigrationStatements(rawSql: string): string[] {
+  const rawStatements = splitSqlStatements(rawSql);
+  const prepared: string[] = [];
+  for (const raw of rawStatements) {
+    for (const expanded of expandAlterTableClausesForSqlite(raw)) {
+      const sanitized = sanitizePostgresStatementForSqlite(expanded);
+      if (sanitized) prepared.push(sanitized);
+    }
+  }
+  return prepared;
 }
 
 function makeStatementIdempotent(stmt: string): string {
@@ -211,11 +574,10 @@ async function applyMigrationsIfNeeded(missingCoreTables: boolean): Promise<void
       continue;
     }
 
-    const statements = splitSqlStatements(migration.sql);
+    const statements = prepareSqliteMigrationStatements(migration.sql);
     let appliedSteps = 0;
 
-    for (const rawStmt of statements) {
-      const idempotentStmt = makeStatementIdempotent(rawStmt);
+    for (const idempotentStmt of statements) {
       try {
         await prisma.$executeRawUnsafe(idempotentStmt);
         appliedSteps++;
@@ -513,8 +875,11 @@ async function ensureAdditiveColumns(client: {
     {
       table: "VendorBill",
       columns: [
+        { name: "tenantSlug", ddl: 'ALTER TABLE "VendorBill" ADD COLUMN "tenantSlug" TEXT NOT NULL DEFAULT \'default\'' },
         { name: "billType", ddl: 'ALTER TABLE "VendorBill" ADD COLUMN "billType" TEXT NOT NULL DEFAULT \'BILL\'' },
         { name: "originalBillId", ddl: 'ALTER TABLE "VendorBill" ADD COLUMN "originalBillId" TEXT' },
+        { name: "allocationsJson", ddl: 'ALTER TABLE "VendorBill" ADD COLUMN "allocationsJson" TEXT' },
+        { name: "unappliedAmount", ddl: 'ALTER TABLE "VendorBill" ADD COLUMN "unappliedAmount" REAL NOT NULL DEFAULT 0' },
         { name: "subTotal", ddl: 'ALTER TABLE "VendorBill" ADD COLUMN "subTotal" REAL NOT NULL DEFAULT 0' },
         { name: "taxAmount", ddl: 'ALTER TABLE "VendorBill" ADD COLUMN "taxAmount" REAL NOT NULL DEFAULT 0' },
         { name: "whtAmount", ddl: 'ALTER TABLE "VendorBill" ADD COLUMN "whtAmount" REAL NOT NULL DEFAULT 0' },
@@ -523,7 +888,9 @@ async function ensureAdditiveColumns(client: {
     {
       table: "PaymentVoucher",
       columns: [
+        { name: "tenantSlug", ddl: 'ALTER TABLE "PaymentVoucher" ADD COLUMN "tenantSlug" TEXT NOT NULL DEFAULT \'default\'' },
         { name: "allocationsJson", ddl: 'ALTER TABLE "PaymentVoucher" ADD COLUMN "allocationsJson" TEXT' },
+        { name: "unappliedAmount", ddl: 'ALTER TABLE "PaymentVoucher" ADD COLUMN "unappliedAmount" REAL NOT NULL DEFAULT 0' },
       ],
     },
     {
@@ -543,12 +910,16 @@ async function ensureAdditiveColumns(client: {
         { name: "whtAmount", ddl: 'ALTER TABLE "SalesInvoice" ADD COLUMN "whtAmount" REAL NOT NULL DEFAULT 0' },
         { name: "cogsJournalEntryId", ddl: 'ALTER TABLE "SalesInvoice" ADD COLUMN "cogsJournalEntryId" TEXT' },
         { name: "tenantSlug", ddl: 'ALTER TABLE "SalesInvoice" ADD COLUMN "tenantSlug" TEXT NOT NULL DEFAULT \'default\'' },
+        { name: "allocationsJson", ddl: 'ALTER TABLE "SalesInvoice" ADD COLUMN "allocationsJson" TEXT' },
+        { name: "unappliedAmount", ddl: 'ALTER TABLE "SalesInvoice" ADD COLUMN "unappliedAmount" REAL NOT NULL DEFAULT 0' },
       ],
     },
     {
       table: "ReceiptVoucher",
       columns: [
         { name: "allocationsJson", ddl: 'ALTER TABLE "ReceiptVoucher" ADD COLUMN "allocationsJson" TEXT' },
+        { name: "unappliedAmount", ddl: 'ALTER TABLE "ReceiptVoucher" ADD COLUMN "unappliedAmount" REAL NOT NULL DEFAULT 0' },
+        { name: "referenceNumber", ddl: 'ALTER TABLE "ReceiptVoucher" ADD COLUMN "referenceNumber" TEXT' },
         { name: "tenantSlug", ddl: 'ALTER TABLE "ReceiptVoucher" ADD COLUMN "tenantSlug" TEXT NOT NULL DEFAULT \'default\'' },
         { name: "linkedPaymentReceiptId", ddl: 'ALTER TABLE "ReceiptVoucher" ADD COLUMN "linkedPaymentReceiptId" TEXT' },
       ],
@@ -645,18 +1016,80 @@ async function ensureAdditiveColumns(client: {
       columns: [
         { name: "catalogBoardItemId", ddl: 'ALTER TABLE "ClientGoodsRequestLine" ADD COLUMN "catalogBoardItemId" TEXT' },
         { name: "saleMode", ddl: 'ALTER TABLE "ClientGoodsRequestLine" ADD COLUMN "saleMode" TEXT NOT NULL DEFAULT \'BULK\'' },
+        { name: "variantId", ddl: 'ALTER TABLE "ClientGoodsRequestLine" ADD COLUMN "variantId" TEXT' },
+        { name: "optionValuesJson", ddl: 'ALTER TABLE "ClientGoodsRequestLine" ADD COLUMN "optionValuesJson" TEXT NOT NULL DEFAULT \'{}\'' },
+        { name: "multiplierToBase", ddl: 'ALTER TABLE "ClientGoodsRequestLine" ADD COLUMN "multiplierToBase" DECIMAL NOT NULL DEFAULT 1' },
+        { name: "baseQty", ddl: 'ALTER TABLE "ClientGoodsRequestLine" ADD COLUMN "baseQty" DECIMAL NOT NULL DEFAULT 0' },
+        { name: "appliedOfferId", ddl: 'ALTER TABLE "ClientGoodsRequestLine" ADD COLUMN "appliedOfferId" TEXT' },
+        { name: "discountTotal", ddl: 'ALTER TABLE "ClientGoodsRequestLine" ADD COLUMN "discountTotal" DECIMAL NOT NULL DEFAULT 0' },
+        { name: "bonusQty", ddl: 'ALTER TABLE "ClientGoodsRequestLine" ADD COLUMN "bonusQty" DECIMAL NOT NULL DEFAULT 0' },
+        { name: "deliveredQty", ddl: 'ALTER TABLE "ClientGoodsRequestLine" ADD COLUMN "deliveredQty" DECIMAL' },
+      ],
+    },
+    {
+      table: "ClientGoodsRequest",
+      columns: [
+        { name: "fulfillmentPreference", ddl: 'ALTER TABLE "ClientGoodsRequest" ADD COLUMN "fulfillmentPreference" TEXT NOT NULL DEFAULT \'branch_pickup\'' },
+        { name: "requestedDeliveryDate", ddl: 'ALTER TABLE "ClientGoodsRequest" ADD COLUMN "requestedDeliveryDate" TEXT' },
+        { name: "deliveryAddress", ddl: 'ALTER TABLE "ClientGoodsRequest" ADD COLUMN "deliveryAddress" TEXT' },
+        { name: "lifecycleStatus", ddl: 'ALTER TABLE "ClientGoodsRequest" ADD COLUMN "lifecycleStatus" TEXT NOT NULL DEFAULT \'submitted\'' },
+        { name: "submittedAt", ddl: 'ALTER TABLE "ClientGoodsRequest" ADD COLUMN "submittedAt" DATETIME' },
+        { name: "dispatchedAt", ddl: 'ALTER TABLE "ClientGoodsRequest" ADD COLUMN "dispatchedAt" DATETIME' },
+        { name: "deliveredAt", ddl: 'ALTER TABLE "ClientGoodsRequest" ADD COLUMN "deliveredAt" DATETIME' },
+        { name: "podConfirmedAt", ddl: 'ALTER TABLE "ClientGoodsRequest" ADD COLUMN "podConfirmedAt" DATETIME' },
+        { name: "podConfirmedByName", ddl: 'ALTER TABLE "ClientGoodsRequest" ADD COLUMN "podConfirmedByName" TEXT' },
+        { name: "podOutcome", ddl: 'ALTER TABLE "ClientGoodsRequest" ADD COLUMN "podOutcome" TEXT' },
+        { name: "podNotes", ddl: 'ALTER TABLE "ClientGoodsRequest" ADD COLUMN "podNotes" TEXT' },
       ],
     },
     {
       table: "InventoryItem",
       columns: [
-        { name: "sectorType", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "sectorType" TEXT NOT NULL DEFAULT \'HARVEST\'' },
+        { name: "tenantSlug", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "tenantSlug" TEXT NOT NULL DEFAULT \'default\'' },
+        { name: "brand", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "brand" TEXT' },
+        { name: "subCategory", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "subCategory" TEXT' },
+        { name: "tagsJson", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "tagsJson" TEXT NOT NULL DEFAULT \'[]\'' },
+        { name: "substituteItemIdsJson", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "substituteItemIdsJson" TEXT NOT NULL DEFAULT \'[]\'' },
+        { name: "sectorType", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "sectorType" TEXT NOT NULL DEFAULT \'COMMERCIAL\'' },
         { name: "producerCompany", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "producerCompany" TEXT' },
         { name: "countryOfOrigin", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "countryOfOrigin" TEXT' },
         { name: "productionDate", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "productionDate" TEXT' },
         { name: "expiryDate", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "expiryDate" TEXT' },
+        { name: "trackBatchOrLot", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "trackBatchOrLot" BOOLEAN NOT NULL DEFAULT false' },
+        { name: "trackExpiry", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "trackExpiry" BOOLEAN NOT NULL DEFAULT false' },
+        { name: "status", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "status" TEXT NOT NULL DEFAULT \'ACTIVE\'' },
+        { name: "minOrderQty", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "minOrderQty" DECIMAL NOT NULL DEFAULT 1' },
+        { name: "stepQty", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "stepQty" DECIMAL NOT NULL DEFAULT 1' },
+        { name: "allowBulk", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "allowBulk" BOOLEAN NOT NULL DEFAULT true' },
+        { name: "allowPartial", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "allowPartial" BOOLEAN NOT NULL DEFAULT true' },
         { name: "dispatchCost", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "dispatchCost" DECIMAL NOT NULL DEFAULT 0' },
         { name: "taxRate", ddl: 'ALTER TABLE "InventoryItem" ADD COLUMN "taxRate" DECIMAL NOT NULL DEFAULT 0' },
+      ],
+    },
+    {
+      table: "ItemUnitConversion",
+      columns: [
+        { name: "unitCode", ddl: 'ALTER TABLE "ItemUnitConversion" ADD COLUMN "unitCode" TEXT' },
+        { name: "unitName", ddl: 'ALTER TABLE "ItemUnitConversion" ADD COLUMN "unitName" TEXT' },
+        { name: "multiplierToBase", ddl: 'ALTER TABLE "ItemUnitConversion" ADD COLUMN "multiplierToBase" DECIMAL NOT NULL DEFAULT 1' },
+        { name: "allowBulk", ddl: 'ALTER TABLE "ItemUnitConversion" ADD COLUMN "allowBulk" BOOLEAN NOT NULL DEFAULT true' },
+        { name: "allowPartial", ddl: 'ALTER TABLE "ItemUnitConversion" ADD COLUMN "allowPartial" BOOLEAN NOT NULL DEFAULT false' },
+        { name: "bulkUnitPrice", ddl: 'ALTER TABLE "ItemUnitConversion" ADD COLUMN "bulkUnitPrice" DECIMAL' },
+        { name: "partialUnitPrice", ddl: 'ALTER TABLE "ItemUnitConversion" ADD COLUMN "partialUnitPrice" DECIMAL' },
+        { name: "minOrderQty", ddl: 'ALTER TABLE "ItemUnitConversion" ADD COLUMN "minOrderQty" DECIMAL NOT NULL DEFAULT 1' },
+        { name: "stepQty", ddl: 'ALTER TABLE "ItemUnitConversion" ADD COLUMN "stepQty" DECIMAL NOT NULL DEFAULT 1' },
+        { name: "sortOrder", ddl: 'ALTER TABLE "ItemUnitConversion" ADD COLUMN "sortOrder" INTEGER NOT NULL DEFAULT 0' },
+        { name: "isActive", ddl: 'ALTER TABLE "ItemUnitConversion" ADD COLUMN "isActive" BOOLEAN NOT NULL DEFAULT true' },
+      ],
+    },
+    {
+      table: "StockBalance",
+      columns: [
+        { name: "tenantSlug", ddl: 'ALTER TABLE "StockBalance" ADD COLUMN "tenantSlug" TEXT NOT NULL DEFAULT \'default\'' },
+        { name: "onHandBaseQty", ddl: 'ALTER TABLE "StockBalance" ADD COLUMN "onHandBaseQty" DECIMAL NOT NULL DEFAULT 0' },
+        { name: "reservedBaseQty", ddl: 'ALTER TABLE "StockBalance" ADD COLUMN "reservedBaseQty" DECIMAL NOT NULL DEFAULT 0' },
+        { name: "outboundStagedBaseQty", ddl: 'ALTER TABLE "StockBalance" ADD COLUMN "outboundStagedBaseQty" DECIMAL NOT NULL DEFAULT 0' },
+        { name: "availableBaseQty", ddl: 'ALTER TABLE "StockBalance" ADD COLUMN "availableBaseQty" DECIMAL NOT NULL DEFAULT 0' },
       ],
     },
     {
@@ -704,6 +1137,63 @@ async function ensureAdditiveColumns(client: {
       table: "ClientGoodsRequest",
       columns: [
         { name: "returnEditPermissionsJson", ddl: 'ALTER TABLE "ClientGoodsRequest" ADD COLUMN "returnEditPermissionsJson" TEXT NOT NULL DEFAULT \'{}\'' },
+      ],
+    },
+    {
+      table: "Vendor",
+      columns: [
+        { name: "tenantSlug", ddl: 'ALTER TABLE "Vendor" ADD COLUMN "tenantSlug" TEXT NOT NULL DEFAULT \'default\'' },
+      ],
+    },
+    {
+      table: "PurchaseOrder",
+      columns: [
+        { name: "tenantSlug", ddl: 'ALTER TABLE "PurchaseOrder" ADD COLUMN "tenantSlug" TEXT NOT NULL DEFAULT \'default\'' },
+        { name: "workflowStatus", ddl: 'ALTER TABLE "PurchaseOrder" ADD COLUMN "workflowStatus" TEXT NOT NULL DEFAULT \'po_draft\'' },
+        { name: "warehouseId", ddl: 'ALTER TABLE "PurchaseOrder" ADD COLUMN "warehouseId" TEXT' },
+        { name: "expectedDate", ddl: 'ALTER TABLE "PurchaseOrder" ADD COLUMN "expectedDate" TEXT' },
+        { name: "sentAt", ddl: 'ALTER TABLE "PurchaseOrder" ADD COLUMN "sentAt" DATETIME' },
+      ],
+    },
+    {
+      table: "PurchaseOrderItem",
+      columns: [
+        { name: "itemId", ddl: 'ALTER TABLE "PurchaseOrderItem" ADD COLUMN "itemId" TEXT' },
+        { name: "variantId", ddl: 'ALTER TABLE "PurchaseOrderItem" ADD COLUMN "variantId" TEXT' },
+        { name: "unitCode", ddl: 'ALTER TABLE "PurchaseOrderItem" ADD COLUMN "unitCode" TEXT' },
+        { name: "multiplierToBase", ddl: 'ALTER TABLE "PurchaseOrderItem" ADD COLUMN "multiplierToBase" DECIMAL NOT NULL DEFAULT 1' },
+        { name: "orderedBaseQty", ddl: 'ALTER TABLE "PurchaseOrderItem" ADD COLUMN "orderedBaseQty" DECIMAL NOT NULL DEFAULT 0' },
+        { name: "receivedBaseQty", ddl: 'ALTER TABLE "PurchaseOrderItem" ADD COLUMN "receivedBaseQty" DECIMAL NOT NULL DEFAULT 0' },
+      ],
+    },
+    {
+      table: "GoodsReceipt",
+      columns: [
+        { name: "tenantSlug", ddl: 'ALTER TABLE "GoodsReceipt" ADD COLUMN "tenantSlug" TEXT NOT NULL DEFAULT \'default\'' },
+        { name: "status", ddl: 'ALTER TABLE "GoodsReceipt" ADD COLUMN "status" TEXT NOT NULL DEFAULT \'grn_posted\'' },
+        { name: "qualityStatus", ddl: 'ALTER TABLE "GoodsReceipt" ADD COLUMN "qualityStatus" TEXT NOT NULL DEFAULT \'PASSED\'' },
+        { name: "receivedById", ddl: 'ALTER TABLE "GoodsReceipt" ADD COLUMN "receivedById" TEXT' },
+        { name: "receivedByName", ddl: 'ALTER TABLE "GoodsReceipt" ADD COLUMN "receivedByName" TEXT' },
+        { name: "postedAt", ddl: 'ALTER TABLE "GoodsReceipt" ADD COLUMN "postedAt" DATETIME' },
+      ],
+    },
+    {
+      table: "ClientReturnRequest",
+      columns: [
+        { name: "qcStatus", ddl: 'ALTER TABLE "ClientReturnRequest" ADD COLUMN "qcStatus" TEXT NOT NULL DEFAULT \'PENDING_QC\'' },
+        { name: "warehouseId", ddl: 'ALTER TABLE "ClientReturnRequest" ADD COLUMN "warehouseId" TEXT' },
+        { name: "restockBaseQty", ddl: 'ALTER TABLE "ClientReturnRequest" ADD COLUMN "restockBaseQty" DECIMAL NOT NULL DEFAULT 0' },
+        { name: "scrapBaseQty", ddl: 'ALTER TABLE "ClientReturnRequest" ADD COLUMN "scrapBaseQty" DECIMAL NOT NULL DEFAULT 0' },
+        { name: "qcNotes", ddl: 'ALTER TABLE "ClientReturnRequest" ADD COLUMN "qcNotes" TEXT' },
+        { name: "inspectedByName", ddl: 'ALTER TABLE "ClientReturnRequest" ADD COLUMN "inspectedByName" TEXT' },
+        { name: "inspectedAt", ddl: 'ALTER TABLE "ClientReturnRequest" ADD COLUMN "inspectedAt" DATETIME' },
+        { name: "approvedAmount", ddl: 'ALTER TABLE "ClientReturnRequest" ADD COLUMN "approvedAmount" DECIMAL NOT NULL DEFAULT 0' },
+        { name: "settlementStatus", ddl: 'ALTER TABLE "ClientReturnRequest" ADD COLUMN "settlementStatus" TEXT NOT NULL DEFAULT \'PENDING\'' },
+        { name: "creditNoteInvoiceId", ddl: 'ALTER TABLE "ClientReturnRequest" ADD COLUMN "creditNoteInvoiceId" TEXT' },
+        { name: "refundJournalEntryId", ddl: 'ALTER TABLE "ClientReturnRequest" ADD COLUMN "refundJournalEntryId" TEXT' },
+        { name: "restockJournalEntryId", ddl: 'ALTER TABLE "ClientReturnRequest" ADD COLUMN "restockJournalEntryId" TEXT' },
+        { name: "treasuryAccountId", ddl: 'ALTER TABLE "ClientReturnRequest" ADD COLUMN "treasuryAccountId" TEXT' },
+        { name: "replacementRequestId", ddl: 'ALTER TABLE "ClientReturnRequest" ADD COLUMN "replacementRequestId" TEXT' },
       ],
     },
   ];
@@ -1176,6 +1666,277 @@ async function ensureAdditiveColumns(client: {
     `CREATE INDEX IF NOT EXISTS "ClientPaymentReceipt_tenantSlug_clientAccountId_createdAt_idx" ON "ClientPaymentReceipt"("tenantSlug", "clientAccountId", "createdAt")`,
     `CREATE INDEX IF NOT EXISTS "ClientPaymentReceipt_tenantSlug_status_createdAt_idx" ON "ClientPaymentReceipt"("tenantSlug", "status", "createdAt")`,
     `CREATE INDEX IF NOT EXISTS "ClientPaymentReceipt_customerId_status_idx" ON "ClientPaymentReceipt"("customerId", "status")`,
+    `CREATE TABLE IF NOT EXISTS "ItemOptionGroup" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+      "itemId" TEXT NOT NULL,
+      "code" TEXT NOT NULL,
+      "nameAr" TEXT NOT NULL,
+      "nameEn" TEXT,
+      "isCustom" BOOLEAN NOT NULL DEFAULT false,
+      "sortOrder" INTEGER NOT NULL DEFAULT 0,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "ItemOptionGroup_itemId_fkey" FOREIGN KEY ("itemId") REFERENCES "InventoryItem" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    )`,
+    `CREATE INDEX IF NOT EXISTS "ItemOptionGroup_itemId_sortOrder_idx" ON "ItemOptionGroup"("itemId", "sortOrder")`,
+    `CREATE TABLE IF NOT EXISTS "ItemOptionValue" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "groupId" TEXT NOT NULL,
+      "valueCode" TEXT NOT NULL,
+      "labelAr" TEXT NOT NULL,
+      "labelEn" TEXT,
+      "isCustom" BOOLEAN NOT NULL DEFAULT false,
+      "priceDelta" DECIMAL NOT NULL DEFAULT 0,
+      "sortOrder" INTEGER NOT NULL DEFAULT 0,
+      CONSTRAINT "ItemOptionValue_groupId_fkey" FOREIGN KEY ("groupId") REFERENCES "ItemOptionGroup" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    )`,
+    `CREATE INDEX IF NOT EXISTS "ItemOptionValue_groupId_sortOrder_idx" ON "ItemOptionValue"("groupId", "sortOrder")`,
+    `CREATE TABLE IF NOT EXISTS "ItemVariant" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+      "itemId" TEXT NOT NULL,
+      "sku" TEXT NOT NULL,
+      "barcode" TEXT,
+      "titleAr" TEXT NOT NULL,
+      "titleEn" TEXT,
+      "optionValuesJson" TEXT NOT NULL DEFAULT '{}',
+      "unitCode" TEXT,
+      "multiplierToBase" DECIMAL NOT NULL DEFAULT 1,
+      "allowBulk" BOOLEAN NOT NULL DEFAULT true,
+      "allowPartial" BOOLEAN NOT NULL DEFAULT true,
+      "bulkPriceOverride" DECIMAL,
+      "partialPriceOverride" DECIMAL,
+      "purchaseCostOverride" DECIMAL,
+      "minOrderQty" DECIMAL NOT NULL DEFAULT 1,
+      "stepQty" DECIMAL NOT NULL DEFAULT 1,
+      "isActive" BOOLEAN NOT NULL DEFAULT true,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "ItemVariant_itemId_fkey" FOREIGN KEY ("itemId") REFERENCES "InventoryItem" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "ItemVariant_tenantSlug_sku_key" ON "ItemVariant"("tenantSlug", "sku")`,
+    `CREATE INDEX IF NOT EXISTS "ItemVariant_itemId_isActive_idx" ON "ItemVariant"("itemId", "isActive")`,
+    `CREATE TABLE IF NOT EXISTS "VariantStockBalance" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+      "itemId" TEXT NOT NULL,
+      "variantId" TEXT NOT NULL,
+      "warehouseId" TEXT NOT NULL,
+      "onHandBaseQty" DECIMAL NOT NULL DEFAULT 0,
+      "reservedBaseQty" DECIMAL NOT NULL DEFAULT 0,
+      "outboundStagedBaseQty" DECIMAL NOT NULL DEFAULT 0,
+      "availableBaseQty" DECIMAL NOT NULL DEFAULT 0,
+      "avgUnitCostBase" DECIMAL NOT NULL DEFAULT 0,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "VariantStockBalance_itemId_fkey" FOREIGN KEY ("itemId") REFERENCES "InventoryItem" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT "VariantStockBalance_variantId_fkey" FOREIGN KEY ("variantId") REFERENCES "ItemVariant" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT "VariantStockBalance_warehouseId_fkey" FOREIGN KEY ("warehouseId") REFERENCES "Warehouse" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "VariantStockBalance_variantId_warehouseId_key" ON "VariantStockBalance"("variantId", "warehouseId")`,
+    `CREATE INDEX IF NOT EXISTS "VariantStockBalance_tenantSlug_itemId_warehouseId_idx" ON "VariantStockBalance"("tenantSlug", "itemId", "warehouseId")`,
+    `CREATE TABLE IF NOT EXISTS "ItemSpecialOffer" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+      "itemId" TEXT NOT NULL,
+      "variantId" TEXT,
+      "titleAr" TEXT NOT NULL,
+      "titleEn" TEXT,
+      "offerType" TEXT NOT NULL DEFAULT 'PERCENTAGE',
+      "saleModeTarget" TEXT NOT NULL DEFAULT 'BOTH',
+      "clientTier" TEXT,
+      "discountPct" DECIMAL NOT NULL DEFAULT 0,
+      "discountAmount" DECIMAL NOT NULL DEFAULT 0,
+      "specialUnitPrice" DECIMAL,
+      "minQty" DECIMAL NOT NULL DEFAULT 1,
+      "unitCode" TEXT,
+      "buyQty" DECIMAL,
+      "bonusQty" DECIMAL,
+      "bonusUnitCode" TEXT,
+      "slabRulesJson" TEXT NOT NULL DEFAULT '[]',
+      "startsAt" DATETIME,
+      "endsAt" DATETIME,
+      "badgeLabelAr" TEXT,
+      "isActive" BOOLEAN NOT NULL DEFAULT true,
+      "createdById" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "ItemSpecialOffer_itemId_fkey" FOREIGN KEY ("itemId") REFERENCES "InventoryItem" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    )`,
+    `CREATE INDEX IF NOT EXISTS "ItemSpecialOffer_tenantSlug_itemId_isActive_idx" ON "ItemSpecialOffer"("tenantSlug", "itemId", "isActive")`,
+    `CREATE TABLE IF NOT EXISTS "CatalogImportBatch" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+      "batchNumber" TEXT NOT NULL,
+      "idempotencyKey" TEXT,
+      "fileName" TEXT NOT NULL,
+      "fileFormat" TEXT NOT NULL DEFAULT 'XLSX',
+      "mode" TEXT NOT NULL DEFAULT 'DRY_RUN',
+      "status" TEXT NOT NULL DEFAULT 'VALIDATED',
+      "totalRows" INTEGER NOT NULL DEFAULT 0,
+      "validRows" INTEGER NOT NULL DEFAULT 0,
+      "invalidRows" INTEGER NOT NULL DEFAULT 0,
+      "committedItems" INTEGER NOT NULL DEFAULT 0,
+      "columnMappingJson" TEXT NOT NULL DEFAULT '{}',
+      "errorsJson" TEXT NOT NULL DEFAULT '[]',
+      "summaryJson" TEXT NOT NULL DEFAULT '{}',
+      "createdById" TEXT,
+      "createdByName" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "CatalogImportBatch_batchNumber_key" ON "CatalogImportBatch"("batchNumber")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "CatalogImportBatch_idempotencyKey_key" ON "CatalogImportBatch"("idempotencyKey")`,
+    `CREATE INDEX IF NOT EXISTS "CatalogImportBatch_tenantSlug_createdAt_idx" ON "CatalogImportBatch"("tenantSlug", "createdAt")`,
+    `CREATE TABLE IF NOT EXISTS "ClientPortalThreadMessage" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+      "clientAccountId" TEXT NOT NULL,
+      "requestId" TEXT,
+      "returnRequestId" TEXT,
+      "contextType" TEXT NOT NULL DEFAULT 'ORDER',
+      "senderType" TEXT NOT NULL DEFAULT 'CLIENT',
+      "senderId" TEXT,
+      "senderName" TEXT NOT NULL,
+      "messageType" TEXT NOT NULL DEFAULT 'TEXT',
+      "body" TEXT NOT NULL,
+      "attachmentsJson" TEXT NOT NULL DEFAULT '[]',
+      "offerJson" TEXT,
+      "offerStatus" TEXT,
+      "offerRespondedAt" DATETIME,
+      "readByClientAt" DATETIME,
+      "readByStaffAt" DATETIME,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE INDEX IF NOT EXISTS "ClientPortalThreadMessage_tenantSlug_clientAccountId_create_idx" ON "ClientPortalThreadMessage"("tenantSlug", "clientAccountId", "createdAt")`,
+    `CREATE INDEX IF NOT EXISTS "ClientPortalThreadMessage_tenantSlug_requestId_createdAt_idx" ON "ClientPortalThreadMessage"("tenantSlug", "requestId", "createdAt")`,
+    `CREATE INDEX IF NOT EXISTS "ClientPortalThreadMessage_tenantSlug_returnRequestId_create_idx" ON "ClientPortalThreadMessage"("tenantSlug", "returnRequestId", "createdAt")`,
+    `CREATE TABLE IF NOT EXISTS "ClientReturnRequest" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+      "returnNumber" TEXT NOT NULL,
+      "clientAccountId" TEXT NOT NULL,
+      "customerId" TEXT,
+      "requestId" TEXT NOT NULL,
+      "requestKind" TEXT NOT NULL DEFAULT 'RETURN',
+      "status" TEXT NOT NULL DEFAULT 'SUBMITTED',
+      "settlementPreference" TEXT NOT NULL DEFAULT 'billing_deduction',
+      "reasonCode" TEXT NOT NULL DEFAULT 'OTHER',
+      "reasonNote" TEXT,
+      "linesJson" TEXT NOT NULL DEFAULT '[]',
+      "totalRequested" DECIMAL NOT NULL DEFAULT 0,
+      "currency" TEXT NOT NULL DEFAULT 'YER',
+      "attachmentsJson" TEXT NOT NULL DEFAULT '[]',
+      "staffNotes" TEXT,
+      "reviewedByName" TEXT,
+      "reviewedAt" DATETIME,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "ClientReturnRequest_returnNumber_key" ON "ClientReturnRequest"("returnNumber")`,
+    `CREATE INDEX IF NOT EXISTS "ClientReturnRequest_tenantSlug_clientAccountId_createdAt_idx" ON "ClientReturnRequest"("tenantSlug", "clientAccountId", "createdAt")`,
+    `CREATE INDEX IF NOT EXISTS "ClientReturnRequest_tenantSlug_requestId_idx" ON "ClientReturnRequest"("tenantSlug", "requestId")`,
+    `CREATE INDEX IF NOT EXISTS "ClientReturnRequest_tenantSlug_status_createdAt_idx" ON "ClientReturnRequest"("tenantSlug", "status", "createdAt")`,
+    `CREATE TABLE IF NOT EXISTS "CommercialOutboundOrder" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+      "outboundNumber" TEXT NOT NULL,
+      "requestId" TEXT NOT NULL,
+      "warehouseId" TEXT NOT NULL,
+      "status" TEXT NOT NULL DEFAULT 'pending_pick',
+      "hasUnitSplit" BOOLEAN NOT NULL DEFAULT false,
+      "hasShortPick" BOOLEAN NOT NULL DEFAULT false,
+      "shortPickReason" TEXT,
+      "splitNotesJson" TEXT NOT NULL DEFAULT '[]',
+      "linesJson" TEXT NOT NULL DEFAULT '[]',
+      "dispatchTripId" TEXT,
+      "pickedByName" TEXT,
+      "pickedAt" DATETIME,
+      "packedByName" TEXT,
+      "stagedAt" DATETIME,
+      "notes" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "CommercialOutboundOrder_outboundNumber_key" ON "CommercialOutboundOrder"("outboundNumber")`,
+    `CREATE INDEX IF NOT EXISTS "CommercialOutboundOrder_tenantSlug_status_createdAt_idx" ON "CommercialOutboundOrder"("tenantSlug", "status", "createdAt")`,
+    `CREATE INDEX IF NOT EXISTS "CommercialOutboundOrder_tenantSlug_requestId_idx" ON "CommercialOutboundOrder"("tenantSlug", "requestId")`,
+    `CREATE INDEX IF NOT EXISTS "CommercialOutboundOrder_dispatchTripId_idx" ON "CommercialOutboundOrder"("dispatchTripId")`,
+    `CREATE TABLE IF NOT EXISTS "CommercialDispatchTrip" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+      "tripNumber" TEXT NOT NULL,
+      "manifestNumber" TEXT NOT NULL,
+      "warehouseId" TEXT,
+      "status" TEXT NOT NULL DEFAULT 'trip_planned',
+      "driverName" TEXT NOT NULL,
+      "driverPhone" TEXT,
+      "vehicleInfo" TEXT NOT NULL,
+      "plateNumber" TEXT,
+      "routeNotes" TEXT,
+      "outboundOrderIdsJson" TEXT NOT NULL DEFAULT '[]',
+      "manifestJson" TEXT NOT NULL DEFAULT '{}',
+      "podSummaryJson" TEXT NOT NULL DEFAULT '{}',
+      "plannedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "departedAt" DATETIME,
+      "completedAt" DATETIME,
+      "createdById" TEXT,
+      "createdByName" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "CommercialDispatchTrip_tripNumber_key" ON "CommercialDispatchTrip"("tripNumber")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "CommercialDispatchTrip_manifestNumber_key" ON "CommercialDispatchTrip"("manifestNumber")`,
+    `CREATE INDEX IF NOT EXISTS "CommercialDispatchTrip_tenantSlug_status_createdAt_idx" ON "CommercialDispatchTrip"("tenantSlug", "status", "createdAt")`,
+    `CREATE TABLE IF NOT EXISTS "FixedAsset" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+      "assetCode" TEXT NOT NULL,
+      "nameAr" TEXT NOT NULL,
+      "nameEn" TEXT NOT NULL DEFAULT '',
+      "category" TEXT NOT NULL DEFAULT 'EQUIPMENT',
+      "acquisitionDate" DATETIME NOT NULL,
+      "inServiceDate" DATETIME NOT NULL,
+      "acquisitionCost" DECIMAL NOT NULL,
+      "salvageValue" DECIMAL NOT NULL DEFAULT 0,
+      "usefulLifeMonths" INTEGER NOT NULL DEFAULT 60,
+      "depreciationMethod" TEXT NOT NULL DEFAULT 'STRAIGHT_LINE',
+      "accumulatedDepreciation" DECIMAL NOT NULL DEFAULT 0,
+      "netBookValue" DECIMAL NOT NULL,
+      "status" TEXT NOT NULL DEFAULT 'ACTIVE',
+      "assetAccountCode" TEXT NOT NULL DEFAULT '121201',
+      "accumDeprAccountCode" TEXT NOT NULL DEFAULT '122101',
+      "deprExpenseAccountCode" TEXT NOT NULL DEFAULT '533101',
+      "costCenterId" TEXT,
+      "projectId" TEXT,
+      "vendorId" TEXT,
+      "treasuryId" TEXT,
+      "acquisitionJournalEntryId" TEXT,
+      "disposedAt" DATETIME,
+      "disposalProceeds" DECIMAL,
+      "disposalJournalEntryId" TEXT,
+      "notes" TEXT,
+      "createdById" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "FixedAsset_assetCode_key" ON "FixedAsset"("assetCode")`,
+    `CREATE INDEX IF NOT EXISTS "FixedAsset_tenantSlug_status_category_idx" ON "FixedAsset"("tenantSlug", "status", "category")`,
+    `CREATE TABLE IF NOT EXISTS "FixedAssetDepreciation" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+      "assetId" TEXT NOT NULL,
+      "periodCode" TEXT NOT NULL,
+      "depreciationDate" DATETIME NOT NULL,
+      "amount" DECIMAL NOT NULL,
+      "accumulatedAfter" DECIMAL NOT NULL,
+      "netBookValueAfter" DECIMAL NOT NULL,
+      "journalEntryId" TEXT,
+      "status" TEXT NOT NULL DEFAULT 'POSTED',
+      "createdById" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "FixedAssetDepreciation_assetId_fkey" FOREIGN KEY ("assetId") REFERENCES "FixedAsset" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "FixedAssetDepreciation_assetId_periodCode_key" ON "FixedAssetDepreciation"("assetId", "periodCode")`,
+    `CREATE INDEX IF NOT EXISTS "FixedAssetDepreciation_tenantSlug_periodCode_idx" ON "FixedAssetDepreciation"("tenantSlug", "periodCode")`,
   ];
 
   for (const ddl of additiveTables) {
@@ -1224,8 +1985,16 @@ async function ensureAdditiveColumns(client: {
     `CREATE INDEX IF NOT EXISTS "SalesInvoice_tenantSlug_status_idx" ON "SalesInvoice"("tenantSlug", "status")`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "ReceiptVoucher_linkedPaymentReceiptId_key" ON "ReceiptVoucher"("linkedPaymentReceiptId")`,
     `CREATE INDEX IF NOT EXISTS "ReceiptVoucher_tenantSlug_customerId_createdAt_idx" ON "ReceiptVoucher"("tenantSlug", "customerId", "createdAt")`,
+    `CREATE INDEX IF NOT EXISTS "ReceiptVoucher_tenantSlug_referenceNumber_idx" ON "ReceiptVoucher"("tenantSlug", "referenceNumber")`,
+    `CREATE INDEX IF NOT EXISTS "VendorBill_tenantSlug_vendorId_date_idx" ON "VendorBill"("tenantSlug", "vendorId", "date")`,
+    `CREATE INDEX IF NOT EXISTS "PaymentVoucher_tenantSlug_vendorId_date_idx" ON "PaymentVoucher"("tenantSlug", "vendorId", "date")`,
     `CREATE INDEX IF NOT EXISTS "ClientGoodsRequest_tenantSlug_clientAccountId_createdAt_idx" ON "ClientGoodsRequest"("tenantSlug", "clientAccountId", "createdAt")`,
     `CREATE INDEX IF NOT EXISTS "ClientGoodsRequest_tenantSlug_status_createdAt_idx" ON "ClientGoodsRequest"("tenantSlug", "status", "createdAt")`,
+    `UPDATE "StockBalance" SET "onHandBaseQty" = "qtyOnHandBase", "availableBaseQty" = "qtyOnHandBase" - "reservedBaseQty" - "outboundStagedBaseQty" WHERE "onHandBaseQty" = 0 AND "qtyOnHandBase" <> 0`,
+    `UPDATE "ItemUnitConversion" SET "multiplierToBase" = "factorToBase", "bulkUnitPrice" = COALESCE("bulkUnitPrice", "sellPrice") WHERE "multiplierToBase" = 1 AND "factorToBase" <> 1`,
+    `CREATE INDEX IF NOT EXISTS "InventoryItem_tenantSlug_sectorType_isActive_idx" ON "InventoryItem"("tenantSlug", "sectorType", "isActive")`,
+    `CREATE INDEX IF NOT EXISTS "InventoryItem_tenantSlug_status_idx" ON "InventoryItem"("tenantSlug", "status")`,
+    `CREATE INDEX IF NOT EXISTS "StockBalance_tenantSlug_itemId_warehouseId_idx" ON "StockBalance"("tenantSlug", "itemId", "warehouseId")`,
   ];
   for (const sql of postColumnSql) {
     try {
@@ -1326,6 +2095,99 @@ export async function ensureSqliteDatabaseReady(): Promise<void> {
   }
 
   await globalForSqliteInit.__uasSqliteInitPromise;
+}
+
+/**
+ * Standalone SQLite file bootstrapper using Node's built-in `node:sqlite` (`DatabaseSync`).
+ * Applies sanitized Prisma migrations (including PostgreSQL baseline DDL stripped cleanly for SQLite)
+ * without requiring `@prisma/client` to be generated for SQLite.
+ */
+export async function bootstrapSqliteFileFromMigrations(
+  dbFilePath: string,
+  extraSql?: string
+): Promise<{
+  tableNames: string[];
+  appliedMigrations: number;
+  appliedStatements: number;
+}> {
+  const absPath = path.resolve(/*turbopackIgnore: true*/ dbFilePath);
+  fs.mkdirSync(/*turbopackIgnore: true*/ path.dirname(absPath), { recursive: true });
+
+  type SqliteStatement = {
+    all: (...params: unknown[]) => Array<Record<string, unknown>>;
+    run: (...params: unknown[]) => unknown;
+  };
+  type SqliteDb = {
+    exec: (sql: string) => void;
+    prepare: (sql: string) => SqliteStatement;
+    close: () => void;
+  };
+  const dynamicImport = Function("specifier", "return import(specifier)") as (
+    s: string
+  ) => Promise<{ DatabaseSync: new (path: string) => SqliteDb }>;
+  const { DatabaseSync } = await dynamicImport("node:sqlite");
+
+  const db = new DatabaseSync(absPath);
+  try {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS "_prisma_migrations" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "checksum" TEXT NOT NULL,
+        "finished_at" DATETIME,
+        "migration_name" TEXT NOT NULL,
+        "logs" TEXT,
+        "rolled_back_at" DATETIME,
+        "started_at" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "applied_steps_count" INTEGER NOT NULL DEFAULT 0
+      );
+    `);
+
+    const migrations = loadMigrationFilesFromDisk();
+    if (extraSql?.trim()) {
+      migrations.push({ name: "99999999999999_extra_ddl", sql: extraSql });
+    }
+
+    let appliedMigrations = 0;
+    let appliedStatements = 0;
+    const insertMig = db.prepare(
+      `INSERT OR IGNORE INTO "_prisma_migrations" ("id", "checksum", "finished_at", "migration_name", "logs", "started_at", "applied_steps_count") VALUES (?, ?, ?, ?, NULL, ?, ?)`
+    );
+
+    for (const mig of migrations) {
+      const statements = prepareSqliteMigrationStatements(mig.sql);
+      let stepCount = 0;
+      for (const stmt of statements) {
+        try {
+          db.exec(stmt);
+          stepCount++;
+          appliedStatements++;
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (msg.includes("already exists") || msg.includes("duplicate column name")) {
+            stepCount++;
+            appliedStatements++;
+            continue;
+          }
+          throw err;
+        }
+      }
+      const checksum = crypto.createHash("sha256").update(mig.sql, "utf8").digest("hex");
+      const nowIso = new Date().toISOString();
+      insertMig.run(crypto.randomUUID(), checksum, nowIso, mig.name, nowIso, stepCount);
+      appliedMigrations++;
+    }
+
+    const rows = db
+      .prepare(`SELECT name FROM sqlite_master WHERE type='table' ORDER BY name ASC`)
+      .all();
+    return {
+      tableNames: rows.map((r) => String(r.name || "")),
+      appliedMigrations,
+      appliedStatements,
+    };
+  } finally {
+    db.close();
+  }
 }
 
 export function resetSqliteBootstrapCacheForTests(): void {

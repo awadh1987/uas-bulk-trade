@@ -12,6 +12,8 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
+import { withTenantRoute } from "@/lib/prisma";
+import { authorizeApiAction } from "@/lib/apiHelpers";
 import {
   splitTextForSequentialSpeech,
   type CopilotDialectMode,
@@ -188,7 +190,7 @@ export async function synthesizeGeminiSpeechAudio(params: {
   return { ok: false, reason: lastError };
 }
 
-export async function POST(req: NextRequest) {
+export const POST = withTenantRoute(async function POST(req: NextRequest) {
   try {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const rawSource = String(body.visibleReply ?? body.text ?? "").trim();
@@ -204,6 +206,17 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+
+    if (!process.env.GEMINI_API_KEY?.trim()) {
+      return NextResponse.json(
+        { fallback: true, reason: "GEMINI_API_KEY_UNCONFIGURED" },
+        { status: 503 }
+      );
+    }
+
+    const auth = await authorizeApiAction(body, req, { moduleId: "dashboard", action: "view" });
+    if (!auth.ok) return auth.response;
+
     const dialect = body.dialect === "msa" ? "msa" : "yemeni";
     const voiceName = typeof body.voiceName === "string" ? body.voiceName : undefined;
 
@@ -234,4 +247,4 @@ export async function POST(req: NextRequest) {
     const msg = err instanceof Error ? err.message : "TTS failed";
     return NextResponse.json({ fallback: true, reason: msg }, { status: 503 });
   }
-}
+});

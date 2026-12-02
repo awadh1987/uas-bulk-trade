@@ -7,13 +7,21 @@ import {
   type AttachmentInput,
   type JournalLineInput,
 } from "@/lib/accounting/ledgerService";
-import { authorizeApiAction, jsonError, lockedError } from "@/lib/apiHelpers";
+import {
+  authorizeApiAction,
+  isCommercialPeriodLockError,
+  jsonError,
+  periodLockedError,
+} from "@/lib/apiHelpers";
 import { withIdempotency } from "@/lib/idempotencyGuard";
 
 export const dynamic = "force-dynamic";
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "accounting", action: "view" });
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(req.url);
     const projectId = searchParams.get("projectId");
     const subProjectId = searchParams.get("subProjectId");
@@ -177,6 +185,15 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         return jsonError("يرجى إدخال البيان المحاسبي للقيد", 400);
       }
 
+      const rawEntryType = String(body.entryType || "NORMAL").trim().toUpperCase();
+      const entryType =
+        rawEntryType === "ADJUSTMENT" || rawEntryType === "OPENING" ? rawEntryType : "NORMAL";
+      const wantsSoftOverride = Boolean(body.allowLockedAdjustment);
+      const canOverrideSoft = actor.userRole === "SUPER_ADMIN" || actor.userRole === "CHIEF_ACCOUNTANT";
+      if (wantsSoftOverride && !canOverrideSoft) {
+        return jsonError("SOFT_CLOSE_OVERRIDE_FORBIDDEN: يتطلب ترحيل قيود التسوية في الفترة المقفلة صلاحية رئيس حسابات أو مدير نظام.", 403);
+      }
+
       const entry = await postJournalEntry({
         date,
         reference,
@@ -187,6 +204,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         costCenterId: body.costCenterId ? String(body.costCenterId) : null,
         createdById: actor.userId ?? undefined,
         sourceType: "MANUAL",
+        entryType,
+        allowLockedAdjustment: (wantsSoftOverride || entryType === "ADJUSTMENT") && canOverrideSoft,
         status: "POSTED",
         lines,
         attachments,
@@ -195,7 +214,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       return NextResponse.json({ entry }, { status: 201 });
     } catch (error) {
       const msg = error instanceof Error ? error.message : "تعذر ترحيل القيد المحاسبي";
-      if (msg.includes("HARVEST_LOCKED")) return lockedError();
+      if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
       const status = msg.includes("UNBALANCED") || msg.includes("NON_POSTING") ? 400 : 500;
       return jsonError(msg, status);
     }
@@ -247,7 +266,7 @@ async function handleJournalUpdate(req: NextRequest) {
     return NextResponse.json({ entry });
   } catch (error) {
     const msg = error instanceof Error ? error.message : "تعذر تعديل القيد المحاسبي";
-    if (msg.includes("HARVEST_LOCKED")) return lockedError();
+    if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     const status = msg.includes("NOT_FOUND") ? 404 : 400;
     return jsonError(msg, status);
   }

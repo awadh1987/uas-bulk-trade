@@ -21,8 +21,11 @@ const ORDINAL_HARVESTS = [
   "القطفة الخامسة",
 ];
 
-export const GET = withTenantRoute(async function GET() {
+export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { action: "view" });
+    if (!auth.ok) return auth.response;
+
     const [projects, reports] = await Promise.all([
       prisma.project.findMany({
         orderBy: { code: "asc" },

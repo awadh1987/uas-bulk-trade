@@ -145,7 +145,7 @@ export async function withIdempotency(
       status: entry.status,
       headers: {
         ...entry.headers,
-        "X-Idempotency-Hit": "false",
+        "X-Idempotency-Hit": entry.headers["X-Idempotency-Hit"] || "false",
         "X-Idempotency-Key": key,
       },
     });

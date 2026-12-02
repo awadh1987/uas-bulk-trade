@@ -4,8 +4,15 @@ import {
   reverseJournalEntry,
   updateOperatingExpenseAtomic,
 } from "@/lib/accounting/ledgerService";
-import { appendAuditLogTx, getBootstrapState, isHarvestLockedTx } from "@/lib/serverBootstrap";
-import { authorizeApiAction, jsonError, lockedError } from "@/lib/apiHelpers";
+import { appendAuditLogTx, getBootstrapState } from "@/lib/serverBootstrap";
+import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
+import {
+  authorizeApiAction,
+  isCommercialPeriodLockError,
+  jsonError,
+  periodLockedError,
+} from "@/lib/apiHelpers";
+import { dAdd, dDiv, round4Decimal } from "@/lib/decimalMath";
 
 async function handleExpenseByIdUpdate(
   req: NextRequest,
@@ -58,7 +65,7 @@ async function handleExpenseByIdUpdate(
     return NextResponse.json({ expense: updated, state });
   } catch (error) {
     const msg = error instanceof Error ? error.message : "تعذر تعديل المصروف التشغيلي";
-    if (msg.includes("HARVEST_LOCKED")) return lockedError();
+    if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     return jsonError(msg, msg.includes("NOT_FOUND") ? 404 : 400);
   }
 }
@@ -99,9 +106,7 @@ export const DELETE = withTenantRoute(async function DELETE(
     const result = await prisma.$transaction(async (tx) => {
       const rec = await tx.operatingExpense.findUnique({ where: { id } });
       if (!rec) return { status: "NOT_FOUND" as const };
-      if (await isHarvestLockedTx(tx, rec.projectId, rec.harvestName)) {
-        return { status: "LOCKED" as const };
-      }
+      await assertCommercialPostingDateOpenTx(tx, rec.expenseDate);
 
       const reversedJeIds = new Set<string>();
       const reverseAndRestoreTreasury = async (journalEntryId: string, reason: string) => {
@@ -122,11 +127,16 @@ export const DELETE = withTenantRoute(async function DELETE(
                 const trRateRow =
                   trCur === "YER" ? null : await tx.currencyRate.findUnique({ where: { currencyCode: trCur } });
                 const trRate = trCur === "YER" ? 1 : Number(trRateRow?.rateToYER) || (trCur === "SAR" ? 425 : 1620);
+                const lineCur = (line.currencyCode || line.currency || "YER").toUpperCase();
+                const exactForeign =
+                  lineCur === trCur && Number(line.foreignCredit || line.credit || 0) > 0
+                    ? Number(line.foreignCredit || line.credit)
+                    : dDiv(crBase, trRate, 4);
                 await tx.treasuryAccount.update({
                   where: { id: tr.id },
                   data: {
-                    balance: Number(tr.balance) + crBase / trRate,
-                    balanceYER: Number(tr.balanceYER) + crBase,
+                    balance: round4Decimal(dAdd(Number(tr.balance), exactForeign, 4)),
+                    balanceYER: round4Decimal(dAdd(Number(tr.balanceYER), crBase, 4)),
                   },
                 });
               }
@@ -164,13 +174,13 @@ export const DELETE = withTenantRoute(async function DELETE(
     });
 
     if (result.status === "NOT_FOUND") return jsonError("المصروف غير موجود", 404);
-    if (result.status === "LOCKED") return lockedError();
 
     const state = await getBootstrapState();
     return NextResponse.json({ state });
   } catch (error) {
     console.error("DELETE /api/expenses/[id] error:", error);
     const msg = error instanceof Error ? error.message : "تعذر عكس وحذف المصروف";
+    if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     return jsonError(msg, 400);
   }
 });

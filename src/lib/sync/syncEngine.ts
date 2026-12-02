@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import { assertNotInLockedPeriod } from "@/lib/accountingSettings";
 import { computeOperatingExpenseTotal, computeSaleTotals, computeWorkerWageTotals } from "@/lib/formulas";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
@@ -228,7 +229,7 @@ async function detectConflictForMutation(
   const entityId = String(mutation.entityId || mutation.payload?.id || "").trim();
   const txDate = String(mutation.txDate || mutation.payload?.date || "").trim();
 
-  // 1. Period lock date check
+  // 1. Commercial period lock date, AccountingPeriod, and FiscalYear lock checks
   if (txDate && periodLockDate) {
     const lockRes = assertNotInLockedPeriod(txDate, periodLockDate);
     if (!lockRes.ok) {
@@ -237,6 +238,45 @@ async function detectConflictForMutation(
         reason: lockRes.error,
         serverSnapshot: { periodLockDate, txDate },
       };
+    }
+  }
+  if (txDate) {
+    const parsedTxDate = new Date(txDate.length <= 10 ? `${txDate}T12:00:00.000Z` : txDate);
+    if (!Number.isNaN(parsedTxDate.getTime())) {
+      const closedFy = await tx.fiscalYear.findFirst({
+        where: {
+          startDate: { lte: parsedTxDate },
+          endDate: { gte: parsedTxDate },
+          status: { in: ["CLOSED", "CLOSING_IN_PROGRESS"] },
+        },
+        select: { code: true, status: true },
+      });
+      if (closedFy) {
+        return {
+          conflict: true,
+          reason: `🔒 السنة المالية (${closedFy.code}) مقفلة نهائياً على الخادم / Fiscal year ${closedFy.code} is ${closedFy.status}.`,
+          serverSnapshot: { fiscalYearCode: closedFy.code, status: closedFy.status, txDate },
+        };
+      }
+
+      const monthCode = `${parsedTxDate.getUTCFullYear()}-${String(parsedTxDate.getUTCMonth() + 1).padStart(2, "0")}`;
+      const lockedPeriod = await tx.accountingPeriod.findFirst({
+        where: {
+          OR: [
+            { code: monthCode },
+            { startDate: { lte: parsedTxDate }, endDate: { gte: parsedTxDate } },
+          ],
+          status: { in: ["SOFT_CLOSED", "HARD_CLOSED"] },
+        },
+        select: { code: true, status: true },
+      });
+      if (lockedPeriod) {
+        return {
+          conflict: true,
+          reason: `🔒 الفترة المحاسبية (${lockedPeriod.code}) مقفلة (${lockedPeriod.status}) على الخادم / Accounting period ${lockedPeriod.code} is ${lockedPeriod.status}.`,
+          serverSnapshot: { periodCode: lockedPeriod.code, status: lockedPeriod.status, txDate },
+        };
+      }
     }
   }
 
@@ -329,6 +369,78 @@ async function detectConflictForMutation(
           },
         };
       }
+    } else if (entityType === "InventoryItem" && mutation.operation.toUpperCase() !== "CREATE") {
+      const activeTenantSlug = getActiveTenantSlug();
+      const existing = await tx.inventoryItem.findUnique({ where: { id: entityId } });
+      if (existing) {
+        if (existing.tenantSlug !== activeTenantSlug) {
+          return {
+            conflict: true,
+            reason: "رفض عزل المنشآت: الصنف لا ينتمي للمنشأة النشطة / Cross-tenant InventoryItem sync rejected.",
+            serverSnapshot: { id: existing.id },
+          };
+        }
+        if (mutation.baseUpdatedAt && existing.updatedAt.toISOString() !== mutation.baseUpdatedAt) {
+          return {
+            conflict: true,
+            reason: "تعديل متزامن على بطاقة الصنف في لوحة التحكم / Concurrent InventoryItem edit detected.",
+            serverSnapshot: {
+              id: existing.id,
+              sku: existing.sku,
+              wholesalePrice: Number(existing.wholesalePrice),
+              retailPrice: Number(existing.retailPrice),
+              minStockAlert: Number(existing.minStockAlert),
+              status: existing.status,
+              updatedAt: existing.updatedAt.toISOString(),
+            },
+          };
+        }
+      }
+    } else if (entityType === "ClientReturnRequest") {
+      const activeTenantSlug = getActiveTenantSlug();
+      const existing = await tx.clientReturnRequest.findUnique({ where: { id: entityId } });
+      if (existing) {
+        if (existing.tenantSlug !== activeTenantSlug) {
+          return {
+            conflict: true,
+            reason: "رفض عزل المنشآت: طلب المرتجع لا ينتمي للمنشأة النشطة / Cross-tenant ClientReturnRequest sync rejected.",
+            serverSnapshot: { id: existing.id },
+          };
+        }
+        if (
+          ["APPROVED", "COMPLETED", "REJECTED", "CANCELLED"].includes(existing.status) ||
+          existing.settlementStatus !== "PENDING"
+        ) {
+          return {
+            conflict: true,
+            reason: `طلب المرتجع (${existing.returnNumber}) تمت معالجته على الخادم (${existing.status}) / Return request already processed on server.`,
+            serverSnapshot: {
+              id: existing.id,
+              returnNumber: existing.returnNumber,
+              status: existing.status,
+              settlementStatus: existing.settlementStatus,
+              updatedAt: existing.updatedAt.toISOString(),
+            },
+          };
+        }
+        if (
+          mutation.operation.toUpperCase() !== "CREATE" &&
+          mutation.baseUpdatedAt &&
+          existing.updatedAt.toISOString() !== mutation.baseUpdatedAt
+        ) {
+          return {
+            conflict: true,
+            reason: `تعديل متزامن على طلب المرتجع (${existing.returnNumber}) / Concurrent ClientReturnRequest edit detected.`,
+            serverSnapshot: {
+              id: existing.id,
+              returnNumber: existing.returnNumber,
+              status: existing.status,
+              settlementStatus: existing.settlementStatus,
+              updatedAt: existing.updatedAt.toISOString(),
+            },
+          };
+        }
+      }
     } else if (mutation.operation.toUpperCase() !== "CREATE") {
       // Check SyncChangeLog for newer edits to the same entity after clientCursor
       const newerChange = await tx.syncChangeLog.findFirst({
@@ -365,6 +477,168 @@ async function applySafeEntityMutation(
   const op = mutation.operation.toUpperCase();
   const payload = mutation.payload || {};
   const providedId = String(mutation.entityId || payload.id || "").trim();
+  const activeTenantSlug = getActiveTenantSlug();
+
+  if (entityType === "InventoryItem" && op === "UPDATE" && providedId) {
+    const existing = await tx.inventoryItem.findFirst({
+      where: { id: providedId, tenantSlug: activeTenantSlug },
+    });
+    if (existing) {
+      const updateData: Prisma.InventoryItemUpdateInput = {};
+      if (payload.wholesalePrice !== undefined && Number.isFinite(Number(payload.wholesalePrice))) {
+        updateData.wholesalePrice = Number(payload.wholesalePrice);
+      }
+      if (payload.retailPrice !== undefined && Number.isFinite(Number(payload.retailPrice))) {
+        updateData.retailPrice = Number(payload.retailPrice);
+      }
+      if (payload.minSellPrice !== undefined && Number.isFinite(Number(payload.minSellPrice))) {
+        updateData.minSellPrice = Number(payload.minSellPrice);
+      }
+      if (payload.minStockAlert !== undefined && Number.isFinite(Number(payload.minStockAlert))) {
+        updateData.minStockAlert = Number(payload.minStockAlert);
+      }
+      if (payload.maxStockLevel !== undefined && Number.isFinite(Number(payload.maxStockLevel))) {
+        updateData.maxStockLevel = Number(payload.maxStockLevel);
+      }
+      if (typeof payload.status === "string" && payload.status.trim()) {
+        updateData.status = payload.status.trim();
+      }
+      if (typeof payload.allowBulk === "boolean") {
+        updateData.allowBulk = payload.allowBulk;
+      }
+      if (typeof payload.allowPartial === "boolean") {
+        updateData.allowPartial = payload.allowPartial;
+      }
+      if (payload.minOrderQty !== undefined && Number.isFinite(Number(payload.minOrderQty))) {
+        updateData.minOrderQty = Number(payload.minOrderQty);
+      }
+      if (payload.stepQty !== undefined && Number.isFinite(Number(payload.stepQty))) {
+        updateData.stepQty = Number(payload.stepQty);
+      }
+      await tx.inventoryItem.update({
+        where: { id: existing.id },
+        data: updateData,
+      });
+      return existing.id;
+    }
+  }
+
+  if (entityType === "ClientPortalThreadMessage" && (op === "CREATE" || op === "UPDATE")) {
+    const existing = providedId
+      ? await tx.clientPortalThreadMessage.findUnique({ where: { id: providedId } })
+      : null;
+    if (existing && existing.tenantSlug === activeTenantSlug) {
+      return existing.id;
+    }
+    const clientAccountId = String(payload.clientAccountId || "").trim();
+    const bodyText = String(payload.body || "").trim();
+    if (clientAccountId && bodyText) {
+      const account = await tx.clientPortalAccount.findFirst({
+        where: { id: clientAccountId, tenantSlug: activeTenantSlug },
+        select: { id: true },
+      });
+      if (account) {
+        const created = await tx.clientPortalThreadMessage.create({
+          data: {
+            ...(providedId ? { id: providedId } : {}),
+            tenantSlug: activeTenantSlug,
+            clientAccountId: account.id,
+            requestId: payload.requestId ? String(payload.requestId) : null,
+            returnRequestId: payload.returnRequestId ? String(payload.returnRequestId) : null,
+            contextType: String(payload.contextType || "ORDER"),
+            senderType: String(payload.senderType || "STAFF"),
+            senderId: payload.senderId ? String(payload.senderId) : null,
+            senderName: String(payload.senderName || "Staff Sync"),
+            messageType: String(payload.messageType || "TEXT"),
+            body: bodyText,
+            attachmentsJson:
+              typeof payload.attachmentsJson === "string"
+                ? payload.attachmentsJson
+                : JSON.stringify(payload.attachments ?? []),
+          },
+        });
+        return created.id;
+      }
+    }
+  }
+
+  if (entityType === "ClientReturnRequest" && (op === "CREATE" || op === "UPDATE")) {
+    const existing = providedId
+      ? await tx.clientReturnRequest.findFirst({
+          where: { id: providedId, tenantSlug: activeTenantSlug },
+        })
+      : null;
+    if (existing) {
+      const updateData: Prisma.ClientReturnRequestUpdateInput = {};
+      if (typeof payload.reasonCode === "string" && payload.reasonCode.trim()) {
+        updateData.reasonCode = payload.reasonCode.trim();
+      }
+      if (typeof payload.reasonNote === "string") {
+        updateData.reasonNote = payload.reasonNote;
+      }
+      if (typeof payload.settlementPreference === "string" && payload.settlementPreference.trim()) {
+        updateData.settlementPreference = payload.settlementPreference.trim();
+      }
+      if (payload.totalRequested !== undefined && Number.isFinite(Number(payload.totalRequested))) {
+        updateData.totalRequested = Number(payload.totalRequested);
+      }
+      if (typeof payload.linesJson === "string") {
+        updateData.linesJson = payload.linesJson;
+      } else if (Array.isArray(payload.lines)) {
+        updateData.linesJson = JSON.stringify(payload.lines);
+      }
+      if (typeof payload.staffNotes === "string") {
+        updateData.staffNotes = payload.staffNotes;
+      }
+      await tx.clientReturnRequest.update({
+        where: { id: existing.id },
+        data: updateData,
+      });
+      return existing.id;
+    }
+
+    const clientAccountId = String(payload.clientAccountId || "").trim();
+    const requestId = String(payload.requestId || "").trim();
+    if (clientAccountId && requestId) {
+      const account = await tx.clientPortalAccount.findFirst({
+        where: { id: clientAccountId, tenantSlug: activeTenantSlug },
+        select: { id: true, customerId: true },
+      });
+      if (account) {
+        const returnNumber = String(
+          payload.returnNumber ||
+            `RMA-SYNC-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`
+        );
+        const created = await tx.clientReturnRequest.create({
+          data: {
+            ...(providedId ? { id: providedId } : {}),
+            tenantSlug: activeTenantSlug,
+            returnNumber,
+            clientAccountId: account.id,
+            customerId: payload.customerId ? String(payload.customerId) : account.customerId,
+            requestId,
+            requestKind: String(payload.requestKind || "RETURN"),
+            status: String(payload.status || "SUBMITTED"),
+            settlementPreference: String(payload.settlementPreference || "billing_deduction"),
+            reasonCode: String(payload.reasonCode || "OTHER"),
+            reasonNote: typeof payload.reasonNote === "string" ? payload.reasonNote : null,
+            linesJson:
+              typeof payload.linesJson === "string"
+                ? payload.linesJson
+                : JSON.stringify(payload.lines ?? []),
+            totalRequested: Number(payload.totalRequested) || 0,
+            currency: String(payload.currency || "YER"),
+            attachmentsJson:
+              typeof payload.attachmentsJson === "string"
+                ? payload.attachmentsJson
+                : JSON.stringify(payload.attachments ?? []),
+            staffNotes: typeof payload.staffNotes === "string" ? payload.staffNotes : null,
+          },
+        });
+        return created.id;
+      }
+    }
+  }
 
   if (entityType === "OperatingExpense" && op === "CREATE") {
     const projectId = String(payload.projectId || "");

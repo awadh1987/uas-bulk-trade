@@ -6,16 +6,29 @@ import {
   recordAuditDiffTx,
   reverseJournalEntry,
 } from "@/lib/accounting/ledgerService";
-import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
+import {
+  authorizeApiAction,
+  isCommercialPeriodLockError,
+  jsonError,
+  periodLockedError,
+} from "@/lib/apiHelpers";
+import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
 import { createWhatsAppDraftTx } from "@/lib/whatsapp/outboxService";
+import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
+import { dAdd, dDiv, dMul, dSub, round4Decimal } from "@/lib/decimalMath";
+import { withIdempotency } from "@/lib/idempotencyGuard";
 
 export const dynamic = "force-dynamic";
 
-export const GET = withTenantRoute(async function GET() {
+export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "sales", action: "view" });
+    if (!auth.ok) return auth.response;
+
+    const tenantSlug = getActiveTenantSlug();
     const receipts = await prisma.receiptVoucher.findMany({
-      where: { documentStatus: { not: "VOIDED" } },
+      where: { tenantSlug, documentStatus: { not: "VOIDED" } },
       include: {
         customer: { select: { id: true, code: true, nameAr: true, phone: true } },
         invoice: { select: { id: true, invoiceNumber: true, totalAmount: true, balanceDue: true } },
@@ -37,89 +50,100 @@ export const GET = withTenantRoute(async function GET() {
 });
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
-  try {
-    const body = (await req.json()) as Record<string, unknown>;
-    const auth = await authorizeApiAction(body, req, {
-      moduleId: "sales",
-      action: "create",
-      dateChanged: Boolean(body.date),
-    });
-    if (!auth.ok) return auth.response;
-    const actor = auth.actor;
+  return withIdempotency(req, async (r) => {
+    try {
+      const body = (await r.json()) as Record<string, unknown>;
+      const auth = await authorizeApiAction(body, r, {
+        moduleId: "sales",
+        action: "create",
+        dateChanged: Boolean(body.date),
+      });
+      if (!auth.ok) return auth.response;
+      const actor = auth.actor;
 
-    const customerId = String(body.customerId || "").trim();
-    const invoiceId = body.invoiceId ? String(body.invoiceId).trim() : null;
-    const subProjectId = body.subProjectId ? String(body.subProjectId).trim() : null;
-    const treasuryId = String(body.treasuryId || "").trim();
-    const amount = Number(body.amount) || 0;
-    const currency = String(body.currency || "YER").toUpperCase();
-    const notes = body.notes ? String(body.notes).trim() : undefined;
+      const customerId = String(body.customerId || "").trim();
+      const invoiceId = body.invoiceId ? String(body.invoiceId).trim() : null;
+      const subProjectId = body.subProjectId ? String(body.subProjectId).trim() : null;
+      const treasuryId = String(body.treasuryId || "").trim();
+      const amount = Number(body.amount) || 0;
+      const currency = String(body.currency || "YER").toUpperCase();
+      const referenceNumber = body.referenceNumber ? String(body.referenceNumber).trim() : undefined;
+      const notes = body.notes ? String(body.notes).trim() : undefined;
 
-    if (!customerId || !treasuryId || amount <= 0) {
-      return jsonError("يرجى تحديد العميل والخزينة وإدخال مبلغ صحيح", 400);
-    }
+      if (!customerId || !treasuryId || amount <= 0) {
+        return jsonError("يرجى تحديد العميل والخزينة وإدخال مبلغ صحيح", 400);
+      }
 
-    const allocations = Array.isArray(body.allocations)
-      ? (body.allocations as Array<Record<string, unknown>>)
+      const allocations = Array.isArray(body.allocations)
+        ? (body.allocations as Array<Record<string, unknown>>)
           .filter((a) => a.invoiceId && Number(a.amount) > 0)
           .map((a) => ({ invoiceId: String(a.invoiceId).trim(), amount: Number(a.amount) }))
-      : undefined;
+        : undefined;
 
-    const result = await postCustomerReceipt({
-      customerId,
-      invoiceId,
-      allocations,
-      subProjectId,
-      treasuryId,
-      amount,
-      currency,
-      date: body.date ? String(body.date) : new Date(),
-      notes,
-      costCenterId: body.costCenterId ? String(body.costCenterId) : null,
-      createdById: actor.userId ?? undefined,
-    });
+      const result = await postCustomerReceipt({
+        customerId,
+        invoiceId,
+        allocations,
+        subProjectId,
+        treasuryId,
+        amount,
+        currency,
+        date: body.date ? String(body.date) : new Date(),
+        referenceNumber,
+        notes,
+        costCenterId: body.costCenterId ? String(body.costCenterId) : null,
+        createdById: actor.userId ?? undefined,
+        tenantSlug: getActiveTenantSlug(),
+      });
 
-    // Queue an editable WhatsApp payment-receipt draft if customer has a linked phone
-    try {
-      await ensurePortalSchemaReady();
-      const custPhone = result.receipt.customer?.phone;
-      if (custPhone) {
-        const portalAcc = await prisma.clientPortalAccount.findFirst({
-          where: { customerId: result.receipt.customerId },
-          select: { id: true, phone: true },
-        });
-        const openInvs = await prisma.salesInvoice.findMany({
-          where: {
+      // Queue an editable WhatsApp payment-receipt draft if customer has a linked phone
+      try {
+        await ensurePortalSchemaReady();
+        const custPhone = result.receipt.customer?.phone;
+        if (custPhone) {
+          const portalAcc = await prisma.clientPortalAccount.findFirst({
+            where: { customerId: result.receipt.customerId },
+            select: { id: true, phone: true },
+          });
+          const openInvs = await prisma.salesInvoice.findMany({
+            where: {
+              customerId: result.receipt.customerId,
+              balanceDue: { gt: 0 },
+              status: { not: "VOIDED" },
+            },
+            select: { balanceDue: true },
+          });
+          const balanceDue = openInvs.reduce((s, row) => s + Number(row.balanceDue || 0), 0);
+          await createWhatsAppDraftTx(prisma, {
+            eventType: "PAYMENT_RECEIPT",
+            clientAccountId: portalAcc?.id ?? null,
             customerId: result.receipt.customerId,
-            balanceDue: { gt: 0 },
-            status: { not: "VOIDED" },
-          },
-          select: { balanceDue: true },
-        });
-        const balanceDue = openInvs.reduce((s, r) => s + Number(r.balanceDue || 0), 0);
-        await createWhatsAppDraftTx(prisma, {
-          eventType: "PAYMENT_RECEIPT",
-          clientAccountId: portalAcc?.id ?? null,
-          customerId: result.receipt.customerId,
-          recipientName: result.receipt.customer?.nameAr || "العميل",
-          recipientPhone: portalAcc?.phone || custPhone,
-          variables: {
-            receiptNumber: result.receipt.voucherNumber,
-            paidAmount: Number(result.receipt.amount || 0).toLocaleString("en-US"),
-            balanceDue: Math.round(balanceDue).toLocaleString("en-US"),
-            currency: result.receipt.currency || "YER",
-          },
-        });
+            recipientName: result.receipt.customer?.nameAr || "العميل",
+            recipientPhone: portalAcc?.phone || custPhone,
+            variables: {
+              receiptNumber: result.receipt.voucherNumber,
+              paidAmount: Number(result.receipt.amount || 0).toLocaleString("en-US"),
+              balanceDue: Math.round(balanceDue).toLocaleString("en-US"),
+              currency: result.receipt.currency || "YER",
+            },
+          });
+        }
+      } catch {
+        // Non-fatal: accounting receipt already posted
       }
-    } catch {
-      // Non-fatal: accounting receipt already posted
-    }
 
-    return NextResponse.json(result, { status: 201 });
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : "تعذر إصدار سند القبض";
-    return jsonError(msg, 400);
-  }
+      return NextResponse.json(result, { status: 201 });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "تعذر إصدار سند القبض";
+      if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
+      const conflict =
+        msg.includes("DUPLICATE_COLLECTION_DOCUMENT") ||
+        msg.includes("INVOICE_ALREADY_PAID") ||
+        msg.includes("ALLOCATION_EXCEEDS_BALANCE_DUE") ||
+        msg.includes("OVER_ALLOCATION");
+      return jsonError(msg, msg.includes("NOT_FOUND") ? 404 : conflict ? 409 : 400);
+    }
+  });
 });
 
 async function handleReceiptUpdate(req: NextRequest) {
@@ -128,8 +152,9 @@ async function handleReceiptUpdate(req: NextRequest) {
     const id = String(body.id || "").trim();
     if (!id) return jsonError("معرف سند القبض مطلوب للتعديل", 400);
 
-    const existing = await prisma.receiptVoucher.findUnique({
-      where: { id },
+    const tenantSlug = getActiveTenantSlug();
+    const existing = await prisma.receiptVoucher.findFirst({
+      where: { id, tenantSlug },
       include: { customer: true, treasury: true, invoice: true },
     });
     if (!existing) return jsonError("سند القبض غير موجود", 404);
@@ -167,6 +192,11 @@ async function handleReceiptUpdate(req: NextRequest) {
       nextSubProjectId !== existing.subProjectId;
 
     const updated = await prisma.$transaction(async (tx) => {
+      await assertCommercialPostingDateOpenTx(tx, existing.date);
+      if (dateChanged) {
+        await assertCommercialPostingDateOpenTx(tx, nextDate);
+      }
+
       let nextJournalEntryId = existing.journalEntryId;
 
       if (financialChanged) {
@@ -175,7 +205,7 @@ async function handleReceiptUpdate(req: NextRequest) {
           existing.currency === "YER"
             ? 1
             : Number(rateRow?.rateToYER) || (existing.currency === "SAR" ? 425 : 1620);
-        const oldYER = Number(existing.amount) * rcpRate;
+        const oldYER = dMul(Number(existing.amount), rcpRate, 4);
         const oldTrRateRow = await tx.currencyRate.findUnique({
           where: { currencyCode: existing.treasury.currency },
         });
@@ -187,8 +217,8 @@ async function handleReceiptUpdate(req: NextRequest) {
         await tx.treasuryAccount.update({
           where: { id: existing.treasuryId },
           data: {
-            balance: Number(existing.treasury.balance) - oldYER / oldTrRate,
-            balanceYER: Number(existing.treasury.balanceYER) - oldYER,
+            balance: round4Decimal(dSub(Number(existing.treasury.balance), dDiv(oldYER, oldTrRate, 4), 4)),
+            balanceYER: round4Decimal(dSub(Number(existing.treasury.balanceYER), oldYER, 4)),
           },
         });
 
@@ -201,13 +231,13 @@ async function handleReceiptUpdate(req: NextRequest) {
           nextTreasury.currency === "YER"
             ? 1
             : Number(nextTrRateRow?.rateToYER) || (nextTreasury.currency === "SAR" ? 425 : 1620);
-        const newYER = nextAmount * rcpRate;
+        const newYER = dMul(nextAmount, rcpRate, 4);
 
         await tx.treasuryAccount.update({
           where: { id: nextTreasury.id },
           data: {
-            balance: Number(nextTreasury.balance) + newYER / nextTrRate,
-            balanceYER: Number(nextTreasury.balanceYER) + newYER,
+            balance: round4Decimal(dAdd(Number(nextTreasury.balance), dDiv(newYER, nextTrRate, 4), 4)),
+            balanceYER: round4Decimal(dAdd(Number(nextTreasury.balanceYER), newYER, 4)),
           },
         });
 
@@ -219,9 +249,9 @@ async function handleReceiptUpdate(req: NextRequest) {
             existing.invoice.currency === "YER"
               ? 1
               : Number(invRateRow?.rateToYER) || (existing.invoice.currency === "SAR" ? 425 : 1620);
-          const deltaInInv = ((nextAmount - Number(existing.amount)) * rcpRate) / invRate;
-          const nextPaid = Math.max(0, Number(existing.invoice.paidAmount) + deltaInInv);
-          const nextDue = Math.max(0, Number(existing.invoice.totalAmount) - nextPaid);
+          const deltaInInv = dDiv(dMul(dSub(nextAmount, Number(existing.amount), 4), rcpRate, 4), invRate, 4);
+          const nextPaid = Math.max(0, round4Decimal(dAdd(Number(existing.invoice.paidAmount), deltaInInv, 4)));
+          const nextDue = Math.max(0, round4Decimal(dSub(Number(existing.invoice.totalAmount), nextPaid, 4)));
           await tx.salesInvoice.update({
             where: { id: existing.invoice.id },
             data: {
@@ -320,6 +350,7 @@ async function handleReceiptUpdate(req: NextRequest) {
     return NextResponse.json({ receipt: updated });
   } catch (error) {
     const msg = error instanceof Error ? error.message : "تعذر تعديل سند القبض";
+    if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     return jsonError(msg, msg.includes("NOT_FOUND") ? 404 : 400);
   }
 }

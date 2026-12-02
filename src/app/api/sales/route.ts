@@ -11,9 +11,14 @@ import {
   appendAuditLogTx,
   findHarvestCycle,
   getBootstrapState,
-  isHarvestLockedTx,
 } from "@/lib/serverBootstrap";
-import { authorizeApiAction, jsonError, lockedError } from "@/lib/apiHelpers";
+import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
+import {
+  authorizeApiAction,
+  isCommercialPeriodLockError,
+  jsonError,
+  periodLockedError,
+} from "@/lib/apiHelpers";
 import { withIdempotency } from "@/lib/idempotencyGuard";
 import { validateHarvestStockForSaleTx } from "@/lib/harvestStockGuard";
 import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
@@ -58,9 +63,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         : undefined;
 
     const result = await prisma.$transaction(async (tx) => {
-      if (await isHarvestLockedTx(tx, projectId, harvestName)) {
-        return { locked: true as const };
-      }
+      await assertCommercialPostingDateOpenTx(tx, saleDate);
 
       const year = new Date(saleDate).getFullYear() || 2026;
       const prefix = `SO-${year}-`;
@@ -244,15 +247,14 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
       await syncPublishedCatalogStockTx(tx).catch(() => null);
 
-      return { locked: false as const, sale };
+      return { sale };
     });
-
-    if (result.locked) return lockedError();
 
     const state = await getBootstrapState();
     return NextResponse.json({ createdId: result.sale.id, state }, { status: 201 });
   } catch (error) {
     const msg = error instanceof Error ? error.message : "تعذر حفظ عملية البيع";
+    if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     if (msg.includes("NEGATIVE_STOCK_OVERRIDE_FORBIDDEN")) {
       return jsonError(msg, 403);
     }
@@ -317,7 +319,7 @@ async function handleSalePatch(req: NextRequest) {
     return NextResponse.json({ sale: updated, state });
   } catch (error) {
     const msg = error instanceof Error ? error.message : "تعذر تعديل عملية البيع";
-    if (msg.includes("HARVEST_LOCKED")) return lockedError();
+    if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     if (msg.includes("NEGATIVE_STOCK_OVERRIDE_FORBIDDEN")) return jsonError(msg, 403);
     return jsonError(msg, msg.includes("NOT_FOUND") ? 404 : 400);
   }

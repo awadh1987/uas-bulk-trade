@@ -91,7 +91,9 @@ export async function recordStockLayerInTx(
     where: { itemId_warehouseId: { itemId: item.id, warehouseId: params.warehouseId } },
   });
 
-  const prevQty = Number(existingBalance?.qtyOnHandBase ?? 0);
+  const prevQty = Number(existingBalance?.onHandBaseQty ?? existingBalance?.qtyOnHandBase ?? 0);
+  const prevReserved = Number(existingBalance?.reservedBaseQty ?? 0);
+  const prevStaged = Number(existingBalance?.outboundStagedBaseQty ?? 0);
   const prevCost = Number(existingBalance?.avgUnitCostBase ?? item.purchasePrice ?? 0);
   const inCost =
     params.unitCostBase > 0 ? round4Decimal(params.unitCostBase) : prevCost;
@@ -103,13 +105,25 @@ export async function recordStockLayerInTx(
     incomingUnitCostBase: inCost,
   });
 
+  const nextAvailable = dSub(wac.newQtyBase, dAdd(prevReserved, prevStaged, 4), 4);
   const balance = await tx.stockBalance.upsert({
     where: { itemId_warehouseId: { itemId: item.id, warehouseId: params.warehouseId } },
-    update: { qtyOnHandBase: wac.newQtyBase, avgUnitCostBase: wac.newAvgCostBase },
+    update: {
+      tenantSlug: item.tenantSlug || "default",
+      qtyOnHandBase: wac.newQtyBase,
+      onHandBaseQty: wac.newQtyBase,
+      availableBaseQty: nextAvailable,
+      avgUnitCostBase: wac.newAvgCostBase,
+    },
     create: {
+      tenantSlug: item.tenantSlug || "default",
       itemId: item.id,
       warehouseId: params.warehouseId,
       qtyOnHandBase: wac.newQtyBase,
+      onHandBaseQty: wac.newQtyBase,
+      reservedBaseQty: 0,
+      outboundStagedBaseQty: 0,
+      availableBaseQty: wac.newQtyBase,
       avgUnitCostBase: wac.newAvgCostBase,
     },
   });
@@ -235,17 +249,22 @@ export async function consumeStockLayersOutTx(
     where: { itemId_warehouseId: { itemId: item.id, warehouseId: params.warehouseId } },
   });
 
-  const prevQty = Number(existingBalance?.qtyOnHandBase ?? 0);
+  const prevQty = Number(existingBalance?.onHandBaseQty ?? existingBalance?.qtyOnHandBase ?? 0);
+  const prevReserved = Number(existingBalance?.reservedBaseQty ?? 0);
+  const prevStaged = Number(existingBalance?.outboundStagedBaseQty ?? 0);
+  const availableQty = dSub(prevQty, dAdd(prevReserved, prevStaged, 4), 4);
   const prevAvgCost = Number(existingBalance?.avgUnitCostBase ?? item.purchasePrice ?? 0);
 
   const policy = checkNegativeStockPolicy({
-    currentQtyBase: prevQty,
+    currentQtyBase: availableQty,
     outgoingQtyBase: params.qtyBase,
     policy: settings.negativeStockPolicy,
   });
   if (!policy.ok) {
     throw new Error(`NEGATIVE_STOCK_BLOCKED: ${policy.error}`);
   }
+  const resultingOnHand = dSub(prevQty, params.qtyBase, 4);
+  const resultingAvailable = dSub(resultingOnHand, dAdd(prevReserved, prevStaged, 4), 4);
 
   let totalCost = 0;
   let remainingToConsume = params.qtyBase;
@@ -297,11 +316,21 @@ export async function consumeStockLayersOutTx(
 
   const balance = await tx.stockBalance.upsert({
     where: { itemId_warehouseId: { itemId: item.id, warehouseId: params.warehouseId } },
-    update: { qtyOnHandBase: policy.resultingQtyBase },
+    update: {
+      tenantSlug: item.tenantSlug || "default",
+      qtyOnHandBase: resultingOnHand,
+      onHandBaseQty: resultingOnHand,
+      availableBaseQty: resultingAvailable,
+    },
     create: {
+      tenantSlug: item.tenantSlug || "default",
       itemId: item.id,
       warehouseId: params.warehouseId,
-      qtyOnHandBase: policy.resultingQtyBase,
+      qtyOnHandBase: resultingOnHand,
+      onHandBaseQty: resultingOnHand,
+      reservedBaseQty: 0,
+      outboundStagedBaseQty: 0,
+      availableBaseQty: resultingAvailable,
       avgUnitCostBase: prevAvgCost,
     },
   });

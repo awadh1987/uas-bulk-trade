@@ -19,9 +19,11 @@ export async function ensureDefaultUomsSeeded() {
   }
 }
 
-export const GET = withTenantRoute(async function GET() {
+export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
     await ensureSqliteDatabaseReady();
+    const auth = await authorizeApiAction({}, req, { action: "view" });
+    if (!auth.ok) return auth.response;
     await ensureDefaultUomsSeeded();
     const units = await prisma.unitOfMeasure.findMany({
       orderBy: [{ isBaseDefault: "desc" }, { isCustom: "asc" }, { nameAr: "asc" }],

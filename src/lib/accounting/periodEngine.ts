@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { generateFinancialReports } from "@/lib/accounting/ledgerService";
+import { parseAccountingSettings, assertNotInLockedPeriod } from "@/lib/accountingSettings";
 import { dAdd, dMul, dSub, round4Decimal } from "@/lib/decimalMath";
 
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -116,6 +117,48 @@ export async function assertDateInOpenAccountingPeriod(
   }
 }
 
+/**
+ * Enforces commercial period & fiscal-year locks:
+ * 1. Closed FiscalYear blocks ALL postings/edits/voids (never overridable).
+ * 2. Monthly AccountingPeriod (HARD_CLOSED always blocked; SOFT_CLOSED requires allowSoftCloseOverride).
+ * 3. SystemSettings.periodLockDate (requires allowPeriodLockOverride to post on or before lock date).
+ */
+export async function assertCommercialPostingDateOpenTx(
+  tx: Db,
+  targetDate: Date | string,
+  options: { allowSoftCloseOverride?: boolean; allowPeriodLockOverride?: boolean } = {}
+): Promise<void> {
+  const d = targetDate instanceof Date ? targetDate : new Date(targetDate);
+  if (Number.isNaN(d.getTime())) return;
+
+  const closedFy = await tx.fiscalYear.findFirst({
+    where: {
+      startDate: { lte: d },
+      endDate: { gte: d },
+      status: { in: ["CLOSED", "CLOSING_IN_PROGRESS"] },
+    },
+    select: { code: true, nameAr: true, status: true },
+  });
+  if (closedFy) {
+    throw new Error(
+      `FISCAL_YEAR_CLOSED: السنة المالية (${closedFy.code} - ${closedFy.nameAr}) مقفلة نهائياً ولا تقبل أي ترحيل أو تعديل أو إلغاء.`
+    );
+  }
+
+  await assertDateInOpenAccountingPeriod(tx, d, {
+    allowSoftCloseOverride: Boolean(options.allowSoftCloseOverride),
+  });
+
+  if (!options.allowPeriodLockOverride) {
+    const settingsRow = await tx.systemSettings.findUnique({ where: { id: "default" } });
+    const parsedSettings = parseAccountingSettings(settingsRow);
+    const lockCheck = assertNotInLockedPeriod(d, parsedSettings.periodLockDate);
+    if (!lockCheck.ok) {
+      throw new Error(`PERIOD_LOCKED: ${lockCheck.error || "Period is locked"}`);
+    }
+  }
+}
+
 export async function runPeriodCloseChecklist(
   periodId: string,
   client: Db = prisma
@@ -124,6 +167,7 @@ export async function runPeriodCloseChecklist(
   if (!period) throw new Error("ACCOUNTING_PERIOD_NOT_FOUND");
 
   const [pendingApprovals, activeDrafts, stockBalances, reports] = await Promise.all([
+  const [pendingApprovals, activeDrafts, stockBalances, reports, unpostedDepreciations, reconModule] = await Promise.all([
     client.approvalRequest.count({
       where: {
         status: "PENDING",
@@ -138,15 +182,32 @@ export async function runPeriodCloseChecklist(
     }),
     client.stockBalance.findMany({
       select: { qtyOnHandBase: true, avgUnitCostBase: true },
+      select: { qtyOnHandBase: true, onHandBaseQty: true, avgUnitCostBase: true },
     }),
     generateFinancialReports({
       toDate: period.endDate,
     }),
+    client.fixedAsset.count({
+      where: {
+        status: "ACTIVE",
+        depreciationMethod: { not: "NONE" },
+        category: { not: "LAND" },
+        inServiceDate: { lte: period.endDate },
+        depreciationRuns: {
+          none: { periodCode: period.code, status: "POSTED" },
+        },
+      },
+    }),
+    import("@/lib/accounting/reconciliationEngine").then((m) =>
+      m.runSubLedgerReconciliation({ asOfDate: period.endDate }, client)
+    ),
   ]);
 
   const inventorySubLedgerValue = round4Decimal(
     stockBalances.reduce(
       (sum, sb) => dAdd(sum, dMul(Number(sb.qtyOnHandBase), Number(sb.avgUnitCostBase), 4), 4),
+      (sum, sb) =>
+        dAdd(sum, dMul(Math.max(Number(sb.onHandBaseQty), Number(sb.qtyOnHandBase)), Number(sb.avgUnitCostBase), 4), 4),
       0
     )
   );
@@ -165,6 +226,8 @@ export async function runPeriodCloseChecklist(
     },
   });
 
+  const canHardClose = pendingApprovals === 0 && reports.trialBalance.isBalanced;
+
   return {
     period,
     checks: {
@@ -174,9 +237,17 @@ export async function runPeriodCloseChecklist(
       glInventoryValue,
       inventoryGlVariance,
       isInventoryTiedToGl: Math.abs(inventoryGlVariance) <= 1,
+      isInventoryTiedToGl: reconModule.inventory.isTied,
+      isArTiedToGl: reconModule.ar.isTied,
+      isApTiedToGl: reconModule.ap.isTied,
+      isTreasuryTiedToGl: reconModule.treasury.isTied,
+      grnClearingGlBalance: reconModule.inventory.grnClearingGlBalance,
+      unpostedFixedAssetDepreciations: unpostedDepreciations,
       hasFxRevaluationRun: recentFxReval > 0,
       trialBalanceBalanced: reports.trialBalance.isBalanced,
+      canHardClose,
     },
+    reconciliation: reconModule,
   };
 }
 

@@ -591,7 +591,7 @@ export async function exportUasModuleTemplate(module: TemplateModule): Promise<v
         "سعر الوحدة / UnitPrice": 1200,
         "دائن مقبوض / PaidCredit": 60000,
         "مدين متبقي / RemainingDebit": 0,
-        "البيان / Notes": "فاتورة مبيعات محصول",
+        "البيان / Notes": "فاتورة مبيعات بضائع جملة",
         "التاريخ / Date": new Date().toISOString().slice(0, 10),
       },
     ];
@@ -599,7 +599,7 @@ export async function exportUasModuleTemplate(module: TemplateModule): Promise<v
     sampleRows = [
       {
         "الفئة / Category": "وقود/محروقات",
-        "البيان / SubType": "ديزل للري",
+        "البيان / SubType": "وقود شاحنات التوزيع",
         "كود مركز التكلفة / CostCenterCode": "CC-MAIN",
         "كود العملة / CurrencyCode": "YER",
         "سعر الصرف / ExchangeRate": 1,

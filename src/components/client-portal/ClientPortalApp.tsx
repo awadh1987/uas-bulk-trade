@@ -35,6 +35,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Truck,
   User,
   UserPlus,
   Wallet,
@@ -49,6 +50,7 @@ import {
   type ClientPaymentReceiptView,
   type PaymentPaginationMeta,
 } from "@/components/client-portal/ClientPaymentsSection";
+import { ClientTradeCenter } from "@/components/client-portal/ClientTradeCenter";
 import type { GlobalClientMembershipView } from "@/lib/clientPortal/globalClientService";
 import { UasDateInput } from "@/components/UasDateInput";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
@@ -107,7 +109,7 @@ import type { TenantFormConfig } from "@/lib/clientPortal/portalConfig";
 
 const CLIENT_TOKEN_STORAGE_KEY = "uas_client_portal_token_v1";
 
-type PortalSectionTab = "catalog" | "new_request" | "requests" | "statement" | "payments" | "profile";
+type PortalSectionTab = "catalog" | "new_request" | "requests" | "trade" | "statement" | "payments" | "profile";
 
 function resolvePortalTenantEnv(): { slug: string | null; explicitWebScope: boolean } {
   if (typeof window === "undefined") {
@@ -498,6 +500,7 @@ export function ClientPortalApp({
           sec === "requests" ||
           sec === "statement" ||
           sec === "payments" ||
+          sec === "trade" ||
           sec === "profile"
         ) {
           return sec;
@@ -2973,6 +2976,7 @@ export function ClientPortalApp({
                     Icon: Plus,
                   },
                   { id: "requests" as const, label: "سجل الطلبات ومتابعة الحالة", Icon: ClipboardList },
+                  { id: "trade" as const, label: "مركز الطلبات والتواصل", Icon: Truck },
                   { id: "statement" as const, label: "الفواتير وكشف الحساب", Icon: CreditCard },
                   { id: "payments" as const, label: "المدفوعات والإيصالات", Icon: Wallet },
                   { id: "profile" as const, label: "الملف الشخصي", Icon: User },
@@ -5039,6 +5043,17 @@ export function ClientPortalApp({
                 resolveHeaders={resolveClientHeaders}
                 apiUrl={apiUrl}
                 onToast={showNotice}
+              />
+            )}
+
+            {/* TAB: PHASE 3 TRADE CENTER (catalog orders, goods registration, threads, POD, returns) */}
+            {portalTab === "trade" && (
+              <ClientTradeCenter
+                resolveHeaders={resolveClientHeaders}
+                apiUrl={apiUrl}
+                onToast={showNotice}
+                letterhead={portalLetterhead}
+                clientName={account?.fullName || undefined}
               />
             )}
           </div>

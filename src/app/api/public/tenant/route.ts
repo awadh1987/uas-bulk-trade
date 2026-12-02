@@ -157,6 +157,19 @@ export async function GET(req: NextRequest) {
           .filter((c) => c.displayName.length > 0)
       : [];
 
+    const configuredRootDomain = (
+      process.env.APP_DOMAIN ||
+      process.env.NEXT_PUBLIC_APP_DOMAIN ||
+      ""
+    )
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//, "")
+      .replace(/\/.*$/, "");
+    const defaultRootUrl = configuredRootDomain
+      ? `https://${configuredRootDomain}`
+      : "https://qat.world";
+
     return NextResponse.json(
       {
         success: true,
@@ -164,8 +177,11 @@ export async function GET(req: NextRequest) {
         tenantId: targetTenantId,
         tenantSlug: effectiveSlug,
         tenantUrl: effectiveSlug
-          ? meta?.tenantUrl || buildTenantWorkspaceUrl(effectiveSlug)
-          : "https://qat.world",
+          ? meta?.tenantUrl ||
+            (configuredRootDomain
+              ? buildTenantWorkspaceUrl(effectiveSlug, configuredRootDomain)
+              : buildTenantWorkspaceUrl(effectiveSlug))
+          : defaultRootUrl,
         resolutionSource,
         branding: brandInfo,
         profile: mapPublicProfile(profile, effectiveSlug),

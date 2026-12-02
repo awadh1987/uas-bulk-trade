@@ -27,15 +27,28 @@ export type SubLedgerEntityType =
   | "WAREHOUSE"
   | "PROJECT";
 
-export const COST_CENTER_TYPES = ["BRANCH", "PROJECT", "FARM", "DEPARTMENT", "FLEET", "OTHER"] as const;
+export const COST_CENTER_TYPES = [
+  "BRANCH",
+  "WAREHOUSE",
+  "DEPARTMENT",
+  "FLEET_VEHICLE",
+  "TRADE_LINE",
+  "PROJECT",
+  "FLEET",
+  "FARM",
+  "OTHER",
+] as const;
 export type CostCenterType = (typeof COST_CENTER_TYPES)[number];
 
 export const COST_CENTER_TYPE_LABELS: Record<CostCenterType, { ar: string; en: string }> = {
-  BRANCH: { ar: "فرع", en: "Branch" },
-  PROJECT: { ar: "مشروع", en: "Project" },
-  FARM: { ar: "مزرعة", en: "Farm" },
-  DEPARTMENT: { ar: "قسم / إدارة", en: "Department" },
-  FLEET: { ar: "أسطول / آليات", en: "Fleet" },
+  BRANCH: { ar: "فرع تجاري / منفذ بيع", en: "Commercial Branch / Outlet" },
+  WAREHOUSE: { ar: "مستودع / مركز توزيع", en: "Warehouse / Distribution Hub" },
+  DEPARTMENT: { ar: "إدارة / قسم تشغيلي", en: "Department" },
+  FLEET_VEHICLE: { ar: "أسطول نقل / شاحنة توزيع", en: "Fleet Vehicle / Delivery Truck" },
+  TRADE_LINE: { ar: "خط تجارة جملة / تجزئة", en: "Wholesale / Partial Trade Line" },
+  PROJECT: { ar: "مشروع / عقد توريد", en: "Supply Contract / Project" },
+  FLEET: { ar: "أسطول نقل / آليات", en: "Transport Fleet" },
+  FARM: { ar: "وحدة إنتاج / توريد", en: "Supply / Production Unit" },
   OTHER: { ar: "أخرى / مخصص", en: "Other / Custom" },
 };
 
@@ -85,7 +98,7 @@ export const SUB_LEDGER_CONTROL_SPECS: Record<SubLedgerEntityType, ControlSpec> 
     accountType: "ASSET", gen4Code: "113300", gen4Parent: "113000",
     gen4NameAr: "مخزون المستودعات", gen4NameEn: "Warehouse Inventories",
     gen5Code: "113390", gen5NameAr: "المخازن (حساب رقابي)", gen5NameEn: "Warehouses (Control)",
-    namePrefixAr: "مخزون ", namePrefixEn: "Inventory - ", ccPrefix: "WH", ccGroupNameAr: "مراكز تكلفة المخازن", ccGroupNameEn: "Warehouse Cost Centers", centerType: "DEPARTMENT",
+    namePrefixAr: "مخزون ", namePrefixEn: "Inventory - ", ccPrefix: "WH", ccGroupNameAr: "مراكز تكلفة المخازن", ccGroupNameEn: "Warehouse Cost Centers", centerType: "WAREHOUSE",
   },
   PROJECT: {
     accountType: "ASSET", gen4Code: "121300", gen4Parent: "121000",

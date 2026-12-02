@@ -9,6 +9,9 @@ export const dynamic = "force-dynamic";
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
     await ensureSqliteDatabaseReady();
+    const auth = await authorizeApiAction({}, req, { moduleId: "audit", action: "view" });
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(req.url);
     const status = searchParams.get("status") || "CONFLICT_PENDING";
     const conflicts = await listSyncConflicts(status);

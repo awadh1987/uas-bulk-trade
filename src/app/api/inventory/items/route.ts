@@ -8,6 +8,9 @@ import {
   formatCompoundStockBreakdown,
   slugifyLookupCode,
 } from "@/lib/multiUnitInventoryEngine";
+import { normalizeTagsInput, parseTagsJson } from "@/lib/catalog/intensiveCatalogEngine";
+import { dAdd, dSub, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
+import { getActiveTenantSlug } from "@/lib/tenant";
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { withIdempotency } from "@/lib/idempotencyGuard";
@@ -22,41 +25,88 @@ export const dynamic = "force-dynamic";
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
     await ensureSqliteDatabaseReady();
+    const auth = await authorizeApiAction({}, req, { moduleId: "inventory", action: "view" });
+    if (!auth.ok) return auth.response;
     await Promise.all([
       ensureDefaultUomsSeeded(),
       ensureDefaultCategoriesSeeded(),
       ensureDefaultWarehousesSeeded(),
     ]);
 
+    const tenantSlug = getActiveTenantSlug();
     const rawSector = (req.nextUrl.searchParams.get("sectorType") || "").trim().toUpperCase();
     const sectorFilter =
       rawSector === "COMMERCIAL" || rawSector === "HARVEST" ? rawSector : undefined;
+    const rawStatus = (req.nextUrl.searchParams.get("status") || "").trim().toUpperCase();
 
     const items = await prisma.inventoryItem.findMany({
-      where: sectorFilter ? { sectorType: sectorFilter } : undefined,
+      where: {
+        tenantSlug,
+        ...(sectorFilter ? { sectorType: sectorFilter } : {}),
+        ...(rawStatus ? { status: rawStatus } : {}),
+      },
       orderBy: { createdAt: "desc" },
       include: {
         category: true,
         baseUnit: true,
         defaultWarehouse: true,
-        conversions: { include: { unit: true } },
+        conversions: {
+          orderBy: { sortOrder: "asc" },
+          include: { unit: true },
+        },
         balances: { include: { warehouse: true } },
+        optionGroups: {
+          orderBy: { sortOrder: "asc" },
+          include: { values: { orderBy: { sortOrder: "asc" } } },
+        },
+        variants: {
+          orderBy: { createdAt: "asc" },
+          include: { stockBalances: { include: { warehouse: true } } },
+        },
+        specialOffers: {
+          orderBy: { createdAt: "desc" },
+        },
       },
     });
 
     const enriched = items.map((item) => {
-      const totalBaseQty = item.balances.reduce((acc, b) => acc + Number(b.qtyOnHandBase), 0);
+      let onHandBaseQty = 0;
+      let reservedBaseQty = 0;
+      let outboundStagedBaseQty = 0;
+      for (const b of item.balances) {
+        const legacyOnHand = toDecimalNumber(b.qtyOnHandBase, 0);
+        const phase2OnHand = toDecimalNumber(b.onHandBaseQty, 0);
+        const effOnHand = phase2OnHand === 0 && legacyOnHand !== 0 ? legacyOnHand : phase2OnHand;
+        onHandBaseQty = dAdd(onHandBaseQty, effOnHand, 4);
+        reservedBaseQty = dAdd(reservedBaseQty, Math.max(0, toDecimalNumber(b.reservedBaseQty, 0)), 4);
+        outboundStagedBaseQty = dAdd(
+          outboundStagedBaseQty,
+          Math.max(0, toDecimalNumber(b.outboundStagedBaseQty, 0)),
+          4
+        );
+      }
+      const availableBaseQty = dSub(
+        onHandBaseQty,
+        dAdd(reservedBaseQty, outboundStagedBaseQty, 4),
+        4
+      );
       const breakdown = formatCompoundStockBreakdown(
-        totalBaseQty,
+        onHandBaseQty,
         item.baseUnit.nameAr,
         item.conversions.map((c) => ({
-          label: c.customUnitLabel || c.unit.nameAr,
-          factorToBase: Number(c.factorToBase),
+          label: c.unitName || c.customUnitLabel || c.unit.nameAr,
+          factorToBase: toDecimalNumber(c.multiplierToBase || c.factorToBase, 1),
         }))
       );
       return {
         ...item,
-        totalBaseQty,
+        tags: parseTagsJson(item.tagsJson),
+        substituteItemIds: parseTagsJson(item.substituteItemIdsJson),
+        totalBaseQty: round4Decimal(onHandBaseQty),
+        onHandBaseQty: round4Decimal(onHandBaseQty),
+        reservedBaseQty: round4Decimal(reservedBaseQty),
+        outboundStagedBaseQty: round4Decimal(outboundStagedBaseQty),
+        availableBaseQty: round4Decimal(availableBaseQty),
         compoundBreakdown: breakdown.formatted,
         breakdownParts: breakdown.parts,
       };
@@ -174,10 +224,15 @@ async function upsertItem(req: NextRequest) {
           const rPrice = Math.max(0, Number(row.retailPrice || wPrice));
 
           const itemPayload = {
+            tenantSlug: getActiveTenantSlug(),
             sku: rowSku,
+            barcode: row.barcode ? String(row.barcode).trim() || null : null,
             nameAr: rowName,
             nameEn: String(row.nameEn || rowName).trim(),
+            brand: row.brand ? String(row.brand).trim() || null : null,
             categoryId: resolvedCatId,
+            subCategory: row.subCategory ? String(row.subCategory).trim() || null : null,
+            tagsJson: JSON.stringify(normalizeTagsInput(row.tags)),
             itemType: String(row.itemType || "STOCKABLE").trim() || "STOCKABLE",
             sectorType: rowSector,
             grade: row.grade ? String(row.grade).trim() || null : null,
@@ -186,6 +241,9 @@ async function upsertItem(req: NextRequest) {
             countryOfOrigin: country,
             productionDate: prodDate,
             expiryDate: expDate,
+            trackBatchOrLot: Boolean(row.trackBatchOrLot),
+            trackExpiry: Boolean(row.trackExpiry || expDate),
+            status: row.status ? String(row.status).trim().toUpperCase() : "ACTIVE",
             baseUnitId: resolvedUnitId,
             defaultWarehouseId: fallbackWh?.id || null,
             purchasePrice: pPrice,
@@ -193,6 +251,10 @@ async function upsertItem(req: NextRequest) {
             taxRate: tRate,
             wholesalePrice: wPrice,
             retailPrice: rPrice,
+            minOrderQty: Math.max(0.0001, Number(row.minOrderQty || 1)),
+            stepQty: Math.max(0.0001, Number(row.stepQty || 1)),
+            allowBulk: row.allowBulk !== undefined ? Boolean(row.allowBulk) : true,
+            allowPartial: row.allowPartial !== undefined ? Boolean(row.allowPartial) : true,
             isActive: true,
           };
 
@@ -211,9 +273,14 @@ async function upsertItem(req: NextRequest) {
               const unitCostBase = pPrice + dCost;
               await tx.stockBalance.create({
                 data: {
+                  tenantSlug: itemPayload.tenantSlug,
                   itemId: upserted.id,
                   warehouseId: fallbackWh.id,
                   qtyOnHandBase: openQty,
+                  onHandBaseQty: openQty,
+                  reservedBaseQty: 0,
+                  outboundStagedBaseQty: 0,
+                  availableBaseQty: openQty,
                   avgUnitCostBase: unitCostBase,
                 },
               });
@@ -361,19 +428,30 @@ async function upsertItem(req: NextRequest) {
           ? String(body.customOrigin).trim()
           : rawOrigin || null;
 
-      const rawSectorType = String(body.sectorType || "HARVEST").trim().toUpperCase();
-      const sectorType = rawSectorType === "COMMERCIAL" ? "COMMERCIAL" : "HARVEST";
+      const rawSectorType = String(body.sectorType || "COMMERCIAL").trim().toUpperCase();
+      const sectorType = rawSectorType === "HARVEST" ? "HARVEST" : "COMMERCIAL";
       const producerCompany = body.producerCompany ? String(body.producerCompany).trim() || null : null;
       const countryOfOrigin = body.countryOfOrigin ? String(body.countryOfOrigin).trim() || null : null;
       const productionDate = body.productionDate ? String(body.productionDate).trim().slice(0, 10) || null : null;
       const expiryDate = body.expiryDate ? String(body.expiryDate).trim().slice(0, 10) || null : null;
+      const tenantSlug = getActiveTenantSlug();
+      const rawStatus = body.status ? String(body.status).trim().toUpperCase() : "ACTIVE";
+      const isActive =
+        body.isActive !== undefined
+          ? Boolean(body.isActive)
+          : rawStatus !== "PAUSED" && rawStatus !== "ARCHIVED";
 
       const itemData = {
+        tenantSlug,
         sku,
         barcode: body.barcode ? String(body.barcode).trim() : null,
         nameAr,
         nameEn,
+        brand: body.brand ? String(body.brand).trim() || null : null,
         categoryId,
+        subCategory: body.subCategory ? String(body.subCategory).trim() || null : null,
+        tagsJson: JSON.stringify(normalizeTagsInput(body.tags)),
+        substituteItemIdsJson: JSON.stringify(normalizeTagsInput(body.substituteItemIds)),
         itemType,
         sectorType,
         grade,
@@ -382,6 +460,9 @@ async function upsertItem(req: NextRequest) {
         countryOfOrigin: countryOfOrigin || origin,
         productionDate,
         expiryDate,
+        trackBatchOrLot: Boolean(body.trackBatchOrLot),
+        trackExpiry: Boolean(body.trackExpiry || expiryDate),
+        status: rawStatus,
         baseUnitId,
         defaultWarehouseId,
         purchasePrice: Number(body.purchasePrice || 0),
@@ -390,12 +471,16 @@ async function upsertItem(req: NextRequest) {
         wholesalePrice: Number(body.wholesalePrice || 0),
         retailPrice: Number(body.retailPrice || 0),
         minSellPrice: Number(body.minSellPrice || 0),
+        minOrderQty: Math.max(0.0001, Number(body.minOrderQty || 1)),
+        stepQty: Math.max(0.0001, Number(body.stepQty || 1)),
+        allowBulk: body.allowBulk !== undefined ? Boolean(body.allowBulk) : true,
+        allowPartial: body.allowPartial !== undefined ? Boolean(body.allowPartial) : true,
         minStockAlert: Number(body.minStockAlert || 0),
         maxStockLevel: Number(body.maxStockLevel || 0),
         inventoryAccountId: body.inventoryAccountId ? String(body.inventoryAccountId) : null,
         cogsAccountId: body.cogsAccountId ? String(body.cogsAccountId) : null,
         revenueAccountId: body.revenueAccountId ? String(body.revenueAccountId) : null,
-        isActive: body.isActive !== undefined ? Boolean(body.isActive) : true,
+        isActive,
       };
 
       const item = body.id
@@ -409,18 +494,32 @@ async function upsertItem(req: NextRequest) {
           create: itemData,
         });
 
-      // 5. Save Multi-Unit Conversion Matrix (auto-creating custom UOMs when unitId === "OTHER")
-      if (Array.isArray(body.conversions)) {
+      // 5. Save Multi-Unit Conversion Matrix (accepts both conversions[] and units[], supporting "OTHER")
+      const unitTiersInput = Array.isArray(body.units)
+        ? (body.units as Array<Record<string, unknown>>)
+        : Array.isArray(body.conversions)
+        ? (body.conversions as Array<Record<string, unknown>>)
+        : null;
+      if (unitTiersInput) {
         await tx.itemUnitConversion.deleteMany({ where: { itemId: item.id } });
-        for (const rawConv of body.conversions as Array<Record<string, unknown>>) {
-          const factorToBase = Number(rawConv.factorToBase);
-          if (!Number.isFinite(factorToBase) || factorToBase <= 0) continue;
+        for (let idx = 0; idx < unitTiersInput.length; idx++) {
+          const rawConv = unitTiersInput[idx];
+          const multiplier = Number(rawConv.multiplierToBase ?? rawConv.factorToBase);
+          if (!Number.isFinite(multiplier) || multiplier <= 0) continue;
 
           let unitId = String(rawConv.unitId || "").trim();
-          const customLabel = String(rawConv.customUnitLabel || rawConv.customUnitName || "").trim();
+          const reqUnitCode = String(rawConv.unitCode || "").trim().toUpperCase();
+          const customLabel = String(
+            rawConv.unitName || rawConv.customUnitLabel || rawConv.customUnitName || ""
+          ).trim();
+          if (!unitId && reqUnitCode && reqUnitCode !== "OTHER") {
+            const matchedByCode = await tx.unitOfMeasure.findUnique({ where: { code: reqUnitCode } });
+            if (matchedByCode) unitId = matchedByCode.id;
+          }
           if (!unitId || unitId === "OTHER") {
             if (!customLabel) continue;
-            const code = slugifyLookupCode(customLabel, "UOM");
+            const code =
+              reqUnitCode && reqUnitCode !== "OTHER" ? reqUnitCode : slugifyLookupCode(customLabel, "UOM");
             const createdUom = await tx.unitOfMeasure.upsert({
               where: { code },
               update: { nameAr: customLabel },
@@ -435,25 +534,61 @@ async function upsertItem(req: NextRequest) {
             unitId = createdUom.id;
           }
 
+          const resolvedUomRow = await tx.unitOfMeasure.findUnique({ where: { id: unitId } });
+          const effectiveUnitCode = reqUnitCode || resolvedUomRow?.code || null;
+          const effectiveUnitName = customLabel || resolvedUomRow?.nameAr || null;
+          const bulkPrice =
+            rawConv.bulkUnitPrice !== undefined && rawConv.bulkUnitPrice !== null
+              ? Number(rawConv.bulkUnitPrice)
+              : rawConv.sellPrice !== undefined && rawConv.sellPrice !== null
+              ? Number(rawConv.sellPrice)
+              : null;
+          const partialPrice =
+            rawConv.partialUnitPrice !== undefined && rawConv.partialUnitPrice !== null
+              ? Number(rawConv.partialUnitPrice)
+              : null;
+
           await tx.itemUnitConversion.upsert({
             where: { itemId_unitId: { itemId: item.id, unitId } },
             update: {
+              unitCode: effectiveUnitCode,
+              unitName: effectiveUnitName,
               customUnitLabel: customLabel || null,
-              factorToBase,
+              factorToBase: multiplier,
+              multiplierToBase: multiplier,
               barcode: rawConv.barcode ? String(rawConv.barcode) : null,
               purchasePrice: rawConv.purchasePrice !== undefined ? Number(rawConv.purchasePrice) : null,
-              sellPrice: rawConv.sellPrice !== undefined ? Number(rawConv.sellPrice) : null,
+              sellPrice: bulkPrice ?? partialPrice,
+              allowBulk: rawConv.allowBulk !== undefined ? Boolean(rawConv.allowBulk) : true,
+              allowPartial: rawConv.allowPartial !== undefined ? Boolean(rawConv.allowPartial) : false,
+              bulkUnitPrice: bulkPrice,
+              partialUnitPrice: partialPrice,
+              minOrderQty: Math.max(0.0001, Number(rawConv.minOrderQty || 1)),
+              stepQty: Math.max(0.0001, Number(rawConv.stepQty || 1)),
+              sortOrder: rawConv.sortOrder !== undefined ? Number(rawConv.sortOrder) : idx,
+              isActive: rawConv.isActive !== undefined ? Boolean(rawConv.isActive) : true,
               isDefaultSalesUnit: Boolean(rawConv.isDefaultSalesUnit),
               isDefaultPurchaseUnit: Boolean(rawConv.isDefaultPurchaseUnit),
             },
             create: {
               itemId: item.id,
               unitId,
+              unitCode: effectiveUnitCode,
+              unitName: effectiveUnitName,
               customUnitLabel: customLabel || null,
-              factorToBase,
+              factorToBase: multiplier,
+              multiplierToBase: multiplier,
               barcode: rawConv.barcode ? String(rawConv.barcode) : null,
               purchasePrice: rawConv.purchasePrice !== undefined ? Number(rawConv.purchasePrice) : null,
-              sellPrice: rawConv.sellPrice !== undefined ? Number(rawConv.sellPrice) : null,
+              sellPrice: bulkPrice ?? partialPrice,
+              allowBulk: rawConv.allowBulk !== undefined ? Boolean(rawConv.allowBulk) : true,
+              allowPartial: rawConv.allowPartial !== undefined ? Boolean(rawConv.allowPartial) : false,
+              bulkUnitPrice: bulkPrice,
+              partialUnitPrice: partialPrice,
+              minOrderQty: Math.max(0.0001, Number(rawConv.minOrderQty || 1)),
+              stepQty: Math.max(0.0001, Number(rawConv.stepQty || 1)),
+              sortOrder: rawConv.sortOrder !== undefined ? Number(rawConv.sortOrder) : idx,
+              isActive: rawConv.isActive !== undefined ? Boolean(rawConv.isActive) : true,
               isDefaultSalesUnit: Boolean(rawConv.isDefaultSalesUnit),
               isDefaultPurchaseUnit: Boolean(rawConv.isDefaultPurchaseUnit),
             },
@@ -477,9 +612,14 @@ async function upsertItem(req: NextRequest) {
           if (!existingBal) {
             await tx.stockBalance.create({
               data: {
+                tenantSlug,
                 itemId: item.id,
                 warehouseId: whId,
                 qtyOnHandBase: openingQty,
+                onHandBaseQty: openingQty,
+                reservedBaseQty: 0,
+                outboundStagedBaseQty: 0,
+                availableBaseQty: openingQty,
                 avgUnitCostBase: unitCostBase,
               },
             });

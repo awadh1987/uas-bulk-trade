@@ -56,54 +56,82 @@ export const FULL_SCHEMA_TABLE_ORDER = [
   "systemSettings",
   "currency",
   "exchangeRate",
+  "currencyRate",
   "costCenter",
   "fiscalYear",
+  "accountingPeriod",
+  "taxCode",
+  "taxRate",
   "unitOfMeasure",
   "itemCategory",
-  "warehouse",
   "user",
   "licenseState",
   "licenseDeviceBinding",
-  "currencyRate",
-  // 2. Chart of Accounts & Projects
+  // 2. Chart of Accounts, Warehouses, Treasury, Parties & Projects
   "account",
+  "warehouse",
+  "treasuryAccount",
+  "vendor",
+  "customer",
+  "worker",
   "project",
   "subProject",
   "projectAcquisitionCycle",
   "harvestCycle",
-  "treasuryAccount",
-  // 3. Parties & Items
-  "vendor",
-  "customer",
-  "worker",
+  // 3. Intensive Commercial Catalogue, Multi-Unit Tiers & Stock Buckets
   "inventoryItem",
   "itemUnitConversion",
+  "itemOptionGroup",
+  "itemOptionValue",
+  "itemVariant",
   "stockBalance",
+  "variantStockBalance",
+  "itemSpecialOffer",
+  "catalogImportBatch",
   "inventoryLot",
   "harvestInventoryBatch",
-  // 4. Governance & Drafts
+  // 4. Client Portal Accounts, Channels & Governance
+  "portalCatalogBoardItem",
+  "tenantIntegrationSetting",
+  "tenantPaymentChannel",
+  "clientPortalAccount",
+  "clientPasswordResetToken",
+  "clientPaymentReceipt",
   "approvalRule",
+  "approvalRequest",
   "workspaceDraft",
   "idempotencyRecord",
-  // 5. Transactions & Documents
+  // 5. Core 2 Operational & Accounting Documents
   "purchaseOrder",
   "purchaseOrderItem",
   "goodsReceipt",
   "vendorBill",
+  "vendorBillItem",
   "paymentVoucher",
   "salesInvoice",
+  "salesInvoiceItem",
   "receiptVoucher",
   "saleTransaction",
+  "workerWageEntry",
   "installmentVoucher",
   "operatingExpense",
-  "workerWageEntry",
   "stockMovement",
   "treasuryTransaction",
+  "bankPaymentDispatch",
   "journalEntry",
   "journalEntryLine",
   "attachment",
   "adjustmentEntry",
-  "approvalRequest",
+  "clientGoodsRequest",
+  "clientGoodsRequestLine",
+  "commercialDispatchTrip",
+  "commercialOutboundOrder",
+  "commercialDispatchOrder",
+  "clientReturnRequest",
+  "clientPortalThreadMessage",
+  "whatsAppOutboxMessage",
+  "fixedAsset",
+  "fixedAssetDepreciation",
   // 6. Audit Logs & Sync/Notification/Device Governance
   "auditLog",
   "immutableAuditLog",
@@ -245,7 +273,7 @@ export function isExcludedDevBackupFile(filename: string): boolean {
   const base = path.basename(String(filename || "").trim());
   if (!base) return true;
   if (/^standalone_dev_/i.test(base)) return true;
-  if (/_phase1_core_/i.test(base) || /-phase1_core_/i.test(base)) return true;
+  if (/(^|[-_])phase\d+_core_/i.test(base)) return true;
   if (/\.(tmp|part|toc)$/i.test(base)) return true;
   return false;
 }
@@ -266,7 +294,7 @@ export function hasValidPgDumpHeader(buffer: Buffer): boolean {
 }
 
 export function getBackupsDirectory(): string {
-  const customDir = (process.env.UAS_BACKUPS_DIR || "").trim();
+  const customDir = (process.env.UAS_BACKUPS_DIR || process.env.BACKUP_DIR || "").trim();
   if (customDir) {
     const abs = path.resolve(/*turbopackIgnore: true*/ customDir);
     if (!fs.existsSync(abs)) {
@@ -753,7 +781,7 @@ export function resolvePostgresPgToolConnection(tenantId?: string): PostgresTool
   const rawUrl = resolveTenantDatabaseUrl(activeTenant);
   const url = new URL(rawUrl);
   const meta = getTenantMetadata(activeTenant) || findTenantBySlug(activeTenant);
-  const urlDbName = url.pathname.replace(/^\//, "") || "uas_qat_prod";
+  const urlDbName = url.pathname.replace(/^\//, "") || "trading_ye_prod";
   const database =
     activeTenant === "default" ? urlDbName : meta?.postgresDb || urlDbName;
   const schema =
@@ -763,9 +791,9 @@ export function resolvePostgresPgToolConnection(tenantId?: string): PostgresTool
   return {
     host: url.hostname || "127.0.0.1",
     port: url.port || "5432",
-    user: decodeURIComponent(url.username || "uas_admin"),
+    user: decodeURIComponent(url.username || "trading_ye_user"),
     password: decodeURIComponent(url.password || ""),
-    database: database || "uas_qat_prod",
+    database: database || "trading_ye_prod",
     schema: schema || "public",
   };
 }

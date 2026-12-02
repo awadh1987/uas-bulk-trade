@@ -23,6 +23,10 @@ export interface ControlAccountsMap {
   taxReceivableAccount: string;
   whtPayableAccount?: string;
   retainedEarningsAccount: string;
+  accumulatedDepreciationAccount?: string;
+  depreciationExpenseAccount?: string;
+  assetDisposalGainAccount?: string;
+  assetDisposalLossAccount?: string;
 }
 
 export interface DocumentSequenceConfig {
@@ -132,6 +136,10 @@ export const DEFAULT_CONTROL_ACCOUNTS: ControlAccountsMap = {
   taxReceivableAccount: "114301",
   whtPayableAccount: "214201",
   retainedEarningsAccount: "312101",
+  accumulatedDepreciationAccount: "122101",
+  depreciationExpenseAccount: "533101",
+  assetDisposalGainAccount: "422101",
+  assetDisposalLossAccount: "534101",
 };
 
 export const DEFAULT_DOCUMENT_SEQUENCES: DocumentSequencesMap = {

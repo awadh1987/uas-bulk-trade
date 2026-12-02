@@ -22,6 +22,10 @@ export const APPROVAL_ACTION_TYPES = [
   "VOID_RECORD",
   "HIGH_VALUE_TRANSACTION",
   "FISCAL_YEAR_CLOSE",
+  "PRICE_OFFER_OVERRIDE",
+  "RETURN_SETTLEMENT",
+  "STOCK_WRITE_OFF",
+  "ASSET_DISPOSAL",
 ] as const;
 export type ApprovalActionType = (typeof APPROVAL_ACTION_TYPES)[number];
 
@@ -73,7 +77,7 @@ async function nextApprovalRequestNumber(tx: Db): Promise<string> {
     where: { requestNumber: { startsWith: prefix } },
   });
   let seq = count + 1;
-  for (;;) {
+  for (; ;) {
     const candidate = `${prefix}${String(seq).padStart(4, "0")}`;
     const exists = await tx.approvalRequest.findUnique({
       where: { requestNumber: candidate },
@@ -234,6 +238,7 @@ export interface EvaluateApprovalInput {
   requestedById?: string | null;
   requestedByName?: string | null;
   skipApprovalCheck?: boolean;
+  onlyIfRuleMatches?: boolean;
 }
 
 /**
@@ -259,19 +264,19 @@ export async function evaluateAndRouteApprovalTx(
     where: { id: "default" },
     select: { requireApprovalWorkflow: true },
   });
-  const globalRequire = Boolean(settingsRow?.requireApprovalWorkflow);
+  const globalRequire = input.onlyIfRuleMatches ? false : Boolean(settingsRow?.requireApprovalWorkflow);
 
   let matchedRule = await findMatchingApprovalRule(
     { module: mod, actionType, amountBase },
     tx
   );
-  if (!matchedRule && actionType !== "GL_POSTING") {
+  if (!matchedRule && !input.onlyIfRuleMatches && actionType !== "GL_POSTING") {
     matchedRule = await findMatchingApprovalRule(
       { module: mod, actionType: "GL_POSTING", amountBase },
       tx
     );
   }
-  if (!matchedRule && actionType !== "HIGH_VALUE_TRANSACTION") {
+  if (!matchedRule && !input.onlyIfRuleMatches && actionType !== "HIGH_VALUE_TRANSACTION") {
     matchedRule = await findMatchingApprovalRule(
       { module: mod, actionType: "HIGH_VALUE_TRANSACTION", amountBase },
       tx
@@ -324,8 +329,8 @@ export async function evaluateAndRouteApprovalTx(
     input.targetId,
     "PENDING_APPROVAL",
     input.targetType === "JournalEntry" ||
-    input.targetType === "SalesInvoice" ||
-    input.targetType === "VendorBill"
+      input.targetType === "SalesInvoice" ||
+      input.targetType === "VendorBill"
       ? { status: "PENDING_APPROVAL" }
       : undefined
   );
@@ -545,8 +550,8 @@ export async function decideApprovalRequest(
         await setTargetDocumentStatus(tx, req.targetType, req.targetId, "POSTED", {
           status:
             req.targetType === "JournalEntry" ||
-            req.targetType === "SalesInvoice" ||
-            req.targetType === "VendorBill"
+              req.targetType === "SalesInvoice" ||
+              req.targetType === "VendorBill"
               ? "POSTED"
               : undefined,
         });
@@ -556,16 +561,16 @@ export async function decideApprovalRequest(
           req.targetType === "VendorBill"
             ? await tx.vendorBill.findUnique({ where: { id: req.targetId }, select: { journalEntryId: true } })
             : req.targetType === "SalesInvoice"
-            ? await tx.salesInvoice.findUnique({ where: { id: req.targetId }, select: { journalEntryId: true, cogsJournalEntryId: true } })
-            : req.targetType === "PaymentVoucher"
-            ? await tx.paymentVoucher.findUnique({ where: { id: req.targetId }, select: { journalEntryId: true } })
-            : req.targetType === "ReceiptVoucher"
-            ? await tx.receiptVoucher.findUnique({ where: { id: req.targetId }, select: { journalEntryId: true } })
-            : req.targetType === "OperatingExpense"
-            ? await tx.operatingExpense.findUnique({ where: { id: req.targetId }, select: { journalEntryId: true } })
-            : req.targetType === "WorkerWageEntry"
-            ? await tx.workerWageEntry.findUnique({ where: { id: req.targetId }, select: { journalEntryId: true } })
-            : null;
+              ? await tx.salesInvoice.findUnique({ where: { id: req.targetId }, select: { journalEntryId: true, cogsJournalEntryId: true } })
+              : req.targetType === "PaymentVoucher"
+                ? await tx.paymentVoucher.findUnique({ where: { id: req.targetId }, select: { journalEntryId: true } })
+                : req.targetType === "ReceiptVoucher"
+                  ? await tx.receiptVoucher.findUnique({ where: { id: req.targetId }, select: { journalEntryId: true } })
+                  : req.targetType === "OperatingExpense"
+                    ? await tx.operatingExpense.findUnique({ where: { id: req.targetId }, select: { journalEntryId: true } })
+                    : req.targetType === "WorkerWageEntry"
+                      ? await tx.workerWageEntry.findUnique({ where: { id: req.targetId }, select: { journalEntryId: true } })
+                      : null;
         if (linkLookup && "journalEntryId" in linkLookup && linkLookup.journalEntryId) {
           await tx.journalEntry.updateMany({
             where: { id: linkLookup.journalEntryId, status: "PENDING_APPROVAL" },
@@ -583,6 +588,170 @@ export async function decideApprovalRequest(
             where: { sourceId: req.targetId, status: "PENDING_APPROVAL" },
             data: { status: "POSTED", documentStatus: "POSTED" },
           });
+        }
+
+        if (req.targetType === "PaymentVoucher") {
+          const pv = await tx.paymentVoucher.findUnique({ where: { id: req.targetId } });
+          if (pv) {
+            const allocList = pv.allocationsJson
+              ? safeJsonParse<Array<{ billId: string; amount: number }>>(pv.allocationsJson)
+              : pv.billId
+                ? [{ billId: pv.billId, amount: Number(pv.amount) }]
+                : [];
+            if (Array.isArray(allocList)) {
+              for (const alloc of allocList) {
+                const bill = await tx.vendorBill.findUnique({ where: { id: alloc.billId } });
+                if (bill && bill.status !== "VOIDED") {
+                  const nextPaid = Math.round((Number(bill.paidAmount) + Number(alloc.amount)) * 10000) / 10000;
+                  const nextDue = Math.max(0, Math.round((Number(bill.totalAmount) - nextPaid) * 10000) / 10000);
+                  await tx.vendorBill.update({
+                    where: { id: bill.id },
+                    data: {
+                      paidAmount: nextPaid,
+                      balanceDue: nextDue,
+                      status: nextDue <= 0.005 ? "PAID" : "PARTIALLY_PAID",
+                    },
+                  });
+                }
+              }
+            }
+            const { syncTreasuryBalancesFromGlTx } = await import("@/lib/accounting/ledgerService");
+            await syncTreasuryBalancesFromGlTx(tx);
+          }
+        }
+
+        if (req.targetType === "ReceiptVoucher") {
+          const rv = await tx.receiptVoucher.findUnique({ where: { id: req.targetId } });
+          if (rv) {
+            const allocList = rv.allocationsJson
+              ? safeJsonParse<Array<{ invoiceId: string; amount: number }>>(rv.allocationsJson)
+              : rv.invoiceId
+                ? [{ invoiceId: rv.invoiceId, amount: Number(rv.amount) }]
+                : [];
+            if (Array.isArray(allocList)) {
+              for (const alloc of allocList) {
+                const inv = await tx.salesInvoice.findUnique({ where: { id: alloc.invoiceId } });
+                if (inv && inv.status !== "VOIDED") {
+                  const nextPaid = Math.round((Number(inv.paidAmount) + Number(alloc.amount)) * 10000) / 10000;
+                  const nextDue = Math.max(0, Math.round((Number(inv.totalAmount) - nextPaid) * 10000) / 10000);
+                  await tx.salesInvoice.update({
+                    where: { id: inv.id },
+                    data: {
+                      paidAmount: nextPaid,
+                      balanceDue: nextDue,
+                      status: nextDue <= 0.005 ? "PAID" : "PARTIALLY_PAID",
+                    },
+                  });
+                }
+              }
+            }
+            const { syncTreasuryBalancesFromGlTx } = await import("@/lib/accounting/ledgerService");
+            await syncTreasuryBalancesFromGlTx(tx);
+          }
+        }
+
+        if (req.targetType === "ItemSpecialOffer") {
+          await tx.itemSpecialOffer.updateMany({
+            where: { id: req.targetId },
+            data: { isActive: true },
+          });
+        }
+
+        if (req.targetType === "ClientReturnRequest") {
+          const snapActor = afterSnapshot.actor as { userId?: string | null; userRole?: string; userDisplay: string; tenantSlug: string } | undefined;
+          const snapInput = afterSnapshot.input as Record<string, unknown> | undefined;
+          if (snapActor && snapInput) {
+            const { approveAndSettleReturnRequest } = await import("@/lib/ops/core2OpsService");
+            await approveAndSettleReturnRequest(
+              {
+                userId: snapActor.userId ?? input.reviewer.userId,
+                userRole: snapActor.userRole ?? input.reviewer.userRole,
+                userDisplay: input.reviewer.userName,
+                tenantSlug: snapActor.tenantSlug,
+              },
+              {
+                ...(snapInput as unknown as Parameters<typeof approveAndSettleReturnRequest>[1]),
+                returnId: req.targetId,
+                skipApprovalCheck: true,
+                tx,
+              }
+            );
+          }
+        }
+
+        if (req.targetType === "ClientOrderPriceOverride") {
+          const snapActor = afterSnapshot.actor as { userId?: string | null; userRole?: string; userDisplay: string; tenantSlug: string } | undefined;
+          const snapInput = afterSnapshot.input as Record<string, unknown> | undefined;
+          if (snapActor && snapInput) {
+            const { confirmAndReserveOrder } = await import("@/lib/ops/core2OpsService");
+            await confirmAndReserveOrder(
+              {
+                userId: snapActor.userId ?? input.reviewer.userId,
+                userRole: snapActor.userRole ?? input.reviewer.userRole,
+                userDisplay: input.reviewer.userName,
+                tenantSlug: snapActor.tenantSlug,
+              },
+              {
+                ...(snapInput as unknown as Parameters<typeof confirmAndReserveOrder>[1]),
+                requestId: req.targetId,
+                skipApprovalCheck: true,
+                tx,
+              }
+            );
+          }
+        }
+
+        if (req.targetType === "InventoryWriteOff") {
+          const w = afterSnapshot as {
+            tenantSlug?: string;
+            itemId?: string;
+            warehouseId?: string;
+            variantId?: string | null;
+            deltaBaseQty?: number;
+            unitCostBase?: number;
+            notes?: string;
+            postingDate?: string;
+          };
+          if (w.itemId && w.warehouseId && typeof w.deltaBaseQty === "number" && w.deltaBaseQty < 0) {
+            const { adjustStockBucketTx } = await import("@/lib/inventory/stockBucketEngine");
+            const { postJournalEntry } = await import("@/lib/accounting/ledgerService");
+            const adjRes = await adjustStockBucketTx(tx, {
+              tenantSlug: w.tenantSlug || "default",
+              itemId: w.itemId,
+              warehouseId: w.warehouseId,
+              variantId: w.variantId ?? null,
+              deltaBaseQty: w.deltaBaseQty,
+              unitCostBase: w.unitCostBase,
+              notes: w.notes || `شطب مخزني معتمد (${req.requestNumber})`,
+              postingDate: w.postingDate,
+              actor: {
+                userId: input.reviewer.userId,
+                userRole: input.reviewer.userRole,
+                userDisplay: input.reviewer.userName,
+              },
+            });
+            const writeOffVal = Math.round(Math.abs(w.deltaBaseQty) * (w.unitCostBase || adjRes.avgUnitCostBase || 0) * 100) / 100;
+            if (writeOffVal > 0.005) {
+              const defProj = await tx.project.findFirst({ orderBy: { createdAt: "asc" }, select: { id: true } });
+              await postJournalEntry({
+                tx,
+                date: w.postingDate ? new Date(w.postingDate) : new Date(),
+                reference: req.requestNumber,
+                narrationAr: `اعتماد شطب / تسوية عجز مخزني (${req.documentNumber})`,
+                narrationEn: `Approved Inventory Write-Off (${req.documentNumber})`,
+                sourceType: "INVENTORY_MOVEMENT",
+                sourceId: req.targetId,
+                projectId: defProj?.id ?? null,
+                createdById: input.reviewer.userId,
+                status: "POSTED",
+                skipApprovalCheck: true,
+                lines: [
+                  { accountCode: "512301", debit: writeOffVal, memo: `فروق تسوية وتلف مخزني - ${req.documentNumber}` },
+                  { accountCode: "113101", credit: writeOffVal, memo: `تخفيض المخزون بالشطب - ${req.documentNumber}` },
+                ],
+              });
+            }
+          }
         }
       }
 
@@ -612,6 +781,12 @@ export async function decideApprovalRequest(
         isAmend ? "POSTED" : "REJECTED",
         !isAmend && req.targetType === "JournalEntry" ? { status: "VOIDED" } : undefined
       );
+      if (req.targetType === "ClientReturnRequest") {
+        await tx.clientReturnRequest.updateMany({
+          where: { id: req.targetId, status: "PENDING_APPROVAL" },
+          data: { status: "REJECTED" },
+        });
+      }
       await tx.auditLog.create({
         data: {
           userId: auditUserId,

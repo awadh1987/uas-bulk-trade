@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { appendAuditLogTx, hashPassword, isHarvestLockedTx, verifyPassword } from "@/lib/serverBootstrap";
+import { appendAuditLogTx, hashPassword, verifyPassword } from "@/lib/serverBootstrap";
+import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
 import { mapProjectIdToSalesRevenueCode } from "@/lib/accounting/coaCatalog";
 import {
   ensureCustomerWithAccountTx,
@@ -68,6 +69,7 @@ import type {
 export type { AmendmentDiffEntry, RequestAmendmentSnapshot };
 
 export const REQUEST_STATUS_LABELS_AR: Record<string, string> = {
+  DRAFT: "مسودة",
   PENDING_REVIEW: "قيد المراجعة",
   RETURNED_TO_CLIENT: "معاد للموافقة",
   CONFIRMED: "مؤكد",
@@ -1421,10 +1423,31 @@ export async function authenticateClientPortalAccount(params: {
       }),
     ]);
 
+    const regularInvoices = invoices.filter(
+      (i) => String(i.invoiceType || "INVOICE").toUpperCase() !== "CREDIT_NOTE"
+    );
+    const creditNotes = invoices.filter(
+      (i) => String(i.invoiceType || "INVOICE").toUpperCase() === "CREDIT_NOTE"
+    );
+    const grossInvoiced = regularInvoices.reduce((s, inv) => s + Number(inv.totalAmount || 0), 0);
+    const creditNotesTotal = creditNotes.reduce((s, inv) => s + Number(inv.totalAmount || 0), 0);
+    const allocatedCreditTotal = creditNotes
+      .filter((c) => Boolean(c.originalInvoiceId))
+      .reduce((s, inv) => s + Number(inv.totalAmount || 0), 0);
+    const unallocatedCreditTotal = creditNotes
+      .filter((c) => !c.originalInvoiceId)
+      .reduce((s, inv) => s + Number(inv.totalAmount || 0), 0);
+
     const creditLimit = Number(customer?.creditLimit || 0);
-    const totalInvoicedFromInv = invoices.reduce((s, inv) => s + Number(inv.totalAmount || 0), 0);
-    const totalPaidFromInv = invoices.reduce((s, inv) => s + Number(inv.paidAmount || 0), 0);
-    const totalUnpaidFromInv = invoices.reduce((s, inv) => s + Number(inv.balanceDue || 0), 0);
+    const totalInvoicedFromInv = Math.max(0, grossInvoiced - creditNotesTotal);
+    const totalPaidFromInv = Math.max(
+      0,
+      regularInvoices.reduce((s, inv) => s + Number(inv.paidAmount || 0), 0) - allocatedCreditTotal
+    );
+    const totalUnpaidFromInv = Math.max(
+      0,
+      regularInvoices.reduce((s, inv) => s + Number(inv.balanceDue || 0), 0) - unallocatedCreditTotal
+    );
 
     // Include direct POS/cash sales that weren't tied to an invoice yet when counting legacy/POS ledger rows
     const invoiceNumbers = new Set(invoices.map((i) => i.invoiceNumber));
@@ -1443,18 +1466,28 @@ export async function authenticateClientPortalAccount(params: {
       const paid = Number(inv.paidAmount || 0);
       const due = Number(inv.balanceDue || 0);
       const total = Number(inv.totalAmount || 0);
+      const invType = String(inv.invoiceType || "INVOICE").toUpperCase();
       const billStatus =
-        due <= 0.005 ? "PAID" : paid > 0.005 ? "PARTIALLY_PAID" : "UNPAID";
+        invType === "CREDIT_NOTE"
+          ? "CREDIT_NOTE"
+          : due <= 0.005
+            ? "PAID"
+            : paid > 0.005
+              ? "PARTIALLY_PAID"
+              : "UNPAID";
       const billStatusAr =
-        billStatus === "PAID"
-          ? "مسددة"
-          : billStatus === "PARTIALLY_PAID"
-            ? "جزئية"
-            : "مستحقة";
+        invType === "CREDIT_NOTE"
+          ? "إشعار دائن / خصم"
+          : billStatus === "PAID"
+            ? "مسددة"
+            : billStatus === "PARTIALLY_PAID"
+              ? "جزئية"
+              : "مستحقة";
 
       return {
         id: inv.id,
         invoiceNumber: inv.invoiceNumber,
+        invoiceType: invType,
         date: inv.date.toISOString().slice(0, 10),
         dueDate: inv.dueDate ? inv.dueDate.toISOString().slice(0, 10) : null,
         currency: inv.currency || "YER",
@@ -1473,7 +1506,7 @@ export async function authenticateClientPortalAccount(params: {
       };
     });
 
-    // Build chronological statement events (Invoices as debit, Receipts/Immediate POS paid as credit)
+    // Build chronological statement events (Invoices as debit, Receipts/CreditNotes/Immediate POS paid as credit)
     const rawEvents: Array<{
       id: string;
       date: string;
@@ -1486,16 +1519,30 @@ export async function authenticateClientPortalAccount(params: {
     }> = [];
 
     for (const inv of invoices) {
-      rawEvents.push({
-        id: `inv-${inv.id}`,
-        date: inv.date.toISOString().slice(0, 10),
-        reference: inv.invoiceNumber,
-        typeAr: "فاتورة مبيعات",
-        description: inv.notes || `فاتورة مبيعات رقم ${inv.invoiceNumber}`,
-        debit: Number(inv.totalAmount || 0),
-        credit: 0,
-        currency: inv.currency || "YER",
-      });
+      const invType = String(inv.invoiceType || "INVOICE").toUpperCase();
+      if (invType === "CREDIT_NOTE") {
+        rawEvents.push({
+          id: `inv-${inv.id}`,
+          date: inv.date.toISOString().slice(0, 10),
+          reference: inv.invoiceNumber,
+          typeAr: "إشعار دائن / خصم",
+          description: inv.notes || `إشعار دائن رقم ${inv.invoiceNumber}`,
+          debit: 0,
+          credit: Number(inv.totalAmount || 0),
+          currency: inv.currency || "YER",
+        });
+      } else {
+        rawEvents.push({
+          id: `inv-${inv.id}`,
+          date: inv.date.toISOString().slice(0, 10),
+          reference: inv.invoiceNumber,
+          typeAr: "فاتورة مبيعات",
+          description: inv.notes || `فاتورة مبيعات رقم ${inv.invoiceNumber}`,
+          debit: Number(inv.totalAmount || 0),
+          credit: 0,
+          currency: inv.currency || "YER",
+        });
+      }
     }
 
     for (const rc of receipts) {
@@ -2445,9 +2492,7 @@ export async function authenticateClientPortalAccount(params: {
         const targetHarvestName =
           params.harvestName || freshReq.harvestName || "مبيعات بوابة العملاء";
 
-        if (await isHarvestLockedTx(tx, targetProject.id, targetHarvestName)) {
-          throw new Error("HARVEST_LOCKED");
-        }
+        await assertCommercialPostingDateOpenTx(tx, freshReq.createdAt || new Date());
 
         const customerId = freshReq.customerId || freshReq.clientAccount.customerId;
         if (!customerId) {
@@ -2507,7 +2552,7 @@ export async function authenticateClientPortalAccount(params: {
             include: { harvestCycle: true },
           });
           if (inv && inv.status !== "VOIDED") {
-            if (inv.harvestCycle?.isLocked) throw new Error("HARVEST_LOCKED");
+            await assertCommercialPostingDateOpenTx(tx, inv.date);
             invoiceNumberLabel = inv.invoiceNumber;
             receiptVoucherNoLabel = inv.invoiceNumber;
             invoiceJournalId = inv.journalEntryId;

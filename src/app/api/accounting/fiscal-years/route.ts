@@ -6,9 +6,11 @@ import { createFiscalYear, listFiscalYears } from "@/lib/fiscalYearClosingEngine
 
 export const dynamic = "force-dynamic";
 
-export const GET = withTenantRoute(async function GET() {
+export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
     await ensureSqliteDatabaseReady();
+    const auth = await authorizeApiAction({}, req, { action: "view" });
+    if (!auth.ok) return auth.response;
     const fiscalYears = await listFiscalYears();
     return NextResponse.json({ fiscalYears });
   } catch (error) {

@@ -39,15 +39,30 @@ export interface ClientSyncResult {
   error?: string;
 }
 
-function inferEntityType(endpoint: string): string {
-  if (endpoint.includes("/expenses")) return "OperatingExpense";
-  if (endpoint.includes("/workers")) return "WorkerWageEntry";
-  if (endpoint.includes("/sales")) return "SaleTransaction";
-  if (endpoint.includes("/installments")) return "InstallmentVoucher";
-  if (endpoint.includes("/projects")) return "Project";
-  if (endpoint.includes("/inventory")) return "HarvestInventoryBatch";
-  if (endpoint.includes("/audit")) return "AuditLock";
-  if (endpoint.includes("/settings")) return "SystemSettings";
+export function inferEntityType(endpoint: string): string {
+  const ep = endpoint.toLowerCase();
+  if (ep.includes("/api/accounting/periods")) return "AccountingPeriod";
+  if (ep.includes("/api/ops/inventory/import")) return "CatalogImportBatch";
+  if (ep.includes("/api/ops/inventory/control") || ep.includes("/api/inventory/items")) return "InventoryItem";
+  if (ep.includes("/api/portal/submissions") || ep.includes("/api/portal/orders") || ep.includes("/api/ops/triage")) {
+    return "ClientGoodsRequest";
+  }
+  if (ep.includes("/api/portal/threads") || ep.includes("/api/portal-admin/threads")) {
+    return "ClientPortalThreadMessage";
+  }
+  if (ep.includes("/api/portal/returns") || ep.includes("/api/ops/returns")) return "ClientReturnRequest";
+  if (ep.includes("/api/ops/inbound")) return "GoodsReceipt";
+  if (ep.includes("/api/ops/outbound")) return "CommercialOutboundOrder";
+  if (ep.includes("/api/ops/dispatch")) return "CommercialDispatchTrip";
+  if (ep.includes("/api/accounting/fixed-assets")) return "FixedAsset";
+  if (ep.includes("/expenses")) return "OperatingExpense";
+  if (ep.includes("/workers")) return "WorkerWageEntry";
+  if (ep.includes("/sales")) return "SaleTransaction";
+  if (ep.includes("/installments")) return "InstallmentVoucher";
+  if (ep.includes("/projects")) return "Project";
+  if (ep.includes("/inventory")) return "HarvestInventoryBatch";
+  if (ep.includes("/audit")) return "AuditLock";
+  if (ep.includes("/settings")) return "SystemSettings";
   return "UasRecord";
 }
 

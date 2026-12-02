@@ -34,6 +34,21 @@ import { openExternalOrWhatsApp } from "@/lib/nativeBridge";
 import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 import type { LanguageCode, TabId, ThemeName, UasBootstrapState, UasUser } from "@/types/uas";
 
+function resolveDisplayRootDomain(): string {
+  if (typeof window !== "undefined") {
+    const host = window.location.hostname.toLowerCase();
+    if (host === "trading-ye.online" || host.endsWith(".trading-ye.online")) {
+      return "trading-ye.online";
+    }
+  }
+  const configured = (process.env.NEXT_PUBLIC_APP_DOMAIN || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/.*$/, "");
+  return configured || "qat.world";
+}
+
 export type ClientPortalEntrySection =
   | "catalog"
   | "new_request"
@@ -132,11 +147,12 @@ export function LandingPage({
   } | null>(() => {
     const hostSlug =
       typeof window !== "undefined" ? extractSubdomainSlugFromHost(window.location.host) : null;
+    const displayRoot = resolveDisplayRootDomain();
     return hostSlug
       ? {
         isTenantWorkspace: true,
         tenantSlug: hostSlug,
-        tenantUrl: `https://${hostSlug}.qat.world`,
+        tenantUrl: `https://${hostSlug}.${displayRoot}`,
       }
       : null;
   });
@@ -145,6 +161,7 @@ export function LandingPage({
     let active = true;
     const hostSlug =
       typeof window !== "undefined" ? extractSubdomainSlugFromHost(window.location.host) : null;
+    const displayRoot = resolveDisplayRootDomain();
 
     fetch("/api/public/tenant")
       .then((r) => (r.ok ? r.json() : null))
@@ -160,7 +177,9 @@ export function LandingPage({
           setTenantPortalInfo({
             isTenantWorkspace: Boolean(data.isTenantWorkspace),
             tenantSlug: data.tenantSlug || hostSlug,
-            tenantUrl: data.tenantUrl || (hostSlug ? `https://${hostSlug}.qat.world` : "https://qat.world"),
+            tenantUrl:
+              data.tenantUrl ||
+              (hostSlug ? `https://${hostSlug}.${displayRoot}` : `https://${displayRoot}`),
             taglineAr: data.profile?.taglineAr || "",
             taglineEn: data.profile?.taglineEn || "",
             welcomeNoticeAr: data.profile?.welcomeNoticeAr || "",
@@ -214,10 +233,11 @@ export function LandingPage({
   const isTenantBranded = Boolean(
     tenantPortalInfo?.isTenantWorkspace || (profile?.tenantSlug && profile.tenantSlug !== "default")
   );
+  const displayRootDomain = resolveDisplayRootDomain();
   const activeTenantSlug = tenantPortalInfo?.tenantSlug || profile?.tenantSlug || null;
   const activeTenantUrl =
     tenantPortalInfo?.tenantUrl ||
-    (activeTenantSlug ? `https://${activeTenantSlug}.qat.world` : null);
+    (activeTenantSlug ? `https://${activeTenantSlug}.${displayRootDomain}` : null);
   const welcomeNotice = isAr
     ? tenantPortalInfo?.welcomeNoticeAr || profile?.welcomeNoticeAr || ""
     : tenantPortalInfo?.welcomeNoticeEn || profile?.welcomeNoticeEn || "";
@@ -834,7 +854,7 @@ export function LandingPage({
                   </div>
                   <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
                     <span className="font-mono font-bold text-slate-400">
-                      <bdi dir="ltr">{tenant.slug}.qat.world</bdi>
+                      <bdi dir="ltr">{tenant.slug}.{displayRootDomain}</bdi>
                     </span>
                     <span className="px-3 py-1.5 rounded-xl accent-bg font-black inline-flex items-center gap-1.5">
                       <Lock className="w-3 h-3" />

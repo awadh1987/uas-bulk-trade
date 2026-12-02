@@ -1,16 +1,23 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { after, before, describe, it } from "node:test";
+import { after, before, describe, it, mock } from "node:test";
 import { NextRequest } from "next/server";
-import { prisma } from "../src/lib/prisma";
+import { defaultPrisma, prisma } from "../src/lib/prisma";
 import {
   ensureTenantRegistered,
   resetTenantClientsForTests,
   resolveTenantDbFilePath,
+  resolveTenantSchemaName,
   runWithTenant,
+  unregisterTenant,
 } from "../src/lib/tenant";
 import { issueSessionToken, SESSION_COOKIE_NAME } from "../src/lib/authSession";
+import {
+  canonicalizeLicensePayload,
+  type UasSignedLicense,
+} from "../src/lib/licensing/licenseSchema";
 import {
   loadInstalledLicense,
   resolveTenantLicensePath,
@@ -60,6 +67,8 @@ import { DELETE as workersDELETE } from "../src/app/api/workers/[id]/route";
 
 const TEST_TAG = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
 const TEST_TENANT = `phase1_core_${TEST_TAG}`;
+let PREV_DATA_DIR: string | undefined;
+let TMP_DATA_DIR = "";
 
 function makeAuthedReq(
   urlPath: string,
@@ -131,6 +140,45 @@ describe("Phase 1 — Core Accounting Integrity, Financial Reports, Treasury Syn
     });
     if (defaultLicense) {
       saveInstalledLicense(defaultLicense, TEST_TENANT);
+    } else {
+      PREV_DATA_DIR = process.env.UAS_DATA_DIR;
+      TMP_DATA_DIR = fs.mkdtempSync("/tmp/uas-p1core-data-");
+      process.env.UAS_DATA_DIR = path.join(TMP_DATA_DIR, "data");
+      const ephemKeys = crypto.generateKeyPairSync("ed25519");
+      const origVerify = crypto.verify.bind(crypto);
+      mock.method(
+        crypto,
+        "verify",
+        (
+          algorithm: string | null | undefined,
+          data: NodeJS.ArrayBufferView,
+          _key: Parameters<typeof crypto.verify>[2],
+          signature: NodeJS.ArrayBufferView
+        ) => origVerify(algorithm, data, ephemKeys.publicKey, signature)
+      );
+      const licPayload = {
+        license_id: `LIC-P1CORE-${TEST_TAG}`,
+        customer_name: licensedCompanyName,
+        company_name: licensedCompanyName,
+        name_ar: licensedCompanyName,
+        name_en: "Phase 1 Core Accounting Test Tenant",
+        tenant_slug: TEST_TENANT.replace(/_/g, "-"),
+        tenant_url: `https://${TEST_TENANT.replace(/_/g, "-")}.trading-ye.online`,
+        edition: "ENTERPRISE" as const,
+        hwid: "*",
+        allowed_modes: ["local" as const, "lan" as const, "cloud" as const],
+        max_branches: 5,
+        max_lan_seats: 10,
+        max_users: 7,
+        per_user_devices: { windows: 1, android: 1 },
+        issued_at: new Date(Date.now() - 60_000).toISOString(),
+        expires_at: new Date(Date.now() + 86400_000 * 30).toISOString(),
+      };
+      const signature = crypto
+        .sign(null, Buffer.from(canonicalizeLicensePayload(licPayload), "utf8"), ephemKeys.privateKey)
+        .toString("base64");
+      const signedLic: UasSignedLicense = { ...licPayload, signature };
+      saveInstalledLicense(signedLic, TEST_TENANT);
     }
 
     await runWithTenant(TEST_TENANT, async () => {
@@ -200,12 +248,29 @@ describe("Phase 1 — Core Accounting Integrity, Financial Reports, Treasury Syn
   });
 
   after(async () => {
+    mock.restoreAll();
     await resetTenantClientsForTests();
+    const schemaName = resolveTenantSchemaName(TEST_TENANT);
+    try {
+      await defaultPrisma.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE;`);
+    } catch {
+      // ignore if SQLite or already absent
+    }
     const licPath = resolveTenantLicensePath(TEST_TENANT);
     if (fs.existsSync(licPath)) {
       try {
         fs.rmSync(path.dirname(licPath), { recursive: true, force: true });
       } catch {}
+    }
+    unregisterTenant(TEST_TENANT);
+    await defaultPrisma.tenantRegistry.deleteMany({ where: { tenantId: TEST_TENANT } }).catch(() => {});
+    await defaultPrisma.$disconnect().catch(() => {});
+    if (TMP_DATA_DIR) {
+      if (PREV_DATA_DIR === undefined) delete process.env.UAS_DATA_DIR;
+      else process.env.UAS_DATA_DIR = PREV_DATA_DIR;
+      if (fs.existsSync(TMP_DATA_DIR)) {
+        try { fs.rmSync(TMP_DATA_DIR, { recursive: true, force: true }); } catch {}
+      }
     }
     const dbPath = resolveTenantDbFilePath(TEST_TENANT);
     if (dbPath && fs.existsSync(dbPath)) {

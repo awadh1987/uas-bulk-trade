@@ -1,0 +1,584 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import {
+  Boxes,
+  CheckCircle2,
+  ClipboardCheck,
+  PackageCheck,
+  Printer,
+  RefreshCw,
+  RotateCcw,
+  Truck,
+} from "lucide-react";
+import { fmtNum } from "@/lib/formulas";
+import { formatIsoToDmy, formatRefreshTimestamp } from "@/lib/uiFormatters";
+import { printUasDocument } from "@/lib/print/uasDocumentPrinter";
+
+interface Core2OpsPanelProps {
+  onToast: (msg: string) => void;
+  onRefreshState?: () => Promise<void>;
+}
+
+function nextCore2IdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `c2-${crypto.randomUUID()}`;
+  }
+  return `c2-${Date.now()}`;
+}
+
+interface TriageLineView {
+  id: string;
+  itemId: string | null;
+  itemTitle: string;
+  requestedQty: number;
+  confirmedQty: number | null;
+  unitLabel: string;
+  multiplierToBase: number;
+  baseQty: number;
+  unitPrice: number;
+  lineTotal: number;
+  saleMode: string;
+  availableBaseQty?: number;
+}
+
+interface TriageOrderView {
+  id: string;
+  requestNumber: string;
+  submissionType: string;
+  lifecycleStatus: string;
+  lifecycleLabelAr: string;
+  fulfillmentLabelAr: string;
+  requestedDeliveryDateDmy: string | null;
+  deliveryAddress: string | null;
+  totalEstimated: number;
+  totalConfirmed: number;
+  currency: string;
+  createdAtDisplay: string;
+  clientAccount?: { fullName: string; phone: string } | null;
+  lines: TriageLineView[];
+}
+
+interface InboundPoView {
+  id: string;
+  poNumber: string;
+  vendorId: string;
+  workflowStatus: string;
+  grandTotal: number;
+  currency: string;
+  createdAtDisplay: string;
+  vendor?: { nameAr: string } | null;
+  goodsReceipts: Array<{ id: string; grnNumber: string; status: string; receivedTotal: number; journalEntryId: string | null }>;
+  bills: Array<{ id: string; billNumber: string; totalAmount: number; balanceDue: number; status: string }>;
+}
+
+interface OutboundOrderView {
+  id: string;
+  outboundNumber: string;
+  requestId: string;
+  warehouseId: string;
+  status: string;
+  hasUnitSplit: boolean;
+  hasShortPick: boolean;
+  shortPickReason: string | null;
+  order?: { requestNumber: string; clientAccount?: { fullName: string } | null } | null;
+  lines: Array<{
+    requestLineId: string;
+    itemId: string;
+    itemTitle: string;
+    unitLabel: string;
+    multiplierToBase: number;
+    reservedBaseQty: number;
+    pickedBaseQty: number;
+  }>;
+}
+
+interface DispatchTripView {
+  id: string;
+  tripNumber: string;
+  manifestNumber: string;
+  status: string;
+  driverName: string;
+  vehicleInfo: string;
+  plannedAtDisplay: string;
+  departedAtDisplay: string | null;
+  completedAtDisplay: string | null;
+  outboundOrderIds: string[];
+  manifest?: { stops?: Array<{ requestNumber?: string; clientName?: string; expectedTotal?: number; address?: string }> };
+}
+
+interface OpsReturnView {
+  id: string;
+  returnNumber: string;
+  orderNumber: string | null;
+  requestKind: string;
+  status: string;
+  qcStatus: string;
+  settlementPreference: string;
+  settlementStatus: string;
+  reasonCode: string;
+  totalRequested: number;
+  approvedAmount: number;
+  currency: string;
+  createdAtDisplay: string;
+  client?: { fullName: string; phone: string } | null;
+  lines: Array<{ requestLineId: string; itemTitle: string; returnBaseQty: number }>;
+}
+
+type Core2SubTab = "triage" | "inbound" | "outbound" | "dispatch" | "returns";
+
+const OUTBOUND_STATUS_AR: Record<string, string> = {
+  pending_pick: "بانتظار الالتقاط",
+  picking: "قيد التجهيز والفرز",
+  packed_staged: "مغلف ومجهز للشحن",
+  dispatched: "تم الشحن",
+  delivered: "مسلّم",
+  partial_return: "تسليم جزئي",
+  cancelled: "ملغى",
+};
+
+const TRIP_STATUS_AR: Record<string, string> = {
+  trip_planned: "رحلة مخططة",
+  in_transit: "في الطريق",
+  delivered: "مسلّمة بالكامل",
+  partial_return: "تسليم جزئي ومرتجع",
+  cancelled: "ملغاة",
+};
+
+const PO_STATUS_AR: Record<string, string> = {
+  po_draft: "مسودة أمر شراء",
+  po_sent: "مُرسل للمورد",
+  grn_receiving: "استلام قيد الفحص",
+  grn_posted: "مستلم ومقيد مخزنياً",
+  cancelled: "ملغى",
+};
+
+export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPanelProps) {
+  const [tab, setTab] = useState<Core2SubTab>("triage");
+  const [loading, setLoading] = useState(false);
+  const [lastRefreshedAt, setLastRefreshedAt] = useState("");
+
+  const [triageOrders, setTriageOrders] = useState<TriageOrderView[]>([]);
+  const [vendors, setVendors] = useState<Array<{ id: string; code: string; nameAr: string }>>([]);
+  const [purchaseOrders, setPurchaseOrders] = useState<InboundPoView[]>([]);
+  const [outboundOrders, setOutboundOrders] = useState<OutboundOrderView[]>([]);
+  const [trips, setTrips] = useState<DispatchTripView[]>([]);
+  const [readyOutbounds, setReadyOutbounds] = useState<OutboundOrderView[]>([]);
+  const [returnsQueue, setReturnsQueue] = useState<OpsReturnView[]>([]);
+
+  // Quick PO creation state
+  const [poVendorId, setPoVendorId] = useState("");
+  const [poDesc, setPoDesc] = useState("");
+  const [poQty, setPoQty] = useState("10");
+  const [poPrice, setPoPrice] = useState("1500");
+
+  // Quick trip creation state
+  const [selectedOutIds, setSelectedOutIds] = useState<string[]>([]);
+  const [driverName, setDriverName] = useState("");
+  const [vehicleInfo, setVehicleInfo] = useState("");
+
+  const loadCore2 = useCallback(async (manual = false) => {
+    setLoading(true);
+    try {
+      const [tRes, iRes, oRes, dRes, rRes] = await Promise.all([
+        fetch("/api/ops/triage", { cache: "no-store" }),
+        fetch("/api/ops/inbound", { cache: "no-store" }),
+        fetch("/api/ops/outbound", { cache: "no-store" }),
+        fetch("/api/ops/dispatch", { cache: "no-store" }),
+        fetch("/api/ops/returns", { cache: "no-store" }),
+      ]);
+      if (tRes.ok) {
+        const d = (await tRes.json()) as { requests?: TriageOrderView[] };
+        setTriageOrders(d.requests || []);
+      }
+      if (iRes.ok) {
+        const d = (await iRes.json()) as {
+          vendors?: Array<{ id: string; code: string; nameAr: string }>;
+          purchaseOrders?: InboundPoView[];
+        };
+        setVendors(d.vendors || []);
+        setPurchaseOrders(d.purchaseOrders || []);
+        if (!poVendorId && d.vendors?.[0]) setPoVendorId(d.vendors[0].id);
+      }
+      if (oRes.ok) {
+        const d = (await oRes.json()) as { outboundOrders?: OutboundOrderView[] };
+        setOutboundOrders(d.outboundOrders || []);
+      }
+      if (dRes.ok) {
+        const d = (await dRes.json()) as { trips?: DispatchTripView[]; readyOutboundOrders?: OutboundOrderView[] };
+        setTrips(d.trips || []);
+        setReadyOutbounds(d.readyOutboundOrders || []);
+      }
+      if (rRes.ok) {
+        const d = (await rRes.json()) as { returns?: OpsReturnView[] };
+        setReturnsQueue(d.returns || []);
+      }
+      setLastRefreshedAt(new Date().toISOString());
+      if (manual) onToast("✅ تم تحديث لوحة عمليات الإمداد والتجهيز والتسليم (Core 2)");
+    } finally {
+      setLoading(false);
+    }
+  }, [onToast, poVendorId]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadCore2(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadCore2]);
+
+  const callOps = async (url: string, method: "POST" | "PATCH", body: Record<string, unknown>) => {
+    const res = await fetch(url, {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        "X-Idempotency-Key": nextCore2IdempotencyKey(),
+      },
+      body: JSON.stringify(body),
+    });
+    const data = (await res.json()) as { message?: string; error?: string };
+    onToast(res.ok ? data.message || "✅ تم التنفيذ" : data.error || "تعذر تنفيذ العملية");
+    if (res.ok) {
+      await Promise.all([loadCore2(false), onRefreshState?.()]);
+    }
+  };
+
+  const printManifest = (t: DispatchTripView) => {
+    const stops = t.manifest?.stops || [];
+    void printUasDocument({
+      titleAr: `بيان شحن وتوزيع (${t.manifestNumber})`,
+      titleEn: `Dispatch Manifest ${t.manifestNumber}`,
+      documentNumber: t.tripNumber,
+      currency: "YER",
+      status: "POSTED",
+      format: "A4_PORTRAIT",
+      printedBy: `${t.driverName} / ${t.vehicleInfo}`,
+      tables: [
+        {
+          headingAr: "محطات التوصيل",
+          columns: [
+            { key: "req", labelAr: "رقم الطلب" },
+            { key: "client", labelAr: "العميل" },
+            { key: "addr", labelAr: "العنوان / الاستلام" },
+            { key: "amt", labelAr: "القيمة المتوقعة", numeric: true },
+          ],
+          rows: stops.map((s) => ({
+            req: s.requestNumber || "",
+            client: s.clientName || "",
+            addr: s.address || "",
+            amt: fmtNum(Number(s.expectedTotal || 0)),
+          })),
+        },
+      ],
+    });
+  };
+
+  return (
+    <div dir="rtl" className="space-y-4 pb-24 text-xs">
+      <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-black text-slate-900 dark:text-white">
+            محرك سلسلة الإمداد والعمليات الموحدة (Core 2)
+          </h3>
+          <p className="text-[11px] text-slate-500">
+            فرز طلبات العملاء وترقية الأصناف ← الشراء والاستلام (<bdi dir="ltr">PO / GRN</bdi>) ← السحب والتجزئة (<bdi dir="ltr">Split</bdi>) ← الرحلات وإثبات التسليم ← معالجة المرتجعات والقيود
+          </p>
+          {lastRefreshedAt && (
+            <div className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold mt-1">
+              {formatRefreshTimestamp(lastRefreshedAt)} ({formatIsoToDmy(lastRefreshedAt)})
+            </div>
+          )}
+        </div>
+        <button
+          type="button"
+          disabled={loading}
+          onClick={() => void loadCore2(true)}
+          className="px-3.5 py-2 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1.5"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+          <span>تحديث</span>
+        </button>
+      </div>
+
+      <div className="flex flex-wrap gap-1.5">
+        {[
+          { id: "triage" as const, label: `فرز الطلبات (${triageOrders.length})`, Icon: ClipboardCheck },
+          { id: "inbound" as const, label: `المشتريات والوارد (${purchaseOrders.length})`, Icon: Boxes },
+          { id: "outbound" as const, label: `التجهيز والتجزئة (${outboundOrders.length})`, Icon: PackageCheck },
+          { id: "dispatch" as const, label: `الرحلات والبيانات (${trips.length})`, Icon: Truck },
+          { id: "returns" as const, label: `المرتجعات والخصومات (${returnsQueue.length})`, Icon: RotateCcw },
+        ].map(({ id, label, Icon }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTab(id)}
+            className={`px-3 py-2 rounded-xl font-extrabold inline-flex items-center gap-1.5 ${
+              tab === id ? "accent-bg shadow-sm" : "card-surface border border-slate-200 dark:border-slate-700"
+            }`}
+          >
+            <Icon className="w-3.5 h-3.5" />
+            <span>{label}</span>
+          </button>
+        ))}
+      </div>
+
+      {tab === "triage" && (
+        <div className="space-y-3">
+          {triageOrders.map((o) => (
+            <div key={o.id} className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono font-black px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">{o.requestNumber}</span>
+                  <span className="font-extrabold">{o.clientAccount?.fullName || "عميل"}</span>
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                    {o.lifecycleLabelAr}
+                  </span>
+                  <span className="text-slate-500">{o.fulfillmentLabelAr}</span>
+                </div>
+                <span className="font-black text-sm">{fmtNum(o.totalConfirmed || o.totalEstimated)} {o.currency}</span>
+              </div>
+              <div className="space-y-1">
+                {o.lines.map((l) => (
+                  <div key={l.id} className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-slate-50 dark:bg-slate-900/50 rounded-xl px-3 py-1.5">
+                    <span>
+                      {l.itemTitle} — {l.requestedQty} {l.unitLabel} ({l.baseQty} أساسي)
+                      {!l.itemId && <span className="text-amber-600 font-bold mr-2">[غير مربوط بـ SKU]</span>}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {!l.itemId && ["submitted", "under_review"].includes(o.lifecycleStatus) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void callOps("/api/ops/triage", "POST", {
+                              action: "MAP_OR_PROMOTE_LINE",
+                              requestId: o.id,
+                              lineId: l.id,
+                              mode: "PROMOTE_NEW_SKU",
+                              nameAr: l.itemTitle,
+                              multiplierToBase: l.multiplierToBase,
+                              unitPrice: l.unitPrice,
+                            })
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold"
+                        >
+                          ترقية إلى الكتالوج
+                        </button>
+                      )}
+                      <span>{fmtNum(l.lineTotal)}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {["submitted", "under_review"].includes(o.lifecycleStatus) && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void callOps("/api/ops/triage", "PATCH", { action: "CONFIRM_ORDER", requestId: o.id })}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-extrabold inline-flex items-center gap-1"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>اعتماد وحجز المخزون</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === "inbound" && (
+        <div className="space-y-3">
+          <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-5 gap-2 items-end">
+            <div>
+              <label className="block font-bold mb-1">المورد</label>
+              <select value={poVendorId} onChange={(e) => setPoVendorId(e.target.value)} className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5">
+                {vendors.map((v) => (
+                  <option key={v.id} value={v.id}>{v.nameAr}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block font-bold mb-1">بيان الصنف</label>
+              <input value={poDesc} onChange={(e) => setPoDesc(e.target.value)} placeholder="بضاعة شراء جديدة" className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5" />
+            </div>
+            <div>
+              <label className="block font-bold mb-1">الكمية</label>
+              <input type="number" value={poQty} onChange={(e) => setPoQty(e.target.value)} className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5" />
+            </div>
+            <div>
+              <label className="block font-bold mb-1">سعر الوحدة</label>
+              <input type="number" value={poPrice} onChange={(e) => setPoPrice(e.target.value)} className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5" />
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                void callOps("/api/ops/inbound", "POST", {
+                  action: "CREATE_PO",
+                  vendorId: poVendorId,
+                  sendImmediately: true,
+                  items: [{ description: poDesc || "بضاعة توريد", quantity: Number(poQty || 1), unitPrice: Number(poPrice || 0) }],
+                })
+              }
+              className="px-3 py-2 rounded-xl accent-bg font-extrabold"
+            >
+              إصدار أمر شراء
+            </button>
+          </div>
+          {purchaseOrders.map((po) => (
+            <div key={po.id} className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="font-mono font-black ml-2">{po.poNumber}</span>
+                <span className="font-bold">{po.vendor?.nameAr || ""}</span>
+                <span className="mr-2 px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 font-bold text-[10px]">
+                  {PO_STATUS_AR[po.workflowStatus] || po.workflowStatus}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-black">{fmtNum(po.grandTotal)} {po.currency}</span>
+                {po.workflowStatus === "po_draft" && (
+                  <button type="button" onClick={() => void callOps("/api/ops/inbound", "PATCH", { action: "SEND_PO", purchaseOrderId: po.id })} className="px-2.5 py-1 rounded-xl border font-bold">
+                    إرسال للمورد
+                  </button>
+                )}
+                {["po_sent", "grn_receiving"].includes(po.workflowStatus) && (
+                  <button type="button" onClick={() => void callOps("/api/ops/inbound", "POST", { action: "POST_GRN", purchaseOrderId: po.id })} className="px-2.5 py-1 rounded-xl bg-emerald-600 text-white font-bold">
+                    ترحيل الاستلام (GRN)
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === "outbound" && (
+        <div className="space-y-3">
+          {outboundOrders.map((out) => (
+            <div key={out.id} className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="font-mono font-black ml-2">{out.outboundNumber}</span>
+                <span className="font-bold">{out.order?.requestNumber} — {out.order?.clientAccount?.fullName}</span>
+                <span className="mr-2 px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold text-[10px]">
+                  {OUTBOUND_STATUS_AR[out.status] || out.status}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {out.status === "pending_pick" && (
+                  <button type="button" onClick={() => void callOps("/api/ops/outbound", "PATCH", { action: "START_PICKING", outboundId: out.id })} className="px-3 py-1.5 rounded-xl bg-blue-600 text-white font-bold">
+                    بدء السحب والفرز
+                  </button>
+                )}
+                {out.status === "picking" && (
+                  <button type="button" onClick={() => void callOps("/api/ops/outbound", "PATCH", { action: "PACK_AND_STAGE", outboundId: out.id })} className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-bold">
+                    تغليف وتجهيز للشحن
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === "dispatch" && (
+        <div className="space-y-3">
+          <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-2">
+            <div className="font-extrabold">تخطيط رحلة توزيع من الشحنات الجاهزة ({readyOutbounds.length})</div>
+            <div className="flex flex-wrap gap-2">
+              {readyOutbounds.map((r) => (
+                <label key={r.id} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={selectedOutIds.includes(r.id)}
+                    onChange={(e) =>
+                      setSelectedOutIds((prev) =>
+                        e.target.checked ? [...prev, r.id] : prev.filter((x) => x !== r.id)
+                      )
+                    }
+                  />
+                  <span>{r.outboundNumber}</span>
+                </label>
+              ))}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input value={driverName} onChange={(e) => setDriverName(e.target.value)} placeholder="اسم السائق" className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5" />
+              <input value={vehicleInfo} onChange={(e) => setVehicleInfo(e.target.value)} placeholder="المركبة / اللوحة" className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5" />
+              <button
+                type="button"
+                onClick={() =>
+                  void callOps("/api/ops/dispatch", "POST", {
+                    action: "CREATE_TRIP",
+                    outboundOrderIds: selectedOutIds,
+                    driverName: driverName || "سائق التوصيل",
+                    vehicleInfo: vehicleInfo || "شاحنة توزيع",
+                  })
+                }
+                className="px-3 py-1.5 rounded-xl accent-bg font-extrabold"
+              >
+                إصدار الرحلة والبيان
+              </button>
+            </div>
+          </div>
+
+          {trips.map((t) => (
+            <div key={t.id} className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="font-mono font-black ml-2">{t.tripNumber}</span>
+                <span className="font-bold">{t.driverName} — {t.vehicleInfo}</span>
+                <span className="mr-2 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold text-[10px]">
+                  {TRIP_STATUS_AR[t.status] || t.status}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => printManifest(t)} className="px-2.5 py-1.5 rounded-xl border font-bold inline-flex items-center gap-1">
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>طباعة البيان</span>
+                </button>
+                {t.status === "trip_planned" && (
+                  <button type="button" onClick={() => void callOps("/api/ops/dispatch", "PATCH", { action: "START_TRANSIT", tripId: t.id })} className="px-3 py-1.5 rounded-xl bg-blue-600 text-white font-bold">
+                    انطلاق الرحلة
+                  </button>
+                )}
+                {t.status === "in_transit" && (
+                  <button type="button" onClick={() => void callOps("/api/ops/dispatch", "PATCH", { action: "RECORD_DELIVERY", tripId: t.id })} className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-bold">
+                    تأكيد التسليم والفوترة
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === "returns" && (
+        <div className="space-y-3">
+          {returnsQueue.map((r) => (
+            <div key={r.id} className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="font-mono font-black ml-2">{r.returnNumber}</span>
+                <span className="font-bold">{r.client?.fullName} ({r.orderNumber})</span>
+                <span className="mr-2 px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 font-bold text-[10px]">
+                  {r.status} / {r.qcStatus} / {r.settlementStatus}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-black">{fmtNum(r.approvedAmount || r.totalRequested)} {r.currency}</span>
+                {["SUBMITTED", "UNDER_REVIEW"].includes(r.status) && (
+                  <button
+                    type="button"
+                    onClick={() => void callOps("/api/ops/returns", "PATCH", { action: "APPROVE_AND_SETTLE", returnId: r.id })}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-bold"
+                  >
+                    اعتماد وتسوية ({r.settlementPreference})
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

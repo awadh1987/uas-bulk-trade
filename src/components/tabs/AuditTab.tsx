@@ -3,6 +3,41 @@
 import React, { useEffect, useMemo, useState } from "react";
 import type { UasAuditLog, UasProject } from "@/types/uas";
 import { EmptyState } from "@/components/EmptyState";
+import { formatIsoToDmy } from "@/lib/uiFormatters";
+
+function createIdempotencyKey(prefix: string): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.floor(Math.random() * 100000)}`;
+}
+
+interface MonthlyPeriodRow {
+  id: string;
+  year: number;
+  month: number;
+  code: string;
+  nameAr: string;
+  nameEn: string;
+  startDate: string;
+  endDate: string;
+  status: "OPEN" | "SOFT_CLOSED" | "HARD_CLOSED";
+  notes?: string | null;
+}
+
+interface PeriodChecklistPayload {
+  periodCode: string;
+  canHardClose: boolean;
+  checks: {
+    pendingApprovals: number;
+    trialBalanceBalanced: boolean;
+    unpostedFixedAssetDepreciations: number;
+    isArTiedToGl: boolean;
+    isApTiedToGl: boolean;
+    isInventoryTiedToGl: boolean;
+    isTreasuryTiedToGl: boolean;
+  };
+}
 
 interface DiffAuditRecord {
   id: string;
@@ -74,6 +109,11 @@ export function AuditTab({
   const [amount, setAmount] = useState("5000");
   const [auditView, setAuditView] = useState<"immutable" | "diffs">("immutable");
   const [diffLogs, setDiffLogs] = useState<DiffAuditRecord[]>([]);
+  const [periodYear, setPeriodYear] = useState<number>(() => new Date().getUTCFullYear());
+  const [monthlyPeriods, setMonthlyPeriods] = useState<MonthlyPeriodRow[]>([]);
+  const [periodsRefreshTick, setPeriodsRefreshTick] = useState(0);
+  const [checklistResult, setChecklistResult] = useState<PeriodChecklistPayload | null>(null);
+  const [reopenNote, setReopenNote] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -89,6 +129,97 @@ export function AuditTab({
       active = false;
     };
   }, [auditLogs.length]);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`/api/accounting/periods?year=${periodYear}`, { cache: "no-store" })
+      .then((res) => (res.ok ? (res.json() as Promise<{ periods?: MonthlyPeriodRow[] }>) : null))
+      .then((data) => {
+        if (active && data?.periods) {
+          setMonthlyPeriods(data.periods);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [periodYear, periodsRefreshTick]);
+
+  async function handleGenerateYearPeriods() {
+    try {
+      const res = await fetch("/api/accounting/periods", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-idempotency-key": createIdempotencyKey("period-gen"),
+        },
+        body: JSON.stringify({ action: "GENERATE_YEAR", year: periodYear }),
+      });
+      if (!res.ok) {
+        onToast("تعذر توليد الفترات المحاسبية الشهرية");
+        return;
+      }
+      setPeriodsRefreshTick((t) => t + 1);
+      onToast(`✅ تم توليد فترات السنة المالية ${periodYear}`);
+    } catch {
+      onToast("تعذر توليد الفترات المحاسبية الشهرية");
+    }
+  }
+
+  async function handleRunPeriodChecklist(periodId: string) {
+    try {
+      const res = await fetch(`/api/accounting/periods?checklistId=${encodeURIComponent(periodId)}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        onToast("تعذر تنفيذ فحص جاهزية الإقفال النهائي");
+        return;
+      }
+      const data = (await res.json()) as PeriodChecklistPayload;
+      setChecklistResult(data);
+    } catch {
+      onToast("تعذر تنفيذ فحص جاهزية الإقفال النهائي");
+    }
+  }
+
+  async function handleSetMonthlyPeriodStatus(
+    period: MonthlyPeriodRow,
+    status: "OPEN" | "SOFT_CLOSED" | "HARD_CLOSED"
+  ) {
+    if (period.status === "HARD_CLOSED" && status !== "HARD_CLOSED" && !reopenNote.trim()) {
+      onToast("يرجى إدخال سبب موثق لإعادة فتح الفترة المقفلة نهائياً");
+      return;
+    }
+    try {
+      const res = await fetch("/api/accounting/periods", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-idempotency-key": createIdempotencyKey(`period-${period.code}-${status}`),
+        },
+        body: JSON.stringify({
+          action: "SET_STATUS",
+          periodId: period.id,
+          status,
+          notes: reopenNote.trim() || undefined,
+        }),
+      });
+      const payload = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        checklist?: PeriodChecklistPayload;
+      };
+      if (!res.ok) {
+        if (payload.checklist) setChecklistResult(payload.checklist);
+        onToast(payload.error || "تعذر تحديث حالة الفترة المحاسبية");
+        return;
+      }
+      setReopenNote("");
+      setPeriodsRefreshTick((t) => t + 1);
+      onToast(`✅ تم تحديث حالة الفترة ${period.code} إلى ${status}`);
+    } catch {
+      onToast("تعذر تحديث حالة الفترة المحاسبية");
+    }
+  }
 
   async function handleSubmitAdjustment(e: React.FormEvent) {
     e.preventDefault();
@@ -107,16 +238,16 @@ export function AuditTab({
   }
 
   return (
-    <section className="space-y-6">
+    <section className="space-y-6 pb-24">
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="card-surface rounded-2xl p-5 space-y-4 text-xs">
           <h3 className="text-sm font-extrabold border-b pb-2">
-            إغلاق الفترات والقطفات (Period Locking)
+            إغلاق الفترات المحاسبية والمراكز التجارية (Period Governance)
           </h3>
           <p className="text-slate-500">
-            عند إغلاق القطفة محاسبياً، يمنع النظام الحذف أو التعديل المباشر إلا عبر قيد تسوية معتمد.
+            عند إغلاق الفترة محاسبياً، يمنع النظام الحذف أو التعديل المباشر إلا عبر قيد تسوية معتمد.
           </p>
-          <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+          <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
             {pairs.map((pair) => {
               const locked = Boolean(lockedPeriods[pair.key]);
               return (
@@ -127,9 +258,8 @@ export function AuditTab({
                   <div>
                     <div className="font-bold">{pair.label}</div>
                     <div
-                      className={`text-[11px] ${
-                        locked ? "text-rose-600 font-bold" : "text-emerald-600"
-                      }`}
+                      className={`text-[11px] ${locked ? "text-rose-600 font-bold" : "text-emerald-600"
+                        }`}
                     >
                       {locked ? "🔒 مغلقة ومعتمدة محاسبياً" : "🔓 مفتوحة للعمليات"}
                     </div>
@@ -138,15 +268,131 @@ export function AuditTab({
                     onClick={() => onTogglePeriodLock(pair.key)}
                     disabled={readOnly || !canLock}
                     title={readOnly || !canLock ? "وضع القراءة فقط أو بدون صلاحية إقفال" : undefined}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold shrink-0 disabled:opacity-50 ${
-                      locked ? "bg-slate-200 text-slate-800" : "bg-rose-600 text-white"
-                    }`}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold shrink-0 disabled:opacity-50 ${locked ? "bg-slate-200 text-slate-800" : "bg-rose-600 text-white"
+                      }`}
                   >
-                    {locked ? "فتح القطفة" : "إغلاق القطفة 🔒"}
+                    {locked ? "إعادة فتح الفترة" : "إغلاق الفترة 🔒"}
                   </button>
                 </div>
               );
             })}
+          </div>
+
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-700 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="font-extrabold text-sm">الفترات الشهرية (Accounting Periods)</h4>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="number"
+                  value={periodYear}
+                  onChange={(e) => setPeriodYear(Number(e.target.value) || new Date().getUTCFullYear())}
+                  className="w-20 rounded-lg border border-slate-300 bg-transparent px-2 py-1 text-xs font-mono"
+                />
+                {!readOnly && canLock && (
+                  <button
+                    type="button"
+                    onClick={handleGenerateYearPeriods}
+                    className="px-2.5 py-1 rounded-lg border border-slate-300 text-[11px] font-bold hover:bg-slate-100"
+                  >
+                    توليد الأشهر
+                  </button>
+                )}
+              </div>
+            </div>
+            <input
+              type="text"
+              value={reopenNote}
+              onChange={(e) => setReopenNote(e.target.value)}
+              placeholder="سبب إعادة فتح فترة مقفلة نهائياً (مطلوب لمدير النظام الأعلى)"
+              className="w-full rounded-lg border border-slate-300 bg-transparent px-2.5 py-1.5 text-[11px]"
+            />
+            <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+              {monthlyPeriods.length === 0 ? (
+                <div className="text-[11px] text-slate-500">لا توجد فترات شهرية منشأة لهذه السنة.</div>
+              ) : (
+                monthlyPeriods.map((mp) => (
+                  <div
+                    key={mp.id}
+                    className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="font-mono font-extrabold">{mp.code}</span>{" "}
+                        <span className="font-bold">{mp.nameAr}</span>
+                        <div className="text-[10px] text-slate-500 font-mono">
+                          {formatIsoToDmy(mp.startDate)} — {formatIsoToDmy(mp.endDate)}
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded font-bold text-[10px] ${mp.status === "HARD_CLOSED"
+                            ? "bg-rose-100 text-rose-700"
+                            : mp.status === "SOFT_CLOSED"
+                              ? "bg-amber-100 text-amber-700"
+                              : "bg-emerald-100 text-emerald-700"
+                          }`}
+                      >
+                        {mp.status}
+                      </span>
+                    </div>
+                    {!readOnly && canLock && (
+                      <div className="flex flex-wrap gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleRunPeriodChecklist(mp.id)}
+                          className="px-2 py-0.5 rounded border text-[10px] font-bold hover:bg-slate-100"
+                        >
+                          فحص الإقفال
+                        </button>
+                        {mp.status !== "OPEN" && (
+                          <button
+                            type="button"
+                            onClick={() => handleSetMonthlyPeriodStatus(mp, "OPEN")}
+                            className="px-2 py-0.5 rounded border text-[10px] font-bold text-emerald-700"
+                          >
+                            فتح
+                          </button>
+                        )}
+                        {mp.status === "OPEN" && (
+                          <button
+                            type="button"
+                            onClick={() => handleSetMonthlyPeriodStatus(mp, "SOFT_CLOSED")}
+                            className="px-2 py-0.5 rounded bg-amber-500 text-white text-[10px] font-bold"
+                          >
+                            إقفال مؤقت
+                          </button>
+                        )}
+                        {mp.status !== "HARD_CLOSED" && (
+                          <button
+                            type="button"
+                            onClick={() => handleSetMonthlyPeriodStatus(mp, "HARD_CLOSED")}
+                            className="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold"
+                          >
+                            إقفال نهائي
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+            {checklistResult && (
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border text-[11px] space-y-1">
+                <div className="font-extrabold">
+                  نتيجة فحص الإقفال ({checklistResult.periodCode}):{" "}
+                  {checklistResult.canHardClose ? "✅ جاهز للإقفال" : "⚠️ غير مكتمل"}
+                </div>
+                <div>اعتمادات معلقة: {checklistResult.checks.pendingApprovals}</div>
+                <div>توازن ميزان المراجعة: {checklistResult.checks.trialBalanceBalanced ? "نعم" : "لا"}</div>
+                <div>إهلاكات غير مرحلة: {checklistResult.checks.unpostedFixedAssetDepreciations}</div>
+                <div>
+                  المطابقات (AR/AP/INV/TR): {checklistResult.checks.isArTiedToGl ? "✓" : "✗"} /{" "}
+                  {checklistResult.checks.isApTiedToGl ? "✓" : "✗"} /{" "}
+                  {checklistResult.checks.isInventoryTiedToGl ? "✓" : "✗"} /{" "}
+                  {checklistResult.checks.isTreasuryTiedToGl ? "✓" : "✗"}
+                </div>
+              </div>
+            )}
           </div>
 
           {!readOnly && canPost && (
@@ -154,43 +400,43 @@ export function AuditTab({
               onSubmit={handleSubmitAdjustment}
               className="pt-4 border-t border-slate-200 dark:border-slate-700 space-y-3"
             >
-            <h4 className="font-extrabold text-sm">
-              إضافة قيد تسوية محاسبي معتمد (Adjustment Entry)
-            </h4>
-            <div>
-              <label className="block font-semibold mb-1">المشروع / القطفة</label>
-              <select
-                value={selectedKey || pairs[0]?.key || ""}
-                onChange={(e) => setSelectedKey(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
-              >
-                {pairs.map((p) => (
-                  <option key={p.key} value={p.key}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">بيان قيد التسوية</label>
-              <input
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                type="text"
-                placeholder="مثال: تسوية فرق وزن علاقية أو خصم مسموح به"
-                className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">قيمة التسوية (ريال)</label>
-              <input
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                type="number"
-                inputMode="numeric"
-                className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
-              />
-            </div>
+              <h4 className="font-extrabold text-sm">
+                إضافة قيد تسوية محاسبي معتمد (Adjustment Entry)
+              </h4>
+              <div>
+                <label className="block font-semibold mb-1">الفرع / الفترة التشغيلية</label>
+                <select
+                  value={selectedKey || pairs[0]?.key || ""}
+                  onChange={(e) => setSelectedKey(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
+                >
+                  {pairs.map((p) => (
+                    <option key={p.key} value={p.key}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">بيان قيد التسوية</label>
+                <input
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  type="text"
+                  placeholder="مثال: تسوية جرد مستودع أو خصم تجاري مسموح به"
+                  className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">قيمة التسوية (ريال)</label>
+                <input
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  type="number"
+                  inputMode="numeric"
+                  className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
+                />
+              </div>
               <button type="submit" className="w-full py-2 rounded-xl accent-bg font-bold">
                 + ترحيل قيد التسوية إلى سجل الرقابة
               </button>
@@ -213,18 +459,16 @@ export function AuditTab({
                 <button
                   type="button"
                   onClick={() => setAuditView("immutable")}
-                  className={`px-3 py-1 rounded-lg font-bold transition ${
-                    auditView === "immutable" ? "accent-bg" : "text-slate-600 dark:text-slate-300"
-                  }`}
+                  className={`px-3 py-1 rounded-lg font-bold transition ${auditView === "immutable" ? "accent-bg" : "text-slate-600 dark:text-slate-300"
+                    }`}
                 >
                   السجل الموثق ({auditLogs.length})
                 </button>
                 <button
                   type="button"
                   onClick={() => setAuditView("diffs")}
-                  className={`px-3 py-1 rounded-lg font-bold transition ${
-                    auditView === "diffs" ? "accent-bg" : "text-slate-600 dark:text-slate-300"
-                  }`}
+                  className={`px-3 py-1 rounded-lg font-bold transition ${auditView === "diffs" ? "accent-bg" : "text-slate-600 dark:text-slate-300"
+                    }`}
                 >
                   فروقات التعديلات ({diffLogs.length})
                 </button>
@@ -322,11 +566,10 @@ export function AuditTab({
                           return (
                             <div
                               key={k}
-                              className={`text-[11px] px-2 py-1 rounded border ${
-                                diff
+                              className={`text-[11px] px-2 py-1 rounded border ${diff
                                   ? "border-amber-200 bg-amber-50/70 dark:bg-amber-950/20"
                                   : "border-slate-200/70 dark:border-slate-700/60"
-                              }`}
+                                }`}
                             >
                               <span className="font-mono font-bold text-slate-600 dark:text-slate-300">
                                 {k}:

@@ -1,3 +1,5 @@
+import { dAdd, dDiv, dMul, dSub, round4Decimal } from "@/lib/decimalMath";
+
 export interface UomSeedDef {
   code: string;
   nameAr: string;
@@ -8,19 +10,28 @@ export interface UomSeedDef {
 
 export const DEFAULT_UOMS: UomSeedDef[] = [
   { code: "PIECE", nameAr: "حبة", nameEn: "Piece", isBaseDefault: true, isCustom: false },
-  { code: "BUNDLE", nameAr: "ربطة / علاقية", nameEn: "Bundle", isBaseDefault: false, isCustom: false },
-  { code: "BAG", nameAr: "كيس", nameEn: "Bag", isBaseDefault: false, isCustom: false },
   { code: "CARTON", nameAr: "كرتون", nameEn: "Carton", isBaseDefault: false, isCustom: false },
+  { code: "PACK", nameAr: "عبوة / باكت", nameEn: "Pack", isBaseDefault: false, isCustom: false },
+  { code: "BUNDLE", nameAr: "ربطة", nameEn: "Bundle", isBaseDefault: false, isCustom: false },
+  { code: "BAG", nameAr: "كيس", nameEn: "Bag", isBaseDefault: false, isCustom: false },
+  { code: "BOX", nameAr: "صندوق", nameEn: "Box", isBaseDefault: false, isCustom: false },
+  { code: "GALLON", nameAr: "جالون", nameEn: "Gallon", isBaseDefault: false, isCustom: false },
+  { code: "DOZEN", nameAr: "دزينة", nameEn: "Dozen", isBaseDefault: false, isCustom: false },
   { code: "KG", nameAr: "كجم", nameEn: "Kilogram", isBaseDefault: false, isCustom: false },
   { code: "GRAM", nameAr: "جرام", nameEn: "Gram", isBaseDefault: false, isCustom: false },
+  { code: "LITER", nameAr: "لتر", nameEn: "Liter", isBaseDefault: false, isCustom: false },
   { code: "TON", nameAr: "طن", nameEn: "Metric Ton", isBaseDefault: false, isCustom: false },
 ];
 
 export const DEFAULT_CATEGORIES = [
-  { code: "GENERAL", nameAr: "أصناف عامة", nameEn: "General Items", isCustom: false },
-  { code: "AGRICULTURAL", nameAr: "منتجات زراعية", nameEn: "Agricultural Products", isCustom: false },
-  { code: "INPUTS", nameAr: "مستلزمات ومواد خام", nameEn: "Inputs & Raw Materials", isCustom: false },
-  { code: "SERVICES", nameAr: "خدمات", nameEn: "Services", isCustom: false },
+  { code: "FOOD_GROCERY", nameAr: "المواد الغذائية والتموين", nameEn: "Food & Groceries", isCustom: false },
+  { code: "GRAINS_OILS", nameAr: "الحبوب والدقيق والزيوت", nameEn: "Grains, Flour & Oils", isCustom: false },
+  { code: "BEVERAGES", nameAr: "المشروبات والعصائر", nameEn: "Beverages & Drinks", isCustom: false },
+  { code: "CLEANING_HOUSEHOLD", nameAr: "المنظفات والمستلزمات المنزلية", nameEn: "Cleaning & Household", isCustom: false },
+  { code: "PACKAGING", nameAr: "مواد التعبئة والتغليف", nameEn: "Packaging & Wrapping", isCustom: false },
+  { code: "HARDWARE", nameAr: "الأدوات ومواد البناء", nameEn: "Hardware & Building Supplies", isCustom: false },
+  { code: "GENERAL", nameAr: "أصناف تجارية عامة", nameEn: "General Commercial Items", isCustom: false },
+  { code: "SERVICES", nameAr: "خدمات ومصاريف", nameEn: "Services & Charges", isCustom: false },
 ];
 
 export const DEFAULT_WAREHOUSES = [
@@ -41,11 +52,15 @@ export function slugifyLookupCode(label: string, prefix: string): string {
     .replace(/[^A-Z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "");
   if (ascii.length >= 2) return `${prefix}_${ascii}`.slice(0, 32);
-  return `${prefix}_${Date.now().toString(36).toUpperCase()}`;
+  let hash = 0;
+  for (let i = 0; i < label.length; i++) {
+    hash = (hash * 31 + label.charCodeAt(i)) >>> 0;
+  }
+  return `${prefix}_${hash.toString(36).toUpperCase()}`.slice(0, 32);
 }
 
 /**
- * Converts an entered quantity in a given unit into base units using `factorToBase`.
+ * Converts an entered quantity in a given unit into base units using exact Decimal multiplication.
  */
 export function convertToBaseQty(enteredQty: number, factorToBase: number): number {
   if (!Number.isFinite(enteredQty) || enteredQty < 0) {
@@ -54,11 +69,11 @@ export function convertToBaseQty(enteredQty: number, factorToBase: number): numb
   if (!Number.isFinite(factorToBase) || factorToBase <= 0) {
     throw new Error("معامل التحويل إلى الوحدة الأساسية يجب أن يكون أكبر من الصفر / factorToBase must be > 0.");
   }
-  return Math.round((enteredQty * factorToBase + Number.EPSILON) * 10000) / 10000;
+  return dMul(enteredQty, factorToBase, 4);
 }
 
 /**
- * Recalculates Weighted Average Cost (WAC) on incoming stock.
+ * Recalculates Weighted Average Cost (WAC) on incoming stock using exact Decimal arithmetic.
  * Outgoing movements keep the existing `prevAvgCostBase`.
  */
 export function computeWeightedAverageCost(params: {
@@ -67,17 +82,19 @@ export function computeWeightedAverageCost(params: {
   incomingQtyBase: number;
   incomingUnitCostBase: number;
 }): { newQtyBase: number; newAvgCostBase: number } {
-  const prevQty = Math.max(0, Number(params.prevQtyBase) || 0);
-  const prevCost = Math.max(0, Number(params.prevAvgCostBase) || 0);
-  const inQty = Math.max(0, Number(params.incomingQtyBase) || 0);
-  const inCost = Math.max(0, Number(params.incomingUnitCostBase) || 0);
+  const prevQty = Math.max(0, round4Decimal(params.prevQtyBase));
+  const prevCost = Math.max(0, round4Decimal(params.prevAvgCostBase));
+  const inQty = Math.max(0, round4Decimal(params.incomingQtyBase));
+  const inCost = Math.max(0, round4Decimal(params.incomingUnitCostBase));
 
-  const newQtyBase = Math.round((prevQty + inQty + Number.EPSILON) * 10000) / 10000;
+  const newQtyBase = dAdd(prevQty, inQty, 4);
   if (newQtyBase <= 0) {
     return { newQtyBase: 0, newAvgCostBase: prevCost };
   }
-  const totalValue = prevQty * prevCost + inQty * inCost;
-  const newAvgCostBase = Math.round((totalValue / newQtyBase + Number.EPSILON) * 10000) / 10000;
+  const prevValue = dMul(prevQty, prevCost, 4);
+  const inValue = dMul(inQty, inCost, 4);
+  const totalValue = dAdd(prevValue, inValue, 4);
+  const newAvgCostBase = dDiv(totalValue, newQtyBase, 4);
   return { newQtyBase, newAvgCostBase };
 }
 
@@ -98,8 +115,9 @@ export function formatCompoundStockBreakdown(
   parts: Array<{ qty: number; label: string; factorToBase: number }>;
   formatted: string;
 } {
-  const sign = totalBaseQty < 0 ? "-" : "";
-  let remaining = Math.abs(totalBaseQty);
+  const cleanTotal = round4Decimal(totalBaseQty);
+  const sign = cleanTotal < 0 ? "-" : "";
+  let remaining = Math.abs(cleanTotal);
 
   const tiers = conversions
     .filter((c) => Number.isFinite(c.factorToBase) && c.factorToBase > 1)
@@ -108,15 +126,16 @@ export function formatCompoundStockBreakdown(
   const parts: Array<{ qty: number; label: string; factorToBase: number }> = [];
 
   for (const tier of tiers) {
-    const count = Math.floor(remaining / tier.factorToBase);
+    const cleanFactor = round4Decimal(tier.factorToBase);
+    const count = Math.floor(dDiv(remaining, cleanFactor, 6) + 1e-9);
     if (count > 0) {
-      parts.push({ qty: count, label: tier.label, factorToBase: tier.factorToBase });
-      remaining = Math.round((remaining - count * tier.factorToBase + Number.EPSILON) * 10000) / 10000;
+      parts.push({ qty: count, label: tier.label, factorToBase: cleanFactor });
+      remaining = Math.max(0, dSub(remaining, dMul(count, cleanFactor, 4), 4));
     }
   }
 
   if (remaining > 0 || parts.length === 0) {
-    const cleanRem = Math.round((remaining + Number.EPSILON) * 10000) / 10000;
+    const cleanRem = round4Decimal(remaining);
     parts.push({ qty: cleanRem, label: baseUnitLabel, factorToBase: 1 });
   }
 
@@ -132,14 +151,13 @@ export function checkNegativeStockPolicy(params: {
   outgoingQtyBase: number;
   policy: "BLOCK" | "WARN";
 }): { ok: true; warning?: string; resultingQtyBase: number } | { ok: false; error: string; resultingQtyBase: number } {
-  const resultingQtyBase =
-    Math.round((params.currentQtyBase - params.outgoingQtyBase + Number.EPSILON) * 10000) / 10000;
+  const resultingQtyBase = dSub(params.currentQtyBase, params.outgoingQtyBase, 4);
   if (resultingQtyBase < 0) {
     if (params.policy === "BLOCK") {
       return {
         ok: false,
         resultingQtyBase,
-        error: `⛔ الرصيد المخزني غير كافٍ (المتاح: ${params.currentQtyBase}، المطلوب: ${params.outgoingQtyBase}) / Insufficient stock balance (available: ${params.currentQtyBase}, requested: ${params.outgoingQtyBase}).`,
+        error: `⛔ الرصيد المخزني غير كافٍ (المتاح: ${round4Decimal(params.currentQtyBase)}، المطلوب: ${round4Decimal(params.outgoingQtyBase)}) / Insufficient stock balance (available: ${round4Decimal(params.currentQtyBase)}, requested: ${round4Decimal(params.outgoingQtyBase)}).`,
       };
     }
     return {

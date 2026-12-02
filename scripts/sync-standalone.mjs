@@ -33,6 +33,13 @@ if (fs.existsSync(sqliteSrc)) {
   fs.copyFileSync(sqliteSrc, path.join(standaloneDir, "prisma", "dev.db"));
 }
 
+const schemaSrc = path.join(rootDir, "prisma", "schema.prisma");
+if (fs.existsSync(schemaSrc)) {
+  fs.mkdirSync(path.join(standaloneDir, "prisma"), { recursive: true });
+  fs.copyFileSync(schemaSrc, path.join(standaloneDir, "prisma", "schema.prisma"));
+}
+copyDirClean(path.join(rootDir, "prisma", "migrations"), path.join(standaloneDir, "prisma", "migrations"));
+
 // Verify all binaries and manifest in public/downloads/ were preserved cleanly in standalone
 const pubDownloads = path.join(rootDir, "public", "downloads");
 const outDownloads = path.join(standaloneDir, "public", "downloads");

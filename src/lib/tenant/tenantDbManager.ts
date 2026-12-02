@@ -11,7 +11,12 @@ import {
   ensureDefaultPortalSettingsRow,
 } from "@/lib/clientPortal/ensurePortalSchema";
 import { normalizeTenantId } from "./tenantContext";
-import { ensureTenantRegistered, findTenantBySlug, getTenantMetadata } from "./tenantRegistry";
+import {
+  ensureTenantRegistered,
+  findTenantBySlug,
+  getTenantMetadata,
+  updateTenantMetadata,
+} from "./tenantRegistry";
 
 export interface TenantInitOptions {
   adminUsername?: string;
@@ -117,9 +122,13 @@ export function isPostgresRuntime(): boolean {
  */
 export function resolveTenantPostgresDbName(rawTenantId?: string | null): string {
   const tenantId = normalizeTenantId(rawTenantId);
-  if (tenantId === "default") return "uas_qat_prod";
-  const clean = tenantId.replace(/^uas_/, "");
-  return `uas_${clean}`;
+  const rawBaseUrl = cleanEnvDatabaseUrl(process.env.DATABASE_URL).toLowerCase();
+  const isTradingYeProd = /\/trading_ye_prod(?:\?|$)/.test(rawBaseUrl);
+  if (tenantId === "default") {
+    return isTradingYeProd ? "trading_ye_prod" : "uas_qat_prod";
+  }
+  const clean = tenantId.replace(/^(?:uas_|trading_ye_)/, "");
+  return `${isTradingYeProd ? "trading_ye_" : "uas_"}${clean}`;
 }
 
 /**
@@ -264,7 +273,7 @@ export function resolveTenantDatabaseUrl(
     return applyPgBouncerParams(rawBaseUrl);
   }
 
-  if (meta?.postgresDb) {
+  if (meta?.isolationMode !== "SCHEMA" && meta?.postgresDb) {
     return replacePostgresDatabaseName(rawBaseUrl, meta.postgresDb, "public");
   }
 
@@ -903,9 +912,32 @@ export async function provisionPostgresTenantSchema(
 async function initializeTenantDatabase(
   client: PrismaClient,
   tenantId: string,
-  options?: TenantInitOptions
+  options?: TenantInitOptions,
+  effectiveDbUrl?: string
 ): Promise<void> {
-  const meta = getTenantMetadata(tenantId) || ensureTenantRegistered(tenantId);
+  let connectedSchema: string | undefined;
+  if (effectiveDbUrl && !isSqliteRuntime()) {
+    try {
+      connectedSchema = new URL(effectiveDbUrl).searchParams.get("schema") || undefined;
+    } catch {
+      // Ignore URL parse error
+    }
+  }
+  let meta = getTenantMetadata(tenantId) || ensureTenantRegistered(tenantId);
+  if (
+    !isSqliteRuntime() &&
+    tenantId !== "default" &&
+    connectedSchema &&
+    connectedSchema !== "public" &&
+    meta.isolationMode !== "SCHEMA"
+  ) {
+    meta =
+      updateTenantMetadata(tenantId, {
+        isolationMode: "SCHEMA",
+        postgresDb: undefined,
+        schemaOrDb: connectedSchema,
+      }) || meta;
+  }
   const companyName = meta.companyName || (tenantId === "default" ? "النظام المحاسبي الموحد" : `منشأة ${tenantId}`);
 
   if (isSqliteRuntime()) {
@@ -937,7 +969,9 @@ async function initializeTenantDatabase(
       // Default tenant continues using existing public schema without alteration
       return;
     }
-    const schemaName = meta.postgresDb ? "public" : resolveTenantSchemaName(tenantId);
+    const schemaName =
+      connectedSchema ||
+      (meta.isolationMode !== "SCHEMA" && meta.postgresDb ? "public" : resolveTenantSchemaName(tenantId));
     await provisionPostgresTenantSchema(client, schemaName);
 
     const requiredCoreTables = [
@@ -1249,7 +1283,10 @@ async function initializeTenantDatabase(
   await ensureDefaultPortalSettingsRow(client);
 }
 
-async function ensurePostgresDatabaseExists(baseDbUrl: string, dbName: string): Promise<void> {
+async function ensurePostgresDatabaseExists(
+  baseDbUrl: string,
+  dbName: string
+): Promise<"db_ready" | "fallback_schema"> {
   if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(dbName)) {
     throw new Error(`Invalid PostgreSQL database identifier: "${dbName}"`);
   }
@@ -1262,8 +1299,27 @@ async function ensurePostgresDatabaseExists(baseDbUrl: string, dbName: string): 
       `SELECT datname FROM pg_database WHERE datname = $1;`,
       dbName
     );
-    if (!Array.isArray(rows) || rows.length === 0) {
+    if (Array.isArray(rows) && rows.length > 0) {
+      return "db_ready";
+    }
+
+    const privRows = await adminClient.$queryRawUnsafe<Array<{ rolcreatedb: boolean; rolsuper: boolean }>>(
+      `SELECT rolcreatedb, rolsuper FROM pg_roles WHERE rolname = current_user;`
+    );
+    const canCreateDb = Boolean(privRows?.[0]?.rolcreatedb || privRows?.[0]?.rolsuper);
+    if (!canCreateDb) {
+      return "fallback_schema";
+    }
+
+    try {
       await adminClient.$executeRawUnsafe(`CREATE DATABASE "${dbName}";`);
+      return "db_ready";
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/permission denied|42501|insufficient_privilege/i.test(msg)) {
+        return "fallback_schema";
+      }
+      throw err;
     }
   } finally {
     await adminClient.$disconnect().catch(() => { });
@@ -1310,20 +1366,35 @@ export async function getTenantPrisma(
   }
 
   const initPromise = (async (): Promise<PrismaClient> => {
-    const meta = getTenantMetadata(tenantId) || findTenantBySlug(rawTenantId);
+    let meta = getTenantMetadata(tenantId) || findTenantBySlug(rawTenantId);
+    let effectiveDbUrl = tenantDbUrl;
     if (
       isPostgresRuntime() &&
       tenantId !== "default" &&
       meta?.postgresDb &&
-      meta?.isolationMode !== "POOLED_RLS"
+      meta?.isolationMode !== "POOLED_RLS" &&
+      meta?.isolationMode !== "SCHEMA"
     ) {
-      await ensurePostgresDatabaseExists(cleanEnvDatabaseUrl(process.env.DATABASE_URL), meta.postgresDb);
+      const dbResult = await ensurePostgresDatabaseExists(
+        cleanEnvDatabaseUrl(process.env.DATABASE_URL),
+        meta.postgresDb
+      );
+      if (dbResult === "fallback_schema") {
+        const schemaName = resolveTenantSchemaName(tenantId);
+        meta =
+          updateTenantMetadata(tenantId, {
+            isolationMode: "SCHEMA",
+            postgresDb: undefined,
+            schemaOrDb: schemaName,
+          }) || meta;
+        effectiveDbUrl = resolveTenantDatabaseUrl(tenantId);
+      }
     }
 
     const client = new PrismaClient({
       datasources: {
         db: {
-          url: tenantDbUrl,
+          url: effectiveDbUrl,
         },
       },
       log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
@@ -1331,25 +1402,25 @@ export async function getTenantPrisma(
 
     try {
       if (meta?.isolationMode !== "POOLED_RLS") {
-        await initializeTenantDatabase(client, tenantId, options);
+        await initializeTenantDatabase(client, tenantId, options, effectiveDbUrl);
       } else if (!isSqliteRuntime()) {
         await ensurePostgresPhase9Tables(client, "public", meta?.slug || tenantId);
         await provisionPooledTenantRlsPolicies(client, "public");
       } else {
         await ensureSqliteAdditiveSchema(client);
       }
-      readyTenantDbUrls.add(tenantDbUrl);
+      readyTenantDbUrls.add(effectiveDbUrl);
       const now = Date.now();
       tenantPrismaCache.set(tenantId, {
         client,
-        dbUrl: tenantDbUrl,
+        dbUrl: effectiveDbUrl,
         lastUsedAt: now,
         createdAt: now,
       });
       await evictTenantPrismaCacheIfNeeded(tenantId);
       return client;
     } catch (err) {
-      readyTenantDbUrls.delete(tenantDbUrl);
+      readyTenantDbUrls.delete(effectiveDbUrl);
       tenantPrismaCache.delete(tenantId);
       await client.$disconnect().catch(() => { });
       console.error(`[TenantDbManager] Error initializing tenant DB for '${tenantId}':`, err);
