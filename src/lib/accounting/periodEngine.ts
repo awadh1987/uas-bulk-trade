@@ -166,12 +166,17 @@ export async function runPeriodCloseChecklist(
   const period = await client.accountingPeriod.findUnique({ where: { id: periodId } });
   if (!period) throw new Error("ACCOUNTING_PERIOD_NOT_FOUND");
 
-  const [pendingApprovals, activeDrafts, stockBalances, reports] = await Promise.all([
-  const [pendingApprovals, activeDrafts, stockBalances, reports, unpostedDepreciations, reconModule] = await Promise.all([
+  const [pendingApprovals, pendingPeriodJournals, activeDrafts, stockBalances, reports, unpostedDepreciations, reconModule] = await Promise.all([
     client.approvalRequest.count({
       where: {
         status: "PENDING",
         createdAt: { gte: period.startDate, lte: period.endDate },
+      },
+    }),
+    client.journalEntry.count({
+      where: {
+        status: "PENDING_APPROVAL",
+        date: { gte: period.startDate, lte: period.endDate },
       },
     }),
     client.workspaceDraft.count({
@@ -181,7 +186,6 @@ export async function runPeriodCloseChecklist(
       },
     }),
     client.stockBalance.findMany({
-      select: { qtyOnHandBase: true, avgUnitCostBase: true },
       select: { qtyOnHandBase: true, onHandBaseQty: true, avgUnitCostBase: true },
     }),
     generateFinancialReports({
@@ -205,7 +209,6 @@ export async function runPeriodCloseChecklist(
 
   const inventorySubLedgerValue = round4Decimal(
     stockBalances.reduce(
-      (sum, sb) => dAdd(sum, dMul(Number(sb.qtyOnHandBase), Number(sb.avgUnitCostBase), 4), 4),
       (sum, sb) =>
         dAdd(sum, dMul(Math.max(Number(sb.onHandBaseQty), Number(sb.qtyOnHandBase)), Number(sb.avgUnitCostBase), 4), 4),
       0
@@ -226,17 +229,18 @@ export async function runPeriodCloseChecklist(
     },
   });
 
-  const canHardClose = pendingApprovals === 0 && reports.trialBalance.isBalanced;
+  const effectivePendingApprovals = Math.max(pendingApprovals, pendingPeriodJournals);
+  const canHardClose = effectivePendingApprovals === 0 && reports.trialBalance.isBalanced;
 
   return {
     period,
+    canHardClose,
     checks: {
-      pendingApprovals,
+      pendingApprovals: effectivePendingApprovals,
       activeDrafts,
       inventorySubLedgerValue,
       glInventoryValue,
       inventoryGlVariance,
-      isInventoryTiedToGl: Math.abs(inventoryGlVariance) <= 1,
       isInventoryTiedToGl: reconModule.inventory.isTied,
       isArTiedToGl: reconModule.ar.isTied,
       isApTiedToGl: reconModule.ap.isTied,

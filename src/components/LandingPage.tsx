@@ -29,10 +29,24 @@ import { ThemeSwitcherControl } from "@/components/ThemeSwitcherControl";
 import { buildTenantAccentVars } from "@/lib/themeEngine";
 import { getApiBaseUrl } from "@/lib/apiClient";
 import { resolveEffectiveTagline } from "@/lib/branding";
+import {
+  COMMERCIAL_ROOT_NAME_AR,
+  COMMERCIAL_ROOT_NAME_EN,
+  COMMERCIAL_TAGLINE_AR,
+  COMMERCIAL_TAGLINE_EN,
+  normalizeCommercialLandingCopy,
+} from "@/lib/commercialLandingCopy";
 import { fmtNum } from "@/lib/formulas";
 import { openExternalOrWhatsApp } from "@/lib/nativeBridge";
 import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
-import type { LanguageCode, TabId, ThemeName, UasBootstrapState, UasUser } from "@/types/uas";
+import type {
+  LanguageCode,
+  TabId,
+  ThemeName,
+  UasBootstrapState,
+  UasEnterpriseProfile,
+  UasUser,
+} from "@/types/uas";
 
 function resolveDisplayRootDomain(): string {
   if (typeof window !== "undefined") {
@@ -74,6 +88,8 @@ interface LandingPageProps {
 
 interface PublicSummary {
   projects: number;
+  warehouses?: number;
+  catalogItems?: number;
   vendors: number;
   customers: number;
   postedJournals: number;
@@ -122,6 +138,11 @@ export function LandingPage({
   const [verifying, setVerifying] = useState(false);
   const [verifyResult, setVerifyResult] = useState<VerifyResult | null>(null);
   const [publicMetrics, setPublicMetrics] = useState<PublicSummary | null>(null);
+  const [publicProfile, setPublicProfile] = useState<Partial<UasEnterpriseProfile> | null>(null);
+  const [downloadsAvail, setDownloadsAvail] = useState<{ windows: boolean; android: boolean }>({
+    windows: false,
+    android: false,
+  });
   const [activeTenants, setActiveTenants] = useState<
     Array<{ slug: string; nameAr: string; nameEn: string; tenantUrl: string }>
   >([]);
@@ -167,8 +188,25 @@ export function LandingPage({
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (!active || !data) return;
+        if (data.profile && typeof data.profile === "object") {
+          setPublicProfile(data.profile as Partial<UasEnterpriseProfile>);
+        }
         if (Array.isArray(data.activeTenants)) {
-          setActiveTenants(data.activeTenants);
+          const normalizedTenants = (
+            data.activeTenants as Array<{
+              slug: string;
+              nameAr: string;
+              nameEn: string;
+              tenantUrl: string;
+            }>
+          ).map((t) => ({
+            ...t,
+            tenantUrl:
+              displayRoot !== "qat.world" && /\.qat\.world(\/|$)/i.test(t.tenantUrl || "")
+                ? `https://${t.slug}.${displayRoot}`
+                : t.tenantUrl || `https://${t.slug}.${displayRoot}`,
+          }));
+          setActiveTenants(normalizedTenants);
         }
         if (Array.isArray(data.clientCards)) {
           setTenantClientCards(data.clientCards);
@@ -193,9 +231,25 @@ export function LandingPage({
     fetch("/api/public/verify")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (active && data?.metrics) {
+        if (!active || !data) return;
+        if (data.metrics) {
           setPublicMetrics(data.metrics as PublicSummary);
         }
+        if (data.profile && typeof data.profile === "object") {
+          setPublicProfile((prev) => prev || (data.profile as Partial<UasEnterpriseProfile>));
+        }
+      })
+      .catch(() => null);
+
+    fetch("/api/public/downloads")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data || !Array.isArray(data.packages)) return;
+        const pkgs = data.packages as Array<{ platform?: string; exists?: boolean }>;
+        setDownloadsAvail({
+          windows: Boolean(pkgs.find((p) => p.platform === "windows")?.exists),
+          android: Boolean(pkgs.find((p) => p.platform === "android")?.exists),
+        });
       })
       .catch(() => null);
 
@@ -230,29 +284,61 @@ export function LandingPage({
     await runVerifyLookup(query);
   }
 
+  const effectiveProfile = normalizeCommercialLandingCopy(
+    publicProfile ? { ...profile, ...publicProfile } : profile
+  );
   const isTenantBranded = Boolean(
-    tenantPortalInfo?.isTenantWorkspace || (profile?.tenantSlug && profile.tenantSlug !== "default")
+    tenantPortalInfo?.isTenantWorkspace ||
+    (effectiveProfile?.tenantSlug && effectiveProfile.tenantSlug !== "default")
   );
   const displayRootDomain = resolveDisplayRootDomain();
-  const activeTenantSlug = tenantPortalInfo?.tenantSlug || profile?.tenantSlug || null;
+  const activeTenantSlug = tenantPortalInfo?.tenantSlug || effectiveProfile?.tenantSlug || null;
   const activeTenantUrl =
     tenantPortalInfo?.tenantUrl ||
     (activeTenantSlug ? `https://${activeTenantSlug}.${displayRootDomain}` : null);
   const welcomeNotice = isAr
-    ? tenantPortalInfo?.welcomeNoticeAr || profile?.welcomeNoticeAr || ""
-    : tenantPortalInfo?.welcomeNoticeEn || profile?.welcomeNoticeEn || "";
-  const supportEmail = tenantPortalInfo?.supportEmail || profile?.supportEmail || profile?.email || "";
+    ? tenantPortalInfo?.welcomeNoticeAr || effectiveProfile?.welcomeNoticeAr || ""
+    : tenantPortalInfo?.welcomeNoticeEn || effectiveProfile?.welcomeNoticeEn || "";
+  const supportEmail =
+    tenantPortalInfo?.supportEmail || effectiveProfile?.supportEmail || effectiveProfile?.email || "";
 
-  const legalName = isAr
-    ? profile?.legalNameAr?.trim() || "منظومة تخطيط الموارد المحاسبية"
-    : profile?.legalNameEn?.trim() || "Enterprise Resource Planning";
-  const tagline = resolveEffectiveTagline(
-    {
-      taglineAr: profile?.taglineAr || tenantPortalInfo?.taglineAr || "",
-      taglineEn: profile?.taglineEn || tenantPortalInfo?.taglineEn || "",
-    },
-    lang
-  );
+  const isRootPlaceholderName =
+    !isTenantBranded &&
+    (!effectiveProfile?.isConfigured ||
+      !effectiveProfile?.legalNameAr?.trim() ||
+      effectiveProfile.legalNameAr.trim() === "اسم المنشأة" ||
+      effectiveProfile.legalNameEn?.trim() === "Enterprise Name");
+  const legalName = isRootPlaceholderName
+    ? isAr
+      ? COMMERCIAL_ROOT_NAME_AR
+      : COMMERCIAL_ROOT_NAME_EN
+    : isAr
+      ? effectiveProfile?.legalNameAr?.trim() || COMMERCIAL_ROOT_NAME_AR
+      : effectiveProfile?.legalNameEn?.trim() || COMMERCIAL_ROOT_NAME_EN;
+  const customTagline = (
+    isAr
+      ? effectiveProfile?.taglineAr || tenantPortalInfo?.taglineAr || ""
+      : effectiveProfile?.taglineEn || tenantPortalInfo?.taglineEn || ""
+  ).trim();
+  const tagline = customTagline
+    ? resolveEffectiveTagline(
+      {
+        taglineAr: effectiveProfile?.taglineAr || tenantPortalInfo?.taglineAr || "",
+        taglineEn: effectiveProfile?.taglineEn || tenantPortalInfo?.taglineEn || "",
+      },
+      lang
+    )
+    : !isTenantBranded
+      ? isAr
+        ? COMMERCIAL_TAGLINE_AR
+        : COMMERCIAL_TAGLINE_EN
+      : resolveEffectiveTagline(
+        {
+          taglineAr: effectiveProfile?.taglineAr || tenantPortalInfo?.taglineAr || "",
+          taglineEn: effectiveProfile?.taglineEn || tenantPortalInfo?.taglineEn || "",
+        },
+        lang
+      );
 
   const totalSalesFallback = state.sales.reduce((s, x) => s + Number(x.total || 0), 0);
 
@@ -323,32 +409,35 @@ export function LandingPage({
             </div>
           </div>
 
-          {/* Top Actions: Downloads + Language Switcher + Sign In Button */}
+          {/* Top Actions: Downloads (when binary artifacts exist) + Language Switcher + Sign In Button */}
           <div className="flex items-center gap-2">
-            {!isInstalledApp && !isTenantBranded && (
+            {!isInstalledApp && !isTenantBranded && (downloadsAvail.windows || downloadsAvail.android) && (
               <>
-                <a
-                  href="/downloads/UAS-Setup-Win64.exe"
-                  download="UAS-Setup-Win64.exe"
-                  className="px-3 py-2 rounded-xl border border-indigo-500/40 hover:border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/30 text-xs font-bold flex items-center gap-1.5 text-indigo-700 dark:text-indigo-300 transition"
-                  title={isAr ? "تحميل نسخة ويندوز المكتبية والشبكية (UAS-Setup-Win64.exe)" : "Download Windows Desktop / LAN Edition"}
-                >
-                  <Monitor className="w-3.5 h-3.5 text-indigo-600" />
-                  <span className="hidden sm:inline">{isAr ? "ويندوز (Desktop / LAN)" : "Windows"}</span>
-                  <span className="sm:hidden">.EXE</span>
-                </a>
+                {downloadsAvail.windows && (
+                  <a
+                    href="/downloads/UAS-Setup-Win64.exe"
+                    download="UAS-Setup-Win64.exe"
+                    className="px-3 py-2 rounded-xl border border-indigo-500/40 hover:border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/30 text-xs font-bold flex items-center gap-1.5 text-indigo-700 dark:text-indigo-300 transition"
+                    title={isAr ? "تحميل نسخة ويندوز المكتبية والشبكية (UAS-Setup-Win64.exe)" : "Download Windows Desktop / LAN Edition"}
+                  >
+                    <Monitor className="w-3.5 h-3.5 text-indigo-600" />
+                    <span className="hidden sm:inline">{isAr ? "ويندوز (Desktop / LAN)" : "Windows"}</span>
+                    <span className="sm:hidden">.EXE</span>
+                  </a>
+                )}
 
-                <a
-                  href="/downloads/UAS-Mobile-Release-qat.world.apk"
-                  download="UAS-Mobile-Release-qat.world.apk"
-                  className="px-3 py-2 rounded-xl border border-emerald-500/40 hover:border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/30 text-xs font-bold flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 transition"
-                  title={isAr ? "تحميل تطبيق Android APK الميداني" : "Download Android APK"}
-                >
-                  <Download className="w-3.5 h-3.5 text-emerald-600" />
-                  <span className="hidden sm:inline">{isAr ? "تطبيق أندرويد" : "Android"}</span>
-                  <span className="sm:hidden">APK</span>
-                </a>
-
+                {downloadsAvail.android && (
+                  <a
+                    href="/downloads/UAS-Mobile-Release-qat.world.apk"
+                    download="UAS-Mobile-Release-qat.world.apk"
+                    className="px-3 py-2 rounded-xl border border-emerald-500/40 hover:border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/30 text-xs font-bold flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 transition"
+                    title={isAr ? "تحميل تطبيق Android APK الميداني" : "Download Android APK"}
+                  >
+                    <Download className="w-3.5 h-3.5 text-emerald-600" />
+                    <span className="hidden sm:inline">{isAr ? "تطبيق أندرويد" : "Android"}</span>
+                    <span className="sm:hidden">APK</span>
+                  </a>
+                )}
               </>
             )}
 
@@ -410,28 +499,28 @@ export function LandingPage({
       <main className="flex-1">
         {/* Focused Hero Section */}
         <section className="max-w-7xl mx-auto px-4 sm:px-8 py-10 sm:py-14 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-          <div className={`${profile?.showPublicVerify !== false ? "lg:col-span-7" : "lg:col-span-12 max-w-4xl"} space-y-6`}>
+          <div className={`${effectiveProfile?.showPublicVerify !== false ? "lg:col-span-7" : "lg:col-span-12 max-w-4xl"} space-y-6`}>
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full accent-badge text-xs font-black">
               <ShieldCheck className="w-4 h-4" />
               <span>
                 {isAr
-                  ? profile?.heroBadgeAr || "منظومة تخطيط الموارد المحاسبية الموحدة (UAS Enterprise)"
-                  : profile?.heroBadgeEn || "Unified Accounting System (UAS Enterprise ERP)"}
+                  ? effectiveProfile?.heroBadgeAr || "منصة تجارة الجملة والتجزئة وإدارة المستودعات | UAS Trading"
+                  : effectiveProfile?.heroBadgeEn || "Wholesale & Partial Goods Trading Platform | UAS ERP"}
               </span>
             </div>
 
             <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black leading-tight tracking-tight">
               {isAr
-                ? profile?.heroTitleAr || "إدارة محاسبية ومالية شاملة للمشاريع وسلاسل الإمداد"
-                : profile?.heroTitleEn || "Comprehensive Enterprise Accounting & Supply Chain Platform"}
+                ? effectiveProfile?.heroTitleAr || "المنصة المتكاملة لتجارة الجملة والتجزئة وإدارة المستودعات وبوابات العملاء"
+                : effectiveProfile?.heroTitleEn || "Unified Platform for Wholesale & Partial Goods Trading, Warehouses & Client Portals"}
             </h2>
 
             <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
               {isAr
-                ? profile?.heroSubtitleAr ||
-                "نظام مؤسسي متكامل يربط شجرة الحسابات خماسية المستويات بالعمليات والعملاء والموردين بدفتر أستاذ محكم وتقارير فورية وتوثيق إلكتروني."
-                : profile?.heroSubtitleEn ||
-                "Integrated double-entry general ledger connecting projects, supply chains, treasury, and partners with immutable audit trails and real-time financial statements."}
+                ? effectiveProfile?.heroSubtitleAr ||
+                "كتالوج أصناف متعدد الوحدات (جملة ومجزأ)، إدارة الفروع والمستودعات والفرز ورحلات التوصيل، بوابة عملاء ذاتية للطلبات وكشوف الحساب، ومحاسبة قيد مزدوج لحظية."
+                : effectiveProfile?.heroSubtitleEn ||
+                "Multi-unit bulk & partial catalog, multi-warehouse & branch fulfillment, dispatch & POD tracking, self-service client portals, and real-time double-entry accounting."}
             </p>
 
             {welcomeNotice && (
@@ -615,7 +704,7 @@ export function LandingPage({
                           className={directoryBtnClass}
                         >
                           <Sparkles className="w-4 h-4 shrink-0 text-amber-600" />
-                          <span>{isAr ? "الأسعار والفرز" : "Catalog & Pricing"}</span>
+                          <span>{isAr ? "الكتالوج والأسعار (جملة ومجزأ)" : "Catalog & Bulk/Partial Pricing"}</span>
                         </button>
 
                         <button
@@ -674,7 +763,7 @@ export function LandingPage({
                           className={directoryBtnClass}
                         >
                           <Sparkles className="w-4 h-4 shrink-0 text-amber-600" />
-                          <span>{isAr ? "الأسعار والفرز" : "Catalog & Pricing"}</span>
+                          <span>{isAr ? "الكتالوج والأسعار (جملة ومجزأ)" : "Catalog & Bulk/Partial Pricing"}</span>
                         </Link>
 
                         <Link
@@ -807,8 +896,8 @@ export function LandingPage({
           </section>
         )}
 
-        {/* Active UAS Tenants Directory (Root apex qat.world only — placed directly above UAS Architecture) */}
-        {!isTenantBranded && (
+        {/* Active Commercial Workspaces Directory (shown when registered production merchants exist) */}
+        {!isTenantBranded && activeTenants.length > 0 && (
           <section
             data-testid="root-active-tenants-section"
             className="max-w-7xl mx-auto px-4 sm:px-8 pb-10 space-y-5"
@@ -874,13 +963,15 @@ export function LandingPage({
               <div className="card-surface rounded-2xl p-5 space-y-1 border border-slate-200 dark:border-slate-800">
                 <div className="text-xs font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                   <Building2 className="w-4 h-4 text-emerald-600" />
-                  {isAr ? "المشاريع النشطة" : "Active Projects"}
+                  {isAr ? "المستودعات والأصناف التجارية" : "Warehouses & Catalog SKUs"}
                 </div>
                 <div className="text-2xl font-black text-emerald-600">
-                  {publicMetrics?.projects ?? state.projects.length}
+                  {(publicMetrics?.warehouses ?? 0) + (publicMetrics?.catalogItems ?? 0)}
                 </div>
                 <div className="text-[11px] text-slate-400 truncate">
-                  {isAr ? "مشاريع استثمارية وإنتاجية" : "Operational portfolios"}
+                  {isAr
+                    ? `${publicMetrics?.warehouses ?? 0} مستودع/فرع • ${publicMetrics?.catalogItems ?? 0} صنف نشط`
+                    : `${publicMetrics?.warehouses ?? 0} warehouses • ${publicMetrics?.catalogItems ?? 0} active SKUs`}
                 </div>
               </div>
 
@@ -938,9 +1029,9 @@ export function LandingPage({
               </h3>
               <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                 {isAr
-                  ? profile?.aboutMissionAr ||
+                  ? effectiveProfile?.aboutMissionAr ||
                   "منظومة محاسبية وتخطيط موارد مؤسسية متقدمة تلتزم بأعلى معايير الرقابة والشفافية وتكامل العمليات المالية."
-                  : profile?.aboutMissionEn ||
+                  : effectiveProfile?.aboutMissionEn ||
                   "Enterprise Resource Planning platform dedicated to rigorous financial governance, transparency, and operational excellence."}
               </p>
             </div>

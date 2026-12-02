@@ -1282,7 +1282,6 @@ export async function postVendorBill(input: PostVendorBillInput) {
     });
 
     const costCenterId = input.costCenterId ?? project.costCenterId ?? vendor.costCenterId ?? null;
-    const isCreditNote = billType === "CREDIT_NOTE";
 
     const jeLines: JournalLineInput[] = [];
     if (!isCreditNote) {
@@ -1394,7 +1393,6 @@ export async function postVendorBill(input: PostVendorBillInput) {
         tenantSlug: activeBillTenantSlug,
         billNumber,
         billType,
-        originalBillId: input.originalBillId ?? null,
         originalBillId: input.originalBillId ?? (billAllocList[0]?.billId ?? null),
         allocationsJson: billAllocList.length > 0 ? JSON.stringify(billAllocList.map((a) => ({ billId: a.billId, amount: a.amount }))) : null,
         unappliedAmount: isCreditNote ? unappliedBillCredit : 0,
@@ -1465,102 +1463,84 @@ export async function postVendorBill(input: PostVendorBillInput) {
       }
     }
 
-    if (isCreditNote && input.originalBillId) {
-      const origBill = await tx.vendorBill.findUnique({ where: { id: input.originalBillId } });
-      if (origBill && origBill.status !== "VOIDED") {
-        const nextPaid = dAdd(toNum(origBill.paidAmount), payableToVendor, 4);
-        const nextDue = Math.max(0, dSub(toNum(origBill.totalAmount), nextPaid, 4));
-        await tx.vendorBill.update({
-          where: { id: origBill.id },
-          data: {
-            paidAmount: nextPaid,
-            balanceDue: nextDue,
-            status: nextDue <= 0.005 ? "PAID" : "PARTIALLY_PAID",
-          },
-        });
+    if (input.purchaseOrderId && !isCreditNote) {
+      await tx.purchaseOrder.update({
+        where: { id: input.purchaseOrderId },
+        data: { status: "POSTED" },
+      });
+    }
+
+    const approval = await evaluateAndRouteApprovalTx(tx, {
+      module: "PROCUREMENT",
+      actionType: "CREATE_AND_POST",
+      targetType: "VendorBill",
+      targetId: bill.id,
+      documentNumber: bill.billNumber,
+      summaryAr: `اعتماد فاتورة المورد ${bill.billNumber} - ${vendor.nameAr}`,
+      summaryEn: `Vendor Bill ${bill.billNumber} - ${vendor.nameEn || vendor.nameAr}`,
+      amountBase: dMul(payableToVendor, rate, 4),
+      currencyCode: currency,
+      afterSnapshot: { billNumber: bill.billNumber, totalAmount: payableToVendor, currency },
+      requestedById: input.createdById,
+      skipApprovalCheck: input.skipApprovalCheck,
+    });
+
+    if (approval.requiresApproval) {
+      je = await tx.journalEntry.update({
+        where: { id: je.id },
+        data: { status: "PENDING_APPROVAL", documentStatus: "PENDING_APPROVAL" },
+        include: { lines: { include: { account: true } }, attachments: true },
+      });
+      await tx.vendorBill.update({
+        where: { id: bill.id },
+        data: { status: "PENDING_APPROVAL", documentStatus: "PENDING_APPROVAL" },
+      });
+    } else if (isCreditNote && billAllocList.length > 0) {
+      for (const alloc of billAllocList) {
+        const origBill = await tx.vendorBill.findUnique({ where: { id: alloc.billId } });
+        if (origBill && origBill.status !== "VOIDED") {
+          const nextPaid = dAdd(toNum(origBill.paidAmount), alloc.amount, 4);
+          const nextDue = Math.max(0, dSub(toNum(origBill.totalAmount), nextPaid, 4));
+          await tx.vendorBill.update({
+            where: { id: origBill.id },
+            data: {
+              paidAmount: nextPaid,
+              balanceDue: nextDue,
+              status: nextDue <= 0.005 ? "PAID" : "PARTIALLY_PAID",
+            },
+          });
+        }
       }
     }
 
-    if (input.purchaseOrderId) {
-      if (input.purchaseOrderId && !isCreditNote) {
-        await tx.purchaseOrder.update({
-          where: { id: input.purchaseOrderId },
-          data: { status: "POSTED" },
-        });
-      }
-
-      const approval = await evaluateAndRouteApprovalTx(tx, {
-        module: "PROCUREMENT",
-        actionType: "CREATE_AND_POST",
-        targetType: "VendorBill",
-        targetId: bill.id,
-        documentNumber: bill.billNumber,
-        summaryAr: `اعتماد فاتورة المورد ${bill.billNumber} - ${vendor.nameAr}`,
-        summaryEn: `Vendor Bill ${bill.billNumber} - ${vendor.nameEn || vendor.nameAr}`,
-        amountBase: dMul(payableToVendor, rate, 4),
-        currencyCode: currency,
-        afterSnapshot: { billNumber: bill.billNumber, totalAmount: payableToVendor, currency },
-        requestedById: input.createdById,
-        skipApprovalCheck: input.skipApprovalCheck,
-      });
-
-      if (approval.requiresApproval) {
-        je = await tx.journalEntry.update({
-          where: { id: je.id },
-          data: { status: "PENDING_APPROVAL", documentStatus: "PENDING_APPROVAL" },
-          include: { lines: { include: { account: true } }, attachments: true },
-        });
-        await tx.vendorBill.update({
-          where: { id: bill.id },
-          data: { status: "PENDING_APPROVAL", documentStatus: "PENDING_APPROVAL" },
-        });
-      } else if (isCreditNote && billAllocList.length > 0) {
-        for (const alloc of billAllocList) {
-          const origBill = await tx.vendorBill.findUnique({ where: { id: alloc.billId } });
-          if (origBill && origBill.status !== "VOIDED") {
-            const nextPaid = dAdd(toNum(origBill.paidAmount), alloc.amount, 4);
-            const nextDue = Math.max(0, dSub(toNum(origBill.totalAmount), nextPaid, 4));
-            await tx.vendorBill.update({
-              where: { id: origBill.id },
-              data: {
-                paidAmount: nextPaid,
-                balanceDue: nextDue,
-                status: nextDue <= 0.005 ? "PAID" : "PARTIALLY_PAID",
-              },
-            });
-          }
-        }
-      }
-
-      const actorId = await resolveActorId(tx, input.createdById);
-      await tx.auditLog.create({
-        data: {
-          userId: actorId,
-          action: approval.requiresApproval ? "CREATE" : "POST",
-          entity: "VendorBill",
-          entityId: bill.id,
-          details: { billNumber: bill.billNumber, totalAmount: payableToVendor, taxAmount, whtAmount, currency, journalEntryNumber: je.entryNumber },
-          details: {
-            billNumber: bill.billNumber,
-            totalAmount: payableToVendor,
-            taxAmount,
-            whtAmount,
-            currency,
-            journalEntryNumber: je.entryNumber,
-            ...(input.overrideThreeWayMatch ? { threeWayMatchOverride: true } : {}),
-          },
+    const actorId = await resolveActorId(tx, input.createdById);
+    await tx.auditLog.create({
+      data: {
+        userId: actorId,
+        action: approval.requiresApproval ? "CREATE" : "POST",
+        entity: "VendorBill",
+        entityId: bill.id,
+        details: {
+          billNumber: bill.billNumber,
+          totalAmount: payableToVendor,
+          taxAmount,
+          whtAmount,
+          currency,
+          journalEntryNumber: je.entryNumber,
+          ...(input.overrideThreeWayMatch ? { threeWayMatchOverride: true } : {}),
         },
-      });
-
-      const finalBill = approval.requiresApproval
-        ? await tx.vendorBill.findUniqueOrThrow({
-          where: { id: bill.id },
-          include: { vendor: true, project: true, subProject: true, purchaseOrder: true, items: true },
-        })
-        : bill;
-
-      return { bill: finalBill, journalEntry: je, approvalRequest: approval.request };
+      },
     });
+
+    const finalBill = approval.requiresApproval
+      ? await tx.vendorBill.findUniqueOrThrow({
+        where: { id: bill.id },
+        include: { vendor: true, project: true, subProject: true, purchaseOrder: true, items: true },
+      })
+      : bill;
+
+    return { bill: finalBill, journalEntry: je, approvalRequest: approval.request };
+  });
 }
 
 /**
@@ -1629,7 +1609,6 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
     const validatedBillUpdates: Array<{ billId: string; nextPaid: number; nextDue: number; nextStatus: string }> = [];
 
     if (allocList.length > 0) {
-      const totalAllocated = allocList.reduce((s, a) => dAdd(s, Number(a.amount), 4), 0);
       if (totalAllocated > amount + 0.01) {
         throw new Error(
           `OVER_ALLOCATION: إجمالي التوزيع على الفواتير (${totalAllocated}) يتجاوز مبلغ سند الصرف (${amount}).`
@@ -1679,31 +1658,17 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
 
         const nextPaid = dAdd(bill.paidAmount, amountInBillCurr, 4);
         const nextDue = Math.max(0, dSub(bill.totalAmount, nextPaid, 4));
-        await tx.vendorBill.update({
-          where: { id: bill.id },
-          data: {
-            paidAmount: nextPaid,
-            balanceDue: nextDue,
-            status: nextDue <= 0.005 ? "PAID" : "PARTIALLY_PAID",
-          },
-          validatedBillUpdates.push({
-            billId: bill.id,
-            nextPaid,
-            nextDue,
-            nextStatus: nextDue <= 0.005 ? "PAID" : "PARTIALLY_PAID",
-          });
-        }
+        validatedBillUpdates.push({
+          billId: bill.id,
+          nextPaid,
+          nextDue,
+          nextStatus: nextDue <= 0.005 ? "PAID" : "PARTIALLY_PAID",
+        });
+      }
     }
 
-      const treasuryRate = await getExchangeRateToYER(tx, treasury.currency);
-      const totalOutInTreasuryCurr = dDiv(totalOutYER, treasuryRate, 4);
-      await tx.treasuryAccount.update({
-        where: { id: treasury.id },
-        data: {
-          balance: dSub(treasury.balance, totalOutInTreasuryCurr, 4),
-          balanceYER: dSub(treasury.balanceYER, totalOutYER, 4),
-        },
-      });
+    const treasuryRate = await getExchangeRateToYER(tx, treasury.currency);
+    const totalOutInTreasuryCurr = dDiv(totalOutYER, treasuryRate, 4);
 
       const apEffectiveSettlementRate =
         settledBillForeignAmt > 0 ? dDiv(amountYER, settledBillForeignAmt, 6) : rate;
@@ -1813,7 +1778,7 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
         `PV:${voucherNumber}|VND:${vendor.id}|AMT:${amountYER}|DATE:${payDate.toISOString().slice(0, 10)}`
       );
 
-      const voucher = await tx.paymentVoucher.create({
+      let voucher = await tx.paymentVoucher.create({
         data: {
           tenantSlug: activePayTenantSlug,
           voucherNumber,
@@ -1830,7 +1795,6 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
           exchangeRate: rate,
           foreignAmount: amount,
           baseAmount: amountYER,
-          referenceNumber: input.referenceNumber || null,
           referenceNumber: trimmedRef,
           notes: input.notes || null,
           projectId,
@@ -1864,6 +1828,7 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
           data: { status: "PENDING_APPROVAL", documentStatus: "PENDING_APPROVAL" },
           include: { lines: { include: { account: true } }, attachments: true },
         });
+        voucher = { ...voucher, documentStatus: "PENDING_APPROVAL" };
       } else {
         for (const u of validatedBillUpdates) {
           await tx.vendorBill.update({
@@ -2286,7 +2251,6 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
         tenantSlug: activeTenantSlug,
         invoiceNumber,
         invoiceType,
-        originalInvoiceId: input.originalInvoiceId ?? null,
         originalInvoiceId: input.originalInvoiceId ?? (invoiceAllocList[0]?.invoiceId ?? null),
         allocationsJson: invoiceAllocList.length > 0 ? JSON.stringify(invoiceAllocList) : null,
         unappliedAmount: isCreditNote ? unappliedInvCredit : 0,
@@ -2323,22 +2287,6 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
       },
       include: { customer: true, project: true, harvestCycle: true, items: true },
     });
-
-    if (isCreditNote && input.originalInvoiceId) {
-      const origInv = await tx.salesInvoice.findUnique({ where: { id: input.originalInvoiceId } });
-      if (origInv && origInv.status !== "VOIDED") {
-        const nextPaid = dAdd(toNum(origInv.paidAmount), receivableFromCustomer, 4);
-        const nextDue = Math.max(0, dSub(toNum(origInv.totalAmount), nextPaid, 4));
-        await tx.salesInvoice.update({
-          where: { id: origInv.id },
-          data: {
-            paidAmount: nextPaid,
-            balanceDue: nextDue,
-            status: nextDue <= 0.005 ? "PAID" : "PARTIALLY_PAID",
-          },
-        });
-      }
-    }
 
     const approval = await evaluateAndRouteApprovalTx(tx, {
       module: "SALES",
@@ -2460,7 +2408,6 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
     const validatedInvUpdates: Array<{ invoiceId: string; nextPaid: number; nextDue: number; nextStatus: string }> = [];
 
     if (allocList.length > 0) {
-      const totalAllocated = allocList.reduce((s, a) => dAdd(s, Number(a.amount), 4), 0);
       if (totalAllocated > amount + 0.01) {
         throw new Error(
           `OVER_ALLOCATION: إجمالي التوزيع على الفواتير (${totalAllocated}) يتجاوز مبلغ سند القبض (${amount}).`
@@ -2510,31 +2457,17 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
 
         const nextPaid = dAdd(inv.paidAmount, amountInInvCurr, 4);
         const nextDue = Math.max(0, dSub(inv.totalAmount, nextPaid, 4));
-        await tx.salesInvoice.update({
-          where: { id: inv.id },
-          data: {
-            paidAmount: nextPaid,
-            balanceDue: nextDue,
-            status: nextDue <= 0.005 ? "PAID" : "PARTIALLY_PAID",
-          },
-          validatedInvUpdates.push({
-            invoiceId: inv.id,
-            nextPaid,
-            nextDue,
-            nextStatus: nextDue <= 0.005 ? "PAID" : "PARTIALLY_PAID",
-          });
-        }
+        validatedInvUpdates.push({
+          invoiceId: inv.id,
+          nextPaid,
+          nextDue,
+          nextStatus: nextDue <= 0.005 ? "PAID" : "PARTIALLY_PAID",
+        });
+      }
     }
 
-      const treasuryRate = await getExchangeRateToYER(tx, treasury.currency);
-      const amountInTreasuryCurr = dDiv(amountYER, treasuryRate, 4);
-      await tx.treasuryAccount.update({
-        where: { id: treasury.id },
-        data: {
-          balance: dAdd(treasury.balance, amountInTreasuryCurr, 4),
-          balanceYER: dAdd(treasury.balanceYER, amountYER, 4),
-        },
-      });
+    const treasuryRate = await getExchangeRateToYER(tx, treasury.currency);
+    const amountInTreasuryCurr = dDiv(amountYER, treasuryRate, 4);
 
       const arEffectiveSettlementRate =
         settledInvForeignAmt > 0 ? dDiv(amountYER, settledInvForeignAmt, 6) : rate;
@@ -2633,9 +2566,7 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
         `INST:${voucherNumber}|PARTY:${customer.nameAr}|AMT:${amountYER}|DATE:${rcpDate.toISOString().slice(0, 10)}`
       );
 
-      const activeTenantSlug = (input.tenantSlug || getActiveTenantSlug() || "default").trim().toLowerCase() || "default";
-
-      const receipt = await tx.receiptVoucher.create({
+      let receipt = await tx.receiptVoucher.create({
         data: {
           tenantSlug: activeTenantSlug,
           ...(input.linkedPaymentReceiptId ? { linkedPaymentReceiptId: input.linkedPaymentReceiptId } : {}),
@@ -2683,6 +2614,7 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
           data: { status: "PENDING_APPROVAL", documentStatus: "PENDING_APPROVAL" },
           include: { lines: { include: { account: true } }, attachments: true },
         });
+        receipt = { ...receipt, documentStatus: "PENDING_APPROVAL" };
       } else {
         for (const u of validatedInvUpdates) {
           await tx.salesInvoice.update({

@@ -111,3 +111,35 @@ export function filterOutSyntheticTestRecords<T>(
   }
   return { visible, hiddenCount };
 }
+
+const SYNTHETIC_PUBLIC_TENANT_SLUG_RE =
+  /^(phase\d+[-_]|p[1-6][-_]|sync[-_]gov[-_]|dynamic[-_]reg[-_]|devgov[-_]|bkp[-_]|mon[-_]test|brandtest[-_]|autologin[-_]|align[-_]|alwaha[-_]|tenant[-_](alpha|beta|gamma)|other[-_]\d+)/i;
+const SYNTHETIC_PUBLIC_TENANT_NAME_RE =
+  /(اختبار|تجريبي|بدون ترخيص|لتجارة القات|\btest\b|\bunlicensed\b|\bplaceholder\b|\bsynthetic\b)/i;
+
+export function isSyntheticPublicTenant(tenant: {
+  tenantId?: string | null;
+  slug?: string | null;
+  companyName?: string | null;
+  nameAr?: string | null;
+  nameEn?: string | null;
+}): boolean {
+  if (process.env.UAS_SHOW_TEST_TENANTS === "1") return false;
+  const slug = String(tenant.slug || "").trim();
+  const tenantId = String(tenant.tenantId || "").trim();
+  if (
+    SYNTHETIC_PUBLIC_TENANT_SLUG_RE.test(slug) ||
+    SYNTHETIC_PUBLIC_TENANT_SLUG_RE.test(tenantId) ||
+    /[-_]test([-_]|$)/i.test(slug) ||
+    /[-_]test([-_]|$)/i.test(tenantId) ||
+    /[-_]\d{4,}$/.test(slug) ||
+    /[-_]\d{4,}$/.test(tenantId)
+  ) {
+    return true;
+  }
+  const names = [tenant.companyName, tenant.nameAr, tenant.nameEn];
+  if (names.some((n) => typeof n === "string" && SYNTHETIC_PUBLIC_TENANT_NAME_RE.test(n))) {
+    return true;
+  }
+  return isSyntheticTestRecord(tenant);
+}

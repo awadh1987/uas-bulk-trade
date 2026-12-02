@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
 import { generateFinancialReports } from "@/lib/accounting/ledgerService";
+import { normalizeCommercialLandingCopy } from "@/lib/commercialLandingCopy";
 import { jsonError } from "@/lib/apiHelpers";
 
 export const dynamic = "force-dynamic";
@@ -13,20 +14,32 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const q = searchParams.get("q")?.trim();
 
     if (!q) {
-      const [profile, projectCount, vendorCount, customerCount, journalCount, reports] =
-        await Promise.all([
-          prisma.enterpriseProfile.findUnique({ where: { id: "default" } }),
-          prisma.project.count(),
-          prisma.vendor.count(),
-          prisma.customer.count(),
-          prisma.journalEntry.count({ where: { status: "POSTED" } }),
-          generateFinancialReports(),
-        ]);
+      const [
+        profile,
+        projectCount,
+        warehouseCount,
+        catalogItemCount,
+        vendorCount,
+        customerCount,
+        journalCount,
+        reports,
+      ] = await Promise.all([
+        prisma.enterpriseProfile.findUnique({ where: { id: "default" } }),
+        prisma.project.count(),
+        prisma.warehouse.count({ where: { isActive: true } }).catch(() => 0),
+        prisma.inventoryItem.count({ where: { isActive: true } }).catch(() => 0),
+        prisma.vendor.count(),
+        prisma.customer.count(),
+        prisma.journalEntry.count({ where: { status: "POSTED" } }),
+        generateFinancialReports(),
+      ]);
 
       return NextResponse.json({
-        profile,
+        profile: normalizeCommercialLandingCopy(profile),
         metrics: {
           projects: projectCount,
+          warehouses: warehouseCount,
+          catalogItems: catalogItemCount,
           vendors: vendorCount,
           customers: customerCount,
           postedJournals: journalCount,

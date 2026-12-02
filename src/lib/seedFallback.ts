@@ -1,4 +1,14 @@
 import type { UasBootstrapState } from "@/types/uas";
+import {
+  COMMERCIAL_ABOUT_MISSION_AR,
+  COMMERCIAL_ABOUT_MISSION_EN,
+  COMMERCIAL_HERO_BADGE_AR,
+  COMMERCIAL_HERO_BADGE_EN,
+  COMMERCIAL_HERO_SUBTITLE_AR,
+  COMMERCIAL_HERO_SUBTITLE_EN,
+  COMMERCIAL_HERO_TITLE_AR,
+  COMMERCIAL_HERO_TITLE_EN,
+} from "@/lib/commercialLandingCopy";
 
 export const INITIAL_FALLBACK_STATE: UasBootstrapState = {
   enterpriseProfile: {
@@ -21,11 +31,15 @@ export const INITIAL_FALLBACK_STATE: UasBootstrapState = {
     uasLogoStyle: "official-brand",
     uasLogoCustomUrl: "/uas-logo.png",
     showEnterpriseLogo: false,
-    enterpriseLogoStyle: "agri-leaf",
-    heroBadgeAr: "نظام المحاسبة الموحد (UAS Enterprise)",
-    heroBadgeEn: "Unified Accounting System (UAS Enterprise)",
-    heroTitleAr: "نظام إدارة الحسابات وتخطيط موارد المؤسسات",
-    heroTitleEn: "Enterprise Resource Planning & Financial Management",
+    enterpriseLogoStyle: "official-brand",
+    heroBadgeAr: COMMERCIAL_HERO_BADGE_AR,
+    heroBadgeEn: COMMERCIAL_HERO_BADGE_EN,
+    heroTitleAr: COMMERCIAL_HERO_TITLE_AR,
+    heroTitleEn: COMMERCIAL_HERO_TITLE_EN,
+    heroSubtitleAr: COMMERCIAL_HERO_SUBTITLE_AR,
+    heroSubtitleEn: COMMERCIAL_HERO_SUBTITLE_EN,
+    aboutMissionAr: COMMERCIAL_ABOUT_MISSION_AR,
+    aboutMissionEn: COMMERCIAL_ABOUT_MISSION_EN,
     showPublicMetrics: true,
     showPublicVerify: true,
     ctaPrimaryTextAr: "دخول النظام المالي",

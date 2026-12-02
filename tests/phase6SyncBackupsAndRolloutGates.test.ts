@@ -4,7 +4,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it, mock } from "node:test";
+import { NextRequest } from "next/server";
 import { defaultPrisma, prisma } from "../src/lib/prisma";
+import {
+  COMMERCIAL_HERO_BADGE_AR,
+  COMMERCIAL_HERO_TITLE_AR,
+  normalizeCommercialLandingCopy,
+} from "../src/lib/commercialLandingCopy";
+import { isSyntheticPublicTenant } from "../src/lib/testRecordHygiene";
+import { GET as publicTenantGET } from "../src/app/api/public/tenant/route";
+import { GET as publicVerifyGET } from "../src/app/api/public/verify/route";
 import {
   ensureTenantRegistered,
   resetRegistryForTests,
@@ -731,5 +740,85 @@ describe("Phase 6 — Multi-Device Sync, GFS Backups, Portal/Build/Leak Isolatio
     assert.ok(pruned.deletedAutoCount > 0);
     assert.equal(pruned.deletedPreRestoreCount, 2);
     assert.equal(fs.existsSync(path.join(dirB, `uas-auto-${SLUG_B}-2026-12-01.uasbak`)), true);
+  });
+
+  it("4. filters synthetic public tenants, resolves trading-ye.online URLs, and normalizes commercial landing copy & KPIs", async () => {
+    assert.equal(
+      isSyntheticPublicTenant({ slug: "phase0-sec-1796168232860-8567", nameAr: "شركة اختبار المرحلة صفر" }),
+      true
+    );
+    assert.equal(
+      isSyntheticPublicTenant({ slug: "phase2-3-erp-1796184190238-3538", nameAr: "شركة تجارية" }),
+      true
+    );
+    assert.equal(
+      isSyntheticPublicTenant({ slug: "other-37485", nameAr: "منشأة أخرى بدون ترخيص" }),
+      true
+    );
+    assert.equal(
+      isSyntheticPublicTenant({ slug: "aljabri-37485", nameAr: "شركة الجابري للاختبار" }),
+      true
+    );
+    assert.equal(
+      isSyntheticPublicTenant({ slug: "al-noor-wholesale", nameAr: "مؤسسة النور لتجارة الجملة", nameEn: "Al Noor Wholesale" }),
+      false
+    );
+
+    const normalized = normalizeCommercialLandingCopy({
+      heroBadgeAr: "منصة محاسبة وتخطيط موارد المؤسسات الزراعية | UAS ERP 2026",
+      heroBadgeEn: "Enterprise Agricultural Accounting & ERP | UAS 2026",
+      heroTitleAr: "النظام المحاسبي الموحد لإدارة المشاريع الزراعية والقطفات والمخزون",
+      heroTitleEn: "Unified Accounting System for Agricultural Projects, Harvests & Supply Chain",
+      aboutMissionAr: "تمكين المؤسسات الزراعية والتجارية من إدارة مشاريعها وقطفاتها",
+      aboutMissionEn: "Empowering agricultural enterprises with full financial transparency",
+    });
+    assert.equal(normalized?.heroBadgeAr, COMMERCIAL_HERO_BADGE_AR);
+    assert.equal(normalized?.heroTitleAr, COMMERCIAL_HERO_TITLE_AR);
+    assert.equal(/المؤسسات الزراعية|القطفات/.test(JSON.stringify(normalized)), false);
+
+    // Custom non-agricultural tenant text stays untouched
+    const custom = normalizeCommercialLandingCopy({
+      heroBadgeAr: "مؤسسة النور للجملة",
+      heroTitleAr: "تجارة المواد الغذائية",
+    });
+    assert.equal(custom?.heroBadgeAr, "مؤسسة النور للجملة");
+    assert.equal(custom?.heroTitleAr, "تجارة المواد الغذائية");
+
+    // /api/public/tenant hides synthetic tenants and returns trading-ye.online root URL
+    const tenantRes = await publicTenantGET(
+      new NextRequest("https://trading-ye.online/api/public/tenant", {
+        headers: { host: "trading-ye.online" },
+      })
+    );
+    assert.equal(tenantRes.status, 200);
+    const tenantBody = (await tenantRes.json()) as {
+      tenantUrl: string;
+      activeTenants: Array<{ slug: string; tenantUrl: string }>;
+      profile: { heroBadgeAr?: string; heroTitleAr?: string };
+    };
+    assert.equal(tenantBody.tenantUrl, "https://trading-ye.online");
+    assert.equal(
+      tenantBody.activeTenants.some(
+        (t) => /^(phase|other-|aljabri-37485|p6-)/i.test(t.slug) || t.tenantUrl.includes(".qat.world")
+      ),
+      false
+    );
+    assert.equal(
+      /المؤسسات الزراعية|المشاريع الزراعية والقطفات/.test(tenantBody.profile?.heroTitleAr || ""),
+      false
+    );
+
+    // /api/public/verify includes commercial metrics (warehouses, catalogItems)
+    const verifyRes = await publicVerifyGET(
+      new NextRequest("https://trading-ye.online/api/public/verify", {
+        headers: { host: "trading-ye.online" },
+      })
+    );
+    assert.equal(verifyRes.status, 200);
+    const verifyBody = (await verifyRes.json()) as {
+      metrics: { warehouses?: number; catalogItems?: number; isLedgerBalanced?: boolean };
+    };
+    assert.equal(typeof verifyBody.metrics.warehouses, "number");
+    assert.equal(typeof verifyBody.metrics.catalogItems, "number");
   });
 });

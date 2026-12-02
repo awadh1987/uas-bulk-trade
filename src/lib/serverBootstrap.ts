@@ -35,6 +35,17 @@ import {
 } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
+import {
+  COMMERCIAL_ABOUT_MISSION_AR,
+  COMMERCIAL_ABOUT_MISSION_EN,
+  COMMERCIAL_HERO_BADGE_AR,
+  COMMERCIAL_HERO_BADGE_EN,
+  COMMERCIAL_HERO_SUBTITLE_AR,
+  COMMERCIAL_HERO_SUBTITLE_EN,
+  COMMERCIAL_HERO_TITLE_AR,
+  COMMERCIAL_HERO_TITLE_EN,
+  normalizeCommercialLandingCopy,
+} from "@/lib/commercialLandingCopy";
 import type {
   UasAuditLog,
   UasBootstrapState,
@@ -191,7 +202,7 @@ export async function appendAuditLogTx(
 function mapEnterpriseProfile(
   row: EnterpriseProfile | null,
 ): UasEnterpriseProfile {
-  return {
+  const mapped: UasEnterpriseProfile = {
     id: row?.id || "default",
     legalNameAr: row?.legalNameAr || "اسم المنشأة",
     legalNameEn: row?.legalNameEn || "Enterprise Name",
@@ -211,29 +222,16 @@ function mapEnterpriseProfile(
     uasLogoStyle: row?.uasLogoStyle || "official-brand",
     uasLogoCustomUrl: row?.uasLogoCustomUrl ?? "/uas-logo.png",
     showEnterpriseLogo: row?.showEnterpriseLogo ?? false,
-    enterpriseLogoStyle: row?.enterpriseLogoStyle || "agri-leaf",
+    enterpriseLogoStyle: row?.enterpriseLogoStyle || "official-brand",
     enterpriseLogoCustomUrl: row?.enterpriseLogoCustomUrl ?? null,
-    heroBadgeAr: row?.heroBadgeAr || "نظام المحاسبة الموحد (UAS Enterprise)",
-    heroBadgeEn:
-      row?.heroBadgeEn || "Unified Accounting System (UAS Enterprise)",
-    heroTitleAr:
-      row?.heroTitleAr ||
-      "نظام إدارة الحسابات وتخطيط موارد المؤسسات",
-    heroTitleEn:
-      row?.heroTitleEn ||
-      "Enterprise Resource Planning & Financial Management",
-    heroSubtitleAr:
-      row?.heroSubtitleAr ||
-      "منظومة قيد مزدوج متكاملة، إدارة الخزينة والبنوك، المشتريات والمبيعات، ومتابعة العمليات بدقة لحظية.",
-    heroSubtitleEn:
-      row?.heroSubtitleEn ||
-      "Complete double-entry GL engine, multi-currency treasury, procurement, sales, and supply chain analytics.",
-    aboutMissionAr:
-      row?.aboutMissionAr ||
-      "تحقيق أعلى مستويات الشفافية المالية والانضباط المحاسبي لجميع المشاريع الاستثمارية والتجارية.",
-    aboutMissionEn:
-      row?.aboutMissionEn ||
-      "Delivering institutional financial transparency and double-entry precision across business ventures.",
+    heroBadgeAr: row?.heroBadgeAr || COMMERCIAL_HERO_BADGE_AR,
+    heroBadgeEn: row?.heroBadgeEn || COMMERCIAL_HERO_BADGE_EN,
+    heroTitleAr: row?.heroTitleAr || COMMERCIAL_HERO_TITLE_AR,
+    heroTitleEn: row?.heroTitleEn || COMMERCIAL_HERO_TITLE_EN,
+    heroSubtitleAr: row?.heroSubtitleAr || COMMERCIAL_HERO_SUBTITLE_AR,
+    heroSubtitleEn: row?.heroSubtitleEn || COMMERCIAL_HERO_SUBTITLE_EN,
+    aboutMissionAr: row?.aboutMissionAr || COMMERCIAL_ABOUT_MISSION_AR,
+    aboutMissionEn: row?.aboutMissionEn || COMMERCIAL_ABOUT_MISSION_EN,
     contactPhone: row?.contactPhone || "",
     contactWhatsApp: row?.contactWhatsApp || "",
     contactAddress: row?.contactAddress || "",
@@ -246,6 +244,7 @@ function mapEnterpriseProfile(
     welcomeNoticeEn: row?.welcomeNoticeEn || "",
     supportEmail: row?.supportEmail || "",
   };
+  return normalizeCommercialLandingCopy(mapped) || mapped;
 }
 
 function mapSettings(settingsRow: SystemSettings | null): UasSystemSettings {

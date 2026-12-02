@@ -81,6 +81,10 @@ export function LoginView({
 }: LoginViewProps) {
   const isAr = lang === "ar";
   const [isInstalledApp, setIsInstalledApp] = useState(true);
+  const [downloadsAvail, setDownloadsAvail] = useState<{ windows: boolean; android: boolean }>({
+    windows: false,
+    android: false,
+  });
   const activeUsers = users.filter((u) => u.active);
 
   useEffect(() => {
@@ -88,6 +92,17 @@ export function LoginView({
     Promise.resolve().then(() => {
       if (active) setIsInstalledApp(isInstalledClientApp());
     });
+    fetch("/api/public/downloads")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data || !Array.isArray(data.packages)) return;
+        const pkgs = data.packages as Array<{ platform?: string; exists?: boolean }>;
+        setDownloadsAvail({
+          windows: Boolean(pkgs.find((p) => p.platform === "windows")?.exists),
+          android: Boolean(pkgs.find((p) => p.platform === "android")?.exists),
+        });
+      })
+      .catch(() => null);
     return () => {
       active = false;
     };
@@ -764,31 +779,35 @@ export function LoginView({
               )}
             </div>
 
-            {/* Direct Commercial Downloads: Windows Desktop / LAN + Android Mobile App (Root Public Portal Only) */}
-            {!isInstalledApp && !isTenantWorkspace && (
+            {/* Direct Commercial Downloads: Windows Desktop / LAN + Android Mobile App (when available) */}
+            {!isInstalledApp && !isTenantWorkspace && (downloadsAvail.windows || downloadsAvail.android) && (
               <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
                 <div className="text-center text-[11px] font-bold text-slate-400">
                   {isAr ? "التحميل المباشر للأنظمة الميدانية والمكتبية:" : "Direct System Downloads:"}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <a
-                    href="/downloads/UAS-Setup-Win64.exe"
-                    download="UAS-Setup-Win64.exe"
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-indigo-500/40 hover:border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 text-xs font-bold transition shadow-xs"
-                  >
-                    <Monitor className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                    <span className="truncate">{isAr ? "ويندوز (Desktop / LAN)" : "Windows (Win64 .exe)"}</span>
-                  </a>
+                  {downloadsAvail.windows && (
+                    <a
+                      href="/downloads/UAS-Setup-Win64.exe"
+                      download="UAS-Setup-Win64.exe"
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-indigo-500/40 hover:border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 text-xs font-bold transition shadow-xs"
+                    >
+                      <Monitor className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                      <span className="truncate">{isAr ? "ويندوز (Desktop / LAN)" : "Windows (Win64 .exe)"}</span>
+                    </a>
+                  )}
 
-                  <a
-                    href="/downloads/UAS-Mobile-Release-qat.world.apk"
-                    download="UAS-Mobile-Release-qat.world.apk"
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-500/40 hover:border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-xs font-bold transition shadow-xs"
-                  >
-                    <Smartphone className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span className="truncate">{isAr ? "تطبيق أندرويد (APK)" : "Android (Mobile APK)"}</span>
-                  </a>
+                  {downloadsAvail.android && (
+                    <a
+                      href="/downloads/UAS-Mobile-Release-qat.world.apk"
+                      download="UAS-Mobile-Release-qat.world.apk"
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-500/40 hover:border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-xs font-bold transition shadow-xs"
+                    >
+                      <Smartphone className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span className="truncate">{isAr ? "تطبيق أندرويد (APK)" : "Android (Mobile APK)"}</span>
+                    </a>
+                  )}
                 </div>
               </div>
             )}

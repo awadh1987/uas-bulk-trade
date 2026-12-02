@@ -9,56 +9,89 @@ import {
 } from "@/lib/tenant";
 import { resolvePublicTenantFromRequest } from "@/lib/publicTenantResolver";
 import { resolveEffectiveBrandInfo } from "@/lib/branding";
-import { isSyntheticTestRecord } from "@/lib/testRecordHygiene";
+import { normalizeCommercialLandingCopy } from "@/lib/commercialLandingCopy";
+import { isSyntheticPublicTenant, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
 import { jsonError } from "@/lib/apiHelpers";
 
 export const dynamic = "force-dynamic";
 
+function resolvePublicRequestRootDomain(req: NextRequest): string {
+  const hostRaw = (
+    req.headers.get("x-forwarded-host") ||
+    req.headers.get("host") ||
+    ""
+  )
+    .split(",")[0]
+    .trim()
+    .toLowerCase()
+    .split(":")[0];
+
+  if (hostRaw === "trading-ye.online" || hostRaw.endsWith(".trading-ye.online")) {
+    return "trading-ye.online";
+  }
+  if (hostRaw === "qat.world" || hostRaw.endsWith(".qat.world")) {
+    return "qat.world";
+  }
+
+  const configured = (
+    process.env.APP_DOMAIN ||
+    process.env.NEXT_PUBLIC_APP_DOMAIN ||
+    ""
+  )
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/.*$/, "");
+
+  return configured || "qat.world";
+}
+
 function mapPublicProfile(profile: EnterpriseProfile | null, effectiveSlug: string | null) {
   if (!profile) return null;
-  const brand = resolveEffectiveBrandInfo(profile, effectiveSlug);
+  const normalized = normalizeCommercialLandingCopy(profile) || profile;
+  const brand = resolveEffectiveBrandInfo(normalized, effectiveSlug);
   return {
-    id: profile.id,
-    legalNameAr: profile.legalNameAr,
-    legalNameEn: profile.legalNameEn,
-    taxNumber: profile.taxNumber || "",
-    commercialReg: profile.commercialReg || "",
-    currencyCode: profile.currencyCode,
-    brandColor: profile.brandColor,
-    logoUrl: profile.logoUrl,
-    faviconUrl: profile.faviconUrl,
-    taglineAr: profile.taglineAr || "",
-    taglineEn: profile.taglineEn || "",
+    id: normalized.id,
+    legalNameAr: normalized.legalNameAr,
+    legalNameEn: normalized.legalNameEn,
+    taxNumber: normalized.taxNumber || "",
+    commercialReg: normalized.commercialReg || "",
+    currencyCode: normalized.currencyCode,
+    brandColor: normalized.brandColor,
+    logoUrl: normalized.logoUrl,
+    faviconUrl: normalized.faviconUrl,
+    taglineAr: normalized.taglineAr || "",
+    taglineEn: normalized.taglineEn || "",
     effectiveLogoUrl: brand.effectiveLogoUrl,
     effectiveFaviconUrl: brand.effectiveFaviconUrl,
     hasCustomLogo: brand.hasCustomLogo,
     hasCustomFavicon: brand.hasCustomFavicon,
     hasCustomBrand: brand.hasCustomBrand,
     tabTitleEn: brand.tabTitleEn,
-    showUasLogo: profile.showUasLogo,
-    uasLogoStyle: profile.uasLogoStyle,
-    uasLogoCustomUrl: profile.uasLogoCustomUrl,
-    showEnterpriseLogo: profile.showEnterpriseLogo,
-    enterpriseLogoStyle: profile.enterpriseLogoStyle,
-    enterpriseLogoCustomUrl: profile.enterpriseLogoCustomUrl,
-    heroBadgeAr: profile.heroBadgeAr,
-    heroBadgeEn: profile.heroBadgeEn,
-    heroTitleAr: profile.heroTitleAr,
-    heroTitleEn: profile.heroTitleEn,
-    heroSubtitleAr: profile.heroSubtitleAr,
-    heroSubtitleEn: profile.heroSubtitleEn,
-    aboutMissionAr: profile.aboutMissionAr,
-    aboutMissionEn: profile.aboutMissionEn,
-    contactPhone: profile.contactPhone,
-    contactWhatsApp: profile.contactWhatsApp,
-    contactAddress: profile.contactAddress,
-    supportEmail: profile.supportEmail || profile.email || "",
-    welcomeNoticeAr: profile.welcomeNoticeAr || "",
-    welcomeNoticeEn: profile.welcomeNoticeEn || "",
-    showPublicMetrics: profile.showPublicMetrics,
-    showPublicVerify: profile.showPublicVerify,
-    ctaPrimaryTextAr: profile.ctaPrimaryTextAr,
-    ctaPrimaryTextEn: profile.ctaPrimaryTextEn,
+    showUasLogo: normalized.showUasLogo,
+    uasLogoStyle: normalized.uasLogoStyle,
+    uasLogoCustomUrl: normalized.uasLogoCustomUrl,
+    showEnterpriseLogo: normalized.showEnterpriseLogo,
+    enterpriseLogoStyle: normalized.enterpriseLogoStyle,
+    enterpriseLogoCustomUrl: normalized.enterpriseLogoCustomUrl,
+    heroBadgeAr: normalized.heroBadgeAr,
+    heroBadgeEn: normalized.heroBadgeEn,
+    heroTitleAr: normalized.heroTitleAr,
+    heroTitleEn: normalized.heroTitleEn,
+    heroSubtitleAr: normalized.heroSubtitleAr,
+    heroSubtitleEn: normalized.heroSubtitleEn,
+    aboutMissionAr: normalized.aboutMissionAr,
+    aboutMissionEn: normalized.aboutMissionEn,
+    contactPhone: normalized.contactPhone,
+    contactWhatsApp: normalized.contactWhatsApp,
+    contactAddress: normalized.contactAddress,
+    supportEmail: normalized.supportEmail || normalized.email || "",
+    welcomeNoticeAr: normalized.welcomeNoticeAr || "",
+    welcomeNoticeEn: normalized.welcomeNoticeEn || "",
+    showPublicMetrics: normalized.showPublicMetrics,
+    showPublicVerify: normalized.showPublicVerify,
+    ctaPrimaryTextAr: normalized.ctaPrimaryTextAr,
+    ctaPrimaryTextEn: normalized.ctaPrimaryTextEn,
     tenantSlug: effectiveSlug,
   };
 }
@@ -122,53 +155,62 @@ export async function GET(req: NextRequest) {
     const isTenantWorkspace = Boolean(effectiveSlug && effectiveSlug !== "default");
     const brandInfo = resolveEffectiveBrandInfo(profile, effectiveSlug);
 
+    const effectiveRootDomain = resolvePublicRequestRootDomain(req);
+    const defaultRootUrl = `https://${effectiveRootDomain}`;
+
     const activeTenants = !isTenantWorkspace
       ? listRegisteredTenants()
-          .filter(
-            (t) =>
-              t.status === "ACTIVE" &&
-              t.slug &&
-              t.slug !== "default" &&
-              !t.slug.includes("-test-") &&
-              !t.tenantId.includes("-test-")
-          )
-          .map((t) => ({
+        .filter(
+          (t) =>
+            t.status === "ACTIVE" &&
+            t.slug &&
+            t.slug !== "default" &&
+            !isSyntheticPublicTenant(t)
+        )
+        .map((t) => {
+          const rawUrl = t.tenantUrl || "";
+          const shouldRewriteUrl =
+            !rawUrl ||
+            (effectiveRootDomain !== "qat.world" && /\.qat\.world(\/|$)/i.test(rawUrl));
+          return {
             slug: t.slug,
             nameAr: t.nameAr || t.companyName || t.slug,
             nameEn: t.nameEn || t.companyName || t.slug,
-            tenantUrl: t.tenantUrl || buildTenantWorkspaceUrl(t.slug),
-          }))
+            tenantUrl: shouldRewriteUrl
+              ? buildTenantWorkspaceUrl(t.slug, effectiveRootDomain)
+              : rawUrl,
+          };
+        })
       : [];
 
     const clientCards = isTenantWorkspace
       ? rawClientCards
-          .filter((c) => !isSyntheticTestRecord({ name: c.tradeName || c.fullName }))
-          .map((c) => ({
-            id: c.id,
-            displayName: (c.tradeName || c.fullName || "").trim(),
-            avatarChar: (c.tradeName || c.fullName || "ع").trim().charAt(0) || "ع",
-            avatarColor: c.avatarColor || "#059669",
-            clientType: c.clientType || "DIRECT_CLIENT",
-            loginUrl:
-              resolutionSource === "subdomain" || !effectiveSlug
-                ? "/client/portal/"
-                : `/client/portal/?slug=${encodeURIComponent(effectiveSlug)}`,
-          }))
-          .filter((c) => c.displayName.length > 0)
+        .filter((c) => !isSyntheticTestRecord({ name: c.tradeName || c.fullName }))
+        .map((c) => ({
+          id: c.id,
+          displayName: (c.tradeName || c.fullName || "").trim(),
+          avatarChar: (c.tradeName || c.fullName || "ع").trim().charAt(0) || "ع",
+          avatarColor: c.avatarColor || "#059669",
+          clientType: c.clientType || "DIRECT_CLIENT",
+          loginUrl:
+            resolutionSource === "subdomain" || !effectiveSlug
+              ? "/client/portal/"
+              : `/client/portal/?slug=${encodeURIComponent(effectiveSlug)}`,
+        }))
+        .filter((c) => c.displayName.length > 0)
       : [];
 
-    const configuredRootDomain = (
-      process.env.APP_DOMAIN ||
-      process.env.NEXT_PUBLIC_APP_DOMAIN ||
-      ""
-    )
-      .trim()
-      .toLowerCase()
-      .replace(/^https?:\/\//, "")
-      .replace(/\/.*$/, "");
-    const defaultRootUrl = configuredRootDomain
-      ? `https://${configuredRootDomain}`
-      : "https://qat.world";
+    const resolvedTenantUrl = (() => {
+      if (!effectiveSlug) return defaultRootUrl;
+      const metaUrl = meta?.tenantUrl || "";
+      if (
+        !metaUrl ||
+        (effectiveRootDomain !== "qat.world" && /\.qat\.world(\/|$)/i.test(metaUrl))
+      ) {
+        return buildTenantWorkspaceUrl(effectiveSlug, effectiveRootDomain);
+      }
+      return metaUrl;
+    })();
 
     return NextResponse.json(
       {
@@ -176,12 +218,7 @@ export async function GET(req: NextRequest) {
         isTenantWorkspace,
         tenantId: targetTenantId,
         tenantSlug: effectiveSlug,
-        tenantUrl: effectiveSlug
-          ? meta?.tenantUrl ||
-            (configuredRootDomain
-              ? buildTenantWorkspaceUrl(effectiveSlug, configuredRootDomain)
-              : buildTenantWorkspaceUrl(effectiveSlug))
-          : defaultRootUrl,
+        tenantUrl: resolvedTenantUrl,
         resolutionSource,
         branding: brandInfo,
         profile: mapPublicProfile(profile, effectiveSlug),
