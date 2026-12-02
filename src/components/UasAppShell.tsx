@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Eye, Globe, Lock, Receipt, Users } from "lucide-react";
 import { CoaTreeTab } from "@/components/CoaTreeTab";
 import { CommercialSectorWorkspace } from "@/components/CommercialSectorWorkspace";
@@ -112,64 +112,24 @@ import type {
   VoucherModalPayload,
 } from "@/types/uas";
 
+const shellNoopSubscribe = () => () => {};
+
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
 export function UasAppShell() {
+  const isHydrated = useSyncExternalStore(shellNoopSubscribe, () => true, () => false);
   const [state, setState] = useState<UasBootstrapState>(INITIAL_FALLBACK_STATE);
   const [loading, setLoading] = useState(true);
-  const [viewMode, setViewMode] = useState<"landing" | "login" | "erp" | "client_portal">(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const sp = new URLSearchParams(window.location.search);
-        if (sp.get("portal") === "client") return "client_portal";
-      } catch {
-        // ignore
-      }
-    }
-    return isInstalledClientApp() ? "login" : "landing";
-  });
+  const [viewMode, setViewMode] = useState<"landing" | "login" | "erp" | "client_portal">("landing");
   const [activeTab, setActiveTab] = useState<TabId>("dashboard");
   const [salesViewMode, setSalesViewMode] = useState<"sales" | "customers">("sales");
-  const [clientPortalInitialTab, setClientPortalInitialTab] = useState<"login" | "register">(() => {
-    if (typeof window !== "undefined") {
-      try {
-        if (new URLSearchParams(window.location.search).get("tab") === "register") {
-          return "register";
-        }
-      } catch {
-        // ignore
-      }
-    }
-    return "login";
-  });
+  const [clientPortalInitialTab, setClientPortalInitialTab] = useState<"login" | "register">("login");
   const [clientPortalInitialSection, setClientPortalInitialSection] = useState<
     "catalog" | "new_request" | "requests" | "statement" | "profile"
-  >(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const sec = (
-          new URLSearchParams(window.location.search).get("section") ||
-          new URLSearchParams(window.location.search).get("portalTab") ||
-          ""
-        ).trim();
-        if (
-          sec === "catalog" ||
-          sec === "new_request" ||
-          sec === "requests" ||
-          sec === "statement" ||
-          sec === "profile"
-        ) {
-          return sec;
-        }
-      } catch {
-        // ignore
-      }
-    }
-    return "new_request";
-  });
+  >("new_request");
   const [customersInitialSection, setCustomersInitialSection] = useState<
     "cards" | "ledger" | "both" | "portal" | "whatsapp"
   >("cards");
@@ -177,9 +137,7 @@ export function UasAppShell() {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [lang, setLang] = useState<LanguageCode>("ar");
-  const [theme, setTheme] = useState<ThemeName>(() =>
-    readStoredThemePreset(THEME_STORAGE_KEY, "emerald")
-  );
+  const [theme, setTheme] = useState<ThemeName>("emerald");
   const [currency, setCurrency] = useState<CurrencyCode>("YER");
   const [offlineMode, setOfflineMode] = useState(false);
   const [offlineQueueCount, setOfflineQueueCount] = useState(0);
@@ -374,6 +332,42 @@ export function UasAppShell() {
     void Promise.resolve().then(() => checkLicensingStatus());
     let active = true;
     (async () => {
+      await Promise.resolve();
+      if (!active) return;
+
+      const storedTheme = readStoredThemePreset(THEME_STORAGE_KEY, "emerald");
+      setTheme(storedTheme);
+
+      let isClientPortalQuery = false;
+      if (typeof window !== "undefined") {
+        try {
+          const sp = new URLSearchParams(window.location.search);
+          if (sp.get("portal") === "client") {
+            isClientPortalQuery = true;
+            if (sp.get("tab") === "register") {
+              setClientPortalInitialTab("register");
+            }
+            const sec = (sp.get("section") || sp.get("portalTab") || "").trim();
+            if (
+              sec === "catalog" ||
+              sec === "new_request" ||
+              sec === "requests" ||
+              sec === "statement" ||
+              sec === "profile"
+            ) {
+              setClientPortalInitialSection(sec);
+            }
+            setViewMode("client_portal");
+          } else if (isClientApp) {
+            setViewMode("login");
+          }
+        } catch {
+          if (isClientApp) {
+            setViewMode("login");
+          }
+        }
+      }
+
       const res = await fetchBootstrapState();
       if (!active) return;
       setState(res.state);
@@ -455,8 +449,11 @@ export function UasAppShell() {
           window.localStorage.setItem("uas_user", matchedUser.id);
         }
 
-        const finalViewMode =
-          savedViewMode === "landing" || savedViewMode === "login" ? savedViewMode : "erp";
+        const finalViewMode = isClientPortalQuery
+          ? "client_portal"
+          : savedViewMode === "landing" || savedViewMode === "login"
+            ? savedViewMode
+            : "erp";
         setViewMode(finalViewMode);
         if (typeof window !== "undefined") {
           window.localStorage.setItem("uas_view_mode", finalViewMode);
@@ -503,8 +500,11 @@ export function UasAppShell() {
       } else {
         setCurrentUser(null);
         const rawHash = typeof window !== "undefined" ? window.location.hash.replace(/^#\/?/, "") : "";
-        const unauthView =
-          isClientApp || savedViewMode === "login" || rawHash === "login" ? "login" : "landing";
+        const unauthView = isClientPortalQuery
+          ? "client_portal"
+          : isClientApp || savedViewMode === "login" || rawHash === "login"
+            ? "login"
+            : "landing";
         setViewMode(unauthView);
         if (typeof window !== "undefined") {
           if (unauthView === "login" && !isClientApp) {
@@ -2486,7 +2486,7 @@ export function UasAppShell() {
             selectedSubProjectId: selectedSubProjectId === "ALL" ? null : selectedSubProjectId,
             selectedHarvest: selectedHarvest === "ALL" ? null : selectedHarvest,
             tenantSlug: state.enterpriseProfile?.tenantSlug ?? null,
-            runtimeMode: getStoredRuntimeMode(),
+            runtimeMode: isHydrated ? getStoredRuntimeMode() : "local",
             offlineQueueCount,
             pendingConflictsCount,
             isOffline: offlineMode,

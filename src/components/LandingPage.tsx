@@ -100,7 +100,7 @@ interface PublicSummary {
 
 const noopSubscribe = () => () => { };
 const getClientInstalledSnapshot = () => isInstalledClientApp();
-const getServerInstalledSnapshot = () => true;
+const getServerInstalledSnapshot = () => false;
 
 interface VerifyResult {
   verified: boolean;
@@ -134,6 +134,11 @@ export function LandingPage({
     getClientInstalledSnapshot,
     getServerInstalledSnapshot
   );
+  const isHydrated = useSyncExternalStore(
+    noopSubscribe,
+    () => true,
+    () => false
+  );
   const [query, setQuery] = useState("");
   const [verifying, setVerifying] = useState(false);
   const [verifyResult, setVerifyResult] = useState<VerifyResult | null>(null);
@@ -165,24 +170,26 @@ export function LandingPage({
     welcomeNoticeAr?: string;
     welcomeNoticeEn?: string;
     supportEmail?: string;
-  } | null>(() => {
-    const hostSlug =
-      typeof window !== "undefined" ? extractSubdomainSlugFromHost(window.location.host) : null;
-    const displayRoot = resolveDisplayRootDomain();
-    return hostSlug
-      ? {
-        isTenantWorkspace: true,
-        tenantSlug: hostSlug,
-        tenantUrl: `https://${hostSlug}.${displayRoot}`,
-      }
-      : null;
-  });
+  } | null>(null);
 
   useEffect(() => {
     let active = true;
     const hostSlug =
       typeof window !== "undefined" ? extractSubdomainSlugFromHost(window.location.host) : null;
     const displayRoot = resolveDisplayRootDomain();
+
+    if (hostSlug) {
+      void Promise.resolve().then(() => {
+        if (!active) return;
+        setTenantPortalInfo((prev) =>
+          prev ?? {
+            isTenantWorkspace: true,
+            tenantSlug: hostSlug,
+            tenantUrl: `https://${hostSlug}.${displayRoot}`,
+          }
+        );
+      });
+    }
 
     fetch("/api/public/tenant")
       .then((r) => (r.ok ? r.json() : null))
@@ -632,6 +639,7 @@ export function LandingPage({
           >
             {(() => {
               const isHostSub =
+                isHydrated &&
                 typeof window !== "undefined" &&
                 Boolean(extractSubdomainSlugFromHost(window.location.host));
               const slugQuery =

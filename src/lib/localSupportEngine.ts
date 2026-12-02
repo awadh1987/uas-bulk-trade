@@ -12,6 +12,7 @@ import {
   type SupportManualSection,
 } from "./uasSupportKnowledge";
 import type { CopilotMemoryEntry } from "./ai/copilotMemoryTypes";
+import { resolveDefaultCloudDomain, resolveDefaultCloudUrl } from "./serverConnection";
 import type { TabId } from "@/types/uas";
 
 export interface SupportSystemDiagnostics {
@@ -462,7 +463,7 @@ export const DEFAULT_SUPPORT_DIAGNOSTICS: SupportSystemDiagnostics = {
   android_bound: 0,
   active_mode: "local",
   lan_url: "http://127.0.0.1:3000",
-  cloud_url: "https://qat.world",
+  cloud_url: resolveDefaultCloudUrl(),
   remaining_days: 0,
   request_code: null,
   license_id: null,
@@ -565,17 +566,19 @@ export function diagnoseLiveSystemState(
   const remediationsAr: string[] = [];
   const remediationsEn: string[] = [];
 
+  const defaultCloudUrl = resolveDefaultCloudUrl();
+  const defaultCloudDomain = resolveDefaultCloudDomain();
   const modeLabelAr =
     d.active_mode === "lan"
       ? `خادم شبكة محلية (Office LAN 0.0.0.0:3000 - ${d.lan_url || "http://0.0.0.0:3000"})`
       : d.active_mode === "cloud"
-      ? `سحابي (${d.cloud_url || "https://qat.world"})`
+      ? `سحابي (${d.cloud_url || defaultCloudUrl})`
       : "محلي مستقل (Local Standalone 127.0.0.1:3000)";
   const modeLabelEn =
     d.active_mode === "lan"
       ? `Office LAN Server (0.0.0.0:3000 - ${d.lan_url || "http://0.0.0.0:3000"})`
       : d.active_mode === "cloud"
-      ? `Cloud Server (${d.cloud_url || "https://qat.world"})`
+      ? `Cloud Server (${d.cloud_url || defaultCloudUrl})`
       : "Local Standalone (127.0.0.1:3000)";
 
   findingsAr.push(`وضع التشغيل النشط: ${modeLabelAr}`);
@@ -592,8 +595,8 @@ export function diagnoseLiveSystemState(
   const queueCount = Number(d.offline_queue_count ?? 0);
   const conflictCount = Number(d.pending_conflicts_count ?? 0);
   if (d.tenant_slug) {
-    findingsAr.push(`مساحة العمل النشطة: ${d.tenant_slug}.qat.world${d.active_tab ? ` (القسم الحالي: ${d.active_tab})` : ""}.`);
-    findingsEn.push(`Active Tenant Workspace: ${d.tenant_slug}.qat.world${d.active_tab ? ` (Current Tab: ${d.active_tab})` : ""}.`);
+    findingsAr.push(`مساحة العمل النشطة: ${d.tenant_slug}.${defaultCloudDomain}${d.active_tab ? ` (القسم الحالي: ${d.active_tab})` : ""}.`);
+    findingsEn.push(`Active Tenant Workspace: ${d.tenant_slug}.${defaultCloudDomain}${d.active_tab ? ` (Current Tab: ${d.active_tab})` : ""}.`);
   }
   if (d.signature_verified === false || d.license_status === "INVALID_SIGNATURE") {
     findingsAr.push("🚨 فشل التحقق من التوقيع الرقمي Ed25519 لملف الترخيص — قد يكون الملف معدلاً أو غير مكتمل.");

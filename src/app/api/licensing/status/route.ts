@@ -13,6 +13,42 @@ import { getSeatUsage, seatPolicyFromLicense } from "@/lib/licensing/seatService
 
 export const dynamic = "force-dynamic";
 
+function resolveRequestRootDomain(req: NextRequest): string {
+  const hostRaw = (
+    req.headers.get("x-forwarded-host") ||
+    req.headers.get("host") ||
+    ""
+  )
+    .split(",")[0]
+    .trim()
+    .toLowerCase()
+    .split(":")[0];
+
+  if (hostRaw === "trading-ye.online" || hostRaw.endsWith(".trading-ye.online")) {
+    return "trading-ye.online";
+  }
+  if (hostRaw === "qat.world" || hostRaw.endsWith(".qat.world")) {
+    return "qat.world";
+  }
+
+  const configured = (
+    process.env.APP_DOMAIN ||
+    process.env.NEXT_PUBLIC_APP_DOMAIN ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    ""
+  )
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .split("/")[0]
+    ?.split(":")[0]
+    ?.replace(/^www\./, "");
+
+  return configured && configured !== "localhost" && configured !== "127.0.0.1"
+    ? configured
+    : "qat.world";
+}
+
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   const hwid = getMachineHwid();
   const requestCode = getMachineRequestCode();
@@ -54,15 +90,26 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     }
   }
 
+  const effectiveRootDomain = resolveRequestRootDomain(req);
   const effectiveSlug =
     meta?.slug && meta.slug !== "default" ? meta.slug : tenantId === "default" ? null : tenantId;
+  const rawTenantUrl =
+    meta?.tenantUrl || (effectiveSlug ? `https://${effectiveSlug}.${effectiveRootDomain}` : null);
   const effectiveTenantUrl =
-    meta?.tenantUrl || (effectiveSlug ? `https://${effectiveSlug}.qat.world` : null);
+    rawTenantUrl && effectiveRootDomain !== "qat.world" && /\.qat\.world(\/|$)/i.test(rawTenantUrl)
+      ? rawTenantUrl.replace(/\.qat\.world/gi, `.${effectiveRootDomain}`)
+      : rawTenantUrl;
+  const fallbackCloudUrl =
+    effectiveRootDomain !== "qat.world" &&
+    (!runtimeConfig.cloudUrl || runtimeConfig.cloudUrl.toLowerCase() === "https://qat.world")
+      ? `https://${effectiveRootDomain}`
+      : runtimeConfig.cloudUrl;
 
   return NextResponse.json({
     request_code: requestCode,
     hwid,
     active_mode: runtimeConfig.mode,
+    server_port: runtimeConfig.port,
     tenant_id: tenantId,
     tenant_slug: effectiveSlug,
     tenantSlug: effectiveSlug,
@@ -91,6 +138,6 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     remaining_days: remainingDays,
     server_lan_ips: lanIps,
     lan_url: lanUrl,
-    cloud_url: effectiveTenantUrl || runtimeConfig.cloudUrl,
+    cloud_url: effectiveTenantUrl || fallbackCloudUrl,
   });
 });

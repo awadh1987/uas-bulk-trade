@@ -118,7 +118,7 @@ export default function RootLayout({
           dangerouslySetInnerHTML={{ __html: buildThemeBootInlineScript() }}
         />
       </head>
-      <body className="min-h-screen flex flex-col antialiased">
+      <body suppressHydrationWarning className="min-h-screen flex flex-col antialiased">
         <PointerLightController />
         {children}
       </body>

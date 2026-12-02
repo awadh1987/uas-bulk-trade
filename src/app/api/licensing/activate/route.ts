@@ -18,7 +18,7 @@ import {
 import { attachSessionCookie } from "@/lib/authSession";
 import { authenticateAndBuildSessionTx, hashPassword, verifyPassword } from "@/lib/serverBootstrap";
 import { getMachineHwid } from "@/lib/licensing/hwid";
-import { getRuntimeConfig } from "@/lib/runtimeMode";
+import { getRuntimeConfig, resolveDefaultCloudServerUrl } from "@/lib/runtimeMode";
 import { createPrismaSeatStore } from "@/lib/licensing/prismaSeatStore";
 import { createPrismaProfileRepo } from "@/lib/licensing/companyLockServer";
 import { enforceActivationPolicy } from "@/lib/licensing/activationPolicy";
@@ -40,6 +40,53 @@ import {
 } from "@/lib/tenant";
 
 export const dynamic = "force-dynamic";
+
+function resolveRequestRootDomain(req: NextRequest): string {
+  const hostRaw = (
+    req.headers.get("x-forwarded-host") ||
+    req.headers.get("host") ||
+    ""
+  )
+    .split(",")[0]
+    .trim()
+    .toLowerCase()
+    .split(":")[0];
+
+  if (hostRaw === "trading-ye.online" || hostRaw.endsWith(".trading-ye.online")) {
+    return "trading-ye.online";
+  }
+  if (hostRaw === "qat.world" || hostRaw.endsWith(".qat.world")) {
+    return "qat.world";
+  }
+
+  const configured = (
+    process.env.APP_DOMAIN ||
+    process.env.NEXT_PUBLIC_APP_DOMAIN ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    ""
+  )
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .split("/")[0]
+    ?.split(":")[0]
+    ?.replace(/^www\./, "");
+
+  return configured && configured !== "localhost" && configured !== "127.0.0.1"
+    ? configured
+    : "qat.world";
+}
+
+function normalizeTenantUrlForRootDomain(
+  rawUrl: string | null | undefined,
+  effectiveRootDomain: string
+): string | null {
+  if (!rawUrl) return null;
+  if (effectiveRootDomain !== "qat.world" && /\.qat\.world(\/|$)/i.test(rawUrl)) {
+    return rawUrl.replace(/\.qat\.world/gi, `.${effectiveRootDomain}`);
+  }
+  return rawUrl;
+}
 
 const SYSTEM_PLACEHOLDER_NAMES = new Set([
   "اسم المنشأة",
@@ -139,10 +186,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           !/^UASKEY-/i.test(key) || Boolean(envActivationUrl) || body.verifyOnline === true;
         if (shouldQueryOnline) {
           try {
+            const defaultCloudServer = resolveDefaultCloudServerUrl();
+            const defaultCloudDomain = defaultCloudServer.replace(/^https?:\/\//i, "").split("/")[0] || "qat.world";
             const serverBase =
               envActivationUrl && !/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(envActivationUrl)
                 ? envActivationUrl
-                : "https://qat.world";
+                : defaultCloudServer;
             const seatHwid = customHwid || getMachineHwid();
             const effectiveConfirm = isSystemPlaceholderName(confirmCompanyName) ? "" : confirmCompanyName;
             const res = await fetch(`${serverBase}/api/licensing/verify-key`, {
@@ -153,7 +202,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
                 company_name: effectiveConfirm || licenseObj?.company_name || "",
                 user_email:
                   userEmail ||
-                  (licenseObj?.tenant_slug ? `admin@${licenseObj.tenant_slug}.qat.world` : "admin@uas-ye.com"),
+                  (licenseObj?.tenant_slug ? `admin@${licenseObj.tenant_slug}.${defaultCloudDomain}` : "admin@uas-ye.com"),
                 platform,
                 hwid: seatHwid,
                 device_name: deviceName || undefined,
@@ -260,12 +309,24 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     }
 
     // Determine target tenant for storage & DB state
+    const effectiveRootDomain = resolveRequestRootDomain(req);
+    const shouldActivateRootDefaultWorkspace =
+      activeTenantId === "default" &&
+      effectiveRootDomain === "trading-ye.online" &&
+      !licenseObj.admin_credentials &&
+      (!licenseObj.tenant_slug || !findTenantBySlug(licenseObj.tenant_slug));
+
     let targetTenantId = activeTenantId;
-    let tenantSlug: string | null = licenseObj.tenant_slug || (activeTenantId !== "default" ? activeSlug : null);
-    let tenantUrl: string | null = licenseObj.tenant_url || (tenantSlug ? buildTenantWorkspaceUrl(tenantSlug) : null);
+    let tenantSlug: string | null = shouldActivateRootDefaultWorkspace
+      ? null
+      : licenseObj.tenant_slug || (activeTenantId !== "default" ? activeSlug : null);
+    let tenantUrl: string | null = shouldActivateRootDefaultWorkspace
+      ? "https://trading-ye.online"
+      : normalizeTenantUrlForRootDomain(licenseObj.tenant_url, effectiveRootDomain) ||
+        (tenantSlug ? buildTenantWorkspaceUrl(tenantSlug, effectiveRootDomain) : null);
 
     const companyForTenant = (licenseObj.company_name || licenseObj.customer_name || confirmCompanyName || "").trim();
-    if (activeTenantId === "default" && licenseObj.tenant_slug) {
+    if (!shouldActivateRootDefaultWorkspace && activeTenantId === "default" && licenseObj.tenant_slug) {
       const existingBySlug = findTenantBySlug(licenseObj.tenant_slug);
       const resolvedSlug = existingBySlug?.slug || licenseObj.tenant_slug.trim().toLowerCase();
       const resolvedId = existingBySlug?.tenantId || normalizeTenantId(resolvedSlug);
@@ -296,7 +357,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       );
       targetTenantId = meta.tenantId;
       tenantSlug = meta.slug;
-      tenantUrl = meta.tenantUrl || buildTenantWorkspaceUrl(meta.slug);
+      tenantUrl =
+        normalizeTenantUrlForRootDomain(meta.tenantUrl, effectiveRootDomain) ||
+        buildTenantWorkspaceUrl(meta.slug, effectiveRootDomain);
     } else if (activeTenantId !== "default") {
       const resolvedSlug = licenseObj.tenant_slug || activeSlug;
       const meta = ensureTenantRegistered(activeTenantId, companyForTenant || resolvedSlug, {
@@ -308,11 +371,14 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         maxSeats: licenseObj.max_users,
       });
       tenantSlug = meta.slug;
-      tenantUrl = meta.tenantUrl || buildTenantWorkspaceUrl(meta.slug);
-    } else if (companyForTenant && activeTenantId === "default") {
+      tenantUrl =
+        normalizeTenantUrlForRootDomain(meta.tenantUrl, effectiveRootDomain) ||
+        buildTenantWorkspaceUrl(meta.slug, effectiveRootDomain);
+    } else if (!shouldActivateRootDefaultWorkspace && companyForTenant && activeTenantId === "default") {
       try {
         const resolvedSlug = generateTenantSlug(licenseObj.name_en || companyForTenant, {
           existingSlugs: listExistingSlugs(),
+          rootDomain: effectiveRootDomain,
         }).slug;
         const resolvedPgDb = isPostgresRuntime() ? resolveTenantPostgresDbName(resolvedSlug) : undefined;
         const meta = ensureTenantRegistered(normalizeTenantId(resolvedSlug), companyForTenant, {
@@ -336,7 +402,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           : undefined
       );
         tenantSlug = meta.slug;
-        tenantUrl = meta.tenantUrl || buildTenantWorkspaceUrl(meta.slug);
+        tenantUrl =
+          normalizeTenantUrlForRootDomain(meta.tenantUrl, effectiveRootDomain) ||
+          buildTenantWorkspaceUrl(meta.slug, effectiveRootDomain);
       } catch (tenantErr) {
         console.warn("[Licensing Activate] Non-fatal tenant registration notice:", tenantErr);
       }

@@ -7,6 +7,7 @@ import {
   type SectorMode,
 } from "@/lib/clientPortal/portalPolicy";
 import { formatIsoToDmyTime } from "@/lib/uiFormatters";
+import { resolveDefaultCloudUrl } from "@/lib/serverConnection";
 
 interface ManagedClient {
   id: string;
@@ -144,7 +145,8 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
   async function sendNoticeToClient(c: ManagedClient) {
     setBusy(true);
     try {
-      const portalOrigin = typeof window !== "undefined" ? window.location.origin : "https://qat.world";
+      const portalOrigin =
+        typeof window !== "undefined" ? window.location.origin : resolveDefaultCloudUrl();
       const messageText = [
         `مرحباً ${c.fullName}`,
         `حالة حسابك في بوابة العملاء: ${STATUS_LABEL[c.status] || c.status}`,

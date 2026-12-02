@@ -1,9 +1,98 @@
 import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 
-export const ROOT_CLOUD_URL = "https://qat.world";
-export const ROOT_CLOUD_DOMAIN = "qat.world";
+export const LEGACY_CLOUD_URL = "https://qat.world";
+export const LEGACY_CLOUD_DOMAIN = "qat.world";
 
 const TENANT_SLUG_INPUT_REGEX = /^[a-z0-9-]+$/;
+
+function parseCloudHostname(raw?: string | null): string | null {
+  let clean = String(raw || "").trim().toLowerCase();
+  if (!clean) return null;
+  if (/^https?:\/\//i.test(clean)) {
+    try {
+      clean = new URL(clean).hostname.toLowerCase();
+    } catch {
+      clean = clean.replace(/^https?:\/\//i, "").split("/")[0]?.split(":")[0] || "";
+    }
+  } else {
+    clean = clean.split("/")[0]?.split(":")[0] || "";
+  }
+  clean = clean.replace(/^www\./, "").replace(/^\[|\]$/g, "").trim();
+  if (!clean || clean === "localhost" || clean === "127.0.0.1" || clean === "::1") return null;
+  if (clean.endsWith(".local") || clean.endsWith(".localhost")) return null;
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(clean) || clean.includes(":")) return null;
+  if (isPrivateLanHostname(clean)) return null;
+  return clean;
+}
+
+export function extractCloudRootDomainFromOriginOrHost(originOrHost?: string | null): string | null {
+  const host = parseCloudHostname(originOrHost);
+  if (!host) return null;
+  if (host === "trading-ye.online" || host.endsWith(".trading-ye.online")) {
+    return "trading-ye.online";
+  }
+  if (host === LEGACY_CLOUD_DOMAIN || host.endsWith(`.${LEGACY_CLOUD_DOMAIN}`)) {
+    return LEGACY_CLOUD_DOMAIN;
+  }
+  const configured =
+    parseCloudHostname(process.env.APP_DOMAIN) ||
+    parseCloudHostname(process.env.NEXT_PUBLIC_APP_DOMAIN) ||
+    parseCloudHostname(process.env.NEXT_PUBLIC_APP_URL);
+  if (configured && (host === configured || host.endsWith(`.${configured}`))) {
+    return configured;
+  }
+  return null;
+}
+
+export function resolveDefaultCloudDomain(currentOriginOrHost?: string | null): string {
+  const fromOrigin = extractCloudRootDomainFromOriginOrHost(currentOriginOrHost);
+  if (fromOrigin) return fromOrigin;
+
+  const fromEnv =
+    parseCloudHostname(process.env.APP_DOMAIN) ||
+    parseCloudHostname(process.env.NEXT_PUBLIC_APP_DOMAIN) ||
+    parseCloudHostname(process.env.NEXT_PUBLIC_APP_URL);
+  if (fromEnv) return fromEnv;
+
+  if (typeof window !== "undefined") {
+    const fromWindow = extractCloudRootDomainFromOriginOrHost(
+      window.location?.host || window.location?.origin
+    );
+    if (fromWindow) return fromWindow;
+  }
+
+  return LEGACY_CLOUD_DOMAIN;
+}
+
+export function resolveDefaultCloudUrl(currentOriginOrHost?: string | null): string {
+  const fromOrigin = extractCloudRootDomainFromOriginOrHost(currentOriginOrHost);
+  if (fromOrigin) {
+    return `https://${fromOrigin}`;
+  }
+
+  const defaultDomain = resolveDefaultCloudDomain(currentOriginOrHost);
+  const envUrlRaw = String(process.env.NEXT_PUBLIC_APP_URL || "").trim().replace(/\/+$/, "");
+  if (envUrlRaw && /^https?:\/\//i.test(envUrlRaw)) {
+    const envHost = parseCloudHostname(envUrlRaw);
+    if (envHost && envHost === defaultDomain) {
+      return envUrlRaw;
+    }
+  }
+
+  return `https://${defaultDomain}`;
+}
+
+export function resolveDefaultLocalPort(): number {
+  const raw = String(process.env.PORT || process.env.NEXT_PUBLIC_DEFAULT_PORT || "").trim();
+  const parsed = Number.parseInt(raw, 10);
+  if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535) {
+    return parsed;
+  }
+  return 3000;
+}
+
+export const ROOT_CLOUD_DOMAIN = resolveDefaultCloudDomain();
+export const ROOT_CLOUD_URL = resolveDefaultCloudUrl();
 
 export interface NetworkNavigatorLike {
   onLine?: boolean;
@@ -51,10 +140,10 @@ export interface ConnectionSwitchWarningResult {
   hasWarning: boolean;
   requiresConfirmation: boolean;
   driftKind:
-    | "none"
-    | "root_or_other_subdomain"
-    | "resolved_tenant_mismatch"
-    | "lan_endpoint_change";
+  | "none"
+  | "root_or_other_subdomain"
+  | "resolved_tenant_mismatch"
+  | "lan_endpoint_change";
   expectedCloudUrl: string;
   targetUrl: string;
   activeTenantSlug: string | null;
@@ -84,20 +173,23 @@ export function normalizeActiveTenantSlug(rawSlug?: string | null): string | nul
 
 /**
  * Resolves the tenant-aware Cloud origin URL:
- * - Returns `https://<slug>.qat.world` for any valid non-`"default"` slug.
- * - Preserves `currentOrigin` when it already matches `https://<slug>.qat.world`.
- * - Returns `https://qat.world` only when `tenantSlug` is `"default"` or unset.
+ * - Returns `https://<slug>.<rootDomain>` for any valid non-`"default"` slug.
+ * - Preserves `currentOrigin` when it already matches `https://<slug>.<rootDomain>`.
+ * - Returns the active root Cloud URL (e.g. `https://trading-ye.online` when `APP_DOMAIN` is configured,
+ *   or `https://qat.world` as fallback when unset/legacy) when `tenantSlug` is `"default"` or unset.
  */
 export function resolveTenantCloudUrl(
   tenantSlug?: string | null,
   currentOrigin?: string | null
 ): string {
+  const rootDomain = resolveDefaultCloudDomain(currentOrigin);
+  const rootUrl = resolveDefaultCloudUrl(currentOrigin);
   const slug = normalizeActiveTenantSlug(tenantSlug);
   if (!slug) {
-    return ROOT_CLOUD_URL;
+    return rootUrl;
   }
 
-  const canonicalUrl = `https://${slug}.${ROOT_CLOUD_DOMAIN}`;
+  const canonicalUrl = `https://${slug}.${rootDomain}`;
   const rawOrigin = String(currentOrigin || "").trim().replace(/\/+$/, "");
   if (rawOrigin) {
     try {
@@ -180,7 +272,8 @@ export function collectLanDetectionCandidates(opts?: {
   nativeCandidates?: string[] | null;
   defaultPort?: number;
 }): string[] {
-  const port = opts?.defaultPort ?? 3000;
+  const port = opts?.defaultPort ?? resolveDefaultLocalPort();
+  const activeCloudDomain = resolveDefaultCloudDomain(opts?.currentOrigin);
   const seen = new Set<string>();
   const out: string[] = [];
 
@@ -190,10 +283,14 @@ export function collectLanDetectionCandidates(opts?: {
     try {
       const parsed = new URL(norm);
       if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return;
-      // Never treat public qat.world cloud origins or Capacitor localhost shell as LAN candidates
+      // Never treat public cloud origins or Capacitor localhost shell as LAN candidates
       if (
-        parsed.hostname === ROOT_CLOUD_DOMAIN ||
-        parsed.hostname.endsWith(`.${ROOT_CLOUD_DOMAIN}`) ||
+        parsed.hostname === LEGACY_CLOUD_DOMAIN ||
+        parsed.hostname.endsWith(`.${LEGACY_CLOUD_DOMAIN}`) ||
+        parsed.hostname === "trading-ye.online" ||
+        parsed.hostname.endsWith(".trading-ye.online") ||
+        parsed.hostname === activeCloudDomain ||
+        parsed.hostname.endsWith(`.${activeCloudDomain}`) ||
         parsed.hostname === "localhost" ||
         parsed.hostname === "127.0.0.1"
       ) {
@@ -403,6 +500,7 @@ export async function detectReachableLanEndpoint(opts?: {
   serverLanIps?: string[] | null;
   nativeCandidates?: string[] | null;
   expectedTenantSlug?: string | null;
+  defaultPort?: number;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
   win?: ConnectionWindowLike;
@@ -436,6 +534,7 @@ export async function detectReachableLanEndpoint(opts?: {
     savedLanUrl: opts?.savedLanUrl,
     serverLanIps: opts?.serverLanIps,
     nativeCandidates: nativeList,
+    defaultPort: opts?.defaultPort,
   });
 
   if (candidates.length === 0) {
@@ -474,6 +573,8 @@ export function evaluateConnectionOriginSwitch(opts: {
   targetResolvedTenantSlug?: string | null;
   targetIsTenantWorkspace?: boolean;
 }): ConnectionSwitchWarningResult {
+  const activeRootDomain = resolveDefaultCloudDomain(opts.currentOrigin);
+  const activeRootUrl = resolveDefaultCloudUrl(opts.currentOrigin);
   const activeSlug = normalizeActiveTenantSlug(opts.activeTenantSlug);
   const expectedCloudUrl = resolveTenantCloudUrl(activeSlug, opts.currentOrigin);
   const normalizedTarget = normalizeConnectionUrl(opts.targetUrl);
@@ -491,8 +592,8 @@ export function evaluateConnectionOriginSwitch(opts: {
         activeTenantSlug: null,
         targetTenantSlug: resolvedSlug,
         offlineQueueCount,
-        messageAr: `تحذير: الخادم الهدف (${normalizedTarget}) يتبع منشأة "${resolvedSlug}" بينما جلستك الحالية على النطاق الرئيسي الافتراضي (qat.world).`,
-        messageEn: `Warning: Target endpoint (${normalizedTarget}) resolves to tenant "${resolvedSlug}" while your current session is on the default root portal (qat.world).`,
+        messageAr: `تحذير: الخادم الهدف (${normalizedTarget}) يتبع منشأة "${resolvedSlug}" بينما جلستك الحالية على النطاق الرئيسي الافتراضي (${activeRootDomain}).`,
+        messageEn: `Warning: Target endpoint (${normalizedTarget}) resolves to tenant "${resolvedSlug}" while your current session is on the default root portal (${activeRootDomain}).`,
       };
     }
 
@@ -512,13 +613,19 @@ export function evaluateConnectionOriginSwitch(opts: {
 
   let targetHostSlug: string | null = null;
   let targetHostIsRootCloud = false;
+  let targetHostName = "";
   let targetIsLan = false;
   if (normalizedTarget) {
     try {
       const parsed = new URL(normalizedTarget);
       const hostname = parsed.hostname.toLowerCase();
+      targetHostName = hostname;
       targetHostSlug = extractSubdomainSlugFromHost(parsed.host);
-      targetHostIsRootCloud = hostname === ROOT_CLOUD_DOMAIN || hostname === `www.${ROOT_CLOUD_DOMAIN}`;
+      targetHostIsRootCloud =
+        hostname === activeRootDomain ||
+        hostname === `www.${activeRootDomain}` ||
+        hostname === LEGACY_CLOUD_DOMAIN ||
+        hostname === `www.${LEGACY_CLOUD_DOMAIN}`;
       targetIsLan = isPrivateLanHostname(hostname);
     } catch {
       targetHostSlug = null;
@@ -539,9 +646,13 @@ export function evaluateConnectionOriginSwitch(opts: {
       ? ` You have ${offlineQueueCount} un-synced local offline queue item(s) that may fail to sync or become isolated after switching origin/database.`
       : " Changing origin switches the target database and can strand or reject un-synced local offline queue items.";
 
-  // 1. Switching from <activeSlug>.qat.world to root qat.world or another subdomain
+  // 1. Switching from <activeSlug>.<rootDomain> to root cloud or another subdomain
   if (normalizedTarget && (targetHostIsRootCloud || (targetHostSlug && targetHostSlug !== activeSlug))) {
-    const targetDesc = targetHostIsRootCloud ? ROOT_CLOUD_URL : normalizedTarget;
+    const targetDesc = targetHostIsRootCloud
+      ? targetHostName === LEGACY_CLOUD_DOMAIN || targetHostName === `www.${LEGACY_CLOUD_DOMAIN}`
+        ? LEGACY_CLOUD_URL
+        : activeRootUrl
+      : normalizedTarget;
     return {
       hasWarning: true,
       requiresConfirmation: true,

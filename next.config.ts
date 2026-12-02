@@ -4,6 +4,13 @@ const isCapacitorExport = process.env.CAPACITOR_EXPORT === "1";
 
 const nextConfig: NextConfig = {
   ...(isCapacitorExport ? { output: "export" } : { output: "standalone" }),
+  env: {
+    NEXT_PUBLIC_APP_DOMAIN: process.env.NEXT_PUBLIC_APP_DOMAIN || process.env.APP_DOMAIN || "",
+    NEXT_PUBLIC_DEFAULT_PORT:
+      process.env.UAS_BUILD_TARGET === "cloud"
+        ? process.env.NEXT_PUBLIC_DEFAULT_PORT || process.env.PORT || ""
+        : "",
+  },
   outputFileTracingExcludes: {
     "*": [
       "./android/**",

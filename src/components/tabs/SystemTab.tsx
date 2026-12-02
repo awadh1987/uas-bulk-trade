@@ -62,6 +62,7 @@ import {
   isPrivateLanOrigin,
   probeTenantEndpoint,
   resolveActiveWorkspaceSlug,
+  resolveDefaultCloudDomain,
   resolveTenantCloudUrl,
 } from "@/lib/serverConnection";
 import { getOfflineQueueCount } from "@/lib/offlineDb";
@@ -843,7 +844,10 @@ export function SystemTab({
           onToast(`⚠️ ${warnMsg}`);
         } else {
           setConnectionProbeWarning(null);
-          const resolvedLabel = probe.tenantSlug ? `${probe.tenantSlug}.qat.world` : "qat.world";
+          const activeDomain = resolveDefaultCloudDomain(currentOrigin);
+          const resolvedLabel = probe.tenantSlug
+            ? `${probe.tenantSlug}.${activeDomain}`
+            : activeDomain;
           onToast(
             isAr
               ? `✅ تم الاتصال والتحقق من المنشأة بنجاح: ${cleaned} (${resolvedLabel})`
@@ -1205,7 +1209,7 @@ export function SystemTab({
   }
 
   async function handleCopyApkLink() {
-    const url = "https://qat.world/downloads/UAS-Mobile-Release-qat.world.apk";
+    const url = `${defaultTenantCloudUrl}/downloads/UAS-Mobile-Release-qat.world.apk`;
     try {
       if (typeof navigator !== "undefined" && navigator.clipboard) {
         await navigator.clipboard.writeText(url);
@@ -2207,14 +2211,14 @@ export function SystemTab({
                       <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-600 text-white font-mono">v2.0</span>
                     </div>
                     <p className="text-[10px] text-slate-500 dark:text-slate-400 font-mono" dir="ltr">
-                      https://qat.world/downloads/UAS-Mobile-Release-qat.world.apk
+                      {defaultTenantCloudUrl}/downloads/UAS-Mobile-Release-qat.world.apk
                     </p>
                   </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
                   <a
-                    href="https://qat.world/downloads/UAS-Setup-Win64.exe"
+                    href={`${defaultTenantCloudUrl}/downloads/UAS-Setup-Win64.exe`}
                     download="UAS-Setup-Win64.exe"
                     className="px-3 py-1.5 rounded-xl border border-indigo-500/40 bg-indigo-50/60 dark:bg-indigo-950/30 font-bold text-xs flex items-center gap-1.5 text-indigo-700 dark:text-indigo-300 hover:border-indigo-500 transition"
                   >
@@ -2223,7 +2227,7 @@ export function SystemTab({
                   </a>
 
                   <a
-                    href="https://qat.world/downloads/UAS-Mobile-Release-qat.world.apk"
+                    href={`${defaultTenantCloudUrl}/downloads/UAS-Mobile-Release-qat.world.apk`}
                     download="UAS-Mobile-Release-qat.world.apk"
                     className="px-3 py-1.5 rounded-xl accent-bg font-extrabold text-xs flex items-center gap-1.5 shadow-xs hover:opacity-95 transition"
                   >

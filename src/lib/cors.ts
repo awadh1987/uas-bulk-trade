@@ -1,11 +1,14 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
+import { resolveDefaultCloudUrl } from "@/lib/serverConnection";
 import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 
 const ALLOWED_CORS_ORIGINS = new Set([
   "https://localhost",
   "http://localhost",
   "capacitor://localhost",
+  "https://trading-ye.online",
+  "https://www.trading-ye.online",
   "https://qat.world",
   "https://www.qat.world",
 ]);
@@ -28,7 +31,10 @@ export function isAllowedCorsOrigin(origin: string | null): boolean {
     ) {
       return true;
     }
-    if (parsed.protocol === "https:" && host.endsWith(".qat.world")) {
+    if (
+      parsed.protocol === "https:" &&
+      (host.endsWith(".trading-ye.online") || host.endsWith(".qat.world"))
+    ) {
       return Boolean(extractSubdomainSlugFromHost(parsed.host));
     }
   } catch {
@@ -39,7 +45,7 @@ export function isAllowedCorsOrigin(origin: string | null): boolean {
 
 export function buildCorsHeaders(origin: string | null): Record<string, string> {
   const trustedOrigin = Boolean(origin && isAllowedCorsOrigin(origin));
-  const allowOrigin = trustedOrigin && origin ? origin : !origin ? "*" : "https://qat.world";
+  const allowOrigin = trustedOrigin && origin ? origin : !origin ? "*" : resolveDefaultCloudUrl();
   return {
     "Access-Control-Allow-Origin": allowOrigin,
     ...(trustedOrigin ? { "Access-Control-Allow-Credentials": "true" } : {}),

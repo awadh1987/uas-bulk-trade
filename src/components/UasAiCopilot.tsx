@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -131,6 +131,7 @@ import {
   isAndroidLocalIsolatedMode,
   safeFetchJson,
 } from "@/lib/apiClient";
+import { resolveDefaultCloudUrl } from "@/lib/serverConnection";
 import {
   checkMicrophoneDiagnostics,
   createSpeechTranscriptAccumulator,
@@ -227,6 +228,8 @@ export interface UasAiCopilotProps {
   onToast: (msg: string) => void;
 }
 
+const copilotNoopSubscribe = () => () => {};
+
 export function UasAiCopilot({
   lang,
   currentUser,
@@ -240,6 +243,7 @@ export function UasAiCopilot({
   onApplyState,
   onToast,
 }: UasAiCopilotProps) {
+  const isHydrated = useSyncExternalStore(copilotNoopSubscribe, () => true, () => false);
   const [docRtl, setDocRtl] = useState<boolean>(() => {
     if (typeof document !== "undefined") {
       return document.documentElement.dir === "rtl" || document.documentElement.lang === "ar";
@@ -543,7 +547,7 @@ export function UasAiCopilot({
       android_bound: licenseStatus?.seats?.android_bound ?? 0,
       active_mode: licenseStatus?.active_mode ?? "local",
       lan_url: licenseStatus?.lan_url ?? "http://127.0.0.1:3000",
-      cloud_url: licenseStatus?.cloud_url ?? "https://qat.world",
+      cloud_url: licenseStatus?.cloud_url ?? resolveDefaultCloudUrl(),
       remaining_days: licenseStatus?.remaining_days ?? 0,
       request_code: licenseStatus?.request_code ?? null,
       license_id: licenseStatus?.license_id ?? null,
@@ -2439,10 +2443,13 @@ export function UasAiCopilot({
       "Diagnose system health and 7-user license seats",
     ];
 
+  const effectiveIsMinimized = isHydrated ? isMinimized : false;
+  const effectiveBriefingAlertsCount = isHydrated ? totalBriefingAlertsCount : 0;
+
   return (
     <>
       {/* Floating Copilot Trigger Pill or Minimized Handle */}
-      {isMinimized ? (
+      {effectiveIsMinimized ? (
         <div
           className={
             isAr
@@ -2494,12 +2501,12 @@ export function UasAiCopilot({
           >
             <div className="relative flex items-center justify-center">
               <Bot className="w-5 h-5" />
-              {totalBriefingAlertsCount > 0 ? (
+              {effectiveBriefingAlertsCount > 0 ? (
                 <span
                   data-testid="copilot-fab-alert-badge"
                   className="absolute -top-2 -right-2 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black flex items-center justify-center shadow"
                 >
-                  {totalBriefingAlertsCount}
+                  {effectiveBriefingAlertsCount}
                 </span>
               ) : (
                 <>

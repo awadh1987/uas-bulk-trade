@@ -23,6 +23,7 @@ import {
   type SupportSystemDiagnostics,
 } from "@/lib/localSupportEngine";
 import { buildCopilotGreetingFallback } from "./yemeniLocalization";
+import { resolveDefaultCloudDomain, resolveDefaultCloudUrl } from "@/lib/serverConnection";
 import {
   evaluateSaleAgainstHarvestStock,
   reconcileHarvestInventory,
@@ -157,39 +158,39 @@ export interface PreviewLedgerLine {
 export interface ConfirmationPreviewCard {
   actionId: string;
   toolName:
-    | "draft_journal_entry"
-    | "draft_voucher"
-    | "draft_invoice"
-    | "create_customer"
-    | "create_vendor"
-    | "create_project"
-    | "export_client_report"
-    | "draft_harvest_batch"
-    | "draft_sale_transaction"
-    | "draft_operating_expense"
-    | "draft_worker_wage"
-    | "draft_treasury_transfer"
-    | "toggle_period_lock"
-    | "add_harvest_cycle"
-    | "cleanup_dummy_projects";
+  | "draft_journal_entry"
+  | "draft_voucher"
+  | "draft_invoice"
+  | "create_customer"
+  | "create_vendor"
+  | "create_project"
+  | "export_client_report"
+  | "draft_harvest_batch"
+  | "draft_sale_transaction"
+  | "draft_operating_expense"
+  | "draft_worker_wage"
+  | "draft_treasury_transfer"
+  | "toggle_period_lock"
+  | "add_harvest_cycle"
+  | "cleanup_dummy_projects";
   operationType:
-    | "JOURNAL_ENTRY"
-    | "RECEIPT_VOUCHER"
-    | "PAYMENT_VOUCHER"
-    | "SALES_INVOICE"
-    | "PURCHASE_BILL"
-    | "CREATE_CUSTOMER"
-    | "CREATE_VENDOR"
-    | "CREATE_PROJECT"
-    | "EXPORT_CLIENT_REPORT"
-    | "RECORD_HARVEST_BATCH"
-    | "RECORD_SALE"
-    | "RECORD_EXPENSE"
-    | "RECORD_WORKER_WAGE"
-    | "TREASURY_TRANSFER"
-    | "TOGGLE_PERIOD_LOCK"
-    | "ADD_HARVEST_CYCLE"
-    | "CLEANUP_DUMMY_PROJECTS";
+  | "JOURNAL_ENTRY"
+  | "RECEIPT_VOUCHER"
+  | "PAYMENT_VOUCHER"
+  | "SALES_INVOICE"
+  | "PURCHASE_BILL"
+  | "CREATE_CUSTOMER"
+  | "CREATE_VENDOR"
+  | "CREATE_PROJECT"
+  | "EXPORT_CLIENT_REPORT"
+  | "RECORD_HARVEST_BATCH"
+  | "RECORD_SALE"
+  | "RECORD_EXPENSE"
+  | "RECORD_WORKER_WAGE"
+  | "TREASURY_TRANSFER"
+  | "TOGGLE_PERIOD_LOCK"
+  | "ADD_HARVEST_CYCLE"
+  | "CLEANUP_DUMMY_PROJECTS";
   titleAr: string;
   titleEn: string;
   narrationAr: string;
@@ -795,8 +796,8 @@ export function buildEscalationCard(params: {
     supportContact: {
       hotline: "+967 777 000 000",
       whatsApp: "+967 777 000 000",
-      email: "support@qat.world",
-      portalUrl: "https://qat.world/support",
+      email: `support@${resolveDefaultCloudDomain()}`,
+      portalUrl: `${resolveDefaultCloudUrl()}/support`,
     },
   };
 }
@@ -1183,11 +1184,11 @@ export async function executeUasAgentTool(
       const list = ctx.journalEntries ?? [];
       const filtered = search
         ? list.filter(
-            (e) =>
-              e.entryNumber.toLowerCase().includes(search) ||
-              e.narrationAr.toLowerCase().includes(search) ||
-              (e.narrationEn || "").toLowerCase().includes(search)
-          )
+          (e) =>
+            e.entryNumber.toLowerCase().includes(search) ||
+            e.narrationAr.toLowerCase().includes(search) ||
+            (e.narrationEn || "").toLowerCase().includes(search)
+        )
         : list;
       const top = filtered.slice(0, limit);
 
@@ -1433,17 +1434,17 @@ export async function executeUasAgentTool(
 
         const quickOptions: ClarificationOption[] = !hasParty
           ? partyOptions.map((p: string) => ({
-              labelAr: p,
-              labelEn: p,
-              promptFill: isReceipt
-                ? `سند قبض من ${p} بمبلغ ${hasAmount ? `${amount} ${args.currency || "YER"}` : "50000 YER"}`
-                : `سند صرف إلى ${p} بمبلغ ${hasAmount ? `${amount} ${args.currency || "YER"}` : "50000 YER"}`,
-            }))
+            labelAr: p,
+            labelEn: p,
+            promptFill: isReceipt
+              ? `سند قبض من ${p} بمبلغ ${hasAmount ? `${amount} ${args.currency || "YER"}` : "50000 YER"}`
+              : `سند صرف إلى ${p} بمبلغ ${hasAmount ? `${amount} ${args.currency || "YER"}` : "50000 YER"}`,
+          }))
           : [
-              { labelAr: "50,000 YER", labelEn: "50,000 YER", promptFill: isReceipt ? `سند قبض من ${rawParty} بمبلغ 50000 YER` : `سند صرف إلى ${rawParty} بمبلغ 50000 YER` },
-              { labelAr: "100,000 YER", labelEn: "100,000 YER", promptFill: isReceipt ? `سند قبض من ${rawParty} بمبلغ 100000 YER` : `سند صرف إلى ${rawParty} بمبلغ 100000 YER` },
-              { labelAr: "500 SAR", labelEn: "500 SAR", promptFill: isReceipt ? `سند قبض من ${rawParty} بمبلغ 500 SAR` : `سند صرف إلى ${rawParty} بمبلغ 500 SAR` },
-            ];
+            { labelAr: "50,000 YER", labelEn: "50,000 YER", promptFill: isReceipt ? `سند قبض من ${rawParty} بمبلغ 50000 YER` : `سند صرف إلى ${rawParty} بمبلغ 50000 YER` },
+            { labelAr: "100,000 YER", labelEn: "100,000 YER", promptFill: isReceipt ? `سند قبض من ${rawParty} بمبلغ 100000 YER` : `سند صرف إلى ${rawParty} بمبلغ 100000 YER` },
+            { labelAr: "500 SAR", labelEn: "500 SAR", promptFill: isReceipt ? `سند قبض من ${rawParty} بمبلغ 500 SAR` : `سند صرف إلى ${rawParty} بمبلغ 500 SAR` },
+          ];
 
         return makeResult(lang, {
           ok: true,
@@ -1491,66 +1492,66 @@ export async function executeUasAgentTool(
 
       const narrationAr = String(
         args.narration ??
-          (isReceipt
-            ? `سند قبض من ${partyName}`
-            : `سند صرف إلى ${partyName}`)
+        (isReceipt
+          ? `سند قبض من ${partyName}`
+          : `سند صرف إلى ${partyName}`)
       ).trim();
       const narrationEn = String(
         args.narrationEn ??
-          (isReceipt
-            ? `Receipt voucher from ${partyName}`
-            : `Payment voucher to ${partyName}`)
+        (isReceipt
+          ? `Receipt voucher from ${partyName}`
+          : `Payment voucher to ${partyName}`)
       ).trim();
 
       const lines: PreviewLedgerLine[] = isReceipt
         ? [
-            {
-              accountCode: treasuryAcc.code,
-              accountNameAr: treasuryAcc.nameAr,
-              accountNameEn: treasuryAcc.nameEn,
-              debit: amount,
-              credit: 0,
-              memo: narrationAr,
-              costCenterId,
-              currency,
-              exchangeRate,
-            },
-            {
-              accountCode: counterpartyAcc.code,
-              accountNameAr: counterpartyAcc.nameAr,
-              accountNameEn: counterpartyAcc.nameEn,
-              debit: 0,
-              credit: amount,
-              memo: partyName,
-              costCenterId,
-              currency,
-              exchangeRate,
-            },
-          ]
+          {
+            accountCode: treasuryAcc.code,
+            accountNameAr: treasuryAcc.nameAr,
+            accountNameEn: treasuryAcc.nameEn,
+            debit: amount,
+            credit: 0,
+            memo: narrationAr,
+            costCenterId,
+            currency,
+            exchangeRate,
+          },
+          {
+            accountCode: counterpartyAcc.code,
+            accountNameAr: counterpartyAcc.nameAr,
+            accountNameEn: counterpartyAcc.nameEn,
+            debit: 0,
+            credit: amount,
+            memo: partyName,
+            costCenterId,
+            currency,
+            exchangeRate,
+          },
+        ]
         : [
-            {
-              accountCode: counterpartyAcc.code,
-              accountNameAr: counterpartyAcc.nameAr,
-              accountNameEn: counterpartyAcc.nameEn,
-              debit: amount,
-              credit: 0,
-              memo: partyName,
-              costCenterId,
-              currency,
-              exchangeRate,
-            },
-            {
-              accountCode: treasuryAcc.code,
-              accountNameAr: treasuryAcc.nameAr,
-              accountNameEn: treasuryAcc.nameEn,
-              debit: 0,
-              credit: amount,
-              memo: narrationAr,
-              costCenterId,
-              currency,
-              exchangeRate,
-            },
-          ];
+          {
+            accountCode: counterpartyAcc.code,
+            accountNameAr: counterpartyAcc.nameAr,
+            accountNameEn: counterpartyAcc.nameEn,
+            debit: amount,
+            credit: 0,
+            memo: partyName,
+            costCenterId,
+            currency,
+            exchangeRate,
+          },
+          {
+            accountCode: treasuryAcc.code,
+            accountNameAr: treasuryAcc.nameAr,
+            accountNameEn: treasuryAcc.nameEn,
+            debit: 0,
+            credit: amount,
+            memo: narrationAr,
+            costCenterId,
+            currency,
+            exchangeRate,
+          },
+        ];
 
       const voucherPreFlight = buildCrossSectionPreFlightChecks({
         ctx,
@@ -1670,17 +1671,17 @@ export async function executeUasAgentTool(
 
         const quickOptions: ClarificationOption[] = !hasParty
           ? partyOptions.map((p: string) => ({
-              labelAr: p,
-              labelEn: p,
-              promptFill: isPurchase
-                ? `فاتورة مشتريات من ${p} بمبلغ ${hasAmount ? `${totalAmount} ${currency}` : "75000 YER"}`
-                : `فاتورة مبيعات للعميل ${p} بمبلغ ${hasAmount ? `${totalAmount} ${currency}` : "75000 YER"}`,
-            }))
+            labelAr: p,
+            labelEn: p,
+            promptFill: isPurchase
+              ? `فاتورة مشتريات من ${p} بمبلغ ${hasAmount ? `${totalAmount} ${currency}` : "75000 YER"}`
+              : `فاتورة مبيعات للعميل ${p} بمبلغ ${hasAmount ? `${totalAmount} ${currency}` : "75000 YER"}`,
+          }))
           : [
-              { labelAr: "50,000 YER", labelEn: "50,000 YER", promptFill: isPurchase ? `فاتورة مشتريات من ${rawParty} بمبلغ 50000 YER` : `فاتورة مبيعات للعميل ${rawParty} بمبلغ 50000 YER` },
-              { labelAr: "100,000 YER", labelEn: "100,000 YER", promptFill: isPurchase ? `فاتورة مشتريات من ${rawParty} بمبلغ 100000 YER` : `فاتورة مبيعات للعميل ${rawParty} بمبلغ 100000 YER` },
-              { labelAr: "50 كرتون × 2000 YER", labelEn: "50 boxes @ 2000 YER", promptFill: isPurchase ? `فاتورة مشتريات من ${rawParty} 50 كرتون بسعر 2000 YER` : `فاتورة مبيعات للعميل ${rawParty} 50 كرتون بسعر 2000 YER` },
-            ];
+            { labelAr: "50,000 YER", labelEn: "50,000 YER", promptFill: isPurchase ? `فاتورة مشتريات من ${rawParty} بمبلغ 50000 YER` : `فاتورة مبيعات للعميل ${rawParty} بمبلغ 50000 YER` },
+            { labelAr: "100,000 YER", labelEn: "100,000 YER", promptFill: isPurchase ? `فاتورة مشتريات من ${rawParty} بمبلغ 100000 YER` : `فاتورة مبيعات للعميل ${rawParty} بمبلغ 100000 YER` },
+            { labelAr: "50 كرتون × 2000 YER", labelEn: "50 boxes @ 2000 YER", promptFill: isPurchase ? `فاتورة مشتريات من ${rawParty} 50 كرتون بسعر 2000 YER` : `فاتورة مبيعات للعميل ${rawParty} 50 كرتون بسعر 2000 YER` },
+          ];
 
         return makeResult(lang, {
           ok: true,
@@ -1711,8 +1712,8 @@ export async function executeUasAgentTool(
       const debitCode = isPurchase
         ? "512101" // مصروف مدخلات الإنتاج المستهلكة
         : paymentMethod === "CASH"
-        ? "111101" // الصندوق الرئيسي
-        : "112101"; // حساب العملاء التجاريين العام
+          ? "111101" // الصندوق الرئيسي
+          : "112101"; // حساب العملاء التجاريين العام
 
       const creditCode = isPurchase
         ? paymentMethod === "CASH"
@@ -1841,11 +1842,11 @@ export async function executeUasAgentTool(
       const report = reconcileHarvestInventory(batches, sales);
       const filteredRows = q
         ? report.rows.filter(
-            (r) =>
-              r.batch.grade.toLowerCase().includes(q) ||
-              r.batch.harvest.toLowerCase().includes(q) ||
-              r.batch.notes.toLowerCase().includes(q)
-          )
+          (r) =>
+            r.batch.grade.toLowerCase().includes(q) ||
+            r.batch.harvest.toLowerCase().includes(q) ||
+            r.batch.notes.toLowerCase().includes(q)
+        )
         : report.rows;
 
       const totalHarvested = filteredRows.reduce((s, r) => s + r.harvestedBundles, 0);
@@ -2630,10 +2631,10 @@ export async function executeUasAgentTool(
         const workers = ctx.state?.workers ?? [];
         const matched = rawQuery
           ? workers.filter(
-              (w) =>
-                w.name.toLowerCase().includes(queryLower) ||
-                (w.harvest || "").toLowerCase().includes(queryLower)
-            )
+            (w) =>
+              w.name.toLowerCase().includes(queryLower) ||
+              (w.harvest || "").toLowerCase().includes(queryLower)
+          )
           : workers;
         const list = matched.length > 0 ? matched : workers;
         const totalWages = list.reduce((s, w) => s + Number(w.total || 0), 0);
@@ -2992,11 +2993,11 @@ export async function executeUasAgentTool(
       const isGreeting = String(args.focus ?? "").toLowerCase() === "greeting";
       const greeting = isGreeting
         ? buildCopilotGreetingFallback({
-            lang,
-            dialect: wCtx.dialect ?? "yemeni",
-            activeTab,
-            projectName: project?.name ?? null,
-          })
+          lang,
+          dialect: wCtx.dialect ?? "yemeni",
+          activeTab,
+          projectName: project?.name ?? null,
+        })
         : null;
 
       return makeResult(lang, {

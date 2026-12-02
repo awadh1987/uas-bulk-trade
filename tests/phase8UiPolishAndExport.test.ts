@@ -31,10 +31,30 @@ const REPO_ROOT = path.resolve(__dirname, "..");
 
 describe("Phase 8 — ERP UI Polish, Dates, Test Hygiene, PDF RTL Shaping & Overflow Controls", () => {
   it("resolves tenant cloud URLs consistently across active slugs and default", () => {
-    for (const slug of ["aljabri", "alameri", "yasser-albukli", "uas-ye"]) {
-      assert.equal(resolveTenantCloudUrl(slug), `https://${slug}.qat.world`);
+    const prevDomain = process.env.APP_DOMAIN;
+    const prevPubDomain = process.env.NEXT_PUBLIC_APP_DOMAIN;
+    const prevUrl = process.env.NEXT_PUBLIC_APP_URL;
+    try {
+      delete process.env.APP_DOMAIN;
+      delete process.env.NEXT_PUBLIC_APP_DOMAIN;
+      delete process.env.NEXT_PUBLIC_APP_URL;
+      for (const slug of ["aljabri", "alameri", "yasser-albukli", "uas-ye"]) {
+        assert.equal(resolveTenantCloudUrl(slug), `https://${slug}.qat.world`);
+      }
+      assert.equal(resolveTenantCloudUrl("default"), "https://qat.world");
+
+      process.env.APP_DOMAIN = "trading-ye.online";
+      process.env.NEXT_PUBLIC_APP_URL = "https://trading-ye.online";
+      assert.equal(resolveTenantCloudUrl("default"), "https://trading-ye.online");
+      assert.equal(resolveTenantCloudUrl("aljabri"), "https://aljabri.trading-ye.online");
+    } finally {
+      if (prevDomain === undefined) delete process.env.APP_DOMAIN;
+      else process.env.APP_DOMAIN = prevDomain;
+      if (prevPubDomain === undefined) delete process.env.NEXT_PUBLIC_APP_DOMAIN;
+      else process.env.NEXT_PUBLIC_APP_DOMAIN = prevPubDomain;
+      if (prevUrl === undefined) delete process.env.NEXT_PUBLIC_APP_URL;
+      else process.env.NEXT_PUBLIC_APP_URL = prevUrl;
     }
-    assert.equal(resolveTenantCloudUrl("default"), "https://qat.world");
   });
 
   it("identifies synthetic test/IDM records accurately without flagging real agricultural records", () => {

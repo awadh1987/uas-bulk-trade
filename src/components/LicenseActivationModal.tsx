@@ -40,9 +40,13 @@ import {
 } from "@/lib/apiClient";
 import {
   detectReachableLanEndpoint,
+  LEGACY_CLOUD_DOMAIN,
   resolveActiveWorkspaceSlug,
+  resolveDefaultCloudDomain,
+  resolveDefaultLocalPort,
   resolveTenantCloudUrl,
 } from "@/lib/serverConnection";
+import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 import {
   activateOfflineClientLicense,
   activateOnlineKeyOnClient,
@@ -95,6 +99,7 @@ export interface LicenseStatusData {
   issued_at?: string | null;
   remaining_days: number;
   server_lan_ips: string[];
+  server_port?: number;
   lan_url: string;
   cloud_url?: string;
   tenant_slug?: string | null;
@@ -191,18 +196,62 @@ export function LicenseActivationModal({
     typeof window !== "undefined" ? window.location.origin : undefined
   );
 
+  const effectiveServerPort = (() => {
+    if (
+      typeof statusData?.server_port === "number" &&
+      Number.isInteger(statusData.server_port) &&
+      statusData.server_port >= 1 &&
+      statusData.server_port <= 65535
+    ) {
+      return statusData.server_port;
+    }
+    if (statusData?.lan_url) {
+      try {
+        const parsedPort = Number.parseInt(new URL(statusData.lan_url).port, 10);
+        if (Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535) {
+          return parsedPort;
+        }
+      } catch {
+        // Ignore malformed lan_url
+      }
+    }
+    return resolveDefaultLocalPort();
+  })();
+
+  const isLegacyQatUrl = (val?: string | null): boolean => {
+    const clean = String(val || "").trim();
+    if (!clean) return false;
+    try {
+      const host = new URL(clean).hostname.toLowerCase();
+      return host === LEGACY_CLOUD_DOMAIN || host.endsWith(`.${LEGACY_CLOUD_DOMAIN}`);
+    } catch {
+      return false;
+    }
+  };
+
+  const defaultUsesNonLegacyDomain = !isLegacyQatUrl(defaultTenantCloudUrl);
+  const statusCloudCandidate = (statusData?.cloud_url || "").trim().replace(/\/+$/, "");
+  const effectiveDefaultCloudUrl =
+    statusCloudCandidate && !(defaultUsesNonLegacyDomain && isLegacyQatUrl(statusCloudCandidate))
+      ? statusCloudCandidate
+      : defaultTenantCloudUrl || DEFAULT_CLOUD_API_URL;
+
   const [lanUrlInput, setLanUrlInput] = useState<string>(() => {
     if (typeof window !== "undefined") {
       return getStoredServerUrls().lanUrl;
     }
     return "";
   });
-  const [cloudUrlInput, setCloudUrlInput] = useState<string>(() => {
-    if (typeof window !== "undefined") {
-      return getStoredServerUrls(undefined, { tenantSlug: activeWorkspaceSlug }).cloudUrl;
-    }
-    return statusData?.cloud_url || defaultTenantCloudUrl;
-  });
+  const [cloudUrlDraft, setCloudUrlDraft] = useState<string | null>(null);
+  const storedCloudCandidate =
+    typeof window !== "undefined"
+      ? getStoredServerUrls(undefined, { tenantSlug: activeWorkspaceSlug }).cloudUrl
+      : "";
+  const cloudUrlInput =
+    cloudUrlDraft ??
+    (storedCloudCandidate && !(defaultUsesNonLegacyDomain && isLegacyQatUrl(storedCloudCandidate))
+      ? storedCloudCandidate
+      : effectiveDefaultCloudUrl);
   const [detectingLan, setDetectingLan] = useState(false);
   const [switchingMode, setSwitchingMode] = useState(false);
 
@@ -477,13 +526,26 @@ export function LicenseActivationModal({
         }
       }
 
-      if (resolvedTenantSlug) {
+      const isApexTradingYe =
+        typeof window !== "undefined" &&
+        window.location.hostname.toLowerCase() === "trading-ye.online" &&
+        !extractSubdomainSlugFromHost(window.location.host);
+      if (resolvedTenantSlug && !isApexTradingYe) {
         setStoredTenantId(resolvedTenantSlug);
       }
       if (resolvedTenantUrl) {
-        setCloudUrlInput(resolvedTenantUrl);
+        let normalizedResolvedUrl = resolvedTenantUrl;
+        if (defaultUsesNonLegacyDomain && isLegacyQatUrl(resolvedTenantUrl)) {
+          const activeRootDomain = resolveDefaultCloudDomain(
+            typeof window !== "undefined" ? window.location.origin : undefined
+          );
+          normalizedResolvedUrl = isApexTradingYe
+            ? effectiveDefaultCloudUrl
+            : resolvedTenantUrl.replace(/\.qat\.world/gi, `.${activeRootDomain}`);
+        }
+        setCloudUrlDraft(normalizedResolvedUrl);
         if (typeof window !== "undefined") {
-          window.localStorage.setItem("uas_cloud_server_url", resolvedTenantUrl);
+          window.localStorage.setItem("uas_cloud_server_url", normalizedResolvedUrl);
         }
       }
       if (autoSessionToken) {
@@ -620,6 +682,7 @@ export function LicenseActivationModal({
         savedLanUrl: lanUrlInput,
         serverLanIps: statusData?.server_lan_ips,
         expectedTenantSlug: activeWorkspaceSlug,
+        defaultPort: effectiveServerPort,
         timeoutMs: 1500,
       });
       if (detected.detectedUrl) {
@@ -648,7 +711,7 @@ export function LicenseActivationModal({
     try {
       const chosenUrl =
         targetMode === "cloud"
-          ? (customUrl ?? cloudUrlInput).trim() || defaultTenantCloudUrl
+          ? (customUrl ?? cloudUrlInput).trim() || effectiveDefaultCloudUrl
           : targetMode === "lan"
             ? (customUrl ?? lanUrlInput).trim()
             : "";
@@ -658,10 +721,10 @@ export function LicenseActivationModal({
         tenantSlug: activeWorkspaceSlug,
       });
       setSelectedMode(persisted.mode);
-      if (targetMode === "cloud") setCloudUrlInput(persisted.serverUrl);
+      if (targetMode === "cloud") setCloudUrlDraft(persisted.serverUrl);
       if (targetMode === "lan") setLanUrlInput(persisted.serverUrl);
 
-      // 2. Best-effort sync to backend /api/system/runtime on Desktop/Server (never fail or snap back on Android)
+      // 2. Best-effort sync to backend /api/system/runtime on Desktop/Server (never fail or snap back on Android or while UNLICENSED)
       const onAndroid = isNativeAndroid();
       if (!onAndroid) {
         const res = await safeFetchJson<{ success?: boolean; error?: string }>("/api/system/runtime", {
@@ -672,7 +735,13 @@ export function LicenseActivationModal({
             ...(targetMode === "cloud" ? { cloudUrl: persisted.serverUrl } : {}),
           }),
         });
-        if (!res.isHtmlFallback && res.status !== 0 && (!res.ok || res.data?.error)) {
+        if (
+          !res.isHtmlFallback &&
+          res.status !== 0 &&
+          res.status !== 401 &&
+          res.status !== 402 &&
+          (!res.ok || res.data?.error)
+        ) {
           throw new Error(res.data?.error || "Failed to switch mode");
         }
       }
@@ -1299,7 +1368,7 @@ export function LicenseActivationModal({
                 <div className="font-extrabold text-xs">
                   {isAr ? "محلي (Standalone)" : "Local Single PC"}
                 </div>
-                <div className="text-[11px] text-slate-400">127.0.0.1:3000</div>
+                <div className="text-[11px] text-slate-400 font-mono" dir="ltr">127.0.0.1:{effectiveServerPort}</div>
               </button>
 
               {/* LAN Server Mode */}
@@ -1318,7 +1387,7 @@ export function LicenseActivationModal({
                 <div className="font-extrabold text-xs">
                   {isAr ? "خادم شبكة (Office LAN)" : "Office LAN Server"}
                 </div>
-                <div className="text-[11px] text-slate-400">0.0.0.0:3000</div>
+                <div className="text-[11px] text-slate-400 font-mono" dir="ltr">0.0.0.0:{effectiveServerPort}</div>
               </button>
 
               {/* Cloud Mode */}
@@ -1338,7 +1407,7 @@ export function LicenseActivationModal({
                   {isAr ? "سحابي (Cloud Hosted)" : "Cloud Server"}
                 </div>
                 <div className="text-[11px] text-slate-400 font-mono truncate" dir="ltr">
-                  {defaultTenantCloudUrl}
+                  {effectiveDefaultCloudUrl}
                 </div>
               </button>
             </div>
@@ -1393,15 +1462,17 @@ export function LicenseActivationModal({
               <div className="p-4 rounded-2xl bg-amber-50/40 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/50 space-y-3 text-xs">
                 <div className="font-bold flex items-center justify-between gap-2">
                   <span>{isAr ? "رابط الخادم السحابي (Cloud Server URL):" : "Cloud Server URL:"}</span>
-                  <span className="font-mono text-amber-700 dark:text-amber-300 font-black">{cloudUrlInput || defaultTenantCloudUrl || DEFAULT_CLOUD_API_URL}</span>
+                  <span className="font-mono text-amber-700 dark:text-amber-300 font-black" dir="ltr">
+                    {cloudUrlInput || effectiveDefaultCloudUrl}
+                  </span>
                 </div>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="url"
                     dir="ltr"
                     value={cloudUrlInput}
-                    onChange={(e) => setCloudUrlInput(e.target.value)}
-                    placeholder={defaultTenantCloudUrl}
+                    onChange={(e) => setCloudUrlDraft(e.target.value)}
+                    placeholder={effectiveDefaultCloudUrl}
                     className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono font-bold"
                   />
                   <button

@@ -8,7 +8,10 @@ import {
   type ClientRuntimeMode,
   type StorageLike,
 } from "@/lib/apiClient";
-import { resolveTenantCloudUrl } from "@/lib/serverConnection";
+import {
+  resolveDefaultCloudDomain,
+  resolveTenantCloudUrl,
+} from "@/lib/serverConnection";
 import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 
 export interface ResolvedTransportTarget {
@@ -42,6 +45,7 @@ export function resolveTransportTarget(opts?: {
     (typeof navigator !== "undefined" && navigator.onLine === false);
 
   if (mode === "cloud") {
+    const activeDomain = resolveDefaultCloudDomain(win?.location?.origin);
     let cloudBase = urls.cloudUrl || resolveTenantCloudUrl(tenantSlug, win?.location?.origin);
     if (hostSlug && win?.location?.origin && !onAndroid) {
       cloudBase = win.location.origin.replace(/\/+$/, "");
@@ -57,13 +61,13 @@ export function resolveTransportTarget(opts?: {
       badgeLabelAr: browserOffline
         ? "سحابي (أوفلاين مؤقت)"
         : tenantSlug
-          ? `سحابي (${tenantSlug}.qat.world)`
-          : "سحابي (qat.world)",
+          ? `سحابي (${tenantSlug}.${activeDomain})`
+          : `سحابي (${activeDomain})`,
       badgeLabelEn: browserOffline
         ? "Cloud (Offline Queue)"
         : tenantSlug
-          ? `Cloud (${tenantSlug}.qat.world)`
-          : "Cloud (qat.world)",
+          ? `Cloud (${tenantSlug}.${activeDomain})`
+          : `Cloud (${activeDomain})`,
     };
   }
 

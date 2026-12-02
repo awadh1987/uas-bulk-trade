@@ -451,7 +451,13 @@ export function LoginView({
   const hostSlug =
     typeof window !== "undefined" ? extractSubdomainSlugFromHost(window.location.host) : null;
   const tenantSlug = hostSlug || enterpriseProfile?.tenantSlug || null;
-  const tenantUrl = tenantSlug && tenantSlug !== "default" ? `https://${tenantSlug}.qat.world` : null;
+  const tenantUrl =
+    tenantSlug && tenantSlug !== "default"
+      ? resolveTenantCloudUrl(
+          tenantSlug,
+          typeof window !== "undefined" ? window.location.origin : undefined
+        )
+      : null;
   const welcomeNotice = isAr
     ? enterpriseProfile?.welcomeNoticeAr
     : enterpriseProfile?.welcomeNoticeEn;

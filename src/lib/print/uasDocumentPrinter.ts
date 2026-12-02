@@ -11,6 +11,7 @@
  *    (with Capacitor Filesystem/Share fallback)
  */
 import { isCapacitorNative, triggerNativePrint } from "@/lib/nativeBridge";
+import { resolveTenantCloudUrl } from "@/lib/serverConnection";
 import {
   DEFAULT_UAS_LOGO_URL,
   resolveEffectiveBrandInfo,
@@ -225,7 +226,12 @@ export function resolveLetterheadFromProfile(
     taglineAr,
     taglineEn,
     slogan: taglineAr,
-    tenantUrl: hasSlug ? `https://${profile!.tenantSlug}.qat.world` : undefined,
+    tenantUrl: hasSlug
+      ? resolveTenantCloudUrl(
+          profile!.tenantSlug,
+          typeof window !== "undefined" ? window.location.origin : undefined
+        )
+      : undefined,
     tenantSlug: hasSlug ? profile!.tenantSlug : "default",
     isCustomTenantBrand,
   };

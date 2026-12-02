@@ -38,6 +38,7 @@ import {
 } from "./seatService";
 import { enforceActivationPolicy } from "./activationPolicy";
 import { verifyEd25519SpkiPure } from "./ed25519Pure";
+import { resolveDefaultCloudUrl, resolveTenantCloudUrl } from "../serverConnection";
 
 export interface KeyValueStorage {
   getItem(key: string): string | null;
@@ -902,7 +903,7 @@ export async function activateOfflineClientLicense(
   saveOfflineClientLicense(licenseObj, storage);
 
   const tenantSlug = licenseObj.tenant_slug || null;
-  const tenantUrl = licenseObj.tenant_url || (tenantSlug ? `https://${tenantSlug}.qat.world` : null);
+  const tenantUrl = licenseObj.tenant_url || (tenantSlug ? resolveTenantCloudUrl(tenantSlug) : null);
   try {
     if (tenantSlug) {
       storage.setItem("uas_tenant_id", tenantSlug);
@@ -1103,10 +1104,9 @@ export async function buildOfflineClientLicenseStatus(
   const savedLanUrl = (storage.getItem("uas_lan_server_url") || "").trim().replace(/\/+$/, "");
   const savedCloudUrl = (storage.getItem("uas_cloud_server_url") || "").trim().replace(/\/+$/, "");
   const storedSlug = (storage.getItem("uas_tenant_slug") || "").trim().toLowerCase();
-  const defaultCloud =
-    storedSlug && storedSlug !== "default" && /^[a-z0-9-]+$/.test(storedSlug)
-      ? `https://${storedSlug}.qat.world`
-      : "https://qat.world";
+  const defaultCloud = resolveTenantCloudUrl(
+    storedSlug && storedSlug !== "default" && /^[a-z0-9-]+$/.test(storedSlug) ? storedSlug : null
+  );
   const lanUrl = savedLanUrl || (activeMode === "lan" && savedServerUrl ? savedServerUrl : "");
   const cloudUrl = savedCloudUrl || (activeMode === "cloud" && savedServerUrl ? savedServerUrl : defaultCloud);
 
@@ -1256,14 +1256,14 @@ export async function activateOnlineKeyOnClient(
   const confirmCompanyName = (input.confirmCompanyName ?? "").trim();
   const userEmail = (input.userEmail ?? "").trim();
 
-  // Resolve target server URL (explicit -> saved server -> saved cloud -> https://qat.world)
+  // Resolve target server URL (explicit -> saved server -> saved cloud -> default cloud URL)
   const savedServer = (storage.getItem("uas_server_url") || "").trim().replace(/\/+$/, "");
   const savedCloud = (storage.getItem("uas_cloud_server_url") || "").trim().replace(/\/+$/, "");
   const targetBase = (
     input.serverBaseUrl?.trim().replace(/\/+$/, "") ||
     savedServer ||
     savedCloud ||
-    "https://qat.world"
+    resolveDefaultCloudUrl()
   ).replace(/\/+$/, "");
 
   const fetchFn = opts.fetchImpl ?? (typeof fetch !== "undefined" ? fetch : undefined);
@@ -1401,7 +1401,7 @@ export async function syncOfflineSeatInBackground(
 ): Promise<boolean> {
   const fn = fetchImpl ?? (typeof fetch !== "undefined" ? fetch : undefined);
   if (!fn) return false;
-  const base = (input.serverBaseUrl || "https://qat.world").replace(/\/+$/, "");
+  const base = (input.serverBaseUrl || resolveDefaultCloudUrl()).replace(/\/+$/, "");
   try {
     const keyToken = `UASKEY-${encodeUtf8Base64(JSON.stringify(license))}`;
     const res = await fn(`${base}/api/licensing/verify-key`, {

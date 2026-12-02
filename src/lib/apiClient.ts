@@ -24,7 +24,10 @@ import {
   loadOfflineAndroidState,
 } from "@/lib/offlineAndroidStore";
 import {
+  LEGACY_CLOUD_DOMAIN,
   normalizeActiveTenantSlug,
+  resolveDefaultCloudDomain,
+  resolveDefaultCloudUrl,
   ROOT_CLOUD_URL,
   resolveTenantCloudUrl,
 } from "@/lib/serverConnection";
@@ -241,6 +244,70 @@ export function normalizeServerUrl(url: string): string {
   return `http://${trimmed}`;
 }
 
+export function isTradingYeHostname(host?: string | null): boolean {
+  const clean = String(host || "").trim().toLowerCase().split(":")[0] || "";
+  return clean === "trading-ye.online" || clean.endsWith(".trading-ye.online");
+}
+
+export function isLegacyQatUrl(rawUrl?: string | null): boolean {
+  const clean = String(rawUrl || "").trim();
+  if (!clean) return false;
+  try {
+    const parsedHost = new URL(normalizeServerUrl(clean)).hostname.toLowerCase();
+    return parsedHost === LEGACY_CLOUD_DOMAIN || parsedHost.endsWith(`.${LEGACY_CLOUD_DOMAIN}`);
+  } catch {
+    return false;
+  }
+}
+
+export function migrateStaleCloudServerStorage(
+  storage?: StorageLike | null,
+  winOverride?: BrowserEnvLike
+): { migrated: boolean; cloudUrl: string } {
+  const win: BrowserEnvLike | undefined =
+    winOverride ?? (typeof window !== "undefined" ? (window as unknown as BrowserEnvLike) : undefined);
+  const effectiveOrigin = win?.location?.origin;
+  const effectiveDomain = resolveDefaultCloudDomain(effectiveOrigin);
+  const s = getWritableStorage(storage);
+  const fallbackCloud = resolveTenantCloudUrl(s ? getStoredTenantSlug(s) : null, effectiveOrigin);
+
+  if (!s) {
+    return { migrated: false, cloudUrl: fallbackCloud };
+  }
+
+  const onTradingYe = isTradingYeHostname(win?.location?.hostname);
+  if (!onTradingYe && effectiveDomain === LEGACY_CLOUD_DOMAIN) {
+    return { migrated: false, cloudUrl: fallbackCloud };
+  }
+
+  const targetCloudUrl = resolveTenantCloudUrl(getStoredTenantSlug(s), effectiveOrigin);
+  let migrated = false;
+
+  const savedCloud = (s.getItem(CLOUD_URL_STORAGE_KEY) || "").trim().replace(/\/+$/, "");
+  if (savedCloud && isLegacyQatUrl(savedCloud)) {
+    s.setItem(CLOUD_URL_STORAGE_KEY, targetCloudUrl);
+    migrated = true;
+  }
+
+  const savedServer = (s.getItem(SERVER_URL_STORAGE_KEY) || "").trim().replace(/\/+$/, "");
+  const cleanOrigin = (effectiveOrigin || "").trim().replace(/\/+$/, "");
+  const onAndroid = isNativeAndroid(win);
+  if (savedServer) {
+    const isStaleServer = isLegacyQatUrl(savedServer);
+    const isSameOriginWeb = !onAndroid && Boolean(cleanOrigin) && savedServer.toLowerCase() === cleanOrigin.toLowerCase();
+    if (isStaleServer || isSameOriginWeb) {
+      if (onAndroid) {
+        s.setItem(SERVER_URL_STORAGE_KEY, targetCloudUrl);
+      } else {
+        s.removeItem(SERVER_URL_STORAGE_KEY);
+      }
+      migrated = true;
+    }
+  }
+
+  return { migrated, cloudUrl: targetCloudUrl };
+}
+
 export function getStoredServerUrls(
   storage?: Pick<StorageLike, "getItem"> | null,
   opts?: { tenantSlug?: string | null; currentOrigin?: string }
@@ -249,13 +316,21 @@ export function getStoredServerUrls(
   const savedLan = s?.getItem(LAN_URL_STORAGE_KEY)?.trim() || "";
   const savedCloud = s?.getItem(CLOUD_URL_STORAGE_KEY)?.trim() || "";
   const activeSlug = opts?.tenantSlug ?? getStoredTenantSlug(s);
-  const fallbackCloud = resolveTenantCloudUrl(
-    activeSlug,
-    opts?.currentOrigin ?? (typeof window !== "undefined" ? window.location.origin : undefined)
-  );
+  const effectiveOrigin =
+    opts?.currentOrigin ?? (typeof window !== "undefined" ? window.location.origin : undefined);
+  const effectiveDomain = resolveDefaultCloudDomain(effectiveOrigin);
+  const fallbackCloud = resolveTenantCloudUrl(activeSlug, effectiveOrigin);
+
+  const normalizedSavedCloud = savedCloud ? savedCloud.replace(/\/+$/, "") : "";
+  const isStaleLegacyDefault =
+    effectiveDomain !== LEGACY_CLOUD_DOMAIN &&
+    Boolean(normalizedSavedCloud) &&
+    isLegacyQatUrl(normalizedSavedCloud);
+
   return {
     lanUrl: savedLan ? savedLan.replace(/\/+$/, "") : "",
-    cloudUrl: savedCloud ? savedCloud.replace(/\/+$/, "") : fallbackCloud,
+    cloudUrl:
+      normalizedSavedCloud && !isStaleLegacyDefault ? normalizedSavedCloud : fallbackCloud,
   };
 }
 
@@ -338,43 +413,67 @@ export function resolveApiBaseUrl(opts?: {
   const mode = getStoredRuntimeMode(s);
 
   // STRICT LOCAL ISOLATION: On Android in `"local"` mode, NEVER route business APIs
-  // (`/api/bootstrap`, `/api/users`, `/api/system/branding`, accounting/inventory) to `https://qat.world`.
-  // Only explicit licensing calls (`preferCloudFallback: true`) may contact `https://qat.world`.
+  // (`/api/bootstrap`, `/api/users`, `/api/system/branding`, accounting/inventory) to Cloud.
+  // Only explicit licensing calls (`preferCloudFallback: true`) may contact Cloud.
+  const currentOrigin = (win?.location?.origin || "").trim().replace(/\/+$/, "");
+  const currentHost = (win?.location?.hostname || "").trim().toLowerCase();
+  const defaultCloudOrigin = resolveDefaultCloudUrl(currentOrigin);
   if (onAndroid && mode === "local") {
     if (opts?.preferCloudFallback) {
-      const urls = getStoredServerUrls(s);
-      return urls.cloudUrl || DEFAULT_CLOUD_API_URL;
+      const urls = getStoredServerUrls(s, { currentOrigin: win?.location?.origin });
+      return urls.cloudUrl || defaultCloudOrigin;
     }
     return "";
   }
 
-  if (s) {
-    const saved = s.getItem(SERVER_URL_STORAGE_KEY);
-    if (saved && saved.trim()) {
-      return saved.trim().replace(/\/+$/, "");
+  const saved = (s?.getItem(SERVER_URL_STORAGE_KEY) || "").trim().replace(/\/+$/, "");
+  if (!onAndroid && isTradingYeHostname(currentHost)) {
+    const isSameOrigin = Boolean(currentOrigin) && saved.toLowerCase() === currentOrigin.toLowerCase();
+    if (saved && isLegacyQatUrl(saved) && opts?.storage === undefined) {
+      migrateStaleCloudServerStorage(undefined, win);
+    }
+    if (!saved || isLegacyQatUrl(saved) || isSameOrigin) {
+      return opts?.preferCloudFallback ? currentOrigin || "https://trading-ye.online" : "";
+    }
+    if (mode === "lan" && !isLegacyQatUrl(saved) && !isSameOrigin) {
+      return saved;
+    }
+    return opts?.preferCloudFallback ? currentOrigin || "https://trading-ye.online" : "";
+  }
+
+  if (saved) {
+    const effectiveDomain = resolveDefaultCloudDomain(currentOrigin);
+    const ignoreLegacy = effectiveDomain !== LEGACY_CLOUD_DOMAIN && isLegacyQatUrl(saved);
+    const isSameOriginWeb =
+      !onAndroid && Boolean(currentOrigin) && saved.toLowerCase() === currentOrigin.toLowerCase();
+    if (isSameOriginWeb) {
+      return opts?.preferCloudFallback ? currentOrigin : "";
+    }
+    if (!ignoreLegacy) {
+      return saved;
     }
   }
 
-  const host = (win?.location?.hostname || "").toLowerCase();
+  const host = currentHost;
   const proto = (win?.location?.protocol || "").toLowerCase();
   const isCapacitorLocalOrigin = onAndroid && (host === "localhost" || proto === "capacitor:" || proto === "file:" || !host);
 
   if (isCapacitorLocalOrigin) {
-    const urls = getStoredServerUrls(s);
+    const urls = getStoredServerUrls(s, { currentOrigin: win?.location?.origin });
     if (mode === "cloud") {
-      return urls.cloudUrl || DEFAULT_CLOUD_API_URL;
+      return urls.cloudUrl || defaultCloudOrigin;
     }
     if (mode === "lan" && s?.getItem(LAN_URL_STORAGE_KEY)?.trim()) {
       return urls.lanUrl;
     }
     if (opts?.preferCloudFallback) {
-      return urls.cloudUrl || DEFAULT_CLOUD_API_URL;
+      return urls.cloudUrl || defaultCloudOrigin;
     }
   }
 
   const envBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/+$/, "");
   if (envBase) return envBase;
-  if (opts?.preferCloudFallback) return DEFAULT_CLOUD_API_URL;
+  if (opts?.preferCloudFallback) return defaultCloudOrigin;
   return "";
 }
 
@@ -579,7 +678,9 @@ export async function safeFetchJson<T = Record<string, unknown>>(
 let fetchInterceptorInstalled = false;
 
 export function installGlobalApiFetchInterceptor(): void {
-  if (typeof window === "undefined" || fetchInterceptorInstalled) return;
+  if (typeof window === "undefined") return;
+  migrateStaleCloudServerStorage();
+  if (fetchInterceptorInstalled) return;
   fetchInterceptorInstalled = true;
   const originalFetch = window.fetch.bind(window);
   window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
@@ -618,12 +719,20 @@ export function installGlobalApiFetchInterceptor(): void {
       const patchedInit = { ...init, headers };
 
       // On Android in `"local"` mode, route all local `/api/*` calls to on-device localStorage adapter
-      // (never reaching https://qat.world or Capacitor's HTML fallback).
+      // (never reaching remote cloud or Capacitor's HTML fallback).
       if (isAndroidLocalIsolatedMode()) {
         return handleOfflineAndroidApiRequest(urlStr, patchedInit);
       }
       const base = resolveApiBaseUrl();
-      if (base && isRelativeApi) {
+      const currentOrigin = (window.location?.origin || "").trim().replace(/\/+$/, "").toLowerCase();
+      const onTradingYe = isTradingYeHostname(window.location?.hostname);
+      const isSameOrigin = Boolean(base) && Boolean(currentOrigin) && base.toLowerCase() === currentOrigin;
+      if (!base || isSameOrigin || (onTradingYe && isLegacyQatUrl(base))) {
+        return isRelativeApi
+          ? originalFetch(urlStr, patchedInit)
+          : originalFetch(input, patchedInit);
+      }
+      if (isRelativeApi) {
         return originalFetch(`${base}${urlStr}`, patchedInit);
       }
     }
