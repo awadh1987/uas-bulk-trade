@@ -72,8 +72,37 @@ interface PurchaseOrderItem {
   currency: string;
   notes: string | null;
   items: Array<{ id: string; description: string; unit: string; quantity: number; unitPrice: number; totalPrice: number }>;
-  goodsReceipts: Array<{ id: string; grnNumber: string; receivedDate: string; receivedTotal: number; hasVariance: boolean }>;
-  threeWayMatch: { hasGrn: boolean; receivedTotal: number; billedTotal: number; matched: boolean; varianceAmount: number };
+  goodsReceipts: Array<{
+    id: string;
+    grnNumber: string;
+    receivedDate: string;
+    receivedTotal: number;
+    orderedTotalQty?: number | null;
+    receivedTotalQty?: number | null;
+    invoicedTotalQty?: number | null;
+    qtyVariance?: number | null;
+    hasVariance: boolean;
+    deliveryNoteRef?: string | null;
+    shipmentRef?: string | null;
+    palletCount?: number | null;
+    cartonCount?: number | null;
+    whZone?: string | null;
+    zoneLocation?: string | null;
+    zoneBin?: string | null;
+    locationPath?: string;
+  }>;
+  threeWayMatch: {
+    hasGrn: boolean;
+    receivedTotal: number;
+    billedTotal: number;
+    matched: boolean;
+    varianceAmount: number;
+    orderedTotalQty?: number;
+    receivedTotalQty?: number;
+    invoicedTotalQty?: number;
+    qtyVariance?: number;
+    varianceStatus?: string;
+  };
 }
 
 interface VendorBillItem {
@@ -211,6 +240,18 @@ export function ProcurementTab({
   const [poUnitPrice, setPoUnitPrice] = useState("");
   const [poCurrency, setPoCurrency] = useState("YER");
   const [poNotes, setPoNotes] = useState("");
+
+  // Inline GRN Manifest / Location / Qty Variance Form state
+  const [activeGrnPoId, setActiveGrnPoId] = useState<string | null>(null);
+  const [grnReceivedTotalQty, setGrnReceivedTotalQty] = useState("");
+  const [grnDeliveryNoteRef, setGrnDeliveryNoteRef] = useState("");
+  const [grnShipmentRef, setGrnShipmentRef] = useState("");
+  const [grnPalletCount, setGrnPalletCount] = useState("");
+  const [grnCartonCount, setGrnCartonCount] = useState("");
+  const [grnWhZone, setGrnWhZone] = useState("");
+  const [grnZoneLocation, setGrnZoneLocation] = useState("");
+  const [grnZoneBin, setGrnZoneBin] = useState("");
+  const [grnWarehouseNotes, setGrnWarehouseNotes] = useState("");
 
   // Create Vendor Bill state
   const [billVendorId, setBillVendorId] = useState("");
@@ -501,6 +542,7 @@ export function ProcurementTab({
   }
 
   async function handleReceiveGrn(po: PurchaseOrderItem) {
+    const isCustomOpen = activeGrnPoId === po.id;
     const res = await fetch("/api/procurement/pos", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -508,13 +550,37 @@ export function ProcurementTab({
         action: "CREATE_GRN",
         purchaseOrderId: po.id,
         receivedTotal: po.grandTotal,
-        warehouseNotes: `استلام مخزني مطابق لأمر الشراء ${po.poNumber}`,
+        ...(isCustomOpen
+          ? {
+              receivedTotalQty: grnReceivedTotalQty.trim() ? Number(grnReceivedTotalQty) : undefined,
+              deliveryNoteRef: grnDeliveryNoteRef.trim() || undefined,
+              shipmentRef: grnShipmentRef.trim() || undefined,
+              palletCount: grnPalletCount.trim() ? Number(grnPalletCount) : undefined,
+              cartonCount: grnCartonCount.trim() ? Number(grnCartonCount) : undefined,
+              whZone: grnWhZone.trim() || undefined,
+              zoneLocation: grnZoneLocation.trim() || undefined,
+              zoneBin: grnZoneBin.trim() || undefined,
+              warehouseNotes: grnWarehouseNotes.trim() || undefined,
+            }
+          : {
+              warehouseNotes: `استلام مخزني مطابق لأمر الشراء ${po.poNumber}`,
+            }),
       }),
     });
     if (!res.ok) {
       onToast("تعذر تسجيل إشعار الاستلام المخزني");
       return;
     }
+    setActiveGrnPoId(null);
+    setGrnReceivedTotalQty("");
+    setGrnDeliveryNoteRef("");
+    setGrnShipmentRef("");
+    setGrnPalletCount("");
+    setGrnCartonCount("");
+    setGrnWhZone("");
+    setGrnZoneLocation("");
+    setGrnZoneBin("");
+    setGrnWarehouseNotes("");
     onToast(`✅ تم إصدار محضر استلام مخزني (GRN) لأمر الشراء ${po.poNumber}`);
     await loadAll();
   }
@@ -956,12 +1022,42 @@ export function ProcurementTab({
                         .join(" • ")}
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         {po.threeWayMatch.hasGrn ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-bold">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>تم الاستلام ({po.goodsReceipts.map((g) => g.grnNumber).join(", ")})</span>
-                          </span>
+                          <>
+                            <span
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold ${
+                                po.threeWayMatch.matched
+                                  ? "bg-emerald-50 text-emerald-700"
+                                  : "bg-amber-50 text-amber-800"
+                              }`}
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>
+                                تم الاستلام ({po.goodsReceipts.map((g) => g.grnNumber).join(", ")})
+                                {po.threeWayMatch.qtyVariance !== undefined &&
+                                Math.abs(po.threeWayMatch.qtyVariance) > 0.0001
+                                  ? ` • فرق الكمية: ${
+                                      po.threeWayMatch.qtyVariance > 0
+                                        ? `+${po.threeWayMatch.qtyVariance}`
+                                        : po.threeWayMatch.qtyVariance
+                                    }`
+                                  : " • مطابق ثلاثياً"}
+                              </span>
+                            </span>
+                            {po.goodsReceipts
+                              .filter((g) => g.locationPath || g.shipmentRef)
+                              .map((g) => (
+                                <span
+                                  key={g.id}
+                                  className="px-2 py-0.5 rounded bg-sky-50 text-sky-700 text-[10px] font-bold"
+                                >
+                                  {g.shipmentRef ? `شحنة: ${g.shipmentRef}` : ""}
+                                  {g.shipmentRef && g.locationPath ? " • " : ""}
+                                  {g.locationPath || ""}
+                                </span>
+                              ))}
+                          </>
                         ) : (
                           <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 font-bold">
                             بانتظار الاستلام المخزني (GRN)
@@ -995,13 +1091,30 @@ export function ProcurementTab({
                             </button>
                           )}
                           {!po.threeWayMatch.hasGrn && (
-                            <button
-                              onClick={() => handleReceiveGrn(po)}
-                              className="px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-bold flex items-center gap-1"
-                            >
-                              <PackageCheck className="w-3.5 h-3.5" />
-                              <span>إصدار إشعار استلام (GRN)</span>
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const orderedSum = po.items.reduce((s, it) => s + Number(it.quantity), 0);
+                                  if (activeGrnPoId === po.id) {
+                                    setActiveGrnPoId(null);
+                                  } else {
+                                    setActiveGrnPoId(po.id);
+                                    setGrnReceivedTotalQty(orderedSum > 0 ? String(orderedSum) : "");
+                                  }
+                                }}
+                                className="px-2.5 py-1.5 rounded-xl border border-sky-300 text-sky-700 hover:bg-sky-50 font-bold"
+                              >
+                                {activeGrnPoId === po.id ? "إغلاق نموذج الشحنة" : "تخصيص الاستلام والموقع"}
+                              </button>
+                              <button
+                                onClick={() => handleReceiveGrn(po)}
+                                className="px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-bold flex items-center gap-1"
+                              >
+                                <PackageCheck className="w-3.5 h-3.5" />
+                                <span>إصدار إشعار استلام (GRN)</span>
+                              </button>
+                            </>
                           )}
                           {canApprove && (
                             <button
@@ -1024,6 +1137,104 @@ export function ProcurementTab({
                         </div>
                       )}
                     </div>
+                    {activeGrnPoId === po.id && !po.threeWayMatch.hasGrn && (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                        <input
+                          id={`${formUid}-grn-qty-${po.id}`}
+                          name="grnReceivedTotalQty"
+                          aria-label="الكمية المستلمة فعلياً"
+                          type="number"
+                          step="any"
+                          min="0"
+                          value={grnReceivedTotalQty}
+                          onChange={(e) => setGrnReceivedTotalQty(e.target.value)}
+                          placeholder="الكمية المستلمة فعلياً"
+                          className="rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1 text-[11px] font-mono"
+                        />
+                        <input
+                          id={`${formUid}-grn-dn-${po.id}`}
+                          name="grnDeliveryNoteRef"
+                          aria-label="رقم سند التسليم"
+                          type="text"
+                          value={grnDeliveryNoteRef}
+                          onChange={(e) => setGrnDeliveryNoteRef(e.target.value)}
+                          placeholder="سند التسليم (DN)"
+                          className="rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1 text-[11px]"
+                        />
+                        <input
+                          id={`${formUid}-grn-ship-${po.id}`}
+                          name="grnShipmentRef"
+                          aria-label="مرجع الشحنة"
+                          type="text"
+                          value={grnShipmentRef}
+                          onChange={(e) => setGrnShipmentRef(e.target.value)}
+                          placeholder="مرجع الشحنة"
+                          className="rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1 text-[11px]"
+                        />
+                        <input
+                          id={`${formUid}-grn-zone-${po.id}`}
+                          name="grnWhZone"
+                          aria-label="المنطقة المخزنية"
+                          type="text"
+                          value={grnWhZone}
+                          onChange={(e) => setGrnWhZone(e.target.value)}
+                          placeholder="المنطقة (Zone)"
+                          className="rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1 text-[11px]"
+                        />
+                        <input
+                          id={`${formUid}-grn-loc-${po.id}`}
+                          name="grnZoneLocation"
+                          aria-label="الموقع / الرف"
+                          type="text"
+                          value={grnZoneLocation}
+                          onChange={(e) => setGrnZoneLocation(e.target.value)}
+                          placeholder="الموقع / الرف"
+                          className="rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1 text-[11px]"
+                        />
+                        <input
+                          id={`${formUid}-grn-bin-${po.id}`}
+                          name="grnZoneBin"
+                          aria-label="الخانة"
+                          type="text"
+                          value={grnZoneBin}
+                          onChange={(e) => setGrnZoneBin(e.target.value)}
+                          placeholder="الخانة (Bin)"
+                          className="rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1 text-[11px]"
+                        />
+                        <input
+                          id={`${formUid}-grn-pal-${po.id}`}
+                          name="grnPalletCount"
+                          aria-label="عدد الطبليات"
+                          type="number"
+                          min="0"
+                          value={grnPalletCount}
+                          onChange={(e) => setGrnPalletCount(e.target.value)}
+                          placeholder="طبليات"
+                          className="rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1 text-[11px]"
+                        />
+                        <input
+                          id={`${formUid}-grn-ctn-${po.id}`}
+                          name="grnCartonCount"
+                          aria-label="عدد الكراتين"
+                          type="number"
+                          min="0"
+                          value={grnCartonCount}
+                          onChange={(e) => setGrnCartonCount(e.target.value)}
+                          placeholder="كراتين"
+                          className="rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1 text-[11px]"
+                        />
+                        <input
+                          id={`${formUid}-grn-notes-${po.id}`}
+                          name="grnWarehouseNotes"
+                          aria-label="ملاحظات المستودع عند الاستلام"
+                          type="text"
+                          value={grnWarehouseNotes}
+                          onChange={(e) => setGrnWarehouseNotes(e.target.value)}
+                          placeholder="ملاحظات المستودع والفحص..."
+                          className="col-span-2 sm:col-span-4 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1 text-[11px]"
+                        />
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

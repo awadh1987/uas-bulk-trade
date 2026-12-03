@@ -1221,6 +1221,7 @@ export async function authenticateClientPortalAccount(params: {
       lineTotal: unknown;
       saleMode?: string | null;
       notes: string | null;
+      referenceImageUrl?: string | null;
     }>;
   }) {
     let customData: Record<string, unknown> = {};
@@ -1374,6 +1375,7 @@ export async function authenticateClientPortalAccount(params: {
         lineTotal: Number(l.lineTotal || 0),
         saleMode: l.saleMode || "BULK",
         notes: l.notes,
+        referenceImageUrl: l.referenceImageUrl ?? null,
       })),
     };
   }

@@ -4,7 +4,7 @@ import { CostCenterSelector } from "@/components/CostCenterSelector";
 import { SaveDraftButton } from "@/components/SaveDraftButton";
 
 import React, { useId, useCallback, useEffect, useState } from "react";
-import { Archive, ArrowDownUp, Boxes, Layers, Pencil, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import { Archive, ArrowDownUp, Boxes, ImagePlus, Layers, MapPin, Pencil, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { safeFetchJson } from "@/lib/apiClient";
 import { fmtNum } from "@/lib/formulas";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
@@ -64,6 +64,28 @@ interface InventoryItemRecord {
   countryOfOrigin?: string | null;
   productionDate?: string | null;
   expiryDate?: string | null;
+  imageUrl?: string | null;
+  whZone?: string | null;
+  zoneLocation?: string | null;
+  zoneBin?: string | null;
+  locationPath?: string;
+  expirySummary?: {
+    status: "NO_EXPIRY" | "FRESH" | "NEAR_EXPIRY" | "EXPIRED";
+    daysRemaining: number | null;
+    nearestExpiresAt: string | null;
+    expiredCount: number;
+    nearExpiryCount: number;
+  };
+  openLots?: Array<{
+    id: string;
+    lotNumber: string;
+    batchCode?: string | null;
+    expiresAt?: string | null;
+    expiryStatus: string;
+    daysRemaining: number | null;
+    locationPath?: string;
+    currentQuantity: number;
+  }>;
   purchasePrice: number;
   dispatchCost?: number;
   taxRate?: number;
@@ -160,6 +182,11 @@ export function MultiUnitInventoryPanel({
   const [customBaseUnitName, setCustomBaseUnitName] = useState("");
   const [defaultWarehouseId, setDefaultWarehouseId] = useState("");
   const [customWarehouseName, setCustomWarehouseName] = useState("");
+  const [whZone, setWhZone] = useState("");
+  const [zoneLocation, setZoneLocation] = useState("");
+  const [zoneBin, setZoneBin] = useState("");
+  const [itemImageUrl, setItemImageUrl] = useState("");
+  const [uploadingItemImage, setUploadingItemImage] = useState(false);
   const [openingQty, setOpeningQty] = useState("");
   const [purchasePrice, setPurchasePrice] = useState("");
   const [dispatchCost, setDispatchCost] = useState("");
@@ -183,6 +210,18 @@ export function MultiUnitInventoryPanel({
   const [movReference, setMovReference] = useState("");
   const [movNotes, setMovNotes] = useState("");
   const [movCostCenterId, setMovCostCenterId] = useState("");
+  const [movBatchCode, setMovBatchCode] = useState("");
+  const [movExpiresAt, setMovExpiresAt] = useState("");
+  const [movWhZone, setMovWhZone] = useState("");
+  const [movZoneLocation, setMovZoneLocation] = useState("");
+  const [movZoneBin, setMovZoneBin] = useState("");
+  const [movShipmentRef, setMovShipmentRef] = useState("");
+  const [movDeliveryNoteRef, setMovDeliveryNoteRef] = useState("");
+  const [movOrderedQty, setMovOrderedQty] = useState("");
+  const [movImageUrl, setMovImageUrl] = useState("");
+  const [uploadingMovImage, setUploadingMovImage] = useState(false);
+  const [zoneFilter, setZoneFilter] = useState("ALL");
+  const [expiryFilter, setExpiryFilter] = useState("ALL");
   const [savingMov, setSavingMov] = useState(false);
 
   const loadAll = useCallback(async () => {
@@ -356,6 +395,10 @@ export function MultiUnitInventoryPanel({
     setExpiryDate(item.expiryDate || "");
     setBaseUnitId(item.baseUnitId || units[0]?.id || "");
     setDefaultWarehouseId(item.defaultWarehouse?.id || warehouses[0]?.id || "");
+    setWhZone(item.whZone || "");
+    setZoneLocation(item.zoneLocation || "");
+    setZoneBin(item.zoneBin || "");
+    setItemImageUrl(item.imageUrl || "");
     setOpeningQty("");
     setPurchasePrice(item.purchasePrice ? String(item.purchasePrice) : "");
     setDispatchCost(item.dispatchCost ? String(item.dispatchCost) : "");
@@ -407,6 +450,10 @@ export function MultiUnitInventoryPanel({
           customBaseUnitName: baseUnitId === "OTHER" ? customBaseUnitName.trim() : undefined,
           defaultWarehouseId,
           customWarehouseName: defaultWarehouseId === "OTHER" ? customWarehouseName.trim() : undefined,
+          whZone: whZone.trim() || undefined,
+          zoneLocation: zoneLocation.trim() || undefined,
+          zoneBin: zoneBin.trim() || undefined,
+          imageUrl: itemImageUrl.trim() || undefined,
           openingQty: Number(openingQty) || 0,
           purchasePrice: Number(purchasePrice) || 0,
           dispatchCost: Number(dispatchCost) || 0,
@@ -436,6 +483,10 @@ export function MultiUnitInventoryPanel({
       setCustomCategoryName("");
       setCustomBaseUnitName("");
       setCustomWarehouseName("");
+      setWhZone("");
+      setZoneLocation("");
+      setZoneBin("");
+      setItemImageUrl("");
       setCustomItemType("");
       setCustomGrade("");
       setCustomOrigin("");
@@ -534,6 +585,31 @@ export function MultiUnitInventoryPanel({
   })();
   const previewBaseQty = Math.round(((Number(movQty) || 0) * resolvedFactor + Number.EPSILON) * 10000) / 10000;
 
+  async function handleUploadImageAsset(file: File, target: "item" | "movement") {
+    if (target === "item") setUploadingItemImage(true);
+    else setUploadingMovImage(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      if (target === "item" && editingItemId) fd.append("itemId", editingItemId);
+      if (target === "movement" && movItemId) fd.append("itemId", movItemId);
+      const res = await fetch("/api/inventory/item-image", { method: "POST", body: fd });
+      const data = (await res.json()) as { success?: boolean; imageUrl?: string; error?: string };
+      if (!res.ok || !data.success || !data.imageUrl) {
+        notify(data.error || (isAr ? "تعذر رفع الصورة (PNG/JPG/WEBP <= 2MB)" : "Image upload failed"));
+        return;
+      }
+      if (target === "item") setItemImageUrl(data.imageUrl);
+      else setMovImageUrl(data.imageUrl);
+      notify(isAr ? "تم رفع صورة الصنف بنجاح" : "Item image uploaded");
+    } catch {
+      notify(isAr ? "خطأ أثناء رفع الصورة" : "Error uploading image");
+    } finally {
+      if (target === "item") setUploadingItemImage(false);
+      else setUploadingMovImage(false);
+    }
+  }
+
   async function handleRecordMovement(e: React.FormEvent) {
     e.preventDefault();
     if (!movItemId) return;
@@ -561,6 +637,15 @@ export function MultiUnitInventoryPanel({
           referenceId: movReference.trim() || undefined,
           notes: movNotes.trim() || undefined,
           costCenterId: movCostCenterId || undefined,
+          batchCode: movBatchCode.trim() || undefined,
+          expiresAt: movExpiresAt.trim() || undefined,
+          whZone: movWhZone.trim() || undefined,
+          zoneLocation: movZoneLocation.trim() || undefined,
+          zoneBin: movZoneBin.trim() || undefined,
+          shipmentRef: movShipmentRef.trim() || undefined,
+          deliveryNoteRef: movDeliveryNoteRef.trim() || undefined,
+          orderedQty: movOrderedQty.trim() ? Number(movOrderedQty) : undefined,
+          imageUrl: movImageUrl.trim() || undefined,
         }),
       });
       if (!res.ok || !res.data?.success) {
@@ -576,6 +661,12 @@ export function MultiUnitInventoryPanel({
       setMovQty("1");
       setMovReference("");
       setMovNotes("");
+      setMovBatchCode("");
+      setMovExpiresAt("");
+      setMovShipmentRef("");
+      setMovDeliveryNoteRef("");
+      setMovOrderedQty("");
+      setMovImageUrl("");
       await loadAll();
     } finally {
       setSavingMov(false);
@@ -1046,6 +1137,79 @@ export function MultiUnitInventoryPanel({
               </div>
             </div>
 
+            {/* Multi-Level Warehouse Location & Item Picture */}
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
+              <div className="space-y-1">
+                <label htmlFor={`${formUid}-wh-zone`} className="text-[11px] font-bold text-slate-500">
+                  {isAr ? "المنطقة المخزنية (Zone)" : "Zone"}
+                </label>
+                <input
+                  id={`${formUid}-wh-zone`}
+                  name="whZone"
+                  type="text"
+                  value={whZone}
+                  onChange={(e) => setWhZone(e.target.value)}
+                  placeholder={isAr ? "مثال: قسم A / مبرد" : "e.g. Zone A / Cold"}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5"
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor={`${formUid}-zone-loc`} className="text-[11px] font-bold text-slate-500">
+                  {isAr ? "الموقع / الممر (Location)" : "Location / Aisle"}
+                </label>
+                <input
+                  id={`${formUid}-zone-loc`}
+                  name="zoneLocation"
+                  type="text"
+                  value={zoneLocation}
+                  onChange={(e) => setZoneLocation(e.target.value)}
+                  placeholder={isAr ? "مثال: رف R3" : "e.g. Rack R3"}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5"
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor={`${formUid}-zone-bin`} className="text-[11px] font-bold text-slate-500">
+                  {isAr ? "الخانة (Bin)" : "Bin"}
+                </label>
+                <input
+                  id={`${formUid}-zone-bin`}
+                  name="zoneBin"
+                  type="text"
+                  value={zoneBin}
+                  onChange={(e) => setZoneBin(e.target.value)}
+                  placeholder={isAr ? "مثال: B-04" : "e.g. B-04"}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5"
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor={`${formUid}-item-image-file`} className="text-[11px] font-bold text-slate-500">
+                  {isAr ? "صورة الصنف (PNG/JPG/WEBP)" : "Item Picture (PNG/JPG/WEBP)"}
+                </label>
+                <div className="flex items-center gap-2">
+                  {itemImageUrl && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={itemImageUrl}
+                      alt={nameAr || "Item"}
+                      className="w-8 h-8 rounded-lg object-cover border border-slate-300 dark:border-slate-700 shrink-0"
+                    />
+                  )}
+                  <input
+                    id={`${formUid}-item-image-file`}
+                    name="itemImageFile"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    disabled={uploadingItemImage}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleUploadImageAsset(f, "item");
+                    }}
+                    className="w-full text-[10px] file:mr-2 file:py-1 file:px-2 file:rounded-lg file:border-0 file:bg-indigo-100 file:text-indigo-700 dark:file:bg-indigo-950 dark:file:text-indigo-200 file:font-bold"
+                  />
+                </div>
+              </div>
+            </div>
+
             {/* Pricing Tiers */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <label className="space-y-1">
@@ -1488,10 +1652,129 @@ export function MultiUnitInventoryPanel({
                 className="w-full rounded-lg border border-indigo-400 bg-white dark:bg-slate-900 px-2.5 py-1.5"
               />
             )}
+
+            {/* Inbound Batch, Expiry, Storage Location & Photo Tracking */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-1 border-t border-indigo-200/60 dark:border-indigo-900/50">
+              <input
+                id={`${formUid}-mov-batch`}
+                name="movBatchCode"
+                aria-label={isAr ? "رقم التشغيلة / الدفعة" : "Batch Code"}
+                type="text"
+                value={movBatchCode}
+                onChange={(e) => setMovBatchCode(e.target.value)}
+                placeholder={isAr ? "رقم التشغيلة / الدفعة" : "Batch / Lot"}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-mono"
+              />
+              <input
+                id={`${formUid}-mov-expiry`}
+                name="movExpiresAt"
+                aria-label={isAr ? "تاريخ الانتهاء" : "Expiry Date"}
+                type="date"
+                value={movExpiresAt}
+                onChange={(e) => setMovExpiresAt(e.target.value)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-mono"
+              />
+              <input
+                id={`${formUid}-mov-zone`}
+                name="movWhZone"
+                aria-label={isAr ? "المنطقة" : "Zone"}
+                type="text"
+                value={movWhZone}
+                onChange={(e) => setMovWhZone(e.target.value)}
+                placeholder={isAr ? "المنطقة (Zone)" : "Zone"}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5"
+              />
+              <input
+                id={`${formUid}-mov-loc`}
+                name="movZoneLocation"
+                aria-label={isAr ? "الموقع / الرف" : "Location / Rack"}
+                type="text"
+                value={movZoneLocation}
+                onChange={(e) => setMovZoneLocation(e.target.value)}
+                placeholder={isAr ? "الموقع / الرف" : "Location / Rack"}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5"
+              />
+              <input
+                id={`${formUid}-mov-bin`}
+                name="movZoneBin"
+                aria-label={isAr ? "الخانة" : "Bin"}
+                type="text"
+                value={movZoneBin}
+                onChange={(e) => setMovZoneBin(e.target.value)}
+                placeholder={isAr ? "الخانة (Bin)" : "Bin"}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5"
+              />
+              <input
+                id={`${formUid}-mov-ship`}
+                name="movShipmentRef"
+                aria-label={isAr ? "مرجع الشحنة / البيان" : "Shipment Ref"}
+                type="text"
+                value={movShipmentRef}
+                onChange={(e) => setMovShipmentRef(e.target.value)}
+                placeholder={isAr ? "مرجع الشحنة / البيان" : "Shipment Ref"}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-mono"
+              />
+            </div>
+
+            {["PURCHASE_IN", "ADJUSTMENT_IN", "OPENING"].includes(movType) && (
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor={`${formUid}-mov-dn`} className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    {isAr ? "سند التسليم:" : "Delivery Note:"}
+                  </label>
+                  <input
+                    id={`${formUid}-mov-dn`}
+                    name="movDeliveryNoteRef"
+                    type="text"
+                    value={movDeliveryNoteRef}
+                    onChange={(e) => setMovDeliveryNoteRef(e.target.value)}
+                    placeholder={isAr ? "DN-..." : "DN-..."}
+                    className="w-28 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 font-mono"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor={`${formUid}-mov-ord`} className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    {isAr ? "الكمية المطلوبة (للفحص):" : "Ordered Qty:"}
+                  </label>
+                  <input
+                    id={`${formUid}-mov-ord`}
+                    name="movOrderedQty"
+                    type="number"
+                    step="any"
+                    value={movOrderedQty}
+                    onChange={(e) => setMovOrderedQty(e.target.value)}
+                    placeholder="0"
+                    className="w-24 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 font-mono"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <label htmlFor={`${formUid}-mov-img`} className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
+                    <ImagePlus className="w-3.5 h-3.5" />
+                    <span>{uploadingMovImage ? "..." : isAr ? "تحديث صورة الصنف:" : "Update Item Photo:"}</span>
+                  </label>
+                  <input
+                    id={`${formUid}-mov-img`}
+                    name="movImageFile"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    disabled={uploadingMovImage}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleUploadImageAsset(f, "movement");
+                    }}
+                    className="text-[10px] file:mr-2 file:py-0.5 file:px-2 file:rounded file:border-0 file:bg-indigo-100 file:text-indigo-700 dark:file:bg-indigo-950 dark:file:text-indigo-200 file:font-bold"
+                  />
+                  {movImageUrl && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={movImageUrl} alt="Preview" className="w-7 h-7 rounded object-cover border border-indigo-300" />
+                  )}
+                </div>
+              </div>
+            )}
           </form>
         )}
 
-        {/* Archive / Active Filter Header */}
+        {/* Archive / Zone / Expiry Filter Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl bg-slate-100/70 dark:bg-slate-800/50">
           <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
             <span className="font-bold">{isAr ? "إجمالي الأصناف:" : "Total Items:"}</span>
@@ -1501,22 +1784,50 @@ export function MultiUnitInventoryPanel({
               {isAr ? "المؤرشفة" : "Archived"}: {items.filter((i) => i.isActive === false).length})
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowArchivedItems((p) => !p)}
-            className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold transition ${showArchivedItems
-              ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-700"
-              : "bg-slate-200/50 dark:bg-slate-700/50 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-600"
-              }`}
-          >
-            {showArchivedItems
-              ? isAr
-                ? "إخفاء الأصناف المؤرشفة"
-                : "Hide Archived Items"
-              : isAr
-                ? "إظهار الأصناف المؤرشفة"
-                : "Show Archived Items"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              id={`${formUid}-zone-filter`}
+              name="zoneFilter"
+              aria-label={isAr ? "تصفية حسب المنطقة" : "Filter by Zone"}
+              value={zoneFilter}
+              onChange={(e) => setZoneFilter(e.target.value)}
+              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] font-bold"
+            >
+              <option value="ALL">{isAr ? "كل المناطق المخزنية" : "All Zones"}</option>
+              {Array.from(new Set(items.map((i) => i.whZone).filter((z): z is string => Boolean(z)))).map((z) => (
+                <option key={z} value={z}>{z}</option>
+              ))}
+            </select>
+            <select
+              id={`${formUid}-expiry-filter`}
+              name="expiryFilter"
+              aria-label={isAr ? "تصفية حسب الصلاحية" : "Filter by Expiry"}
+              value={expiryFilter}
+              onChange={(e) => setExpiryFilter(e.target.value)}
+              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] font-bold"
+            >
+              <option value="ALL">{isAr ? "كل حالات الصلاحية" : "All Shelf-Life"}</option>
+              <option value="NEAR_EXPIRY">{isAr ? "قريب الانتهاء (≤ 30 يوم)" : "Near Expiry"}</option>
+              <option value="EXPIRED">{isAr ? "منتهي الصلاحية" : "Expired"}</option>
+              <option value="FRESH">{isAr ? "صالح" : "Fresh"}</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => setShowArchivedItems((p) => !p)}
+              className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold transition ${showArchivedItems
+                ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-700"
+                : "bg-slate-200/50 dark:bg-slate-700/50 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-600"
+                }`}
+            >
+              {showArchivedItems
+                ? isAr
+                  ? "إخفاء الأصناف المؤرشفة"
+                  : "Hide Archived Items"
+                : isAr
+                  ? "إظهار الأصناف المؤرشفة"
+                  : "Show Archived Items"}
+            </button>
+          </div>
         </div>
 
         {/* Item Master & Compound Stock Balance Table */}
@@ -1526,16 +1837,21 @@ export function MultiUnitInventoryPanel({
               <thead>
                 <tr className="bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700">
                   <th className="p-2">{isAr ? "الصنف / SKU" : "Item / SKU"}</th>
-                  <th className="p-2">{isAr ? "التصنيف / النوع" : "Category / Type"}</th>
+                  <th className="p-2">{isAr ? "التصنيف والموقع" : "Category & Location"}</th>
                   <th className="p-2">{isAr ? "الوحدة الأساسية والتحويلات" : "Base Unit & Conversions"}</th>
-                  <th className="p-2">{isAr ? "الرصيد بالوحدة الأساسية" : "Total Base Qty"}</th>
+                  <th className="p-2">{isAr ? "الرصيد والصلاحية (FEFO)" : "Stock & Expiry (FEFO)"}</th>
                   <th className="p-2">{isAr ? "التفصيل المركب للرصيد" : "Compound Breakdown"}</th>
                   {!readOnly && <th className="p-2 no-print">{isAr ? "الإجراءات" : "Actions"}</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
                 {filterOutSyntheticTestRecords(items, hideTestRecords)
-                  .visible.filter((i) => (showArchivedItems ? true : i.isActive !== false))
+                  .visible.filter(
+                    (i) =>
+                      (showArchivedItems ? true : i.isActive !== false) &&
+                      (zoneFilter === "ALL" || i.whZone === zoneFilter) &&
+                      (expiryFilter === "ALL" || i.expirySummary?.status === expiryFilter)
+                  )
                   .map((item) => {
                     const isArchived = item.isActive === false;
                     const isTestItem = isSyntheticTestRecord(item);
@@ -1548,22 +1864,38 @@ export function MultiUnitInventoryPanel({
                           }`}
                       >
                         <td className="p-2">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-bold">{item.nameAr}</span>
-                            {isArchived && (
-                              <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200">
-                                مؤرشف
-                              </span>
+                          <div className="flex items-center gap-2">
+                            {item.imageUrl ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={item.imageUrl}
+                                alt={item.nameAr}
+                                className="w-9 h-9 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                              />
+                            ) : (
+                              <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0 text-slate-400">
+                                <Boxes className="w-4 h-4" />
+                              </div>
                             )}
-                            {isTestItem && (
-                              <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200">
-                                تجريبي
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[10px] font-mono text-slate-400">
-                            {item.sku} {item.grade ? `• ${item.grade}` : ""}{" "}
-                            {item.origin ? `• ${item.origin}` : ""}
+                            <div>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-bold">{item.nameAr}</span>
+                                {isArchived && (
+                                  <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+                                    مؤرشف
+                                  </span>
+                                )}
+                                {isTestItem && (
+                                  <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200">
+                                    تجريبي
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10px] font-mono text-slate-400">
+                                {item.sku} {item.grade ? `• ${item.grade}` : ""}{" "}
+                                {item.origin ? `• ${item.origin}` : ""}
+                              </div>
+                            </div>
                           </div>
                         </td>
                         <td className="p-2">
@@ -1571,6 +1903,12 @@ export function MultiUnitInventoryPanel({
                             {item.category?.nameAr || "عام"}
                           </span>
                           <div className="text-[10px] text-slate-400 mt-0.5">{item.itemType}</div>
+                          {item.locationPath && (
+                            <div className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 text-[10px] font-bold">
+                              <MapPin className="w-3 h-3 shrink-0" />
+                              <span>{item.locationPath}</span>
+                            </div>
+                          )}
                         </td>
                         <td className="p-2">
                           <div className="font-bold text-emerald-700 dark:text-emerald-300">
@@ -1590,7 +1928,31 @@ export function MultiUnitInventoryPanel({
                           )}
                         </td>
                         <td className="p-2 font-mono font-black">
-                          {fmtNum(item.totalBaseQty ?? 0)} {item.baseUnit?.nameAr || ""}
+                          <div>{fmtNum(item.totalBaseQty ?? 0)} {item.baseUnit?.nameAr || ""}</div>
+                          {item.expirySummary && item.expirySummary.status !== "NO_EXPIRY" && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1 font-sans">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                  item.expirySummary.status === "EXPIRED"
+                                    ? "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-200"
+                                    : item.expirySummary.status === "NEAR_EXPIRY"
+                                    ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-200"
+                                    : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200"
+                                }`}
+                              >
+                                {item.expirySummary.status === "EXPIRED"
+                                  ? `منتهي (${item.expirySummary.nearestExpiresAt})`
+                                  : item.expirySummary.status === "NEAR_EXPIRY"
+                                  ? `قريب الانتهاء: ${item.expirySummary.nearestExpiresAt} (${item.expirySummary.daysRemaining}ي)`
+                                  : `صالح حتى: ${item.expirySummary.nearestExpiresAt}`}
+                              </span>
+                            </div>
+                          )}
+                          {item.openLots && item.openLots[0]?.batchCode && (
+                            <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                              FEFO Lot: {item.openLots[0].batchCode}
+                            </div>
+                          )}
                         </td>
                         <td className="p-2">
                           <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 font-extrabold">

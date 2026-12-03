@@ -476,6 +476,19 @@ model GoodsReceipt {
   postedAt        DateTime?
   receivedTotal   Decimal       @default(0)
   hasVariance     Boolean       @default(false)
+  orderedTotalQty Decimal?
+  receivedTotalQty Decimal?
+  invoicedTotalQty Decimal?
+  qtyVariance     Decimal?
+  deliveryNoteRef String?
+  shipmentRef     String?
+  grossWeightKg   Decimal?
+  volumeCbm       Decimal?
+  palletCount     Int?
+  cartonCount     Int?
+  whZone          String?
+  zoneLocation    String?
+  zoneBin         String?
   itemsSummary    String? // JSON summary of received quantities vs ordered
   itemsJson       String? // Optional line items received into warehouse inventory
   warehouseNotes  String?
@@ -763,12 +776,21 @@ model InventoryLot {
   grade           String // "صنف 1", "صنف 2", "روس", "بزغة" or warehouse SKU lot
   initialQuantity Decimal
   currentQuantity Decimal
-  shrinkageCount  Decimal       @default(0)
-  unitCost        Decimal       @default(0)
-  receivedDate    DateTime      @default(now())
-  createdAt       DateTime      @default(now())
+  shrinkageCount    Decimal       @default(0)
+  unitCost          Decimal       @default(0)
+  batchCode         String?
+  supplierBatchCode String?
+  manufacturedAt    String? // YYYY-MM-DD
+  expiresAt         String? // YYYY-MM-DD
+  whZone            String?
+  zoneLocation      String?
+  zoneBin           String?
+  shipmentRef       String?
+  receivedDate      DateTime      @default(now())
+  createdAt         DateTime      @default(now())
 
   @@index([itemId, warehouseId, receivedDate])
+  @@index([itemId, warehouseId, expiresAt])
 }
 
 model HarvestInventoryBatch {
@@ -1165,6 +1187,10 @@ model InventoryItem {
   expiryDate            String? // تاريخ الانتهاء YYYY-MM-DD
   trackBatchOrLot       Boolean               @default(false)
   trackExpiry           Boolean               @default(false)
+  imageUrl              String?
+  whZone                String?
+  zoneLocation          String?
+  zoneBin               String?
   status                String                @default("ACTIVE") // ACTIVE | SEASONAL | OUT_OF_STOCK | PAUSED | ARCHIVED
   baseUnitId            String
   baseUnit              UnitOfMeasure         @relation("ItemBaseUnit", fields: [baseUnitId], references: [id], onDelete: Restrict)
@@ -1244,6 +1270,9 @@ model StockBalance {
   outboundStagedBaseQty Decimal       @default(0)
   availableBaseQty      Decimal       @default(0)
   avgUnitCostBase       Decimal       @default(0)
+  whZone                String?
+  zoneLocation          String?
+  zoneBin               String?
   updatedAt             DateTime      @updatedAt
 
   @@unique([itemId, warehouseId])
@@ -1262,11 +1291,21 @@ model StockMovement {
   enteredUnit   UnitOfMeasure @relation(fields: [enteredUnitId], references: [id], onDelete: Restrict)
   factorToBase  Decimal       @default(1)
   baseQtyDelta  Decimal // Positive for IN, negative for OUT
-  unitCostBase  Decimal       @default(0)
-  referenceType String? // INVOICE | BILL | ADJUSTMENT | TRANSFER
-  referenceId   String?
-  notes         String?
-  createdAt     DateTime      @default(now())
+  unitCostBase    Decimal       @default(0)
+  referenceType   String? // INVOICE | BILL | ADJUSTMENT | TRANSFER
+  referenceId     String?
+  batchCode       String?
+  expiresAt       String?
+  whZone          String?
+  zoneLocation    String?
+  zoneBin         String?
+  shipmentRef     String?
+  deliveryNoteRef String?
+  orderedQty      Decimal?
+  receivedQty     Decimal?
+  qtyVariance     Decimal?
+  notes           String?
+  createdAt       DateTime      @default(now())
 
   costCenterId   String?
   costCenter     CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
@@ -1908,6 +1947,7 @@ model ClientGoodsRequestLine {
   discountTotal      Decimal            @default(0)
   bonusQty           Decimal            @default(0)
   deliveredQty       Decimal?
+  referenceImageUrl  String?
 
   @@index([requestId])
 }
@@ -2091,6 +2131,7 @@ model PortalCatalogBoardItem {
   countryOfOrigin    String?
   productionDate     String?
   expiryDate         String?
+  imageUrl           String?
   taxRate            Decimal   @default(0)
   unitCode           String    @default("CARTON")
   unitLabel          String    @default("كرتون")

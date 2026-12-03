@@ -4,6 +4,8 @@ import { parseAccountingSettings } from "@/lib/accountingSettings";
 import {
   checkNegativeStockPolicy,
   computeWeightedAverageCost,
+  parseFlexibleDateToYmd,
+  sortLotsForFefoPick,
 } from "@/lib/multiUnitInventoryEngine";
 import { dAdd, dDiv, dMul, dSub, round4Decimal } from "@/lib/decimalMath";
 
@@ -84,12 +86,38 @@ export async function recordStockLayerInTx(
     contraAccountCode?: string;
     createdById?: string;
     postJeFn?: StockPostJournalFn;
+    whZone?: string | null;
+    zoneLocation?: string | null;
+    zoneBin?: string | null;
+    batchCode?: string | null;
+    supplierBatchCode?: string | null;
+    manufacturedAt?: string | null;
+    expiresAt?: string | null;
+    shipmentRef?: string | null;
+    deliveryNoteRef?: string | null;
+    orderedQty?: number | null;
+    receivedQty?: number | null;
+    qtyVariance?: number | null;
   }
 ) {
   const item = await tx.inventoryItem.findUniqueOrThrow({ where: { id: params.itemId } });
   const existingBalance = await tx.stockBalance.findUnique({
     where: { itemId_warehouseId: { itemId: item.id, warehouseId: params.warehouseId } },
   });
+
+  const resolvedZone = params.whZone?.trim() || existingBalance?.whZone || item.whZone || null;
+  const resolvedLocation = params.zoneLocation?.trim() || existingBalance?.zoneLocation || item.zoneLocation || null;
+  const resolvedBin = params.zoneBin?.trim() || existingBalance?.zoneBin || item.zoneBin || null;
+  const resolvedManufacturedAt =
+    parseFlexibleDateToYmd(params.manufacturedAt) || item.productionDate || null;
+  const resolvedExpiresAt =
+    parseFlexibleDateToYmd(params.expiresAt, { endOfMonthForMonthOnly: true }) || item.expiryDate || null;
+  const resolvedVariance =
+    params.qtyVariance !== undefined && params.qtyVariance !== null
+      ? round4Decimal(params.qtyVariance)
+      : params.orderedQty !== undefined && params.orderedQty !== null && params.receivedQty !== undefined && params.receivedQty !== null
+      ? round4Decimal(params.receivedQty - params.orderedQty)
+      : null;
 
   const prevQty = Number(existingBalance?.onHandBaseQty ?? existingBalance?.qtyOnHandBase ?? 0);
   const prevReserved = Number(existingBalance?.reservedBaseQty ?? 0);
@@ -114,6 +142,9 @@ export async function recordStockLayerInTx(
       onHandBaseQty: wac.newQtyBase,
       availableBaseQty: nextAvailable,
       avgUnitCostBase: wac.newAvgCostBase,
+      ...(resolvedZone ? { whZone: resolvedZone } : {}),
+      ...(resolvedLocation ? { zoneLocation: resolvedLocation } : {}),
+      ...(resolvedBin ? { zoneBin: resolvedBin } : {}),
     },
     create: {
       tenantSlug: item.tenantSlug || "default",
@@ -125,6 +156,9 @@ export async function recordStockLayerInTx(
       outboundStagedBaseQty: 0,
       availableBaseQty: wac.newQtyBase,
       avgUnitCostBase: wac.newAvgCostBase,
+      whZone: resolvedZone,
+      zoneLocation: resolvedLocation,
+      zoneBin: resolvedBin,
     },
   });
 
@@ -140,6 +174,14 @@ export async function recordStockLayerInTx(
       initialQuantity: params.qtyBase,
       currentQuantity: params.qtyBase,
       unitCost: inCost,
+      batchCode: params.batchCode?.trim() || null,
+      supplierBatchCode: params.supplierBatchCode?.trim() || null,
+      manufacturedAt: resolvedManufacturedAt,
+      expiresAt: resolvedExpiresAt,
+      whZone: resolvedZone,
+      zoneLocation: resolvedLocation,
+      zoneBin: resolvedBin,
+      shipmentRef: params.shipmentRef?.trim() || null,
       receivedDate,
     },
   });
@@ -156,6 +198,16 @@ export async function recordStockLayerInTx(
       unitCostBase: inCost,
       referenceType: params.referenceType ?? "MANUAL",
       referenceId: params.referenceId ?? null,
+      batchCode: params.batchCode?.trim() || null,
+      expiresAt: resolvedExpiresAt,
+      whZone: resolvedZone,
+      zoneLocation: resolvedLocation,
+      zoneBin: resolvedBin,
+      shipmentRef: params.shipmentRef?.trim() || null,
+      deliveryNoteRef: params.deliveryNoteRef?.trim() || null,
+      orderedQty: params.orderedQty ?? null,
+      receivedQty: params.receivedQty ?? null,
+      qtyVariance: resolvedVariance,
       costCenterId: params.costCenterId ?? null,
       notes: params.notes ?? null,
     },
@@ -269,8 +321,8 @@ export async function consumeStockLayersOutTx(
   let totalCost = 0;
   let remainingToConsume = params.qtyBase;
 
-  // Always deplete open FIFO lots; under FIFO use exact lot unitCost, under WAC value at prevAvgCost
-  const openLots = await tx.inventoryLot.findMany({
+  // Deplete open lots via FEFO (earliest expiresAt first) then FIFO (receivedDate ascending)
+  const rawOpenLots = await tx.inventoryLot.findMany({
     where: {
       itemId: item.id,
       warehouseId: params.warehouseId,
@@ -278,6 +330,8 @@ export async function consumeStockLayersOutTx(
     },
     orderBy: [{ receivedDate: "asc" }, { createdAt: "asc" }],
   });
+  const openLots = sortLotsForFefoPick(rawOpenLots);
+  const firstPickedLot = openLots[0] ?? null;
 
   if (settings.costingMethod === "FIFO" && openLots.length > 0) {
     for (const lot of openLots) {
@@ -348,6 +402,11 @@ export async function consumeStockLayersOutTx(
       unitCostBase: unitCostOutBase,
       referenceType: params.referenceType ?? "MANUAL",
       referenceId: params.referenceId ?? null,
+      batchCode: firstPickedLot?.batchCode || firstPickedLot?.lotNumber || null,
+      expiresAt: firstPickedLot?.expiresAt || null,
+      whZone: firstPickedLot?.whZone || existingBalance?.whZone || item.whZone || null,
+      zoneLocation: firstPickedLot?.zoneLocation || existingBalance?.zoneLocation || item.zoneLocation || null,
+      zoneBin: firstPickedLot?.zoneBin || existingBalance?.zoneBin || item.zoneBin || null,
       costCenterId: params.costCenterId ?? null,
       notes: params.notes ?? null,
     },

@@ -4,6 +4,8 @@ import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine
 import {
   checkNegativeStockPolicy,
   computeWeightedAverageCost,
+  parseFlexibleDateToYmd,
+  sortLotsForFefoPick,
 } from "@/lib/multiUnitInventoryEngine";
 import { dAdd, dSub, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
@@ -279,6 +281,16 @@ export async function receiveStockBucketTx(
     referenceId?: string;
     notes?: string;
     postingDate?: Date | string;
+    whZone?: string | null;
+    zoneLocation?: string | null;
+    zoneBin?: string | null;
+    batchCode?: string | null;
+    expiresAt?: string | null;
+    shipmentRef?: string | null;
+    deliveryNoteRef?: string | null;
+    orderedQty?: number | null;
+    receivedQty?: number | null;
+    qtyVariance?: number | null;
     actor: StockBucketActor;
   }
 ): Promise<StockBucketState> {
@@ -306,6 +318,18 @@ export async function receiveStockBucketTx(
     incomingUnitCostBase: inCost,
   });
 
+  const resolvedZone = params.whZone?.trim() || bal.row.whZone || item.whZone || null;
+  const resolvedLocation = params.zoneLocation?.trim() || bal.row.zoneLocation || item.zoneLocation || null;
+  const resolvedBin = params.zoneBin?.trim() || bal.row.zoneBin || item.zoneBin || null;
+  const resolvedExpiresAt =
+    parseFlexibleDateToYmd(params.expiresAt, { endOfMonthForMonthOnly: true }) || item.expiryDate || null;
+  const resolvedVariance =
+    params.qtyVariance !== undefined && params.qtyVariance !== null
+      ? round4Decimal(params.qtyVariance)
+      : params.orderedQty !== undefined && params.orderedQty !== null && params.receivedQty !== undefined && params.receivedQty !== null
+      ? round4Decimal(params.receivedQty - params.orderedQty)
+      : null;
+
   const nextAvailable = computeAvailableBaseQty(wac.newQtyBase, bal.reserved, bal.staged);
   const updated = await tx.stockBalance.update({
     where: { id: bal.row.id },
@@ -315,6 +339,9 @@ export async function receiveStockBucketTx(
       onHandBaseQty: wac.newQtyBase,
       availableBaseQty: nextAvailable,
       avgUnitCostBase: wac.newAvgCostBase,
+      ...(resolvedZone ? { whZone: resolvedZone } : {}),
+      ...(resolvedLocation ? { zoneLocation: resolvedLocation } : {}),
+      ...(resolvedBin ? { zoneBin: resolvedBin } : {}),
     },
   });
 
@@ -339,6 +366,16 @@ export async function receiveStockBucketTx(
       unitCostBase: inCost,
       referenceType: params.referenceType || "CONTROL_PANEL",
       referenceId: params.referenceId || null,
+      batchCode: params.batchCode?.trim() || null,
+      expiresAt: resolvedExpiresAt,
+      whZone: resolvedZone,
+      zoneLocation: resolvedLocation,
+      zoneBin: resolvedBin,
+      shipmentRef: params.shipmentRef?.trim() || null,
+      deliveryNoteRef: params.deliveryNoteRef?.trim() || null,
+      orderedQty: params.orderedQty ?? null,
+      receivedQty: params.receivedQty ?? null,
+      qtyVariance: resolvedVariance,
       notes: params.notes || `استلام / توريد مخزني (+${qtyBase})`,
     },
   });
@@ -653,6 +690,29 @@ export async function commitOutboundDispatchBucketTx(
     stagedDelta: -qtyBase,
   });
 
+  // Deplete open inventory lots via FEFO (earliest expiresAt first) then FIFO
+  const rawLots = await tx.inventoryLot.findMany({
+    where: {
+      itemId: item.id,
+      warehouseId: params.warehouseId,
+      currentQuantity: { gt: 0 },
+    },
+    orderBy: [{ receivedDate: "asc" }, { createdAt: "asc" }],
+  });
+  const fefoLots = sortLotsForFefoPick(rawLots);
+  const firstPickedLot = fefoLots[0] ?? null;
+  let lotRem = qtyBase;
+  for (const lot of fefoLots) {
+    if (lotRem <= 0.0001) break;
+    const lotAvail = toDecimalNumber(lot.currentQuantity, 0);
+    const take = Math.min(lotRem, lotAvail);
+    lotRem = dSub(lotRem, take, 4);
+    await tx.inventoryLot.update({
+      where: { id: lot.id },
+      data: { currentQuantity: round4Decimal(dSub(lotAvail, take, 4)) },
+    });
+  }
+
   await tx.stockMovement.create({
     data: {
       itemId: item.id,
@@ -665,6 +725,11 @@ export async function commitOutboundDispatchBucketTx(
       unitCostBase: bal.avgCost,
       referenceType: params.referenceType || "DISPATCH",
       referenceId: params.referenceId || null,
+      batchCode: firstPickedLot?.batchCode || firstPickedLot?.lotNumber || null,
+      expiresAt: firstPickedLot?.expiresAt || null,
+      whZone: firstPickedLot?.whZone || bal.row.whZone || item.whZone || null,
+      zoneLocation: firstPickedLot?.zoneLocation || bal.row.zoneLocation || item.zoneLocation || null,
+      zoneBin: firstPickedLot?.zoneBin || bal.row.zoneBin || item.zoneBin || null,
       notes: params.notes || `صرف شحنة ومغادرة المستودع (-${qtyBase})`,
     },
   });
@@ -703,6 +768,16 @@ export async function adjustStockBucketTx(
     unitCostBase?: number;
     notes?: string;
     postingDate?: Date | string;
+    whZone?: string | null;
+    zoneLocation?: string | null;
+    zoneBin?: string | null;
+    batchCode?: string | null;
+    expiresAt?: string | null;
+    shipmentRef?: string | null;
+    deliveryNoteRef?: string | null;
+    orderedQty?: number | null;
+    receivedQty?: number | null;
+    qtyVariance?: number | null;
     actor: StockBucketActor;
   }
 ): Promise<StockBucketState> {

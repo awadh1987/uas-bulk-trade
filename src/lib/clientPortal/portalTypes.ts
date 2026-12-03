@@ -34,6 +34,7 @@ export interface ClientCatalogBoardItemView {
   countryOfOrigin?: string | null;
   productionDate?: string | null;
   expiryDate?: string | null;
+  imageUrl?: string | null;
   taxRate?: number;
   unitCode: string;
   unitLabel: string;

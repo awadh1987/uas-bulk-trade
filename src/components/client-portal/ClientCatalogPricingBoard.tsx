@@ -17,6 +17,7 @@ import type {
   ClientCatalogBoardStats,
 } from "@/lib/clientPortal/portalTypes";
 import { formatMoney } from "@/lib/uiFormatters";
+import { ItemThumbnailPreview } from "@/components/client-portal/ItemThumbnailPreview";
 
 interface DraftOrderSummaryLine {
   itemTitle: string;
@@ -278,8 +279,10 @@ export function ClientCatalogPricingBoard({
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="space-y-1">
-                      <div className="font-black text-sm">{it.titleAr}</div>
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <ItemThumbnailPreview imageUrl={it.imageUrl} alt={it.titleAr} sizeClass="w-12 h-12" />
+                      <div className="space-y-1 min-w-0">
+                        <div className="font-black text-sm">{it.titleAr}</div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-200 font-bold text-[10px]">
                           {it.gradeLabel}
@@ -311,6 +314,7 @@ export function ClientCatalogPricingBoard({
                             المتاح بالمخزون: <bdi dir="ltr">{fmtNum(it.remainingQty)}</bdi>
                           </span>
                         )}
+                      </div>
                       </div>
                     </div>
 

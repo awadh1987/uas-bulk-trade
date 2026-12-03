@@ -3,7 +3,13 @@ import { prisma, withTenantRoute } from "@/lib/prisma";
 import { postJournalEntry, recordAuditDiffTx } from "@/lib/accounting/ledgerService";
 import { parseAccountingSettings } from "@/lib/accountingSettings";
 import { recordStockLayerInTx } from "@/lib/inventoryGlBridge";
-import { convertToBaseQty } from "@/lib/multiUnitInventoryEngine";
+import {
+  computeGrnVarianceSummary,
+  convertToBaseQty,
+  formatStorageLocationPath,
+  parseBatchCodesList,
+  parseFlexibleDateToYmd,
+} from "@/lib/multiUnitInventoryEngine";
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
 
 export const dynamic = "force-dynamic";
@@ -37,7 +43,21 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       const grandTotal = Number(po.grandTotal);
       const receivedTotal = po.goodsReceipts.reduce((s, g) => s + Number(g.receivedTotal), 0);
       const billedTotal = po.bills.reduce((s, b) => s + Number(b.totalAmount), 0);
+      const orderedTotalQty = po.items.reduce((s, it) => s + Number(it.quantity), 0);
+      const receivedTotalQty = po.goodsReceipts.reduce(
+        (s, g) => s + Number(g.receivedTotalQty ?? g.receivedTotal ?? 0),
+        0
+      );
+      const invoicedTotalQty = po.goodsReceipts.reduce(
+        (s, g) => s + Number(g.invoicedTotalQty ?? 0),
+        0
+      );
       const hasGrn = po.goodsReceipts.length > 0;
+      const qtySummary = computeGrnVarianceSummary({
+        orderedTotalQty,
+        receivedTotalQty: hasGrn ? receivedTotalQty : 0,
+        invoicedTotalQty,
+      });
       const threeWayMatch = hasGrn && Math.abs(grandTotal - receivedTotal) <= 0.01 && (billedTotal === 0 || Math.abs(billedTotal - receivedTotal) <= 0.01);
 
       return {
@@ -58,6 +78,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         notes: po.notes,
         items: po.items.map((it) => ({
           id: it.id,
+          itemId: it.itemId,
           description: it.description,
           unit: it.unit,
           quantity: Number(it.quantity),
@@ -69,7 +90,25 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           grnNumber: g.grnNumber,
           receivedDate: g.receivedDate.toISOString(),
           receivedTotal: Number(g.receivedTotal),
+          orderedTotalQty: g.orderedTotalQty !== null ? Number(g.orderedTotalQty) : null,
+          receivedTotalQty: g.receivedTotalQty !== null ? Number(g.receivedTotalQty) : null,
+          invoicedTotalQty: g.invoicedTotalQty !== null ? Number(g.invoicedTotalQty) : null,
+          qtyVariance: g.qtyVariance !== null ? Number(g.qtyVariance) : null,
           hasVariance: g.hasVariance,
+          deliveryNoteRef: g.deliveryNoteRef,
+          shipmentRef: g.shipmentRef,
+          grossWeightKg: g.grossWeightKg !== null ? Number(g.grossWeightKg) : null,
+          volumeCbm: g.volumeCbm !== null ? Number(g.volumeCbm) : null,
+          palletCount: g.palletCount,
+          cartonCount: g.cartonCount,
+          whZone: g.whZone,
+          zoneLocation: g.zoneLocation,
+          zoneBin: g.zoneBin,
+          locationPath: formatStorageLocationPath({
+            whZone: g.whZone,
+            zoneLocation: g.zoneLocation,
+            zoneBin: g.zoneBin,
+          }),
           warehouseNotes: g.warehouseNotes,
         })),
         bills: po.bills.map((b) => ({
@@ -82,8 +121,13 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           hasGrn,
           receivedTotal,
           billedTotal,
-          matched: threeWayMatch,
+          matched: threeWayMatch && !qtySummary.hasVariance,
           varianceAmount: grandTotal - receivedTotal,
+          orderedTotalQty: qtySummary.orderedTotalQty,
+          receivedTotalQty: qtySummary.receivedTotalQty,
+          invoicedTotalQty: qtySummary.invoicedTotalQty,
+          qtyVariance: qtySummary.qtyVariance,
+          varianceStatus: qtySummary.varianceStatus,
         },
       };
     });
@@ -111,17 +155,43 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       const warehouseNotes = String(body.warehouseNotes || "").trim();
       if (!purchaseOrderId) return jsonError("معرف أمر الشراء مطلوب", 400);
 
-      const po = await prisma.purchaseOrder.findUnique({ where: { id: purchaseOrderId } });
+      const po = await prisma.purchaseOrder.findUnique({
+        where: { id: purchaseOrderId },
+        include: { items: true },
+      });
       if (!po) return jsonError("أمر الشراء غير موجود", 404);
 
+      const grnItemsInput = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : [];
+      const orderedTotalQty = po.items.reduce((s, it) => s + Number(it.quantity), 0);
+      const receivedTotalQty =
+        grnItemsInput.length > 0
+          ? grnItemsInput.reduce((s, it) => s + Math.max(0, Number(it.quantity) || 0), 0)
+          : body.receivedTotalQty !== undefined
+          ? Number(body.receivedTotalQty)
+          : orderedTotalQty;
+      const qtySummary = computeGrnVarianceSummary({
+        orderedTotalQty,
+        receivedTotalQty,
+      });
+
       const receivedTotal = body.receivedTotal !== undefined ? Number(body.receivedTotal) : Number(po.grandTotal);
-      const hasVariance = Math.abs(receivedTotal - Number(po.grandTotal)) > 0.01;
+      const hasVariance = Math.abs(receivedTotal - Number(po.grandTotal)) > 0.01 || qtySummary.hasVariance;
       const count = await prisma.goodsReceipt.count();
       const grnNumber = `GRN-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}-${Date.now().toString().slice(-3)}`;
 
+      const deliveryNoteRef = body.deliveryNoteRef ? String(body.deliveryNoteRef).trim() : null;
+      const shipmentRef = body.shipmentRef ? String(body.shipmentRef).trim() : null;
+      const grossWeightKg = body.grossWeightKg !== undefined && body.grossWeightKg !== "" ? Number(body.grossWeightKg) : null;
+      const volumeCbm = body.volumeCbm !== undefined && body.volumeCbm !== "" ? Number(body.volumeCbm) : null;
+      const palletCount = body.palletCount !== undefined && body.palletCount !== "" ? Math.trunc(Number(body.palletCount)) : null;
+      const cartonCount = body.cartonCount !== undefined && body.cartonCount !== "" ? Math.trunc(Number(body.cartonCount)) : null;
+      const whZone = body.whZone ? String(body.whZone).trim() : null;
+      const zoneLocation = body.zoneLocation ? String(body.zoneLocation).trim() : null;
+      const zoneBin = body.zoneBin ? String(body.zoneBin).trim() : null;
+
       const grn = await prisma.$transaction(async (tx) => {
         const warehouseId = body.warehouseId ? String(body.warehouseId).trim() : null;
-        const grnItems = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : [];
+        const grnItems = grnItemsInput;
         let grnJournalEntryId: string | null = null;
 
         const created = await tx.goodsReceipt.create({
@@ -130,7 +200,19 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             purchaseOrderId: po.id,
             warehouseId,
             receivedTotal,
+            orderedTotalQty: orderedTotalQty > 0 ? orderedTotalQty : null,
+            receivedTotalQty,
+            qtyVariance: orderedTotalQty > 0 ? qtySummary.qtyVariance : null,
             hasVariance,
+            deliveryNoteRef,
+            shipmentRef,
+            grossWeightKg,
+            volumeCbm,
+            palletCount,
+            cartonCount,
+            whZone,
+            zoneLocation,
+            zoneBin,
             itemsJson: grnItems.length > 0 ? JSON.stringify(grnItems) : null,
             warehouseNotes: warehouseNotes || (hasVariance ? "يوجد فرق استلام مخزني" : "مطابق للكمية المطلوبة"),
           },
@@ -162,6 +244,23 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             }
             const qtyBase = convertToBaseQty(qty, factor);
             const unitCostBase = factor > 0 ? unitCost / factor : unitCost;
+            const lineBatchList = parseBatchCodesList(
+              rawIt.batchCode ? String(rawIt.batchCode) : null
+            );
+            const lineImageUrl =
+              typeof rawIt.imageUrl === "string" && rawIt.imageUrl.trim()
+                ? rawIt.imageUrl.trim()
+                : null;
+            if (lineImageUrl) {
+              await tx.inventoryItem.update({
+                where: { id: itemId },
+                data: { imageUrl: lineImageUrl },
+              });
+              await tx.portalCatalogBoardItem.updateMany({
+                where: { inventoryItemId: itemId },
+                data: { imageUrl: lineImageUrl },
+              });
+            }
             const resLayer = await recordStockLayerInTx(tx, {
               itemId,
               warehouseId: whId,
@@ -174,6 +273,18 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
               referenceType: "GRN",
               referenceId: created.id,
               projectId: po.projectId,
+              whZone: rawIt.whZone ? String(rawIt.whZone).trim() : whZone,
+              zoneLocation: rawIt.zoneLocation ? String(rawIt.zoneLocation).trim() : zoneLocation,
+              zoneBin: rawIt.zoneBin ? String(rawIt.zoneBin).trim() : zoneBin,
+              batchCode: lineBatchList[0] || null,
+              supplierBatchCode: rawIt.supplierBatchCode ? String(rawIt.supplierBatchCode).trim() : null,
+              manufacturedAt: parseFlexibleDateToYmd(rawIt.manufacturedAt),
+              expiresAt: parseFlexibleDateToYmd(rawIt.expiresAt, { endOfMonthForMonthOnly: true }),
+              shipmentRef,
+              deliveryNoteRef,
+              orderedQty: orderedTotalQty > 0 ? orderedTotalQty : null,
+              receivedQty: receivedTotalQty,
+              qtyVariance: orderedTotalQty > 0 ? qtySummary.qtyVariance : null,
               notes: `استلام مخزني ${grnNumber} لأمر الشراء ${po.poNumber}`,
               postGl: true,
               contraAccountCode: controlAccounts.grnClearingAccount || "215101",

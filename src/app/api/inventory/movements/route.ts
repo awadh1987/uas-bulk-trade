@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
 import {
+  convertToBaseQty,
+  evaluateExpiryStatus,
   formatCompoundStockBreakdown,
+  formatStorageLocationPath,
+  parseBatchCodesList,
+  parseFlexibleDateToYmd,
   slugifyLookupCode,
 } from "@/lib/multiUnitInventoryEngine";
 import { parseAccountingSettings } from "@/lib/accountingSettings";
@@ -14,8 +19,6 @@ import { emitNotification } from "@/lib/notifications/notificationService";
 import { withIdempotency } from "@/lib/idempotencyGuard";
 import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
 import { formatIsoToDmyTime } from "@/lib/uiFormatters";
-
-import { convertToBaseQty } from "@/lib/multiUnitInventoryEngine";
 
 export const dynamic = "force-dynamic";
 
@@ -46,16 +49,30 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       },
     });
 
-    const formatted = movements.map((m) => ({
-      ...m,
-      enteredQty: Number(m.enteredQty),
-      factorToBase: Number(m.factorToBase),
-      baseQtyDelta: Number(m.baseQtyDelta),
-      unitCostBase: Number(m.unitCostBase),
-      direction: Number(m.baseQtyDelta) >= 0 ? "INBOUND" : "OUTBOUND",
-      directionLabelAr: Number(m.baseQtyDelta) >= 0 ? "وارد (+)" : "صادر (-)",
-      createdAtDisplay: formatIsoToDmyTime(m.createdAt),
-    }));
+    const formatted = movements.map((m) => {
+      const exp = evaluateExpiryStatus(m.expiresAt);
+      return {
+        ...m,
+        enteredQty: Number(m.enteredQty),
+        factorToBase: Number(m.factorToBase),
+        baseQtyDelta: Number(m.baseQtyDelta),
+        unitCostBase: Number(m.unitCostBase),
+        orderedQty: m.orderedQty !== null ? Number(m.orderedQty) : null,
+        receivedQty: m.receivedQty !== null ? Number(m.receivedQty) : null,
+        qtyVariance: m.qtyVariance !== null ? Number(m.qtyVariance) : null,
+        locationPath: formatStorageLocationPath({
+          warehouseName: m.warehouse?.nameAr,
+          whZone: m.whZone,
+          zoneLocation: m.zoneLocation,
+          zoneBin: m.zoneBin,
+        }),
+        expiryStatus: exp.status,
+        daysRemaining: exp.daysRemaining,
+        direction: Number(m.baseQtyDelta) >= 0 ? "INBOUND" : "OUTBOUND",
+        directionLabelAr: Number(m.baseQtyDelta) >= 0 ? "وارد (+)" : "صادر (-)",
+        createdAtDisplay: formatIsoToDmyTime(m.createdAt),
+      };
+    });
 
     return NextResponse.json({ movements: formatted });
   } catch (error) {
@@ -198,6 +215,20 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           const incomingUnitCostBase =
             enteredUnitCost > 0 ? enteredUnitCost / factorToBase : fallbackUnitCostBase;
 
+          const batchList = parseBatchCodesList(body.batchCode ? String(body.batchCode) : null);
+          const resolvedExp = parseFlexibleDateToYmd(body.expiresAt, { endOfMonthForMonthOnly: true });
+          const resolvedMfg = parseFlexibleDateToYmd(body.manufacturedAt);
+          const orderedQtyVal =
+            body.orderedQty !== undefined && body.orderedQty !== "" && Number.isFinite(Number(body.orderedQty))
+              ? Number(body.orderedQty)
+              : null;
+          const receivedQtyVal =
+            body.receivedQty !== undefined && body.receivedQty !== "" && Number.isFinite(Number(body.receivedQty))
+              ? Number(body.receivedQty)
+              : orderedQtyVal !== null
+              ? enteredQty
+              : null;
+
           const inRes = await recordStockLayerInTx(tx, {
             itemId: item.id,
             warehouseId,
@@ -218,7 +249,29 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             contraAccountId,
             createdById: actor.userId ?? undefined,
             postJeFn: postJournalEntry,
+            whZone: body.whZone ? String(body.whZone) : null,
+            zoneLocation: body.zoneLocation ? String(body.zoneLocation) : null,
+            zoneBin: body.zoneBin ? String(body.zoneBin) : null,
+            batchCode: batchList[0] || (body.batchCode ? String(body.batchCode).trim() : null),
+            supplierBatchCode: body.supplierBatchCode ? String(body.supplierBatchCode) : null,
+            manufacturedAt: resolvedMfg,
+            expiresAt: resolvedExp,
+            shipmentRef: body.shipmentRef ? String(body.shipmentRef) : null,
+            deliveryNoteRef: body.deliveryNoteRef ? String(body.deliveryNoteRef) : null,
+            orderedQty: orderedQtyVal,
+            receivedQty: receivedQtyVal,
           });
+          if (typeof body.imageUrl === "string" && body.imageUrl.trim()) {
+            const imgUrl = body.imageUrl.trim();
+            await tx.inventoryItem.update({
+              where: { id: item.id },
+              data: { imageUrl: imgUrl },
+            });
+            await tx.portalCatalogBoardItem.updateMany({
+              where: { inventoryItemId: item.id },
+              data: { imageUrl: imgUrl },
+            });
+          }
           movement = inRes.movement;
           balance = inRes.balance;
           journalEntry = inRes.journalEntry;

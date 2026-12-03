@@ -739,6 +739,63 @@ async function executePostgresFallbackDdl(
   };
 }
 
+async function ensurePostgresInventoryAndMediaColumns(
+  client: QueryableClient,
+  schemaName: string
+): Promise<void> {
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName)) return;
+  const statements = [
+    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "orderedTotalQty" NUMERIC(65,30);`,
+    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "receivedTotalQty" NUMERIC(65,30);`,
+    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "invoicedTotalQty" NUMERIC(65,30);`,
+    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "qtyVariance" NUMERIC(65,30);`,
+    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "deliveryNoteRef" TEXT;`,
+    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "shipmentRef" TEXT;`,
+    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "grossWeightKg" NUMERIC(65,30);`,
+    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "volumeCbm" NUMERIC(65,30);`,
+    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "palletCount" INTEGER;`,
+    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "cartonCount" INTEGER;`,
+    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "whZone" TEXT;`,
+    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "zoneLocation" TEXT;`,
+    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "zoneBin" TEXT;`,
+    `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "batchCode" TEXT;`,
+    `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "supplierBatchCode" TEXT;`,
+    `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "manufacturedAt" TEXT;`,
+    `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "expiresAt" TEXT;`,
+    `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "whZone" TEXT;`,
+    `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "zoneLocation" TEXT;`,
+    `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "zoneBin" TEXT;`,
+    `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "shipmentRef" TEXT;`,
+    `CREATE INDEX IF NOT EXISTS "InventoryLot_itemId_warehouseId_expiresAt_idx" ON "${schemaName}"."InventoryLot"("itemId", "warehouseId", "expiresAt");`,
+    `ALTER TABLE "${schemaName}"."InventoryItem" ADD COLUMN IF NOT EXISTS "imageUrl" TEXT;`,
+    `ALTER TABLE "${schemaName}"."InventoryItem" ADD COLUMN IF NOT EXISTS "whZone" TEXT;`,
+    `ALTER TABLE "${schemaName}"."InventoryItem" ADD COLUMN IF NOT EXISTS "zoneLocation" TEXT;`,
+    `ALTER TABLE "${schemaName}"."InventoryItem" ADD COLUMN IF NOT EXISTS "zoneBin" TEXT;`,
+    `ALTER TABLE "${schemaName}"."StockBalance" ADD COLUMN IF NOT EXISTS "whZone" TEXT;`,
+    `ALTER TABLE "${schemaName}"."StockBalance" ADD COLUMN IF NOT EXISTS "zoneLocation" TEXT;`,
+    `ALTER TABLE "${schemaName}"."StockBalance" ADD COLUMN IF NOT EXISTS "zoneBin" TEXT;`,
+    `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "batchCode" TEXT;`,
+    `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "expiresAt" TEXT;`,
+    `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "whZone" TEXT;`,
+    `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "zoneLocation" TEXT;`,
+    `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "zoneBin" TEXT;`,
+    `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "shipmentRef" TEXT;`,
+    `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "deliveryNoteRef" TEXT;`,
+    `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "orderedQty" NUMERIC(65,30);`,
+    `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "receivedQty" NUMERIC(65,30);`,
+    `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "qtyVariance" NUMERIC(65,30);`,
+    `ALTER TABLE "${schemaName}"."ClientGoodsRequestLine" ADD COLUMN IF NOT EXISTS "referenceImageUrl" TEXT;`,
+    `ALTER TABLE "${schemaName}"."PortalCatalogBoardItem" ADD COLUMN IF NOT EXISTS "imageUrl" TEXT;`,
+  ];
+  for (const stmt of statements) {
+    try {
+      await client.$executeRawUnsafe(stmt);
+    } catch {
+      // Non-fatal idempotent additive column check
+    }
+  }
+}
+
 async function ensurePostgresPhase9Tables(
   client: QueryableClient,
   schemaName: string,
@@ -1004,6 +1061,7 @@ async function initializeTenantDatabase(
     } catch {
       // Non-fatal additive column check
     }
+    await ensurePostgresInventoryAndMediaColumns(client, schemaName);
     await ensurePostgresPhase9Tables(client, schemaName, meta.slug || tenantId);
     if (meta.isolationMode === "POOLED_RLS") {
       await provisionPooledTenantRlsPolicies(client, schemaName);
@@ -1404,6 +1462,7 @@ export async function getTenantPrisma(
       if (meta?.isolationMode !== "POOLED_RLS") {
         await initializeTenantDatabase(client, tenantId, options, effectiveDbUrl);
       } else if (!isSqliteRuntime()) {
+        await ensurePostgresInventoryAndMediaColumns(client, "public");
         await ensurePostgresPhase9Tables(client, "public", meta?.slug || tenantId);
         await provisionPooledTenantRlsPolicies(client, "public");
       } else {

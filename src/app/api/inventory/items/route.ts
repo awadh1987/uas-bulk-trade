@@ -5,8 +5,13 @@ import { ensureDefaultUomsSeeded } from "@/app/api/inventory/uom/route";
 import { ensureDefaultCategoriesSeeded } from "@/app/api/inventory/categories/route";
 import { ensureDefaultWarehousesSeeded } from "@/app/api/inventory/warehouses/route";
 import {
+  evaluateExpiryStatus,
   formatCompoundStockBreakdown,
+  formatStorageLocationPath,
+  parseBatchCodesList,
+  parseFlexibleDateToYmd,
   slugifyLookupCode,
+  sortLotsForFefoPick,
 } from "@/lib/multiUnitInventoryEngine";
 import { normalizeTagsInput, parseTagsJson } from "@/lib/catalog/intensiveCatalogEngine";
 import { dAdd, dSub, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
@@ -38,12 +43,15 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const sectorFilter =
       rawSector === "COMMERCIAL" || rawSector === "HARVEST" ? rawSector : undefined;
     const rawStatus = (req.nextUrl.searchParams.get("status") || "").trim().toUpperCase();
+    const whZoneFilter = (req.nextUrl.searchParams.get("whZone") || "").trim();
+    const expiryStatusFilter = (req.nextUrl.searchParams.get("expiryStatus") || "").trim().toUpperCase();
 
     const items = await prisma.inventoryItem.findMany({
       where: {
         tenantSlug,
         ...(sectorFilter ? { sectorType: sectorFilter } : {}),
         ...(rawStatus ? { status: rawStatus } : {}),
+        ...(whZoneFilter ? { whZone: whZoneFilter } : {}),
       },
       orderBy: { createdAt: "desc" },
       include: {
@@ -68,6 +76,22 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         },
       },
     });
+
+    const itemIds = items.map((i) => i.id);
+    const openLotsRows =
+      itemIds.length > 0
+        ? await prisma.inventoryLot.findMany({
+            where: { itemId: { in: itemIds }, currentQuantity: { gt: 0 } },
+            orderBy: [{ receivedDate: "asc" }, { createdAt: "asc" }],
+          })
+        : [];
+    const lotsByItemId = new Map<string, typeof openLotsRows>();
+    for (const lotRow of openLotsRows) {
+      if (!lotRow.itemId) continue;
+      const arr = lotsByItemId.get(lotRow.itemId) ?? [];
+      arr.push(lotRow);
+      lotsByItemId.set(lotRow.itemId, arr);
+    }
 
     const enriched = items.map((item) => {
       let onHandBaseQty = 0;
@@ -98,8 +122,56 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           factorToBase: toDecimalNumber(c.multiplierToBase || c.factorToBase, 1),
         }))
       );
+      const fefoLots = sortLotsForFefoPick(lotsByItemId.get(item.id) ?? []).map((lot) => {
+        const expInfo = evaluateExpiryStatus(lot.expiresAt || item.expiryDate);
+        return {
+          id: lot.id,
+          lotNumber: lot.lotNumber,
+          batchCode: lot.batchCode,
+          supplierBatchCode: lot.supplierBatchCode,
+          warehouseId: lot.warehouseId,
+          whZone: lot.whZone,
+          zoneLocation: lot.zoneLocation,
+          zoneBin: lot.zoneBin,
+          locationPath: formatStorageLocationPath({
+            whZone: lot.whZone,
+            zoneLocation: lot.zoneLocation,
+            zoneBin: lot.zoneBin,
+          }),
+          manufacturedAt: lot.manufacturedAt,
+          expiresAt: expInfo.expiresAt,
+          expiryStatus: expInfo.status,
+          daysRemaining: expInfo.daysRemaining,
+          currentQuantity: toDecimalNumber(lot.currentQuantity, 0),
+          receivedDate: lot.receivedDate.toISOString(),
+        };
+      });
+      const itemExp = evaluateExpiryStatus(fefoLots[0]?.expiresAt || item.expiryDate);
+      const expiredLotsCount = fefoLots.filter((l) => l.expiryStatus === "EXPIRED").length;
+      const nearExpiryLotsCount = fefoLots.filter((l) => l.expiryStatus === "NEAR_EXPIRY").length;
+      const primaryBal = item.balances.find((b) => b.warehouseId === item.defaultWarehouseId) || item.balances[0];
+      const locationPath = formatStorageLocationPath({
+        warehouseName: item.defaultWarehouse?.nameAr || primaryBal?.warehouse?.nameAr,
+        whZone: item.whZone || primaryBal?.whZone,
+        zoneLocation: item.zoneLocation || primaryBal?.zoneLocation,
+        zoneBin: item.zoneBin || primaryBal?.zoneBin,
+      });
       return {
         ...item,
+        locationPath,
+        openLots: fefoLots,
+        expirySummary: {
+          status:
+            expiredLotsCount > 0
+              ? ("EXPIRED" as const)
+              : nearExpiryLotsCount > 0
+              ? ("NEAR_EXPIRY" as const)
+              : itemExp.status,
+          daysRemaining: itemExp.daysRemaining,
+          nearestExpiresAt: fefoLots.find((l) => l.expiresAt)?.expiresAt || itemExp.expiresAt,
+          expiredCount: expiredLotsCount,
+          nearExpiryCount: nearExpiryLotsCount,
+        },
         tags: parseTagsJson(item.tagsJson),
         substituteItemIds: parseTagsJson(item.substituteItemIdsJson),
         totalBaseQty: round4Decimal(onHandBaseQty),
@@ -112,7 +184,11 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       };
     });
 
-    return NextResponse.json({ items: enriched });
+    const filteredItems = expiryStatusFilter
+      ? enriched.filter((it) => it.expirySummary.status === expiryStatusFilter)
+      : enriched;
+
+    return NextResponse.json({ items: filteredItems });
   } catch (error) {
     console.error("GET /api/inventory/items error:", error);
     return jsonError("تعذر تحميل بطاقات الأصناف / Failed to load inventory items", 500);
@@ -215,13 +291,17 @@ async function upsertItem(req: NextRequest) {
 
           const country = row.countryOfOrigin ? String(row.countryOfOrigin).trim() || null : null;
           const producer = row.producerCompany ? String(row.producerCompany).trim() || null : null;
-          const prodDate = row.productionDate ? String(row.productionDate).trim().slice(0, 10) || null : null;
-          const expDate = row.expiryDate ? String(row.expiryDate).trim().slice(0, 10) || null : null;
+          const prodDate = parseFlexibleDateToYmd(row.productionDate);
+          const expDate = parseFlexibleDateToYmd(row.expiryDate, { endOfMonthForMonthOnly: true });
           const pPrice = Math.max(0, Number(row.purchasePrice || 0));
           const dCost = Math.max(0, Number(row.dispatchCost || 0));
           const tRate = Math.max(0, Number(row.taxRate || 0));
           const wPrice = Math.max(0, Number(row.wholesalePrice || row.salePrice || 0));
           const rPrice = Math.max(0, Number(row.retailPrice || wPrice));
+          const rowWhZone = row.whZone ? String(row.whZone).trim() || null : null;
+          const rowZoneLocation = row.zoneLocation ? String(row.zoneLocation).trim() || null : null;
+          const rowZoneBin = row.zoneBin ? String(row.zoneBin).trim() || null : null;
+          const rowImageUrl = typeof row.imageUrl === "string" && row.imageUrl.trim() ? row.imageUrl.trim() : null;
 
           const itemPayload = {
             tenantSlug: getActiveTenantSlug(),
@@ -243,6 +323,10 @@ async function upsertItem(req: NextRequest) {
             expiryDate: expDate,
             trackBatchOrLot: Boolean(row.trackBatchOrLot),
             trackExpiry: Boolean(row.trackExpiry || expDate),
+            ...(rowImageUrl ? { imageUrl: rowImageUrl } : {}),
+            whZone: rowWhZone,
+            zoneLocation: rowZoneLocation,
+            zoneBin: rowZoneBin,
             status: row.status ? String(row.status).trim().toUpperCase() : "ACTIVE",
             baseUnitId: resolvedUnitId,
             defaultWarehouseId: fallbackWh?.id || null,
@@ -432,8 +516,17 @@ async function upsertItem(req: NextRequest) {
       const sectorType = rawSectorType === "HARVEST" ? "HARVEST" : "COMMERCIAL";
       const producerCompany = body.producerCompany ? String(body.producerCompany).trim() || null : null;
       const countryOfOrigin = body.countryOfOrigin ? String(body.countryOfOrigin).trim() || null : null;
-      const productionDate = body.productionDate ? String(body.productionDate).trim().slice(0, 10) || null : null;
-      const expiryDate = body.expiryDate ? String(body.expiryDate).trim().slice(0, 10) || null : null;
+      const productionDate = parseFlexibleDateToYmd(body.productionDate);
+      const expiryDate = parseFlexibleDateToYmd(body.expiryDate, { endOfMonthForMonthOnly: true });
+      const whZone = body.whZone ? String(body.whZone).trim() || null : null;
+      const zoneLocation = body.zoneLocation ? String(body.zoneLocation).trim() || null : null;
+      const zoneBin = body.zoneBin ? String(body.zoneBin).trim() || null : null;
+      const imageUrlRaw =
+        body.imageUrl !== undefined
+          ? typeof body.imageUrl === "string" && body.imageUrl.trim()
+            ? body.imageUrl.trim()
+            : null
+          : undefined;
       const tenantSlug = getActiveTenantSlug();
       const rawStatus = body.status ? String(body.status).trim().toUpperCase() : "ACTIVE";
       const isActive =
@@ -462,6 +555,10 @@ async function upsertItem(req: NextRequest) {
         expiryDate,
         trackBatchOrLot: Boolean(body.trackBatchOrLot),
         trackExpiry: Boolean(body.trackExpiry || expiryDate),
+        ...(imageUrlRaw !== undefined ? { imageUrl: imageUrlRaw } : {}),
+        whZone,
+        zoneLocation,
+        zoneBin,
         status: rawStatus,
         baseUnitId,
         defaultWarehouseId,
@@ -493,6 +590,13 @@ async function upsertItem(req: NextRequest) {
           update: itemData,
           create: itemData,
         });
+
+      if (imageUrlRaw !== undefined) {
+        await tx.portalCatalogBoardItem.updateMany({
+          where: { inventoryItemId: item.id },
+          data: { imageUrl: imageUrlRaw },
+        });
+      }
 
       // 5. Save Multi-Unit Conversion Matrix (accepts both conversions[] and units[], supporting "OTHER")
       const unitTiersInput = Array.isArray(body.units)
@@ -621,6 +725,27 @@ async function upsertItem(req: NextRequest) {
                 outboundStagedBaseQty: 0,
                 availableBaseQty: openingQty,
                 avgUnitCostBase: unitCostBase,
+                whZone,
+                zoneLocation,
+                zoneBin,
+              },
+            });
+            const openingBatchList = parseBatchCodesList(body.batchCode ? String(body.batchCode) : null);
+            await tx.inventoryLot.create({
+              data: {
+                lotNumber: `LOT-OPEN-${Date.now().toString(36).toUpperCase()}`,
+                itemId: item.id,
+                warehouseId: whId,
+                grade: item.grade || item.nameAr,
+                initialQuantity: openingQty,
+                currentQuantity: openingQty,
+                unitCost: unitCostBase,
+                batchCode: openingBatchList[0] || null,
+                manufacturedAt: productionDate,
+                expiresAt: expiryDate,
+                whZone,
+                zoneLocation,
+                zoneBin,
               },
             });
             await tx.stockMovement.create({
@@ -635,6 +760,11 @@ async function upsertItem(req: NextRequest) {
                 unitCostBase,
                 referenceType: "ITEM_OPENING",
                 referenceId: item.id,
+                batchCode: openingBatchList[0] || null,
+                expiresAt: expiryDate,
+                whZone,
+                zoneLocation,
+                zoneBin,
                 notes: "رصيد افتتاحي عند إنشاء الصنف",
               },
             });

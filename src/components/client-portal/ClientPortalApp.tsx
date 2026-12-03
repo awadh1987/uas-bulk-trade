@@ -51,6 +51,7 @@ import {
   type PaymentPaginationMeta,
 } from "@/components/client-portal/ClientPaymentsSection";
 import { ClientTradeCenter } from "@/components/client-portal/ClientTradeCenter";
+import { ItemThumbnailPreview } from "@/components/client-portal/ItemThumbnailPreview";
 import type { GlobalClientMembershipView } from "@/lib/clientPortal/globalClientService";
 import { UasDateInput } from "@/components/UasDateInput";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
@@ -257,6 +258,7 @@ interface CatalogItemOption {
   sectorType?: string;
   grade?: string | null;
   origin?: string | null;
+  imageUrl?: string | null;
   unitPrice: number;
   baseUnit?: { code: string; nameAr: string; nameEn: string } | null;
   unitPrices?: Record<string, number>;
@@ -3490,13 +3492,25 @@ export function ClientPortalApp({
                       const rowQtyNum = Math.max(0, Number(row.requestedQty) || 0);
                       const rowPriceNum = Math.max(0, Number(row.unitPrice) || 0);
                       const { totalAmount: rowTotal } = computeSaleTotals(rowQtyNum, rowPriceNum, 0);
+                      const selectedCatalogOpt = row.itemId
+                        ? sectorCatalogItems.find((it) => it.id === row.itemId)
+                        : null;
                       return (
                         <div
                           key={row.rowKey}
                           className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-2"
                         >
                           <div className="flex items-center justify-between flex-wrap gap-2">
-                            <span className="font-bold text-slate-500">الصنف #{idx + 1}</span>
+                            <div className="flex items-center gap-2">
+                              {selectedCatalogOpt?.imageUrl && (
+                                <ItemThumbnailPreview
+                                  imageUrl={selectedCatalogOpt.imageUrl}
+                                  alt={selectedCatalogOpt.nameAr || row.itemTitle || "صنف"}
+                                  sizeClass="w-8 h-8"
+                                />
+                              )}
+                              <span className="font-bold text-slate-500">الصنف #{idx + 1}</span>
+                            </div>
                             <div className="flex items-center gap-3">
                               <span className="text-[11px] font-black text-emerald-700 dark:text-emerald-300">
                                 {rowPriceNum > 0

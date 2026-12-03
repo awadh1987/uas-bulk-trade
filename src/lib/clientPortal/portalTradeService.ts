@@ -21,6 +21,7 @@ import {
   type SpecialOfferInput,
 } from "@/lib/catalog/intensiveCatalogEngine";
 import { formatCompoundStockBreakdown } from "@/lib/multiUnitInventoryEngine";
+import { isValidSafeItemImageUrl } from "@/lib/itemImageAssets";
 import { dAdd, dDiv, dMul, dSub, round2Decimal, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
 import {
   assertSectorAllowed,
@@ -444,6 +445,7 @@ export function serializePortalCatalogItem(item: PortalCatalogItemRow, clientTie
     trackExpiry: item.trackExpiry,
     expiryDate: item.expiryDate,
     expiryDateDmy: item.expiryDate ? formatIsoToDmy(item.expiryDate) : null,
+    imageUrl: item.imageUrl ?? null,
     taxRate: toDecimalNumber(item.taxRate, 0),
     baseUnit: { code: item.baseUnit.code, nameAr: item.baseUnit.nameAr },
     allowBulk: item.allowBulk,
@@ -835,6 +837,7 @@ interface PreparedSubmissionLine {
   appliedOfferId: string | null;
   discountTotal: number;
   bonusQty: number;
+  referenceImageUrl?: string | null;
 }
 
 async function assertClientCanTrade(ctx: PortalClientContext, sector: unknown) {
@@ -904,6 +907,7 @@ async function prepareSubmissionLines(
         appliedOfferId: null,
         discountTotal: 0,
         bonusQty: 0,
+        referenceImageUrl: isValidSafeItemImageUrl(raw.referenceImageUrl ?? raw.imageUrl),
       });
     });
     return { lines: prepared, warnings };
@@ -970,6 +974,7 @@ async function prepareSubmissionLines(
         appliedOfferId: null,
         discountTotal: 0,
         bonusQty: 0,
+        referenceImageUrl: isValidSafeItemImageUrl(raw.referenceImageUrl ?? raw.imageUrl),
       });
     } else {
       throw new PortalTradeError(
@@ -1165,6 +1170,7 @@ export function serializePortalSubmission(
         appliedOfferId: raw?.appliedOfferId ?? null,
         discountTotal: toDecimalNumber(raw?.discountTotal, 0),
         bonusQty: toDecimalNumber(raw?.bonusQty, 0),
+        referenceImageUrl: raw?.referenceImageUrl ?? null,
         deliveredQty:
           raw?.deliveredQty !== null && raw?.deliveredQty !== undefined
             ? toDecimalNumber(raw.deliveredQty, 0)

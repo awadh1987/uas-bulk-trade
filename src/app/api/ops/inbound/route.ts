@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { withTenantRoute } from "@/lib/prisma";
+import { prisma, withTenantRoute } from "@/lib/prisma";
 import { corsOptionsResponse } from "@/lib/apiHelpers";
 import { withIdempotency } from "@/lib/idempotencyGuard";
 import { authorizeCore2Action, core2ErrorResponse } from "@/lib/ops/opsRouteHelpers";
@@ -113,6 +113,15 @@ async function handleMutation(req: NextRequest, method: "POST" | "PATCH") {
         warehouseNotes: body.warehouseNotes ? String(body.warehouseNotes) : undefined,
         postingDate: body.postingDate ? String(body.postingDate) : undefined,
         autoPostBill: Boolean(body.autoPostBill),
+        deliveryNoteRef: body.deliveryNoteRef ? String(body.deliveryNoteRef) : null,
+        shipmentRef: body.shipmentRef ? String(body.shipmentRef) : null,
+        grossWeightKg: body.grossWeightKg !== undefined && body.grossWeightKg !== "" ? Number(body.grossWeightKg) : null,
+        volumeCbm: body.volumeCbm !== undefined && body.volumeCbm !== "" ? Number(body.volumeCbm) : null,
+        palletCount: body.palletCount !== undefined && body.palletCount !== "" ? Number(body.palletCount) : null,
+        cartonCount: body.cartonCount !== undefined && body.cartonCount !== "" ? Number(body.cartonCount) : null,
+        whZone: body.whZone ? String(body.whZone) : null,
+        zoneLocation: body.zoneLocation ? String(body.zoneLocation) : null,
+        zoneBin: body.zoneBin ? String(body.zoneBin) : null,
         items: rawItems?.map((it) => ({
           poItemId: it.poItemId ? String(it.poItemId) : undefined,
           itemId: it.itemId ? String(it.itemId) : null,
@@ -120,8 +129,31 @@ async function handleMutation(req: NextRequest, method: "POST" | "PATCH") {
           quantity: it.quantity !== undefined ? Number(it.quantity) : undefined,
           unitCost: it.unitCost !== undefined ? Number(it.unitCost) : undefined,
           multiplierToBase: it.multiplierToBase !== undefined ? Number(it.multiplierToBase) : undefined,
+          batchCode: it.batchCode ? String(it.batchCode) : null,
+          supplierBatchCode: it.supplierBatchCode ? String(it.supplierBatchCode) : null,
+          manufacturedAt: it.manufacturedAt ? String(it.manufacturedAt) : null,
+          expiresAt: it.expiresAt ? String(it.expiresAt) : null,
+          whZone: it.whZone ? String(it.whZone) : null,
+          zoneLocation: it.zoneLocation ? String(it.zoneLocation) : null,
+          zoneBin: it.zoneBin ? String(it.zoneBin) : null,
         })),
       });
+      if (rawItems) {
+        for (const it of rawItems) {
+          const itemId = it.itemId ? String(it.itemId).trim() : "";
+          const imageUrl = typeof it.imageUrl === "string" ? it.imageUrl.trim() : "";
+          if (itemId && imageUrl) {
+            await prisma.inventoryItem.updateMany({
+              where: { id: itemId, tenantSlug: auth.tenantSlug },
+              data: { imageUrl },
+            });
+            await prisma.portalCatalogBoardItem.updateMany({
+              where: { inventoryItemId: itemId },
+              data: { imageUrl },
+            });
+          }
+        }
+      }
       return NextResponse.json({ success: true, message: "✅ تم ترحيل سند الاستلام وزيادة أرصدة المستودع", ...res }, { status: 201 });
     }
 

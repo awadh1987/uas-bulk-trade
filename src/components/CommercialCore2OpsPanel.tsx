@@ -68,7 +68,22 @@ interface InboundPoView {
   currency: string;
   createdAtDisplay: string;
   vendor?: { nameAr: string } | null;
-  goodsReceipts: Array<{ id: string; grnNumber: string; status: string; receivedTotal: number; journalEntryId: string | null }>;
+  goodsReceipts: Array<{
+    id: string;
+    grnNumber: string;
+    status: string;
+    receivedTotal: number;
+    orderedTotalQty?: number | null;
+    receivedTotalQty?: number | null;
+    qtyVariance?: number | null;
+    hasVariance?: boolean;
+    deliveryNoteRef?: string | null;
+    shipmentRef?: string | null;
+    whZone?: string | null;
+    zoneLocation?: string | null;
+    zoneBin?: string | null;
+    journalEntryId: string | null;
+  }>;
   bills: Array<{ id: string; billNumber: string; totalAmount: number; balanceDue: number; status: string }>;
 }
 
@@ -90,6 +105,9 @@ interface OutboundOrderView {
     multiplierToBase: number;
     reservedBaseQty: number;
     pickedBaseQty: number;
+    locationPath?: string | null;
+    suggestedBatchCode?: string | null;
+    suggestedExpiresAt?: string | null;
   }>;
 }
 
@@ -172,6 +190,18 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
   const [poDesc, setPoDesc] = useState("");
   const [poQty, setPoQty] = useState("10");
   const [poPrice, setPoPrice] = useState("1500");
+
+  // Collapsible GRN receiving state (manifest, location, batch, expiry)
+  const [grnTargetPoId, setGrnTargetPoId] = useState<string | null>(null);
+  const [grnDeliveryNote, setGrnDeliveryNote] = useState("");
+  const [grnShipmentRef, setGrnShipmentRef] = useState("");
+  const [grnWhZone, setGrnWhZone] = useState("");
+  const [grnZoneLoc, setGrnZoneLoc] = useState("");
+  const [grnZoneBin, setGrnZoneBin] = useState("");
+  const [grnBatchCode, setGrnBatchCode] = useState("");
+  const [grnExpiresAt, setGrnExpiresAt] = useState("");
+  const [grnPalletCount, setGrnPalletCount] = useState("");
+  const [grnCartonCount, setGrnCartonCount] = useState("");
 
   // Quick trip creation state
   const [selectedOutIds, setSelectedOutIds] = useState<string[]>([]);
@@ -429,27 +459,177 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
             </button>
           </div>
           {purchaseOrders.map((po) => (
-            <div key={po.id} className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <span className="font-mono font-black ml-2">{po.poNumber}</span>
-                <span className="font-bold">{po.vendor?.nameAr || ""}</span>
-                <span className="mr-2 px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 font-bold text-[10px]">
-                  {PO_STATUS_AR[po.workflowStatus] || po.workflowStatus}
-                </span>
+            <div key={po.id} className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-mono font-black ml-2">{po.poNumber}</span>
+                  <span className="font-bold">{po.vendor?.nameAr || ""}</span>
+                  <span className="mr-2 px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 font-bold text-[10px]">
+                    {PO_STATUS_AR[po.workflowStatus] || po.workflowStatus}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-black">{fmtNum(po.grandTotal)} {po.currency}</span>
+                  {po.workflowStatus === "po_draft" && (
+                    <button type="button" onClick={() => void callOps("/api/ops/inbound", "PATCH", { action: "SEND_PO", purchaseOrderId: po.id })} className="px-2.5 py-1 rounded-xl border font-bold">
+                      إرسال للمورد
+                    </button>
+                  )}
+                  {["po_sent", "grn_receiving"].includes(po.workflowStatus) && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setGrnTargetPoId((prev) => (prev === po.id ? null : po.id))}
+                        className="px-2.5 py-1 rounded-xl border border-emerald-400 text-emerald-700 dark:text-emerald-300 font-bold"
+                      >
+                        {grnTargetPoId === po.id ? "إغلاق نموذج الاستلام" : "تفاصيل الشحنة والموقع"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void callOps("/api/ops/inbound", "POST", {
+                            action: "POST_GRN",
+                            purchaseOrderId: po.id,
+                            ...(grnTargetPoId === po.id
+                              ? {
+                                  deliveryNoteRef: grnDeliveryNote.trim() || undefined,
+                                  shipmentRef: grnShipmentRef.trim() || undefined,
+                                  whZone: grnWhZone.trim() || undefined,
+                                  zoneLocation: grnZoneLoc.trim() || undefined,
+                                  zoneBin: grnZoneBin.trim() || undefined,
+                                  palletCount: grnPalletCount ? Number(grnPalletCount) : undefined,
+                                  cartonCount: grnCartonCount ? Number(grnCartonCount) : undefined,
+                                  items:
+                                    grnBatchCode.trim() || grnExpiresAt.trim()
+                                      ? [
+                                          {
+                                            batchCode: grnBatchCode.trim() || undefined,
+                                            expiresAt: grnExpiresAt.trim() || undefined,
+                                          },
+                                        ]
+                                      : undefined,
+                                }
+                              : {}),
+                          })
+                        }
+                        className="px-2.5 py-1 rounded-xl bg-emerald-600 text-white font-bold"
+                      >
+                        ترحيل الاستلام (GRN)
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-black">{fmtNum(po.grandTotal)} {po.currency}</span>
-                {po.workflowStatus === "po_draft" && (
-                  <button type="button" onClick={() => void callOps("/api/ops/inbound", "PATCH", { action: "SEND_PO", purchaseOrderId: po.id })} className="px-2.5 py-1 rounded-xl border font-bold">
-                    إرسال للمورد
-                  </button>
-                )}
-                {["po_sent", "grn_receiving"].includes(po.workflowStatus) && (
-                  <button type="button" onClick={() => void callOps("/api/ops/inbound", "POST", { action: "POST_GRN", purchaseOrderId: po.id })} className="px-2.5 py-1 rounded-xl bg-emerald-600 text-white font-bold">
-                    ترحيل الاستلام (GRN)
-                  </button>
-                )}
-              </div>
+              {grnTargetPoId === po.id && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
+                  <input
+                    id={`${formUid}-grn-dn`}
+                    name="grnDeliveryNote"
+                    aria-label="رقم سند التسليم"
+                    value={grnDeliveryNote}
+                    onChange={(e) => setGrnDeliveryNote(e.target.value)}
+                    placeholder="سند التسليم (DN)"
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1 text-[11px]"
+                  />
+                  <input
+                    id={`${formUid}-grn-ship`}
+                    name="grnShipmentRef"
+                    aria-label="مرجع الشحنة"
+                    value={grnShipmentRef}
+                    onChange={(e) => setGrnShipmentRef(e.target.value)}
+                    placeholder="مرجع الشحنة"
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1 text-[11px]"
+                  />
+                  <input
+                    id={`${formUid}-grn-zone`}
+                    name="grnWhZone"
+                    aria-label="المنطقة المخزنية"
+                    value={grnWhZone}
+                    onChange={(e) => setGrnWhZone(e.target.value)}
+                    placeholder="المنطقة (Zone)"
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1 text-[11px]"
+                  />
+                  <input
+                    id={`${formUid}-grn-loc`}
+                    name="grnZoneLoc"
+                    aria-label="الموقع والخانة"
+                    value={grnZoneLoc}
+                    onChange={(e) => setGrnZoneLoc(e.target.value)}
+                    placeholder="الموقع / الرف"
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1 text-[11px]"
+                  />
+                  <input
+                    id={`${formUid}-grn-bin`}
+                    name="grnZoneBin"
+                    aria-label="الخانة"
+                    value={grnZoneBin}
+                    onChange={(e) => setGrnZoneBin(e.target.value)}
+                    placeholder="الخانة (Bin)"
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1 text-[11px]"
+                  />
+                  <input
+                    id={`${formUid}-grn-batch`}
+                    name="grnBatchCode"
+                    aria-label="أرقام التشغيلات"
+                    value={grnBatchCode}
+                    onChange={(e) => setGrnBatchCode(e.target.value)}
+                    placeholder="التشغيلة (LOT1, LOT2)"
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1 text-[11px] font-mono"
+                  />
+                  <input
+                    id={`${formUid}-grn-exp`}
+                    name="grnExpiresAt"
+                    aria-label="تاريخ الانتهاء"
+                    type="date"
+                    value={grnExpiresAt}
+                    onChange={(e) => setGrnExpiresAt(e.target.value)}
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1 text-[11px] font-mono"
+                  />
+                  <div className="flex gap-1">
+                    <input
+                      id={`${formUid}-grn-pal`}
+                      name="grnPalletCount"
+                      aria-label="عدد الطبليات"
+                      type="number"
+                      min="0"
+                      value={grnPalletCount}
+                      onChange={(e) => setGrnPalletCount(e.target.value)}
+                      placeholder="طبليات"
+                      className="w-1/2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1 text-[11px]"
+                    />
+                    <input
+                      id={`${formUid}-grn-ctn`}
+                      name="grnCartonCount"
+                      aria-label="عدد الكراتين"
+                      type="number"
+                      min="0"
+                      value={grnCartonCount}
+                      onChange={(e) => setGrnCartonCount(e.target.value)}
+                      placeholder="كراتين"
+                      className="w-1/2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1 text-[11px]"
+                    />
+                  </div>
+                </div>
+              )}
+              {po.goodsReceipts.length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1 text-[11px]">
+                  {po.goodsReceipts.map((g) => (
+                    <span
+                      key={g.id}
+                      className={`px-2 py-0.5 rounded-lg font-bold ${
+                        g.hasVariance
+                          ? "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-200"
+                          : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200"
+                      }`}
+                    >
+                      {g.grnNumber}
+                      {g.hasVariance && g.qtyVariance != null ? ` (فرق: ${g.qtyVariance > 0 ? `+${g.qtyVariance}` : g.qtyVariance})` : " (مطابق)"}
+                      {g.shipmentRef ? ` • شحنة ${g.shipmentRef}` : ""}
+                      {g.whZone ? ` • ${[g.whZone, g.zoneLocation, g.zoneBin].filter(Boolean).join(" → ")}` : ""}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -458,26 +638,40 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
       {tab === "outbound" && (
         <div className="space-y-3">
           {outboundOrders.map((out) => (
-            <div key={out.id} className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <span className="font-mono font-black ml-2">{out.outboundNumber}</span>
-                <span className="font-bold">{out.order?.requestNumber} — {out.order?.clientAccount?.fullName}</span>
-                <span className="mr-2 px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold text-[10px]">
-                  {OUTBOUND_STATUS_AR[out.status] || out.status}
-                </span>
+            <div key={out.id} className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-mono font-black ml-2">{out.outboundNumber}</span>
+                  <span className="font-bold">{out.order?.requestNumber} — {out.order?.clientAccount?.fullName}</span>
+                  <span className="mr-2 px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold text-[10px]">
+                    {OUTBOUND_STATUS_AR[out.status] || out.status}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {out.status === "pending_pick" && (
+                    <button type="button" onClick={() => void callOps("/api/ops/outbound", "PATCH", { action: "START_PICKING", outboundId: out.id })} className="px-3 py-1.5 rounded-xl bg-blue-600 text-white font-bold">
+                      بدء السحب والفرز
+                    </button>
+                  )}
+                  {out.status === "picking" && (
+                    <button type="button" onClick={() => void callOps("/api/ops/outbound", "PATCH", { action: "PACK_AND_STAGE", outboundId: out.id })} className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-bold">
+                      تغليف وتجهيز للشحن
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="flex flex-wrap gap-2">
-                {out.status === "pending_pick" && (
-                  <button type="button" onClick={() => void callOps("/api/ops/outbound", "PATCH", { action: "START_PICKING", outboundId: out.id })} className="px-3 py-1.5 rounded-xl bg-blue-600 text-white font-bold">
-                    بدء السحب والفرز
-                  </button>
-                )}
-                {out.status === "picking" && (
-                  <button type="button" onClick={() => void callOps("/api/ops/outbound", "PATCH", { action: "PACK_AND_STAGE", outboundId: out.id })} className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-bold">
-                    تغليف وتجهيز للشحن
-                  </button>
-                )}
-              </div>
+              {out.lines.some((l) => l.locationPath || l.suggestedBatchCode) && (
+                <div className="flex flex-wrap gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800 text-[11px]">
+                  {out.lines.map((l) => (
+                    <span key={l.requestLineId} className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                      {l.itemTitle}
+                      {l.locationPath ? ` • موقع: ${l.locationPath}` : ""}
+                      {l.suggestedBatchCode ? ` • FEFO: ${l.suggestedBatchCode}` : ""}
+                      {l.suggestedExpiresAt ? ` (ينتهي ${l.suggestedExpiresAt})` : ""}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           ))}
         </div>

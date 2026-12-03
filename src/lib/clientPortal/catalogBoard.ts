@@ -72,6 +72,7 @@ export function sanitizeClientCatalogBoardItem(row: {
   countryOfOrigin?: string | null;
   productionDate?: string | null;
   expiryDate?: string | null;
+  imageUrl?: string | null;
   taxRate?: Prisma.Decimal | number | string | null;
   unitCode: string;
   unitLabel: string;
@@ -129,6 +130,7 @@ export function sanitizeClientCatalogBoardItem(row: {
     countryOfOrigin: row.countryOfOrigin ?? null,
     productionDate: row.productionDate ? String(row.productionDate).slice(0, 10) : null,
     expiryDate: row.expiryDate ? String(row.expiryDate).slice(0, 10) : null,
+    imageUrl: row.imageUrl ?? null,
     taxRate: Math.max(0, Number(row.taxRate || 0)),
     unitCode: row.unitCode || rowDefUnit.code,
     unitLabel: row.unitLabel || rowDefUnit.labelAr,
@@ -196,6 +198,7 @@ export async function listPublishedClientCatalogBoard(): Promise<{
       countryOfOrigin: true,
       productionDate: true,
       expiryDate: true,
+      imageUrl: true,
       taxRate: true,
       unitCode: true,
       unitLabel: true,
@@ -258,6 +261,7 @@ export async function listStaffCatalogBoard(): Promise<{
         nameAr: true,
         nameEn: true,
         grade: true,
+        imageUrl: true,
         sectorType: true,
         wholesalePrice: true,
         retailPrice: true,
@@ -321,6 +325,7 @@ export async function upsertStaffCatalogBoardItem(params: {
   countryOfOrigin?: string | null;
   productionDate?: string | null;
   expiryDate?: string | null;
+  imageUrl?: string | null;
   taxRate?: number;
   unitCode?: string;
   unitLabel?: string;
@@ -406,6 +411,7 @@ export async function upsertStaffCatalogBoardItem(params: {
     countryOfOrigin: params.countryOfOrigin?.trim() || null,
     productionDate: params.productionDate?.trim() ? params.productionDate.trim().slice(0, 10) : null,
     expiryDate: params.expiryDate?.trim() ? params.expiryDate.trim().slice(0, 10) : null,
+    ...(params.imageUrl !== undefined ? { imageUrl: params.imageUrl?.trim() || null } : {}),
     taxRate: Math.max(0, Number(params.taxRate) || 0),
     unitCode,
     unitLabel:
@@ -556,6 +562,7 @@ export async function seedCatalogBoardFromInventory(params: {
       nameAr: true,
       nameEn: true,
       grade: true,
+      imageUrl: true,
       sectorType: true,
       wholesalePrice: true,
       retailPrice: true,
@@ -596,6 +603,7 @@ export async function seedCatalogBoardFromInventory(params: {
           titleAr: it.nameAr,
           titleEn: it.nameEn,
           gradeLabel: it.grade || "درجة أولى",
+          imageUrl: it.imageUrl ?? null,
           categoryLabel: "مستوردة من دليل المخزون",
           sectorType: itemSector,
           categoryGroup: itemSector === "COMMERCIAL" ? "GENERAL_COMMERCIAL" : "HARVEST",

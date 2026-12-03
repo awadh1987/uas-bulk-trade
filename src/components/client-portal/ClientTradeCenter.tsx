@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
+import { ItemThumbnailPreview } from "@/components/client-portal/ItemThumbnailPreview";
 import { fmtNum } from "@/lib/formulas";
 import { formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { printUasDocument, type CompanyLetterheadMeta } from "@/lib/print/uasDocumentPrinter";
@@ -58,6 +59,7 @@ interface CatalogItemView {
   availabilityStatus: "AVAILABLE" | "LIMITED" | "UNAVAILABLE";
   availabilityLabelAr: string;
   availableBreakdown: string;
+  imageUrl?: string | null;
 }
 
 interface CartLine {
@@ -97,6 +99,7 @@ interface TimelineStep {
 
 interface SubmissionLineView {
   id: string;
+  itemId?: string | null;
   itemTitle: string;
   requestedQty: number;
   confirmedQty: number | null;
@@ -109,6 +112,7 @@ interface SubmissionLineView {
   multiplierToBase: number;
   discountTotal: number;
   bonusQty: number;
+  referenceImageUrl?: string | null;
   optionValues: Record<string, string>;
 }
 
@@ -170,6 +174,8 @@ interface RegistrationLine {
   requestedQty: string;
   unitLabel: string;
   proposedUnitPrice: string;
+  referenceImageUrl: string;
+  uploadingImage?: boolean;
 }
 
 export interface ClientTradeCenterProps {
@@ -240,7 +246,7 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
   const [submitting, setSubmitting] = useState(false);
 
   const [regLines, setRegLines] = useState<RegistrationLine[]>([
-    { key: newKey("reg"), itemTitle: "", requestedQty: "1", unitLabel: "كرتون", proposedUnitPrice: "" },
+    { key: newKey("reg"), itemTitle: "", requestedQty: "1", unitLabel: "كرتون", proposedUnitPrice: "", referenceImageUrl: "" },
   ]);
 
   const [submissions, setSubmissions] = useState<SubmissionView[]>([]);
@@ -432,6 +438,30 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
     }
   };
 
+  const uploadRegistrationPhoto = async (lineKey: string, file: File) => {
+    setRegLines((p) => p.map((x) => (x.key === lineKey ? { ...x, uploadingImage: true } : x)));
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch(apiUrl("/api/portal/item-image"), {
+        method: "POST",
+        headers: resolveHeaders(),
+        body: fd,
+      });
+      const data = (await res.json()) as { success?: boolean; imageUrl?: string; error?: string };
+      if (!res.ok || !data.success || !data.imageUrl) {
+        onToast(data.error || "تعذر رفع الصورة المرجعية (PNG/JPG/WEBP <= 2MB)");
+        return;
+      }
+      setRegLines((p) => p.map((x) => (x.key === lineKey ? { ...x, referenceImageUrl: data.imageUrl! } : x)));
+      onToast("✅ تم إرفاق الصورة المرجعية بنجاح");
+    } catch {
+      onToast("خطأ أثناء رفع الصورة المرجعية");
+    } finally {
+      setRegLines((p) => p.map((x) => (x.key === lineKey ? { ...x, uploadingImage: false } : x)));
+    }
+  };
+
   const submitRegistration = async (mode: "DRAFT" | "SUBMIT") => {
     const lines = regLines
       .filter((l) => l.itemTitle.trim())
@@ -440,6 +470,7 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
         requestedQty: Number(l.requestedQty || 0),
         unitLabel: l.unitLabel.trim(),
         proposedUnitPrice: l.proposedUnitPrice ? Number(l.proposedUnitPrice) : undefined,
+        referenceImageUrl: l.referenceImageUrl.trim() || undefined,
       }));
     if (lines.length === 0) {
       onToast("يرجى إضافة صنف واحد على الأقل");
@@ -457,7 +488,7 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
         return;
       }
       onToast(res.data.message || "✅ تم إرسال طلب تسجيل البضائع");
-      setRegLines([{ key: newKey("reg"), itemTitle: "", requestedQty: "1", unitLabel: "كرتون", proposedUnitPrice: "" }]);
+      setRegLines([{ key: newKey("reg"), itemTitle: "", requestedQty: "1", unitLabel: "كرتون", proposedUnitPrice: "", referenceImageUrl: "" }]);
       setTab("orders");
       await loadAll(false);
     } finally {
@@ -774,10 +805,13 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
               {catalog.map((item) => (
                 <div key={item.id} className="card-surface rounded-2xl p-3 border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="font-extrabold text-sm">{item.nameAr}</div>
-                      <div className="text-[10px] text-slate-400 font-mono">
-                        {item.sku} {item.brand ? `• ${item.brand}` : ""} {item.categoryName ? `• ${item.categoryName}` : ""}
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <ItemThumbnailPreview imageUrl={item.imageUrl} alt={item.nameAr} sizeClass="w-12 h-12" />
+                      <div className="min-w-0">
+                        <div className="font-extrabold text-sm">{item.nameAr}</div>
+                        <div className="text-[10px] text-slate-400 font-mono">
+                          {item.sku} {item.brand ? `• ${item.brand}` : ""} {item.categoryName ? `• ${item.categoryName}` : ""}
+                        </div>
                       </div>
                     </div>
                     <span
@@ -846,8 +880,11 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
               const err = errorByIndex.get(idx);
               return (
                 <div key={c.key} className="rounded-xl border border-slate-200 dark:border-slate-700 p-2 space-y-1.5">
-                  <div className="flex justify-between items-start gap-1">
-                    <span className="font-bold">{c.item.nameAr}</span>
+                  <div className="flex justify-between items-center gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <ItemThumbnailPreview imageUrl={c.item.imageUrl} alt={c.item.nameAr} sizeClass="w-8 h-8" />
+                      <span className="font-bold truncate">{c.item.nameAr}</span>
+                    </div>
                     <button type="button" aria-label="حذف" onClick={() => setCart((p) => p.filter((x) => x.key !== c.key))}>
                       <X className="w-3.5 h-3.5 text-rose-500" />
                     </button>
@@ -997,49 +1034,71 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
         <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-3 text-xs">
           <p className="text-slate-500">سجّل بضائع غير موجودة في الكتالوج وسيقوم فريق المبيعات بمراجعتها وتسعيرها والرد عليك عبر المحادثة.</p>
           {regLines.map((l, idx) => (
-            <div key={l.key} className="grid grid-cols-1 sm:grid-cols-5 gap-2 items-center">
-              <input id={`${formUid}-f12-${idx}`} name={`input_field_12_${idx}`} aria-label={`وصف البضاعة ${idx + 1} *`}
-                value={l.itemTitle}
-                onChange={(e) => setRegLines((p) => p.map((x) => (x.key === l.key ? { ...x, itemTitle: e.target.value } : x)))}
-                placeholder={`وصف البضاعة ${idx + 1} *`}
-                className="sm:col-span-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2"
-              />
-              <input id={`${formUid}-f13-${idx}`} name={`number_field_13_${idx}`} aria-label="الكمية"
-                type="number"
-                min="0.01"
-                step="any"
-                value={l.requestedQty}
-                onChange={(e) => setRegLines((p) => p.map((x) => (x.key === l.key ? { ...x, requestedQty: e.target.value } : x)))}
-                placeholder="الكمية"
-                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 font-mono"
-              />
-              <input id={`${formUid}-f14-${idx}`} name={`input_field_14_${idx}`} aria-label="الوحدة (كرتون / كيس / أخرى)"
-                value={l.unitLabel}
-                onChange={(e) => setRegLines((p) => p.map((x) => (x.key === l.key ? { ...x, unitLabel: e.target.value } : x)))}
-                placeholder="الوحدة (كرتون / كيس / أخرى)"
-                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2"
-              />
-              <div className="flex gap-1">
-                <input id={`${formUid}-f15-${idx}`} name={`number_field_15_${idx}`} aria-label="سعر مقترح"
-                  type="number"
-                  min="0"
-                  step="any"
-                  value={l.proposedUnitPrice}
-                  onChange={(e) => setRegLines((p) => p.map((x) => (x.key === l.key ? { ...x, proposedUnitPrice: e.target.value } : x)))}
-                  placeholder="سعر مقترح"
-                  className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 font-mono"
+            <div key={l.key} className="rounded-xl border border-slate-200 dark:border-slate-700 p-2.5 space-y-2">
+              <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 items-center">
+                <input id={`${formUid}-f12-${idx}`} name={`input_field_12_${idx}`} aria-label={`وصف البضاعة ${idx + 1} *`}
+                  value={l.itemTitle}
+                  onChange={(e) => setRegLines((p) => p.map((x) => (x.key === l.key ? { ...x, itemTitle: e.target.value } : x)))}
+                  placeholder={`وصف البضاعة ${idx + 1} *`}
+                  className="sm:col-span-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2"
                 />
-                {regLines.length > 1 && (
-                  <button type="button" aria-label="حذف السطر" onClick={() => setRegLines((p) => p.filter((x) => x.key !== l.key))}>
-                    <X className="w-4 h-4 text-rose-500" />
-                  </button>
-                )}
+                <input id={`${formUid}-f13-${idx}`} name={`number_field_13_${idx}`} aria-label="الكمية"
+                  type="number"
+                  min="0.01"
+                  step="any"
+                  value={l.requestedQty}
+                  onChange={(e) => setRegLines((p) => p.map((x) => (x.key === l.key ? { ...x, requestedQty: e.target.value } : x)))}
+                  placeholder="الكمية"
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 font-mono"
+                />
+                <input id={`${formUid}-f14-${idx}`} name={`input_field_14_${idx}`} aria-label="الوحدة (كرتون / كيس / أخرى)"
+                  value={l.unitLabel}
+                  onChange={(e) => setRegLines((p) => p.map((x) => (x.key === l.key ? { ...x, unitLabel: e.target.value } : x)))}
+                  placeholder="الوحدة (كرتون / كيس / أخرى)"
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2"
+                />
+                <div className="flex gap-1">
+                  <input id={`${formUid}-f15-${idx}`} name={`number_field_15_${idx}`} aria-label="سعر مقترح"
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={l.proposedUnitPrice}
+                    onChange={(e) => setRegLines((p) => p.map((x) => (x.key === l.key ? { ...x, proposedUnitPrice: e.target.value } : x)))}
+                    placeholder="سعر مقترح"
+                    className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 font-mono"
+                  />
+                  {regLines.length > 1 && (
+                    <button type="button" aria-label="حذف السطر" onClick={() => setRegLines((p) => p.filter((x) => x.key !== l.key))}>
+                      <X className="w-4 h-4 text-rose-500" />
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <ItemThumbnailPreview imageUrl={l.referenceImageUrl || null} alt={l.itemTitle || `صورة مرجعية ${idx + 1}`} sizeClass="w-9 h-9" />
+                <label htmlFor={`${formUid}-reg-img-${idx}`} className="font-bold text-slate-600 dark:text-slate-300">
+                  صورة مرجعية (اختياري):
+                </label>
+                <input
+                  id={`${formUid}-reg-img-${idx}`}
+                  name={`regReferenceImage_${idx}`}
+                  aria-label={`صورة مرجعية للبضاعة ${idx + 1}`}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  disabled={l.uploadingImage}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void uploadRegistrationPhoto(l.key, f);
+                  }}
+                  className="text-[10px] file:mr-2 file:py-0.5 file:px-2 file:rounded file:border-0 file:bg-emerald-100 file:text-emerald-700 dark:file:bg-emerald-950 dark:file:text-emerald-200 file:font-bold"
+                />
+                {l.uploadingImage && <span className="text-slate-400">جاري الرفع...</span>}
               </div>
             </div>
           ))}
           <button
             type="button"
-            onClick={() => setRegLines((p) => [...p, { key: newKey("reg"), itemTitle: "", requestedQty: "1", unitLabel: "كرتون", proposedUnitPrice: "" }])}
+            onClick={() => setRegLines((p) => [...p, { key: newKey("reg"), itemTitle: "", requestedQty: "1", unitLabel: "كرتون", proposedUnitPrice: "", referenceImageUrl: "" }])}
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-dashed border-slate-400 font-bold"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -1255,14 +1314,24 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
                   </tr>
                 </thead>
                 <tbody>
-                  {detail.lines.map((l) => (
+                  {detail.lines.map((l) => {
+                    const lineImg =
+                      l.referenceImageUrl ||
+                      (l.itemId ? catalog.find((c) => c.id === l.itemId)?.imageUrl : null) ||
+                      null;
+                    return (
                     <tr key={l.id} className="border-b border-slate-100 dark:border-slate-800">
                       <td className="p-1.5">
-                        <div className="font-bold">{l.itemTitle}</div>
-                        <div className="text-[10px] text-slate-400">
-                          {l.saleMode === "PARTIAL" ? "تجزئة" : "جملة"}
-                          {Object.entries(l.optionValues).map(([g, v]) => ` • ${g}: ${v}`)}
-                          {l.bonusQty > 0 ? ` • بونص ${fmtNum(l.bonusQty)}` : ""}
+                        <div className="flex items-center gap-2">
+                          <ItemThumbnailPreview imageUrl={lineImg} alt={l.itemTitle} sizeClass="w-8 h-8" />
+                          <div>
+                            <div className="font-bold">{l.itemTitle}</div>
+                            <div className="text-[10px] text-slate-400">
+                              {l.saleMode === "PARTIAL" ? "تجزئة" : "جملة"}
+                              {Object.entries(l.optionValues).map(([g, v]) => ` • ${g}: ${v}`)}
+                              {l.bonusQty > 0 ? ` • بونص ${fmtNum(l.bonusQty)}` : ""}
+                            </div>
+                          </div>
                         </div>
                       </td>
                       <td className="p-1.5 font-mono">
@@ -1273,7 +1342,8 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
                       <td className="p-1.5 font-mono">{fmtNum(l.unitPrice)}</td>
                       <td className="p-1.5 font-mono font-bold">{fmtNum(l.lineTotal)}</td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

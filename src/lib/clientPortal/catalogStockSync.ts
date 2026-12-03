@@ -43,7 +43,10 @@ export async function syncPublishedCatalogStockTx(tx: TxOrClient = prisma): Prom
     return { updatedCount: 0 };
   }
 
-  const [harvestBatches, salesRows, stockBalances] = await Promise.all([
+  const invItemIds = Array.from(
+    new Set(boardItems.map((b) => b.inventoryItemId).filter((id): id is string => Boolean(id)))
+  );
+  const [harvestBatches, salesRows, stockBalances, invItemsMeta] = await Promise.all([
     tx.harvestInventoryBatch.findMany({
       select: {
         id: true,
@@ -71,7 +74,14 @@ export async function syncPublishedCatalogStockTx(tx: TxOrClient = prisma): Prom
         qtyOnHandBase: true,
       },
     }),
+    invItemIds.length > 0
+      ? tx.inventoryItem.findMany({
+          where: { id: { in: invItemIds } },
+          select: { id: true, imageUrl: true },
+        })
+      : Promise.resolve([]),
   ]);
+  const invImageByItem = new Map(invItemsMeta.map((i) => [i.id, i.imageUrl]));
 
   const harvestRecon = reconcileHarvestInventory(
     harvestBatches.map((b) => ({
@@ -158,16 +168,20 @@ export async function syncPublishedCatalogStockTx(tx: TxOrClient = prisma): Prom
         item.remainingQty !== null && item.remainingQty !== undefined
           ? Number(item.remainingQty)
           : null;
+      const linkedImg = item.inventoryItemId ? invImageByItem.get(item.inventoryItemId) : undefined;
+      const shouldSyncImage = linkedImg !== undefined && linkedImg !== item.imageUrl;
       if (
         prevRemaining === null ||
         Math.abs(prevRemaining - nextRemaining) > 0.0001 ||
-        item.availabilityStatus !== nextStatus
+        item.availabilityStatus !== nextStatus ||
+        shouldSyncImage
       ) {
         await tx.portalCatalogBoardItem.update({
           where: { id: item.id },
           data: {
             remainingQty: nextRemaining,
             availabilityStatus: nextStatus,
+            ...(shouldSyncImage ? { imageUrl: linkedImg ?? null } : {}),
           },
         });
         updatedCount += 1;

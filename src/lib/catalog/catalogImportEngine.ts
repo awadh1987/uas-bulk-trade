@@ -8,8 +8,13 @@ import {
   resolveOrCreateCustomUomTx,
   resolveOrCreateCustomWarehouseTx,
 } from "@/lib/catalog/intensiveCatalogEngine";
-import { dMul, round2Decimal, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
-import { slugifyLookupCode } from "@/lib/multiUnitInventoryEngine";
+import { dDiv, dMul, dSub, round2Decimal, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
+import {
+  normalizeArabicDigits,
+  parseBatchCodesList,
+  parseFlexibleDateToYmd,
+  slugifyLookupCode,
+} from "@/lib/multiUnitInventoryEngine";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 
 export type CatalogImportField =
@@ -42,7 +47,26 @@ export type CatalogImportField =
   | "trackBatchOrLot"
   | "trackExpiry"
   | "expiryDate"
-  | "status";
+  | "status"
+  | "whZone"
+  | "zoneLocation"
+  | "zoneBin"
+  | "batchCode"
+  | "supplierBatchCode"
+  | "productionDate"
+  | "shipmentRef"
+  | "imageUrl";
+
+const OPTIONAL_EXTRA_COLUMNS: Array<{ key: CatalogImportField; headerAr: string; aliases: string[] }> = [
+  { key: "whZone", headerAr: "المنطقة المخزنية", aliases: ["whzone", "wh_zone", "zone", "المنطقة", "النطاق"] },
+  { key: "zoneLocation", headerAr: "الموقع", aliases: ["zonelocation", "zone_location", "location", "rack", "shelf", "الموقع", "الرف", "الممر"] },
+  { key: "zoneBin", headerAr: "الخانة", aliases: ["zonebin", "zone_bin", "bin", "الخانة", "الصندوق"] },
+  { key: "batchCode", headerAr: "رقم الدفعة", aliases: ["batchcode", "batch_code", "batchcodes", "batch_codes", "lot", "lotnumber", "رقم الدفعة", "التشغيلة", "الدفعة"] },
+  { key: "supplierBatchCode", headerAr: "تشغيلة المورد", aliases: ["supplierbatchcode", "supplier_batch_code", "supplierlot", "تشغيلة المورد"] },
+  { key: "productionDate", headerAr: "تاريخ الإنتاج", aliases: ["productiondate", "production_date", "mfgdate", "manufacturedat", "تاريخ الإنتاج", "تاريخ الانتاج"] },
+  { key: "shipmentRef", headerAr: "مرجع الشحنة", aliases: ["shipmentref", "shipment_ref", "manifestref", "رقم الشحنة", "مرجع الشحنة"] },
+  { key: "imageUrl", headerAr: "رابط الصورة", aliases: ["imageurl", "image_url", "image", "photo", "thumbnail", "صورة الصنف", "رابط الصورة"] },
+];
 
 export interface CatalogTemplateColumn {
   key: CatalogImportField;
@@ -84,7 +108,7 @@ export const CATALOG_TEMPLATE_COLUMNS: CatalogTemplateColumn[] = [
   { key: "status", headerEn: "status", headerAr: "الحالة", aliases: ["status", "الحالة"] },
 ];
 
-export const SAMPLE_TEMPLATE_ROWS: Array<Record<CatalogImportField, string | number | boolean>> = [
+export const SAMPLE_TEMPLATE_ROWS: Array<Partial<Record<CatalogImportField, string | number | boolean>>> = [
   {
     sku: "FOOD-RICE-001",
     barcode: "6291001001011",
@@ -215,6 +239,14 @@ export interface NormalizedImportRow {
   trackBatchOrLot: boolean;
   trackExpiry: boolean;
   expiryDate: string | null;
+  productionDate?: string | null;
+  whZone?: string | null;
+  zoneLocation?: string | null;
+  zoneBin?: string | null;
+  batchCodes?: string[];
+  supplierBatchCode?: string | null;
+  shipmentRef?: string | null;
+  imageUrl?: string | null;
   status: string;
 }
 
@@ -237,31 +269,33 @@ export interface ValidationSummary {
 function parseBoolInput(v: unknown, defaultVal: boolean): boolean {
   if (v === undefined || v === null || String(v).trim() === "") return defaultVal;
   if (typeof v === "boolean") return v;
-  const s = String(v).trim().toLowerCase();
+  const s = normalizeArabicDigits(String(v)).trim().toLowerCase();
   if (["true", "1", "yes", "y", "نعم", "مفعل", "صح"].includes(s)) return true;
   if (["false", "0", "no", "n", "لا", "معطل", "خطأ"].includes(s)) return false;
   return defaultVal;
 }
 
-function normalizeExpiryDateValue(v: unknown): string | null {
+function parseNumericCell(v: unknown): number {
+  if (typeof v === "number") return v;
+  const normalized = normalizeArabicDigits(String(v ?? ""))
+    .replace(/[\s,،\u066C]/g, "")
+    .replace(/\u066B/g, ".")
+    .trim();
+  if (!normalized) return NaN;
+  return Number(normalized);
+}
+
+function normalizeExpiryDateValue(v: unknown, endOfMonth = true): string | null {
   if (v === undefined || v === null) return null;
-  if (typeof v === "number" && Number.isFinite(v) && v > 0) {
-    const parsed = XLSX.SSF.parse_date_code(v);
-    if (parsed && parsed.y && parsed.m && parsed.d) {
-      return `${String(parsed.y).padStart(4, "0")}-${String(parsed.m).padStart(2, "0")}-${String(parsed.d).padStart(2, "0")}`;
-    }
-  }
-  if (v instanceof Date && !Number.isNaN(v.getTime())) {
-    return v.toISOString().slice(0, 10);
-  }
-  const s = String(v).trim();
-  if (!s) return null;
-  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
-  return s.slice(0, 10);
+  const rawStr = normalizeArabicDigits(String(v)).trim();
+  if (!rawStr) return null;
+  const flex = parseFlexibleDateToYmd(v, { endOfMonthForMonthOnly: endOfMonth });
+  if (flex) return flex;
+  return rawStr.slice(0, 10);
 }
 
 function normalizeHeaderToken(header: string): string {
-  return header.trim().toLowerCase().replace(/[\s_-]+/g, "");
+  return normalizeArabicDigits(header).trim().toLowerCase().replace(/[\s_-]+/g, "");
 }
 
 export function buildColumnMapping(
@@ -269,7 +303,10 @@ export function buildColumnMapping(
   customMapping?: Record<string, string>
 ): Record<string, CatalogImportField> {
   const result: Record<string, CatalogImportField> = {};
-  const validFields = new Set<string>(CATALOG_TEMPLATE_COLUMNS.map((c) => c.key));
+  const validFields = new Set<string>([
+    ...CATALOG_TEMPLATE_COLUMNS.map((c) => c.key),
+    ...OPTIONAL_EXTRA_COLUMNS.map((c) => c.key),
+  ]);
 
   for (const h of headers) {
     const customTarget = customMapping?.[h];
@@ -286,6 +323,16 @@ export function buildColumnMapping(
     );
     if (matched) {
       result[h] = matched.key;
+      continue;
+    }
+    const optMatched = OPTIONAL_EXTRA_COLUMNS.find(
+      (col) =>
+        normalizeHeaderToken(col.key) === token ||
+        normalizeHeaderToken(col.headerAr) === token ||
+        col.aliases.some((a) => normalizeHeaderToken(a) === token)
+    );
+    if (optMatched) {
+      result[h] = optMatched.key;
     }
   }
   return result;
@@ -349,9 +396,12 @@ export function parseCatalogImportInput(params: {
   fileFormat: "XLSX" | "CSV" | "JSON";
 } {
   if (Array.isArray(params.rows)) {
-    const headers = Array.from(new Set(params.rows.flatMap((r) => Object.keys(r || {}))));
+    const nonEmptyJsonRows = params.rows.filter((r) =>
+      Object.values(r || {}).some((val) => val !== undefined && val !== null && String(val).trim() !== "")
+    );
+    const headers = Array.from(new Set(nonEmptyJsonRows.flatMap((r) => Object.keys(r || {}))));
     return {
-      rawRows: params.rows,
+      rawRows: nonEmptyJsonRows,
       detectedMapping: buildColumnMapping(headers, params.columnMapping),
       fileFormat: "JSON",
     };
@@ -365,11 +415,62 @@ export function parseCatalogImportInput(params: {
     return { rawRows: [], detectedMapping: {}, fileFormat: params.buffer ? "XLSX" : "CSV" };
   }
   const sheet = wb.Sheets[firstSheetName];
-  const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
+  const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+    header: 1,
     defval: "",
     raw: true,
   });
-  const headers = Array.from(new Set(rawRows.flatMap((r) => Object.keys(r || {}))));
+
+  // Scan top 15 rows to locate the true header row (skipping leading blank/title/banner rows and shifted columns)
+  let headerRowIdx = 0;
+  let bestScore = -1;
+  let fallbackHeaderRowIdx = -1;
+  const maxScan = Math.min(matrix.length, 15);
+  for (let r = 0; r < maxScan; r++) {
+    const rowCells = Array.isArray(matrix[r]) ? matrix[r] : [];
+    const headerCandidates = rowCells
+      .map((cell) => String(cell ?? "").trim())
+      .filter(Boolean);
+    if (headerCandidates.length === 0) continue;
+    if (fallbackHeaderRowIdx === -1 && headerCandidates.length >= 2) {
+      fallbackHeaderRowIdx = r;
+    }
+    const matchedCount = Object.keys(buildColumnMapping(headerCandidates, params.columnMapping)).length;
+    if (matchedCount > bestScore) {
+      bestScore = matchedCount;
+      headerRowIdx = r;
+    }
+  }
+  if (bestScore <= 0 && fallbackHeaderRowIdx >= 0) {
+    headerRowIdx = fallbackHeaderRowIdx;
+  }
+
+  const headerCells = Array.isArray(matrix[headerRowIdx]) ? matrix[headerRowIdx] : [];
+  const activeCols: Array<{ colIndex: number; key: string }> = [];
+  for (let c = 0; c < headerCells.length; c++) {
+    const headerText = String(headerCells[c] ?? "").trim();
+    if (!headerText) continue;
+    activeCols.push({ colIndex: c, key: headerText });
+  }
+
+  const rawRows: Array<Record<string, unknown>> = [];
+  for (let r = headerRowIdx + 1; r < matrix.length; r++) {
+    const rowCells = Array.isArray(matrix[r]) ? matrix[r] : [];
+    const rowObj: Record<string, unknown> = {};
+    let hasValue = false;
+    for (const col of activeCols) {
+      const val = col.colIndex < rowCells.length ? rowCells[col.colIndex] : "";
+      rowObj[col.key] = val;
+      if (val !== undefined && val !== null && String(val).trim() !== "") {
+        hasValue = true;
+      }
+    }
+    if (hasValue) {
+      rawRows.push(rowObj);
+    }
+  }
+
+  const headers = activeCols.map((c) => c.key);
   return {
     rawRows,
     detectedMapping: buildColumnMapping(headers, params.columnMapping),
@@ -377,13 +478,18 @@ export function parseCatalogImportInput(params: {
   };
 }
 
+const ALL_KNOWN_FIELDS = new Set<string>([
+  ...CATALOG_TEMPLATE_COLUMNS.map((c) => c.key),
+  ...OPTIONAL_EXTRA_COLUMNS.map((c) => c.key),
+]);
+
 function mapRawRow(
   raw: Record<string, unknown>,
   mapping: Record<string, CatalogImportField>
 ): Record<string, unknown> {
   const mapped: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(raw)) {
-    const field = mapping[k] || (CATALOG_TEMPLATE_COLUMNS.some((c) => c.key === k) ? (k as CatalogImportField) : undefined);
+    const field = mapping[k] || (ALL_KNOWN_FIELDS.has(k) ? (k as CatalogImportField) : undefined);
     if (field) {
       mapped[field] = v;
     }
@@ -424,9 +530,9 @@ export async function validateCatalogImportRows(
     const codes: string[] = [];
     const messages: string[] = [];
 
-    const skuRaw = String(m.sku ?? "").trim().toUpperCase();
+    const skuRaw = normalizeArabicDigits(String(m.sku ?? "")).trim().toUpperCase();
     const sku = skuRaw || "";
-    const barcodeRaw = m.barcode ? String(m.barcode).trim() : "";
+    const barcodeRaw = m.barcode ? normalizeArabicDigits(String(m.barcode)).trim() : "";
     const barcode = barcodeRaw ? barcodeRaw.toUpperCase() : null;
     const nameAr = String(m.nameAr ?? "").trim();
     const nameEn = String(m.nameEn ?? nameAr).trim();
@@ -464,7 +570,10 @@ export async function validateCatalogImportRows(
       messages.push("اسم الصنف بالعربية مطلوب");
     }
 
-    const multRaw = m.multiplierToBase === "" || m.multiplierToBase === undefined ? 1 : Number(m.multiplierToBase);
+    const multRaw =
+      m.multiplierToBase === "" || m.multiplierToBase === undefined || m.multiplierToBase === null
+        ? 1
+        : parseNumericCell(m.multiplierToBase);
     if (!Number.isFinite(multRaw) || multRaw <= 0) {
       codes.push("INVALID_MULTIPLIER");
       messages.push("معامل التحويل إلى الوحدة الأساسية يجب أن يكون أكبر من الصفر");
@@ -479,11 +588,11 @@ export async function validateCatalogImportRows(
 
     const bulkPriceNum =
       m.bulkUnitPrice !== "" && m.bulkUnitPrice !== undefined && m.bulkUnitPrice !== null
-        ? Number(m.bulkUnitPrice)
+        ? parseNumericCell(m.bulkUnitPrice)
         : null;
     const partialPriceNum =
       m.partialUnitPrice !== "" && m.partialUnitPrice !== undefined && m.partialUnitPrice !== null
-        ? Number(m.partialUnitPrice)
+        ? parseNumericCell(m.partialUnitPrice)
         : null;
 
     if (allowBulk && (bulkPriceNum === null || !Number.isFinite(bulkPriceNum) || bulkPriceNum <= 0)) {
@@ -495,12 +604,12 @@ export async function validateCatalogImportRows(
       messages.push("سعر التجزئة يجب أن يكون أكبر من الصفر عند تفعيل التجزئة");
     }
 
-    const minOrderQty = m.minOrderQty !== "" && m.minOrderQty !== undefined ? Number(m.minOrderQty) : 1;
-    const stepQty = m.stepQty !== "" && m.stepQty !== undefined ? Number(m.stepQty) : 1;
-    const minStockAlert = m.minStockAlert !== "" && m.minStockAlert !== undefined ? Number(m.minStockAlert) : 0;
-    const openingQtyBase = m.openingQtyBase !== "" && m.openingQtyBase !== undefined ? Number(m.openingQtyBase) : 0;
-    const purchasePrice = m.purchasePrice !== "" && m.purchasePrice !== undefined ? Number(m.purchasePrice) : 0;
-    const offerDiscountPct = m.offerDiscountPct !== "" && m.offerDiscountPct !== undefined ? Number(m.offerDiscountPct) : 0;
+    const minOrderQty = m.minOrderQty !== "" && m.minOrderQty !== undefined ? parseNumericCell(m.minOrderQty) : 1;
+    const stepQty = m.stepQty !== "" && m.stepQty !== undefined ? parseNumericCell(m.stepQty) : 1;
+    const minStockAlert = m.minStockAlert !== "" && m.minStockAlert !== undefined ? parseNumericCell(m.minStockAlert) : 0;
+    const openingQtyBase = m.openingQtyBase !== "" && m.openingQtyBase !== undefined ? parseNumericCell(m.openingQtyBase) : 0;
+    const purchasePrice = m.purchasePrice !== "" && m.purchasePrice !== undefined ? parseNumericCell(m.purchasePrice) : 0;
+    const offerDiscountPct = m.offerDiscountPct !== "" && m.offerDiscountPct !== undefined ? parseNumericCell(m.offerDiscountPct) : 0;
 
     if (!Number.isFinite(minOrderQty) || minOrderQty <= 0) {
       codes.push("INVALID_MIN_ORDER_QTY");
@@ -515,11 +624,14 @@ export async function validateCatalogImportRows(
       messages.push("الرصيد الافتتاحي يجب أن يكون >= 0");
     }
 
-    const expiryDate = normalizeExpiryDateValue(m.expiryDate);
+    const expiryDate = normalizeExpiryDateValue(m.expiryDate, true);
     if (expiryDate && !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) {
       codes.push("INVALID_EXPIRY_DATE");
       messages.push("صيغة تاريخ الانتهاء غير صحيحة (المطلوب YYYY-MM-DD)");
     }
+    const productionDateRaw = normalizeExpiryDateValue(m.productionDate, false);
+    const productionDate = productionDateRaw && /^\d{4}-\d{2}-\d{2}$/.test(productionDateRaw) ? productionDateRaw : null;
+    const batchCodes = parseBatchCodesList(m.batchCode ? String(m.batchCode) : null);
 
     if (codes.length > 0) {
       invalidRows.push({
@@ -553,19 +665,27 @@ export async function validateCatalogImportRows(
       allowPartial,
       bulkUnitPrice: bulkPriceNum !== null ? round2Decimal(bulkPriceNum) : null,
       partialUnitPrice: partialPriceNum !== null ? round2Decimal(partialPriceNum) : null,
-      purchasePrice: Math.max(0, round2Decimal(purchasePrice)),
+      purchasePrice: Math.max(0, round2Decimal(Number.isFinite(purchasePrice) ? purchasePrice : 0)),
       minOrderQty: round4Decimal(minOrderQty),
       stepQty: round4Decimal(stepQty),
-      minStockAlert: Math.max(0, round4Decimal(minStockAlert)),
+      minStockAlert: Math.max(0, round4Decimal(Number.isFinite(minStockAlert) ? minStockAlert : 0)),
       openingQtyBase: round4Decimal(openingQtyBase),
       warehouseName: m.warehouseName ? String(m.warehouseName).trim() || null : null,
       optionGroupName: m.optionGroupName ? String(m.optionGroupName).trim() || null : null,
       optionValues: normalizeTagsInput(m.optionValues),
       offerTitle: m.offerTitle ? String(m.offerTitle).trim() || null : null,
-      offerDiscountPct: Math.min(100, Math.max(0, round2Decimal(offerDiscountPct))),
-      trackBatchOrLot: parseBoolInput(m.trackBatchOrLot, false),
+      offerDiscountPct: Math.min(100, Math.max(0, round2Decimal(Number.isFinite(offerDiscountPct) ? offerDiscountPct : 0))),
+      trackBatchOrLot: parseBoolInput(m.trackBatchOrLot, batchCodes.length > 0),
       trackExpiry: parseBoolInput(m.trackExpiry, Boolean(expiryDate)),
       expiryDate,
+      productionDate,
+      whZone: m.whZone ? String(m.whZone).trim() || null : null,
+      zoneLocation: m.zoneLocation ? String(m.zoneLocation).trim() || null : null,
+      zoneBin: m.zoneBin ? String(m.zoneBin).trim() || null : null,
+      batchCodes,
+      supplierBatchCode: m.supplierBatchCode ? String(m.supplierBatchCode).trim() || null : null,
+      shipmentRef: m.shipmentRef ? String(m.shipmentRef).trim() || null : null,
+      imageUrl: typeof m.imageUrl === "string" && m.imageUrl.trim() ? m.imageUrl.trim() : null,
       status: rawStatus || "ACTIVE",
     });
   }
@@ -658,9 +778,14 @@ export async function commitCatalogImportBatchTx(
       sectorType: "COMMERCIAL",
       itemType: "STOCKABLE",
       producerCompany: row.brand,
+      productionDate: row.productionDate ?? null,
       expiryDate: row.expiryDate,
       trackBatchOrLot: row.trackBatchOrLot,
       trackExpiry: row.trackExpiry,
+      ...(row.imageUrl ? { imageUrl: row.imageUrl } : {}),
+      whZone: row.whZone ?? null,
+      zoneLocation: row.zoneLocation ?? null,
+      zoneBin: row.zoneBin ?? null,
       status: row.status,
       baseUnitId: baseUom.id,
       defaultWarehouseId: wh?.id ?? null,
@@ -791,8 +916,38 @@ export async function commitCatalogImportBatchTx(
             outboundStagedBaseQty: 0,
             availableBaseQty: row.openingQtyBase,
             avgUnitCostBase: row.purchasePrice,
+            whZone: row.whZone ?? null,
+            zoneLocation: row.zoneLocation ?? null,
+            zoneBin: row.zoneBin ?? null,
           },
         });
+        const batches = row.batchCodes && row.batchCodes.length > 0 ? row.batchCodes : [null];
+        let remQty = row.openingQtyBase;
+        for (let bIdx = 0; bIdx < batches.length; bIdx++) {
+          const isLast = bIdx === batches.length - 1;
+          const lotQty = isLast ? round4Decimal(remQty) : round4Decimal(dDiv(row.openingQtyBase, batches.length, 4));
+          remQty = dSub(remQty, lotQty, 4);
+          if (!(lotQty > 0)) continue;
+          await tx.inventoryLot.create({
+            data: {
+              lotNumber: `LOT-IMP-${Date.now().toString(36).toUpperCase()}-${bIdx + 1}`,
+              itemId: item.id,
+              warehouseId: wh.id,
+              grade: item.grade || item.nameAr,
+              initialQuantity: lotQty,
+              currentQuantity: lotQty,
+              unitCost: row.purchasePrice,
+              batchCode: batches[bIdx],
+              supplierBatchCode: row.supplierBatchCode ?? null,
+              manufacturedAt: row.productionDate ?? null,
+              expiresAt: row.expiryDate ?? null,
+              whZone: row.whZone ?? null,
+              zoneLocation: row.zoneLocation ?? null,
+              zoneBin: row.zoneBin ?? null,
+              shipmentRef: row.shipmentRef ?? null,
+            },
+          });
+        }
         await tx.stockMovement.create({
           data: {
             itemId: item.id,
@@ -805,6 +960,12 @@ export async function commitCatalogImportBatchTx(
             unitCostBase: row.purchasePrice,
             referenceType: "CATALOG_IMPORT",
             referenceId: item.id,
+            batchCode: batches[0],
+            expiresAt: row.expiryDate ?? null,
+            whZone: row.whZone ?? null,
+            zoneLocation: row.zoneLocation ?? null,
+            zoneBin: row.zoneBin ?? null,
+            shipmentRef: row.shipmentRef ?? null,
             notes: `استيراد ملف (${params.fileName}) — رصيد افتتاحي`,
           },
         });

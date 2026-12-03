@@ -46,7 +46,15 @@ import {
   deriveClientLifecycleStatus,
   serializePortalSubmission,
 } from "@/lib/clientPortal/portalTradeService";
-import { formatCompoundStockBreakdown, slugifyLookupCode } from "@/lib/multiUnitInventoryEngine";
+import {
+  computeGrnVarianceSummary,
+  formatCompoundStockBreakdown,
+  formatStorageLocationPath,
+  parseBatchCodesList,
+  parseFlexibleDateToYmd,
+  slugifyLookupCode,
+  sortLotsForFefoPick,
+} from "@/lib/multiUnitInventoryEngine";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { emitNotification } from "@/lib/notifications/notificationService";
 import { evaluateAndRouteApprovalTx } from "@/lib/approvalEngine";
@@ -198,6 +206,55 @@ export interface OutboundPickLine {
   unitPrice: number;
   baseUnitLabel: string;
   breakdown: string;
+  whZone?: string | null;
+  zoneLocation?: string | null;
+  zoneBin?: string | null;
+  locationPath?: string | null;
+  suggestedBatchCode?: string | null;
+  suggestedExpiresAt?: string | null;
+}
+
+async function resolveOutboundPickHintTx(
+  tx: Tx,
+  params: {
+    warehouseId: string;
+    warehouseName?: string | null;
+    itemId: string;
+    whZone?: string | null;
+    zoneLocation?: string | null;
+    zoneBin?: string | null;
+  }
+) {
+  const [balance, rawLots] = await Promise.all([
+    tx.stockBalance.findUnique({
+      where: { itemId_warehouseId: { itemId: params.itemId, warehouseId: params.warehouseId } },
+      select: { whZone: true, zoneLocation: true, zoneBin: true },
+    }),
+    tx.inventoryLot.findMany({
+      where: { itemId: params.itemId, warehouseId: params.warehouseId, currentQuantity: { gt: 0 } },
+      orderBy: [{ receivedDate: "asc" }, { createdAt: "asc" }],
+      take: 20,
+    }),
+  ]);
+  const fefoLots = sortLotsForFefoPick(rawLots);
+  const topLot = fefoLots[0] ?? null;
+  const whZone = topLot?.whZone || balance?.whZone || params.whZone || null;
+  const zoneLocation = topLot?.zoneLocation || balance?.zoneLocation || params.zoneLocation || null;
+  const zoneBin = topLot?.zoneBin || balance?.zoneBin || params.zoneBin || null;
+  const locationPath = formatStorageLocationPath({
+    warehouseName: params.warehouseName,
+    whZone,
+    zoneLocation,
+    zoneBin,
+  });
+  return {
+    whZone,
+    zoneLocation,
+    zoneBin,
+    locationPath: locationPath || null,
+    suggestedBatchCode: topLot?.batchCode || topLot?.lotNumber || null,
+    suggestedExpiresAt: topLot?.expiresAt || null,
+  };
 }
 
 interface ReservedSummaryItem {
@@ -665,6 +722,15 @@ export async function confirmAndReserveOrder(
           }))
       ).formatted;
 
+      const pickHint = await resolveOutboundPickHintTx(tx, {
+        warehouseId: lineWhId,
+        warehouseName: lineWhId === whDefault.id ? whDefault.nameAr : null,
+        itemId: item.id,
+        whZone: item.whZone,
+        zoneLocation: item.zoneLocation,
+        zoneBin: item.zoneBin,
+      });
+
       outboundLines.push({
         requestLineId: line.id,
         itemId: item.id,
@@ -685,6 +751,7 @@ export async function confirmAndReserveOrder(
         unitPrice,
         baseUnitLabel: item.baseUnit.nameAr,
         breakdown,
+        ...pickHint,
       });
 
       if (item.itemType !== "SERVICE") {
@@ -946,7 +1013,20 @@ export async function listInboundWorkspace(params: { tenantSlug: string; poId?: 
         receivedDateDisplay: formatIsoToDmyTime(g.receivedDate),
         postedAt: g.postedAt ? g.postedAt.toISOString() : null,
         receivedTotal: toDecimalNumber(g.receivedTotal, 0),
+        orderedTotalQty: g.orderedTotalQty !== null ? toDecimalNumber(g.orderedTotalQty, 0) : null,
+        receivedTotalQty: g.receivedTotalQty !== null ? toDecimalNumber(g.receivedTotalQty, 0) : null,
+        invoicedTotalQty: g.invoicedTotalQty !== null ? toDecimalNumber(g.invoicedTotalQty, 0) : null,
+        qtyVariance: g.qtyVariance !== null ? toDecimalNumber(g.qtyVariance, 0) : null,
         hasVariance: g.hasVariance,
+        deliveryNoteRef: g.deliveryNoteRef,
+        shipmentRef: g.shipmentRef,
+        grossWeightKg: g.grossWeightKg !== null ? toDecimalNumber(g.grossWeightKg, 0) : null,
+        volumeCbm: g.volumeCbm !== null ? toDecimalNumber(g.volumeCbm, 0) : null,
+        palletCount: g.palletCount,
+        cartonCount: g.cartonCount,
+        whZone: g.whZone,
+        zoneLocation: g.zoneLocation,
+        zoneBin: g.zoneBin,
         warehouseNotes: g.warehouseNotes,
       })),
       bills: po.bills.map((b) => ({
@@ -1191,6 +1271,15 @@ export async function postGoodsReceipt(
     warehouseNotes?: string;
     postingDate?: string;
     autoPostBill?: boolean;
+    deliveryNoteRef?: string | null;
+    shipmentRef?: string | null;
+    grossWeightKg?: number | null;
+    volumeCbm?: number | null;
+    palletCount?: number | null;
+    cartonCount?: number | null;
+    whZone?: string | null;
+    zoneLocation?: string | null;
+    zoneBin?: string | null;
     items?: Array<{
       poItemId?: string;
       itemId?: string | null;
@@ -1198,6 +1287,13 @@ export async function postGoodsReceipt(
       quantity?: number;
       unitCost?: number;
       multiplierToBase?: number;
+      batchCode?: string | null;
+      supplierBatchCode?: string | null;
+      manufacturedAt?: string | null;
+      expiresAt?: string | null;
+      whZone?: string | null;
+      zoneLocation?: string | null;
+      zoneBin?: string | null;
     }>;
   }
 ) {
@@ -1230,7 +1326,21 @@ export async function postGoodsReceipt(
     const controlAccounts = parseAccountingSettings(settingsRow).controlAccounts;
     const grnClearingCode = controlAccounts.grnClearingAccount || "215101";
 
-    const linesToReceive =
+    const linesToReceive: Array<{
+      poItemId?: string;
+      itemId?: string | null;
+      variantId?: string | null;
+      quantity?: number;
+      unitCost?: number;
+      multiplierToBase?: number;
+      batchCode?: string | null;
+      supplierBatchCode?: string | null;
+      manufacturedAt?: string | null;
+      expiresAt?: string | null;
+      whZone?: string | null;
+      zoneLocation?: string | null;
+      zoneBin?: string | null;
+    }> =
       Array.isArray(input.items) && input.items.length > 0
         ? input.items
         : po.items.map((it) => ({
@@ -1243,6 +1353,8 @@ export async function postGoodsReceipt(
         }));
 
     let receivedTotal = 0;
+    let receivedTotalQty = 0;
+    const orderedTotalQty = po.items.reduce((s, it) => dAdd(s, toDecimalNumber(it.quantity, 0), 4), 0);
     const glLines: Array<{ accountId?: string; accountCode?: string; debit?: number; credit?: number; memo: string; projectId: string; costCenterId: string | null }> = [];
     const lotMeta: Array<Record<string, unknown>> = [];
     const grnNumber = existingGrn?.grnNumber || `GRN-${compactDate()}-${suffix()}${suffix()}`;
@@ -1256,6 +1368,9 @@ export async function postGoodsReceipt(
       const mult = Math.max(0.0001, round4Decimal(Number(line.multiplierToBase ?? poItem?.multiplierToBase ?? 1)));
       if (!(qty > 0)) continue;
 
+      receivedTotalQty = dAdd(receivedTotalQty, qty, 4);
+      const lineOrderedQty = poItem ? toDecimalNumber(poItem.quantity, 0) : null;
+      const lineQtyVariance = lineOrderedQty !== null ? round4Decimal(qty - lineOrderedQty) : null;
       const lineVal = dMul(qty, unitCost, 2);
       receivedTotal = dAdd(receivedTotal, lineVal, 2);
 
@@ -1266,6 +1381,14 @@ export async function postGoodsReceipt(
         if (!itemRec) throw new Core2OpsError("NOT_FOUND", `الصنف (${itemId}) غير موجود في المنشأة`, 404);
         const qtyBase = dMul(qty, mult, 4);
         const unitCostBase = dDiv(unitCost, mult, 4);
+        const resolvedZone = line.whZone?.trim() || input.whZone?.trim() || itemRec.whZone || null;
+        const resolvedLocation = line.zoneLocation?.trim() || input.zoneLocation?.trim() || itemRec.zoneLocation || null;
+        const resolvedBin = line.zoneBin?.trim() || input.zoneBin?.trim() || itemRec.zoneBin || null;
+        const batchList = parseBatchCodesList(line.batchCode);
+        const primaryBatchCode = batchList[0] || null;
+        const resolvedMfgAt = parseFlexibleDateToYmd(line.manufacturedAt) || itemRec.productionDate || null;
+        const resolvedExpAt =
+          parseFlexibleDateToYmd(line.expiresAt, { endOfMonthForMonthOnly: true }) || itemRec.expiryDate || null;
 
         const bucketState = await receiveStockBucketTx(tx, {
           tenantSlug: actor.tenantSlug,
@@ -1279,22 +1402,51 @@ export async function postGoodsReceipt(
           referenceId: grnNumber,
           notes: `استلام مخزني ${grnNumber} (${po.poNumber})`,
           postingDate: postDate,
+          whZone: resolvedZone,
+          zoneLocation: resolvedLocation,
+          zoneBin: resolvedBin,
+          batchCode: primaryBatchCode,
+          expiresAt: resolvedExpAt,
+          shipmentRef: input.shipmentRef?.trim() || null,
+          deliveryNoteRef: input.deliveryNoteRef?.trim() || null,
+          orderedQty: lineOrderedQty,
+          receivedQty: qty,
+          qtyVariance: lineQtyVariance,
           actor,
         });
 
-        await tx.inventoryLot.create({
-          data: {
-            lotNumber: `LOT-${postDate.getUTCFullYear()}-${suffix()}${suffix()}`,
-            projectId: po.projectId,
-            itemId: itemRec.id,
-            warehouseId: warehouse.id,
-            grade: itemRec.grade || itemRec.nameAr,
-            initialQuantity: qtyBase,
-            currentQuantity: qtyBase,
-            unitCost: unitCostBase,
-            receivedDate: postDate,
-          },
-        });
+        const lotCodesToCreate = batchList.length > 0 ? batchList : [null];
+        let remainingLotQty = qtyBase;
+        for (let idx = 0; idx < lotCodesToCreate.length; idx++) {
+          const code = lotCodesToCreate[idx];
+          const isLast = idx === lotCodesToCreate.length - 1;
+          const lotQty = isLast
+            ? round4Decimal(remainingLotQty)
+            : round4Decimal(dDiv(qtyBase, lotCodesToCreate.length, 4));
+          remainingLotQty = dSub(remainingLotQty, lotQty, 4);
+          if (!(lotQty > 0)) continue;
+          await tx.inventoryLot.create({
+            data: {
+              lotNumber: `LOT-${postDate.getUTCFullYear()}-${suffix()}${suffix()}`,
+              projectId: po.projectId,
+              itemId: itemRec.id,
+              warehouseId: warehouse.id,
+              grade: itemRec.grade || itemRec.nameAr,
+              initialQuantity: lotQty,
+              currentQuantity: lotQty,
+              unitCost: unitCostBase,
+              batchCode: code,
+              supplierBatchCode: line.supplierBatchCode?.trim() || null,
+              manufacturedAt: resolvedMfgAt,
+              expiresAt: resolvedExpAt,
+              whZone: resolvedZone,
+              zoneLocation: resolvedLocation,
+              zoneBin: resolvedBin,
+              shipmentRef: input.shipmentRef?.trim() || null,
+              receivedDate: postDate,
+            },
+          });
+        }
 
         if (poItem) {
           await tx.purchaseOrderItem.update({
@@ -1323,10 +1475,17 @@ export async function postGoodsReceipt(
         lotMeta.push({
           itemId: itemRec.id,
           sku: itemRec.sku,
+          orderedQty: lineOrderedQty,
           qty,
+          qtyVariance: lineQtyVariance,
           multiplierToBase: mult,
           qtyBase,
           unitCostBase,
+          batchCodes: batchList,
+          expiresAt: resolvedExpAt,
+          whZone: resolvedZone,
+          zoneLocation: resolvedLocation,
+          zoneBin: resolvedBin,
           onHandAfter: bucketState.onHandBaseQty,
           availableAfter: bucketState.availableBaseQty,
         });
@@ -1361,7 +1520,41 @@ export async function postGoodsReceipt(
       journalEntry = { id: je.id, entryNumber: je.entryNumber };
     }
 
-    const hasVariance = Math.abs(dSub(receivedTotal, toDecimalNumber(po.grandTotal, 0), 2)) > 0.01;
+    const invoicedTotalQty = input.autoPostBill ? receivedTotalQty : null;
+    const grnVariance = computeGrnVarianceSummary({
+      orderedTotalQty,
+      receivedTotalQty,
+      invoicedTotalQty: invoicedTotalQty ?? undefined,
+    });
+    const hasVariance =
+      Math.abs(dSub(receivedTotal, toDecimalNumber(po.grandTotal, 0), 2)) > 0.01 || grnVariance.hasVariance;
+    const manifestFields = {
+      orderedTotalQty: orderedTotalQty > 0 ? orderedTotalQty : null,
+      receivedTotalQty,
+      invoicedTotalQty,
+      qtyVariance: orderedTotalQty > 0 ? grnVariance.qtyVariance : null,
+      deliveryNoteRef: input.deliveryNoteRef?.trim() || null,
+      shipmentRef: input.shipmentRef?.trim() || null,
+      grossWeightKg:
+        input.grossWeightKg !== undefined && input.grossWeightKg !== null && Number.isFinite(Number(input.grossWeightKg))
+          ? Number(input.grossWeightKg)
+          : null,
+      volumeCbm:
+        input.volumeCbm !== undefined && input.volumeCbm !== null && Number.isFinite(Number(input.volumeCbm))
+          ? Number(input.volumeCbm)
+          : null,
+      palletCount:
+        input.palletCount !== undefined && input.palletCount !== null && Number.isFinite(Number(input.palletCount))
+          ? Math.trunc(Number(input.palletCount))
+          : null,
+      cartonCount:
+        input.cartonCount !== undefined && input.cartonCount !== null && Number.isFinite(Number(input.cartonCount))
+          ? Math.trunc(Number(input.cartonCount))
+          : null,
+      whZone: input.whZone?.trim() || null,
+      zoneLocation: input.zoneLocation?.trim() || null,
+      zoneBin: input.zoneBin?.trim() || null,
+    };
     const savedGrn = existingGrn
       ? await tx.goodsReceipt.update({
         where: { id: existingGrn.id },
@@ -1374,6 +1567,7 @@ export async function postGoodsReceipt(
           postedAt: new Date(),
           receivedTotal,
           hasVariance,
+          ...manifestFields,
           journalEntryId: journalEntry?.id ?? null,
           itemsJson: JSON.stringify(lotMeta),
           warehouseNotes: input.warehouseNotes || existingGrn.warehouseNotes,
@@ -1393,6 +1587,7 @@ export async function postGoodsReceipt(
           postedAt: new Date(),
           receivedTotal,
           hasVariance,
+          ...manifestFields,
           journalEntryId: journalEntry?.id ?? null,
           itemsJson: JSON.stringify(lotMeta),
           warehouseNotes: input.warehouseNotes || "تم الاستلام المخزني وترحيل الرصيد",
@@ -1576,34 +1771,40 @@ export async function createOutboundOrderForRequest(actor: Core2Actor, requestId
     if (existing) return { outboundOrder: serializeOutboundOrder(existing) };
 
     const wh = await ensureDefaultWarehouseTx(tx);
-    const lines: OutboundPickLine[] = req.lines
-      .filter((l) => Boolean(l.itemId))
-      .map((l) => {
-        const q = toDecimalNumber(l.confirmedQty ?? l.requestedQty, 0);
-        const m = Math.max(0.0001, toDecimalNumber(l.multiplierToBase, 1));
-        const bq = dMul(q, m, 4);
-        return {
-          requestLineId: l.id,
-          itemId: l.itemId!,
-          variantId: l.variantId ?? null,
-          itemTitle: l.itemTitle,
-          saleMode: String(l.saleMode || "BULK").toUpperCase() === "PARTIAL" ? "PARTIAL" : "BULK",
-          unitCode: l.unitCode,
-          unitLabel: l.unitLabel,
-          multiplierToBase: m,
-          orderedQty: q,
-          orderedBaseQty: bq,
-          reservedBaseQty: bq,
-          pickedBaseQty: bq,
-          shortBaseQty: 0,
-          variantVerified: !l.variantId,
-          splitPerformed: false,
-          warehouseId: wh.id,
-          unitPrice: toDecimalNumber(l.unitPrice, 0),
-          baseUnitLabel: "وحدة",
-          breakdown: `${q} ${l.unitLabel}`,
-        };
+    const lines: OutboundPickLine[] = [];
+    for (const l of req.lines) {
+      if (!l.itemId) continue;
+      const q = toDecimalNumber(l.confirmedQty ?? l.requestedQty, 0);
+      const m = Math.max(0.0001, toDecimalNumber(l.multiplierToBase, 1));
+      const bq = dMul(q, m, 4);
+      const pickHint = await resolveOutboundPickHintTx(tx, {
+        warehouseId: wh.id,
+        warehouseName: wh.nameAr,
+        itemId: l.itemId,
       });
+      lines.push({
+        requestLineId: l.id,
+        itemId: l.itemId,
+        variantId: l.variantId ?? null,
+        itemTitle: l.itemTitle,
+        saleMode: String(l.saleMode || "BULK").toUpperCase() === "PARTIAL" ? "PARTIAL" : "BULK",
+        unitCode: l.unitCode,
+        unitLabel: l.unitLabel,
+        multiplierToBase: m,
+        orderedQty: q,
+        orderedBaseQty: bq,
+        reservedBaseQty: bq,
+        pickedBaseQty: bq,
+        shortBaseQty: 0,
+        variantVerified: !l.variantId,
+        splitPerformed: false,
+        warehouseId: wh.id,
+        unitPrice: toDecimalNumber(l.unitPrice, 0),
+        baseUnitLabel: "وحدة",
+        breakdown: `${q} ${l.unitLabel}`,
+        ...pickHint,
+      });
+    }
 
     const created = await tx.commercialOutboundOrder.create({
       data: {
