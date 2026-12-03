@@ -177,6 +177,11 @@ export function LandingPage({
     let active = true;
     const hostSlug =
       typeof window !== "undefined" ? extractSubdomainSlugFromHost(window.location.host) : null;
+    const querySlug =
+      typeof window !== "undefined"
+        ? (new URLSearchParams(window.location.search).get("slug") || "").trim().toLowerCase()
+        : "";
+    const publicSlugSuffix = !hostSlug && querySlug ? `?slug=${encodeURIComponent(querySlug)}` : "";
     const displayRoot = resolveDisplayRootDomain();
 
     if (hostSlug) {
@@ -192,7 +197,7 @@ export function LandingPage({
       });
     }
 
-    fetch("/api/public/tenant")
+    fetch(`/api/public/tenant${publicSlugSuffix}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (!active || !data) return;
@@ -236,7 +241,7 @@ export function LandingPage({
       })
       .catch(() => null);
 
-    fetch("/api/public/verify")
+    fetch(`/api/public/verify${publicSlugSuffix}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (!active || !data) return;
@@ -436,8 +441,8 @@ export function LandingPage({
 
                 {downloadsAvail.android && (
                   <a
-                    href="/downloads/UAS-Mobile-Release-qat.world.apk"
-                    download="UAS-Mobile-Release-qat.world.apk"
+                    href="/downloads/UAS-Mobile-Release-trading-ye.apk"
+                    download="UAS-Mobile-Release-trading-ye.apk"
                     className="px-3 py-2 rounded-xl border border-emerald-500/40 hover:border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/30 text-xs font-bold flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 transition"
                     title={isAr ? "تحميل تطبيق Android APK الميداني" : "Download Android APK"}
                   >
@@ -931,7 +936,11 @@ export function LandingPage({
               {activeTenants.map((tenant) => (
                 <a
                   key={tenant.slug}
-                  href={tenant.tenantUrl}
+                  href={
+                    displayRootDomain === "trading-ye.online"
+                      ? `/?slug=${encodeURIComponent(tenant.slug)}`
+                      : tenant.tenantUrl
+                  }
                   data-testid={`root-tenant-card-${tenant.slug}`}
                   className="card-surface rounded-2xl p-5 border border-slate-200 dark:border-slate-800 hover:border-emerald-500/70 hover:shadow-lg transition flex flex-col justify-between gap-4 group uas-light-card"
                 >

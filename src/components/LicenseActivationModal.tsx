@@ -531,7 +531,7 @@ export function LicenseActivationModal({
         typeof window !== "undefined" &&
         window.location.hostname.toLowerCase() === "trading-ye.online" &&
         !extractSubdomainSlugFromHost(window.location.host);
-      if (resolvedTenantSlug && !isApexTradingYe) {
+      if (resolvedTenantSlug && resolvedTenantSlug !== "default") {
         setStoredTenantId(resolvedTenantSlug);
       }
       if (resolvedTenantUrl) {

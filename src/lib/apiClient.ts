@@ -595,7 +595,7 @@ export async function safeFetchJson<T = Record<string, unknown>>(
 
     if (!headers.has("x-uas-tenant-id") && !headers.has("X-UAS-Tenant-Id")) {
       const tid = getStoredTenantId();
-      if (tid) {
+      if (tid && tid !== "default") {
         headers.set("x-uas-tenant-id", tid);
       }
     }

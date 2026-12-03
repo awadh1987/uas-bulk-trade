@@ -153,7 +153,14 @@ function loadRegistryFromDisk(): void {
         slugIndexMap.clear();
         for (const item of list) {
           if (item && (item.tenantId || item.slug)) {
-            indexTenantMetadata(item as TenantMetadata);
+            const cleaned = { ...item } as Record<string, unknown>;
+            if (cleaned.isolationMode === "DATABASE") {
+              cleaned.isolationMode = "DEDICATED_DB";
+            }
+            if (cleaned.isolationMode === "SCHEMA") {
+              delete cleaned.postgresDb;
+            }
+            indexTenantMetadata(cleaned as unknown as TenantMetadata);
           }
         }
       }
@@ -247,7 +254,7 @@ function mapDbRowToTenantMetadata(row: {
     ...(row.licenseId ? { licenseId: row.licenseId } : {}),
     ...(row.plan ? { plan: row.plan } : {}),
     isolationMode: iso,
-    ...(row.postgresDb ? { postgresDb: row.postgresDb } : {}),
+    ...(iso === "DEDICATED_DB" && row.postgresDb ? { postgresDb: row.postgresDb } : {}),
     ...(row.sqliteDbPath ? { sqliteDbPath: row.sqliteDbPath } : {}),
     ...(allowedModes ? { allowedModes } : {}),
     schemaOrDb: row.schemaOrDb,
@@ -364,7 +371,7 @@ export async function resolveTenantBySlugAsync(rawSlug?: string | null): Promise
   const isWarm = centralDbSyncedOnce && isRegistryInitialized && Date.now() - cacheLoadedAtMs < ttl;
   ensureRegistryInitialized();
   if (!isWarm) {
-    await syncTenantRegistryWithDb(true).catch(() => {});
+    await syncTenantRegistryWithDb(true).catch(() => { });
   }
 
   const hit = slugIndexMap.get(clean) || inMemoryRegistry.get(normalizeTenantId(clean));
@@ -457,7 +464,7 @@ export function updateTenantMetadata(
       | "maxSeats"
       | "licenseId"
       | "allowedModes"
-    | "companyName"
+      | "companyName"
       | "nameAr"
       | "nameEn"
       | "isolationMode"
@@ -699,9 +706,13 @@ export function ensureTenantRegistered(
       existing.isolationMode = extra.isolationMode;
       changed = true;
     }
-    if (extra?.postgresDb && extra.postgresDb !== existing.postgresDb) {
+    const effectiveIso = extra?.isolationMode ?? existing.isolationMode;
+    if (effectiveIso !== "SCHEMA" && extra?.postgresDb && extra.postgresDb !== existing.postgresDb) {
       existing.postgresDb = extra.postgresDb;
       existing.schemaOrDb = extra.postgresDb;
+      changed = true;
+    } else if (effectiveIso === "SCHEMA" && existing.postgresDb) {
+      delete existing.postgresDb;
       changed = true;
     }
     if (extra?.sqliteDbPath && extra.sqliteDbPath !== existing.sqliteDbPath) {

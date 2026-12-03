@@ -1239,7 +1239,7 @@ export function SystemTab({
   }
 
   async function handleCopyApkLink() {
-    const url = `${defaultTenantCloudUrl}/downloads/UAS-Mobile-Release-qat.world.apk`;
+    const url = `${defaultTenantCloudUrl}/downloads/UAS-Mobile-Release-trading-ye.apk`;
     try {
       if (typeof navigator !== "undefined" && navigator.clipboard) {
         await navigator.clipboard.writeText(url);
@@ -2242,7 +2242,7 @@ export function SystemTab({
                       <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-600 text-white font-mono">v2.0</span>
                     </div>
                     <p className="text-[10px] text-slate-500 dark:text-slate-400 font-mono" dir="ltr">
-                      {defaultTenantCloudUrl}/downloads/UAS-Mobile-Release-qat.world.apk
+                      {defaultTenantCloudUrl}/downloads/UAS-Mobile-Release-trading-ye.apk
                     </p>
                   </div>
                 </div>
@@ -2258,8 +2258,8 @@ export function SystemTab({
                   </a>
 
                   <a
-                    href={`${defaultTenantCloudUrl}/downloads/UAS-Mobile-Release-qat.world.apk`}
-                    download="UAS-Mobile-Release-qat.world.apk"
+                    href={`${defaultTenantCloudUrl}/downloads/UAS-Mobile-Release-trading-ye.apk`}
+                    download="UAS-Mobile-Release-trading-ye.apk"
                     className="px-3 py-1.5 rounded-xl accent-bg font-extrabold text-xs flex items-center gap-1.5 shadow-xs hover:opacity-95 transition"
                   >
                     <Download className="w-3.5 h-3.5" />

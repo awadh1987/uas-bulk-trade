@@ -512,8 +512,8 @@ function UserProfileDrawerContent({
           </div>
 
           <a
-            href="/downloads/UAS-Mobile-Release-qat.world.apk"
-            download="UAS-Mobile-Release-qat.world.apk"
+            href="/downloads/UAS-Mobile-Release-trading-ye.apk"
+            download="UAS-Mobile-Release-trading-ye.apk"
             className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl accent-bg text-xs font-black shadow-xs hover:opacity-95 transition shrink-0"
           >
             <Download className="w-3.5 h-3.5" />

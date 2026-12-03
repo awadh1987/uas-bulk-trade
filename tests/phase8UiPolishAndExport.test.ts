@@ -283,7 +283,7 @@ describe("Phase 8 — ERP UI Polish, Dates, Test Hygiene, PDF RTL Shaping & Over
     const systemSrc = fs.readFileSync(path.join(REPO_ROOT, "src/components/tabs/SystemTab.tsx"), "utf8");
     assert.ok(systemSrc.includes("TenantClientPortalAdminPanel"));
     assert.ok(systemSrc.includes('activeSubTab === "client-portal"'));
-    assert.ok(systemSrc.includes("/downloads/UAS-Mobile-Release-qat.world.apk"));
+    assert.ok(systemSrc.includes("/downloads/UAS-Mobile-Release-trading-ye.apk"));
 
     const customersSrc = fs.readFileSync(path.join(REPO_ROOT, "src/components/tabs/CustomersTab.tsx"), "utf8");
     assert.ok(customersSrc.includes("TenantClientPortalAdminPanel"));

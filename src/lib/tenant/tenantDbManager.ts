@@ -37,15 +37,16 @@ interface CachedTenantClientEntry {
 const tenantPrismaCache = new Map<string, CachedTenantClientEntry>();
 const readyTenantDbUrls = new Set<string>();
 const pendingTenantInitializations = new Map<string, Promise<PrismaClient>>();
+let lastIdleSweepAtMs = 0;
 
 export function getMaxCachedTenantClients(): number {
-  const parsed = Number(process.env.UAS_TENANT_PRISMA_MAX_CLIENTS || 64);
-  return Number.isFinite(parsed) && parsed >= 2 ? Math.floor(parsed) : 64;
+  const parsed = Number(process.env.UAS_TENANT_PRISMA_MAX_CLIENTS || 12);
+  return Number.isFinite(parsed) && parsed >= 2 ? Math.floor(parsed) : 12;
 }
 
 export function getTenantPrismaIdleTtlMs(): number {
-  const parsed = Number(process.env.UAS_TENANT_PRISMA_IDLE_MS || 10 * 60 * 1000);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 10 * 60 * 1000;
+  const parsed = Number(process.env.UAS_TENANT_PRISMA_IDLE_MS || 3 * 60 * 1000);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 3 * 60 * 1000;
 }
 
 export function getTenantPrismaCacheStats(): {
@@ -205,7 +206,7 @@ export function applyPgBouncerParams(
     rawUrl.includes("pgbouncer=true");
   const connLimit =
     options?.connectionLimit ??
-    Number(process.env.UAS_PRISMA_CONNECTION_LIMIT || (usePgBouncer ? 3 : 5));
+    Number(process.env.UAS_PRISMA_CONNECTION_LIMIT || 2);
   const poolBase = process.env.UAS_PGBOUNCER_URL?.trim() || rawUrl;
 
   try {
@@ -215,6 +216,12 @@ export function applyPgBouncerParams(
     }
     if (!url.searchParams.has("connection_limit") && Number.isFinite(connLimit) && connLimit > 0) {
       url.searchParams.set("connection_limit", String(Math.floor(connLimit)));
+    }
+    if (!url.searchParams.has("pool_timeout")) {
+      url.searchParams.set("pool_timeout", "20");
+    }
+    if (!url.searchParams.has("connect_timeout")) {
+      url.searchParams.set("connect_timeout", "10");
     }
     return url.toString();
   } catch {
@@ -485,6 +492,8 @@ export async function clonePostgresEnumTypes(
   client: QueryableClient,
   schemaName: string
 ): Promise<string[]> {
+  if (isSqliteRuntime()) return [];
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName)) return [];
   const enumRows = await client.$queryRawUnsafe<
     Array<{
       type_name: string;
@@ -561,6 +570,8 @@ export async function remapPostgresEnumColumns(
   schemaName: string,
   enumNames: Set<string>
 ): Promise<number> {
+  if (isSqliteRuntime()) return 0;
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName)) return 0;
   if (enumNames.size === 0) return 0;
 
   let columnsToRemap: Array<{
@@ -635,6 +646,177 @@ export async function remapPostgresEnumColumns(
   }
 
   return remappedCount;
+}
+
+/**
+ * Ensures all sequences from `public` exist inside the tenant PostgreSQL schema,
+ * rewrites `nextval(...)` column defaults to the tenant schema sequence, and synchronizes `setval`.
+ */
+export async function syncPostgresTenantSequences(
+  client: QueryableClient,
+  schemaName: string
+): Promise<number> {
+  if (isSqliteRuntime()) return 0;
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName) || schemaName === "public") return 0;
+
+  let syncedCount = 0;
+  try {
+    const pubSeqs = await client.$queryRawUnsafe<Array<{ sequence_name: string }>>(
+      `SELECT sequence_name FROM information_schema.sequences WHERE sequence_schema = 'public';`
+    );
+    for (const seq of pubSeqs || []) {
+      const seqName = seq.sequence_name;
+      if (!seqName || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(seqName)) continue;
+      await client.$executeRawUnsafe(
+        `CREATE SEQUENCE IF NOT EXISTS "${schemaName}"."${seqName}";`
+      );
+      syncedCount++;
+    }
+
+    const nextvalCols = await client.$queryRawUnsafe<
+      Array<{
+        table_name: string;
+        column_name: string;
+        column_default: string | null;
+      }>
+    >(
+      `
+      SELECT table_name, column_name, column_default
+      FROM information_schema.columns
+      WHERE table_schema = $1
+        AND column_default LIKE '%nextval(%';
+      `,
+      schemaName
+    );
+
+    for (const col of nextvalCols || []) {
+      const def = String(col.column_default || "");
+      const m = def.match(/nextval\('(?:"?[a-zA-Z0-9_]+"?\.)?"?([a-zA-Z0-9_]+)"?'::regclass\)/i);
+      const seqName = m?.[1];
+      if (
+        !seqName ||
+        !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(seqName) ||
+        !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(col.table_name) ||
+        !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(col.column_name)
+      ) {
+        continue;
+      }
+      await client.$executeRawUnsafe(
+        `CREATE SEQUENCE IF NOT EXISTS "${schemaName}"."${seqName}";`
+      );
+      if (!def.includes(`"${schemaName}".`)) {
+        await client.$executeRawUnsafe(
+          `ALTER TABLE "${schemaName}"."${col.table_name}" ALTER COLUMN "${col.column_name}" SET DEFAULT nextval('"${schemaName}"."${seqName}"'::regclass);`
+        );
+      }
+      await client.$queryRawUnsafe(
+        `SELECT setval(
+          '"${schemaName}"."${seqName}"',
+          GREATEST(COALESCE((SELECT MAX("${col.column_name}")::bigint FROM "${schemaName}"."${col.table_name}"), 0), 1),
+          COALESCE((SELECT MAX("${col.column_name}")::bigint FROM "${schemaName}"."${col.table_name}"), 0) > 0
+        );`
+      );
+      syncedCount++;
+    }
+  } catch (seqErr) {
+    console.warn(`[TenantDbManager] Notice syncing sequences for ${schemaName}:`, seqErr);
+  }
+  return syncedCount;
+}
+
+/**
+ * Automatically adds any columns present on matching `public` tables that are missing
+ * in the tenant PostgreSQL schema (idempotent schema drift self-repair).
+ */
+export async function syncPostgresMissingColumnsFromPublic(
+  client: QueryableClient,
+  schemaName: string
+): Promise<number> {
+  if (isSqliteRuntime()) return 0;
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName) || schemaName === "public") return 0;
+
+  let added = 0;
+  try {
+    const missingCols = await client.$queryRawUnsafe<
+      Array<{
+        table_name: string;
+        column_name: string;
+        formatted_type: string;
+        type_schema: string;
+        type_name: string;
+        not_null: boolean;
+        default_expr: string | null;
+      }>
+    >(
+      `
+      SELECT
+        c.relname AS table_name,
+        a.attname AS column_name,
+        pg_catalog.format_type(a.atttypid, a.atttypmod) AS formatted_type,
+        tn.nspname AS type_schema,
+        t.typname AS type_name,
+        a.attnotnull AS not_null,
+        pg_get_expr(d.adbin, d.adrelid) AS default_expr
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
+      JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+      JOIN pg_type t ON t.oid = a.atttypid
+      JOIN pg_namespace tn ON tn.oid = t.typnamespace
+      LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
+      WHERE c.relkind = 'r'
+        AND c.relname NOT LIKE '_prisma_%'
+        AND EXISTS (
+          SELECT 1 FROM pg_tables pt WHERE pt.schemaname = $1 AND pt.tablename = c.relname
+        )
+        AND NOT EXISTS (
+          SELECT 1
+          FROM information_schema.columns ic
+          WHERE ic.table_schema = $1 AND ic.table_name = c.relname AND ic.column_name = a.attname
+        )
+      ORDER BY c.relname, a.attnum;
+      `,
+      schemaName
+    );
+
+    for (const col of missingCols || []) {
+      if (
+        !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(col.table_name) ||
+        !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(col.column_name)
+      ) {
+        continue;
+      }
+      const isPublicEnumOrCustom = col.type_schema === "public" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(col.type_name);
+      const colType = isPublicEnumOrCustom
+        ? `"${schemaName}"."${col.type_name}"`
+        : col.formatted_type;
+      let defaultExpr = col.default_expr ? String(col.default_expr) : "";
+      if (defaultExpr) {
+        defaultExpr = defaultExpr.replace(
+          /::(?:"?public"?\.)?"?([a-zA-Z_][a-zA-Z0-9_]*)"?/g,
+          (match, typeIdent) =>
+            isPublicEnumOrCustom && typeIdent === col.type_name
+              ? `::"${schemaName}"."${col.type_name}"`
+              : match
+        );
+      }
+      const defaultClause = defaultExpr ? ` DEFAULT ${defaultExpr}` : "";
+      const nullClause = col.not_null && defaultClause ? " NOT NULL" : "";
+      try {
+        await client.$executeRawUnsafe(
+          `ALTER TABLE "${schemaName}"."${col.table_name}" ADD COLUMN IF NOT EXISTS "${col.column_name}" ${colType}${defaultClause}${nullClause};`
+        );
+        added++;
+      } catch (colErr) {
+        console.warn(
+          `[TenantDbManager] Notice adding missing column ${schemaName}.${col.table_name}.${col.column_name}:`,
+          colErr
+        );
+      }
+    }
+  } catch (err) {
+    console.warn(`[TenantDbManager] Notice syncing missing columns for ${schemaName}:`, err);
+  }
+  return added;
 }
 
 async function executePostgresFallbackDdl(
@@ -740,11 +922,13 @@ async function executePostgresFallbackDdl(
   };
 }
 
-async function ensurePostgresInventoryAndMediaColumns(
+export async function ensurePostgresInventoryAndMediaColumns(
   client: QueryableClient,
   schemaName: string
 ): Promise<void> {
+  if (isSqliteRuntime()) return;
   if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName)) return;
+  const lotIdxName = `InventoryLot_itemId_warehouseId_expiresAt_${schemaName}_idx`.slice(0, 63);
   const statements = [
     `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "orderedTotalQty" NUMERIC(65,30);`,
     `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "receivedTotalQty" NUMERIC(65,30);`,
@@ -767,7 +951,7 @@ async function ensurePostgresInventoryAndMediaColumns(
     `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "zoneLocation" TEXT;`,
     `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "zoneBin" TEXT;`,
     `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "shipmentRef" TEXT;`,
-    `CREATE INDEX IF NOT EXISTS "InventoryLot_itemId_warehouseId_expiresAt_idx" ON "${schemaName}"."InventoryLot"("itemId", "warehouseId", "expiresAt");`,
+    `CREATE INDEX IF NOT EXISTS "${lotIdxName}" ON "${schemaName}"."InventoryLot"("itemId", "warehouseId", "expiresAt");`,
     `ALTER TABLE "${schemaName}"."InventoryItem" ADD COLUMN IF NOT EXISTS "imageUrl" TEXT;`,
     `ALTER TABLE "${schemaName}"."InventoryItem" ADD COLUMN IF NOT EXISTS "whZone" TEXT;`,
     `ALTER TABLE "${schemaName}"."InventoryItem" ADD COLUMN IF NOT EXISTS "zoneLocation" TEXT;`,
@@ -802,6 +986,7 @@ async function ensurePostgresPhase9Tables(
   schemaName: string,
   tenantSlug = "default"
 ): Promise<void> {
+  if (isSqliteRuntime()) return;
   if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName)) return;
   const statements = buildPostgresPortalDdlStatements(schemaName, tenantSlug);
   for (const stmt of statements) {
@@ -823,6 +1008,15 @@ export async function provisionPostgresTenantSchema(
   client: QueryableClient,
   schemaName: string
 ): Promise<PostgresProvisioningResult> {
+  if (isSqliteRuntime()) {
+    return {
+      tablesProvisioned: [],
+      enumsProvisioned: [],
+      columnsRemapped: 0,
+      fksProvisioned: 0,
+      clonedFromPublic: false,
+    };
+  }
   if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName)) {
     throw new Error(`Invalid PostgreSQL tenant schema identifier: "${schemaName}"`);
   }
@@ -904,8 +1098,23 @@ export async function provisionPostgresTenantSchema(
       console.warn(`[TenantDbManager] Notice remapping enum columns for ${schemaName}:`, colErr);
     }
 
-    // 6. Replicate foreign keys
+    // 5b. Sync any missing columns added to public migrations & tenant-local sequences
+    await syncPostgresMissingColumnsFromPublic(client, schemaName);
+    await syncPostgresTenantSequences(client, schemaName);
+
+    // 6. Replicate foreign keys silently & idempotently
     try {
+      const existingFkRows = await client.$queryRawUnsafe<Array<{ conname: string }>>(
+        `
+        SELECT c.conname
+        FROM pg_constraint c
+        JOIN pg_namespace n ON n.oid = c.connamespace
+        WHERE n.nspname = $1 AND c.contype = 'f';
+        `,
+        schemaName
+      );
+      const existingFkNames = new Set((existingFkRows || []).map((r) => r.conname));
+
       const fkRows = await client.$queryRawUnsafe<
         Array<{
           constraint_name: string;
@@ -925,18 +1134,25 @@ export async function provisionPostgresTenantSchema(
 
       if (Array.isArray(fkRows)) {
         for (const fk of fkRows) {
+          const safeConstraintName = `${fk.constraint_name}_${schemaName}`.slice(0, 63);
+          if (existingFkNames.has(safeConstraintName)) continue;
           try {
             const rewrittenDef = fk.def.replace(
               /REFERENCES\s+(?:"?public"?\.)?"?([a-zA-Z0-9_]+)"?/i,
               `REFERENCES "${schemaName}"."$1"`
             );
-            const safeConstraintName = `${fk.constraint_name}_${schemaName}`.slice(0, 63);
-            await client.$executeRawUnsafe(
-              `ALTER TABLE "${schemaName}"."${fk.table_name}" ADD CONSTRAINT "${safeConstraintName}" ${rewrittenDef};`
-            );
+            const escapedStmt = `ALTER TABLE "${schemaName}"."${fk.table_name}" ADD CONSTRAINT "${safeConstraintName}" ${rewrittenDef};`;
+            await client.$executeRawUnsafe(`
+              DO $$
+              BEGIN
+                ${escapedStmt}
+              EXCEPTION
+                WHEN duplicate_object THEN NULL;
+              END $$;
+            `);
             fksProvisioned++;
           } catch {
-            // Foreign key may already exist or fail non-fatally
+            // Foreign key may fail non-fatally if target constraint differs
           }
         }
       }
@@ -1350,7 +1566,7 @@ async function ensurePostgresDatabaseExists(
     throw new Error(`Invalid PostgreSQL database identifier: "${dbName}"`);
   }
   const adminClient = new PrismaClient({
-    datasources: { db: { url: baseDbUrl } },
+    datasources: { db: { url: applyPgBouncerParams(baseDbUrl, { connectionLimit: 1 }) } },
     log: ["error"],
   });
   try {
@@ -1400,9 +1616,14 @@ export async function getTenantPrisma(
     const existing = tenantPrismaCache.get(tenantId);
     if (existing && existing.dbUrl === tenantDbUrl && readyTenantDbUrls.has(tenantDbUrl)) {
       // LRU touch: update timestamp and move to end of Map
-      existing.lastUsedAt = Date.now();
+      const now = Date.now();
+      existing.lastUsedAt = now;
       tenantPrismaCache.delete(tenantId);
       tenantPrismaCache.set(tenantId, existing);
+      if (now - lastIdleSweepAtMs > 30_000) {
+        lastIdleSweepAtMs = now;
+        void evictTenantPrismaCacheIfNeeded(tenantId);
+      }
       return existing.client;
     }
     if (existing && existing.dbUrl !== tenantDbUrl) {

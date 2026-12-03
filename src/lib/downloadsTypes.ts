@@ -43,8 +43,8 @@ export const FALLBACK_DOWNLOAD_PACKAGES: DownloadPackageInfo[] = [
   {
     id: "android-apk",
     platform: "android",
-    fileName: "UAS-Mobile-Release-qat.world.apk",
-    downloadUrl: "/downloads/UAS-Mobile-Release-qat.world.apk",
+    fileName: "UAS-Mobile-Release-trading-ye.apk",
+    downloadUrl: "/downloads/UAS-Mobile-Release-trading-ye.apk",
     mirrorFileName: "UAS-Accounting.apk",
     mirrorDownloadUrl: "/downloads/UAS-Accounting.apk",
     titleAr: "تطبيق أندرويد الميداني (Android APK)",

@@ -15,22 +15,36 @@ test("formatDownloadBytes formats installer sizes cleanly", () => {
 });
 
 test("getPublicDownloadsInventory inspects present and missing artifacts safely", () => {
-  const realDir = path.resolve(__dirname, "..", "public", "downloads");
-  const live = getPublicDownloadsInventory(realDir);
-  assert.equal(live.ok, true);
-  assert.equal(live.packages.length, 2);
+  const pkgDir = fs.mkdtempSync(path.join(os.tmpdir(), "uas-real-dl-"));
+  try {
+    fs.writeFileSync(
+      path.join(pkgDir, "version.json"),
+      JSON.stringify({
+        version: "1.0.0",
+        updatedAt: "2026-12-03T00:00:00.000Z",
+      })
+    );
+    fs.writeFileSync(path.join(pkgDir, "UAS-Mobile-Release-trading-ye.apk"), Buffer.alloc(1_500_000));
+    fs.writeFileSync(path.join(pkgDir, "UAS-Setup-Win64.exe"), Buffer.alloc(12_000_000));
 
-  const apk = live.packages.find((p) => p.platform === "android");
-  const exe = live.packages.find((p) => p.platform === "windows");
-  assert.ok(apk && apk.exists);
-  assert.equal(apk.downloadUrl, "/downloads/UAS-Mobile-Release-qat.world.apk");
-  assert.equal(apk.mimeType, "application/vnd.android.package-archive");
-  assert.ok(apk.sizeBytes > 1000000);
+    const live = getPublicDownloadsInventory(pkgDir);
+    assert.equal(live.ok, true);
+    assert.equal(live.packages.length, 2);
 
-  assert.ok(exe && exe.exists);
-  assert.equal(exe.downloadUrl, "/downloads/UAS-Setup-Win64.exe");
-  assert.equal(exe.mimeType, "application/vnd.microsoft.portable-executable");
-  assert.ok(exe.sizeBytes > 10000000);
+    const apk = live.packages.find((p) => p.platform === "android");
+    const exe = live.packages.find((p) => p.platform === "windows");
+    assert.ok(apk && apk.exists);
+    assert.equal(apk.downloadUrl, "/downloads/UAS-Mobile-Release-trading-ye.apk");
+    assert.equal(apk.mimeType, "application/vnd.android.package-archive");
+    assert.ok(apk.sizeBytes > 1000000);
+
+    assert.ok(exe && exe.exists);
+    assert.equal(exe.downloadUrl, "/downloads/UAS-Setup-Win64.exe");
+    assert.equal(exe.mimeType, "application/vnd.microsoft.portable-executable");
+    assert.ok(exe.sizeBytes > 10000000);
+  } finally {
+    fs.rmSync(pkgDir, { recursive: true, force: true });
+  }
 
   // Missing directory gracefully returns pending availability without crashing
   const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), "uas-empty-dl-"));
@@ -49,11 +63,11 @@ test("LandingPage and LoginView expose public /downloads links without admin lea
   const landing = fs.readFileSync(path.join(repoRoot, "src/components/LandingPage.tsx"), "utf8");
   // Landing keeps only the two top download buttons (no duplicate downloads section).
   assert.ok(!landing.includes('data-testid="public-downloads-section"'));
-  assert.ok(landing.includes("/downloads/UAS-Mobile-Release-qat.world.apk"));
+  assert.ok(landing.includes("/downloads/UAS-Mobile-Release-trading-ye.apk"));
   assert.ok(landing.includes("/downloads/UAS-Setup-Win64.exe"));
   assert.ok(!landing.includes("superadmin") && !landing.includes("control-panel"));
 
   const login = fs.readFileSync(path.join(repoRoot, "src/components/LoginView.tsx"), "utf8");
-  assert.ok(login.includes("/downloads/UAS-Mobile-Release-qat.world.apk"));
+  assert.ok(login.includes("/downloads/UAS-Mobile-Release-trading-ye.apk"));
   assert.ok(login.includes("/downloads/UAS-Setup-Win64.exe"));
 });

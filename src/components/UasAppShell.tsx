@@ -46,6 +46,8 @@ import {
   fetchBootstrapState,
   getApiBaseUrl,
   getStoredRuntimeMode,
+  getStoredSessionToken,
+  getStoredTenantId,
   installGlobalApiFetchInterceptor,
   isNativeAndroid,
   resolveApiBaseUrl,
@@ -113,7 +115,7 @@ import type {
   VoucherModalPayload,
 } from "@/types/uas";
 
-const shellNoopSubscribe = () => () => {};
+const shellNoopSubscribe = () => () => { };
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -326,12 +328,27 @@ export function UasAppShell() {
     if (typeof window !== "undefined" && !isClientApp) {
       const hostSlug = extractSubdomainSlugFromHost(window.location.host);
       let querySlug = "";
+      let hasExplicitSlugParam = false;
       try {
-        querySlug = (new URLSearchParams(window.location.search).get("slug") || "").trim().toLowerCase();
+        const sp = new URLSearchParams(window.location.search);
+        hasExplicitSlugParam = sp.has("slug");
+        querySlug = (sp.get("slug") || "").trim().toLowerCase();
       } catch {
         querySlug = "";
       }
-      setStoredTenantId(hostSlug || (querySlug && querySlug !== "default" ? querySlug : "default"));
+      if (hostSlug) {
+        setStoredTenantId(hostSlug);
+      } else if (hasExplicitSlugParam) {
+        setStoredTenantId(querySlug && querySlug !== "default" ? querySlug : "default");
+      } else {
+        const existingTenantId = getStoredTenantId();
+        const hasActiveSessionOrLicense = Boolean(
+          getStoredSessionToken() || window.localStorage.getItem("uas_license_data_v1")
+        );
+        if (!hasActiveSessionOrLicense || !existingTenantId || existingTenantId === "default") {
+          setStoredTenantId("default");
+        }
+      }
     }
     void Promise.resolve().then(() => checkLicensingStatus());
     let active = true;

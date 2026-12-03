@@ -1,19 +1,25 @@
 import { PrismaClient } from "@prisma/client";
 import { getTenantContext } from "./tenant/tenantContext";
+import { applyPgBouncerParams } from "./tenant/tenantDbManager";
 
 const globalForPrisma = globalThis as unknown as {
   defaultPrisma: PrismaClient | undefined;
 };
 
-export const defaultPrisma =
-  globalForPrisma.defaultPrisma ??
-  new PrismaClient({
+function createCappedDefaultPrisma(): PrismaClient {
+  const rawUrl = (process.env.DATABASE_URL || "").trim().replace(/^["']|["']$/g, "");
+  const isPg =
+    rawUrl.toLowerCase().startsWith("postgresql://") ||
+    rawUrl.toLowerCase().startsWith("postgres://");
+  return new PrismaClient({
+    ...(isPg ? { datasources: { db: { url: applyPgBouncerParams(rawUrl, { connectionLimit: 3 }) } } } : {}),
     log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
   });
-
-if (process.env.NODE_ENV !== "production") {
-  globalForPrisma.defaultPrisma = defaultPrisma;
 }
+
+export const defaultPrisma = globalForPrisma.defaultPrisma ?? createCappedDefaultPrisma();
+
+globalForPrisma.defaultPrisma = defaultPrisma;
 
 /**
  * Dynamic multi-tenant PrismaClient proxy.
@@ -22,7 +28,7 @@ if (process.env.NODE_ENV !== "production") {
  * When executed outside tenant context, transparently delegates to `defaultPrisma`.
  */
 export const prisma = new Proxy({} as PrismaClient, {
-  get(_target, prop, _receiver) {
+  get(_target, prop) {
     const tenantContext = getTenantContext();
     const activeClient = tenantContext?.prisma ?? defaultPrisma;
     const value = Reflect.get(activeClient, prop, activeClient);

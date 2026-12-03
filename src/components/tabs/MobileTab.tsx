@@ -216,8 +216,8 @@ export function MobileTab({
             </p>
             <div className="space-y-2 pt-1">
               <a
-                href={apkMeta?.downloadUrl || "/downloads/UAS-Mobile-Release-qat.world.apk"}
-                download={apkMeta?.fileName || "UAS-Mobile-Release-qat.world.apk"}
+                href={apkMeta?.downloadUrl || "/downloads/UAS-Mobile-Release-trading-ye.apk"}
+                download={apkMeta?.fileName || "UAS-Mobile-Release-trading-ye.apk"}
                 className="w-full py-2.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs inline-flex items-center justify-center gap-2 transition shadow-sm"
               >
                 <Download className="w-4 h-4 shrink-0" />

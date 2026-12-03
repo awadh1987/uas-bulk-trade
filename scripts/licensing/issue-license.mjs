@@ -184,7 +184,7 @@ function loadExistingSlugsFromRegistry() {
         }
       }
     }
-  } catch {}
+  } catch { }
   return { slugs, regPath };
 }
 
@@ -534,7 +534,7 @@ async function provisionIsolatedPostgresDb({
       runPsql(basePgUrl, `CREATE SCHEMA IF NOT EXISTS "${schemaName}";`);
       return {
         mode: "SCHEMA",
-        postgresDb: baseDbName,
+        postgresDb: null,
         schemaOrDb: schemaName,
         tenantPgDbName: baseDbName,
         tenantPgUrl: basePgUrl,
@@ -588,7 +588,7 @@ async function provisionIsolatedPostgresDb({
   });
   runPsql(tenantPgUrl, seedSql);
   return {
-    mode: "DATABASE",
+    mode: "DEDICATED_DB",
     postgresDb: tenantPgDbName,
     schemaOrDb: tenantPgDbName,
     tenantPgDbName,
@@ -967,7 +967,7 @@ if (!hwidInput) {
           cpuId = parts[1].trim();
           machineGuid = parts[2].trim();
         }
-      } catch {}
+      } catch { }
     }
 
     const fallback = `${os.hostname()}::${os.arch()}::${os.platform()}`;
@@ -1081,13 +1081,13 @@ const payload = {
 const sortedPayload = {
   ...(provisionCreds
     ? {
-        admin_credentials: {
-          email: provisionCreds.admin_credentials.email,
-          password: provisionCreds.admin_credentials.password,
-          tenant_url: provisionCreds.admin_credentials.tenant_url,
-          username: provisionCreds.admin_credentials.username,
-        },
-      }
+      admin_credentials: {
+        email: provisionCreds.admin_credentials.email,
+        password: provisionCreds.admin_credentials.password,
+        tenant_url: provisionCreds.admin_credentials.tenant_url,
+        username: provisionCreds.admin_credentials.username,
+      },
+    }
     : {}),
   allowed_modes: [...payload.allowed_modes].sort(),
   company_name: payload.company_name.trim(),
@@ -1132,18 +1132,18 @@ fs.writeFileSync(outPath, JSON.stringify(signedLicense, null, 2), "utf8");
 const activationToken = `UASKEY-${Buffer.from(JSON.stringify(signedLicense)).toString("base64")}`;
 const keyFileContents = provisionCreds
   ? [
-      activationToken,
-      "",
-      "-------------------------------------------------------",
-      `Company Name    : ${companyName}`,
-      `Workspace URL   : ${tenantUrl}`,
-      `License ID      : ${licenseId}`,
-      `Admin Email     : ${provisionCreds.adminEmail}`,
-      `Admin Username  : ${provisionCreds.adminUsername}`,
-      `Admin Password  : ${provisionCreds.adminPassword}`,
-      "-------------------------------------------------------",
-      "",
-    ].join("\n")
+    activationToken,
+    "",
+    "-------------------------------------------------------",
+    `Company Name    : ${companyName}`,
+    `Workspace URL   : ${tenantUrl}`,
+    `License ID      : ${licenseId}`,
+    `Admin Email     : ${provisionCreds.adminEmail}`,
+    `Admin Username  : ${provisionCreds.adminUsername}`,
+    `Admin Password  : ${provisionCreds.adminPassword}`,
+    "-------------------------------------------------------",
+    "",
+  ].join("\n")
   : `${activationToken}\n`;
 
 const keyPath = outPath.replace(/\.[^./\\]+$/, "") + ".uaskey.txt";
@@ -1233,6 +1233,7 @@ if (shouldProvision && provisionCreds) {
       t?.tenantId === tenantSlug ||
       t?.tenantId === normUnderscoreId
   );
+  const resolvedMode = pgResult?.mode || "SCHEMA";
   const meta = {
     tenantId: tenantSlug,
     slug: tenantSlug,
@@ -1242,10 +1243,12 @@ if (shouldProvision && provisionCreds) {
     tenantUrl,
     licenseId,
     plan: licensePlan,
-    postgresDb: pgResult?.postgresDb || tenantPgDbName,
+    ...(resolvedMode === "DEDICATED_DB" ? { postgresDb: pgResult?.postgresDb || tenantPgDbName } : {}),
     sqliteDbPath: sqliteResult.relPath,
-    schemaOrDb: pgResult?.schemaOrDb || tenantPgDbName,
-    isolationMode: pgResult?.mode || "DATABASE",
+    schemaOrDb:
+      pgResult?.schemaOrDb ||
+      (resolvedMode === "DEDICATED_DB" ? tenantPgDbName : `tenant_${normUnderscoreId}`),
+    isolationMode: resolvedMode,
     allowedModes: payload.allowed_modes,
     maxSeats: maxUsers,
     status: "ACTIVE",

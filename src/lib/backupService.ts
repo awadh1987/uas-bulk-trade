@@ -782,11 +782,12 @@ export function resolvePostgresPgToolConnection(tenantId?: string): PostgresTool
   const url = new URL(rawUrl);
   const meta = getTenantMetadata(activeTenant) || findTenantBySlug(activeTenant);
   const urlDbName = url.pathname.replace(/^\//, "") || "trading_ye_prod";
+  const hasDedicatedDb = meta?.isolationMode !== "SCHEMA" && Boolean(meta?.postgresDb);
   const database =
-    activeTenant === "default" ? urlDbName : meta?.postgresDb || urlDbName;
+    activeTenant === "default" ? urlDbName : hasDedicatedDb ? meta!.postgresDb! : urlDbName;
   const schema =
     url.searchParams.get("schema") ||
-    (meta?.postgresDb || activeTenant === "default" ? "public" : resolveTenantSchemaName(activeTenant));
+    (hasDedicatedDb || activeTenant === "default" ? "public" : resolveTenantSchemaName(activeTenant));
 
   return {
     host: url.hostname || "127.0.0.1",

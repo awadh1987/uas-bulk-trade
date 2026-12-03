@@ -31,8 +31,9 @@ import { resolveEffectiveTab } from "../src/lib/erpNavigation";
 
 const root = process.cwd();
 const read = (rel: string) => fs.readFileSync(path.join(root, rel), "utf8");
-const PROTECTED = ["default", "aljabri", "alameri", "yasser-albukli", "uas-ye"];
-const TEST_TENANT_RE = /^(checkout|xintai|test-.*|demo-.*|sample-.*|ext-corp-.*|al[-_]jabri[-_]test.*|p3h-.*|phase\d.*)$/i;
+const PROTECTED = ["default"];
+const TEST_TENANT_RE =
+  /^(checkout|xintai|test-.*|demo-.*|sample-.*|ext-corp-.*|al[-_]jabri[-_]test.*|p3h-.*|phase\d.*|mon[-_]test.*|p1[-_]bulk.*|sync[-_]gov[-_]test.*)$/i;
 
 describe("Phase 23 — test tenant cleanup", () => {
   it("tenants_registry.json files contain only protected tenants (no checkout/xintai/synthetic)", () => {
@@ -116,7 +117,7 @@ describe("Phase 23 — landing page cleanup", () => {
   const landing = read("src/components/LandingPage.tsx");
   it("keeps only the two top download buttons and removes duplicate download blocks", () => {
     assert.equal((landing.match(/href="\/downloads\/UAS-Setup-Win64\.exe"/g) || []).length, 1);
-    assert.equal((landing.match(/href="\/downloads\/UAS-Mobile-Release-qat\.world\.apk"/g) || []).length, 1);
+    assert.equal((landing.match(/href="\/downloads\/UAS-Mobile-Release-trading-ye\.apk"/g) || []).length, 1);
     assert.ok(!landing.includes("public-downloads-section"));
     assert.ok(!landing.includes('href="#downloads-center"'));
   });
