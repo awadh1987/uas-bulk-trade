@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { normalizeRole } from "@/lib/permissions";
@@ -11,13 +12,32 @@ export function isLoopbackRequest(req: NextRequest): boolean {
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
 }
 
+/** Deterministic placeholder HWID for cloud web browsers so switching origins/browsers never burns seats. */
+export function buildWebSeatHwid(licenseId: string, userEmail: string): string {
+  const key = `${String(licenseId ?? "").trim().toUpperCase()}:${String(userEmail ?? "").trim().toLowerCase()}`;
+  return `WEB-${crypto.createHash("sha256").update(key).digest("hex").slice(0, 28).toUpperCase()}`;
+}
+
 /**
  * Device identity used for a seat:
  *   - Windows desktop app talking to its own local server → this machine's hardware HWID
- *   - any other client (LAN browser, Android app) → persistent client-generated device id
+ *   - Remote web browser session → deterministic per-(licenseId, userEmail) WEB-* seat id
+ *   - Native Android APK / desktop remote client → persistent client-generated device id
  */
-export function resolveSeatHwid(req: NextRequest, platform: string, deviceId: unknown): string | null {
+export function resolveSeatHwid(
+  req: NextRequest,
+  platform: string,
+  deviceId: unknown,
+  opts?: { clientType?: unknown; licenseId?: string; userEmail?: string }
+): string | null {
   if (platform === "windows" && isLoopbackRequest(req)) return getMachineHwid();
+  if (
+    String(opts?.clientType ?? "").trim().toLowerCase() === "web" &&
+    opts?.licenseId &&
+    opts?.userEmail?.trim()
+  ) {
+    return buildWebSeatHwid(opts.licenseId, opts.userEmail);
+  }
   const id = typeof deviceId === "string" ? deviceId.trim() : "";
   return id.length >= 8 ? id : null;
 }

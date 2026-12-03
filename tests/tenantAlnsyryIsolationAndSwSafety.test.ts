@@ -47,7 +47,9 @@ import { resolvePublicTenantFromRequest } from "../src/lib/publicTenantResolver"
 import { GET as bootstrapGET } from "../src/app/api/bootstrap/route";
 import { GET as devicesGET, POST as devicesPOST } from "../src/app/api/devices/route";
 import { GET as syncPullGET } from "../src/app/api/sync/pull/route";
-import { GET as seatsGET } from "../src/app/api/licensing/seats/route";
+import { GET as seatsGET, POST as seatsPOST } from "../src/app/api/licensing/seats/route";
+import { POST as verifyKeyPOST } from "../src/app/api/licensing/verify-key/route";
+import { bindSeat, MemorySeatStore } from "../src/lib/licensing/seatService";
 import { GET as publicTenantGET } from "../src/app/api/public/tenant/route";
 
 const TEST_TAG = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
@@ -98,6 +100,8 @@ describe("Tenant Isolation, Schema Parity (alnsyry + future), SW Response Safety
   let tokenFuture = "";
   let simUserId = "";
   let futureUserId = "";
+  let simUaskey = "";
+  const simCompanyName = "وكالة النصيري للتجارة العامة (اختبار)";
 
   before(async () => {
     PREV_DATA_DIR = process.env.UAS_DATA_DIR;
@@ -159,6 +163,9 @@ describe("Tenant Isolation, Schema Parity (alnsyry + future), SW Response Safety
           .toString("base64");
         const signed: UasSignedLicense = { ...licPayload, signature: sig };
         saveInstalledLicense(signed, tenantId);
+        if (tenantId === TENANT_ALNSYRY_SIM) {
+          simUaskey = `UASKEY-${Buffer.from(JSON.stringify(signed), "utf8").toString("base64")}`;
+        }
 
         const admin = await prisma.user.create({
           data: {
@@ -187,7 +194,7 @@ describe("Tenant Isolation, Schema Parity (alnsyry + future), SW Response Safety
     const simSetup = await setupSchemaTenant(
       TENANT_ALNSYRY_SIM,
       SLUG_ALNSYRY_SIM,
-      "وكالة النصيري للتجارة العامة (اختبار)",
+      simCompanyName,
       `UAS-SIM-${TEST_TAG}`
     );
     tokenSim = simSetup.token;
@@ -244,10 +251,13 @@ describe("Tenant Isolation, Schema Parity (alnsyry + future), SW Response Safety
 
   it("1. ensures public/sw.js never passes undefined to respondWith on offline/unreachable or non-GET/cross-origin fetches", async () => {
     const swCode = fs.readFileSync(path.join(process.cwd(), "public", "sw.js"), "utf8");
-    assert.ok(swCode.includes("uas-pwa-cache-v8"));
+    assert.ok(swCode.includes("uas-pwa-cache-v9"));
 
     type ListenerFn = (event: unknown) => void;
     const listeners: Record<string, ListenerFn> = {};
+    let mockFetchImpl: () => Promise<Response> = async () => {
+      throw new TypeError("Failed to fetch");
+    };
 
     const sandbox = {
       self: {
@@ -263,15 +273,14 @@ describe("Tenant Isolation, Schema Parity (alnsyry + future), SW Response Safety
           addAll: async () => {},
           put: async () => {},
         }),
-        keys: async () => ["uas-pwa-cache-v7", "uas-pwa-cache-v8"],
+        keys: async () => ["uas-pwa-cache-v8", "uas-pwa-cache-v9"],
         delete: async () => true,
         match: async () => undefined,
       },
-      fetch: async () => {
-        throw new TypeError("Failed to fetch");
-      },
+      fetch: async () => mockFetchImpl(),
       Response,
       URL,
+      atob: globalThis.atob,
     };
 
     vm.runInNewContext(swCode, sandbox);
@@ -323,6 +332,22 @@ describe("Tenant Isolation, Schema Parity (alnsyry + future), SW Response Safety
         `${reqOpts.url} must resolve to Response, got ${String(res)}`
       );
       assert.ok(res.status >= 500);
+    }
+
+    // Favicon requests must NEVER resolve to 5xx even when offline or upstream returns 500
+    for (const mode of ["offline", "upstream-500"] as const) {
+      mockFetchImpl =
+        mode === "offline"
+          ? async () => {
+              throw new TypeError("Failed to fetch");
+            }
+          : async () => new Response("error", { status: 500 });
+      const favPromise = await dispatchFetch({ url: "https://trading-ye.online/favicon-32x32.png" });
+      assert.ok(favPromise !== null);
+      const favRes = await favPromise;
+      assert.ok(favRes instanceof Response);
+      assert.equal(favRes.status, 200);
+      assert.equal(favRes.headers.get("content-type"), "image/png");
     }
   });
 
@@ -671,5 +696,139 @@ describe("Tenant Isolation, Schema Parity (alnsyry + future), SW Response Safety
         assert.ok(ep.legalNameAr.includes("معزولة"));
       });
     }
+  });
+
+  it("5. serves /favicon-32x32.png directly in proxy and prevents spurious /api/licensing/seats 409 conflicts", async () => {
+    const favFile = path.join(process.cwd(), "public", "favicon-32x32.png");
+    assert.ok(fs.existsSync(favFile));
+    const favStat = fs.statSync(favFile);
+    assert.ok(favStat.size > 0);
+
+    const favProxyRes = proxy(
+      new NextRequest("https://alnsyry.trading-ye.online/favicon-32x32.png", {
+        headers: { host: "alnsyry.trading-ye.online" },
+      })
+    );
+    assert.equal(favProxyRes.status, 200);
+    assert.equal(favProxyRes.headers.get("content-type"), "image/png");
+    assert.equal(Number(favProxyRes.headers.get("content-length")), favStat.size);
+    const etag = favProxyRes.headers.get("etag");
+    assert.ok(etag);
+
+    const fav304Res = proxy(
+      new NextRequest("https://alnsyry.trading-ye.online/favicon-32x32.png", {
+        headers: { host: "alnsyry.trading-ye.online", "if-none-match": etag },
+      })
+    );
+    assert.equal(fav304Res.status, 304);
+
+    // Web logins across different browser origins/ids must never trigger 409 or clobber hardware seats
+    const ownerEmail = `iso_owner_${SLUG_ALNSYRY_SIM}@trading-ye.online`;
+    const webLogin1 = await seatsPOST(
+      makeReq(SLUG_ALNSYRY_SIM, "/api/licensing/seats", "POST", {
+        staffToken: tokenSim,
+        body: {
+          userEmail: ownerEmail,
+          platform: "windows",
+          clientType: "web",
+          deviceId: "BROWSER_ORIGIN_A_12345678",
+        },
+      })
+    );
+    assert.equal(webLogin1.status, 200);
+    const webJson1 = await webLogin1.json();
+    assert.equal(webJson1.success, true);
+    assert.ok(String(webJson1.binding?.hwid || "").startsWith("WEB-"));
+
+    // Upgrade web placeholder with a real hardware device HWID -> REBOUND 200
+    const hwBind = await seatsPOST(
+      makeReq(SLUG_ALNSYRY_SIM, "/api/licensing/seats", "POST", {
+        staffToken: tokenSim,
+        body: {
+          userEmail: ownerEmail,
+          platform: "windows",
+          clientType: "native",
+          deviceId: "REALWINHWID0001",
+          deviceName: "Office-PC",
+        },
+      })
+    );
+    assert.equal(hwBind.status, 200);
+    const hwJson = await hwBind.json();
+    assert.equal(hwJson.seat_status, "REBOUND");
+    assert.equal(hwJson.binding?.hwid, "REALWINHWID0001");
+
+    // Subsequent web login on another browser must succeed (200) and preserve REALWINHWID0001
+    const webLogin2 = await seatsPOST(
+      makeReq(SLUG_ALNSYRY_SIM, "/api/licensing/seats", "POST", {
+        staffToken: tokenSim,
+        body: {
+          userEmail: ownerEmail,
+          platform: "windows",
+          clientType: "web",
+          deviceId: "BROWSER_ORIGIN_B_98765432",
+        },
+      })
+    );
+    assert.equal(webLogin2.status, 200);
+    const webJson2 = await webLogin2.json();
+    assert.equal(webJson2.seat_status, "REFRESHED");
+    assert.equal(webJson2.binding?.hwid, "REALWINHWID0001");
+
+    // Multi-device per_user_devices (> 1) vs single-device (= 1)
+    const memStore = new MemorySeatStore();
+    const multiPolicy = { maxUsers: 7, perUserDevices: { windows: 3, android: 3 } };
+    for (const hwid of ["HW-11111111", "HW-22222222", "HW-33333333"]) {
+      const okBind = await bindSeat(memStore, multiPolicy, {
+        licenseId: "UAS-MULTI-1",
+        userEmail: "user@test.local",
+        platform: "windows",
+        hwid,
+      });
+      assert.equal(okBind.ok, true);
+    }
+    const fourthBlocked = await bindSeat(memStore, multiPolicy, {
+      licenseId: "UAS-MULTI-1",
+      userEmail: "user@test.local",
+      platform: "windows",
+      hwid: "HW-44444444",
+    });
+    assert.equal(fourthBlocked.ok, false);
+    if (!fourthBlocked.ok) {
+      assert.equal(fourthBlocked.code, "DEVICE_LIMIT_REACHED");
+    }
+
+    // verify-key must route tenant seat bindings into the tenant's own LicenseDeviceBinding table (never default)
+    assert.ok(simUaskey.startsWith("UASKEY-"));
+    const verifyRes = await verifyKeyPOST(
+      new NextRequest("https://trading-ye.online/api/licensing/verify-key", {
+        method: "POST",
+        headers: { host: "trading-ye.online", "content-type": "application/json" },
+        body: JSON.stringify({
+          key: simUaskey,
+          company_name: simCompanyName,
+          user_email: ownerEmail,
+          platform: "android",
+          hwid: "ANDROID-TENANT-HWID-001",
+          device_name: "Pixel Test",
+        }),
+      })
+    );
+    assert.equal(verifyRes.status, 200);
+    const verifyJson = await verifyRes.json();
+    assert.equal(verifyJson.success, true);
+    assert.equal(verifyJson.tenant_slug, SLUG_ALNSYRY_SIM);
+
+    const leakedInDefault = await defaultPrisma.licenseDeviceBinding.count({
+      where: { licenseId: `UAS-SIM-${TEST_TAG}` },
+    });
+    assert.equal(leakedInDefault, 0);
+
+    await runWithTenant(TENANT_ALNSYRY_SIM, async () => {
+      const rows = await prisma.licenseDeviceBinding.findMany({
+        where: { licenseId: `UAS-SIM-${TEST_TAG}`, userEmail: ownerEmail },
+      });
+      assert.ok(rows.some((r) => r.platform === "android" && r.hwid === "ANDROID-TENANT-HWID-001"));
+    });
   });
 });

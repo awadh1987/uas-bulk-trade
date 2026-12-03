@@ -1163,7 +1163,7 @@ export function LicenseActivationModal({
                           >
                             <Laptop className="w-3 h-3" />
                             <span>
-                              Windows: {u.windows ? `1/${perUserWin} (${u.windows.hwid.slice(0, 8)})` : `0/${perUserWin}`}
+                              Windows: {u.windows ? `${u.windows.hwid.split(",").filter(Boolean).length}/${perUserWin} (${u.windows.hwid.slice(0, 8)})` : `0/${perUserWin}`}
                             </span>
                           </span>
 
@@ -1175,7 +1175,7 @@ export function LicenseActivationModal({
                           >
                             <Smartphone className="w-3 h-3" />
                             <span>
-                              Android: {u.android ? `1/${perUserAndroid} (${u.android.hwid.slice(0, 8)})` : `0/${perUserAndroid}`}
+                              Android: {u.android ? `${u.android.hwid.split(",").filter(Boolean).length}/${perUserAndroid} (${u.android.hwid.slice(0, 8)})` : `0/${perUserAndroid}`}
                             </span>
                           </span>
                         </div>

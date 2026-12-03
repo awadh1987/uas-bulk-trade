@@ -1328,6 +1328,10 @@ export function UasAppShell() {
     }
     // Bind or refresh this user's device seat (7 users × [1 Windows + 1 Android])
     if (u.email) {
+      const onNativeAndroid = isNativeAndroid();
+      const hostname = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
+      const onLocalDesktop = hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
+      const clientType = !onNativeAndroid && !onLocalDesktop ? "web" : "native";
       fetch("/api/licensing/seats", {
         method: "POST",
         headers: {
@@ -1338,6 +1342,7 @@ export function UasAppShell() {
         body: JSON.stringify({
           userEmail: u.email,
           platform: detectClientPlatform(),
+          clientType,
           deviceId: getClientDeviceHwid(),
         }),
       })

@@ -115,6 +115,23 @@ export function normalizeSeatHwid(hwid: string): string {
   return String(hwid ?? "").trim().toUpperCase();
 }
 
+export function parseBoundHwids(raw: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const part of String(raw ?? "").split(",")) {
+    const clean = normalizeSeatHwid(part);
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+export function isWebPlaceholderHwid(hwid: string): boolean {
+  return normalizeSeatHwid(hwid).startsWith("WEB-");
+}
+
 export function seatPolicyFromLicense(license: {
   max_users?: number;
   per_user_devices?: Partial<PerUserDevices>;
@@ -174,8 +191,9 @@ export function computeSeatUsage(licenseId: string, rows: SeatBindingRecord[], p
       byUser.set(r.userEmail, u);
     }
     u[r.platform] = toSlot(r);
-    if (r.platform === "windows") windowsBound++;
-    else androidBound++;
+    const boundCount = Math.max(1, parseBoundHwids(r.hwid).length);
+    if (r.platform === "windows") windowsBound += boundCount;
+    else androidBound += boundCount;
   }
   const users = [...byUser.values()].sort((a, b) => a.userEmail.localeCompare(b.userEmail));
   return {
@@ -235,9 +253,10 @@ async function bindSeatCore(
   const userRows = rows.filter((r) => r.userEmail === userEmail);
   const sameSlot = userRows.find((r) => r.platform === platform);
   const userIsActive = userRows.some((r) => r.active);
+  const boundHwids = sameSlot && sameSlot.active ? parseBoundHwids(sameSlot.hwid) : [];
 
-  // 1) Same (user, platform, hwid) already active → refresh and succeed.
-  if (sameSlot && sameSlot.active && sameSlot.hwid === hwid) {
+  // 1) Exact (user, platform, hwid) already active → refresh and succeed.
+  if (sameSlot && sameSlot.active && boundHwids.includes(hwid)) {
     const updated = await store.upsert({
       ...sameSlot,
       deviceName: req.deviceName?.trim() || sameSlot.deviceName,
@@ -246,8 +265,48 @@ async function bindSeatCore(
     return { ok: true, status: "REFRESHED", binding: updated, usage: await getSeatUsage(store, licenseId, policy) };
   }
 
-  // 2) The user already holds an ACTIVE device on this platform with a different HWID → device limit.
-  if (sameSlot && sameSlot.active && sameSlot.hwid !== hwid) {
+  // 2) Web browser placeholder on an already-active slot → refresh without overwriting hardware HWID.
+  if (sameSlot && sameSlot.active && isWebPlaceholderHwid(hwid)) {
+    const updated = await store.upsert({
+      ...sameSlot,
+      deviceName: sameSlot.deviceName || req.deviceName?.trim() || "Web Browser",
+      lastSeenAt: now,
+    });
+    return { ok: true, status: "REFRESHED", binding: updated, usage: await getSeatUsage(store, licenseId, policy) };
+  }
+
+  // 3) Real hardware device upgrading a web-only placeholder slot → replace placeholder cleanly.
+  if (
+    sameSlot &&
+    sameSlot.active &&
+    !isWebPlaceholderHwid(hwid) &&
+    boundHwids.length > 0 &&
+    boundHwids.every(isWebPlaceholderHwid)
+  ) {
+    const updated = await store.upsert({
+      ...sameSlot,
+      hwid,
+      deviceName: req.deviceName?.trim() || sameSlot.deviceName,
+      activatedAt: now,
+      lastSeenAt: now,
+    });
+    return { ok: true, status: "REBOUND", binding: updated, usage: await getSeatUsage(store, licenseId, policy) };
+  }
+
+  // 4) Multi-device per-user allowance (when per_user_devices[platform] > 1) → bind additional hardware HWID.
+  const hardwareHwids = boundHwids.filter((x) => !isWebPlaceholderHwid(x));
+  if (sameSlot && sameSlot.active && hardwareHwids.length < limit) {
+    const updated = await store.upsert({
+      ...sameSlot,
+      hwid: [...hardwareHwids, hwid].join(","),
+      deviceName: req.deviceName?.trim() || sameSlot.deviceName,
+      lastSeenAt: now,
+    });
+    return { ok: true, status: "CREATED", binding: updated, usage: await getSeatUsage(store, licenseId, policy) };
+  }
+
+  // 5) The user already holds the maximum ACTIVE hardware device(s) on this platform → device limit.
+  if (sameSlot && sameSlot.active) {
     return {
       ok: false,
       code: "DEVICE_LIMIT_REACHED",
@@ -256,7 +315,7 @@ async function bindSeatCore(
     };
   }
 
-  // 3) A brand-new active user must fit under max_users.
+  // 6) A brand-new active user must fit under max_users.
   if (!userIsActive && usage.usedUsers >= policy.maxUsers) {
     return {
       ok: false,

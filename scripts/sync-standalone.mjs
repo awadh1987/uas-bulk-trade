@@ -60,4 +60,31 @@ if (fs.existsSync(pubDownloads)) {
   }
 }
 
+// Verify critical static root icons exist cleanly in standalone/public
+for (const iconName of [
+  "favicon-32x32.png",
+  "favicon-16x16.png",
+  "favicon.ico",
+  "apple-touch-icon.png",
+  "uas-logo.png",
+]) {
+  const srcIcon = path.join(rootDir, "public", iconName);
+  const dstIcon = path.join(standaloneDir, "public", iconName);
+  if (!fs.existsSync(srcIcon)) {
+    console.warn(`[sync-standalone] Missing source public icon: ${iconName}`);
+    continue;
+  }
+  const srcStat = fs.statSync(srcIcon);
+  if (srcStat.size <= 0) {
+    console.error(`[sync-standalone] Invalid empty source icon: ${iconName}`);
+    process.exit(1);
+  }
+  fs.mkdirSync(path.dirname(dstIcon), { recursive: true });
+  if (!fs.existsSync(dstIcon) || fs.statSync(dstIcon).size !== srcStat.size) {
+    fs.copyFileSync(srcIcon, dstIcon);
+  }
+  fs.chmodSync(dstIcon, 0o644);
+  console.log(`[sync-standalone] Verified icon asset: ${iconName} (${srcStat.size} bytes)`);
+}
+
 console.log("[sync-standalone] Standalone sync completed successfully.");

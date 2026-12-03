@@ -1,7 +1,63 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 import { buildCorsHeaders } from "@/lib/cors";
 import { AUTH_COOKIE_NAMES, SESSION_COOKIE_NAME } from "@/lib/authSession";
+
+type StaticIconEntry = {
+  body: Uint8Array;
+  contentType: string;
+  etag: string;
+};
+
+const STATIC_ROOT_ICON_SPECS: ReadonlyArray<{ route: string; file: string; contentType: string }> = [
+  { route: "/favicon-32x32.png", file: "favicon-32x32.png", contentType: "image/png" },
+  { route: "/favicon-16x16.png", file: "favicon-16x16.png", contentType: "image/png" },
+  { route: "/favicon.ico", file: "favicon.ico", contentType: "image/x-icon" },
+  { route: "/apple-touch-icon.png", file: "apple-touch-icon.png", contentType: "image/png" },
+];
+
+const staticIconCache = new Map<string, StaticIconEntry>();
+
+function loadStaticRootIcon(route: string): StaticIconEntry | null {
+  const cached = staticIconCache.get(route);
+  if (cached) return cached;
+
+  const spec = STATIC_ROOT_ICON_SPECS.find((item) => item.route === route);
+  if (!spec) return null;
+
+  const candidateDirs = [
+    path.join(/*turbopackIgnore: true*/ process.cwd(), "public"),
+    path.join(/*turbopackIgnore: true*/ process.cwd(), "..", "..", "public"),
+  ];
+  for (const dir of candidateDirs) {
+    try {
+      const fullPath = path.join(/*turbopackIgnore: true*/ dir, spec.file);
+      if (fs.existsSync(/*turbopackIgnore: true*/ fullPath)) {
+        const buf = fs.readFileSync(/*turbopackIgnore: true*/ fullPath);
+        if (buf.byteLength > 0) {
+          const etag = `"${crypto.createHash("sha1").update(buf).digest("hex")}"`;
+          const entry: StaticIconEntry = {
+            body: new Uint8Array(buf),
+            contentType: spec.contentType,
+            etag,
+          };
+          staticIconCache.set(route, entry);
+          return entry;
+        }
+      }
+    } catch {
+      // Try next candidate directory
+    }
+  }
+  return null;
+}
+
+for (const spec of STATIC_ROOT_ICON_SPECS) {
+  loadStaticRootIcon(spec.route);
+}
 
 function isApexCloudHost(rawHost: string | null): boolean {
   const clean = (rawHost || "").split(",")[0].trim().toLowerCase().split(":")[0];
@@ -32,7 +88,29 @@ function readUnverifiedSessionTenantFromCookie(cookieValue?: string | null): str
 }
 
 export function proxy(request: NextRequest) {
-  const isApiRoute = request.nextUrl.pathname.startsWith("/api/");
+  const pathname = request.nextUrl.pathname;
+  if (request.method === "GET" || request.method === "HEAD") {
+    const iconEntry = loadStaticRootIcon(pathname);
+    if (iconEntry) {
+      const cacheHeaders = {
+        ETag: iconEntry.etag,
+        "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400",
+      };
+      if (request.headers.get("if-none-match") === iconEntry.etag) {
+        return new NextResponse(null, { status: 304, headers: cacheHeaders });
+      }
+      return new NextResponse(request.method === "HEAD" ? null : Buffer.from(iconEntry.body), {
+        status: 200,
+        headers: {
+          "Content-Type": iconEntry.contentType,
+          "Content-Length": String(iconEntry.body.byteLength),
+          ...cacheHeaders,
+        },
+      });
+    }
+  }
+
+  const isApiRoute = pathname.startsWith("/api/");
   const corsHeaders = isApiRoute ? buildCorsHeaders(request.headers.get("origin")) : {};
   const forwardedHost = request.headers.get("x-forwarded-host");
   const hostHeader = request.headers.get("host");
@@ -102,6 +180,10 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
+    "/favicon-32x32.png",
+    "/favicon-16x16.png",
+    "/favicon.ico",
+    "/apple-touch-icon.png",
     "/api/:path*",
     "/",
     "/portal",

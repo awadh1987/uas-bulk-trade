@@ -86,7 +86,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, seat_managed: false, license });
     }
 
-    const platform = normalizePlatform(String(body.platform ?? "windows"));
+    const rawPlatform = String(body.platform ?? "windows").trim().toLowerCase();
+    const clientType =
+      rawPlatform === "web" || String(body.clientType ?? "").trim().toLowerCase() === "web"
+        ? "web"
+        : "native";
+    const platform = rawPlatform === "web" ? "windows" : normalizePlatform(rawPlatform);
     if (!platform) {
       return NextResponse.json(
         { success: false, code: "INVALID_REQUEST", error: "منصة غير صالحة / Invalid platform (windows | android)." },
@@ -94,7 +99,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       );
     }
 
-    const hwid = resolveSeatHwid(req, platform, body.deviceId);
+    const userEmail = typeof body.userEmail === "string" ? body.userEmail : "";
+    const hwid = resolveSeatHwid(req, platform, body.deviceId, {
+      clientType,
+      licenseId: license.license_id,
+      userEmail,
+    });
     if (!hwid) {
       return NextResponse.json(
         { success: false, code: "INVALID_REQUEST", error: "معرّف الجهاز مطلوب / deviceId is required." },
@@ -105,7 +115,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const result = await enforceActivationPolicy(
       {
         license,
-        userEmail: typeof body.userEmail === "string" ? body.userEmail : "",
+        userEmail,
         platform,
         hwid,
         deviceName: typeof body.deviceName === "string" ? body.deviceName : undefined,

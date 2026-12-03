@@ -1,8 +1,12 @@
-const CACHE_NAME = "uas-pwa-cache-v8";
+const CACHE_NAME = "uas-pwa-cache-v9";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",
   "/offline.html",
+  "/favicon-32x32.png",
+  "/favicon-16x16.png",
+  "/favicon.ico",
+  "/apple-touch-icon.png",
   "/uas-logo.png",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
@@ -10,6 +14,31 @@ const PRECACHE_URLS = [
   "/icons/apple-touch-icon.png",
   "/icons/icon.svg",
 ];
+
+// 1x1 transparent PNG fallback so favicon requests never fail with 5xx
+const TRANSPARENT_PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+function inlineTransparentPngFallback() {
+  const binary = atob(TRANSPARENT_PNG_BASE64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Response(bytes, {
+    status: 200,
+    headers: {
+      "Content-Type": "image/png",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+function isFaviconAssetPath(pathname) {
+  return /^\/(?:favicon(?:-\d+x\d+)?\.(?:png|ico)|apple-touch-icon(?:-\d+x\d+)?\.png|icons\/.+)$/i.test(
+    pathname
+  );
+}
 
 function offlineJsonFallback(status = 503) {
   return new Response(
@@ -179,23 +208,36 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Other static assets (icons, manifest): stale-while-revalidate, always resolving to Response
+  // Other static assets (icons, manifest): stale-while-revalidate, never surfacing 5xx on favicons/icons
   event.respondWith(
     (async () => {
       const cached = await safeCacheMatch(request);
+      const isFavicon = isFaviconAssetPath(url.pathname);
       const networkPromise = (async () => {
         try {
           const response = await fetch(request);
           if (response instanceof Response) {
             if (response.ok) {
               void safeCachePut(request, response);
+              return response;
             }
-            return response;
+            if (response.status === 304 || response.status < 500) {
+              return response;
+            }
           }
         } catch {
-          // Ignore network failure
+          // Ignore network failure and resolve from cache/fallback
         }
-        return cached || offlineAssetFallback();
+        if (cached) return cached;
+        if (isFavicon) {
+          return (
+            (await safeCacheMatch("/favicon-32x32.png")) ||
+            (await safeCacheMatch("/icons/icon-192.png")) ||
+            (await safeCacheMatch("/uas-logo.png")) ||
+            inlineTransparentPngFallback()
+          );
+        }
+        return offlineAssetFallback();
       })();
 
       if (cached instanceof Response) {
