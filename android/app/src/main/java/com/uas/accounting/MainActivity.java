@@ -57,7 +57,7 @@ public class MainActivity extends BridgeActivity {
 
     private void createNotificationChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationManager manager = getSystemService(NotificationManager.class);
+            NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager == null) return;
 
             NotificationChannel approvals = new NotificationChannel(
@@ -290,12 +290,13 @@ public class MainActivity extends BridgeActivity {
         return 0;
     }
 
+    @SuppressWarnings("null")
     public static class UasNativeJsBridge {
         private final MainActivity activity;
         private final WebView webView;
 
         public UasNativeJsBridge(MainActivity activity, WebView webView) {
-            this.activity = activity;
+            this.activity = java.util.Objects.requireNonNull(activity, "activity");
             this.webView = webView;
         }
 

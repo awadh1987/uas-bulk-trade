@@ -12,6 +12,7 @@
     "android"
   ],
   "java.configuration.updateBuildConfiguration": "automatic",
+  "java.compile.nullAnalysis.mode": "disabled",
   "java.import.exclusions": [
     "**/node_modules/**",
     "**/.metadata/**",
@@ -34,6 +35,5 @@
     "**/out/**": true,
     "**/release/**": true,
     "**/node_modules/**": true
-  },
-  "java.compile.nullAnalysis.mode": "automatic"
+  }
 }
