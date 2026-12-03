@@ -290,7 +290,6 @@ public class MainActivity extends BridgeActivity {
         return 0;
     }
 
-    @SuppressWarnings("null")
     public static class UasNativeJsBridge {
         private final MainActivity activity;
         private final WebView webView;
