@@ -277,7 +277,11 @@ describe("Tenant Isolation, Schema Parity (alnsyry + future), SW Response Safety
     vm.runInNewContext(swCode, sandbox);
     assert.equal(typeof listeners.fetch, "function");
 
-    const dispatchFetch = async (opts: { url: string; method?: string; mode?: string }) => {
+    const dispatchFetch = async (opts: {
+      url: string;
+      method?: string;
+      mode?: string;
+    }): Promise<Promise<unknown> | null> => {
       let respondPromise: Promise<unknown> | null = null;
       listeners.fetch({
         request: {
@@ -289,7 +293,7 @@ describe("Tenant Isolation, Schema Parity (alnsyry + future), SW Response Safety
           respondPromise = Promise.resolve(p);
         },
       });
-      return respondPromise;
+      return respondPromise as Promise<unknown> | null;
     };
 
     // Bypassed routes must NOT call event.respondWith
@@ -314,8 +318,11 @@ describe("Tenant Isolation, Schema Parity (alnsyry + future), SW Response Safety
       const p = await dispatchFetch(reqOpts);
       assert.ok(p !== null, `${reqOpts.url} should be intercepted`);
       const res = await p;
-      assert.ok(res instanceof Response, `${reqOpts.url} must resolve to Response, got ${String(res)}`);
-      assert.ok((res as Response).status >= 500);
+      assert.ok(
+        typeof res === "object" && res !== null && res instanceof Response,
+        `${reqOpts.url} must resolve to Response, got ${String(res)}`
+      );
+      assert.ok(res.status >= 500);
     }
   });
 

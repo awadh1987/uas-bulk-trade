@@ -1029,7 +1029,7 @@ describe("Phase 21 & 22 — Unlimited Scale (1,000+ Tenants × 1,000+ Clients) &
         userRole: "ADMIN",
       },
     });
-    const clientCatalog = await catalogBoardLib.listPublishedClientCatalogBoard(defaultPrisma);
+    const clientCatalog = await catalogBoardLib.listPublishedClientCatalogBoard();
     const pubRice = clientCatalog.items.find((x) => x.sku === "COM-RICE-01");
     assert.ok(pubRice);
     assert.equal(pubRice.producerCompany, "شركة السندباد الغذائية");

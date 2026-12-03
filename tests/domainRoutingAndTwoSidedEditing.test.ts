@@ -112,7 +112,7 @@ describe("Domain Routing Audit, Two-Sided Order Editing & Tenant Landing Portal 
 
     for (const slug of [TENANT_HYPHEN, TENANT_OTHER]) {
       const dbFile = resolveTenantDbFilePath(slug);
-      if (fs.existsSync(dbFile)) fs.unlinkSync(dbFile);
+      if (dbFile && fs.existsSync(dbFile)) fs.unlinkSync(dbFile);
       ensureTenantRegistered(slug, `Workspace ${slug}`, { slug });
       seedTenantLicense(slug);
 
@@ -234,8 +234,10 @@ describe("Domain Routing Audit, Two-Sided Order Editing & Tenant Landing Portal 
     for (const slug of [TENANT_HYPHEN, TENANT_OTHER]) {
       const dbFile = resolveTenantDbFilePath(slug);
       unregisterTenant(slug);
-      for (const suffix of ["", "-shm", "-wal", "-journal"]) {
-        if (fs.existsSync(dbFile + suffix)) fs.unlinkSync(dbFile + suffix);
+      if (dbFile) {
+        for (const suffix of ["", "-shm", "-wal", "-journal"]) {
+          if (fs.existsSync(dbFile + suffix)) fs.unlinkSync(dbFile + suffix);
+        }
       }
       const licPath = resolveTenantLicensePath(slug);
       const licDir = path.dirname(licPath);

@@ -131,7 +131,7 @@ describe("Phase 9 — External Client Portal, Requests, Accounting Handover & Wh
 
     for (const slug of [TENANT_A, TENANT_B]) {
       const dbFile = resolveTenantDbFilePath(slug);
-      if (fs.existsSync(dbFile)) fs.unlinkSync(dbFile);
+      if (dbFile && fs.existsSync(dbFile)) fs.unlinkSync(dbFile);
       ensureTenantRegistered(slug, `Workspace ${slug}`, { slug });
       seedTenantLicense(slug);
 
@@ -173,7 +173,7 @@ describe("Phase 9 — External Client Portal, Requests, Accounting Handover & Wh
         });
         if (slug === TENANT_A) {
           projectIdA = prj.id;
-          treasuryIdA = trs.id;
+          treasuryIdA = trs.treasury.id;
           staffTokenA = issueSessionToken({
             userId: adminUser.id,
             userRole: "SUPER_ADMIN",
@@ -191,8 +191,10 @@ describe("Phase 9 — External Client Portal, Requests, Accounting Handover & Wh
     for (const slug of [TENANT_A, TENANT_B]) {
       unregisterTenant(slug);
       const dbFile = resolveTenantDbFilePath(slug);
-      for (const suffix of ["", "-shm", "-wal", "-journal"]) {
-        if (fs.existsSync(dbFile + suffix)) fs.unlinkSync(dbFile + suffix);
+      if (dbFile) {
+        for (const suffix of ["", "-shm", "-wal", "-journal"]) {
+          if (fs.existsSync(dbFile + suffix)) fs.unlinkSync(dbFile + suffix);
+        }
       }
       const licPath = resolveTenantLicensePath(slug);
       const licDir = path.dirname(licPath);
@@ -763,7 +765,7 @@ describe("Phase 9 — External Client Portal, Requests, Accounting Handover & Wh
       assert.equal(capRes.choices?.length, 2);
 
       // 5. Native permission denial returns clean status
-      (globalThis.window as { Capacitor: { Plugins: { Contacts: Record<string, unknown> } } }).Capacitor.Plugins.Contacts = {
+      (globalThis.window as unknown as { Capacitor: { Plugins: { Contacts: Record<string, unknown> } } }).Capacitor.Plugins.Contacts = {
         checkPermissions: async () => ({ contacts: "denied" }),
         requestPermissions: async () => ({ contacts: "denied" }),
         pickContact: async () => ({ contact: null }),

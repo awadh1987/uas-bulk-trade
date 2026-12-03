@@ -3,19 +3,19 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { NextRequest } from "next/server";
-import { issueSessionToken } from "@/lib/authSession";
-import { getSidebarSectionsForSector } from "@/lib/erpNavigation";
+import { issueSessionToken } from "../src/lib/authSession";
+import { getSidebarSectionsForSector } from "../src/lib/erpNavigation";
 import {
   isPlatformOwnerIdentity,
   normalizeLicenseHwidInput,
   parseAllowedModesInput,
-} from "@/lib/licensing/platformOwnerAuth";
-import { hasLicensePrivateKey, signLicensePayload } from "@/lib/licensing/licenseSigner";
-import { resolveLicenseDataDirectory, verifyLicenseSignature } from "@/lib/licensing/verifier";
-import { getRegistryFilePath } from "@/lib/tenant";
-import { defaultPrisma } from "@/lib/prisma";
-import { ensureSqliteDatabaseReady, isSqliteRuntime } from "@/lib/sqliteBootstrap";
-import { GET as superadminGet, POST as superadminPost } from "@/app/api/superadmin/licenses/route";
+} from "../src/lib/licensing/platformOwnerAuth";
+import { hasLicensePrivateKey, signLicensePayload } from "../src/lib/licensing/licenseSigner";
+import { resolveLicenseDataDirectory, verifyLicenseSignature } from "../src/lib/licensing/verifier";
+import { getRegistryFilePath } from "../src/lib/tenant";
+import { defaultPrisma } from "../src/lib/prisma";
+import { ensureSqliteDatabaseReady, isSqliteRuntime } from "../src/lib/sqliteBootstrap";
+import { GET as superadminGet, POST as superadminPost } from "../src/app/api/superadmin/licenses/route";
 
 const REPO_ROOT = path.resolve(__dirname, "..");
 
