@@ -17,6 +17,7 @@ export interface DownloadPackageInfo {
   exists: boolean;
   sizeBytes: number;
   sizeFormatted: string;
+  sha256?: string | null;
   updatedAt: string | null;
 }
 
@@ -57,6 +58,7 @@ export const FALLBACK_DOWNLOAD_PACKAGES: DownloadPackageInfo[] = [
     exists: true,
     sizeBytes: 0,
     sizeFormatted: "—",
+    sha256: null,
     updatedAt: null,
   },
   {
@@ -76,6 +78,7 @@ export const FALLBACK_DOWNLOAD_PACKAGES: DownloadPackageInfo[] = [
     exists: true,
     sizeBytes: 0,
     sizeFormatted: "—",
+    sha256: null,
     updatedAt: null,
   },
 ];

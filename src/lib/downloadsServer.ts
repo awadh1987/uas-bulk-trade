@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -7,10 +8,45 @@ import {
   type PublicDownloadsResponse,
 } from "./downloadsTypes";
 
+interface VersionPackageEntry {
+  fileName?: string;
+  sizeBytes?: number;
+  sha256?: string;
+  version?: string;
+}
+
 interface VersionManifest {
   version?: string;
+  versionCode?: number;
+  appName?: string;
+  domain?: string;
   updatedAt?: string;
   fileName?: string;
+  packages?: Record<string, VersionPackageEntry | undefined>;
+}
+
+const sha256Cache = new Map<string, string>();
+
+function computeCachedFileSha256(filePath: string, stat: fs.Stats): string {
+  const key = `${filePath}:${stat.size}:${stat.mtimeMs}`;
+  const hit = sha256Cache.get(key);
+  if (hit) return hit;
+
+  const hash = crypto.createHash("sha256");
+  const fd = fs.openSync(/*turbopackIgnore: true*/ filePath, "r");
+  const buf = Buffer.allocUnsafe(65536);
+  try {
+    let bytesRead = 0;
+    while ((bytesRead = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
+      hash.update(buf.subarray(0, bytesRead));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  const digest = hash.digest("hex");
+  if (sha256Cache.size > 32) sha256Cache.clear();
+  sha256Cache.set(key, digest);
+  return digest;
 }
 
 function resolveDownloadsDir(): string {
@@ -71,6 +107,7 @@ export function getPublicDownloadsInventory(
         exists: false,
         sizeBytes: 0,
         sizeFormatted: "—",
+        sha256: null,
         updatedAt: null,
       };
     }
@@ -84,16 +121,31 @@ export function getPublicDownloadsInventory(
     const mirrorExists =
       Boolean(mirrorPath) && fs.existsSync(/*turbopackIgnore: true*/ mirrorPath);
 
+    const manifestPkg = manifest.packages?.[pkg.platform];
+    const manifestSha =
+      manifestPkg &&
+      typeof manifestPkg.sha256 === "string" &&
+      /^[a-f0-9]{64}$/i.test(manifestPkg.sha256) &&
+      (!manifestPkg.fileName || manifestPkg.fileName === resolvedFileName) &&
+      typeof manifestPkg.sizeBytes === "number" &&
+      manifestPkg.sizeBytes === stat.size
+        ? manifestPkg.sha256.toLowerCase()
+        : null;
+
+    const sha256 =
+      stat.size > 0 ? manifestSha || computeCachedFileSha256(chosenPath, stat) : null;
+
     return {
       ...pkg,
       fileName: resolvedFileName,
       downloadUrl: resolvedUrl,
       mirrorFileName: mirrorExists ? pkg.mirrorFileName : undefined,
       mirrorDownloadUrl: mirrorExists ? pkg.mirrorDownloadUrl : undefined,
-      version,
+      version: String(manifestPkg?.version || version),
       exists: stat.size > 0,
       sizeBytes: stat.size,
       sizeFormatted: formatDownloadBytes(stat.size),
+      sha256,
       updatedAt: updatedIso,
     };
   });

@@ -37,11 +37,13 @@ test("getPublicDownloadsInventory inspects present and missing artifacts safely"
     assert.equal(apk.downloadUrl, "/downloads/UAS-Mobile-Release-trading-ye.apk");
     assert.equal(apk.mimeType, "application/vnd.android.package-archive");
     assert.ok(apk.sizeBytes > 1000000);
+    assert.match(apk.sha256 || "", /^[a-f0-9]{64}$/);
 
     assert.ok(exe && exe.exists);
     assert.equal(exe.downloadUrl, "/downloads/UAS-Setup-Win64.exe");
     assert.equal(exe.mimeType, "application/vnd.microsoft.portable-executable");
     assert.ok(exe.sizeBytes > 10000000);
+    assert.match(exe.sha256 || "", /^[a-f0-9]{64}$/);
   } finally {
     fs.rmSync(pkgDir, { recursive: true, force: true });
   }
@@ -52,7 +54,9 @@ test("getPublicDownloadsInventory inspects present and missing artifacts safely"
     const empty = getPublicDownloadsInventory(emptyDir);
     assert.equal(empty.ok, true);
     assert.equal(empty.packages[0].exists, false);
+    assert.equal(empty.packages[0].sha256, null);
     assert.equal(empty.packages[1].exists, false);
+    assert.equal(empty.packages[1].sha256, null);
   } finally {
     fs.rmSync(emptyDir, { recursive: true, force: true });
   }

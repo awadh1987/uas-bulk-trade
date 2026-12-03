@@ -824,14 +824,14 @@ const quickStartMd = `# دليل البدء والتشغيل التجاري لم
 
 - **الجهاز المستقل (Local Standalone):** شغل **\`UAS Accounting System\`** (أو \`UAS.exe --local\`) ← يعمل على \`http://127.0.0.1:3000\`.
 - **خادم الشبكة المكتبية (Office LAN Server):** شغل **\`UAS Office LAN Server\`** (أو \`UAS.exe --lan\`) ← يتيح الاتصال من جميع أجهزة الموظفين والهواتف الميدانية عبر \`http://<LAN-IP>:3000\`.
-- **السحابي (Cloud):** اتصل مباشرة بـ \`https://qat.world\` أو نطاق شركتك المخصص.
+- **السحابي (Cloud):** اتصل مباشرة بـ \`https://trading-ye.online\` أو نطاق شركتك المخصص.
 
 ---
 
 ## ثالثاً: تفعيل الترخيص المشفر (Ed25519 Activation)
 
 1. عند فتح النظام، انسخ **رمز طلب الترخيص (Machine Request Code)**: \`REQ-XXXX-XXXX-XXXX-XXXX\`.
-2. ارفع ملف **\`license.uas\`** مباشرة (تفعيل 100% دون إنترنت) أو أدخل المفتاح التسلسلي (يتحقق عبر \`https://qat.world\`).
+2. ارفع ملف **\`license.uas\`** مباشرة (تفعيل 100% دون إنترنت) أو أدخل المفتاح التسلسلي (يتحقق عبر \`https://trading-ye.online\`).
 
 ---
 

@@ -7,7 +7,7 @@
 #define MyAppName "UAS Accounting System"
 #define MyAppVersion "1.0.0"
 #define MyAppPublisher "UAS ERP Enterprise"
-#define MyAppURL "https://qat.world"
+#define MyAppURL "https://trading-ye.online"
 #define MyAppExeName "UAS.exe"
 
 [Setup]

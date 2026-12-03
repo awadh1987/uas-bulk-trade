@@ -2,7 +2,29 @@
   "version": "1.0.0",
   "versionCode": 1,
   "appName": "UAS Enterprise ERP",
+  "domain": "trading-ye.online",
   "fileName": "UAS-Mobile-Release-trading-ye.apk",
   "downloadUrl": "/downloads/UAS-Mobile-Release-trading-ye.apk",
-  "updatedAt": "2026-12-02T00:00:00.000Z"
+  "sizeBytes": 5913330,
+  "sizeFormatted": "5.64 MB",
+  "sha256": "7788ba1fde4f57e7d33cf4d002a0fccc0baa2879e1097131005c74b7319b747e",
+  "updatedAt": "2026-12-03T04:22:52.405Z",
+  "packages": {
+    "android": {
+      "fileName": "UAS-Mobile-Release-trading-ye.apk",
+      "downloadUrl": "/downloads/UAS-Mobile-Release-trading-ye.apk",
+      "version": "1.0.0",
+      "sizeBytes": 5913330,
+      "sizeFormatted": "5.64 MB",
+      "sha256": "7788ba1fde4f57e7d33cf4d002a0fccc0baa2879e1097131005c74b7319b747e"
+    },
+    "windows": {
+      "fileName": "UAS-Setup-Win64.exe",
+      "downloadUrl": "/downloads/UAS-Setup-Win64.exe",
+      "version": "1.0.0",
+      "sizeBytes": 56650614,
+      "sizeFormatted": "54.0 MB",
+      "sha256": "ea13fcc053101e051924e165fa52273e1bd6083b6e7fd2db70fe8951f52cacf7"
+    }
+  }
 }
