@@ -29,10 +29,21 @@ export const COMMERCIAL_ABOUT_MISSION_EN =
 const LEGACY_AGRI_TEXT_RE =
   /(المؤسسات الزراعية|المشاريع الزراعية|القطفات|Agricultural Projects|Enterprise Agricultural Accounting|Empowering agricultural enterprises|harvest-cycle control)/i;
 
+const LEGACY_SORTING_SUBTITLE_RE =
+  /المستودعات\s+والفرز\s+ورحلات\s+التوصيل/i;
+
 export function isLegacyAgriculturalLandingText(value?: string | null): boolean {
   const trimmed = (value || "").trim();
   if (!trimmed) return false;
   return LEGACY_AGRI_TEXT_RE.test(trimmed);
+}
+
+function stripCommercialSortingWord(value: string): string {
+  return value
+    .replace(/\s+والفرز(?=\s|$|[،,.])/g, "")
+    .replace(/والفرز\s+/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
 }
 
 function pickCommercialField(
@@ -40,16 +51,22 @@ function pickCommercialField(
   fallback: string
 ): string {
   const trimmed = (current || "").trim();
-  if (!trimmed || isLegacyAgriculturalLandingText(trimmed)) {
+  if (
+    !trimmed ||
+    isLegacyAgriculturalLandingText(trimmed) ||
+    LEGACY_SORTING_SUBTITLE_RE.test(trimmed)
+  ) {
     return fallback;
   }
-  return trimmed;
+  return stripCommercialSortingWord(trimmed);
 }
 
 export interface CommercialCopyFields {
   isConfigured?: boolean;
   legalNameAr?: string | null;
   legalNameEn?: string | null;
+  taglineAr?: string | null;
+  taglineEn?: string | null;
   heroBadgeAr?: string | null;
   heroBadgeEn?: string | null;
   heroTitleAr?: string | null;
@@ -66,6 +83,13 @@ export function normalizeCommercialLandingCopy<T extends CommercialCopyFields>(
   if (!profile) return null;
   return {
     ...profile,
+    ...(profile.taglineAr !== undefined
+      ? {
+          taglineAr: profile.taglineAr
+            ? stripCommercialSortingWord(profile.taglineAr)
+            : profile.taglineAr,
+        }
+      : {}),
     heroBadgeAr: pickCommercialField(profile.heroBadgeAr, COMMERCIAL_HERO_BADGE_AR),
     heroBadgeEn: pickCommercialField(profile.heroBadgeEn, COMMERCIAL_HERO_BADGE_EN),
     heroTitleAr: pickCommercialField(profile.heroTitleAr, COMMERCIAL_HERO_TITLE_AR),

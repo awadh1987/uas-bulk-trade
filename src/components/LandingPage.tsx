@@ -936,11 +936,7 @@ export function LandingPage({
               {activeTenants.map((tenant) => (
                 <a
                   key={tenant.slug}
-                  href={
-                    displayRootDomain === "trading-ye.online"
-                      ? `/?slug=${encodeURIComponent(tenant.slug)}`
-                      : tenant.tenantUrl
-                  }
+                  href={tenant.tenantUrl}
                   data-testid={`root-tenant-card-${tenant.slug}`}
                   className="card-surface rounded-2xl p-5 border border-slate-200 dark:border-slate-800 hover:border-emerald-500/70 hover:shadow-lg transition flex flex-col justify-between gap-4 group uas-light-card"
                 >

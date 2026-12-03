@@ -30,6 +30,7 @@ import {
 } from "../src/lib/clientPortal/threadAttachmentStorage";
 import { listNotifications } from "../src/lib/notifications/notificationService";
 import { DEFAULT_SECTOR_FORMS } from "../src/lib/clientPortal/portalConfig";
+import { normalizeCommercialLandingCopy } from "../src/lib/commercialLandingCopy";
 import { POST as controlPOST } from "../src/app/api/ops/inventory/control/route";
 import { POST as portalRegisterPOST } from "../src/app/api/client-portal/register/route";
 import { POST as adminClientsPOST } from "../src/app/api/portal-admin/clients/route";
@@ -388,6 +389,18 @@ describe("Commercial Copy Cleanup, 10MB Thread Attachments, Download Panel & Spr
     const whatsappCopy = readSrc("src/lib/whatsapp/outboxService.ts");
     assert.equal(whatsappCopy.includes("تقديم طلبات الشراء"), true);
     assert.equal(whatsappCopy.includes("طلبات الاستلام"), false);
+
+    const prismaSchema = readSrc("prisma/schema.prisma");
+    assert.equal(prismaSchema.includes("والفرز"), false);
+
+    const normalizedLegacyProfile = normalizeCommercialLandingCopy({
+      heroSubtitleAr:
+        "كتالوج أصناف متعدد الوحدات (جملة ومجزأ)، إدارة الفروع والمستودعات والفرز ورحلات التوصيل، بوابة عملاء ذاتية للطلبات وكشوف الحساب، ومحاسبة قيد مزدوج لحظية.",
+      taglineAr: "تجارة الجملة والفرز والمستودعات",
+    });
+    assert.ok(normalizedLegacyProfile);
+    assert.equal(normalizedLegacyProfile.heroSubtitleAr?.includes("والفرز"), false);
+    assert.equal(normalizedLegacyProfile.taglineAr?.includes("والفرز"), false);
 
     const commercialForm = DEFAULT_SECTOR_FORMS.COMMERCIAL;
     assert.equal(commercialForm.headingAr.includes("طلب شراء"), true);

@@ -162,7 +162,7 @@ model EnterpriseProfile {
   heroBadgeEn       String  @default("Wholesale & Partial Goods Trading Platform | UAS ERP")
   heroTitleAr       String  @default("المنصة المتكاملة لتجارة الجملة والتجزئة وإدارة المستودعات وبوابات العملاء")
   heroTitleEn       String  @default("Unified Platform for Wholesale & Partial Goods Trading, Warehouses & Client Portals")
-  heroSubtitleAr    String  @default("كتالوج أصناف متعدد الوحدات (جملة ومجزأ)، إدارة الفروع والمستودعات والفرز ورحلات التوصيل، بوابة عملاء ذاتية للطلبات وكشوف الحساب، ومحاسبة قيد مزدوج لحظية.")
+  heroSubtitleAr    String  @default("كتالوج أصناف متعدد الوحدات (جملة ومجزأ)، إدارة الفروع والمستودعات ورحلات التوصيل، بوابة عملاء ذاتية لطلبات الشراء وكشوف الحساب، ومحاسبة قيد مزدوج لحظية.")
   heroSubtitleEn    String  @default("Multi-unit bulk & partial catalog, multi-warehouse & branch fulfillment, dispatch & POD tracking, self-service client portals, and real-time double-entry accounting.")
   aboutMissionAr    String  @default("تمكين المنشآت التجارية وتجار الجملة والتجزئة من إدارة الفروع والمستودعات وطلبات العملاء والموردين بشفافية مالية كاملة وتقارير فورية.")
   aboutMissionEn    String  @default("Empowering wholesale and partial-goods merchants with multi-warehouse control, self-service client portals, and audit-ready financial reporting.")
