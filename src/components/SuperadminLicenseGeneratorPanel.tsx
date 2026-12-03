@@ -23,8 +23,8 @@ import {
   Sparkles,
 } from "lucide-react";
 import { getStoredSessionToken, safeFetchJson } from "@/lib/apiClient";
+import { resolveDefaultCloudDomain } from "@/lib/serverConnection";
 import {
-  DEFAULT_ROOT_DOMAIN,
   transliterateArabicToAscii,
   validateTenantSlug,
 } from "@/lib/tenant/tenantSlug";
@@ -43,6 +43,14 @@ export interface IssuedSuperadminLicenseView {
   adminUsername: string;
   adminPassword: string;
   uaskey: string;
+  hwid?: string;
+  allowedModes?: string[];
+  maxUsers?: number;
+  winPerUser?: number;
+  androidPerUser?: number;
+  maxBranches?: number;
+  maxLanSeats?: number;
+  provisioned?: boolean;
   expiresAt: string;
   issuedAt: string;
   hasUasFile: boolean;
@@ -63,6 +71,13 @@ export interface SuperadminTenantLicenseItem {
   adminEmail: string | null;
   adminUsername: string | null;
   uaskey: string | null;
+  hwid?: string;
+  allowedModes?: string[];
+  winPerUser?: number;
+  androidPerUser?: number;
+  maxBranches?: number;
+  maxLanSeats?: number;
+  provisioned?: boolean;
   maxSeats: number;
   status: string;
   hasUasFile: boolean;
@@ -83,6 +98,9 @@ const PLAN_OPTIONS: {
   labelEn: string;
   metaAr: string;
   metaEn: string;
+  users: number;
+  branches: number;
+  lanSeats: number;
 }[] = [
     {
       id: "enterprise",
@@ -90,6 +108,9 @@ const PLAN_OPTIONS: {
       labelEn: "Enterprise",
       metaAr: "7 مستخدمين · 3 فروع · 10 مقاعد LAN",
       metaEn: "7 users · 3 branches · 10 LAN seats",
+      users: 7,
+      branches: 3,
+      lanSeats: 10,
     },
     {
       id: "pro",
@@ -97,6 +118,9 @@ const PLAN_OPTIONS: {
       labelEn: "Pro",
       metaAr: "5 مستخدمين · فرعان · 7 مقاعد LAN",
       metaEn: "5 users · 2 branches · 7 LAN seats",
+      users: 5,
+      branches: 2,
+      lanSeats: 7,
     },
     {
       id: "starter",
@@ -104,8 +128,22 @@ const PLAN_OPTIONS: {
       labelEn: "Starter",
       metaAr: "مستخدمين · فرع واحد · 3 مقاعد LAN",
       metaEn: "2 users · 1 branch · 3 LAN seats",
+      users: 2,
+      branches: 1,
+      lanSeats: 3,
     },
   ];
+
+const VALIDITY_PRESETS_DAYS = [30, 90, 365, 730] as const;
+const RUNTIME_MODE_OPTIONS: {
+  id: "local" | "lan" | "cloud";
+  labelAr: string;
+  labelEn: string;
+}[] = [
+  { id: "local", labelAr: "محلي (Local)", labelEn: "Local" },
+  { id: "lan", labelAr: "شبكة محلية (LAN)", labelEn: "LAN" },
+  { id: "cloud", labelAr: "سحابي (Cloud)", labelEn: "Cloud" },
+];
 
 function sanitizeSlugDraft(raw: string): string {
   return raw
@@ -154,6 +192,11 @@ async function copyTextSafe(text: string): Promise<boolean> {
     }
   }
   return false;
+}
+
+function computePresetExpiryDate(days: number): string {
+  const dt = new Date(Date.now() + days * 86_400_000);
+  return dt.toISOString().slice(0, 10);
 }
 
 function formatDateShort(raw?: string | null): string {
@@ -212,6 +255,9 @@ export function SuperadminLicenseGeneratorPanel({
   const isAr = lang === "ar";
   const dir = isAr ? "rtl" : "ltr";
 
+  const [rootDomain, setRootDomain] = useState<string>(() => resolveDefaultCloudDomain());
+  const [signingReady, setSigningReady] = useState<boolean | null>(null);
+
   const [companyName, setCompanyName] = useState("");
   const [slug, setSlug] = useState("");
   const [slugTouched, setSlugTouched] = useState(false);
@@ -219,6 +265,18 @@ export function SuperadminLicenseGeneratorPanel({
   const [adminEmailTouched, setAdminEmailTouched] = useState(false);
   const [plan, setPlan] = useState<LicensePlanId>("enterprise");
   const [expiresAt, setExpiresAt] = useState("2027-12-31");
+  const [provisionTenant, setProvisionTenant] = useState(true);
+  const [hwidInput, setHwidInput] = useState("*");
+  const [allowedModes, setAllowedModes] = useState<Array<"local" | "lan" | "cloud">>([
+    "local",
+    "lan",
+    "cloud",
+  ]);
+  const [maxUsers, setMaxUsers] = useState("7");
+  const [winPerUser, setWinPerUser] = useState("1");
+  const [androidPerUser, setAndroidPerUser] = useState("1");
+  const [maxBranches, setMaxBranches] = useState("3");
+  const [maxLanSeats, setMaxLanSeats] = useState("10");
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -248,6 +306,8 @@ export function SuperadminLicenseGeneratorPanel({
   const loadTenantsRequest = useCallback(async () => {
     return safeFetchJson<{
       success?: boolean;
+      signingReady?: boolean;
+      rootDomain?: string;
       tenants?: SuperadminTenantLicenseItem[];
       error?: string;
     }>("/api/superadmin/licenses", {
@@ -268,6 +328,10 @@ export function SuperadminLicenseGeneratorPanel({
         );
         return;
       }
+      if (typeof res.data.signingReady === "boolean") setSigningReady(res.data.signingReady);
+      if (typeof res.data.rootDomain === "string" && res.data.rootDomain.trim()) {
+        setRootDomain(res.data.rootDomain.trim());
+      }
       setTenants(Array.isArray(res.data.tenants) ? res.data.tenants : []);
     } finally {
       setLoadingTenants(false);
@@ -286,6 +350,10 @@ export function SuperadminLicenseGeneratorPanel({
         setLoadingTenants(false);
         return;
       }
+      if (typeof res.data.signingReady === "boolean") setSigningReady(res.data.signingReady);
+      if (typeof res.data.rootDomain === "string" && res.data.rootDomain.trim()) {
+        setRootDomain(res.data.rootDomain.trim());
+      }
       setTenants(Array.isArray(res.data.tenants) ? res.data.tenants : []);
       setListError(null);
       setLoadingTenants(false);
@@ -300,7 +368,30 @@ export function SuperadminLicenseGeneratorPanel({
     return validateTenantSlug(slug);
   }, [slug]);
 
-  const previewUrl = `https://${slug || "your-tenant"}.${DEFAULT_ROOT_DOMAIN}`;
+  const previewUrl = `https://${slug || "your-tenant"}.${rootDomain}`;
+
+  function handleSelectPlan(nextPlan: LicensePlanId) {
+    setPlan(nextPlan);
+    const preset = PLAN_OPTIONS.find((p) => p.id === nextPlan);
+    if (preset) {
+      setMaxUsers(String(preset.users));
+      setMaxBranches(String(preset.branches));
+      setMaxLanSeats(String(preset.lanSeats));
+    }
+  }
+
+  function applyValidityPreset(days: number) {
+    setExpiresAt(computePresetExpiryDate(days));
+  }
+
+  function toggleAllowedMode(mode: "local" | "lan" | "cloud") {
+    setAllowedModes((prev) => {
+      if (prev.includes(mode)) {
+        return prev.length > 1 ? prev.filter((m) => m !== mode) : prev;
+      }
+      return [...prev, mode];
+    });
+  }
 
   function handleCompanyChange(val: string) {
     setCompanyName(val);
@@ -308,7 +399,7 @@ export function SuperadminLicenseGeneratorPanel({
       const suggested = suggestSlugFromCompany(val);
       setSlug(suggested);
       if (!adminEmailTouched) {
-        setAdminEmail(suggested ? `admin@${suggested}.${DEFAULT_ROOT_DOMAIN}` : "");
+        setAdminEmail(suggested ? `admin@${suggested}.${rootDomain}` : "");
       }
     }
   }
@@ -318,7 +409,7 @@ export function SuperadminLicenseGeneratorPanel({
     const cleaned = sanitizeSlugDraft(val);
     setSlug(cleaned);
     if (!adminEmailTouched) {
-      setAdminEmail(cleaned ? `admin@${cleaned}.${DEFAULT_ROOT_DOMAIN}` : "");
+      setAdminEmail(cleaned ? `admin@${cleaned}.${rootDomain}` : "");
     }
   }
 
@@ -365,9 +456,17 @@ export function SuperadminLicenseGeneratorPanel({
         body: JSON.stringify({
           slug: cleanSlug,
           companyName: companyName.trim(),
-          adminEmail: adminEmail.trim() || `admin@${cleanSlug}.${DEFAULT_ROOT_DOMAIN}`,
+          adminEmail: adminEmail.trim() || `admin@${cleanSlug}.${rootDomain}`,
           plan,
           expiresAt: expiresAt.trim() || "2027-12-31",
+          provisionTenant,
+          hwid: hwidInput.trim() || "*",
+          allowedModes,
+          maxUsers: Math.max(1, Number(maxUsers) || 7),
+          winPerUser: Math.max(0, Number(winPerUser) || 0),
+          androidPerUser: Math.max(0, Number(androidPerUser) || 0),
+          maxBranches: Math.max(1, Number(maxBranches) || 3),
+          maxLanSeats: Math.max(1, Number(maxLanSeats) || 10),
         }),
       });
 
@@ -572,13 +671,13 @@ export function SuperadminLicenseGeneratorPanel({
                 dir="ltr"
                 value={adminEmail}
                 onChange={(e) => handleAdminEmailChange(e.target.value)}
-                placeholder={`admin@${slug || "tenant"}.${DEFAULT_ROOT_DOMAIN}`}
+                placeholder={`admin@${slug || "tenant"}.${rootDomain}`}
                 className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent ps-9 pe-3 py-2 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
           </div>
 
-          {/* Expiry Date */}
+          {/* Expiry Date + Quick Validity Presets */}
           <div className="space-y-1.5">
             <label htmlFor={`${formUid}-f4`} className="block font-bold text-xs text-slate-700 dark:text-slate-200">
               {isAr ? "تاريخ انتهاء الترخيص" : "Expiry Date"}
@@ -592,6 +691,61 @@ export function SuperadminLicenseGeneratorPanel({
                 onChange={(e) => setExpiresAt(e.target.value)}
                 className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent ps-9 pe-3 py-2 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
+            </div>
+            <div className="flex flex-wrap gap-1.5 pt-0.5">
+              {VALIDITY_PRESETS_DAYS.map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => applyValidityPreset(d)}
+                  className="px-2 py-0.5 rounded-md border border-slate-300 dark:border-slate-700 text-[11px] font-bold hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
+                >
+                  +{d} {isAr ? "يوم" : "days"}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* HWID & Allowed Modes */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+          <div className="space-y-1.5">
+            <label htmlFor={`${formUid}-hwid`} className="block font-bold text-xs text-slate-700 dark:text-slate-200">
+              {isAr ? "معرف الجهاز / رمز الطلب (HWID أو *)" : "Hardware ID / Request Code (HWID or *)"}
+            </label>
+            <input
+              id={`${formUid}-hwid`}
+              name="licenseHwid"
+              type="text"
+              dir="ltr"
+              value={hwidInput}
+              onChange={(e) => setHwidInput(e.target.value)}
+              placeholder="* أو REQ-XXXX... أو قائمة مفصولة بفاصلة"
+              className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="block font-bold text-xs text-slate-700 dark:text-slate-200">
+              {isAr ? "أنماط التشغيل المسموحة" : "Allowed Runtime Modes"}
+            </div>
+            <div className="flex flex-wrap gap-2.5 pt-1">
+              {RUNTIME_MODE_OPTIONS.map((mode) => (
+                <label
+                  key={mode.id}
+                  className="inline-flex items-center gap-2 min-h-[38px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/60"
+                >
+                  <input
+                    id={`${formUid}-mode-${mode.id}`}
+                    name={`allowedMode_${mode.id}`}
+                    type="checkbox"
+                    checked={allowedModes.includes(mode.id)}
+                    onChange={() => toggleAllowedMode(mode.id)}
+                    className="rounded border-slate-300"
+                  />
+                  <span>{isAr ? mode.labelAr : mode.labelEn}</span>
+                </label>
+              ))}
             </div>
           </div>
         </div>
@@ -608,7 +762,7 @@ export function SuperadminLicenseGeneratorPanel({
                 <button
                   key={opt.id}
                   type="button"
-                  onClick={() => setPlan(opt.id)}
+                  onClick={() => handleSelectPlan(opt.id)}
                   className={`min-h-[54px] rounded-xl border p-3 text-start transition flex flex-col justify-center gap-0.5 ${selected
                     ? "border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/40 ring-2 ring-emerald-500/30"
                     : "border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/60"
@@ -626,6 +780,112 @@ export function SuperadminLicenseGeneratorPanel({
             })}
           </div>
         </div>
+
+        {/* Custom Quotas & Provisioning Mode */}
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div>
+            <label htmlFor={`${formUid}-max-users`} className="block font-bold text-[11px] mb-1">
+              {isAr ? "المستخدمون" : "Max Users"}
+            </label>
+            <input
+              id={`${formUid}-max-users`}
+              name="maxUsers"
+              type="number"
+              min={1}
+              max={10000}
+              value={maxUsers}
+              onChange={(e) => setMaxUsers(e.target.value)}
+              className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 text-xs font-mono"
+            />
+          </div>
+          <div>
+            <label htmlFor={`${formUid}-win-per-user`} className="block font-bold text-[11px] mb-1">
+              {isAr ? "ويندوز/مستخدم" : "Win/User"}
+            </label>
+            <input
+              id={`${formUid}-win-per-user`}
+              name="winPerUser"
+              type="number"
+              min={0}
+              max={10}
+              value={winPerUser}
+              onChange={(e) => setWinPerUser(e.target.value)}
+              className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 text-xs font-mono"
+            />
+          </div>
+          <div>
+            <label htmlFor={`${formUid}-android-per-user`} className="block font-bold text-[11px] mb-1">
+              {isAr ? "أندرويد/مستخدم" : "Android/User"}
+            </label>
+            <input
+              id={`${formUid}-android-per-user`}
+              name="androidPerUser"
+              type="number"
+              min={0}
+              max={10}
+              value={androidPerUser}
+              onChange={(e) => setAndroidPerUser(e.target.value)}
+              className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 text-xs font-mono"
+            />
+          </div>
+          <div>
+            <label htmlFor={`${formUid}-max-branches`} className="block font-bold text-[11px] mb-1">
+              {isAr ? "الفروع" : "Branches"}
+            </label>
+            <input
+              id={`${formUid}-max-branches`}
+              name="maxBranches"
+              type="number"
+              min={1}
+              max={1000}
+              value={maxBranches}
+              onChange={(e) => setMaxBranches(e.target.value)}
+              className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 text-xs font-mono"
+            />
+          </div>
+          <div>
+            <label htmlFor={`${formUid}-max-lan-seats`} className="block font-bold text-[11px] mb-1">
+              {isAr ? "مقاعد LAN" : "LAN Seats"}
+            </label>
+            <input
+              id={`${formUid}-max-lan-seats`}
+              name="maxLanSeats"
+              type="number"
+              min={1}
+              max={10000}
+              value={maxLanSeats}
+              onChange={(e) => setMaxLanSeats(e.target.value)}
+              className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 text-xs font-mono"
+            />
+          </div>
+        </div>
+
+        <label className="flex items-center gap-2.5 text-xs font-bold cursor-pointer pt-1">
+          <input
+            id={`${formUid}-provision-tenant`}
+            name="provisionTenant"
+            type="checkbox"
+            checked={provisionTenant}
+            onChange={(e) => setProvisionTenant(e.target.checked)}
+            className="rounded border-slate-300"
+          />
+          <span>
+            {isAr
+              ? "تهيئة مساحة عمل سحابية معزولة تلقائياً (عند التعطيل يتم إصدار ملف .uas ومفتاح UASKEY فقط بدون قاعدة بيانات)"
+              : "Auto-provision isolated workspace (uncheck for standalone .uas & UASKEY only)"}
+          </span>
+        </label>
+
+        {signingReady === false && (
+          <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>
+              {isAr
+                ? "مفتاح التوقيع الخاص (keys/uas-license-private.pem) غير متوفر حالياً على الخادم."
+                : "Private signing key (keys/uas-license-private.pem) is not configured on the server."}
+            </span>
+          </div>
+        )}
 
         {formError && (
           <div className="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2">
@@ -718,6 +978,18 @@ export function SuperadminLicenseGeneratorPanel({
               <div className="text-[11px] text-slate-500">{isAr ? "كلمة المرور الأولية" : "Admin Password"}</div>
               <div dir="ltr" className="font-mono font-bold text-amber-700 dark:text-amber-300 break-all">
                 {issuedResult.adminPassword || "—"}
+              </div>
+            </div>
+            <div className="rounded-xl bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 p-3 space-y-0.5">
+              <div className="text-[11px] text-slate-500">{isAr ? "الربط (HWID)" : "HWID Lock"}</div>
+              <div dir="ltr" className="font-mono font-bold break-all">
+                {issuedResult.hwid || "*"}
+              </div>
+            </div>
+            <div className="rounded-xl bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 p-3 space-y-0.5">
+              <div className="text-[11px] text-slate-500">{isAr ? "الأنماط والنطاق" : "Modes & Provisioning"}</div>
+              <div dir="ltr" className="font-mono font-bold">
+                {(issuedResult.allowedModes || ["local", "lan", "cloud"]).join(", ")} · {issuedResult.provisioned === false ? "STANDALONE" : "ACTIVE"}
               </div>
             </div>
           </div>
@@ -873,7 +1145,7 @@ export function SuperadminLicenseGeneratorPanel({
                       </a>
                     </div>
                     <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300 shrink-0">
-                      {t.plan}
+                      {t.plan} {t.status === "STANDALONE" ? "· STANDALONE" : ""}
                     </span>
                   </div>
 
@@ -973,6 +1245,11 @@ export function SuperadminLicenseGeneratorPanel({
                         <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300">
                           {t.plan}
                         </span>
+                        {t.status === "STANDALONE" && (
+                          <span className="ms-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                            STANDALONE
+                          </span>
+                        )}
                       </td>
                       <td dir="ltr" className="py-3 px-3 font-mono text-[11px]">
                         {t.adminEmail || "—"}

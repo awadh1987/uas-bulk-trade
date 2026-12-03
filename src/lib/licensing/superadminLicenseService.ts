@@ -6,18 +6,32 @@ import type { NextRequest, NextResponse } from "next/server";
 import { isPlatformAdminSurfaceEnabled } from "@/lib/buildTarget";
 import { extractSessionTokenFromRequest } from "@/lib/authSession";
 import { forbiddenError, unauthorizedError } from "@/lib/apiHelpers";
-import { extractUasKeyToken, validateLicenseStructure } from "@/lib/licensing/licenseSchema";
+import {
+  extractUasKeyToken,
+  validateLicenseStructure,
+  type RuntimeMode,
+} from "@/lib/licensing/licenseSchema";
+import { hasLicensePrivateKey } from "@/lib/licensing/licenseSigner";
+import {
+  isPlatformOwnerIdentity,
+  normalizeLicenseHwidInput,
+  parseAllowedModesInput,
+} from "@/lib/licensing/platformOwnerAuth";
 import {
   resolveLicenseDataDirectory,
   resolveWritableProjectRoot,
 } from "@/lib/licensing/verifier";
 import { defaultPrisma } from "@/lib/prisma";
+import { resolveDefaultCloudDomain } from "@/lib/serverConnection";
+import { isSqliteRuntime } from "@/lib/sqliteBootstrap";
 import {
   buildTenantWorkspaceUrl,
   ensureRegistryInitialized,
   extractSubdomainSlugFromHost,
   extractTenantResolutionFromRequest,
   getRegistryFilePath,
+  getTenantMetadata,
+  getTenantPrisma,
   listRegisteredTenants,
   normalizeTenantId,
   resetRegistryForTests,
@@ -56,6 +70,14 @@ export interface IssuedSuperadminLicense {
   adminUsername: string;
   adminPassword: string;
   uaskey: string;
+  hwid: string;
+  allowedModes: RuntimeMode[];
+  maxUsers: number;
+  winPerUser: number;
+  androidPerUser: number;
+  maxBranches: number;
+  maxLanSeats: number;
+  provisioned: boolean;
   expiresAt: string;
   issuedAt: string;
   hasUasFile: boolean;
@@ -76,6 +98,13 @@ export interface SuperadminTenantLicenseRow {
   adminEmail: string | null;
   adminUsername: string | null;
   uaskey: string | null;
+  hwid?: string;
+  allowedModes?: RuntimeMode[];
+  winPerUser?: number;
+  androidPerUser?: number;
+  maxBranches?: number;
+  maxLanSeats?: number;
+  provisioned?: boolean;
   maxSeats: number;
   status: string;
   hasUasFile: boolean;
@@ -117,12 +146,13 @@ export async function requireSuperadminRootAuth(
     };
   }
 
+  const domain = resolveDefaultCloudDomain();
   const subdomain = getRequestSubdomain(req);
   if (subdomain) {
     return {
       ok: false,
       response: forbiddenError(
-        "⛔ هذا القسم متاح من المنصة الرئيسية (qat.world) فقط ولا يُسمح به من نطاقات المنشآت / Restricted to root platform (qat.world)"
+        `⛔ هذا القسم متاح من المنصة الرئيسية (${domain}) فقط ولا يُسمح به من نطاقات المنشآت / Restricted to root platform (${domain})`
       ),
     };
   }
@@ -190,15 +220,19 @@ export async function requireSuperadminRootAuth(
   }
 
   const email = String(dbUser.email || "").trim().toLowerCase();
+  const username = String(dbUser.username || "").trim().toLowerCase();
   const rawRole = String(dbUser.role || "").trim().toUpperCase();
-  const isOwner =
-    rawRole === "OWNER" || (rawRole === "SUPER_ADMIN" && email === "admin@qat.world");
+  const isOwner = isPlatformOwnerIdentity({
+    role: rawRole,
+    email,
+    username,
+  });
 
   if (!isOwner) {
     return {
       ok: false,
       response: forbiddenError(
-        "⛔ الوصول محصور بمالك المنصة (admin@qat.world) / Access restricted to platform owner (admin@qat.world)"
+        "⛔ الوصول محصور بمالك المنصة (SUPER_ADMIN Root) / Access restricted to platform owner"
       ),
     };
   }
@@ -274,13 +308,16 @@ export function listSuperadminTenantLicenses(): SuperadminTenantLicenseRow[] {
   ensureRegistryInitialized();
 
   const dataDir = resolveLicenseDataDirectory();
+  const defaultDomain = resolveDefaultCloudDomain();
   const rows: SuperadminTenantLicenseRow[] = [];
+  const seenSlugs = new Set<string>();
 
   for (const meta of listRegisteredTenants()) {
     const slug = (meta.slug || meta.tenantId || "").trim().toLowerCase();
     if (!slug || slug === "default" || meta.tenantId === "default") {
       continue;
     }
+    seenSlugs.add(slug);
 
     const licDir = path.join(/*turbopackIgnore: true*/ dataDir, "licenses", slug);
     const slugUasPath = path.join(/*turbopackIgnore: true*/ licDir, `${slug}.uas`);
@@ -309,7 +346,8 @@ export function listSuperadminTenantLicenses(): SuperadminTenantLicenseRow[] {
       companyName: meta.companyName || lic?.company_name || slug,
       nameAr: meta.nameAr || lic?.name_ar || meta.companyName || slug,
       nameEn: meta.nameEn || lic?.name_en || meta.companyName || slug,
-      workspaceUrl: meta.tenantUrl || lic?.tenant_url || buildTenantWorkspaceUrl(slug),
+      workspaceUrl:
+        meta.tenantUrl || lic?.tenant_url || buildTenantWorkspaceUrl(slug, defaultDomain),
       plan,
       licenseId: lic?.license_id || meta.licenseId || null,
       expiresAt: lic?.expires_at || null,
@@ -317,6 +355,14 @@ export function listSuperadminTenantLicenses(): SuperadminTenantLicenseRow[] {
       adminEmail: lic?.admin_credentials?.email || txtInfo.adminEmail || null,
       adminUsername: lic?.admin_credentials?.username || txtInfo.adminUsername || null,
       uaskey: txtInfo.uaskey || uasInfo?.uaskey || null,
+      hwid: lic?.hwid || "*",
+      allowedModes:
+        lic?.allowed_modes || meta.allowedModes || ["local", "lan", "cloud"],
+      winPerUser: lic?.per_user_devices?.windows ?? 1,
+      androidPerUser: lic?.per_user_devices?.android ?? 1,
+      maxBranches: lic?.max_branches ?? 3,
+      maxLanSeats: lic?.max_lan_seats ?? Math.max(7, lic?.max_users ?? meta.maxSeats ?? 7),
+      provisioned: true,
       maxSeats: lic?.max_users ?? meta.maxSeats ?? 7,
       status: meta.status || "ACTIVE",
       hasUasFile,
@@ -324,6 +370,58 @@ export function listSuperadminTenantLicenses(): SuperadminTenantLicenseRow[] {
       createdAt: meta.createdAt,
       updatedAt: meta.updatedAt,
     });
+  }
+
+  // Also include standalone (.uas) licenses created with provisionTenant=false
+  const licensesDir = path.join(/*turbopackIgnore: true*/ dataDir, "licenses");
+  if (fs.existsSync(/*turbopackIgnore: true*/ licensesDir)) {
+    const entries = fs.readdirSync(/*turbopackIgnore: true*/ licensesDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const slug = entry.name.trim().toLowerCase();
+      if (!slug || slug === "default" || seenSlugs.has(slug)) continue;
+
+      const licDir = path.join(/*turbopackIgnore: true*/ licensesDir, slug);
+      const slugUasPath = path.join(/*turbopackIgnore: true*/ licDir, `${slug}.uas`);
+      const fallbackUasPath = path.join(/*turbopackIgnore: true*/ licDir, "license.uas");
+      const slugTxtPath = path.join(/*turbopackIgnore: true*/ licDir, `${slug}.uaskey.txt`);
+      const fallbackTxtPath = path.join(/*turbopackIgnore: true*/ licDir, "license.uaskey.txt");
+      const hasUasFile = fs.existsSync(/*turbopackIgnore: true*/ slugUasPath);
+      const hasTxtFile = fs.existsSync(/*turbopackIgnore: true*/ slugTxtPath);
+      const uasInfo = readUasFileMetadata(slugUasPath) || readUasFileMetadata(fallbackUasPath);
+      if (!uasInfo) continue;
+
+      const txtInfo = readTxtMetadata(hasTxtFile ? slugTxtPath : fallbackTxtPath);
+      const lic = uasInfo.license;
+      rows.push({
+        slug,
+        tenantId: slug,
+        companyName: lic.company_name || lic.customer_name || slug,
+        nameAr: lic.name_ar || lic.company_name || slug,
+        nameEn: lic.name_en || lic.company_name || slug,
+        workspaceUrl: lic.tenant_url || buildTenantWorkspaceUrl(slug, defaultDomain),
+        plan: inferPlanFromSeatCount(lic.max_users),
+        licenseId: lic.license_id || null,
+        expiresAt: lic.expires_at || null,
+        issuedAt: lic.issued_at || null,
+        adminEmail: lic.admin_credentials?.email || txtInfo.adminEmail || null,
+        adminUsername: lic.admin_credentials?.username || txtInfo.adminUsername || null,
+        uaskey: txtInfo.uaskey || uasInfo.uaskey || null,
+        hwid: lic.hwid || "*",
+        allowedModes: lic.allowed_modes || ["local", "lan", "cloud"],
+        winPerUser: lic.per_user_devices?.windows ?? 1,
+        androidPerUser: lic.per_user_devices?.android ?? 1,
+        maxBranches: lic.max_branches ?? 3,
+        maxLanSeats: lic.max_lan_seats ?? Math.max(7, lic.max_users ?? 7),
+        provisioned: false,
+        maxSeats: lic.max_users ?? 7,
+        status: "STANDALONE",
+        hasUasFile,
+        hasTxtFile,
+        createdAt: lic.issued_at || new Date(0).toISOString(),
+        updatedAt: lic.issued_at || new Date(0).toISOString(),
+      });
+    }
   }
 
   rows.sort((a, b) => {
@@ -437,9 +535,14 @@ export async function issueSuperadminTenantLicense(rawInput: Record<string, unkn
       ? rawInput.nameEn.trim().replace(/\s+/g, " ")
       : companyName;
 
+  const defaultDomain =
+    typeof rawInput.rootDomain === "string" && rawInput.rootDomain.trim()
+      ? resolveDefaultCloudDomain(rawInput.rootDomain)
+      : resolveDefaultCloudDomain();
+  const provisionTenant = rawInput.provisionTenant !== false;
   const rawAdminEmail =
     typeof rawInput.adminEmail === "string" ? rawInput.adminEmail.trim().toLowerCase() : "";
-  const adminEmail = rawAdminEmail || `admin@${slug}.qat.world`;
+  const adminEmail = rawAdminEmail || `admin@${slug}.${defaultDomain}`;
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adminEmail) || adminEmail.length > 160) {
     throw new SuperadminValidationError(
       "صيغة البريد الإلكتروني غير صحيحة / Invalid adminEmail format",
@@ -459,15 +562,68 @@ export async function issueSuperadminTenantLicense(rawInput: Record<string, unkn
   }
   const plan = rawPlan as SuperadminLicensePlan;
 
-  const rawExpiresAt =
+  let rawExpiresAt =
     typeof rawInput.expiresAt === "string" && rawInput.expiresAt.trim()
       ? rawInput.expiresAt.trim()
-      : "2027-12-31";
+      : "";
+  if (!rawExpiresAt && rawInput.validityDays !== undefined && rawInput.validityDays !== null && rawInput.validityDays !== "") {
+    const parsedDays = Math.round(Number(rawInput.validityDays));
+    if (!Number.isFinite(parsedDays) || parsedDays < 1 || parsedDays > 36500) {
+      throw new SuperadminValidationError(
+        "مدة الصلاحية بالأيام يجب أن تكون بين 1 و 36500 / validityDays must be 1..36500",
+        "INVALID_EXPIRY"
+      );
+    }
+    rawExpiresAt = new Date(Date.now() + parsedDays * 86_400_000).toISOString();
+  }
+  if (!rawExpiresAt) {
+    rawExpiresAt = "2027-12-31";
+  }
   const parsedExpiry = new Date(rawExpiresAt);
   if (Number.isNaN(parsedExpiry.getTime()) || parsedExpiry.getTime() <= Date.now()) {
     throw new SuperadminValidationError(
       "تاريخ الانتهاء يجب أن يكون تاريخاً صحيحاً في المستقبل / expiresAt must be a valid future date",
       "INVALID_EXPIRY"
+    );
+  }
+
+  const clampOptInt = (val: unknown, min: number, max: number): number | undefined => {
+    if (val === undefined || val === null || val === "") return undefined;
+    const n = Math.round(Number(val));
+    if (!Number.isFinite(n)) return undefined;
+    return Math.max(min, Math.min(max, n));
+  };
+
+  const maxUsersOpt = clampOptInt(rawInput.maxUsers ?? rawInput.maxSeats ?? rawInput.users, 1, 10000);
+  const winPerUserOpt = clampOptInt(rawInput.winPerUser, 0, 10);
+  const androidPerUserOpt = clampOptInt(rawInput.androidPerUser, 0, 10);
+  if (
+    winPerUserOpt !== undefined &&
+    androidPerUserOpt !== undefined &&
+    winPerUserOpt + androidPerUserOpt < 1
+  ) {
+    throw new SuperadminValidationError(
+      "يجب السماح بجهاز واحد على الأقل لكل مستخدم (ويندوز أو أندرويد) / At least one device per user required",
+      "INVALID_DEVICE_LIMITS"
+    );
+  }
+  const maxBranchesOpt = clampOptInt(rawInput.maxBranches, 1, 1000);
+  const maxLanSeatsOpt = clampOptInt(rawInput.maxLanSeats, 1, 10000);
+
+  const rawHwidSource =
+    typeof rawInput.requestCode === "string" && rawInput.requestCode.trim()
+      ? rawInput.requestCode
+      : typeof rawInput.hwid === "string"
+        ? rawInput.hwid
+        : "*";
+  const normalizedHwid = normalizeLicenseHwidInput(rawHwidSource);
+  const allowedModes = parseAllowedModesInput(rawInput.allowedModes);
+
+  if (!hasLicensePrivateKey()) {
+    throw new SuperadminValidationError(
+      "مفتاح التوقيع الخاص غير متوفر على الخادم (keys/uas-license-private.pem) / Signing private key missing on server",
+      "SIGNING_KEY_MISSING",
+      503
     );
   }
 
@@ -485,25 +641,43 @@ export async function issueSuperadminTenantLicense(rawInput: Record<string, unkn
     scriptPath,
     "--slug",
     slug,
+    "--root-domain",
+    defaultDomain,
     "--company",
     companyName,
     "--name-ar",
     nameAr,
     "--name-en",
     nameEn,
-    "--admin-email",
-    adminEmail,
     "--plan",
     plan,
     "--expires",
     rawExpiresAt,
     "--hwid",
-    "*",
+    normalizedHwid,
     "--modes",
-    "local,lan,cloud",
+    allowedModes.join(","),
     "--out",
     outUasPath,
   ];
+
+  if (maxUsersOpt !== undefined) args.push("--users", String(maxUsersOpt));
+  if (winPerUserOpt !== undefined) args.push("--win-per-user", String(winPerUserOpt));
+  if (androidPerUserOpt !== undefined) args.push("--android-per-user", String(androidPerUserOpt));
+  if (maxBranchesOpt !== undefined) args.push("--branches", String(maxBranchesOpt));
+  if (maxLanSeatsOpt !== undefined) args.push("--seats", String(maxLanSeatsOpt));
+
+  if (provisionTenant) {
+    args.push("--admin-email", adminEmail);
+    if (typeof rawInput.adminUsername === "string" && rawInput.adminUsername.trim()) {
+      args.push("--admin-username", rawInput.adminUsername.trim());
+    }
+    if (typeof rawInput.adminPassword === "string" && rawInput.adminPassword.length >= 6) {
+      args.push("--admin-password", rawInput.adminPassword);
+    }
+  } else {
+    args.push("--no-provision");
+  }
 
   await execFileAsync(process.execPath, args, {
     cwd: projectRoot,
@@ -529,18 +703,42 @@ export async function issueSuperadminTenantLicense(rawInput: Record<string, unkn
   }
 
   const lic = uasMeta.license;
+  const finalAdminEmail = lic.admin_credentials?.email || txtMeta.adminEmail || adminEmail;
+  const finalAdminUsername = lic.admin_credentials?.username || txtMeta.adminUsername || "admin";
+  const finalAdminPassword = lic.admin_credentials?.password || txtMeta.adminPassword || "";
+
+  if (provisionTenant && !isSqliteRuntime()) {
+    const regMeta = getTenantMetadata(slug);
+    if (regMeta?.isolationMode === "SCHEMA") {
+      await getTenantPrisma(slug, {
+        adminEmail: finalAdminEmail,
+        adminUsername: finalAdminUsername,
+        adminPassword: finalAdminPassword || undefined,
+        adminName: companyName,
+      });
+    }
+  }
+
   return {
     licenseId: lic.license_id,
     slug,
     companyName: lic.company_name || lic.customer_name || companyName,
     nameAr: lic.name_ar || nameAr,
     nameEn: lic.name_en || nameEn,
-    workspaceUrl: lic.tenant_url || buildTenantWorkspaceUrl(slug),
+    workspaceUrl: lic.tenant_url || buildTenantWorkspaceUrl(slug, defaultDomain),
     plan,
-    adminEmail: lic.admin_credentials?.email || txtMeta.adminEmail || adminEmail,
-    adminUsername: lic.admin_credentials?.username || txtMeta.adminUsername || "admin",
-    adminPassword: lic.admin_credentials?.password || txtMeta.adminPassword || "",
+    adminEmail: finalAdminEmail,
+    adminUsername: finalAdminUsername,
+    adminPassword: finalAdminPassword,
     uaskey: txtMeta.uaskey || uasMeta.uaskey,
+    hwid: lic.hwid || normalizedHwid,
+    allowedModes: lic.allowed_modes || allowedModes,
+    maxUsers: lic.max_users ?? maxUsersOpt ?? 7,
+    winPerUser: lic.per_user_devices?.windows ?? winPerUserOpt ?? 1,
+    androidPerUser: lic.per_user_devices?.android ?? androidPerUserOpt ?? 1,
+    maxBranches: lic.max_branches ?? maxBranchesOpt ?? 3,
+    maxLanSeats: lic.max_lan_seats ?? maxLanSeatsOpt ?? lic.max_users ?? maxUsersOpt ?? 7,
+    provisioned: provisionTenant,
     expiresAt: lic.expires_at,
     issuedAt: lic.issued_at,
     hasUasFile: fs.existsSync(/*turbopackIgnore: true*/ slugUasPath),

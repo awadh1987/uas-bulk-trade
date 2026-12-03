@@ -10,6 +10,7 @@ import {
   resolveLicenseDataDirectory,
   resolveWritableProjectRoot,
 } from "@/lib/licensing/verifier";
+import { resolveDefaultCloudDomain } from "@/lib/serverConnection";
 
 export function resolveLicensePrivateKeyPath(): string {
   const envPath = (process.env.UAS_LICENSE_PRIVATE_KEY_PATH || "").trim();
@@ -18,20 +19,46 @@ export function resolveLicensePrivateKeyPath(): string {
   return path.join(/*turbopackIgnore: true*/ projectRoot, "keys", "uas-license-private.pem");
 }
 
+function resolveLicensePrivateKeyPem(): string | null {
+  const inlineRaw = (process.env.UAS_LICENSE_PRIVATE_KEY_PEM || "").trim();
+  if (inlineRaw) {
+    const normalized = inlineRaw.replace(/\\n/g, "\n");
+    if (normalized.includes("BEGIN") && normalized.includes("PRIVATE KEY")) {
+      return normalized;
+    }
+    try {
+      const decoded = Buffer.from(inlineRaw, "base64").toString("utf8");
+      if (decoded.includes("BEGIN") && decoded.includes("PRIVATE KEY")) {
+        return decoded;
+      }
+    } catch {
+      // Ignore invalid base64 and fall back to raw string.
+    }
+    return normalized;
+  }
+
+  const privateKeyPath = resolveLicensePrivateKeyPath();
+  if (fs.existsSync(/*turbopackIgnore: true*/ privateKeyPath)) {
+    return fs.readFileSync(/*turbopackIgnore: true*/ privateKeyPath, "utf8");
+  }
+  return null;
+}
+
 export function hasLicensePrivateKey(): boolean {
   try {
-    return fs.existsSync(/*turbopackIgnore: true*/ resolveLicensePrivateKeyPath());
+    return Boolean(resolveLicensePrivateKeyPem());
   } catch {
     return false;
   }
 }
 
 export function signLicensePayload(payload: UasLicensePayload): UasSignedLicense {
-  const privateKeyPath = resolveLicensePrivateKeyPath();
-  if (!fs.existsSync(/*turbopackIgnore: true*/ privateKeyPath)) {
-    throw new Error(`Ed25519 private signing key not found at ${privateKeyPath}`);
+  const privateKeyPem = resolveLicensePrivateKeyPem();
+  if (!privateKeyPem) {
+    throw new Error(
+      `Ed25519 private signing key not found (checked UAS_LICENSE_PRIVATE_KEY_PEM and ${resolveLicensePrivateKeyPath()})`
+    );
   }
-  const privateKeyPem = fs.readFileSync(/*turbopackIgnore: true*/ privateKeyPath, "utf8");
   const privateKey = crypto.createPrivateKey(privateKeyPem);
   const canonical = canonicalizeLicensePayload(payload);
   const signature = crypto
@@ -72,7 +99,7 @@ export function writeSignedTenantLicenseArtifacts(input: {
     "",
     "-------------------------------------------------------",
     `Company Name    : ${input.signedLicense.company_name || input.signedLicense.customer_name}`,
-    `Workspace URL   : ${input.signedLicense.tenant_url || `https://${slug}.qat.world`}`,
+    `Workspace URL   : ${input.signedLicense.tenant_url || `https://${slug}.${resolveDefaultCloudDomain()}`}`,
     `License ID      : ${input.signedLicense.license_id}`,
     ...(cred?.email ? [`Admin Email     : ${cred.email}`] : []),
     ...(cred?.username ? [`Admin Username  : ${cred.username}`] : []),

@@ -18,12 +18,16 @@ import {
 } from "@/lib/apiClient";
 import { SuperadminLicenseGeneratorPanel } from "@/components/SuperadminLicenseGeneratorPanel";
 import { isPlatformAdminSurfaceEnabled } from "@/lib/buildTarget";
+import { resolveDefaultCloudDomain } from "@/lib/serverConnection";
 
 export default function SuperadminLicensesPage() {
   const formUid = useId();
   const [lang, setLang] = useState<"ar" | "en">("ar");
   const isAr = lang === "ar";
   const surfaceEnabled = isPlatformAdminSurfaceEnabled();
+  const rootDomain = resolveDefaultCloudDomain();
+  const defaultOwnerHint =
+    rootDomain === "trading-ye.online" ? "system_owner" : `admin@${rootDomain}`;
 
   const [authState, setAuthState] = useState<
     "checking" | "authorized" | "unauthenticated" | "forbidden"
@@ -31,7 +35,7 @@ export default function SuperadminLicensesPage() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [actorEmail, setActorEmail] = useState<string>("");
 
-  const [loginId, setLoginId] = useState("admin@qat.world");
+  const [loginId, setLoginId] = useState(defaultOwnerHint);
   const [loginPassword, setLoginPassword] = useState("");
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
@@ -49,7 +53,7 @@ export default function SuperadminLicensesPage() {
       return {
         ok: false,
         status: 403,
-        data: { error: "Restricted to cloud root platform (qat.world)" },
+        data: { error: `Restricted to cloud root platform (${rootDomain})` },
       } as Awaited<ReturnType<typeof safeFetchJson<{ success?: boolean; actor?: { email?: string }; error?: string }>>>;
     }
     return safeFetchJson<{
@@ -60,7 +64,7 @@ export default function SuperadminLicensesPage() {
       cache: "no-store",
       credentials: "include",
     });
-  }, [surfaceEnabled]);
+  }, [surfaceEnabled, rootDomain]);
 
   const applySessionResponse = useCallback(
     (
@@ -68,7 +72,7 @@ export default function SuperadminLicensesPage() {
       fallbackError: string
     ) => {
       if (res.ok && res.data?.success) {
-        setActorEmail(res.data.actor?.email || "admin@qat.world");
+        setActorEmail(res.data.actor?.email || defaultOwnerHint);
         setAuthState("authorized");
         return;
       }
@@ -79,7 +83,7 @@ export default function SuperadminLicensesPage() {
       setAuthError(res.data?.error || fallbackError);
       setAuthState("forbidden");
     },
-    []
+    [defaultOwnerHint]
   );
 
   const verifySession = useCallback(async () => {
@@ -159,7 +163,7 @@ export default function SuperadminLicensesPage() {
                 {isAr ? "إدارة تراخيص المنصة (UAS)" : "UAS Superadmin Licenses"}
               </h1>
               <p className="text-[11px] text-slate-500 truncate" dir="ltr">
-                {actorEmail || "qat.world"}
+                {actorEmail || rootDomain}
               </p>
             </div>
           </div>
@@ -200,7 +204,7 @@ export default function SuperadminLicensesPage() {
             </h2>
             <p className="text-xs text-rose-700 dark:text-rose-300">
               {isAr
-                ? "مولد التراخيص متاح حصرياً لمالك المنصة على الخادم السحابي (qat.world)."
+                ? `مولد التراخيص متاح حصرياً لمالك المنصة على الخادم السحابي (${rootDomain}).`
                 : "The Superadmin License Generator is excluded from standalone desktop and mobile builds."}
             </p>
             <div className="pt-2">
@@ -235,8 +239,8 @@ export default function SuperadminLicensesPage() {
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {isAr
-                ? "سجّل الدخول بحساب مالك المنصة (admin@qat.world) للوصول إلى مولد التراخيص وتجهيز المنشآت."
-                : "Sign in as the platform owner (admin@qat.world) to issue tenant licenses."}
+                ? `سجّل الدخول بحساب مالك المنصة (${defaultOwnerHint}) للوصول إلى مولد التراخيص وتجهيز المنشآت.`
+                : `Sign in as the platform owner (${defaultOwnerHint}) to issue tenant licenses.`}
             </p>
             <form onSubmit={handleLogin} className="space-y-3">
               <div>

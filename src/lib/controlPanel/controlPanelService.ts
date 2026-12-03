@@ -14,7 +14,12 @@ import {
   signLicensePayload,
   writeSignedTenantLicenseArtifacts,
 } from "@/lib/licensing/licenseSigner";
+import {
+  normalizeLicenseHwidInput,
+  parseAllowedModesInput,
+} from "@/lib/licensing/platformOwnerAuth";
 import { resolveLicenseDataDirectory } from "@/lib/licensing/verifier";
+import { resolveDefaultCloudDomain } from "@/lib/serverConnection";
 import {
   issueSuperadminTenantLicense,
   listSuperadminTenantLicenses,
@@ -317,7 +322,7 @@ export async function issueControlPanelTenantLicense(
       targetTenantSlug: issued.slug,
       targetEntityType: "LICENSE",
       targetEntityId: issued.licenseId,
-      details: `Issued ${issued.plan} license (${issued.licenseId}) for ${issued.companyName} (${issued.slug}.qat.world)`,
+      details: `Issued ${issued.plan} license (${issued.licenseId}) for ${issued.companyName} (${issued.workspaceUrl || `${issued.slug}.${resolveDefaultCloudDomain()}`})`,
       metadata: { plan: issued.plan, expiresAt: issued.expiresAt },
     });
     return issued;
@@ -584,17 +589,41 @@ export async function rotateControlPanelTenantLicense(
     );
   }
 
-  const allowedModesRaw = Array.isArray(body.allowedModes)
-    ? body.allowedModes.map((m) => String(m).trim().toLowerCase()).filter((m): m is RuntimeMode =>
-        ["local", "lan", "cloud"].includes(m)
-      )
-    : currentLic?.allowed_modes || meta.allowedModes || ["local", "lan", "cloud"];
+  const allowedModesRaw =
+    Array.isArray(body.allowedModes) || (typeof body.allowedModes === "string" && body.allowedModes.trim())
+      ? parseAllowedModesInput(body.allowedModes)
+      : currentLic?.allowed_modes || meta.allowedModes || ["local", "lan", "cloud"];
   const allowedModes: RuntimeMode[] =
     allowedModesRaw.length > 0 ? Array.from(new Set(allowedModesRaw)).sort() : ["local", "lan", "cloud"];
 
+  const hwid =
+    typeof body.requestCode === "string" && body.requestCode.trim()
+      ? normalizeLicenseHwidInput(body.requestCode)
+      : typeof body.hwid === "string" && body.hwid.trim()
+        ? normalizeLicenseHwidInput(body.hwid)
+        : currentLic?.hwid || "*";
+
+  const clampDeviceCount = (val: unknown, fallback: number): number => {
+    if (val === undefined || val === null || val === "") return fallback;
+    const n = Math.round(Number(val));
+    return Number.isFinite(n) ? Math.max(0, Math.min(10, n)) : fallback;
+  };
+  const winPerUser = clampDeviceCount(body.winPerUser, currentLic?.per_user_devices?.windows ?? 1);
+  const androidPerUser = clampDeviceCount(
+    body.androidPerUser,
+    currentLic?.per_user_devices?.android ?? 1
+  );
+  if (winPerUser + androidPerUser < 1) {
+    throw new ControlPanelError(
+      "يجب السماح بجهاز واحد على الأقل لكل مستخدم (ويندوز أو أندرويد) / At least one device per user required",
+      "INVALID_DEVICE_LIMITS",
+      400
+    );
+  }
+
   const newLicenseId = generateDistinctLicenseId(priorLicenseId);
   const nowIso = new Date().toISOString();
-  const workspaceUrl = meta.tenantUrl || buildTenantWorkspaceUrl(slug);
+  const workspaceUrl = meta.tenantUrl || buildTenantWorkspaceUrl(slug, resolveDefaultCloudDomain());
   const companyName = meta.companyName || currentLic?.company_name || slug;
   const nameAr = meta.nameAr || currentLic?.name_ar || companyName;
   const nameEn = meta.nameEn || currentLic?.name_en || companyName;
@@ -607,7 +636,8 @@ export async function rotateControlPanelTenantLicense(
       : null;
 
   let newAdminCreds: UasLicensePayload["admin_credentials"] | undefined = undefined;
-  let adminEmailDisplay = currentLic?.admin_credentials?.email || `admin@${slug}.qat.world`;
+  let adminEmailDisplay =
+    currentLic?.admin_credentials?.email || `admin@${slug}.${resolveDefaultCloudDomain()}`;
   let adminUsernameDisplay = currentLic?.admin_credentials?.username || "admin";
   let resetPasswordPlain = "";
 
@@ -633,12 +663,12 @@ export async function rotateControlPanelTenantLicense(
     tenant_slug: slug,
     tenant_url: workspaceUrl,
     ...(newAdminCreds ? { admin_credentials: newAdminCreds } : {}),
-    hwid: currentLic?.hwid || "*",
+    hwid,
     allowed_modes: allowedModes,
     max_branches: maxBranches,
     max_lan_seats: maxLanSeats,
     max_users: maxUsers,
-    per_user_devices: currentLic?.per_user_devices || { windows: 1, android: 1 },
+    per_user_devices: { windows: winPerUser, android: androidPerUser },
     expires_at: parsedExpiry.toISOString(),
     issued_at: nowIso,
   };
@@ -787,6 +817,14 @@ export async function rotateControlPanelTenantLicense(
       adminUsername: adminUsernameDisplay,
       adminPassword: resetPasswordPlain,
       uaskey,
+      hwid: signedLicense.hwid || "*",
+      allowedModes: signedLicense.allowed_modes || allowedModes,
+      maxUsers: signedLicense.max_users ?? maxUsers,
+      winPerUser: signedLicense.per_user_devices?.windows ?? winPerUser,
+      androidPerUser: signedLicense.per_user_devices?.android ?? androidPerUser,
+      maxBranches: signedLicense.max_branches ?? maxBranches,
+      maxLanSeats: signedLicense.max_lan_seats ?? maxLanSeats,
+      provisioned: true,
       expiresAt: parsedExpiry.toISOString(),
       issuedAt: nowIso,
       hasUasFile: fs.existsSync(/*turbopackIgnore: true*/ uasPath),

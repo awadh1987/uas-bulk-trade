@@ -80,6 +80,7 @@ import { TenantDevicesPanel } from "@/components/TenantDevicesPanel";
 import { TenantClientPortalAdminPanel } from "@/components/portal-admin/TenantClientPortalAdminPanel";
 import { PhoneContactInput } from "@/components/PhoneContactInput";
 import { isPlatformAdminSurfaceEnabled } from "@/lib/buildTarget";
+import { isPlatformOwnerIdentity } from "@/lib/licensing/platformOwnerAuth";
 import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 import { isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
 
@@ -404,7 +405,11 @@ export function SystemTab({
   const isPlatformSuperadmin =
     platformAdminEnabled &&
     isRootPlatformHost &&
-    (currentUser.email || "").trim().toLowerCase() === "admin@qat.world";
+    isPlatformOwnerIdentity({
+      role: currentUser.role,
+      email: currentUser.email,
+      username: currentUser.username,
+    });
 
   const [activeSubTab, setActiveSubTab] = useState<
     | "branding"
@@ -470,8 +475,20 @@ export function SystemTab({
       }
     };
 
+    const handleCustomSubTab = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail;
+      if (isValidSubTab(detail)) {
+        setActiveSubTab(detail);
+        window.sessionStorage.setItem("uas_system_subtab", detail);
+      }
+    };
+
     window.addEventListener("hashchange", handleHash);
-    return () => window.removeEventListener("hashchange", handleHash);
+    window.addEventListener("uas:system-subtab", handleCustomSubTab);
+    return () => {
+      window.removeEventListener("hashchange", handleHash);
+      window.removeEventListener("uas:system-subtab", handleCustomSubTab);
+    };
   }, [isPlatformSuperadmin]);
 
   function handleSelectSubTab(

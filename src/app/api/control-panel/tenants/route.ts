@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { corsOptionsResponse } from "@/lib/apiHelpers";
+import { hasLicensePrivateKey } from "@/lib/licensing/licenseSigner";
 import { requireSuperadminRootAuth } from "@/lib/licensing/superadminLicenseService";
 import {
   issueControlPanelTenantLicense,
   listControlPanelTenants,
 } from "@/lib/controlPanel/controlPanelService";
+import { resolveDefaultCloudDomain } from "@/lib/serverConnection";
 import {
   handleControlPanelError,
   NO_STORE_HEADERS,
@@ -28,9 +30,13 @@ export async function GET(req: NextRequest) {
       plan: sp.get("plan") || undefined,
     });
 
+    const reqHost = req.headers.get("x-forwarded-host") || req.headers.get("host");
     return NextResponse.json(
       {
         success: true,
+        signingReady: hasLicensePrivateKey(),
+        rootDomain: resolveDefaultCloudDomain(reqHost),
+        defaultSector: "COMMERCIAL",
         actor: {
           email: auth.actor.email,
           role: auth.actor.role,
@@ -50,8 +56,18 @@ export async function POST(req: NextRequest) {
     const auth = await requireSuperadminRootAuth(req);
     if (!auth.ok) return auth.response;
 
+    const reqHost = req.headers.get("x-forwarded-host") || req.headers.get("host");
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
-    const issued = await issueControlPanelTenantLicense(body, auth.actor);
+    const issued = await issueControlPanelTenantLicense(
+      {
+        ...body,
+        rootDomain:
+          typeof body.rootDomain === "string" && body.rootDomain.trim()
+            ? body.rootDomain
+            : resolveDefaultCloudDomain(reqHost),
+      },
+      auth.actor
+    );
 
     return NextResponse.json(
       {

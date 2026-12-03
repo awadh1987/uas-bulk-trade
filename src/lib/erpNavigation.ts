@@ -230,6 +230,8 @@ export type SidebarSectionItemId =
   | "reports"
   | "audit"
   | "system"
+  | "superadmin_licenses"
+  | "control_panel"
   | "mobile"
   | "prompt";
 
@@ -446,6 +448,20 @@ export function getSidebarSectionsForSector(
           labelAr: "الهوية والصلاحيات وCMS",
           labelEn: "Branding, RBAC & CMS",
           requiredModule: "system",
+        },
+        {
+          id: "superadmin_licenses",
+          labelAr: "مولد التراخيص والمنشآت",
+          labelEn: "Superadmin License Generator",
+          requiredModule: "system",
+          testId: "workspace-nav-superadmin-licenses",
+        },
+        {
+          id: "control_panel",
+          labelAr: "لوحة تحكم المنصة والحوكمة",
+          labelEn: "Platform Control Panel",
+          requiredModule: "system",
+          testId: "workspace-nav-control-panel",
         },
         {
           id: "mobile",

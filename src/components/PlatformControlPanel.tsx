@@ -27,17 +27,19 @@ import {
   ShieldCheck,
   Smartphone,
   Sliders,
+  Upload,
   UserCheck,
   Users,
   UserX,
   X,
 } from "lucide-react";
 import { getStoredSessionToken, safeFetchJson } from "@/lib/apiClient";
+import { resolveDefaultCloudDomain } from "@/lib/serverConnection";
 import {
-  DEFAULT_ROOT_DOMAIN,
   transliterateArabicToAscii,
   validateTenantSlug,
 } from "@/lib/tenant/tenantSlug";
+import type { LicenseStatusData } from "@/components/LicenseActivationModal";
 import type {
   IssuedSuperadminLicenseView,
   LicensePlanId,
@@ -255,6 +257,16 @@ function PlatformIcon({ platform }: { platform: string }) {
   return <Monitor className="w-4 h-4 text-sky-600 shrink-0" />;
 }
 
+const CP_RUNTIME_MODES: Array<{
+  id: "local" | "lan" | "cloud";
+  labelAr: string;
+  labelEn: string;
+}> = [
+  { id: "local", labelAr: "محلي (Local)", labelEn: "Local" },
+  { id: "lan", labelAr: "شبكة محلية (LAN)", labelEn: "LAN" },
+  { id: "cloud", labelAr: "سحابي (Cloud)", labelEn: "Cloud" },
+];
+
 export function PlatformControlPanel({
   lang = "ar",
   onToast,
@@ -264,7 +276,8 @@ export function PlatformControlPanel({
   const isAr = lang === "ar";
   const dir = isAr ? "rtl" : "ltr";
 
-  const [mainTab, setMainTab] = useState<"tenants" | "issue" | "audit">("tenants");
+  const [rootDomain, setRootDomain] = useState<string>(() => resolveDefaultCloudDomain());
+  const [mainTab, setMainTab] = useState<"tenants" | "issue" | "audit" | "license">("tenants");
   const [tenants, setTenants] = useState<ControlPanelTenantItem[]>([]);
   const [loadingTenants, setLoadingTenants] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
@@ -287,6 +300,16 @@ export function PlatformControlPanel({
   // Lifecycle config form state
   const [editPlan, setEditPlan] = useState<LicensePlanId>("enterprise");
   const [editMaxSeats, setEditMaxSeats] = useState("7");
+  const [editWinPerUser, setEditWinPerUser] = useState("1");
+  const [editAndroidPerUser, setEditAndroidPerUser] = useState("1");
+  const [editMaxBranches, setEditMaxBranches] = useState("3");
+  const [editMaxLanSeats, setEditMaxLanSeats] = useState("10");
+  const [editHwid, setEditHwid] = useState("*");
+  const [editAllowedModes, setEditAllowedModes] = useState<Array<"local" | "lan" | "cloud">>([
+    "local",
+    "lan",
+    "cloud",
+  ]);
   const [editExpiresAt, setEditExpiresAt] = useState("2027-12-31");
   const [rotateGraceHours, setRotateGraceHours] = useState("0");
   const [rotateImmediateRevoke, setRotateImmediateRevoke] = useState(true);
@@ -307,8 +330,27 @@ export function PlatformControlPanel({
   const [newAdminEmailTouched, setNewAdminEmailTouched] = useState(false);
   const [newPlan, setNewPlan] = useState<LicensePlanId>("enterprise");
   const [newExpiresAt, setNewExpiresAt] = useState("2027-12-31");
+  const [newHwid, setNewHwid] = useState("*");
+  const [newAllowedModes, setNewAllowedModes] = useState<Array<"local" | "lan" | "cloud">>([
+    "local",
+    "lan",
+    "cloud",
+  ]);
+  const [newMaxUsers, setNewMaxUsers] = useState("7");
+  const [newWinPerUser, setNewWinPerUser] = useState("1");
+  const [newAndroidPerUser, setNewAndroidPerUser] = useState("1");
+  const [newMaxBranches, setNewMaxBranches] = useState("3");
+  const [newMaxLanSeats, setNewMaxLanSeats] = useState("10");
+  const [newProvisionTenant, setNewProvisionTenant] = useState(true);
   const [issuing, setIssuing] = useState(false);
   const [issuedResult, setIssuedResult] = useState<IssuedSuperadminLicenseView | null>(null);
+
+  // Platform License Status & Activation tab
+  const [licenseStatus, setLicenseStatus] = useState<LicenseStatusData | null>(null);
+  const [loadingLicenseStatus, setLoadingLicenseStatus] = useState(false);
+  const [licenseStatusError, setLicenseStatusError] = useState<string | null>(null);
+  const [activationPayloadText, setActivationPayloadText] = useState("");
+  const [activatingLicense, setActivatingLicense] = useState(false);
 
   // Platform audit feed
   const [platformAuditLogs, setPlatformAuditLogs] = useState<ControlPanelAuditItem[]>([]);
@@ -347,6 +389,7 @@ export function PlatformControlPanel({
   const fetchTenantsRequest = useCallback(async () => {
     return safeFetchJson<{
       success?: boolean;
+      rootDomain?: string;
       tenants?: ControlPanelTenantItem[];
       error?: string;
     }>("/api/control-panel/tenants", {
@@ -366,6 +409,9 @@ export function PlatformControlPanel({
             (isAr ? "تعذر تحميل بيانات لوحة التحكم" : "Failed to load control panel tenants")
         );
         return;
+      }
+      if (typeof res.data.rootDomain === "string" && res.data.rootDomain.trim()) {
+        setRootDomain(res.data.rootDomain.trim());
       }
       setTenants(Array.isArray(res.data.tenants) ? res.data.tenants : []);
     } finally {
@@ -404,6 +450,12 @@ export function PlatformControlPanel({
         );
         setEditMaxSeats(String(t.maxSeats || 7));
         setEditExpiresAt(formatDateShort(t.expiresAt) !== "—" ? formatDateShort(t.expiresAt) : "2027-12-31");
+        const modes = Array.isArray(t.allowedModes)
+          ? t.allowedModes.filter((m): m is "local" | "lan" | "cloud" =>
+              ["local", "lan", "cloud"].includes(m)
+            )
+          : [];
+        setEditAllowedModes(modes.length > 0 ? modes : ["local", "lan", "cloud"]);
       } finally {
         setLoadingDetail(false);
       }
@@ -448,6 +500,9 @@ export function PlatformControlPanel({
         setLoadingTenants(false);
         return;
       }
+      if (typeof res.data.rootDomain === "string" && res.data.rootDomain.trim()) {
+        setRootDomain(res.data.rootDomain.trim());
+      }
       setTenants(Array.isArray(res.data.tenants) ? res.data.tenants : []);
       setListError(null);
       setLoadingTenants(false);
@@ -456,6 +511,51 @@ export function PlatformControlPanel({
       cancelled = true;
     };
   }, [fetchTenantsRequest]);
+
+  const fetchLicenseStatusRequest = useCallback(async () => {
+    return safeFetchJson<LicenseStatusData & { error?: string }>("/api/licensing/status", {
+      cache: "no-store",
+      credentials: "include",
+    });
+  }, []);
+
+  const loadLicenseStatus = useCallback(async () => {
+    setLoadingLicenseStatus(true);
+    setLicenseStatusError(null);
+    try {
+      const res = await fetchLicenseStatusRequest();
+      if (!res.ok || !res.data) {
+        setLicenseStatusError(
+          res.data?.error ||
+            "تعذر تحميل حالة الترخيص / Failed to load license status"
+        );
+        return;
+      }
+      setLicenseStatus(res.data);
+    } finally {
+      setLoadingLicenseStatus(false);
+    }
+  }, [fetchLicenseStatusRequest]);
+
+  useEffect(() => {
+    if (mainTab !== "license") return;
+    let cancelled = false;
+    void fetchLicenseStatusRequest().then((res) => {
+      if (cancelled) return;
+      if (!res.ok || !res.data) {
+        setLicenseStatusError(
+          res.data?.error ||
+            "تعذر تحميل حالة الترخيص / Failed to load license status"
+        );
+        return;
+      }
+      setLicenseStatus(res.data);
+      setLicenseStatusError(null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mainTab, fetchLicenseStatusRequest]);
 
   useEffect(() => {
     if (mainTab !== "audit") return;
@@ -573,6 +673,12 @@ export function PlatformControlPanel({
       body: JSON.stringify({
         plan: editPlan,
         maxSeats: Number(editMaxSeats) || 7,
+        winPerUser: Math.max(0, Number(editWinPerUser) || 0),
+        androidPerUser: Math.max(0, Number(editAndroidPerUser) || 0),
+        maxBranches: Math.max(1, Number(editMaxBranches) || 3),
+        maxLanSeats: Math.max(1, Number(editMaxLanSeats) || 10),
+        hwid: editHwid.trim() || "*",
+        allowedModes: editAllowedModes,
         expiresAt: editExpiresAt,
         revokePriorKeyImmediately: rotateImmediateRevoke,
         graceHours: rotateImmediateRevoke ? 0 : Number(rotateGraceHours) || 24,
@@ -665,9 +771,17 @@ export function PlatformControlPanel({
         body: JSON.stringify({
           slug: cleanSlug,
           companyName: newCompanyName.trim(),
-          adminEmail: newAdminEmail.trim() || `admin@${cleanSlug}.${DEFAULT_ROOT_DOMAIN}`,
+          adminEmail: newAdminEmail.trim() || `admin@${cleanSlug}.${rootDomain}`,
           plan: newPlan,
           expiresAt: newExpiresAt,
+          provisionTenant: newProvisionTenant,
+          hwid: newHwid.trim() || "*",
+          allowedModes: newAllowedModes,
+          maxUsers: Math.max(1, Number(newMaxUsers) || 7),
+          winPerUser: Math.max(0, Number(newWinPerUser) || 0),
+          androidPerUser: Math.max(0, Number(newAndroidPerUser) || 0),
+          maxBranches: Math.max(1, Number(newMaxBranches) || 3),
+          maxLanSeats: Math.max(1, Number(newMaxLanSeats) || 10),
         }),
       });
       if (!res.ok || !res.data?.success || !res.data.license) {
@@ -683,6 +797,50 @@ export function PlatformControlPanel({
       await loadTenants();
     } finally {
       setIssuing(false);
+    }
+  }
+
+  async function handleActivatePlatformLicense(e: React.FormEvent) {
+    e.preventDefault();
+    const raw = activationPayloadText.trim();
+    if (!raw) {
+      notify(isAr ? "يرجى لصق مفتاح UASKEY أو محتوى ملف .uas" : "Paste UASKEY or .uas content first");
+      return;
+    }
+    setActivatingLicense(true);
+    try {
+      const payload = raw.includes("UASKEY-")
+        ? { activationKey: raw }
+        : { licenseFileContent: raw };
+      const res = await safeFetchJson<{
+        success?: boolean;
+        error?: string;
+      }>("/api/licensing/activate", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok || !res.data?.success) {
+        notify(res.data?.error || (isAr ? "فشل تفعيل الترخيص" : "License activation failed"));
+        return;
+      }
+      notify(isAr ? "✅ تم تفعيل الترخيص والتحقق من التوقيع بنجاح" : "✅ License activated successfully");
+      setActivationPayloadText("");
+      await loadLicenseStatus();
+    } finally {
+      setActivatingLicense(false);
+    }
+  }
+
+  async function handleReadUasFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setActivationPayloadText(text);
+    } catch {
+      notify(isAr ? "تعذر قراءة ملف الترخيص" : "Failed to read uploaded license file");
     }
   }
 
@@ -786,6 +944,19 @@ export function PlatformControlPanel({
           <History className="w-4 h-4" />
           <span>{isAr ? "سجل التدقيق الشامل" : "Platform Audit Log"}</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setMainTab("license")}
+          className={`min-h-[40px] px-4 rounded-xl font-extrabold text-xs inline-flex items-center gap-2 transition ${
+            mainTab === "license"
+              ? "bg-emerald-600 text-white shadow-xs"
+              : "card-surface border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+          }`}
+        >
+          <CheckCircle2 className="w-4 h-4" />
+          <span>{isAr ? "حالة وتفعيل الترخيص" : "Status & Activation"}</span>
+        </button>
       </div>
 
       {/* TAB 1: TENANTS LIST OR TENANT DETAIL */}
@@ -867,7 +1038,7 @@ export function PlatformControlPanel({
                       <div className="min-w-0">
                         <div className="font-black text-sm truncate">{t.companyName}</div>
                         <div dir="ltr" className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400 truncate">
-                          {t.slug}.qat.world
+                          {t.workspaceUrl?.replace(/^https?:\/\//i, "") || `${t.slug}.${rootDomain}`}
                         </div>
                       </div>
                       <StatusBadge status={t.effectiveStatus} isAr={isAr} />
@@ -923,7 +1094,7 @@ export function PlatformControlPanel({
                         <td className="py-3 px-3">
                           <div className="font-bold">{t.companyName}</div>
                           <div dir="ltr" className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
-                            {t.slug}.qat.world
+                            {t.workspaceUrl?.replace(/^https?:\/\//i, "") || `${t.slug}.${rootDomain}`}
                           </div>
                         </td>
                         <td className="py-3 px-3">
@@ -1250,6 +1421,115 @@ export function PlatformControlPanel({
                       </div>
                     </div>
 
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label htmlFor={`${formUid}-edit-hwid`} className="block text-[11px] font-bold mb-1">
+                          {isAr ? "ربط HWID / رمز الطلب" : "HWID Lock / Request Code"}
+                        </label>
+                        <input
+                          id={`${formUid}-edit-hwid`}
+                          name="editHwid"
+                          type="text"
+                          dir="ltr"
+                          value={editHwid}
+                          onChange={(e) => setEditHwid(e.target.value)}
+                          placeholder="* or REQ-..."
+                          className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 text-xs font-mono"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label htmlFor={`${formUid}-edit-branches`} className="block text-[11px] font-bold mb-1">
+                            {isAr ? "الفروع" : "Branches"}
+                          </label>
+                          <input
+                            id={`${formUid}-edit-branches`}
+                            name="editMaxBranches"
+                            type="number"
+                            min={1}
+                            max={1000}
+                            value={editMaxBranches}
+                            onChange={(e) => setEditMaxBranches(e.target.value)}
+                            className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 text-xs font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor={`${formUid}-edit-lan-seats`} className="block text-[11px] font-bold mb-1">
+                            {isAr ? "مقاعد LAN" : "LAN Seats"}
+                          </label>
+                          <input
+                            id={`${formUid}-edit-lan-seats`}
+                            name="editMaxLanSeats"
+                            type="number"
+                            min={1}
+                            max={10000}
+                            value={editMaxLanSeats}
+                            onChange={(e) => setEditMaxLanSeats(e.target.value)}
+                            className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 text-xs font-mono"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 items-end">
+                      <div>
+                        <label htmlFor={`${formUid}-edit-win`} className="block text-[11px] font-bold mb-1">
+                          {isAr ? "ويندوز/مستخدم" : "Win/User"}
+                        </label>
+                        <input
+                          id={`${formUid}-edit-win`}
+                          name="editWinPerUser"
+                          type="number"
+                          min={0}
+                          max={10}
+                          value={editWinPerUser}
+                          onChange={(e) => setEditWinPerUser(e.target.value)}
+                          className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor={`${formUid}-edit-android`} className="block text-[11px] font-bold mb-1">
+                          {isAr ? "أندرويد/مستخدم" : "Android/User"}
+                        </label>
+                        <input
+                          id={`${formUid}-edit-android`}
+                          name="editAndroidPerUser"
+                          type="number"
+                          min={0}
+                          max={10}
+                          value={editAndroidPerUser}
+                          onChange={(e) => setEditAndroidPerUser(e.target.value)}
+                          className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 text-xs font-mono"
+                        />
+                      </div>
+                      <div className="col-span-2 sm:col-span-3 flex flex-wrap gap-2">
+                        {CP_RUNTIME_MODES.map((m) => (
+                          <label
+                            key={m.id}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-bold cursor-pointer"
+                          >
+                            <input
+                              id={`${formUid}-edit-mode-${m.id}`}
+                              name={`editAllowedMode_${m.id}`}
+                              type="checkbox"
+                              checked={editAllowedModes.includes(m.id)}
+                              onChange={() =>
+                                setEditAllowedModes((prev) =>
+                                  prev.includes(m.id)
+                                    ? prev.length > 1
+                                      ? prev.filter((x) => x !== m.id)
+                                      : prev
+                                    : [...prev, m.id]
+                                )
+                              }
+                              className="rounded border-slate-300"
+                            />
+                            <span>{m.id.toUpperCase()}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
@@ -1267,6 +1547,7 @@ export function PlatformControlPanel({
                                   action: "update_config",
                                   plan: editPlan,
                                   maxSeats: Number(editMaxSeats) || 7,
+                                  allowedModes: editAllowedModes,
                                   expiresAt: editExpiresAt,
                                   reason,
                                 },
@@ -1838,7 +2119,7 @@ export function PlatformControlPanel({
                     const s = suggestSlug(v);
                     setNewSlug(s);
                     if (!newAdminEmailTouched) {
-                      setNewAdminEmail(s ? `admin@${s}.${DEFAULT_ROOT_DOMAIN}` : "");
+                      setNewAdminEmail(s ? `admin@${s}.${rootDomain}` : "");
                     }
                   }
                 }}
@@ -1860,7 +2141,7 @@ export function PlatformControlPanel({
                   const cleaned = e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 32);
                   setNewSlug(cleaned);
                   if (!newAdminEmailTouched) {
-                    setNewAdminEmail(cleaned ? `admin@${cleaned}.${DEFAULT_ROOT_DOMAIN}` : "");
+                    setNewAdminEmail(cleaned ? `admin@${cleaned}.${rootDomain}` : "");
                   }
                 }}
                 className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 text-sm font-mono"
@@ -1893,7 +2174,23 @@ export function PlatformControlPanel({
                 <label htmlFor={`${formUid}-f8`} className="block text-xs font-bold mb-1">{isAr ? "الباقة" : "Plan"}</label>
                 <select id={`${formUid}-f8`} name="select_field_8"
                   value={newPlan}
-                  onChange={(e) => setNewPlan(e.target.value as LicensePlanId)}
+                  onChange={(e) => {
+                    const p = e.target.value as LicensePlanId;
+                    setNewPlan(p);
+                    if (p === "enterprise") {
+                      setNewMaxUsers("7");
+                      setNewMaxBranches("3");
+                      setNewMaxLanSeats("10");
+                    } else if (p === "pro") {
+                      setNewMaxUsers("5");
+                      setNewMaxBranches("2");
+                      setNewMaxLanSeats("7");
+                    } else {
+                      setNewMaxUsers("2");
+                      setNewMaxBranches("1");
+                      setNewMaxLanSeats("3");
+                    }
+                  }}
                   className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 text-xs font-bold"
                 >
                   <option value="enterprise">Enterprise (7 users)</option>
@@ -1913,6 +2210,150 @@ export function PlatformControlPanel({
               </div>
             </div>
           </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor={`${formUid}-issue-hwid`} className="block text-xs font-bold mb-1">
+                {isAr ? "معرف الجهاز / رمز الطلب (HWID أو *)" : "Hardware ID / Request Code (HWID or *)"}
+              </label>
+              <input
+                id={`${formUid}-issue-hwid`}
+                name="issueHwid"
+                type="text"
+                dir="ltr"
+                value={newHwid}
+                onChange={(e) => setNewHwid(e.target.value)}
+                placeholder="* or REQ-..."
+                className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 text-xs font-mono"
+              />
+            </div>
+
+            <div>
+              <div className="block text-xs font-bold mb-1">
+                {isAr ? "أنماط التشغيل المسموحة" : "Allowed Runtime Modes"}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {CP_RUNTIME_MODES.map((m) => (
+                  <label
+                    key={m.id}
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold cursor-pointer"
+                  >
+                    <input
+                      id={`${formUid}-issue-mode-${m.id}`}
+                      name={`issueAllowedMode_${m.id}`}
+                      type="checkbox"
+                      checked={newAllowedModes.includes(m.id)}
+                      onChange={() =>
+                        setNewAllowedModes((prev) =>
+                          prev.includes(m.id)
+                            ? prev.length > 1
+                              ? prev.filter((x) => x !== m.id)
+                              : prev
+                            : [...prev, m.id]
+                        )
+                      }
+                      className="rounded border-slate-300"
+                    />
+                    <span>{isAr ? m.labelAr : m.labelEn}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            <div>
+              <label htmlFor={`${formUid}-issue-users`} className="block text-[11px] font-bold mb-1">
+                {isAr ? "المستخدمون" : "Max Users"}
+              </label>
+              <input
+                id={`${formUid}-issue-users`}
+                name="issueMaxUsers"
+                type="number"
+                min={1}
+                max={10000}
+                value={newMaxUsers}
+                onChange={(e) => setNewMaxUsers(e.target.value)}
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label htmlFor={`${formUid}-issue-win`} className="block text-[11px] font-bold mb-1">
+                {isAr ? "ويندوز/مستخدم" : "Win/User"}
+              </label>
+              <input
+                id={`${formUid}-issue-win`}
+                name="issueWinPerUser"
+                type="number"
+                min={0}
+                max={10}
+                value={newWinPerUser}
+                onChange={(e) => setNewWinPerUser(e.target.value)}
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label htmlFor={`${formUid}-issue-android`} className="block text-[11px] font-bold mb-1">
+                {isAr ? "أندرويد/مستخدم" : "Android/User"}
+              </label>
+              <input
+                id={`${formUid}-issue-android`}
+                name="issueAndroidPerUser"
+                type="number"
+                min={0}
+                max={10}
+                value={newAndroidPerUser}
+                onChange={(e) => setNewAndroidPerUser(e.target.value)}
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label htmlFor={`${formUid}-issue-branches`} className="block text-[11px] font-bold mb-1">
+                {isAr ? "الفروع" : "Branches"}
+              </label>
+              <input
+                id={`${formUid}-issue-branches`}
+                name="issueMaxBranches"
+                type="number"
+                min={1}
+                max={1000}
+                value={newMaxBranches}
+                onChange={(e) => setNewMaxBranches(e.target.value)}
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label htmlFor={`${formUid}-issue-lan`} className="block text-[11px] font-bold mb-1">
+                {isAr ? "مقاعد LAN" : "LAN Seats"}
+              </label>
+              <input
+                id={`${formUid}-issue-lan`}
+                name="issueMaxLanSeats"
+                type="number"
+                min={1}
+                max={10000}
+                value={newMaxLanSeats}
+                onChange={(e) => setNewMaxLanSeats(e.target.value)}
+                className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 text-xs font-mono"
+              />
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
+            <input
+              id={`${formUid}-issue-provision`}
+              name="issueProvisionTenant"
+              type="checkbox"
+              checked={newProvisionTenant}
+              onChange={(e) => setNewProvisionTenant(e.target.checked)}
+              className="rounded border-slate-300"
+            />
+            <span>
+              {isAr
+                ? "تهيئة مساحة عمل سحابية معزولة تلقائياً (عند الإلغاء يتم توليد .uas و UASKEY فقط)"
+                : "Auto-provision isolated cloud workspace (uncheck for standalone .uas & UASKEY only)"}
+            </span>
+          </label>
 
           <button
             type="submit"
@@ -2029,6 +2470,157 @@ export function PlatformControlPanel({
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* TAB 4: LICENSE STATUS & ACTIVATION */}
+      {mainTab === "license" && (
+        <div className="space-y-4">
+          <div className="card-surface rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+              <div className="flex items-center gap-2 font-black text-sm">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                <span>{isAr ? "حالة ترخيص المنصة الحالية" : "Active Platform License Status"}</span>
+              </div>
+              <button
+                type="button"
+                disabled={loadingLicenseStatus}
+                onClick={() => void loadLicenseStatus()}
+                className="min-h-[36px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingLicenseStatus ? "animate-spin" : ""}`} />
+                <span>{isAr ? "تحديث الحالة" : "Refresh"}</span>
+              </button>
+            </div>
+
+            {licenseStatusError && (
+              <div className="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 p-3 text-xs text-rose-700 dark:text-rose-300">
+                {licenseStatusError}
+              </div>
+            )}
+
+            {licenseStatus ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-0.5">
+                  <div className="text-[11px] text-slate-500">{isAr ? "الحالة" : "Status"}</div>
+                  <div className="font-black text-emerald-600">
+                    {licenseStatus.license_status}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-0.5">
+                  <div className="text-[11px] text-slate-500">{isAr ? "رقم الترخيص" : "License ID"}</div>
+                  <div dir="ltr" className="font-mono font-bold">
+                    {licenseStatus.license_id || "—"}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-0.5">
+                  <div className="text-[11px] text-slate-500">{isAr ? "المنشأة المرخصة" : "Licensed Company"}</div>
+                  <div className="font-bold truncate">
+                    {licenseStatus.company_name || licenseStatus.customer_name || "—"}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-0.5">
+                  <div className="text-[11px] text-slate-500">{isAr ? "الصلاحية المتبقية" : "Expires / Remaining"}</div>
+                  <div dir="ltr" className="font-mono font-bold">
+                    {formatDateShort(licenseStatus.expires_at)} ({licenseStatus.remaining_days}d)
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-0.5">
+                  <div className="text-[11px] text-slate-500">{isAr ? "معرف الجهاز (HWID)" : "Hardware ID"}</div>
+                  <div dir="ltr" className="font-mono font-bold break-all">
+                    {licenseStatus.hwid || "—"}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-1">
+                  <div className="text-[11px] text-slate-500">{isAr ? "رمز الطلب (Request Code)" : "Request Code"}</div>
+                  <div className="flex items-center gap-1.5">
+                    <span dir="ltr" className="font-mono font-bold text-[11px] truncate flex-1">
+                      {licenseStatus.request_code || "—"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy(licenseStatus.request_code, "cp-req-code", "Request Code")}
+                      className="p-1 rounded-md border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      title={isAr ? "نسخ رمز الطلب" : "Copy Request Code"}
+                    >
+                      <Copy className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-0.5">
+                  <div className="text-[11px] text-slate-500">{isAr ? "أنماط التشغيل المسموحة" : "Allowed Modes"}</div>
+                  <div dir="ltr" className="font-mono font-bold uppercase">
+                    {(licenseStatus.allowed_modes || []).join(", ") || "—"}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-0.5">
+                  <div className="text-[11px] text-slate-500">{isAr ? "المقاعد والمستخدمون" : "Seats / Max Users"}</div>
+                  <div dir="ltr" className="font-mono font-bold">
+                    {licenseStatus.seats?.used_users ?? licenseStatus.active_seats ?? 0} / {licenseStatus.max_users ?? "—"}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="py-6 text-center text-xs text-slate-500">
+                {isAr ? "جاري فحص حالة الترخيص..." : "Checking active license..."}
+              </div>
+            )}
+          </div>
+
+          <form
+            onSubmit={handleActivatePlatformLicense}
+            className="card-surface rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4"
+          >
+            <div className="flex items-center gap-2 font-black text-sm border-b border-slate-200 dark:border-slate-800 pb-3">
+              <KeyRound className="w-4 h-4 text-emerald-600" />
+              <span>{isAr ? "تفعيل أو تجديد ترخيص النظام (UASKEY / .uas)" : "Activate or Renew License (UASKEY / .uas)"}</span>
+            </div>
+
+            <div>
+              <label htmlFor={`${formUid}-lic-activation-input`} className="block text-xs font-bold mb-1">
+                {isAr ? "مفتاح التفعيل (UASKEY-...) أو محتوى JSON لملف .uas" : "UASKEY-... Token or .uas JSON Content"}
+              </label>
+              <textarea
+                id={`${formUid}-lic-activation-input`}
+                name="licenseActivationInput"
+                rows={4}
+                dir="ltr"
+                value={activationPayloadText}
+                onChange={(e) => setActivationPayloadText(e.target.value)}
+                placeholder="UASKEY-... or { &quot;license_id&quot;: ... }"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent p-3 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <label
+                  htmlFor={`${formUid}-lic-file-upload`}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{isAr ? "استيراد ملف .uas" : "Load .uas File"}</span>
+                </label>
+                <input
+                  id={`${formUid}-lic-file-upload`}
+                  name="licenseFileUpload"
+                  type="file"
+                  accept=".uas,.txt,.json"
+                  onChange={handleReadUasFileUpload}
+                  className="sr-only"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={activatingLicense}
+                className="min-h-[42px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs inline-flex items-center gap-2 disabled:opacity-60"
+              >
+                {activatingLicense ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                <span>{isAr ? "تفعيل الترخيص الآن" : "Activate License Now"}</span>
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

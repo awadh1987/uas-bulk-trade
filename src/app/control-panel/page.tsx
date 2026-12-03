@@ -19,12 +19,16 @@ import {
 } from "@/lib/apiClient";
 import { PlatformControlPanel } from "@/components/PlatformControlPanel";
 import { isPlatformAdminSurfaceEnabled } from "@/lib/buildTarget";
+import { resolveDefaultCloudDomain } from "@/lib/serverConnection";
 
 export default function ControlPanelPage() {
   const formUid = useId();
   const [lang, setLang] = useState<"ar" | "en">("ar");
   const isAr = lang === "ar";
   const surfaceEnabled = isPlatformAdminSurfaceEnabled();
+  const rootDomain = resolveDefaultCloudDomain();
+  const defaultOwnerHint =
+    rootDomain === "trading-ye.online" ? "system_owner" : `admin@${rootDomain}`;
 
   const [authState, setAuthState] = useState<
     "checking" | "authorized" | "unauthenticated" | "forbidden"
@@ -32,7 +36,7 @@ export default function ControlPanelPage() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [actorEmail, setActorEmail] = useState("");
 
-  const [loginId, setLoginId] = useState("admin@qat.world");
+  const [loginId, setLoginId] = useState(defaultOwnerHint);
   const [loginPassword, setLoginPassword] = useState("");
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
@@ -50,7 +54,7 @@ export default function ControlPanelPage() {
       return {
         ok: false,
         status: 403,
-        data: { error: "Restricted to cloud root platform (qat.world)" },
+        data: { error: `Restricted to cloud root platform (${rootDomain})` },
       } as Awaited<ReturnType<typeof safeFetchJson<{ success?: boolean; actor?: { email?: string }; error?: string }>>>;
     }
     return safeFetchJson<{
@@ -61,12 +65,12 @@ export default function ControlPanelPage() {
       cache: "no-store",
       credentials: "include",
     });
-  }, [surfaceEnabled]);
+  }, [surfaceEnabled, rootDomain]);
 
   const applySessionResult = useCallback(
     (res: Awaited<ReturnType<typeof checkSession>>, fallbackErr: string) => {
       if (res.ok && res.data?.success) {
-        setActorEmail(res.data.actor?.email || "admin@qat.world");
+        setActorEmail(res.data.actor?.email || defaultOwnerHint);
         setAuthState("authorized");
         return;
       }
@@ -77,7 +81,7 @@ export default function ControlPanelPage() {
       setAuthError(res.data?.error || fallbackErr);
       setAuthState("forbidden");
     },
-    []
+    [defaultOwnerHint]
   );
 
   const verifySession = useCallback(async () => {
@@ -150,7 +154,7 @@ export default function ControlPanelPage() {
                 {isAr ? "لوحة تحكم منصة UAS" : "UAS Platform Control Panel"}
               </h1>
               <p className="text-[11px] text-slate-500 truncate" dir="ltr">
-                {actorEmail || "qat.world"}
+                {actorEmail || rootDomain}
               </p>
             </div>
           </div>
@@ -191,7 +195,7 @@ export default function ControlPanelPage() {
             </h2>
             <p className="text-xs text-rose-700 dark:text-rose-300">
               {isAr
-                ? "لوحة تحكم المنصة متاحة حصرياً على الخادم السحابي الرئيسي (qat.world)."
+                ? `لوحة تحكم المنصة متاحة حصرياً على الخادم السحابي الرئيسي (${rootDomain}).`
                 : "The Platform Control Panel is excluded from standalone desktop and mobile builds."}
             </p>
             <div className="pt-2">
@@ -224,8 +228,8 @@ export default function ControlPanelPage() {
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {isAr
-                ? "سجّل الدخول بحساب مالك المنصة (admin@qat.world) للوصول إلى لوحة التحكم الشاملة."
-                : "Sign in as the platform owner (admin@qat.world) to access the full governance control panel."}
+                ? `سجّل الدخول بحساب مالك المنصة (${defaultOwnerHint}) للوصول إلى لوحة التحكم الشاملة.`
+                : `Sign in as the platform owner (${defaultOwnerHint}) to access the full governance control panel.`}
             </p>
             <form onSubmit={handleLogin} className="space-y-3">
               <div>

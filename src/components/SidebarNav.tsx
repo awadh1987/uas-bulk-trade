@@ -21,6 +21,9 @@ import {
 import { SvgAvatar } from "@/components/SvgAvatar";
 import { DualLogoBadge } from "@/components/DualLogoBadge";
 import { resolveEffectiveTagline } from "@/lib/branding";
+import { isPlatformAdminSurfaceEnabled } from "@/lib/buildTarget";
+import { isPlatformOwnerIdentity } from "@/lib/licensing/platformOwnerAuth";
+import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 import {
   getSidebarSectionsForSector,
   type SidebarSectionDef,
@@ -94,17 +97,36 @@ export function SidebarNav({
 
   const [procSubTab, setProcSubTab] = React.useState<"pos" | "bills" | "payments" | "vendors">("pos");
   const [commSubTab, setCommSubTab] = React.useState<"orders" | "catalog" | "dispatch">("orders");
+  const [sysSubTab, setSysSubTab] = React.useState<"default" | "superadmin-licenses" | "control-panel">("default");
   const currentContext = `${activeTab}:${activeTradingSector}`;
   const [sectionToggles, setSectionToggles] = React.useState<
     Partial<Record<SidebarSectionId, { open: boolean; atContext: string }>>
   >({});
 
+  const showPlatformAdminNav = React.useMemo(() => {
+    if (!isPlatformAdminSurfaceEnabled()) return false;
+    const isRootHost =
+      typeof window === "undefined" || !extractSubdomainSlugFromHost(window.location.host);
+    if (!isRootHost) return false;
+    return isPlatformOwnerIdentity({
+      role: currentUser?.role,
+      email: currentUser?.email,
+      username: currentUser?.username,
+    });
+  }, [currentUser?.email, currentUser?.role, currentUser?.username]);
+
   const visibleSections = getSidebarSectionsForSector(activeTradingSector)
     .map((section) => ({
       ...section,
-      items: section.items.filter(
-        (item) => !item.requiredModule || canAccessModule(currentUser, item.requiredModule)
-      ),
+      items: section.items.filter((item) => {
+        if (
+          (item.id === "superadmin_licenses" || item.id === "control_panel") &&
+          !showPlatformAdminNav
+        ) {
+          return false;
+        }
+        return !item.requiredModule || canAccessModule(currentUser, item.requiredModule);
+      }),
     }))
     .filter((section) => section.items.length > 0);
 
@@ -151,6 +173,16 @@ export function SidebarNav({
         return activeTab === "commercial" && commSubTab === "dispatch";
       case "coa":
         return activeTab === "coa" || activeTab === "accounting";
+      case "superadmin_licenses":
+        return activeTab === "system" && sysSubTab === "superadmin-licenses";
+      case "control_panel":
+        return activeTab === "system" && sysSubTab === "control-panel";
+      case "system":
+        return (
+          activeTab === "system" &&
+          sysSubTab !== "superadmin-licenses" &&
+          sysSubTab !== "control-panel"
+        );
       default:
         return activeTab === itemId;
     }
@@ -197,6 +229,21 @@ export function SidebarNav({
         setCommSubTab("dispatch");
         dispatchSubTabEvent("uas_commercial_subtab", "uas:commercial-subtab", "dispatch");
         onSelectSector("COMMERCIAL");
+        break;
+      case "superadmin_licenses":
+        setSysSubTab("superadmin-licenses");
+        dispatchSubTabEvent("uas_system_subtab", "uas:system-subtab", "superadmin-licenses");
+        onSelectSubTab("system");
+        break;
+      case "control_panel":
+        setSysSubTab("control-panel");
+        dispatchSubTabEvent("uas_system_subtab", "uas:system-subtab", "control-panel");
+        onSelectSubTab("system");
+        break;
+      case "system":
+        setSysSubTab("default");
+        dispatchSubTabEvent("uas_system_subtab", "uas:system-subtab", "branding");
+        onSelectSubTab("system");
         break;
       default:
         onSelectSubTab(itemId as TabId);
@@ -327,6 +374,7 @@ export function SidebarNav({
       <button
         key={item.id}
         type="button"
+        data-testid={item.testId}
         onClick={() => handleItemClick(item.id, isMobileDrawer)}
         className={sharedClass}
       >

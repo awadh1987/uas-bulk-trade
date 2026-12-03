@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
+import vm from "node:vm";
 import { execFileSync, execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -45,6 +46,57 @@ const dataRootDir = explicitDataDir ? path.resolve(explicitDataDir) : path.join(
 const registryFilePath = explicitDataDir
   ? path.join(dataRootDir, "tenants_registry.json")
   : path.join(projectRoot, "tenants_registry.json");
+
+function loadEnvFromDisk() {
+  for (const filename of [".env", ".env.production"]) {
+    const filePath = path.join(projectRoot, filename);
+    if (!fs.existsSync(filePath)) continue;
+    try {
+      const content = fs.readFileSync(filePath, "utf8");
+      for (const rawLine of content.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith("#")) continue;
+        const cleanLine = line.startsWith("export ") ? line.slice(7).trim() : line;
+        const eqIdx = cleanLine.indexOf("=");
+        if (eqIdx <= 0) continue;
+        const key = cleanLine.slice(0, eqIdx).trim();
+        let val = cleanLine.slice(eqIdx + 1).trim();
+        if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+          val = val.slice(1, -1);
+        }
+        if (key && process.env[key] === undefined) {
+          process.env[key] = val;
+        }
+      }
+    } catch {
+      // Ignore env read errors
+    }
+  }
+}
+
+loadEnvFromDisk();
+
+function sanitizeRootDomain(raw) {
+  return String(raw || "")
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .split("/")[0]
+    .split(":")[0]
+    .replace(/^\*\./, "")
+    .replace(/^www\./i, "")
+    .trim()
+    .toLowerCase();
+}
+
+function resolveDefaultRootDomain(paramsObj = {}) {
+  const fromFlag = sanitizeRootDomain(typeof paramsObj["root-domain"] === "string" ? paramsObj["root-domain"] : "");
+  if (fromFlag) return fromFlag;
+  const fromAppDomain = sanitizeRootDomain(process.env.APP_DOMAIN || "");
+  if (fromAppDomain && fromAppDomain !== "localhost") return fromAppDomain;
+  const fromPublicUrl = sanitizeRootDomain(process.env.NEXT_PUBLIC_APP_URL || "");
+  if (fromPublicUrl && fromPublicUrl !== "localhost") return fromPublicUrl;
+  return projectRoot.toLowerCase().includes("trading-ye") ? "trading-ye.online" : "qat.world";
+}
 
 const DEFAULT_MAX_USERS = 7;
 
@@ -172,33 +224,6 @@ function deriveValidatedSlug(companyName, preferredSlug, existingSlugs) {
   return candidate;
 }
 
-function loadEnvFromDisk() {
-  for (const filename of [".env", ".env.production"]) {
-    const filePath = path.join(projectRoot, filename);
-    if (!fs.existsSync(filePath)) continue;
-    try {
-      const content = fs.readFileSync(filePath, "utf8");
-      for (const rawLine of content.split(/\r?\n/)) {
-        const line = rawLine.trim();
-        if (!line || line.startsWith("#")) continue;
-        const cleanLine = line.startsWith("export ") ? line.slice(7).trim() : line;
-        const eqIdx = cleanLine.indexOf("=");
-        if (eqIdx <= 0) continue;
-        const key = cleanLine.slice(0, eqIdx).trim();
-        let val = cleanLine.slice(eqIdx + 1).trim();
-        if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-          val = val.slice(1, -1);
-        }
-        if (key && process.env[key] === undefined) {
-          process.env[key] = val;
-        }
-      }
-    } catch {
-      // Ignore env read errors
-    }
-  }
-}
-
 /** Exact match to hashPassword() in src/lib/serverBootstrap.ts */
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString("hex");
@@ -255,6 +280,23 @@ function makeStatementIdempotent(stmt) {
     .replace(/^CREATE\s+TABLE\s+(?!IF\s+NOT\s+EXISTS)/i, "CREATE TABLE IF NOT EXISTS ")
     .replace(/^CREATE\s+UNIQUE\s+INDEX\s+(?!IF\s+NOT\s+EXISTS)/i, "CREATE UNIQUE INDEX IF NOT EXISTS ")
     .replace(/^CREATE\s+INDEX\s+(?!IF\s+NOT\s+EXISTS)/i, "CREATE INDEX IF NOT EXISTS ");
+}
+
+function loadSqliteInitSql(migrationName) {
+  const migrationPath = path.join(projectRoot, "prisma", "migrations", migrationName, "migration.sql");
+  if (fs.existsSync(migrationPath)) {
+    return fs.readFileSync(migrationPath, "utf8");
+  }
+  const initTsPath = path.join(projectRoot, "src", "lib", "sqliteInitSql.ts");
+  if (fs.existsSync(initTsPath)) {
+    const src = fs.readFileSync(initTsPath, "utf8").replace(/^export\s+const\s+/gm, "var ");
+    const sandbox = {};
+    vm.runInNewContext(src, sandbox);
+    if (typeof sandbox.EMBEDDED_SQLITE_MIGRATION_SQL === "string" && sandbox.EMBEDDED_SQLITE_MIGRATION_SQL.trim()) {
+      return sandbox.EMBEDDED_SQLITE_MIGRATION_SQL;
+    }
+  }
+  fail(`SQLite migration SQL not found at ${migrationPath} or src/lib/sqliteInitSql.ts`);
 }
 
 function loadCoaNodes() {
@@ -463,13 +505,15 @@ async function provisionIsolatedPostgresDb({
   if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tenantPgDbName)) {
     fail(`Invalid PostgreSQL database identifier: ${tenantPgDbName}`);
   }
+  if (["uas_qat_prod", "trading_ye_prod", "postgres", "template0", "template1"].includes(tenantPgDbName.toLowerCase())) {
+    fail(`Refusing to overwrite protected PostgreSQL database: ${tenantPgDbName}`);
+  }
 
   const targetUrlObj = new URL(basePgUrl);
-  targetUrlObj.pathname = `/${tenantPgDbName}`;
-  targetUrlObj.searchParams.set("schema", "public");
-  const tenantPgUrl = targetUrlObj.toString();
+  const baseDbName = targetUrlObj.pathname.replace(/^\//, "") || "postgres";
+  const schemaName = `tenant_${tenantSlug.replace(/-/g, "_")}`;
 
-  // 1. Ensure isolated PostgreSQL database exists
+  // 1. Check whether target DB already exists or role holds CREATEDB
   const existsOut = runPsql(
     basePgUrl,
     `SELECT 1 FROM pg_database WHERE datname = ${sqlLit(tenantPgDbName)};`,
@@ -477,8 +521,32 @@ async function provisionIsolatedPostgresDb({
   ).trim();
 
   if (existsOut !== "1") {
+    const canCreateDbOut = runPsql(
+      basePgUrl,
+      `SELECT rolcreatedb FROM pg_roles WHERE rolname = current_user;`,
+      { tuplesOnly: true }
+    ).trim();
+
+    if (canCreateDbOut !== "t") {
+      if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName)) {
+        fail(`Invalid PostgreSQL schema identifier: ${schemaName}`);
+      }
+      runPsql(basePgUrl, `CREATE SCHEMA IF NOT EXISTS "${schemaName}";`);
+      return {
+        mode: "SCHEMA",
+        postgresDb: baseDbName,
+        schemaOrDb: schemaName,
+        tenantPgDbName: baseDbName,
+        tenantPgUrl: basePgUrl,
+      };
+    }
+
     runPsql(basePgUrl, `CREATE DATABASE "${tenantPgDbName}";`);
   }
+
+  targetUrlObj.pathname = `/${tenantPgDbName}`;
+  targetUrlObj.searchParams.set("schema", "public");
+  const tenantPgUrl = targetUrlObj.toString();
 
   // 2. Apply full Prisma schema to isolated PostgreSQL database via temporary PostgreSQL schema copy
   const prismaCli = path.join(projectRoot, "node_modules", "prisma", "build", "index.js");
@@ -519,7 +587,13 @@ async function provisionIsolatedPostgresDb({
     coaNodes,
   });
   runPsql(tenantPgUrl, seedSql);
-  return { tenantPgDbName, tenantPgUrl };
+  return {
+    mode: "DATABASE",
+    postgresDb: tenantPgDbName,
+    schemaOrDb: tenantPgDbName,
+    tenantPgDbName,
+    tenantPgUrl,
+  };
 }
 
 async function provisionIsolatedSqliteDb({
@@ -551,11 +625,7 @@ async function provisionIsolatedSqliteDb({
 
     if (!existingTables.includes("User") || !existingTables.includes("EnterpriseProfile") || !existingTables.includes("Account")) {
       const migrationName = "20261117000000_init";
-      const migrationPath = path.join(projectRoot, "prisma", "migrations", migrationName, "migration.sql");
-      if (!fs.existsSync(migrationPath)) {
-        fail(`SQLite migration SQL not found at ${migrationPath}`);
-      }
-      const rawMigrationSql = fs.readFileSync(migrationPath, "utf8");
+      const rawMigrationSql = loadSqliteInitSql(migrationName);
       const statements = splitSqlStatements(rawMigrationSql);
       for (const stmt of statements) {
         const idempotentStmt = makeStatementIdempotent(stmt);
@@ -773,17 +843,22 @@ async function provisionIsolatedSqliteDb({
   return { relPath, sqlitePath, standaloneSqlitePath };
 }
 
-function chownForUasIfRoot(paths) {
+function chownForProjectOwnerIfRoot(paths) {
   if (typeof process.getuid !== "function" || process.getuid() !== 0) return;
+  let ownerSpec = null;
   try {
-    execSync("id -u uas >/dev/null 2>&1");
+    const stat = fs.statSync(projectRoot);
+    if (typeof stat.uid === "number" && typeof stat.gid === "number") {
+      ownerSpec = `${stat.uid}:${stat.gid}`;
+    }
   } catch {
     return;
   }
+  if (!ownerSpec) return;
   for (const target of paths) {
     if (target && fs.existsSync(target)) {
       try {
-        execFileSync("chown", ["-R", "uas:uas", target], { stdio: "ignore" });
+        execFileSync("chown", ["-R", ownerSpec, target], { stdio: "ignore" });
       } catch {
         // Non-fatal
       }
@@ -791,16 +866,39 @@ function chownForUasIfRoot(paths) {
   }
 }
 
-const params = parseArgs();
+function resolvePrivateKeyPemForIssuer() {
+  const inlineRaw = (process.env.UAS_LICENSE_PRIVATE_KEY_PEM || "").trim();
+  if (inlineRaw) {
+    const normalized = inlineRaw.replace(/\\n/g, "\n");
+    if (normalized.includes("BEGIN") && normalized.includes("PRIVATE KEY")) {
+      return normalized;
+    }
+    try {
+      const decoded = Buffer.from(inlineRaw, "base64").toString("utf8");
+      if (decoded.includes("BEGIN") && decoded.includes("PRIVATE KEY")) {
+        return decoded;
+      }
+    } catch {
+      // Ignore invalid base64
+    }
+    return normalized;
+  }
 
-const privateKeyPath = path.join(projectRoot, "keys", "uas-license-private.pem");
-if (!fs.existsSync(privateKeyPath)) {
-  console.error(`[Error] Private key not found at: ${privateKeyPath}`);
-  console.error("Please run keygen first: npm run license:keygen");
-  process.exit(1);
+  const envPath = (process.env.UAS_LICENSE_PRIVATE_KEY_PATH || "").trim();
+  const privateKeyPath = envPath
+    ? path.resolve(envPath)
+    : path.join(projectRoot, "keys", "uas-license-private.pem");
+  if (!fs.existsSync(privateKeyPath)) {
+    console.error(`[Error] Private key not found at: ${privateKeyPath}`);
+    console.error("Please run keygen first or set UAS_LICENSE_PRIVATE_KEY_PEM / UAS_LICENSE_PRIVATE_KEY_PATH.");
+    process.exit(1);
+  }
+  return fs.readFileSync(privateKeyPath, "utf8");
 }
 
-const privateKeyPem = fs.readFileSync(privateKeyPath, "utf8");
+const params = parseArgs();
+
+const privateKeyPem = resolvePrivateKeyPemForIssuer();
 const privateKey = crypto.createPrivateKey(privateKeyPem);
 
 // ---------------------------------------------------------------------------
@@ -839,7 +937,18 @@ if (winPerUser + androidPerUser < 1) {
 // ---------------------------------------------------------------------------
 let hwidInput = typeof params.hwid === "string" ? params.hwid : "";
 if (!hwidInput && typeof params["request-code"] === "string") {
-  hwidInput = params["request-code"].replace(/^REQ-?/i, "").replace(/[^A-Fa-f0-9]/g, "").toUpperCase();
+  hwidInput = params["request-code"];
+}
+if (hwidInput) {
+  const normalizedTokens = hwidInput
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      if (part === "*" || part.toLowerCase() === "any" || part.toLowerCase() === "all") return "*";
+      return /^REQ-?/i.test(part) ? part.replace(/^REQ-?/i, "").toUpperCase() : part.toUpperCase();
+    });
+  hwidInput = normalizedTokens.includes("*") ? "*" : normalizedTokens.join(",");
 }
 if (!hwidInput) {
   try {
@@ -899,13 +1008,14 @@ if (Number.isNaN(new Date(expiresAt).getTime())) fail(`--expires is not a valid 
 
 const nameAr = typeof params["name-ar"] === "string" ? params["name-ar"].trim() : companyName;
 const nameEn = typeof params["name-en"] === "string" ? params["name-en"].trim() : companyName;
+const rootDomain = resolveDefaultRootDomain(params);
 const { slugs: existingSlugs, regPath } = loadExistingSlugsFromRegistry();
 const explicitSlug = typeof params.slug === "string" ? params.slug : undefined;
 const tenantSlug = deriveValidatedSlug(nameEn || companyName, explicitSlug, existingSlugs);
-const tenantUrl = `https://${tenantSlug}.qat.world`;
+const tenantUrl = `https://${tenantSlug}.${rootDomain}`;
 
 if (params.preview) {
-  console.log(JSON.stringify({ companyName, nameAr, nameEn, slug: tenantSlug, tenantUrl }, null, 2));
+  console.log(JSON.stringify({ companyName, nameAr, nameEn, slug: tenantSlug, tenantUrl, rootDomain }, null, 2));
   process.exit(0);
 }
 
@@ -915,7 +1025,7 @@ if (shouldProvision) {
   const adminEmail = (
     typeof params["admin-email"] === "string" && params["admin-email"].trim()
       ? params["admin-email"].trim()
-      : `admin@${tenantSlug}.qat.world`
+      : `admin@${tenantSlug}.${rootDomain}`
   ).toLowerCase();
   const adminUsername =
     typeof params["admin-username"] === "string" && params["admin-username"].trim()
@@ -1052,8 +1162,11 @@ if (shouldProvision && provisionCreds) {
 
   const adminPasswordHash = hashPassword(adminPassword);
   const coaNodes = loadCoaNodes();
-  const tenantPgDbName = `uas_${tenantSlug.replace(/-/g, "_").replace(/^uas_/, "")}`;
   const rawDbUrl = String(process.env.DATABASE_URL || "").trim().replace(/^["']|["']$/g, "");
+  const cleanSlugToken = tenantSlug.replace(/-/g, "_").replace(/^(trading_ye_|uas_)/, "");
+  const dbPrefix =
+    rootDomain === "trading-ye.online" || rawDbUrl.includes("trading_ye_") ? "trading_ye_" : "uas_";
+  const tenantPgDbName = `${dbPrefix}${cleanSlugToken}`;
 
   // A. Isolated PostgreSQL Database
   let pgResult = null;
@@ -1129,9 +1242,10 @@ if (shouldProvision && provisionCreds) {
     tenantUrl,
     licenseId,
     plan: licensePlan,
-    postgresDb: tenantPgDbName,
+    postgresDb: pgResult?.postgresDb || tenantPgDbName,
     sqliteDbPath: sqliteResult.relPath,
-    schemaOrDb: tenantPgDbName,
+    schemaOrDb: pgResult?.schemaOrDb || tenantPgDbName,
+    isolationMode: pgResult?.mode || "DATABASE",
     allowedModes: payload.allowed_modes,
     maxSeats: maxUsers,
     status: "ACTIVE",
@@ -1149,7 +1263,7 @@ if (shouldProvision && provisionCreds) {
     fs.writeFileSync(standaloneRegPath, registryJson, "utf8");
   }
 
-  chownForUasIfRoot([
+  chownForProjectOwnerIfRoot([
     outDir,
     tenantLicDir,
     !explicitDataDir ? standaloneTenantLicDir : null,
@@ -1160,7 +1274,7 @@ if (shouldProvision && provisionCreds) {
   ]);
 
   provisionSummary = {
-    postgresDb: pgResult ? pgResult.tenantPgDbName : "(skipped - non-PostgreSQL DATABASE_URL)",
+    postgresDb: pgResult ? `${pgResult.schemaOrDb} (${pgResult.mode})` : "(skipped - non-PostgreSQL DATABASE_URL)",
     sqliteDbPath: sqliteResult.relPath,
     adminEmail,
     adminUsername,

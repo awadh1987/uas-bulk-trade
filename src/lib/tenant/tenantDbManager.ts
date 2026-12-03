@@ -4,6 +4,7 @@ import path from "node:path";
 import { PrismaClient } from "@prisma/client";
 import { STANDARD_COA_NODES } from "@/lib/accounting/coaCatalog";
 import { EMBEDDED_SQLITE_MIGRATION_SQL } from "@/lib/sqliteInitSql";
+import { resolveDefaultCloudDomain } from "@/lib/serverConnection";
 import { hashPassword } from "@/lib/serverBootstrap";
 import { ensureSqliteAdditiveSchema, isSqliteRuntime, resolveSqliteFilePath } from "@/lib/sqliteBootstrap";
 import {
@@ -1222,7 +1223,7 @@ async function initializeTenantDatabase(
     (tenantId === "default"
       ? "admin@uas-ye.com"
       : meta.slug && meta.slug !== "default"
-        ? `admin@${meta.slug}.qat.world`
+        ? `admin@${meta.slug}.${resolveDefaultCloudDomain()}`
         : `admin@${tenantId}.uas`)
   )
     .trim()
