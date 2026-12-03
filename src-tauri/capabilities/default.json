@@ -1,0 +1,17 @@
+{
+  "identifier": "default",
+  "description": "Default capabilities for UAS Trading-YE desktop window",
+  "local": true,
+  "windows": ["main"],
+  "remote": {
+    "urls": [
+      "https://trading-ye.online/*",
+      "https://*.trading-ye.online/*",
+      "http://127.0.0.1:*/*",
+      "http://localhost:*/*"
+    ]
+  },
+  "permissions": [
+    "core:default"
+  ]
+}

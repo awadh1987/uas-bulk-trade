@@ -8,7 +8,9 @@
   "java.import.gradle.java.home": "/usr/lib/jvm/java-21-openjdk-amd64",
   "java.import.gradle.wrapper.enabled": true,
   "java.import.gradle.version": "8.14.3",
-  "gradle.nestedProjects": ["android"],
+  "gradle.nestedProjects": [
+    "android"
+  ],
   "java.configuration.updateBuildConfiguration": "automatic",
   "java.import.exclusions": [
     "**/node_modules/**",
@@ -18,6 +20,20 @@
     "**/.next/**",
     "**/release/**",
     "**/out/**",
-    "**/dist/**"
-  ]
+    "**/dist/**",
+    "**/.cache/**",
+    "**/src-tauri/**"
+  ],
+  "files.watcherExclude": {
+    "**/.cache/**": true,
+    "**/src-tauri/target/**": true,
+    "**/android/.gradle/**": true,
+    "**/android/app/build/**": true,
+    "**/android/app/bin/**": true,
+    "**/.next/**": true,
+    "**/out/**": true,
+    "**/release/**": true,
+    "**/node_modules/**": true
+  },
+  "java.compile.nullAnalysis.mode": "automatic"
 }

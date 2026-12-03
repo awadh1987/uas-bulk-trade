@@ -50,3 +50,7 @@ public/uploads/
 .cache/
 .config/
 .npm/
+
+# Tauri compiled target artifacts
+src-tauri/target/
+src-tauri/gen/

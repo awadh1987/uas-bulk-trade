@@ -4,6 +4,7 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
 }
 apply plugin: 'com.android.application'
+apply plugin: 'eclipse'
 
 android {
     namespace = "com.uas.accounting"
@@ -24,6 +25,25 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_21
         targetCompatibility JavaVersion.VERSION_21
+    }
+    buildFeatures {
+        buildConfig = true
+    }
+    flavorDimensions = ["portal"]
+    productFlavors {
+        tradingye {
+            dimension "portal"
+            applicationIdSuffix ".tradingye"
+            resValue "string", "default_server_url", "https://trading-ye.online"
+            buildConfigField "String", "DEFAULT_SERVER_URL", "\"https://trading-ye.online\""
+            buildConfigField "String", "PORTAL_FLAVOR", "\"tradingye\""
+        }
+        qat {
+            dimension "portal"
+            resValue "string", "default_server_url", "https://qat.world"
+            buildConfigField "String", "DEFAULT_SERVER_URL", "\"https://qat.world\""
+            buildConfigField "String", "PORTAL_FLAVOR", "\"qat\""
+        }
     }
     signingConfigs {
         release {
@@ -72,5 +92,76 @@ try {
     }
 } catch(Exception e) {
     logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}
+
+// Expose Android source folders, SDK android.jar, R.jar, and AAR classes to Eclipse Buildship / VS Code Java LS
+eclipse {
+    project {
+        natures 'org.eclipse.jdt.core.javanature'
+        buildCommand 'org.eclipse.jdt.core.javabuilder'
+    }
+    classpath {
+        file {
+            whenMerged { cp ->
+                def addSrcFolder = { String relPath ->
+                    def dirFile = file(relPath)
+                    if (dirFile.exists()) {
+                        def already = cp.entries.any {
+                            it instanceof org.gradle.plugins.ide.eclipse.model.SourceFolder && it.path == relPath
+                        }
+                        if (!already) {
+                            def sf = new org.gradle.plugins.ide.eclipse.model.SourceFolder(relPath, "bin/main")
+                            sf.setDir(dirFile)
+                            cp.entries.add(sf)
+                        }
+                    }
+                }
+
+                addSrcFolder("src/main/java")
+                addSrcFolder("src/tradingye/java")
+                addSrcFolder("build/generated/source/buildConfig/tradingye/debug")
+
+                def seenJars = new LinkedHashSet<String>()
+                cp.entries.findAll { it instanceof org.gradle.plugins.ide.eclipse.model.Library }.each { lib ->
+                    if (lib.library?.file != null) {
+                        seenJars.add(lib.library.file.canonicalPath)
+                    }
+                }
+                def addJarLib = { File jarFile ->
+                    if (jarFile != null && jarFile.exists() && jarFile.isFile()) {
+                        def canon = jarFile.canonicalPath
+                        if (seenJars.add(canon)) {
+                            def lib = new org.gradle.plugins.ide.eclipse.model.Library(cp.fileReference(jarFile))
+                            lib.exported = false
+                            cp.entries.add(lib)
+                        }
+                    }
+                }
+
+                try {
+                    def sdkDir = android.sdkDirectory
+                    if (sdkDir != null) {
+                        addJarLib(new File(sdkDir, "platforms/android-${android.compileSdk}/android.jar"))
+                    }
+                } catch (Exception ignored) {
+                }
+
+                addJarLib(file("build/intermediates/compile_and_runtime_not_namespaced_r_class_jar/tradingyeDebug/processTradingyeDebugResources/R.jar"))
+
+                try {
+                    def artifactType = org.gradle.api.attributes.Attribute.of("artifactType", String)
+                    configurations.named("tradingyeDebugCompileClasspath").get().incoming.artifactView { view ->
+                        view.lenient(true)
+                        view.attributes { attrs ->
+                            attrs.attribute(artifactType, "android-classes-jar")
+                        }
+                    }.files.each { File jarFile ->
+                        addJarLib(jarFile)
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
 }
 

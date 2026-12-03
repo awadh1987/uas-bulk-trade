@@ -1,30 +1,40 @@
 {
   "version": "1.0.0",
   "versionCode": 1,
-  "appName": "UAS Enterprise ERP",
+  "appName": "UAS Trading-YE",
   "domain": "trading-ye.online",
   "fileName": "UAS-Mobile-Release-trading-ye.apk",
   "downloadUrl": "/downloads/UAS-Mobile-Release-trading-ye.apk",
-  "sizeBytes": 5913330,
-  "sizeFormatted": "5.64 MB",
-  "sha256": "7788ba1fde4f57e7d33cf4d002a0fccc0baa2879e1097131005c74b7319b747e",
-  "updatedAt": "2026-12-03T04:22:52.405Z",
+  "sizeBytes": 5837139,
+  "sizeFormatted": "5.57 MB",
+  "sha256": "ed8ab048e8f0796b8dbdb41371c57d197510f83d42a5d0b7865fce6af2313e81",
+  "updatedAt": "2026-12-03T22:14:52.072Z",
   "packages": {
     "android": {
       "fileName": "UAS-Mobile-Release-trading-ye.apk",
       "downloadUrl": "/downloads/UAS-Mobile-Release-trading-ye.apk",
+      "mirrorFileName": "uas-trading-ye.apk",
+      "mirrorDownloadUrl": "/downloads/uas-trading-ye.apk",
+      "applicationId": "com.uas.accounting.tradingye",
+      "appName": "UAS Trading-YE",
+      "defaultServerUrl": "https://trading-ye.online",
       "version": "1.0.0",
-      "sizeBytes": 5913330,
-      "sizeFormatted": "5.64 MB",
-      "sha256": "7788ba1fde4f57e7d33cf4d002a0fccc0baa2879e1097131005c74b7319b747e"
+      "sizeBytes": 5837139,
+      "sizeFormatted": "5.57 MB",
+      "sha256": "ed8ab048e8f0796b8dbdb41371c57d197510f83d42a5d0b7865fce6af2313e81"
     },
     "windows": {
       "fileName": "UAS-Setup-Win64.exe",
       "downloadUrl": "/downloads/UAS-Setup-Win64.exe",
+      "mirrorFileName": "uas-trading-ye-setup.exe",
+      "mirrorDownloadUrl": "/downloads/uas-trading-ye-setup.exe",
+      "identifier": "com.uas.tradingye",
+      "productName": "UAS Trading-YE",
+      "defaultServerUrl": "https://trading-ye.online",
       "version": "1.0.0",
-      "sizeBytes": 56650614,
-      "sizeFormatted": "54.0 MB",
-      "sha256": "ea13fcc053101e051924e165fa52273e1bd6083b6e7fd2db70fe8951f52cacf7"
+      "sizeBytes": 6096012,
+      "sizeFormatted": "5.81 MB",
+      "sha256": "b61e569495a08be27244f1c8841e942bf9db270022f280e2e514ce96b053b804"
     }
   }
 }

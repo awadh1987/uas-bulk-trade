@@ -489,6 +489,16 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public String getDefaultServerUrl() {
+            return BuildConfig.DEFAULT_SERVER_URL;
+        }
+
+        @JavascriptInterface
+        public String getApplicationId() {
+            return activity.getPackageName();
+        }
+
+        @JavascriptInterface
         public boolean openExternalUrl(final String url) {
             if (url == null || url.trim().isEmpty()) return false;
             try {

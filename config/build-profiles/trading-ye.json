@@ -1,0 +1,27 @@
+{
+  "flavor": "tradingye",
+  "portalDomain": "trading-ye.online",
+  "defaultServerUrl": "https://trading-ye.online",
+  "android": {
+    "baseApplicationId": "com.uas.accounting",
+    "applicationIdSuffix": ".tradingye",
+    "applicationId": "com.uas.accounting.tradingye",
+    "appName": "UAS Trading-YE",
+    "artifactName": "uas-trading-ye.apk",
+    "mirrorArtifactName": "UAS-Mobile-Release-trading-ye.apk"
+  },
+  "tauri": {
+    "identifier": "com.uas.tradingye",
+    "productName": "UAS Trading-YE",
+    "mainBinaryName": "uas-trading-ye",
+    "publisher": "UAS Trading-YE",
+    "installMode": "currentUser",
+    "defaultInstallDir": "%LOCALAPPDATA%\\UAS Trading-YE",
+    "localAppDataDir": "%LOCALAPPDATA%\\com.uas.tradingye",
+    "roamingAppDataDir": "%APPDATA%\\com.uas.tradingye",
+    "startMenuFolder": "UAS Trading-YE",
+    "shortcutName": "UAS Trading-YE",
+    "artifactName": "uas-trading-ye-setup.exe",
+    "mirrorArtifactName": "UAS-Setup-Win64.exe"
+  }
+}

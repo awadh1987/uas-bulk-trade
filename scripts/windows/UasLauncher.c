@@ -153,7 +153,7 @@ static void open_app_window(const wchar_t *url, int browserTabMode) {
 
   if (!browserTabMode && localAppData[0] != L'\0') {
     wchar_t uiProfileDir[MAX_PATH];
-    _snwprintf_s(uiProfileDir, MAX_PATH, _TRUNCATE, L"%s\\UAS\\ui-profile", localAppData);
+    _snwprintf_s(uiProfileDir, MAX_PATH, _TRUNCATE, L"%s\\com.uas.tradingye\\ui-profile", localAppData);
     ensure_dir_w(uiProfileDir);
 
     wchar_t pf[MAX_PATH] = L"";
@@ -236,20 +236,20 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     return 1;
   }
 
-  wchar_t dataDir[MAX_PATH] = L"C:\\UAS-Data";
-  if (!starts_with_ci(baseDir, L"C:\\UAS") && !dir_exists_w(dataDir)) {
+  wchar_t dataDir[MAX_PATH] = L"C:\\UAS-TradingYE-Data";
+  if (!starts_with_ci(baseDir, L"C:\\UAS-TradingYE") && !dir_exists_w(dataDir)) {
     wchar_t parentDir[MAX_PATH];
     wcscpy_s(parentDir, MAX_PATH, baseDir);
     wchar_t *pSlash = wcsrchr(parentDir, L'\\');
     if (pSlash) *pSlash = L'\0';
-    _snwprintf_s(dataDir, MAX_PATH, _TRUNCATE, L"%s\\UAS-Data", parentDir);
+    _snwprintf_s(dataDir, MAX_PATH, _TRUNCATE, L"%s\\UAS-TradingYE-Data", parentDir);
   }
   ensure_dir_w(dataDir);
   if (!dir_exists_w(dataDir)) {
     wchar_t localAppData[MAX_PATH] = L"";
     GetEnvironmentVariableW(L"LOCALAPPDATA", localAppData, MAX_PATH);
     if (localAppData[0]) {
-      _snwprintf_s(dataDir, MAX_PATH, _TRUNCATE, L"%s\\UAS-Data", localAppData);
+      _snwprintf_s(dataDir, MAX_PATH, _TRUNCATE, L"%s\\com.uas.tradingye\\data", localAppData);
       ensure_dir_w(dataDir);
     }
   }
@@ -270,7 +270,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
   }
 
   int modeLan = 0;
-  int port = 3000;
+  int port = 3010;
   int noBrowser = 0;
   int browserTabMode = 0;
 
