@@ -37,6 +37,7 @@ import {
   resetRegistryForTests,
   validateTenantSlug,
 } from "@/lib/tenant";
+import { upsertTenantInCentralDb } from "@/lib/tenant/tenantRegistry";
 
 const execFileAsync = promisify(execFile);
 
@@ -709,14 +710,15 @@ export async function issueSuperadminTenantLicense(rawInput: Record<string, unkn
 
   if (provisionTenant && !isSqliteRuntime()) {
     const regMeta = getTenantMetadata(slug);
-    if (regMeta?.isolationMode === "SCHEMA") {
-      await getTenantPrisma(slug, {
-        adminEmail: finalAdminEmail,
-        adminUsername: finalAdminUsername,
-        adminPassword: finalAdminPassword || undefined,
-        adminName: companyName,
-      });
+    if (regMeta) {
+      await upsertTenantInCentralDb(regMeta).catch(() => {});
     }
+    await getTenantPrisma(slug, {
+      adminEmail: finalAdminEmail,
+      adminUsername: finalAdminUsername,
+      adminPassword: finalAdminPassword || undefined,
+      adminName: companyName,
+    });
   }
 
   return {

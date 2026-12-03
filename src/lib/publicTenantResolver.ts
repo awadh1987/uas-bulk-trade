@@ -17,6 +17,30 @@ export interface PublicTenantLookupResult {
   explicitQuerySlug: string;
 }
 
+export function isApexCloudRootHost(req: NextRequest | Request): boolean {
+  const candidates = [
+    req.headers.get("x-forwarded-host"),
+    req.headers.get("host"),
+  ];
+  try {
+    candidates.push(new URL(req.url, "http://localhost").host);
+  } catch {
+    // Ignore URL parse error
+  }
+  for (const raw of candidates) {
+    const clean = (raw || "").split(",")[0].trim().toLowerCase().split(":")[0];
+    if (
+      clean === "trading-ye.online" ||
+      clean === "www.trading-ye.online" ||
+      clean === "qat.world" ||
+      clean === "www.qat.world"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function resolvePublicTenantFromRequest(
   req: NextRequest
 ): Promise<PublicTenantLookupResult> {
@@ -33,6 +57,16 @@ export async function resolvePublicTenantFromRequest(
 
   const url = new URL(req.url, "http://localhost");
   const explicitQuerySlug = (url.searchParams.get("slug") || "").trim().toLowerCase();
+
+  if (!hostSubSlug && !explicitQuerySlug && isApexCloudRootHost(req)) {
+    return {
+      found: true,
+      tenantId: "default",
+      resolvedSlug: null,
+      resolutionSource: "default",
+      explicitQuerySlug: "",
+    };
+  }
 
   if (!hostSubSlug && explicitQuerySlug) {
     if (explicitQuerySlug === "default") {

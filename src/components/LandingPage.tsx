@@ -27,7 +27,7 @@ import {
 import { DualLogoBadge } from "@/components/DualLogoBadge";
 import { ThemeSwitcherControl } from "@/components/ThemeSwitcherControl";
 import { buildTenantAccentVars } from "@/lib/themeEngine";
-import { getApiBaseUrl } from "@/lib/apiClient";
+import { getApiBaseUrl, resetStaleTenantStateOnApexWeb } from "@/lib/apiClient";
 import { resolveEffectiveTagline } from "@/lib/branding";
 import {
   COMMERCIAL_ROOT_NAME_AR,
@@ -175,6 +175,7 @@ export function LandingPage({
 
   useEffect(() => {
     let active = true;
+    resetStaleTenantStateOnApexWeb();
     const hostSlug =
       typeof window !== "undefined" ? extractSubdomainSlugFromHost(window.location.host) : null;
     const querySlug =

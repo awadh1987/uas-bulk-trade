@@ -8,6 +8,7 @@ import { NextRequest } from "next/server";
 import { defaultPrisma, prisma } from "../src/lib/prisma";
 import {
   ensureTenantRegistered,
+  resetRegistryForTests,
   resetTenantClientsForTests,
   resolveTenantSchemaName,
   runWithTenant,
@@ -19,6 +20,8 @@ import {
   getMaxCachedTenantClients,
   isPostgresRuntime,
   provisionPostgresTenantSchema,
+  resolveTenantDatabaseUrl,
+  resolveTenantPostgresDbName,
   syncPostgresMissingColumnsFromPublic,
   syncPostgresTenantSequences,
 } from "../src/lib/tenant/tenantDbManager";
@@ -31,10 +34,16 @@ import {
 import { saveInstalledLicense } from "../src/lib/licensing/verifier";
 import { FALLBACK_DOWNLOAD_PACKAGES } from "../src/lib/downloadsTypes";
 import {
+  getStoredSessionToken,
   getStoredTenantId,
+  resetStaleTenantStateOnApexWeb,
   safeFetchJson,
+  setStoredLicenseKeyId,
+  setStoredSessionToken,
   setStoredTenantId,
 } from "../src/lib/apiClient";
+import { proxy } from "../src/proxy";
+import { resolvePublicTenantFromRequest } from "../src/lib/publicTenantResolver";
 import { GET as bootstrapGET } from "../src/app/api/bootstrap/route";
 import { GET as devicesGET, POST as devicesPOST } from "../src/app/api/devices/route";
 import { GET as syncPullGET } from "../src/app/api/sync/pull/route";
@@ -46,6 +55,9 @@ const TENANT_ALNSYRY_SIM = `alnsyry_sim_${TEST_TAG}`;
 const SLUG_ALNSYRY_SIM = TENANT_ALNSYRY_SIM.replace(/_/g, "-");
 const TENANT_FUTURE = `future_co_${TEST_TAG}`;
 const SLUG_FUTURE = TENANT_FUTURE.replace(/_/g, "-");
+const TENANT_DED_ISO = `ded_iso_${TEST_TAG}`;
+const SLUG_DED_ISO = TENANT_DED_ISO.replace(/_/g, "-");
+const DED_ISO_PG_DB = `trading_ye_${TENANT_DED_ISO}`;
 
 let PREV_DATA_DIR: string | undefined;
 let PREV_CONN_LIMIT: string | undefined;
@@ -205,6 +217,18 @@ describe("Tenant Isolation, Schema Parity (alnsyry + future), SW Response Safety
       }
       unregisterTenant(t);
       await defaultPrisma.tenantRegistry.deleteMany({ where: { tenantId: t } }).catch(() => {});
+    }
+    if (isPostgresRuntime()) {
+      unregisterTenant(`alnsyry_url_check_${TEST_TAG}`);
+      await new Promise((r) => setTimeout(r, 150));
+      await defaultPrisma.tenantRegistry
+        .deleteMany({ where: { tenantId: { in: [TENANT_DED_ISO, `alnsyry_url_check_${TEST_TAG}`] } } })
+        .catch(() => {});
+      try {
+        await defaultPrisma.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${DED_ISO_PG_DB}" WITH (FORCE);`);
+      } catch {
+        // ignore missing dedicated test db
+      }
     }
     await defaultPrisma.$disconnect().catch(() => {});
 
@@ -472,6 +496,173 @@ describe("Tenant Isolation, Schema Parity (alnsyry + future), SW Response Safety
       const seatJson = await seatRes.json();
       assert.equal(seatJson.success, true);
       assert.ok(String(seatJson.company_name || "").includes(t.expectedName));
+    }
+  });
+
+  it("4. enforces DEDICATED_DB routing, keeps trading-ye.online apex clean of alnsyry, and clears stale apex storage/cookies", async () => {
+    const basePg = "postgresql://u:p@127.0.0.1:5432/trading_ye_prod";
+    const expectedConnLimit = Number(process.env.UAS_PRISMA_CONNECTION_LIMIT || 2);
+    const alnsyryTestSlug = `alnsyry-url-check-${TEST_TAG}`;
+    const alnsyryTestId = alnsyryTestSlug.replace(/-/g, "_");
+    ensureTenantRegistered(alnsyryTestId, "وكالة النصيري للاختبار", {
+      slug: alnsyryTestSlug,
+      isolationMode: "DEDICATED_DB",
+      postgresDb: "trading_ye_alnsyry",
+    });
+    try {
+      const defUrl = resolveTenantDatabaseUrl("default", basePg);
+      assert.ok(defUrl.includes("/trading_ye_prod"));
+      assert.ok(defUrl.includes(`connection_limit=${expectedConnLimit}`));
+
+      const prevDbUrl = process.env.DATABASE_URL;
+      process.env.DATABASE_URL = basePg;
+      try {
+        assert.equal(resolveTenantPostgresDbName("default"), "trading_ye_prod");
+        assert.equal(resolveTenantPostgresDbName("alnsyry"), "trading_ye_alnsyry");
+        const dedUrl = resolveTenantDatabaseUrl(alnsyryTestId);
+        assert.ok(dedUrl.includes("/trading_ye_alnsyry"));
+        assert.ok(dedUrl.includes("schema=public"));
+        assert.ok(dedUrl.includes(`connection_limit=${expectedConnLimit}`));
+      } finally {
+        if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
+        else process.env.DATABASE_URL = prevDbUrl;
+      }
+    } finally {
+      unregisterTenant(alnsyryTestId);
+      await defaultPrisma.tenantRegistry.deleteMany({ where: { tenantId: alnsyryTestId } }).catch(() => {});
+      resetRegistryForTests();
+    }
+
+    // Bare apex trading-ye.online must resolve to default even if stale header or session cookie says SLUG_ALNSYRY_SIM
+    const staleApexReq = new NextRequest("https://trading-ye.online/api/public/tenant", {
+      headers: {
+        host: "trading-ye.online",
+        "x-forwarded-host": "trading-ye.online",
+        "x-uas-tenant-id": SLUG_ALNSYRY_SIM,
+        cookie: `${SESSION_COOKIE_NAME}=${tokenSim}; uas_tenant_id=${SLUG_ALNSYRY_SIM}`,
+      },
+    });
+    const apexLookup = await resolvePublicTenantFromRequest(staleApexReq);
+    assert.equal(apexLookup.tenantId, "default");
+    assert.equal(apexLookup.resolvedSlug, null);
+
+    const apexRes = await publicTenantGET(staleApexReq);
+    assert.equal(apexRes.status, 200);
+    const apexJson = await apexRes.json();
+    assert.equal(apexJson.isTenantWorkspace, false);
+    assert.equal(apexJson.tenantSlug, null);
+
+    // Subdomain & ?slug= still resolve the tenant
+    const subPubRes = await publicTenantGET(makeReq(SLUG_ALNSYRY_SIM, "/api/public/tenant", "GET"));
+    assert.equal(subPubRes.status, 200);
+    const subPubJson = await subPubRes.json();
+    assert.equal(subPubJson.isTenantWorkspace, true);
+    assert.equal(subPubJson.tenantSlug, SLUG_ALNSYRY_SIM);
+
+    const queryPubRes = await publicTenantGET(
+      new NextRequest(`https://trading-ye.online/api/public/tenant?slug=${encodeURIComponent(SLUG_ALNSYRY_SIM)}`, {
+        headers: { host: "trading-ye.online" },
+      })
+    );
+    assert.equal(queryPubRes.status, 200);
+    const queryPubJson = await queryPubRes.json();
+    assert.equal(queryPubJson.isTenantWorkspace, true);
+    assert.equal(queryPubJson.tenantSlug, SLUG_ALNSYRY_SIM);
+
+    // proxy() expires non-default cookies on bare apex navigation, preserves tid === "default"
+    const proxyStaleRes = proxy(
+      new NextRequest("https://trading-ye.online/", {
+        headers: {
+          host: "trading-ye.online",
+          cookie: `${SESSION_COOKIE_NAME}=${tokenSim}; uas_tenant_id=${SLUG_ALNSYRY_SIM}`,
+        },
+      })
+    );
+    const clearedSetCookie = proxyStaleRes.headers.get("set-cookie") || "";
+    assert.ok(clearedSetCookie.includes(`${SESSION_COOKIE_NAME}=;`));
+    assert.ok(clearedSetCookie.includes("uas_tenant_id=;"));
+
+    const rootOwnerTok = issueSessionToken({
+      userId: "u1",
+      userRole: "SUPER_ADMIN",
+      tenantId: "default",
+    });
+    const proxyDefaultRes = proxy(
+      new NextRequest("https://trading-ye.online/", {
+        headers: {
+          host: "trading-ye.online",
+          cookie: `${SESSION_COOKIE_NAME}=${rootOwnerTok}`,
+        },
+      })
+    );
+    assert.equal(proxyDefaultRes.headers.get("set-cookie"), null);
+
+    // resetStaleTenantStateOnApexWeb clears stale storage on bare apex, keeps on subdomain & ?slug=
+    const store = new Map<string, string>();
+    const memStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    };
+    const seedTenantStorage = () => {
+      setStoredTenantId("alnsyry", memStorage);
+      setStoredSessionToken(tokenSim, memStorage);
+      setStoredLicenseKeyId("UAS-2026-9619", memStorage);
+      memStorage.setItem("uas_user", "u1");
+      memStorage.setItem("uas_license_data_v1", JSON.stringify({ tenant_slug: "alnsyry" }));
+    };
+
+    seedTenantStorage();
+    assert.equal(
+      resetStaleTenantStateOnApexWeb(
+        { location: { host: "alnsyry.trading-ye.online", hostname: "alnsyry.trading-ye.online", search: "" } },
+        memStorage
+      ),
+      false
+    );
+    assert.equal(getStoredTenantId(memStorage), "alnsyry");
+    assert.equal(getStoredSessionToken(memStorage), tokenSim);
+
+    assert.equal(
+      resetStaleTenantStateOnApexWeb(
+        { location: { host: "trading-ye.online", hostname: "trading-ye.online", search: "?slug=alnsyry" } },
+        memStorage
+      ),
+      false
+    );
+    assert.equal(getStoredTenantId(memStorage), "alnsyry");
+
+    assert.equal(
+      resetStaleTenantStateOnApexWeb(
+        { location: { host: "trading-ye.online", hostname: "trading-ye.online", search: "" } },
+        memStorage
+      ),
+      true
+    );
+    assert.equal(getStoredTenantId(memStorage), "default");
+    assert.equal(getStoredSessionToken(memStorage), "");
+    assert.equal(memStorage.getItem("uas_user"), null);
+    assert.equal(memStorage.getItem("uas_license_data_v1"), null);
+
+    // End-to-end DEDICATED_DB runtime check on PostgreSQL
+    if (isPostgresRuntime()) {
+      ensureTenantRegistered(TENANT_DED_ISO, "منشأة قاعدة معزولة اختبار", {
+        slug: SLUG_DED_ISO,
+        nameAr: "منشأة قاعدة معزولة اختبار",
+        nameEn: "Isolated Dedicated DB Co",
+        isolationMode: "DEDICATED_DB",
+        postgresDb: DED_ISO_PG_DB,
+      });
+      await runWithTenant(TENANT_DED_ISO, async () => {
+        const ep = await prisma.enterpriseProfile.findUnique({ where: { id: "default" } });
+        assert.ok(ep);
+        assert.equal(ep.tenantSlug, SLUG_DED_ISO);
+        assert.ok(ep.legalNameAr.includes("معزولة"));
+      });
     }
   });
 });

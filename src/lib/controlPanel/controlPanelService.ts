@@ -248,19 +248,45 @@ async function getTenantCountsSafe(tenantId: string): Promise<{
   }
 }
 
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  fn: (item: T) => Promise<R>
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  let nextIdx = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const idx = nextIdx++;
+        if (idx >= items.length) break;
+        results[idx] = await fn(items[idx]);
+      }
+    })
+  );
+  return results;
+}
+
 export async function listControlPanelTenants(filters?: {
   search?: string;
   status?: string;
   plan?: string;
 }): Promise<ControlPanelTenantSummary[]> {
   const baseRows = listSuperadminTenantLicenses();
-  const summaries = await Promise.all(
-    baseRows.map(async (row) => {
+  const summaries = await mapWithConcurrency(
+    baseRows,
+    3,
+    async (row) => {
       const meta = findTenantBySlug(row.slug) || getTenantMetadata(row.tenantId);
       const { effectiveStatus, reason } = computeEffectiveStatus(row, meta);
       const gov = getTenantGovernanceRecord(row.slug);
       const rotated = listRotatedLicenseKeys(row.slug);
-      const counts = await getTenantCountsSafe(row.tenantId);
+      const counts =
+        !meta || row.provisioned === false
+          ? { deviceCount: 0, activeDeviceCount: 0, userCount: 0, activeUserCount: 0 }
+          : await getTenantCountsSafe(row.tenantId);
       const allowedModes: RuntimeMode[] =
         Array.isArray(meta?.allowedModes) && meta.allowedModes.length > 0
           ? meta.allowedModes
@@ -277,7 +303,7 @@ export async function listControlPanelTenants(filters?: {
         allowedModes,
         ...counts,
       };
-    })
+    }
   );
 
   let filtered = summaries;

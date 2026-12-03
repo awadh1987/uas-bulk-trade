@@ -196,6 +196,17 @@ function saveRegistryToDisk(): void {
     const serialized = JSON.stringify(list, null, 2);
     fs.writeFileSync(/*turbopackIgnore: true*/ filePath, serialized, "utf8");
     try {
+      const envDataDir = (process.env.UAS_DATA_DIR || process.env.UAS_BACKUPS_DIR || "").trim();
+      if (!envDataDir && path.basename(dir) !== "data") {
+        const dataMirrorDir = path.join(/*turbopackIgnore: true*/ dir, "data");
+        if (fs.existsSync(/*turbopackIgnore: true*/ dataMirrorDir)) {
+          fs.writeFileSync(
+            /*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ dataMirrorDir, path.basename(filePath)),
+            serialized,
+            "utf8"
+          );
+        }
+      }
       const standaloneDir = path.join(/*turbopackIgnore: true*/ path.dirname(filePath), ".next", "standalone");
       if (fs.existsSync(/*turbopackIgnore: true*/ standaloneDir)) {
         const standalonePath = path.join(/*turbopackIgnore: true*/ standaloneDir, path.basename(filePath));
@@ -204,7 +215,7 @@ function saveRegistryToDisk(): void {
         }
       }
     } catch {
-      // Non-fatal standalone registry mirror notice
+      // Non-fatal registry mirror notice
     }
     cacheLoadedAtMs = Date.now();
   } catch (err) {
@@ -244,6 +255,18 @@ function mapDbRowToTenantMetadata(row: {
     row.isolationMode === "POOLED_RLS" || row.isolationMode === "SCHEMA"
       ? row.isolationMode
       : "DEDICATED_DB";
+  const normId = normalizeTenantId(row.tenantId);
+  const resolvedPostgresDb =
+    iso === "DEDICATED_DB" && normId !== "default"
+      ? row.postgresDb ||
+        (row.schemaOrDb &&
+        row.schemaOrDb !== "default" &&
+        !row.schemaOrDb.startsWith("tenant_")
+          ? row.schemaOrDb
+          : isPostgresRuntimeUrl()
+            ? `${resolveTenantPgDbPrefix()}${normId.replace(/^(?:uas_|trading_ye_)/, "")}`
+            : undefined)
+      : undefined;
   return {
     tenantId: row.tenantId,
     slug: row.slug,
@@ -254,10 +277,10 @@ function mapDbRowToTenantMetadata(row: {
     ...(row.licenseId ? { licenseId: row.licenseId } : {}),
     ...(row.plan ? { plan: row.plan } : {}),
     isolationMode: iso,
-    ...(iso === "DEDICATED_DB" && row.postgresDb ? { postgresDb: row.postgresDb } : {}),
+    ...(resolvedPostgresDb ? { postgresDb: resolvedPostgresDb } : {}),
     ...(row.sqliteDbPath ? { sqliteDbPath: row.sqliteDbPath } : {}),
     ...(allowedModes ? { allowedModes } : {}),
-    schemaOrDb: row.schemaOrDb,
+    schemaOrDb: resolvedPostgresDb || row.schemaOrDb,
     status: (row.status as TenantMetadata["status"]) || "ACTIVE",
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -341,13 +364,25 @@ export async function syncTenantRegistryWithDb(force = false): Promise<void> {
 
     const rows = await defaultPrisma.tenantRegistry.findMany();
     const dbByTenantId = new Map<string, TenantMetadata>();
+    const staleDbEntriesToUpsert: TenantMetadata[] = [];
     for (const r of rows) {
       const mapped = mapDbRowToTenantMetadata(r);
-      dbByTenantId.set(mapped.tenantId, mapped);
-      indexTenantMetadata(mapped);
+      const existingMem = inMemoryRegistry.get(mapped.tenantId);
+      const memUpdatedMs = existingMem ? Date.parse(existingMem.updatedAt || "") : 0;
+      const dbUpdatedMs = r.updatedAt.getTime();
+      if (existingMem && Number.isFinite(memUpdatedMs) && memUpdatedMs > dbUpdatedMs) {
+        dbByTenantId.set(mapped.tenantId, existingMem);
+        staleDbEntriesToUpsert.push(existingMem);
+      } else {
+        dbByTenantId.set(mapped.tenantId, mapped);
+        indexTenantMetadata(mapped);
+      }
     }
 
-    // Backfill any JSON-only entries into central `tenants` table
+    // Backfill any JSON-only or newer disk entries into central `tenants` table
+    for (const meta of staleDbEntriesToUpsert) {
+      await upsertTenantInCentralDb(meta);
+    }
     for (const meta of inMemoryRegistry.values()) {
       if (!dbByTenantId.has(meta.tenantId)) {
         await upsertTenantInCentralDb(meta);
@@ -547,7 +582,7 @@ function resolveTenantPgDbPrefix(): string {
     .trim()
     .replace(/^["']|["']$/g, "")
     .toLowerCase();
-  if (/\/trading_ye_prod(?:\?|$)/.test(url)) {
+  if (/\/trading_ye_(?:prod|[a-z0-9_]+)(?:\?|$)/.test(url)) {
     return "trading_ye_";
   }
   return "uas_";
@@ -707,10 +742,18 @@ export function ensureTenantRegistered(
       changed = true;
     }
     const effectiveIso = extra?.isolationMode ?? existing.isolationMode;
-    if (effectiveIso !== "SCHEMA" && extra?.postgresDb && extra.postgresDb !== existing.postgresDb) {
-      existing.postgresDb = extra.postgresDb;
-      existing.schemaOrDb = extra.postgresDb;
-      changed = true;
+    if (effectiveIso !== "SCHEMA" && effectiveIso !== "POOLED_RLS") {
+      const resolvedPgDb =
+        extra?.postgresDb ||
+        existing.postgresDb ||
+        (isPostgresRuntimeUrl() && normId !== "default"
+          ? `${resolveTenantPgDbPrefix()}${normId.replace(/^(?:uas_|trading_ye_)/, "")}`
+          : undefined);
+      if (resolvedPgDb && resolvedPgDb !== existing.postgresDb) {
+        existing.postgresDb = resolvedPgDb;
+        existing.schemaOrDb = resolvedPgDb;
+        changed = true;
+      }
     } else if (effectiveIso === "SCHEMA" && existing.postgresDb) {
       delete existing.postgresDb;
       changed = true;
@@ -730,7 +773,11 @@ export function ensureTenantRegistered(
       existing.maxSeats = extra.maxSeats;
       changed = true;
     }
-    if (!existing.postgresDb && existing.isolationMode !== "POOLED_RLS") {
+    if (
+      !existing.postgresDb &&
+      existing.isolationMode !== "POOLED_RLS" &&
+      existing.isolationMode !== "DEDICATED_DB"
+    ) {
       const expectedSchemaOrDb = resolveSchemaOrDbIdentifier(normId);
       if (existing.schemaOrDb !== expectedSchemaOrDb) {
         existing.schemaOrDb = expectedSchemaOrDb;

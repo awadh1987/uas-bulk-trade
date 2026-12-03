@@ -40,8 +40,8 @@ const pendingTenantInitializations = new Map<string, Promise<PrismaClient>>();
 let lastIdleSweepAtMs = 0;
 
 export function getMaxCachedTenantClients(): number {
-  const parsed = Number(process.env.UAS_TENANT_PRISMA_MAX_CLIENTS || 12);
-  return Number.isFinite(parsed) && parsed >= 2 ? Math.floor(parsed) : 12;
+  const parsed = Number(process.env.UAS_TENANT_PRISMA_MAX_CLIENTS || 8);
+  return Number.isFinite(parsed) && parsed >= 2 ? Math.floor(parsed) : 8;
 }
 
 export function getTenantPrismaIdleTtlMs(): number {
@@ -66,10 +66,13 @@ export function getTenantPrismaCacheStats(): {
 /**
  * Evicts idle tenant PrismaClients beyond `idleTtlMs` and caps total cached clients via LRU.
  */
-export async function evictTenantPrismaCacheIfNeeded(preserveTenantId?: string): Promise<number> {
+export async function evictTenantPrismaCacheIfNeeded(
+  preserveTenantId?: string,
+  maxAllowedSize = getMaxCachedTenantClients()
+): Promise<number> {
   const now = Date.now();
   const idleMs = getTenantPrismaIdleTtlMs();
-  const maxClients = getMaxCachedTenantClients();
+  const maxClients = Math.max(1, maxAllowedSize);
   let evicted = 0;
 
   // 1. Idle eviction (never evict "default" or the currently requested tenant)
@@ -125,7 +128,7 @@ export function isPostgresRuntime(): boolean {
 export function resolveTenantPostgresDbName(rawTenantId?: string | null): string {
   const tenantId = normalizeTenantId(rawTenantId);
   const rawBaseUrl = cleanEnvDatabaseUrl(process.env.DATABASE_URL).toLowerCase();
-  const isTradingYeProd = /\/trading_ye_prod(?:\?|$)/.test(rawBaseUrl);
+  const isTradingYeProd = /\/trading_ye_(?:prod|[a-z0-9_]+)(?:\?|$)/.test(rawBaseUrl);
   if (tenantId === "default") {
     return isTradingYeProd ? "trading_ye_prod" : "uas_qat_prod";
   }
@@ -281,8 +284,18 @@ export function resolveTenantDatabaseUrl(
     return applyPgBouncerParams(rawBaseUrl);
   }
 
-  if (meta?.isolationMode !== "SCHEMA" && meta?.postgresDb) {
-    return replacePostgresDatabaseName(rawBaseUrl, meta.postgresDb, "public");
+  if (
+    meta?.isolationMode === "DEDICATED_DB" ||
+    (meta?.isolationMode !== "SCHEMA" && meta?.postgresDb)
+  ) {
+    const targetDb =
+      meta?.postgresDb ||
+      (meta?.schemaOrDb &&
+      meta.schemaOrDb !== "default" &&
+      !meta.schemaOrDb.startsWith("tenant_")
+        ? meta.schemaOrDb
+        : resolveTenantPostgresDbName(tenantId));
+    return replacePostgresDatabaseName(rawBaseUrl, targetDb, "public");
   }
 
   const schemaName = resolveTenantSchemaName(tenantId);
@@ -1670,6 +1683,11 @@ export async function getTenantPrisma(
         effectiveDbUrl = resolveTenantDatabaseUrl(tenantId);
       }
     }
+
+    await evictTenantPrismaCacheIfNeeded(
+      tenantId,
+      Math.max(1, getMaxCachedTenantClients() - 1)
+    );
 
     const client = new PrismaClient({
       datasources: {

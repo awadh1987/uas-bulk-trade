@@ -50,6 +50,7 @@ import {
   getStoredTenantId,
   installGlobalApiFetchInterceptor,
   isNativeAndroid,
+  resetStaleTenantStateOnApexWeb,
   resolveApiBaseUrl,
   safeFetchJson,
   setStoredLicenseKeyId,
@@ -325,10 +326,11 @@ export function UasAppShell() {
   useEffect(() => {
     installGlobalApiFetchInterceptor();
     const isClientApp = isInstalledClientApp();
+    let hasExplicitSlugParam = false;
+    let querySlug = "";
+    let hostSlug: string | null = null;
     if (typeof window !== "undefined" && !isClientApp) {
-      const hostSlug = extractSubdomainSlugFromHost(window.location.host);
-      let querySlug = "";
-      let hasExplicitSlugParam = false;
+      hostSlug = extractSubdomainSlugFromHost(window.location.host);
       try {
         const sp = new URLSearchParams(window.location.search);
         hasExplicitSlugParam = sp.has("slug");
@@ -336,6 +338,7 @@ export function UasAppShell() {
       } catch {
         querySlug = "";
       }
+      resetStaleTenantStateOnApexWeb();
       if (hostSlug) {
         setStoredTenantId(hostSlug);
       } else if (hasExplicitSlugParam) {
@@ -392,7 +395,10 @@ export function UasAppShell() {
       const res = await fetchBootstrapState();
       if (!active) return;
       setState(res.state);
-      if (res.state.enterpriseProfile?.tenantSlug) {
+      if (
+        res.state.enterpriseProfile?.tenantSlug &&
+        (hostSlug || (hasExplicitSlugParam && querySlug && querySlug !== "default") || isClientApp)
+      ) {
         setStoredTenantSlug(res.state.enterpriseProfile.tenantSlug);
       }
       setLang(res.state.settings.defaultLang);

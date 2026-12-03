@@ -12,7 +12,7 @@ function createCappedDefaultPrisma(): PrismaClient {
     rawUrl.toLowerCase().startsWith("postgresql://") ||
     rawUrl.toLowerCase().startsWith("postgres://");
   return new PrismaClient({
-    ...(isPg ? { datasources: { db: { url: applyPgBouncerParams(rawUrl, { connectionLimit: 3 }) } } } : {}),
+    ...(isPg ? { datasources: { db: { url: applyPgBouncerParams(rawUrl, { connectionLimit: 2 }) } } } : {}),
     log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
   });
 }

@@ -31,6 +31,7 @@ import {
   ROOT_CLOUD_URL,
   resolveTenantCloudUrl,
 } from "@/lib/serverConnection";
+import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 import type { UasBootstrapState, UasUser } from "@/types/uas";
 
 export const SERVER_URL_STORAGE_KEY = "uas_server_url";
@@ -205,7 +206,7 @@ export interface BrowserEnvLike {
     isNativePlatform?: () => boolean;
     getPlatform?: () => string;
   };
-  location?: { protocol?: string; hostname?: string; origin?: string };
+  location?: { protocol?: string; host?: string; hostname?: string; origin?: string; search?: string };
   navigator?: { userAgent?: string };
   localStorage?: StorageLike;
 }
@@ -306,6 +307,105 @@ export function migrateStaleCloudServerStorage(
   }
 
   return { migrated, cloudUrl: targetCloudUrl };
+}
+
+function readJwtLikePayloadTid(token?: string | null): string | null {
+  if (!token || !token.includes(".")) return null;
+  const payloadB64 = token.slice(0, token.indexOf(".")).trim();
+  if (!payloadB64) return null;
+  try {
+    const b64 = payloadB64.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = b64.padEnd(Math.ceil(b64.length / 4) * 4, "=");
+    const json =
+      typeof atob === "function"
+        ? decodeURIComponent(
+            Array.from(atob(padded))
+              .map((ch) => "%" + ch.charCodeAt(0).toString(16).padStart(2, "0"))
+              .join("")
+          )
+        : Buffer.from(payloadB64, "base64url").toString("utf8");
+    const parsed = JSON.parse(json) as { tid?: unknown };
+    return typeof parsed?.tid === "string" && parsed.tid.trim()
+      ? parsed.tid.trim().toLowerCase()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function resetStaleTenantStateOnApexWeb(
+  winOverride?: BrowserEnvLike,
+  storageOverride?: StorageLike | null
+): boolean {
+  const win: BrowserEnvLike | undefined =
+    winOverride ?? (typeof window !== "undefined" ? (window as unknown as BrowserEnvLike) : undefined);
+  if (!win) return false;
+  const ua = win.navigator?.userAgent || (typeof navigator !== "undefined" ? navigator.userAgent : "");
+  if (isNativeAndroid(win) || /electron|uas-desktop/i.test(ua)) {
+    return false;
+  }
+  const host = (win.location?.host || win.location?.hostname || "").trim();
+  if (!host || extractSubdomainSlugFromHost(host)) {
+    return false;
+  }
+  const hostname = host.toLowerCase().split(":")[0];
+  if (
+    hostname !== "trading-ye.online" &&
+    hostname !== "www.trading-ye.online" &&
+    hostname !== "qat.world" &&
+    hostname !== "www.qat.world"
+  ) {
+    return false;
+  }
+  try {
+    const sp = new URLSearchParams(win.location?.search || "");
+    if (sp.has("slug") && (sp.get("slug") || "").trim()) {
+      return false;
+    }
+  } catch {
+    // Ignore search parse error
+  }
+
+  const s = getWritableStorage(storageOverride);
+  if (!s) return false;
+
+  let cleared = false;
+  if (s.getItem(TENANT_ID_STORAGE_KEY) || s.getItem(TENANT_SLUG_STORAGE_KEY)) {
+    setStoredTenantId("default", s);
+    cleared = true;
+  }
+
+  const tokTid = readJwtLikePayloadTid(getStoredSessionToken(s));
+  if (tokTid && tokTid !== "default") {
+    setStoredSessionToken(null, s);
+    s.removeItem("uas_user");
+    s.removeItem("uas_view_mode");
+    cleared = true;
+  }
+
+  const rawLic = s.getItem("uas_license_data_v1");
+  if (rawLic) {
+    try {
+      const parsedLic = JSON.parse(rawLic) as { tenant_slug?: unknown };
+      const licSlug =
+        typeof parsedLic?.tenant_slug === "string"
+          ? parsedLic.tenant_slug.trim().toLowerCase()
+          : "";
+      if (
+        licSlug &&
+        licSlug !== "default" &&
+        licSlug !== "uas-wholesale-partial-goods-trad"
+      ) {
+        s.removeItem("uas_license_data_v1");
+        setStoredLicenseKeyId(null, s);
+        cleared = true;
+      }
+    } catch {
+      // Ignore malformed stored license cache
+    }
+  }
+
+  return cleared;
 }
 
 export function getStoredServerUrls(
