@@ -54,7 +54,7 @@ export function InventoryTab({
   const activeProj = projects.find((p) => p.id === projectId) || projects[0];
   const [harvest, setHarvest] = useState(activeProj?.harvests[0] || terms.defaultCycleName);
   const [subProjectId, setSubProjectId] = useState<string>("");
-  const [grade, setGrade] = useState(isHarvest ? "رقم 1/رقم 2/رقم 3/ روس/بزغة" : "صنف جملة ممتاز");
+  const [grade, setGrade] = useState("صنف جملة ممتاز");
   const [harvestedBundles, setHarvestedBundles] = useState("250");
   const [shrinkageBundles, setShrinkageBundles] = useState("5");
   const [notes, setNotes] = useState("");
@@ -87,7 +87,7 @@ export function InventoryTab({
     try {
       await onRefreshState();
       setLastRefreshedAt(new Date().toISOString());
-      onToast?.(isHarvest ? "✅ تم تحديث مطابقة مخزون العلاقيات بنجاح" : "✅ تم تحديث مطابقة دفعات المخزون بنجاح");
+      onToast?.("✅ تم تحديث مطابقة دفعات المخزون بنجاح");
     } catch {
       onToast?.("تعذر تحديث بيانات المخزون");
     } finally {
@@ -104,7 +104,7 @@ export function InventoryTab({
     if (status === "SHORTAGE") {
       return (
         <span className="inline-flex flex-wrap items-center gap-1 max-w-full px-2.5 py-1 rounded-lg bg-rose-100 dark:bg-rose-950/50 text-rose-800 dark:text-rose-200 border border-rose-200 dark:border-rose-800 font-bold text-[11px] leading-snug whitespace-normal break-words">
-          <span>{isHarvest ? "عجز / تجاوز المقطوف" : "عجز / تجاوز الوارد"}</span>
+          <span>عجز / تجاوز الوارد</span>
           <bdi dir="ltr" className="tabular-nums font-mono">(-{fmtNum(shortage)})</bdi>
         </span>
       );
@@ -138,7 +138,7 @@ export function InventoryTab({
     setProjectId(defProj?.id || "");
     setSubProjectId("");
     setHarvest(defProj?.harvests[0] || terms.defaultCycleName);
-    setGrade(isHarvest ? "رقم 1/رقم 2/رقم 3/ روس/بزغة" : "صنف جملة ممتاز");
+    setGrade("صنف جملة ممتاز");
     setHarvestedBundles("250");
     setShrinkageBundles("5");
     setNotes("");
@@ -198,20 +198,8 @@ export function InventoryTab({
           setEditingId(null);
           setDrawerOpen(false);
         }}
-        title={
-          editingId
-            ? isHarvest
-              ? "تعديل دفعة حصاد / مخزون القطفة"
-              : "تعديل دفعة مخزون تجاري"
-            : isHarvest
-              ? "تسجيل حصاد / مخزون علاقيات القطفة"
-              : "تسجيل دفعة مخزون تجاري"
-        }
-        subtitle={
-          isHarvest
-            ? "تسجيل كميات الحصاد والفرز والفاقد لكل درجة"
-            : "تسجيل الكميات الواردة والفاقد والتوزيع لكل صنف ودفعة"
-        }
+        title={editingId ? "تعديل دفعة مخزون تجاري" : "تسجيل دفعة مخزون تجاري"}
+        subtitle="تسجيل الكميات الواردة والفاقد والتوزيع لكل صنف ودفعة"
       >
         <form onSubmit={handleSubmit} className="space-y-3 text-xs">
           <div>
@@ -262,29 +250,15 @@ export function InventoryTab({
             <SelectWithOther id={`${formUid}-f4`} name="selectwithother_field_4"
               value={grade}
               onChange={setGrade}
-              options={
-                isHarvest
-                  ? [
-                      {
-                        value: "رقم 1/رقم 2/رقم 3/ روس/بزغة",
-                        label: "رقم 1/رقم 2/رقم 3/ روس/بزغة (مختلط)",
-                      },
-                      { value: "رقم 1", label: "رقم 1 (ممتاز)" },
-                      { value: "رقم 2", label: "رقم 2 (درجة ثانية)" },
-                      { value: "رقم 3", label: "رقم 3 (درجة ثالثة)" },
-                      { value: "روس", label: "روس" },
-                      { value: "بزغة", label: "بزغة" },
-                    ]
-                  : [
-                      { value: "صنف جملة ممتاز", label: "صنف جملة ممتاز" },
-                      { value: "درجة أولى", label: "درجة أولى" },
-                      { value: "درجة ثانية", label: "درجة ثانية" },
-                      { value: "عبوات تجزئة", label: "عبوات تجزئة" },
-                      { value: "مختلط", label: "مختلط (جملة وتجزئة)" },
-                    ]
-              }
-              otherOptionLabel={isHarvest ? "درجة محصول مخصصة" : "صنف / فئة مخصصة"}
-              customPlaceholder={isHarvest ? "أدخل اسم درجة المحصول المخصصة..." : "أدخل اسم الصنف أو الفئة المخصصة..."}
+              options={[
+                { value: "صنف جملة ممتاز", label: "صنف جملة ممتاز" },
+                { value: "درجة أولى", label: "درجة أولى" },
+                { value: "درجة ثانية", label: "درجة ثانية" },
+                { value: "عبوات تجزئة", label: "عبوات تجزئة" },
+                { value: "مختلط", label: "مختلط (جملة وتجزئة)" },
+              ]}
+              otherOptionLabel="صنف / فئة مخصصة"
+              customPlaceholder="أدخل اسم الصنف أو الفئة المخصصة..."
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
             />
           </div>
@@ -313,23 +287,17 @@ export function InventoryTab({
             </div>
           </div>
           <div>
-            <label htmlFor={`${formUid}-f7`} className="block font-semibold mb-1">{isHarvest ? "ملاحظات الفرز" : "ملاحظات الدفعة"}</label>
+            <label htmlFor={`${formUid}-f7`} className="block font-semibold mb-1">ملاحظات الدفعة</label>
             <input id={`${formUid}-f7`} name="text_field_7"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               type="text"
-              placeholder={isHarvest ? "فرز القطفة الصباحية" : "توريد مستودع رئيسي - دفعة جديدة"}
+              placeholder="توريد مستودع رئيسي - دفعة جديدة"
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
             />
           </div>
           <button type="submit" className="w-full py-2.5 rounded-xl accent-bg font-bold shadow-sm">
-            {editingId
-              ? isHarvest
-                ? "حفظ تعديلات دفعة الحصاد"
-                : "حفظ تعديلات دفعة المخزون"
-              : isHarvest
-                ? "+ تسجيل دفعة الحصاد في المخزون"
-                : "+ تسجيل دفعة المخزون"}
+            {editingId ? "حفظ تعديلات دفعة المخزون" : "+ تسجيل دفعة المخزون"}
           </button>
         </form>
       </SlideOverDrawer>
@@ -338,14 +306,10 @@ export function InventoryTab({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-extrabold">
-              {isHarvest
-                ? "مطابقة مخزون العلاقيات (المقطوف مقابل المباع والفاقد والمتبقي)"
-                : "مطابقة دفعات المخزون التجاري (الوارد مقابل المباع والفاقد والمتبقي)"}
+              مطابقة دفعات المخزون التجاري (الوارد مقابل المباع والفاقد والمتبقي)
             </h3>
             <p className="text-xs text-slate-500">
-              {isHarvest
-                ? "رقابة دقيقة على كميات العلاقيات لكل قطفة ولكل درجة لمنع العجز أو الفاقد غير المبرر"
-                : "رقابة دقيقة على كميات الأصناف والوحدات لكل دفعة لمنع العجز أو الفاقد غير المبرر"}
+              رقابة دقيقة على كميات الأصناف والوحدات لكل دفعة لمنع العجز أو الفاقد غير المبرر
             </p>
             {lastRefreshedAt && (
               <div className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold mt-0.5">
@@ -383,7 +347,7 @@ export function InventoryTab({
                   className="px-3.5 py-1.5 rounded-xl accent-bg text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>{isHarvest ? "تسجيل دفعة حصاد" : "تسجيل دفعة مخزون"}</span>
+                  <span>تسجيل دفعة مخزون</span>
                 </button>
               </>
             )}
@@ -392,7 +356,7 @@ export function InventoryTab({
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
           <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 p-3 bg-slate-50/70 dark:bg-slate-900/40">
-            <div className="text-[11px] text-slate-500 font-semibold">{isHarvest ? "إجمالي المقطوف" : "إجمالي الوارد"}</div>
+            <div className="text-[11px] text-slate-500 font-semibold">إجمالي الوارد</div>
             <div className="text-sm font-black tabular-nums mt-0.5">{fmtNum(reconciliation.summary.totalHarvested)} {terms.unitSingular}</div>
           </div>
           <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 p-3 bg-emerald-50/50 dark:bg-emerald-950/20">
@@ -416,15 +380,7 @@ export function InventoryTab({
             <div className="flex items-center gap-2 font-extrabold text-amber-800 dark:text-amber-200">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>
-                {isHarvest ? (
-                  <>
-                    تنبيه مطابقة: توجد مبيعات مفتوحة (<bdi dir="ltr">{fmtNum(reconciliation.summary.totalUnmatchedSold)}</bdi> علاقية) بدون دفعة حصاد مسجلة ومطابقة
-                  </>
-                ) : (
-                  <>
-                    تنبيه مطابقة: توجد مبيعات مفتوحة (<bdi dir="ltr">{fmtNum(reconciliation.summary.totalUnmatchedSold)}</bdi> وحدة) بدون دفعة مخزون مسجلة ومطابقة
-                  </>
-                )}
+                تنبيه مطابقة: توجد مبيعات مفتوحة (<bdi dir="ltr">{fmtNum(reconciliation.summary.totalUnmatchedSold)}</bdi> وحدة) بدون دفعة مخزون مسجلة ومطابقة
               </span>
             </div>
             <div className="flex flex-wrap gap-2 pt-1">
@@ -448,13 +404,9 @@ export function InventoryTab({
 
         {inventoryBatches.length === 0 ? (
           <EmptyState
-            title={isHarvest ? "لا توجد دفعات حصاد مسجلة في المخزون" : "لا توجد دفعات مخزون مسجلة حالياً"}
-            description={
-              isHarvest
-                ? "أضف دفعة حصاد جديدة لبدء مطابقة الإنتاج مع المبيعات والفاقد لكل قطفة ودرجة."
-                : "أضف دفعة مخزون جديدة لبدء مطابقة الوارد مع المبيعات والفاقد لكل دفعة وصنف."
-            }
-            actionLabel={!readOnly ? (isHarvest ? "تسجيل دفعة حصاد الآن" : "تسجيل دفعة مخزون الآن") : undefined}
+            title="لا توجد دفعات مخزون مسجلة حالياً"
+            description="أضف دفعة مخزون جديدة لبدء مطابقة الوارد مع المبيعات والفاقد لكل دفعة وصنف."
+            actionLabel={!readOnly ? "تسجيل دفعة مخزون الآن" : undefined}
             onAction={!readOnly ? openCreateDrawer : undefined}
           />
         ) : (
@@ -465,7 +417,7 @@ export function InventoryTab({
                   <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800/90">
                     <th className="p-2.5">{terms.projectCycleCol}</th>
                     <th className="p-2.5">{terms.gradeLabel}</th>
-                    <th className="p-2.5">{isHarvest ? "المقطوف (إنتاج)" : "الوارد (إجمالي)"}</th>
+                    <th className="p-2.5">الوارد (إجمالي)</th>
                     <th className="p-2.5">المباع للعملاء</th>
                     <th className="p-2.5">الفاقد / التالف</th>
                     <th className="p-2.5">المتبقي بالمخزون</th>

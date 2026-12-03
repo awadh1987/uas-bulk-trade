@@ -173,7 +173,7 @@ describe("Phase 8 — ERP UI Polish, Dates, Test Hygiene, PDF RTL Shaping & Over
     assert.ok(!cust.includes("(Include details for each sale)"));
 
     checkHas("src/components/MultiUnitInventoryPanel.tsx", ["ActionOverflowMenu", "dir={isAr ? \"rtl\" : \"ltr\"}", "lg:col-span-2"]);
-    checkHas("src/components/tabs/InventoryTab.tsx", ["تحديث", "تسجيل دفعة حصاد الآن"]);
+    checkHas("src/components/tabs/InventoryTab.tsx", ["تحديث", "تسجيل دفعة مخزون الآن"]);
     checkHas("src/components/tabs/WorkersTab.tsx", ["ActionOverflowMenu", "UasDateInput", "رقم الهاتف:", "تحديث"]);
     checkHas("src/components/UasAppShell.tsx", ["pb-6 md:pb-8", "ClientPortalApp"]);
   });

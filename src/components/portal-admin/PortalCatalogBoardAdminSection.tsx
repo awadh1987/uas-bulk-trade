@@ -235,7 +235,7 @@ export function PortalCatalogBoardAdminSection({
           unitLabel:
             unitCode === "OTHER"
               ? customUnitLabel.trim() || "أخرى"
-              : uOpt?.labelAr || (sectorType === "HARVEST" ? "علاقية" : "كرتون"),
+              : uOpt?.labelAr || (sectorType === "HARVEST" ? "طرد تجاري" : "كرتون"),
           customUnitLabel: unitCode === "OTHER" ? customUnitLabel.trim() : null,
           unitPrice: Number(unitPrice || 0),
           sectorType,
@@ -410,7 +410,7 @@ export function PortalCatalogBoardAdminSection({
           </div>
           <div>
             <label htmlFor={`${formUid}-f2`} className="block font-bold mb-1">
-              {sectorType === "HARVEST" ? "تاريخ القائمة / القطفة (يوم/شهر/سنة)" : "تاريخ القائمة (يوم/شهر/سنة)"}
+              {sectorType === "HARVEST" ? "تاريخ القائمة / الدفعة (يوم/شهر/سنة)" : "تاريخ القائمة (يوم/شهر/سنة)"}
             </label>
             <UasDateInput id={`${formUid}-f2`} name="uasdateinput_field_2" value={batchEffectiveDate} onChange={setBatchEffectiveDate} />
           </div>
@@ -525,7 +525,7 @@ export function PortalCatalogBoardAdminSection({
               onChange={(e) => setTitleAr(e.target.value)}
               placeholder={
                 sectorType === "HARVEST"
-                  ? "مثال: محصول زراعي قطفة صباحية"
+                  ? "مثال: دفعة توريد جملة ممتازة"
                   : "مثال: أرز بسمتي درجة أولى - كيس 40 كجم"
               }
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 font-bold"
@@ -645,7 +645,7 @@ export function PortalCatalogBoardAdminSection({
 
           <div className="sm:col-span-4">
             <label htmlFor={`${formUid}-f12`} className="block font-bold mb-1">
-              {sectorType === "HARVEST" ? "تاريخ القائمة / القطفة" : "تاريخ القائمة"}
+              {sectorType === "HARVEST" ? "تاريخ القائمة / الدفعة" : "تاريخ القائمة"}
             </label>
             <UasDateInput id={`${formUid}-f12`} name="uasdateinput_field_12" value={effectiveDate} onChange={setEffectiveDate} />
           </div>

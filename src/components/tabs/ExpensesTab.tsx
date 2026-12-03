@@ -8,7 +8,7 @@ import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
 import { UasDateInput } from "@/components/UasDateInput";
 import { computeOperatingExpenseTotal, fmtNum } from "@/lib/formulas";
 import { formatIsoToDmy, formatRefreshTimestamp } from "@/lib/uiFormatters";
-import { getSectorTerms, isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
+import { getSectorTerms, type TradingSectorMode } from "@/lib/sectorTerminology";
 import type { UasOperatingExpense, UasProject } from "@/types/uas";
 import {
   AccountingDirectionSelector,
@@ -90,7 +90,6 @@ export function ExpensesTab({
   onToast,
 }: ExpensesTabProps) {
   const formUid = useId();
-  const isHarvest = isHarvestSector(sector);
   const terms = getSectorTerms(sector, "ar");
   const [refreshing, setRefreshing] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
@@ -430,11 +429,7 @@ export function ExpensesTab({
         {visibleExpenses.length === 0 ? (
           <EmptyState
             title="لا توجد مصروفات تشغيلية مسجلة"
-            description={
-              isHarvest
-                ? "اضغط على (إضافة مصروف) لتسجيل المصروفات الميدانية وربطها بالمشروع والقطفة."
-                : "اضغط على (إضافة مصروف) لتسجيل المصروفات التشغيلية وربطها بالمشروع والدفعة."
-            }
+            description="اضغط على (إضافة مصروف) لتسجيل المصروفات التشغيلية وربطها بالمشروع والدفعة."
           />
         ) : (
           <table className="w-full text-xs text-right border-collapse">

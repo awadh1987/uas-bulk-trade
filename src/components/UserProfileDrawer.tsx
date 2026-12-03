@@ -50,7 +50,7 @@ import type {
   UasUser,
 } from "@/types/uas";
 
-import { isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
+import { type TradingSectorMode } from "@/lib/sectorTerminology";
 
 interface UserProfileDrawerProps {
   open: boolean;
@@ -80,21 +80,19 @@ const AVATAR_COLOR_PALETTE = [
   "#475569", // Slate
 ];
 
-const buildModuleOptions = (
-  isHarvest: boolean
-): Array<{ id: TabId; labelAr: string; labelEn: string }> => [
-    { id: "dashboard", labelAr: "لوحة التحكم الرئيسية", labelEn: "Executive Dashboard" },
-    { id: "commercial", labelAr: "المبيعات والمشتريات والعملاء", labelEn: "Commercial & Sales" },
-    { id: "operations", labelAr: "العمليات والمصروفات والعمال", labelEn: isHarvest ? "Operations & Farm Expenses" : "Operations & Payroll" },
-    { id: "finance", labelAr: "المالية والأستاذ العام والخزينة", labelEn: "Finance & General Ledger" },
-    {
-      id: "projects",
-      labelAr: isHarvest ? "إدارة المشاريع والقطفات" : "إدارة المشاريع والفروع",
-      labelEn: isHarvest ? "Projects & Harvest Cycles" : "Projects, Branches & Cycles",
-    },
-    { id: "reports", labelAr: "التقارير والقوائم المالية", labelEn: "Financial Reports & P&L" },
-    { id: "system", labelAr: "إدارة النظام والأمان", labelEn: "System Admin & Security" },
-  ];
+const buildModuleOptions = (): Array<{ id: TabId; labelAr: string; labelEn: string }> => [
+  { id: "dashboard", labelAr: "لوحة التحكم الرئيسية", labelEn: "Executive Dashboard" },
+  { id: "commercial", labelAr: "المبيعات والمشتريات والعملاء", labelEn: "Commercial & Sales" },
+  { id: "operations", labelAr: "العمليات والمصروفات والعمال", labelEn: "Operations & Payroll" },
+  { id: "finance", labelAr: "المالية والأستاذ العام والخزينة", labelEn: "Finance & General Ledger" },
+  {
+    id: "projects",
+    labelAr: "إدارة المشاريع والفروع",
+    labelEn: "Projects, Branches & Cycles",
+  },
+  { id: "reports", labelAr: "التقارير والقوائم المالية", labelEn: "Financial Reports & P&L" },
+  { id: "system", labelAr: "إدارة النظام والأمان", labelEn: "System Admin & Security" },
+];
 
 export function UserProfileDrawer(props: UserProfileDrawerProps) {
   if (!props.open) return null;
@@ -116,9 +114,9 @@ function UserProfileDrawerContent({
   onLogout,
 }: UserProfileDrawerProps) {
   const formUid = useId();
+  void activeTradingSector;
   const isAr = lang === "ar";
-  const isHarvest = isHarvestSector(activeTradingSector);
-  const moduleOptions = buildModuleOptions(isHarvest);
+  const moduleOptions = buildModuleOptions();
   const roleMeta = getRoleMeta(currentUser);
   const [activeSubTab, setActiveSubTab] = useState<"profile" | "preferences" | "security" | "access">("profile");
 
@@ -357,7 +355,7 @@ function UserProfileDrawerContent({
   // Group label dictionary
   const GROUP_LABELS: Record<string, { ar: string; en: string }> = {
     public: { ar: "العامة (الرئيسية)", en: "Public" },
-    projects: { ar: isHarvest ? "المشاريع والقطفات" : "المشاريع والفروع", en: "Projects" },
+    projects: { ar: "المشاريع والفروع", en: "Projects" },
     commercial: { ar: "التجاري (مبيعات ومشتريات)", en: "Commercial" },
     operations: { ar: "العمليات والمصروفات والعمال", en: "Operations" },
     finance: { ar: "المالية والأستاذ العام والخزينة", en: "Finance" },
@@ -373,7 +371,7 @@ function UserProfileDrawerContent({
     { labelAr: "الاعتماد المالي لأوامر الشراء", labelEn: "Financial Approval", active: canApprove(currentUser) },
     { labelAr: "ترحيل قيود اليومية العامة (GL)", labelEn: "Post General Ledger", active: canPostLedger(currentUser) },
     { labelAr: "إدارة الخزائن والحسابات البنكية", labelEn: "Manage Treasury & Banks", active: canManageTreasury(currentUser) },
-    { labelAr: isHarvest ? "إقفال وفتح الفترات والقطفات" : "إقفال وفتح الفترات المحاسبية", labelEn: "Lock & Unlock Periods", active: canLockPeriod(currentUser) },
+    { labelAr: "إقفال وفتح الفترات المحاسبية", labelEn: "Lock & Unlock Periods", active: canLockPeriod(currentUser) },
     { labelAr: "إدارة الهوية وبوابة CMS", labelEn: "Manage Landing CMS", active: canManageLandingCms(currentUser) },
     { labelAr: "إدارة المستخدمين والصلاحيات", labelEn: "Manage Users & Security", active: canManageUsers(currentUser) },
   ];

@@ -85,7 +85,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         ? {
             ...rawFormConfig,
             unitOptions: rawFormConfig.unitOptions.map((u) =>
-              u.code === "QAT_BUNCH" ? { ...u, labelAr: "علاقية قات", labelEn: "Qat Bunch" } : u
+              u.code === "QAT_BUNCH" ? { ...u, labelAr: "طرد تجاري", labelEn: "Commercial Pack" } : u
             ),
           }
         : rawFormConfig;

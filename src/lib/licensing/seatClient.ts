@@ -5,7 +5,7 @@
  * bundled directly into Next.js client components and the static Capacitor Android APK (`out/`).
  *
  * Shares the exact same `enforceActivationPolicy`, `evaluateCompanyLock`, `checkProfileUpdateAgainstLock`,
- * `bindSeat`, and `releaseSeat` functions used by local SQLite and `https://qat.world`.
+ * `bindSeat`, and `releaseSeat` functions used by local SQLite and `https://trading-ye.online`.
  */
 import {
   canonicalizeLicensePayload,
@@ -600,7 +600,7 @@ export type OfflineActivationResult =
       user_email: string;
       platform: SeatPlatform;
       hwid: string;
-      status: "CREATED" | "REFRESHED" | "REBOUND";
+      status: "CREATED" | "REFRESHED" | "REBOUND" | "PENDING_APPROVAL";
     } | null;
     usage?: SeatUsage;
   }
@@ -1019,7 +1019,7 @@ export async function getOfflineClientSeatUsage(
   company_name?: string;
   license_id?: string;
   can_manage?: boolean;
-  usage?: SeatUsage | Omit<SeatUsage, "users">;
+  usage?: SeatUsage | ReturnType<typeof summarizeSeatUsage>;
 }> {
   const storage = opts.storage ?? getDefaultStorage() ?? createMemoryStorage();
   const seatStore = opts.seatStore ?? new LocalStorageSeatStore(storage);
@@ -1123,7 +1123,7 @@ export async function buildOfflineClientLicenseStatus(
       max_lan_seats: 1,
       active_seats: 0,
       remaining_days: 0,
-      server_lan_ips: ["127.0.0.1"],
+      server_lan_ips: ["localhost"],
       lan_url: lanUrl,
       cloud_url: cloudUrl,
     };
@@ -1211,7 +1211,7 @@ export async function buildOfflineClientLicenseStatus(
     expires_at: license.expires_at,
     issued_at: license.issued_at,
     remaining_days: remainingDays,
-    server_lan_ips: ["127.0.0.1"],
+    server_lan_ips: ["localhost"],
     lan_url: lanUrl,
     cloud_url: cloudUrl,
   };
@@ -1232,7 +1232,7 @@ function encodeUtf8Base64(str: string): string {
 /**
  * Online `UASKEY-...` activation flow for Android APK (`https://localhost`) and remote clients.
  * Resolves `/api/licensing/verify-key` against the configured Cloud/LAN server URL
- * (defaulting to `https://qat.world`), parses JSON safely (never throws `Unexpected token '<'`),
+ * (defaulting to `https://trading-ye.online`), parses JSON safely (never throws `Unexpected token '<'`),
  * and persists the verified license + seat binding into `localStorage`.
  * Falls back cleanly to offline WebCrypto verification if the device has no internet access.
  */

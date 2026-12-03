@@ -1,7 +1,7 @@
 import * as XLSX from "xlsx";
 import { computeNetOperatingProfit } from "@/lib/formulas";
 import { reconcileHarvestInventory } from "@/lib/harvestReconciliation";
-import { isHarvestSector, resolveDefaultTradingSector, type TradingSectorMode } from "@/lib/sectorTerminology";
+import { type TradingSectorMode } from "@/lib/sectorTerminology";
 import { exportOrShareBinaryFile } from "@/lib/nativeBridge";
 import {
   getActiveClientExportActor,
@@ -108,10 +108,10 @@ export function exportFullWorkbookToExcel(
     sector?: TradingSectorMode;
   }
 ): void {
-  const isHarvest = isHarvestSector(options?.sector ?? resolveDefaultTradingSector());
-  const cycleColHeader = isHarvest ? "القطفة" : "الدفعة / الفترة";
-  const countColHeader = isHarvest ? "عدد القطفات" : "عدد الدورات";
-  const inboundColHeader = isHarvest ? "المقطوف" : "الوارد";
+  void options?.sector;
+  const cycleColHeader = "الدفعة / الفترة";
+  const countColHeader = "عدد الدورات";
+  const inboundColHeader = "الوارد";
   const wb = XLSX.utils.book_new();
   wb.Workbook = { Views: [{ RTL: true }] };
 
@@ -728,7 +728,8 @@ export function normalizeExcelRow(rawRow: Record<string, unknown>): Record<strin
       lowerKey.includes("quantity") ||
       lowerKey.includes("bundles") ||
       cleanKey.includes("الكمية") ||
-      cleanKey.includes("علاقيات")
+      cleanKey.includes("الوحدات") ||
+      cleanKey.includes("العدد")
     ) {
       if (!("quantity" in normalized)) normalized.quantity = Number(val) || 0;
       if (!("bundles" in normalized)) normalized.bundles = Number(val) || 0;

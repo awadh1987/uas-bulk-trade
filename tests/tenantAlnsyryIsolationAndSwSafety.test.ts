@@ -787,11 +787,22 @@ describe("Tenant Isolation, Schema Parity (alnsyry + future), SW Response Safety
       });
       assert.equal(okBind.ok, true);
     }
+    const fourthPending = await bindSeat(memStore, multiPolicy, {
+      licenseId: "UAS-MULTI-1",
+      userEmail: "user@test.local",
+      platform: "windows",
+      hwid: "HW-44444444",
+    });
+    assert.equal(fourthPending.ok, true);
+    if (fourthPending.ok) {
+      assert.equal(fourthPending.status, "PENDING_APPROVAL");
+    }
     const fourthBlocked = await bindSeat(memStore, multiPolicy, {
       licenseId: "UAS-MULTI-1",
       userEmail: "user@test.local",
       platform: "windows",
       hwid: "HW-44444444",
+      allowPendingApproval: false,
     });
     assert.equal(fourthBlocked.ok, false);
     if (!fourthBlocked.ok) {

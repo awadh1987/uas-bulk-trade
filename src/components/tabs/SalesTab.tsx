@@ -33,7 +33,7 @@ import {
 } from "@/components/AccountingDirectionSelector";
 import { computeSaleTotals, fmtNum } from "@/lib/formulas";
 import { evaluateSaleAgainstHarvestStock } from "@/lib/harvestReconciliation";
-import { getSectorTerms, isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
+import { getSectorTerms, type TradingSectorMode } from "@/lib/sectorTerminology";
 import { formatIsoToDmy, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { filterOutSyntheticTestRecords, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
 import {
@@ -102,16 +102,6 @@ interface SalesTabProps {
   onToast: (msg: string) => void;
 }
 
-const HARVEST_PRESET_GRADES = [
-  "رقم 1",
-  "رقم 2",
-  "رقم 3",
-  "روس",
-  "بزغة",
-  "ميكس (رقم 1/2/3)",
-  "أخرى (تحديد مخصص)",
-];
-
 const COMMERCIAL_PRESET_GRADES = [
   "صنف جملة ممتاز",
   "درجة أولى",
@@ -143,9 +133,8 @@ export function SalesTab({
   onToast,
 }: SalesTabProps) {
   const formUid = useId();
-  const isHarvest = isHarvestSector(sector);
   const terms = getSectorTerms(sector, "ar");
-  const presetGrades = isHarvest ? HARVEST_PRESET_GRADES : COMMERCIAL_PRESET_GRADES;
+  const presetGrades = COMMERCIAL_PRESET_GRADES;
   const selectableGrades = presetGrades.filter((g) => g !== "أخرى (تحديد مخصص)");
   const [projectId, setProjectId] = useState(projects[0]?.id || "");
   const activeProj = projects.find((p) => p.id === projectId) || projects[0];
@@ -167,9 +156,7 @@ export function SalesTab({
   const [treasuryAccountId, setTreasuryAccountId] = useState(treasuryAccounts[0]?.id || "t1");
 
   // Dynamic Grade
-  const [selectedGradePreset, setSelectedGradePreset] = useState(
-    isHarvest ? "رقم 1" : "صنف جملة ممتاز"
-  );
+  const [selectedGradePreset, setSelectedGradePreset] = useState("صنف جملة ممتاز");
   const [customGradeText, setCustomGradeText] = useState("");
 
   const [customer, setCustomer] = useState("");
@@ -337,7 +324,7 @@ export function SalesTab({
     setCustomRevenueAccount(undefined);
     setTreasuryAccountId(treasuryAccounts[0]?.id || "t1");
 
-    setSelectedGradePreset(isHarvest ? "رقم 1" : "صنف جملة ممتاز");
+    setSelectedGradePreset("صنف جملة ممتاز");
     setCustomGradeText("");
     setCustomer("");
     setPhone("");
@@ -889,12 +876,8 @@ export function SalesTab({
                       }
                     }}
                     options={selectableGrades}
-                    otherOptionLabel={isHarvest ? "تحديد درجة مخصصة" : "تحديد صنف / فئة مخصصة"}
-                    customPlaceholder={
-                      isHarvest
-                        ? "مثال: نخب أول قطفة صيفية، أو درجة دائرية خاصة..."
-                        : "مثال: كرتون جملة درجة ممتازة..."
-                    }
+                    otherOptionLabel="تحديد صنف / فئة مخصصة"
+                    customPlaceholder="مثال: كرتون جملة درجة ممتازة..."
                     className="w-full rounded-xl border border-slate-300 bg-transparent px-2.5 py-2 font-bold"
                   />
                 </div>
@@ -1028,11 +1011,7 @@ export function SalesTab({
                     }`}
                 >
                   <div className="font-bold flex items-center justify-between gap-2 flex-wrap">
-                    <span>
-                      {isHarvest
-                        ? "المتاح بمخزون الحصاد لهذه القطفة والدرجة:"
-                        : "المتاح بالمخزون لهذه الدفعة والصنف:"}
-                    </span>
+                    <span>المتاح بالمخزون لهذه الدفعة والصنف:</span>
                     <bdi dir="ltr" className="font-mono font-black">
                       {fmtNum(liveStockCheck.availableBundles)} {terms.unitSingular}
                     </bdi>

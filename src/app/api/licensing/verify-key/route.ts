@@ -10,6 +10,12 @@ import {
   verifyLicenseSignature,
 } from "@/lib/licensing/verifier";
 import { evaluateLicenseGovernance } from "@/lib/controlPanel/governanceStore";
+import { isLoopbackHostname, isTenantAdminRole } from "@/lib/licensing/seatContext";
+import { normalizeUserEmail } from "@/lib/licensing/seatService";
+import {
+  extractCloudRootDomainFromOriginOrHost,
+  LEGACY_CLOUD_DOMAIN,
+} from "@/lib/serverConnection";
 import {
   buildTenantWorkspaceUrl,
   ensureTenantRegistered,
@@ -26,7 +32,7 @@ import {
 export const dynamic = "force-dynamic";
 
 /**
- * Cloud license authority — https://qat.world/api/licensing/verify-key
+ * Cloud license authority — https://trading-ye.online/api/licensing/verify-key
  *
  * POST { key, company_name, user_email, platform, hwid, device_name? }
  *   → verifies the Ed25519-signed UASKEY, the company name and the seat quota
@@ -70,12 +76,8 @@ function resolveRequestRootDomain(req: NextRequest): string {
     .toLowerCase()
     .split(":")[0];
 
-  if (hostRaw === "trading-ye.online" || hostRaw.endsWith(".trading-ye.online")) {
-    return "trading-ye.online";
-  }
-  if (hostRaw === "qat.world" || hostRaw.endsWith(".qat.world")) {
-    return "qat.world";
-  }
+  const fromHost = extractCloudRootDomainFromOriginOrHost(hostRaw);
+  if (fromHost) return fromHost;
 
   const configured = (
     process.env.APP_DOMAIN ||
@@ -90,9 +92,7 @@ function resolveRequestRootDomain(req: NextRequest): string {
     ?.split(":")[0]
     ?.replace(/^www\./, "");
 
-  return configured && configured !== "localhost" && configured !== "127.0.0.1"
-    ? configured
-    : "qat.world";
+  return configured && !isLoopbackHostname(configured) ? configured : "trading-ye.online";
 }
 
 function normalizeTenantUrlForRootDomain(
@@ -100,8 +100,12 @@ function normalizeTenantUrlForRootDomain(
   effectiveRootDomain: string
 ): string | null {
   if (!rawUrl) return null;
-  if (effectiveRootDomain !== "qat.world" && /\.qat\.world(\/|$)/i.test(rawUrl)) {
-    return rawUrl.replace(/\.qat\.world/gi, `.${effectiveRootDomain}`);
+  const legacyPattern = new RegExp(`\\.${LEGACY_CLOUD_DOMAIN.replace(/\./g, "\\.")}(?=\\/|$)`, "gi");
+  if (effectiveRootDomain !== LEGACY_CLOUD_DOMAIN && legacyPattern.test(rawUrl)) {
+    return rawUrl.replace(legacyPattern, `.${effectiveRootDomain}`);
+  }
+  if (effectiveRootDomain !== "trading-ye.online" && /\.trading-ye\.online(\/|$)/i.test(rawUrl)) {
+    return rawUrl.replace(/\.trading-ye\.online/gi, `.${effectiveRootDomain}`);
   }
   return rawUrl;
 }
@@ -218,7 +222,31 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         return NextResponse.json(out.body, { status: out.status });
       }
 
-      const out = await verifyKeyRequest(body, { store });
+      let targetUserRole: string | null = null;
+      let targetUnlimitedDevices = false;
+      const normalizedEmail = normalizeUserEmail(typeof body.user_email === "string" ? body.user_email : "");
+      if (normalizedEmail) {
+        try {
+          const matchedUser = await targetPrisma.user.findFirst({
+            where: { email: normalizedEmail },
+            select: { role: true, active: true, isActive: true, archivedAt: true },
+          });
+          if (matchedUser && matchedUser.active !== false && matchedUser.isActive !== false && !matchedUser.archivedAt) {
+            targetUserRole = matchedUser.role;
+            targetUnlimitedDevices = isTenantAdminRole(matchedUser.role);
+          }
+        } catch {
+          // Non-fatal if User table unavailable
+        }
+      }
+
+      const out = await verifyKeyRequest(body, {
+        store,
+        userRole: targetUserRole,
+        unlimitedDevices: targetUnlimitedDevices,
+        userAgent: (req.headers.get("user-agent") || "").trim(),
+        ipAddress: ip,
+      });
       if (out.status === 200 && out.body.success && out.body.license) {
         const lic = out.body.license as {
           company_name?: string;

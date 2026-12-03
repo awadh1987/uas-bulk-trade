@@ -1751,7 +1751,7 @@ export function ProcurementTab({
                   "صندوق",
                   "متر",
                   "برميل",
-                  ...(isHarvest ? ["علاقية"] : []),
+                  ...(isHarvest ? ["طرد تجاري"] : []),
                 ]}
                 otherOptionLabel="وحدة مخصصة"
                 customPlaceholder="أدخل وحدة القياس..."

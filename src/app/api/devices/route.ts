@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady, isSqliteRuntime } from "@/lib/sqliteBootstrap";
 import { listTenantDevices, registerOrHeartbeatDevice } from "@/lib/devices/deviceService";
+import { isTenantAdminRole } from "@/lib/licensing/seatContext";
 import { authorizeApiAction, forbiddenError, jsonError, resolveVerifiedActor } from "@/lib/apiHelpers";
 
 export const dynamic = "force-dynamic";
@@ -80,6 +81,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       userDisplay:
         (typeof body.userDisplay === "string" ? body.userDisplay : "") || actor.userDisplay,
       ipAddress,
+      userAgent: req.headers.get("user-agent") || null,
+      isTenantAdmin: actor.authenticated ? isTenantAdminRole(actor.user?.role || actor.userRole) : false,
       pendingQueueCount:
         body.pendingQueueCount !== undefined ? Number(body.pendingQueueCount) : undefined,
       lastCursor: body.lastCursor !== undefined ? Number(body.lastCursor) : undefined,
@@ -91,18 +94,26 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         body.syncMode === "MANUAL" || body.syncMode === "AUTO" ? body.syncMode : undefined,
     });
 
-    const status =
-      result.device.status === "REVOKED" || result.device.status === "SUSPENDED" ? 403 : 200;
+    const isBlocked =
+      result.device.status === "REVOKED" ||
+      result.device.status === "SUSPENDED" ||
+      result.device.status === "REJECTED";
+    const status = isBlocked ? 403 : 200;
     return NextResponse.json(
       {
         success: status === 200,
+        pendingApproval: result.device.status === "PENDING_APPROVAL",
         code:
           result.device.status === "REVOKED"
             ? "DEVICE_REVOKED"
-            : result.device.status === "SUSPENDED"
-              ? "DEVICE_LOCKED"
-              : undefined,
-        clearCredentials: result.device.status === "REVOKED",
+            : result.device.status === "REJECTED"
+              ? "DEVICE_REJECTED"
+              : result.device.status === "SUSPENDED"
+                ? "DEVICE_LOCKED"
+                : result.device.status === "PENDING_APPROVAL"
+                  ? "PENDING_APPROVAL"
+                  : undefined,
+        clearCredentials: result.device.status === "REVOKED" || result.device.status === "REJECTED",
         ...result,
       },
       { status }

@@ -18,7 +18,7 @@ import { resolveGroupForTab } from "@/lib/erpNavigation";
 import { canAccessModule } from "@/lib/permissions";
 import type { LanguageCode, TabId, UasBootstrapState, UasUser } from "@/types/uas";
 
-import { isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
+import { type TradingSectorMode } from "@/lib/sectorTerminology";
 
 interface CommandSearchModalProps {
   open: boolean;
@@ -70,7 +70,6 @@ export function CommandSearchModal({
 }: CommandSearchModalProps) {
   const formUid = useId();
   const isAr = lang === "ar";
-  const isHarvest = isHarvestSector(activeTradingSector);
   const mounted = useSyncExternalStore(searchModalNoopSubscribe, () => true, () => false);
   const [query, setQuery] = useState("");
   const [coaItems, setCoaItems] = useState<RemoteCoaItem[]>([]);
@@ -114,11 +113,11 @@ export function CommandSearchModal({
 
     const navTargets: Array<{ tab: TabId; titleAr: string; titleEn: string; groupAr: string; groupEn: string }> = [
       { tab: "dashboard", titleAr: "لوحة المشاريع والملخصات", titleEn: "Projects Dashboard & KPIs", groupAr: "الرئيسية", groupEn: "Overview" },
-      { tab: "projects", titleAr: isHarvest ? "المشاريع والقطفات والموازنة" : "المشاريع والفروع والموازنة", titleEn: isHarvest ? "Projects, Budgets & Harvests" : "Projects, Branches & Budgets", groupAr: "المشاريع", groupEn: "Projects" },
+      { tab: "projects", titleAr: "المشاريع والفروع والموازنة", titleEn: "Projects, Branches & Budgets", groupAr: "المشاريع", groupEn: "Projects" },
       { tab: "procurement", titleAr: "المشتريات والموردون", titleEn: "Procurement & Vendors", groupAr: "التجارة", groupEn: "Commerce" },
-      { tab: "sales", titleAr: "المبيعات والفواتير", titleEn: isHarvest ? "Harvest Sales & Invoices" : "Sales & Invoices", groupAr: "التجارة", groupEn: "Commerce" },
+      { tab: "sales", titleAr: "المبيعات والفواتير", titleEn: "Sales & Invoices", groupAr: "التجارة", groupEn: "Commerce" },
       { tab: "customers", titleAr: "كشوفات العملاء", titleEn: "Customer Ledgers", groupAr: "التجارة", groupEn: "Commerce" },
-      { tab: "inventory", titleAr: isHarvest ? "المخزون وفرز المحصول" : "المخزون والمستودعات والأصناف", titleEn: isHarvest ? "Harvest Inventory & Grading" : "Inventory, Warehouses & Items", groupAr: "التجارة", groupEn: "Commerce" },
+      { tab: "inventory", titleAr: "المخزون والمستودعات والأصناف", titleEn: "Inventory, Warehouses & Items", groupAr: "التجارة", groupEn: "Commerce" },
       { tab: "expenses", titleAr: "المصروفات التشغيلية", titleEn: "Operating Expenses", groupAr: "العمليات", groupEn: "Operations" },
       { tab: "workers", titleAr: "العمال والأجور اليومية", titleEn: "Workers & Daily Wages", groupAr: "العمليات", groupEn: "Operations" },
       { tab: "coa", titleAr: "شجرة الحسابات (5-Tier COA)", titleEn: "5-Tier Chart of Accounts", groupAr: "المحاسبة", groupEn: "Accounting" },
@@ -277,7 +276,6 @@ export function CommandSearchModal({
     state,
     currentUser,
     isAr,
-    isHarvest,
     activeTradingSector,
     vendorItems,
     coaItems,

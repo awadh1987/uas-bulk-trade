@@ -18,7 +18,7 @@ export async function OPTIONS(req: NextRequest) {
 /**
  * GET /api/superadmin/licenses
  * Lists existing provisioned tenants from tenants_registry.json with license metadata.
- * Restricted strictly to root platform (qat.world) owner/superadmin (`admin@qat.world`).
+ * Restricted strictly to root platform (trading-ye.online) owner/superadmin (`admin@trading-ye.online`).
  */
 export async function GET(req: NextRequest) {
   try {
@@ -55,7 +55,7 @@ export async function GET(req: NextRequest) {
 /**
  * POST /api/superadmin/licenses
  * Issues a signed Ed25519 license and provisions isolated PostgreSQL + SQLite tenant DBs.
- * Restricted strictly to root platform (qat.world) owner/superadmin (`admin@qat.world`).
+ * Restricted strictly to root platform (trading-ye.online) owner/superadmin (`admin@trading-ye.online`).
  */
 export async function POST(req: NextRequest) {
   try {

@@ -11,6 +11,7 @@ import {
   evaluateLicenseGovernance,
   getUserSessionRevocation,
 } from "@/lib/controlPanel/governanceStore";
+import { isTenantAdminRole } from "@/lib/licensing/seatContext";
 import { jsonError } from "@/lib/apiHelpers";
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
@@ -105,6 +106,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       return jsonError("كلمة المرور غير صحيحة", 401);
     }
 
+    const isAdminUser = isTenantAdminRole(user.role);
+    let deviceApprovalStatus: string | undefined;
+
     if (requestDeviceId) {
       try {
         const deviceRow = await prisma.tenantDevice.findUnique({
@@ -122,7 +126,18 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             { status: 403 }
           );
         }
-        if (deviceRow?.status === "SUSPENDED") {
+        if (deviceRow?.status === "REJECTED" && !isAdminUser) {
+          return NextResponse.json(
+            {
+              error:
+                "🔒 تم رفض طلب تفعيل هذا الجهاز من لوحة تحكم المنشأة / Device request rejected by administrator",
+              code: "DEVICE_REJECTED",
+              clearCredentials: true,
+            },
+            { status: 403 }
+          );
+        }
+        if (deviceRow?.status === "SUSPENDED" && !isAdminUser) {
           return NextResponse.json(
             {
               error:
@@ -131,6 +146,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             },
             { status: 403 }
           );
+        }
+        if (deviceRow?.status === "PENDING_APPROVAL" && !isAdminUser) {
+          deviceApprovalStatus = "PENDING_APPROVAL";
         }
       } catch {
         // Ignore if TenantDevice table does not exist in minimal test DB
@@ -142,11 +160,17 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       deviceId: requestDeviceId || null,
     });
 
-    const response = NextResponse.json(sessionData, {
-      headers: {
-        "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0",
+    const response = NextResponse.json(
+      {
+        ...sessionData,
+        ...(deviceApprovalStatus ? { deviceApprovalStatus } : {}),
       },
-    });
+      {
+        headers: {
+          "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0",
+        },
+      }
+    );
     attachSessionCookie(response, sessionData.sessionToken);
     return response;
   } catch (error) {

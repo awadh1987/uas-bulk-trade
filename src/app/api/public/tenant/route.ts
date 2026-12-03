@@ -11,6 +11,10 @@ import { resolvePublicTenantFromRequest } from "@/lib/publicTenantResolver";
 import { resolveEffectiveBrandInfo } from "@/lib/branding";
 import { normalizeCommercialLandingCopy } from "@/lib/commercialLandingCopy";
 import { isSyntheticPublicTenant, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
+import {
+  extractCloudRootDomainFromOriginOrHost,
+  LEGACY_CLOUD_DOMAIN,
+} from "@/lib/serverConnection";
 import { jsonError } from "@/lib/apiHelpers";
 
 export const dynamic = "force-dynamic";
@@ -26,12 +30,8 @@ function resolvePublicRequestRootDomain(req: NextRequest): string {
     .toLowerCase()
     .split(":")[0];
 
-  if (hostRaw === "trading-ye.online" || hostRaw.endsWith(".trading-ye.online")) {
-    return "trading-ye.online";
-  }
-  if (hostRaw === "qat.world" || hostRaw.endsWith(".qat.world")) {
-    return "qat.world";
-  }
+  const fromHost = extractCloudRootDomainFromOriginOrHost(hostRaw);
+  if (fromHost) return fromHost;
 
   const configured = (
     process.env.APP_DOMAIN ||
@@ -43,7 +43,7 @@ function resolvePublicRequestRootDomain(req: NextRequest): string {
     .replace(/^https?:\/\//, "")
     .replace(/\/.*$/, "");
 
-  return configured || "qat.world";
+  return configured || "trading-ye.online";
 }
 
 function mapPublicProfile(profile: EnterpriseProfile | null, effectiveSlug: string | null) {
@@ -99,7 +99,7 @@ function mapPublicProfile(profile: EnterpriseProfile | null, effectiveSlug: stri
 /**
  * GET /api/public/tenant
  * Returns ONLY the resolved tenant's public landing & branding payload.
- * Never leaks data across tenants or from the root qat.world marketing portal.
+ * Never leaks data across tenants or from the root trading-ye.online marketing portal.
  * Supports `?slug=<slug>` on root/IP hosts to resolve a matching registered tenant workspace.
  */
 export async function GET(req: NextRequest) {
@@ -169,9 +169,11 @@ export async function GET(req: NextRequest) {
         )
         .map((t) => {
           const rawUrl = t.tenantUrl || "";
+          const legacyRe = new RegExp(`\\.${LEGACY_CLOUD_DOMAIN.replace(/\./g, "\\.")}(?=\\/|$)`, "i");
           const shouldRewriteUrl =
             !rawUrl ||
-            (effectiveRootDomain !== "qat.world" && /\.qat\.world(\/|$)/i.test(rawUrl));
+            (effectiveRootDomain !== LEGACY_CLOUD_DOMAIN && legacyRe.test(rawUrl)) ||
+            (effectiveRootDomain !== "trading-ye.online" && /\.trading-ye\.online(\/|$)/i.test(rawUrl));
           return {
             slug: t.slug,
             nameAr: t.nameAr || t.companyName || t.slug,
@@ -203,9 +205,11 @@ export async function GET(req: NextRequest) {
     const resolvedTenantUrl = (() => {
       if (!effectiveSlug) return defaultRootUrl;
       const metaUrl = meta?.tenantUrl || "";
+      const legacyRe = new RegExp(`\\.${LEGACY_CLOUD_DOMAIN.replace(/\./g, "\\.")}(?=\\/|$)`, "i");
       if (
         !metaUrl ||
-        (effectiveRootDomain !== "qat.world" && /\.qat\.world(\/|$)/i.test(metaUrl))
+        (effectiveRootDomain !== LEGACY_CLOUD_DOMAIN && legacyRe.test(metaUrl)) ||
+        (effectiveRootDomain !== "trading-ye.online" && /\.trading-ye\.online(\/|$)/i.test(metaUrl))
       ) {
         return buildTenantWorkspaceUrl(effectiveSlug, effectiveRootDomain);
       }

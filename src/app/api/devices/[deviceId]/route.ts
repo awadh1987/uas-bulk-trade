@@ -13,6 +13,7 @@ export const dynamic = "force-dynamic";
 
 const ALLOWED_ACTIONS: DeviceGovernanceAction[] = [
   "APPROVE",
+  "REJECT",
   "SUSPEND",
   "REVOKE",
   "TRIGGER_SYNC",

@@ -82,7 +82,7 @@ import { PhoneContactInput } from "@/components/PhoneContactInput";
 import { isPlatformAdminSurfaceEnabled } from "@/lib/buildTarget";
 import { isPlatformOwnerIdentity } from "@/lib/licensing/platformOwnerAuth";
 import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
-import { isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
+import { type TradingSectorMode } from "@/lib/sectorTerminology";
 
 const SuperadminLicenseGeneratorPanel =
   process.env.NEXT_PUBLIC_ENABLE_PLATFORM_ADMIN === "0"
@@ -135,56 +135,52 @@ import type {
   FactoryCoaMode,
 } from "@/lib/scopedResetEngine";
 
-const buildErpDomains = (
-  isHarvest: boolean
-): { id: ErpGroupId; labelAr: string; labelEn: string; descAr: string }[] => [
-    {
-      id: "public",
-      labelAr: "البوابة العامة والمؤشرات",
-      labelEn: "Public Portal & KPIs",
-      descAr: "لوحة المعلومات العامة وصفحة الترحيب",
-    },
-    {
-      id: "projects",
-      labelAr: isHarvest ? "المشاريع والمواسم الزراعية" : "المشاريع والفروع والدورات",
-      labelEn: isHarvest ? "Projects & Harvests" : "Projects, Branches & Cycles",
-      descAr: isHarvest
-        ? "المشاريع والمواسم والقطفات والمشاريع الفرعية"
-        : "المشاريع والفروع والدورات التشغيلية والمشاريع الفرعية",
-    },
-    {
-      id: "commercial",
-      labelAr: "المشتريات والمبيعات والمخزون",
-      labelEn: "Commercial & Supply Chain",
-      descAr: "المشتريات، المبيعات المتعددة، العملاء، والمخازن",
-    },
-    {
-      id: "operations",
-      labelAr: "المصروفات التشغيلية والعمالة",
-      labelEn: "Operations & Labor",
-      descAr: "مصاريف التشغيل والمحروقات وأجور العمالة",
-    },
-    {
-      id: "finance",
-      labelAr: "الخزينة والأستاذ العام والحسابات",
-      labelEn: "Finance & General Ledger",
-      descAr: "الصناديق والبنوك، شجرة الحسابات الستة، والقيود",
-    },
-    {
-      id: "intelligence",
-      labelAr: "التقارير وسجل التدقيق",
-      labelEn: "Intelligence & Audit",
-      descAr: "القوائم المالية التحليلية وسجل التدقيق المؤسسي",
-    },
-    {
-      id: "admin",
-      labelAr: "إدارة النظام والمستخدمين",
-      labelEn: "System Admin & Users",
-      descAr: "إعدادات النظام، الهوية المؤسسية، والتحكم بالصلاحيات",
-    },
-  ];
+const buildErpDomains = (): { id: ErpGroupId; labelAr: string; labelEn: string; descAr: string }[] => [
+  {
+    id: "public",
+    labelAr: "البوابة العامة والمؤشرات",
+    labelEn: "Public Portal & KPIs",
+    descAr: "لوحة المعلومات العامة وصفحة الترحيب",
+  },
+  {
+    id: "projects",
+    labelAr: "المشاريع والفروع والدورات",
+    labelEn: "Projects, Branches & Cycles",
+    descAr: "المشاريع والفروع والدورات التشغيلية والمشاريع الفرعية",
+  },
+  {
+    id: "commercial",
+    labelAr: "المشتريات والمبيعات والمخزون",
+    labelEn: "Commercial & Supply Chain",
+    descAr: "المشتريات، المبيعات المتعددة، العملاء، والمخازن",
+  },
+  {
+    id: "operations",
+    labelAr: "المصروفات التشغيلية والعمالة",
+    labelEn: "Operations & Labor",
+    descAr: "مصاريف التشغيل والمحروقات وأجور العمالة",
+  },
+  {
+    id: "finance",
+    labelAr: "الخزينة والأستاذ العام والحسابات",
+    labelEn: "Finance & General Ledger",
+    descAr: "الصناديق والبنوك، شجرة الحسابات الستة، والقيود",
+  },
+  {
+    id: "intelligence",
+    labelAr: "التقارير وسجل التدقيق",
+    labelEn: "Intelligence & Audit",
+    descAr: "القوائم المالية التحليلية وسجل التدقيق المؤسسي",
+  },
+  {
+    id: "admin",
+    labelAr: "إدارة النظام والمستخدمين",
+    labelEn: "System Admin & Users",
+    descAr: "إعدادات النظام، الهوية المؤسسية، والتحكم بالصلاحيات",
+  },
+];
 
-const buildActionPermDefinitions = (isHarvest: boolean): {
+const buildActionPermDefinitions = (): {
   key: keyof GranularActionPermissions;
   labelAr: string;
   labelEn: string;
@@ -228,11 +224,9 @@ const buildActionPermDefinitions = (isHarvest: boolean): {
     },
     {
       key: "canLockPeriod",
-      labelAr: isHarvest ? "إقفال القطفات والدورات" : "إقفال الفترات والدورات",
+      labelAr: "إقفال الفترات والدورات",
       labelEn: "Lock Periods & Cycles",
-      descAr: isHarvest
-        ? "تجميد الفترات المحاسبية وإقفال القطفات"
-        : "تجميد الفترات المحاسبية وإقفال الدورات",
+      descAr: "تجميد الفترات المحاسبية وإقفال الدورات",
     },
     {
       key: "canManageTreasury",
@@ -396,9 +390,9 @@ export function SystemTab({
 }: SystemTabProps) {
   const formUid = useId();
   const isAr = lang === "ar";
-  const isHarvest = isHarvestSector(sector);
-  const erpDomains = buildErpDomains(isHarvest);
-  const actionPermDefinitions = buildActionPermDefinitions(isHarvest);
+  void sector;
+  const erpDomains = buildErpDomains();
+  const actionPermDefinitions = buildActionPermDefinitions();
   const isRootPlatformHost =
     typeof window === "undefined" || !extractSubdomainSlugFromHost(window.location.host);
   const platformAdminEnabled = isPlatformAdminSurfaceEnabled();
@@ -1900,6 +1894,14 @@ export function SystemTab({
 
       {activeSubTab === "security" && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="lg:col-span-2">
+            <TenantDevicesPanel
+              lang={lang}
+              currentUser={currentUser}
+              readOnly={readOnly || !canManageUsers}
+              onToast={onToast}
+            />
+          </div>
           <div className="card-surface rounded-2xl p-5 space-y-4 text-xs">
             <h3 className="text-sm font-extrabold border-b pb-2">
               إعدادات النظام والشعار (System Settings &amp; Logo)
@@ -3202,7 +3204,7 @@ export function SystemTab({
                   <th className="p-2.5">الإدارة / القسم</th>
                   <th className="p-2.5 text-center">الاعتماد المالي</th>
                   <th className="p-2.5 text-center">الترحيل للـ GL</th>
-                  <th className="p-2.5 text-center">{isHarvest ? "إقفال القطفات" : "إقفال الفترات"}</th>
+                  <th className="p-2.5 text-center">إقفال الفترات</th>
                   <th className="p-2.5 text-center">قراءة فقط</th>
                   <th className="p-2.5">الوحدات المصرح بها</th>
                 </tr>

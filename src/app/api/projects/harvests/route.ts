@@ -17,7 +17,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const harvestName = String(body.name || "").trim();
 
     if (!projectId || !harvestName) {
-      return jsonError("يرجى اختيار المشروع وإدخال اسم القطفة/المرشة", 400);
+      return jsonError("يرجى اختيار المشروع وإدخال اسم الدفعة/المرحلة", 400);
     }
 
     await prisma.$transaction(async (tx) => {
@@ -45,7 +45,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         });
         await appendAuditLogTx(tx, {
           ...actor,
-          actionType: "إضافة قطفة / مرشة",
+          actionType: "إضافة دفعة / مرحلة",
           entityReference: projectId,
           details: `إضافة "${harvestName}" إلى مشروع ${project.name}`,
         });
@@ -59,7 +59,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       return jsonError("المشروع غير موجود", 404);
     }
     console.error("POST /api/projects/harvests error:", error);
-    return jsonError("تعذر إضافة القطفة", 500);
+    return jsonError("تعذر إضافة الدفعة", 500);
   }
 });
 

@@ -96,13 +96,7 @@ export function MobileBottomNav({
                   <div className="text-lg">💰</div>
                   <div className="font-extrabold">{isAr ? "عملية بيع جديدة" : "New Sale"}</div>
                   <div className="text-[10px] text-slate-500">
-                    {isHarvest
-                      ? isAr
-                        ? "علاقيات + سند قبض"
-                        : "Bundles + Receipt"
-                      : isAr
-                        ? "فاتورة بيع + سند قبض"
-                        : "Sale + Receipt"}
+                    {isAr ? "فاتورة بيع + سند قبض" : "Sale + Receipt"}
                   </div>
                 </button>
               )}

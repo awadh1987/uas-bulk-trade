@@ -6,6 +6,7 @@ import {
   Ban,
   Building2,
   CheckCircle2,
+  Clock,
   Copy,
   KeyRound,
   Laptop,
@@ -16,8 +17,15 @@ import {
   ShieldCheck,
   Smartphone,
   Trash2,
+  XCircle,
 } from "lucide-react";
 import { safeFetchJson, sanitizeHeaderValue } from "@/lib/apiClient";
+import {
+  parseBoundHwids,
+  type SeatDeviceRequestSummary,
+  type SeatPlatform,
+  type SeatUsage,
+} from "@/lib/licensing";
 import type { UasTenantDevice, UasUser } from "@/types/uas";
 
 interface TenantDevicesPanelProps {
@@ -30,10 +38,20 @@ interface TenantDevicesPanelProps {
 interface DevicesApiResponse {
   success?: boolean;
   devices?: UasTenantDevice[];
+  seatRequests?: SeatDeviceRequestSummary[];
   latestCursor?: number;
   activeTenantSlug?: string;
   activeTenantName?: string;
   workspaceLicenseKey?: string | null;
+  error?: string;
+}
+
+interface SeatsApiResponse {
+  success?: boolean;
+  seat_managed?: boolean;
+  can_manage?: boolean;
+  usage?: SeatUsage;
+  my_requests?: SeatDeviceRequestSummary[];
   error?: string;
 }
 
@@ -50,6 +68,11 @@ function formatPlatformBadge(platform: string, appVersion?: string): string {
   return appVersion ? `${label} • v${appVersion}` : label;
 }
 
+function formatIsoShort(iso?: string | null): string {
+  if (!iso) return "—";
+  return iso.slice(0, 19).replace("T", " ");
+}
+
 export function TenantDevicesPanel({
   lang,
   currentUser,
@@ -59,6 +82,9 @@ export function TenantDevicesPanel({
   const formUid = useId();
   const isAr = lang === "ar";
   const [devices, setDevices] = useState<UasTenantDevice[]>([]);
+  const [seatUsage, setSeatUsage] = useState<SeatUsage | null>(null);
+  const [myRequests, setMyRequests] = useState<SeatDeviceRequestSummary[]>([]);
+  const [canManageSeats, setCanManageSeats] = useState(false);
   const [latestCursor, setLatestCursor] = useState(0);
   const [workspaceSlug, setWorkspaceSlug] = useState<string>("");
   const [workspaceName, setWorkspaceName] = useState<string>("");
@@ -77,26 +103,57 @@ export function TenantDevicesPanel({
     }
   }, []);
 
+  const applySeatsPayload = useCallback((data?: SeatsApiResponse | null) => {
+    if (!data?.success) return;
+    setCanManageSeats(Boolean(data.can_manage));
+    if (data.usage) setSeatUsage(data.usage);
+    if (Array.isArray(data.my_requests)) setMyRequests(data.my_requests);
+  }, []);
+
+  const fetchSeatsRequest = useCallback(() => {
+    const emailQuery = currentUser.email
+      ? `?userEmail=${encodeURIComponent(currentUser.email)}`
+      : "";
+    return safeFetchJson<SeatsApiResponse>(`/api/licensing/seats${emailQuery}`, {
+      cache: "no-store",
+      headers: {
+        "x-uas-user-id": currentUser.id,
+        "x-uas-role": String(currentUser.role),
+      },
+    });
+  }, [currentUser.email, currentUser.id, currentUser.role]);
+
   const loadDevices = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await safeFetchJson<DevicesApiResponse>("/api/devices", {
-        cache: "no-store",
-      });
-      if (res.ok && res.data?.devices) {
-        applyDevicesPayload(res.data);
+      const [devRes, seatRes] = await Promise.all([
+        safeFetchJson<DevicesApiResponse>("/api/devices", { cache: "no-store" }),
+        fetchSeatsRequest(),
+      ]);
+      if (devRes.ok && devRes.data?.devices) {
+        applyDevicesPayload(devRes.data);
+      }
+      if (seatRes.ok && seatRes.data) {
+        applySeatsPayload(seatRes.data);
       }
     } finally {
       setLoading(false);
     }
-  }, [applyDevicesPayload]);
+  }, [applyDevicesPayload, applySeatsPayload, fetchSeatsRequest]);
 
   useEffect(() => {
     let active = true;
-    safeFetchJson<DevicesApiResponse>("/api/devices", { cache: "no-store" })
-      .then((res) => {
-        if (active && res.ok && res.data?.devices) {
-          applyDevicesPayload(res.data);
+    Promise.all([
+      safeFetchJson<DevicesApiResponse>("/api/devices", { cache: "no-store" }),
+      fetchSeatsRequest(),
+    ])
+      .then(([devRes, seatRes]) => {
+        if (!active) return;
+        if (devRes.ok && devRes.data?.devices) {
+          applyDevicesPayload(devRes.data);
+        }
+        if (seatRes.ok && seatRes.data) {
+          applySeatsPayload(seatRes.data);
         }
       })
       .finally(() => {
@@ -105,7 +162,7 @@ export function TenantDevicesPanel({
     return () => {
       active = false;
     };
-  }, [applyDevicesPayload]);
+  }, [applyDevicesPayload, applySeatsPayload, fetchSeatsRequest]);
 
   async function handleCopyKey(value: string) {
     try {
@@ -120,15 +177,19 @@ export function TenantDevicesPanel({
 
   async function runGovernanceAction(
     device: UasTenantDevice,
-    action: "APPROVE" | "SUSPEND" | "REVOKE" | "TRIGGER_SYNC" | "FORCE_RESYNC" | "SET_SYNC_POLICY",
+    action: "APPROVE" | "REJECT" | "SUSPEND" | "REVOKE" | "TRIGGER_SYNC" | "FORCE_RESYNC" | "SET_SYNC_POLICY",
     extra?: Record<string, unknown>
   ) {
     if (readOnly) return;
-    if (action === "REVOKE" && typeof window !== "undefined") {
+    if ((action === "REVOKE" || action === "REJECT") && typeof window !== "undefined") {
       const ok = window.confirm(
-        isAr
-          ? `هل تريد إلغاء صلاحية الجهاز "${device.deviceLabel || device.deviceId}" نهائياً ومسح بيانات الجلسة وتحرير مقعد الترخيص؟`
-          : `Revoke device "${device.deviceLabel || device.deviceId}", wipe its session credentials, and release its license seat?`
+        action === "REJECT"
+          ? isAr
+            ? `هل تريد رفض طلب تفعيل الجهاز "${device.deviceLabel || device.deviceId}"؟`
+            : `Reject device activation request for "${device.deviceLabel || device.deviceId}"?`
+          : isAr
+            ? `هل تريد إلغاء صلاحية الجهاز "${device.deviceLabel || device.deviceId}" نهائياً ومسح بيانات الجلسة وتحرير مقعد الترخيص؟`
+            : `Revoke device "${device.deviceLabel || device.deviceId}", wipe its session credentials, and release its license seat?`
       );
       if (!ok) return;
     }
@@ -162,6 +223,73 @@ export function TenantDevicesPanel({
       }
       onToast(
         isAr ? `✅ تم تنفيذ الإجراء (${action}) بنجاح` : `✅ Device action (${action}) applied`
+      );
+      await loadDevices();
+    } finally {
+      setBusyDeviceId(null);
+    }
+  }
+
+  async function runSeatReviewAction(params: {
+    action: "APPROVE" | "REJECT" | "REVOKE";
+    userEmail: string;
+    platform: SeatPlatform;
+    deviceId: string;
+    deviceName?: string;
+  }) {
+    if (readOnly) return;
+    if (params.action === "REVOKE" && typeof window !== "undefined") {
+      const ok = window.confirm(
+        isAr
+          ? `هل تريد إلغاء صلاحية الجهاز (${params.deviceId}) للمستخدم ${params.userEmail}؟`
+          : `Revoke device ${params.deviceId} for ${params.userEmail}?`
+      );
+      if (!ok) return;
+    }
+
+    const busyKey = `seat:${params.userEmail}:${params.platform}:${params.deviceId}`;
+    setBusyDeviceId(busyKey);
+    try {
+      const res = await safeFetchJson<{ success?: boolean; error?: string; usage?: SeatUsage }>(
+        "/api/licensing/seats/review",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-uas-user-id": currentUser.id,
+            "x-uas-role": String(currentUser.role),
+            "x-uas-user-display": sanitizeHeaderValue(`${currentUser.name} (${currentUser.role})`),
+          },
+          body: JSON.stringify({
+            action: params.action,
+            userEmail: params.userEmail,
+            platform: params.platform,
+            deviceId: params.deviceId,
+            deviceName: params.deviceName,
+            actor: {
+              userId: currentUser.id,
+              userDisplay: `${currentUser.name} (${currentUser.role})`,
+              userRole: currentUser.role,
+            },
+          }),
+        }
+      );
+      if (!res.ok || !res.data?.success) {
+        onToast(res.data?.error || (isAr ? "تعذر تنفيذ مراجعة الجهاز" : "Device review action failed"));
+        return;
+      }
+      onToast(
+        params.action === "APPROVE"
+          ? isAr
+            ? `✅ تم اعتماد وتفعيل الجهاز (${params.deviceId})`
+            : `✅ Approved & bound device (${params.deviceId})`
+          : params.action === "REJECT"
+            ? isAr
+              ? `⛔ تم رفض طلب الجهاز (${params.deviceId})`
+              : `⛔ Rejected device request (${params.deviceId})`
+            : isAr
+              ? `🔒 تم إلغاء ربط الجهاز (${params.deviceId})`
+              : `🔒 Revoked device (${params.deviceId})`
       );
       await loadDevices();
     } finally {
@@ -220,6 +348,11 @@ export function TenantDevicesPanel({
     return <Laptop className="w-4 h-4 text-sky-600" />;
   }
 
+  const pendingSeatRequests = seatUsage?.pendingRequests ?? [];
+  const allSeatRequests = seatUsage?.deviceRequests ?? [];
+  const seatUsers = seatUsage?.users ?? [];
+  const showAdminSeatControls = !readOnly && canManageSeats;
+
   return (
     <div className="space-y-4 text-xs w-full max-w-full overflow-x-hidden">
       <div className="card-surface rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 min-w-0">
@@ -228,8 +361,8 @@ export function TenantDevicesPanel({
             <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
             <span className="break-words">
               {isAr
-                ? "لوحة التحكم بأجهزة المنشأة وحوكمة المزامنة (Tenant Devices Control Plane)"
-                : "Tenant Devices Control Plane & Per-Device Sync Governance"}
+                ? "لوحة التحكم بأجهزة المنشأة وحوكمة المزامنة (Tenant Devices & Approval Queue)"
+                : "Tenant Devices Control Plane & 2nd+ Device Approval Queue"}
             </span>
           </h3>
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
@@ -238,6 +371,16 @@ export function TenantDevicesPanel({
                 ? `إجمالي الأجهزة المسجلة: ${devices.length} • أحدث مؤشر للخادم: #${latestCursor}`
                 : `Registered Devices: ${devices.length} • Latest Server Cursor: #${latestCursor}`}
             </span>
+            {pendingSeatRequests.length > 0 && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 font-black">
+                <Clock className="w-3 h-3 shrink-0" />
+                <span>
+                  {isAr
+                    ? `${pendingSeatRequests.length} طلب بانتظار الاعتماد`
+                    : `${pendingSeatRequests.length} Pending Approval`}
+                </span>
+              </span>
+            )}
             {workspaceSlug && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 font-bold">
                 <Building2 className="w-3 h-3 shrink-0" />
@@ -269,6 +412,272 @@ export function TenantDevicesPanel({
         </button>
       </div>
 
+      {/* Standard-user feedback banner for their own 2nd+ device approval requests */}
+      {!showAdminSeatControls && myRequests.length > 0 && (
+        <div
+          data-testid="standard-user-device-requests"
+          className="card-surface rounded-2xl p-4 border border-amber-300 dark:border-amber-700/60 bg-amber-50/70 dark:bg-amber-950/25 space-y-2.5"
+        >
+          <div className="font-black text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2">
+            <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              {isAr
+                ? "حالة طلبات أجهزتك الإضافية (Device Approval Status)"
+                : "Your Additional Device Approval Requests"}
+            </span>
+          </div>
+          <div className="space-y-2">
+            {myRequests.map((req) => (
+              <div
+                key={`${req.platform}:${req.hwid}`}
+                className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800/50 flex flex-wrap items-center justify-between gap-2"
+              >
+                <div className="space-y-0.5 min-w-0">
+                  <div className="font-bold flex items-center gap-2 flex-wrap">
+                    <span>{req.deviceName || req.hwid}</span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-slate-100 dark:bg-slate-800">
+                      {req.platform}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                        req.status === "PENDING_APPROVAL"
+                          ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                          : req.status === "APPROVED"
+                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                            : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                      }`}
+                    >
+                      {req.status === "PENDING_APPROVAL"
+                        ? isAr
+                          ? "بانتظار موافقة مدير المنشأة (PENDING_APPROVAL)"
+                          : "PENDING_APPROVAL"
+                        : req.status}
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500 break-all">
+                    HWID: {req.hwid} • Requested: {formatIsoShort(req.requestedAt)}
+                    {req.reviewedBy ? ` • Reviewed by: ${req.reviewedBy}` : ""}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Tenant Admin 2nd+ Device Approval Queue & Seat Management */}
+      {showAdminSeatControls && (pendingSeatRequests.length > 0 || allSeatRequests.length > 0 || seatUsers.length > 0) && (
+        <div
+          data-testid="seat-approval-queue-panel"
+          className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700/80 space-y-4"
+        >
+          {pendingSeatRequests.length > 0 && (
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="font-black text-xs text-amber-800 dark:text-amber-200 flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>
+                    {isAr
+                      ? `طابور اعتماد الأجهزة الإضافية (${pendingSeatRequests.length} PENDING_APPROVAL)`
+                      : `2nd+ Device Approval Queue (${pendingSeatRequests.length} PENDING_APPROVAL)`}
+                  </span>
+                </h4>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5">
+                {pendingSeatRequests.map((req) => {
+                  const busyKey = `seat:${req.userEmail}:${req.platform}:${req.hwid}`;
+                  const isBusy = busyDeviceId === busyKey;
+                  return (
+                    <div
+                      key={`${req.userEmail}:${req.platform}:${req.hwid}`}
+                      data-testid={`pending-seat-request-${req.hwid}`}
+                      className="p-3 rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50/60 dark:bg-amber-950/20 flex flex-wrap items-center justify-between gap-3"
+                    >
+                      <div className="space-y-1 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-black text-xs">{req.deviceName || req.hwid}</span>
+                          <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-200 text-[10px] font-black">
+                            {req.status}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 font-mono text-[10px] font-bold">
+                            {req.platform}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono flex flex-wrap gap-x-3 gap-y-0.5 break-all">
+                          <span>User: {req.userEmail}</span>
+                          <span>HWID: {req.hwid}</span>
+                          <span>Client: {req.clientSummary}</span>
+                          <span>Requested: {formatIsoShort(req.requestedAt)}</span>
+                          <span>Last Seen: {formatIsoShort(req.lastSeenAt)}</span>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          data-testid={`approve-seat-btn-${req.hwid}`}
+                          onClick={() =>
+                            void runSeatReviewAction({
+                              action: "APPROVE",
+                              userEmail: req.userEmail,
+                              platform: req.platform,
+                              deviceId: req.hwid,
+                              deviceName: req.deviceName,
+                            })
+                          }
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>{isAr ? "اعتماد وتفعيل" : "Approve"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          data-testid={`reject-seat-btn-${req.hwid}`}
+                          onClick={() =>
+                            void runSeatReviewAction({
+                              action: "REJECT",
+                              userEmail: req.userEmail,
+                              platform: req.platform,
+                              deviceId: req.hwid,
+                              deviceName: req.deviceName,
+                            })
+                          }
+                          className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>{isAr ? "رفض الطلب" : "Reject"}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {seatUsers.length > 0 && (
+            <div className="space-y-2">
+              <div className="font-extrabold text-xs text-slate-700 dark:text-slate-200">
+                {isAr
+                  ? `الأجهزة المربوطة حسب المستخدم (${seatUsage?.usedUsers ?? seatUsers.length}/${seatUsage?.maxUsers ?? 7})`
+                  : `Bound License Devices by User (${seatUsage?.usedUsers ?? seatUsers.length}/${seatUsage?.maxUsers ?? 7})`}
+              </div>
+              <div className="grid grid-cols-1 gap-2">
+                {seatUsers.map((u) => {
+                  const slots: Array<{ platform: SeatPlatform; hwids: string[]; deviceName: string }> = [];
+                  if (u.windows) {
+                    slots.push({
+                      platform: "windows",
+                      hwids: parseBoundHwids(u.windows.hwid),
+                      deviceName: u.windows.deviceName,
+                    });
+                  }
+                  if (u.android) {
+                    slots.push({
+                      platform: "android",
+                      hwids: parseBoundHwids(u.android.hwid),
+                      deviceName: u.android.deviceName,
+                    });
+                  }
+                  return (
+                    <div
+                      key={u.userEmail}
+                      className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-2"
+                    >
+                      <div className="font-mono font-bold text-slate-800 dark:text-slate-100">
+                        {u.userEmail}
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {slots.map((slot) =>
+                          slot.hwids.map((hwid) => {
+                            const busyKey = `seat:${u.userEmail}:${slot.platform}:${hwid}`;
+                            const isBusy = busyDeviceId === busyKey;
+                            return (
+                              <div
+                                key={`${slot.platform}:${hwid}`}
+                                className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-[11px]"
+                              >
+                                {renderPlatformIcon(slot.platform)}
+                                <span>
+                                  {slot.platform}: {hwid.slice(0, 16)}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  data-testid={`revoke-seat-btn-${hwid}`}
+                                  onClick={() =>
+                                    void runSeatReviewAction({
+                                      action: "REVOKE",
+                                      userEmail: u.userEmail,
+                                      platform: slot.platform,
+                                      deviceId: hwid,
+                                      deviceName: slot.deviceName,
+                                    })
+                                  }
+                                  className="px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 font-sans font-bold text-[10px]"
+                                >
+                                  {isAr ? "إلغاء" : "Revoke"}
+                                </button>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {allSeatRequests.some((r) => r.status !== "PENDING_APPROVAL") && (
+            <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="font-bold text-[11px] text-slate-500">
+                {isAr ? "سجل مراجعات الأجهزة الأخيرة:" : "Recent Device Review Decisions:"}
+              </div>
+              <div className="grid grid-cols-1 gap-1.5">
+                {allSeatRequests
+                  .filter((r) => r.status !== "PENDING_APPROVAL")
+                  .slice(0, 6)
+                  .map((r) => (
+                    <div
+                      key={`hist:${r.userEmail}:${r.platform}:${r.hwid}`}
+                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900/50 text-[11px] font-mono"
+                    >
+                      <span className="truncate">
+                        {r.userEmail} • {r.platform} • {r.hwid} •{" "}
+                        <strong>{r.status}</strong>
+                        {r.reviewedBy ? ` (${r.reviewedBy} @ ${formatIsoShort(r.reviewedAt)})` : ""}
+                      </span>
+                      <div className="flex items-center gap-1.5 font-sans">
+                        {r.status !== "APPROVED" && (
+                          <button
+                            type="button"
+                            disabled={busyDeviceId === `seat:${r.userEmail}:${r.platform}:${r.hwid}`}
+                            onClick={() =>
+                              void runSeatReviewAction({
+                                action: "APPROVE",
+                                userEmail: r.userEmail,
+                                platform: r.platform,
+                                deviceId: r.hwid,
+                                deviceName: r.deviceName,
+                              })
+                            }
+                            className="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 font-bold text-[10px]"
+                          >
+                            {isAr ? "إعادة اعتماد" : "Approve"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {devices.length === 0 ? (
         <div className="card-surface rounded-2xl p-8 text-center text-slate-500">
           {loading
@@ -286,7 +695,7 @@ export function TenantDevicesPanel({
             const statusClass =
               dev.status === "ACTIVE"
                 ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                : dev.status === "SUSPENDED"
+                : dev.status === "PENDING_APPROVAL" || dev.status === "SUSPENDED"
                   ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
                   : "bg-rose-500/15 text-rose-700 dark:text-rose-300";
             const rawKey = dev.activationKey || dev.licenseKey || null;
@@ -375,6 +784,11 @@ export function TenantDevicesPanel({
                         )}
                         {dev.ipAddress && <span>IP: {dev.ipAddress}</span>}
                         {dev.osVersion && <span>OS: {dev.osVersion}</span>}
+                        {dev.reviewedBy && (
+                          <span>
+                            Reviewed: {dev.reviewedBy} ({formatIsoShort(dev.reviewedAt)})
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -411,7 +825,9 @@ export function TenantDevicesPanel({
                       <span className="text-[11px] font-bold text-slate-500">
                         {isAr ? "سياسة المزامنة:" : "Sync Policy:"}
                       </span>
-                      <select id={`${formUid}-f1-${__idx0}`} name={`select_field_1_${__idx0}`}
+                      <select
+                        id={`${formUid}-f1-${__idx0}`}
+                        name={`select_field_1_${__idx0}`}
                         aria-label={isAr ? "سياسة المزامنة" : "Sync Policy"}
                         value={effectiveSyncPolicy}
                         disabled={isBusy}
@@ -466,6 +882,18 @@ export function TenantDevicesPanel({
                         >
                           <CheckCircle2 className="w-3 h-3" />
                           <span>{isAr ? "اعتماد / تفعيل" : "Approve"}</span>
+                        </button>
+                      )}
+
+                      {(dev.status === "PENDING_APPROVAL" || dev.status === "SUSPENDED") && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void runGovernanceAction(dev, "REJECT")}
+                          className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 font-bold inline-flex items-center gap-1"
+                        >
+                          <XCircle className="w-3 h-3" />
+                          <span>{isAr ? "رفض" : "Reject"}</span>
                         </button>
                       )}
 

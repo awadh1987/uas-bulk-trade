@@ -56,6 +56,7 @@ import {
   getOfflineClientSeatUsage,
   releaseOfflineClientSeat,
   syncOfflineSeatInBackground,
+  type SeatDeviceRequestSummary,
   type SeatPlatform,
   type SeatUsage,
   type SeatUserUsage,
@@ -125,6 +126,7 @@ interface SeatDetailsResponse {
   license_id?: string;
   can_manage?: boolean;
   usage?: SeatUsage;
+  my_requests?: SeatDeviceRequestSummary[];
 }
 
 export function LicenseActivationModal({
@@ -258,9 +260,13 @@ export function LicenseActivationModal({
 
   const currentUserId = currentUser?.id;
   const currentUserRole = currentUser?.role ? String(currentUser.role) : "";
+  const currentUserEmail = currentUser?.email ? String(currentUser.email) : "";
 
+  const normalizedRole = currentUserRole.trim().toUpperCase();
   const isSuperAdmin =
-    currentUserRole.trim().toUpperCase() === "SUPER_ADMIN" ||
+    normalizedRole === "SUPER_ADMIN" ||
+    normalizedRole === "ADMIN" ||
+    normalizedRole === "TENANT_ADMIN" ||
     Boolean(seatDetails?.can_manage);
 
   const loadSeatDetailsAsync = useCallback(async (): Promise<SeatDetailsResponse | null> => {
@@ -272,7 +278,8 @@ export function LicenseActivationModal({
         const headers: Record<string, string> = {};
         if (currentUserId) headers["x-uas-user-id"] = currentUserId;
         if (currentUserRole) headers["x-uas-role"] = currentUserRole;
-        const res = await safeFetchJson<SeatDetailsResponse>(`${base}/api/licensing/seats`, { headers });
+        const emailQuery = currentUserEmail ? `?userEmail=${encodeURIComponent(currentUserEmail)}` : "";
+        const res = await safeFetchJson<SeatDetailsResponse>(`${base}/api/licensing/seats${emailQuery}`, { headers });
         if (res.ok && !res.isHtmlFallback && res.data) {
           return res.data;
         }
@@ -288,7 +295,7 @@ export function LicenseActivationModal({
     } catch {
       return null;
     }
-  }, [currentUserId, currentUserRole]);
+  }, [currentUserEmail, currentUserId, currentUserRole]);
 
   const fetchSeatDetails = useCallback(async () => {
     setLoadingSeats(true);
@@ -383,7 +390,7 @@ export function LicenseActivationModal({
         }
         : payload;
 
-      // 1. Android APK online UASKEY-... flow: verify against Cloud/LAN server (defaults to https://qat.world)
+      // 1. Android APK online UASKEY-... flow: verify against Cloud/LAN server (defaults to https://trading-ye.online)
       //    and persist verified license + seat binding into localStorage immediately.
       if (onAndroid && normalizedPayload.activationKey) {
         const targetServer = resolveApiBaseUrl({ preferCloudFallback: true });
@@ -670,6 +677,67 @@ export function LicenseActivationModal({
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "";
       setErrorMsg(message || (isAr ? "تعذر إلغاء ربط الجهاز" : "Could not release seat"));
+    } finally {
+      setReleasingKey(null);
+    }
+  }
+
+  async function handleReviewSeatDevice(params: {
+    action: "APPROVE" | "REJECT" | "REVOKE";
+    userEmail: string;
+    platform: SeatPlatform;
+    deviceId: string;
+    deviceName?: string;
+  }) {
+    const actionKey = `review:${params.userEmail}:${params.platform}:${params.deviceId}`;
+    setReleasingKey(actionKey);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const base = resolveApiBaseUrl();
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (currentUser?.id) headers["x-uas-user-id"] = currentUser.id;
+      if (currentUser?.role) headers["x-uas-role"] = String(currentUser.role);
+      const res = await safeFetchJson<{ success?: boolean; error?: string }>(
+        `${base}/api/licensing/seats/review`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            action: params.action,
+            userEmail: params.userEmail,
+            platform: params.platform,
+            deviceId: params.deviceId,
+            deviceName: params.deviceName,
+            actor: {
+              userId: currentUser?.id || "u1",
+              userRole: currentUser?.role || "SUPER_ADMIN",
+            },
+          }),
+        }
+      );
+      if (!res.ok || !res.data?.success) {
+        throw new Error(res.data?.error || (isAr ? "فشل تنفيذ المراجعة" : "Device review failed"));
+      }
+      const msg =
+        params.action === "APPROVE"
+          ? isAr
+            ? `تم اعتماد الجهاز (${params.deviceId}) بنجاح.`
+            : `Approved device (${params.deviceId}).`
+          : params.action === "REJECT"
+            ? isAr
+              ? `تم رفض طلب الجهاز (${params.deviceId}).`
+              : `Rejected device (${params.deviceId}).`
+            : isAr
+              ? `تم إلغاء صلاحية الجهاز (${params.deviceId}).`
+              : `Revoked device (${params.deviceId}).`;
+      setSuccessMsg(msg);
+      onToast(msg);
+      await fetchSeatDetails();
+      onRefreshStatus();
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "";
+      setErrorMsg(message || (isAr ? "تعذر مراجعة الجهاز" : "Could not review device"));
     } finally {
       setReleasingKey(null);
     }
@@ -1122,9 +1190,85 @@ export function LicenseActivationModal({
           </div>
         )}
 
-        {/* Tab 2: Seat Management & SUPER_ADMIN Device Seat Release */}
+        {/* Tab 2: Seat Management, 2nd+ Device Approval Queue & Device Release */}
         {activeTab === "seats" && (
           <div className="space-y-4">
+            {!isSuperAdmin && Array.isArray(seatDetails?.my_requests) && seatDetails.my_requests.length > 0 && (
+              <div className="p-3.5 rounded-2xl border border-amber-300 dark:border-amber-700/60 bg-amber-50/70 dark:bg-amber-950/25 space-y-2 text-xs">
+                <div className="font-extrabold text-amber-900 dark:text-amber-200">
+                  {isAr ? "حالة طلبات أجهزتك الإضافية" : "Your Additional Device Requests"}
+                </div>
+                {seatDetails.my_requests.map((req) => (
+                  <div key={`${req.platform}:${req.hwid}`} className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-amber-200 dark:border-amber-800/50">
+                    <span className="font-mono font-bold">{req.deviceName || req.hwid} ({req.platform})</span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/15 text-amber-800 dark:text-amber-300">
+                      {req.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {isSuperAdmin && Array.isArray(seatDetails?.usage?.pendingRequests) && seatDetails.usage.pendingRequests.length > 0 && (
+              <div className="p-4 rounded-2xl border border-amber-300 dark:border-amber-700/60 bg-amber-50/60 dark:bg-amber-950/20 space-y-2.5">
+                <div className="text-xs font-extrabold text-amber-900 dark:text-amber-200">
+                  {isAr
+                    ? `طلبات اعتماد الأجهزة الإضافية (${seatDetails.usage.pendingRequests.length} PENDING_APPROVAL)`
+                    : `Pending 2nd+ Device Requests (${seatDetails.usage.pendingRequests.length})`}
+                </div>
+                <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                  {seatDetails.usage.pendingRequests.map((req) => {
+                    const busyKey = `review:${req.userEmail}:${req.platform}:${req.hwid}`;
+                    return (
+                      <div
+                        key={`${req.userEmail}:${req.platform}:${req.hwid}`}
+                        className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800/60 flex flex-wrap items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="font-mono font-bold">{req.userEmail} • {req.platform} • {req.hwid}</div>
+                          <div className="text-[11px] text-slate-500">{req.deviceName} • {req.clientSummary}</div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={releasingKey === busyKey}
+                            onClick={() =>
+                              void handleReviewSeatDevice({
+                                action: "APPROVE",
+                                userEmail: req.userEmail,
+                                platform: req.platform,
+                                deviceId: req.hwid,
+                                deviceName: req.deviceName,
+                              })
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold disabled:opacity-50"
+                          >
+                            {isAr ? "اعتماد" : "Approve"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={releasingKey === busyKey}
+                            onClick={() =>
+                              void handleReviewSeatDevice({
+                                action: "REJECT",
+                                userEmail: req.userEmail,
+                                platform: req.platform,
+                                deviceId: req.hwid,
+                                deviceName: req.deviceName,
+                              })
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold disabled:opacity-50"
+                          >
+                            {isAr ? "رفض" : "Reject"}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="text-xs font-extrabold">
@@ -1369,7 +1513,7 @@ export function LicenseActivationModal({
                 <div className="font-extrabold text-xs">
                   {isAr ? "محلي (Standalone)" : "Local Single PC"}
                 </div>
-                <div className="text-[11px] text-slate-400 font-mono" dir="ltr">127.0.0.1:{effectiveServerPort}</div>
+                <div className="text-[11px] text-slate-400 font-mono" dir="ltr">localhost:{effectiveServerPort}</div>
               </button>
 
               {/* LAN Server Mode */}

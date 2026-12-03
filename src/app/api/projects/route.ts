@@ -14,11 +14,11 @@ import {
 export const dynamic = "force-dynamic";
 
 const ORDINAL_HARVESTS = [
-  "القطفة الأولى",
-  "القطفة الثانية",
-  "القطفة الثالثة",
-  "القطفة الرابعة",
-  "القطفة الخامسة",
+  "الدفعة الأولى",
+  "الدفعة الثانية",
+  "الدفعة الثالثة",
+  "الدفعة الرابعة",
+  "الدفعة الخامسة",
 ];
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
@@ -153,7 +153,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
       const harvests: string[] = [];
       for (let i = 0; i < count; i++) {
-        harvests.push(ORDINAL_HARVESTS[i] || `القطفة ${i + 1}`);
+        harvests.push(ORDINAL_HARVESTS[i] || `الدفعة ${i + 1}`);
       }
 
       const existingCount = await prisma.project.count();

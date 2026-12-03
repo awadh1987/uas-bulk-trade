@@ -561,30 +561,48 @@ describe("Phase 2 — 7-User × (1 Windows + 1 Android) Quota Enforcement (SQLit
         assert.equal(eighthAndroid.code, "MAX_USERS_REACHED");
       }
 
-      // 4) 2nd Windows device for User 1 is blocked
+      // 4) 2nd Windows device for User 1 queues PENDING_APPROVAL (without breaking primary slot)
       const secondWin = await bindSeat(store, policy, {
         licenseId,
         userEmail: "user1@aljabri.com",
         platform: "windows",
         hwid: "WIN-PC-01-SECOND-LAPTOP",
+        deviceName: "Second Laptop",
+        userAgent: "TestAgent/1.0",
+        ipAddress: "10.0.0.21",
       });
-      assert.equal(secondWin.ok, false);
-      if (!secondWin.ok) {
-        assert.equal(secondWin.code, "DEVICE_LIMIT_REACHED");
-        assert.match(secondWin.error, /already has a bound Windows device/);
+      assert.equal(secondWin.ok, true);
+      if (secondWin.ok) {
+        assert.equal(secondWin.status, "PENDING_APPROVAL");
+        assert.equal(secondWin.pendingApproval, true);
+        assert.equal(secondWin.deviceRequest?.status, "PENDING_APPROVAL");
+        assert.equal(secondWin.usage.windowsBound, 7);
       }
 
-      // 5) 2nd Android device for User 1 is blocked
+      // 5) 2nd Android device for User 1 queues PENDING_APPROVAL (and legacy allowPendingApproval:false still blocks)
       const secondAndroid = await bindSeat(store, policy, {
         licenseId,
         userEmail: "user1@aljabri.com",
         platform: "android",
         hwid: "ANDROID-PHONE-01-SECOND",
+        deviceName: "Second Phone",
       });
-      assert.equal(secondAndroid.ok, false);
-      if (!secondAndroid.ok) {
-        assert.equal(secondAndroid.code, "DEVICE_LIMIT_REACHED");
-        assert.match(secondAndroid.error, /already has a bound Android device/);
+      assert.equal(secondAndroid.ok, true);
+      if (secondAndroid.ok) {
+        assert.equal(secondAndroid.status, "PENDING_APPROVAL");
+        assert.equal(secondAndroid.usage.androidBound, 7);
+      }
+      const hardBlockedAndroid = await bindSeat(store, policy, {
+        licenseId,
+        userEmail: "user1@aljabri.com",
+        platform: "android",
+        hwid: "ANDROID-PHONE-01-SECOND",
+        allowPendingApproval: false,
+      });
+      assert.equal(hardBlockedAndroid.ok, false);
+      if (!hardBlockedAndroid.ok) {
+        assert.equal(hardBlockedAndroid.code, "DEVICE_LIMIT_REACHED");
+        assert.match(hardBlockedAndroid.error, /already has a bound Android device/);
       }
 
       // 6) Releasing User 1's Windows seat frees ONLY their Windows slot so their replacement laptop binds
@@ -621,6 +639,7 @@ describe("Phase 2 — 7-User × (1 Windows + 1 Android) Quota Enforcement (SQLit
         assert.equal(user8NowOk.usage.usedUsers, 7);
       }
     } finally {
+      await prisma.licenseSeatDeviceRequest.deleteMany({ where: { licenseId } }).catch(() => {});
       await prisma.licenseDeviceBinding.deleteMany({ where: { licenseId } });
     }
   });
@@ -677,7 +696,7 @@ describe("Phase 2 — 7-User × (1 Windows + 1 Android) Quota Enforcement (SQLit
     assert.equal(user8.status, 409);
     assert.equal(user8.body.code, "MAX_USERS_REACHED");
 
-    // 2nd Android device for user 1 is rejected with 409 DEVICE_LIMIT_REACHED
+    // 2nd Android device for standard user 1 queues PENDING_APPROVAL (HTTP 200) instead of hard 409
     const secondAndroid = await verifyKeyRequest(
       {
         key,
@@ -688,8 +707,22 @@ describe("Phase 2 — 7-User × (1 Windows + 1 Android) Quota Enforcement (SQLit
       },
       { store, publicKeyPem }
     );
-    assert.equal(secondAndroid.status, 409);
-    assert.equal(secondAndroid.body.code, "DEVICE_LIMIT_REACHED");
+    assert.equal(secondAndroid.status, 200);
+    assert.equal(secondAndroid.body.seat_status, "PENDING_APPROVAL");
+    assert.equal(secondAndroid.body.pending_approval, true);
+
+    const hardBlockedVerify = await verifyKeyRequest(
+      {
+        key,
+        company_name: licensedCompany,
+        user_email: "user1@aljabri.com",
+        platform: "android",
+        hwid: "CLOUD-ANDROID-1-NEW",
+      },
+      { store, publicKeyPem, allowPendingApproval: false }
+    );
+    assert.equal(hardBlockedVerify.status, 409);
+    assert.equal(hardBlockedVerify.body.code, "DEVICE_LIMIT_REACHED");
 
     // Cloud seat release frees user 1's Android slot
     const rel = await releaseKeySeat(

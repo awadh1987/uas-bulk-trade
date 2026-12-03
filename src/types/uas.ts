@@ -527,7 +527,7 @@ export interface UasNotificationEvent {
   createdAt: string;
 }
 
-export type TenantDeviceStatus = "ACTIVE" | "SUSPENDED" | "REVOKED";
+export type TenantDeviceStatus = "ACTIVE" | "PENDING_APPROVAL" | "REJECTED" | "SUSPENDED" | "REVOKED";
 export type DeviceSyncMode = "AUTO" | "MANUAL";
 export type DevicePlatformType = "web" | "windows" | "android" | "ios";
 
@@ -550,6 +550,7 @@ export interface UasTenantDevice {
   userDisplay?: string | null;
   lastSeenAt: string;
   ipAddress?: string | null;
+  userAgent?: string | null;
   status: TenantDeviceStatus | string;
   syncMode: DeviceSyncMode | string;
   syncPolicy?: DeviceSyncMode | string;
@@ -563,6 +564,10 @@ export interface UasTenantDevice {
   pendingCommand?: string | null;
   pendingCommandAt?: string | null;
   seatBound?: boolean;
+  seatRequestStatus?: string | null;
+  requestedAt?: string | null;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
   tenantMismatch?: boolean;
   keyMismatch?: boolean;
   workspaceTenantSlug?: string | null;

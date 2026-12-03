@@ -5,7 +5,7 @@ import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { loadInstalledLicense } from "@/lib/licensing/verifier";
 import { isCompanyLockedPayload } from "@/lib/licensing/licenseSchema";
 import { createPrismaSeatStore } from "@/lib/licensing/prismaSeatStore";
-import { requireSuperAdmin } from "@/lib/licensing/seatContext";
+import { requireTenantSeatAdmin } from "@/lib/licensing/seatContext";
 import {
   normalizePlatform,
   normalizeUserEmail,
@@ -26,13 +26,15 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     }
     const body = (await req.json()) as Record<string, unknown>;
 
-    const admin = await requireSuperAdmin(req, body);
+    const admin = await requireTenantSeatAdmin(req, body);
     if (!admin.ok) {
       return NextResponse.json(
         {
           success: false,
           code: "FORBIDDEN",
-          error: "⛔ إلغاء ربط الأجهزة محصور بمدير النظام العام / Releasing device seats is restricted to SUPER_ADMIN.",
+          error: admin.tenantMismatch
+            ? "⛔ رفض أمني: الرمز غير مصرح لهذه المنشأة / Cross-tenant session denied"
+            : "⛔ إلغاء ربط الأجهزة محصور بمدير المنشأة / Releasing device seats is restricted to tenant administrators.",
         },
         { status: 403 }
       );

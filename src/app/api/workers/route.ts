@@ -51,7 +51,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       const customAccount = body.customAccount as { nameAr: string; nameEn?: string; parentCode: string; code?: string } | null | undefined;
 
       if (!name || !projectId || !harvestName) {
-        return jsonError("يرجى إدخال اسم العامل والمشروع والقطفة", 400);
+        return jsonError("يرجى إدخال اسم العامل والمشروع والدفعة", 400);
       }
 
       const { totalWage, debitBalance } = computeWorkerWageTotals(dailyWage, daysWorked, creditAmount);

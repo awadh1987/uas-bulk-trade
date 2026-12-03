@@ -8,6 +8,17 @@ import {
 } from "@/lib/controlPanel/governanceStore";
 import { isSqliteRuntime } from "@/lib/sqliteBootstrap";
 import { loadInstalledLicense } from "@/lib/licensing/verifier";
+import { isCompanyLockedPayload } from "@/lib/licensing/licenseSchema";
+import { createPrismaSeatStore } from "@/lib/licensing/prismaSeatStore";
+import {
+  normalizeSeatHwid,
+  parseBoundHwids,
+  reviewSeatDevice,
+  seatPolicyFromLicense,
+  toDeviceRequestSummary,
+  type SeatDeviceRequestRecord,
+  type SeatDeviceRequestSummary,
+} from "@/lib/licensing/seatService";
 import type {
   DevicePlatformType,
   DeviceSyncMode,
@@ -167,7 +178,11 @@ interface TenantDeviceRowLike {
 function mapTenantDevice(
   row: TenantDeviceRowLike,
   latestCursor: number = row.lastCursor,
-  opts?: { ctx?: WorkspaceActivationContext; seatBound?: boolean }
+  opts?: {
+    ctx?: WorkspaceActivationContext;
+    seatBound?: boolean;
+    seatRequest?: SeatDeviceRequestRecord | null;
+  }
 ): UasTenantDevice {
   const ctx = opts?.ctx ?? resolveWorkspaceActivationInfo();
   const storedKey = sanitizeActivationKey(row.activationKey);
@@ -204,6 +219,7 @@ function mapTenantDevice(
     userDisplay: row.userDisplay,
     lastSeenAt: row.lastSeenAt.toISOString(),
     ipAddress: row.ipAddress,
+    userAgent: opts?.seatRequest?.userAgent ?? null,
     status: row.status,
     syncMode: row.syncMode,
     syncPolicy,
@@ -217,6 +233,10 @@ function mapTenantDevice(
     pendingCommand: row.pendingCommand,
     pendingCommandAt: row.pendingCommandAt ? row.pendingCommandAt.toISOString() : null,
     seatBound: opts?.seatBound,
+    seatRequestStatus: opts?.seatRequest?.status ?? null,
+    requestedAt: opts?.seatRequest?.requestedAt ? opts.seatRequest.requestedAt.toISOString() : null,
+    reviewedBy: opts?.seatRequest?.reviewedBy ?? null,
+    reviewedAt: opts?.seatRequest?.reviewedAt ? opts.seatRequest.reviewedAt.toISOString() : null,
     tenantMismatch,
     keyMismatch,
     workspaceTenantSlug: ctx.tenantSlug,
@@ -250,6 +270,8 @@ export interface RegisterDeviceInput {
   userEmail?: string | null;
   userDisplay?: string | null;
   ipAddress?: string | null;
+  userAgent?: string | null;
+  isTenantAdmin?: boolean;
   pendingQueueCount?: number;
   lastCursor?: number;
   lastSyncError?: string | null;
@@ -290,9 +312,11 @@ export async function registerOrHeartbeatDevice(
   const defaultSyncMode: DeviceSyncMode =
     settings?.defaultDeviceSyncMode === "MANUAL" ? "MANUAL" : "AUTO";
   const defaultInterval = settings?.autoSyncIntervalSec ?? 60;
-  const initialStatus: TenantDeviceStatus = settings?.requireDeviceApproval
-    ? "SUSPENDED"
-    : "ACTIVE";
+  const initialStatus: TenantDeviceStatus = input.isTenantAdmin
+    ? "ACTIVE"
+    : settings?.requireDeviceApproval
+      ? "PENDING_APPROVAL"
+      : "ACTIVE";
 
   const now = new Date();
 
@@ -301,6 +325,9 @@ export async function registerOrHeartbeatDevice(
       where: { deviceId },
       data: {
         tenantSlug: ctx.tenantSlug,
+        ...(input.isTenantAdmin && (existing.status === "PENDING_APPROVAL" || existing.status === "SUSPENDED")
+          ? { status: "ACTIVE" }
+          : {}),
         ...(incomingKey || (!existing.activationKey && resolvedActivationKey)
           ? { activationKey: resolvedActivationKey }
           : {}),
@@ -352,15 +379,17 @@ export async function registerOrHeartbeatDevice(
 
 export async function listTenantDevices(): Promise<{
   devices: UasTenantDevice[];
+  seatRequests: SeatDeviceRequestSummary[];
   latestCursor: number;
   activeTenantSlug: string;
   activeTenantName: string;
   workspaceLicenseKey: string | null;
 }> {
-    await ensureTenantDeviceColumns();
+  await ensureTenantDeviceColumns();
   const ctx = resolveWorkspaceActivationInfo();
+  const seatStore = createPrismaSeatStore();
 
-  const [rows, latestCursor, activeBindings] = await Promise.all([
+  const [rows, latestCursor, activeBindings, rawSeatRequests] = await Promise.all([
     prisma.tenantDevice.findMany({
       where: { tenantSlug: ctx.tenantSlug },
       orderBy: { lastSeenAt: "desc" },
@@ -372,21 +401,31 @@ export async function listTenantDevices(): Promise<{
         select: { hwid: true, userEmail: true, platform: true },
       })
       .catch(() => [] as Array<{ hwid: string; userEmail: string; platform: string }>),
+    ctx.workspaceLicenseKey && seatStore.listDeviceRequests
+      ? seatStore.listDeviceRequests(ctx.workspaceLicenseKey).catch(() => [] as SeatDeviceRequestRecord[])
+      : Promise.resolve([] as SeatDeviceRequestRecord[]),
   ]);
 
   return {
     devices: rows.map((r) => {
       const normEmail = (r.userEmail || "").trim().toLowerCase();
+      const normId = normalizeSeatHwid(r.deviceId);
       const seatBound = activeBindings.some(
         (b) =>
           b.hwid === r.deviceId ||
+          parseBoundHwids(b.hwid).includes(normId) ||
           (Boolean(normEmail) &&
             b.userEmail === normEmail &&
             (r.platform === "windows" || r.platform === "android") &&
             b.platform === r.platform)
       );
-      return mapTenantDevice(r, latestCursor, { ctx, seatBound });
+      const seatRequest =
+        rawSeatRequests.find(
+          (req) => normalizeSeatHwid(req.hwid) === normId || normalizeSeatHwid(req.deviceId) === normId
+        ) ?? null;
+      return mapTenantDevice(r, latestCursor, { ctx, seatBound, seatRequest });
     }),
+    seatRequests: rawSeatRequests.map(toDeviceRequestSummary),
     latestCursor,
     activeTenantSlug: ctx.tenantSlug,
     activeTenantName: ctx.tenantName,
@@ -396,6 +435,7 @@ export async function listTenantDevices(): Promise<{
 
 export type DeviceGovernanceAction =
   | "APPROVE"
+  | "REJECT"
   | "SUSPEND"
   | "REVOKE"
   | "TRIGGER_SYNC"
@@ -433,19 +473,26 @@ export async function updateDeviceGovernance(input: {
       patch.status = "ACTIVE";
       patch.pendingCommand = null;
       auditAction = "اعتماد وتفعيل جهاز (Device Approved)";
-      auditDetails = `تم تفعيل الجهاز ${existing.deviceLabel || existing.deviceId} (${existing.platform})`;
+      auditDetails = `tenant=${ctx.tenantSlug} | deviceId=${existing.deviceId} | platform=${existing.platform} | action=APPROVE | reviewer=${input.actor.userDisplay} | reviewedAt=${now.toISOString()}`;
+      break;
+    case "REJECT":
+      patch.status = "REJECTED";
+      patch.pendingCommand = "WIPE_CREDENTIALS";
+      patch.pendingCommandAt = now;
+      auditAction = "رفض طلب تفعيل جهاز (Device Rejected)";
+      auditDetails = `tenant=${ctx.tenantSlug} | deviceId=${existing.deviceId} | platform=${existing.platform} | action=REJECT | reviewer=${input.actor.userDisplay} | reviewedAt=${now.toISOString()}${input.reason ? ` | reason=${input.reason}` : ""}`;
       break;
     case "SUSPEND":
       patch.status = "SUSPENDED";
       auditAction = "إيقاف / قفل جهاز مؤقتاً (Device Suspended)";
-      auditDetails = `تم قفل الجهاز ${existing.deviceLabel || existing.deviceId} مؤقتاً${input.reason ? `: ${input.reason}` : ""}`;
+      auditDetails = `tenant=${ctx.tenantSlug} | deviceId=${existing.deviceId} | platform=${existing.platform} | action=SUSPEND | reviewer=${input.actor.userDisplay} | reviewedAt=${now.toISOString()}${input.reason ? ` | reason=${input.reason}` : ""}`;
       break;
     case "REVOKE":
       patch.status = "REVOKED";
       patch.pendingCommand = "WIPE_CREDENTIALS";
       patch.pendingCommandAt = now;
       auditAction = "إلغاء صلاحية جهاز نهائياً (Device Revoked)";
-      auditDetails = `تم إلغاء اعتماد الجهاز ${existing.deviceLabel || existing.deviceId} وتفعيل أمر مسح الجلسة${input.reason ? `: ${input.reason}` : ""}`;
+      auditDetails = `tenant=${ctx.tenantSlug} | deviceId=${existing.deviceId} | platform=${existing.platform} | action=REVOKE | reviewer=${input.actor.userDisplay} | reviewedAt=${now.toISOString()}${input.reason ? ` | reason=${input.reason}` : ""}`;
       break;
     case "TRIGGER_SYNC":
       patch.pendingCommand = "SYNC_NOW";
@@ -481,9 +528,10 @@ export async function updateDeviceGovernance(input: {
       data: patch,
     });
 
-    if (input.action === "REVOKE") {
+    if (input.action === "APPROVE" || input.action === "REJECT" || input.action === "REVOKE") {
+      let handledBySeatReview = false;
       try {
-        const orClauses: Array<Record<string, unknown>> = [{ hwid: existing.deviceId }];
+        const installed = loadInstalledLicense(ctx.tenantId).license;
         const normEmail = (existing.userEmail || "").trim().toLowerCase();
         const platKey =
           existing.platform === "windows"
@@ -491,18 +539,54 @@ export async function updateDeviceGovernance(input: {
             : existing.platform === "android"
               ? "android"
               : null;
-        if (normEmail && platKey) {
-          orClauses.push({ userEmail: normEmail, platform: platKey });
-        }
-        const released = await tx.licenseDeviceBinding.updateMany({
-          where: { active: true, OR: orClauses },
-          data: { active: false },
-        });
-        if (released.count > 0) {
-          auditDetails += ` وتحرير ${released.count} مقعد ترخيص نشط`;
+        if (installed && isCompanyLockedPayload(installed) && normEmail && platKey) {
+          await reviewSeatDevice(
+            createPrismaSeatStore(tx, prisma),
+            seatPolicyFromLicense(installed),
+            {
+              licenseId: installed.license_id,
+              userEmail: normEmail,
+              platform: platKey,
+              deviceId: existing.deviceId,
+              deviceName: existing.deviceLabel || undefined,
+              action: input.action,
+              reviewedBy: input.actor.userDisplay,
+              reviewNote: input.reason ?? null,
+            },
+            now
+          );
+          handledBySeatReview = true;
         }
       } catch {
-        // Ignore if LicenseDeviceBinding is unavailable in minimal test DB
+        // Non-fatal if LicenseSeatDeviceRequest / LicenseDeviceBinding unavailable
+      }
+
+      if (input.action === "REVOKE" && !handledBySeatReview) {
+        try {
+          const orClauses: Array<Record<string, unknown>> = [
+            { hwid: existing.deviceId },
+            { hwid: normalizeSeatHwid(existing.deviceId) },
+          ];
+          const normEmail = (existing.userEmail || "").trim().toLowerCase();
+          const platKey =
+            existing.platform === "windows"
+              ? "windows"
+              : existing.platform === "android"
+                ? "android"
+                : null;
+          if (normEmail && platKey) {
+            orClauses.push({ userEmail: normEmail, platform: platKey });
+          }
+          const released = await tx.licenseDeviceBinding.updateMany({
+            where: { active: true, OR: orClauses },
+            data: { active: false },
+          });
+          if (released.count > 0) {
+            auditDetails += ` | releasedSeats=${released.count}`;
+          }
+        } catch {
+          // Ignore if LicenseDeviceBinding is unavailable in minimal test DB
+        }
       }
     }
 
@@ -515,7 +599,7 @@ export async function updateDeviceGovernance(input: {
       details: auditDetails,
     });
 
-    if (input.action === "SUSPEND" || input.action === "REVOKE") {
+    if (input.action === "SUSPEND" || input.action === "REVOKE" || input.action === "REJECT") {
       await emitNotification(
         {
           eventType: "DEVICE_LOCKED",
@@ -524,11 +608,15 @@ export async function updateDeviceGovernance(input: {
           titleAr:
             input.action === "REVOKE"
               ? `تم إلغاء صلاحية الجهاز (${row.deviceLabel || row.deviceId})`
-              : `تم قفل الجهاز مؤقتاً (${row.deviceLabel || row.deviceId})`,
+              : input.action === "REJECT"
+                ? `تم رفض طلب تفعيل الجهاز (${row.deviceLabel || row.deviceId})`
+                : `تم قفل الجهاز مؤقتاً (${row.deviceLabel || row.deviceId})`,
           titleEn:
             input.action === "REVOKE"
               ? `Device Revoked (${row.deviceLabel || row.deviceId})`
-              : `Device Suspended (${row.deviceLabel || row.deviceId})`,
+              : input.action === "REJECT"
+                ? `Device Rejected (${row.deviceLabel || row.deviceId})`
+                : `Device Suspended (${row.deviceLabel || row.deviceId})`,
           messageAr: auditDetails,
           messageEn: `Device ${row.deviceId} (${row.platform}) status changed to ${row.status}.`,
           targetTab: "system",
@@ -541,6 +629,8 @@ export async function updateDeviceGovernance(input: {
             tenantSlug: row.tenantSlug,
             status: row.status,
             platform: row.platform,
+            reviewedBy: input.actor.userDisplay,
+            reviewedAt: now.toISOString(),
           },
         },
         tx
@@ -550,7 +640,7 @@ export async function updateDeviceGovernance(input: {
     return row;
   });
 
-  if (input.action === "REVOKE") {
+  if (input.action === "REVOKE" || input.action === "REJECT") {
     recordDeviceSessionRevocation(ctx.tenantId, existing.deviceId, {
       reason: input.reason,
       updatedBy: input.actor.userDisplay,

@@ -22,7 +22,15 @@ import { getRuntimeConfig, resolveDefaultCloudServerUrl } from "@/lib/runtimeMod
 import { createPrismaSeatStore } from "@/lib/licensing/prismaSeatStore";
 import { createPrismaProfileRepo } from "@/lib/licensing/companyLockServer";
 import { enforceActivationPolicy } from "@/lib/licensing/activationPolicy";
-import { normalizePlatform } from "@/lib/licensing/seatService";
+import {
+  isLoopbackHostname,
+  resolveTenantSeatActor,
+} from "@/lib/licensing/seatContext";
+import { normalizePlatform, toDeviceRequestSummary } from "@/lib/licensing/seatService";
+import {
+  extractCloudRootDomainFromOriginOrHost,
+  LEGACY_CLOUD_DOMAIN,
+} from "@/lib/serverConnection";
 import { evaluateLicenseGovernance } from "@/lib/controlPanel/governanceStore";
 import {
   buildTenantWorkspaceUrl,
@@ -52,12 +60,8 @@ function resolveRequestRootDomain(req: NextRequest): string {
     .toLowerCase()
     .split(":")[0];
 
-  if (hostRaw === "trading-ye.online" || hostRaw.endsWith(".trading-ye.online")) {
-    return "trading-ye.online";
-  }
-  if (hostRaw === "qat.world" || hostRaw.endsWith(".qat.world")) {
-    return "qat.world";
-  }
+  const fromHost = extractCloudRootDomainFromOriginOrHost(hostRaw);
+  if (fromHost) return fromHost;
 
   const configured = (
     process.env.APP_DOMAIN ||
@@ -72,9 +76,7 @@ function resolveRequestRootDomain(req: NextRequest): string {
     ?.split(":")[0]
     ?.replace(/^www\./, "");
 
-  return configured && configured !== "localhost" && configured !== "127.0.0.1"
-    ? configured
-    : "qat.world";
+  return configured && !isLoopbackHostname(configured) ? configured : "trading-ye.online";
 }
 
 function normalizeTenantUrlForRootDomain(
@@ -82,10 +84,22 @@ function normalizeTenantUrlForRootDomain(
   effectiveRootDomain: string
 ): string | null {
   if (!rawUrl) return null;
-  if (effectiveRootDomain !== "qat.world" && /\.qat\.world(\/|$)/i.test(rawUrl)) {
-    return rawUrl.replace(/\.qat\.world/gi, `.${effectiveRootDomain}`);
+  const legacyPattern = new RegExp(`\\.${LEGACY_CLOUD_DOMAIN.replace(/\./g, "\\.")}(?=\\/|$)`, "gi");
+  if (effectiveRootDomain !== LEGACY_CLOUD_DOMAIN && legacyPattern.test(rawUrl)) {
+    return rawUrl.replace(legacyPattern, `.${effectiveRootDomain}`);
+  }
+  if (effectiveRootDomain !== "trading-ye.online" && /\.trading-ye\.online(\/|$)/i.test(rawUrl)) {
+    return rawUrl.replace(/\.trading-ye\.online/gi, `.${effectiveRootDomain}`);
   }
   return rawUrl;
+}
+
+function isLoopbackActivationUrl(rawUrl: string): boolean {
+  try {
+    return isLoopbackHostname(new URL(rawUrl).hostname);
+  } catch {
+    return false;
+  }
 }
 
 const SYSTEM_PLACEHOLDER_NAMES = new Set([
@@ -187,9 +201,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         if (shouldQueryOnline) {
           try {
             const defaultCloudServer = resolveDefaultCloudServerUrl();
-            const defaultCloudDomain = defaultCloudServer.replace(/^https?:\/\//i, "").split("/")[0] || "qat.world";
+            const defaultCloudDomain = defaultCloudServer.replace(/^https?:\/\//i, "").split("/")[0] || "trading-ye.online";
             const serverBase =
-              envActivationUrl && !/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(envActivationUrl)
+              envActivationUrl && !isLoopbackActivationUrl(envActivationUrl)
                 ? envActivationUrl
                 : defaultCloudServer;
             const seatHwid = customHwid || getMachineHwid();
@@ -460,6 +474,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       }
 
       // 1. Company-name lock (EnterpriseProfile) + activating user's seat
+      const seatActor = await resolveTenantSeatActor(req, {}, userEmail);
+      const userAgent = (req.headers.get("user-agent") || "").trim();
+      const ipAddress =
+        (req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "local")
+          .split(",")[0]
+          ?.trim() || "local";
       const policy = await enforceActivationPolicy(
         {
           license: licenseObj,
@@ -468,6 +488,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           platform,
           hwid: seatHwid,
           deviceName: deviceName || process.env.COMPUTERNAME || process.env.HOSTNAME || undefined,
+          userRole: seatActor.effectiveRole,
+          unlimitedDevices: seatActor.unlimitedDevices,
+          userAgent,
+          ipAddress,
         },
         { profileRepo: createPrismaProfileRepo(), seatStore: createPrismaSeatStore() }
       );
@@ -691,8 +715,19 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           ? {
               user_email: policy.seat.binding.userEmail,
               platform: policy.seat.binding.platform,
-              hwid: policy.seat.binding.hwid,
+              hwid:
+                policy.seat.status === "PENDING_APPROVAL"
+                  ? policy.seat.deviceRequest?.hwid || seatHwid
+                  : policy.seat.binding.hwid,
               status: policy.seat.status,
+              ...(policy.seat.status === "PENDING_APPROVAL"
+                ? {
+                    pending_approval: true,
+                    device_request: policy.seat.deviceRequest
+                      ? toDeviceRequestSummary(policy.seat.deviceRequest)
+                      : undefined,
+                  }
+                : {}),
             }
           : null,
         auto_login: Boolean(autoLoginPayload),

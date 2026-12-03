@@ -139,7 +139,7 @@ export function buildCustomerStatementPrintSpec(params: {
       { key: "date", labelAr: "التاريخ", labelEn: "Date" },
       { key: "voucherNo", labelAr: "السند", labelEn: "Voucher" },
       { key: "customer", labelAr: "العميل", labelEn: "Customer" },
-      { key: "harvest", labelAr: terms.projectCycleCol, labelEn: terms.cycleShort === "القطفة" ? "Project / Harvest" : "Project / Batch" },
+      { key: "harvest", labelAr: terms.projectCycleCol, labelEn: "Project / Batch" },
       { key: "grade", labelAr: "الصنف / النوع", labelEn: "Grade / Item" },
       { key: "bundles", labelAr: "الكمية / الحزم", labelEn: "Qty / Units", numeric: true },
       { key: "price", labelAr: "سعر الوحدة", labelEn: "Unit Price", numeric: true },
@@ -941,14 +941,14 @@ export function CustomersTab({
               onOpenFullPortalAdmin={
                 canOpenSystemPortalAdmin
                   ? (sec) => {
-                      if (onOpenSystemPortalAdmin) {
-                        onOpenSystemPortalAdmin(sec === "settings" ? "settings" : "catalog");
-                      } else if (typeof window !== "undefined") {
-                        window.sessionStorage.setItem("uas_system_subtab", "client-portal");
-                        window.sessionStorage.setItem("uas_portal_admin_section", sec || "catalog");
-                        window.location.hash = "#/system/client-portal";
-                      }
+                    if (onOpenSystemPortalAdmin) {
+                      onOpenSystemPortalAdmin(sec === "settings" ? "settings" : "catalog");
+                    } else if (typeof window !== "undefined") {
+                      window.sessionStorage.setItem("uas_system_subtab", "client-portal");
+                      window.sessionStorage.setItem("uas_portal_admin_section", sec || "catalog");
+                      window.location.hash = "#/system/client-portal";
                     }
+                  }
                   : undefined
               }
               staffSignature={currentUser?.name ? `${currentUser.username || currentUser.name}${currentUser.department || currentUser.role ? ` (${currentUser.department || currentUser.role})` : ""}` : undefined}

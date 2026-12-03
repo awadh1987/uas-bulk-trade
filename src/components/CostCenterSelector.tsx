@@ -18,7 +18,7 @@ const TYPE_LABELS: Record<string, string> = {
   PROJECT: "مشروع / Project",
   DEPARTMENT: "قسم / Department",
   FLEET: "أسطول / Fleet",
-  FARM: "مزرعة / Farm",
+  FARM: "مستودع فرعي / Sub-Warehouse",
   OTHER: "أخرى / مخصص (Other)",
 };
 

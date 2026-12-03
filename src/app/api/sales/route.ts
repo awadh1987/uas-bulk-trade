@@ -50,7 +50,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const notes = String(body.notes || "").trim();
 
     if (!customerName || !projectId || !harvestName) {
-      return jsonError("يرجى إدخال اسم العميل والمشروع والقطفة", 400);
+      return jsonError("يرجى إدخال اسم العميل والمشروع والدفعة", 400);
     }
 
     const { totalAmount, debitReceivable } = computeSaleTotals(bundlesCount, unitPrice, creditPaid);
@@ -232,7 +232,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       if (stockGuard.overridden) {
         await appendAuditLogTx(tx, {
           ...actor,
-          actionType: "تجاوز رصيد مخزون الحصاد السالب (اعتماد محاسبي)",
+          actionType: "تجاوز رصيد مخزون الدفعة السالب (اعتماد محاسبي)",
           entityReference: sale.id,
           details: `${harvestName} (${productGrade}) — متاح ${stockGuard.availableBundles}، مباع ${bundlesCount}، عجز ${stockGuard.shortageBundles} ${body.negativeStockReason ? `(${String(body.negativeStockReason).trim()})` : ""}`,
         });

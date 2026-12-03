@@ -1095,6 +1095,27 @@ model LicenseDeviceBinding {
   @@index([licenseId])
 }
 
+model LicenseSeatDeviceRequest {
+  id          String    @id @default(cuid())
+  licenseId   String
+  userEmail   String
+  deviceId    String
+  hwid        String
+  deviceName  String    @default("")
+  platform    String    // "windows" | "android"
+  userAgent   String    @default("")
+  ipAddress   String    @default("")
+  requestedAt DateTime  @default(now())
+  lastSeenAt  DateTime  @default(now())
+  status      String    @default("PENDING_APPROVAL") // PENDING_APPROVAL | APPROVED | REJECTED | REVOKED
+  reviewedBy  String?
+  reviewedAt  DateTime?
+  reviewNote  String?
+
+  @@unique([licenseId, userEmail, platform, hwid])
+  @@index([licenseId, status])
+}
+
 // ---------------------------------------------------------
 // 8. MULTI-CURRENCY TREASURY TRANSACTIONS & MULTI-UNIT INVENTORY
 // ---------------------------------------------------------

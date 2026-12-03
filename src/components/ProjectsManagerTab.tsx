@@ -17,7 +17,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { fmtNum } from "@/lib/formulas";
-import { getSectorTerms, isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
+import { getSectorTerms, type TradingSectorMode } from "@/lib/sectorTerminology";
 import type { LanguageCode, UasProject, UasTreasuryAccount, UasUser } from "@/types/uas";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { EmptyState } from "@/components/EmptyState";
@@ -153,7 +153,6 @@ export function ProjectsManagerTab({
 }: ProjectsManagerTabProps) {
   const formUid = useId();
   const isAr = lang === "ar";
-  const isHarvest = isHarvestSector(sector);
   const terms = getSectorTerms(sector, lang);
   const [apiProjects, setApiProjects] = useState<ApiProjectItem[]>([]);
   const [vendors, setVendors] = useState<OwnerVendorOption[]>([]);
@@ -522,7 +521,7 @@ export function ProjectsManagerTab({
     e.preventDefault();
     const pid = harvestProjId || projects[0]?.id;
     if (!pid || !harvestName.trim()) {
-      onToast(isHarvest ? "يرجى اختيار المشروع وإدخال اسم القطفة" : "يرجى اختيار المشروع وإدخال اسم الدفعة أو الدورة");
+      onToast("يرجى اختيار المشروع وإدخال اسم الدفعة أو الدورة");
       return;
     }
     const ok = await onAddHarvest({ projectId: pid, name: harvestName.trim() });
@@ -811,13 +810,7 @@ export function ProjectsManagerTab({
             >
               <Plus className="w-3.5 h-3.5" />
               <span>
-                {isHarvest
-                  ? isAr
-                    ? "قطفة جديدة"
-                    : "New Harvest"
-                  : isAr
-                    ? "دورة / دفعة جديدة"
-                    : "New Batch / Cycle"}
+                {isAr ? "دورة / دفعة جديدة" : "New Batch / Cycle"}
               </span>
             </button>
           </div>
@@ -856,11 +849,7 @@ export function ProjectsManagerTab({
       {displayList.length === 0 ? (
         <EmptyState
           title="لا توجد مشاريع مضافة"
-          description={
-            isHarvest
-              ? "أضف مشروعك الزراعي الأول لبدء تتبع القطفات والموازنة والعمليات."
-              : "أضف مشروعك أو فرعك التجاري الأول لبدء تتبع الدورات والموازنة والعمليات."
-          }
+          description="أضف مشروعك أو فرعك التجاري الأول لبدء تتبع الدورات والموازنة والعمليات."
           actionLabel={!readOnly ? "إضافة مشروع جديد" : undefined}
           onAction={!readOnly ? () => setDrawerMode("project") : undefined}
         />
@@ -1093,15 +1082,13 @@ export function ProjectsManagerTab({
                 {/* Harvest / Operational Cycles with Lock Switches */}
                 <div>
                   <div className="font-bold text-slate-500 mb-1.5">
-                    {isHarvest
-                      ? "دورات الحصاد والقطفات (إغلاق الفترة المحاسبية):"
-                      : "الدورات والفترات التشغيلية (إغلاق الفترة المحاسبية):"}
+                    الدورات والفترات التشغيلية (إغلاق الفترة المحاسبية):
                   </div>
                   {proj.harvestCycles.length > 0 && (
                     <div className="md:hidden mb-2">
                       <select id={`${formUid}-f36-${__idx0}`} name={`select_field_36_${__idx0}`}
                         data-testid={`project-cycles-select-${proj.id}`}
-                        aria-label={`${isHarvest ? "دورات الحصاد" : "الدورات التشغيلية"} لمشروع ${proj.name}`}
+                        aria-label={`الدورات التشغيلية لمشروع ${proj.name}`}
                         disabled={readOnly || !canLock}
                         value=""
                         onChange={async (e) => {
@@ -1114,12 +1101,8 @@ export function ProjectsManagerTab({
                       >
                         <option value="">
                           {readOnly || !canLock
-                            ? isHarvest
-                              ? "استعراض دورات الحصاد..."
-                              : "استعراض الدورات التشغيلية..."
-                            : isHarvest
-                              ? "اختر دورة حصاد لتبديل الإقفال/الفتح..."
-                              : "اختر دورة تشغيلية لتبديل الإقفال/الفتح..."}
+                            ? "استعراض الدورات التشغيلية..."
+                            : "اختر دورة تشغيلية لتبديل الإقفال/الفتح..."}
                         </option>
                         {proj.harvestCycles.map((hc) => (
                           <option key={hc.id} value={hc.name}>
@@ -1137,9 +1120,7 @@ export function ProjectsManagerTab({
                         disabled={readOnly || !canLock}
                         title={
                           readOnly || !canLock
-                            ? isHarvest
-                              ? "صلاحية إقفال القطفة مقيدة"
-                              : "صلاحية إقفال الفترة مقيدة"
+                            ? "صلاحية إقفال الفترة مقيدة"
                             : undefined
                         }
                         onClick={async () => {
@@ -1354,13 +1335,13 @@ export function ProjectsManagerTab({
               placeholder="الموازنة (YER)"
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2 tabular-nums"
             />
-            <input id={`${formUid}-f41`} name="number_field_41" aria-label={isHarvest ? "عدد القطفات" : "عدد الدورات التشغيلية"}
+            <input id={`${formUid}-f41`} name="number_field_41" aria-label="عدد الدورات التشغيلية"
               type="number"
               value={plannedHarvests}
               onChange={(e) => setPlannedHarvests(e.target.value)}
               min={1}
               max={20}
-              placeholder={isHarvest ? "عدد القطفات" : "عدد الدورات التشغيلية"}
+              placeholder="عدد الدورات التشغيلية"
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2 tabular-nums"
             />
           </div>
@@ -1970,12 +1951,8 @@ export function ProjectsManagerTab({
       <SlideOverDrawer
         open={drawerMode === "harvest" && !readOnly}
         onClose={() => setDrawerMode(null)}
-        title={isHarvest ? "إضافة قطفة / مرشة جديدة" : "إضافة دورة / دفعة تشغيلية جديدة"}
-        subtitle={
-          isHarvest
-            ? "إنشاء دورة حصاد جديدة ضمن المشروع المختار"
-            : "إنشاء دورة تشغيلية أو دفعة جديدة ضمن المشروع أو الفرع المختار"
-        }
+        title="إضافة دورة / دفعة تشغيلية جديدة"
+        subtitle="إنشاء دورة تشغيلية أو دفعة جديدة ضمن المشروع أو الفرع المختار"
       >
         <form onSubmit={handleCreateHarvest} className="space-y-3 text-xs">
           <select id={`${formUid}-f48`} name="select_field_48" aria-label="اختيار قيمة"
@@ -1989,14 +1966,10 @@ export function ProjectsManagerTab({
               </option>
             ))}
           </select>
-          <input id={`${formUid}-f49`} name="input_field_49" aria-label={isHarvest ? "مثال: القطفة الرابعة - شتاء 2026" : "مثال: دورة التوريد الرابعة - 2026"}
+          <input id={`${formUid}-f49`} name="input_field_49" aria-label="مثال: دورة التوريد الرابعة - 2026"
             value={harvestName}
             onChange={(e) => setHarvestName(e.target.value)}
-            placeholder={
-              isHarvest
-                ? "مثال: القطفة الرابعة - شتاء 2026"
-                : "مثال: دورة التوريد الرابعة - 2026"
-            }
+            placeholder="مثال: دورة التوريد الرابعة - 2026"
             className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
           />
           <button type="submit" className="w-full py-2.5 rounded-xl accent-bg font-bold">

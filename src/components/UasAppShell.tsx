@@ -62,7 +62,7 @@ import { resolveEffectiveTab, resolveGroupForTab } from "@/lib/erpNavigation";
 import { exportFullWorkbookToExcel } from "@/lib/excelExport";
 import { fmtNum, type CurrencyCode } from "@/lib/formulas";
 import { getDict } from "@/lib/i18n";
-import { getSectorTerms, isHarvestSector, resolveDefaultTradingSector } from "@/lib/sectorTerminology";
+import { getSectorTerms, resolveDefaultTradingSector } from "@/lib/sectorTerminology";
 import {
   canAccessModule,
   canApprove,
@@ -164,6 +164,7 @@ export function UasAppShell() {
   const [pendingConflictsCount, setPendingConflictsCount] = useState(0);
   const [licenseStatus, setLicenseStatus] = useState<LicenseStatusData | null>(null);
   const [licenseModalOpen, setLicenseModalOpen] = useState(false);
+  const [seatPendingNotice, setSeatPendingNotice] = useState<string | null>(null);
   const [quickSheetOpen, setQuickSheetOpen] = useState(false);
   const [activeTradingSector, setActiveTradingSector] = useState<"HARVEST" | "COMMERCIAL">(() =>
     resolveDefaultTradingSector()
@@ -941,7 +942,6 @@ export function UasAppShell() {
   const roleMeta = getRoleMeta(activeUser);
   const dict = getDict(lang, activeTradingSector);
   const sectorTerms = getSectorTerms(activeTradingSector, lang);
-  const isHarvestMode = isHarvestSector(activeTradingSector);
 
   const scopedProjects = useMemo(
     () => filterAssignedProjects(activeUser, state.projects),
@@ -1114,7 +1114,7 @@ export function UasAppShell() {
       partyName: s.customer,
       phone: s.phone,
       projectHarvest: `${projName} (${s.harvest})`,
-      detailLineLabel: isHarvestMode ? "النوع والعلاقيات" : "الصنف والكمية",
+      detailLineLabel: "الصنف والكمية",
       detailLineValue: `${s.grade} — ${fmtNum(s.bundles)} × ${fmtNum(s.price)} ريال (${s.batch})`,
       totalAmount: s.total,
       creditAmount: s.credit,
@@ -1330,7 +1330,7 @@ export function UasAppShell() {
     if (u.email) {
       const onNativeAndroid = isNativeAndroid();
       const hostname = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
-      const onLocalDesktop = hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
+      const onLocalDesktop = hostname === "localhost" || hostname === "::1" || /^127(?:\.\d{1,3}){3}$/.test(hostname);
       const clientType = !onNativeAndroid && !onLocalDesktop ? "web" : "native";
       fetch("/api/licensing/seats", {
         method: "POST",
@@ -1347,10 +1347,20 @@ export function UasAppShell() {
         }),
       })
         .then(async (res) => {
-          if (!res.ok && (res.status === 403 || res.status === 409)) {
-            const data = await res.json().catch(() => ({}));
-            if (data?.error) showToast(String(data.error));
-            setLicenseModalOpen(true);
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && (data?.seat_status === "PENDING_APPROVAL" || data?.pending_approval)) {
+            const pendingMsg =
+              lang === "ar"
+                ? "⏳ تم إرسال طلب تفعيل هذا الجهاز الإضافي وهو بانتظار موافقة مدير المنشأة."
+                : "⏳ This additional device has been queued and is awaiting tenant administrator approval.";
+            setSeatPendingNotice(pendingMsg);
+            showToast(pendingMsg);
+          } else {
+            setSeatPendingNotice(null);
+            if (!res.ok && (res.status === 403 || res.status === 409)) {
+              if (data?.error) showToast(String(data.error));
+              setLicenseModalOpen(true);
+            }
           }
           checkLicensingStatus();
         })
@@ -1810,6 +1820,26 @@ export function UasAppShell() {
                 </div>
               )}
 
+              {/* Pending 2nd+ Device Approval Notice */}
+              {seatPendingNotice && (
+                <div
+                  data-testid="seat-pending-approval-banner"
+                  className="rounded-2xl border border-amber-300 dark:border-amber-700/60 bg-amber-50/90 dark:bg-amber-950/35 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200"
+                >
+                  <div className="flex items-center gap-2 font-bold">
+                    <Lock className="w-4 h-4 shrink-0 text-amber-600" />
+                    <span>{seatPendingNotice}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSeatPendingNotice(null)}
+                    className="px-2.5 py-1 rounded-lg bg-amber-200/70 dark:bg-amber-900/50 font-bold text-[11px]"
+                  >
+                    {lang === "ar" ? "إغلاق" : "Dismiss"}
+                  </button>
+                </div>
+              )}
+
               {/* Read-Only Guard Banner for External Auditors */}
               {userReadOnly && (
                 <div className="rounded-2xl border border-amber-300 dark:border-amber-700/50 bg-amber-50/80 dark:bg-amber-950/30 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200">
@@ -2088,7 +2118,7 @@ export function UasAppShell() {
                             "POST",
                             payload,
                             `${sectorTerms.cycleShort}: ${payload.name}`,
-                            isHarvestMode ? "تمت إضافة القطفة/المرشة بنجاح" : "تمت إضافة الدفعة/الدورة بنجاح"
+                            "تمت إضافة الدفعة/الدورة بنجاح"
                           )
                         }
                         onTogglePeriodLock={async (key) => {
@@ -2456,7 +2486,7 @@ export function UasAppShell() {
                             "POST",
                             payload,
                             `مخزون ${payload.harvest}`,
-                            isHarvestMode ? "تم تسجيل دفعة الحصاد في المخزون بنجاح" : "تم تسجيل دفعة المخزون بنجاح"
+                            "تم تسجيل دفعة المخزون بنجاح"
                           )
                         }
                         onEditInventoryBatch={(payload) =>
@@ -2465,7 +2495,7 @@ export function UasAppShell() {
                             "PATCH",
                             payload,
                             `تعديل مخزون ${payload.harvest}`,
-                            isHarvestMode ? "تم تعديل دفعة الحصاد والمخزون بنجاح" : "تم تعديل دفعة المخزون بنجاح"
+                            "تم تعديل دفعة المخزون بنجاح"
                           )
                         }
                         onRefreshState={refreshFromServer}

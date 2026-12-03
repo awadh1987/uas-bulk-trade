@@ -531,7 +531,7 @@ export function MultiUnitInventoryPanel({
           expiryDate: parts[5] || undefined,
           unitLabel:
             parts[6] ||
-            ((sectorFilter || itemSectorType) === "HARVEST" ? "علاقية" : "كرتون"),
+            ((sectorFilter || itemSectorType) === "HARVEST" ? "طرد تجاري" : "كرتون"),
           categoryLabel: parts[7] || undefined,
           openingQty: Number(parts[8] || 0),
           purchasePrice: Number(parts[9] || 0),

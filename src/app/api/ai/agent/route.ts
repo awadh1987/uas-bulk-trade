@@ -132,7 +132,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const rawMemories = retrieveServerCopilotMemories({
       tenantSlug,
       userId: actor.userId,
-      query: prompt || "قطفة علاقي مصروف مبيعات",
+      query: prompt || "دفعة مبيعات مصروف مخزون",
       activeTab: workspaceContext?.activeTab,
       limit: 10,
     });

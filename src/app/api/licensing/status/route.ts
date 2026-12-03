@@ -10,6 +10,11 @@ import { createPrismaSeatStore } from "@/lib/licensing/prismaSeatStore";
 import { createPrismaProfileRepo } from "@/lib/licensing/companyLockServer";
 import { evaluateCompanyLock } from "@/lib/licensing/companyLock";
 import { getSeatUsage, seatPolicyFromLicense } from "@/lib/licensing/seatService";
+import { isLoopbackHostname } from "@/lib/licensing/seatContext";
+import {
+  extractCloudRootDomainFromOriginOrHost,
+  LEGACY_CLOUD_DOMAIN,
+} from "@/lib/serverConnection";
 
 export const dynamic = "force-dynamic";
 
@@ -24,12 +29,8 @@ function resolveRequestRootDomain(req: NextRequest): string {
     .toLowerCase()
     .split(":")[0];
 
-  if (hostRaw === "trading-ye.online" || hostRaw.endsWith(".trading-ye.online")) {
-    return "trading-ye.online";
-  }
-  if (hostRaw === "qat.world" || hostRaw.endsWith(".qat.world")) {
-    return "qat.world";
-  }
+  const fromHost = extractCloudRootDomainFromOriginOrHost(hostRaw);
+  if (fromHost) return fromHost;
 
   const configured = (
     process.env.APP_DOMAIN ||
@@ -44,9 +45,7 @@ function resolveRequestRootDomain(req: NextRequest): string {
     ?.split(":")[0]
     ?.replace(/^www\./, "");
 
-  return configured && configured !== "localhost" && configured !== "127.0.0.1"
-    ? configured
-    : "qat.world";
+  return configured && !isLoopbackHostname(configured) ? configured : "trading-ye.online";
 }
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
@@ -59,7 +58,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
   const tenantId = getActiveTenantId();
   const meta = getTenantMetadata(tenantId);
   const seatToken = req.headers.get("x-uas-seat-token") || undefined;
-  const clientIp = req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "127.0.0.1";
+  const clientIp = req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "local";
 
   const guardResult = await checkLicenseAndClock(runtimeConfig.mode, seatToken, clientIp);
   const { license } = loadInstalledLicense(tenantId);
@@ -95,13 +94,20 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     meta?.slug && meta.slug !== "default" ? meta.slug : tenantId === "default" ? null : tenantId;
   const rawTenantUrl =
     meta?.tenantUrl || (effectiveSlug ? `https://${effectiveSlug}.${effectiveRootDomain}` : null);
-  const effectiveTenantUrl =
-    rawTenantUrl && effectiveRootDomain !== "qat.world" && /\.qat\.world(\/|$)/i.test(rawTenantUrl)
-      ? rawTenantUrl.replace(/\.qat\.world/gi, `.${effectiveRootDomain}`)
-      : rawTenantUrl;
+  const legacyDomainRe = new RegExp(`\\.${LEGACY_CLOUD_DOMAIN.replace(/\./g, "\\.")}(?=\\/|$)`, "gi");
+  const effectiveTenantUrl = (() => {
+    if (!rawTenantUrl) return null;
+    if (effectiveRootDomain !== LEGACY_CLOUD_DOMAIN && legacyDomainRe.test(rawTenantUrl)) {
+      return rawTenantUrl.replace(legacyDomainRe, `.${effectiveRootDomain}`);
+    }
+    if (effectiveRootDomain !== "trading-ye.online" && /\.trading-ye\.online(\/|$)/i.test(rawTenantUrl)) {
+      return rawTenantUrl.replace(/\.trading-ye\.online/gi, `.${effectiveRootDomain}`);
+    }
+    return rawTenantUrl;
+  })();
   const fallbackCloudUrl =
-    effectiveRootDomain !== "qat.world" &&
-    (!runtimeConfig.cloudUrl || runtimeConfig.cloudUrl.toLowerCase() === "https://qat.world")
+    effectiveRootDomain !== LEGACY_CLOUD_DOMAIN &&
+    (!runtimeConfig.cloudUrl || runtimeConfig.cloudUrl.toLowerCase() === `https://${LEGACY_CLOUD_DOMAIN}`)
       ? `https://${effectiveRootDomain}`
       : runtimeConfig.cloudUrl;
 

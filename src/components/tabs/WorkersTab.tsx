@@ -19,7 +19,7 @@ import { UasDateInput } from "@/components/UasDateInput";
 import { computeWorkerWageTotals, fmtNum } from "@/lib/formulas";
 import { formatIsoToDmy, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { filterOutSyntheticTestRecords, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
-import { getSectorTerms, isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
+import { getSectorTerms, type TradingSectorMode } from "@/lib/sectorTerminology";
 import {
   printUasDocument,
   resolveLetterheadFromProfile,
@@ -108,7 +108,6 @@ export function WorkersTab({
   onToast,
 }: WorkersTabProps) {
   const formUid = useId();
-  const isHarvest = isHarvestSector(sector);
   const terms = getSectorTerms(sector, "ar");
   const [projectId, setProjectId] = useState(projects[0]?.id || "");
   const activeProj = projects.find((p) => p.id === projectId) || projects[0];
@@ -845,7 +844,7 @@ export function WorkersTab({
                         columns: [
                           { key: "date", labelAr: "التاريخ", labelEn: "Date" },
                           { key: "name", labelAr: "اسم العامل", labelEn: "Worker" },
-                          { key: "harvest", labelAr: terms.cycleShort, labelEn: isHarvest ? "Harvest" : "Batch" },
+                          { key: "harvest", labelAr: terms.cycleShort, labelEn: "Batch" },
                           { key: "dailyWage", labelAr: "الأجر اليومي", labelEn: "Daily Wage", numeric: true },
                           { key: "days", labelAr: "الأيام", labelEn: "Days", numeric: true },
                           { key: "total", labelAr: "الإجمالي", labelEn: "Total", numeric: true },

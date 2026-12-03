@@ -2523,4 +2523,26 @@ CREATE INDEX "FixedAssetDepreciation_tenantSlug_periodCode_idx" ON "FixedAssetDe
 -- CreateIndex
 CREATE UNIQUE INDEX "FixedAssetDepreciation_assetId_periodCode_key" ON "FixedAssetDepreciation"("assetId", "periodCode");
 
+CREATE TABLE IF NOT EXISTS "LicenseSeatDeviceRequest" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "licenseId" TEXT NOT NULL,
+    "userEmail" TEXT NOT NULL,
+    "deviceId" TEXT NOT NULL,
+    "hwid" TEXT NOT NULL,
+    "deviceName" TEXT NOT NULL DEFAULT '',
+    "platform" TEXT NOT NULL,
+    "userAgent" TEXT NOT NULL DEFAULT '',
+    "ipAddress" TEXT NOT NULL DEFAULT '',
+    "requestedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "lastSeenAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "status" TEXT NOT NULL DEFAULT 'PENDING_APPROVAL',
+    "reviewedBy" TEXT,
+    "reviewedAt" DATETIME,
+    "reviewNote" TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "LicenseSeatDeviceRequest_licenseId_userEmail_platform_hwid_key" ON "LicenseSeatDeviceRequest"("licenseId", "userEmail", "platform", "hwid");
+
+CREATE INDEX IF NOT EXISTS "LicenseSeatDeviceRequest_licenseId_status_idx" ON "LicenseSeatDeviceRequest"("licenseId", "status");
+
 `;

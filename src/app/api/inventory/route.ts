@@ -49,7 +49,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const notes = String(body.notes || "").trim();
 
     if (!projectId || !harvestName) {
-      return jsonError("يرجى اختيار المشروع والقطفة", 400);
+      return jsonError("يرجى اختيار المشروع والدفعة", 400);
     }
 
     const result = await prisma.$transaction(async (tx) => {
@@ -71,9 +71,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
       await appendAuditLogTx(tx, {
         ...actor,
-        actionType: "إضافة دفعة مخزون علاقيات",
+        actionType: "إضافة دفعة مخزون تجارية",
         entityReference: batch.id,
-        details: `${harvestName} (${productGrade}) — ${harvestedBundles} علاقية`,
+        details: `${harvestName} (${productGrade}) — ${harvestedBundles} طرد`,
       });
 
       await syncPublishedCatalogStockTx(tx).catch(() => null);
@@ -158,9 +158,9 @@ async function handleInventoryUpdate(req: NextRequest) {
       if (stockCheck.overridden) {
         await appendAuditLogTx(tx, {
           ...auth.actor,
-          actionType: "تجاوز عجز مخزون دفعة حصاد (اعتماد محاسبي)",
+          actionType: "تجاوز عجز مخزون الدفعة (اعتماد محاسبي)",
           entityReference: id,
-          details: `${nextHarvestName} (${nextProductGrade}) — عجز ${stockCheck.deficitBundles} علاقية`,
+          details: `${nextHarvestName} (${nextProductGrade}) — عجز ${stockCheck.deficitBundles} طرد`,
         });
       }
 
@@ -187,7 +187,7 @@ async function handleInventoryUpdate(req: NextRequest) {
         ...auth.actor,
         actionType: "تعديل دفعة مخزون",
         entityReference: id,
-        details: `${updated.harvestName} (${updated.productGrade}) — ${updated.harvestedBundles} علاقية`,
+        details: `${updated.harvestName} (${updated.productGrade}) — ${updated.harvestedBundles} طرد`,
       });
 
       await syncPublishedCatalogStockTx(tx).catch(() => null);

@@ -15,6 +15,7 @@ import {
   releaseSeat,
   seatPolicyFromLicense,
   summarizeSeatUsage,
+  toDeviceRequestSummary,
   type SeatStore,
 } from "./seatService";
 import { companyMismatchMessage } from "./companyLock";
@@ -98,16 +99,26 @@ export async function releaseKeySeat(
   const result = await releaseSeat(deps.store, seatPolicyFromLicense(license), license.license_id, userEmail, platform);
   return { status: 200, body: { success: true, released: result.released, usage: summarizeSeatUsage(result.usage) } };
 }
+
 /**
- * Cloud license authority (qat.world `/api/licensing/verify-key`).
+ * Cloud license authority (trading-ye.online `/api/licensing/verify-key`).
  *
  * The UASKEY token carries the Ed25519-signed license, so verification is stateless; only seat
- * bindings are stored (LicenseDeviceBinding) — through the very same `bindSeat` service used by the
- * local SQLite server and the Capacitor offline client.
+ * bindings are stored (LicenseDeviceBinding + LicenseSeatDeviceRequest) — through the very same
+ * `bindSeat` service used by the local SQLite server and the Capacitor offline client.
  */
 export async function verifyKeyRequest(
   req: VerifyKeyRequest,
-  deps: { store: SeatStore; publicKeyPem?: string; now?: Date }
+  deps: {
+    store: SeatStore;
+    publicKeyPem?: string;
+    now?: Date;
+    userRole?: string | null;
+    unlimitedDevices?: boolean;
+    allowPendingApproval?: boolean;
+    userAgent?: string | null;
+    ipAddress?: string | null;
+  }
 ): Promise<VerifyKeyResponse> {
   const now = deps.now ?? new Date();
   const parsed = parseSignedKey(req.key, deps.publicKeyPem);
@@ -165,6 +176,11 @@ export async function verifyKeyRequest(
       platform,
       hwid,
       deviceName: typeof req.device_name === "string" ? req.device_name : undefined,
+      userRole: deps.userRole,
+      unlimitedDevices: deps.unlimitedDevices,
+      allowPendingApproval: deps.allowPendingApproval,
+      userAgent: deps.userAgent,
+      ipAddress: deps.ipAddress,
     },
     now
   );
@@ -180,6 +196,7 @@ export async function verifyKeyRequest(
     license.tenant_slug ||
     generateTenantSlug(license.name_en || companyName).slug;
   const tenantUrl = license.tenant_url || buildTenantWorkspaceUrl(tenantSlug);
+  const isPending = result.status === "PENDING_APPROVAL";
 
   return {
     status: 200,
@@ -188,12 +205,21 @@ export async function verifyKeyRequest(
       license,
       seat_managed: true,
       seat_status: result.status,
+      ...(isPending
+        ? {
+            status: "PENDING_APPROVAL",
+            pending_approval: true,
+            message:
+              "تم إرسال طلب تفعيل هذا الجهاز الإضافي وبانتظار موافقة مدير المنشأة. / Additional device request submitted and awaiting tenant administrator approval.",
+            device_request: result.deviceRequest ? toDeviceRequestSummary(result.deviceRequest) : undefined,
+          }
+        : {}),
       tenant_slug: tenantSlug,
       tenant_url: tenantUrl,
       binding: {
         user_email: result.binding.userEmail,
         platform: result.binding.platform,
-        hwid: result.binding.hwid,
+        hwid: isPending ? result.deviceRequest?.hwid || hwid : result.binding.hwid,
         activated_at: result.binding.activatedAt.toISOString(),
         last_seen_at: result.binding.lastSeenAt.toISOString(),
       },

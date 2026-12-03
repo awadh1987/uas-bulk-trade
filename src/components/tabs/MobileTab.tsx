@@ -5,7 +5,7 @@ import { AlertTriangle, CheckCircle2, Download, RefreshCw } from "lucide-react";
 import { safeFetchJson, getStoredTenantId } from "@/lib/apiClient";
 import type { PublicDownloadsResponse } from "@/lib/downloadsTypes";
 import { getOfflineQueue, getSyncMeta, type OfflineMutationItem, type OfflineSyncMetaRow } from "@/lib/offlineDb";
-import { isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
+import { type TradingSectorMode } from "@/lib/sectorTerminology";
 import type { TabId, UasSyncConflict } from "@/types/uas";
 
 interface ApkVersionMeta {
@@ -44,7 +44,7 @@ export function MobileTab({
   onSwitchTab,
   onToast,
 }: MobileTabProps) {
-  const isHarvest = isHarvestSector(sector);
+  void sector;
   const [queueItems, setQueueItems] = useState<OfflineMutationItem[]>([]);
   const [apkMeta, setApkMeta] = useState<ApkVersionMeta | null>(null);
   const [syncMeta, setSyncMeta] = useState<OfflineSyncMetaRow | null>(null);
@@ -149,7 +149,7 @@ export function MobileTab({
       2
     );
     if (navigator.clipboard) {
-      navigator.clipboard.writeText(cfg).catch(() => {});
+      navigator.clipboard.writeText(cfg).catch(() => { });
     }
     onToast("📋 تم نسخ ملف إعدادات Capacitor لبناء تطبيق الأندرويد والآيفون");
   }
@@ -188,7 +188,7 @@ export function MobileTab({
               1. تطبيق ويب تقدمي قابل للتثبيت (PWA)
             </div>
             <p className="text-slate-500 leading-relaxed">
-              يدعم التثبيت المباشر على شاشة الهاتف الرئيسية (Add to Home Screen) على أندرويد و iOS بدون متجر، مع عمل كامل بدون إنترنت {isHarvest ? "في المزارع والميدان" : "في المستودعات والميدان"} عبر IndexedDB.
+              يدعم التثبيت المباشر على شاشة الهاتف الرئيسية (Add to Home Screen) على أندرويد و iOS بدون متجر، مع عمل كامل بدون إنترنت في المستودعات والميدان عبر IndexedDB.
             </p>
             <button
               onClick={onTriggerPwaInstall}
@@ -275,9 +275,7 @@ export function MobileTab({
               </li>
               <li>
                 ✅ <strong>زر الإدخال السريع العائم (+ FAB):</strong>{" "}
-                {isHarvest
-                  ? "تسجيل عملية بيع أو مصروف وقود أو دفعة عميل في 5 ثوانٍ من المزرعة."
-                  : "تسجيل عملية بيع أو مصروف أو دفعة عميل في 5 ثوانٍ من الميدان أو المستودع."}
+                تسجيل عملية بيع أو مصروف أو دفعة عميل في 5 ثوانٍ من الميدان أو المستودع.
               </li>
               <li>
                 ✅ <strong>توافق اللمس والشاشات الصغيرة:</strong> أزرار وحقول مكبرة (44px+) ومحاكي شاشة هاتف ذكي مدمج (412px).

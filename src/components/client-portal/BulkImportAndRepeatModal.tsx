@@ -190,7 +190,7 @@ export function BulkItemImportModal({
             onChange={(e) => handleParseText(e.target.value)}
             placeholder={
               sector === "HARVEST"
-                ? `مثال:\nمحصول زراعي درجة أولى, 5, علاقية, 4500\nبن يمني نخب ممتاز, 3, كيس, 12000, فرز خاص`
+                ? `مثال:\nصنف جملة ممتاز, 5, طرد تجاري, 4500\nكرتون مواد غذائية, 3, كرتون, 12000, تغليف خاص`
                 : `مثال:\nأرز بسمتي درجة أولى 40 كجم, 10, كيس, 18500\nزيت طبخ عبوة 1.8 لتر, 5, كرتون, 14000, تسليم مستودع`
             }
             className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900 p-3 font-mono text-xs"

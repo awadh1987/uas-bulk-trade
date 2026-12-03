@@ -155,14 +155,30 @@ function sanitizeSlugDraft(raw: string): string {
 }
 
 function suggestSlugFromCompany(companyName: string): string {
-  const ascii = transliterateArabicToAscii(companyName)
-    .replace(/[\s_./\\]+/g, "-")
-    .replace(/[^a-z0-9-]/g, "")
-    .replace(/-+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 32)
-    .replace(/-+$/g, "");
-  return ascii;
+  const stopWords = new Set([
+    "wkalh", "wakala", "wakalah",
+    "shrkh", "shrkeh", "sharika", "sharikat",
+    "mwssh", "mwssah", "muassasa", "muassasah",
+    "mjmwAh", "majmua", "majmuah",
+    "mhlat", "mahallat", "mArD", "maarid",
+    "ltjarh", "ltjarah", "tjarh", "tjarah", "altjarh", "altjarah",
+    "alAamh", "alAamah", "Aamh", "Aamah", "almhdwdh", "almahduda",
+    "alqa", "alqAt", "qa", "qAt",
+    "al", "w",
+    "company", "co", "trading", "trade", "general", "ltd", "llc", "group", "the", "and"
+  ]);
+
+  const tokens = companyName
+    .split(/[\s\p{P}\p{S}]+/u)
+    .map((part) =>
+      transliterateArabicToAscii(part)
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, "")
+    )
+    .filter(Boolean);
+
+  const shortTokens = tokens.filter((t) => !stopWords.has(t) && t.length >= 2);
+  return (shortTokens[0] || tokens.find((t) => t.length >= 2) || tokens[0] || "").slice(0, 20);
 }
 
 async function copyTextSafe(text: string): Promise<boolean> {

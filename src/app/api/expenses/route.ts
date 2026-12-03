@@ -40,7 +40,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const notes = String(body.notes || "").trim();
 
     if (!projectId || !harvestName) {
-      return jsonError("يرجى اختيار المشروع والقطفة", 400);
+      return jsonError("يرجى اختيار المشروع والدفعة", 400);
     }
 
     const totalAmount = computeOperatingExpenseTotal(quantity, unitPrice);
