@@ -871,6 +871,7 @@ describe("Phase 21 & 22 — Unlimited Scale (1,000+ Tenants × 1,000+ Clients) &
   it("Phase 22.2 — enforces clean Sector Titles, Harvest/Commercial isolation, Commercial metadata without cost leakage, sector form config & dd / mm / yyyy + HH:mm movements", async () => {
     // 1. Verify clean sector titles across AppShell, Portal, CommercialWorkspace, CatalogBoard & AdminPanel
     const appShellSrc = fs.readFileSync(path.join(process.cwd(), "src/components/UasAppShell.tsx"), "utf8");
+    const erpNavSrc = fs.readFileSync(path.join(process.cwd(), "src/lib/erpNavigation.ts"), "utf8");
     const portalAppSrc = fs.readFileSync(
       path.join(process.cwd(), "src/components/client-portal/ClientPortalApp.tsx"),
       "utf8"
@@ -879,15 +880,15 @@ describe("Phase 21 & 22 — Unlimited Scale (1,000+ Tenants × 1,000+ Clients) &
       path.join(process.cwd(), "src/components/CommercialSectorWorkspace.tsx"),
       "utf8"
     );
-    assert.ok(appShellSrc.includes("القطاع الزراعي"));
-    assert.ok(appShellSrc.includes("القطاع التجاري"));
+    assert.ok(erpNavSrc.includes("القطاع الزراعي"));
+    assert.ok(erpNavSrc.includes("القطاع التجاري"));
     assert.equal(appShellSrc.includes("1. القطاع الحالي —"), false);
     assert.equal(appShellSrc.includes("2. القطاع التجاري —"), false);
     assert.ok(portalAppSrc.includes("القطاع الزراعي"));
     assert.ok(portalAppSrc.includes("القطاع التجاري"));
     assert.equal(portalAppSrc.includes("1. القطاع الحالي —"), false);
     assert.equal(portalAppSrc.includes("2. القطاع التجاري —"), false);
-    assert.ok(commercialWsSrc.includes("العودة إلى القطاع الزراعي"));
+    assert.equal(commercialWsSrc.includes("العودة إلى القطاع الزراعي"), false);
     assert.equal(commercialWsSrc.includes("العودة إلى القطاع الحالي"), false);
 
     // 2. Verify Bulk Import & Harvest/Commercial isolation with full commercial fields

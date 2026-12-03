@@ -19,6 +19,8 @@ function copyDirClean(src, dest) {
 copyDirClean(path.join(nextDir, "static"), path.join(standaloneDir, ".next", "static"));
 copyDirClean(path.join(rootDir, "public"), path.join(standaloneDir, "public"));
 copyDirClean(path.join(rootDir, "data"), path.join(standaloneDir, "data"));
+fs.mkdirSync(path.join(standaloneDir, "data", "portal-thread-attachments"), { recursive: true });
+fs.mkdirSync(path.join(standaloneDir, "data", "item-images"), { recursive: true });
 
 for (const fileName of [".env.production", "tenants_registry.json"]) {
   const srcFile = path.join(rootDir, fileName);

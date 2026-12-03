@@ -883,13 +883,21 @@ export async function authenticateClientPortalAccount(params: {
       return reqRecord;
     });
 
+    const isCommercialOrder =
+      sectorType === "COMMERCIAL" || requestNumber.startsWith("CREQ-");
     await emitNotification({
       eventType: "SYSTEM_ALERT",
       severity: "INFO",
-      titleAr: `طلب استلام جديد (${requestNumber})`,
-      titleEn: `New Client Pickup Request (${requestNumber})`,
-      messageAr: `العميل ${account.fullName} أرسل طلب استلام من (${resolvedPickupLocation}) بعدد ${preparedLines.length} صنف.`,
-      messageEn: `Client ${account.fullName} submitted request ${requestNumber} (${resolvedPickupLocation}).`,
+      titleAr: isCommercialOrder
+        ? `طلب شراء جديد (${requestNumber})`
+        : `طلب جديد (${requestNumber})`,
+      titleEn: isCommercialOrder
+        ? `New Client Purchase Order (${requestNumber})`
+        : `New Client Request (${requestNumber})`,
+      messageAr: isCommercialOrder
+        ? `العميل ${account.fullName} أرسل طلب شراء من (${resolvedPickupLocation}) بعدد ${preparedLines.length} صنف.`
+        : `العميل ${account.fullName} أرسل طلباً من (${resolvedPickupLocation}) بعدد ${preparedLines.length} صنف.`,
+      messageEn: `Client ${account.fullName} submitted purchase request ${requestNumber} (${resolvedPickupLocation}).`,
       targetTab: "customers",
       targetEntityType: "ClientGoodsRequest",
       targetEntityId: created.id,

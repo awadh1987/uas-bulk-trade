@@ -121,7 +121,7 @@ export function PortalCatalogBoardAdminSection({
         setStats(data.stats || null);
         setSuggestions(data.inventorySuggestions || []);
         setLastRefreshedAt(new Date().toISOString());
-        if (manual) onToast("✅ تم تحديث لوحة الأصناف والفرز والأسعار");
+        if (manual) onToast("✅ تم تحديث لوحة الأصناف والأسعار");
       } finally {
         setLoading(false);
       }
@@ -354,7 +354,7 @@ export function PortalCatalogBoardAdminSection({
           <div>
             <h4 className="font-black text-sm flex items-center gap-1.5 text-emerald-900 dark:text-emerald-200">
               <Sparkles className="w-4 h-4 text-emerald-600" />
-              <span>إعداد ونشر قائمة الأصناف والفرز والأسعار للعملاء</span>
+              <span>إعداد ونشر قائمة الأصناف والأسعار للعملاء</span>
             </h4>
             <p className="text-[11px] text-slate-500">
               تظهر للعملاء فقط الأصناف المنشورة بالأسعار المحددة وحالة التوفر، مع عزل تام عن أسعار الشراء والتكلفة والهوامش الداخلية.
@@ -383,7 +383,7 @@ export function PortalCatalogBoardAdminSection({
               className="px-3 py-1.5 rounded-xl border border-emerald-500 text-emerald-700 dark:text-emerald-300 font-extrabold inline-flex items-center gap-1 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
             >
               <RefreshCw className="w-3.5 h-3.5" />
-              <span>مزامنة ونشر من المخزون والفرز</span>
+              <span>مزامنة ونشر من المخزون</span>
             </button>
             <button
               type="button"
@@ -466,7 +466,7 @@ export function PortalCatalogBoardAdminSection({
         <div className="flex items-center justify-between gap-2">
           <h5 className="font-black text-xs flex items-center gap-1.5">
             <Layers className="w-4 h-4 text-emerald-600" />
-            <span>{editingId ? "تعديل بطاقة صنف في اللوحة" : "إضافة صنف وتحديد الفرز والسعر"}</span>
+            <span>{editingId ? "تعديل بطاقة صنف في اللوحة" : "اضافة صنف للنشر في بوابة العملاء"}</span>
           </h5>
           {editingId && (
             <button
@@ -533,7 +533,9 @@ export function PortalCatalogBoardAdminSection({
           </div>
 
           <div className="sm:col-span-4">
-            <label htmlFor={`${formUid}-f6`} className="block font-bold mb-1">الدرجة / الفرز *</label>
+            <label htmlFor={`${formUid}-f6`} className="block font-bold mb-1">
+              {sectorType === "HARVEST" ? "الدرجة / الفرز *" : "الفئة / الدرجة *"}
+            </label>
             <div className="flex gap-1.5">
               <select id={`${formUid}-f6`} name="select_field_6"
                 value={gradeChoice}
@@ -548,12 +550,12 @@ export function PortalCatalogBoardAdminSection({
                 <option value="OTHER">أخرى (تحديد مخصص)</option>
               </select>
               {gradeChoice === "OTHER" && (
-                <input id={`${formUid}-f23`} name="text_field_23" aria-label="الفرز"
+                <input id={`${formUid}-f23`} name="text_field_23" aria-label={sectorType === "HARVEST" ? "الفرز" : "الفئة أو الدرجة"}
                   type="text"
                   required
                   value={customGrade}
                   onChange={(e) => setCustomGrade(e.target.value)}
-                  placeholder="الفرز..."
+                  placeholder={sectorType === "HARVEST" ? "الفرز..." : "الفئة أو الدرجة..."}
                   className="w-32 rounded-xl border border-emerald-400 bg-transparent px-2.5 py-2"
                 />
               )}

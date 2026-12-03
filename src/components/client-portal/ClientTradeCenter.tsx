@@ -21,6 +21,14 @@ import {
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
 import { ItemThumbnailPreview } from "@/components/client-portal/ItemThumbnailPreview";
+import ThreadAttachmentsPanel, {
+  MAX_CLIENT_ATTACHMENT_BYTES,
+  type PortalAttachmentRef,
+  type ThreadAttachmentSummaryItem,
+  type ThreadMessageMetaView,
+  type ThreadMessageView as SharedThreadMessageView,
+  type ThreadOrderContextView,
+} from "@/components/client-portal/ThreadAttachmentsPanel";
 import { fmtNum } from "@/lib/formulas";
 import { formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { printUasDocument, type CompanyLetterheadMeta } from "@/lib/print/uasDocumentPrinter";
@@ -141,17 +149,7 @@ interface SubmissionView {
   lines: SubmissionLineView[];
 }
 
-interface ThreadMessageView {
-  id: string;
-  senderType: string;
-  senderName: string;
-  messageType: string;
-  body: string;
-  offer: { lines?: Array<{ lineId: string; proposedUnitPrice?: number; proposedQty?: number }>; note?: string } | null;
-  offerStatus: string | null;
-  createdAtDisplay: string;
-  attachments: Array<{ name: string; url: string }>;
-}
+type ThreadMessageView = SharedThreadMessageView;
 
 interface ReturnView {
   id: string;
@@ -184,9 +182,11 @@ export interface ClientTradeCenterProps {
   onToast: (msg: string) => void;
   letterhead?: CompanyLetterheadMeta;
   clientName?: string;
+  initialOrderId?: string | null;
+  onConsumedInitialOrderId?: () => void;
 }
 
-type TradeTab = "catalog" | "registration" | "orders" | "returns";
+type TradeTab = "catalog" | "registration" | "orders" | "threads" | "returns";
 
 const REASONS: Array<{ code: string; labelAr: string }> = [
   { code: "DAMAGED_IN_TRANSIT", labelAr: "تالف أثناء النقل" },
@@ -223,7 +223,15 @@ function todayYmd(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead, clientName }: ClientTradeCenterProps) {
+export function ClientTradeCenter({
+  resolveHeaders,
+  apiUrl,
+  onToast,
+  letterhead,
+  clientName,
+  initialOrderId,
+  onConsumedInitialOrderId,
+}: ClientTradeCenterProps) {
   const formUid = useId();
   const [tab, setTab] = useState<TradeTab>("catalog");
   const [loading, setLoading] = useState(false);
@@ -255,7 +263,17 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
 
   const [detail, setDetail] = useState<SubmissionView | null>(null);
   const [messages, setMessages] = useState<ThreadMessageView[]>([]);
+  const [attachmentsSummary, setAttachmentsSummary] = useState<ThreadAttachmentSummaryItem[]>([]);
+  const [threadContext, setThreadContext] = useState<ThreadOrderContextView | null>(null);
   const [messageDraft, setMessageDraft] = useState("");
+  const [pendingAttachments, setPendingAttachments] = useState<PortalAttachmentRef[]>([]);
+  const [uploadingAttachment, setUploadingAttachment] = useState(false);
+  const [sendingMessage, setSendingMessage] = useState(false);
+  const [selectedThreadKey, setSelectedThreadKey] = useState<string>("");
+  const [hubMessages, setHubMessages] = useState<ThreadMessageView[]>([]);
+  const [hubAttachmentsSummary, setHubAttachmentsSummary] = useState<ThreadAttachmentSummaryItem[]>([]);
+  const [hubContext, setHubContext] = useState<ThreadOrderContextView | null>(null);
+  const [hubLoading, setHubLoading] = useState(false);
   const [podNotes, setPodNotes] = useState("");
   const [returnForm, setReturnForm] = useState<{
     open: boolean;
@@ -496,17 +514,83 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
     }
   };
 
-  const openDetail = async (id: string) => {
-    const res = await fetchJson<{ submission: SubmissionView; messages: ThreadMessageView[] }>(`/api/portal/orders/${encodeURIComponent(id)}`);
-    if (!res.ok) {
-      onToast(res.data.error || "تعذر فتح الطلب");
-      return;
-    }
-    setDetail(res.data.submission);
-    setMessages(res.data.messages || []);
-    setReturnForm((f) => ({ ...f, open: false, qtyByLine: {} }));
-    setPodNotes("");
-  };
+  const openDetail = useCallback(
+    async (id: string) => {
+      const res = await fetchJson<{
+        submission: SubmissionView;
+        messages: ThreadMessageView[];
+        attachmentsSummary?: ThreadAttachmentSummaryItem[];
+        threadContext?: ThreadOrderContextView | null;
+      }>(`/api/portal/orders/${encodeURIComponent(id)}`);
+      if (!res.ok) {
+        onToast(res.data.error || "تعذر فتح الطلب");
+        return;
+      }
+      setDetail(res.data.submission);
+      setMessages(res.data.messages || []);
+      setAttachmentsSummary(res.data.attachmentsSummary || []);
+      setThreadContext(res.data.threadContext ?? null);
+      setPendingAttachments([]);
+      setReturnForm((f) => ({ ...f, open: false, qtyByLine: {} }));
+      setPodNotes("");
+    },
+    [fetchJson, onToast]
+  );
+
+  const loadHubThread = useCallback(
+    async (threadKey: string) => {
+      setHubLoading(true);
+      try {
+        const qs = new URLSearchParams();
+        if (threadKey.startsWith("order:")) {
+          qs.set("requestId", threadKey.slice("order:".length));
+        } else if (threadKey.startsWith("return:")) {
+          qs.set("returnId", threadKey.slice("return:".length));
+        }
+        const query = qs.toString();
+        const res = await fetchJson<{
+          messages: ThreadMessageView[];
+          attachmentsSummary?: ThreadAttachmentSummaryItem[];
+          threadContext?: ThreadOrderContextView | null;
+        }>(`/api/portal/threads${query ? `?${query}` : ""}`);
+        if (res.ok) {
+          setHubMessages(res.data.messages || []);
+          setHubAttachmentsSummary(res.data.attachmentsSummary || []);
+          setHubContext(res.data.threadContext ?? null);
+        }
+      } finally {
+        setHubLoading(false);
+      }
+    },
+    [fetchJson]
+  );
+
+  useEffect(() => {
+    if (!initialOrderId) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      setTab("threads");
+      setSelectedThreadKey(`order:${initialOrderId}`);
+      void loadHubThread(`order:${initialOrderId}`);
+      void openDetail(initialOrderId);
+      onConsumedInitialOrderId?.();
+    });
+    return () => {
+      active = false;
+    };
+  }, [initialOrderId, loadHubThread, onConsumedInitialOrderId, openDetail]);
+
+  useEffect(() => {
+    if (tab !== "threads") return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadHubThread(selectedThreadKey);
+    });
+    return () => {
+      active = false;
+    };
+  }, [tab, selectedThreadKey, loadHubThread]);
 
   const orderAction = async (id: string, body: Record<string, unknown>) => {
     const res = await fetchJson<{ message?: string; submission?: SubmissionView }>(`/api/portal/orders/${encodeURIComponent(id)}`, {
@@ -530,18 +614,97 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
     }
   };
 
-  const sendMessage = async () => {
-    if (!detail || !messageDraft.trim()) return;
-    const res = await fetchJson<{ message: ThreadMessageView }>("/api/portal/threads", {
-      method: "POST",
-      body: { requestId: detail.id, body: messageDraft.trim() },
-    });
-    if (!res.ok) {
-      onToast(res.data.error || "تعذر إرسال الرسالة");
-      return;
+  const uploadThreadFiles = async (files: FileList | File[], targetKey?: string) => {
+    const arr = Array.from(files);
+    if (arr.length === 0) return;
+    setUploadingAttachment(true);
+    try {
+      const uploaded: PortalAttachmentRef[] = [];
+      for (const file of arr) {
+        if (file.size > MAX_CLIENT_ATTACHMENT_BYTES) {
+          onToast(`الملف "${file.name}" يتجاوز الحد الأقصى المسموح به (10 MB).`);
+          continue;
+        }
+        const formData = new FormData();
+        formData.set("action", "UPLOAD");
+        if (targetKey?.startsWith("order:")) {
+          formData.set("requestId", targetKey.slice("order:".length));
+        } else if (targetKey?.startsWith("return:")) {
+          formData.set("returnId", targetKey.slice("return:".length));
+        } else if (detail?.id) {
+          formData.set("requestId", detail.id);
+        }
+        formData.set("file", file);
+
+        const headers = resolveHeaders();
+        const res = await fetch(apiUrl("/api/portal/threads"), {
+          method: "POST",
+          headers,
+          body: formData,
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          attachment?: PortalAttachmentRef;
+          attachments?: PortalAttachmentRef[];
+        };
+        const items = Array.isArray(data.attachments)
+          ? data.attachments
+          : data.attachment
+            ? [data.attachment]
+            : [];
+        if (!res.ok || items.length === 0) {
+          onToast(data.error || `تعذر رفع الملف ${file.name}`);
+          continue;
+        }
+        uploaded.push(...items);
+      }
+      if (uploaded.length > 0) {
+        setPendingAttachments((prev) => [...prev, ...uploaded]);
+        onToast(`تم تجهيز ${uploaded.length} مرفق للإرسال`);
+      }
+    } finally {
+      setUploadingAttachment(false);
     }
-    setMessages((prev) => [...prev, res.data.message]);
-    setMessageDraft("");
+  };
+
+  const sendMessage = async (meta?: ThreadMessageMetaView | null, targetKey?: string) => {
+    const bodyText = messageDraft.trim();
+    if (!bodyText && pendingAttachments.length === 0) return;
+    const effectiveOrderId =
+      targetKey?.startsWith("order:")
+        ? targetKey.slice("order:".length)
+        : !targetKey
+          ? detail?.id
+          : undefined;
+    const effectiveReturnId = targetKey?.startsWith("return:") ? targetKey.slice("return:".length) : undefined;
+
+    setSendingMessage(true);
+    try {
+      const res = await fetchJson<{ message: ThreadMessageView }>("/api/portal/threads", {
+        method: "POST",
+        body: {
+          ...(effectiveOrderId ? { requestId: effectiveOrderId } : {}),
+          ...(effectiveReturnId ? { returnRequestId: effectiveReturnId } : {}),
+          body: bodyText,
+          attachments: pendingAttachments,
+          meta: meta || undefined,
+        },
+      });
+      if (!res.ok) {
+        onToast(res.data.error || "تعذر إرسال الرسالة");
+        return;
+      }
+      setMessageDraft("");
+      setPendingAttachments([]);
+      if (effectiveOrderId && detail?.id === effectiveOrderId) {
+        await openDetail(effectiveOrderId);
+      }
+      if (tab === "threads" || targetKey !== undefined) {
+        await loadHubThread(targetKey ?? selectedThreadKey);
+      }
+    } finally {
+      setSendingMessage(false);
+    }
   };
 
   const respondOffer = async (messageId: string, decision: "ACCEPT" | "REJECT") => {
@@ -551,6 +714,7 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
     });
     onToast(res.ok ? (decision === "ACCEPT" ? "✅ تم قبول العرض وتحديث الطلب" : "تم رفض العرض") : res.data.error || "تعذر الرد على العرض");
     if (res.ok && detail) await openDetail(detail.id);
+    if (res.ok && tab === "threads") await loadHubThread(selectedThreadKey);
   };
 
   const submitReturn = async () => {
@@ -687,7 +851,8 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
   const tabs: Array<{ id: TradeTab; label: string; Icon: typeof ShoppingCart; badge?: number }> = [
     { id: "catalog", label: "الكتالوج والسلة", Icon: ShoppingCart, badge: cart.length },
     { id: "registration", label: "تسجيل بضائع مخصصة", Icon: PackagePlus },
-    { id: "orders", label: "طلباتي ومتابعتها", Icon: ClipboardList, badge: submissions.reduce((s, x) => s + x.unreadMessages, 0) },
+    { id: "orders", label: "طلبات الشراء ومتابعتها", Icon: ClipboardList },
+    { id: "threads", label: "المحادثات والمرفقات", Icon: MessageSquare, badge: submissions.reduce((s, x) => s + x.unreadMessages, 0) },
     { id: "returns", label: "الإرجاع والخصومات", Icon: RotateCcw, badge: returns.filter((r) => r.canCancel).length },
   ];
 
@@ -1237,6 +1402,72 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
         </div>
       )}
 
+      {tab === "threads" && (
+        <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-black text-slate-900 dark:text-slate-100">
+                المحادثات والمرفقات الموحدة (حتى 10 MB)
+              </h3>
+              <p className="text-xs text-slate-500">
+                تواصل مباشرة حول طلبات الشراء والمرتجعات وأرفق الصور أو ملفات PDF أو جداول Excel/CSV.
+              </p>
+            </div>
+            <div className="min-w-[240px]">
+              <label htmlFor={`${formUid}-thread-target`} className="block text-[11px] font-semibold text-slate-600 mb-1">
+                اختر سياق المحادثة
+              </label>
+              <select
+                id={`${formUid}-thread-target`}
+                name="threadTargetSelector"
+                value={selectedThreadKey}
+                onChange={(e) => {
+                  setSelectedThreadKey(e.target.value);
+                  setPendingAttachments([]);
+                }}
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-xs font-semibold"
+              >
+                <option value="">المحادثة العامة مع المنشأة</option>
+                {submissions.map((s) => (
+                  <option key={s.id} value={`order:${s.id}`}>
+                    طلب شراء • {s.requestNumber} ({s.lifecycleLabelAr}){s.unreadMessages > 0 ? ` — ${s.unreadMessages} غير مقروء` : ""}
+                  </option>
+                ))}
+                {returns.map((r) => (
+                  <option key={r.id} value={`return:${r.id}`}>
+                    مرتجع • {r.returnNumber} ({r.statusLabelAr})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {hubLoading ? (
+            <div className="text-xs text-slate-500 py-8 text-center">جاري تحميل المحادثة والمرفقات...</div>
+          ) : (
+            <ThreadAttachmentsPanel
+              messages={hubMessages}
+              attachmentsSummary={hubAttachmentsSummary}
+              threadContext={hubContext}
+              viewerRole="CLIENT"
+              uploading={uploadingAttachment}
+              sending={sendingMessage}
+              messageDraft={messageDraft}
+              onMessageDraftChange={setMessageDraft}
+              pendingAttachments={pendingAttachments}
+              onUploadFiles={(files) => uploadThreadFiles(files, selectedThreadKey)}
+              onRemovePendingAttachment={(idx) =>
+                setPendingAttachments((prev) => prev.filter((_, i) => i !== idx))
+              }
+              onSendMessage={(meta) => sendMessage(meta, selectedThreadKey)}
+              onAcceptOffer={(messageId) => respondOffer(messageId, "ACCEPT")}
+              onRejectOffer={(messageId) => respondOffer(messageId, "REJECT")}
+              onToast={onToast}
+            />
+          )}
+        </div>
+      )}
+
       {tab === "returns" && (
         <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
           <p className="text-slate-500">لطلب إرجاع أو خصم جديد: افتح الطلب المسلَّم من (طلباتي) ثم اختر «طلب إرجاع / خصم».</p>
@@ -1482,74 +1713,27 @@ export function ClientTradeCenter({ resolveHeaders, apiUrl, onToast, letterhead,
             <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-2">
               <div className="font-black flex items-center gap-1.5">
                 <MessageSquare className="w-4 h-4" />
-                <span>المحادثة المباشرة مع المنشأة</span>
+                <span>المحادثة المباشرة والمرفقات</span>
               </div>
-              <div className="space-y-2 max-h-80 overflow-y-auto">
-                {messages.map((m) => (
-                  <div
-                    key={m.id}
-                    className={`rounded-xl p-2 max-w-[85%] ${
-                      m.senderType === "CLIENT"
-                        ? "mr-auto bg-emerald-50 dark:bg-emerald-950/40"
-                        : m.senderType === "SYSTEM"
-                        ? "mx-auto bg-slate-50 dark:bg-slate-800/60 text-slate-500 text-center"
-                        : "ml-auto bg-indigo-50 dark:bg-indigo-950/40"
-                    }`}
-                  >
-                    <div className="text-[10px] font-bold">{m.senderName}</div>
-                    <div className="whitespace-pre-wrap">{m.body}</div>
-                    {m.attachments.map((a) => (
-                      <a key={a.url} href={a.url} target="_blank" rel="noreferrer" className="block text-[10px] underline">
-                        📎 {a.name}
-                      </a>
-                    ))}
-                    {m.messageType === "OFFER_CARD" && m.offer && (
-                      <div className="mt-1 rounded-lg border border-amber-300 p-1.5 space-y-1 text-[11px]">
-                        {(m.offer.lines || []).map((ol) => {
-                          const line = detail.lines.find((x) => x.id === ol.lineId);
-                          return (
-                            <div key={ol.lineId}>
-                              {line?.itemTitle || "سطر"}:{" "}
-                              {ol.proposedQty !== undefined ? `كمية ${fmtNum(ol.proposedQty)} ` : ""}
-                              {ol.proposedUnitPrice !== undefined ? `بسعر ${fmtNum(ol.proposedUnitPrice)}` : ""}
-                            </div>
-                          );
-                        })}
-                        {m.offer.note && <div className="text-slate-500">{m.offer.note}</div>}
-                        {m.offerStatus === "PENDING" ? (
-                          <div className="flex gap-1">
-                            <button type="button" onClick={() => void respondOffer(m.id, "ACCEPT")} className="flex-1 px-2 py-1 rounded-lg accent-bg font-bold">
-                              قبول العرض / تأكيد التعديل
-                            </button>
-                            <button type="button" onClick={() => void respondOffer(m.id, "REJECT")} className="flex-1 px-2 py-1 rounded-lg border border-rose-300 text-rose-700 font-bold">
-                              رفض
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="font-bold">{m.offerStatus === "ACCEPTED" ? "✅ تم القبول" : "❌ تم الرفض"}</div>
-                        )}
-                      </div>
-                    )}
-                    <div className="text-[9px] text-slate-400 font-mono mt-0.5">{m.createdAtDisplay}</div>
-                  </div>
-                ))}
-                {messages.length === 0 && <div className="text-center text-slate-400">لا توجد رسائل بعد.</div>}
-              </div>
-              <div className="flex gap-2">
-                <input id={`${formUid}-f23`} name="input_field_23" aria-label="اكتب رسالتك للمنشأة"
-                  value={messageDraft}
-                  onChange={(e) => setMessageDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") void sendMessage();
-                  }}
-                  placeholder="اكتب رسالتك للمنشأة..."
-                  className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2"
-                />
-                <button type="button" onClick={() => void sendMessage()} className="inline-flex items-center gap-1 px-3 py-2 rounded-xl accent-bg font-extrabold">
-                  <Send className="w-3.5 h-3.5" />
-                  <span>إرسال</span>
-                </button>
-              </div>
+              <ThreadAttachmentsPanel
+                messages={messages}
+                attachmentsSummary={attachmentsSummary}
+                threadContext={threadContext}
+                viewerRole="CLIENT"
+                uploading={uploadingAttachment}
+                sending={sendingMessage}
+                messageDraft={messageDraft}
+                onMessageDraftChange={setMessageDraft}
+                pendingAttachments={pendingAttachments}
+                onUploadFiles={(files) => uploadThreadFiles(files, `order:${detail.id}`)}
+                onRemovePendingAttachment={(idx) =>
+                  setPendingAttachments((prev) => prev.filter((_, i) => i !== idx))
+                }
+                onSendMessage={(meta) => sendMessage(meta, `order:${detail.id}`)}
+                onAcceptOffer={(messageId) => respondOffer(messageId, "ACCEPT")}
+                onRejectOffer={(messageId) => respondOffer(messageId, "REJECT")}
+                onToast={onToast}
+              />
             </div>
           </div>
         )}

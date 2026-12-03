@@ -147,7 +147,7 @@ type Core2SubTab = "triage" | "inbound" | "outbound" | "dispatch" | "returns";
 
 const OUTBOUND_STATUS_AR: Record<string, string> = {
   pending_pick: "بانتظار الالتقاط",
-  picking: "قيد التجهيز والفرز",
+  picking: "قيد التجهيز والتعبئة",
   packed_staged: "مغلف ومجهز للشحن",
   dispatched: "تم الشحن",
   delivered: "مسلّم",
@@ -336,7 +336,7 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
 
       <div className="flex flex-wrap gap-1.5">
         {[
-          { id: "triage" as const, label: `فرز الطلبات (${triageOrders.length})`, Icon: ClipboardCheck },
+          { id: "triage" as const, label: `معالجة طلبات الشراء (${triageOrders.length})`, Icon: ClipboardCheck },
           { id: "inbound" as const, label: `المشتريات والوارد (${purchaseOrders.length})`, Icon: Boxes },
           { id: "outbound" as const, label: `التجهيز والتجزئة (${outboundOrders.length})`, Icon: PackageCheck },
           { id: "dispatch" as const, label: `الرحلات والبيانات (${trips.length})`, Icon: Truck },
@@ -650,7 +650,7 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
                 <div className="flex flex-wrap gap-2">
                   {out.status === "pending_pick" && (
                     <button type="button" onClick={() => void callOps("/api/ops/outbound", "PATCH", { action: "START_PICKING", outboundId: out.id })} className="px-3 py-1.5 rounded-xl bg-blue-600 text-white font-bold">
-                      بدء السحب والفرز
+                      بدء السحب والتجهيز
                     </button>
                   )}
                   {out.status === "picking" && (

@@ -102,15 +102,27 @@ function mapNotificationRow(row: {
     metadata = {};
   }
 
+  const isClientOrderEvent =
+    row.targetEntityType === "ClientGoodsRequest" ||
+    /CREQ-/i.test(row.titleAr) ||
+    /CREQ-/i.test(row.messageAr);
+  const normalizeCommercialOrderCopy = (text: string): string =>
+    isClientOrderEvent
+      ? text
+          .replace(/طلبات الاستلام/g, "طلبات الشراء")
+          .replace(/طلب استلام/g, "طلب شراء")
+          .replace(/New Client Pickup Request/g, "New Client Purchase Order")
+      : text;
+
   return {
     id: row.id,
     eventType: row.eventType,
     channel: row.channel,
     severity: row.severity,
-    titleAr: row.titleAr,
-    titleEn: row.titleEn,
-    messageAr: row.messageAr,
-    messageEn: row.messageEn,
+    titleAr: normalizeCommercialOrderCopy(row.titleAr),
+    titleEn: normalizeCommercialOrderCopy(row.titleEn),
+    messageAr: normalizeCommercialOrderCopy(row.messageAr),
+    messageEn: normalizeCommercialOrderCopy(row.messageEn),
     targetTab: row.targetTab,
     targetEntityType: row.targetEntityType,
     targetEntityId: row.targetEntityId,

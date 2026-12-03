@@ -47,7 +47,7 @@ export const DEFAULT_AUTO_DRAFT_EVENTS: Record<WhatsAppEventType, boolean> = {
 
 export const DEFAULT_WHATSAPP_TEMPLATES: Record<WhatsAppEventType, string> = {
   CLIENT_APPROVED:
-    "مرحباً {{clientName}}،\nتم تفعيل حسابكم في بوابة عملاء {{companyName}} بنجاح.\nيمكنكم الآن تسجيل طلبات الاستلام ومتابعة الفواتير وكشف الحساب عبر: {{portalUrl}}",
+    "مرحباً {{clientName}}،\nتم تفعيل حسابكم في بوابة عملاء {{companyName}} بنجاح.\nيمكنكم الآن تقديم طلبات الشراء ومتابعة الفواتير وكشف الحساب عبر: {{portalUrl}}",
   REQUEST_RECEIVED:
     "مرحباً {{clientName}}،\nتم استلام طلبكم رقم {{requestNumber}} بنجاح.\nموقع الاستلام: {{pickupLocation}}\nالتفاصيل:\n{{linesSummary}}\nالحالة الحالية: قيد المراجعة.",
   CLIENT_ORDER_EDITED:

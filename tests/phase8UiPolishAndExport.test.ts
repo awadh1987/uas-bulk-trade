@@ -266,7 +266,7 @@ describe("Phase 8 — ERP UI Polish, Dates, Test Hygiene, PDF RTL Shaping & Over
     assert.ok(landingSrc.includes('data-testid="tenant-client-portal-card"'));
     assert.ok(landingSrc.includes("دخول بوابة العملاء"));
     assert.ok(landingSrc.includes("تسجيل عميل جديد"));
-    assert.ok(landingSrc.includes("الأسعار والفرز"));
+    assert.ok(landingSrc.includes("الكتالوج والأسعار"));
     assert.ok(landingSrc.includes("تسجيل طلب"));
     assert.ok(landingSrc.includes("متابعة الطلبات"));
     assert.ok(landingSrc.includes("الفواتير وكشف الحساب"));

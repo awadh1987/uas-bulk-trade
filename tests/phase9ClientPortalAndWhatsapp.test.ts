@@ -626,9 +626,9 @@ describe("Phase 9 — External Client Portal, Requests, Accounting Handover & Wh
       makePortalReq(TENANT_A, "/api/portal-admin/form-config", "PUT", {
         staffToken: staffTokenA,
         body: {
-          requestHeadingAr: "طلب استلام",
+          requestHeadingAr: "طلب شراء",
           unitOptions: [
-            { code: "QAT_BUNCH", labelAr: "علاقية قات", defaultUnitPrice: 6000 },
+            { code: "CARTON", labelAr: "كرتون", defaultUnitPrice: 6000 },
             { code: "OTHER", labelAr: "أخرى" },
           ],
         },
@@ -640,7 +640,7 @@ describe("Phase 9 — External Client Portal, Requests, Accounting Handover & Wh
         makePortalReq(TENANT_A, "/api/portal-admin/form-config", "GET", { staffToken: staffTokenA })
       )
     ).json();
-    assert.equal(cfgGet.formConfig.requestHeadingAr, "طلب استلام");
+    assert.equal(cfgGet.formConfig.requestHeadingAr, "طلب شراء");
 
     // Fractional partial quantity (2.5) auto-priced via tenant unit pricing (2.5 * 6000 = 15,000)
     const partialReqRes = await portalRequestsPOST(
@@ -648,7 +648,7 @@ describe("Phase 9 — External Client Portal, Requests, Accounting Handover & Wh
         clientToken: client2Token,
         body: {
           pickupLocation: "السوق",
-          lines: [{ itemTitle: "قات بلدي", requestedQty: 2.5, unitCode: "QAT_BUNCH", unitLabel: "علاقية قات" }],
+          lines: [{ itemTitle: "زيت طعام فاخر", requestedQty: 2.5, unitCode: "CARTON", unitLabel: "كرتون" }],
         },
       })
     );

@@ -120,7 +120,7 @@ const CATEGORY_LABELS_AR: Record<string, string> = {
 
 const TRIP_STATUS_LABELS: Record<string, string> = {
   PENDING_PICK: "بانتظار السحب",
-  PICKING: "قيد التجهيز والفرز",
+  PICKING: "قيد التجهيز والتعبئة",
   PACKED_STAGED: "مغلف وجاهز للشحن",
   IN_TRANSIT: "في الطريق للتسليم",
   DELIVERED: "تم التسليم (POD)",
@@ -130,7 +130,6 @@ const TRIP_STATUS_LABELS: Record<string, string> = {
 export function CommercialSectorWorkspace({
   onRefreshState,
   onToast,
-  onSwitchToHarvestSector,
 }: CommercialSectorWorkspaceProps) {
   const formUid = useId();
   const [subTab, setSubTab] = useState<"orders" | "catalog" | "warehouse" | "dispatch" | "core2">(() => {
@@ -388,7 +387,7 @@ export function CommercialSectorWorkspace({
             </h2>
           </div>
           <p className="text-[11px] text-slate-600 dark:text-slate-300">
-            إدارة موحدة للبضائع الكاملة والجزئية (<bdi dir="ltr">P × Q</bdi>)، فرز الطلبات والربط المرجعي مع المبيعات (<bdi dir="ltr">linkedSalesRecordId</bdi>)، أرصدة المستودعات متعددة الوحدات، والتجهيز وإثبات التسليم (<bdi dir="ltr">POD</bdi>).
+            إدارة موحدة للبضائع الكاملة والجزئية (<bdi dir="ltr">P × Q</bdi>)، معالجة طلبات الشراء والربط المرجعي مع المبيعات (<bdi dir="ltr">linkedSalesRecordId</bdi>)، أرصدة المستودعات متعددة الوحدات، والتجهيز وإثبات التسليم (<bdi dir="ltr">POD</bdi>).
           </p>
           {lastRefreshedAt && (
             <div className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold">
@@ -397,15 +396,6 @@ export function CommercialSectorWorkspace({
           )}
         </div>
         <div className="flex items-center gap-2">
-          {onSwitchToHarvestSector && (
-            <button
-              type="button"
-              onClick={onSwitchToHarvestSector}
-              className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold"
-            >
-              العودة إلى القطاع الزراعي
-            </button>
-          )}
           <button
             type="button"
             disabled={loading}

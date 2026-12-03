@@ -591,7 +591,7 @@ describe("Domain Routing Audit, Two-Sided Order Editing & Tenant Landing Portal 
     for (const label of [
       "دخول بوابة العملاء",
       "تسجيل عميل جديد",
-      "الأسعار والفرز",
+      "الكتالوج والأسعار",
       "تسجيل طلب",
       "متابعة الطلبات",
       "الفواتير وكشف الحساب",

@@ -32,6 +32,13 @@ import { serializeRequest } from "@/lib/clientPortal/portalService";
 import { createWhatsAppDraftTx } from "@/lib/whatsapp/outboxService";
 import { emitNotification } from "@/lib/notifications/notificationService";
 import { formatIsoToDmy, formatIsoToDmyTime } from "@/lib/uiFormatters";
+import { parseBulkOrderFileBuffer, type CatalogItemMatchSource } from "@/lib/clientPortal/bulkRequestParser";
+import {
+  inferThreadAttachmentKind,
+  MAX_THREAD_ATTACHMENT_BYTES,
+  readTenantThreadAttachmentByUrl,
+  type ThreadAttachmentKind,
+} from "@/lib/clientPortal/threadAttachmentStorage";
 
 type Tx = Prisma.TransactionClient;
 
@@ -83,7 +90,7 @@ export const CLIENT_LIFECYCLE_LABELS_AR: Record<ClientLifecycleState, string> = 
   confirmed: "مؤكد",
   outbound_picking: "قيد التجهيز والتعبئة",
   dispatched: "تم الشحن / في الطريق",
-  delivered: "تم التسليم",
+  delivered: "تم التسليم / التسوية",
   partially_delivered: "تسليم جزئي",
   cancelled: "ملغى",
 };
@@ -229,24 +236,84 @@ function ymdCompact(): string {
 }
 
 export interface PortalAttachmentRef {
+  id?: string;
   name: string;
   url: string;
+  downloadUrl?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  kind?: ThreadAttachmentKind | "file";
+  uploadedAt?: string;
+}
+
+export interface ThreadMessageMetaInput {
+  skuRef?: string | null;
+  itemRef?: string | null;
+  returnRef?: string | null;
+  actionTag?: string | null;
+}
+
+function normalizeMessageMeta(raw?: ThreadMessageMetaInput | null): Record<string, string> | null {
+  if (!raw || typeof raw !== "object") return null;
+  const skuRef = cleanText(raw.skuRef, 80);
+  const itemRef = cleanText(raw.itemRef, 160);
+  const returnRef = cleanText(raw.returnRef, 80);
+  const actionTag = cleanText(raw.actionTag, 80);
+  const out: Record<string, string> = {};
+  if (skuRef) out.skuRef = skuRef;
+  if (itemRef) out.itemRef = itemRef;
+  if (returnRef) out.returnRef = returnRef;
+  if (actionTag) out.actionTag = actionTag;
+  return Object.keys(out).length > 0 ? out : null;
 }
 
 export function normalizeAttachments(raw: unknown): PortalAttachmentRef[] {
   if (!Array.isArray(raw)) return [];
   const out: PortalAttachmentRef[] = [];
-  for (const a of raw.slice(0, 5)) {
+  for (const a of raw.slice(0, 10)) {
     if (!a || typeof a !== "object") continue;
     const rec = a as Record<string, unknown>;
-    const name = cleanText(rec.name, 120);
+    const name = cleanText(rec.name, 140);
     const url = String(rec.url ?? "").trim();
     if (!name || !url) continue;
     const safe = url.startsWith("https://") || (url.startsWith("/") && !url.startsWith("//"));
     if (!safe || url.length > 1000) {
       throw new PortalTradeError("INVALID_ATTACHMENT", "رابط المرفق يجب أن يكون https أو مسار داخلي آمن", 400);
     }
-    out.push({ name, url });
+    const rawSize = rec.sizeBytes !== undefined && rec.sizeBytes !== null ? Number(rec.sizeBytes) : undefined;
+    if (rawSize !== undefined) {
+      if (!Number.isFinite(rawSize) || rawSize < 0) {
+        throw new PortalTradeError("INVALID_ATTACHMENT", "حجم المرفق غير صالح", 400);
+      }
+      if (rawSize > MAX_THREAD_ATTACHMENT_BYTES) {
+        throw new PortalTradeError(
+          "ATTACHMENT_TOO_LARGE",
+          "حجم المرفق يتجاوز الحد الأقصى المسموح (10 ميجابايت) / Attachment exceeds 10 MB limit",
+          413
+        );
+      }
+    }
+    const mimeType = typeof rec.mimeType === "string" && rec.mimeType.trim() ? rec.mimeType.trim().slice(0, 120) : undefined;
+    const kind = inferThreadAttachmentKind(name, mimeType);
+    const rawDl = typeof rec.downloadUrl === "string" ? rec.downloadUrl.trim() : "";
+    const safeDl = rawDl && (rawDl.startsWith("https://") || (rawDl.startsWith("/") && !rawDl.startsWith("//")))
+      ? rawDl.slice(0, 1000)
+      : url.startsWith("/api/portal/thread-file/")
+        ? `${url}${url.includes("?") ? "&" : "?"}download=1&name=${encodeURIComponent(name)}`
+        : url;
+
+    out.push({
+      ...(typeof rec.id === "string" && rec.id.trim() ? { id: rec.id.trim().slice(0, 80) } : {}),
+      name,
+      url,
+      downloadUrl: safeDl,
+      ...(mimeType ? { mimeType } : {}),
+      ...(rawSize !== undefined ? { sizeBytes: Math.round(rawSize) } : {}),
+      kind,
+      ...(typeof rec.uploadedAt === "string" && rec.uploadedAt.trim()
+        ? { uploadedAt: rec.uploadedAt.trim().slice(0, 64) }
+        : {}),
+    });
   }
   return out;
 }
@@ -1380,6 +1447,8 @@ export async function getPortalSubmissionDetail(ctx: PortalClientContext, reques
   return {
     submission: serializePortalSubmission(row, { returnsCount: returns.length }),
     messages: messages.messages,
+    attachmentsSummary: messages.attachmentsSummary,
+    threadContext: messages.threadContext,
     returns: returns.map(serializeReturnRequest),
   };
 }
@@ -1698,7 +1767,35 @@ type ThreadRow = Prisma.ClientPortalThreadMessageGetPayload<Record<string, never
 
 function serializeThreadMessage(m: ThreadRow, audience: "CLIENT" | "STAFF") {
   let offer: Record<string, unknown> | null = null;
-  if (m.offerJson) offer = parseJsonObject(m.offerJson);
+  let meta: Record<string, unknown> | null = null;
+  if (m.messageType === "OFFER_CARD" && m.offerJson) {
+    offer = parseJsonObject(m.offerJson);
+  } else if (m.offerJson) {
+    const parsed = parseJsonObject(m.offerJson);
+    if (parsed.meta && typeof parsed.meta === "object" && !Array.isArray(parsed.meta)) {
+      meta = parsed.meta as Record<string, unknown>;
+    }
+  }
+  const attachments = parseJsonArray<PortalAttachmentRef>(m.attachmentsJson).map((a) => {
+    const kind = a.kind || inferThreadAttachmentKind(a.name, a.mimeType);
+    const downloadUrl =
+      a.downloadUrl ||
+      (a.url.startsWith("/api/portal/thread-file/")
+        ? `${a.url}${a.url.includes("?") ? "&" : "?"}download=1&name=${encodeURIComponent(a.name)}`
+        : a.url);
+    return {
+      ...a,
+      kind,
+      downloadUrl,
+    };
+  });
+  const isReadByPeer =
+    m.senderType === "CLIENT"
+      ? Boolean(m.readByStaffAt)
+      : m.senderType === "STAFF"
+        ? Boolean(m.readByClientAt)
+        : true;
+
   return {
     id: m.id,
     requestId: m.requestId,
@@ -1709,15 +1806,140 @@ function serializeThreadMessage(m: ThreadRow, audience: "CLIENT" | "STAFF") {
     ...(audience === "STAFF" ? { senderId: m.senderId, clientAccountId: m.clientAccountId } : {}),
     messageType: m.messageType,
     body: m.body,
-    attachments: parseJsonArray<PortalAttachmentRef>(m.attachmentsJson),
+    attachments,
     offer,
+    meta,
     offerStatus: m.offerStatus,
     offerRespondedAt: m.offerRespondedAt ? m.offerRespondedAt.toISOString() : null,
     isMine: audience === m.senderType,
+    isReadByPeer,
     readByClientAt: m.readByClientAt ? m.readByClientAt.toISOString() : null,
     readByStaffAt: m.readByStaffAt ? m.readByStaffAt.toISOString() : null,
     createdAt: m.createdAt.toISOString(),
     createdAtDisplay: formatIsoToDmyTime(m.createdAt),
+  };
+}
+
+export interface ThreadAttachmentSummaryItem {
+  id: string;
+  messageId: string;
+  senderType: string;
+  senderName: string;
+  name: string;
+  url: string;
+  downloadUrl: string;
+  mimeType: string | null;
+  sizeBytes: number | null;
+  kind: ThreadAttachmentKind | "file";
+  createdAt: string;
+  createdAtDisplay: string;
+}
+
+export function collectThreadAttachments(
+  messages: Array<ReturnType<typeof serializeThreadMessage>>
+): ThreadAttachmentSummaryItem[] {
+  const list: ThreadAttachmentSummaryItem[] = [];
+  for (const m of messages) {
+    for (let idx = 0; idx < m.attachments.length; idx++) {
+      const a = m.attachments[idx];
+      list.push({
+        id: a.id || `${m.id}_${idx}`,
+        messageId: m.id,
+        senderType: m.senderType,
+        senderName: m.senderName,
+        name: a.name,
+        url: a.url,
+        downloadUrl: a.downloadUrl || a.url,
+        mimeType: a.mimeType || null,
+        sizeBytes: typeof a.sizeBytes === "number" ? a.sizeBytes : null,
+        kind: a.kind || inferThreadAttachmentKind(a.name, a.mimeType),
+        createdAt: a.uploadedAt || m.createdAt,
+        createdAtDisplay: m.createdAtDisplay,
+      });
+    }
+  }
+  return list.reverse();
+}
+
+async function buildThreadContextSummary(params: {
+  tenantSlug: string;
+  requestId?: string | null;
+  returnRequestId?: string | null;
+  clientAccountId?: string | null;
+}) {
+  let effectiveRequestId = params.requestId || null;
+  let effectiveClientId = params.clientAccountId || null;
+  let returnSummary: ReturnType<typeof serializeReturnRequest> | null = null;
+
+  if (params.returnRequestId) {
+    const rr = await prisma.clientReturnRequest.findFirst({
+      where: { id: params.returnRequestId, tenantSlug: params.tenantSlug },
+    });
+    if (rr) {
+      returnSummary = serializeReturnRequest(rr);
+      effectiveClientId = effectiveClientId || rr.clientAccountId;
+      effectiveRequestId = effectiveRequestId || rr.requestId;
+    }
+  }
+
+  let orderSummary: Record<string, unknown> | null = null;
+  if (effectiveRequestId) {
+    const ord = await prisma.clientGoodsRequest.findFirst({
+      where: { id: effectiveRequestId, tenantSlug: params.tenantSlug },
+      include: SUBMISSION_INCLUDE,
+    });
+    if (ord) {
+      effectiveClientId = effectiveClientId || ord.clientAccountId;
+      const serialized = serializePortalSubmission(ord);
+      const itemIds = serialized.lines.map((l) => l.itemId).filter((x): x is string => Boolean(x));
+      const skuByItemId = new Map<string, string>();
+      if (itemIds.length > 0) {
+        const items = await prisma.inventoryItem.findMany({
+          where: { id: { in: itemIds }, tenantSlug: params.tenantSlug },
+          select: { id: true, sku: true },
+        });
+        for (const it of items) skuByItemId.set(it.id, it.sku);
+      }
+      orderSummary = {
+        id: serialized.id,
+        requestNumber: serialized.requestNumber,
+        orderTypeLabelAr:
+          ord.submissionType === "client_goods_registration" ? "تسجيل بضائع" : "طلب شراء",
+        lifecycleStatus: serialized.lifecycleStatus,
+        lifecycleLabelAr: serialized.lifecycleLabelAr,
+        timeline: serialized.timeline,
+        totalEstimated: serialized.totalEstimated,
+        totalConfirmed: serialized.totalConfirmed,
+        currency: serialized.currency,
+        lines: serialized.lines.map((l) => ({
+          id: l.id,
+          itemId: l.itemId,
+          sku: l.itemId ? skuByItemId.get(l.itemId) || null : null,
+          itemTitle: l.itemTitle,
+          requestedQty: l.requestedQty,
+          confirmedQty: l.confirmedQty,
+          deliveredQty: l.deliveredQty,
+          unitLabel: l.displayUnitLabel,
+          unitPrice: l.unitPrice,
+          lineTotal: l.lineTotal,
+        })),
+      };
+    }
+  }
+
+  let clientSummary: Record<string, unknown> | null = null;
+  if (effectiveClientId) {
+    const acc = await prisma.clientPortalAccount.findFirst({
+      where: { id: effectiveClientId, tenantSlug: params.tenantSlug },
+      select: { id: true, fullName: true, tradeName: true, phone: true, clientType: true },
+    });
+    if (acc) clientSummary = acc;
+  }
+
+  return {
+    order: orderSummary,
+    returnRequest: returnSummary,
+    client: clientSummary,
   };
 }
 
@@ -1761,7 +1983,18 @@ export async function listClientThreadMessages(
       data: { readByClientAt: new Date() },
     });
   }
-  return { messages: rows.map((m) => serializeThreadMessage(m, "CLIENT")) };
+  const serialized = rows.map((m) => serializeThreadMessage(m, "CLIENT"));
+  const threadContext = await buildThreadContextSummary({
+    tenantSlug: ctx.tenantSlug,
+    requestId: refs.requestId,
+    returnRequestId: refs.returnRequestId,
+    clientAccountId: ctx.account.id,
+  });
+  return {
+    messages: serialized,
+    attachmentsSummary: collectThreadAttachments(serialized),
+    threadContext,
+  };
 }
 
 export async function getClientUnreadSummary(ctx: PortalClientContext) {
@@ -1778,13 +2011,20 @@ export async function getClientUnreadSummary(ctx: PortalClientContext) {
 
 export async function postClientThreadMessage(
   ctx: PortalClientContext,
-  input: { requestId?: string | null; returnRequestId?: string | null; body?: string; attachments?: unknown }
+  input: {
+    requestId?: string | null;
+    returnRequestId?: string | null;
+    body?: string;
+    attachments?: unknown;
+    meta?: ThreadMessageMetaInput | null;
+  }
 ) {
   if (ctx.account.status !== "ACTIVE") {
     throw new PortalTradeError("ACCOUNT_NOT_ACTIVE", "حسابك بانتظار اعتماد إدارة المنشأة", 403);
   }
   const body = cleanMultiline(input.body, 2000);
   const attachments = normalizeAttachments(input.attachments);
+  const cleanMeta = normalizeMessageMeta(input.meta);
   if (!body && attachments.length === 0) {
     throw new PortalTradeError("EMPTY_MESSAGE", "يرجى كتابة نص الرسالة", 400);
   }
@@ -1803,6 +2043,7 @@ export async function postClientThreadMessage(
       messageType: "TEXT",
       body: body || "📎 مرفق",
       attachmentsJson: JSON.stringify(attachments),
+      ...(cleanMeta ? { offerJson: JSON.stringify({ meta: cleanMeta }) } : {}),
     },
   });
   await emitNotification({
@@ -1926,25 +2167,87 @@ export async function listStaffThreadMessages(params: {
       orderBy: { createdAt: "desc" },
       take: 500,
     });
-    const groups = new Map<string, { key: string; requestId: string | null; returnRequestId: string | null; clientAccountId: string; lastMessage: ReturnType<typeof serializeThreadMessage>; unreadFromClient: number }>();
+    const groups = new Map<
+      string,
+      {
+        key: string;
+        requestId: string | null;
+        returnRequestId: string | null;
+        clientAccountId: string;
+        lastMessage: ReturnType<typeof serializeThreadMessage>;
+        unreadFromClient: number;
+        attachmentsCount: number;
+      }
+    >();
     for (const m of recent) {
       const key = m.requestId || m.returnRequestId || `client:${m.clientAccountId}`;
+      const serialized = serializeThreadMessage(m, "STAFF");
       const g = groups.get(key);
       const unread = m.senderType === "CLIENT" && !m.readByStaffAt ? 1 : 0;
+      const attCount = serialized.attachments.length;
       if (!g) {
         groups.set(key, {
           key,
           requestId: m.requestId,
           returnRequestId: m.returnRequestId,
           clientAccountId: m.clientAccountId,
-          lastMessage: serializeThreadMessage(m, "STAFF"),
+          lastMessage: serialized,
           unreadFromClient: unread,
+          attachmentsCount: attCount,
         });
       } else {
         g.unreadFromClient += unread;
+        g.attachmentsCount += attCount;
       }
     }
-    return { threads: Array.from(groups.values()), messages: [] };
+    const list = Array.from(groups.values());
+    const reqIds = list.map((x) => x.requestId).filter((x): x is string => Boolean(x));
+    const retIds = list.map((x) => x.returnRequestId).filter((x): x is string => Boolean(x));
+    const cliIds = Array.from(new Set(list.map((x) => x.clientAccountId).filter(Boolean)));
+    const [reqRows, retRows, cliRows] = await Promise.all([
+      reqIds.length
+        ? prisma.clientGoodsRequest.findMany({
+            where: { id: { in: reqIds }, tenantSlug: params.tenantSlug },
+            select: { id: true, requestNumber: true, status: true, lifecycleStatus: true, reviewedAt: true },
+          })
+        : Promise.resolve([]),
+      retIds.length
+        ? prisma.clientReturnRequest.findMany({
+            where: { id: { in: retIds }, tenantSlug: params.tenantSlug },
+            select: { id: true, returnNumber: true, status: true },
+          })
+        : Promise.resolve([]),
+      cliIds.length
+        ? prisma.clientPortalAccount.findMany({
+            where: { id: { in: cliIds }, tenantSlug: params.tenantSlug },
+            select: { id: true, fullName: true, tradeName: true, phone: true },
+          })
+        : Promise.resolve([]),
+    ]);
+    const reqMap = new Map(reqRows.map((r) => [r.id, r]));
+    const retMap = new Map(retRows.map((r) => [r.id, r]));
+    const cliMap = new Map(cliRows.map((c) => [c.id, c]));
+
+    return {
+      threads: list.map((g) => {
+        const rq = g.requestId ? reqMap.get(g.requestId) : null;
+        const rt = g.returnRequestId ? retMap.get(g.returnRequestId) : null;
+        const cl = cliMap.get(g.clientAccountId);
+        const lc = rq ? deriveClientLifecycleStatus(rq) : null;
+        return {
+          ...g,
+          requestNumber: rq?.requestNumber || null,
+          returnNumber: rt?.returnNumber || null,
+          lifecycleStatus: lc,
+          lifecycleLabelAr: lc ? CLIENT_LIFECYCLE_LABELS_AR[lc] : null,
+          clientName: cl?.tradeName || cl?.fullName || null,
+          clientPhone: cl?.phone || null,
+        };
+      }),
+      messages: [],
+      attachmentsSummary: [],
+      threadContext: null,
+    };
   }
   const rows = await prisma.clientPortalThreadMessage.findMany({
     where: {
@@ -1965,7 +2268,19 @@ export async function listStaffThreadMessages(params: {
       data: { readByStaffAt: new Date() },
     });
   }
-  return { threads: [], messages: rows.map((m) => serializeThreadMessage(m, "STAFF")) };
+  const serialized = rows.map((m) => serializeThreadMessage(m, "STAFF"));
+  const threadContext = await buildThreadContextSummary({
+    tenantSlug: params.tenantSlug,
+    requestId: params.requestId || rows[0]?.requestId || null,
+    returnRequestId: params.returnRequestId || rows[0]?.returnRequestId || null,
+    clientAccountId: params.clientAccountId || rows[0]?.clientAccountId || null,
+  });
+  return {
+    threads: [],
+    messages: serialized,
+    attachmentsSummary: collectThreadAttachments(serialized),
+    threadContext,
+  };
 }
 
 export async function postStaffThreadMessage(params: {
@@ -1976,10 +2291,12 @@ export async function postStaffThreadMessage(params: {
   clientAccountId?: string | null;
   body?: string;
   attachments?: unknown;
+  meta?: ThreadMessageMetaInput | null;
   offer?: { lines?: OfferCardLine[]; note?: string } | null;
 }) {
   const body = cleanMultiline(params.body, 2000);
   const attachments = normalizeAttachments(params.attachments);
+  const cleanMeta = normalizeMessageMeta(params.meta);
   let clientAccountId = params.clientAccountId || null;
   let requestId: string | null = null;
   let returnRequestId: string | null = null;
@@ -2045,12 +2362,380 @@ export async function postStaffThreadMessage(params: {
       messageType: offerJson ? "OFFER_CARD" : "TEXT",
       body: body || (offerJson ? "عرض سعر / كمية مقترح للمراجعة" : "📎 مرفق"),
       attachmentsJson: JSON.stringify(attachments),
-      offerJson,
+      offerJson: offerJson || (cleanMeta ? JSON.stringify({ meta: cleanMeta }) : null),
       offerStatus: offerJson ? "PENDING" : null,
       readByStaffAt: new Date(),
     },
   });
   return { message: serializeThreadMessage(msg, "STAFF") };
+}
+
+// ---------------------------------------------------------------------------
+// 5B. Direct Spreadsheet Import from Thread Attachments (.xlsx / .csv)
+// ---------------------------------------------------------------------------
+
+export type ThreadSpreadsheetImportTarget = "ORDER" | "RETURN" | "BILLING_DEDUCTION";
+
+async function loadThreadAttachmentForSpreadsheetImport(params: {
+  tenantSlug: string;
+  messageId: string;
+  attachmentUrl: string;
+  importTarget: ThreadSpreadsheetImportTarget;
+  requestId?: string | null;
+}) {
+  const msg = await prisma.clientPortalThreadMessage.findFirst({
+    where: { id: String(params.messageId || "").trim(), tenantSlug: params.tenantSlug },
+  });
+  if (!msg) {
+    throw new PortalTradeError("NOT_FOUND", "الرسالة المرجعية غير موجودة ضمن نطاق المنشأة", 404);
+  }
+  const msgAttachments = parseJsonArray<PortalAttachmentRef>(msg.attachmentsJson);
+  const cleanTargetUrl = String(params.attachmentUrl || "").trim().split("?")[0];
+  const att = msgAttachments.find((a) => a.url.split("?")[0] === cleanTargetUrl);
+  if (!att) {
+    throw new PortalTradeError("ATTACHMENT_NOT_FOUND", "المرفق غير مرتبط بهذه الرسالة", 404);
+  }
+  if (inferThreadAttachmentKind(att.name, att.mimeType) !== "spreadsheet") {
+    throw new PortalTradeError(
+      "INVALID_SPREADSHEET",
+      "الاستيراد المباشر يدعم ملفات Excel (.xlsx) و CSV فقط",
+      400
+    );
+  }
+
+  const loaded = readTenantThreadAttachmentByUrl(params.tenantSlug, att.url);
+  if (!loaded) {
+    throw new PortalTradeError(
+      "ATTACHMENT_NOT_FOUND",
+      "تعذر العثور على ملف الجدول في مساحة تخزين المنشأة",
+      404
+    );
+  }
+
+  // Strictly read sell prices & public units only (zero cost/margin/GL columns selected)
+  const commercialItems = await prisma.inventoryItem.findMany({
+    where: {
+      tenantSlug: params.tenantSlug,
+      sectorType: "COMMERCIAL",
+      isActive: true,
+    },
+    select: {
+      id: true,
+      sku: true,
+      nameAr: true,
+      nameEn: true,
+      wholesalePrice: true,
+      retailPrice: true,
+      baseUnit: { select: { code: true, nameAr: true } },
+      conversions: {
+        where: { isActive: true },
+        select: {
+          unitCode: true,
+          sellPrice: true,
+          bulkUnitPrice: true,
+          partialUnitPrice: true,
+        },
+      },
+    },
+    take: 500,
+  });
+
+  const catalogSources: CatalogItemMatchSource[] = commercialItems.map((it) => {
+    const unitPrices: Record<string, number> = {};
+    const baseSell = toDecimalNumber(it.wholesalePrice, 0) || toDecimalNumber(it.retailPrice, 0);
+    if (it.baseUnit?.code && baseSell > 0) {
+      unitPrices[it.baseUnit.code.toUpperCase()] = baseSell;
+    }
+    for (const conv of it.conversions) {
+      const convPrice =
+        toDecimalNumber(conv.bulkUnitPrice, 0) ||
+        toDecimalNumber(conv.sellPrice, 0) ||
+        toDecimalNumber(conv.partialUnitPrice, 0);
+      if (conv.unitCode && convPrice > 0) {
+        unitPrices[conv.unitCode.toUpperCase()] = convPrice;
+      }
+    }
+    return {
+      id: it.id,
+      sku: it.sku,
+      nameAr: it.nameAr,
+      nameEn: it.nameEn,
+      unitPrice: baseSell,
+      unitPrices,
+    };
+  });
+
+  const parsed = parseBulkOrderFileBuffer(loaded.buffer, att.name, { catalogItems: catalogSources });
+  const skuById = new Map(commercialItems.map((c) => [c.id, c.sku]));
+  const effectiveRequestId = String(params.requestId || msg.requestId || "").trim() || null;
+
+  return {
+    msg,
+    att,
+    parsed,
+    skuById,
+    effectiveRequestId,
+  };
+}
+
+export async function previewThreadSpreadsheetImport(params: {
+  tenantSlug: string;
+  messageId: string;
+  attachmentUrl: string;
+  importTarget?: string;
+  requestId?: string | null;
+}) {
+  const rawTarget = String(params.importTarget || "ORDER").trim().toUpperCase();
+  const importTarget: ThreadSpreadsheetImportTarget =
+    rawTarget === "RETURN" || rawTarget === "BILLING_DEDUCTION" ? rawTarget : "ORDER";
+
+  const { msg, att, parsed, skuById, effectiveRequestId } =
+    await loadThreadAttachmentForSpreadsheetImport({
+      tenantSlug: params.tenantSlug,
+      messageId: params.messageId,
+      attachmentUrl: params.attachmentUrl,
+      importTarget,
+      requestId: params.requestId,
+    });
+
+  return {
+    fileName: att.name,
+    importTarget,
+    clientAccountId: msg.clientAccountId,
+    requestId: effectiveRequestId,
+    validRowsCount: parsed.validRowsCount,
+    warningRowsCount: parsed.warningRowsCount,
+    errorRowsCount: parsed.errorRowsCount,
+    estimatedTotal: parsed.estimatedOrderTotal,
+    rows: parsed.rows.map((r) => ({
+      rowIndex: r.rowIndex,
+      sku: r.itemId ? skuById.get(r.itemId) || null : null,
+      itemId: r.itemId || null,
+      itemTitle: r.itemTitle,
+      requestedQty: r.requestedQty,
+      unitCode: r.unitCode,
+      unitLabel: r.displayUnitLabel,
+      unitPrice: r.unitPrice,
+      lineTotal: r.lineTotal,
+      notes: r.notes,
+      matchedFromCatalog: r.matchedFromCatalog,
+      needsPriceConfirmation: r.needsPriceConfirmation,
+      rowError: r.rowError,
+    })),
+  };
+}
+
+export async function commitThreadSpreadsheetImport(params: {
+  tenantSlug: string;
+  actor: { userId?: string | null; userDisplay: string };
+  messageId: string;
+  attachmentUrl: string;
+  importTarget?: string;
+  orderMode?: string;
+  requestId?: string | null;
+  reasonCode?: string;
+  settlementPreference?: string;
+  reasonNote?: string;
+  fulfillmentPreference?: string;
+  pickupLocation?: string;
+  deliveryAddress?: string;
+}) {
+  const rawTarget = String(params.importTarget || "ORDER").trim().toUpperCase();
+  const importTarget: ThreadSpreadsheetImportTarget =
+    rawTarget === "RETURN" || rawTarget === "BILLING_DEDUCTION" ? rawTarget : "ORDER";
+
+  const { msg, att, parsed, effectiveRequestId } =
+    await loadThreadAttachmentForSpreadsheetImport({
+      tenantSlug: params.tenantSlug,
+      messageId: params.messageId,
+      attachmentUrl: params.attachmentUrl,
+      importTarget,
+      requestId: params.requestId,
+    });
+
+  const validRows = parsed.rows.filter((r) => !r.rowError && r.requestedQty > 0);
+  if (validRows.length === 0) {
+    throw new PortalTradeError("EMPTY_SPREADSHEET", "لم يتم العثور على صفوف صالحة للاستيراد في الملف", 400);
+  }
+
+  const acc = await prisma.clientPortalAccount.findFirst({
+    where: { id: msg.clientAccountId, tenantSlug: params.tenantSlug },
+  });
+  if (!acc) {
+    throw new PortalTradeError("NOT_FOUND", "حساب العميل غير موجود ضمن نطاق المنشأة", 404);
+  }
+
+  const ctx: PortalClientContext = {
+    tenantSlug: params.tenantSlug,
+    account: {
+      id: acc.id,
+      customerId: acc.customerId,
+      fullName: acc.fullName,
+      tradeName: acc.tradeName,
+      phone: acc.phone,
+      status: acc.status,
+      clientType: acc.clientType,
+      mustChangePassword: acc.mustChangePassword,
+      sectorMode: acc.sectorMode,
+      preferredPickup: acc.preferredPickup,
+    },
+  };
+
+  if (importTarget === "ORDER") {
+    const isDraft = String(params.orderMode || "UNDER_REVIEW").trim().toUpperCase() === "DRAFT";
+    const pref = String(params.fulfillmentPreference || "branch_pickup").trim() === "delivery" ? "delivery" : "branch_pickup";
+    const addr = pref === "delivery" ? cleanText(params.deliveryAddress, 300) || "توصيل حسب الاتفاق" : null;
+    const pickup = pref === "branch_pickup" ? cleanText(params.pickupLocation, 200) || acc.preferredPickup || "الفرع الرئيسي" : `توصيل: ${addr}`;
+    const requestNumber = `CREQ-${ymdCompact()}-${randomSuffix()}${randomSuffix()}`;
+    const now = new Date();
+    const totalEstimated = validRows.reduce((s, r) => dAdd(s, r.lineTotal, 2), 0);
+
+    const created = await prisma.$transaction(async (tx) => {
+      const row = await tx.clientGoodsRequest.create({
+        data: {
+          tenantSlug: params.tenantSlug,
+          requestNumber,
+          clientAccountId: acc.id,
+          customerId: acc.customerId,
+          sectorType: "COMMERCIAL",
+          submissionType: "catalog_order",
+          status: isDraft ? "DRAFT" : "PENDING_REVIEW",
+          lifecycleStatus: isDraft ? "draft" : "under_review",
+          submittedAt: isDraft ? null : now,
+          reviewedAt: isDraft ? null : now,
+          reviewedByName: isDraft ? null : params.actor.userDisplay,
+          pickupType: pref === "delivery" ? "OTHER" : "BRANCH",
+          pickupLocation: pickup,
+          pickupNotes: `مستورد من جدول المحادثة: ${att.name}`,
+          fulfillmentPreference: pref,
+          deliveryAddress: addr,
+          customDataJson: JSON.stringify({
+            portalChannel: "thread_spreadsheet_import",
+            sourceMessageId: msg.id,
+            sourceFileName: att.name,
+          }),
+          totalEstimated,
+          totalConfirmed: 0,
+          currency: "YER",
+          lines: {
+            create: validRows.map((r, idx) => ({
+              lineOrder: idx + 1,
+              itemId: r.itemId || null,
+              itemTitle: r.itemTitle,
+              requestedQty: r.requestedQty,
+              unitCode: r.unitCode || "CARTON",
+              unitLabel: r.unitLabel || r.displayUnitLabel,
+              customUnitLabel: r.customUnitLabel || null,
+              unitPrice: r.unitPrice,
+              lineTotal: r.lineTotal,
+              saleMode: "BULK",
+              notes: r.notes || null,
+              multiplierToBase: 1,
+              baseQty: r.requestedQty,
+            })),
+          },
+        },
+        include: SUBMISSION_INCLUDE,
+      });
+
+      await postSystemThreadMessageTx(tx, {
+        tenantSlug: params.tenantSlug,
+        clientAccountId: acc.id,
+        requestId: row.id,
+        body: `تم استيراد كشف الأصناف (${att.name}) بواسطة ${params.actor.userDisplay} وإنشاء طلب شراء رقم ${row.requestNumber} (${validRows.length} صنف).`,
+      });
+
+      if (msg.requestId && msg.requestId !== row.id) {
+        await postSystemThreadMessageTx(tx, {
+          tenantSlug: params.tenantSlug,
+          clientAccountId: acc.id,
+          requestId: msg.requestId,
+          body: `تم تحويل الملف المرفق (${att.name}) إلى طلب شراء رقم ${row.requestNumber} (${validRows.length} صنف).`,
+        });
+      }
+
+      return row;
+    });
+
+    return {
+      importTarget,
+      order: serializePortalSubmission(created),
+    };
+  }
+
+  // RETURN or BILLING_DEDUCTION targeting a delivered order
+  let targetRequestId = effectiveRequestId;
+  if (!targetRequestId) {
+    const latestDelivered = await prisma.clientGoodsRequest.findFirst({
+      where: {
+        tenantSlug: params.tenantSlug,
+        clientAccountId: acc.id,
+        lifecycleStatus: { in: ["delivered", "partially_delivered"] },
+      },
+      orderBy: { createdAt: "desc" },
+      select: { id: true },
+    });
+    targetRequestId = latestDelivered?.id || null;
+  }
+  if (!targetRequestId) {
+    throw new PortalTradeError(
+      "RETURN_ORDER_REQUIRED",
+      "يرجى تحديد طلب شراء مسلّم لربط المرتجع/الخصم به",
+      400
+    );
+  }
+
+  const order = await findOwnedSubmission(prisma, ctx, targetRequestId);
+  if (importTarget === "BILLING_DEDUCTION") {
+    const totalAmount = validRows.reduce(
+      (s, r) => dAdd(s, r.lineTotal > 0 ? r.lineTotal : dMul(r.requestedQty, r.unitPrice, 2), 2),
+      0
+    );
+    const createdRet = await createClientReturnRequest(ctx, {
+      requestId: order.id,
+      requestKind: "BILLING_DEDUCTION",
+      reasonCode: params.reasonCode || "COMMERCIAL_AGREEMENT",
+      settlementPreference: params.settlementPreference || "billing_deduction",
+      reasonNote: cleanText(params.reasonNote || `خصم مستورد من ${att.name}`, 500),
+      requestedAmount: totalAmount,
+      attachments: [{ name: att.name, url: att.url, downloadUrl: att.downloadUrl, sizeBytes: att.sizeBytes, mimeType: att.mimeType }],
+    });
+    return {
+      importTarget,
+      returnRequest: createdRet.returnRequest,
+    };
+  }
+
+  const mappedLines: Array<{ lineId: string; qty: number }> = [];
+  for (const r of validRows) {
+    const matchedOrderLine =
+      order.lines.find((l) => r.itemId && l.itemId === r.itemId) ||
+      order.lines.find((l) => l.itemTitle.trim().toLowerCase() === r.itemTitle.trim().toLowerCase()) ||
+      (order.lines.length === 1 ? order.lines[0] : null);
+    if (!matchedOrderLine) {
+      throw new PortalTradeError(
+        "RETURN_LINE_NOT_MATCHED",
+        `تعذر مطابقة الصنف (${r.itemTitle}) مع سطور الطلب ${order.requestNumber}`,
+        400
+      );
+    }
+    mappedLines.push({ lineId: matchedOrderLine.id, qty: r.requestedQty });
+  }
+
+  const createdRet = await createClientReturnRequest(ctx, {
+    requestId: order.id,
+    requestKind: "RETURN",
+    reasonCode: params.reasonCode || "COMMERCIAL_AGREEMENT",
+    settlementPreference: params.settlementPreference || "billing_deduction",
+    reasonNote: cleanText(params.reasonNote || `مرتجع مستورد من ${att.name}`, 500),
+    lines: mappedLines,
+    attachments: [{ name: att.name, url: att.url, downloadUrl: att.downloadUrl, sizeBytes: att.sizeBytes, mimeType: att.mimeType }],
+  });
+
+  return {
+    importTarget,
+    returnRequest: createdRet.returnRequest,
+  };
 }
 
 // ---------------------------------------------------------------------------

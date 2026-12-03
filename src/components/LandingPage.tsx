@@ -526,7 +526,7 @@ export function LandingPage({
             <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
               {isAr
                 ? effectiveProfile?.heroSubtitleAr ||
-                "كتالوج أصناف متعدد الوحدات (جملة ومجزأ)، إدارة الفروع والمستودعات والفرز ورحلات التوصيل، بوابة عملاء ذاتية للطلبات وكشوف الحساب، ومحاسبة قيد مزدوج لحظية."
+                "كتالوج أصناف متعدد الوحدات (جملة ومجزأ)، إدارة الفروع والمستودعات ورحلات التوصيل، بوابة عملاء ذاتية لطلبات الشراء وكشوف الحساب، ومحاسبة قيد مزدوج لحظية."
                 : effectiveProfile?.heroSubtitleEn ||
                 "Multi-unit bulk & partial catalog, multi-warehouse & branch fulfillment, dispatch & POD tracking, self-service client portals, and real-time double-entry accounting."}
             </p>
@@ -672,7 +672,7 @@ export function LandingPage({
                       </h3>
                       <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                         {isAr
-                          ? `منصة متكاملة لعملاء ${legalName} لتسجيل الدخول أو إنشاء حساب عميل جديد، واستعراض الأسعار والفرز المنشورة، وتسجيل طلبات الاستلام ومتابعتها، ومراجعة الفواتير وكشف الحساب.`
+                          ? `منصة متكاملة لعملاء ${legalName} لتسجيل الدخول أو إنشاء حساب عميل جديد، واستعراض قائمة الأصناف والأسعار المنشورة، وتقديم طلبات الشراء ومتابعتها، ومراجعة الفواتير وكشف الحساب.`
                           : `Dedicated portal for ${legalName} clients to sign in, self-register, browse published pricing & grades, submit and track goods requests, and review invoices & statements.`}
                       </p>
                     </div>

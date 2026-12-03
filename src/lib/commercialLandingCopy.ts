@@ -17,7 +17,7 @@ export const COMMERCIAL_HERO_TITLE_EN =
   "Unified Platform for Wholesale & Partial Goods Trading, Warehouses & Client Portals";
 
 export const COMMERCIAL_HERO_SUBTITLE_AR =
-  "كتالوج أصناف متعدد الوحدات (جملة ومجزأ)، إدارة الفروع والمستودعات والفرز ورحلات التوصيل، بوابة عملاء ذاتية للطلبات وكشوف الحساب، ومحاسبة قيد مزدوج لحظية.";
+  "كتالوج أصناف متعدد الوحدات (جملة ومجزأ)، إدارة الفروع والمستودعات ورحلات التوصيل، بوابة عملاء ذاتية لطلبات الشراء وكشوف الحساب، ومحاسبة قيد مزدوج لحظية.";
 export const COMMERCIAL_HERO_SUBTITLE_EN =
   "Multi-unit bulk & partial catalog, multi-warehouse & branch fulfillment, dispatch & POD tracking, self-service client portals, and real-time double-entry accounting.";
 

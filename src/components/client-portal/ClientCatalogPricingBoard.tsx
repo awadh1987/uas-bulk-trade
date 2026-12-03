@@ -120,7 +120,7 @@ export function ClientCatalogPricingBoard({
           </div>
         </div>
         <div className="card-surface rounded-2xl p-4">
-          <div className="text-slate-500 font-bold">الدرجات وأنواع الفرز</div>
+          <div className="text-slate-500 font-bold">التصنيفات والدرجات المتوفرة</div>
           <div className="text-xl font-black text-indigo-600 mt-1 tabular-nums">
             {grades.length}
           </div>
@@ -144,7 +144,7 @@ export function ClientCatalogPricingBoard({
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-base font-black flex items-center gap-1.5">
                 <Sparkles className="w-4 h-4 text-emerald-600" />
-                <span>قائمة الأصناف والفرز والأسعار المنشورة</span>
+                <span>قائمة الأصناف والأسعار المنشورة</span>
               </h2>
               <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-200 font-extrabold text-[11px]">
                 {boardStats?.latestFreshnessLabel || "قائمة أسعار اليوم"}
@@ -185,11 +185,11 @@ export function ClientCatalogPricingBoard({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-          <input id={`${formUid}-f2`} name="text_field_2" aria-label="بحث باسم الصنف أو الفرز"
+          <input id={`${formUid}-f2`} name="text_field_2" aria-label="بحث باسم الصنف أو الدرجة"
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="بحث باسم الصنف أو الفرز..."
+            placeholder="بحث باسم الصنف أو الدرجة..."
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2"
           />
           <select id={`${formUid}-f3`} name="select_field_3" aria-label="اختيار قيمة"
@@ -197,7 +197,7 @@ export function ClientCatalogPricingBoard({
             onChange={(e) => setGradeFilter(e.target.value)}
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
           >
-            <option value="ALL">جميع الدرجات والفرز ({grades.length})</option>
+            <option value="ALL">جميع الدرجات والتصنيفات ({grades.length})</option>
             {grades.map((g) => (
               <option key={g} value={g}>
                 {g}

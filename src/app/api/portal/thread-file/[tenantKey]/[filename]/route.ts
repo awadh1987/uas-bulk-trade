@@ -1,0 +1,33 @@
+import { NextRequest, NextResponse } from "next/server";
+import { readThreadAttachmentFile } from "@/lib/clientPortal/threadAttachmentStorage";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(
+  req: NextRequest,
+  context: { params: Promise<{ tenantKey: string; filename: string }> }
+) {
+  const { tenantKey, filename } = await context.params;
+  const loaded = readThreadAttachmentFile(tenantKey, filename);
+  if (!loaded) {
+    return new NextResponse("Not Found", { status: 404 });
+  }
+
+  const sp = new URL(req.url).searchParams;
+  const forceDownload = sp.get("download") === "1" || loaded.kind === "spreadsheet";
+  const rawDisplay = (sp.get("name") || filename).replace(/[\r\n\0/\\]+/g, "_").slice(0, 120);
+  const asciiFallback = rawDisplay.replace(/[^\x20-\x7E]+/g, "_").replace(/"/g, "") || filename;
+  const encodedName = encodeURIComponent(rawDisplay);
+
+  return new NextResponse(new Uint8Array(loaded.buffer), {
+    status: 200,
+    headers: {
+      "Content-Type": loaded.contentType,
+      "Content-Length": String(loaded.buffer.length),
+      "Content-Disposition": `${forceDownload ? "attachment" : "inline"}; filename="${asciiFallback}"; filename*=UTF-8''${encodedName}`,
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox",
+      "Cache-Control": "private, max-age=3600",
+    },
+  });
+}

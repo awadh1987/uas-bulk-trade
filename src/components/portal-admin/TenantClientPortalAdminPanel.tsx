@@ -47,6 +47,7 @@ import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
 import { PhoneContactInput } from "@/components/PhoneContactInput";
 import { SvgAvatar } from "@/components/SvgAvatar";
 import { PortalCatalogBoardAdminSection } from "@/components/portal-admin/PortalCatalogBoardAdminSection";
+import { StaffPortalThreadsSection } from "@/components/portal-admin/StaffPortalThreadsSection";
 import { groupRequestsByClientAndMonth } from "@/lib/clientPortal/requestGrouping";
 import { filterOutSyntheticTestRecords, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
 import type { AmendmentDiffEntry } from "@/lib/clientPortal/portalTypes";
@@ -174,6 +175,7 @@ interface WhatsAppDraftRecord {
 export type PortalAdminSectionId =
   | "registrations"
   | "requests"
+  | "threads"
   | "catalog"
   | "payments"
   | "payment_channels"
@@ -206,7 +208,7 @@ export function TenantClientPortalAdminPanel({
   const isSalesDesk = mode === "sales_desk";
   const [section, setSection] = useState<PortalAdminSectionId>(() => {
     if (isSalesDesk) {
-      return initialSection === "payments" || initialSection === "whatsapp"
+      return initialSection === "payments" || initialSection === "whatsapp" || initialSection === "threads"
         ? initialSection
         : "requests";
     }
@@ -215,6 +217,7 @@ export function TenantClientPortalAdminPanel({
       if (
         pending === "registrations" ||
         pending === "requests" ||
+        pending === "threads" ||
         pending === "catalog" ||
         pending === "payments" ||
         pending === "payment_channels" ||
@@ -229,9 +232,10 @@ export function TenantClientPortalAdminPanel({
     return initialSection;
   });
   const activeSection: PortalAdminSectionId =
-    isSalesDesk && section !== "requests" && section !== "payments" && section !== "whatsapp"
+    isSalesDesk && section !== "requests" && section !== "threads" && section !== "payments" && section !== "whatsapp"
       ? "requests"
       : section;
+  const [threadTargetOrderId, setThreadTargetOrderId] = useState<string | null>(null);
   const [reqReturnPerms, setReqReturnPerms] = useState<Record<string, Partial<ReturnEditPermissions>>>({});
   const [loading, setLoading] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
@@ -703,12 +707,14 @@ export function TenantClientPortalAdminPanel({
           {(isSalesDesk
             ? [
               { id: "requests" as const, label: `طلبات العملاء الواردة (${openRequestsCount})`, Icon: PackageCheck },
+              { id: "threads" as const, label: "المحادثات والمرفقات", Icon: MessageSquare },
               { id: "payments" as const, label: `إيصالات السداد (${pendingPaymentsCount})`, Icon: CreditCard },
               { id: "whatsapp" as const, label: `الإشعارات (${pendingWaCount})`, Icon: MessageSquare },
             ]
             : [
-              { id: "catalog" as const, label: "لوحة الأصناف والفرز والأسعار", Icon: Layers },
+              { id: "catalog" as const, label: "لوحة الأصناف والأسعار", Icon: Layers },
               { id: "requests" as const, label: `طلبات العملاء الواردة (${openRequestsCount})`, Icon: PackageCheck },
+              { id: "threads" as const, label: "المحادثات والمرفقات", Icon: MessageSquare },
               { id: "payments" as const, label: `إيصالات السداد (${pendingPaymentsCount})`, Icon: CreditCard },
               { id: "registrations" as const, label: `تسجيلات العملاء (${pendingClientsCount} معلق)`, Icon: UserCheck },
               { id: "accounts" as const, label: "إدارة حسابات العملاء والقطاعات", Icon: UserCheck },
@@ -839,6 +845,19 @@ export function TenantClientPortalAdminPanel({
           canManageChannels={canManageSettings}
           onToast={onToast}
           onChanged={() => loadAll(false)}
+        />
+      )}
+
+      {/* SECTION 0D: UNIFIED CLIENT PORTAL THREADS, 10MB ATTACHMENTS & SPREADSHEET IMPORT */}
+      {activeSection === "threads" && (
+        <StaffPortalThreadsSection
+          initialOrderId={threadTargetOrderId}
+          onConsumedInitialOrderId={() => setThreadTargetOrderId(null)}
+          onToast={onToast}
+          onCreatedOrderOrReturn={async () => {
+            await loadAll(false);
+            if (onRefreshState) await onRefreshState();
+          }}
         />
       )}
 
@@ -1001,6 +1020,18 @@ export function TenantClientPortalAdminPanel({
                   <span className="text-[11px] font-black text-emerald-700 dark:text-emerald-300">
                     الإجمالي: {formatMoney(liveOrderTotal)}
                   </span>
+                  <button
+                    type="button"
+                    data-testid={`staff-open-thread-${r.id}`}
+                    onClick={() => {
+                      setThreadTargetOrderId(r.id);
+                      setSection("threads");
+                    }}
+                    className="px-2.5 py-1 rounded-xl border border-indigo-400 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 font-bold text-[11px] inline-flex items-center gap-1"
+                  >
+                    <MessageSquare className="w-3 h-3" />
+                    <span>المحادثة والمرفقات</span>
+                  </button>
                   {r.status === "COMPLETED" && (
                     <button
                       type="button"
