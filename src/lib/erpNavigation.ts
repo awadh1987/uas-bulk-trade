@@ -232,6 +232,7 @@ export type SidebarSectionItemId =
   | "system"
   | "superadmin_licenses"
   | "control_panel"
+  | "voice_console"
   | "mobile"
   | "prompt";
 

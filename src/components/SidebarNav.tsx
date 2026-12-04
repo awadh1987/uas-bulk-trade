@@ -240,6 +240,11 @@ export function SidebarNav({
         dispatchSubTabEvent("uas_system_subtab", "uas:system-subtab", "control-panel");
         onSelectSubTab("system");
         break;
+      case "voice_console":
+        if (typeof window !== "undefined") {
+          window.location.assign("/voice-console.html");
+        }
+        break;
       case "system":
         setSysSubTab("default");
         dispatchSubTabEvent("uas_system_subtab", "uas:system-subtab", "branding");
