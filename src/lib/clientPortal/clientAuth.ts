@@ -55,10 +55,18 @@ export function normalizeClientPhone(raw: unknown): {
   }
 
   // Convert Arabic-Indic digits if typed in Arabic keyboard
-  const ascii = input.replace(/[\u0660-\u0669]/g, (d) =>
-    String(d.charCodeAt(0) - 0x0660)
-  );
-  const compact = ascii.replace(/[\s\-().]+/g, "");
+  const ascii = input
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/\u066B|\u066C/g, "");
+  // Strip spaces, separators and invisible bidi/zero-width marks added by RTL keyboards/paste.
+  let compact = ascii.replace(/[\s\-().\/\u00a0\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]+/g, "");
+  // "+9670777123456" / "009670777123456" (trunk 0 kept after country code)
+  compact = compact.replace(/^(\+|00)9670(?=7[01378]\d{7}$)/, "$1967");
+  // Non-Yemen international written with 00 prefix -> +
+  if (compact.startsWith("00") && !compact.startsWith("00967")) {
+    compact = `+${compact.slice(2)}`;
+  }
 
   if (compact.startsWith("00967")) {
     const rest = compact.slice(5);

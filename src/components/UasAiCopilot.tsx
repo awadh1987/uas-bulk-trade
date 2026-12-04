@@ -2454,8 +2454,8 @@ export function UasAiCopilot({
         <div
           className={
             isAr
-              ? "fixed bottom-20 md:bottom-6 left-3 sm:left-6 z-40 flex items-center gap-1.5"
-              : "fixed bottom-20 md:bottom-6 right-3 sm:right-6 z-40 flex items-center gap-1.5"
+              ? "fixed bottom-24 md:bottom-24 left-3 sm:left-6 z-40 flex items-center gap-1.5"
+              : "fixed bottom-24 md:bottom-24 right-3 sm:right-6 z-40 flex items-center gap-1.5"
           }
         >
           <button
@@ -2485,8 +2485,8 @@ export function UasAiCopilot({
         <div
           className={
             isAr
-              ? "fixed bottom-20 md:bottom-6 left-3 sm:left-6 z-40 flex items-center gap-1.5"
-              : "fixed bottom-20 md:bottom-6 right-3 sm:right-6 z-40 flex items-center gap-1.5"
+              ? "fixed bottom-24 md:bottom-24 left-3 sm:left-6 z-40 flex items-center gap-1.5"
+              : "fixed bottom-24 md:bottom-24 right-3 sm:right-6 z-40 flex items-center gap-1.5"
           }
         >
           <button

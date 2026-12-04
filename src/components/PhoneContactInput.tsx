@@ -26,7 +26,9 @@ export interface PhoneContactInputProps {
   buttonLabelEn?: string;
   isAr?: boolean;
   testId?: string;
-  inputMode?: "tel" | "text" | "numeric";
+  inputMode?: "tel" | "text" | "numeric" | "email";
+  /** Use "text" when the field also accepts an email identifier (the tel type blocks "@" on mobile keyboards). */
+  type?: "tel" | "text";
   id?: string;
   name?: string;
   ariaLabel?: string;
@@ -51,6 +53,7 @@ export function PhoneContactInput({
   isAr = true,
   testId,
   inputMode = "tel",
+  type = "tel",
   id,
   name,
   ariaLabel,
@@ -156,7 +159,7 @@ export function PhoneContactInput({
           name={inputName}
           aria-label={ariaLabel || placeholder || (isAr ? "رقم الهاتف" : "Phone number")}
           data-testid={testId}
-          type="tel"
+          type={type}
           inputMode={inputMode}
           autoComplete={autoComplete}
           dir={dir}

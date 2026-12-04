@@ -292,34 +292,34 @@ export default function ThreadAttachmentsPanel({
   const renderAttachmentBadgeIcon = (kind: ThreadAttachmentKind) => {
     if (kind === "image") return <ImageIcon className="w-4 h-4 text-sky-600 shrink-0" />;
     if (kind === "spreadsheet")
-      return <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />;
+      return <FileSpreadsheet className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />;
     if (kind === "pdf") return <FileText className="w-4 h-4 text-rose-600 shrink-0" />;
-    return <Paperclip className="w-4 h-4 text-slate-600 shrink-0" />;
+    return <Paperclip className="w-4 h-4 text-slate-700 dark:text-slate-300 shrink-0" />;
   };
 
   return (
     <div className="space-y-4 text-right" dir="rtl">
       {/* Order / Return Context + 6-Stage Lifecycle Strip */}
       {threadContext && (refNumber || threadContext.lifecycleStatus || (threadContext.itemRefs?.length ?? 0) > 0) && (
-        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2.5">
+        <div className="rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 p-3 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-800">
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 dark:bg-indigo-900/60 text-indigo-900 dark:text-indigo-200">
                 {threadContext.returnRequestId ? "مرتجع / خصم فاتورة" : "طلب شراء"}
               </span>
               {refNumber && (
-                <span className="text-xs font-extrabold text-slate-900" dir="ltr">
+                <span className="text-xs font-extrabold text-slate-900 dark:text-slate-50" dir="ltr">
                   {refNumber}
                 </span>
               )}
               {threadContext.clientName && (
-                <span className="text-xs text-slate-600 font-medium">
+                <span className="text-xs text-slate-700 dark:text-slate-300 font-medium">
                   • {threadContext.clientName}
                 </span>
               )}
             </div>
             {threadContext.lifecycleLabelAr && (
-              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-800">
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-slate-100">
                 {threadContext.lifecycleLabelAr}
               </span>
             )}
@@ -338,8 +338,8 @@ export default function ThreadAttachmentsPanel({
                       isCurrent
                         ? "bg-indigo-600 text-white border-indigo-700"
                         : isDone
-                          ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                          : "bg-white text-slate-400 border-slate-200"
+                          ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 border-emerald-300 dark:border-emerald-700"
+                          : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-600"
                     }`}
                   >
                     {step.labelAr}
@@ -357,13 +357,13 @@ export default function ThreadAttachmentsPanel({
                   key={item.id ?? `${item.itemName}-${idx}`}
                   type="button"
                   onClick={() => setSkuRefDraft(item.sku ? `${item.sku} - ${item.itemName}` : item.itemName)}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-slate-200 hover:border-indigo-300 text-[11px] text-slate-700"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 hover:border-indigo-300 text-[11px] text-slate-800 dark:text-slate-200"
                   title="انقر لإدراج مرجع الصنف في الرسالة"
                 >
                   <Tag className="w-3 h-3 text-indigo-500" />
                   <span>{item.itemName}</span>
                   {item.sku && (
-                    <span className="text-[10px] text-slate-500" dir="ltr">
+                    <span className="text-[10px] text-slate-700 dark:text-slate-300" dir="ltr">
                       ({item.sku})
                     </span>
                   )}
@@ -374,7 +374,7 @@ export default function ThreadAttachmentsPanel({
                   key={ret.id}
                   type="button"
                   onClick={() => setReturnRefDraft(ret.returnNumber)}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-[11px] text-amber-800"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-[11px] text-amber-900 dark:text-amber-200"
                 >
                   <span>{ret.returnNumber}</span>
                 </button>
@@ -387,23 +387,23 @@ export default function ThreadAttachmentsPanel({
       {/* Per-Thread Attachment Download Panel */}
       <div
         data-testid="thread-attachments-download-panel"
-        className="rounded-xl border border-slate-200 bg-white p-3 space-y-2"
+        className="rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 p-3 space-y-2"
       >
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-slate-100">
             <Paperclip className="w-3.5 h-3.5 text-indigo-600" />
             <span>لوحة مرفقات المحادثة والتحميل</span>
-            <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600">
+            <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
               {resolvedAttachments.length}
             </span>
           </div>
-          <span className="text-[10px] text-slate-500">
+          <span className="text-[10px] text-slate-700 dark:text-slate-300">
             الحد الأقصى للمرفق: 10 MB (صور / PDF / Excel / CSV)
           </span>
         </div>
 
         {resolvedAttachments.length === 0 ? (
-          <div className="text-[11px] text-slate-500 py-1">
+          <div className="text-[11px] text-slate-700 dark:text-slate-300 py-1">
             لا توجد مرفقات محفوظة في هذه المحادثة حتى الآن.
           </div>
         ) : (
@@ -414,16 +414,16 @@ export default function ThreadAttachmentsPanel({
               return (
                 <div
                   key={att.id}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2 text-xs"
+                  className="flex items-center justify-between gap-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50/70 dark:bg-slate-800/70 p-2 text-xs"
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     {renderAttachmentBadgeIcon(kind)}
                     <div className="min-w-0">
-                      <div className="font-semibold text-slate-900 truncate" title={att.name}>
+                      <div className="font-semibold text-slate-900 dark:text-slate-50 truncate" title={att.name}>
                         {att.name}
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500">
-                        <span className="px-1.5 py-0.2 rounded bg-white border border-slate-200 font-semibold">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-700 dark:text-slate-300">
+                        <span className="px-1.5 py-0.2 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 font-semibold">
                           {attachmentTypeLabelAr(kind)}
                         </span>
                         <span dir="ltr">{formatAttachmentBytes(att.sizeBytes)}</span>
@@ -442,7 +442,7 @@ export default function ThreadAttachmentsPanel({
                             downloadUrl: downloadHref,
                           })
                         }
-                        className="px-2 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700"
+                        className="px-2 py-1 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] font-semibold text-slate-800 dark:text-slate-200"
                         title="تكبير الصورة"
                       >
                         معاينة
@@ -486,9 +486,9 @@ export default function ThreadAttachmentsPanel({
       </div>
 
       {/* Messages Timeline */}
-      <div className="space-y-2 max-h-80 overflow-y-auto bg-slate-50 rounded-xl p-3 border border-slate-200">
+      <div className="space-y-2 max-h-80 overflow-y-auto bg-slate-50 dark:bg-slate-900 rounded-xl p-3 border border-slate-300 dark:border-slate-600">
         {messages.length === 0 ? (
-          <div className="text-xs text-slate-500 text-center py-6">{emptyText}</div>
+          <div className="text-xs text-slate-700 dark:text-slate-300 text-center py-6">{emptyText}</div>
         ) : (
           messages.map((m) => {
             const isMine =
@@ -502,23 +502,23 @@ export default function ThreadAttachmentsPanel({
                 key={m.id}
                 className={`rounded-xl p-3 text-xs border ${
                   isMine
-                    ? "bg-indigo-50/70 border-indigo-200"
-                    : "bg-white border-slate-200"
+                    ? "bg-indigo-50/70 dark:bg-indigo-950/50 border-indigo-300 dark:border-indigo-600"
+                    : "bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600"
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <div className="flex items-center gap-1.5">
-                    <span className="font-bold text-slate-900">{m.senderName}</span>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/80 border border-slate-200 text-slate-600">
+                    <span className="font-bold text-slate-900 dark:text-slate-50">{m.senderName}</span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/80 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300">
                       {m.senderType === "CLIENT" ? "العميل" : "فريق المبيعات"}
                     </span>
                   </div>
-                  <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                  <div className="flex items-center gap-1.5 text-[11px] text-slate-700 dark:text-slate-300">
                     <span>{m.createdAtDisplay}</span>
                     {isMine && (
                       <span
                         className={`inline-flex items-center gap-0.5 font-semibold ${
-                          m.isReadByPeer ? "text-emerald-600" : "text-slate-400"
+                          m.isReadByPeer ? "text-emerald-700 dark:text-emerald-400" : "text-slate-600 dark:text-slate-400"
                         }`}
                         title={m.isReadByPeer ? "تمت القراءة" : "مُرسل"}
                       >
@@ -542,32 +542,32 @@ export default function ThreadAttachmentsPanel({
                 {m.meta && (m.meta.skuRef || m.meta.itemRef || m.meta.returnRef || m.meta.actionTag) && (
                   <div className="flex flex-wrap gap-1 mb-1.5">
                     {(m.meta.skuRef || m.meta.itemRef) && (
-                      <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-semibold">
+                      <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/60 text-indigo-900 dark:text-indigo-200 text-[10px] font-semibold">
                         مرجع الصنف: {m.meta.skuRef || m.meta.itemRef}
                       </span>
                     )}
                     {m.meta.returnRef && (
-                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold">
+                      <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/50 text-amber-900 dark:text-amber-200 text-[10px] font-semibold">
                         مرجع المرتجع: {m.meta.returnRef}
                       </span>
                     )}
                     {m.meta.actionTag && (
-                      <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-semibold">
+                      <span className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 text-[10px] font-semibold">
                         {m.meta.actionTag}
                       </span>
                     )}
                   </div>
                 )}
 
-                {m.body && <p className="text-slate-800 whitespace-pre-wrap leading-relaxed">{m.body}</p>}
+                {m.body && <p className="text-slate-900 dark:text-slate-100 whitespace-pre-wrap leading-relaxed">{m.body}</p>}
 
                 {/* Structured Price/Qty Offer Card */}
                 {m.messageType === "OFFER_CARD" && m.offer && (
-                  <div className="mt-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 space-y-1.5">
+                  <div className="mt-2 p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 space-y-1.5">
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-amber-900">عرض سعر / تعديل كميات من الإدارة</span>
                       {m.offerStatus && (
-                        <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-white border border-amber-200 text-amber-800">
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200">
                           {m.offerStatus === "ACCEPTED"
                             ? "تمت الموافقة"
                             : m.offerStatus === "REJECTED"
@@ -576,7 +576,7 @@ export default function ThreadAttachmentsPanel({
                         </span>
                       )}
                     </div>
-                    {m.offer.note && <div className="text-amber-800">{m.offer.note}</div>}
+                    {m.offer.note && <div className="text-amber-900 dark:text-amber-200">{m.offer.note}</div>}
                     {viewerRole === "CLIENT" && m.offerStatus === "PENDING" && onAcceptOffer && onRejectOffer && (
                       <div className="flex items-center gap-2 pt-1">
                         <button
@@ -607,7 +607,7 @@ export default function ThreadAttachmentsPanel({
                       return (
                         <div
                           key={`${m.id}-att-${idx}`}
-                          className="rounded-lg border border-slate-200 bg-white p-2 flex flex-col gap-1.5"
+                          className="rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 p-2 flex flex-col gap-1.5"
                         >
                           {kind === "image" && (
                             <button
@@ -615,7 +615,7 @@ export default function ThreadAttachmentsPanel({
                               onClick={() =>
                                 setLightboxImage({ name: att.name, url: att.url, downloadUrl: dlUrl })
                               }
-                              className="block text-right group relative overflow-hidden rounded-md border border-slate-200 max-w-xs"
+                              className="block text-right group relative overflow-hidden rounded-md border border-slate-300 dark:border-slate-600 max-w-xs"
                               title="انقر لتكبير الصورة"
                             >
                               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -630,10 +630,10 @@ export default function ThreadAttachmentsPanel({
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5 min-w-0">
                               {renderAttachmentBadgeIcon(kind)}
-                              <span className="font-semibold text-slate-800 truncate max-w-[200px]">
+                              <span className="font-semibold text-slate-900 dark:text-slate-100 truncate max-w-[200px]">
                                 {att.name}
                               </span>
-                              <span className="text-[10px] text-slate-500" dir="ltr">
+                              <span className="text-[10px] text-slate-700 dark:text-slate-300" dir="ltr">
                                 ({formatAttachmentBytes(att.sizeBytes)})
                               </span>
                             </div>
@@ -659,7 +659,7 @@ export default function ThreadAttachmentsPanel({
                                 href={att.url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-0.5 text-[11px] text-slate-600 hover:text-indigo-700"
+                                className="inline-flex items-center gap-0.5 text-[11px] text-slate-700 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-300"
                               >
                                 <ExternalLink className="w-3 h-3" />
                                 <span>فتح</span>
@@ -697,7 +697,7 @@ export default function ThreadAttachmentsPanel({
               onMessageDraftChange(messageDraft ? `${messageDraft}\n${chip.body}` : chip.body);
               setActionTagDraft(chip.labelAr);
             }}
-            className="px-2.5 py-1 rounded-full border border-slate-200 bg-white hover:bg-indigo-50 hover:border-indigo-300 text-[11px] font-semibold text-slate-700"
+            className="px-2.5 py-1 rounded-full border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 hover:border-indigo-300 text-[11px] font-semibold text-slate-800 dark:text-slate-200"
           >
             + {chip.labelAr}
           </button>
@@ -706,7 +706,7 @@ export default function ThreadAttachmentsPanel({
 
       {/* Pending Uploaded Attachments Preview */}
       {pendingAttachments.length > 0 && (
-        <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-2.5 space-y-1.5">
+        <div className="rounded-xl border border-indigo-300 dark:border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/40 p-2.5 space-y-1.5">
           <div className="text-[11px] font-bold text-indigo-900">
             مرفقات جاهزة للإرسال ({pendingAttachments.length})
           </div>
@@ -714,17 +714,17 @@ export default function ThreadAttachmentsPanel({
             {pendingAttachments.map((att, idx) => (
               <div
                 key={`${att.url}-${idx}`}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-indigo-200 text-xs"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-600 text-xs"
               >
                 {renderAttachmentBadgeIcon(inferAttachmentKind(att))}
-                <span className="max-w-[160px] truncate font-medium text-slate-800">{att.name}</span>
-                <span className="text-[10px] text-slate-500" dir="ltr">
+                <span className="max-w-[160px] truncate font-medium text-slate-900 dark:text-slate-100">{att.name}</span>
+                <span className="text-[10px] text-slate-700 dark:text-slate-300" dir="ltr">
                   {formatAttachmentBytes(att.sizeBytes)}
                 </span>
                 <button
                   type="button"
                   onClick={() => onRemovePendingAttachment(idx)}
-                  className="text-slate-400 hover:text-rose-600"
+                  className="text-slate-600 dark:text-slate-400 hover:text-rose-600"
                   aria-label={`إزالة ${att.name}`}
                 >
                   <X className="w-3.5 h-3.5" />
@@ -739,7 +739,7 @@ export default function ThreadAttachmentsPanel({
       {showSkuAndTagControls && (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <div>
-            <label htmlFor={`${uid}-sku`} className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+            <label htmlFor={`${uid}-sku`} className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
               مرجع الصنف / SKU (اختياري)
             </label>
             <input
@@ -749,11 +749,11 @@ export default function ThreadAttachmentsPanel({
               value={skuRefDraft}
               onChange={(e) => setSkuRefDraft(e.target.value)}
               placeholder="مثال: SKU-104"
-              className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs bg-white"
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-600 px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
             />
           </div>
           <div>
-            <label htmlFor={`${uid}-ret`} className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+            <label htmlFor={`${uid}-ret`} className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
               مرجع مرتجع (اختياري)
             </label>
             <input
@@ -763,11 +763,11 @@ export default function ThreadAttachmentsPanel({
               value={returnRefDraft}
               onChange={(e) => setReturnRefDraft(e.target.value)}
               placeholder="مثال: RMA-2026..."
-              className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs bg-white"
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-600 px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
             />
           </div>
           <div>
-            <label htmlFor={`${uid}-tag`} className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+            <label htmlFor={`${uid}-tag`} className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
               وسم / تصنيف (اختياري)
             </label>
             <input
@@ -777,14 +777,14 @@ export default function ThreadAttachmentsPanel({
               value={actionTagDraft}
               onChange={(e) => setActionTagDraft(e.target.value)}
               placeholder="تأكيد سعر / استفسار توريد"
-              className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs bg-white"
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-600 px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
             />
           </div>
         </div>
       )}
 
       {/* Composer: File Upload + Camera Capture + Textarea/Input + Send */}
-      <div className="space-y-2">
+      <div className="space-y-2 pb-24 md:pb-20" data-testid="thread-composer">
         <div className="flex flex-wrap items-center gap-2">
           <input
             ref={fileInputRef}
@@ -801,7 +801,7 @@ export default function ThreadAttachmentsPanel({
           />
           <label
             htmlFor={`${uid}-file`}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-400 dark:border-slate-500 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer"
           >
             <Paperclip className="w-3.5 h-3.5 text-indigo-600" />
             <span>{uploading ? "جاري الرفع..." : "إرفاق ملف (حتى 10 MB)"}</span>
@@ -822,13 +822,13 @@ export default function ThreadAttachmentsPanel({
           />
           <label
             htmlFor={`${uid}-camera`}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-400 dark:border-slate-500 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer"
           >
-            <Camera className="w-3.5 h-3.5 text-emerald-600" />
+            <Camera className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
             <span>تصوير بالكاميرا</span>
           </label>
 
-          <span className="text-[11px] text-slate-500">
+          <span className="text-[11px] text-slate-700 dark:text-slate-300">
             JPG, PNG, WEBP, PDF, XLSX, CSV
           </span>
         </div>
@@ -845,7 +845,7 @@ export default function ThreadAttachmentsPanel({
               value={messageDraft}
               onChange={(e) => onMessageDraftChange(e.target.value)}
               placeholder="اكتب رسالتك أو ملاحظاتك حول الطلب أو الملف المرفق..."
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs bg-white resize-y"
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-600 px-3 py-2 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 resize-y"
             />
           </div>
           <button
@@ -868,9 +868,9 @@ export default function ThreadAttachmentsPanel({
           aria-modal="true"
           aria-label={lightboxImage.name}
         >
-          <div className="bg-white rounded-2xl max-w-3xl w-full overflow-hidden shadow-2xl border border-slate-200">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200">
-              <span className="text-sm font-bold text-slate-900 truncate">{lightboxImage.name}</span>
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-3xl w-full overflow-hidden shadow-2xl border border-slate-300 dark:border-slate-600">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-300 dark:border-slate-600">
+              <span className="text-sm font-bold text-slate-900 dark:text-slate-50 truncate">{lightboxImage.name}</span>
               <div className="flex items-center gap-2">
                 <a
                   href={lightboxImage.downloadUrl}
@@ -885,14 +885,14 @@ export default function ThreadAttachmentsPanel({
                 <button
                   type="button"
                   onClick={() => setLightboxImage(null)}
-                  className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100"
+                  className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
                   aria-label="إغلاق معاينة الصورة"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
-            <div className="p-4 bg-slate-100 flex items-center justify-center max-h-[75vh] overflow-auto">
+            <div className="p-4 bg-slate-100 dark:bg-slate-800 flex items-center justify-center max-h-[75vh] overflow-auto">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={lightboxImage.url}

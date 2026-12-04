@@ -353,6 +353,13 @@ async function generateWithModelCascade(params: {
   if (fastModel && fastModel !== primaryModel) {
     attempts.push({ model: fastModel, thinking: false, isFastFallback: true });
   }
+  // Last-resort stable model so an unavailable/renamed preview model id never forces the offline engine.
+  const stableFallback =
+    (typeof process !== "undefined" && process.env?.UAS_GEMINI_FALLBACK_MODEL?.trim()) ||
+    "gemini-2.5-flash";
+  if (!attempts.some((a) => a.model === stableFallback)) {
+    attempts.push({ model: stableFallback, thinking: false, isFastFallback: true });
+  }
 
   const fallbackReasons: string[] = [];
   let lastErr: unknown = null;

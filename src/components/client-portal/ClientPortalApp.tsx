@@ -2624,6 +2624,8 @@ export function ClientPortalApp({
                           <label htmlFor={`${formUid}-f3`} className="block font-bold mb-1">رقم الجوال أو البريد الإلكتروني *</label>
                           <PhoneContactInput id={`${formUid}-f3`} name="phonecontactinput_field_3"
                             testId="portal-forgot-identifier"
+                            type="text"
+                            inputMode="text"
                             required
                             value={forgotIdentifier}
                             onChange={setForgotIdentifier}
