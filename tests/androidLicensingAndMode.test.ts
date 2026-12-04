@@ -325,3 +325,30 @@ describe("Android APK Licensing Activation, Mode Switching & Safe JSON Parsing",
     assert.equal(queue[0].endpoint, "/api/system/branding");
   });
 });
+
+describe("Hosted trading-ye APK defaults to Cloud mode on fresh install", () => {
+  it("defaults to cloud (not isolated local/offline) when WebView origin is trading-ye.online and nothing is stored", () => {
+    const g = globalThis as unknown as { window?: unknown };
+    const prev = g.window;
+    const mem = createFullMemoryStorage();
+    g.window = {
+      Capacitor: { isNativePlatform: () => true, getPlatform: () => "android" },
+      location: { protocol: "https:", hostname: "trading-ye.online", origin: "https://trading-ye.online" },
+      navigator: { userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/126.0 Mobile Safari/537.36" },
+      localStorage: mem,
+    };
+    try {
+      assert.equal(getStoredRuntimeMode(), "cloud");
+      assert.equal(isAndroidLocalIsolatedMode(), false);
+      setStoredRuntimeMode("local", "", mem);
+      assert.equal(getStoredRuntimeMode(), "local");
+    } finally {
+      if (prev === undefined) delete g.window;
+      else g.window = prev;
+    }
+  });
+
+  it("keeps explicit local default when storage is injected and nothing is stored", () => {
+    assert.equal(getStoredRuntimeMode(createFullMemoryStorage()), "local");
+  });
+});

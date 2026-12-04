@@ -30,6 +30,7 @@ import { isInstalledClientApp } from "@/lib/runtimePlatform";
 import {
   getApiBaseUrl,
   getStoredTenantSlug,
+  isAndroidLocalIsolatedMode,
   resetApiBaseUrl,
   setApiBaseUrl,
   setStoredSessionToken,
@@ -347,7 +348,12 @@ export function LoginView({
         (u.username || "").toLowerCase() === params.identifierInput.trim().toLowerCase()
     );
 
-    if (offlineMode || (typeof navigator !== "undefined" && !navigator.onLine)) {
+    const deviceOffline = typeof navigator !== "undefined" && !navigator.onLine;
+    // Only skip the server when the device is truly offline or the app is in isolated local mode.
+    // A stale `offlineMode` flag (e.g. bootstrap fell back to cache before sign-in) must not block
+    // a reachable Cloud/LAN server; the catch below still falls back to the cached account.
+    const localIsolated = offlineMode && (isAndroidLocalIsolatedMode() || !isInstalledClientApp());
+    if (deviceOffline || localIsolated) {
       if (!localMatch) {
         setErrorMsg(
           isAr
@@ -716,13 +722,18 @@ export function LoginView({
                         ? "عنوان خادم المكتب بالشبكة المحلية (LAN IP) أو دومين السحابة:"
                         : "Office LAN IP or Cloud URL:"}
                     </label>
-                    <div className="flex gap-1.5">
+                    <div className="flex flex-wrap gap-1.5">
                       <input id={`${formUid}-f1`} name="text_field_1"
                         type="text"
                         value={customServerUrl}
                         onChange={(e) => setCustomServerUrl(e.target.value)}
                         placeholder={defaultCloudUrl}
-                        className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-mono font-bold focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                        dir="ltr"
+                        inputMode="url"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        className="flex-1 basis-full sm:basis-0 min-w-0 text-left rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-mono font-bold focus:outline-none focus:ring-1 focus:ring-emerald-500"
                       />
                       <button
                         type="button"

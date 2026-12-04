@@ -446,6 +446,13 @@ export function getStoredRuntimeMode(
     const savedUrl = (s.getItem(SERVER_URL_STORAGE_KEY) || "").trim().toLowerCase();
     if (savedUrl.startsWith("https://")) return "cloud";
     if (savedUrl.startsWith("http://")) return "lan";
+    // Fresh install of the hosted trading-ye Capacitor APK: the WebView is loaded from the
+    // trading-ye cloud origin, so default to Cloud (server authentication) instead of the
+    // isolated local/offline store. An explicit stored mode (above) always wins.
+    if (!storage && typeof window !== "undefined") {
+      const w = window as unknown as BrowserEnvLike;
+      if (isNativeAndroid(w) && isTradingYeHostname(w.location?.hostname)) return "cloud";
+    }
   }
   return "local";
 }
