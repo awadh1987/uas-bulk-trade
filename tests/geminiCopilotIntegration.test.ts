@@ -428,12 +428,15 @@ test("Yemeni localization, rich greetings, spoken TTS formatting & /api/ai/speak
   const spoken = formatSpokenTextForGeminiTts("**تم ترحيل سند** RV-101 بمبلغ 5000 YER بنسبة 15%", { lang: "ar" });
   assert.equal(spoken.includes("**"), false);
   assert.ok(spoken.includes("ريال يمني"));
-  assert.ok(spoken.includes("15 في المية"));
+  assert.ok(spoken.includes("15 في المئة"));
 
   // /api/ai/speak returns clean 503 fallback JSON when GEMINI_API_KEY is missing
   const prevKey = process.env.GEMINI_API_KEY;
+  const prevDbUrl = process.env.DATABASE_URL;
   try {
     delete process.env.GEMINI_API_KEY;
+    // Deterministic, unreachable, non-production placeholder: the route short-circuits before any DB access.
+    process.env.DATABASE_URL = "postgresql://test:test@127.0.0.1:1/uas_unit_test_nodb?schema=public";
     const ttsMissing = await synthesizeGeminiSpeechAudio({ text: "مرحبا بكم", lang: "ar", geminiApiKey: "" });
     assert.equal(ttsMissing.ok, false);
 
@@ -449,5 +452,7 @@ test("Yemeni localization, rich greetings, spoken TTS formatting & /api/ai/speak
   } finally {
     if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
     else process.env.GEMINI_API_KEY = prevKey;
+    if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = prevDbUrl;
   }
 });

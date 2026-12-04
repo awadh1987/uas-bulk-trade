@@ -72,6 +72,10 @@ describe("Phase 6: Copilot Chat-Only Speech Sanitization, Continuous Audio & Yem
   });
 
   it("rejects speak requests containing only internal reasoning/prompts when speakReasoning=false", async () => {
+    const prevDbUrl = process.env.DATABASE_URL;
+    // Deterministic, unreachable, non-production placeholder: the route rejects before any DB access.
+    process.env.DATABASE_URL = "postgresql://test:test@127.0.0.1:1/uas_unit_test_nodb?schema=public";
+    try {
     const res = await speakPOST(
       new NextRequest("https://qat.world/api/ai/speak", {
         method: "POST",
@@ -86,6 +90,10 @@ describe("Phase 6: Copilot Chat-Only Speech Sanitization, Continuous Audio & Yem
     assert.equal(res.status, 400);
     const json = (await res.json()) as { reason?: string };
     assert.equal(json.reason, "EMPTY_SPOKEN_TEXT");
+    } finally {
+      if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = prevDbUrl;
+    }
   });
 
   it("generates everyday Yemeni dialect instructions with learned terms and smooth long chunks", () => {

@@ -385,7 +385,13 @@ test(
       },
     });
 
-    const projects = await prisma.project.findMany({ take: 1 });
+    // DB-backed branch runs only against an explicitly designated, non-production test database.
+    const testDbUrl = process.env.UAS_TEST_DATABASE_URL ?? "";
+    const dbSafe =
+      /^postgres(ql)?:\/\//.test(testDbUrl) &&
+      process.env.DATABASE_URL === testDbUrl &&
+      !/prod/i.test(testDbUrl);
+    const projects = dbSafe ? await prisma.project.findMany({ take: 1 }) : [];
     if (projects.length > 0) {
       const targetProj = projects[0];
       const staged = await runGeminiCopilotAgent("أرشف كشف القطفة المرفق", {
