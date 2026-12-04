@@ -25,6 +25,7 @@ import {
   Users,
 } from "lucide-react";
 import { DualLogoBadge } from "@/components/DualLogoBadge";
+import { SubscriptionSignup } from "@/components/SubscriptionSignup";
 import { ThemeSwitcherControl } from "@/components/ThemeSwitcherControl";
 import { buildTenantAccentVars } from "@/lib/themeEngine";
 import { getApiBaseUrl, resetStaleTenantStateOnApexWeb } from "@/lib/apiClient";
@@ -970,6 +971,8 @@ export function LandingPage({
             </div>
           </section>
         )}
+
+        {!isTenantBranded && !isInstalledApp && <SubscriptionSignup isAr={isAr} />}
 
         {/* Live Enterprise Track Record (Optional) */}
         {profile?.showPublicMetrics !== false && (

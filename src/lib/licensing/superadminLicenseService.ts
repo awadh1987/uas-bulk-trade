@@ -22,6 +22,13 @@ import {
   resolveWritableProjectRoot,
 } from "@/lib/licensing/verifier";
 import { defaultPrisma } from "@/lib/prisma";
+import {
+  isAdminPortalEnforced,
+  isAdminPortalRequestHeaders,
+  resolveEffectiveRequestHost,
+} from "@/lib/licensing/adminPortalHost";
+import { recordAdminPortalAccess } from "@/lib/licensing/adminPortalAudit";
+import { resolveTradingYePrivateKeyPath } from "@/lib/licensing/keyring";
 import { resolveDefaultCloudDomain } from "@/lib/serverConnection";
 import { isSqliteRuntime } from "@/lib/sqliteBootstrap";
 import {
@@ -138,6 +145,43 @@ function getRequestSubdomain(req: NextRequest): string | null {
 export async function requireSuperadminRootAuth(
   req: NextRequest
 ): Promise<{ ok: true; actor: SuperadminActor } | { ok: false; response: NextResponse }> {
+  const host = resolveEffectiveRequestHost(req.headers);
+  const method = req.method || "GET";
+  let pathname = "";
+  try {
+    pathname = new URL(req.url, "http://localhost").pathname;
+  } catch {
+    pathname = "";
+  }
+  const ip = (req.headers.get("x-forwarded-for") || "").split(",")[0]?.trim() || null;
+
+  const result = await authorizeSuperadminRoot(req);
+  if (result.ok) {
+    recordAdminPortalAccess({
+      outcome: "GRANTED",
+      method,
+      pathname,
+      host,
+      actorEmail: result.actor.email,
+      actorRole: result.actor.role,
+      ip,
+    });
+  } else {
+    recordAdminPortalAccess({
+      outcome: "DENIED",
+      method,
+      pathname,
+      host,
+      reason: `HTTP ${result.response.status}`,
+      ip,
+    });
+  }
+  return result;
+}
+
+async function authorizeSuperadminRoot(
+  req: NextRequest
+): Promise<{ ok: true; actor: SuperadminActor } | { ok: false; response: NextResponse }> {
   if (!isPlatformAdminSurfaceEnabled()) {
     return {
       ok: false,
@@ -148,6 +192,15 @@ export async function requireSuperadminRootAuth(
   }
 
   const domain = resolveDefaultCloudDomain();
+  const onAdminPortalHost = isAdminPortalRequestHeaders(req.headers);
+  if (isAdminPortalEnforced() && !onAdminPortalHost) {
+    return {
+      ok: false,
+      response: forbiddenError(
+        `⛔ لوحة المنصة متاحة فقط عبر adminportal.${domain} / Platform admin is only available via adminportal.${domain}`
+      ),
+    };
+  }
   const subdomain = getRequestSubdomain(req);
   if (subdomain) {
     return {
@@ -434,6 +487,17 @@ export function listSuperadminTenantLicenses(): SuperadminTenantLicenseRow[] {
   return rows;
 }
 
+/** Subprocess env: pins the isolated trading-ye signing key and strips any inline legacy PEM. */
+function buildIssuerEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  const tradingYePath = resolveTradingYePrivateKeyPath();
+  if (tradingYePath) {
+    env.TRADING_YE_LICENSE_PRIVATE_KEY_PATH = tradingYePath;
+    delete env.UAS_LICENSE_PRIVATE_KEY_PEM;
+  }
+  return env;
+}
+
 export class SuperadminValidationError extends Error {
   status: number;
   code: string;
@@ -682,7 +746,7 @@ export async function issueSuperadminTenantLicense(rawInput: Record<string, unkn
 
   await execFileAsync(process.execPath, args, {
     cwd: projectRoot,
-    env: { ...process.env },
+    env: buildIssuerEnv(),
     timeout: 120_000,
     maxBuffer: 4 * 1024 * 1024,
   });

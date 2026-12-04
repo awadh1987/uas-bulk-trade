@@ -867,6 +867,20 @@ function chownForProjectOwnerIfRoot(paths) {
 }
 
 function resolvePrivateKeyPemForIssuer() {
+  // Isolated trading-ye signing key (outside web dirs, mode 0600) takes precedence.
+  const tradingYePath = (process.env.TRADING_YE_LICENSE_PRIVATE_KEY_PATH || "").trim();
+  if (tradingYePath) {
+    const resolved = path.resolve(tradingYePath);
+    if (!fs.existsSync(resolved)) {
+      console.error("[Error] TRADING_YE_LICENSE_PRIVATE_KEY_PATH file does not exist.");
+      process.exit(1);
+    }
+    if (process.platform !== "win32" && (fs.statSync(resolved).mode & 0o077) !== 0) {
+      console.error("[Error] Signing key permissions must be 0600.");
+      process.exit(1);
+    }
+    return fs.readFileSync(resolved, "utf8");
+  }
   const inlineRaw = (process.env.UAS_LICENSE_PRIVATE_KEY_PEM || "").trim();
   if (inlineRaw) {
     const normalized = inlineRaw.replace(/\\n/g, "\n");

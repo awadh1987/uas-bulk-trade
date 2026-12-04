@@ -17,7 +17,7 @@ import {
   type SeatPlatform,
   type UasSignedLicense,
 } from "./licenseSchema";
-import { UAS_LICENSE_PUBLIC_KEY } from "./publicKey";
+import { UAS_LICENSE_PUBLIC_KEY, resolveVerificationKeys } from "./publicKey";
 import {
   checkProfileUpdateAgainstLock,
   PLACEHOLDER_NAME_AR,
@@ -196,11 +196,17 @@ export function verifyLicenseSignaturePure(
   publicKeyPem: string = UAS_LICENSE_PUBLIC_KEY
 ): boolean {
   try {
-    const spkiBytes = parseSpkiBytesFromPem(publicKeyPem);
     const sigBytes = base64ToBytes(license.signature);
     const canonical = canonicalizeLicensePayload(license);
     const dataBytes = new TextEncoder().encode(canonical);
-    return verifyEd25519SpkiPure(spkiBytes, dataBytes, sigBytes);
+    for (const pem of resolveVerificationKeys(publicKeyPem)) {
+      try {
+        if (verifyEd25519SpkiPure(parseSpkiBytesFromPem(pem), dataBytes, sigBytes)) return true;
+      } catch {
+        // try next keyring entry
+      }
+    }
+    return false;
   } catch {
     return false;
   }
@@ -209,6 +215,16 @@ export function verifyLicenseSignaturePure(
 export async function verifyLicenseSignatureWebCrypto(
   license: UasSignedLicense,
   publicKeyPem: string = UAS_LICENSE_PUBLIC_KEY
+): Promise<boolean> {
+  for (const pem of resolveVerificationKeys(publicKeyPem)) {
+    if (await verifyLicenseSignatureWebCryptoSingle(license, pem)) return true;
+  }
+  return false;
+}
+
+async function verifyLicenseSignatureWebCryptoSingle(
+  license: UasSignedLicense,
+  publicKeyPem: string
 ): Promise<boolean> {
   try {
     const spkiBytes = parseSpkiBytesFromPem(publicKeyPem);

@@ -10,9 +10,16 @@ import {
   resolveLicenseDataDirectory,
   resolveWritableProjectRoot,
 } from "@/lib/licensing/verifier";
+import {
+  isSigningKeyTrusted,
+  readTradingYePrivateKeyPem,
+  resolveTradingYePrivateKeyPath,
+} from "@/lib/licensing/keyring";
 import { resolveDefaultCloudDomain } from "@/lib/serverConnection";
 
 export function resolveLicensePrivateKeyPath(): string {
+  const tradingYePath = resolveTradingYePrivateKeyPath();
+  if (tradingYePath) return tradingYePath;
   const envPath = (process.env.UAS_LICENSE_PRIVATE_KEY_PATH || "").trim();
   if (envPath) return path.resolve(/*turbopackIgnore: true*/ envPath);
   const projectRoot = resolveWritableProjectRoot();
@@ -20,6 +27,10 @@ export function resolveLicensePrivateKeyPath(): string {
 }
 
 function resolveLicensePrivateKeyPem(): string | null {
+  // Isolated trading-ye signing key takes precedence over inline/legacy keys.
+  const tradingYePem = readTradingYePrivateKeyPem();
+  if (tradingYePem) return tradingYePem;
+
   const inlineRaw = (process.env.UAS_LICENSE_PRIVATE_KEY_PEM || "").trim();
   if (inlineRaw) {
     const normalized = inlineRaw.replace(/\\n/g, "\n");
@@ -58,6 +69,9 @@ export function signLicensePayload(payload: UasLicensePayload): UasSignedLicense
     throw new Error(
       `Ed25519 private signing key not found (checked UAS_LICENSE_PRIVATE_KEY_PEM and ${resolveLicensePrivateKeyPath()})`
     );
+  }
+  if (!isSigningKeyTrusted(privateKeyPem)) {
+    throw new Error("Signing key is not present in the trusted public keyring");
   }
   const privateKey = crypto.createPrivateKey(privateKeyPem);
   const canonical = canonicalizeLicensePayload(payload);

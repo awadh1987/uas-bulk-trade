@@ -44,6 +44,7 @@ export function decodeLicenseInput(rawInput: string): UasSignedLicense | null {
   return null;
 }
 import { UAS_LICENSE_PUBLIC_KEY } from "./publicKey";
+import { getServerVerificationKeys } from "./keyring";
 import { getMachineHwid, matchHwidOrRequestCode } from "./hwid";
 
 export interface LicenseVerificationResult {
@@ -65,8 +66,14 @@ export function verifyLicenseSignature(
     const signatureBuffer = Buffer.from(license.signature, "base64");
     const dataBuffer = Buffer.from(canonical, "utf8");
 
-    const publicKeyObj = crypto.createPublicKey(publicKeyPem);
-    return crypto.verify(null, dataBuffer, publicKeyObj, signatureBuffer);
+    for (const pem of getServerVerificationKeys(publicKeyPem)) {
+      try {
+        if (crypto.verify(null, dataBuffer, crypto.createPublicKey(pem), signatureBuffer)) return true;
+      } catch {
+        // try next keyring entry
+      }
+    }
+    return false;
   } catch {
     return false;
   }

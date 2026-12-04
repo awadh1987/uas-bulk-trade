@@ -1,3 +1,7 @@
+import {
+  isAdminPortalPathAllowed,
+  isAdminPortalRequestHeaders,
+} from "@/lib/licensing/adminPortalHost";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -111,6 +115,21 @@ export function proxy(request: NextRequest) {
   }
 
   const isApiRoute = pathname.startsWith("/api/");
+
+  // Isolated platform admin portal host: only admin/auth surfaces are served; tenant workspaces,
+  // client portals and public tenant APIs are not reachable from this hostname.
+  if (isAdminPortalRequestHeaders(request.headers)) {
+    if (pathname === "/") {
+      return NextResponse.redirect(new URL("/control-panel", request.url));
+    }
+    if (!isAdminPortalPathAllowed(pathname)) {
+      return new NextResponse(JSON.stringify({ error: "Not found" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+      });
+    }
+  }
+
   const corsHeaders = isApiRoute ? buildCorsHeaders(request.headers.get("origin")) : {};
   const forwardedHost = request.headers.get("x-forwarded-host");
   const hostHeader = request.headers.get("host");
@@ -185,6 +204,8 @@ export const config = {
     "/favicon.ico",
     "/apple-touch-icon.png",
     "/api/:path*",
+    "/control-panel",
+    "/superadmin/:path*",
     "/",
     "/portal",
     "/portal/:path*",

@@ -32,6 +32,7 @@ export const RESERVED_TENANT_SLUGS = new Set<string>([
   "system",
   "platform",
   "superadmin",
+  "adminportal",
   "qat",
   "uas",
   "default",
@@ -362,6 +363,11 @@ export function extractSubdomainSlugFromHost(
 
   // Only single-label subdomains (<slug>.trading-ye.online or <slug>.qat.world)
   if (candidate.includes(".")) {
+    return null;
+  }
+
+  // The isolated platform admin portal host is never a tenant workspace.
+  if (candidate === "adminportal") {
     return null;
   }
 
