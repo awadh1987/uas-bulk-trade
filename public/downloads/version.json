@@ -5,10 +5,10 @@
   "domain": "trading-ye.online",
   "fileName": "UAS-Mobile-Release-trading-ye.apk",
   "downloadUrl": "/downloads/UAS-Mobile-Release-trading-ye.apk",
-  "sizeBytes": 5837139,
-  "sizeFormatted": "5.57 MB",
-  "sha256": "ed8ab048e8f0796b8dbdb41371c57d197510f83d42a5d0b7865fce6af2313e81",
-  "updatedAt": "2026-12-03T22:14:52.072Z",
+  "sizeBytes": 5824091,
+  "sizeFormatted": "5.55 MB",
+  "sha256": "40a95e99486876dd6a08bcd7df022ea85378b04f66387d362f7beef385372fd7",
+  "updatedAt": "2026-12-04T13:51:22.592Z",
   "packages": {
     "android": {
       "fileName": "UAS-Mobile-Release-trading-ye.apk",
@@ -19,9 +19,9 @@
       "appName": "UAS Trading-YE",
       "defaultServerUrl": "https://trading-ye.online",
       "version": "1.0.0",
-      "sizeBytes": 5837139,
-      "sizeFormatted": "5.57 MB",
-      "sha256": "ed8ab048e8f0796b8dbdb41371c57d197510f83d42a5d0b7865fce6af2313e81"
+      "sizeBytes": 5824091,
+      "sizeFormatted": "5.55 MB",
+      "sha256": "40a95e99486876dd6a08bcd7df022ea85378b04f66387d362f7beef385372fd7"
     },
     "windows": {
       "fileName": "UAS-Setup-Win64.exe",
@@ -32,9 +32,9 @@
       "productName": "UAS Trading-YE",
       "defaultServerUrl": "https://trading-ye.online",
       "version": "1.0.0",
-      "sizeBytes": 6096012,
-      "sizeFormatted": "5.81 MB",
-      "sha256": "b61e569495a08be27244f1c8841e942bf9db270022f280e2e514ce96b053b804"
+      "sizeBytes": 6118365,
+      "sizeFormatted": "5.83 MB",
+      "sha256": "03b09aa429122a73eee45286146ba0e1736aaaed26161c7584b65ba0fec4bf40"
     }
   }
 }
