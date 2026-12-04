@@ -1,15 +1,13 @@
 "use client";
 
-import React, { useId, useState } from "react";
+import React, { useId, useRef, useState } from "react";
 import {
   Building2,
-  Camera,
   CheckCircle2,
   Clock,
   Copy,
   CreditCard,
   Eye,
-  FileText,
   Landmark,
   Plus,
   RefreshCw,
@@ -21,6 +19,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { UasDateInput } from "@/components/UasDateInput";
+import { PaymentAttachmentField } from "@/components/payments/PaymentAttachmentField";
+import { applySuggestionsToForm, type PaymentFieldSuggestions } from "@/lib/attachments/paymentAttachment";
 import { formatMoney } from "@/lib/uiFormatters";
 
 export interface ClientPaymentChannelView {
@@ -578,26 +578,57 @@ export function SubmitPaymentModal({
   const [receiptFileName, setReceiptFileName] = useState<string>(resubmitTarget?.receiptFileName || "");
   const [submitting, setSubmitting] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+  // Fields the user typed themselves: OCR suggestions never overwrite these.
+  const editedFields = useRef<Set<string>>(new Set());
 
   if (!open) return null;
 
   const selectedChannel = channels.find((c) => c.id === channelId) || channels[0] || null;
 
-  function handleFilePicked(file: File | null) {
-    setErrMsg(null);
-    if (!file) return;
-    if (file.size > 10 * 1024 * 1024) {
-      setErrMsg("حجم ملف الإيصال يجب ألا يتجاوز 10 ميجابايت");
-      return;
+  function readAsDataUrl(file: File): Promise<string> {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+      reader.onerror = () => resolve("");
+      reader.readAsDataURL(file);
+    });
+  }
+
+  /** Keeps the receipt for submission and asks the server for advisory OCR suggestions. */
+  async function processReceipt(file: File) {
+    const dataUrl = await readAsDataUrl(file);
+    if (dataUrl) {
+      setReceiptDataUrl(dataUrl);
+      setReceiptFileName(file.name || "receipt.jpg");
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const res = typeof reader.result === "string" ? reader.result : "";
-      if (!res) return;
-      setReceiptDataUrl(res);
-      setReceiptFileName(file.name || "receipt.png");
-    };
-    reader.readAsDataURL(file);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const res = await fetch(apiUrl("/api/client-portal/payments/ocr"), {
+        method: "POST",
+        credentials: "include",
+        headers: resolveHeaders(),
+        body: form,
+      });
+      if (!res.ok) return {};
+      const data = (await res.json()) as { ocr?: { text?: string; fields?: PaymentFieldSuggestions } };
+      return { text: data.ocr?.text, fields: data.ocr?.fields };
+    } catch {
+      return {};
+    }
+  }
+
+  function applyOcrSuggestions(fields: PaymentFieldSuggestions) {
+    const { values } = applySuggestionsToForm(
+      { amount, transferReference, transferDate, clientNotes },
+      editedFields.current,
+      { ...fields, ...(fields.sender ? { sender: `المحوّل: ${fields.sender}` } : {}) },
+      { amount: "amount", reference: "transferReference", date: "transferDate", sender: "clientNotes" }
+    );
+    setAmount(values.amount);
+    setTransferReference(values.transferReference);
+    setTransferDate(values.transferDate);
+    setClientNotes(values.clientNotes);
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -742,7 +773,10 @@ export function SubmitPaymentModal({
                 required
                 data-testid="portal-payment-amount-input"
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
+                onChange={(e) => {
+                  editedFields.current.add("amount");
+                  setAmount(e.target.value);
+                }}
                 placeholder="مثال: 50000"
                 className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 font-mono font-bold"
               />
@@ -755,7 +789,10 @@ export function SubmitPaymentModal({
                 dir="ltr"
                 data-testid="portal-payment-ref-input"
                 value={transferReference}
-                onChange={(e) => setTransferReference(e.target.value)}
+                onChange={(e) => {
+                  editedFields.current.add("transferReference");
+                  setTransferReference(e.target.value);
+                }}
                 placeholder="JWL-998877"
                 className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-right font-mono font-bold"
               />
@@ -765,7 +802,10 @@ export function SubmitPaymentModal({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor={`${formUid}-f4`} className="block font-bold mb-1">تاريخ التحويل (يوم / شهر / سنة)</label>
-              <UasDateInput id={`${formUid}-f4`} name="uasdateinput_field_4" value={transferDate} onChange={setTransferDate} />
+              <UasDateInput id={`${formUid}-f4`} name="uasdateinput_field_4" value={transferDate} onChange={(v) => {
+                editedFields.current.add("transferDate");
+                setTransferDate(v);
+              }} />
             </div>
             <div>
               <label htmlFor={`${formUid}-f5`} className="block font-bold mb-1">وقت التحويل (HH:mm)</label>
@@ -812,47 +852,29 @@ export function SubmitPaymentModal({
             </div>
           )}
 
-          <div>
-            <label htmlFor={`${formUid}-f6`} className="block font-bold mb-1">
-              صورة / ملف الإيصال (JPG, PNG, WEBP, PDF حتى 10MB) {!resubmitTarget ? "*" : "(اختياري عند التعديل)"}
-            </label>
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="px-3 py-2 rounded-xl border border-emerald-500 text-emerald-700 dark:text-emerald-300 font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-emerald-50 dark:hover:bg-emerald-950/40">
-                <Upload className="w-3.5 h-3.5" />
-                <span>اختيار ملف / معرض الصور</span>
-                <input id={`${formUid}-f10`} name="file_field_10"
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,application/pdf"
-                  className="hidden"
-                  onChange={(e) => handleFilePicked(e.target.files?.[0] || null)}
-                />
-              </label>
-              <label className="px-3 py-2 rounded-xl border border-indigo-400 text-indigo-700 dark:text-indigo-300 font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-indigo-50 dark:hover:bg-indigo-950/40">
-                <Camera className="w-3.5 h-3.5" />
-                <span>تصوير الإيصال</span>
-                <input id={`${formUid}-f11`} name="file_field_11"
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  className="hidden"
-                  onChange={(e) => handleFilePicked(e.target.files?.[0] || null)}
-                />
-              </label>
-              {receiptFileName && (
-                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-                  <FileText className="w-3.5 h-3.5" />
-                  <span>{receiptFileName}</span>
-                </span>
-              )}
-            </div>
-          </div>
+          <PaymentAttachmentField
+            isAr
+            idPrefix={`${formUid}-receipt`}
+            required={!resubmitTarget}
+            process={processReceipt}
+            onSuggestions={applyOcrSuggestions}
+            onChange={(v) => {
+              if (!v) {
+                setReceiptDataUrl("");
+                setReceiptFileName(resubmitTarget?.receiptFileName || "");
+              }
+            }}
+          />
 
           <div>
             <label htmlFor={`${formUid}-f6`} className="block font-bold mb-1">ملاحظات العميل (اختياري)</label>
             <input id={`${formUid}-f6`} name="text_field_6"
               type="text"
               value={clientNotes}
-              onChange={(e) => setClientNotes(e.target.value)}
+              onChange={(e) => {
+                editedFields.current.add("clientNotes");
+                setClientNotes(e.target.value);
+              }}
               placeholder="مثال: سداد جزئي أو دفعة لحساب فاتورة محددة..."
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2"
             />

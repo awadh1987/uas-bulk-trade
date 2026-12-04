@@ -60,8 +60,14 @@ export interface SubscriptionOrder {
   contactEmail: string;
   contactPhone: string;
   adminEmail: string;
+  /** Owner / tenant-admin display name. */
+  adminName?: string;
+  /** AES-256-GCM encrypted customer-chosen password; cleared once the license is issued. */
+  adminPasswordEnc?: string;
   checkoutUrl?: string;
   proof?: { reference: string; payerName: string; note: string; submittedAt: string };
+  /** Payment proof files (PDF / images) uploaded for admin review. */
+  attachments?: Array<{ id: string; fileName: string; mime: string; size: number; createdAt: string }>;
   processedEventIds: string[];
   paidAt?: string;
   paidSource?: "GATEWAY" | "MANUAL_VERIFIED" | "ADMIN_OVERRIDE";
@@ -199,6 +205,28 @@ function billingSecret(): string {
   return generated;
 }
 
+function pwKey(): Buffer {
+  return crypto.createHash("sha256").update(`pw:${billingSecret()}`).digest();
+}
+
+export function encryptOrderSecret(plain: string): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", pwKey(), iv);
+  const ct = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
+  return [iv, cipher.getAuthTag(), ct].map((b) => b.toString("base64")).join(".");
+}
+
+export function decryptOrderSecret(enc: string): string | null {
+  try {
+    const [iv, tag, ct] = enc.split(".").map((p) => Buffer.from(p, "base64"));
+    const decipher = crypto.createDecipheriv("aes-256-gcm", pwKey(), iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(ct), decipher.final()]).toString("utf8");
+  } catch {
+    return null;
+  }
+}
+
 export function computeOrderAccessToken(orderId: string): string {
   return crypto.createHmac("sha256", billingSecret()).update(`order:${orderId}`).digest("hex");
 }
@@ -225,6 +253,9 @@ export interface CreateOrderInput {
   contactEmail: string;
   contactPhone?: string;
   adminEmail?: string;
+  adminName?: string;
+  /** Optional customer-chosen initial password (8-64 chars). Omit to auto-generate. */
+  adminPassword?: string;
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -246,6 +277,7 @@ export function toPublicOrder(order: SubscriptionOrder) {
     slug: order.slug,
     checkoutUrl: order.checkoutUrl,
     proofSubmitted: Boolean(order.proof),
+    attachmentCount: order.attachments?.length ?? 0,
     receiptNo: order.receiptNo,
     paidAt: order.paidAt,
     licenseId: order.licenseId,
@@ -284,6 +316,11 @@ export async function createSubscriptionOrder(
   if (!EMAIL_RE.test(contactEmail)) throw new SubscriptionError("Invalid contact email", "INVALID_EMAIL");
   const adminEmail = cleanText(input.adminEmail || contactEmail, 160).toLowerCase();
   if (!EMAIL_RE.test(adminEmail)) throw new SubscriptionError("Invalid admin email", "INVALID_EMAIL");
+
+  const rawPassword = typeof input.adminPassword === "string" ? input.adminPassword : "";
+  if (rawPassword && (rawPassword.length < 8 || rawPassword.length > 64)) {
+    throw new SubscriptionError("Password must be 8-64 characters", "INVALID_PASSWORD");
+  }
 
   const deps = await getDeps();
 
@@ -342,6 +379,8 @@ export async function createSubscriptionOrder(
       contactEmail,
       contactPhone: cleanText(input.contactPhone, 40),
       adminEmail,
+      adminName: cleanText(input.adminName, 100) || undefined,
+      ...(rawPassword ? { adminPasswordEnc: encryptOrderSecret(rawPassword) } : {}),
       checkoutUrl: init?.checkoutUrl,
       processedEventIds: [],
       createdAt: now,
@@ -449,7 +488,9 @@ export async function confirmPaymentAndIssueLicense(
         maxBranches: paid.override?.branches ?? plan.branches,
         adminEmail: paid.adminEmail,
         adminUsername: "admin",
-        adminPassword: randomAdminPassword(),
+        adminName: paid.adminName,
+        adminPassword:
+          (paid.adminPasswordEnc && decryptOrderSecret(paid.adminPasswordEnc)) || randomAdminPassword(),
         provisionTenant: true,
       });
       const done = await updateOrder(orderId, (o) => {
@@ -457,6 +498,7 @@ export async function confirmPaymentAndIssueLicense(
         o.licenseId = issued.licenseId;
         o.licenseIssuedAt = new Date().toISOString();
         o.lastError = undefined;
+        o.adminPasswordEnc = undefined;
       });
       onIssued?.(done);
       return done;
@@ -552,4 +594,28 @@ export async function decideManualPayment(
     throw new SubscriptionError("No transfer proof submitted", "NO_PROOF", 409);
   }
   return confirmPaymentAndIssueLicense(orderId, "MANUAL_VERIFIED");
+}
+
+/** Records an uploaded proof file on a manual-transfer order that is still awaiting payment/review. */
+export async function addOrderAttachment(
+  orderId: string,
+  meta: { id: string; fileName: string; mime: string; size: number; createdAt: string }
+): Promise<SubscriptionOrder> {
+  return withStoreLock(() => {
+    const orders = readOrders();
+    const order = orders.find((o) => o.id === orderId);
+    if (!order) throw new SubscriptionError("Order not found", "ORDER_NOT_FOUND", 404);
+    if (getPaymentEngine(order.method)?.kind !== "manual") {
+      throw new SubscriptionError("Attachments are only accepted for manual transfers", "NOT_MANUAL");
+    }
+    if (order.status !== "PENDING_PAYMENT" && order.status !== "PENDING_VERIFICATION") {
+      throw new SubscriptionError("Order no longer accepts attachments", "ORDER_CLOSED", 409);
+    }
+    const list = order.attachments || [];
+    if (!list.some((a) => a.id === meta.id)) list.push(meta);
+    order.attachments = list;
+    order.updatedAt = new Date().toISOString();
+    writeOrders(orders);
+    return order;
+  });
 }

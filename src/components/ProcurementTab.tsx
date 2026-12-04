@@ -4,7 +4,9 @@ import { CostCenterSelector } from "@/components/CostCenterSelector";
 import { SaveDraftButton } from "@/components/SaveDraftButton";
 import { PhoneContactInput } from "@/components/PhoneContactInput";
 
-import React, { useId, useCallback, useEffect, useState } from "react";
+import React, { useId, useCallback, useEffect, useRef, useState } from "react";
+import { PaymentAttachmentField } from "@/components/payments/PaymentAttachmentField";
+import { applySuggestionsToForm, type PaymentFieldSuggestions } from "@/lib/attachments/paymentAttachment";
 import {
   Archive,
   CheckCircle2,
@@ -276,6 +278,8 @@ export function ProcurementTab({
   const [payAmount, setPayAmount] = useState("");
   const [payRef, setPayRef] = useState("");
   const [payNotes, setPayNotes] = useState("");
+  const [payAttachmentIds, setPayAttachmentIds] = useState<string[]>([]);
+  const payEditedFields = useRef<Set<string>>(new Set());
 
   const actorPayload = {
     userId: currentUser.id,
@@ -658,6 +662,36 @@ export function ProcurementTab({
     await Promise.all([loadAll(), onRefreshState()]);
   }
 
+  async function processPaymentProof(file: File) {
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("scope", "PAYMENT_VOUCHER");
+      const res = await fetch("/api/payments/attachments", { method: "POST", body: form });
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        attachment?: { id: string };
+        ocr?: { text?: string; fields?: PaymentFieldSuggestions };
+      };
+      return { attachmentId: data.attachment?.id, text: data.ocr?.text, fields: data.ocr?.fields };
+    } catch {
+      return null;
+    }
+  }
+
+  function applyPaymentOcr(fields: PaymentFieldSuggestions) {
+    const { values } = applySuggestionsToForm(
+      { amount: payAmount, reference: payRef, date: payDate, notes: payNotes },
+      payEditedFields.current,
+      { ...fields, ...(fields.sender ? { sender: `المحوّل: ${fields.sender}` } : {}) },
+      { amount: "amount", reference: "reference", date: "date", sender: "notes" }
+    );
+    setPayAmount(values.amount);
+    setPayRef(values.reference);
+    setPayDate(values.date);
+    setPayNotes(values.notes);
+  }
+
   async function handleCreatePayment(e: React.FormEvent) {
     e.preventDefault();
     const amt = Number(payAmount) || 0;
@@ -714,11 +748,21 @@ export function ProcurementTab({
             }
       ),
     });
-    const data = (await res.json()) as { error?: string };
+    const data = (await res.json()) as { error?: string; payment?: { id?: string } };
     if (!res.ok) {
       onToast(data.error || (isEdit ? "تعذر تعديل سند الصرف" : "تعذر إصدار سند الصرف"));
       return;
     }
+    const savedPaymentId = isEdit ? editingPaymentId : data.payment?.id;
+    if (savedPaymentId && payAttachmentIds.length > 0) {
+      await fetch("/api/payments/attachments", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope: "PAYMENT_VOUCHER", ownerId: savedPaymentId, ids: payAttachmentIds, actor: actorPayload }),
+      }).catch(() => null);
+    }
+    setPayAttachmentIds([]);
+    payEditedFields.current = new Set();
     setEditingPaymentId(null);
     setPayAmount("");
     setPayRef("");
@@ -1987,7 +2031,10 @@ export function ProcurementTab({
             </label>
             <UasDateInput id={`${formUid}-f16`} name="uasdateinput_field_16"
               value={payDate}
-              onChange={setPayDate}
+              onChange={(v) => {
+                payEditedFields.current.add("date");
+                setPayDate(v);
+              }}
               disabled={Boolean(editingPaymentId) && !canEditDate}
               allowClear={false}
             />
@@ -2103,16 +2150,32 @@ export function ProcurementTab({
             <input id={`${formUid}-f22`} name="number_field_22"
               type="number"
               value={payAmount}
-              onChange={(e) => setPayAmount(e.target.value)}
+              onChange={(e) => {
+                payEditedFields.current.add("amount");
+                setPayAmount(e.target.value);
+              }}
               required
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2 tabular-nums"
             />
           </div>
           <input id={`${formUid}-f28`} name="input_field_28" aria-label="رقم الحوالة / المرجع البنكي"
             value={payRef}
-            onChange={(e) => setPayRef(e.target.value)}
+            onChange={(e) => {
+              payEditedFields.current.add("reference");
+              setPayRef(e.target.value);
+            }}
             placeholder="رقم الحوالة / المرجع البنكي"
             className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
+          />
+          <PaymentAttachmentField
+            isAr
+            idPrefix={`${formUid}-payproof`}
+            process={processPaymentProof}
+            onSuggestions={applyPaymentOcr}
+            onChange={(v) => {
+              if (!v) setPayAttachmentIds([]);
+              else if (v.attachmentId) setPayAttachmentIds((prev) => Array.from(new Set([...prev, v.attachmentId as string])));
+            }}
           />
           <CostCenterSelector id={`${formUid}-f29`} name="costcenterselector_field_29" value={payCostCenterId} onChange={setPayCostCenterId} />
           <SaveDraftButton
@@ -2128,7 +2191,10 @@ export function ProcurementTab({
           />
           <input id={`${formUid}-f30`} name="input_field_30" aria-label="البيان"
             value={payNotes}
-            onChange={(e) => setPayNotes(e.target.value)}
+            onChange={(e) => {
+              payEditedFields.current.add("notes");
+              setPayNotes(e.target.value);
+            }}
             placeholder="البيان..."
             className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
           />

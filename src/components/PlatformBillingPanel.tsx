@@ -43,6 +43,7 @@ interface OrderRow {
   companyName: string;
   slug: string;
   proof?: { reference: string; payerName: string };
+  attachments?: Array<{ id: string; fileName: string; mime: string; size: number }>;
   override?: { reason: string; actorEmail: string };
   licenseId?: string;
   lastError?: string;
@@ -384,7 +385,13 @@ export function PlatformBillingPanel({ isAr }: { isAr: boolean }) {
                   <td className="p-2"><bdi dir="ltr" className="font-mono">{o.id}</bdi></td>
                   <td className="p-2">{o.companyName} <bdi dir="ltr" className="text-slate-400">({o.slug})</bdi></td>
                   <td className="p-2 tabular-nums"><bdi dir="ltr">{o.amount} {o.currency}</bdi></td>
-                  <td className="p-2">{o.method}{o.override ? ` — ${o.override.reason}` : o.proof ? ` — ${o.proof.reference}` : ""}</td>
+                  <td className="p-2">{o.method}{o.override ? ` — ${o.override.reason}` : o.proof ? ` — ${o.proof.reference}` : ""}
+                    {o.attachments?.map((a) => (
+                      <a key={a.id} href={`/api/control-panel/payments/${o.id}/attachments/${a.id}`} target="_blank" rel="noopener noreferrer" aria-label={`${isAr ? "عرض المرفق" : "View attachment"} ${a.fileName}`} className="ms-2 underline font-bold">
+                        <bdi dir="ltr">{a.fileName}</bdi>
+                      </a>
+                    ))}
+                  </td>
                   <td className="p-2 font-bold">{o.status}</td>
                   <td className="p-2">
                     {o.status === "PENDING_VERIFICATION" && (

@@ -737,6 +737,9 @@ export async function issueSuperadminTenantLicense(rawInput: Record<string, unkn
     if (typeof rawInput.adminUsername === "string" && rawInput.adminUsername.trim()) {
       args.push("--admin-username", rawInput.adminUsername.trim());
     }
+    if (typeof rawInput.adminName === "string" && rawInput.adminName.trim()) {
+      args.push("--admin-name", rawInput.adminName.trim().replace(/\s+/g, " ").slice(0, 100));
+    }
     if (typeof rawInput.adminPassword === "string" && rawInput.adminPassword.length >= 6) {
       args.push("--admin-password", rawInput.adminPassword);
     }

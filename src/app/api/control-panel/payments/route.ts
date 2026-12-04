@@ -29,6 +29,7 @@ export async function GET(req: NextRequest) {
       contactEmail: o.contactEmail,
       contactPhone: o.contactPhone,
       proof: o.proof,
+      attachments: o.attachments,
       receiptNo: o.receiptNo,
       licenseId: o.licenseId,
       lastError: o.lastError,

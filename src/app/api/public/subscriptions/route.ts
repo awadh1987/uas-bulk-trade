@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { corsOptionsResponse } from "@/lib/apiHelpers";
 import { listPaymentMethods } from "@/lib/billing/paymentEngines";
 import { billingError, billingJson, clientIp, rateLimited } from "@/lib/billing/routeSupport";
-import { createSubscriptionOrder, toPublicOrder } from "@/lib/billing/subscriptionService";
+import { createSubscriptionOrder, submitTransferProof, toPublicOrder } from "@/lib/billing/subscriptionService";
 import { getPricingConfig } from "@/lib/billing/pricingStore";
 
 export const dynamic = "force-dynamic";
@@ -44,7 +44,18 @@ export async function POST(req: NextRequest) {
       contactEmail: str(body.contactEmail),
       contactPhone: str(body.contactPhone),
       adminEmail: str(body.adminEmail),
+      adminName: str(body.adminName),
+      adminPassword: str(body.adminPassword),
     });
+    let current = result.order;
+    const transferReference = str(body.transferReference).trim();
+    if (result.created && transferReference && current.method !== "CARD_GATEWAY") {
+      // A rejected duplicate reference must not discard the freshly created order.
+      current = await submitTransferProof(current.id, {
+        reference: transferReference,
+        payerName: str(body.adminName),
+      }).catch(() => current);
+    }
     const { getPaymentEngine } = await import("@/lib/billing/paymentEngines");
     const engine = getPaymentEngine(result.order.method);
     const init = engine?.init({
@@ -56,7 +67,7 @@ export async function POST(req: NextRequest) {
       {
         success: true,
         created: result.created,
-        order: toPublicOrder(result.order),
+        order: toPublicOrder(current),
         accessToken: result.accessToken,
         instructionsAr: init?.instructionsAr,
         instructionsEn: init?.instructionsEn,

@@ -1,33 +1,35 @@
 "use client";
 
-import React, { useCallback, useEffect, useId, useState } from "react";
-import { CheckCircle2, Copy, CreditCard, Download, Landmark, Loader2, Wallet } from "lucide-react";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { CheckCircle2, CreditCard, Download, Landmark, Loader2, Wallet } from "lucide-react";
 import { getApiBaseUrl } from "@/lib/apiClient";
+import { generateTenantSlug } from "@/lib/tenant/tenantSlug";
+import { PaymentAttachmentField } from "@/components/payments/PaymentAttachmentField";
+import { applySuggestionsToForm, type PaymentFieldSuggestions } from "@/lib/attachments/paymentAttachment";
+import {
+  Bdi,
+  CopyButton,
+  CURRENCIES,
+  CURRENCY_LABEL,
+  formatMoney,
+  type CurrencyCode,
+} from "@/components/landing/landingUi";
 
 type PlanId = "starter" | "pro" | "enterprise";
 type MethodId = "CARD_GATEWAY" | "BANK_TRANSFER" | "WALLET_TRANSFER";
-type CurrencyCode = "YER" | "USD" | "SAR";
-const CURRENCIES: CurrencyCode[] = ["YER", "USD", "SAR"];
-const CURRENCY_LABEL: Record<CurrencyCode, { ar: string; en: string }> = {
-  YER: { ar: "ريال يمني", en: "Yemeni rial" },
-  USD: { ar: "دولار أمريكي", en: "US dollar" },
-  SAR: { ar: "ريال سعودي", en: "Saudi riyal" },
-};
-
-function formatMoney(amount: number, currency: CurrencyCode): string {
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: currency === "YER" ? 0 : 2,
-    maximumFractionDigits: currency === "YER" ? 0 : 2,
-  }).format(amount);
-}
 
 interface PlanInfo {
   id: PlanId;
   nameAr: string;
   nameEn: string;
   prices: Record<CurrencyCode, number>;
+  validityDays: number;
   users: number;
   branches: number;
+}
+interface AccountInfo {
+  label: string;
+  details: string;
 }
 interface MethodInfo {
   id: MethodId;
@@ -36,7 +38,7 @@ interface MethodInfo {
   labelEn: string;
   available: boolean;
   currencies: CurrencyCode[];
-  accounts?: { label: string; details: string }[];
+  accounts?: AccountInfo[];
 }
 interface OrderView {
   id: string;
@@ -51,6 +53,23 @@ interface OrderView {
 }
 
 const ORDER_STORAGE_KEY = "trading-ye:subscription-order";
+const ROOT_DOMAIN = "trading-ye.online";
+
+/** Commercial wholesale / partial-quantity trading feature bullets per tier. */
+const TIER_FEATURES: Record<PlanId, { ar: string[]; en: string[] }> = {
+  starter: {
+    ar: ["مبيعات الجملة والكميات الجزئية بوحدات متعددة", "مخزون ومشتريات وفواتير بثلاث عملات", "كشوف حساب العملاء والموردين"],
+    en: ["Wholesale & partial-quantity sales with multi-unit stock", "Inventory, purchasing & invoicing in three currencies", "Customer & supplier statements"],
+  },
+  pro: {
+    ar: ["كل مزايا الأساسية", "بوابة العملاء وطلبات التوريد", "اعتمادات وتقارير مالية وتحليلية", "تطبيقا ويندوز وأندرويد"],
+    en: ["Everything in Starter", "Client portal & goods requests", "Approvals, financial & analytical reports", "Windows & Android apps"],
+  },
+  enterprise: {
+    ar: ["كل مزايا الاحترافية", "تعدد الفروع والمستودعات", "رقابة وصلاحيات متقدمة وسجل تدقيق", "دعم ذو أولوية"],
+    en: ["Everything in Professional", "Multi-branch & multi-warehouse", "Advanced controls & audit trail", "Priority support"],
+  },
+};
 
 function newIdempotencyKey(): string {
   const bytes = new Uint8Array(16);
@@ -68,13 +87,17 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
   const uid = useId();
   const [plans, setPlans] = useState<PlanInfo[]>([]);
   const [methods, setMethods] = useState<MethodInfo[]>([]);
-  const [plan, setPlan] = useState<PlanId>("starter");
+  const [plan, setPlan] = useState<PlanId>("pro");
   const [method, setMethod] = useState<MethodId>("BANK_TRANSFER");
   const [currency, setCurrency] = useState<CurrencyCode>("USD");
   const [companyName, setCompanyName] = useState("");
   const [preferredSlug, setPreferredSlug] = useState("");
-  const [contactEmail, setContactEmail] = useState("");
+  const [adminName, setAdminName] = useState("");
   const [contactPhone, setContactPhone] = useState("");
+  const [contactEmail, setContactEmail] = useState("");
+  const [passwordMode, setPasswordMode] = useState<"auto" | "custom">("auto");
+  const [adminPassword, setAdminPassword] = useState("");
+  const [transferReference, setTransferReference] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [order, setOrder] = useState<OrderView | null>(null);
@@ -84,9 +107,36 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
   const [proofRef, setProofRef] = useState("");
   const [proofPayer, setProofPayer] = useState("");
   const [uaskey, setUaskey] = useState("");
-  const [copied, setCopied] = useState(false);
+  const proofEdited = useRef<Set<string>>(new Set());
 
   const api = useCallback((p: string) => `${getApiBaseUrl()}${p}`, []);
+
+  const slugPreview = useMemo(() => {
+    const preferred = preferredSlug.trim();
+    if (preferred) return preferred;
+    if (companyName.trim().length < 2) return "your-company";
+    try {
+      return generateTenantSlug(companyName, { rootDomain: ROOT_DOMAIN }).slug;
+    } catch {
+      return "your-company";
+    }
+  }, [preferredSlug, companyName]);
+
+  const refresh = useCallback(
+    async (id: string, tk: string) => {
+      const res = await fetch(api(`/api/public/subscriptions/${id}?token=${tk}`), { cache: "no-store" });
+      const data = (await res.json()) as { order?: OrderView };
+      if (!data.order) return;
+      setToken(tk);
+      setOrder(data.order);
+      if (data.order.status === "LICENSE_ISSUED") {
+        const del = await fetch(api(`/api/public/subscriptions/${id}/delivery?token=${tk}&type=key`), { cache: "no-store" });
+        const dj = (await del.json()) as { uaskey?: string };
+        if (dj.uaskey) setUaskey(dj.uaskey);
+      }
+    },
+    [api]
+  );
 
   useEffect(() => {
     fetch(api("/api/public/subscriptions"), { cache: "no-store" })
@@ -99,37 +149,47 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
       })
       .catch(() => setError(isAr ? "تعذر تحميل الباقات" : "Unable to load plans"));
     try {
-      const saved = JSON.parse(sessionStorage.getItem(ORDER_STORAGE_KEY) || "null") as {
-        id: string;
-        token: string;
-      } | null;
+      const saved = JSON.parse(sessionStorage.getItem(ORDER_STORAGE_KEY) || "null") as { id: string; token: string } | null;
       if (saved?.id && saved?.token) {
-        void refresh(saved.id, saved.token);
+        const { id, token: tk } = saved;
+        fetch(api(`/api/public/subscriptions/${id}?token=${tk}`), { cache: "no-store" })
+          .then((r) => r.json())
+          .then((data: { order?: OrderView }) => {
+            if (!data.order) return;
+            setToken(tk);
+            setOrder(data.order);
+            if (data.order.status !== "LICENSE_ISSUED") return;
+            return fetch(api(`/api/public/subscriptions/${id}/delivery?token=${tk}&type=key`), { cache: "no-store" })
+              .then((r) => r.json())
+              .then((dj: { uaskey?: string }) => {
+                if (dj.uaskey) setUaskey(dj.uaskey);
+              });
+          })
+          .catch(() => null);
       }
     } catch {
-      // ignore
+      // ignore corrupt storage
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [api, isAr]);
 
-  async function refresh(id: string, tk: string) {
-    const res = await fetch(api(`/api/public/subscriptions/${id}?token=${tk}`), { cache: "no-store" });
-    const data = (await res.json()) as { order?: OrderView };
-    if (data.order) {
-      setToken(tk);
-      setOrder(data.order);
-      if (data.order.status === "LICENSE_ISSUED") {
-        const del = await fetch(api(`/api/public/subscriptions/${id}/delivery?token=${tk}&type=key`), {
-          cache: "no-store",
-        });
-        const dj = (await del.json()) as { uaskey?: string };
-        if (dj.uaskey) setUaskey(dj.uaskey);
-      }
-    }
-  }
+  const selectedMethod = methods.find((m) => m.id === method);
+  const selectedPlan = plans.find((p) => p.id === plan);
+  const methodOk = Boolean(selectedMethod?.available && selectedMethod.currencies.includes(currency));
+  const isManual = selectedMethod?.kind === "manual";
+  const amountDue = selectedPlan ? selectedPlan.prices[currency] : 0;
+
+  const settlementAccounts = useMemo(() => {
+    const manual = methods.filter((m) => m.kind === "manual" && m.currencies.includes(currency));
+    const ordered = [...manual].sort((a, b) => (a.id === method ? -1 : b.id === method ? 1 : 0));
+    return ordered.flatMap((m) => (m.accounts || []).map((a) => ({ ...a, methodId: m.id, methodLabel: isAr ? m.labelAr : m.labelEn })));
+  }, [methods, currency, method, isAr]);
 
   async function submitOrder(e: React.FormEvent) {
     e.preventDefault();
+    if (passwordMode === "custom" && adminPassword.length < 8) {
+      setError(isAr ? "كلمة المرور 8 أحرف على الأقل" : "Password must be at least 8 characters");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -143,12 +203,14 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
           companyName,
           nameEn: companyName,
           preferredSlug,
+          adminName,
           contactEmail,
           contactPhone,
+          adminPassword: passwordMode === "custom" ? adminPassword : undefined,
+          transferReference: isManual ? transferReference : undefined,
         }),
       });
       const data = (await res.json()) as {
-        success?: boolean;
         error?: string;
         order?: OrderView;
         accessToken?: string;
@@ -161,17 +223,49 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
       }
       setOrder(data.order);
       setToken(data.accessToken);
+      setAdminPassword("");
       setInstructions((isAr ? data.instructionsAr : data.instructionsEn) || "");
-      sessionStorage.setItem(
-        ORDER_STORAGE_KEY,
-        JSON.stringify({ id: data.order.id, token: data.accessToken })
-      );
+      sessionStorage.setItem(ORDER_STORAGE_KEY, JSON.stringify({ id: data.order.id, token: data.accessToken }));
       if (data.order.checkoutUrl) window.location.assign(data.order.checkoutUrl);
     } catch {
       setError(isAr ? "تعذر الاتصال بالخادم" : "Network error");
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Uploads the proof to the order and returns advisory OCR suggestions. */
+  async function processProofFile(file: File) {
+    if (!order) return null;
+    try {
+      const form = new FormData();
+      form.append("token", token);
+      form.append("file", file);
+      const res = await fetch(api(`/api/public/subscriptions/${order.id}/attachment`), { method: "POST", body: form });
+      const data = (await res.json()) as {
+        error?: string;
+        attachment?: { id: string };
+        ocr?: { text?: string; fields?: PaymentFieldSuggestions };
+      };
+      if (!res.ok) {
+        setError(data.error || (isAr ? "تعذر رفع المرفق" : "Could not upload the attachment"));
+        return null;
+      }
+      return { attachmentId: data.attachment?.id, text: data.ocr?.text, fields: data.ocr?.fields };
+    } catch {
+      return null;
+    }
+  }
+
+  function applyProofOcr(fields: PaymentFieldSuggestions) {
+    const { values } = applySuggestionsToForm(
+      { reference: proofRef, payer: proofPayer },
+      proofEdited.current,
+      fields,
+      { reference: "reference", sender: "payer" }
+    );
+    setProofRef(values.reference);
+    setProofPayer(values.payer);
   }
 
   async function submitProof(e: React.FormEvent) {
@@ -196,20 +290,11 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
     }
   }
 
-  async function copyKey() {
-    try {
-      await navigator.clipboard.writeText(uaskey);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setError(isAr ? "تعذر النسخ" : "Copy failed");
-    }
-  }
-
-  const selectedMethod = methods.find((m) => m.id === method);
   const inputCls =
-    "w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2.5 text-sm min-h-11";
-  const labelCls = "block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1";
+    "w-full rounded-xl border border-slate-400 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-50 px-3 py-2.5 text-sm min-h-11 focus:outline-none focus:ring-2 focus:ring-emerald-600";
+  const labelCls = "block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1";
+  const copyLabel = isAr ? "نسخ" : "Copy";
+  const copiedLabel = isAr ? "تم النسخ" : "Copied";
 
   return (
     <section
@@ -219,171 +304,306 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
       aria-labelledby={`${uid}-title`}
       className="max-w-7xl mx-auto px-4 sm:px-8 py-10 space-y-6"
     >
-      <div className="space-y-1">
-        <h2 id={`${uid}-title`} className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">
-          {isAr ? "اشترك وفعّل منشأتك التجارية فوراً" : "Subscribe & activate your trading workspace"}
-        </h2>
-        <p className="text-sm text-slate-500 dark:text-slate-400">
-          {isAr
-            ? "اختر الباقة وطريقة الدفع، وسيصدر ترخيص UAS موقّع تلقائياً بعد تأكيد الدفع."
-            : "Pick a plan and payment method. A signed UAS license is issued automatically once payment is confirmed."}
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-1">
+          <h2 id={`${uid}-title`} className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">
+            {isAr ? "اشترك وفعّل منشأتك التجارية فوراً" : "Subscribe & activate your trading workspace"}
+          </h2>
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            {isAr
+              ? "اختر الباقة والعملة وطريقة الدفع، ويصدر ترخيصك الموقّع تلقائياً بعد تأكيد الدفع."
+              : "Choose a plan, currency and payment method. Your signed license is issued automatically once payment is confirmed."}
+          </p>
+        </div>
+
+        <fieldset data-testid="subscription-currency-switch" className="flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-600 p-1 bg-white dark:bg-slate-900">
+          <legend className="sr-only">{isAr ? "عملة الدفع" : "Payment currency"}</legend>
+          {CURRENCIES.map((c) => (
+            <label
+              key={c}
+              htmlFor={`${uid}-cur-${c}`}
+              title={isAr ? CURRENCY_LABEL[c].ar : CURRENCY_LABEL[c].en}
+              className={`cursor-pointer rounded-lg px-3.5 py-2 text-xs font-black min-h-9 flex items-center ${currency === c ? "bg-emerald-600 text-white" : "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"}`}
+            >
+              <input
+                id={`${uid}-cur-${c}`}
+                type="radio"
+                name="currency"
+                className="sr-only"
+                value={c}
+                checked={currency === c}
+                onChange={() => {
+                  setCurrency(c);
+                  const cur = methods.find((m) => m.id === method);
+                  if (cur && !cur.currencies.includes(c)) {
+                    const alt = methods.find((m) => m.available && m.currencies.includes(c));
+                    if (alt) setMethod(alt.id);
+                  }
+                }}
+              />
+              <Bdi>{c}</Bdi>
+            </label>
+          ))}
+        </fieldset>
       </div>
 
       {!order && (
-        <form onSubmit={submitOrder} className="card-surface rounded-3xl p-5 sm:p-7 grid grid-cols-1 lg:grid-cols-2 gap-5 border border-slate-200 dark:border-slate-800">
-          <div className="lg:col-span-2 max-w-xs">
-            <label htmlFor={`${uid}-currency`} className={labelCls}>
-              {isAr ? "عملة الدفع" : "Payment currency"}
-            </label>
-            <select
-              id={`${uid}-currency`}
-              name="currency"
-              className={inputCls}
-              value={currency}
-              onChange={(e) => {
-                const next = e.target.value as CurrencyCode;
-                setCurrency(next);
-                const cur = methods.find((m) => m.id === method);
-                if (cur && !cur.currencies.includes(next)) {
-                  const alt = methods.find((m) => m.available && m.currencies.includes(next));
-                  if (alt) setMethod(alt.id);
-                }
-              }}
-            >
-              {CURRENCIES.map((c) => (
-                <option key={c} value={c}>
-                  {c} — {isAr ? CURRENCY_LABEL[c].ar : CURRENCY_LABEL[c].en}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <fieldset className="space-y-2 lg:col-span-2">
-            <legend className={labelCls}>{isAr ? "الباقة" : "Plan"}</legend>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {plans.map((p) => (
-                <label
-                  key={p.id}
-                  htmlFor={`${uid}-plan-${p.id}`}
-                  className={`cursor-pointer rounded-2xl border p-4 text-sm min-h-11 ${plan === p.id ? "border-emerald-600 bg-emerald-50 dark:bg-emerald-950/30" : "border-slate-200 dark:border-slate-700"}`}
-                >
-                  <input
-                    id={`${uid}-plan-${p.id}`}
-                    type="radio"
-                    name={`${uid}-plan`}
-                    className="sr-only"
-                    checked={plan === p.id}
-                    onChange={() => setPlan(p.id)}
-                  />
-                  <div className="font-black">{isAr ? p.nameAr : p.nameEn}</div>
-                  <div className="text-emerald-700 dark:text-emerald-400 font-black">
-                    <bdi dir="ltr">{formatMoney(p.prices[currency], currency)} {currency}</bdi> / {isAr ? "سنة" : "year"}
-                  </div>
-                  <div className="text-xs text-slate-500">
-                    {isAr ? `${p.users} مستخدمين • ${p.branches} فروع` : `${p.users} users • ${p.branches} branches`}
-                  </div>
-                </label>
-              ))}
+        <>
+          <fieldset className="space-y-2">
+            <legend className="sr-only">{isAr ? "الباقة" : "Plan"}</legend>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4" data-testid="subscription-tier-cards">
+              {plans.map((p) => {
+                const active = plan === p.id;
+                const bullets = TIER_FEATURES[p.id][isAr ? "ar" : "en"];
+                return (
+                  <label
+                    key={p.id}
+                    htmlFor={`${uid}-plan-${p.id}`}
+                    data-testid={`tier-card-${p.id}`}
+                    className={`relative cursor-pointer rounded-2xl border-2 p-5 flex flex-col gap-3 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-50 transition ${active ? "border-emerald-600 shadow-lg" : "border-slate-300 dark:border-slate-700 hover:border-emerald-500"}`}
+                  >
+                    <input
+                      id={`${uid}-plan-${p.id}`}
+                      type="radio"
+                      name="plan"
+                      value={p.id}
+                      className="sr-only"
+                      checked={active}
+                      onChange={() => setPlan(p.id)}
+                    />
+                    {p.id === "pro" && (
+                      <span className="absolute -top-3 start-4 rounded-full bg-amber-500 text-slate-900 text-[10px] font-black px-3 py-1">
+                        {isAr ? "الأكثر طلباً" : "Most popular"}
+                      </span>
+                    )}
+                    <div className="flex items-center justify-between">
+                      <span className="text-base font-black">{isAr ? p.nameAr : p.nameEn}</span>
+                      {active && <CheckCircle2 className="w-5 h-5 text-emerald-600" aria-hidden="true" />}
+                    </div>
+                    <div>
+                      <span className="text-2xl font-black text-emerald-700 dark:text-emerald-400">
+                        <Bdi>{formatMoney(p.prices[currency], currency)}</Bdi>
+                      </span>{" "}
+                      <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                        <Bdi>{currency}</Bdi> / {isAr ? "سنة" : "year"}
+                      </span>
+                    </div>
+                    <dl className="grid grid-cols-3 gap-2 text-center text-[11px] border-y border-slate-200 dark:border-slate-700 py-2">
+                      <div>
+                        <dt className="text-slate-500 dark:text-slate-400">{isAr ? "مستخدمون" : "Users"}</dt>
+                        <dd className="font-black text-sm"><Bdi>{p.users}</Bdi></dd>
+                      </div>
+                      <div>
+                        <dt className="text-slate-500 dark:text-slate-400">{isAr ? "فروع" : "Branches"}</dt>
+                        <dd className="font-black text-sm"><Bdi>{p.branches}</Bdi></dd>
+                      </div>
+                      <div>
+                        <dt className="text-slate-500 dark:text-slate-400">{isAr ? "مدة (يوم)" : "Days"}</dt>
+                        <dd className="font-black text-sm"><Bdi>{p.validityDays}</Bdi></dd>
+                      </div>
+                    </dl>
+                    <ul className="space-y-1.5 text-xs text-slate-700 dark:text-slate-200">
+                      {bullets.map((b) => (
+                        <li key={b} className="flex items-start gap-2">
+                          <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 text-emerald-600 shrink-0" aria-hidden="true" />
+                          <span>{b}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </label>
+                );
+              })}
             </div>
           </fieldset>
 
-          <div>
-            <label htmlFor={`${uid}-company`} className={labelCls}>
-              {isAr ? "اسم المنشأة التجارية" : "Company name"}
-            </label>
-            <input id={`${uid}-company`} name="companyName" className={inputCls} required minLength={2} maxLength={150} value={companyName} onChange={(e) => setCompanyName(e.target.value)} autoComplete="organization" />
-          </div>
-          <div>
-            <label htmlFor={`${uid}-slug`} className={labelCls}>
-              {isAr ? "عنوان مساحة العمل (اختياري)" : "Workspace address (optional)"}
-            </label>
-            <input id={`${uid}-slug`} name="preferredSlug" dir="ltr" className={inputCls} pattern="[a-z0-9-]{3,32}" maxLength={32} value={preferredSlug} onChange={(e) => setPreferredSlug(e.target.value.toLowerCase())} placeholder="my-company" aria-describedby={`${uid}-slug-hint`} />
-            <p id={`${uid}-slug-hint`} className="text-[11px] text-slate-400 mt-1" dir="ltr">
-              {preferredSlug || "my-company"}.trading-ye.online
-            </p>
-          </div>
-          <div>
-            <label htmlFor={`${uid}-email`} className={labelCls}>
-              {isAr ? "البريد الإلكتروني (مدير النظام)" : "Admin email"}
-            </label>
-            <input id={`${uid}-email`} name="adminEmail" dir="ltr" type="email" className={inputCls} required value={contactEmail} onChange={(e) => setContactEmail(e.target.value)} autoComplete="email" />
-          </div>
-          <div>
-            <label htmlFor={`${uid}-phone`} className={labelCls}>
-              {isAr ? "رقم الهاتف / واتساب" : "Phone / WhatsApp"}
-            </label>
-            <input id={`${uid}-phone`} name="contactPhone" dir="ltr" type="tel" className={inputCls} value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} autoComplete="tel" />
-          </div>
-
-          <fieldset className="space-y-2 lg:col-span-2">
-            <legend className={labelCls}>{isAr ? "طريقة الدفع" : "Payment method"}</legend>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {methods.map((m) => (
-                <label
-                  key={m.id}
-                  htmlFor={`${uid}-method-${m.id}`}
-                  className={`flex items-center gap-2 rounded-2xl border p-3 text-sm min-h-11 ${m.available && m.currencies.includes(currency) ? "cursor-pointer" : "opacity-50 cursor-not-allowed"} ${method === m.id ? "border-emerald-600 bg-emerald-50 dark:bg-emerald-950/30" : "border-slate-200 dark:border-slate-700"}`}
-                >
-                  <input
-                    id={`${uid}-method-${m.id}`}
-                    type="radio"
-                    name={`${uid}-method`}
-                    disabled={!m.available || !m.currencies.includes(currency)}
-                    checked={method === m.id}
-                    onChange={() => setMethod(m.id)}
-                  />
-                  {METHOD_ICON[m.id]}
-                  <span>{isAr ? m.labelAr : m.labelEn}</span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-
-          {error && (
-            <p role="alert" className="lg:col-span-2 text-sm font-bold text-rose-600">
-              {error}
-            </p>
-          )}
-          <div className="lg:col-span-2">
-            <button
-              type="submit"
-              disabled={busy || !selectedMethod?.available || !selectedMethod.currencies.includes(currency)}
-              aria-label={isAr ? "إنشاء طلب الاشتراك" : "Create subscription order"}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-black px-6 py-3 min-h-11"
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+            <form
+              onSubmit={submitOrder}
+              data-testid="subscription-activation-form"
+              aria-label={isAr ? "نموذج التفعيل الفوري" : "Instant activation form"}
+              className="card-surface rounded-3xl p-5 sm:p-6 grid grid-cols-1 sm:grid-cols-2 gap-4 border border-slate-300 dark:border-slate-700"
             >
-              {busy && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
-              {isAr ? "متابعة إلى الدفع" : "Continue to payment"}
-            </button>
+              <h3 className="sm:col-span-2 font-black text-sm text-slate-900 dark:text-white">
+                {isAr ? "التفعيل الفوري" : "Instant activation"}
+              </h3>
+
+              <div className="sm:col-span-2">
+                <label htmlFor={`${uid}-company`} className={labelCls}>{isAr ? "اسم المنشأة التجارية" : "Organization name"}</label>
+                <input id={`${uid}-company`} name="companyName" className={inputCls} required minLength={2} maxLength={150} value={companyName} onChange={(e) => setCompanyName(e.target.value)} autoComplete="organization" />
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor={`${uid}-slug`} className={labelCls}>{isAr ? "عنوان مساحة العمل (اختياري)" : "Workspace address (optional)"}</label>
+                <input id={`${uid}-slug`} name="preferredSlug" dir="ltr" className={inputCls} pattern="[a-z0-9-]{3,32}" maxLength={32} value={preferredSlug} onChange={(e) => setPreferredSlug(e.target.value.toLowerCase())} placeholder="my-company" aria-describedby={`${uid}-slug-hint`} />
+                <p id={`${uid}-slug-hint`} className="text-[11px] mt-1 text-slate-600 dark:text-slate-300" data-testid="slug-preview">
+                  {isAr ? "معاينة:" : "Preview:"} <Bdi mono>{slugPreview}.{ROOT_DOMAIN}</Bdi>
+                </p>
+              </div>
+
+              <div>
+                <label htmlFor={`${uid}-owner`} className={labelCls}>{isAr ? "اسم المالك / المدير" : "Owner / admin name"}</label>
+                <input id={`${uid}-owner`} name="adminName" className={inputCls} required minLength={2} maxLength={100} value={adminName} onChange={(e) => setAdminName(e.target.value)} autoComplete="name" />
+              </div>
+              <div>
+                <label htmlFor={`${uid}-phone`} className={labelCls}>{isAr ? "الجوال / واتساب" : "Mobile / WhatsApp"}</label>
+                <input id={`${uid}-phone`} name="contactPhone" dir="ltr" type="tel" inputMode="tel" className={inputCls} value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} autoComplete="tel" />
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor={`${uid}-email`} className={labelCls}>{isAr ? "البريد الإلكتروني" : "Email"}</label>
+                <input id={`${uid}-email`} name="contactEmail" dir="ltr" type="email" className={inputCls} required value={contactEmail} onChange={(e) => setContactEmail(e.target.value)} autoComplete="email" />
+              </div>
+
+              <fieldset className="sm:col-span-2 space-y-2">
+                <legend className={labelCls}>{isAr ? "كلمة مرور المدير" : "Admin password"}</legend>
+                <div className="flex flex-wrap gap-4 text-xs text-slate-800 dark:text-slate-100">
+                  <label htmlFor={`${uid}-pw-auto`} className="flex items-center gap-2 min-h-9">
+                    <input id={`${uid}-pw-auto`} type="radio" name="passwordMode" value="auto" checked={passwordMode === "auto"} onChange={() => setPasswordMode("auto")} />
+                    {isAr ? "توليد تلقائي آمن" : "Auto-generate (recommended)"}
+                  </label>
+                  <label htmlFor={`${uid}-pw-custom`} className="flex items-center gap-2 min-h-9">
+                    <input id={`${uid}-pw-custom`} type="radio" name="passwordMode" value="custom" checked={passwordMode === "custom"} onChange={() => setPasswordMode("custom")} />
+                    {isAr ? "اختيار كلمة مرور" : "Choose my own"}
+                  </label>
+                </div>
+                {passwordMode === "custom" && (
+                  <div>
+                    <label htmlFor={`${uid}-pw`} className={labelCls}>{isAr ? "كلمة المرور (8 أحرف فأكثر)" : "Password (8+ characters)"}</label>
+                    <input id={`${uid}-pw`} name="adminPassword" dir="ltr" type="password" minLength={8} maxLength={64} required className={inputCls} value={adminPassword} onChange={(e) => setAdminPassword(e.target.value)} autoComplete="new-password" />
+                  </div>
+                )}
+              </fieldset>
+
+              <fieldset className="sm:col-span-2 space-y-2">
+                <legend className={labelCls}>{isAr ? "طريقة الدفع" : "Payment method"}</legend>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {methods.map((m) => {
+                    const enabled = m.available && m.currencies.includes(currency);
+                    return (
+                      <label
+                        key={m.id}
+                        htmlFor={`${uid}-method-${m.id}`}
+                        className={`flex items-center gap-2 rounded-xl border p-2.5 text-xs font-bold min-h-11 text-slate-900 dark:text-slate-50 ${enabled ? "cursor-pointer" : "opacity-50 cursor-not-allowed"} ${method === m.id ? "border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40" : "border-slate-300 dark:border-slate-600"}`}
+                      >
+                        <input id={`${uid}-method-${m.id}`} type="radio" name="method" value={m.id} disabled={!enabled} checked={method === m.id} onChange={() => setMethod(m.id)} />
+                        {METHOD_ICON[m.id]}
+                        <span>{isAr ? m.labelAr : m.labelEn}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+
+              {isManual && (
+                <div className="sm:col-span-2">
+                  <label htmlFor={`${uid}-tref`} className={labelCls}>{isAr ? "رقم مرجع التحويل (إن وُجد)" : "Transfer reference (if available)"}</label>
+                  <input id={`${uid}-tref`} name="transferReference" dir="ltr" className={inputCls} maxLength={80} value={transferReference} onChange={(e) => setTransferReference(e.target.value)} />
+                </div>
+              )}
+
+              {error && (
+                <p role="alert" className="sm:col-span-2 text-sm font-bold text-rose-700 dark:text-rose-400">{error}</p>
+              )}
+              <div className="sm:col-span-2 flex flex-wrap items-center gap-4">
+                <button
+                  type="submit"
+                  disabled={busy || !methodOk || !selectedPlan}
+                  aria-label={isAr ? "إنشاء طلب الاشتراك" : "Create subscription order"}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-black px-6 py-3 min-h-11"
+                >
+                  {busy && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+                  {isAr ? "متابعة وتفعيل" : "Continue & activate"}
+                </button>
+                {selectedPlan && (
+                  <span className="text-sm font-black text-slate-900 dark:text-white">
+                    {isAr ? "الإجمالي:" : "Total:"} <Bdi>{formatMoney(amountDue, currency)} {currency}</Bdi>
+                  </span>
+                )}
+              </div>
+            </form>
+
+            <aside
+              data-testid="subscription-settlement-accounts"
+              aria-label={isAr ? "حسابات التسوية الرسمية" : "Official settlement accounts"}
+              className="card-surface rounded-3xl p-5 sm:p-6 space-y-4 border border-slate-300 dark:border-slate-700"
+            >
+              <h3 className="font-black text-sm text-slate-900 dark:text-white">
+                {isAr ? "حسابات التسوية الرسمية" : "Official settlement accounts"}
+              </h3>
+              {selectedPlan && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-100 dark:bg-slate-800 p-3 text-sm">
+                  <span className="text-slate-700 dark:text-slate-200">{isAr ? "المبلغ المطلوب" : "Amount due"}</span>
+                  <span className="font-black text-slate-900 dark:text-white"><Bdi>{formatMoney(amountDue, currency)} {currency}</Bdi></span>
+                  <CopyButton value={String(amountDue)} label={copyLabel} copiedLabel={copiedLabel} />
+                </div>
+              )}
+              {settlementAccounts.length > 0 ? (
+                <ul className="space-y-3">
+                  {settlementAccounts.map((a, i) => (
+                    <li key={`${a.methodId}-${i}`} className="rounded-xl border border-slate-300 dark:border-slate-600 p-3 space-y-1.5">
+                      <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">{a.methodLabel}</div>
+                      <div className="text-sm font-black text-slate-900 dark:text-white">{a.label}</div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <Bdi mono className="text-sm text-slate-800 dark:text-slate-100 break-all">{a.details}</Bdi>
+                        <CopyButton value={a.details} label={copyLabel} copiedLabel={copiedLabel} />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-slate-700 dark:text-slate-200" data-testid="settlement-accounts-empty">
+                  {isAr
+                    ? "ستظهر هنا بيانات الحسابات والمحافظ الرسمية فور اعتمادها من إدارة المنصة. يمكنك الدفع بالبطاقة عند توفرها."
+                    : "Official bank and wallet details will appear here once published by the platform administrator. Card payment is available when enabled."}
+                </p>
+              )}
+              <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                {isAr
+                  ? "بعد التحويل أدخل رقم المرجع؛ يتم الإصدار تلقائياً عند اعتماد الدفع."
+                  : "After transferring, enter the reference; your license is issued automatically once payment is approved."}
+              </p>
+            </aside>
           </div>
-        </form>
+        </>
       )}
 
       {order && (
-        <div data-testid="subscription-order-card" className="card-surface rounded-3xl p-5 sm:p-7 space-y-4 border border-slate-200 dark:border-slate-800" aria-live="polite">
+        <div data-testid="subscription-order-card" className="card-surface rounded-3xl p-5 sm:p-7 space-y-4 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-50" aria-live="polite">
           <div className="flex flex-wrap items-center gap-3 text-sm">
             <span className="font-black">{isAr ? "رقم الطلب" : "Order"}:</span>
-            <bdi dir="ltr" className="font-mono">{order.id}</bdi>
-            <span className="rounded-full bg-slate-100 dark:bg-slate-800 px-3 py-1 text-xs font-bold">{order.status}</span>
-            <bdi dir="ltr" className="font-mono">{formatMoney(order.amount, order.currency as CurrencyCode)} {order.currency}</bdi>
+            <Bdi mono>{order.id}</Bdi>
+            <span className="rounded-full bg-slate-200 dark:bg-slate-700 px-3 py-1 text-xs font-bold">{order.status}</span>
+            <Bdi mono>{formatMoney(order.amount, order.currency as CurrencyCode)} {order.currency}</Bdi>
           </div>
 
           {order.status === "PENDING_PAYMENT" && instructions && (
-            <p className="text-sm text-slate-600 dark:text-slate-300 whitespace-pre-line">{instructions}</p>
+            <p className="text-sm whitespace-pre-line">{instructions}</p>
           )}
 
-          {order.status === "PENDING_PAYMENT" && selectedMethod?.kind !== "gateway" && !order.checkoutUrl && (
+          {order.status === "PENDING_PAYMENT" && isManual && !order.checkoutUrl && (
             <form onSubmit={submitProof} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label htmlFor={`${uid}-ref`} className={labelCls}>{isAr ? "رقم مرجع التحويل" : "Transfer reference"}</label>
-                <input id={`${uid}-ref`} name="transferReference" dir="ltr" className={inputCls} required minLength={4} maxLength={80} value={proofRef} onChange={(e) => setProofRef(e.target.value)} />
+                <input id={`${uid}-ref`} name="proofReference" dir="ltr" className={inputCls} required minLength={4} maxLength={80} value={proofRef} onChange={(e) => {
+                  proofEdited.current.add("reference");
+                  setProofRef(e.target.value);
+                }} />
               </div>
               <div>
                 <label htmlFor={`${uid}-payer`} className={labelCls}>{isAr ? "اسم المحوِّل" : "Payer name"}</label>
-                <input id={`${uid}-payer`} name="payerName" className={inputCls} maxLength={120} value={proofPayer} onChange={(e) => setProofPayer(e.target.value)} />
+                <input id={`${uid}-payer`} name="payerName" className={inputCls} maxLength={120} value={proofPayer} onChange={(e) => {
+                  proofEdited.current.add("payer");
+                  setProofPayer(e.target.value);
+                }} />
               </div>
               <div className="sm:col-span-2">
-                <button type="submit" disabled={busy} aria-label={isAr ? "إرسال إثبات الدفع" : "Submit payment proof"} className="rounded-xl bg-emerald-600 text-white font-black px-5 py-2.5 min-h-11 disabled:opacity-60">
+                <PaymentAttachmentField
+                  isAr={isAr}
+                  idPrefix={`${uid}-proof`}
+                  process={processProofFile}
+                  onSuggestions={applyProofOcr}
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <button type="submit" disabled={busy} aria-label={isAr ? "إرسال إثبات الدفع" : "Submit payment proof"} className="rounded-xl bg-emerald-700 text-white font-black px-5 py-2.5 min-h-11 disabled:opacity-60">
                   {isAr ? "إرسال إثبات الدفع" : "Submit payment proof"}
                 </button>
               </div>
@@ -392,10 +612,10 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
 
           {order.status === "PENDING_VERIFICATION" && (
             <div className="space-y-2">
-              <p className="text-sm font-bold text-amber-700 dark:text-amber-400">
+              <p className="text-sm font-bold text-amber-800 dark:text-amber-300">
                 {isAr ? "تم استلام الإثبات وهو قيد المراجعة. سيصدر الترخيص تلقائياً عند الاعتماد." : "Proof received and under review. Your license will be issued automatically once approved."}
               </p>
-              <button type="button" onClick={() => void refresh(order.id, token)} aria-label={isAr ? "تحديث حالة الطلب" : "Refresh order status"} className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm font-bold min-h-11">
+              <button type="button" onClick={() => void refresh(order.id, token)} aria-label={isAr ? "تحديث حالة الطلب" : "Refresh order status"} className="rounded-xl border border-slate-400 dark:border-slate-600 px-4 py-2 text-sm font-bold min-h-11">
                 {isAr ? "تحديث الحالة" : "Refresh status"}
               </button>
             </div>
@@ -403,27 +623,26 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
 
           {order.status === "LICENSE_ISSUED" && (
             <div className="space-y-3" data-testid="subscription-license-delivery">
-              <p className="flex items-center gap-2 font-black text-emerald-700 dark:text-emerald-400">
+              <p className="flex items-center gap-2 font-black text-emerald-800 dark:text-emerald-300">
                 <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
                 {isAr ? "تم الدفع وإصدار الترخيص" : "Payment confirmed — license issued"}
               </p>
               <div className="text-sm">
-                {isAr ? "الإيصال" : "Receipt"}: <bdi dir="ltr" className="font-mono">{order.receiptNo}</bdi>
+                {isAr ? "الإيصال" : "Receipt"}: <Bdi mono>{order.receiptNo}</Bdi>
                 {" • "}
-                <bdi dir="ltr" className="font-mono">{order.slug}.trading-ye.online</bdi>
+                <a className="underline font-bold" href={`https://${order.slug}.${ROOT_DOMAIN}`}>
+                  <Bdi mono>{order.slug}.{ROOT_DOMAIN}</Bdi>
+                </a>
               </div>
               <label htmlFor={`${uid}-key`} className={labelCls}>UASKEY</label>
               <textarea id={`${uid}-key`} name="uaskey" dir="ltr" readOnly rows={3} className={`${inputCls} font-mono text-xs`} value={uaskey} />
               <div className="flex flex-wrap gap-3">
-                <button type="button" onClick={() => void copyKey()} aria-label={isAr ? "نسخ مفتاح الترخيص" : "Copy license key"} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm font-bold min-h-11">
-                  <Copy className="w-4 h-4" aria-hidden="true" />
-                  {copied ? (isAr ? "تم النسخ" : "Copied") : isAr ? "نسخ المفتاح" : "Copy key"}
-                </button>
-                <a href={api(`/api/public/subscriptions/${order.id}/delivery?token=${token}&type=uas`)} className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 text-white px-4 py-2 text-sm font-black min-h-11" aria-label={isAr ? "تنزيل ملف الترخيص uas" : "Download .uas license file"}>
+                <CopyButton value={uaskey} label={isAr ? "نسخ المفتاح" : "Copy key"} copiedLabel={copiedLabel} />
+                <a href={api(`/api/public/subscriptions/${order.id}/delivery?token=${token}&type=uas`)} className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 text-white px-4 py-2 text-sm font-black min-h-11" aria-label={isAr ? "تنزيل ملف الترخيص uas" : "Download .uas license file"}>
                   <Download className="w-4 h-4" aria-hidden="true" />
                   {isAr ? "تنزيل ملف .uas" : "Download .uas"}
                 </a>
-                <a href={api(`/api/public/subscriptions/${order.id}/delivery?token=${token}&type=txt`)} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm font-bold min-h-11" aria-label={isAr ? "تنزيل إيصال وبيانات الدخول" : "Download receipt and credentials"}>
+                <a href={api(`/api/public/subscriptions/${order.id}/delivery?token=${token}&type=txt`)} className="inline-flex items-center gap-2 rounded-xl border border-slate-400 dark:border-slate-600 px-4 py-2 text-sm font-bold min-h-11" aria-label={isAr ? "تنزيل إيصال وبيانات الدخول" : "Download receipt and credentials"}>
                   <Download className="w-4 h-4" aria-hidden="true" />
                   {isAr ? "الإيصال وبيانات الدخول" : "Receipt & credentials"}
                 </a>
@@ -432,11 +651,11 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
           )}
 
           {(order.status === "REJECTED" || order.status === "FAILED") && (
-            <p role="alert" className="text-sm font-bold text-rose-600">
+            <p role="alert" className="text-sm font-bold text-rose-700 dark:text-rose-400">
               {isAr ? "تعذر اعتماد الدفع. يرجى التواصل مع الدعم." : "Payment could not be confirmed. Please contact support."}
             </p>
           )}
-          {error && <p role="alert" className="text-sm font-bold text-rose-600">{error}</p>}
+          {error && <p role="alert" className="text-sm font-bold text-rose-700 dark:text-rose-400">{error}</p>}
         </div>
       )}
     </section>

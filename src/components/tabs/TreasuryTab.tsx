@@ -1,6 +1,8 @@
 "use client";
 
-import React, { useId, useState } from "react";
+import React, { useId, useRef, useState } from "react";
+import { PaymentAttachmentField } from "@/components/payments/PaymentAttachmentField";
+import { applySuggestionsToForm, type PaymentFieldSuggestions } from "@/lib/attachments/paymentAttachment";
 import {
   Archive,
   ArrowLeftRight,
@@ -173,6 +175,8 @@ export function TreasuryTab({
   const [date, setDate] = useState("2026-11-10");
   const [notes, setNotes] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [voucherAttachmentIds, setVoucherAttachmentIds] = useState<string[]>([]);
+  const voucherEdited = useRef<Set<string>>(new Set());
 
   // Treasury Setup / Edit drawer state
   const [setupDrawerOpen, setSetupDrawerOpen] = useState(false);
@@ -258,6 +262,39 @@ export function TreasuryTab({
     setVoucherNo(nextType === "CUSTOMER_RECEIPT" ? "RV-INST-201" : "PV-INST-201");
   }
 
+  async function processVoucherProof(file: File) {
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("scope", "RECEIPT_VOUCHER");
+      const res = await fetch("/api/payments/attachments", { method: "POST", body: form });
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        attachment?: { id: string };
+        ocr?: { text?: string; fields?: PaymentFieldSuggestions };
+      };
+      return { attachmentId: data.attachment?.id, text: data.ocr?.text, fields: data.ocr?.fields };
+    } catch {
+      return null;
+    }
+  }
+
+  function applyVoucherOcr(fields: PaymentFieldSuggestions) {
+    const noteParts = [
+      fields.reference ? `مرجع التحويل: ${fields.reference}` : "",
+      fields.sender ? `المحوّل: ${fields.sender}` : "",
+    ].filter(Boolean);
+    const { values } = applySuggestionsToForm(
+      { amount, date, notes },
+      voucherEdited.current,
+      { ...fields, ...(noteParts.length ? { sender: noteParts.join(" — ") } : {}) },
+      { amount: "amount", date: "date", sender: "notes" }
+    );
+    setAmount(values.amount);
+    setDate(values.date);
+    setNotes(values.notes);
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const numericAmount = Number(amount) || 0;
@@ -276,6 +313,16 @@ export function TreasuryTab({
       costCenterId: costCenterId || undefined,
     });
     if (ok) {
+      const ownerId = (voucherNo.trim() || "").replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 64);
+      if (voucherAttachmentIds.length > 0 && ownerId.length >= 3) {
+        await fetch("/api/payments/attachments", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ scope: "RECEIPT_VOUCHER", ownerId, ids: voucherAttachmentIds }),
+        }).catch(() => null);
+      }
+      setVoucherAttachmentIds([]);
+      voucherEdited.current = new Set();
       setNotes("");
       setCostCenterId("");
       setDrawerOpen(false);
@@ -1859,7 +1906,10 @@ export function TreasuryTab({
               <label htmlFor={`${formUid}-f30`} className="block font-semibold mb-1">المبلغ (بالريال اليمني YER)</label>
               <input id={`${formUid}-f30`} name="number_field_30"
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
+                onChange={(e) => {
+                  voucherEdited.current.add("amount");
+                  setAmount(e.target.value);
+                }}
                 type="number"
                 inputMode="numeric"
                 min={100}
@@ -1882,7 +1932,10 @@ export function TreasuryTab({
               <input id={`${formUid}-f32`} name="date_field_32"
                 value={date}
                 disabled={!canEditDate}
-                onChange={(e) => setDate(e.target.value)}
+                onChange={(e) => {
+                  voucherEdited.current.add("date");
+                  setDate(e.target.value);
+                }}
                 type="date"
                 className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2 disabled:opacity-60"
               />
@@ -1891,13 +1944,26 @@ export function TreasuryTab({
               <label htmlFor={`${formUid}-f33`} className="block font-semibold mb-1">ملاحظات الدفعة</label>
               <input id={`${formUid}-f33`} name="text_field_33"
                 value={notes}
-                onChange={(e) => setNotes(e.target.value)}
+                onChange={(e) => {
+                  voucherEdited.current.add("notes");
+                  setNotes(e.target.value);
+                }}
                 type="text"
                 placeholder="دفعة جزئية من الحساب"
                 className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
               />
             </div>
           </div>
+          <PaymentAttachmentField
+            isAr
+            idPrefix={`${formUid}-voucherproof`}
+            process={processVoucherProof}
+            onSuggestions={applyVoucherOcr}
+            onChange={(v) => {
+              if (!v) setVoucherAttachmentIds([]);
+              else if (v.attachmentId) setVoucherAttachmentIds((prev) => Array.from(new Set([...prev, v.attachmentId as string])));
+            }}
+          />
           <CostCenterSelector id={`${formUid}-f45`} name="costcenterselector_field_45" value={costCenterId} onChange={setCostCenterId} />
           <SaveDraftButton
             module="TREASURY"
