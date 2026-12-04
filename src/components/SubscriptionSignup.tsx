@@ -6,12 +6,26 @@ import { getApiBaseUrl } from "@/lib/apiClient";
 
 type PlanId = "starter" | "pro" | "enterprise";
 type MethodId = "CARD_GATEWAY" | "BANK_TRANSFER" | "WALLET_TRANSFER";
+type CurrencyCode = "YER" | "USD" | "SAR";
+const CURRENCIES: CurrencyCode[] = ["YER", "USD", "SAR"];
+const CURRENCY_LABEL: Record<CurrencyCode, { ar: string; en: string }> = {
+  YER: { ar: "ريال يمني", en: "Yemeni rial" },
+  USD: { ar: "دولار أمريكي", en: "US dollar" },
+  SAR: { ar: "ريال سعودي", en: "Saudi riyal" },
+};
+
+function formatMoney(amount: number, currency: CurrencyCode): string {
+  return new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: currency === "YER" ? 0 : 2,
+    maximumFractionDigits: currency === "YER" ? 0 : 2,
+  }).format(amount);
+}
 
 interface PlanInfo {
   id: PlanId;
   nameAr: string;
   nameEn: string;
-  priceUsd: number;
+  prices: Record<CurrencyCode, number>;
   users: number;
   branches: number;
 }
@@ -21,6 +35,8 @@ interface MethodInfo {
   labelAr: string;
   labelEn: string;
   available: boolean;
+  currencies: CurrencyCode[];
+  accounts?: { label: string; details: string }[];
 }
 interface OrderView {
   id: string;
@@ -54,6 +70,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
   const [methods, setMethods] = useState<MethodInfo[]>([]);
   const [plan, setPlan] = useState<PlanId>("starter");
   const [method, setMethod] = useState<MethodId>("BANK_TRANSFER");
+  const [currency, setCurrency] = useState<CurrencyCode>("USD");
   const [companyName, setCompanyName] = useState("");
   const [preferredSlug, setPreferredSlug] = useState("");
   const [contactEmail, setContactEmail] = useState("");
@@ -122,6 +139,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
         body: JSON.stringify({
           plan,
           method,
+          currency,
           companyName,
           nameEn: companyName,
           preferredSlug,
@@ -214,6 +232,33 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
 
       {!order && (
         <form onSubmit={submitOrder} className="card-surface rounded-3xl p-5 sm:p-7 grid grid-cols-1 lg:grid-cols-2 gap-5 border border-slate-200 dark:border-slate-800">
+          <div className="lg:col-span-2 max-w-xs">
+            <label htmlFor={`${uid}-currency`} className={labelCls}>
+              {isAr ? "عملة الدفع" : "Payment currency"}
+            </label>
+            <select
+              id={`${uid}-currency`}
+              name="currency"
+              className={inputCls}
+              value={currency}
+              onChange={(e) => {
+                const next = e.target.value as CurrencyCode;
+                setCurrency(next);
+                const cur = methods.find((m) => m.id === method);
+                if (cur && !cur.currencies.includes(next)) {
+                  const alt = methods.find((m) => m.available && m.currencies.includes(next));
+                  if (alt) setMethod(alt.id);
+                }
+              }}
+            >
+              {CURRENCIES.map((c) => (
+                <option key={c} value={c}>
+                  {c} — {isAr ? CURRENCY_LABEL[c].ar : CURRENCY_LABEL[c].en}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <fieldset className="space-y-2 lg:col-span-2">
             <legend className={labelCls}>{isAr ? "الباقة" : "Plan"}</legend>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -233,7 +278,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
                   />
                   <div className="font-black">{isAr ? p.nameAr : p.nameEn}</div>
                   <div className="text-emerald-700 dark:text-emerald-400 font-black">
-                    <bdi dir="ltr">${p.priceUsd}</bdi> / {isAr ? "سنة" : "year"}
+                    <bdi dir="ltr">{formatMoney(p.prices[currency], currency)} {currency}</bdi> / {isAr ? "سنة" : "year"}
                   </div>
                   <div className="text-xs text-slate-500">
                     {isAr ? `${p.users} مستخدمين • ${p.branches} فروع` : `${p.users} users • ${p.branches} branches`}
@@ -278,13 +323,13 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
                 <label
                   key={m.id}
                   htmlFor={`${uid}-method-${m.id}`}
-                  className={`flex items-center gap-2 rounded-2xl border p-3 text-sm min-h-11 ${m.available ? "cursor-pointer" : "opacity-50 cursor-not-allowed"} ${method === m.id ? "border-emerald-600 bg-emerald-50 dark:bg-emerald-950/30" : "border-slate-200 dark:border-slate-700"}`}
+                  className={`flex items-center gap-2 rounded-2xl border p-3 text-sm min-h-11 ${m.available && m.currencies.includes(currency) ? "cursor-pointer" : "opacity-50 cursor-not-allowed"} ${method === m.id ? "border-emerald-600 bg-emerald-50 dark:bg-emerald-950/30" : "border-slate-200 dark:border-slate-700"}`}
                 >
                   <input
                     id={`${uid}-method-${m.id}`}
                     type="radio"
                     name={`${uid}-method`}
-                    disabled={!m.available}
+                    disabled={!m.available || !m.currencies.includes(currency)}
                     checked={method === m.id}
                     onChange={() => setMethod(m.id)}
                   />
@@ -303,7 +348,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
           <div className="lg:col-span-2">
             <button
               type="submit"
-              disabled={busy || !selectedMethod?.available}
+              disabled={busy || !selectedMethod?.available || !selectedMethod.currencies.includes(currency)}
               aria-label={isAr ? "إنشاء طلب الاشتراك" : "Create subscription order"}
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-black px-6 py-3 min-h-11"
             >
@@ -320,11 +365,11 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
             <span className="font-black">{isAr ? "رقم الطلب" : "Order"}:</span>
             <bdi dir="ltr" className="font-mono">{order.id}</bdi>
             <span className="rounded-full bg-slate-100 dark:bg-slate-800 px-3 py-1 text-xs font-bold">{order.status}</span>
-            <bdi dir="ltr" className="font-mono">{order.amount} {order.currency}</bdi>
+            <bdi dir="ltr" className="font-mono">{formatMoney(order.amount, order.currency as CurrencyCode)} {order.currency}</bdi>
           </div>
 
           {order.status === "PENDING_PAYMENT" && instructions && (
-            <p className="text-sm text-slate-600 dark:text-slate-300">{instructions}</p>
+            <p className="text-sm text-slate-600 dark:text-slate-300 whitespace-pre-line">{instructions}</p>
           )}
 
           {order.status === "PENDING_PAYMENT" && selectedMethod?.kind !== "gateway" && !order.checkoutUrl && (

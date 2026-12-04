@@ -22,6 +22,8 @@ export async function GET(req: NextRequest) {
       method: o.method,
       amount: o.amount,
       currency: o.currency,
+      usdEquivalent: o.usdEquivalent,
+      override: o.override,
       companyName: o.companyName,
       slug: o.slug,
       contactEmail: o.contactEmail,

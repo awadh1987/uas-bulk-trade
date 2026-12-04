@@ -160,6 +160,9 @@ describe("Trading-YE Superadmin License Generator & Platform Control Panel", () 
   });
 
   it("serves GET and standalone POST /api/superadmin/licenses on trading-ye.online for system_owner", async () => {
+    // Host isolation (adminportal.* enforcement) has dedicated coverage in
+    // tradingYeSigningAdminPortalAndBilling.test.ts; this test exercises the apex root flow.
+    process.env.UAS_ADMIN_PORTAL_ENFORCE = "0";
     ensureDatabaseEnvForSchema();
     if (isSqliteRuntime()) {
       await ensureSqliteDatabaseReady();

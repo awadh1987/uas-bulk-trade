@@ -8,7 +8,30 @@ import {
   verifyGatewaySignature,
   type PaymentMethodId,
 } from "./paymentEngines";
-import { getSubscriptionPlan, type SubscriptionPlanId } from "./subscriptionPlans";
+import { getPricingConfig } from "./pricingStore";
+import {
+  convertAmount,
+  normalizeCurrency,
+  type BillingCurrency,
+  type SubscriptionPlanDef,
+  type SubscriptionPlanId,
+} from "./subscriptionPlans";
+
+function findPlan(id: unknown, opts: { activeOnly: boolean }): SubscriptionPlanDef | null {
+  const key = String(id || "").trim().toLowerCase();
+  const plan = getPricingConfig().plans.find((p) => p.id === key) || null;
+  return plan && (!opts.activeOnly || plan.active) ? plan : null;
+}
+
+export interface OrderOverride {
+  reason: string;
+  actorEmail: string;
+  actorRole: string;
+  at: string;
+  validityDays?: number;
+  users?: number;
+  branches?: number;
+}
 
 export type OrderStatus =
   | "PENDING_PAYMENT"
@@ -23,9 +46,13 @@ export interface SubscriptionOrder {
   idempotencyKey: string;
   status: OrderStatus;
   plan: SubscriptionPlanId;
-  method: PaymentMethodId;
+  method: PaymentMethodId | "ADMIN_OVERRIDE";
   amount: number;
   currency: string;
+  /** Units per 1 USD at order time, so later rate edits never change existing orders. */
+  rateSnapshot?: Record<BillingCurrency, number>;
+  usdEquivalent?: number;
+  override?: OrderOverride;
   companyName: string;
   nameAr: string;
   nameEn: string;
@@ -37,7 +64,7 @@ export interface SubscriptionOrder {
   proof?: { reference: string; payerName: string; note: string; submittedAt: string };
   processedEventIds: string[];
   paidAt?: string;
-  paidSource?: "GATEWAY" | "MANUAL_VERIFIED";
+  paidSource?: "GATEWAY" | "MANUAL_VERIFIED" | "ADMIN_OVERRIDE";
   receiptNo?: string;
   licenseId?: string;
   licenseIssuedAt?: string;
@@ -190,6 +217,7 @@ export interface CreateOrderInput {
   idempotencyKey: string;
   plan: string;
   method: string;
+  currency?: string;
   companyName: string;
   nameAr?: string;
   nameEn?: string;
@@ -213,6 +241,7 @@ export function toPublicOrder(order: SubscriptionOrder) {
     method: order.method,
     amount: order.amount,
     currency: order.currency,
+    isOverride: Boolean(order.override),
     companyName: order.companyName,
     slug: order.slug,
     checkoutUrl: order.checkoutUrl,
@@ -226,18 +255,28 @@ export function toPublicOrder(order: SubscriptionOrder) {
 }
 
 export async function createSubscriptionOrder(
-  input: CreateOrderInput
+  input: CreateOrderInput,
+  internal?: { override: OrderOverride }
 ): Promise<{ order: SubscriptionOrder; accessToken: string; created: boolean }> {
   const key = String(input.idempotencyKey || "").trim();
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(key)) {
     throw new SubscriptionError("Idempotency key must be 8-64 chars [A-Za-z0-9_-]", "INVALID_IDEMPOTENCY_KEY");
   }
-  const plan = getSubscriptionPlan(input.plan);
+  const plan = findPlan(input.plan, { activeOnly: !internal });
   if (!plan) throw new SubscriptionError("Invalid plan", "INVALID_PLAN");
-  const engine = getPaymentEngine(input.method);
-  if (!engine) throw new SubscriptionError("Invalid payment method", "INVALID_METHOD");
-  if (!engine.isAvailable()) {
-    throw new SubscriptionError("Payment method is not available", "METHOD_UNAVAILABLE", 503);
+  const currency = normalizeCurrency(input.currency, "USD");
+  if (input.currency && String(input.currency).toUpperCase() !== currency) {
+    throw new SubscriptionError("Unsupported currency (YER, USD, SAR)", "INVALID_CURRENCY");
+  }
+  const engine = internal ? null : getPaymentEngine(input.method);
+  if (!internal) {
+    if (!engine) throw new SubscriptionError("Invalid payment method", "INVALID_METHOD");
+    if (!engine.isAvailable()) {
+      throw new SubscriptionError("Payment method is not available", "METHOD_UNAVAILABLE", 503);
+    }
+    if (!engine.supportsCurrency(currency)) {
+      throw new SubscriptionError(`Payment method does not accept ${currency}`, "CURRENCY_NOT_SUPPORTED");
+    }
   }
   const companyName = cleanText(input.companyName, 150);
   if (companyName.length < 2) throw new SubscriptionError("Company name is required", "INVALID_COMPANY_NAME");
@@ -282,15 +321,20 @@ export async function createSubscriptionOrder(
 
     const now = new Date().toISOString();
     const id = `ORD-${Date.now().toString(36).toUpperCase()}${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
-    const init = engine.init({ id, amount: plan.priceUsd, currency: plan.currency });
+    const rates = getPricingConfig().rates;
+    const amount = internal ? 0 : plan.prices[currency];
+    const init = engine ? engine.init({ id, amount, currency }) : null;
     const order: SubscriptionOrder = {
       id,
       idempotencyKey: key,
-      status: init.nextStatus,
+      status: "PENDING_PAYMENT",
       plan: plan.id,
-      method: engine.id,
-      amount: plan.priceUsd,
-      currency: plan.currency,
+      method: engine ? engine.id : "ADMIN_OVERRIDE",
+      amount,
+      currency,
+      rateSnapshot: { ...rates },
+      usdEquivalent: convertAmount(amount, currency, "USD", rates),
+      ...(internal ? { override: internal.override } : {}),
       companyName,
       nameAr: cleanText(input.nameAr, 150) || companyName,
       nameEn: cleanText(input.nameEn, 150) || companyName,
@@ -298,7 +342,7 @@ export async function createSubscriptionOrder(
       contactEmail,
       contactPhone: cleanText(input.contactPhone, 40),
       adminEmail,
-      checkoutUrl: init.checkoutUrl,
+      checkoutUrl: init?.checkoutUrl,
       processedEventIds: [],
       createdAt: now,
       updatedAt: now,
@@ -369,7 +413,9 @@ function buildReceiptNo(): string {
  */
 export async function confirmPaymentAndIssueLicense(
   orderId: string,
-  source: "GATEWAY" | "MANUAL_VERIFIED"
+  source: "GATEWAY" | "MANUAL_VERIFIED" | "ADMIN_OVERRIDE",
+  /** Invoked exactly once, inside the order lock, when this call newly issues the license. */
+  onIssued?: (order: SubscriptionOrder) => void
 ): Promise<SubscriptionOrder> {
   return withOrderLock(orderId, async () => {
     const current = await getSubscriptionOrder(orderId);
@@ -388,7 +434,7 @@ export async function confirmPaymentAndIssueLicense(
       }
     });
 
-    const plan = getSubscriptionPlan(paid.plan);
+    const plan = findPlan(paid.plan, { activeOnly: false });
     if (!plan) throw new SubscriptionError("Invalid plan on order", "INVALID_PLAN", 500);
     const deps = await getDeps();
     try {
@@ -398,18 +444,22 @@ export async function confirmPaymentAndIssueLicense(
         nameAr: paid.nameAr,
         nameEn: paid.nameEn,
         plan: plan.id,
-        validityDays: plan.validityDays,
+        validityDays: paid.override?.validityDays ?? plan.validityDays,
+        maxUsers: paid.override?.users ?? plan.users,
+        maxBranches: paid.override?.branches ?? plan.branches,
         adminEmail: paid.adminEmail,
         adminUsername: "admin",
         adminPassword: randomAdminPassword(),
         provisionTenant: true,
       });
-      return await updateOrder(orderId, (o) => {
+      const done = await updateOrder(orderId, (o) => {
         o.status = "LICENSE_ISSUED";
         o.licenseId = issued.licenseId;
         o.licenseIssuedAt = new Date().toISOString();
         o.lastError = undefined;
       });
+      onIssued?.(done);
+      return done;
     } catch (err) {
       await updateOrder(orderId, (o) => {
         o.lastError = (err instanceof Error ? err.message : "Issuance failed").slice(0, 300);

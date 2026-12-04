@@ -3,7 +3,7 @@ import { corsOptionsResponse } from "@/lib/apiHelpers";
 import { listPaymentMethods } from "@/lib/billing/paymentEngines";
 import { billingError, billingJson, clientIp, rateLimited } from "@/lib/billing/routeSupport";
 import { createSubscriptionOrder, toPublicOrder } from "@/lib/billing/subscriptionService";
-import { SUBSCRIPTION_PLANS } from "@/lib/billing/subscriptionPlans";
+import { getPricingConfig } from "@/lib/billing/pricingStore";
 
 export const dynamic = "force-dynamic";
 
@@ -13,11 +13,14 @@ export async function OPTIONS(req: NextRequest) {
 
 /** GET /api/public/subscriptions — available plans and payment methods. */
 export async function GET() {
+  const cfg = getPricingConfig();
   return billingJson({
     success: true,
     defaultSector: "COMMERCIAL",
-    plans: SUBSCRIPTION_PLANS,
-    methods: listPaymentMethods(),
+    currencies: ["YER", "USD", "SAR"],
+    rates: cfg.rates,
+    plans: cfg.plans.filter((p) => p.active),
+    methods: listPaymentMethods().filter((m) => m.available),
   });
 }
 
@@ -33,6 +36,7 @@ export async function POST(req: NextRequest) {
       idempotencyKey: req.headers.get("idempotency-key") || str(body.idempotencyKey),
       plan: str(body.plan),
       method: str(body.method),
+      currency: str(body.currency) || undefined,
       companyName: str(body.companyName),
       nameAr: str(body.nameAr),
       nameEn: str(body.nameEn),

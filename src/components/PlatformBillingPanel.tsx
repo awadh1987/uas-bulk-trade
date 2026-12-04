@@ -1,0 +1,411 @@
+"use client";
+
+import React, { useCallback, useEffect, useId, useState } from "react";
+import { Loader2, Save } from "lucide-react";
+import { safeFetchJson } from "@/lib/apiClient";
+
+type Cur = "YER" | "USD" | "SAR";
+const CURS: Cur[] = ["YER", "USD", "SAR"];
+
+interface Plan {
+  id: "starter" | "pro" | "enterprise";
+  nameAr: string;
+  nameEn: string;
+  prices: Record<Cur, number>;
+  validityDays: number;
+  users: number;
+  branches: number;
+  active: boolean;
+}
+interface Method {
+  id: string;
+  kind: "gateway" | "manual";
+  labelAr: string;
+  labelEn: string;
+  enabled: boolean;
+  currencies: Cur[];
+  instructionsAr: string;
+  instructionsEn: string;
+  accounts: { label: string; details: string }[];
+}
+interface Config {
+  rates: Record<Cur, number>;
+  plans: Plan[];
+  methods: Method[];
+}
+interface OrderRow {
+  id: string;
+  status: string;
+  plan: string;
+  method: string;
+  amount: number;
+  currency: string;
+  companyName: string;
+  slug: string;
+  proof?: { reference: string; payerName: string };
+  override?: { reason: string; actorEmail: string };
+  licenseId?: string;
+  lastError?: string;
+}
+
+function newKey(): string {
+  const b = new Uint8Array(12);
+  globalThis.crypto.getRandomValues(b);
+  return `ovr_${Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("")}`;
+}
+
+const inputCls =
+  "w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 text-xs min-h-10";
+const labelCls = "block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1";
+
+export function PlatformBillingPanel({ isAr }: { isAr: boolean }) {
+  const uid = useId();
+  const [config, setConfig] = useState<Config | null>(null);
+  const [orders, setOrders] = useState<OrderRow[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+
+  const [ovr, setOvr] = useState({
+    plan: "starter",
+    companyName: "",
+    adminEmail: "",
+    preferredSlug: "",
+    reason: "",
+    validityDays: "",
+    users: "",
+    branches: "",
+  });
+  const [ovrKey, setOvrKey] = useState(() => newKey());
+
+  const load = useCallback(async () => {
+    const [cfg, ord] = await Promise.all([
+      safeFetchJson<{ config?: Config }>("/api/control-panel/pricing", { cache: "no-store", credentials: "include" }),
+      safeFetchJson<{ orders?: OrderRow[] }>("/api/control-panel/payments", { cache: "no-store", credentials: "include" }),
+    ]);
+    if (cfg.ok && cfg.data?.config) setConfig(cfg.data.config);
+    if (ord.ok && ord.data?.orders) setOrders(ord.data.orders);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([
+      safeFetchJson<{ config?: Config }>("/api/control-panel/pricing", { cache: "no-store", credentials: "include" }),
+      safeFetchJson<{ orders?: OrderRow[] }>("/api/control-panel/payments", { cache: "no-store", credentials: "include" }),
+    ]).then(([cfg, ord]) => {
+      if (cancelled) return;
+      if (cfg.ok && cfg.data?.config) setConfig(cfg.data.config);
+      if (ord.ok && ord.data?.orders) setOrders(ord.data.orders);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function savePricing() {
+    if (!config) return;
+    setBusy(true);
+    setMsg(null);
+    const res = await safeFetchJson<{ error?: string; config?: Config }>("/api/control-panel/pricing", {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ config }),
+    });
+    setBusy(false);
+    if (res.ok && res.data?.config) {
+      setConfig(res.data.config);
+      setMsg({ kind: "ok", text: isAr ? "تم حفظ الأسعار وتسجيلها في سجل التدقيق" : "Pricing saved and audited" });
+    } else {
+      setMsg({ kind: "err", text: res.data?.error || (isAr ? "فشل الحفظ" : "Save failed") });
+    }
+  }
+
+  async function decide(orderId: string, decision: "approve" | "reject") {
+    setBusy(true);
+    const res = await safeFetchJson<{ error?: string }>(`/api/control-panel/payments/${orderId}`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ decision }),
+    });
+    setBusy(false);
+    setMsg(res.ok ? { kind: "ok", text: decision } : { kind: "err", text: res.data?.error || "Failed" });
+    await load();
+  }
+
+  async function submitOverride(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setMsg(null);
+    const num = (v: string) => (v.trim() ? Number(v) : undefined);
+    const res = await safeFetchJson<{ error?: string }>("/api/control-panel/payments/override", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": ovrKey },
+      body: JSON.stringify({
+        plan: ovr.plan,
+        companyName: ovr.companyName,
+        adminEmail: ovr.adminEmail,
+        preferredSlug: ovr.preferredSlug,
+        reason: ovr.reason,
+        validityDays: num(ovr.validityDays),
+        users: num(ovr.users),
+        branches: num(ovr.branches),
+      }),
+    });
+    setBusy(false);
+    if (res.ok) {
+      setMsg({ kind: "ok", text: isAr ? "تم التسجيل وإصدار الترخيص بدون دفع" : "Tenant registered and license issued without payment" });
+      setOvrKey(newKey());
+      setOvr({ ...ovr, companyName: "", adminEmail: "", preferredSlug: "", reason: "" });
+      await load();
+    } else {
+      setMsg({ kind: "err", text: res.data?.error || (isAr ? "فشل التسجيل" : "Override failed") });
+    }
+  }
+
+  function patchPlan(id: Plan["id"], patch: Partial<Plan>) {
+    setConfig((c) => (c ? { ...c, plans: c.plans.map((p) => (p.id === id ? { ...p, ...patch } : p)) } : c));
+  }
+  function patchMethod(id: string, patch: Partial<Method>) {
+    setConfig((c) => (c ? { ...c, methods: c.methods.map((m) => (m.id === id ? { ...m, ...patch } : m)) } : c));
+  }
+
+  if (!config) {
+    return (
+      <div className="p-6 text-sm flex items-center gap-2" role="status">
+        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+        {isAr ? "جارٍ التحميل…" : "Loading…"}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-8" dir={isAr ? "rtl" : "ltr"} data-testid="platform-billing-panel">
+      {msg && (
+        <p role={msg.kind === "err" ? "alert" : "status"} className={`text-xs font-bold ${msg.kind === "err" ? "text-rose-600" : "text-emerald-600"}`}>
+          {msg.text}
+        </p>
+      )}
+
+      <section aria-labelledby={`${uid}-pricing`} className="card-surface rounded-2xl p-4 space-y-4 border border-slate-200 dark:border-slate-800">
+        <h3 id={`${uid}-pricing`} className="font-black text-sm">{isAr ? "الباقات والأسعار وأسعار الصرف" : "Plans, prices & exchange rates"}</h3>
+
+        <div className="grid grid-cols-3 gap-3 max-w-xl">
+          {CURS.map((c) => (
+            <div key={c}>
+              <label htmlFor={`${uid}-rate-${c}`} className={labelCls}>
+                {isAr ? `${c} لكل 1 USD` : `${c} per 1 USD`}
+              </label>
+              <input
+                id={`${uid}-rate-${c}`}
+                name={`rate-${c}`}
+                dir="ltr"
+                type="number"
+                min="0"
+                step="any"
+                disabled={c === "USD"}
+                className={inputCls}
+                value={config.rates[c]}
+                onChange={(e) => setConfig({ ...config, rates: { ...config.rates, [c]: Number(e.target.value) } })}
+              />
+            </div>
+          ))}
+        </div>
+
+        {config.plans.map((p) => (
+          <fieldset key={p.id} className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-3 border-t border-slate-200 dark:border-slate-800 pt-3">
+            <legend className="text-xs font-black px-1">{p.id}</legend>
+            {CURS.map((c) => (
+              <div key={c}>
+                <label htmlFor={`${uid}-${p.id}-${c}`} className={labelCls}>{c}</label>
+                <input
+                  id={`${uid}-${p.id}-${c}`}
+                  name={`${p.id}-price-${c}`}
+                  dir="ltr"
+                  type="number"
+                  min="0"
+                  step="any"
+                  className={inputCls}
+                  value={p.prices[c]}
+                  onChange={(e) => patchPlan(p.id, { prices: { ...p.prices, [c]: Number(e.target.value) } })}
+                />
+              </div>
+            ))}
+            <div>
+              <label htmlFor={`${uid}-${p.id}-days`} className={labelCls}>{isAr ? "الصلاحية (يوم)" : "Validity (days)"}</label>
+              <input id={`${uid}-${p.id}-days`} name={`${p.id}-days`} dir="ltr" type="number" min="1" className={inputCls} value={p.validityDays} onChange={(e) => patchPlan(p.id, { validityDays: Number(e.target.value) })} />
+            </div>
+            <div>
+              <label htmlFor={`${uid}-${p.id}-users`} className={labelCls}>{isAr ? "المستخدمون" : "Users"}</label>
+              <input id={`${uid}-${p.id}-users`} name={`${p.id}-users`} dir="ltr" type="number" min="1" className={inputCls} value={p.users} onChange={(e) => patchPlan(p.id, { users: Number(e.target.value) })} />
+            </div>
+            <div>
+              <label htmlFor={`${uid}-${p.id}-br`} className={labelCls}>{isAr ? "الفروع" : "Branches"}</label>
+              <input id={`${uid}-${p.id}-br`} name={`${p.id}-branches`} dir="ltr" type="number" min="1" className={inputCls} value={p.branches} onChange={(e) => patchPlan(p.id, { branches: Number(e.target.value) })} />
+            </div>
+            <div className="flex items-end">
+              <label htmlFor={`${uid}-${p.id}-active`} className="flex items-center gap-2 text-xs font-bold min-h-10">
+                <input id={`${uid}-${p.id}-active`} name={`${p.id}-active`} type="checkbox" checked={p.active} onChange={(e) => patchPlan(p.id, { active: e.target.checked })} />
+                {isAr ? "مفعّلة" : "Active"}
+              </label>
+            </div>
+          </fieldset>
+        ))}
+
+        <h4 className="font-black text-xs pt-2">{isAr ? "طرق الدفع (محافظ / بنوك / بطاقات)" : "Payment methods (wallets / banks / cards)"}</h4>
+        {config.methods.map((m) => (
+          <fieldset key={m.id} className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-3">
+            <legend className="text-xs font-black px-1">{isAr ? m.labelAr : m.labelEn}</legend>
+            <div className="flex flex-wrap gap-4 items-center">
+              <label htmlFor={`${uid}-${m.id}-en`} className="flex items-center gap-2 text-xs font-bold min-h-10">
+                <input id={`${uid}-${m.id}-en`} name={`${m.id}-enabled`} type="checkbox" checked={m.enabled} onChange={(e) => patchMethod(m.id, { enabled: e.target.checked })} />
+                {isAr ? "مفعّلة" : "Enabled"}
+              </label>
+              {CURS.map((c) => (
+                <label key={c} htmlFor={`${uid}-${m.id}-cur-${c}`} className="flex items-center gap-1.5 text-xs min-h-10">
+                  <input
+                    id={`${uid}-${m.id}-cur-${c}`}
+                    name={`${m.id}-currency-${c}`}
+                    type="checkbox"
+                    checked={m.currencies.includes(c)}
+                    onChange={(e) =>
+                      patchMethod(m.id, {
+                        currencies: e.target.checked ? Array.from(new Set([...m.currencies, c])) : m.currencies.filter((x) => x !== c),
+                      })
+                    }
+                  />
+                  {c}
+                </label>
+              ))}
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor={`${uid}-${m.id}-ar`} className={labelCls}>{isAr ? "التعليمات (عربي)" : "Instructions (Arabic)"}</label>
+                <textarea id={`${uid}-${m.id}-ar`} name={`${m.id}-instructions-ar`} dir="rtl" rows={2} className={inputCls} value={m.instructionsAr} onChange={(e) => patchMethod(m.id, { instructionsAr: e.target.value })} />
+              </div>
+              <div>
+                <label htmlFor={`${uid}-${m.id}-enx`} className={labelCls}>{isAr ? "التعليمات (إنجليزي)" : "Instructions (English)"}</label>
+                <textarea id={`${uid}-${m.id}-enx`} name={`${m.id}-instructions-en`} dir="ltr" rows={2} className={inputCls} value={m.instructionsEn} onChange={(e) => patchMethod(m.id, { instructionsEn: e.target.value })} />
+              </div>
+            </div>
+            {m.kind === "manual" && (
+              <div className="space-y-2">
+                {m.accounts.map((a, i) => (
+                  <div key={i} className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                    <div>
+                      <label htmlFor={`${uid}-${m.id}-al-${i}`} className={labelCls}>{isAr ? "اسم الحساب / المحفظة" : "Account / wallet name"}</label>
+                      <input id={`${uid}-${m.id}-al-${i}`} name={`${m.id}-account-label-${i}`} className={inputCls} value={a.label} onChange={(e) => patchMethod(m.id, { accounts: m.accounts.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)) })} />
+                    </div>
+                    <div className="md:col-span-2">
+                      <label htmlFor={`${uid}-${m.id}-ad-${i}`} className={labelCls}>{isAr ? "التفاصيل" : "Details"}</label>
+                      <input id={`${uid}-${m.id}-ad-${i}`} name={`${m.id}-account-details-${i}`} dir="ltr" className={inputCls} value={a.details} onChange={(e) => patchMethod(m.id, { accounts: m.accounts.map((x, j) => (j === i ? { ...x, details: e.target.value } : x)) })} />
+                    </div>
+                  </div>
+                ))}
+                <button type="button" aria-label={isAr ? "إضافة حساب" : "Add account"} className="text-xs font-bold underline min-h-10" onClick={() => patchMethod(m.id, { accounts: [...m.accounts, { label: "", details: "" }] })}>
+                  {isAr ? "+ إضافة حساب" : "+ Add account"}
+                </button>
+              </div>
+            )}
+          </fieldset>
+        ))}
+
+        <button type="button" disabled={busy} onClick={() => void savePricing()} aria-label={isAr ? "حفظ الأسعار" : "Save pricing"} className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 text-white font-black px-5 py-2.5 text-xs min-h-10 disabled:opacity-60">
+          {busy ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Save className="w-4 h-4" aria-hidden="true" />}
+          {isAr ? "حفظ الأسعار" : "Save pricing"}
+        </button>
+      </section>
+
+      <section aria-labelledby={`${uid}-ovr`} className="card-surface rounded-2xl p-4 space-y-3 border border-slate-200 dark:border-slate-800">
+        <h3 id={`${uid}-ovr`} className="font-black text-sm">{isAr ? "تسجيل منشأة بدون دفع (تجاوز إداري)" : "Register tenant without payment (admin override)"}</h3>
+        <form onSubmit={submitOverride} className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div>
+            <label htmlFor={`${uid}-o-plan`} className={labelCls}>{isAr ? "الباقة" : "Plan"}</label>
+            <select id={`${uid}-o-plan`} name="plan" className={inputCls} value={ovr.plan} onChange={(e) => setOvr({ ...ovr, plan: e.target.value })}>
+              {config.plans.map((p) => (<option key={p.id} value={p.id}>{p.id}</option>))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor={`${uid}-o-co`} className={labelCls}>{isAr ? "اسم المنشأة" : "Company name"}</label>
+            <input id={`${uid}-o-co`} name="companyName" required minLength={2} className={inputCls} value={ovr.companyName} onChange={(e) => setOvr({ ...ovr, companyName: e.target.value })} />
+          </div>
+          <div>
+            <label htmlFor={`${uid}-o-em`} className={labelCls}>{isAr ? "بريد المدير" : "Admin email"}</label>
+            <input id={`${uid}-o-em`} name="adminEmail" dir="ltr" type="email" required className={inputCls} value={ovr.adminEmail} onChange={(e) => setOvr({ ...ovr, adminEmail: e.target.value })} />
+          </div>
+          <div>
+            <label htmlFor={`${uid}-o-slug`} className={labelCls}>{isAr ? "عنوان مساحة العمل (اختياري)" : "Workspace slug (optional)"}</label>
+            <input id={`${uid}-o-slug`} name="preferredSlug" dir="ltr" pattern="[a-z0-9-]{3,32}" className={inputCls} value={ovr.preferredSlug} onChange={(e) => setOvr({ ...ovr, preferredSlug: e.target.value.toLowerCase() })} />
+          </div>
+          <div>
+            <label htmlFor={`${uid}-o-days`} className={labelCls}>{isAr ? "صلاحية مخصصة (يوم)" : "Validity override (days)"}</label>
+            <input id={`${uid}-o-days`} name="validityDays" dir="ltr" type="number" min="1" className={inputCls} value={ovr.validityDays} onChange={(e) => setOvr({ ...ovr, validityDays: e.target.value })} />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label htmlFor={`${uid}-o-users`} className={labelCls}>{isAr ? "المستخدمون" : "Users"}</label>
+              <input id={`${uid}-o-users`} name="users" dir="ltr" type="number" min="1" className={inputCls} value={ovr.users} onChange={(e) => setOvr({ ...ovr, users: e.target.value })} />
+            </div>
+            <div>
+              <label htmlFor={`${uid}-o-br`} className={labelCls}>{isAr ? "الفروع" : "Branches"}</label>
+              <input id={`${uid}-o-br`} name="branches" dir="ltr" type="number" min="1" className={inputCls} value={ovr.branches} onChange={(e) => setOvr({ ...ovr, branches: e.target.value })} />
+            </div>
+          </div>
+          <div className="md:col-span-3">
+            <label htmlFor={`${uid}-o-reason`} className={labelCls}>{isAr ? "سبب التجاوز (إلزامي للتدقيق)" : "Override reason (required for audit)"}</label>
+            <textarea id={`${uid}-o-reason`} name="reason" required minLength={10} maxLength={500} rows={2} className={inputCls} value={ovr.reason} onChange={(e) => setOvr({ ...ovr, reason: e.target.value })} />
+          </div>
+          <div className="md:col-span-3">
+            <button type="submit" disabled={busy} aria-label={isAr ? "تسجيل بدون دفع" : "Register without payment"} className="rounded-xl bg-indigo-600 text-white font-black px-5 py-2.5 text-xs min-h-10 disabled:opacity-60">
+              {isAr ? "تسجيل وإصدار الترخيص" : "Register & issue license"}
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section aria-labelledby={`${uid}-orders`} className="card-surface rounded-2xl p-4 space-y-3 border border-slate-200 dark:border-slate-800">
+        <h3 id={`${uid}-orders`} className="font-black text-sm">{isAr ? "طلبات الاشتراك والمدفوعات" : "Subscription orders & payments"}</h3>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-start text-slate-500">
+                <th className="p-2 text-start">{isAr ? "الطلب" : "Order"}</th>
+                <th className="p-2 text-start">{isAr ? "المنشأة" : "Company"}</th>
+                <th className="p-2 text-start">{isAr ? "المبلغ" : "Amount"}</th>
+                <th className="p-2 text-start">{isAr ? "الطريقة" : "Method"}</th>
+                <th className="p-2 text-start">{isAr ? "الحالة" : "Status"}</th>
+                <th className="p-2 text-start">{isAr ? "إجراء" : "Action"}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {orders.map((o) => (
+                <tr key={o.id} className="border-t border-slate-200 dark:border-slate-800">
+                  <td className="p-2"><bdi dir="ltr" className="font-mono">{o.id}</bdi></td>
+                  <td className="p-2">{o.companyName} <bdi dir="ltr" className="text-slate-400">({o.slug})</bdi></td>
+                  <td className="p-2 tabular-nums"><bdi dir="ltr">{o.amount} {o.currency}</bdi></td>
+                  <td className="p-2">{o.method}{o.override ? ` — ${o.override.reason}` : o.proof ? ` — ${o.proof.reference}` : ""}</td>
+                  <td className="p-2 font-bold">{o.status}</td>
+                  <td className="p-2">
+                    {o.status === "PENDING_VERIFICATION" && (
+                      <span className="inline-flex gap-2">
+                        <button type="button" disabled={busy} aria-label={`${isAr ? "اعتماد" : "Approve"} ${o.id}`} className="rounded-lg bg-emerald-600 text-white px-3 py-1.5 min-h-9 font-bold" onClick={() => void decide(o.id, "approve")}>{isAr ? "اعتماد" : "Approve"}</button>
+                        <button type="button" disabled={busy} aria-label={`${isAr ? "رفض" : "Reject"} ${o.id}`} className="rounded-lg bg-rose-600 text-white px-3 py-1.5 min-h-9 font-bold" onClick={() => void decide(o.id, "reject")}>{isAr ? "رفض" : "Reject"}</button>
+                      </span>
+                    )}
+                    {o.status === "PAID" && o.lastError && (
+                      <button type="button" disabled={busy} aria-label={`${isAr ? "إعادة الإصدار" : "Retry issuance"} ${o.id}`} className="rounded-lg border px-3 py-1.5 min-h-9 font-bold" onClick={() => void decide(o.id, "approve")}>{isAr ? "إعادة الإصدار" : "Retry issuance"}</button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {orders.length === 0 && (
+                <tr><td colSpan={6} className="p-3 text-slate-400">{isAr ? "لا توجد طلبات" : "No orders yet"}</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}

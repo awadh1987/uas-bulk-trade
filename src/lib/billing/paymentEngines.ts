@@ -1,6 +1,9 @@
 import crypto from "node:crypto";
 
-export type PaymentMethodId = "CARD_GATEWAY" | "BANK_TRANSFER" | "WALLET_TRANSFER";
+import { getPricingConfig } from "./pricingStore";
+import type { BillingCurrency, PaymentMethodConfig, PaymentMethodKey } from "./subscriptionPlans";
+
+export type PaymentMethodId = PaymentMethodKey;
 
 export interface PaymentMethodInfo {
   id: PaymentMethodId;
@@ -8,6 +11,8 @@ export interface PaymentMethodInfo {
   labelAr: string;
   labelEn: string;
   available: boolean;
+  currencies: BillingCurrency[];
+  accounts: { label: string; details: string }[];
 }
 
 export interface PaymentInitResult {
@@ -29,7 +34,9 @@ export interface PaymentEngine {
   kind: "gateway" | "manual";
   labelAr: string;
   labelEn: string;
+  currencies: BillingCurrency[];
   isAvailable(): boolean;
+  supportsCurrency(currency: string): boolean;
   init(order: PaymentEngineOrderRef): PaymentInitResult;
 }
 
@@ -57,75 +64,73 @@ export function getGatewayWebhookSecret(): string {
   return env("TRADING_YE_GATEWAY_WEBHOOK_SECRET");
 }
 
-const cardGatewayEngine: PaymentEngine = {
-  id: "CARD_GATEWAY",
-  kind: "gateway",
-  labelAr: "بطاقة / بوابة دفع إلكترونية",
-  labelEn: "Card / online payment gateway",
-  isAvailable: () => Boolean(env("TRADING_YE_GATEWAY_CHECKOUT_URL") && getGatewayWebhookSecret()),
-  init(order) {
-    const base = env("TRADING_YE_GATEWAY_CHECKOUT_URL");
-    let checkoutUrl: string | undefined;
-    if (base) {
-      try {
-        const url = new URL(base);
-        if (url.protocol === "https:") {
-          url.searchParams.set("order", order.id);
-          url.searchParams.set("amount", order.amount.toFixed(2));
-          url.searchParams.set("currency", order.currency);
-          checkoutUrl = url.toString();
-        }
-      } catch {
-        checkoutUrl = undefined;
-      }
-    }
-    return { nextStatus: "PENDING_PAYMENT", checkoutUrl };
-  },
-};
-
-function manualInstructions(kind: "BANK" | "WALLET") {
-  return {
-    ar:
-      env(`TRADING_YE_${kind}_INSTRUCTIONS_AR`) ||
-      "حوّل المبلغ إلى الحساب المعتمد ثم أرسل رقم المرجع وصورة/بيانات الإيصال للتحقق. سيصدر الترخيص تلقائياً بعد اعتماد الدفع.",
-    en:
-      env(`TRADING_YE_${kind}_INSTRUCTIONS_EN`) ||
-      "Transfer the amount to the approved account, then submit the transfer reference/receipt details for verification. Your license is issued automatically once payment is approved.",
-  };
+function withAccounts(text: string, cfg: PaymentMethodConfig): string {
+  if (cfg.accounts.length === 0) return text;
+  const lines = cfg.accounts.map((a) => `${a.label}: ${a.details}`);
+  return `${text}\n${lines.join("\n")}`.trim();
 }
 
-function makeManualEngine(id: "BANK_TRANSFER" | "WALLET_TRANSFER"): PaymentEngine {
-  const kind = id === "BANK_TRANSFER" ? "BANK" : "WALLET";
+function buildCheckoutUrl(order: PaymentEngineOrderRef): string | undefined {
+  const base = env("TRADING_YE_GATEWAY_CHECKOUT_URL");
+  if (!base) return undefined;
+  try {
+    const url = new URL(base);
+    if (url.protocol !== "https:") return undefined;
+    url.searchParams.set("order", order.id);
+    url.searchParams.set("amount", order.amount.toFixed(2));
+    url.searchParams.set("currency", order.currency);
+    return url.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+function engineFromConfig(cfg: PaymentMethodConfig): PaymentEngine {
   return {
-    id,
-    kind: "manual",
-    labelAr: id === "BANK_TRANSFER" ? "تحويل بنكي" : "تحويل عبر محفظة إلكترونية",
-    labelEn: id === "BANK_TRANSFER" ? "Bank transfer" : "E-wallet transfer",
-    isAvailable: () => true,
-    init() {
-      const text = manualInstructions(kind);
-      return { nextStatus: "PENDING_PAYMENT", instructionsAr: text.ar, instructionsEn: text.en };
+    id: cfg.id,
+    kind: cfg.kind,
+    labelAr: cfg.labelAr,
+    labelEn: cfg.labelEn,
+    currencies: cfg.currencies,
+    isAvailable: () =>
+      cfg.enabled &&
+      (cfg.kind === "manual" || Boolean(env("TRADING_YE_GATEWAY_CHECKOUT_URL") && getGatewayWebhookSecret())),
+    supportsCurrency: (currency) => cfg.currencies.includes(String(currency).toUpperCase() as BillingCurrency),
+    init(order) {
+      if (cfg.kind === "gateway") {
+        return {
+          nextStatus: "PENDING_PAYMENT",
+          checkoutUrl: buildCheckoutUrl(order),
+          instructionsAr: cfg.instructionsAr,
+          instructionsEn: cfg.instructionsEn,
+        };
+      }
+      return {
+        nextStatus: "PENDING_PAYMENT",
+        instructionsAr: withAccounts(cfg.instructionsAr, cfg),
+        instructionsEn: withAccounts(cfg.instructionsEn, cfg),
+      };
     },
   };
 }
 
-const ENGINES: Record<PaymentMethodId, PaymentEngine> = {
-  CARD_GATEWAY: cardGatewayEngine,
-  BANK_TRANSFER: makeManualEngine("BANK_TRANSFER"),
-  WALLET_TRANSFER: makeManualEngine("WALLET_TRANSFER"),
-};
-
 export function getPaymentEngine(method: unknown): PaymentEngine | null {
-  const key = String(method || "").trim().toUpperCase() as PaymentMethodId;
-  return Object.prototype.hasOwnProperty.call(ENGINES, key) ? ENGINES[key] : null;
+  const key = String(method || "").trim().toUpperCase();
+  const cfg = getPricingConfig().methods.find((m) => m.id === key);
+  return cfg ? engineFromConfig(cfg) : null;
 }
 
 export function listPaymentMethods(): PaymentMethodInfo[] {
-  return (Object.values(ENGINES) as PaymentEngine[]).map((e) => ({
-    id: e.id,
-    kind: e.kind,
-    labelAr: e.labelAr,
-    labelEn: e.labelEn,
-    available: e.isAvailable(),
-  }));
+  return getPricingConfig().methods.map((cfg) => {
+    const e = engineFromConfig(cfg);
+    return {
+      id: cfg.id,
+      kind: cfg.kind,
+      labelAr: cfg.labelAr,
+      labelEn: cfg.labelEn,
+      available: e.isAvailable(),
+      currencies: cfg.currencies,
+      accounts: cfg.accounts,
+    };
+  });
 }

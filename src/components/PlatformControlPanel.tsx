@@ -33,6 +33,7 @@ import {
   UserX,
   X,
 } from "lucide-react";
+import { PlatformBillingPanel } from "@/components/PlatformBillingPanel";
 import { getStoredSessionToken, safeFetchJson } from "@/lib/apiClient";
 import { resolveDefaultCloudDomain } from "@/lib/serverConnection";
 import {
@@ -277,7 +278,7 @@ export function PlatformControlPanel({
   const dir = isAr ? "rtl" : "ltr";
 
   const [rootDomain, setRootDomain] = useState<string>(() => resolveDefaultCloudDomain());
-  const [mainTab, setMainTab] = useState<"tenants" | "issue" | "audit" | "license">("tenants");
+  const [mainTab, setMainTab] = useState<"tenants" | "issue" | "audit" | "license" | "billing">("tenants");
   const [tenants, setTenants] = useState<ControlPanelTenantItem[]>([]);
   const [loadingTenants, setLoadingTenants] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
@@ -956,6 +957,19 @@ export function PlatformControlPanel({
         >
           <CheckCircle2 className="w-4 h-4" />
           <span>{isAr ? "حالة وتفعيل الترخيص" : "Status & Activation"}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMainTab("billing")}
+          data-testid="control-panel-billing-tab"
+          className={`min-h-[40px] px-4 rounded-xl font-extrabold text-xs inline-flex items-center gap-2 transition ${
+            mainTab === "billing"
+              ? "bg-emerald-600 text-white shadow-xs"
+              : "card-surface border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+          }`}
+        >
+          <Sliders className="w-4 h-4" />
+          <span>{isAr ? "الاشتراكات والأسعار" : "Billing & Pricing"}</span>
         </button>
       </div>
 
@@ -2402,6 +2416,8 @@ export function PlatformControlPanel({
       )}
 
       {/* TAB 3: PLATFORM AUDIT LOG */}
+      {mainTab === "billing" && <PlatformBillingPanel isAr={isAr} />}
+
       {mainTab === "audit" && (
         <div className="card-surface rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
