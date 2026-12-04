@@ -391,14 +391,14 @@ export function LandingPage({
       {/* Top Corporate Navigation Bar */}
       <header className="card-surface sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-8 py-3.5 shadow-sm backdrop-blur-md bg-white/90 dark:bg-slate-900/90">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
+          <div className="flex items-start sm:items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
             <DualLogoBadge
               profile={profile}
               logoText={state.settings.logoText}
               size="md"
             />
-            <div>
-              <h1 className="font-black text-sm sm:text-base leading-tight">
+            <div className="min-w-0 flex-1">
+              <h1 className="font-black text-[13px] sm:text-base leading-snug break-words">
                 {legalName}
               </h1>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-2">
