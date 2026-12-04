@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b132b" />
+  <link rel="icon" href="/uas-tradingye.ico" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon-180x180.png" />
+  <link rel="manifest" href="/manifest.json" />
+  <title id="pageTitle">Trading-YE — وحدة التحكم الصوتية والموافقات</title>
+  <style>
+    :root {
+      --bg: #070d1d;
+      --panel: #0e172e;
+      --panel-2: #15213f;
+      --border: #25365e;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --brand: #0ea5e9;
+      --brand-2: #f59e0b;
+      --ok: #22c55e;
+      --warn: #eab308;
+      --bad: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+      background: radial-gradient(circle at top right, rgba(14, 165, 233, 0.16), var(--bg) 52%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 16px;
+    }
+    .wrap {
+      max-width: 1000px;
+      margin: 0 auto;
+      display: grid;
+      gap: 16px;
+    }
+    header {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--brand-2);
+      border-radius: 14px;
+      padding: 16px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand-lockup {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-logo {
+      width: 44px;
+      height: 44px;
+      border-radius: 10px;
+      object-fit: contain;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      padding: 4px;
+    }
+    h1 { margin: 0; font-size: 1.15rem; }
+    .sub { color: var(--muted); font-size: 0.84rem; margin-top: 4px; }
+    .controls-inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button, select, input, textarea {
+      font: inherit;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      padding: 10px 12px;
+    }
+    button {
+      cursor: pointer;
+      font-weight: 600;
+      transition: transform 0.06s ease, opacity 0.15s ease, background 0.15s ease;
+    }
+    button:active { transform: scale(0.98); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: linear-gradient(135deg, #0284c7, #0369a1); border-color: #38bdf8; }
+    .btn-approve { background: #15803d; border-color: #22c55e; }
+    .btn-reject { background: #991b1b; border-color: #ef4444; }
+    .grid {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 16px;
+    }
+    @media (max-width: 820px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      display: grid;
+      gap: 12px;
+    }
+    .card-title { font-weight: 700; font-size: 0.98rem; display: flex; justify-content: space-between; align-items: center; }
+    textarea { width: 100%; min-height: 92px; resize: vertical; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+    }
+    .pill.ok { color: #86efac; border-color: rgba(34,197,94,0.45); }
+    .pill.warn { color: #fde047; border-color: rgba(234,179,8,0.5); }
+    .pill.bad { color: #fca5a5; border-color: rgba(239,68,68,0.5); }
+    pre {
+      margin: 0;
+      background: #060a14;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      font-size: 0.8rem;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      direction: ltr;
+      text-align: left;
+    }
+    .log-list { display: grid; gap: 8px; max-height: 300px; overflow-y: auto; }
+    .log-item {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 0.84rem;
+    }
+    .log-meta { color: var(--muted); font-size: 0.75rem; margin-bottom: 4px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand-lockup">
+        <img id="brandLogo" class="brand-logo" src="/icons/uas-logo.png" alt="Trading-YE Logo" onerror="this.src='/icons/icon-192x192.png'" />
+        <div>
+          <h1 id="titleText">Trading-YE — وحدة التحكم الصوتية والموافقات</h1>
+          <div class="sub" id="subText">منصة Trading-YE • إرسال الأوامر الصوتية أو النصية واعتماد أو رفض العمليات</div>
+        </div>
+      </div>
+      <div class="controls-inline">
+        <span id="healthBadge" class="pill warn">● Gate: checking</span>
+        <select id="localeSelect" aria-label="Locale">
+          <option value="ar">العربية (AR)</option>
+          <option value="en">English (EN)</option>
+        </select>
+        <button id="refreshHealthBtn" type="button">↻</button>
+      </div>
+    </header>
+
+    <div class="grid">
+      <section class="card">
+        <div class="card-title">
+          <span id="cmdCardTitle">إدخال الأمر الصوتي أو النصي</span>
+          <label class="sub" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+            <input id="speakToggle" type="checkbox" checked />
+            <span id="speakLabel">نطق الرد (TTS)</span>
+          </label>
+        </div>
+
+        <textarea id="commandInput" placeholder="مثال: اعتمد دفعة اشتراك شهري بالدولار لعميل تجريبي وأصدر ترخيصاً"></textarea>
+
+        <div class="row">
+          <button id="micBtn" type="button">🎤 <span id="micLabel">تحدث الآن</span></button>
+          <button id="submitBtn" class="btn-primary" type="button">▶ <span id="submitLabel">إرسال الأمر</span></button>
+          <button id="clearBtn" type="button"><span id="clearLabel">مسح</span></button>
+        </div>
+
+        <div class="card-title" style="margin-top:4px;">
+          <span id="proposalTitle">المقترح المعلق للموافقة</span>
+          <span id="pendingBadge" class="pill">None</span>
+        </div>
+        <pre id="proposalBox">{}</pre>
+
+        <div class="row">
+          <button id="approveBtn" class="btn-approve" type="button" disabled>✓ <span id="approveLabel">اعتماد وتنفيذ</span></button>
+          <button id="rejectBtn" class="btn-reject" type="button" disabled>✕ <span id="rejectLabel">رفض الإجراء</span></button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">
+          <span id="logTitle">سجل التنفيذ والاستجابات</span>
+          <button id="clearLogBtn" type="button" style="padding:5px 10px;font-size:0.78rem;"><span id="clearLogLabel">تفريغ السجل</span></button>
+        </div>
+        <div id="logList" class="log-list"></div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const PROXY_URL = "/api/voice-gate";
+    const els = {
+      pageTitle: document.getElementById("pageTitle"),
+      brandLogo: document.getElementById("brandLogo"),
+      titleText: document.getElementById("titleText"),
+      subText: document.getElementById("subText"),
+      healthBadge: document.getElementById("healthBadge"),
+      localeSelect: document.getElementById("localeSelect"),
+      refreshHealthBtn: document.getElementById("refreshHealthBtn"),
+      cmdCardTitle: document.getElementById("cmdCardTitle"),
+      speakToggle: document.getElementById("speakToggle"),
+      speakLabel: document.getElementById("speakLabel"),
+      commandInput: document.getElementById("commandInput"),
+      micBtn: document.getElementById("micBtn"),
+      micLabel: document.getElementById("micLabel"),
+      submitBtn: document.getElementById("submitBtn"),
+      submitLabel: document.getElementById("submitLabel"),
+      clearBtn: document.getElementById("clearBtn"),
+      clearLabel: document.getElementById("clearLabel"),
+      proposalTitle: document.getElementById("proposalTitle"),
+      pendingBadge: document.getElementById("pendingBadge"),
+      proposalBox: document.getElementById("proposalBox"),
+      approveBtn: document.getElementById("approveBtn"),
+      approveLabel: document.getElementById("approveLabel"),
+      rejectBtn: document.getElementById("rejectBtn"),
+      rejectLabel: document.getElementById("rejectLabel"),
+      logTitle: document.getElementById("logTitle"),
+      clearLogBtn: document.getElementById("clearLogBtn"),
+      clearLogLabel: document.getElementById("clearLogLabel"),
+      logList: document.getElementById("logList"),
+    };
+
+    const i18n = {
+      ar: {
+        brandName: "Trading-YE",
+        titlePrefix: "وحدة التحكم الصوتية والموافقات",
+        sub: "إرسال الأوامر الصوتية أو النصية واعتماد أو رفض العمليات عبر بوابة الموافقة",
+        cmdTitle: "إدخال الأمر الصوتي أو النصي",
+        speak: "نطق الرد (TTS)",
+        mic: "تحدث الآن",
+        listening: "جاري الاستماع...",
+        submit: "إرسال الأمر",
+        clear: "مسح",
+        proposalTitle: "المقترح المعلق للموافقة",
+        approve: "اعتماد وتنفيذ",
+        reject: "رفض الإجراء",
+        logTitle: "سجل التنفيذ والاستجابات",
+        clearLog: "تفريغ السجل",
+        placeholder: "مثال: اعتمد دفعة اشتراك شهري بالدولار لعميل تجريبي وأصدر ترخيصاً",
+        emptyCmd: "يرجى إدخال أمر نصي أو التحدث أولاً.",
+      },
+      en: {
+        brandName: "Trading-YE",
+        titlePrefix: "Voice & Approval Console",
+        sub: "Submit voice or text commands and approve or reject gated mutations",
+        cmdTitle: "Voice or Text Command",
+        speak: "Speak Reply (TTS)",
+        mic: "Speak Now",
+        listening: "Listening...",
+        submit: "Send Command",
+        clear: "Clear",
+        proposalTitle: "Pending Approval Proposal",
+        approve: "Approve & Execute",
+        reject: "Reject Action",
+        logTitle: "Execution & Response Log",
+        clearLog: "Clear Log",
+        placeholder: "Example: Approve a monthly USD subscription payment for a demo client and issue a license",
+        emptyCmd: "Please enter or speak a command first.",
+      },
+    };
+
+    let tenantBrandName = "Trading-YE";
+    let currentProposal = null;
+
+    function applyLocale(loc) {
+      const t = i18n[loc] || i18n.ar;
+      document.documentElement.lang = loc;
+      document.documentElement.dir = loc === "ar" ? "rtl" : "ltr";
+      els.titleText.textContent = `${tenantBrandName} — ${t.titlePrefix}`;
+      els.pageTitle.textContent = `${tenantBrandName} — ${t.titlePrefix}`;
+      els.subText.textContent = `${tenantBrandName} • ${t.sub}`;
+      els.cmdCardTitle.textContent = t.cmdTitle;
+      els.speakLabel.textContent = t.speak;
+      els.micLabel.textContent = t.mic;
+      els.submitLabel.textContent = t.submit;
+      els.clearLabel.textContent = t.clear;
+      els.proposalTitle.textContent = t.proposalTitle;
+      els.approveLabel.textContent = t.approve;
+      els.rejectLabel.textContent = t.reject;
+      els.logTitle.textContent = t.logTitle;
+      els.clearLogLabel.textContent = t.clearLog;
+      els.commandInput.placeholder = t.placeholder;
+    }
+
+    async function loadTenantBranding() {
+      try {
+        const res = await fetch("/api/public/tenant", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        const name = (data?.nameAr && els.localeSelect.value === "ar" ? data.nameAr : data?.nameEn || data?.name || data?.brandName || "").trim();
+        if (name) {
+          tenantBrandName = name;
+          applyLocale(els.localeSelect.value);
+        }
+        const logoUrl = (data?.logoUrl || data?.brandLogoUrl || "").trim();
+        if (logoUrl && logoUrl.startsWith("/")) {
+          els.brandLogo.src = logoUrl;
+        }
+      } catch {}
+    }
+
+    function speakText(text, loc) {
+      if (!els.speakToggle.checked || !text || !("speechSynthesis" in window)) return;
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = loc === "ar" ? "ar-SA" : "en-US";
+        window.speechSynthesis.speak(utter);
+      } catch {}
+    }
+
+    function setProposal(prop) {
+      currentProposal = prop || null;
+      const hasPending = Boolean(currentProposal);
+      els.approveBtn.disabled = !hasPending;
+      els.rejectBtn.disabled = !hasPending;
+      els.pendingBadge.textContent = hasPending ? (currentProposal.action_id || "PENDING") : "NONE";
+      els.pendingBadge.className = hasPending ? "pill warn" : "pill";
+      els.proposalBox.textContent = JSON.stringify(currentProposal || {}, null, 2);
+    }
+
+    function addLog(label, data) {
+      const item = document.createElement("div");
+      item.className = "log-item";
+      const meta = document.createElement("div");
+      meta.className = "log-meta";
+      meta.textContent = `${new Date().toLocaleTimeString()} — ${label}`;
+      const pre = document.createElement("pre");
+      pre.textContent = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+      item.appendChild(meta);
+      item.appendChild(pre);
+      els.logList.prepend(item);
+    }
+
+    async function callGate(action, payload = {}) {
+      const res = await fetch(PROXY_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, locale: els.localeSelect.value, ...payload }),
+      });
+      return await res.json();
+    }
+
+    async function refreshHealth() {
+      try {
+        const res = await fetch(`${PROXY_URL}?action=health`);
+        const data = await res.json();
+        if (res.ok && data.status === "ok") {
+          els.healthBadge.textContent = `● Gate: ${data.status} (${data.locale || els.localeSelect.value})`;
+          els.healthBadge.className = "pill ok";
+          if (data.has_pending_approval && !currentProposal) {
+            setProposal({ status: "pending_on_gate" });
+          }
+        } else {
+          els.healthBadge.textContent = "● Gate: degraded";
+          els.healthBadge.className = "pill bad";
+        }
+      } catch {
+        els.healthBadge.textContent = "● Gate: unreachable";
+        els.healthBadge.className = "pill bad";
+      }
+    }
+
+    els.localeSelect.addEventListener("change", () => applyLocale(els.localeSelect.value));
+    els.refreshHealthBtn.addEventListener("click", refreshHealth);
+    els.clearBtn.addEventListener("click", () => { els.commandInput.value = ""; });
+    els.clearLogBtn.addEventListener("click", () => { els.logList.innerHTML = ""; });
+
+    els.submitBtn.addEventListener("click", async () => {
+      const loc = els.localeSelect.value;
+      const command = els.commandInput.value.trim();
+      if (!command) {
+        addLog("Validation", (i18n[loc] || i18n.ar).emptyCmd);
+        return;
+      }
+      els.submitBtn.disabled = true;
+      try {
+        const data = await callGate("command", { command, speak: els.speakToggle.checked });
+        addLog(`POST /command (${data.status || "response"})`, data);
+        if (data.status === "approval_required" && data.proposal) {
+          setProposal(data.proposal);
+        } else if (data.status !== "approval_required") {
+          setProposal(null);
+        }
+        if (data.message || data.reply) {
+          speakText(data.message || data.reply, loc);
+        }
+      } catch (err) {
+        addLog("Error", String(err));
+      } finally {
+        els.submitBtn.disabled = false;
+      }
+    });
+
+    els.approveBtn.addEventListener("click", async () => {
+      els.approveBtn.disabled = true;
+      els.rejectBtn.disabled = true;
+      try {
+        const data = await callGate("approve", { speak: els.speakToggle.checked });
+        addLog(`POST /approve (${data.status || "response"})`, data);
+        setProposal(null);
+        if (data.message) speakText(data.message, els.localeSelect.value);
+      } catch (err) {
+        addLog("Error", String(err));
+      }
+    });
+
+    els.rejectBtn.addEventListener("click", async () => {
+      els.approveBtn.disabled = true;
+      els.rejectBtn.disabled = true;
+      try {
+        const data = await callGate("reject");
+        addLog(`POST /reject (${data.status || "response"})`, data);
+        setProposal(null);
+        if (data.message) speakText(data.message, els.localeSelect.value);
+      } catch (err) {
+        addLog("Error", String(err));
+      }
+    });
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SpeechRecognition && els.micBtn) {
+      els.micBtn.addEventListener("click", () => {
+        const loc = els.localeSelect.value;
+        const rec = new SpeechRecognition();
+        rec.lang = loc === "ar" ? "ar-SA" : "en-US";
+        rec.interimResults = false;
+        const origText = els.micLabel.textContent;
+        els.micLabel.textContent = (i18n[loc] || i18n.ar).listening;
+        rec.onresult = (ev) => {
+          const transcript = ev.results?.[0]?.[0]?.transcript || "";
+          if (transcript) els.commandInput.value = transcript;
+        };
+        rec.onend = () => { els.micLabel.textContent = origText; };
+        rec.onerror = () => { els.micLabel.textContent = origText; };
+        rec.start();
+      });
+    } else if (els.micBtn) {
+      els.micBtn.disabled = true;
+    }
+
+    applyLocale("ar");
+    loadTenantBranding();
+    refreshHealth();
+  </script>
+</body>
+</html>
