@@ -2656,7 +2656,7 @@ export function UasAppShell() {
         onToast={showToast}
       />
 
-      {!currentUser?.mustChangePassword && (
+      {!currentUser?.mustChangePassword && viewMode === "erp" && (
         <UasAiCopilot
           lang={lang}
           currentUser={currentUser}
