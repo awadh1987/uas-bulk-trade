@@ -54,3 +54,14 @@ public/uploads/
 # Tauri compiled target artifacts
 src-tauri/target/
 src-tauri/gen/
+.env*
+keys/
+.venv-adk/
+scripts/trading_ye_adk_agent.py
+scripts/trading_ye_adk_bridge.py
+__pycache__/
+*.pyc
+scripts/trading_ye_gate_server.py
+scripts/trading_ye_voice_hooks.py
+.config/gcloud/
+tmp/
