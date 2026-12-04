@@ -6,13 +6,28 @@ export const BILLING_CURRENCIES: readonly BillingCurrency[] = ["YER", "USD", "SA
 
 export type PriceMap = Record<BillingCurrency, number>;
 
+export type BillingCycle = "MONTHLY" | "ANNUAL";
+export const BILLING_CYCLES: readonly BillingCycle[] = ["MONTHLY", "ANNUAL"];
+export const MONTHLY_VALIDITY_DAYS = 30;
+export const ANNUAL_VALIDITY_DAYS = 365;
+
+export function normalizeBillingCycle(v: unknown, fallback: BillingCycle = "ANNUAL"): BillingCycle {
+  const up = String(v || "").trim().toUpperCase();
+  return up === "MONTHLY" || up === "ANNUAL" ? (up as BillingCycle) : fallback;
+}
+
 export interface SubscriptionPlanDef {
   id: SubscriptionPlanId;
   nameAr: string;
   nameEn: string;
   /** Annual price per currency (admin-editable). */
   prices: PriceMap;
+  /** Monthly price per currency (admin-editable). */
+  monthlyPrices: PriceMap;
+  /** License validity for the annual cycle (days). */
   validityDays: number;
+  /** License validity for the monthly cycle (days, default 30). */
+  monthlyValidityDays: number;
   users: number;
   branches: number;
   active: boolean;
@@ -48,9 +63,9 @@ export interface PricingConfig {
 export const DEFAULT_RATES: RatesPerUsd = { USD: 1, SAR: 3.75, YER: 540 };
 
 export const DEFAULT_PLANS: SubscriptionPlanDef[] = [
-  { id: "starter", nameAr: "الأساسية", nameEn: "Starter", prices: { USD: 240, SAR: 900, YER: 130000 }, validityDays: 365, users: 2, branches: 1, active: true },
-  { id: "pro", nameAr: "الاحترافية", nameEn: "Professional", prices: { USD: 580, SAR: 2175, YER: 315000 }, validityDays: 365, users: 5, branches: 2, active: true },
-  { id: "enterprise", nameAr: "المؤسسية", nameEn: "Enterprise", prices: { USD: 1150, SAR: 4310, YER: 625000 }, validityDays: 365, users: 7, branches: 3, active: true },
+  { id: "starter", nameAr: "الأساسية", nameEn: "Starter", prices: { USD: 240, SAR: 900, YER: 130000 }, monthlyPrices: { USD: 24, SAR: 90, YER: 13000 }, validityDays: 365, monthlyValidityDays: 30, users: 2, branches: 1, active: true },
+  { id: "pro", nameAr: "الاحترافية", nameEn: "Professional", prices: { USD: 580, SAR: 2175, YER: 315000 }, monthlyPrices: { USD: 58, SAR: 218, YER: 31500 }, validityDays: 365, monthlyValidityDays: 30, users: 5, branches: 2, active: true },
+  { id: "enterprise", nameAr: "المؤسسية", nameEn: "Enterprise", prices: { USD: 1150, SAR: 4310, YER: 625000 }, monthlyPrices: { USD: 115, SAR: 431, YER: 62500 }, validityDays: 365, monthlyValidityDays: 30, users: 7, branches: 3, active: true },
 ];
 
 export const DEFAULT_METHODS: PaymentMethodConfig[] = [
@@ -111,6 +126,17 @@ export function convertAmount(
 ): number {
   if (from === to) return roundForCurrency(amount, to);
   return roundForCurrency((amount / rates[from]) * rates[to], to);
+}
+
+/** Price and validity for a plan in a given currency and billing cycle. */
+export function planPriceFor(
+  plan: SubscriptionPlanDef,
+  cycle: BillingCycle,
+  currency: BillingCurrency
+): { amount: number; validityDays: number } {
+  return cycle === "MONTHLY"
+    ? { amount: plan.monthlyPrices[currency], validityDays: plan.monthlyValidityDays }
+    : { amount: plan.prices[currency], validityDays: plan.validityDays };
 }
 
 export function toLicensePlan(id: SubscriptionPlanId): SuperadminLicensePlan {

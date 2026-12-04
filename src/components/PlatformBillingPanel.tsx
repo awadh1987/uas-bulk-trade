@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useId, useState } from "react";
 import { Loader2, Save } from "lucide-react";
 import { safeFetchJson } from "@/lib/apiClient";
+import { useProcessing } from "@/components/processing/ProcessingOverlayProvider";
 
 type Cur = "YER" | "USD" | "SAR";
 const CURS: Cur[] = ["YER", "USD", "SAR"];
@@ -12,7 +13,9 @@ interface Plan {
   nameAr: string;
   nameEn: string;
   prices: Record<Cur, number>;
+  monthlyPrices: Record<Cur, number>;
   validityDays: number;
+  monthlyValidityDays: number;
   users: number;
   branches: number;
   active: boolean;
@@ -40,6 +43,7 @@ interface OrderRow {
   method: string;
   amount: number;
   currency: string;
+  billingCycle?: string;
   companyName: string;
   slug: string;
   proof?: { reference: string; payerName: string };
@@ -59,8 +63,52 @@ const inputCls =
   "w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 text-xs min-h-10";
 const labelCls = "block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1";
 
-export function PlatformBillingPanel({ isAr }: { isAr: boolean }) {
+export interface PlatformBillingParts {
+  pricing?: boolean;
+  override?: boolean;
+  orders?: boolean;
+}
+
+/** Inline, authenticated preview of a payment proof (image or PDF) fetched as a blob. */
+function ProofPreview({ orderId, att, isAr }: { orderId: string; att: { id: string; fileName: string; mime: string }; isAr: boolean }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let revoked: string | null = null;
+    let cancelled = false;
+    void fetch(`/api/control-panel/payments/${orderId}/attachments/${att.id}`, { credentials: "include" })
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error("failed"))))
+      .then((blob) => {
+        if (cancelled) return;
+        revoked = URL.createObjectURL(new Blob([blob], { type: att.mime }));
+        setUrl(revoked);
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+    return () => {
+      cancelled = true;
+      if (revoked) URL.revokeObjectURL(revoked);
+    };
+  }, [orderId, att.id, att.mime]);
+
+  if (failed) return <p role="alert" className="text-xs font-bold text-rose-700 dark:text-rose-400">{isAr ? "تعذر تحميل المرفق" : "Could not load attachment"}</p>;
+  if (!url) return <p role="status" className="text-xs">{isAr ? "جارٍ تحميل المعاينة…" : "Loading preview…"}</p>;
+  return att.mime === "application/pdf" ? (
+    <iframe title={`${isAr ? "معاينة" : "Preview"} ${att.fileName}`} src={url} className="w-full h-96 rounded-lg border border-slate-300 bg-white" />
+  ) : (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={url} alt={`${isAr ? "معاينة" : "Preview"} ${att.fileName}`} className="max-h-96 rounded-lg border border-slate-300 bg-white" />
+  );
+}
+
+export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: PlatformBillingParts }) {
+  const show = { pricing: true, override: true, orders: true, ...(parts || {}) };
+  const [previewKey, setPreviewKey] = useState<string | null>(null);
+  const [orderFilter, setOrderFilter] = useState<"pending" | "all">(parts && parts.pricing === false ? "pending" : "all");
   const uid = useId();
+  const processing = useProcessing();
   const [config, setConfig] = useState<Config | null>(null);
   const [orders, setOrders] = useState<OrderRow[]>([]);
   const [busy, setBusy] = useState(false);
@@ -106,12 +154,14 @@ export function PlatformBillingPanel({ isAr }: { isAr: boolean }) {
     if (!config) return;
     setBusy(true);
     setMsg(null);
+    const endOverlay = processing.begin({ ar: "جارٍ حفظ الأسعار…", en: "Saving pricing…" });
     const res = await safeFetchJson<{ error?: string; config?: Config }>("/api/control-panel/pricing", {
       method: "PUT",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ config }),
     });
+    endOverlay();
     setBusy(false);
     if (res.ok && res.data?.config) {
       setConfig(res.data.config);
@@ -123,12 +173,18 @@ export function PlatformBillingPanel({ isAr }: { isAr: boolean }) {
 
   async function decide(orderId: string, decision: "approve" | "reject") {
     setBusy(true);
+    const endOverlay = processing.begin(
+      decision === "approve"
+        ? { ar: "جارٍ اعتماد الدفع وإصدار الترخيص…", en: "Approving payment & issuing license…" }
+        : { ar: "جارٍ تسجيل القرار…", en: "Recording decision…" }
+    );
     const res = await safeFetchJson<{ error?: string }>(`/api/control-panel/payments/${orderId}`, {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ decision }),
     });
+    endOverlay();
     setBusy(false);
     setMsg(res.ok ? { kind: "ok", text: decision } : { kind: "err", text: res.data?.error || "Failed" });
     await load();
@@ -138,6 +194,7 @@ export function PlatformBillingPanel({ isAr }: { isAr: boolean }) {
     e.preventDefault();
     setBusy(true);
     setMsg(null);
+    const endOverlay = processing.begin({ ar: "جارٍ التسجيل وإصدار الترخيص بدون دفع…", en: "Registering tenant & issuing license…" });
     const num = (v: string) => (v.trim() ? Number(v) : undefined);
     const res = await safeFetchJson<{ error?: string }>("/api/control-panel/payments/override", {
       method: "POST",
@@ -154,6 +211,7 @@ export function PlatformBillingPanel({ isAr }: { isAr: boolean }) {
         branches: num(ovr.branches),
       }),
     });
+    endOverlay();
     setBusy(false);
     if (res.ok) {
       setMsg({ kind: "ok", text: isAr ? "تم التسجيل وإصدار الترخيص بدون دفع" : "Tenant registered and license issued without payment" });
@@ -189,6 +247,7 @@ export function PlatformBillingPanel({ isAr }: { isAr: boolean }) {
         </p>
       )}
 
+      {show.pricing && (
       <section aria-labelledby={`${uid}-pricing`} className="card-surface rounded-2xl p-4 space-y-4 border border-slate-200 dark:border-slate-800">
         <h3 id={`${uid}-pricing`} className="font-black text-sm">{isAr ? "الباقات والأسعار وأسعار الصرف" : "Plans, prices & exchange rates"}</h3>
 
@@ -218,8 +277,28 @@ export function PlatformBillingPanel({ isAr }: { isAr: boolean }) {
           <fieldset key={p.id} className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-3 border-t border-slate-200 dark:border-slate-800 pt-3">
             <legend className="text-xs font-black px-1">{p.id}</legend>
             {CURS.map((c) => (
+              <div key={`m-${c}`}>
+                <label htmlFor={`${uid}-${p.id}-m-${c}`} className={labelCls}>{isAr ? `${c} شهري` : `${c} monthly`}</label>
+                <input
+                  id={`${uid}-${p.id}-m-${c}`}
+                  name={`${p.id}-monthly-price-${c}`}
+                  dir="ltr"
+                  type="number"
+                  min="0"
+                  step="any"
+                  className={inputCls}
+                  value={p.monthlyPrices?.[c] ?? 0}
+                  onChange={(e) => patchPlan(p.id, { monthlyPrices: { ...p.monthlyPrices, [c]: Number(e.target.value) } })}
+                />
+              </div>
+            ))}
+            <div>
+              <label htmlFor={`${uid}-${p.id}-mdays`} className={labelCls}>{isAr ? "صلاحية الشهري (يوم)" : "Monthly validity (days)"}</label>
+              <input id={`${uid}-${p.id}-mdays`} name={`${p.id}-monthly-days`} dir="ltr" type="number" min="1" className={inputCls} value={p.monthlyValidityDays ?? 30} onChange={(e) => patchPlan(p.id, { monthlyValidityDays: Number(e.target.value) })} />
+            </div>
+            {CURS.map((c) => (
               <div key={c}>
-                <label htmlFor={`${uid}-${p.id}-${c}`} className={labelCls}>{c}</label>
+                <label htmlFor={`${uid}-${p.id}-${c}`} className={labelCls}>{isAr ? `${c} سنوي` : `${c} annual`}</label>
                 <input
                   id={`${uid}-${p.id}-${c}`}
                   name={`${p.id}-price-${c}`}
@@ -234,7 +313,7 @@ export function PlatformBillingPanel({ isAr }: { isAr: boolean }) {
               </div>
             ))}
             <div>
-              <label htmlFor={`${uid}-${p.id}-days`} className={labelCls}>{isAr ? "الصلاحية (يوم)" : "Validity (days)"}</label>
+              <label htmlFor={`${uid}-${p.id}-days`} className={labelCls}>{isAr ? "صلاحية السنوي (يوم)" : "Annual validity (days)"}</label>
               <input id={`${uid}-${p.id}-days`} name={`${p.id}-days`} dir="ltr" type="number" min="1" className={inputCls} value={p.validityDays} onChange={(e) => patchPlan(p.id, { validityDays: Number(e.target.value) })} />
             </div>
             <div>
@@ -317,7 +396,9 @@ export function PlatformBillingPanel({ isAr }: { isAr: boolean }) {
           {isAr ? "حفظ الأسعار" : "Save pricing"}
         </button>
       </section>
+      )}
 
+      {show.override && (
       <section aria-labelledby={`${uid}-ovr`} className="card-surface rounded-2xl p-4 space-y-3 border border-slate-200 dark:border-slate-800">
         <h3 id={`${uid}-ovr`} className="font-black text-sm">{isAr ? "تسجيل منشأة بدون دفع (تجاوز إداري)" : "Register tenant without payment (admin override)"}</h3>
         <form onSubmit={submitOverride} className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -364,9 +445,20 @@ export function PlatformBillingPanel({ isAr }: { isAr: boolean }) {
           </div>
         </form>
       </section>
+      )}
 
+      {show.orders && (
       <section aria-labelledby={`${uid}-orders`} className="card-surface rounded-2xl p-4 space-y-3 border border-slate-200 dark:border-slate-800">
-        <h3 id={`${uid}-orders`} className="font-black text-sm">{isAr ? "طلبات الاشتراك والمدفوعات" : "Subscription orders & payments"}</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 id={`${uid}-orders`} className="font-black text-sm">{isAr ? "طلبات الاشتراك والمدفوعات" : "Subscription orders & payments"}</h3>
+          <div>
+            <label htmlFor={`${uid}-ofilter`} className={labelCls}>{isAr ? "عرض" : "Show"}</label>
+            <select id={`${uid}-ofilter`} name="orderFilter" className={inputCls} value={orderFilter} onChange={(e) => setOrderFilter(e.target.value === "pending" ? "pending" : "all")}>
+              <option value="pending">{isAr ? "بانتظار الاعتماد" : "Awaiting approval"}</option>
+              <option value="all">{isAr ? "كل الطلبات" : "All orders"}</option>
+            </select>
+          </div>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead>
@@ -380,16 +472,17 @@ export function PlatformBillingPanel({ isAr }: { isAr: boolean }) {
               </tr>
             </thead>
             <tbody>
-              {orders.map((o) => (
-                <tr key={o.id} className="border-t border-slate-200 dark:border-slate-800">
+              {orders.filter((o) => orderFilter === "all" || o.status === "PENDING_VERIFICATION" || (o.status === "PAID" && o.lastError)).map((o) => (
+                <React.Fragment key={o.id}>
+                <tr className="border-t border-slate-200 dark:border-slate-800">
                   <td className="p-2"><bdi dir="ltr" className="font-mono">{o.id}</bdi></td>
                   <td className="p-2">{o.companyName} <bdi dir="ltr" className="text-slate-400">({o.slug})</bdi></td>
-                  <td className="p-2 tabular-nums"><bdi dir="ltr">{o.amount} {o.currency}</bdi></td>
+                  <td className="p-2 tabular-nums"><bdi dir="ltr">{o.amount} {o.currency}</bdi> {o.billingCycle === "MONTHLY" ? (isAr ? "(شهري)" : "(monthly)") : ""}</td>
                   <td className="p-2">{o.method}{o.override ? ` — ${o.override.reason}` : o.proof ? ` — ${o.proof.reference}` : ""}
                     {o.attachments?.map((a) => (
-                      <a key={a.id} href={`/api/control-panel/payments/${o.id}/attachments/${a.id}`} target="_blank" rel="noopener noreferrer" aria-label={`${isAr ? "عرض المرفق" : "View attachment"} ${a.fileName}`} className="ms-2 underline font-bold">
+                      <button key={a.id} type="button" aria-expanded={previewKey === `${o.id}:${a.id}`} aria-label={`${isAr ? "معاينة المرفق" : "Preview attachment"} ${a.fileName}`} className="ms-2 underline font-bold" onClick={() => setPreviewKey(previewKey === `${o.id}:${a.id}` ? null : `${o.id}:${a.id}`)}>
                         <bdi dir="ltr">{a.fileName}</bdi>
-                      </a>
+                      </button>
                     ))}
                   </td>
                   <td className="p-2 font-bold">{o.status}</td>
@@ -405,6 +498,14 @@ export function PlatformBillingPanel({ isAr }: { isAr: boolean }) {
                     )}
                   </td>
                 </tr>
+                {o.attachments?.filter((a) => previewKey === `${o.id}:${a.id}`).map((a) => (
+                  <tr key={`prev-${a.id}`} className="border-t border-slate-200 dark:border-slate-800">
+                    <td colSpan={6} className="p-3 bg-slate-50 dark:bg-slate-950">
+                      <ProofPreview orderId={o.id} att={a} isAr={isAr} />
+                    </td>
+                  </tr>
+                ))}
+                </React.Fragment>
               ))}
               {orders.length === 0 && (
                 <tr><td colSpan={6} className="p-3 text-slate-400">{isAr ? "لا توجد طلبات" : "No orders yet"}</td></tr>
@@ -413,6 +514,7 @@ export function PlatformBillingPanel({ isAr }: { isAr: boolean }) {
           </table>
         </div>
       </section>
+      )}
     </div>
   );
 }

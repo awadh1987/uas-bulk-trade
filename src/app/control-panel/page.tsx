@@ -17,7 +17,7 @@ import {
   setStoredSessionToken,
   setStoredTenantId,
 } from "@/lib/apiClient";
-import { PlatformControlPanel } from "@/components/PlatformControlPanel";
+import { PlatformConsoleShell } from "@/components/control-panel/PlatformConsoleShell";
 import { isPlatformAdminSurfaceEnabled } from "@/lib/buildTarget";
 import { resolveDefaultCloudDomain } from "@/lib/serverConnection";
 
@@ -136,6 +136,35 @@ export default function ControlPanelPage() {
     } finally {
       setLoginBusy(false);
     }
+  }
+
+  async function handleSignOut() {
+    try {
+      await safeFetchJson("/api/auth/logout", { method: "POST", credentials: "include" });
+    } finally {
+      setStoredSessionToken(null);
+      setActorEmail("");
+      setAuthState("unauthenticated");
+    }
+  }
+
+  if (surfaceEnabled && authState === "authorized") {
+    return (
+      <>
+        <PlatformConsoleShell
+          lang={lang}
+          onLangChange={setLang}
+          actorEmail={actorEmail}
+          onSignOut={() => void handleSignOut()}
+          onToast={showToast}
+        />
+        {toast && (
+          <div role="status" className="fixed bottom-4 inset-x-4 sm:inset-x-auto sm:end-6 z-50 max-w-md rounded-xl bg-slate-900 text-white px-4 py-3 text-xs font-bold shadow-xl border border-slate-700">
+            {toast}
+          </div>
+        )}
+      </>
+    );
   }
 
   return (
@@ -292,13 +321,6 @@ export default function ControlPanelPage() {
           </div>
         )}
 
-        {authState === "authorized" && (
-          <PlatformControlPanel
-            lang={lang}
-            onToast={showToast}
-            showStandaloneLinks={false}
-          />
-        )}
         </>
         )}
       </main>

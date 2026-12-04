@@ -23,6 +23,8 @@ export async function GET(req: NextRequest) {
       amount: o.amount,
       currency: o.currency,
       usdEquivalent: o.usdEquivalent,
+      billingCycle: o.billingCycle || "ANNUAL",
+      validityDays: o.validityDays,
       override: o.override,
       companyName: o.companyName,
       slug: o.slug,

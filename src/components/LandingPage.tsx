@@ -974,7 +974,6 @@ export function LandingPage({
         )}
 
         {!isTenantBranded && !isInstalledApp && <SubscriptionSignup isAr={isAr} />}
-        {!isTenantBranded && !isInstalledApp && <LandingInstallerCards isAr={isAr} />}
 
         {/* Live Enterprise Track Record (Optional) */}
         {profile?.showPublicMetrics !== false && (
@@ -1086,6 +1085,9 @@ export function LandingPage({
             </div>
           </div>
         </section>
+
+        {/* Official apps: bottom of the page, just above the footer */}
+        {!isTenantBranded && !isInstalledApp && <LandingInstallerCards isAr={isAr} />}
       </main>
 
       {/* Corporate Footer */}

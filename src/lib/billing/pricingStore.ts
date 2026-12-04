@@ -76,14 +76,21 @@ export function validatePricingConfig(input: PricingConfig, updatedBy: string): 
   const plans: SubscriptionPlanDef[] = DEFAULT_PLANS.map((def) => {
     const p = input.plans.find((x) => x.id === def.id);
     if (!p) throw new PricingValidationError(`Plan ${def.id} is missing`);
-    const prices = {} as Record<BillingCurrency, number>;
-    for (const c of BILLING_CURRENCIES) {
-      const v = money(p.prices?.[c]);
-      if (!Number.isFinite(v) || v <= 0 || v > 1_000_000_000) {
-        throw new PricingValidationError(`Price for ${def.id}/${c} must be a positive number`);
+    const readPrices = (src: Partial<Record<BillingCurrency, number>> | undefined, label: string, fallback: Record<BillingCurrency, number>) => {
+      const out = {} as Record<BillingCurrency, number>;
+      for (const c of BILLING_CURRENCIES) {
+        // Legacy pricing.json files (before monthly billing) have no monthlyPrices: use defaults.
+        const raw = src === undefined ? fallback[c] : src[c];
+        const v = money(raw);
+        if (!Number.isFinite(v) || v <= 0 || v > 1_000_000_000) {
+          throw new PricingValidationError(`${label} price for ${def.id}/${c} must be a positive number`);
+        }
+        out[c] = c === "YER" ? Math.round(v) : Math.round(v * 100) / 100;
       }
-      prices[c] = c === "YER" ? Math.round(v) : Math.round(v * 100) / 100;
-    }
+      return out;
+    };
+    const prices = readPrices(p.prices, "Annual", def.prices);
+    const monthlyPrices = readPrices(p.monthlyPrices, "Monthly", def.monthlyPrices);
     const int = (v: unknown, min: number, max: number, label: string) => {
       const n = Math.round(Number(v));
       if (!Number.isFinite(n) || n < min || n > max) {
@@ -99,7 +106,9 @@ export function validatePricingConfig(input: PricingConfig, updatedBy: string): 
       nameAr,
       nameEn,
       prices,
+      monthlyPrices,
       validityDays: int(p.validityDays, 1, 3650, "Validity days"),
+      monthlyValidityDays: int(p.monthlyValidityDays ?? def.monthlyValidityDays, 1, 365, "Monthly validity days"),
       users: int(p.users, 1, 10000, "Users"),
       branches: int(p.branches, 1, 1000, "Branches"),
       active: p.active !== false,
@@ -162,6 +171,11 @@ export function summarizePricingChange(prev: PricingConfig, next: PricingConfig)
     if (!old) continue;
     for (const c of BILLING_CURRENCIES) {
       if (old.prices[c] !== p.prices[c]) parts.push(`${p.id} ${c}: ${old.prices[c]}→${p.prices[c]}`);
+      const om = old.monthlyPrices?.[c];
+      if (om !== p.monthlyPrices[c]) parts.push(`${p.id} monthly ${c}: ${om}→${p.monthlyPrices[c]}`);
+    }
+    if (old.monthlyValidityDays !== p.monthlyValidityDays) {
+      parts.push(`${p.id} monthly validity: ${old.monthlyValidityDays}→${p.monthlyValidityDays}`);
     }
     if (old.validityDays !== p.validityDays) parts.push(`${p.id} validity: ${old.validityDays}→${p.validityDays}`);
     if (old.users !== p.users) parts.push(`${p.id} users: ${old.users}→${p.users}`);

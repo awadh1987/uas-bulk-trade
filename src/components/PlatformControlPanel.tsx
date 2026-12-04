@@ -156,6 +156,10 @@ interface PlatformControlPanelProps {
   lang?: "ar" | "en";
   onToast?: (msg: string) => void;
   showStandaloneLinks?: boolean;
+  /** Hide the built-in header/KPIs/tab bar (used inside the Platform Console shell). */
+  embedded?: boolean;
+  /** Controlled section when embedded. */
+  section?: "tenants" | "issue" | "audit" | "license" | "billing";
 }
 
 function formatDateShort(raw?: string | null): string {
@@ -272,13 +276,17 @@ export function PlatformControlPanel({
   lang = "ar",
   onToast,
   showStandaloneLinks = true,
+  embedded = false,
+  section,
 }: PlatformControlPanelProps) {
   const formUid = useId();
   const isAr = lang === "ar";
   const dir = isAr ? "rtl" : "ltr";
 
   const [rootDomain, setRootDomain] = useState<string>(() => resolveDefaultCloudDomain());
-  const [mainTab, setMainTab] = useState<"tenants" | "issue" | "audit" | "license" | "billing">("tenants");
+  const [mainTabState, setMainTab] = useState<"tenants" | "issue" | "audit" | "license" | "billing">("tenants");
+  // When embedded in the Platform Console shell, the sidebar controls which section is shown.
+  const mainTab = section ?? mainTabState;
   const [tenants, setTenants] = useState<ControlPanelTenantItem[]>([]);
   const [loadingTenants, setLoadingTenants] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
@@ -847,6 +855,8 @@ export function PlatformControlPanel({
 
   return (
     <div dir={dir} className="space-y-5 w-full max-w-full overflow-x-hidden text-xs sm:text-sm">
+      {!embedded && (
+      <>
       {/* Header */}
       <div className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-600/10 via-emerald-500/5 to-transparent p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div className="space-y-1">
@@ -972,6 +982,9 @@ export function PlatformControlPanel({
           <span>{isAr ? "الاشتراكات والأسعار" : "Billing & Pricing"}</span>
         </button>
       </div>
+
+      </>
+      )}
 
       {/* TAB 1: TENANTS LIST OR TENANT DETAIL */}
       {mainTab === "tenants" && !selectedSlug && (

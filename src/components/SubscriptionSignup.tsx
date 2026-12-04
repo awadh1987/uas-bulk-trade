@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { CheckCircle2, CreditCard, Download, Landmark, Loader2, Wallet } from "lucide-react";
 import { getApiBaseUrl } from "@/lib/apiClient";
 import { generateTenantSlug } from "@/lib/tenant/tenantSlug";
+import { useProcessing } from "@/components/processing/ProcessingOverlayProvider";
 import { PaymentAttachmentField } from "@/components/payments/PaymentAttachmentField";
 import { applySuggestionsToForm, type PaymentFieldSuggestions } from "@/lib/attachments/paymentAttachment";
 import {
@@ -17,13 +18,16 @@ import {
 
 type PlanId = "starter" | "pro" | "enterprise";
 type MethodId = "CARD_GATEWAY" | "BANK_TRANSFER" | "WALLET_TRANSFER";
+type BillingCycle = "MONTHLY" | "ANNUAL";
 
 interface PlanInfo {
   id: PlanId;
   nameAr: string;
   nameEn: string;
   prices: Record<CurrencyCode, number>;
+  monthlyPrices: Record<CurrencyCode, number>;
   validityDays: number;
+  monthlyValidityDays: number;
   users: number;
   branches: number;
 }
@@ -50,6 +54,7 @@ interface OrderView {
   receiptNo?: string;
   licenseId?: string;
   proofSubmitted?: boolean;
+  billingCycle?: string;
 }
 
 const ORDER_STORAGE_KEY = "trading-ye:subscription-order";
@@ -90,6 +95,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
   const [plan, setPlan] = useState<PlanId>("pro");
   const [method, setMethod] = useState<MethodId>("BANK_TRANSFER");
   const [currency, setCurrency] = useState<CurrencyCode>("USD");
+  const [cycle, setCycle] = useState<BillingCycle>("ANNUAL");
   const [companyName, setCompanyName] = useState("");
   const [preferredSlug, setPreferredSlug] = useState("");
   const [adminName, setAdminName] = useState("");
@@ -108,6 +114,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
   const [proofPayer, setProofPayer] = useState("");
   const [uaskey, setUaskey] = useState("");
   const proofEdited = useRef<Set<string>>(new Set());
+  const processing = useProcessing();
 
   const api = useCallback((p: string) => `${getApiBaseUrl()}${p}`, []);
 
@@ -176,7 +183,9 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
   const selectedPlan = plans.find((p) => p.id === plan);
   const methodOk = Boolean(selectedMethod?.available && selectedMethod.currencies.includes(currency));
   const isManual = selectedMethod?.kind === "manual";
-  const amountDue = selectedPlan ? selectedPlan.prices[currency] : 0;
+  const priceOf = (p: PlanInfo) => (cycle === "MONTHLY" ? p.monthlyPrices[currency] : p.prices[currency]);
+  const daysOf = (p: PlanInfo) => (cycle === "MONTHLY" ? p.monthlyValidityDays : p.validityDays);
+  const amountDue = selectedPlan ? priceOf(selectedPlan) : 0;
 
   const settlementAccounts = useMemo(() => {
     const manual = methods.filter((m) => m.kind === "manual" && m.currencies.includes(currency));
@@ -192,6 +201,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
     }
     setBusy(true);
     setError(null);
+    const endOverlay = processing.begin({ ar: "جارٍ إنشاء الطلب وتفعيل الاشتراك…", en: "Creating your order & activating…" });
     try {
       const res = await fetch(api("/api/public/subscriptions"), {
         method: "POST",
@@ -200,6 +210,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
           plan,
           method,
           currency,
+          billingCycle: cycle,
           companyName,
           nameEn: companyName,
           preferredSlug,
@@ -230,6 +241,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
     } catch {
       setError(isAr ? "تعذر الاتصال بالخادم" : "Network error");
     } finally {
+      endOverlay();
       setBusy(false);
     }
   }
@@ -273,6 +285,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
     if (!order) return;
     setBusy(true);
     setError(null);
+    const endOverlay = processing.begin({ ar: "جارٍ إرسال إثبات الدفع…", en: "Submitting payment proof…" });
     try {
       const res = await fetch(api(`/api/public/subscriptions/${order.id}/proof`), {
         method: "POST",
@@ -286,6 +299,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
       }
       setOrder(data.order);
     } finally {
+      endOverlay();
       setBusy(false);
     }
   }
@@ -316,6 +330,20 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
           </p>
         </div>
 
+        <div className="flex flex-wrap items-center gap-3">
+        <fieldset data-testid="subscription-cycle-switch" className="flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-600 p-1 bg-white dark:bg-slate-900">
+          <legend className="sr-only">{isAr ? "دورة الفوترة" : "Billing cycle"}</legend>
+          {(["MONTHLY", "ANNUAL"] as BillingCycle[]).map((c) => (
+            <label
+              key={c}
+              htmlFor={`${uid}-cycle-${c}`}
+              className={`cursor-pointer rounded-lg px-3.5 py-2 text-xs font-black min-h-9 flex items-center ${cycle === c ? "bg-emerald-600 text-white" : "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"}`}
+            >
+              <input id={`${uid}-cycle-${c}`} type="radio" name="billingCycle" className="sr-only" value={c} checked={cycle === c} onChange={() => setCycle(c)} />
+              {c === "MONTHLY" ? (isAr ? "شهري (30 يوماً)" : "Monthly (30 days)") : isAr ? "سنوي (365 يوماً)" : "Annual (365 days)"}
+            </label>
+          ))}
+        </fieldset>
         <fieldset data-testid="subscription-currency-switch" className="flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-600 p-1 bg-white dark:bg-slate-900">
           <legend className="sr-only">{isAr ? "عملة الدفع" : "Payment currency"}</legend>
           {CURRENCIES.map((c) => (
@@ -345,6 +373,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
             </label>
           ))}
         </fieldset>
+        </div>
       </div>
 
       {!order && (
@@ -382,10 +411,10 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
                     </div>
                     <div>
                       <span className="text-2xl font-black text-emerald-700 dark:text-emerald-400">
-                        <Bdi>{formatMoney(p.prices[currency], currency)}</Bdi>
+                        <Bdi>{formatMoney(priceOf(p), currency)}</Bdi>
                       </span>{" "}
                       <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                        <Bdi>{currency}</Bdi> / {isAr ? "سنة" : "year"}
+                        <Bdi>{currency}</Bdi> / {cycle === "MONTHLY" ? (isAr ? "شهر" : "month") : isAr ? "سنة" : "year"}
                       </span>
                     </div>
                     <dl className="grid grid-cols-3 gap-2 text-center text-[11px] border-y border-slate-200 dark:border-slate-700 py-2">
@@ -399,7 +428,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
                       </div>
                       <div>
                         <dt className="text-slate-500 dark:text-slate-400">{isAr ? "مدة (يوم)" : "Days"}</dt>
-                        <dd className="font-black text-sm"><Bdi>{p.validityDays}</Bdi></dd>
+                        <dd className="font-black text-sm"><Bdi>{daysOf(p)}</Bdi></dd>
                       </div>
                     </dl>
                     <ul className="space-y-1.5 text-xs text-slate-700 dark:text-slate-200">
@@ -572,6 +601,11 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
             <Bdi mono>{order.id}</Bdi>
             <span className="rounded-full bg-slate-200 dark:bg-slate-700 px-3 py-1 text-xs font-bold">{order.status}</span>
             <Bdi mono>{formatMoney(order.amount, order.currency as CurrencyCode)} {order.currency}</Bdi>
+            {order.billingCycle && (
+              <span className="text-xs font-bold">
+                {order.billingCycle === "MONTHLY" ? (isAr ? "شهري" : "Monthly") : isAr ? "سنوي" : "Annual"}
+              </span>
+            )}
           </div>
 
           {order.status === "PENDING_PAYMENT" && instructions && (

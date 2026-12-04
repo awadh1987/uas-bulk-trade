@@ -2,6 +2,7 @@
 
 import { useId, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Eye, Globe, Lock, Receipt, Users } from "lucide-react";
+import { useProcessing } from "@/components/processing/ProcessingOverlayProvider";
 import { CoaTreeTab } from "@/components/CoaTreeTab";
 import { CommercialSectorWorkspace } from "@/components/CommercialSectorWorkspace";
 import { CommandSearchModal } from "@/components/CommandSearchModal";
@@ -129,6 +130,11 @@ export function UasAppShell() {
   const [state, setState] = useState<UasBootstrapState>(INITIAL_FALLBACK_STATE);
   const [loading, setLoading] = useState(true);
   const [viewMode, setViewMode] = useState<"landing" | "login" | "erp" | "client_portal">("landing");
+  const processing = useProcessing();
+  useEffect(() => {
+    // Short branded transition whenever the shell switches between landing / sign-in / workspace views.
+    processing.pulse({ ar: "جارٍ تجهيز مساحة العمل…", en: "Preparing your workspace…" });
+  }, [viewMode, processing]);
   const [activeTab, setActiveTab] = useState<TabId>("dashboard");
   const [salesViewMode, setSalesViewMode] = useState<"sales" | "customers">("sales");
   const [clientPortalInitialTab, setClientPortalInitialTab] = useState<"login" | "register">("login");

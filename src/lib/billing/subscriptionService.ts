@@ -11,7 +11,10 @@ import {
 import { getPricingConfig } from "./pricingStore";
 import {
   convertAmount,
+  normalizeBillingCycle,
   normalizeCurrency,
+  planPriceFor,
+  type BillingCycle,
   type BillingCurrency,
   type SubscriptionPlanDef,
   type SubscriptionPlanId,
@@ -49,6 +52,10 @@ export interface SubscriptionOrder {
   method: PaymentMethodId | "ADMIN_OVERRIDE";
   amount: number;
   currency: string;
+  /** MONTHLY (30 days) or ANNUAL (365 days). */
+  billingCycle?: BillingCycle;
+  /** License validity in days fixed at order time. */
+  validityDays?: number;
   /** Units per 1 USD at order time, so later rate edits never change existing orders. */
   rateSnapshot?: Record<BillingCurrency, number>;
   usdEquivalent?: number;
@@ -246,6 +253,7 @@ export interface CreateOrderInput {
   plan: string;
   method: string;
   currency?: string;
+  billingCycle?: string;
   companyName: string;
   nameAr?: string;
   nameEn?: string;
@@ -272,6 +280,8 @@ export function toPublicOrder(order: SubscriptionOrder) {
     method: order.method,
     amount: order.amount,
     currency: order.currency,
+    billingCycle: order.billingCycle || "ANNUAL",
+    validityDays: order.validityDays,
     isOverride: Boolean(order.override),
     companyName: order.companyName,
     slug: order.slug,
@@ -300,6 +310,11 @@ export async function createSubscriptionOrder(
   if (input.currency && String(input.currency).toUpperCase() !== currency) {
     throw new SubscriptionError("Unsupported currency (YER, USD, SAR)", "INVALID_CURRENCY");
   }
+  const rawCycle = String(input.billingCycle || "").trim().toUpperCase();
+  if (rawCycle && rawCycle !== "MONTHLY" && rawCycle !== "ANNUAL") {
+    throw new SubscriptionError("billingCycle must be MONTHLY or ANNUAL", "INVALID_CYCLE");
+  }
+  const billingCycle = normalizeBillingCycle(rawCycle, "ANNUAL");
   const engine = internal ? null : getPaymentEngine(input.method);
   if (!internal) {
     if (!engine) throw new SubscriptionError("Invalid payment method", "INVALID_METHOD");
@@ -359,7 +374,8 @@ export async function createSubscriptionOrder(
     const now = new Date().toISOString();
     const id = `ORD-${Date.now().toString(36).toUpperCase()}${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     const rates = getPricingConfig().rates;
-    const amount = internal ? 0 : plan.prices[currency];
+    const cyclePrice = planPriceFor(plan, billingCycle, currency);
+    const amount = internal ? 0 : cyclePrice.amount;
     const init = engine ? engine.init({ id, amount, currency }) : null;
     const order: SubscriptionOrder = {
       id,
@@ -369,6 +385,8 @@ export async function createSubscriptionOrder(
       method: engine ? engine.id : "ADMIN_OVERRIDE",
       amount,
       currency,
+      billingCycle,
+      validityDays: cyclePrice.validityDays,
       rateSnapshot: { ...rates },
       usdEquivalent: convertAmount(amount, currency, "USD", rates),
       ...(internal ? { override: internal.override } : {}),
@@ -483,7 +501,7 @@ export async function confirmPaymentAndIssueLicense(
         nameAr: paid.nameAr,
         nameEn: paid.nameEn,
         plan: plan.id,
-        validityDays: paid.override?.validityDays ?? plan.validityDays,
+        validityDays: paid.override?.validityDays ?? paid.validityDays ?? plan.validityDays,
         maxUsers: paid.override?.users ?? plan.users,
         maxBranches: paid.override?.branches ?? plan.branches,
         adminEmail: paid.adminEmail,

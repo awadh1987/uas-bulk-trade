@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { Cairo, Inter } from "next/font/google";
 import "./globals.css";
 import { PointerLightController } from "@/components/PointerLightController";
+import { ProcessingOverlayProvider } from "@/components/processing/ProcessingOverlayProvider";
 import { buildThemeBootInlineScript } from "@/lib/themeEngine";
 import { prisma } from "@/lib/prisma";
 import {
@@ -120,7 +121,7 @@ export default function RootLayout({
       </head>
       <body suppressHydrationWarning className="min-h-screen flex flex-col antialiased">
         <PointerLightController />
-        {children}
+        <ProcessingOverlayProvider>{children}</ProcessingOverlayProvider>
       </body>
     </html>
   );

@@ -56,6 +56,14 @@ const ADMIN_PORTAL_ALLOWED_PREFIXES = [
   "/api/control-panel",
   "/api/superadmin",
   "/api/auth/",
+  // Platform license status & activation used by the control panel "Status & Activation" tab.
+  // Both handlers additionally require a platform super-admin session on this host.
+  "/api/licensing/status",
+  "/api/licensing/activate",
+  // Platform admin "My Profile & Security": own profile, password self-reset and avatar images.
+  "/api/users/me/profile",
+  "/api/users/me/password",
+  "/api/public/avatar",
 ];
 
 /** Paths served on the admin portal host; everything else is 404 so tenant workspaces stay isolated. */

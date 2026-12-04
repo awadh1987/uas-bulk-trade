@@ -2447,6 +2447,14 @@ export function UasAiCopilot({
   const effectiveIsMinimized = isHydrated ? isMinimized : false;
   const effectiveBriefingAlertsCount = isHydrated ? totalBriefingAlertsCount : 0;
 
+  // User preference (Platform Console → My Profile & Security): hide the floating launcher entirely.
+  // The panel still opens via the `uas:open-copilot` / `uas:toggle-copilot` events.
+  const launcherHidden =
+    isHydrated &&
+    typeof window !== "undefined" &&
+    window.localStorage.getItem("uas_copilot_launcher_hidden") === "true";
+  if (launcherHidden && !open) return null;
+
   return (
     <>
       {/* Floating Copilot Trigger Pill or Minimized Handle */}

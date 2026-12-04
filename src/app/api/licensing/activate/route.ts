@@ -46,6 +46,8 @@ import {
   resolveTenantPostgresDbName,
   runWithTenant,
 } from "@/lib/tenant";
+import { isAdminPortalRequestHeaders } from "@/lib/licensing/adminPortalHost";
+import { requireSuperadminRootAuth } from "@/lib/licensing/superadminLicenseService";
 
 export const dynamic = "force-dynamic";
 
@@ -146,6 +148,11 @@ function decodeUasKeyToken(rawKey: string): UasSignedLicense | null {
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
   try {
+    // On the isolated admin portal host, activation is only for authenticated platform admins.
+    if (isAdminPortalRequestHeaders(req.headers)) {
+      const adminAuth = await requireSuperadminRootAuth(req);
+      if (!adminAuth.ok) return adminAuth.response;
+    }
     if (isSqliteRuntime()) {
       await ensureSqliteDatabaseReady();
     }

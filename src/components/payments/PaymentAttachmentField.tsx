@@ -8,6 +8,7 @@ import {
   type PaymentFieldSuggestions,
 } from "@/lib/attachments/paymentAttachment";
 import { cleanupScanImage } from "@/lib/attachments/scanCleanup";
+import { useProcessing } from "@/components/processing/ProcessingOverlayProvider";
 
 export interface AttachmentProcessResult {
   /** Server attachment id when the file was persisted (subscription / ERP flows). */
@@ -69,6 +70,7 @@ export function PaymentAttachmentField({
   const [found, setFound] = useState<Array<keyof PaymentFieldSuggestions>>([]);
   const [enhance, setEnhance] = useState(true);
   const runId = useRef(0);
+  const processing = useProcessing();
 
   useEffect(() => {
     return () => {
@@ -95,6 +97,7 @@ export function PaymentAttachmentField({
       if (myRun !== runId.current) return;
       setFile(working);
       setPreviewUrl(working.type.startsWith("image/") ? URL.createObjectURL(working) : null);
+      const endOverlay = processing.begin({ ar: "جارٍ رفع الإثبات وقراءة النص…", en: "Uploading proof & scanning text…" });
       try {
         const res = await process(working);
         if (myRun !== runId.current) return;
@@ -120,9 +123,11 @@ export function PaymentAttachmentField({
           setStatus("failed");
           onChange?.({ file: working });
         }
+      } finally {
+        endOverlay();
       }
     },
-    [enhance, isAr, onChange, onSuggestions, process]
+    [enhance, isAr, onChange, onSuggestions, process, processing]
   );
 
   function remove() {

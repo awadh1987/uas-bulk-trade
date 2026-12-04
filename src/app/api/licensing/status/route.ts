@@ -16,6 +16,9 @@ import {
   LEGACY_CLOUD_DOMAIN,
 } from "@/lib/serverConnection";
 
+import { isAdminPortalRequestHeaders } from "@/lib/licensing/adminPortalHost";
+import { requireSuperadminRootAuth } from "@/lib/licensing/superadminLicenseService";
+
 export const dynamic = "force-dynamic";
 
 function resolveRequestRootDomain(req: NextRequest): string {
@@ -49,6 +52,11 @@ function resolveRequestRootDomain(req: NextRequest): string {
 }
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
+  // On the isolated admin portal host this endpoint is only for authenticated platform admins.
+  if (isAdminPortalRequestHeaders(req.headers)) {
+    const adminAuth = await requireSuperadminRootAuth(req);
+    if (!adminAuth.ok) return adminAuth.response;
+  }
   const hwid = getMachineHwid();
   const requestCode = getMachineRequestCode();
   const runtimeConfig = getRuntimeConfig();
