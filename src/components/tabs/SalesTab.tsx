@@ -792,7 +792,7 @@ export function SalesTab({
                     />
                   </div>
                   <div>
-                    <label htmlFor={`${formUid}-f2`} className="block font-semibold mb-1">مسمى الوردية / الحوش</label>
+                    <label htmlFor={`${formUid}-f2`} className="block font-semibold mb-1">مسمى الوردية / نقطة البيع</label>
                     <input id={`${formUid}-f2`} name="text_field_2"
                       type="text"
                       value={dailyBatchLabel}
@@ -800,7 +800,7 @@ export function SalesTab({
                         setDailyBatchLabel(e.target.value);
                         if (!sequenceNumber) setBatch(e.target.value);
                       }}
-                      placeholder="مثال: وردية الصباح - حوش 1"
+                      placeholder="مثال: وردية الصباح - نقطة بيع 1"
                       className="w-full rounded-xl border border-slate-300 bg-white dark:bg-slate-900 px-2.5 py-1.5"
                     />
                   </div>
@@ -810,7 +810,7 @@ export function SalesTab({
               {/* Project & Sub-Project */}
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label htmlFor={`${formUid}-f3`} className="block font-semibold mb-1">المشروع الزراعي</label>
+                  <label htmlFor={`${formUid}-f3`} className="block font-semibold mb-1">المشروع / الفرع</label>
                   <select id={`${formUid}-f3`} name="select_field_3"
                     value={activeProj?.id || ""}
                     onChange={(e) => handleProjChange(e.target.value)}

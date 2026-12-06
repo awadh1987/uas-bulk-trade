@@ -453,10 +453,10 @@ export function QuickMasterCreateModal({
                 onChange={(e) => setNameAr(e.target.value)}
                 placeholder={
                   mode === "vendor"
-                    ? "مثال: مؤسسة الإمداد الزراعي"
+                    ? "مثال: مؤسسة الإمداد التجاري"
                     : mode === "customer"
                       ? "مثال: عميل تجاري جديد"
-                      : "مثال: مصروف صيانة مضخة"
+                      : "مثال: مصروف صيانة وتشغيل"
                 }
                 className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2"
               />

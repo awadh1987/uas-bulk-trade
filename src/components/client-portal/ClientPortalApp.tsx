@@ -110,20 +110,17 @@ import {
 import type { TenantFormConfig } from "@/lib/clientPortal/portalConfig";
 import {
   getSectorUnitOptions,
-  resolveDefaultTradingSector,
   resolveDefaultUnitForSector,
 } from "@/lib/sectorTerminology";
 
 function resolveLineUnitForSector(
   rawCode?: string | null,
-  sector: "HARVEST" | "COMMERCIAL" = "COMMERCIAL"
+  _sector: "HARVEST" | "COMMERCIAL" = "COMMERCIAL"
 ): string {
+  void _sector;
   const clean = String(rawCode || "").trim().toUpperCase();
-  if (sector === "COMMERCIAL") {
-    if (!clean || clean === "QAT_BUNCH") return "CARTON";
-    return clean;
-  }
-  return clean || "QAT_BUNCH";
+  if (!clean || clean === "QAT_BUNCH") return "CARTON";
+  return clean;
 }
 
 const CLIENT_TOKEN_STORAGE_KEY = "uas_client_portal_token_v1";
@@ -383,9 +380,10 @@ function resolveLineDefaultUnitPrice(
   unitCode: string,
   catalog: CatalogItemOption[],
   cfg: TenantFormConfig | null,
-  sector: "HARVEST" | "COMMERCIAL" = "COMMERCIAL"
+  _sector: "HARVEST" | "COMMERCIAL" = "COMMERCIAL"
 ): string {
-  const fallbackUnit = sector === "HARVEST" ? "QAT_BUNCH" : "CARTON";
+  void _sector;
+  const fallbackUnit = "CARTON";
   const code = String(unitCode || fallbackUnit).toUpperCase();
   const cat = catalog.find((c) => c.id === itemId);
   if (cat) {
@@ -485,6 +483,7 @@ export function ClientPortalApp({
   initialPortalSection?: PortalSectionTab;
   initialSector?: "HARVEST" | "COMMERCIAL";
 }) {
+  void initialSector;
   const formUid = useId();
   const [loadingConfig, setLoadingConfig] = useState(true);
   const [tenantNameAr, setTenantNameAr] = useState("بوابة العملاء");
@@ -581,32 +580,26 @@ export function ClientPortalApp({
   const [regClientType, setRegClientType] = useState("DIRECT_CLIENT");
   const [regCustomClientType, setRegCustomClientType] = useState("");
   const [regPreferredPickup, setRegPreferredPickup] = useState("السوق");
-  const [regSectorPreference, setRegSectorPreference] = useState<"" | "HARVEST_ONLY" | "COMMERCIAL_ONLY" | "BOTH">("");
   const [regCustomFields, setRegCustomFields] = useState<Record<string, string>>({});
 
-  // Request Builder State
+  // Request Builder State (strictly commercial sector on trading-ye)
   const [pickupCode, setPickupCode] = useState("MARKET");
   const [customPickupText, setCustomPickupText] = useState("");
   const [pickupNotes, setPickupNotes] = useState("");
   const [reqCustomData, setReqCustomData] = useState<Record<string, string>>({});
-  const [activeSector, setActiveSector] = useState<"HARVEST" | "COMMERCIAL">(() =>
-    initialSector || resolveDefaultTradingSector()
-  );
-  const [lines, setLines] = useState<DraftLineRow[]>(() => {
-    const defSec = initialSector || resolveDefaultTradingSector();
-    return [
-      {
-        rowKey: "row-1",
-        itemId: "",
-        itemTitle: "",
-        requestedQty: "1",
-        unitCode: defSec === "HARVEST" ? "QAT_BUNCH" : "CARTON",
-        customUnitLabel: "",
-        unitPrice: "",
-        notes: "",
-      },
-    ];
-  });
+  const activeSector = "COMMERCIAL" as const;
+  const [lines, setLines] = useState<DraftLineRow[]>(() => [
+    {
+      rowKey: "row-1",
+      itemId: "",
+      itemTitle: "",
+      requestedQty: "1",
+      unitCode: "CARTON",
+      customUnitLabel: "",
+      unitPrice: "",
+      notes: "",
+    },
+  ]);
   const [submittingReq, setSubmittingReq] = useState(false);
   const [submissionType, setSubmissionType] = useState<"catalog_order" | "client_goods_registration">("catalog_order");
   const [commercialCategoryGroup, setCommercialCategoryGroup] = useState<"FOOD" | "NON_FOOD" | "FUEL" | "GENERAL_COMMERCIAL">("FOOD");
@@ -729,15 +722,11 @@ export function ClientPortalApp({
     setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 4500);
   }, []);
 
-  const loadConfig = useCallback(async (sectorOverride?: "HARVEST" | "COMMERCIAL") => {
+  const loadConfig = useCallback(async (_sectorOverride?: "HARVEST" | "COMMERCIAL") => {
+    void _sectorOverride;
     setLoadingConfig(true);
     try {
-      const routedSector =
-        typeof window !== "undefined"
-          ? resolvePortalRouteSection(window.location.pathname)?.sector
-          : undefined;
-      const targetSector =
-        sectorOverride || initialSector || routedSector || resolveDefaultTradingSector();
+      const targetSector = "COMMERCIAL";
       const res = await fetch(
         apiUrl(`/api/client-portal/config?sector=${encodeURIComponent(targetSector)}`),
         {
@@ -785,7 +774,7 @@ export function ClientPortalApp({
     } finally {
       setLoadingConfig(false);
     }
-  }, [initialSector]);
+  }, []);
 
   const refreshCatalogBoard = useCallback(async () => {
     setBoardLoading(true);
@@ -1089,10 +1078,6 @@ export function ClientPortalApp({
     Promise.resolve().then(() => {
       if (!active) return;
       if (typeof window !== "undefined") {
-        const routed = resolvePortalRouteSection(window.location.pathname);
-        if (routed?.sector) {
-          setActiveSector(routed.sector);
-        }
         if (!isInstalledClientApp()) {
           const env = resolvePortalTenantEnv();
           setStoredTenantId(env.slug || "default");
@@ -1221,62 +1206,13 @@ export function ClientPortalApp({
     };
   }, [editingRequestId, requestsList]);
 
-  const allowedSectors = account?.allowedSectors && account.allowedSectors.length > 0
-    ? account.allowedSectors
-    : (["HARVEST", "COMMERCIAL"] as Array<"HARVEST" | "COMMERCIAL">);
-  const showSectorSwitcher = allowedSectors.length > 1;
   const sectorCatalogItems = useMemo(
     () =>
       catalogItems.filter(
-        (it) => (it.sectorType || "HARVEST").toUpperCase() === activeSector
+        (it) => (it.sectorType || "COMMERCIAL").toUpperCase() === "COMMERCIAL"
       ),
-    [catalogItems, activeSector]
+    [catalogItems]
   );
-
-  const switchPortalSector = useCallback(
-    (nextSector: "HARVEST" | "COMMERCIAL") => {
-      if (nextSector === activeSector) return;
-      setActiveSector(nextSector);
-      setSubmissionType("catalog_order");
-      setEditingRequestId(null);
-      setConfirmedReceipt(null);
-      setReqError(null);
-      setPickupNotes("");
-      setReqCustomData({});
-      setLines([
-        {
-          rowKey: `row-${Date.now()}`,
-          itemId: "",
-          itemTitle: "",
-          requestedQty: "1",
-          unitCode: nextSector === "COMMERCIAL" ? "CARTON" : "QAT_BUNCH",
-          customUnitLabel: "",
-          unitPrice: "",
-          saleMode: "BULK",
-          notes: "",
-        },
-      ]);
-      setReqPage(1);
-      void loadConfig(nextSector);
-    },
-    [activeSector, loadConfig]
-  );
-
-  // Single-sector accounts are locked directly into their allowed sector (no switcher).
-  useEffect(() => {
-    if (!account?.allowedSectors || account.allowedSectors.length === 0) return undefined;
-    const allowed = account.allowedSectors;
-    if (!allowed.includes(activeSector)) {
-      let active = true;
-      Promise.resolve().then(() => {
-        if (active) switchPortalSector(allowed[0]);
-      });
-      return () => {
-        active = false;
-      };
-    }
-    return undefined;
-  }, [account?.allowedSectors, activeSector, switchPortalSector]);
 
   // Restore saved local draft on active client session mount
   useEffect(() => {
@@ -1461,7 +1397,7 @@ export function ClientPortalApp({
           clientType: regClientType,
           customClientType: regClientType === "OTHER" ? regCustomClientType : undefined,
           preferredPickup: regPreferredPickup,
-          sectorPreference: regSectorPreference || undefined,
+          sectorPreference: "COMMERCIAL_ONLY",
           customFields: regCustomFields,
         }),
       });
@@ -2811,28 +2747,6 @@ export function ClientPortalApp({
                       />
                     </div>
 
-                    {(formConfig as { allowSectorPreferenceOnRegister?: boolean; defaultSectorMode?: string } | null)?.allowSectorPreferenceOnRegister &&
-                      ((formConfig as { defaultSectorMode?: string } | null)?.defaultSectorMode || "BOTH") === "BOTH" && (
-                        <div>
-                          <label htmlFor={`${formUid}-f15`} className="block font-bold mb-1">القطاع المفضل (اختياري)</label>
-                          <select id={`${formUid}-f15`} name="portal-reg-sector-preference"
-                            data-testid="portal-reg-sector-preference"
-                            value={regSectorPreference}
-                            onChange={(e) =>
-                              setRegSectorPreference(
-                                e.target.value as "" | "HARVEST_ONLY" | "COMMERCIAL_ONLY" | "BOTH"
-                              )
-                            }
-                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
-                          >
-                            <option value="">حسب الإعداد الافتراضي للمنشأة</option>
-                            <option value="COMMERCIAL_ONLY">القطاع التجاري فقط</option>
-                            <option value="BOTH">القطاع التجاري + القطاع الزراعي</option>
-                            <option value="HARVEST_ONLY">القطاع الزراعي فقط</option>
-                          </select>
-                        </div>
-                      )}
-
                     {(formConfig?.customRegistrationFields || []).map((f, __idx0) => (
                       <div key={f.key}>
                         <label htmlFor={`${formUid}-f16-${__idx0}`} className="block font-bold mb-1">
@@ -2927,49 +2841,6 @@ export function ClientPortalApp({
               </div>
             )}
 
-            {/* Dual Trading Sector Top Switcher (Commercial First vs Harvest) */}
-            {showSectorSwitcher && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5" data-testid="portal-sector-switcher">
-                <button
-                  type="button"
-                  data-testid="portal-sector-tab-commercial"
-                  onClick={() => switchPortalSector("COMMERCIAL")}
-                  className={`p-3.5 rounded-2xl border text-right transition flex items-center justify-between gap-2 ${activeSector === "COMMERCIAL"
-                    ? "border-amber-500 bg-amber-50/80 dark:bg-amber-950/40 shadow-sm"
-                    : "card-surface border-slate-200 dark:border-slate-700 hover:border-amber-300"
-                    }`}
-                >
-                  <div>
-                    <div className="font-black text-xs sm:text-sm text-slate-900 dark:text-white">
-                      القطاع التجاري
-                    </div>
-                  </div>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${activeSector === "COMMERCIAL" ? "bg-amber-600 text-white" : "bg-slate-100 dark:bg-slate-800 text-slate-500"}`}>
-                    {activeSector === "COMMERCIAL" ? "نشط" : "فتح"}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="portal-sector-tab-harvest"
-                  onClick={() => switchPortalSector("HARVEST")}
-                  className={`p-3.5 rounded-2xl border text-right transition flex items-center justify-between gap-2 ${activeSector === "HARVEST"
-                    ? "border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/40 shadow-sm"
-                    : "card-surface border-slate-200 dark:border-slate-700 hover:border-emerald-300"
-                    }`}
-                >
-                  <div>
-                    <div className="font-black text-xs sm:text-sm text-slate-900 dark:text-white">
-                      القطاع الزراعي
-                    </div>
-                  </div>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${activeSector === "HARVEST" ? "accent-bg" : "bg-slate-100 dark:bg-slate-800 text-slate-500"}`}>
-                    {activeSector === "HARVEST" ? "نشط" : "فتح"}
-                  </span>
-                </button>
-              </div>
-            )}
-
             {/* Portal Top Summary + Sub-Tabs */}
             <div className="card-surface rounded-2xl p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -3008,10 +2879,8 @@ export function ClientPortalApp({
                   {
                     id: "catalog" as const,
                     label: (() => {
-                      const cnt = boardItems.filter((item) =>
-                        activeSector === "COMMERCIAL"
-                          ? (item.sectorType || "HARVEST").toUpperCase() === "COMMERCIAL"
-                          : (item.sectorType || "HARVEST").toUpperCase() !== "COMMERCIAL"
+                      const cnt = boardItems.filter(
+                        (item) => (item.sectorType || "COMMERCIAL").toUpperCase() === "COMMERCIAL"
                       ).length;
                       return `قائمة الأسعار والأصناف${cnt > 0 ? ` (${cnt})` : ""}`;
                     })(),
@@ -3051,17 +2920,11 @@ export function ClientPortalApp({
               </div>
             </div>
 
-            {/* TAB 0: TENANT-PUBLISHED INVENTORY, GRADING & PRICING BOARD */}
+            {/* TAB 0: TENANT-PUBLISHED INVENTORY & PRICING BOARD */}
             {portalTab === "catalog" && (() => {
-              const sectorBoardItems = boardItems.filter((item) => {
-                const itemSec = (item.sectorType || "HARVEST").toUpperCase();
-                if (activeSector === "COMMERCIAL") return itemSec === "COMMERCIAL";
-                return itemSec !== "COMMERCIAL";
-              });
-              const displayItems =
-                activeSector === "HARVEST" && sectorBoardItems.length === 0 && boardItems.every((b) => !b.sectorType)
-                  ? boardItems
-                  : sectorBoardItems;
+              const displayItems = boardItems.filter(
+                (item) => (item.sectorType || "COMMERCIAL").toUpperCase() === "COMMERCIAL"
+              );
               return (
                 <ClientCatalogPricingBoard
                   boardItems={displayItems}
@@ -3454,7 +3317,7 @@ export function ClientPortalApp({
                         <button
                           type="button"
                           onClick={() => {
-                            const defaultUnit = activeSector === "HARVEST" ? "QAT_BUNCH" : "CARTON";
+                            const defaultUnit = "CARTON";
                             setLines((prev) => [
                               ...prev,
                               {
@@ -3587,11 +3450,7 @@ export function ClientPortalApp({
                                     )
                                   )
                                 }
-                                placeholder={
-                                  activeSector === "COMMERCIAL"
-                                    ? "اسم الصنف التجاري (مثال: أرز بسمتي 10 كجم)"
-                                    : "اسم المحصول الزراعي (مثال: بن يمني / محصول درجة أولى)"
-                                }
+                                placeholder="اسم الصنف التجاري (مثال: سكر 50 كجم / زيت طعام كرتون)"
                                 className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold disabled:opacity-50"
                               />
                             </div>
@@ -3775,10 +3634,8 @@ export function ClientPortalApp({
               onClose={() => setShowBulkImportModal(false)}
               tenantSlug={tenantSlug}
               sector={activeSector}
-              boardItems={boardItems.filter((item) =>
-                activeSector === "COMMERCIAL"
-                  ? (item.sectorType || "HARVEST").toUpperCase() === "COMMERCIAL"
-                  : (item.sectorType || "HARVEST").toUpperCase() !== "COMMERCIAL"
+              boardItems={boardItems.filter(
+                (item) => (item.sectorType || "COMMERCIAL").toUpperCase() === "COMMERCIAL"
               )}
               catalogItems={sectorCatalogItems}
               formConfig={formConfig}

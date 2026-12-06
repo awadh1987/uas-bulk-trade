@@ -13,6 +13,7 @@ import {
 import { Bar, Doughnut } from "react-chartjs-2";
 import { RefreshCw } from "lucide-react";
 import { computeNetOperatingProfit, fmtNum, formatCurrencyVal, type CurrencyCode } from "@/lib/formulas";
+import { reconcileHarvestInventory } from "@/lib/harvestReconciliation";
 import { formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { getDict } from "@/lib/i18n";
 import { type TradingSectorMode } from "@/lib/sectorTerminology";
@@ -24,6 +25,7 @@ import type {
   LanguageCode,
   TabId,
   UasBootstrapState,
+  UasInventoryBatch,
   UasOperatingExpense,
   UasSaleTransaction,
   UasWorkerWage,
@@ -38,9 +40,15 @@ interface DashboardTabProps {
   currency: CurrencyCode;
   selectedProjectId: string;
   selectedSubProjectId?: string;
+  selectedBatch?: string;
+  availableBatches?: string[];
   filteredSales: UasSaleTransaction[];
   filteredExpenses: UasOperatingExpense[];
   filteredWorkers: UasWorkerWage[];
+  filteredInventoryBatches?: UasInventoryBatch[];
+  onProjectChange?: (projectId: string) => void;
+  onSubProjectChange?: (subProjectId: string) => void;
+  onBatchChange?: (batch: string) => void;
   onExportExcel: () => void;
   onSwitchTab: (tab: TabId) => void;
   onRefreshState?: () => Promise<void>;
@@ -54,9 +62,15 @@ export function DashboardTab({
   currency,
   selectedProjectId,
   selectedSubProjectId = "ALL",
+  selectedBatch = "ALL",
+  availableBatches = [],
   filteredSales,
   filteredExpenses,
   filteredWorkers,
+  filteredInventoryBatches,
+  onProjectChange,
+  onSubProjectChange,
+  onBatchChange,
   onExportExcel,
   onSwitchTab,
   onRefreshState,
@@ -141,19 +155,48 @@ export function DashboardTab({
 
   const netProfit = computeNetOperatingProfit(totalSales, totalOpExp, totalWrkWages);
 
+  const availableSubProjects = useMemo(() => {
+    if (selectedProjectId === "ALL") {
+      return state.projects.flatMap((p) => p.subProjects || []);
+    }
+    const proj = state.projects.find((p) => p.id === selectedProjectId);
+    return proj ? proj.subProjects || [] : [];
+  }, [state.projects, selectedProjectId]);
+
+  const activeBatches = useMemo(() => {
+    if (filteredInventoryBatches) return filteredInventoryBatches;
+    return (state.inventoryBatches || []).filter((b) => {
+      const matchProj = selectedProjectId === "ALL" || b.projectId === selectedProjectId;
+      const matchSub = selectedSubProjectId === "ALL" || b.subProjectId === selectedSubProjectId;
+      const matchBatch = selectedBatch === "ALL" || b.harvest === selectedBatch;
+      return matchProj && matchSub && matchBatch;
+    });
+  }, [
+    filteredInventoryBatches,
+    state.inventoryBatches,
+    selectedProjectId,
+    selectedSubProjectId,
+    selectedBatch,
+  ]);
+
+  const batchRecon = useMemo(
+    () => reconcileHarvestInventory(activeBatches, postedFilteredSales),
+    [activeBatches, postedFilteredSales]
+  );
+
   const barData = useMemo(() => {
-    const labels = state.projects.map((p) => p.name);
-    const salesData = state.projects.map((p) =>
-      state.sales
-        .filter((s) => s.projectId === p.id && isPostedDoc(s))
+    const labels = filteredProjects.map((p) => p.name);
+    const salesData = filteredProjects.map((p) =>
+      postedFilteredSales
+        .filter((s) => s.projectId === p.id)
         .reduce((a, b) => a + Number(b.total), 0)
     );
-    const costData = state.projects.map((p) => {
-      const e = state.expenses
-        .filter((x) => x.projectId === p.id && isPostedDoc(x))
+    const costData = filteredProjects.map((p) => {
+      const e = postedFilteredExpenses
+        .filter((x) => x.projectId === p.id)
         .reduce((a, b) => a + Number(b.total), 0);
-      const w = state.workers
-        .filter((x) => x.projectId === p.id && isPostedDoc(x))
+      const w = postedFilteredWorkers
+        .filter((x) => x.projectId === p.id)
         .reduce((a, b) => a + Number(b.total), 0);
       return e + w;
     });
@@ -162,25 +205,23 @@ export function DashboardTab({
     return {
       labels,
       datasets: [
-        { label: "المبيعات (Sales)", data: salesData, backgroundColor: "#10b981", borderRadius: 6 },
-        { label: "المصروفات والأجور (Costs)", data: costData, backgroundColor: "#f59e0b", borderRadius: 6 },
-        { label: "صافي الربح (Net Profit)", data: profitData, backgroundColor: "#3b82f6", borderRadius: 6 },
+        { label: lang === "ar" ? "المبيعات (Sales)" : "Sales", data: salesData, backgroundColor: "#10b981", borderRadius: 6 },
+        { label: lang === "ar" ? "المصروفات والأجور (Costs)" : "Expenses & Wages", data: costData, backgroundColor: "#f59e0b", borderRadius: 6 },
+        { label: lang === "ar" ? "صافي الربح (Net Profit)" : "Net Profit", data: profitData, backgroundColor: "#3b82f6", borderRadius: 6 },
       ],
     };
-  }, [state.projects, state.sales, state.expenses, state.workers]);
+  }, [filteredProjects, postedFilteredSales, postedFilteredExpenses, postedFilteredWorkers, lang]);
 
   const doughnutData = useMemo(() => {
     const cats = ["وقود/محروقات", "وجبات غذائية", "مواد غذائية", "أجور نقل", "أخرى"];
     const catSums = cats.map((c) =>
-      state.expenses
-        .filter((e) => e.category === c && isPostedDoc(e))
+      postedFilteredExpenses
+        .filter((e) => e.category === c)
         .reduce((a, b) => a + Number(b.total), 0)
     );
-    const totalWages = state.workers
-      .filter((w) => isPostedDoc(w))
-      .reduce((a, b) => a + Number(b.total), 0);
+    const totalWages = postedFilteredWorkers.reduce((a, b) => a + Number(b.total), 0);
     return {
-      labels: [...cats, "أجور العمال"],
+      labels: [...cats, lang === "ar" ? "أجور العمال" : "Worker Wages"],
       datasets: [
         {
           data: [...catSums, totalWages],
@@ -188,44 +229,59 @@ export function DashboardTab({
         },
       ],
     };
-  }, [state.expenses, state.workers]);
+  }, [postedFilteredExpenses, postedFilteredWorkers, lang]);
 
   function runReportAction(num: number) {
-    if (num === 1 || num === 2 || num === 3) {
-      onSwitchTab("dashboard");
-      onToast("تم عرض ملخص المشاريع والربح والخسارة - جاهز للتصدير");
+    if (num === 1) {
+      onSwitchTab("projects");
+      onToast(lang === "ar" ? "تم فتح محفظة المشاريع والفروع التجارية" : "Opened trading projects & branches");
+    } else if (num === 2) {
+      onSwitchTab("reports");
+      onToast(lang === "ar" ? "تم فتح القوائم المالية وتقرير الربح والخسارة" : "Opened Financial Statements & P&L");
+    } else if (num === 3) {
+      onSwitchTab("inventory");
+      onToast(lang === "ar" ? "تم فتح المخزون ودفعات البضائع والمستودعات" : "Opened Inventory Batches & Warehouses");
     } else if (num === 4) {
       document.getElementById("chartsSection")?.scrollIntoView({ behavior: "smooth" });
     } else if (num === 5) {
       onSwitchTab("sales");
-      onToast("تم فتح التقارير التفصيلية للمبيعات والسندات");
+      onToast(lang === "ar" ? "تم فتح فواتير المبيعات والإيرادات" : "Opened Sales Invoices & Revenues");
     } else if (num === 6) {
-      onExportExcel();
+      onSwitchTab("procurement");
+      onToast(lang === "ar" ? "تم فتح المشتريات وأوامر التوريد والموردين" : "Opened Procurement & Vendors");
     } else if (num === 7) {
       onSwitchTab("customers");
-      onToast("تم فتح كشف وفواتير العملاء");
+      onToast(lang === "ar" ? "تم فتح كشوفات وذمم العملاء" : "Opened Customer Statements & Receivables");
     } else if (num === 8) {
       onSwitchTab("workers");
-      onToast("تم فتح كشف حساب وأجور العمال");
+      onToast(lang === "ar" ? "تم فتح كشف حساب وأجور العمال" : "Opened Worker Wages & Accounts");
     }
   }
 
-  const reportItems = [
-    {
-      num: 1,
-      label: "إجمالي قيمة المشروع/الفرع لكل دورة",
-      badge: "تصفية/تصدير",
-    },
-    { num: 2, label: "تقرير الربح والخسارة (P&L)", badge: "تصفية/تصدير" },
-    { num: 3, label: "ملخصات شاملة جميع المشاريع", badge: "تصفية/تصدير" },
-    { num: 4, label: "الرسوم البيانية التحليلية", badge: "عرض" },
-    { num: 5, label: "تقارير تفصيلية للعمليات", badge: "تصفية/تصدير" },
-    { num: 6, label: "تصدير شامل إلى Excel و PDF", badge: "تصدير" },
-    { num: 7, label: "كشف العملاء وتصدير التقارير", badge: "عملاء" },
-    { num: 8, label: "كشف العمال وتصدير التقارير", badge: "عمال" },
-  ];
+  const reportItems =
+    lang === "ar"
+      ? [
+          { num: 1, label: "المشاريع والفروع التجارية والدورات", badge: "محفظة" },
+          { num: 2, label: "القوائم المالية وتقرير الربح والخسارة (P&L)", badge: "P&L" },
+          { num: 3, label: "دفعات المخزون والمستودعات والأصناف", badge: "مخزون" },
+          { num: 4, label: "الرسوم البيانية التحليلية للمشاريع", badge: "عرض" },
+          { num: 5, label: "المبيعات والفواتير والإيرادات", badge: "مبيعات" },
+          { num: 6, label: "المشتريات والتوريد والموردون", badge: "مشتريات" },
+          { num: 7, label: "كشوفات العملاء والذمم المدينة", badge: "عملاء" },
+          { num: 8, label: "أجور العمال والمصروفات التشغيلية", badge: "أجور" },
+        ]
+      : [
+          { num: 1, label: "Trading Projects, Branches & Cycles", badge: "Portfolio" },
+          { num: 2, label: "Financial Statements & P&L", badge: "P&L" },
+          { num: 3, label: "Inventory Batches, Lots & Warehouses", badge: "Stock" },
+          { num: 4, label: "Analytical Performance Charts", badge: "View" },
+          { num: 5, label: "Sales Invoices & Revenues", badge: "Sales" },
+          { num: 6, label: "Procurement, POs & Vendors", badge: "POs" },
+          { num: 7, label: "Customer Statements & Receivables", badge: "AR" },
+          { num: 8, label: "Worker Wages & Payroll", badge: "Payroll" },
+        ];
 
-  const searchedProjects = state.projects.filter((p) => {
+  const searchedProjects = filteredProjects.filter((p) => {
     const q = searchVal.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -335,13 +391,89 @@ export function DashboardTab({
         </div>
       </div>
 
+      {/* Trading Scope Filter Bar */}
+      {(onProjectChange || onSubProjectChange || onBatchChange) && (
+        <div className="card-surface rounded-2xl p-3.5 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs no-print">
+          <div>
+            <label htmlFor={`${formUid}-proj-filter`} className="block text-[11px] font-bold text-slate-500 mb-1">
+              {lang === "ar" ? "المشروع / الفرع التجاري" : "Trading Project / Branch"}
+            </label>
+            <select
+              id={`${formUid}-proj-filter`}
+              value={selectedProjectId}
+              onChange={(e) => onProjectChange?.(e.target.value)}
+              disabled={!onProjectChange}
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 font-bold"
+            >
+              <option value="ALL">{dict.allProjects}</option>
+              {state.projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor={`${formUid}-subproj-filter`} className="block text-[11px] font-bold text-slate-500 mb-1">
+              {lang === "ar" ? "الفرع الفرعي / مركز التكلفة" : "Sub-Branch / Cost Center"}
+            </label>
+            <select
+              id={`${formUid}-subproj-filter`}
+              value={selectedSubProjectId}
+              onChange={(e) => onSubProjectChange?.(e.target.value)}
+              disabled={!onSubProjectChange}
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 font-bold"
+            >
+              <option value="ALL">{lang === "ar" ? "كافة الفروع ومراكز التكلفة" : "All Branches & Cost Centers"}</option>
+              {availableSubProjects.map((sp) => (
+                <option key={sp.id} value={sp.id}>
+                  {sp.code ? `${sp.code} • ${sp.nameAr}` : sp.nameAr}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor={`${formUid}-batch-filter`} className="block text-[11px] font-bold text-slate-500 mb-1">
+              {lang === "ar" ? "الدفعة / الفترة التشغيلية" : "Inventory Batch / Period"}
+            </label>
+            <select
+              id={`${formUid}-batch-filter`}
+              value={selectedBatch}
+              onChange={(e) => onBatchChange?.(e.target.value)}
+              disabled={!onBatchChange}
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 font-bold"
+            >
+              <option value="ALL">{dict.allHarvests}</option>
+              {availableBatches.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
+
       {/* KPI Summary Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
         <div className="card-surface rounded-2xl p-4 shadow-sm">
           <div className="text-xs text-slate-500 font-semibold">{dict.kpiProjectValue}</div>
           <div className="text-xl font-extrabold mt-1">{formatAmt(totalProjVal)}</div>
           <div className="text-[11px] text-emerald-600 mt-1 font-medium">
-            {filteredProjects.length} مشاريع نشطة
+            {lang === "ar" ? `${filteredProjects.length} مشاريع/فروع نشطة` : `${filteredProjects.length} active projects/branches`}
+          </div>
+        </div>
+        <div className="card-surface rounded-2xl p-4 shadow-sm">
+          <div className="text-xs text-slate-500 font-semibold">
+            {lang === "ar" ? "دفعات المخزون والوحدات المتاحة" : "Inventory Batches & Stock"}
+          </div>
+          <div className="text-xl font-extrabold mt-1 text-sky-600 tabular-nums">
+            {fmtNum(batchRecon.summary.totalRemaining)} {lang === "ar" ? "وحدة" : "units"}
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1">
+            {lang === "ar"
+              ? `${activeBatches.length} دفعة • الوارد: ${fmtNum(batchRecon.summary.totalHarvested)}`
+              : `${activeBatches.length} lots • Inbound: ${fmtNum(batchRecon.summary.totalHarvested)}`}
           </div>
         </div>
         <div className="card-surface rounded-2xl p-4 shadow-sm">
@@ -350,7 +482,9 @@ export function DashboardTab({
             {formatAmt(totalSales)}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
-            دائن (مقبوض): {fmtNum(totalSalesCredit)} | مدين: {fmtNum(totalSalesDebit)}
+            {lang === "ar"
+              ? `دائن (مقبوض): ${fmtNum(totalSalesCredit)} | مدين: ${fmtNum(totalSalesDebit)}`
+              : `Paid: ${fmtNum(totalSalesCredit)} | Receivable: ${fmtNum(totalSalesDebit)}`}
           </div>
         </div>
         <div className="card-surface rounded-2xl p-4 shadow-sm">
@@ -366,7 +500,9 @@ export function DashboardTab({
             {formatAmt(totalWrkWages)}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
-            مدفوع (دائن): {fmtNum(totalWrkCredit)} | متبقي (مدين): {fmtNum(totalWrkDebit)}
+            {lang === "ar"
+              ? `مدفوع (دائن): ${fmtNum(totalWrkCredit)} | متبقي (مدين): ${fmtNum(totalWrkDebit)}`
+              : `Paid: ${fmtNum(totalWrkCredit)} | Payable: ${fmtNum(totalWrkDebit)}`}
           </div>
         </div>
         <div className="card-surface rounded-2xl p-4 shadow-sm">
@@ -378,7 +514,7 @@ export function DashboardTab({
             {formatAmt(netProfit)}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
-            الإيرادات - (المصروفات + الأجور)
+            {lang === "ar" ? "الإيرادات - (المصروفات + الأجور)" : "Revenues - (Expenses + Wages)"}
           </div>
         </div>
       </div>
@@ -434,38 +570,40 @@ export function DashboardTab({
         </div>
       </div>
 
-      {/* Comprehensive Projects & Harvests Profit/Loss Table */}
+      {/* Comprehensive Trading Projects, Batches & Profit/Loss Table */}
       <div className="card-surface rounded-2xl p-4 overflow-x-auto">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h3 className="text-sm font-bold">{dict.projSummaryTableTitle}</h3>
-          <input id={`${formUid}-f1`} name="text_field_1" aria-label="ابحث باسم المشروع أو الفرع أو الدفعة..."
+          <input id={`${formUid}-f1`} name="text_field_1" aria-label={lang === "ar" ? "ابحث باسم المشروع أو الفرع أو الدفعة..." : "Search project, branch, or batch..."}
             value={searchVal}
             onChange={(e) => setSearchVal(e.target.value)}
             type="text"
-            placeholder="ابحث باسم المشروع أو الفرع أو الدفعة..."
+            placeholder={lang === "ar" ? "ابحث باسم المشروع أو الفرع أو الدفعة..." : "Search project, branch, or batch..."}
             className="rounded-xl border border-slate-300 bg-transparent px-3 py-1.5 text-xs"
           />
         </div>
         <table className="w-full text-xs text-right border-collapse">
           <thead>
             <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100/70 dark:bg-slate-800/60">
-              <th className="p-2.5">المشروع</th>
-              <th className="p-2.5">النوع</th>
-              <th className="p-2.5">قيمة المشروع التقديرية</th>
-              <th className="p-2.5">عدد الدورات</th>
-              <th className="p-2.5">إجمالي المبيعات</th>
-              <th className="p-2.5">المقبوض (دائن)</th>
-              <th className="p-2.5">ديون العملاء (مدين)</th>
-              <th className="p-2.5">المصروفات التشغيلية</th>
-              <th className="p-2.5">أجور العمال</th>
-              <th className="p-2.5">صافي الربح / الخسارة</th>
+              <th className="p-2.5">{lang === "ar" ? "المشروع / الفرع" : "Project / Branch"}</th>
+              <th className="p-2.5">{lang === "ar" ? "النوع" : "Type"}</th>
+              <th className="p-2.5">{lang === "ar" ? "القيمة التقديرية" : "Estimated Value"}</th>
+              <th className="p-2.5">{lang === "ar" ? "الدفعات / الفترات التشغيلية" : "Batches / Lots"}</th>
+              <th className="p-2.5">{lang === "ar" ? "دفعات المخزون" : "Stock Lots"}</th>
+              <th className="p-2.5">{lang === "ar" ? "إجمالي المبيعات" : "Total Sales"}</th>
+              <th className="p-2.5">{lang === "ar" ? "المقبوض (دائن)" : "Collected"}</th>
+              <th className="p-2.5">{lang === "ar" ? "ديون العملاء (مدين)" : "Receivables"}</th>
+              <th className="p-2.5">{lang === "ar" ? "المصروفات التشغيلية" : "Op. Expenses"}</th>
+              <th className="p-2.5">{lang === "ar" ? "أجور العمال" : "Worker Wages"}</th>
+              <th className="p-2.5">{lang === "ar" ? "صافي الربح / الخسارة" : "Net P&L"}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
             {searchedProjects.map((p) => {
-              const pSales = state.sales.filter((s) => s.projectId === p.id);
-              const pExp = state.expenses.filter((e) => e.projectId === p.id);
-              const pWrk = state.workers.filter((w) => w.projectId === p.id);
+              const pSales = postedFilteredSales.filter((s) => s.projectId === p.id);
+              const pExp = postedFilteredExpenses.filter((e) => e.projectId === p.id);
+              const pWrk = postedFilteredWorkers.filter((w) => w.projectId === p.id);
+              const pLots = activeBatches.filter((b) => b.projectId === p.id);
 
               const sTotal = pSales.reduce((a, b) => a + Number(b.total), 0);
               const sCred = pSales.reduce((a, b) => a + Number(b.credit), 0);
@@ -486,6 +624,7 @@ export function DashboardTab({
                   <td className="p-2.5">
                     {(p.harvests || []).length} ({(p.harvests || []).join("، ")})
                   </td>
+                  <td className="p-2.5 font-mono">{pLots.length}</td>
                   <td className="p-2.5 font-bold text-emerald-600">{fmtNum(sTotal)}</td>
                   <td className="p-2.5">{fmtNum(sCred)}</td>
                   <td className="p-2.5 text-rose-600 font-semibold">{fmtNum(sDeb)}</td>

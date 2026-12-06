@@ -3,7 +3,7 @@
 import { BarChart3, Home, Landmark, LogOut, Menu, Plus, ShoppingBag, X } from "lucide-react";
 import { getDict } from "@/lib/i18n";
 import { canAccessModule, isReadOnly } from "@/lib/permissions";
-import { isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
+import type { TradingSectorMode } from "@/lib/sectorTerminology";
 import type { LanguageCode, TabId, UasUser } from "@/types/uas";
 
 interface MobileBottomNavProps {
@@ -37,7 +37,6 @@ export function MobileBottomNav({
 }: MobileBottomNavProps) {
   const dict = getDict(lang, activeTradingSector);
   const isAr = lang === "ar";
-  const isHarvest = isHarvestSector(activeTradingSector);
   const readOnly = isReadOnly(currentUser);
 
   const isCommercial = ["commercial", "procurement", "sales", "customers", "inventory"].includes(activeTab);
@@ -198,7 +197,7 @@ export function MobileBottomNav({
             type="button"
             onClick={() =>
               onSwitchTab(
-                !isHarvest && canAccessModule(currentUser, "commercial")
+                canAccessModule(currentUser, "commercial")
                   ? "commercial"
                   : canAccessModule(currentUser, "sales")
                   ? "sales"

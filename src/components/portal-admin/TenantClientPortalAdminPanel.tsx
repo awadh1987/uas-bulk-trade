@@ -245,7 +245,7 @@ export function TenantClientPortalAdminPanel({
   const [reqViewMode, setReqViewMode] = useState<"directories" | "flat">("directories");
   const [selectedClientDir, setSelectedClientDir] = useState<string>("ALL");
   const [selectedMonthDir, setSelectedMonthDir] = useState<string>("ALL");
-  const [sectorFilter, setSectorFilter] = useState<"ALL" | "HARVEST" | "COMMERCIAL">("ALL");
+  const [sectorFilter, setSectorFilter] = useState<"ALL" | "COMMERCIAL">("COMMERCIAL");
   const [collapsedDirs, setCollapsedDirs] = useState<Record<string, boolean>>({});
 
   // Server-side search & pagination for 1,000+ scale
@@ -483,10 +483,9 @@ export function TenantClientPortalAdminPanel({
     reqItem: StaffRequestItem,
     action: "CONFIRM" | "MARK_READY" | "HANDOVER" | "AMEND" | "RETURN_TO_CLIENT" | "REJECT" | "CANCEL"
   ) {
-    const reqIsHarvest = (reqItem.sectorType || "").toUpperCase() === "HARVEST";
     const extraLines = addedLinesByReq[reqItem.id] || [];
     const existingLinePayloads = reqItem.lines.map((l) => {
-      const nextUnitCode = lineUnitEdits[l.id] || l.unitCode || (reqIsHarvest ? "QAT_BUNCH" : "CARTON");
+      const nextUnitCode = lineUnitEdits[l.id] || l.unitCode || "CARTON";
       const nextCustomUnit =
         lineCustomUnitEdits[l.id] !== undefined
           ? lineCustomUnitEdits[l.id]
@@ -867,7 +866,7 @@ export function TenantClientPortalAdminPanel({
           sectorFilter === "ALL"
             ? visibleRequests
             : visibleRequests.filter(
-              (r) => (r.sectorType || "HARVEST").toUpperCase() === sectorFilter
+              (r) => (r.sectorType || "COMMERCIAL").toUpperCase() === sectorFilter
             );
         const grouped = groupRequestsByClientAndMonth(sectorScopedRequests);
         const filteredDirectories = grouped.directories
@@ -1067,9 +1066,9 @@ export function TenantClientPortalAdminPanel({
                                 itemTitle: "",
                                 requestedQty: 1,
                                 confirmedQty: 1,
-                                unitCode: (r.sectorType || "").toUpperCase() === "HARVEST" ? "QAT_BUNCH" : "CARTON",
-                                unitLabel: (r.sectorType || "").toUpperCase() === "HARVEST" ? "طرد تجاري" : "كرتون",
-                                displayUnitLabel: (r.sectorType || "").toUpperCase() === "HARVEST" ? "طرد تجاري" : "كرتون",
+                                unitCode: "CARTON",
+                                unitLabel: "كرتون",
+                                displayUnitLabel: "كرتون",
                                 unitPrice: 0,
                                 lineTotal: 0,
                                 isNew: true,
@@ -1274,8 +1273,7 @@ export function TenantClientPortalAdminPanel({
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
                     {liveLines.map(({ line: l, total }, __idx0) => {
-                      const reqSector = (r.sectorType || "").toUpperCase() === "HARVEST" ? "HARVEST" : "COMMERCIAL";
-                      const unitVal = lineUnitEdits[l.id] || l.unitCode || (reqSector === "HARVEST" ? "QAT_BUNCH" : "CARTON");
+                      const unitVal = lineUnitEdits[l.id] || l.unitCode || "CARTON";
                       return (
                         <tr key={l.id}>
                           <td className="p-2 font-bold">
@@ -1307,7 +1305,7 @@ export function TenantClientPortalAdminPanel({
                                 >
                                   {getSectorUnitOptions(
                                     formCfg?.unitOptions || [],
-                                    (r.sectorType || "").toUpperCase() === "HARVEST" ? "HARVEST" : "COMMERCIAL"
+                                    "COMMERCIAL"
                                   ).map((u) => (
                                     <option key={u.code} value={u.code}>
                                       {u.labelAr}
@@ -1552,13 +1550,12 @@ export function TenantClientPortalAdminPanel({
                 <select id={`${formUid}-f26`} name="select_field_26" aria-label="اختيار قيمة"
                   value={sectorFilter}
                   onChange={(e) =>
-                    setSectorFilter(e.target.value as "ALL" | "HARVEST" | "COMMERCIAL")
+                    setSectorFilter(e.target.value as "ALL" | "COMMERCIAL")
                   }
                   className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
                 >
-                  <option value="ALL">كلا القطاعين</option>
                   <option value="COMMERCIAL">القطاع التجاري</option>
-                  <option value="HARVEST">القطاع الزراعي</option>
+                  <option value="ALL">جميع الطلبات</option>
                 </select>
               </div>
 
@@ -2156,15 +2153,15 @@ export function TenantClientPortalAdminPanel({
                 </div>
               </div>
 
-              {/* Per-Sector Request Form Customization (Harvest vs Commercial) */}
+              {/* Commercial Request Form Customization */}
               <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
                 <div className="font-black text-slate-800 dark:text-slate-100">
-                  تخصيص نماذج القطاعات (القطاع التجاري / القطاع الزراعي)
+                  تخصيص نموذج طلبات القطاع التجاري
                 </div>
-                {(["COMMERCIAL", "HARVEST"] as const).map((secKey, __idx0) => {
-                  const secLabel = secKey === "HARVEST" ? "القطاع الزراعي" : "القطاع التجاري";
+                {(["COMMERCIAL"] as const).map((secKey, __idx0) => {
+                  const secLabel = "القطاع التجاري";
                   const currentSec = formCfg.sectorForms?.[secKey] || {
-                    headingAr: secKey === "HARVEST" ? "طلب بضاعة جديدة" : "طلب تجاري (جملة / تجزئة)",
+                    headingAr: "طلب تجاري (جملة / تجزئة)",
                     subtitleAr: "",
                     allowUnlistedItems: true,
                     customFields: [] as Array<{
@@ -2186,13 +2183,7 @@ export function TenantClientPortalAdminPanel({
                           allowUnlistedItems: true,
                           customFields: [],
                         },
-                        COMMERCIAL: formCfg.sectorForms?.COMMERCIAL || {
-                          headingAr: "طلب تجاري (جملة / تجزئة)",
-                          subtitleAr: "",
-                          allowUnlistedItems: true,
-                          customFields: [],
-                        },
-                        [secKey]: { ...currentSec, ...patch },
+                        COMMERCIAL: { ...currentSec, ...patch },
                       },
                     });
                   return (

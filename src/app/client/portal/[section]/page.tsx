@@ -8,7 +8,7 @@ export function generateStaticParams() {
   return Object.keys(CLIENT_PORTAL_ROUTE_SECTIONS).map((section) => ({ section }));
 }
 
-/** Dedicated sub-paths: /client/portal/harvest, /commercial, /inbound-outbound, /payments, /requests, ... */
+/** Dedicated sub-paths: /client/portal/commercial, /inbound-outbound, /payments, /requests, ... */
 export default async function ClientPortalSectionPage({
   params,
 }: {

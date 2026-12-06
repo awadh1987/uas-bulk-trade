@@ -1,6 +1,6 @@
 import type { ErpGroupId, LanguageCode, TabId, UasUser } from "../types/uas";
 import { canAccessModule } from "./permissions";
-import { isHarvestSector, type TradingSectorMode } from "./sectorTerminology";
+import type { TradingSectorMode } from "./sectorTerminology";
 
 export interface ErpSubTabDef {
   id: TabId;
@@ -120,31 +120,9 @@ export const ERP_GROUPS: ErpGroupDef[] = [
   },
 ];
 
-export function getErpGroupsForSector(sector: TradingSectorMode = "COMMERCIAL"): ErpGroupDef[] {
-  if (!isHarvestSector(sector)) {
-    return ERP_GROUPS;
-  }
-  return ERP_GROUPS.map((g) => {
-    if (g.id === "projects") {
-      return {
-        ...g,
-        labelAr: "المشاريع والاستحواذ والقطفات",
-        labelEn: "Projects & Harvest Cycles",
-        descriptionAr: "المشاريع الرئيسية والفرعية وعقود الاستحواذ وإقفال القطفات",
-        descriptionEn: "Main/Sub Projects, Owner Acquisition Cycles & Harvest Locks",
-      };
-    }
-    if (g.id === "inventory") {
-      return {
-        ...g,
-        labelAr: "المخزون وفرز المحصول",
-        labelEn: "Inventory & Harvest Sorting",
-        descriptionAr: "مطابقة مخزون القطفات والفرز والمستودعات وربطه المباشر بقائمة أسعار العملاء",
-        descriptionEn: "Harvest Batch Sorting, Multi-Unit Warehouses & Live Catalog Sync",
-      };
-    }
-    return g;
-  });
+export function getErpGroupsForSector(_sector: TradingSectorMode = "COMMERCIAL"): ErpGroupDef[] {
+  void _sector;
+  return ERP_GROUPS;
 }
 
 export function resolveGroupForTab(
@@ -210,7 +188,6 @@ export type SidebarSectionId =
 export type SidebarSectionItemId =
   | "sector_commercial"
   | "dashboard"
-  | "sector_harvest"
   | "sales_invoices"
   | "client_ledgers"
   | "client_portal"
@@ -254,14 +231,14 @@ export interface SidebarSectionDef {
 }
 
 export function getSidebarSectionsForSector(
-  sector: TradingSectorMode = "COMMERCIAL"
+  _sector: TradingSectorMode = "COMMERCIAL"
 ): SidebarSectionDef[] {
-  const isHarvest = isHarvestSector(sector);
+  void _sector;
   return [
     {
       id: "overview_sectors",
-      labelAr: "نظرة عامة والقطاعات",
-      labelEn: "Overview & Sectors",
+      labelAr: "نظرة عامة والقطاع التجاري",
+      labelEn: "Overview & Commercial Sector",
       defaultExpanded: true,
       items: [
         {
@@ -276,12 +253,6 @@ export function getSidebarSectionsForSector(
           labelAr: "لوحة المؤشرات والملخصات",
           labelEn: "Executive Dashboard",
           requiredModule: "dashboard",
-        },
-        {
-          id: "sector_harvest",
-          labelAr: "القطاع الزراعي",
-          labelEn: "Agricultural Sector",
-          testId: "workspace-sector-tab-harvest",
         },
       ],
     },
@@ -362,8 +333,8 @@ export function getSidebarSectionsForSector(
       items: [
         {
           id: "inventory",
-          labelAr: isHarvest ? "المخزون وفرز المحصول" : "المخزون والمستودعات والأصناف",
-          labelEn: isHarvest ? "Inventory & Harvest Sorting" : "Inventory & Warehouses",
+          labelAr: "المخزون والمستودعات والأصناف",
+          labelEn: "Inventory & Warehouses",
           requiredModule: "inventory",
         },
         {
@@ -374,8 +345,8 @@ export function getSidebarSectionsForSector(
         },
         {
           id: "projects",
-          labelAr: isHarvest ? "المشاريع والاستحواذ والقطفات" : "المشاريع والفروع والدورات",
-          labelEn: isHarvest ? "Projects & Harvest Cycles" : "Projects, Branches & Cycles",
+          labelAr: "المشاريع والفروع والدورات",
+          labelEn: "Projects, Branches & Cycles",
           requiredModule: "projects",
         },
         {
@@ -432,8 +403,8 @@ export function getSidebarSectionsForSector(
         },
         {
           id: "audit",
-          labelAr: isHarvest ? "الرقابة وإغلاق القطفات" : "الرقابة وسجل التدقيق",
-          labelEn: isHarvest ? "Audit & Harvest Locks" : "Audit Trail & Adjustments",
+          labelAr: "الرقابة وسجل التدقيق",
+          labelEn: "Audit Trail & Adjustments",
           requiredModule: "audit",
         },
       ],

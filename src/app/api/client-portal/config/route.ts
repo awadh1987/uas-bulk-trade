@@ -14,29 +14,12 @@ export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
 }
 
-function resolveRequestPortalSector(req: NextRequest): {
+function resolveRequestPortalSector(_req: NextRequest): {
   sector: TradingSectorMode;
   explicit: boolean;
   isQatWorldHost: boolean;
 } {
-  const url = new URL(req.url);
-  const querySector = (url.searchParams.get("sector") || "").trim().toUpperCase();
-  const hostHeader = req.headers.get("host") || url.host || "";
-  const referer = req.headers.get("referer") || "";
-  const isQatWorldHost = /qat\.world/i.test(hostHeader) || /qat\.world/i.test(url.host);
-
-  if (querySector === "COMMERCIAL" || querySector === "HARVEST") {
-    return { sector: querySector, explicit: true, isQatWorldHost };
-  }
-  if (/\/(?:client\/)?portal\/commercial(?:[/?#]|$)/i.test(referer)) {
-    return { sector: "COMMERCIAL", explicit: true, isQatWorldHost };
-  }
-  if (/\/(?:client\/)?portal\/harvest(?:[/?#]|$)/i.test(referer)) {
-    return { sector: "HARVEST", explicit: true, isQatWorldHost };
-  }
-  if (isQatWorldHost) {
-    return { sector: "HARVEST", explicit: false, isQatWorldHost: true };
-  }
+  void _req;
   return { sector: resolveDefaultTradingSector(), explicit: false, isQatWorldHost: false };
 }
 

@@ -1,5 +1,5 @@
 import type { LanguageCode } from "@/types/uas";
-import { isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
+import type { TradingSectorMode } from "@/lib/sectorTerminology";
 
 export const i18n = {
   ar: {
@@ -52,9 +52,9 @@ export const i18n = {
     subPrompt: "موجه الوكيل الذكي",
     readOnlyBanner: "وضع المراجعة والتدقيق (للقراءة فقط) — لا يمكن إنشاء أو تعديل القيود أو المستندات",
     quickSearchPlaceholder: "بحث سريع (Ctrl+K): سند، قيد، عميل، مورد، حساب، صفحة...",
-    dashTitle: "ملخصات شاملة جميع المشاريع والربح والخسارة",
+    dashTitle: "ملخصات المشاريع والفروع التجارية والربح والخسارة",
     dashSubtitle:
-      "إحصائيات فورية وتصفية وتصدير إلى إكسل (Excel) و بي دي إف (PDF) لجميع المشاريع والفروع والدورات",
+      "إحصائيات فورية لمشاريع وفروع التجارة، دفعات المخزون، المبيعات والمشتريات، المصروفات والأجور، وصافي الربح مع تصدير Excel و PDF",
     btnExportExcel: "تصدير النظام إلى Excel (.xlsx)",
     btnExportPDF: "تصدير تقرير PDF / طباعة",
     kpiProjectValue: "إجمالي قيمة المشاريع",
@@ -64,10 +64,10 @@ export const i18n = {
     kpiWorkerWages: "إجمالي أجور العمال",
     kpiNetProfit: "صافي الربح / الخسارة التشغيلي",
     eightReportsHeading:
-      "منصة التقارير والفرز الموحدة (حسب متطلبات ورقة Projects Dashboard & Summary)",
+      "منصة التقارير والفرز التنفيذية الموحدة (المشاريع، دفعات المخزون، المبيعات والمشتريات، P&L)",
     chartProjectTitle: "مقارنة المبيعات والمصروفات وصافي الربح لكل مشروع",
     chartExpenseTitle: "توزيع التكاليف والمصروفات التشغيلية والأجور",
-    projSummaryTableTitle: "جدول ملخص المشاريع والفروع والربح والخسارة",
+    projSummaryTableTitle: "جدول ملخص المشاريع والفروع التجارية ودفعات المخزون والربح والخسارة",
     addProjectTitle: "إضافة مشروع جديد (رئيسي / فرعي)",
     mNavHome: "الرئيسية",
     mNavSales: "المبيعات",
@@ -128,9 +128,9 @@ export const i18n = {
     subPrompt: "Coding Agent Prompt",
     readOnlyBanner: "External Auditor Mode (Read-Only) — Mutations, approvals, and ledger postings are disabled",
     quickSearchPlaceholder: "Quick Search (Ctrl+K): voucher, account, vendor, client, module...",
-    dashTitle: "Comprehensive Multi-Project Summary & Profit/Loss",
+    dashTitle: "Trading Projects, Branches & P&L Executive Summary",
     dashSubtitle:
-      "Real-time metrics, filtering, and Excel (.xlsx) & PDF export across all projects, branches, and cycles",
+      "Real-time KPIs across trading projects/branches, inventory batches/lots, sales & procurement, operating expenses, wages, and P&L with Excel & PDF export",
     btnExportExcel: "Export Workbook to Excel (.xlsx)",
     btnExportPDF: "Export PDF / Print Report",
     kpiProjectValue: "Total Projects Value",
@@ -140,10 +140,10 @@ export const i18n = {
     kpiWorkerWages: "Total Worker Wages",
     kpiNetProfit: "Net Operating Profit / Loss",
     eightReportsHeading:
-      "Unified Reports & Filtering Hub (Projects Dashboard & Summary)",
+      "Unified Executive Reports & Engines Hub (Projects, Batches, Sales/Procurement & P&L)",
     chartProjectTitle: "Sales vs. Expenses vs. Net Profit by Project",
     chartExpenseTitle: "Operating Expenses & Labor Cost Breakdown",
-    projSummaryTableTitle: "Projects, Branches & Profit/Loss Summary Table",
+    projSummaryTableTitle: "Trading Projects, Branches, Batches & P&L Summary Table",
     addProjectTitle: "Add New Project (Main / Sub)",
     mNavHome: "Home",
     mNavSales: "Sales",
@@ -157,37 +157,8 @@ export const i18n = {
 
 export type I18nDict = { [K in keyof typeof i18n.ar]: string };
 
-export function getDict(lang: LanguageCode, sector: TradingSectorMode = "COMMERCIAL"): I18nDict {
-  const base = (i18n[lang] || i18n.ar) as I18nDict;
-  if (!isHarvestSector(sector)) {
-    return base;
-  }
-  if (lang === "en") {
-    return {
-      ...base,
-      appSubtitle: "Projects, Harvest Cycles, Operating Expenses, Worker Payroll, Sales & Treasury",
-      activeHarvestLbl: "Harvest/Spray:",
-      allHarvests: "All Harvests",
-      navProjects: "Projects & Harvests",
-      navInventory: "Inventory & Bundle Grading",
-      grpProjects: "Projects & Harvests",
-      subInventory: "Inventory & Grading",
-      dashSubtitle: "Real-time metrics, filtering, and Excel (.xlsx) & PDF export across all projects and harvests",
-      projSummaryTableTitle: "Projects, Harvests & Profit/Loss Summary Table",
-    };
-  }
-  return {
-    ...base,
-    appSubtitle: "إدارة المشاريع، القطفات، المصروفات التشغيلية، أجور العمال، والمبيعات",
-    activeHarvestLbl: "القطفة/المرشة:",
-    allHarvests: "كل القطفات/المرشات",
-    navProjects: "المشاريع والقطفات",
-    navInventory: "المخزون وفرز العلاقيات",
-    navAudit: "الرقابة وإغلاق القطفات",
-    grpProjects: "المشاريع والقطفات",
-    subInventory: "المخزون وفرز المحصول",
-    dashSubtitle: "إحصائيات فورية وفرز وتصدير إلى إكسل (Excel) و بي دي إف (PDF) لجميع المشاريع والقطفات",
-    projSummaryTableTitle: "جدول ملخص المشاريع والقطفات والربح والخسارة",
-  };
+export function getDict(lang: LanguageCode, _sector: TradingSectorMode = "COMMERCIAL"): I18nDict {
+  void _sector;
+  return (i18n[lang] || i18n.ar) as I18nDict;
 }
 

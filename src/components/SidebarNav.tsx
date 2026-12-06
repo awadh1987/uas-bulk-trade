@@ -14,7 +14,6 @@ import {
   Settings2,
   ShieldCheck,
   ShoppingBag,
-  Sprout,
   Users,
   X,
 } from "lucide-react";
@@ -150,9 +149,7 @@ export function SidebarNav({
       case "sector_commercial":
         return activeTab === "commercial" && commSubTab === "orders";
       case "dashboard":
-        return activeTab === "dashboard" && activeTradingSector !== "HARVEST";
-      case "sector_harvest":
-        return activeTab === "dashboard" && activeTradingSector === "HARVEST";
+        return activeTab === "dashboard";
       case "sales_invoices":
         return activeTab === "sales" && salesViewMode !== "customers";
       case "client_ledgers":
@@ -197,9 +194,6 @@ export function SidebarNav({
         break;
       case "dashboard":
         onSelectSubTab("dashboard");
-        break;
-      case "sector_harvest":
-        onSelectSector("HARVEST");
         break;
       case "sales_invoices":
         onSelectSalesInvoices();
@@ -300,8 +294,6 @@ export function SidebarNav({
     const itemIcon =
       item.id === "sector_commercial" ? (
         <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
-      ) : item.id === "sector_harvest" ? (
-        <Sprout className="w-3.5 h-3.5 shrink-0" />
       ) : null;
     const sharedClass = `w-full text-start px-2.5 py-1.5 rounded-lg text-[11px] leading-snug transition flex items-center gap-1.5 ${getSubItemClass(
       active,
@@ -314,20 +306,6 @@ export function SidebarNav({
           key={item.id}
           type="button"
           data-testid="workspace-sector-tab-commercial"
-          onClick={() => handleItemClick(item.id, isMobileDrawer)}
-          className={sharedClass}
-        >
-          {itemIcon}
-          <span className="truncate">{label}</span>
-        </button>
-      );
-    }
-    if (item.id === "sector_harvest") {
-      return (
-        <button
-          key={item.id}
-          type="button"
-          data-testid="workspace-sector-tab-harvest"
           onClick={() => handleItemClick(item.id, isMobileDrawer)}
           className={sharedClass}
         >

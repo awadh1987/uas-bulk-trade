@@ -172,16 +172,13 @@ export function UasAppShell() {
   const [licenseModalOpen, setLicenseModalOpen] = useState(false);
   const [seatPendingNotice, setSeatPendingNotice] = useState<string | null>(null);
   const [quickSheetOpen, setQuickSheetOpen] = useState(false);
-  const [activeTradingSector, setActiveTradingSector] = useState<"HARVEST" | "COMMERCIAL">(() =>
-    resolveDefaultTradingSector()
-  );
+  const [activeTradingSector, setActiveTradingSector] = useState<"HARVEST" | "COMMERCIAL">("COMMERCIAL");
   const [voucherModal, setVoucherModal] = useState<VoucherModalPayload | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [deferredInstallPrompt, setDeferredInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
 
   const hydratedRef = useRef(false);
-  const preferHarvestPathRef = useRef(false);
 
   useEffect(() => {
     if (!currentUser) return;
@@ -421,7 +418,6 @@ export function UasAppShell() {
       let targetTab: TabId | null = null;
       let targetSubTab: string | null = null;
       let targetSalesView: "sales" | "customers" = "sales";
-      let targetSectorFromPath: "HARVEST" | "COMMERCIAL" | undefined;
 
       if (typeof window !== "undefined") {
         savedUserId = window.localStorage.getItem("uas_user");
@@ -451,10 +447,6 @@ export function UasAppShell() {
         const pathRoute = resolveWorkspaceRouteSection(window.location.pathname, window.location.search);
         if (pathRoute) {
           targetTab = pathRoute.tab;
-          if (pathRoute.sector) {
-            targetSectorFromPath = pathRoute.sector;
-            setActiveTradingSector(pathRoute.sector);
-          }
           if (pathRoute.customersSection) {
             setCustomersInitialSection(pathRoute.customersSection);
           }
@@ -462,9 +454,6 @@ export function UasAppShell() {
             targetSalesView = "customers";
           } else if (pathRoute.salesViewMode === "sales" || pathRoute.tab === "sales") {
             targetSalesView = "sales";
-          }
-          if (window.location.pathname.replace(/\/+$/, "") === "/harvest") {
-            preferHarvestPathRef.current = true;
           }
         }
         if (!targetTab) {
@@ -508,38 +497,24 @@ export function UasAppShell() {
           window.localStorage.setItem("uas_view_mode", finalViewMode);
         }
 
-        const resolvedDefaultSector = resolveDefaultTradingSector();
-        const storedSectorRaw =
-          typeof window !== "undefined" ? window.sessionStorage.getItem("uas_trading_sector") : null;
-        let resolvedSector: "HARVEST" | "COMMERCIAL" =
-          targetSectorFromPath ||
-          (storedSectorRaw === "HARVEST" || storedSectorRaw === "COMMERCIAL"
-            ? storedSectorRaw
-            : resolvedDefaultSector);
+        const resolvedSector = "COMMERCIAL" as const;
+        setActiveTradingSector("COMMERCIAL");
 
         if (targetTab === "commercial") {
           if (canAccessModule(matchedUser, "commercial")) {
-            resolvedSector = "COMMERCIAL";
-            setActiveTradingSector("COMMERCIAL");
             setActiveTab("commercial");
           } else {
             const fallback = getAccessibleTabs(matchedUser)[0] || "dashboard";
-            resolvedSector = "HARVEST";
-            setActiveTradingSector("HARVEST");
             setActiveTab(fallback);
           }
         } else {
-          const defaultSectorTab =
-            resolvedSector === "COMMERCIAL" && canAccessModule(matchedUser, "commercial")
-              ? ("commercial" as TabId)
-              : ("dashboard" as TabId);
+          const defaultSectorTab = canAccessModule(matchedUser, "commercial")
+            ? ("commercial" as TabId)
+            : ("dashboard" as TabId);
           const finalTab = targetTab || (matchedUser.defaultModule as TabId) || defaultSectorTab;
           if (finalTab === "commercial" && canAccessModule(matchedUser, "commercial")) {
-            resolvedSector = "COMMERCIAL";
-            setActiveTradingSector("COMMERCIAL");
             setActiveTab("commercial");
           } else if (finalTab === "customers") {
-            setActiveTradingSector(resolvedSector);
             if (canAccessModule(matchedUser, "customers")) {
               setActiveTab("customers");
               setSalesViewMode("customers");
@@ -548,7 +523,6 @@ export function UasAppShell() {
               setActiveTab(fallback);
             }
           } else {
-            setActiveTradingSector(resolvedSector);
             const resolved = resolveEffectiveTab(finalTab, matchedUser);
             if (canAccessModule(matchedUser, resolved)) {
               setActiveTab(resolved);
@@ -646,7 +620,6 @@ export function UasAppShell() {
           activeTradingSector,
           customersInitialSection,
           salesViewMode,
-          preferHarvestPath: preferHarvestPathRef.current,
           currentPath: currentClean,
         });
         if (currentClean !== targetPath || window.location.hash !== expectedHash) {
@@ -729,7 +702,6 @@ export function UasAppShell() {
       const [hTab, hSub] = rawHash.split("/");
       if (hTab === "commercial") {
         if (canAccessModule(currentUser, "commercial")) {
-          preferHarvestPathRef.current = false;
           window.sessionStorage.setItem("uas_trading_sector", "COMMERCIAL");
           setActiveTradingSector("COMMERCIAL");
           setActiveTab("commercial");
@@ -738,7 +710,6 @@ export function UasAppShell() {
       }
       if (hTab === "requests") {
         if (canAccessModule(currentUser, "customers")) {
-          preferHarvestPathRef.current = false;
           setCustomersInitialSection("portal");
           setActiveTab("customers");
           setSalesViewMode("customers");
@@ -747,7 +718,6 @@ export function UasAppShell() {
       }
       if (hTab === "customers") {
         if (canAccessModule(currentUser, "customers")) {
-          preferHarvestPathRef.current = false;
           if (hSub === "requests" || hSub === "portal") {
             setCustomersInitialSection("portal");
           } else if (hSub === "cards" || hSub === "ledgers") {
@@ -783,9 +753,6 @@ export function UasAppShell() {
       if (validTabs.includes(hTab as TabId)) {
         const resolved = resolveEffectiveTab(hTab as TabId, currentUser);
         if (canAccessModule(currentUser, resolved)) {
-          if (hTab !== "dashboard") {
-            preferHarvestPathRef.current = false;
-          }
           setActiveTab(resolved);
           if (resolved === "sales") {
             setSalesViewMode("sales");
@@ -1226,16 +1193,12 @@ export function UasAppShell() {
           );
           return;
         }
-        preferHarvestPathRef.current = false;
         if (typeof window !== "undefined") {
           window.sessionStorage.setItem("uas_trading_sector", "COMMERCIAL");
         }
         setActiveTradingSector("COMMERCIAL");
         setActiveTab("commercial");
         return;
-      }
-      if (nextTab !== "dashboard") {
-        preferHarvestPathRef.current = false;
       }
       if (nextTab === "customers") {
         if (!canAccessModule(activeUser, "customers")) {
@@ -1285,7 +1248,6 @@ export function UasAppShell() {
       window.sessionStorage.setItem("uas_system_subtab", "client-portal");
       window.sessionStorage.setItem("uas_portal_admin_section", section);
     }
-    preferHarvestPathRef.current = false;
     setActiveTab("system");
     if (typeof window !== "undefined") {
       window.location.hash = "#/system/client-portal";
@@ -1670,33 +1632,25 @@ export function UasAppShell() {
             onSelectGroup={(_groupId, defaultTab) => navigateToTab(defaultTab)}
             onSelectSubTab={(tab) => navigateToTab(tab)}
             onSelectClientPortal={() => {
-              preferHarvestPathRef.current = false;
               setCustomersInitialSection("portal");
               setSalesViewMode("customers");
               navigateToTab("customers");
             }}
             onSelectClientLedgers={() => {
-              preferHarvestPathRef.current = false;
               setCustomersInitialSection("cards");
               setSalesViewMode("customers");
               navigateToTab("customers");
             }}
             onSelectSalesInvoices={() => {
-              preferHarvestPathRef.current = false;
               setSalesViewMode("sales");
               navigateToTab("sales");
             }}
-            onSelectSector={(sector) => {
+            onSelectSector={() => {
               if (typeof window !== "undefined") {
-                window.sessionStorage.setItem("uas_trading_sector", sector);
+                window.sessionStorage.setItem("uas_trading_sector", "COMMERCIAL");
               }
-              if (sector === "COMMERCIAL") {
-                navigateToTab("commercial");
-              } else {
-                preferHarvestPathRef.current = true;
-                setActiveTradingSector("HARVEST");
-                navigateToTab("dashboard");
-              }
+              setActiveTradingSector("COMMERCIAL");
+              navigateToTab("commercial");
             }}
             onOpenLogin={() => setViewMode("login")}
             onLogout={handleLogout}
@@ -1864,14 +1818,6 @@ export function UasAppShell() {
                 <CommercialSectorWorkspace
                   onRefreshState={refreshFromServer}
                   onToast={showToast}
-                  onSwitchToHarvestSector={() => {
-                    preferHarvestPathRef.current = true;
-                    if (typeof window !== "undefined") {
-                      window.sessionStorage.setItem("uas_trading_sector", "HARVEST");
-                    }
-                    setActiveTradingSector("HARVEST");
-                    navigateToTab("dashboard");
-                  }}
                 />
               ) : (
                 <>
@@ -2032,9 +1978,15 @@ export function UasAppShell() {
                         currency={currency}
                         selectedProjectId={selectedProjectId}
                         selectedSubProjectId={selectedSubProjectId}
+                        selectedBatch={selectedHarvest}
+                        availableBatches={availableHarvests}
                         filteredSales={filteredSales}
                         filteredExpenses={filteredExpenses}
                         filteredWorkers={filteredWorkers}
+                        filteredInventoryBatches={filteredInventoryBatches}
+                        onProjectChange={handleProjectFilterChange}
+                        onSubProjectChange={handleSubProjectFilterChange}
+                        onBatchChange={setSelectedHarvest}
                         onExportExcel={() => {
                           exportFullWorkbookToExcel(state);
                           showToast("تم تصدير ملف Excel بنجاح");

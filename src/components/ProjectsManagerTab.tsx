@@ -767,7 +767,7 @@ export function ProjectsManagerTab({
             <h2 className="text-base font-extrabold">
               {isAr
                 ? "إدارة المشاريع ومراكز التكلفة وعقود الاستحواذ"
-                : "Projects, Acquisition Cycles & Harvest Controls"}
+                : "Projects, Branches, Acquisition Cycles & Period Controls"}
             </h2>
             <p className="text-xs text-slate-500">
               {isAr
@@ -1773,7 +1773,7 @@ export function ProjectsManagerTab({
               required
               value={subNameAr}
               onChange={(e) => setSubNameAr(e.target.value)}
-              placeholder="مثال: قطاع C - البئر الشمالية"
+              placeholder="مثال: فرع C - مستودع التوزيع الشمالي"
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
             />
           </div>
@@ -1782,7 +1782,7 @@ export function ProjectsManagerTab({
             <input id={`${formUid}-f24`} name="input_field_24"
               value={subNameEn}
               onChange={(e) => setSubNameEn(e.target.value)}
-              placeholder="e.g. Sector C - North Well"
+              placeholder="e.g. Branch C - North Distribution Hub"
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2 font-sans"
             />
           </div>
@@ -1819,7 +1819,7 @@ export function ProjectsManagerTab({
               rows={2}
               value={subNotes}
               onChange={(e) => setSubNotes(e.target.value)}
-              placeholder="ملاحظات تشغيلية أو زراعية خاصة بهذا القطاع..."
+              placeholder="ملاحظات تشغيلية أو تجارية خاصة بهذا الفرع / القطاع..."
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
             />
           </div>

@@ -453,16 +453,9 @@ export function parseBulkOrderFileBuffer(
 }
 
 export function generateBulkImportSampleText(
-  sector: "HARVEST" | "COMMERCIAL" = "COMMERCIAL"
+  _sector: "HARVEST" | "COMMERCIAL" = "COMMERCIAL"
 ): string {
-  if (sector === "HARVEST") {
-    return [
-      "الصنف, الكمية, الوحدة, سعر الوحدة, ملاحظات",
-      "محصول زراعي درجة أولى, 5, علاقية, 4500, تغليف صباحي",
-      "بن يمني نخب ممتاز, 3, كيس, 12000, فرز خاص",
-      "قطفة مسائية خاصة, 4, ربطة ملكي, 3200, وحدة مخصصة",
-    ].join("\n");
-  }
+  void _sector;
   return [
     "الصنف, الكمية, الوحدة, سعر الوحدة, ملاحظات",
     "أرز بسمتي درجة أولى 40 كجم, 10, كيس, 18500, تسليم مستودع",
@@ -472,36 +465,12 @@ export function generateBulkImportSampleText(
 }
 
 export function buildBulkImportTemplateWorkbook(
-  sector: "HARVEST" | "COMMERCIAL" = "COMMERCIAL"
+  _sector: "HARVEST" | "COMMERCIAL" = "COMMERCIAL"
 ): XLSX.WorkBook {
+  void _sector;
   const wb = XLSX.utils.book_new();
   wb.Workbook = { Views: [{ RTL: true }] };
-  const rows =
-    sector === "HARVEST"
-      ? [
-          {
-            الصنف: "محصول زراعي درجة أولى",
-            الكمية: 5,
-            الوحدة: "علاقية",
-            "سعر الوحدة": 4500,
-            ملاحظات: "تغليف صباحي",
-          },
-          {
-            الصنف: "بن يمني نخب ممتاز",
-            الكمية: 3,
-            الوحدة: "كيس",
-            "سعر الوحدة": 12000,
-            ملاحظات: "فرز خاص",
-          },
-          {
-            الصنف: "صنف خاص",
-            الكمية: 2,
-            الوحدة: "ربطة ملكي",
-            "سعر الوحدة": 3200,
-            ملاحظات: "وحدة مخصصة",
-          },
-        ]
-      : [
+  const rows = [
           {
             الصنف: "أرز بسمتي درجة أولى 40 كجم",
             الكمية: 10,

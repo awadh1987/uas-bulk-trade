@@ -2670,7 +2670,7 @@ export function SystemTab({
                         onChange={(e) => setResetUnitType(e.target.value as ResetUnitType)}
                         className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 font-bold"
                       >
-                        <option value="project">{isAr ? "مشروع استثماري / زراعي" : "Project"}</option>
+                        <option value="project">{isAr ? "مشروع استثماري / تجاري" : "Project"}</option>
                         <option value="costCenter">{isAr ? "مركز تكلفة / نشاط" : "Cost Center"}</option>
                       </select>
                     </div>

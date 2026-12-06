@@ -9,11 +9,10 @@ export interface WorkspaceRouteSection {
 }
 
 /**
- * Clean subdomain sub-paths under https://<slug>.qat.world/<section>
- * Maps both Arabic-aligned ERP domains and sector shortcuts deterministically.
+ * Clean subdomain sub-paths under https://<slug>.trading-ye.online/<section>
+ * Maps Arabic-aligned commercial ERP domains and workspace shortcuts deterministically.
  */
 export const WORKSPACE_ROUTE_SECTIONS: Record<string, WorkspaceRouteSection> = {
-  harvest: { tab: "dashboard", sector: "HARVEST" },
   commercial: { tab: "commercial", sector: "COMMERCIAL" },
   "inbound-outbound": { tab: "inventory" },
   payments: { tab: "treasury" },
@@ -108,9 +107,6 @@ export function resolveCanonicalWorkspacePath(params: {
       return "/audit";
     case "dashboard":
     default:
-      if (params.preferHarvestPath || params.currentPath === "/harvest") {
-        return "/harvest";
-      }
       return "/dashboard";
   }
 }

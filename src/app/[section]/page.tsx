@@ -10,7 +10,7 @@ export function generateStaticParams() {
     .map((section) => ({ section }));
 }
 
-/** Dedicated tenant workspace sub-paths: /harvest, /commercial, /inbound-outbound, /payments, etc. */
+/** Dedicated tenant workspace sub-paths: /dashboard, /commercial, /inbound-outbound, /payments, etc. */
 export default async function WorkspaceSectionPage({
   params,
 }: {

@@ -108,7 +108,6 @@ interface CommercialRequestView {
 interface CommercialSectorWorkspaceProps {
   onRefreshState?: () => Promise<void>;
   onToast: (msg: string) => void;
-  onSwitchToHarvestSector?: () => void;
 }
 
 const CATEGORY_LABELS_AR: Record<string, string> = {

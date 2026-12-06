@@ -10,7 +10,6 @@ import { fmtNum } from "@/lib/formulas";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
 import { formatIsoToDmyTime, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { filterOutSyntheticTestRecords, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
-import { resolveDefaultTradingSector } from "@/lib/sectorTerminology";
 
 interface UomRecord {
   id: string;
@@ -159,9 +158,7 @@ export function MultiUnitInventoryPanel({
   const [showBulkImport, setShowBulkImport] = useState(false);
   const [bulkImportText, setBulkImportText] = useState("");
   const [importingBulk, setImportingBulk] = useState(false);
-  const [itemSectorType, setItemSectorType] = useState<"HARVEST" | "COMMERCIAL">(
-    () => sectorFilter || resolveDefaultTradingSector()
-  );
+  const [itemSectorType, setItemSectorType] = useState<"HARVEST" | "COMMERCIAL">("COMMERCIAL");
   const [sku, setSku] = useState("");
   const [barcode, setBarcode] = useState("");
   const [nameAr, setNameAr] = useState("");
@@ -384,7 +381,7 @@ export function MultiUnitInventoryPanel({
     setBarcode(item.barcode || "");
     setNameAr(item.nameAr || "");
     setNameEn(item.nameEn || "");
-    setItemSectorType(item.sectorType === "COMMERCIAL" ? "COMMERCIAL" : "HARVEST");
+    setItemSectorType("COMMERCIAL");
     setCategoryId(item.category?.id || categories[0]?.id || "");
     setItemType(item.itemType || "STOCKABLE");
     setGrade(item.grade || "درجة أولى");
@@ -529,9 +526,7 @@ export function MultiUnitInventoryPanel({
           countryOfOrigin: parts[3] || undefined,
           productionDate: parts[4] || undefined,
           expiryDate: parts[5] || undefined,
-          unitLabel:
-            parts[6] ||
-            ((sectorFilter || itemSectorType) === "HARVEST" ? "طرد تجاري" : "كرتون"),
+          unitLabel: parts[6] || "كرتون",
           categoryLabel: parts[7] || undefined,
           openingQty: Number(parts[8] || 0),
           purchasePrice: Number(parts[9] || 0),
@@ -877,23 +872,6 @@ export function MultiUnitInventoryPanel({
 
             {/* Commercial & Expiry Metadata + Cost/Tax/Opening Inputs */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-              {!sectorFilter && (
-                <div>
-                  <label htmlFor={`${formUid}-f1`} className="block text-[11px] font-bold text-slate-500 mb-0.5">
-                    {isAr ? "القطاع" : "Sector"}
-                  </label>
-                  <select id={`${formUid}-f1`} name="select_field_1"
-                    value={itemSectorType}
-                    onChange={(e) =>
-                      setItemSectorType(e.target.value === "COMMERCIAL" ? "COMMERCIAL" : "HARVEST")
-                    }
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
-                  >
-                    <option value="COMMERCIAL">{isAr ? "القطاع التجاري" : "Commercial Sector"}</option>
-                    <option value="HARVEST">{isAr ? "القطاع الزراعي" : "Agricultural Sector"}</option>
-                  </select>
-                </div>
-              )}
               <div>
                 <label htmlFor={`${formUid}-f2`} className="block text-[11px] font-bold text-slate-500 mb-0.5">
                   {isAr ? "الشركة المنتجة" : "Producer Company"}

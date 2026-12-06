@@ -636,7 +636,7 @@ export async function exportUasModuleTemplate(module: TemplateModule): Promise<v
     sampleRows = [
       {
         "كود العميل / CustomerCode": "CUST-001",
-        "الاسم / Name": "مؤسسة النور الزراعية",
+        "الاسم / Name": "مؤسسة النور التجارية",
         "رقم الهاتف / Phone": "+967 777 000 111",
         "البريد / Email": "alnoor@example.com",
         "الحد الائتماني / CreditLimit": 500000,

@@ -130,6 +130,17 @@ export function proxy(request: NextRequest) {
     }
   }
 
+  // Redirect legacy agricultural routes to strictly commercial trading routes on trading-ye
+  const cleanPathname = pathname.toLowerCase().replace(/\/+$/, "") || "/";
+  if (cleanPathname === "/harvest") {
+    const dest = new URL(`/dashboard${request.nextUrl.search}`, request.url);
+    return NextResponse.redirect(dest, 307);
+  }
+  if (cleanPathname === "/client/portal/harvest" || cleanPathname === "/portal/harvest") {
+    const dest = new URL(`/client/portal/commercial${request.nextUrl.search}`, request.url);
+    return NextResponse.redirect(dest, 307);
+  }
+
   const corsHeaders = isApiRoute ? buildCorsHeaders(request.headers.get("origin")) : {};
   const forwardedHost = request.headers.get("x-forwarded-host");
   const hostHeader = request.headers.get("host");

@@ -19,7 +19,6 @@ export interface PortalRouteSection {
 
 /** Path segment (under /client/portal/ or /portal/) → portal tab + optional sector. */
 export const CLIENT_PORTAL_ROUTE_SECTIONS: Record<string, PortalRouteSection> = {
-  harvest: { tab: "new_request", sector: "HARVEST" },
   commercial: { tab: "new_request", sector: "COMMERCIAL" },
   catalog: { tab: "catalog" },
   orders: { tab: "requests" },
@@ -71,9 +70,7 @@ export function resolveCanonicalPortalPath(params: {
 }): string {
   switch (params.portalTab) {
     case "new_request":
-      return params.activeSector === "COMMERCIAL"
-        ? "/client/portal/commercial"
-        : "/client/portal/harvest";
+      return "/client/portal/commercial";
     case "catalog":
       return "/client/portal/catalog";
     case "requests":

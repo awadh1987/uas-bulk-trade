@@ -1,11 +1,7 @@
 "use client";
 
 import { useId, useCallback, useEffect, useState } from "react";
-import {
-  SECTOR_MODE_LABEL_AR,
-  normalizeSectorMode,
-  type SectorMode,
-} from "@/lib/clientPortal/portalPolicy";
+import type { SectorMode } from "@/lib/clientPortal/portalPolicy";
 import { formatIsoToDmyTime } from "@/lib/uiFormatters";
 import { resolveDefaultCloudUrl } from "@/lib/serverConnection";
 
@@ -42,13 +38,12 @@ const STATUS_FILTERS = ["ALL", "ACTIVE", "SUSPENDED", "ARCHIVED", "PENDING_APPRO
 /** Tenant-side Sector Access Control Panel + full client account management (إدارة حسابات العملاء). */
 export function ClientAccountsControlPanel({ onToast, signature }: Props) {
   const formUid = useId();
-  const [defaultMode, setDefaultMode] = useState<SectorMode>("BOTH");
-  const [allowPref, setAllowPref] = useState(false);
+  const [defaultMode, setDefaultMode] = useState<SectorMode>("COMMERCIAL_ONLY");
   const [clients, setClients] = useState<ManagedClient[]>([]);
   const [status, setStatus] = useState<(typeof STATUS_FILTERS)[number]>("ALL");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Record<string, boolean>>({});
-  const [bulkMode, setBulkMode] = useState<string>("BOTH");
+  const [bulkMode, setBulkMode] = useState<string>("COMMERCIAL_ONLY");
   const [busy, setBusy] = useState(false);
   const [resetBanner, setResetBanner] = useState<{ name: string; phone: string; password: string } | null>(null);
 
@@ -60,11 +55,8 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
       fetch(`/api/portal-admin/clients?${qs.toString()}`, { cache: "no-store" }).catch(() => null),
     ]);
     if (cfgRes?.ok) {
-      const d = (await cfgRes.json()) as {
-        formConfig?: { defaultSectorMode?: string; allowSectorPreferenceOnRegister?: boolean };
-      };
-      setDefaultMode(normalizeSectorMode(d.formConfig?.defaultSectorMode, "BOTH"));
-      setAllowPref(Boolean(d.formConfig?.allowSectorPreferenceOnRegister));
+      await cfgRes.json().catch(() => null);
+      setDefaultMode("COMMERCIAL_ONLY");
     }
     if (listRes?.ok) {
       const d = (await listRes.json()) as { clients?: ManagedClient[] };
@@ -105,7 +97,7 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          formConfig: { defaultSectorMode: defaultMode, allowSectorPreferenceOnRegister: allowPref },
+          formConfig: { defaultSectorMode: defaultMode, allowSectorPreferenceOnRegister: false },
         }),
       });
       const d = (await res.json()) as { error?: string; message?: string };
@@ -186,26 +178,18 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
   return (
     <div className="space-y-4 text-xs" data-testid="client-accounts-control-panel">
       <section className="card-surface rounded-2xl p-4 space-y-3" data-testid="sector-access-control-panel">
-        <h3 className="font-black text-sm">التحكم في القطاعات المتاحة للعملاء</h3>
+        <h3 className="font-black text-sm">قطاع بوابة العملاء</h3>
         <div className="flex flex-wrap items-end gap-3">
           <label className="space-y-1">
-            <span className="block font-bold">الوضع الافتراضي للمنشأة</span>
+            <span className="block font-bold">الوضع المعتمد للمنشأة</span>
             <select id={`${formUid}-f1`} name="tenant-default-sector-mode"
               value={defaultMode}
-              onChange={(e) => setDefaultMode(normalizeSectorMode(e.target.value))}
+              onChange={() => setDefaultMode("COMMERCIAL_ONLY")}
               data-testid="tenant-default-sector-mode"
               className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
             >
-              {(Object.keys(SECTOR_MODE_LABEL_AR) as SectorMode[]).map((m) => (
-                <option key={m} value={m}>
-                  {SECTOR_MODE_LABEL_AR[m]}
-                </option>
-              ))}
+              <option value="COMMERCIAL_ONLY">القطاع التجاري فقط</option>
             </select>
-          </label>
-          <label className="inline-flex items-center gap-2 font-bold">
-            <input id={`${formUid}-f2`} name="checkbox_field_2" type="checkbox" checked={allowPref} onChange={(e) => setAllowPref(e.target.checked)} />
-            السماح للعميل باختيار القطاع عند التسجيل
           </label>
           <button
             type="button"
@@ -251,11 +235,7 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
               className="rounded-lg border border-slate-300 bg-white dark:bg-slate-900 px-2 py-1 font-bold"
             >
               <option value="INHERIT">افتراضي المنشأة</option>
-              {(Object.keys(SECTOR_MODE_LABEL_AR) as SectorMode[]).map((m) => (
-                <option key={m} value={m}>
-                  {SECTOR_MODE_LABEL_AR[m]}
-                </option>
-              ))}
+              <option value="COMMERCIAL_ONLY">القطاع التجاري فقط</option>
             </select>
             <button
               type="button"
@@ -327,17 +307,13 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
                   </td>
                   <td className="p-2">
                     <select id={`${formUid}-f6-${__idx0}`} name={`select_field_6_${__idx0}`} aria-label="اختيار قيمة"
-                      value={c.sectorMode || "INHERIT"}
+                      value={c.sectorMode === "COMMERCIAL_ONLY" ? "COMMERCIAL_ONLY" : "INHERIT"}
                       disabled={busy}
                       onChange={(e) => void post({ clientAccountId: c.id, action: "SET_SECTORS", sectorMode: e.target.value })}
                       className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 font-bold"
                     >
-                      <option value="INHERIT">افتراضي المنشأة</option>
-                      {(Object.keys(SECTOR_MODE_LABEL_AR) as SectorMode[]).map((m) => (
-                        <option key={m} value={m}>
-                          {SECTOR_MODE_LABEL_AR[m]}
-                        </option>
-                      ))}
+                      <option value="INHERIT">افتراضي المنشأة (القطاع التجاري)</option>
+                      <option value="COMMERCIAL_ONLY">القطاع التجاري فقط</option>
                     </select>
                   </td>
                   <td className="p-2">

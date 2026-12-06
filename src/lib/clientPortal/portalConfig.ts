@@ -79,8 +79,8 @@ export const DEFAULT_SECTOR_FORMS: {
   COMMERCIAL: SectorFormSectionConfig;
 } = {
   HARVEST: {
-    headingAr: "تسجيل طلب — القطاع الزراعي",
-    subtitleAr: "طلب المحاصيل الزراعية وأصناف الفرز اليومية مع تحديد موقع الاستلام المباشر",
+    headingAr: "تسجيل طلب — القطاع التجاري",
+    subtitleAr: "طلب البضائع التجارية وأصناف الجملة والتجزئة مع تحديد موقع الاستلام المباشر",
     allowUnlistedItems: true,
     customFields: [],
   },
@@ -100,7 +100,7 @@ export const DEFAULT_TENANT_FORM_CONFIG: TenantFormConfig = {
   allowCustomPickup: true,
   allowUnlistedItems: true,
   defaultReserveStock: false,
-  defaultSectorMode: "BOTH",
+  defaultSectorMode: "COMMERCIAL_ONLY",
   allowSectorPreferenceOnRegister: false,
   pickupOptions: [
     { code: "MARKET", labelAr: "السوق", labelEn: "Market", type: "MARKET" },

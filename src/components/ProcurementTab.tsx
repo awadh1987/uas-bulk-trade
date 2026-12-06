@@ -40,7 +40,7 @@ import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
 import { UasDateInput } from "@/components/UasDateInput";
 import { formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { filterOutSyntheticTestRecords, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
-import { isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
+import type { TradingSectorMode } from "@/lib/sectorTerminology";
 
 interface VendorItem {
   id: string;
@@ -183,7 +183,7 @@ export function ProcurementTab({
   onToast,
 }: ProcurementTabProps) {
   const formUid = useId();
-  const isHarvest = isHarvestSector(sector);
+  void sector;
   const [subTab, setSubTab] = useState<"pos" | "bills" | "payments" | "vendors">(() => {
     if (typeof window !== "undefined") {
       const stored = window.sessionStorage.getItem("uas_procurement_subtab");
@@ -1773,7 +1773,7 @@ export function ProcurementTab({
             <input id={`${formUid}-f5`} name="input_field_5"
               value={poDesc}
               onChange={(e) => setPoDesc(e.target.value)}
-              placeholder="مثال: أسمدة ومغذيات زراعية"
+              placeholder="مثال: مواد غذائية وبضائع جملة"
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
             />
           </div>
@@ -1795,7 +1795,6 @@ export function ProcurementTab({
                   "صندوق",
                   "متر",
                   "برميل",
-                  ...(isHarvest ? ["طرد تجاري"] : []),
                 ]}
                 otherOptionLabel="وحدة مخصصة"
                 customPlaceholder="أدخل وحدة القياس..."

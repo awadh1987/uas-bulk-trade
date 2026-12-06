@@ -287,8 +287,8 @@ export function generateExecutiveBriefing(
     for (const row of recon.rows) {
       const b = row.batch;
       const proj = projectsById.get(b.projectId);
-      const unitLabel = "علاقية";
-      const unitEn = "bundles";
+      const unitLabel = "وحدة";
+      const unitEn = "units";
       const ratio = row.usableBundles > 0 ? row.remainingBundles / row.usableBundles : 0;
       const isDepletedOrShortage =
         row.status === "SHORTAGE" ||
@@ -324,8 +324,8 @@ export function generateExecutiveBriefing(
             row.shortageBundles > 0
               ? `Shortage on "${b.grade}" (${b.harvest}): deficit of ${row.shortageBundles} bundles.`
               : `Low stock on "${b.grade}" (${b.harvest}): ${row.remainingBundles} of ${row.usableBundles} bundles left.`,
-          followUpPromptAr: `طابق مخزون القطفة ${b.harvest} لصنف ${b.grade} واعرض التفاصيل`,
-          followUpPromptEn: `Reconcile harvest batch ${b.harvest} grade ${b.grade} and show stock details`,
+          followUpPromptAr: `طابق مخزون الدفعة ${b.harvest} لصنف ${b.grade} واعرض التفاصيل`,
+          followUpPromptEn: `Reconcile inventory batch ${b.harvest} item ${b.grade} and show stock details`,
           recommendedTab: "inventory",
         });
       }
@@ -495,8 +495,8 @@ export function generateExecutiveBriefing(
     priorities.push({
       id: "prio-low-stock",
       priority: topStock.severity === "critical" ? "high" : "medium",
-      titleAr: `معالجة تنبيهات المخزون والقطفات (${lowStockAlerts.length})`,
-      titleEn: `Resolve Stock & Harvest Alerts (${lowStockAlerts.length})`,
+      titleAr: `معالجة تنبيهات المخزون والدفعات (${lowStockAlerts.length})`,
+      titleEn: `Resolve Stock & Batch Alerts (${lowStockAlerts.length})`,
       detailAr: topStock.summaryAr,
       detailEn: topStock.summaryEn,
       followUpPromptAr: topStock.followUpPromptAr,
@@ -535,7 +535,7 @@ export function generateExecutiveBriefing(
 
   if (lowStockAlerts.length > 0) {
     arSections.push(
-      `📦 **تنبيهات انخفاض المخزون والعلاقي (${lowStockAlerts.length}):**\n` +
+      `📦 **تنبيهات انخفاض المخزون والدفعات (${lowStockAlerts.length}):**\n` +
         lowStockAlerts
           .slice(0, 4)
           .map((a) => `- ${a.severity === "critical" ? "🚨" : "⚠️"} ${a.summaryAr}`)
@@ -544,8 +544,8 @@ export function generateExecutiveBriefing(
   } else if (canInspectInventory) {
     arSections.push(
       dialect === "msa"
-        ? "✅ **المخزون والقطفات:** لا توجد أصناف أو دفعات تحت حد التنبيه."
-        : "✅ **المخزون والقطفات:** أمور المخزون طيبة اليوم وما في أي نقص أو عجز تحت الحد."
+        ? "✅ **المخزون والدفعات:** لا توجد أصناف أو دفعات تحت حد التنبيه."
+        : "✅ **المخزون والدفعات:** أمور المخزون طيبة اليوم وما في أي نقص أو عجز تحت الحد."
     );
   }
 
@@ -588,14 +588,14 @@ export function generateExecutiveBriefing(
   }
   if (lowStockAlerts.length > 0) {
     enSections.push(
-      `📦 **Low-Stock & Harvest Alerts (${lowStockAlerts.length}):**\n` +
+      `📦 **Low-Stock & Batch Alerts (${lowStockAlerts.length}):**\n` +
         lowStockAlerts
           .slice(0, 4)
           .map((a) => `- ${a.severity === "critical" ? "🚨" : "⚠️"} ${a.summaryEn}`)
           .join("\n")
     );
   } else if (canInspectInventory) {
-    enSections.push("✅ **Inventory & Harvests:** All batches and catalog items are above reorder thresholds.");
+    enSections.push("✅ **Inventory & Batches:** All batches and catalog items are above reorder thresholds.");
   }
   if (overdueReceivableAlerts.length > 0) {
     enSections.push(

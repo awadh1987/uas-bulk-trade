@@ -19,7 +19,7 @@ export const UAS_LOGO_PRESETS: LogoPresetOption[] = [
 ];
 
 export const ENTERPRISE_LOGO_PRESETS: LogoPresetOption[] = [
-  { id: "agri-leaf", labelAr: "ورقة النمو الزراعي", labelEn: "Agri Leaf" },
+  { id: "agri-leaf", labelAr: "شعار النمو التجاري", labelEn: "Growth Emblem" },
   { id: "emblem", labelAr: "شعار المؤسسة الكلاسيكي", labelEn: "Classic Emblem" },
   { id: "terrace-sun", labelAr: "المدرجات والشمس", labelEn: "Terrace Sun" },
   { id: "royal-seal", labelAr: "الختم المؤسسي", labelEn: "Enterprise Seal" },
