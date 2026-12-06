@@ -938,6 +938,8 @@ export function LandingPage({
 
             <div className="flex items-center justify-between gap-3">
               <input
+                id={`${formUid}-tenant-search`}
+                name="tenant_search"
                 type="search"
                 value={tenantSearchQuery}
                 onChange={(e) => setTenantSearchQuery(e.target.value)}

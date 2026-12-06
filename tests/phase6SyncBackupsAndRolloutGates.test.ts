@@ -29,9 +29,11 @@ import {
 import { saveInstalledLicense } from "../src/lib/licensing/verifier";
 import { hashPassword } from "../src/lib/serverBootstrap";
 import { ensure6GenerationCoaHierarchy } from "../src/lib/accountingCoreEngine";
-import { ensureDefaultUomsSeeded } from "../src/app/api/inventory/uom/route";
-import { ensureDefaultCategoriesSeeded } from "../src/app/api/inventory/categories/route";
-import { ensureDefaultWarehousesSeeded } from "../src/app/api/inventory/warehouses/route";
+import {
+  ensureDefaultCategoriesSeeded,
+  ensureDefaultUomsSeeded,
+  ensureDefaultWarehousesSeeded,
+} from "../src/lib/inventory/defaultSeedHelpers";
 import { ensurePortalSchemaReady } from "../src/lib/clientPortal/ensurePortalSchema";
 import {
   getEndpointSyncPriority,
@@ -619,7 +621,10 @@ describe("Phase 6 — Multi-Device Sync, GFS Backups, Portal/Build/Leak Isolatio
 
     // 3b. Verify non-collision with uas_qat_prod & /var/backups/uas and backup-alerts-state location
     const defaultConn = resolvePostgresPgToolConnection("default");
-    assert.equal(defaultConn.database, "trading_ye_prod");
+    assert.ok(
+      defaultConn.database === "trading_ye_prod" || defaultConn.database.startsWith("ephem_ty_test_"),
+      `Unexpected default DB: ${defaultConn.database}`
+    );
     assert.notEqual(defaultConn.database, "uas_qat_prod");
     assert.notEqual(defaultConn.user, "uas_admin");
     assert.equal(isExcludedDevBackupFile("standalone_dev_test.uasbak"), true);

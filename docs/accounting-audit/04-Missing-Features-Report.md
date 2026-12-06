@@ -1,66 +1,86 @@
 # 04 — Missing Features Report
 
-This report identifies every core capability expected in a professional, enterprise-grade accounting / ERP system that is **completely missing** or **present only as non-functional config/UI scaffolding** in UAS Enterprise, along with business, compliance, and control impacts.
+**Audit Date:** 2026-12-06 | **Baseline:** Git `3210bc5` (`/var/www/trading-ye`)
+
+This report catalogs every accounting and ERP financial capability classified as **`MISSING`** (or functionally absent across end-to-end layers), grouped by domain, with commercial trading relevance and operational/financial impact.
 
 ---
 
-## 1. Missing Statutory Statements & Core Financial Reports (`CRITICAL` / `HIGH`)
+## 1. Classification by Commercial Trading Relevance
 
-1. **Statement of Cash Flows — Direct & Indirect Methods (IAS 7)** (`Status: MISSING`, `Severity: CRITICAL`)  
-   - **Evidence**: Zero implementation in `ledgerService.ts`, `/api/accounting/reports/*`, or `FinancialReportsTab.tsx` (only a text title string inside AI Copilot's `uasAgentTools.ts` L2155 for recent treasury vouchers).  
-   - **Impact**: Statutory financial reporting under IFRS/IAS 1 requires a Statement of Cash Flows categorizing Operating, Investing, and Financing cash movements; stakeholders cannot reconcile net profit to actual cash liquidity changes.
-2. **Statement of Changes in Equity & Financial Statement Notes** (`Status: MISSING`, `Severity: HIGH`)  
-   - **Evidence**: Absent from `generateFinancialReports` and reporting UI.  
-   - **Impact**: Cannot track capital injections, owner drawings/dividends, retained earnings roll-forward, or mandatory accounting policy/contingency disclosures.
-3. **AR & AP Aging Reports (`0-30`, `31-60`, `61-90`, `>90` Days)** (`Status: MISSING`, `Severity: HIGH`)  
-   - **Evidence**: `SalesInvoice` lacks even a `dueDate` field in `schema.prisma`; zero aging queries across `src/`.  
-   - **Impact**: Management cannot monitor overdue receivables, credit risk exposure, bad-debt provisioning triggers, or vendor payment prioritization.
-4. **General Ledger Account Statement (Running Balance) & Report Drill-Down** (`Status: MISSING`, `Severity: HIGH`)  
-   - **Evidence**: `GeneralLedgerTab.tsx` lists full journal headers; `FinancialReportsTab.tsx` shows summary rows without drill-down links to constituent journal lines/vouchers; no GL-based sub-ledger reconciliation statements for Customers/Vendors/Workers.  
-   - **Impact**: Auditors and accountants cannot click a Trial Balance or P&L line item to inspect underlying postings or print an audited GL account statement with opening balance, running balance, and closing balance.
-5. **Comparative Financial Statements & Financial Ratios** (`Status: MISSING`, `Severity: MEDIUM`)  
-   - **Evidence**: Reports render a single filter snapshot without Period-vs-Period / YoY comparison columns or liquidity/profitability/leverage ratios.
+To avoid confusing core commercial accounting needs with specialized industrial or holding-company modules, missing features are categorized into:
+- **Tier 1 — Core Commercial Trading Must-Haves:** Required for any wholesale/retail commercial trading enterprise (`trading-ye.online`) before production accounting use.
+- **Tier 2 — Enterprise Control & Scalability Extensions:** Expected in mid-market/enterprise ERP deployments.
+- **Tier 3 — Specialized / Scope-Dependent Modules:** Required only for groups, manufacturers, retail POS counters, or salaried HR structures.
 
 ---
 
-## 2. Missing Core Accounting & ERP Sub-Modules
+## 2. Detailed Catalog of Missing Features
 
-6. **Fixed Assets Management & Depreciation Engine (IAS 16 / IAS 36)** (`Status: MISSING`, `Severity: HIGH`)  
-   - **Evidence**: No database tables (`FixedAsset`, `AssetCategory`, `DepreciationRun`), APIs, or UI beyond placeholder COA codes in `coaCatalog.ts`.  
-   - **Impact**: Agricultural/commercial enterprises acquiring equipment, pumps, greenhouses, land improvements, or vehicles must track depreciation, asset transfers, disposals, and impairment outside the system and enter manual JEs.
-7. **Tax, VAT & Withholding Tax Engine** (`Status: MISSING` / Non-Functional Scaffolding, `Severity: HIGH`)  
-   - **Evidence**: Only `PurchaseOrder.taxTotal` exists in schema (`VendorBill` and `SalesInvoice` lack tax fields), `documentExtractionEngine.ts` parses regex tax hints, and `DEFAULT_CONTROL_ACCOUNTS` maps `taxPayableAccount` to `"212101"` (Labor Payables!) and `taxReceivableAccount` to `"114101"` (Vendor Advances!).  
-   - **Impact**: Cannot calculate input/output VAT, withholding tax on contractors/vendors, tax exemptions, or produce tax return reports—exposing entities in tax-regulated jurisdictions to statutory non-compliance.
-8. **Cheques & Post-Dated Cheques (PDC) Management** (`Status: MISSING`, `Severity: HIGH`)  
-   - **Evidence**: Zero schema/code support for received or issued cheques, maturity dates, bank clearing workflows, or bounced cheque reversals.  
-   - **Impact**: Real-world wholesale/agricultural cash collections and supplier settlements using cheques cannot be tracked safely before clearing.
-9. **Credit Notes, Debit Notes & Sales/Purchase Returns** (`Status: MISSING`, `Severity: HIGH`)  
-   - **Evidence**: No sales return or purchase return document models or workflows; users currently edit or hard-delete invoices/bills instead.  
-   - **Impact**: Product returns, post-sale price allowances, and supplier disputes cannot be accounted for transparently without altering/deleting historical documents.
-10. **GL-Integrated Inventory Valuation (FIFO, NRV, Returns & Transfers)** (`Status: MISSING` / Disconnected, `Severity: CRITICAL`)  
-    - **Evidence**: `SystemSettings.costingMethod = "FIFO"` is UI/config only (`movements/route.ts` implements WAC only without GL); `InventoryLot` table is unused outside reset/backup; zero stock transfer-between-warehouses GL/cost logic or NRV write-down support (IAS 2).
-11. **Multi-Invoice Payment Allocation & Advance Deposits** (`Status: MISSING`, `Severity: HIGH`)  
-    - **Evidence**: `ReceiptVoucher` and `PaymentVoucher` bind to at most a single nullable `invoiceId`/`billId`; no unapplied credit / advance deposit ledger or allocation matrix.
-12. **Recurring Journals, Auto-Reversing Accruals & Suspense Accounts** (`Status: MISSING`, `Severity: MEDIUM`)  
-    - **Evidence**: No journal template scheduling (`RecurringJournal`), automatic reversal date for month-end accruals, or suspense/clearing tracking.
-13. **Monthly Accounting Periods (`AccountingPeriod`)** (`Status: MISSING`, `Severity: HIGH`)  
-    - **Evidence**: Only annual `FiscalYear`, a single global `periodLockDate` string, and agricultural `HarvestCycle.isLocked` exist; no month-by-month open/soft-close/hard-close periods across modules.
-14. **Account-Level Budgeting, Revisions & Encumbrance Control** (`Status: MISSING`, `Severity: HIGH`)  
-    - **Evidence**: Only single `budgetTotal`/`budget` numbers on `Project`/`SubProject`; zero COA-account/department/period budgets, budget approval/revisions, or hard/warning blocks when expense/PO exceeds budget.
-15. **Bad Debt Provision (IFRS 9 ECL) & Write-Offs** (`Status: MISSING`, `Severity: HIGH`)  
-    - **Evidence**: Zero doubtful-debt allowance model or write-off approval workflow.
-16. **Multi-Company Financial Consolidation & Intercompany Eliminations** (`Status: MISSING`, `Severity: MEDIUM`)  
-    - **Evidence**: Separate tenants are strictly siloed operational databases; zero holding-group consolidation, due-to/due-from clearing, or elimination entries exist.
+### Domain A & B: Foundation & General Ledger
+| Feature | Tier | Severity | Importance & Impact of Absence |
+|---|---|---|---|
+| **DB-Level Double-Entry & Append-Only Enforcement (`CHECK` / Deferred Triggers)** | Tier 1 | `CRITICAL` | Without PostgreSQL constraints/triggers, application bugs or test scripts can persist unbalanced `POSTED` journals (proven live by `JV-2026-00015`, `+700.00` variance) or mutate/delete posted lines. |
+| **Control Account Manual Posting Lock** | Tier 1 | `CRITICAL` | Manual journals can post directly to `1121xx` (AR), `2111xx` (AP), `113xxx` (Inventory), and `215101` (GRN/IR), permanently breaking subledger-to-GL tie-out. |
+| **Recurring & Auto-Reversing Journals** | Tier 2 | `MEDIUM` | Accountants must manually re-key monthly rent, utilities, prepaid amortizations, and month-end accruals/reversals, increasing human error and missed cutoffs. |
+| **General GL Open-Item / Clearing Reconciliation** | Tier 2 | `MEDIUM` | Beyond subledger tie-out and Treasury rec, clearing/suspense accounts (e.g., `215101` GRN/IR, transit accounts) cannot match individual open debit/credit items. |
+| **Suspense Accounts Workflow** | Tier 2 | `LOW` | Unidentified deposits/charges lack a structured temporary suspense clearing queue with aging alerts. |
 
----
+### Domain C & D: Accounts Receivable & Accounts Payable
+| Feature | Tier | Severity | Importance & Impact of Absence |
+|---|---|---|---|
+| **`SalesInvoice` & `ReceiptVoucher` Void / Reversal Endpoints** | Tier 1 | `CRITICAL` | No dedicated void/reversal API exists for AR invoices or receipts, forcing accountants to edit posted rows (which corrupts VAT/WHT/COGS/allocations) or post manual JEs that desync subledgers. |
+| **Duplicate Supplier Invoice Number Detection** | Tier 1 | `HIGH` | `VendorBill` only generates internal `BILL-YYYY-xxxxx` sequences and never enforces uniqueness on `(vendorId, supplierInvoiceNo)`, exposing trading firms to double-paying vendor invoices. |
+| **Bad Debt Provision (IFRS 9 ECL) & AR Write-Offs** | Tier 1 | `HIGH` | Commercial credit trading carries customer default risk; without an Allowance for Doubtful Accounts and formal write-off/recovery flow, AR assets and Net Profit are overstated. |
+| **Separated Customer Deposits (`213101`) & Vendor Advances (`1141xx`)** | Tier 1 | `HIGH` | Unapplied customer/vendor cash currently nets directly against AR/AP control balances instead of presenting Gross Trade Receivables/Payables vs Contract Liabilities/Prepayments per IAS 1. |
+| **AP Payment Scheduling & Batch Payment Run** | Tier 2 | `MEDIUM` | Treasury cannot batch-pay due vendor bills from an AP aging schedule and automatically clear paid bills upon bank confirmation. |
+| **Line/Header Trade & Cash Settlement Discounts (GL Split)** | Tier 2 | `MEDIUM` | `postSalesInvoice` and `postVendorBill` have no dedicated discount fields/contra accounts (`4115xx` Sales Discounts / Purchase Discounts) for gross-vs-net margin analysis. |
 
-## 3. Missing Technical & Security Foundations (Blocking Compliance & Integrity)
+### Domain E: Cash & Bank Management
+| Feature | Tier | Severity | Importance & Impact of Absence |
+|---|---|---|---|
+| **Cheques & Post-Dated Cheques (PDC) Register** | Tier 1 | `HIGH` | In Yemeni and regional wholesale trading, post-dated cheques are heavily used; without PDC receivable/payable tracking, maturity alerts, clearing, and bounced-cheque reversal, cash risk is unmonitored. |
+| **Persistent Bank Reconciliation Statement Model** | Tier 1 | `HIGH` | Current reconciliation replays only the latest 25 `AuditLog` entries (`ledgerService.ts:4266`) and lacks deposits-in-transit, unpresented cheques, bank-fee auto-posting, and signed reconciliation statements. |
+| **Petty Cash Imprest & Custodian Float** | Tier 2 | `MEDIUM` | Branch/warehouse daily cash expenses cannot be managed via capped custodian floats and voucher replenishment cycles. |
+| **Cash Flow Forecasting** | Tier 2 | `MEDIUM` | No forward liquidity projection combining Treasury cash, expected AR maturities, and upcoming AP/wage obligations. |
 
-17. **Stateful / Cryptographic Server Authentication & Session Management** (`Status: MISSING`, `Severity: CRITICAL`)  
-    - **Evidence**: `POST /api/auth/login` returns JSON without setting any signed JWT, session table row, or HTTP-only cookie; API routes rely on unverified client headers/body `actor`.
-18. **Database-Level Immutability & Double-Entry Constraints** (`Status: MISSING`, `Severity: HIGH`)  
-    - **Evidence**: `migration.sql` and `sqliteInitSql.ts` define zero DB triggers or `CHECK` constraints preventing negative/unbalanced journal entries or post-posting SQL mutations.
-19. **Full HR / Payroll Sub-ledger** (`Status: MISSING`, `Severity: MEDIUM`)  
-    - **Evidence**: Only daily casual agricultural worker wage tracking (`Worker`, `WorkerWageEntry`); lacks salaried staff contracts, allowances, statutory deductions, overtime rules, and end-of-service indemnity accruals (IAS 19).
-20. **Automated Sub-ledger vs GL Reconciliation Suite** (`Status: MISSING`, `Severity: HIGH`)  
-    - **Evidence**: No automated tie-out report comparing AR GL (`112100` subtree) vs Customer open balances, AP GL (`211100` subtree) vs Vendor unpaid bills, and Inventory GL (`113xxx`) vs Warehouse Stock Valuation (`StockBalance`).
+### Domain F: Multi-Currency Management
+| Feature | Tier | Severity | Importance & Impact of Absence |
+|---|---|---|---|
+| **Date-Effective Historical FX Rate Enforcement (Strict Lookup)** | Tier 1 | `CRITICAL` | Missing strict `rateDate <= txDate` lookup against `ExchangeRate` (and missing buy/sell/mid rate policy) causes silent `rate=1` postings. |
+| **Next-Period Auto-Reversal & Batch Audit for FX Revaluation** | Tier 1 | `HIGH` | Without period-locked revaluation batch logs and automatic opening-day reversal, repeated FX revaluations compound unrealized gains/losses indefinitely. |
+| **Multi-Currency Financial Statement Presentation** | Tier 2 | `MEDIUM` | `FinancialReportsTab` has a dead FX toggle; management cannot view statements in USD/SAR or per-currency subledger balances. |
+
+### Domain G & H: Fixed Assets & Commercial Cost Accounting
+| Feature | Tier | Severity | Importance & Impact of Absence |
+|---|---|---|---|
+| **Fixed Asset UI: Disposal, Schedule & Funding Selection** | Tier 1 | `HIGH` | Backend disposal and Cash/AP acquisition exist, but users cannot trigger them from UI. |
+| **Landed Cost & Indirect Overhead Allocation Engine** | Tier 1 | `HIGH` | Commercial importers/wholesalers incur shipping, customs, transport, and port clearance that must capitalize into inventory lot unit costs (`IAS 2`) rather than expensing immediately. |
+| **Fixed Asset Transfers, CIP Capitalization, Revaluation & Impairment** | Tier 2 | `MEDIUM` | Assets cannot be transferred across branches/cost centers with historical tracking, capitalized from POs/CIP, revalued (`IAS 16`), or impaired (`IAS 36`). |
+| **IAS 2 NRV (Lower of Cost or Net Realizable Value) Valuation** | Tier 1 | `HIGH` | Slow-moving, damaged, or expiring batches (`FEFO`) cannot be systematically tested against NRV and written down to `Cost vs NRV` reserve. |
+| **Profit Centers & Cost Center Parent Roll-Up** | Tier 2 | `MEDIUM` | Branch/department P&L cannot aggregate sub-cost-centers into parent regional/branch totals. |
+
+### Domain I & J: Budgeting & Tax Management
+| Feature | Tier | Severity | Importance & Impact of Absence |
+|---|---|---|---|
+| **Tax Codes & Rates Configuration UI** | Tier 1 | `HIGH` | Backend `/api/accounting/taxes` has zero frontend UI; administrators cannot create/edit VAT/WHT codes or map tax GL accounts without direct API/DB access. |
+| **Tax Return Filing, Locking & VAT Netting Settlement** | Tier 1 | `HIGH` | Cannot finalize/lock a VAT period return, prevent backdated edits into filed tax periods, or post Output-vs-Input VAT settlement entries. |
+| **Tax Exemption & Zero-Rated vs Exempt Classification** | Tier 2 | `MEDIUM` | Essential for accurate commercial VAT compliance where exempt supplies disallow Input VAT recovery while zero-rated supplies allow it. |
+| **GL Account & Cost-Center Monthly Budgeting + Budget Control** | Tier 2 | `HIGH` | Enterprises cannot set annual/monthly revenue & expense budgets per account/branch, run approval revisions, or block/warn on over-budget expenses/POs. |
+
+### Domain K, L & M: Closing, Reporting & Consolidation
+| Feature | Tier | Severity | Importance & Impact of Absence |
+|---|---|---|---|
+| **Post-Closing Trial Balance & IAS 8 Prior Period Restatement** | Tier 2 | `MEDIUM` | `trial-balance` API ignores `includeYearEndClosing`; no formal restatement mechanism for prior-year errors. |
+| **Working PDF Printing (10 Reports) & Consolidated Excel P&L/TB** | Tier 1 | `HIGH` | Users exporting or printing Cash Flow, Equity, Aging, Tax, Ratios, Disclosures, or TB receive either wrong report (TB fallback), 6x-inflated totals, or missing P&L lines. |
+| **SaaS Subscription GL & IFRS 15 Deferred Revenue Integration** | Tier 1 | `HIGH` | Platform subscription revenue (`subscriptionService.ts`) sits in `orders.json` outside the accounting ledger entirely. |
+| **Multi-Company Consolidation & Intercompany Eliminations** | Tier 3 | `LOW` | Required only when managing holding companies/subsidiaries (`NOT APPLICABLE` for standalone single entities). |
+
+### Domain N, P & QA: Governance, Extended ERP & Testing
+| Feature | Tier | Severity | Importance & Impact of Absence |
+|---|---|---|---|
+| **Hash-Chained Tamper-Evident Audit Log & Backup/Restore Exclusion** | Tier 1 | `HIGH` | Audit trail hashes cannot be verified and JSON restore overwrites audit history. |
+| **True Multi-Level Sequential Approval Chains & Anomaly Monitoring** | Tier 2 | `MEDIUM` | High-value documents cannot route sequentially (e.g., Branch Manager -> Finance Controller -> CFO). |
+| **Point of Sale (POS) Shift / Z-Report Accounting** | Tier 3 | `MEDIUM` | Needed if the commercial tenant operates retail cash counters alongside wholesale dispatch. |
+| **Full Payroll & HR (Salaries, Leave, EOSB/IAS 19)** | Tier 3 | `MEDIUM` | Needed once commercial operations move beyond daily field/warehouse labor to salaried staff. |
+| **Automated Isolated-DB CI Suite, Concurrency & E2E Playwright Tests** | Tier 1 | `HIGH` | Current suite mutates live `trading_ye_prod` and misses concurrency, rollover reporting, and real HTTP middleware security tests. |

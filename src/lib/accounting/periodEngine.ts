@@ -259,13 +259,42 @@ export async function updateAccountingPeriodStatus(input: {
   periodId: string;
   status: AccountingPeriodStatus;
   actorUserId?: string | null;
+  actorRole?: string | null;
   notes?: string | null;
 }) {
   return prisma.$transaction(async (tx) => {
-    const existing = await tx.accountingPeriod.findUnique({ where: { id: input.periodId } });
+    const existing = await tx.accountingPeriod.findUnique({
+      where: { id: input.periodId },
+      include: { fiscalYear: { select: { code: true, status: true } } },
+    });
     if (!existing) throw new Error("ACCOUNTING_PERIOD_NOT_FOUND");
-    if (existing.status === "HARD_CLOSED" && input.status !== "HARD_CLOSED") {
-      // Allow reopening only by updating explicitly (guarded by API route RBAC)
+    const coveringClosedFy =
+      existing.fiscalYear?.status === "CLOSED"
+        ? existing.fiscalYear
+        : await tx.fiscalYear.findFirst({
+            where: {
+              status: "CLOSED",
+              startDate: { lte: existing.endDate },
+              endDate: { gte: existing.startDate },
+            },
+            select: { code: true, status: true },
+          });
+    if (coveringClosedFy) {
+      throw new Error(
+        `CLOSED_FISCAL_YEAR_REOPEN_FORBIDDEN: لا يمكن تعديل أو فتح الفترة (${existing.code}) لانتمائها إلى سنة مالية مقفلة نهائياً (${coveringClosedFy.code}).`
+      );
+    }
+    if (existing.status === "HARD_CLOSED" && input.status !== "HARD_CLOSED" && input.actorRole) {
+      if (input.actorRole !== "SUPER_ADMIN") {
+        throw new Error(
+          "HARD_CLOSE_REOPEN_FORBIDDEN: إعادة فتح فترة مقفلة إقفالاً نهائياً تقتصر على مدير النظام الأعلى فقط."
+        );
+      }
+      if (!input.notes || !input.notes.trim()) {
+        throw new Error(
+          "REOPEN_REASON_REQUIRED: يرجى ذكر سبب موثق لإعادة فتح الفترة المقفلة نهائياً."
+        );
+      }
     }
 
     const updated = await tx.accountingPeriod.update({

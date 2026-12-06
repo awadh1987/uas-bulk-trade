@@ -121,12 +121,14 @@ describe("Phase 10 — Client Password Recovery, Staff Reset, Client Avatar & Co
   let uploadedFilename = "";
 
   before(async () => {
-    const tmpBase = path.join(process.cwd(), "data", `test_p10_base_${TEST_TAG}.db`);
-    process.env.DATABASE_URL = `file:${tmpBase}`;
+    if (!process.env.DATABASE_URL) {
+      const tmpBase = path.join(process.cwd(), "data", `test_p10_base_${TEST_TAG}.db`);
+      process.env.DATABASE_URL = `file:${tmpBase}`;
+    }
 
     for (const slug of [TENANT_A, TENANT_B]) {
       const dbFile = resolveTenantDbFilePath(slug);
-      if (fs.existsSync(dbFile)) fs.unlinkSync(dbFile);
+      if (dbFile && fs.existsSync(dbFile)) fs.unlinkSync(dbFile);
       ensureTenantRegistered(slug, `Workspace ${slug}`, { slug });
       seedTenantLicense(slug);
 
@@ -185,18 +187,16 @@ describe("Phase 10 — Client Password Recovery, Staff Reset, Client Avatar & Co
 
         if (slug === TENANT_A) {
           projectIdA = prj.id;
-          treasuryIdA = trs.id;
+          treasuryIdA = trs.treasury.id;
           staffAdminToken = issueSessionToken({
             userId: admin.id,
-            role: admin.role,
+            userRole: admin.role,
             tenantId: TENANT_A,
-            sessionVersion: 1,
           });
           staffDeniedToken = issueSessionToken({
             userId: restrictedStaff.id,
-            role: restrictedStaff.role,
+            userRole: restrictedStaff.role,
             tenantId: TENANT_A,
-            sessionVersion: 1,
           });
         }
       });

@@ -23,10 +23,14 @@ function createTestWorkspaceState(): UasBootstrapState {
       id: "prj-1",
       code: "PRJ-001",
       name: "مزرعة الجوف",
+      type: "MAIN",
+      parentProjectId: "",
       status: "نشط",
+      estimatedValue: 100000,
       plannedHarvests: 2,
       harvests: ["القطفة الأولى", "القطفة الثانية"],
       budgetTotal: 100000,
+      notes: "",
     },
   ];
   base.treasuryAccounts = [
@@ -74,6 +78,7 @@ function createTestWorkspaceState(): UasBootstrapState {
       voucherNo: "RV-101",
       projectId: "prj-1",
       harvest: "القطفة الأولى",
+      batch: "ب-1",
       grade: "رقم 1",
       customer: "شركة الأمل",
       phone: "777111222",

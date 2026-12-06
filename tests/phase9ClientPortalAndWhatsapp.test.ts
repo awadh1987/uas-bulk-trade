@@ -126,8 +126,10 @@ describe("Phase 9 — External Client Portal, Requests, Accounting Handover & Wh
   let request1Id = "";
 
   before(async () => {
-    const tmpBase = path.join(process.cwd(), "data", `test_p9_base_${TEST_TAG}.db`);
-    process.env.DATABASE_URL = `file:${tmpBase}`;
+    if (!process.env.DATABASE_URL) {
+      const tmpBase = path.join(process.cwd(), "data", `test_p9_base_${TEST_TAG}.db`);
+      process.env.DATABASE_URL = `file:${tmpBase}`;
+    }
 
     for (const slug of [TENANT_A, TENANT_B]) {
       const dbFile = resolveTenantDbFilePath(slug);

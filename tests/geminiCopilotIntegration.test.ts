@@ -16,7 +16,8 @@ import {
   buildGeminiDialectInstruction,
   formatSpokenTextForGeminiTts,
 } from "../src/lib/ai/yemeniLocalization";
-import { POST as speakPost, synthesizeGeminiSpeechAudio } from "../src/app/api/ai/speak/route";
+import { POST as speakPost } from "../src/app/api/ai/speak/route";
+import { synthesizeGeminiSpeechAudio } from "../src/lib/ai/geminiSpeech";
 import { INITIAL_FALLBACK_STATE } from "../src/lib/seedFallback";
 import type { UasBootstrapState } from "../src/types/uas";
 
@@ -27,10 +28,14 @@ function makeMockState(): UasBootstrapState {
       id: "prj-g1",
       code: "PRJ-001",
       name: "مشروع وادي حريب",
+      type: "MAIN",
+      parentProjectId: "",
       status: "نشط",
+      estimatedValue: 150000,
       plannedHarvests: 2,
       harvests: ["القطفة الأولى", "القطفة الثانية"],
       budgetTotal: 150000,
+      notes: "",
     },
   ];
   s.inventoryBatches = [
@@ -50,6 +55,7 @@ function makeMockState(): UasBootstrapState {
       voucherNo: "RV-201",
       projectId: "prj-g1",
       harvest: "القطفة الأولى",
+      batch: "ب-1",
       grade: "رقم 1",
       customer: "شركة النصر",
       phone: "777000111",

@@ -9,8 +9,19 @@ import {
   type PaymentAttachmentMime,
 } from "./paymentAttachment";
 
-export type AttachmentScope = "SUBSCRIPTION_PROOF" | "PAYMENT_VOUCHER" | "RECEIPT_VOUCHER" | "CLIENT_PAYMENT";
-const SCOPES: readonly AttachmentScope[] = ["SUBSCRIPTION_PROOF", "PAYMENT_VOUCHER", "RECEIPT_VOUCHER", "CLIENT_PAYMENT"];
+export type AttachmentScope =
+  | "SUBSCRIPTION_PROOF"
+  | "PAYMENT_VOUCHER"
+  | "RECEIPT_VOUCHER"
+  | "CLIENT_PAYMENT"
+  | "JOURNAL_ENTRY";
+const SCOPES: readonly AttachmentScope[] = [
+  "SUBSCRIPTION_PROOF",
+  "PAYMENT_VOUCHER",
+  "RECEIPT_VOUCHER",
+  "CLIENT_PAYMENT",
+  "JOURNAL_ENTRY",
+];
 
 export interface StoredAttachmentMeta {
   id: string;
@@ -41,7 +52,7 @@ function baseDir(): string {
   const override = (process.env.TRADING_YE_ATTACHMENTS_DIR || "").trim();
   return override
     ? path.resolve(/*turbopackIgnore: true*/ override)
-    : path.join(/*turbopackIgnore: true*/ (process.env.UAS_DATA_DIR || "").trim() || path.join(process.cwd(), "data"), "payment-attachments");
+    : path.join(/*turbopackIgnore: true*/(process.env.UAS_DATA_DIR || "").trim() || path.join(process.cwd(), "data"), "payment-attachments");
 }
 
 function dirFor(scope: AttachmentScope, tenantKey: string): string {

@@ -18,19 +18,22 @@ import type { CopilotMemoryEntry } from "../src/lib/ai/copilotMemoryTypes";
 test("Executive briefing detects low-stock harvest/catalog items and overdue receivables sorted by severity", () => {
   const sampleState = {
     ...INITIAL_FALLBACK_STATE,
-    enterpriseProfile: {
-      ...INITIAL_FALLBACK_STATE.enterpriseProfile,
-      tenantSlug: "al-rawdah",
-    },
+    enterpriseProfile: INITIAL_FALLBACK_STATE.enterpriseProfile
+      ? { ...INITIAL_FALLBACK_STATE.enterpriseProfile, tenantSlug: "al-rawdah" }
+      : undefined,
     projects: [
       {
         id: "prj-1",
         code: "PRJ-01",
         name: "مزرعة الروضة",
-        location: "صنعاء",
+        type: "MAIN",
+        parentProjectId: "",
+        status: "نشط",
+        estimatedValue: 500000,
         budgetTotal: 500000,
         plannedHarvests: 3,
         harvests: ["القطفة الأولى"],
+        notes: "",
         subProjects: [],
       },
     ],
@@ -206,7 +209,7 @@ test("Executive briefing supports MSA Arabic, English, customer memory credit te
   assert.equal(alphaReport.counts.overdueReceivablesCount, 0);
   assert.equal(alphaReport.briefingAr.includes("الموجز التنفيذي اليومي"), true);
   assert.equal(
-    alphaReport.appliedMemories.some((m) => m.tenantSlug === undefined && m.id === "mem-alpha"),
+    alphaReport.appliedMemories.some((m) => (m as { tenantSlug?: string }).tenantSlug === undefined && m.id === "mem-alpha"),
     true
   );
   assert.equal(

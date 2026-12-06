@@ -1,13 +1,52 @@
 import { NextRequest, NextResponse } from "next/server";
+import { withTenantRoute } from "@/lib/prisma";
+import { forbiddenError, resolveVerifiedActor, unauthorizedError } from "@/lib/apiHelpers";
+import { resolveAuthenticatedClient } from "@/lib/clientPortal/clientAuth";
 import { readThreadAttachmentFile } from "@/lib/clientPortal/threadAttachmentStorage";
+import { getActiveTenantId, getActiveTenantSlug, normalizeTenantId } from "@/lib/tenant/tenantContext";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(
+function decodeKey(raw: string): string {
+  try {
+    return decodeURIComponent(raw).trim().toLowerCase();
+  } catch {
+    return String(raw || "").trim().toLowerCase();
+  }
+}
+
+export const GET = withTenantRoute(async function GET(
   req: NextRequest,
   context: { params: Promise<{ tenantKey: string; filename: string }> }
 ) {
   const { tenantKey, filename } = await context.params;
+  const requestedTenant = normalizeTenantId(decodeKey(tenantKey));
+  const activeTenantId = normalizeTenantId(getActiveTenantId());
+  const activeSlug = normalizeTenantId(getActiveTenantSlug());
+
+  const staff = await resolveVerifiedActor({}, req);
+  if (staff.authenticated) {
+    const isRootSuperAdmin =
+      staff.userRole === "SUPER_ADMIN" &&
+      staff.user &&
+      activeTenantId === requestedTenant;
+    const matchesPathTenant =
+      requestedTenant === activeTenantId || requestedTenant === activeSlug;
+    if (!matchesPathTenant && !isRootSuperAdmin) {
+      return forbiddenError("⛔ لا يمكن الوصول إلى مرفقات منشأة أخرى");
+    }
+  } else {
+    const clientAuth = await resolveAuthenticatedClient(req);
+    if (!clientAuth.ok) {
+      return unauthorizedError("يرجى تسجيل الدخول للوصول إلى مرفقات الطلبات");
+    }
+    const clientSlug = normalizeTenantId(clientAuth.scope.tenantSlug);
+    const clientTid = normalizeTenantId(clientAuth.scope.tenantId);
+    if (requestedTenant !== clientSlug && requestedTenant !== clientTid) {
+      return forbiddenError("⛔ المرفق تابع لمساحة منشأة أخرى");
+    }
+  }
+
   const loaded = readThreadAttachmentFile(tenantKey, filename);
   if (!loaded) {
     return new NextResponse("Not Found", { status: 404 });
@@ -30,4 +69,4 @@ export async function GET(
       "Cache-Control": "private, max-age=3600",
     },
   });
-}
+});

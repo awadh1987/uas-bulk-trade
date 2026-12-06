@@ -104,7 +104,7 @@ export function ExpensesTab({
   const [expenseCustomAccount, setExpenseCustomAccount] = useState<CustomAccountPayload | undefined>(undefined);
   const [qty, setQty] = useState("20");
   const [unitPrice, setUnitPrice] = useState("1200");
-  const [date, setDate] = useState("2026-11-10");
+  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState("");
   const [filterCat, setFilterCat] = useState("ALL");
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -168,7 +168,7 @@ export function ExpensesTab({
       subType: subType.trim() || category,
       qty: Number(qty) || 1,
       unitPrice: Number(unitPrice) || 0,
-      date: date || "2026-11-10",
+      date: date || new Date().toISOString().slice(0, 10),
       notes: notes.trim(),
       expenseAccountId: expenseAccountId || undefined,
       expenseAccountCode: expenseAccountCode || undefined,

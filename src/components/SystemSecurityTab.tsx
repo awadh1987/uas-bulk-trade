@@ -1,8 +1,10 @@
 "use client";
 
-export { SystemTab as SystemSecurityTab, SystemTab } from "@/components/tabs/SystemTab";
-export default function SystemSecurityTabDefault(props: any) {
-  const { SystemTab } = require("@/components/tabs/SystemTab");
+import { SystemTab, SystemTab as SystemSecurityTab } from "@/components/tabs/SystemTab";
+import type { ComponentProps } from "react";
+
+export { SystemSecurityTab, SystemTab };
+export default function SystemSecurityTabDefault(props: ComponentProps<typeof SystemTab>) {
   return <SystemTab {...props} />;
 }
 

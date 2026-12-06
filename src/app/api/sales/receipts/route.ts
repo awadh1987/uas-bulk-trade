@@ -1,11 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import {
+  applyCustomerDepositToInvoices,
+  getExchangeRateToYER,
   postCustomerReceipt,
   postJournalEntry,
   recordAuditDiffTx,
-  reverseJournalEntry,
+  syncTreasuryBalancesFromGlTx,
 } from "@/lib/accounting/ledgerService";
+import {
+  applyReceiptAllocationsAndBuildLinesTx,
+  parseAllocationsJson,
+  revertReceiptAllocationsTx,
+  voidOrReverseSubledgerJeTx,
+  type InvoiceAllocationEntry,
+} from "@/lib/accounting/subledgerReversalHelpers";
 import {
   authorizeApiAction,
   isCommercialPeriodLockError,
@@ -16,7 +25,7 @@ import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
 import { createWhatsAppDraftTx } from "@/lib/whatsapp/outboxService";
 import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
-import { dAdd, dDiv, dMul, dSub, round4Decimal } from "@/lib/decimalMath";
+import { dMul, round4Decimal } from "@/lib/decimalMath";
 import { withIdempotency } from "@/lib/idempotencyGuard";
 
 export const dynamic = "force-dynamic";
@@ -60,6 +69,27 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       });
       if (!auth.ok) return auth.response;
       const actor = auth.actor;
+
+      const action = String(body.action || "").trim().toUpperCase();
+      if (action === "APPLY_DEPOSIT") {
+        const receiptVoucherId = String(body.receiptVoucherId || body.id || "").trim();
+        const allocations = Array.isArray(body.allocations)
+          ? (body.allocations as Array<Record<string, unknown>>)
+              .filter((a) => a.invoiceId && Number(a.amount) > 0)
+              .map((a) => ({ invoiceId: String(a.invoiceId).trim(), amount: Number(a.amount) }))
+          : [];
+        if (!receiptVoucherId || allocations.length === 0) {
+          return jsonError("يرجى تحديد سند القبض وفواتير التوزيع", 400);
+        }
+        const appliedRes = await applyCustomerDepositToInvoices({
+          receiptVoucherId,
+          allocations,
+          date: body.date ? String(body.date) : new Date(),
+          notes: body.notes ? String(body.notes) : undefined,
+          createdById: actor.userId ?? undefined,
+        });
+        return NextResponse.json(appliedRes, { status: 200 });
+      }
 
       const customerId = String(body.customerId || "").trim();
       const invoiceId = body.invoiceId ? String(body.invoiceId).trim() : null;
@@ -158,6 +188,12 @@ async function handleReceiptUpdate(req: NextRequest) {
       include: { customer: true, treasury: true, invoice: true },
     });
     if (!existing) return jsonError("سند القبض غير موجود", 404);
+    if (existing.documentStatus === "VOIDED") {
+      return jsonError("لا يمكن تعديل سند قبض ملغى", 400);
+    }
+    if (existing.documentStatus === "PENDING_APPROVAL" || existing.documentStatus === "REJECTED") {
+      return jsonError("لا يمكن تعديل سند قبض قيد الاعتماد أو مرفوض", 400);
+    }
 
     const dateChanged =
       body.date !== undefined &&
@@ -184,12 +220,16 @@ async function handleReceiptUpdate(req: NextRequest) {
     const nextDate = body.date ? new Date(String(body.date)) : existing.date;
     const nextNotes =
       body.notes !== undefined ? (body.notes ? String(body.notes).trim() : null) : existing.notes;
+    const nextAllocsInput = Array.isArray(body.allocations)
+      ? (body.allocations as InvoiceAllocationEntry[])
+      : undefined;
 
     const financialChanged =
       dateChanged ||
       Math.abs(nextAmount - Number(existing.amount)) > 0.005 ||
       nextTreasuryId !== existing.treasuryId ||
-      nextSubProjectId !== existing.subProjectId;
+      nextSubProjectId !== existing.subProjectId ||
+      Boolean(nextAllocsInput);
 
     const updated = await prisma.$transaction(async (tx) => {
       await assertCommercialPostingDateOpenTx(tx, existing.date);
@@ -198,89 +238,74 @@ async function handleReceiptUpdate(req: NextRequest) {
       }
 
       let nextJournalEntryId = existing.journalEntryId;
+      const rcpCurr = (existing.currency || "YER").toUpperCase();
+      let rcpRate = Number(existing.exchangeRate) > 0 && rcpCurr !== "YER" ? Number(existing.exchangeRate) : 1;
+      let nextAllocsRaw: InvoiceAllocationEntry[] = parseAllocationsJson<InvoiceAllocationEntry>(existing.allocationsJson);
+      let nextUnapplied = Number(existing.unappliedAmount) || 0;
 
       if (financialChanged) {
-        const rateRow = await tx.currencyRate.findUnique({ where: { currencyCode: existing.currency } });
-        const rcpRate =
-          existing.currency === "YER"
-            ? 1
-            : Number(rateRow?.rateToYER) || (existing.currency === "SAR" ? 425 : 1620);
-        const oldYER = dMul(Number(existing.amount), rcpRate, 4);
-        const oldTrRateRow = await tx.currencyRate.findUnique({
-          where: { currencyCode: existing.treasury.currency },
-        });
-        const oldTrRate =
-          existing.treasury.currency === "YER"
-            ? 1
-            : Number(oldTrRateRow?.rateToYER) || (existing.treasury.currency === "SAR" ? 425 : 1620);
-
-        await tx.treasuryAccount.update({
-          where: { id: existing.treasuryId },
-          data: {
-            balance: round4Decimal(dSub(Number(existing.treasury.balance), dDiv(oldYER, oldTrRate, 4), 4)),
-            balanceYER: round4Decimal(dSub(Number(existing.treasury.balanceYER), oldYER, 4)),
-          },
-        });
-
         const nextTreasury = await tx.treasuryAccount.findUnique({ where: { id: nextTreasuryId } });
         if (!nextTreasury) throw new Error("TREASURY_NOT_FOUND");
-        const nextTrRateRow = await tx.currencyRate.findUnique({
-          where: { currencyCode: nextTreasury.currency },
+
+        rcpRate =
+          !dateChanged && Number(existing.exchangeRate) > 0 && rcpCurr !== "YER"
+            ? Number(existing.exchangeRate)
+            : await getExchangeRateToYER(tx, rcpCurr, nextDate);
+
+        // 1) Symmetrically revert ALL existing invoice allocations (multi-invoice allocationsJson or singular invoiceId)
+        await revertReceiptAllocationsTx(tx, existing);
+
+        // 2) Reverse old GL JE cleanly
+        await voidOrReverseSubledgerJeTx(tx, {
+          journalEntryId: existing.journalEntryId,
+          targetType: "ReceiptVoucher",
+          targetId: existing.id,
+          createdById: auth.actor.userId,
+          reason: `تعديل سند القبض ${existing.voucherNumber}`,
         });
-        const nextTrRate =
-          nextTreasury.currency === "YER"
-            ? 1
-            : Number(nextTrRateRow?.rateToYER) || (nextTreasury.currency === "SAR" ? 425 : 1620);
-        const newYER = dMul(nextAmount, rcpRate, 4);
 
-        await tx.treasuryAccount.update({
-          where: { id: nextTreasury.id },
-          data: {
-            balance: round4Decimal(dAdd(Number(nextTreasury.balance), dDiv(newYER, nextTrRate, 4), 4)),
-            balanceYER: round4Decimal(dAdd(Number(nextTreasury.balanceYER), newYER, 4)),
-          },
-        });
-
-        if (existing.invoiceId && existing.invoice) {
-          const invRateRow = await tx.currencyRate.findUnique({
-            where: { currencyCode: existing.invoice.currency },
-          });
-          const invRate =
-            existing.invoice.currency === "YER"
-              ? 1
-              : Number(invRateRow?.rateToYER) || (existing.invoice.currency === "SAR" ? 425 : 1620);
-          const deltaInInv = dDiv(dMul(dSub(nextAmount, Number(existing.amount), 4), rcpRate, 4), invRate, 4);
-          const nextPaid = Math.max(0, round4Decimal(dAdd(Number(existing.invoice.paidAmount), deltaInInv, 4)));
-          const nextDue = Math.max(0, round4Decimal(dSub(Number(existing.invoice.totalAmount), nextPaid, 4)));
-          await tx.salesInvoice.update({
-            where: { id: existing.invoice.id },
-            data: {
-              paidAmount: nextPaid,
-              balanceDue: nextDue,
-              status: nextDue <= 0.005 ? "PAID" : nextPaid > 0 ? "PARTIALLY_PAID" : "POSTED",
-            },
-          });
-        }
-
-        if (existing.journalEntryId) {
-          const existingJe = await tx.journalEntry.findUnique({
-            where: { id: existing.journalEntryId },
-            select: { status: true, isReversed: true },
-          });
-          if (existingJe && existingJe.status !== "VOIDED" && !existingJe.isReversed) {
-            await reverseJournalEntry({
-              tx,
-              journalEntryId: existing.journalEntryId,
-              createdById: auth.actor.userId ?? undefined,
-              reason: `تعديل سند القبض ${existing.voucherNumber}`,
-            });
+        // 3) Determine target allocations for updated receipt amount
+        let targetAllocs: InvoiceAllocationEntry[];
+        if (nextAllocsInput) {
+          targetAllocs = nextAllocsInput;
+        } else {
+          const existingAllocs = parseAllocationsJson<InvoiceAllocationEntry>(existing.allocationsJson);
+          if (existingAllocs.length === 1) {
+            targetAllocs = [{ invoiceId: existingAllocs[0].invoiceId, amount: Math.min(nextAmount, nextAmount) }];
+          } else if (existingAllocs.length > 1) {
+            targetAllocs = existingAllocs;
+          } else if (existing.invoiceId) {
+            targetAllocs = [{ invoiceId: existing.invoiceId, amount: nextAmount }];
+          } else {
+            targetAllocs = [];
           }
         }
+
+        // 4) Re-apply invoice allocations & compute multi-invoice Realized FX lines
+        const applied = await applyReceiptAllocationsAndBuildLinesTx(tx, {
+          customerId: existing.customerId,
+          customerNameAr: existing.customer.nameAr,
+          customerAccountId: existing.customer.accountId,
+          receiptAmount: nextAmount,
+          currency: rcpCurr,
+          rate: rcpRate,
+          date: nextDate,
+          voucherNumber: existing.voucherNumber,
+          notes: nextNotes,
+          allocations: targetAllocs,
+          defaultProjectId: existing.invoice?.projectId ?? null,
+          defaultSubProjectId: nextSubProjectId,
+          defaultHarvestCycleId: existing.invoice?.harvestCycleId ?? null,
+          unappliedAccountCode: existing.unappliedAccountCode,
+        });
+        nextAllocsRaw = applied.allocList;
+        nextUnapplied = applied.unappliedAmount;
 
         const newJe = await postJournalEntry({
           tx,
           date: nextDate,
-          reference: `${existing.voucherNumber}-REV`,
+          costCenterId: existing.costCenterId ?? existing.customer.costCenterId ?? null,
+          reference: `${existing.voucherNumber}-R${existing.revisionNumber + 1}`,
           narrationAr: `قيد معدل لسند القبض ${existing.voucherNumber} - ${existing.customer.nameAr}`,
           narrationEn: `Amended Receipt Voucher ${existing.voucherNumber}`,
           sourceType: "CUSTOMER_RECEIPT",
@@ -288,32 +313,29 @@ async function handleReceiptUpdate(req: NextRequest) {
           projectId: existing.invoice?.projectId ?? null,
           subProjectId: nextSubProjectId,
           createdById: auth.actor.userId ?? undefined,
+          skipApprovalCheck: true,
           lines: [
             {
               accountId: nextTreasury.accountId,
               debit: nextAmount,
-              currency: existing.currency,
+              currency: rcpCurr,
               exchangeRate: rcpRate,
               memo: `توريد إلى ${nextTreasury.nameAr}`,
               projectId: existing.invoice?.projectId ?? null,
               subProjectId: nextSubProjectId,
               harvestCycleId: existing.invoice?.harvestCycleId ?? null,
             },
-            {
-              accountId: existing.customer.accountId,
-              credit: nextAmount,
-              currency: existing.currency,
-              exchangeRate: rcpRate,
-              memo: nextNotes || `تحصيل معدل من العميل ${existing.customer.nameAr}`,
-              projectId: existing.invoice?.projectId ?? null,
-              subProjectId: nextSubProjectId,
-              harvestCycleId: existing.invoice?.harvestCycleId ?? null,
-            },
+            ...(applied.fxLine ? [applied.fxLine] : []),
+            ...applied.arLines,
           ],
         });
         nextJournalEntryId = newJe.id;
+
+        // 5) Reconcile Treasury balances directly from GL once (eliminating manual drift)
+        await syncTreasuryBalancesFromGlTx(tx);
       }
 
+      const nextBaseYER = round4Decimal(dMul(nextAmount, rcpRate, 4));
       const receipt = await tx.receiptVoucher.update({
         where: { id },
         data: {
@@ -321,6 +343,13 @@ async function handleReceiptUpdate(req: NextRequest) {
           treasuryId: nextTreasuryId,
           subProjectId: nextSubProjectId,
           amount: nextAmount,
+          foreignAmount: nextAmount,
+          exchangeRate: rcpRate,
+          baseAmount: nextBaseYER,
+          allocationsJson: nextAllocsRaw.length > 0 ? JSON.stringify(nextAllocsRaw) : null,
+          unappliedAmount: nextUnapplied,
+          invoiceId: nextAllocsRaw[0]?.invoiceId ?? existing.invoiceId,
+          revisionNumber: existing.revisionNumber + 1,
           notes: nextNotes,
           journalEntryId: nextJournalEntryId,
         },
@@ -361,5 +390,86 @@ export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {
 
 export const PUT = withTenantRoute(async function PUT(req: NextRequest) {
   return handleReceiptUpdate(req);
+});
+
+export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
+  return withIdempotency(req, async (r) => {
+    try {
+      const { searchParams } = new URL(r.url);
+      let id = searchParams.get("id");
+      let body: Record<string, unknown> = {};
+      try {
+        body = (await r.json()) as Record<string, unknown>;
+        if (!id && body.id) id = String(body.id).trim();
+      } catch {
+        // Optional body when id passed in query param
+      }
+      if (!id) return jsonError("يرجى تحديد معرف سند القبض المطلوب إلغاؤه", 400);
+
+      const auth = await authorizeApiAction(body, r, {
+        moduleId: "sales",
+        action: "delete",
+      });
+      if (!auth.ok) return auth.response;
+
+      const tenantSlug = getActiveTenantSlug();
+      const existing = await prisma.receiptVoucher.findFirst({
+        where: { id, tenantSlug },
+      });
+      if (!existing) return jsonError("سند القبض غير موجود", 404);
+      if (existing.documentStatus === "VOIDED") {
+        return jsonError("سند القبض ملغى مسبقاً", 400);
+      }
+
+      const isPending = existing.documentStatus === "PENDING_APPROVAL";
+
+      await prisma.$transaction(async (tx) => {
+        await assertCommercialPostingDateOpenTx(tx, existing.date);
+
+        if (!isPending) {
+          await revertReceiptAllocationsTx(tx, existing);
+        }
+
+        await voidOrReverseSubledgerJeTx(tx, {
+          journalEntryId: existing.journalEntryId,
+          targetType: "ReceiptVoucher",
+          targetId: existing.id,
+          createdById: auth.actor.userId,
+          reason: `إلغاء وعكس سند القبض: ${existing.voucherNumber}`,
+        });
+
+        await syncTreasuryBalancesFromGlTx(tx);
+
+        await tx.receiptVoucher.update({
+          where: { id },
+          data: { documentStatus: "VOIDED" },
+        });
+
+        await recordAuditDiffTx(tx, {
+          userId: auth.actor.userId,
+          action: "VOID",
+          entity: "ReceiptVoucher",
+          entityId: id,
+          before: {
+            voucherNumber: existing.voucherNumber,
+            amount: Number(existing.amount),
+            documentStatus: existing.documentStatus,
+          },
+          after: { documentStatus: "VOIDED" },
+        });
+      });
+
+      return NextResponse.json({
+        success: true,
+        voided: true,
+        deletedId: id,
+        voucherNumber: existing.voucherNumber,
+      });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "تعذر إلغاء سند القبض";
+      if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
+      return jsonError(msg, 400);
+    }
+  });
 });
 

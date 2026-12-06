@@ -62,10 +62,17 @@ export const STANDARD_COA_NODES: CoaSeedNode[] = [
   { code: "111202", nameAr: "بنك القطيبي", nameEn: "Al-Qutaibi Bank", level: 5, type: "ASSET", isPosting: true, parentCode: "111200" },
   { code: "111203", nameAr: "محفظة فلوسك / جوالي", nameEn: "Floosak / Jawali Wallet", level: 5, type: "ASSET", isPosting: true, parentCode: "111200" },
   { code: "111204", nameAr: "محفظة جيب", nameEn: "Jeeb Electronic Wallet", level: 5, type: "ASSET", isPosting: true, parentCode: "111200" },
+  { code: "111300", nameAr: "صناديق العهد النقدية المستديمة", nameEn: "Petty Cash Imprest Funds", level: 4, type: "ASSET", isPosting: false, parentCode: "111000" },
+  { code: "111301", nameAr: "عهدة المصروفات النثرية", nameEn: "Petty Cash Imprest Account", level: 5, type: "ASSET", isPosting: true, parentCode: "111300" },
+  { code: "111390", nameAr: "صناديق العهد النثرية (حساب رقابي)", nameEn: "Petty Cash Imprest Funds (Control)", level: 5, type: "ASSET", isPosting: false, parentCode: "111300" },
 
   { code: "112000", nameAr: "العملاء والمدينون", nameEn: "Trade Receivables & Clients", level: 3, type: "ASSET", isPosting: false, parentCode: "110000" },
   { code: "112100", nameAr: "مدينو المشاريع والعملاء", nameEn: "Project Commercial Debtors", level: 4, type: "ASSET", isPosting: false, parentCode: "112000" },
   { code: "112101", nameAr: "حساب العملاء التجاريين العام", nameEn: "General Trade Receivables", level: 5, type: "ASSET", isPosting: true, parentCode: "112100" },
+  { code: "112200", nameAr: "مخصص الديون المشكوك في تحصيلها", nameEn: "Allowance for Doubtful Accounts (ECL)", level: 4, type: "ASSET", isPosting: false, parentCode: "112000" },
+  { code: "112201", nameAr: "مخصص الخسائر الائتمانية المتوقعة (IFRS 9 ECL)", nameEn: "Allowance for Expected Credit Losses (IFRS 9)", level: 5, type: "ASSET", isPosting: true, parentCode: "112200" },
+  { code: "112300", nameAr: "أوراق قبض وشيكات برسم التحصيل", nameEn: "Notes & Post-Dated Cheques Receivable", level: 4, type: "ASSET", isPosting: false, parentCode: "112000" },
+  { code: "112301", nameAr: "شيكات آجلة برسم التحصيل (PDC Receivable)", nameEn: "Post-Dated Cheques Receivable", level: 5, type: "ASSET", isPosting: true, parentCode: "112300" },
 
   { code: "113000", nameAr: "المخزون والبضائع التجارية", nameEn: "Commercial Inventories & Stock", level: 3, type: "ASSET", isPosting: false, parentCode: "110000" },
   { code: "113100", nameAr: "مخزون بضائع الجملة والتجزئة", nameEn: "Bulk & Partial Merchandise Stock", level: 4, type: "ASSET", isPosting: false, parentCode: "113000" },
@@ -76,6 +83,8 @@ export const STANDARD_COA_NODES: CoaSeedNode[] = [
   { code: "113201", nameAr: "مخزون المواد التشغيلية والمستلزمات", nameEn: "Operating Materials & Supplies Stock", level: 5, type: "ASSET", isPosting: true, parentCode: "113200" },
   { code: "113202", nameAr: "مخزون الوقود والمحروقات", nameEn: "Diesel & Fuel Reserves", level: 5, type: "ASSET", isPosting: true, parentCode: "113200" },
   { code: "113203", nameAr: "أدوات التعبئة والتغليف", nameEn: "Packaging & Crates", level: 5, type: "ASSET", isPosting: true, parentCode: "113200" },
+  { code: "113900", nameAr: "مخصص هبوط أسعار المخزون", nameEn: "Allowance for Inventory NRV Decline", level: 4, type: "ASSET", isPosting: false, parentCode: "113000" },
+  { code: "113901", nameAr: "مخصص هبوط المخزون لصافي القيمة القابلة للتحقق (IAS 2 NRV)", nameEn: "Inventory NRV Write-Down Allowance (IAS 2)", level: 5, type: "ASSET", isPosting: true, parentCode: "113900" },
 
   { code: "114000", nameAr: "السلف والمصروفات المدفوعة مقدماً", nameEn: "Advances, Prepayments & Unbilled Work", level: 3, type: "ASSET", isPosting: false, parentCode: "110000" },
   { code: "114100", nameAr: "سلف ومقدمات الموردين", nameEn: "Advance Payments to Suppliers", level: 4, type: "ASSET", isPosting: false, parentCode: "114000" },
@@ -84,6 +93,11 @@ export const STANDARD_COA_NODES: CoaSeedNode[] = [
   { code: "114201", nameAr: "حساب سلف العمال والموظفين", nameEn: "Staff & Worker Advances Ledger", level: 5, type: "ASSET", isPosting: true, parentCode: "114200" },
   { code: "114300", nameAr: "ضرائب مدفوعة مقدماً / ضريبة مدخلات", nameEn: "Prepaid Taxes & Input VAT", level: 4, type: "ASSET", isPosting: false, parentCode: "114000" },
   { code: "114301", nameAr: "ضريبة القيمة المضافة - مدخلات (دائنة للاسترداد)", nameEn: "VAT Input / Tax Receivable", level: 5, type: "ASSET", isPosting: true, parentCode: "114300" },
+  { code: "114400", nameAr: "ضرائب الاستقطاع المستحقة لنا", nameEn: "Withholding Taxes Receivable", level: 4, type: "ASSET", isPosting: false, parentCode: "114000" },
+  { code: "114401", nameAr: "ضريبة استقطاع من المنبع لدى العملاء", nameEn: "Withholding Tax Receivable", level: 5, type: "ASSET", isPosting: true, parentCode: "114400" },
+  { code: "115000", nameAr: "حسابات الشركات الشقيقة والتابعة - مدين", nameEn: "Intercompany Receivables", level: 3, type: "ASSET", isPosting: false, parentCode: "110000" },
+  { code: "115100", nameAr: "ذمم الشركات التابعة والشقيقة", nameEn: "Due From Related Entities", level: 4, type: "ASSET", isPosting: false, parentCode: "115000" },
+  { code: "115101", nameAr: "جاري الشركات الشقيقة والتابعة - مدين", nameEn: "Due From Intercompany Entities", level: 5, type: "ASSET", isPosting: true, parentCode: "115100" },
 
   { code: "120000", nameAr: "الأصول غير المتداولة", nameEn: "Non-Current Assets", level: 2, type: "ASSET", isPosting: false, parentCode: "100000" },
   { code: "121000", nameAr: "العقارات والمستودعات والمعدات", nameEn: "Property, Warehouses & Equipment", level: 3, type: "ASSET", isPosting: false, parentCode: "120000" },
@@ -105,14 +119,22 @@ export const STANDARD_COA_NODES: CoaSeedNode[] = [
   { code: "211000", nameAr: "الموردون والدائنون التجاريون", nameEn: "Trade Payables & Vendors", level: 3, type: "LIABILITY", isPosting: false, parentCode: "210000" },
   { code: "211100", nameAr: "ذمم موردي المشتريات", nameEn: "Procurement Vendors Payable", level: 4, type: "LIABILITY", isPosting: false, parentCode: "211000" },
   { code: "211101", nameAr: "حساب الموردين التجاريين العام", nameEn: "General Trade Vendors Payable", level: 5, type: "LIABILITY", isPosting: true, parentCode: "211100" },
+  { code: "211200", nameAr: "أوراق دفع وشيكات آجلة الدفع", nameEn: "Notes & Post-Dated Cheques Payable", level: 4, type: "LIABILITY", isPosting: false, parentCode: "211000" },
+  { code: "211201", nameAr: "شيكات آجلة الدفع للموردين (PDC Payable)", nameEn: "Post-Dated Cheques Payable", level: 5, type: "LIABILITY", isPosting: true, parentCode: "211200" },
 
   { code: "212000", nameAr: "أجور العمال المستحقة", nameEn: "Accrued Worker Wages & Benefits", level: 3, type: "LIABILITY", isPosting: false, parentCode: "210000" },
   { code: "212100", nameAr: "مستحقات العمالة والتشغيل اليومي", nameEn: "Operational & Daily Labor Payables", level: 4, type: "LIABILITY", isPosting: false, parentCode: "212000" },
   { code: "212101", nameAr: "حساب مستحقات العمالة اليومية العام", nameEn: "General Daily Labor Payables", level: 5, type: "LIABILITY", isPosting: true, parentCode: "212100" },
+  { code: "212200", nameAr: "مستحقات رواتب وأجور الموظفين", nameEn: "Accrued Employee Salaries", level: 4, type: "LIABILITY", isPosting: false, parentCode: "212000" },
+  { code: "212201", nameAr: "رواتب وأجور الموظفين المستحقة", nameEn: "Accrued Employee Salaries Payable", level: 5, type: "LIABILITY", isPosting: true, parentCode: "212200" },
+  { code: "212300", nameAr: "مخصص الإجازات السنوية للموظفين", nameEn: "Accrued Employee Leave Provision", level: 4, type: "LIABILITY", isPosting: false, parentCode: "212000" },
+  { code: "212301", nameAr: "مخصص ومستحقات الإجازات السنوية", nameEn: "Accrued Annual Leave Payable", level: 5, type: "LIABILITY", isPosting: true, parentCode: "212300" },
 
   { code: "213000", nameAr: "تأمينات ومقدمات العملاء", nameEn: "Unearned Revenue & Customer Deposits", level: 3, type: "LIABILITY", isPosting: false, parentCode: "210000" },
   { code: "213100", nameAr: "دفعات مقدمة من العملاء", nameEn: "Client Advances & Pre-orders", level: 4, type: "LIABILITY", isPosting: false, parentCode: "213000" },
   { code: "213101", nameAr: "دفعات عملاء تحت الحساب", nameEn: "Client Pre-order Deposits", level: 5, type: "LIABILITY", isPosting: true, parentCode: "213100" },
+  { code: "213200", nameAr: "إيرادات اشتراكات وعقود مؤجلة (IFRS 15)", nameEn: "Deferred Contract & Subscription Revenue", level: 4, type: "LIABILITY", isPosting: false, parentCode: "213000" },
+  { code: "213201", nameAr: "إيرادات اشتراكات مؤجلة - التزامات عقود (IFRS 15)", nameEn: "Deferred SaaS Subscription Revenue (IFRS 15)", level: 5, type: "LIABILITY", isPosting: true, parentCode: "213200" },
   { code: "214000", nameAr: "الضرائب والزكاة المستحقة", nameEn: "Taxes & Statutory Payables", level: 3, type: "LIABILITY", isPosting: false, parentCode: "210000" },
   { code: "214100", nameAr: "ضريبة القيمة المضافة والمستقطعات", nameEn: "VAT Output & Tax Payables", level: 4, type: "LIABILITY", isPosting: false, parentCode: "214000" },
   { code: "214101", nameAr: "ضريبة القيمة المضافة المستحقة", nameEn: "VAT Output / Taxes Payable", level: 5, type: "LIABILITY", isPosting: true, parentCode: "214100" },
@@ -121,6 +143,16 @@ export const STANDARD_COA_NODES: CoaSeedNode[] = [
   { code: "215000", nameAr: "التزامات الاستلام والمشتريات المعلقة", nameEn: "Accrued Goods Received & Clearing", level: 3, type: "LIABILITY", isPosting: false, parentCode: "210000" },
   { code: "215100", nameAr: "وسيط استلام البضائع غير المفوترة (GRN/IR)", nameEn: "GRN / IR Accrued Purchases", level: 4, type: "LIABILITY", isPosting: false, parentCode: "215000" },
   { code: "215101", nameAr: "حساب وسيط استلام البضائع (GRN/IR Clearing)", nameEn: "GRN/IR Clearing Account", level: 5, type: "LIABILITY", isPosting: true, parentCode: "215100" },
+  { code: "215200", nameAr: "وسيط توزيع تكاليف الاستيراد والشحن", nameEn: "Landed Cost Clearing Control", level: 4, type: "LIABILITY", isPosting: false, parentCode: "215000" },
+  { code: "215201", nameAr: "وسيط تكاليف الشحن والجمارك الموزعة (Landed Cost Clearing)", nameEn: "Landed Cost Clearing Account", level: 5, type: "LIABILITY", isPosting: true, parentCode: "215200" },
+  { code: "216000", nameAr: "حسابات الشركات الشقيقة والتابعة - دائن", nameEn: "Intercompany Payables", level: 3, type: "LIABILITY", isPosting: false, parentCode: "210000" },
+  { code: "216100", nameAr: "ذمم دائنة للشركات التابعة والشقيقة", nameEn: "Due To Related Entities", level: 4, type: "LIABILITY", isPosting: false, parentCode: "216000" },
+  { code: "216101", nameAr: "جاري الشركات الشقيقة والتابعة - دائن", nameEn: "Due To Intercompany Entities", level: 5, type: "LIABILITY", isPosting: true, parentCode: "216100" },
+
+  { code: "220000", nameAr: "الالتزامات غير المتداولة", nameEn: "Non-Current Liabilities", level: 2, type: "LIABILITY", isPosting: false, parentCode: "200000" },
+  { code: "221000", nameAr: "مخصصات ومنافع نهاية الخدمة (IAS 19)", nameEn: "Employee End-of-Service Benefits (IAS 19)", level: 3, type: "LIABILITY", isPosting: false, parentCode: "220000" },
+  { code: "221100", nameAr: "التزام مكافأة نهاية الخدمة للموظفين", nameEn: "EOSB Liability Control", level: 4, type: "LIABILITY", isPosting: false, parentCode: "221000" },
+  { code: "221101", nameAr: "مخصص مكافأة نهاية الخدمة للموظفين (IAS 19 EOSB)", nameEn: "Employee End-of-Service Indemnity Provision (IAS 19)", level: 5, type: "LIABILITY", isPosting: true, parentCode: "221100" },
 
   // =========================================================================
   // 300000 EQUITY (حقوق الملكية)
@@ -138,6 +170,12 @@ export const STANDARD_COA_NODES: CoaSeedNode[] = [
   { code: "313000", nameAr: "صافي نتائج العام المالي الجاري", nameEn: "Current Year Net Operating Result", level: 3, type: "EQUITY", isPosting: false, parentCode: "310000" },
   { code: "313100", nameAr: "نتيجة العام المالي الجاري", nameEn: "Current Fiscal Year Result", level: 4, type: "EQUITY", isPosting: false, parentCode: "313000" },
   { code: "313101", nameAr: "ملخص أرباح وخسائر العام", nameEn: "Current Year Profit/Loss Summary", level: 5, type: "EQUITY", isPosting: true, parentCode: "313100" },
+  { code: "314000", nameAr: "احتياطي ترجمة العملات الأجنبية", nameEn: "Foreign Currency Translation Reserve", level: 3, type: "EQUITY", isPosting: false, parentCode: "310000" },
+  { code: "314100", nameAr: "فروق ترجمة القوائم المجمعة", nameEn: "Cumulative Translation Adjustment (CTA)", level: 4, type: "EQUITY", isPosting: false, parentCode: "314000" },
+  { code: "314101", nameAr: "احتياطي فروق ترجمة العملات الأجنبية (CTA)", nameEn: "Foreign Currency Translation Reserve (CTA)", level: 5, type: "EQUITY", isPosting: true, parentCode: "314100" },
+  { code: "315000", nameAr: "حقوق الملكية غير المسيطرة", nameEn: "Non-Controlling Interest Reserve", level: 3, type: "EQUITY", isPosting: false, parentCode: "310000" },
+  { code: "315100", nameAr: "حصة الأقلية في الشركات التابعة", nameEn: "Minority / Non-Controlling Interest", level: 4, type: "EQUITY", isPosting: false, parentCode: "315000" },
+  { code: "315101", nameAr: "حقوق الملكية غير المسيطرة (NCI)", nameEn: "Non-Controlling Interest (NCI)", level: 5, type: "EQUITY", isPosting: true, parentCode: "315100" },
 
   // =========================================================================
   // 400000 REVENUE (الإيرادات)
@@ -157,6 +195,9 @@ export const STANDARD_COA_NODES: CoaSeedNode[] = [
   { code: "412000", nameAr: "إيرادات الخدمات اللوجستية والتوزيع", nameEn: "Logistics & Commercial Services", level: 3, type: "REVENUE", isPosting: false, parentCode: "410000" },
   { code: "412100", nameAr: "خدمات النقل والتغليف والتوزيع", nameEn: "Freight & Packaging Services", level: 4, type: "REVENUE", isPosting: false, parentCode: "412000" },
   { code: "412101", nameAr: "إيرادات خدمات الشحن والتجهيز التجاري", nameEn: "Commercial Dispatch & Packaging Revenue", level: 5, type: "REVENUE", isPosting: true, parentCode: "412100" },
+  { code: "413000", nameAr: "إيرادات المنصة والاشتراكات السحابية", nameEn: "SaaS & Platform Subscription Revenue", level: 3, type: "REVENUE", isPosting: false, parentCode: "410000" },
+  { code: "413100", nameAr: "إيرادات التراخيص والاشتراكات المحققة (IFRS 15)", nameEn: "Recognized SaaS Subscription Revenue", level: 4, type: "REVENUE", isPosting: false, parentCode: "413000" },
+  { code: "413101", nameAr: "إيرادات الاشتراكات السحابية والبرمجيات", nameEn: "SaaS Subscription Revenue", level: 5, type: "REVENUE", isPosting: true, parentCode: "413100" },
 
   { code: "420000", nameAr: "الإيرادات الأخرى وفروق العملات", nameEn: "Other Income & FX Gains", level: 2, type: "REVENUE", isPosting: false, parentCode: "400000" },
   { code: "421000", nameAr: "أرباح فروق أسعار الصرف", nameEn: "Foreign Exchange Gains", level: 3, type: "REVENUE", isPosting: false, parentCode: "420000" },
@@ -166,6 +207,13 @@ export const STANDARD_COA_NODES: CoaSeedNode[] = [
   { code: "422000", nameAr: "أرباح رأسمالية واستبعاد أصول", nameEn: "Capital Gains & Asset Disposals", level: 3, type: "REVENUE", isPosting: false, parentCode: "420000" },
   { code: "422100", nameAr: "أرباح بيع واستبعاد الأصول الثابتة", nameEn: "Gain on Disposal of Fixed Assets", level: 4, type: "REVENUE", isPosting: false, parentCode: "422000" },
   { code: "422101", nameAr: "أرباح استبعاد الأصول الثابتة", nameEn: "Gain on Fixed Asset Disposal", level: 5, type: "REVENUE", isPosting: true, parentCode: "422100" },
+  { code: "423000", nameAr: "فوائد بنكية وفوائض الصناديق", nameEn: "Bank Interest & Cash Overages", level: 3, type: "REVENUE", isPosting: false, parentCode: "420000" },
+  { code: "423100", nameAr: "إيرادات فوائد بنكية وفوائض الجرد النقدي", nameEn: "Interest & Cash Overage Income", level: 4, type: "REVENUE", isPosting: false, parentCode: "423000" },
+  { code: "423101", nameAr: "إيرادات فوائد وعوائد بنكية", nameEn: "Bank Interest & Return Income", level: 5, type: "REVENUE", isPosting: true, parentCode: "423100" },
+  { code: "423102", nameAr: "إيرادات فائض جرد الصندوق ونقاط البيع", nameEn: "Cash Drawer & POS Overage Income", level: 5, type: "REVENUE", isPosting: true, parentCode: "423100" },
+  { code: "424000", nameAr: "استرداد ديون معدومة وإيرادات تشغيلية أخرى", nameEn: "Bad Debt Recoveries & Other Income", level: 3, type: "REVENUE", isPosting: false, parentCode: "420000" },
+  { code: "424100", nameAr: "تحصيلات الديون المعدومة المستردة", nameEn: "Bad Debt Recovery Income", level: 4, type: "REVENUE", isPosting: false, parentCode: "424000" },
+  { code: "424101", nameAr: "إيرادات ديون معدومة مستردة", nameEn: "Bad Debt Recovery Income", level: 5, type: "REVENUE", isPosting: true, parentCode: "424100" },
 
   // =========================================================================
   // 500000 EXPENSES & COSTS (المصروفات والتكاليف)
@@ -183,6 +231,8 @@ export const STANDARD_COA_NODES: CoaSeedNode[] = [
   { code: "512201", nameAr: "تكلفة البضاعة والمبيعات المخزنية (COGS)", nameEn: "Cost of Inventory Sold", level: 5, type: "EXPENSE", isPosting: true, parentCode: "512200" },
   { code: "512300", nameAr: "فروق جرد وتلف المخزون", nameEn: "Inventory Shrinkage & Adjustment", level: 4, type: "EXPENSE", isPosting: false, parentCode: "512000" },
   { code: "512301", nameAr: "فروق التسوية الجردية والتلف المخزني", nameEn: "Inventory Adjustment & Shrinkage Expense", level: 5, type: "EXPENSE", isPosting: true, parentCode: "512300" },
+  { code: "512400", nameAr: "خسائر هبوط قيمة المخزون (IAS 2 NRV)", nameEn: "Inventory NRV Write-Down Expense", level: 4, type: "EXPENSE", isPosting: false, parentCode: "512000" },
+  { code: "512401", nameAr: "مصروف هبوط أسعار المخزون (IAS 2 NRV)", nameEn: "Inventory NRV Write-Down / Reversal Expense", level: 5, type: "EXPENSE", isPosting: true, parentCode: "512400" },
 
   { code: "520000", nameAr: "المصروفات التشغيلية والتوزيع", nameEn: "Operating & Distribution Expenses", level: 2, type: "EXPENSE", isPosting: false, parentCode: "500000" },
   { code: "521000", nameAr: "وقود ومحروقات وطاقة", nameEn: "Fuel, Diesel & Power", level: 3, type: "EXPENSE", isPosting: false, parentCode: "520000" },
@@ -209,6 +259,8 @@ export const STANDARD_COA_NODES: CoaSeedNode[] = [
   { code: "53110201", nameAr: "رسوم السجل التجاري والتراخيص السنوية", nameEn: "Commercial Registration & Annual License Fees", level: 6, type: "EXPENSE", isPosting: true, parentCode: "531102" },
   { code: "531200", nameAr: "عمولات ورسوم البنوك والمحافظ", nameEn: "Bank & Wallet Transfer Fees", level: 4, type: "EXPENSE", isPosting: false, parentCode: "531000" },
   { code: "531201", nameAr: "رسوم التحويلات البنكية والإلكترونية", nameEn: "Remittance & Wallet Transfer Fees", level: 5, type: "EXPENSE", isPosting: true, parentCode: "531200" },
+  { code: "531300", nameAr: "عجز وفروق الجرد النقدي", nameEn: "Cash Drawer & Imprest Shortages", level: 4, type: "EXPENSE", isPosting: false, parentCode: "531000" },
+  { code: "531301", nameAr: "مصروف عجز الصندوق ونقاط البيع والعهد", nameEn: "Cash Over/Short Expense", level: 5, type: "EXPENSE", isPosting: true, parentCode: "531300" },
   { code: "532000", nameAr: "خسائر وفروق تقييم العملات الأجنبية", nameEn: "Foreign Exchange Losses & Rounding", level: 3, type: "EXPENSE", isPosting: false, parentCode: "530000" },
   { code: "532100", nameAr: "فروق العملة المدينة", nameEn: "FX Loss & Rounding Accounts", level: 4, type: "EXPENSE", isPosting: false, parentCode: "532000" },
   { code: "532101", nameAr: "خسائر فروق عملة محققة", nameEn: "Realized FX Loss", level: 5, type: "EXPENSE", isPosting: true, parentCode: "532100" },
@@ -220,6 +272,15 @@ export const STANDARD_COA_NODES: CoaSeedNode[] = [
   { code: "534000", nameAr: "خسائر استبعاد وانخفاض الأصول", nameEn: "Asset Disposal & Impairment Losses", level: 3, type: "EXPENSE", isPosting: false, parentCode: "530000" },
   { code: "534100", nameAr: "خسائر بيع واستبعاد الأصول الثابتة", nameEn: "Loss on Disposal of Fixed Assets", level: 4, type: "EXPENSE", isPosting: false, parentCode: "534000" },
   { code: "534101", nameAr: "خسائر استبعاد الأصول الثابتة", nameEn: "Loss on Fixed Asset Disposal", level: 5, type: "EXPENSE", isPosting: true, parentCode: "534100" },
+  { code: "534200", nameAr: "خسائر الائتمان والديون المشكوك فيها (IFRS 9)", nameEn: "Bad Debt & Expected Credit Loss Expense", level: 4, type: "EXPENSE", isPosting: false, parentCode: "534000" },
+  { code: "534201", nameAr: "مصروف الديون المشكوك في تحصيلها والمعدومة (IFRS 9 ECL)", nameEn: "Bad Debt & ECL Impairment Expense", level: 5, type: "EXPENSE", isPosting: true, parentCode: "534200" },
+  { code: "535000", nameAr: "مصاريف الموظفين والرواتب والمنافع (IAS 19)", nameEn: "Staff Payroll, Leave & EOSB Expenses", level: 3, type: "EXPENSE", isPosting: false, parentCode: "530000" },
+  { code: "535100", nameAr: "رواتب وبدلات الموظفين الإداريين والتنفيذيين", nameEn: "Salaried Payroll & Allowances", level: 4, type: "EXPENSE", isPosting: false, parentCode: "535000" },
+  { code: "535101", nameAr: "رواتب وبدلات الموظفين", nameEn: "Employee Salaries & Allowances Expense", level: 5, type: "EXPENSE", isPosting: true, parentCode: "535100" },
+  { code: "535200", nameAr: "تكلفة الإجازات السنوية المستحقة", nameEn: "Paid Leave Accrual Expense", level: 4, type: "EXPENSE", isPosting: false, parentCode: "535000" },
+  { code: "535201", nameAr: "مصروف الإجازات السنوية المستحقة", nameEn: "Employee Annual Leave Expense", level: 5, type: "EXPENSE", isPosting: true, parentCode: "535200" },
+  { code: "535300", nameAr: "تكلفة مكافأة نهاية الخدمة (IAS 19)", nameEn: "End-of-Service Indemnity Expense", level: 4, type: "EXPENSE", isPosting: false, parentCode: "535000" },
+  { code: "535301", nameAr: "مصروف مكافأة نهاية الخدمة (IAS 19 EOSB)", nameEn: "Employee EOSB Indemnity Expense (IAS 19)", level: 5, type: "EXPENSE", isPosting: true, parentCode: "535300" },
 ];
 
 export function mapExpenseCategoryToCoaCode(category: string): string {

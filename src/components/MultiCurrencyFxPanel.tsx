@@ -69,9 +69,12 @@ export function MultiCurrencyFxPanel({
   const [buyRateInput, setBuyRateInput] = useState("");
   const [midRateInput, setMidRateInput] = useState("");
   const [sellRateInput, setSellRateInput] = useState("");
+  const [rateDateInput, setRateDateInput] = useState(() => new Date().toISOString().slice(0, 10));
   const [savingRate, setSavingRate] = useState(false);
 
   // Period-End Unrealized FX Revaluation
+  const [asOfDate, setAsOfDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [autoReverse, setAutoReverse] = useState(false);
   const [revalPreview, setRevalPreview] = useState<FxRevalPreview | null>(null);
   const [loadingReval, setLoadingReval] = useState(false);
   const [postingReval, setPostingReval] = useState(false);
@@ -88,17 +91,20 @@ export function MultiCurrencyFxPanel({
     }
   }, []);
 
-  const loadRevaluationPreview = useCallback(async () => {
+  const loadRevaluationPreview = useCallback(async (dateOverride?: string) => {
     setLoadingReval(true);
     try {
-      const res = await safeFetchJson<FxRevalPreview>("/api/accounting/fx-revaluation");
+      const targetDate = dateOverride || asOfDate;
+      const res = await safeFetchJson<FxRevalPreview>(
+        `/api/accounting/fx-revaluation?date=${encodeURIComponent(targetDate)}`
+      );
       if (res.ok && res.data) {
         setRevalPreview(res.data);
       }
     } finally {
       setLoadingReval(false);
     }
-  }, []);
+  }, [asOfDate]);
 
   useEffect(() => {
     let active = true;
@@ -158,6 +164,7 @@ export function MultiCurrencyFxPanel({
             buyRate: Number(buyRateInput || midRate),
             sellRate: Number(sellRateInput || midRate),
             midRate,
+            rateDate: rateDateInput,
           }),
         });
         if (!res.ok || !res.data?.success) {
@@ -180,12 +187,19 @@ export function MultiCurrencyFxPanel({
   async function handlePostRevaluation() {
     setPostingReval(true);
     try {
-      const res = await safeFetchJson<{ success?: boolean; posted?: boolean; entryNumber?: string; message?: string; error?: string }>(
+      const res = await safeFetchJson<{
+        success?: boolean;
+        posted?: boolean;
+        entryNumber?: string;
+        autoReversalEntryNumber?: string | null;
+        message?: string;
+        error?: string;
+      }>(
         "/api/accounting/fx-revaluation",
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ date: new Date().toISOString().slice(0, 10) }),
+          body: JSON.stringify({ date: asOfDate, autoReverse }),
         }
       );
       if (!res.ok || !res.data?.success) {
@@ -195,11 +209,11 @@ export function MultiCurrencyFxPanel({
       onToast(
         res.data.posted
           ? isAr
-            ? `تم ترحيل قيد إعادة التقييم المتوازن (${res.data.entryNumber})`
-            : `Posted balanced FX revaluation journal (${res.data.entryNumber})`
+            ? `تم ترحيل قيد إعادة التقييم (${res.data.entryNumber})${res.data.autoReversalEntryNumber ? ` + عكس تلقائي (${res.data.autoReversalEntryNumber})` : ""}`
+            : `Posted FX revaluation journal (${res.data.entryNumber})${res.data.autoReversalEntryNumber ? ` + Auto-Reversal (${res.data.autoReversalEntryNumber})` : ""}`
           : res.data.message || (isAr ? "لا توجد فروق إعادة تقييم" : "No FX differences to post")
       );
-      await loadRevaluationPreview();
+      await loadRevaluationPreview(asOfDate);
     } finally {
       setPostingReval(false);
     }
@@ -244,11 +258,10 @@ export function MultiCurrencyFxPanel({
           {currencies.map((c) => (
             <div
               key={c.code}
-              className={`p-3 rounded-xl border text-xs space-y-1 ${
-                c.isBaseCurrency
-                  ? "border-emerald-400 bg-emerald-50/50 dark:bg-emerald-950/20"
-                  : "border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40"
-              }`}
+              className={`p-3 rounded-xl border text-xs space-y-1 ${c.isBaseCurrency
+                ? "border-emerald-400 bg-emerald-50/50 dark:bg-emerald-950/20"
+                : "border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40"
+                }`}
             >
               <div className="flex items-center justify-between">
                 <span className="font-mono font-black text-sm">{c.code}</span>
@@ -294,7 +307,7 @@ export function MultiCurrencyFxPanel({
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-6 gap-2">
               <select id={`${formUid}-f1`} name="select_field_1" aria-label="اختيار قيمة"
                 value={selectedPreset}
                 onChange={(e) => setSelectedPreset(e.target.value)}
@@ -340,6 +353,12 @@ export function MultiCurrencyFxPanel({
                 placeholder={isAr ? "سعر البيع (Sell)" : "Sell Rate"}
                 className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-mono"
               />
+              <input id={`${formUid}-f4-date`} name="rate_date" aria-label={isAr ? "تاريخ السعر" : "Rate Date"}
+                type="date"
+                value={rateDateInput}
+                onChange={(e) => setRateDateInput(e.target.value)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-mono"
+              />
               <button
                 type="submit"
                 disabled={savingRate}
@@ -352,8 +371,8 @@ export function MultiCurrencyFxPanel({
                       ? "إضافة العملة"
                       : "Add Currency"
                     : isAr
-                    ? "حفظ السعر"
-                    : "Save Rate"}
+                      ? "حفظ السعر"
+                      : "Save Rate"}
                 </span>
               </button>
             </div>
@@ -428,17 +447,45 @@ export function MultiCurrencyFxPanel({
             </div>
           </div>
 
-          {!readOnly && (
-            <button
-              type="button"
-              onClick={handlePostRevaluation}
-              disabled={postingReval || loadingReval || !revalPreview?.rows?.length}
-              className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black inline-flex items-center gap-1.5 disabled:opacity-40 transition"
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              <span>{isAr ? "ترحيل قيد إعادة التقييم" : "Post Revaluation Journal"}</span>
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <label htmlFor={`${formUid}-reval-date`} className="font-bold text-slate-600 dark:text-slate-300">
+              {isAr ? "بتاريخ (asOfDate):" : "As of Date:"}
+            </label>
+            <input
+              id={`${formUid}-reval-date`}
+              name="reval_date"
+              type="date"
+              value={asOfDate}
+              onChange={(e) => {
+                setAsOfDate(e.target.value);
+                void loadRevaluationPreview(e.target.value);
+              }}
+              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-mono"
+            />
+            {!readOnly && (
+              <>
+                <label className="inline-flex items-center gap-1.5 font-bold cursor-pointer px-2">
+                  <input
+                    id={`${formUid}-auto-rev`}
+                    name="auto_reverse"
+                    type="checkbox"
+                    checked={autoReverse}
+                    onChange={(e) => setAutoReverse(e.target.checked)}
+                  />
+                  <span>{isAr ? "عكس تلقائي في بداية الفترة التالية" : "Auto-reverse next period"}</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={handlePostRevaluation}
+                  disabled={postingReval || loadingReval || !revalPreview?.rows?.length}
+                  className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black inline-flex items-center gap-1.5 disabled:opacity-40 transition"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>{isAr ? "ترحيل قيد إعادة التقييم" : "Post Revaluation Journal"}</span>
+                </button>
+              </>
+            )}
+          </div>
         </div>
 
         {revalPreview && revalPreview.rows.length > 0 ? (

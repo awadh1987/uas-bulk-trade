@@ -19,8 +19,10 @@ import { formatIsoToDmy, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import {
   printUasDocument,
   resolveLetterheadFromProfile,
+  type UasPrintDocumentSpec,
 } from "@/lib/print/uasDocumentPrinter";
 import type { UasEnterpriseProfile, UasProject } from "@/types/uas";
+import { GlBudgetsSubPanel } from "@/components/GlBudgetsSubPanel";
 
 function createReportIdempotencyKey(prefix: string): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -94,11 +96,13 @@ interface IncomeStatementPayload {
   cogsLines: Array<{ code: string; nameAr: string; balance: number }>;
   operatingExpenseLines: Array<{ code: string; nameAr: string; balance: number }>;
   adminExpenseLines: Array<{ code: string; nameAr: string; balance: number }>;
+  otherExpenseLines?: Array<{ code: string; nameAr: string; balance: number }>;
   totalRevenue: number;
   totalCogs: number;
   grossProfit: number;
   totalOperatingExpenses: number;
   totalAdminExpenses: number;
+  totalOtherExpenses?: number;
   totalExpenses: number;
   netProfit: number;
   projectBreakdown: ProjectBreakdownRow[];
@@ -199,6 +203,10 @@ interface TaxSummaryPayload {
   inputVat: number;
   netVatPayable: number;
   whtPayable: number;
+  whtReceivable?: number;
+  totalOutputInvoices?: number;
+  totalInputBills?: number;
+  totalInputExpenses?: number;
   comparative?: Omit<TaxSummaryPayload, "comparative"> | null;
 }
 
@@ -207,6 +215,7 @@ interface FinancialRatiosPayload {
   profitability: { grossMarginPct: number; netMarginPct: number; returnOnAssetsPct: number };
   leverage: { debtToEquity: number };
   efficiency: { arDaysDso: number; apDaysDpo: number };
+  comparative?: Omit<FinancialRatiosPayload, "comparative"> | null;
 }
 
 interface DrilldownLine {
@@ -285,9 +294,14 @@ interface VoucherDetailPayload {
 
 interface CostCenterReportRow {
   costCenterId: string | null;
+  parentId?: string | null;
+  level?: number;
+  childCount?: number;
   code: string;
   nameAr: string;
   nameEn: string;
+  directRevenue?: number;
+  directExpense?: number;
   revenue: number;
   expense: number;
   net: number;
@@ -298,11 +312,729 @@ interface CostCenterReportPayload {
   totals: { revenue: number; expense: number; net: number };
 }
 
+export type FinancialReportTabId =
+  | "tb"
+  | "pl"
+  | "bs"
+  | "cf"
+  | "equity"
+  | "aging"
+  | "statements"
+  | "tax"
+  | "ratios"
+  | "budget"
+  | "cc"
+  | "disclosures"
+  | "assets"
+  | "reconciliation";
+
+export interface BuildFinancialReportPrintSpecInput {
+  reportTab: FinancialReportTabId;
+  enterpriseProfile?: UasEnterpriseProfile | null;
+  ccLabel?: string;
+  currencyCode?: string;
+  fxDivisor?: number;
+  fromDate?: string;
+  toDate?: string;
+  tb?: TrialBalancePayload | null;
+  pl?: IncomeStatementPayload | null;
+  bs?: BalanceSheetPayload | null;
+  cf?: CashFlowPayload | null;
+  equityStmt?: ChangesInEquityPayload | null;
+  agingType?: "AR" | "AP";
+  agingReport?: AgingPayload | null;
+  statement?: StatementPayload | null;
+  taxSummary?: TaxSummaryPayload | null;
+  ratios?: FinancialRatiosPayload | null;
+  ccReport?: CostCenterReportPayload | null;
+  disclosures?: DisclosureNotePayload[];
+  fixedAssetsData?: FixedAssetListResponse | null;
+  reconciliationData?: ReconciliationPayload | null;
+}
+
+export function buildFinancialReportPrintSpec(
+  input: BuildFinancialReportPrintSpecInput
+): UasPrintDocumentSpec | null {
+  const { reportTab, enterpriseProfile, ccLabel } = input;
+  const cur = (input.currencyCode || "YER").toUpperCase();
+  const div = input.fxDivisor && input.fxDivisor > 0 ? input.fxDivisor : 1;
+  const fmtAmt = (val: number) => fmtNum(Math.round(((Number(val) || 0) / div) * 100) / 100);
+  const letterhead = resolveLetterheadFromProfile(enterpriseProfile);
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const periodMeta =
+    input.fromDate || input.toDate
+      ? [{ labelAr: "الفترة", labelEn: "Period", value: `${input.fromDate || "البداية"} ← ${input.toDate || "الآن"}` }]
+      : [];
+
+  if (reportTab === "cc" && input.ccReport) {
+    const ccReport = input.ccReport;
+    return {
+      titleAr: "تقرير أرباح وخسائر مراكز التكلفة",
+      titleEn: "Cost Center Profit & Loss Report",
+      documentNumber: `RPT-CC-${todayStr}`,
+      costCenter: ccLabel,
+      currency: cur,
+      status: "POSTED",
+      format: "A4_PORTRAIT",
+      letterhead,
+      metadata: periodMeta,
+      summaryCards: [
+        { labelAr: "إجمالي الإيرادات", labelEn: "Revenue", value: `${fmtAmt(ccReport.totals.revenue)} ${cur}`, tone: "emerald" },
+        { labelAr: "إجمالي المصروفات", labelEn: "Expenses", value: `${fmtAmt(ccReport.totals.expense)} ${cur}`, tone: "rose" },
+        { labelAr: "صافي النتيجة", labelEn: "Net Profit", value: `${fmtAmt(ccReport.totals.net)} ${cur}`, tone: ccReport.totals.net >= 0 ? "indigo" : "rose" },
+      ],
+      tables: [
+        {
+          headingAr: "تفصيل مراكز التكلفة",
+          headingEn: "Cost Center Breakdown",
+          columns: [
+            { key: "code", labelAr: "الرمز", labelEn: "Code" },
+            { key: "nameAr", labelAr: "مركز التكلفة", labelEn: "Cost Center" },
+            { key: "revenue", labelAr: "الإيرادات", labelEn: "Revenue", numeric: true },
+            { key: "expense", labelAr: "المصروفات", labelEn: "Expenses", numeric: true },
+            { key: "net", labelAr: "الصافي", labelEn: "Net", numeric: true },
+          ],
+          rows: ccReport.rows.map((r) => ({
+            code: r.code,
+            nameAr: `${"— ".repeat(r.level ?? 0)}${r.nameAr}`,
+            revenue: fmtAmt(r.revenue),
+            expense: fmtAmt(r.expense),
+            net: fmtAmt(r.net),
+          })),
+          totalsRow: {
+            code: "الإجمالي",
+            revenue: fmtAmt(ccReport.totals.revenue),
+            expense: fmtAmt(ccReport.totals.expense),
+            net: fmtAmt(ccReport.totals.net),
+          },
+        },
+      ],
+    };
+  }
+
+  if (reportTab === "pl" && input.pl) {
+    const pl = input.pl;
+    return {
+      titleAr: "قائمة الدخل (الأرباح والخسائر)",
+      titleEn: "Income Statement (Profit & Loss)",
+      documentNumber: `RPT-PL-${todayStr}`,
+      costCenter: ccLabel,
+      currency: cur,
+      status: "POSTED",
+      format: "A4_PORTRAIT",
+      letterhead,
+      metadata: periodMeta,
+      summaryCards: [
+        { labelAr: "إجمالي الإيرادات", labelEn: "Total Revenue", value: `${fmtAmt(pl.totalRevenue)} ${cur}`, tone: "emerald" },
+        { labelAr: "إجمالي المصروفات", labelEn: "Total Expenses", value: `${fmtAmt(pl.totalExpenses)} ${cur}`, tone: "rose" },
+        { labelAr: "صافي الربح / الخسارة", labelEn: "Net Income", value: `${fmtAmt(pl.netProfit)} ${cur}`, tone: pl.netProfit >= 0 ? "indigo" : "rose" },
+      ],
+      tables: [
+        {
+          headingAr: "الإيرادات",
+          headingEn: "Revenues",
+          columns: [
+            { key: "code", labelAr: "الرمز", labelEn: "Code" },
+            { key: "nameAr", labelAr: "الحساب", labelEn: "Account" },
+            { key: "balance", labelAr: "الرصيد", labelEn: "Amount", numeric: true },
+          ],
+          rows: pl.revenueLines.map((l) => ({ code: l.code, nameAr: l.nameAr, balance: fmtAmt(l.balance) })),
+          totalsRow: { code: "إجمالي الإيرادات", balance: fmtAmt(pl.totalRevenue) },
+        },
+        {
+          headingAr: "التكاليف والمصروفات",
+          headingEn: "COGS & Expenses",
+          columns: [
+            { key: "code", labelAr: "الرمز", labelEn: "Code" },
+            { key: "nameAr", labelAr: "الحساب", labelEn: "Account" },
+            { key: "balance", labelAr: "الرصيد", labelEn: "Amount", numeric: true },
+          ],
+          rows: [...pl.cogsLines, ...pl.operatingExpenseLines, ...(pl.otherExpenseLines ?? pl.adminExpenseLines)].map((l) => ({
+            code: l.code,
+            nameAr: l.nameAr,
+            balance: fmtAmt(l.balance),
+          })),
+          totalsRow: { code: "إجمالي المصروفات", balance: fmtAmt(pl.totalExpenses) },
+        },
+      ],
+    };
+  }
+
+  if (reportTab === "bs" && input.bs) {
+    const bs = input.bs;
+    return {
+      titleAr: "الميزانية العمومية (قائمة المركز المالي)",
+      titleEn: "Balance Sheet",
+      documentNumber: `RPT-BS-${todayStr}`,
+      costCenter: ccLabel,
+      currency: cur,
+      status: "POSTED",
+      format: "A4_PORTRAIT",
+      letterhead,
+      metadata: periodMeta,
+      summaryCards: [
+        { labelAr: "إجمالي الأصول", labelEn: "Total Assets", value: `${fmtAmt(bs.totalAssets)} ${cur}`, tone: "emerald" },
+        { labelAr: "إجمالي الالتزامات", labelEn: "Total Liabilities", value: `${fmtAmt(bs.totalLiabilities)} ${cur}`, tone: "amber" },
+        { labelAr: "حقوق الملكية", labelEn: "Total Equity", value: `${fmtAmt(bs.totalEquity)} ${cur}`, tone: "indigo" },
+      ],
+      tables: [
+        {
+          headingAr: "الأصول",
+          headingEn: "Assets",
+          columns: [
+            { key: "code", labelAr: "الرمز", labelEn: "Code" },
+            { key: "nameAr", labelAr: "الحساب", labelEn: "Account" },
+            { key: "balance", labelAr: "الرصيد", labelEn: "Balance", numeric: true },
+          ],
+          rows: bs.assetLines.map((l) => ({ code: l.code, nameAr: l.nameAr, balance: fmtAmt(l.balance) })),
+          totalsRow: { code: "إجمالي الأصول", balance: fmtAmt(bs.totalAssets) },
+        },
+        {
+          headingAr: "الالتزامات وحقوق الملكية",
+          headingEn: "Liabilities & Equity",
+          columns: [
+            { key: "code", labelAr: "الرمز", labelEn: "Code" },
+            { key: "nameAr", labelAr: "الحساب", labelEn: "Account" },
+            { key: "balance", labelAr: "الرصيد", labelEn: "Balance", numeric: true },
+          ],
+          rows: [
+            ...bs.liabilityLines.map((l) => ({ code: l.code, nameAr: l.nameAr, balance: fmtAmt(l.balance) })),
+            ...bs.equityLines.map((l) => ({ code: l.code, nameAr: l.nameAr, balance: fmtAmt(l.balance) })),
+            {
+              code: "313101",
+              nameAr: "صافي نتيجة العام المالي الجاري",
+              balance: fmtAmt(bs.currentYearNetProfit),
+            },
+          ],
+          totalsRow: { code: "إجمالي الالتزامات وحقوق الملكية", balance: fmtAmt(bs.liabilitiesPlusEquity) },
+        },
+      ],
+    };
+  }
+
+  if (reportTab === "cf" && input.cf) {
+    const cf = input.cf;
+    return {
+      titleAr: "قائمة التدفقات النقدية (IAS 7)",
+      titleEn: "Cash Flow Statement",
+      documentNumber: `RPT-CF-${todayStr}`,
+      costCenter: ccLabel,
+      currency: cur,
+      status: "POSTED",
+      format: "A4_PORTRAIT",
+      letterhead,
+      metadata: periodMeta,
+      summaryCards: [
+        { labelAr: "التدفق التشغيلي", labelEn: "Operating CF", value: `${fmtAmt(cf.indirectMethod.operatingCashFlow)} ${cur}`, tone: "emerald" },
+        { labelAr: "الاستثماري / التمويلي", labelEn: "Investing / Financing", value: `${fmtAmt(cf.indirectMethod.investingCashFlow + cf.indirectMethod.financingCashFlow)} ${cur}`, tone: "amber" },
+        { labelAr: "صافي التغير النقدي", labelEn: "Net Cash Change", value: `${fmtAmt(cf.indirectMethod.netChangeInCash)} ${cur}`, tone: "indigo" },
+      ],
+      tables: [
+        {
+          headingAr: "الطريقة غير المباشرة ومطابقة النقد",
+          headingEn: "Indirect Method & Cash Reconciliation",
+          columns: [
+            { key: "item", labelAr: "البند", labelEn: "Line Item" },
+            { key: "amount", labelAr: "المبلغ", labelEn: "Amount", numeric: true },
+          ],
+          rows: [
+            { item: "صافي الربح", amount: fmtAmt(cf.indirectMethod.netProfit) },
+            { item: "الاستهلاك والإهلاك", amount: fmtAmt(cf.indirectMethod.adjustments.depreciationAndAmortization ?? 0) },
+            { item: "التغير في الذمم المدينة", amount: fmtAmt(cf.indirectMethod.adjustments.changeInReceivables) },
+            { item: "التغير في المخزون", amount: fmtAmt(cf.indirectMethod.adjustments.changeInInventory) },
+            { item: "التغير في الدائنين", amount: fmtAmt(cf.indirectMethod.adjustments.changeInPayables) },
+            { item: "التدفق النقدي التشغيلي", amount: fmtAmt(cf.indirectMethod.operatingCashFlow) },
+            { item: "التدفق النقدي الاستثماري", amount: fmtAmt(cf.indirectMethod.investingCashFlow) },
+            { item: "التدفق النقدي التمويلي", amount: fmtAmt(cf.indirectMethod.financingCashFlow) },
+            { item: "الرصيد النقدي الافتتاحي", amount: fmtAmt(cf.reconciliation.openingCashBalance) },
+            { item: "الرصيد النقدي الختامي", amount: fmtAmt(cf.reconciliation.closingCashBalance) },
+          ],
+        },
+        {
+          headingAr: "الطريقة المباشرة",
+          headingEn: "Direct Method",
+          columns: [
+            { key: "item", labelAr: "البند", labelEn: "Line Item" },
+            { key: "amount", labelAr: "المبلغ", labelEn: "Amount", numeric: true },
+          ],
+          rows: [
+            { item: "متحصلات نقدية من العملاء", amount: fmtAmt(cf.directMethod.cashReceiptsFromCustomers) },
+            { item: "مدفوعات للموردين والمصروفات", amount: fmtAmt(cf.directMethod.cashPaidToSuppliersAndExpenses) },
+            { item: "مدفوعات لأجور العمالة", amount: fmtAmt(cf.directMethod.cashPaidToEmployees) },
+            { item: "صافي النقد التشغيلي المباشر", amount: fmtAmt(cf.directMethod.operatingCashFlow) },
+          ],
+        },
+      ],
+    };
+  }
+
+  if (reportTab === "equity" && input.equityStmt) {
+    const eq = input.equityStmt;
+    return {
+      titleAr: "قائمة التغيرات في حقوق الملكية",
+      titleEn: "Statement of Changes in Equity",
+      documentNumber: `RPT-EQ-${todayStr}`,
+      costCenter: ccLabel,
+      currency: cur,
+      status: "POSTED",
+      format: "A4_PORTRAIT",
+      letterhead,
+      metadata: periodMeta,
+      summaryCards: [
+        { labelAr: "حقوق الملكية الافتتاحية", labelEn: "Opening Equity", value: `${fmtAmt(eq.openingEquity)} ${cur}`, tone: "neutral" },
+        { labelAr: "صافي ربح الفترة", labelEn: "Net Income", value: `${fmtAmt(eq.netProfitForPeriod)} ${cur}`, tone: "emerald" },
+        { labelAr: "حقوق الملكية الختامية", labelEn: "Closing Equity", value: `${fmtAmt(eq.closingEquity)} ${cur}`, tone: "indigo" },
+      ],
+      tables: [
+        {
+          headingAr: "ملخص التغير في حقوق الملكية",
+          headingEn: "Equity Movement Summary",
+          columns: [
+            { key: "item", labelAr: "البيان", labelEn: "Item" },
+            { key: "amount", labelAr: "المبلغ", labelEn: "Amount", numeric: true },
+          ],
+          rows: [
+            { item: "رصيد حقوق الملكية في بداية الفترة", amount: fmtAmt(eq.openingEquity) },
+            { item: "حركات رأس المال والاحتياطيات", amount: fmtAmt(eq.capitalAndReserveMovements) },
+            { item: "صافي ربح (خسارة) الفترة", amount: fmtAmt(eq.netProfitForPeriod) },
+            ...eq.equityBreakdown.map((b) => ({ item: `${b.code} • ${b.nameAr}`, amount: fmtAmt(b.balance) })),
+          ],
+          totalsRow: { item: "إجمالي حقوق الملكية في نهاية الفترة", amount: fmtAmt(eq.closingEquity) },
+        },
+      ],
+    };
+  }
+
+  if (reportTab === "aging" && input.agingReport) {
+    const ag = input.agingReport;
+    const isAr = (input.agingType || ag.type) === "AR";
+    return {
+      titleAr: isAr ? "تقرير أعمار ذمم العملاء (AR Aging)" : "تقرير أعمار ذمم الموردين (AP Aging)",
+      titleEn: isAr ? "Accounts Receivable Aging" : "Accounts Payable Aging",
+      documentNumber: `RPT-AGE-${ag.type}-${todayStr}`,
+      costCenter: ccLabel,
+      currency: cur,
+      status: "POSTED",
+      format: "A4_LANDSCAPE",
+      letterhead,
+      metadata: [{ labelAr: "حتى تاريخ", labelEn: "As Of", value: ag.asOfDate.slice(0, 10) }],
+      summaryCards: [
+        { labelAr: "جاري", labelEn: "Current", value: `${fmtAmt(ag.totals.current)} ${cur}`, tone: "emerald" },
+        { labelAr: "+90 يوم", labelEn: "90+ Days", value: `${fmtAmt(ag.totals.days90Plus)} ${cur}`, tone: "rose" },
+        { labelAr: "الإجمالي المفتوح", labelEn: "Total Open", value: `${fmtAmt(ag.totals.totalOpen)} ${cur}`, tone: "indigo" },
+      ],
+      tables: [
+        {
+          headingAr: "تفصيل أعمار الذمم",
+          headingEn: "Aging Buckets",
+          columns: [
+            { key: "party", labelAr: "الطرف", labelEn: "Party" },
+            { key: "current", labelAr: "جاري", labelEn: "Current", numeric: true },
+            { key: "d30", labelAr: "1-30 يوم", labelEn: "1-30d", numeric: true },
+            { key: "d60", labelAr: "31-60 يوم", labelEn: "31-60d", numeric: true },
+            { key: "d90", labelAr: "61-90 يوم", labelEn: "61-90d", numeric: true },
+            { key: "d90p", labelAr: "+90 يوم", labelEn: "90+d", numeric: true },
+            { key: "total", labelAr: "الإجمالي", labelEn: "Total", numeric: true },
+          ],
+          rows: ag.rows.map((r) => ({
+            party: `${r.partyCode} • ${r.partyName}`,
+            current: fmtAmt(r.current),
+            d30: fmtAmt(r.days1_30),
+            d60: fmtAmt(r.days31_60),
+            d90: fmtAmt(r.days61_90),
+            d90p: fmtAmt(r.days90Plus),
+            total: fmtAmt(r.totalOpen),
+          })),
+          totalsRow: {
+            party: "الإجمالي",
+            current: fmtAmt(ag.totals.current),
+            d30: fmtAmt(ag.totals.days1_30),
+            d60: fmtAmt(ag.totals.days31_60),
+            d90: fmtAmt(ag.totals.days61_90),
+            d90p: fmtAmt(ag.totals.days90Plus),
+            total: fmtAmt(ag.totals.totalOpen),
+          },
+        },
+      ],
+    };
+  }
+
+  if (reportTab === "statements" && input.statement) {
+    const st = input.statement;
+    return {
+      titleAr: `كشف حساب: ${st.titleAr}`,
+      titleEn: `Account Statement (${st.code})`,
+      documentNumber: `RPT-STMT-${st.code}-${todayStr}`,
+      costCenter: ccLabel,
+      currency: cur,
+      status: "POSTED",
+      format: "A4_LANDSCAPE",
+      letterhead,
+      metadata: periodMeta,
+      summaryCards: [
+        { labelAr: "الرصيد الافتتاحي", labelEn: "Opening", value: `${fmtAmt(st.openingBalance)} ${cur}`, tone: "neutral" },
+        { labelAr: "الرصيد الختامي", labelEn: "Closing", value: `${fmtAmt(st.closingBalance)} ${cur}`, tone: "indigo" },
+      ],
+      tables: [
+        {
+          headingAr: "كشف الحركات",
+          headingEn: "Statement Lines",
+          columns: [
+            { key: "date", labelAr: "التاريخ", labelEn: "Date" },
+            { key: "entry", labelAr: "القيد", labelEn: "JV" },
+            { key: "memo", labelAr: "البيان", labelEn: "Memo" },
+            { key: "debit", labelAr: "مدين", labelEn: "Debit", numeric: true },
+            { key: "credit", labelAr: "دائن", labelEn: "Credit", numeric: true },
+            { key: "running", labelAr: "الرصيد التراكمي", labelEn: "Balance", numeric: true },
+          ],
+          rows: st.rows.map((r) => ({
+            date: r.date.slice(0, 10),
+            entry: r.entryNumber,
+            memo: r.memo || "",
+            debit: fmtAmt(r.debitBase),
+            credit: fmtAmt(r.creditBase),
+            running: fmtAmt(r.runningBalance),
+          })),
+        },
+      ],
+    };
+  }
+
+  if (reportTab === "tax" && input.taxSummary) {
+    const tx = input.taxSummary;
+    return {
+      titleAr: "إقرار وملخص الضرائب (VAT & WHT)",
+      titleEn: "Tax Summary (VAT & Withholding)",
+      documentNumber: `RPT-TAX-${todayStr}`,
+      costCenter: ccLabel,
+      currency: cur,
+      status: "POSTED",
+      format: "A4_PORTRAIT",
+      letterhead,
+      metadata: periodMeta,
+      summaryCards: [
+        { labelAr: "ضريبة المخرجات", labelEn: "Output VAT", value: `${fmtAmt(tx.outputVat)} ${cur}`, tone: "rose" },
+        { labelAr: "ضريبة المدخلات", labelEn: "Input VAT", value: `${fmtAmt(tx.inputVat)} ${cur}`, tone: "emerald" },
+        { labelAr: "صافي الضريبة المستحقة", labelEn: "Net VAT", value: `${fmtAmt(tx.netVatPayable)} ${cur}`, tone: "indigo" },
+      ],
+      tables: [
+        {
+          headingAr: "تفصيل الضرائب المستحقة والاستقطاع",
+          headingEn: "VAT & WHT Breakdown",
+          columns: [
+            { key: "item", labelAr: "البند الضريبي", labelEn: "Tax Item" },
+            { key: "amount", labelAr: "المبلغ", labelEn: "Amount", numeric: true },
+          ],
+          rows: [
+            { item: "وعاء المبيعات الخاضع للضريبة", amount: fmtAmt(tx.taxableSalesBase) },
+            { item: "ضريبة المخرجات (Output VAT 214101)", amount: fmtAmt(tx.outputVat) },
+            { item: "وعاء المشتريات والمصاريف الخاضع", amount: fmtAmt(tx.taxablePurchasesBase) },
+            { item: "ضريبة المدخلات القابلة للخصم (Input VAT 114301)", amount: fmtAmt(tx.inputVat) },
+            { item: "صافي ضريبة القيمة المضافة واجبة السداد", amount: fmtAmt(tx.netVatPayable) },
+            { item: "ضريبة استقطاع من المنبع للموردين (WHT Payable 214201)", amount: fmtAmt(tx.whtPayable) },
+            { item: "ضريبة استقطاع مستقطعة لدى العملاء (WHT Receivable 114401)", amount: fmtAmt(tx.whtReceivable ?? 0) },
+          ],
+        },
+      ],
+    };
+  }
+
+  if (reportTab === "ratios" && input.ratios) {
+    const rt = input.ratios;
+    return {
+      titleAr: "تقرير المؤشرات والنسب المالية",
+      titleEn: "Financial Ratios & KPI Analysis",
+      documentNumber: `RPT-RAT-${todayStr}`,
+      costCenter: ccLabel,
+      currency: cur,
+      status: "POSTED",
+      format: "A4_PORTRAIT",
+      letterhead,
+      metadata: periodMeta,
+      tables: [
+        {
+          headingAr: "النسب المالية الرئيسية",
+          headingEn: "Key Ratios",
+          columns: [
+            { key: "ratio", labelAr: "المؤشر", labelEn: "Ratio" },
+            { key: "val", labelAr: "القيمة الحالية", labelEn: "Current", numeric: true },
+            ...(rt.comparative ? [{ key: "cmp", labelAr: "المقارنة", labelEn: "Comparative", numeric: true }] : []),
+          ],
+          rows: [
+            {
+              ratio: "نسبة التداول (Current Ratio)",
+              val: `${rt.liquidity.currentRatio.toFixed(2)}x`,
+              ...(rt.comparative ? { cmp: `${rt.comparative.liquidity.currentRatio.toFixed(2)}x` } : {}),
+            },
+            {
+              ratio: "السيولة السريعة (Quick Ratio)",
+              val: `${rt.liquidity.quickRatio.toFixed(2)}x`,
+              ...(rt.comparative ? { cmp: `${rt.comparative.liquidity.quickRatio.toFixed(2)}x` } : {}),
+            },
+            {
+              ratio: "هامش مجمل الربح %",
+              val: `${rt.profitability.grossMarginPct.toFixed(1)}%`,
+              ...(rt.comparative ? { cmp: `${rt.comparative.profitability.grossMarginPct.toFixed(1)}%` } : {}),
+            },
+            {
+              ratio: "هامش صافي الربح %",
+              val: `${rt.profitability.netMarginPct.toFixed(1)}%`,
+              ...(rt.comparative ? { cmp: `${rt.comparative.profitability.netMarginPct.toFixed(1)}%` } : {}),
+            },
+            {
+              ratio: "العائد على الأصول (ROA %)",
+              val: `${rt.profitability.returnOnAssetsPct.toFixed(1)}%`,
+              ...(rt.comparative ? { cmp: `${rt.comparative.profitability.returnOnAssetsPct.toFixed(1)}%` } : {}),
+            },
+            {
+              ratio: "الرافعة المالية (Debt to Equity)",
+              val: `${rt.leverage.debtToEquity.toFixed(2)}x`,
+              ...(rt.comparative ? { cmp: `${rt.comparative.leverage.debtToEquity.toFixed(2)}x` } : {}),
+            },
+            {
+              ratio: "أيام التحصيل (DSO)",
+              val: `${rt.efficiency.arDaysDso.toFixed(1)} يوم`,
+              ...(rt.comparative ? { cmp: `${rt.comparative.efficiency.arDaysDso.toFixed(1)} يوم` } : {}),
+            },
+            {
+              ratio: "أيام السداد (DPO)",
+              val: `${rt.efficiency.apDaysDpo.toFixed(1)} يوم`,
+              ...(rt.comparative ? { cmp: `${rt.comparative.efficiency.apDaysDpo.toFixed(1)} يوم` } : {}),
+            },
+          ],
+        },
+      ],
+    };
+  }
+
+  if (reportTab === "budget" && input.pl) {
+    const pl = input.pl;
+    return {
+      titleAr: "تقرير الموازنة التقديرية مقابل الأداء الفعلي",
+      titleEn: "Budget vs Actual Variance Report",
+      documentNumber: `RPT-BUD-${todayStr}`,
+      costCenter: ccLabel,
+      currency: cur,
+      status: "POSTED",
+      format: "A4_LANDSCAPE",
+      letterhead,
+      metadata: periodMeta,
+      tables: [
+        {
+          headingAr: "تحليل الموازنة حسب المشاريع",
+          headingEn: "Project Variance",
+          columns: [
+            { key: "code", labelAr: "الرمز", labelEn: "Code" },
+            { key: "nameAr", labelAr: "المشروع", labelEn: "Project" },
+            { key: "budget", labelAr: "الموازنة", labelEn: "Budget", numeric: true },
+            { key: "actual", labelAr: "الفعلي", labelEn: "Actual", numeric: true },
+            { key: "variance", labelAr: "الانحراف", labelEn: "Variance", numeric: true },
+            { key: "revenue", labelAr: "الإيرادات", labelEn: "Revenue", numeric: true },
+            { key: "netProfit", labelAr: "الصافي", labelEn: "Net", numeric: true },
+          ],
+          rows: pl.projectBreakdown.map((p) => ({
+            code: p.code,
+            nameAr: p.nameAr,
+            budget: fmtAmt(p.budgetTotal),
+            actual: fmtAmt(p.actualCost),
+            variance: fmtAmt(p.variance),
+            revenue: fmtAmt(p.revenue),
+            netProfit: fmtAmt(p.netProfit),
+          })),
+        },
+      ],
+    };
+  }
+
+  if (reportTab === "disclosures" && input.disclosures) {
+    return {
+      titleAr: "الإيضاحات المتممة للقوائم المالية",
+      titleEn: "Statutory Financial Statement Disclosures",
+      documentNumber: `RPT-DISC-${todayStr}`,
+      costCenter: ccLabel,
+      currency: cur,
+      status: "POSTED",
+      format: "A4_PORTRAIT",
+      letterhead,
+      metadata: periodMeta,
+      tables: [
+        {
+          headingAr: "ملخص الإيضاحات",
+          headingEn: "Disclosure Notes",
+          columns: [
+            { key: "num", labelAr: "م", labelEn: "#" },
+            { key: "titleAr", labelAr: "الإيضاح", labelEn: "Note" },
+            { key: "summaryAr", labelAr: "البيان", labelEn: "Summary" },
+          ],
+          rows: input.disclosures.map((n) => ({
+            num: n.number,
+            titleAr: n.titleAr,
+            summaryAr: n.summaryAr,
+          })),
+        },
+      ],
+    };
+  }
+
+  if (reportTab === "assets" && input.fixedAssetsData) {
+    const fa = input.fixedAssetsData;
+    return {
+      titleAr: "سجل الأصول الثابتة ومجمع الإهلاك",
+      titleEn: "Fixed Assets Register & Depreciation",
+      documentNumber: `RPT-FA-${todayStr}`,
+      costCenter: ccLabel,
+      currency: cur,
+      status: "POSTED",
+      format: "A4_LANDSCAPE",
+      letterhead,
+      summaryCards: [
+        { labelAr: "التكلفة التاريخية (النشطة)", labelEn: "Active Cost", value: `${fmtAmt(fa.totals.totalCost)} ${cur}`, tone: "neutral" },
+        { labelAr: "مجمع الإهلاك", labelEn: "Accum. Depr.", value: `${fmtAmt(fa.totals.totalAccumulated)} ${cur}`, tone: "amber" },
+        { labelAr: "صافي القيمة الدفترية", labelEn: "NBV", value: `${fmtAmt(fa.totals.totalNetBookValue)} ${cur}`, tone: "emerald" },
+      ],
+      tables: [
+        {
+          headingAr: "قائمة الأصول الثابتة",
+          headingEn: "Fixed Assets List",
+          columns: [
+            { key: "code", labelAr: "الرمز", labelEn: "Code" },
+            { key: "nameAr", labelAr: "الأصل", labelEn: "Asset" },
+            { key: "cat", labelAr: "التصنيف", labelEn: "Category" },
+            { key: "cost", labelAr: "التكلفة", labelEn: "Cost", numeric: true },
+            { key: "accum", labelAr: "مجمع الإهلاك", labelEn: "Accum", numeric: true },
+            { key: "nbv", labelAr: "القيمة الدفترية", labelEn: "NBV", numeric: true },
+            { key: "status", labelAr: "الحالة", labelEn: "Status" },
+          ],
+          rows: fa.assets.map((a) => ({
+            code: a.assetCode,
+            nameAr: a.nameAr,
+            cat: a.category,
+            cost: fmtAmt(Number(a.acquisitionCost)),
+            accum: fmtAmt(Number(a.accumulatedDepreciation)),
+            nbv: fmtAmt(Number(a.netBookValue)),
+            status: a.status,
+          })),
+          totalsRow: {
+            code: "الإجمالي (النشط)",
+            cost: fmtAmt(fa.totals.totalCost),
+            accum: fmtAmt(fa.totals.totalAccumulated),
+            nbv: fmtAmt(fa.totals.totalNetBookValue),
+          },
+        },
+      ],
+    };
+  }
+
+  if (reportTab === "reconciliation" && input.reconciliationData) {
+    const rec = input.reconciliationData;
+    const rows = [
+      { label: "ذمم العملاء (AR vs 112xxx)", side: rec.ar },
+      { label: "ذمم الموردين (AP vs 211xxx)", side: rec.ap },
+      { label: "المخزون ومقاصة الاستلام (113xxx / 215101)", side: rec.inventory },
+      { label: "الخزائن والبنوك (Treasury vs 111xxx)", side: rec.treasury },
+    ];
+    return {
+      titleAr: "تقرير مطابقة الأستاذ الفرعي والأستاذ العام",
+      titleEn: "Subledger vs GL Reconciliation",
+      documentNumber: `RPT-REC-${todayStr}`,
+      costCenter: ccLabel,
+      currency: cur,
+      status: "POSTED",
+      format: "A4_PORTRAIT",
+      letterhead,
+      metadata: [{ labelAr: "حتى تاريخ", labelEn: "As Of", value: rec.asOfDate.slice(0, 10) }],
+      summaryCards: [
+        {
+          labelAr: "حالة المطابقة العامة",
+          labelEn: "Overall Status",
+          value: rec.isAllReconciled ? "مطابقة بالكامل ✔" : "توجد فروقات ⚠",
+          tone: rec.isAllReconciled ? "emerald" : "rose",
+        },
+      ],
+      tables: [
+        {
+          headingAr: "نتائج المطابقة",
+          headingEn: "Reconciliation Matrix",
+          columns: [
+            { key: "ledger", labelAr: "الدفتري", labelEn: "Ledger" },
+            { key: "sub", labelAr: "الأستاذ الفرعي", labelEn: "Subledger", numeric: true },
+            { key: "gl", labelAr: "الأستاذ العام", labelEn: "GL", numeric: true },
+            { key: "var", labelAr: "الفرق", labelEn: "Variance", numeric: true },
+            { key: "state", labelAr: "الحالة", labelEn: "Status" },
+          ],
+          rows: rows.map((r) => ({
+            ledger: r.label,
+            sub: fmtAmt(r.side.subLedgerBalance),
+            gl: fmtAmt(r.side.glBalance),
+            var: fmtAmt(r.side.variance),
+            state: r.side.isTied ? "مطابق" : "فرق",
+          })),
+        },
+      ],
+    };
+  }
+
+  if (input.tb) {
+    const tb = input.tb;
+    return {
+      titleAr: "ميزان المراجعة العام",
+      titleEn: "General Trial Balance",
+      documentNumber: `RPT-TB-${todayStr}`,
+      costCenter: ccLabel,
+      currency: cur,
+      status: "POSTED",
+      format: "A4_LANDSCAPE",
+      letterhead,
+      metadata: periodMeta,
+      summaryCards: [
+        { labelAr: "إجمالي المدين", labelEn: "Total Debits", value: `${fmtAmt(tb.totalDebits)} ${cur}`, tone: "emerald" },
+        { labelAr: "إجمالي الدائن", labelEn: "Total Credits", value: `${fmtAmt(tb.totalCredits)} ${cur}`, tone: "indigo" },
+        { labelAr: "الحالة", labelEn: "Status", value: tb.isBalanced ? "متوازن ✔" : `فرق ${fmtAmt(tb.difference)}`, tone: tb.isBalanced ? "emerald" : "rose" },
+      ],
+      tables: [
+        {
+          headingAr: "أرصدة الحسابات",
+          headingEn: "Account Balances",
+          columns: [
+            { key: "code", labelAr: "الرمز", labelEn: "Code" },
+            { key: "nameAr", labelAr: "اسم الحساب", labelEn: "Account" },
+            { key: "level", labelAr: "الجيل", labelEn: "Gen", align: "center" },
+            { key: "totalDebit", labelAr: "مدين", labelEn: "Debit", numeric: true },
+            { key: "totalCredit", labelAr: "دائن", labelEn: "Credit", numeric: true },
+            { key: "netDebit", labelAr: "رصيد مدين", labelEn: "Net DR", numeric: true },
+            { key: "netCredit", labelAr: "رصيد دائن", labelEn: "Net CR", numeric: true },
+          ],
+          rows: tb.rows.map((r) => ({
+            code: r.code,
+            nameAr: r.nameAr,
+            level: `G${r.level}`,
+            totalDebit: fmtAmt(r.totalDebit),
+            totalCredit: fmtAmt(r.totalCredit),
+            netDebit: fmtAmt(r.netDebit),
+            netCredit: fmtAmt(r.netCredit),
+          })),
+          totalsRow: {
+            code: "الإجمالي",
+            totalDebit: fmtAmt(tb.totalDebits),
+            totalCredit: fmtAmt(tb.totalCredits),
+          },
+        },
+      ],
+    };
+  }
+
+  return null;
+}
+
 interface FinancialReportsTabProps {
   projects: UasProject[];
   selectedProjectId: string;
   selectedSubProjectId?: string;
   enterpriseProfile?: UasEnterpriseProfile | null;
+  exchangeRates?: { SAR?: number; USD?: number };
+  readOnly?: boolean;
+  canApproveReval?: boolean;
+  canManageAssets?: boolean;
   onToast: (msg: string) => void;
 }
 
@@ -311,29 +1043,25 @@ export function FinancialReportsTab({
   selectedProjectId,
   selectedSubProjectId = "ALL",
   enterpriseProfile,
+  exchangeRates,
+  readOnly = false,
+  canApproveReval = false,
+  canManageAssets = true,
   onToast,
 }: FinancialReportsTabProps) {
   const formUid = useId();
-  const [reportTab, setReportTab] = useState<
-    | "tb"
-    | "pl"
-    | "bs"
-    | "cf"
-    | "equity"
-    | "aging"
-    | "statements"
-    | "tax"
-    | "ratios"
-    | "budget"
-    | "cc"
-    | "disclosures"
-    | "assets"
-    | "reconciliation"
-  >("tb");
+  const assetsEditable = !readOnly && canManageAssets !== false;
+  const allowReval = !readOnly && canApproveReval !== false;
+  const [reportTab, setReportTab] = useState<FinancialReportTabId>("tb");
   const [costCenterFilter, setCostCenterFilter] = useState("ALL");
   const [costCenterList, setCostCenterList] = useState<Array<{ id: string; code: string; nameAr: string; generation: number }>>([]);
   const [ccReport, setCcReport] = useState<CostCenterReportPayload | null>(null);
-  const [currencyDisplayMode, setCurrencyDisplayMode] = useState<"BASE_YER" | "TX_CURRENCY">("BASE_YER");
+  const [currencyDisplayMode, setCurrencyDisplayMode] = useState<"BASE_YER" | "SAR" | "USD" | "TX_CURRENCY">("BASE_YER");
+  const [fxRatesMap, setFxRatesMap] = useState<Record<string, number>>(() => ({
+    YER: 1,
+    ...(exchangeRates?.SAR ? { SAR: Number(exchangeRates.SAR) } : {}),
+    ...(exchangeRates?.USD ? { USD: Number(exchangeRates.USD) } : {}),
+  }));
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [compareEnabled, setCompareEnabled] = useState(false);
@@ -371,6 +1099,20 @@ export function FinancialReportsTab({
   const [newAssetCategory, setNewAssetCategory] = useState("EQUIPMENT");
   const [newAssetCost, setNewAssetCost] = useState("");
   const [newAssetLifeMonths, setNewAssetLifeMonths] = useState("60");
+  const [newAssetFundingSource, setNewAssetFundingSource] = useState<"OPENING_CAPITAL" | "TREASURY" | "VENDOR_AP">("OPENING_CAPITAL");
+  const [newAssetTreasuryId, setNewAssetTreasuryId] = useState("");
+  const [newAssetVendorId, setNewAssetVendorId] = useState("");
+  const [treasuryOptions, setTreasuryOptions] = useState<Array<{ id: string; nameAr: string; currency?: string }>>([]);
+  const [schedulePreview, setSchedulePreview] = useState<{
+    assetCode: string;
+    assetNameAr?: string;
+    schedule: Array<{ periodCode: string; amount: number; accumulatedAfter: number; netBookValueAfter: number; isPosted: boolean }>;
+  } | null>(null);
+  const [disposalTarget, setDisposalTarget] = useState<FixedAssetPayload | null>(null);
+  const [disposalDate, setDisposalDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [disposalProceeds, setDisposalProceeds] = useState("0");
+  const [disposalTreasuryId, setDisposalTreasuryId] = useState("");
+  const [disposalCustomerId, setDisposalCustomerId] = useState("");
   const [assetBusy, setAssetBusy] = useState(false);
   const [drilldownTitle, setDrilldownTitle] = useState<string | null>(null);
   const [drilldownLines, setDrilldownLines] = useState<DrilldownLine[]>([]);
@@ -467,6 +1209,26 @@ export function FinancialReportsTab({
         if (d) setStmtOptions({ customers: d.customers || [], vendors: d.vendors || [], accounts: d.accounts || [] });
       })
       .catch(() => undefined);
+
+    fetch("/api/accounting/currencies", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { currencies?: Array<{ code: string; latestRate?: { midRate?: number } | null }> } | null) => {
+        if (!d?.currencies) return;
+        const next: Record<string, number> = { YER: 1 };
+        for (const c of d.currencies) {
+          const rate = Number(c.latestRate?.midRate || 0);
+          if (c.code && rate > 0) next[c.code.toUpperCase()] = rate;
+        }
+        setFxRatesMap((prev) => ({ ...prev, ...next }));
+      })
+      .catch(() => undefined);
+
+    fetch("/api/treasury", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { accounts?: Array<{ id: string; nameAr: string; currency?: string }> } | null) => {
+        if (d?.accounts) setTreasuryOptions(d.accounts);
+      })
+      .catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -548,8 +1310,16 @@ export function FinancialReportsTab({
 
   async function handleRegisterFixedAsset(e: React.FormEvent) {
     e.preventDefault();
+    if (!assetsEditable) {
+      onToast("صلاحيات العرض فقط — لا يمكن تسجيل أصول ثابتة");
+      return;
+    }
     if (!newAssetNameAr.trim() || Number(newAssetCost) <= 0) {
       onToast("يرجى إدخال اسم الأصل الثابت وتكلفته بشكل صحيح");
+      return;
+    }
+    if (newAssetFundingSource === "VENDOR_AP" && !newAssetVendorId) {
+      onToast("يرجى اختيار المورد عند الشراء الآجل على الحساب");
       return;
     }
     setAssetBusy(true);
@@ -566,7 +1336,9 @@ export function FinancialReportsTab({
           category: newAssetCategory,
           acquisitionCost: Number(newAssetCost),
           usefulLifeMonths: Number(newAssetLifeMonths) || 60,
-          fundingSource: "OPENING_CAPITAL",
+          fundingSource: newAssetFundingSource,
+          treasuryId: newAssetFundingSource === "TREASURY" && newAssetTreasuryId ? newAssetTreasuryId : null,
+          vendorId: newAssetFundingSource === "VENDOR_AP" && newAssetVendorId ? newAssetVendorId : null,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -576,8 +1348,72 @@ export function FinancialReportsTab({
       }
       setNewAssetNameAr("");
       setNewAssetCost("");
+      setNewAssetTreasuryId("");
+      setNewAssetVendorId("");
       setRefreshTick((t) => t + 1);
       onToast("✅ تم تسجيل الأصل الثابت وترحيل قيده المحاسبي");
+    } finally {
+      setAssetBusy(false);
+    }
+  }
+
+  async function handleOpenAssetSchedule(asset: FixedAssetPayload) {
+    setAssetBusy(true);
+    try {
+      const res = await fetch(
+        `/api/accounting/fixed-assets?action=schedule&assetId=${encodeURIComponent(asset.id)}`,
+        { cache: "no-store" }
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        assetCode?: string;
+        schedule?: Array<{ periodCode: string; amount: number; accumulatedAfter: number; netBookValueAfter: number; isPosted: boolean }>;
+      };
+      if (!res.ok || !data.schedule) {
+        onToast(data.error || "تعذر تحميل جدول إهلاك الأصل");
+        return;
+      }
+      setSchedulePreview({
+        assetCode: data.assetCode || asset.assetCode,
+        assetNameAr: asset.nameAr,
+        schedule: data.schedule,
+      });
+    } finally {
+      setAssetBusy(false);
+    }
+  }
+
+  async function handleDisposeAsset(e: React.FormEvent) {
+    e.preventDefault();
+    if (!disposalTarget || !assetsEditable) return;
+    setAssetBusy(true);
+    try {
+      const res = await fetch("/api/accounting/fixed-assets", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-idempotency-key": createReportIdempotencyKey(`fa-disp-${disposalTarget.id}`),
+        },
+        body: JSON.stringify({
+          action: "DISPOSE_ASSET",
+          assetId: disposalTarget.id,
+          disposalDate,
+          proceeds: Number(disposalProceeds) || 0,
+          treasuryId: disposalTreasuryId || null,
+          customerId: !disposalTreasuryId && disposalCustomerId ? disposalCustomerId : null,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string; gainOrLoss?: number };
+      if (!res.ok) {
+        onToast(data.error || "تعذر استبعاد الأصل الثابت");
+        return;
+      }
+      setDisposalTarget(null);
+      setDisposalProceeds("0");
+      setDisposalTreasuryId("");
+      setDisposalCustomerId("");
+      setRefreshTick((t) => t + 1);
+      onToast(`✅ تم استبعاد الأصل الثابت (${fmtNum(data.gainOrLoss ?? 0)} ربح/خسارة استبعاد)`);
     } finally {
       setAssetBusy(false);
     }
@@ -643,14 +1479,22 @@ export function FinancialReportsTab({
       .catch(() => setCostCenterList([]));
   }, []);
 
+  const displayCurrencyCode =
+    currencyDisplayMode === "SAR" ? "SAR" : currencyDisplayMode === "USD" ? "USD" : "YER";
+  const fxDivisor =
+    displayCurrencyCode === "YER" ? 1 : fxRatesMap[displayCurrencyCode] && fxRatesMap[displayCurrencyCode] > 0 ? fxRatesMap[displayCurrencyCode] : 1;
+  const fmtAmt = (val: number) => fmtNum(Math.round(((Number(val) || 0) / fxDivisor) * 100) / 100);
+
   function handleExportExcel() {
     if (!tb || !pl || !bs) return;
     exportFinancialStatementsToExcel({
+      currencyCode: displayCurrencyCode,
+      fxRateToYer: fxDivisor,
       trialBalance: tb,
       incomeStatement: pl,
       balanceSheet: bs,
     });
-    onToast("✅ تم تصدير القوائم المالية الثلاث إلى Excel بصيغة RTL ومعادلات SUM");
+    onToast(`✅ تم تصدير القوائم المالية إلى Excel (${displayCurrencyCode}) بصيغة RTL ومعادلات SUM`);
   }
 
   const budgetChartData = pl
@@ -718,39 +1562,46 @@ export function FinancialReportsTab({
           </div>
 
           <div className="flex flex-wrap gap-2 no-print items-center">
+            {allowReval && (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                صلاحية اعتماد إعادة التقييم FX
+              </span>
+            )}
             <div className="md:hidden w-full sm:w-auto">
               <select id={`${formUid}-f1`} name="financial-currency-mode-select"
                 data-testid="financial-currency-mode-select"
                 aria-label="وضع عرض العملة"
                 value={currencyDisplayMode}
-                onChange={(e) => setCurrencyDisplayMode(e.target.value as "BASE_YER" | "TX_CURRENCY")}
+                onChange={(e) => setCurrencyDisplayMode(e.target.value as "BASE_YER" | "SAR" | "USD" | "TX_CURRENCY")}
                 className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
               >
                 <option value="BASE_YER">عملة الأساس (YER)</option>
+                <option value="SAR">عرض بالريال السعودي (SAR)</option>
+                <option value="USD">عرض بالدولار الأمريكي (USD)</option>
                 <option value="TX_CURRENCY">عملة المعاملة (FX)</option>
               </select>
             </div>
             <div className="hidden md:inline-flex rounded-xl border border-slate-300 dark:border-slate-700 overflow-hidden text-[11px] font-bold">
-              <button
-                type="button"
-                onClick={() => setCurrencyDisplayMode("BASE_YER")}
-                className={`px-2.5 py-1.5 transition ${currencyDisplayMode === "BASE_YER"
+              {(
+                [
+                  { id: "BASE_YER", label: "YER" },
+                  { id: "SAR", label: "SAR" },
+                  { id: "USD", label: "USD" },
+                  { id: "TX_CURRENCY", label: "FX" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setCurrencyDisplayMode(opt.id)}
+                  className={`px-2.5 py-1.5 transition ${currencyDisplayMode === opt.id
                     ? "accent-bg"
                     : "bg-transparent text-slate-600 dark:text-slate-300"
-                  }`}
-              >
-                عملة الأساس (YER)
-              </button>
-              <button
-                type="button"
-                onClick={() => setCurrencyDisplayMode("TX_CURRENCY")}
-                className={`px-2.5 py-1.5 transition ${currencyDisplayMode === "TX_CURRENCY"
-                    ? "accent-bg"
-                    : "bg-transparent text-slate-600 dark:text-slate-300"
-                  }`}
-              >
-                عملة المعاملة (FX)
-              </button>
+                    }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
             {lastRefreshedAt && (
               <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold">
@@ -779,185 +1630,36 @@ export function FinancialReportsTab({
             </button>
             <button
               onClick={() => {
-                const letterhead = resolveLetterheadFromProfile(enterpriseProfile);
                 const selectedCc = costCenterList.find((c) => c.id === costCenterFilter);
                 const ccLabel = selectedCc ? `${selectedCc.code} • ${selectedCc.nameAr}` : undefined;
-                if (reportTab === "cc" && ccReport) {
-                  void printUasDocument({
-                    titleAr: "تقرير أرباح وخسائر مراكز التكلفة",
-                    titleEn: "Cost Center Profit & Loss Report",
-                    documentNumber: `RPT-CC-${new Date().toISOString().slice(0, 10)}`,
-                    costCenter: ccLabel,
-                    currency: "YER",
-                    status: "POSTED",
-                    format: "A4_PORTRAIT",
-                    letterhead,
-                    summaryCards: [
-                      { labelAr: "إجمالي الإيرادات", labelEn: "Revenue", value: `${fmtNum(ccReport.totals.revenue)} YER`, tone: "emerald" },
-                      { labelAr: "إجمالي المصروفات", labelEn: "Expenses", value: `${fmtNum(ccReport.totals.expense)} YER`, tone: "rose" },
-                      { labelAr: "صافي النتيجة", labelEn: "Net Profit", value: `${fmtNum(ccReport.totals.net)} YER`, tone: ccReport.totals.net >= 0 ? "indigo" : "rose" },
-                    ],
-                    tables: [
-                      {
-                        headingAr: "تفصيل مراكز التكلفة",
-                        headingEn: "Cost Center Breakdown",
-                        columns: [
-                          { key: "code", labelAr: "الرمز", labelEn: "Code" },
-                          { key: "nameAr", labelAr: "مركز التكلفة", labelEn: "Cost Center" },
-                          { key: "revenue", labelAr: "الإيرادات", labelEn: "Revenue", numeric: true },
-                          { key: "expense", labelAr: "المصروفات", labelEn: "Expenses", numeric: true },
-                          { key: "net", labelAr: "الصافي", labelEn: "Net", numeric: true },
-                        ],
-                        rows: ccReport.rows.map((r) => ({
-                          code: r.code,
-                          nameAr: r.nameAr,
-                          revenue: fmtNum(r.revenue),
-                          expense: fmtNum(r.expense),
-                          net: fmtNum(r.net),
-                        })),
-                        totalsRow: {
-                          code: "الإجمالي",
-                          revenue: fmtNum(ccReport.totals.revenue),
-                          expense: fmtNum(ccReport.totals.expense),
-                          net: fmtNum(ccReport.totals.net),
-                        },
-                      },
-                    ],
-                  });
-                } else if (reportTab === "pl" && pl) {
-                  void printUasDocument({
-                    titleAr: "قائمة الدخل (الأرباح والخسائر)",
-                    titleEn: "Income Statement (Profit & Loss)",
-                    documentNumber: `RPT-PL-${new Date().toISOString().slice(0, 10)}`,
-                    costCenter: ccLabel,
-                    currency: "YER",
-                    status: "POSTED",
-                    format: "A4_PORTRAIT",
-                    letterhead,
-                    summaryCards: [
-                      { labelAr: "إجمالي الإيرادات", labelEn: "Total Revenue", value: `${fmtNum(pl.totalRevenue)} YER`, tone: "emerald" },
-                      { labelAr: "إجمالي المصروفات", labelEn: "Total Expenses", value: `${fmtNum(pl.totalExpenses)} YER`, tone: "rose" },
-                      { labelAr: "صافي الربح / الخسارة", labelEn: "Net Income", value: `${fmtNum(pl.netProfit)} YER`, tone: pl.netProfit >= 0 ? "indigo" : "rose" },
-                    ],
-                    tables: [
-                      {
-                        headingAr: "الإيرادات",
-                        headingEn: "Revenues",
-                        columns: [
-                          { key: "code", labelAr: "الرمز", labelEn: "Code" },
-                          { key: "nameAr", labelAr: "الحساب", labelEn: "Account" },
-                          { key: "balance", labelAr: "الرصيد", labelEn: "Amount", numeric: true },
-                        ],
-                        rows: pl.revenueLines.map((l) => ({ code: l.code, nameAr: l.nameAr, balance: fmtNum(l.balance) })),
-                        totalsRow: { code: "إجمالي الإيرادات", balance: fmtNum(pl.totalRevenue) },
-                      },
-                      {
-                        headingAr: "التكاليف والمصروفات",
-                        headingEn: "COGS & Expenses",
-                        columns: [
-                          { key: "code", labelAr: "الرمز", labelEn: "Code" },
-                          { key: "nameAr", labelAr: "الحساب", labelEn: "Account" },
-                          { key: "balance", labelAr: "الرصيد", labelEn: "Amount", numeric: true },
-                        ],
-                        rows: [...pl.cogsLines, ...pl.operatingExpenseLines, ...pl.adminExpenseLines].map((l) => ({
-                          code: l.code,
-                          nameAr: l.nameAr,
-                          balance: fmtNum(l.balance),
-                        })),
-                        totalsRow: { code: "إجمالي المصروفات", balance: fmtNum(pl.totalExpenses) },
-                      },
-                    ],
-                  });
-                } else if (reportTab === "bs" && bs) {
-                  void printUasDocument({
-                    titleAr: "الميزانية العمومية (قائمة المركز المالي)",
-                    titleEn: "Balance Sheet",
-                    documentNumber: `RPT-BS-${new Date().toISOString().slice(0, 10)}`,
-                    costCenter: ccLabel,
-                    currency: "YER",
-                    status: "POSTED",
-                    format: "A4_PORTRAIT",
-                    letterhead,
-                    summaryCards: [
-                      { labelAr: "إجمالي الأصول", labelEn: "Total Assets", value: `${fmtNum(bs.totalAssets)} YER`, tone: "emerald" },
-                      { labelAr: "إجمالي الالتزامات", labelEn: "Total Liabilities", value: `${fmtNum(bs.totalLiabilities)} YER`, tone: "amber" },
-                      { labelAr: "حقوق الملكية", labelEn: "Total Equity", value: `${fmtNum(bs.totalEquity)} YER`, tone: "indigo" },
-                    ],
-                    tables: [
-                      {
-                        headingAr: "الأصول",
-                        headingEn: "Assets",
-                        columns: [
-                          { key: "code", labelAr: "الرمز", labelEn: "Code" },
-                          { key: "nameAr", labelAr: "الحساب", labelEn: "Account" },
-                          { key: "balance", labelAr: "الرصيد", labelEn: "Balance", numeric: true },
-                        ],
-                        rows: bs.assetLines.map((l) => ({ code: l.code, nameAr: l.nameAr, balance: fmtNum(l.balance) })),
-                        totalsRow: { code: "إجمالي الأصول", balance: fmtNum(bs.totalAssets) },
-                      },
-                      {
-                        headingAr: "الالتزامات وحقوق الملكية",
-                        headingEn: "Liabilities & Equity",
-                        columns: [
-                          { key: "code", labelAr: "الرمز", labelEn: "Code" },
-                          { key: "nameAr", labelAr: "الحساب", labelEn: "Account" },
-                          { key: "balance", labelAr: "الرصيد", labelEn: "Balance", numeric: true },
-                        ],
-                        rows: [...bs.liabilityLines, ...bs.equityLines].map((l) => ({
-                          code: l.code,
-                          nameAr: l.nameAr,
-                          balance: fmtNum(l.balance),
-                        })),
-                        totalsRow: { code: "إجمالي الالتزامات وحقوق الملكية", balance: fmtNum(bs.liabilitiesPlusEquity) },
-                      },
-                    ],
-                  });
-                } else if (tb) {
-                  void printUasDocument({
-                    titleAr: "ميزان المراجعة العام",
-                    titleEn: "General Trial Balance",
-                    documentNumber: `RPT-TB-${new Date().toISOString().slice(0, 10)}`,
-                    costCenter: ccLabel,
-                    currency: "YER",
-                    status: "POSTED",
-                    format: "A4_LANDSCAPE",
-                    letterhead,
-                    summaryCards: [
-                      { labelAr: "إجمالي المدين", labelEn: "Total Debits", value: `${fmtNum(tb.totalDebits)} YER`, tone: "emerald" },
-                      { labelAr: "إجمالي الدائن", labelEn: "Total Credits", value: `${fmtNum(tb.totalCredits)} YER`, tone: "indigo" },
-                      { labelAr: "الحالة", labelEn: "Status", value: tb.isBalanced ? "متوازن ✔" : `فرق ${fmtNum(tb.difference)}`, tone: tb.isBalanced ? "emerald" : "rose" },
-                    ],
-                    tables: [
-                      {
-                        headingAr: "أرصدة الحسابات",
-                        headingEn: "Account Balances",
-                        columns: [
-                          { key: "code", labelAr: "الرمز", labelEn: "Code" },
-                          { key: "nameAr", labelAr: "اسم الحساب", labelEn: "Account" },
-                          { key: "level", labelAr: "الجيل", labelEn: "Gen", align: "center" },
-                          { key: "totalDebit", labelAr: "مدين", labelEn: "Debit", numeric: true },
-                          { key: "totalCredit", labelAr: "دائن", labelEn: "Credit", numeric: true },
-                          { key: "netDebit", labelAr: "رصيد مدين", labelEn: "Net DR", numeric: true },
-                          { key: "netCredit", labelAr: "رصيد دائن", labelEn: "Net CR", numeric: true },
-                        ],
-                        rows: tb.rows.map((r) => ({
-                          code: r.code,
-                          nameAr: r.nameAr,
-                          level: `G${r.level}`,
-                          totalDebit: fmtNum(r.totalDebit),
-                          totalCredit: fmtNum(r.totalCredit),
-                          netDebit: fmtNum(r.netDebit),
-                          netCredit: fmtNum(r.netCredit),
-                        })),
-                        totalsRow: {
-                          code: "الإجمالي",
-                          totalDebit: fmtNum(tb.totalDebits),
-                          totalCredit: fmtNum(tb.totalCredits),
-                        },
-                      },
-                    ],
-                  });
+                const spec = buildFinancialReportPrintSpec({
+                  reportTab,
+                  enterpriseProfile,
+                  ccLabel,
+                  currencyCode: displayCurrencyCode,
+                  fxDivisor,
+                  fromDate,
+                  toDate,
+                  tb,
+                  pl,
+                  bs,
+                  cf,
+                  equityStmt,
+                  agingType,
+                  agingReport,
+                  statement,
+                  taxSummary,
+                  ratios,
+                  ccReport,
+                  disclosures,
+                  fixedAssetsData,
+                  reconciliationData,
+                });
+                if (!spec) {
+                  onToast("لا توجد بيانات متاحة للطباعة لهذا التقرير حالياً");
+                  return;
                 }
+                void printUasDocument(spec);
               }}
               className="px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-bold flex items-center gap-1.5"
             >
@@ -1138,12 +1840,12 @@ export function FinancialReportsTab({
                 </thead>
                 <tbody>
                   {ccReport.rows.map((r) => (
-                    <tr key={r.costCenterId ?? "none"} className="border-t border-slate-200">
+                    <tr key={r.costCenterId ?? "none"} className={`border-t border-slate-200 ${(r.childCount ?? 0) > 0 ? "bg-slate-50/70 dark:bg-slate-800/40" : ""}`}>
                       <td className="px-3 py-2 font-mono">{r.code}</td>
-                      <td className="px-3 py-2 font-bold"><bdi>{r.nameAr}</bdi> <span className="text-slate-500">(<bdi>{r.nameEn}</bdi>)</span></td>
-                      <td className="px-3 py-2 tabular-nums"><bdi dir="ltr">{fmtNum(r.revenue)}</bdi></td>
-                      <td className="px-3 py-2 tabular-nums"><bdi dir="ltr">{fmtNum(r.expense)}</bdi></td>
-                      <td className={`px-3 py-2 tabular-nums font-extrabold ${r.net >= 0 ? "text-emerald-700" : "text-rose-700"}`}><bdi dir="ltr">{fmtNum(r.net)}</bdi></td>
+                      <td className={`px-3 py-2 ${(r.childCount ?? 0) > 0 ? "font-black" : "font-bold"}`} style={{ paddingInlineStart: `${((r.level ?? 0) * 14) + 12}px` }}><bdi>{r.nameAr}</bdi> <span className="text-slate-500">(<bdi>{r.nameEn}</bdi>)</span></td>
+                      <td className="px-3 py-2 tabular-nums"><bdi dir="ltr">{fmtAmt(r.revenue)}</bdi></td>
+                      <td className="px-3 py-2 tabular-nums"><bdi dir="ltr">{fmtAmt(r.expense)}</bdi></td>
+                      <td className={`px-3 py-2 tabular-nums font-extrabold ${r.net >= 0 ? "text-emerald-700" : "text-rose-700"}`}><bdi dir="ltr">{fmtAmt(r.net)}</bdi></td>
                     </tr>
                   ))}
                   {ccReport.rows.length === 0 && (
@@ -1152,10 +1854,10 @@ export function FinancialReportsTab({
                 </tbody>
                 <tfoot className="bg-slate-50 dark:bg-slate-900 font-black">
                   <tr>
-                    <td className="px-3 py-2" colSpan={2}>الإجمالي / Total</td>
-                    <td className="px-3 py-2 tabular-nums"><bdi dir="ltr">{fmtNum(ccReport.totals.revenue)}</bdi></td>
-                    <td className="px-3 py-2 tabular-nums"><bdi dir="ltr">{fmtNum(ccReport.totals.expense)}</bdi></td>
-                    <td className="px-3 py-2 tabular-nums"><bdi dir="ltr">{fmtNum(ccReport.totals.net)}</bdi></td>
+                    <td className="px-3 py-2" colSpan={2}>الإجمالي / Total ({displayCurrencyCode})</td>
+                    <td className="px-3 py-2 tabular-nums"><bdi dir="ltr">{fmtAmt(ccReport.totals.revenue)}</bdi></td>
+                    <td className="px-3 py-2 tabular-nums"><bdi dir="ltr">{fmtAmt(ccReport.totals.expense)}</bdi></td>
+                    <td className="px-3 py-2 tabular-nums"><bdi dir="ltr">{fmtAmt(ccReport.totals.net)}</bdi></td>
                   </tr>
                 </tfoot>
               </table>
@@ -1235,22 +1937,22 @@ export function FinancialReportsTab({
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="p-4 rounded-xl border space-y-1">
                 <div className="text-slate-500 font-bold">إجمالي الإيرادات</div>
-                <div className="text-lg font-black text-emerald-600"><bdi dir="ltr">{fmtNum(pl.totalRevenue)} YER</bdi></div>
+                <div className="text-lg font-black text-emerald-600"><bdi dir="ltr">{fmtAmt(pl.totalRevenue)} {displayCurrencyCode}</bdi></div>
               </div>
               <div className="p-4 rounded-xl border space-y-1">
                 <div className="text-slate-500 font-bold">تكلفة الإنتاج والعمالة (COGS)</div>
-                <div className="text-lg font-black text-amber-600"><bdi dir="ltr">{fmtNum(pl.totalCogs)} YER</bdi></div>
+                <div className="text-lg font-black text-amber-600"><bdi dir="ltr">{fmtAmt(pl.totalCogs)} {displayCurrencyCode}</bdi></div>
               </div>
               <div className="p-4 rounded-xl border space-y-1">
-                <div className="text-slate-500 font-bold">المصروفات التشغيلية والإدارية</div>
+                <div className="text-slate-500 font-bold">المصروفات التشغيلية والإدارية والأخرى</div>
                 <div className="text-lg font-black text-rose-600">
-                  <bdi dir="ltr">{fmtNum(pl.totalOperatingExpenses + pl.totalAdminExpenses)} YER</bdi>
+                  <bdi dir="ltr">{fmtAmt(pl.totalOperatingExpenses + (pl.totalOtherExpenses ?? pl.totalAdminExpenses))} {displayCurrencyCode}</bdi>
                 </div>
               </div>
               <div className="p-4 rounded-xl border space-y-1 bg-emerald-50/40 dark:bg-emerald-950/20">
                 <div className="text-slate-500 font-bold">صافي الربح التشغيلي</div>
                 <div className={`text-lg font-black ${pl.netProfit >= 0 ? "text-emerald-600" : "text-rose-600"}`}>
-                  <bdi dir="ltr">{fmtNum(pl.netProfit)} YER</bdi>
+                  <bdi dir="ltr">{fmtAmt(pl.netProfit)} {displayCurrencyCode}</bdi>
                 </div>
               </div>
             </div>
@@ -1273,8 +1975,8 @@ export function FinancialReportsTab({
                         <strong className="font-mono text-sky-700 underline decoration-dotted">{l.code}</strong> {l.nameAr}
                       </span>
                       <span className="font-bold">
-                        <bdi dir="ltr">{fmtNum(l.balance)} YER</bdi>
-                        {pl.comparative && <span className="text-[11px] text-slate-500 mr-2">(<bdi dir="ltr">{fmtNum(cmp)}</bdi>)</span>}
+                        <bdi dir="ltr">{fmtAmt(l.balance)} {displayCurrencyCode}</bdi>
+                        {pl.comparative && <span className="text-[11px] text-slate-500 mr-2">(<bdi dir="ltr">{fmtAmt(cmp)}</bdi>)</span>}
                       </span>
                     </div>
                   );
@@ -1285,9 +1987,13 @@ export function FinancialReportsTab({
                   <span>بنود التكاليف والمصروفات (Costs &amp; Expenses)</span>
                   {pl.comparative && <span className="text-[11px] text-slate-500">مقابل المقارنة</span>}
                 </h4>
-                {[...pl.cogsLines, ...pl.operatingExpenseLines, ...pl.adminExpenseLines].map((l) => {
+                {[...pl.cogsLines, ...pl.operatingExpenseLines, ...(pl.otherExpenseLines ?? pl.adminExpenseLines)].map((l) => {
                   const cmpLines = pl.comparative
-                    ? [...pl.comparative.cogsLines, ...pl.comparative.operatingExpenseLines, ...pl.comparative.adminExpenseLines]
+                    ? [
+                      ...pl.comparative.cogsLines,
+                      ...pl.comparative.operatingExpenseLines,
+                      ...(pl.comparative.otherExpenseLines ?? pl.comparative.adminExpenseLines),
+                    ]
                     : [];
                   const cmp = cmpLines.find((c) => c.code === l.code)?.balance ?? 0;
                   return (
@@ -1300,8 +2006,8 @@ export function FinancialReportsTab({
                         <strong className="font-mono text-sky-700 underline decoration-dotted">{l.code}</strong> {l.nameAr}
                       </span>
                       <span className="font-bold">
-                        <bdi dir="ltr">{fmtNum(l.balance)} YER</bdi>
-                        {pl.comparative && <span className="text-[11px] text-slate-500 mr-2">(<bdi dir="ltr">{fmtNum(cmp)}</bdi>)</span>}
+                        <bdi dir="ltr">{fmtAmt(l.balance)} {displayCurrencyCode}</bdi>
+                        {pl.comparative && <span className="text-[11px] text-slate-500 mr-2">(<bdi dir="ltr">{fmtAmt(cmp)}</bdi>)</span>}
                       </span>
                     </div>
                   );
@@ -1334,7 +2040,12 @@ export function FinancialReportsTab({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
               <div className="p-4 rounded-2xl border space-y-2">
                 <h4 className="font-extrabold text-sm border-b pb-2 text-emerald-700">
-                  الأصول (Assets) — الإجمالي: <bdi dir="ltr">{fmtNum(bs.totalAssets)} YER</bdi>
+                  الأصول (Assets) — الإجمالي: <bdi dir="ltr">{fmtAmt(bs.totalAssets)} {displayCurrencyCode}</bdi>
+                  {bs.comparative && (
+                    <span className="text-[11px] text-slate-500 mr-2">
+                      (مقارنة: <bdi dir="ltr">{fmtAmt(bs.comparative.totalAssets)}</bdi>)
+                    </span>
+                  )}
                 </h4>
                 {bs.assetLines.map((a) => {
                   const cmp = bs.comparative?.assetLines.find((c) => c.code === a.code)?.balance ?? 0;
@@ -1348,8 +2059,8 @@ export function FinancialReportsTab({
                         <strong className="font-mono text-sky-700 underline decoration-dotted">{a.code}</strong> {a.nameAr}
                       </span>
                       <span className="font-bold">
-                        <bdi dir="ltr">{fmtNum(a.balance)} YER</bdi>
-                        {bs.comparative && <span className="text-[11px] text-slate-500 mr-2">(<bdi dir="ltr">{fmtNum(cmp)}</bdi>)</span>}
+                        <bdi dir="ltr">{fmtAmt(a.balance)} {displayCurrencyCode}</bdi>
+                        {bs.comparative && <span className="text-[11px] text-slate-500 mr-2">(<bdi dir="ltr">{fmtAmt(cmp)}</bdi>)</span>}
                       </span>
                     </div>
                   );
@@ -1359,42 +2070,71 @@ export function FinancialReportsTab({
               <div className="p-4 rounded-2xl border space-y-3">
                 <div className="space-y-2">
                   <h4 className="font-extrabold text-sm border-b pb-2 text-amber-700">
-                    الالتزامات (Liabilities) — <bdi dir="ltr">{fmtNum(bs.totalLiabilities)} YER</bdi>
-                  </h4>
-                  {bs.liabilityLines.map((l) => (
-                    <div
-                      key={l.code}
-                      onClick={() => void openAccountDrilldown(l.code, l.nameAr)}
-                      className="flex justify-between py-1 border-b border-dashed cursor-pointer hover:bg-amber-50/40"
-                    >
-                      <span>
-                        <strong className="font-mono text-sky-700 underline decoration-dotted">{l.code}</strong> {l.nameAr}
+                    الالتزامات (Liabilities) — <bdi dir="ltr">{fmtAmt(bs.totalLiabilities)} {displayCurrencyCode}</bdi>
+                    {bs.comparative && (
+                      <span className="text-[11px] text-slate-500 mr-2">
+                        (مقارنة: <bdi dir="ltr">{fmtAmt(bs.comparative.totalLiabilities)}</bdi>)
                       </span>
-                      <span className="font-bold"><bdi dir="ltr">{fmtNum(l.balance)} YER</bdi></span>
-                    </div>
-                  ))}
+                    )}
+                  </h4>
+                  {bs.liabilityLines.map((l) => {
+                    const cmp = bs.comparative?.liabilityLines.find((c) => c.code === l.code)?.balance ?? 0;
+                    return (
+                      <div
+                        key={l.code}
+                        onClick={() => void openAccountDrilldown(l.code, l.nameAr)}
+                        className="flex justify-between py-1 border-b border-dashed cursor-pointer hover:bg-amber-50/40"
+                      >
+                        <span>
+                          <strong className="font-mono text-sky-700 underline decoration-dotted">{l.code}</strong> {l.nameAr}
+                        </span>
+                        <span className="font-bold">
+                          <bdi dir="ltr">{fmtAmt(l.balance)} {displayCurrencyCode}</bdi>
+                          {bs.comparative && <span className="text-[11px] text-slate-500 mr-2">(<bdi dir="ltr">{fmtAmt(cmp)}</bdi>)</span>}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
                 <div className="space-y-2 pt-2">
                   <h4 className="font-extrabold text-sm border-b pb-2 text-indigo-700">
-                    حقوق الملكية (Equity) — <bdi dir="ltr">{fmtNum(bs.totalEquity)} YER</bdi>
-                  </h4>
-                  {bs.equityLines.map((eq) => (
-                    <div
-                      key={eq.code}
-                      onClick={() => void openAccountDrilldown(eq.code, eq.nameAr)}
-                      className="flex justify-between py-1 border-b border-dashed cursor-pointer hover:bg-indigo-50/40"
-                    >
-                      <span>
-                        <strong className="font-mono text-sky-700 underline decoration-dotted">{eq.code}</strong> {eq.nameAr}
+                    حقوق الملكية (Equity) — <bdi dir="ltr">{fmtAmt(bs.totalEquity)} {displayCurrencyCode}</bdi>
+                    {bs.comparative && (
+                      <span className="text-[11px] text-slate-500 mr-2">
+                        (مقارنة: <bdi dir="ltr">{fmtAmt(bs.comparative.totalEquity)}</bdi>)
                       </span>
-                      <span className="font-bold"><bdi dir="ltr">{fmtNum(eq.balance)} YER</bdi></span>
-                    </div>
-                  ))}
+                    )}
+                  </h4>
+                  {bs.equityLines.map((eq) => {
+                    const cmp = bs.comparative?.equityLines.find((c) => c.code === eq.code)?.balance ?? 0;
+                    return (
+                      <div
+                        key={eq.code}
+                        onClick={() => void openAccountDrilldown(eq.code, eq.nameAr)}
+                        className="flex justify-between py-1 border-b border-dashed cursor-pointer hover:bg-indigo-50/40"
+                      >
+                        <span>
+                          <strong className="font-mono text-sky-700 underline decoration-dotted">{eq.code}</strong> {eq.nameAr}
+                        </span>
+                        <span className="font-bold">
+                          <bdi dir="ltr">{fmtAmt(eq.balance)} {displayCurrencyCode}</bdi>
+                          {bs.comparative && <span className="text-[11px] text-slate-500 mr-2">(<bdi dir="ltr">{fmtAmt(cmp)}</bdi>)</span>}
+                        </span>
+                      </div>
+                    );
+                  })}
                   <div className="flex justify-between py-1 border-b border-dashed text-emerald-700 font-bold">
                     <span>
                       <strong className="font-mono">313101</strong> صافي نتيجة العام المالي الجاري
                     </span>
-                    <span><bdi dir="ltr">{fmtNum(bs.currentYearNetProfit)} YER</bdi></span>
+                    <span>
+                      <bdi dir="ltr">{fmtAmt(bs.currentYearNetProfit)} {displayCurrencyCode}</bdi>
+                      {bs.comparative && (
+                        <span className="text-[11px] text-slate-500 mr-2">
+                          (<bdi dir="ltr">{fmtAmt(bs.comparative.currentYearNetProfit)}</bdi>)
+                        </span>
+                      )}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -1520,6 +2260,8 @@ export function FinancialReportsTab({
                 </div>
               </div>
             )}
+
+            <GlBudgetsSubPanel onToast={onToast} />
           </div>
         )}
 
@@ -1529,15 +2271,29 @@ export function FinancialReportsTab({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="p-4 rounded-xl border space-y-1">
                 <div className="text-slate-500 font-bold">التدفق التشغيلي (غير مباشر)</div>
-                <div className="text-lg font-black text-emerald-700"><bdi dir="ltr">{fmtNum(cf.indirectMethod.operatingCashFlow)} YER</bdi></div>
+                <div className="text-lg font-black text-emerald-700">
+                  <bdi dir="ltr">{fmtAmt(cf.indirectMethod.operatingCashFlow)} {displayCurrencyCode}</bdi>
+                  {cf.comparative && (
+                    <span className="text-[11px] text-slate-500 mr-2">
+                      (<bdi dir="ltr">{fmtAmt(cf.comparative.indirectMethod.operatingCashFlow)}</bdi>)
+                    </span>
+                  )}
+                </div>
               </div>
               <div className="p-4 rounded-xl border space-y-1">
                 <div className="text-slate-500 font-bold">الرصيد النقدي الافتتاحي → الختامي</div>
-                <div className="text-sm font-black"><bdi dir="ltr">{fmtNum(cf.reconciliation.openingCashBalance)} → {fmtNum(cf.reconciliation.closingCashBalance)} YER</bdi></div>
+                <div className="text-sm font-black"><bdi dir="ltr">{fmtAmt(cf.reconciliation.openingCashBalance)} → {fmtAmt(cf.reconciliation.closingCashBalance)} {displayCurrencyCode}</bdi></div>
               </div>
               <div className="p-4 rounded-xl border space-y-1">
                 <div className="text-slate-500 font-bold">صافي التغير النقدي</div>
-                <div className="text-lg font-black text-sky-700"><bdi dir="ltr">{fmtNum(cf.indirectMethod.netChangeInCash)} YER</bdi></div>
+                <div className="text-lg font-black text-sky-700">
+                  <bdi dir="ltr">{fmtAmt(cf.indirectMethod.netChangeInCash)} {displayCurrencyCode}</bdi>
+                  {cf.comparative && (
+                    <span className="text-[11px] text-slate-500 mr-2">
+                      (<bdi dir="ltr">{fmtAmt(cf.comparative.indirectMethod.netChangeInCash)}</bdi>)
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1658,18 +2414,42 @@ export function FinancialReportsTab({
 
         {/* 10. TAX SUMMARY (VAT & WHT) */}
         {!loading && reportTab === "tax" && taxSummary && (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs" dir="rtl">
-            <div className="p-4 rounded-xl border space-y-1">
-              <div className="text-slate-500 font-bold">ضريبة المخرجات المستحقة (Output VAT 214101)</div>
-              <div className="text-lg font-black text-rose-700"><bdi dir="ltr">{fmtNum(taxSummary.outputVat)} YER</bdi></div>
-            </div>
-            <div className="p-4 rounded-xl border space-y-1">
-              <div className="text-slate-500 font-bold">ضريبة المدخلات القابلة للخصم (Input VAT 114301)</div>
-              <div className="text-lg font-black text-emerald-700"><bdi dir="ltr">{fmtNum(taxSummary.inputVat)} YER</bdi></div>
-            </div>
-            <div className="p-4 rounded-xl border space-y-1">
-              <div className="text-slate-500 font-bold">صافي الضريبة واجبة السداد | ضريبة الاستقطاع (214201)</div>
-              <div className="text-lg font-black text-indigo-700"><bdi dir="ltr">{fmtNum(taxSummary.netVatPayable)} | WHT: {fmtNum(taxSummary.whtPayable)} YER</bdi></div>
+          <div className="space-y-3 text-xs" dir="rtl">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="p-4 rounded-xl border space-y-1">
+                <div className="text-slate-500 font-bold">ضريبة المخرجات المستحقة (Output VAT 214101)</div>
+                <div className="text-lg font-black text-rose-700">
+                  <bdi dir="ltr">{fmtAmt(taxSummary.outputVat)} {displayCurrencyCode}</bdi>
+                  {taxSummary.comparative && <span className="text-[11px] text-slate-500 mr-2">(<bdi dir="ltr">{fmtAmt(taxSummary.comparative.outputVat)}</bdi>)</span>}
+                </div>
+                <div className="text-[11px] text-slate-400">وعاء المبيعات الخاضع: <bdi dir="ltr">{fmtAmt(taxSummary.taxableSalesBase)} {displayCurrencyCode}</bdi></div>
+              </div>
+              <div className="p-4 rounded-xl border space-y-1">
+                <div className="text-slate-500 font-bold">ضريبة المدخلات القابلة للخصم (Input VAT 114301)</div>
+                <div className="text-lg font-black text-emerald-700">
+                  <bdi dir="ltr">{fmtAmt(taxSummary.inputVat)} {displayCurrencyCode}</bdi>
+                  {taxSummary.comparative && <span className="text-[11px] text-slate-500 mr-2">(<bdi dir="ltr">{fmtAmt(taxSummary.comparative.inputVat)}</bdi>)</span>}
+                </div>
+                <div className="text-[11px] text-slate-400">وعاء المشتريات والمصاريف: <bdi dir="ltr">{fmtAmt(taxSummary.taxablePurchasesBase)} {displayCurrencyCode}</bdi></div>
+              </div>
+              <div className="p-4 rounded-xl border space-y-1">
+                <div className="text-slate-500 font-bold">ضريبة استقطاع من المنبع (WHT Receivable 114401)</div>
+                <div className="text-lg font-black text-sky-700">
+                  <bdi dir="ltr">{fmtAmt(taxSummary.whtReceivable ?? 0)} {displayCurrencyCode}</bdi>
+                  {taxSummary.comparative && <span className="text-[11px] text-slate-500 mr-2">(<bdi dir="ltr">{fmtAmt(taxSummary.comparative.whtReceivable ?? 0)}</bdi>)</span>}
+                </div>
+                <div className="text-[11px] text-slate-400">رصيد دائن مستقطع لدى العملاء</div>
+              </div>
+              <div className="p-4 rounded-xl border space-y-1">
+                <div className="text-slate-500 font-bold">صافي الضريبة واجبة السداد | استقطاع الموردين (214201)</div>
+                <div className="text-lg font-black text-indigo-700">
+                  <bdi dir="ltr">{fmtAmt(taxSummary.netVatPayable)} | WHT: {fmtAmt(taxSummary.whtPayable)} {displayCurrencyCode}</bdi>
+                  {taxSummary.comparative && <span className="text-[11px] text-slate-500 mr-2">(<bdi dir="ltr">{fmtAmt(taxSummary.comparative.netVatPayable)}</bdi>)</span>}
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  إجمالي الفواتير المرحلة: <bdi dir="ltr">{fmtAmt(taxSummary.totalOutputInvoices ?? 0)}</bdi> | المشتريات: <bdi dir="ltr">{fmtAmt((taxSummary.totalInputBills ?? 0) + (taxSummary.totalInputExpenses ?? 0))}</bdi>
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -1677,10 +2457,42 @@ export function FinancialReportsTab({
         {/* 11. FINANCIAL RATIOS */}
         {!loading && reportTab === "ratios" && ratios && (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs" dir="rtl">
-            <div className="p-4 rounded-xl border"><div className="text-slate-500 font-bold">نسبة التداول (Current Ratio)</div><div className="text-lg font-black">{ratios.liquidity.currentRatio.toFixed(2)}x</div></div>
-            <div className="p-4 rounded-xl border"><div className="text-slate-500 font-bold">السيولة السريعة (Quick Ratio)</div><div className="text-lg font-black">{ratios.liquidity.quickRatio.toFixed(2)}x</div></div>
-            <div className="p-4 rounded-xl border"><div className="text-slate-500 font-bold">هامش الربح الإجمالي / الصافي</div><div className="text-lg font-black text-emerald-700">{ratios.profitability.grossMarginPct.toFixed(1)}% / {ratios.profitability.netMarginPct.toFixed(1)}%</div></div>
-            <div className="p-4 rounded-xl border"><div className="text-slate-500 font-bold">أيام التحصيل DSO / السداد DPO</div><div className="text-lg font-black">{ratios.efficiency.arDaysDso.toFixed(0)} / {ratios.efficiency.apDaysDpo.toFixed(0)} يوم</div></div>
+            <div className="p-4 rounded-xl border">
+              <div className="text-slate-500 font-bold">نسبة التداول (Current Ratio)</div>
+              <div className="text-lg font-black">
+                {ratios.liquidity.currentRatio.toFixed(2)}x
+                {ratios.comparative && <span className="text-xs text-slate-500 mr-2">({ratios.comparative.liquidity.currentRatio.toFixed(2)}x)</span>}
+              </div>
+            </div>
+            <div className="p-4 rounded-xl border">
+              <div className="text-slate-500 font-bold">السيولة السريعة (Quick Ratio)</div>
+              <div className="text-lg font-black">
+                {ratios.liquidity.quickRatio.toFixed(2)}x
+                {ratios.comparative && <span className="text-xs text-slate-500 mr-2">({ratios.comparative.liquidity.quickRatio.toFixed(2)}x)</span>}
+              </div>
+            </div>
+            <div className="p-4 rounded-xl border">
+              <div className="text-slate-500 font-bold">هامش الربح الإجمالي / الصافي</div>
+              <div className="text-lg font-black text-emerald-700">
+                {ratios.profitability.grossMarginPct.toFixed(1)}% / {ratios.profitability.netMarginPct.toFixed(1)}%
+                {ratios.comparative && (
+                  <span className="text-xs text-slate-500 block">
+                    (مقارنة: {ratios.comparative.profitability.grossMarginPct.toFixed(1)}% / {ratios.comparative.profitability.netMarginPct.toFixed(1)}%)
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="p-4 rounded-xl border">
+              <div className="text-slate-500 font-bold">أيام التحصيل DSO / السداد DPO</div>
+              <div className="text-lg font-black">
+                {ratios.efficiency.arDaysDso.toFixed(0)} / {ratios.efficiency.apDaysDpo.toFixed(0)} يوم
+                {ratios.comparative && (
+                  <span className="text-xs text-slate-500 block">
+                    (مقارنة: {ratios.comparative.efficiency.arDaysDso.toFixed(0)} / {ratios.comparative.efficiency.apDaysDpo.toFixed(0)} يوم)
+                  </span>
+                )}
+              </div>
+            </div>
           </div>
         )}
 
@@ -1720,16 +2532,16 @@ export function FinancialReportsTab({
           <div className="space-y-4 text-xs" dir="rtl">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <div className="p-3.5 rounded-xl border">
-                <div className="text-slate-500 font-bold">إجمالي التكلفة التاريخية</div>
-                <div className="text-base font-black"><bdi dir="ltr">{fmtNum(fixedAssetsData?.totals.totalCost ?? 0)} YER</bdi></div>
+                <div className="text-slate-500 font-bold">إجمالي التكلفة التاريخية (النشطة)</div>
+                <div className="text-base font-black"><bdi dir="ltr">{fmtAmt(fixedAssetsData?.totals.totalCost ?? 0)} {displayCurrencyCode}</bdi></div>
               </div>
               <div className="p-3.5 rounded-xl border">
                 <div className="text-slate-500 font-bold">مجمع الإهلاك المتراكم (122101)</div>
-                <div className="text-base font-black text-amber-700"><bdi dir="ltr">{fmtNum(fixedAssetsData?.totals.totalAccumulated ?? 0)} YER</bdi></div>
+                <div className="text-base font-black text-amber-700"><bdi dir="ltr">{fmtAmt(fixedAssetsData?.totals.totalAccumulated ?? 0)} {displayCurrencyCode}</bdi></div>
               </div>
               <div className="p-3.5 rounded-xl border">
                 <div className="text-slate-500 font-bold">صافي القيمة الدفترية (NBV)</div>
-                <div className="text-base font-black text-emerald-700"><bdi dir="ltr">{fmtNum(fixedAssetsData?.totals.totalNetBookValue ?? 0)} YER</bdi></div>
+                <div className="text-base font-black text-emerald-700"><bdi dir="ltr">{fmtAmt(fixedAssetsData?.totals.totalNetBookValue ?? 0)} {displayCurrencyCode}</bdi></div>
               </div>
               <div className="p-3.5 rounded-xl border">
                 <div className="text-slate-500 font-bold">عدد الأصول النشطة</div>
@@ -1737,75 +2549,119 @@ export function FinancialReportsTab({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <form onSubmit={handleRegisterFixedAsset} className="p-4 rounded-2xl border space-y-2.5">
-                <h4 className="font-extrabold text-sm">إضافة أصل ثابت جديد (Register Asset)</h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <input id={`${formUid}-f14`} name="text_field_14" aria-label="اسم الأصل (مثال: رافعة مستودع)"
-                    type="text"
-                    value={newAssetNameAr}
-                    onChange={(e) => setNewAssetNameAr(e.target.value)}
-                    placeholder="اسم الأصل (مثال: رافعة مستودع)"
-                    className="rounded-xl border border-slate-300 bg-transparent px-3 py-2"
-                  />
-                  <select id={`${formUid}-f15`} name="select_field_15" aria-label="اختيار قيمة"
-                    value={newAssetCategory}
-                    onChange={(e) => setNewAssetCategory(e.target.value)}
-                    className="rounded-xl border border-slate-300 bg-transparent px-3 py-2"
-                  >
-                    <option value="EQUIPMENT">معدات وتجهيزات (121201)</option>
-                    <option value="FLEET_VEHICLE">سيارات ومركبات نقل (121301)</option>
-                    <option value="WAREHOUSE_BUILDING">مستودعات ومباني (121101)</option>
-                  </select>
-                  <input id={`${formUid}-f16`} name="number_field_16" aria-label="تكلفة الشراء (YER)"
-                    type="number"
-                    value={newAssetCost}
-                    onChange={(e) => setNewAssetCost(e.target.value)}
-                    placeholder="تكلفة الشراء (YER)"
-                    className="rounded-xl border border-slate-300 bg-transparent px-3 py-2 font-mono"
-                  />
-                  <input id={`${formUid}-f17`} name="number_field_17" aria-label="العمر الإنتاجي بالأشهر (60)"
-                    type="number"
-                    value={newAssetLifeMonths}
-                    onChange={(e) => setNewAssetLifeMonths(e.target.value)}
-                    placeholder="العمر الإنتاجي بالأشهر (60)"
-                    className="rounded-xl border border-slate-300 bg-transparent px-3 py-2 font-mono"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={assetBusy}
-                  className="px-4 py-2 rounded-xl accent-bg font-bold disabled:opacity-50"
-                >
-                  + إثبات الأصل الثابت بالقيد المحاسبي
-                </button>
-              </form>
-
-              <div className="p-4 rounded-2xl border space-y-2.5 flex flex-col justify-between">
-                <div>
-                  <h4 className="font-extrabold text-sm">ترحيل الإهلاك الشهري (Run Monthly Depreciation)</h4>
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    يتم احتساب الإهلاك الشهري بطريقة القسط الثابت مع ضمان عدم التكرار لنفس الفترة.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <input id={`${formUid}-f18`} name="month_field_18" aria-label="حقل إدخال"
-                    type="month"
-                    value={deprPeriodCode}
-                    onChange={(e) => setDeprPeriodCode(e.target.value)}
-                    className="rounded-xl border border-slate-300 bg-transparent px-3 py-2 font-mono"
-                  />
+            {assetsEditable && (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <form onSubmit={handleRegisterFixedAsset} className="p-4 rounded-2xl border space-y-2.5">
+                  <h4 className="font-extrabold text-sm">إضافة أصل ثابت جديد (Register Asset)</h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input id={`${formUid}-f14`} name="text_field_14" aria-label="اسم الأصل (مثال: رافعة مستودع)"
+                      type="text"
+                      value={newAssetNameAr}
+                      onChange={(e) => setNewAssetNameAr(e.target.value)}
+                      placeholder="اسم الأصل (مثال: رافعة مستودع)"
+                      className="rounded-xl border border-slate-300 bg-transparent px-3 py-2"
+                    />
+                    <select id={`${formUid}-f15`} name="select_field_15" aria-label="تصنيف الأصل"
+                      value={newAssetCategory}
+                      onChange={(e) => setNewAssetCategory(e.target.value)}
+                      className="rounded-xl border border-slate-300 bg-transparent px-3 py-2"
+                    >
+                      <option value="EQUIPMENT">معدات وتجهيزات (121201)</option>
+                      <option value="FLEET_VEHICLE">سيارات ومركبات نقل (121301)</option>
+                      <option value="WAREHOUSE_BUILDING">مستودعات ومباني (121101)</option>
+                    </select>
+                    <input id={`${formUid}-f16`} name="number_field_16" aria-label="تكلفة الشراء (YER)"
+                      type="number"
+                      value={newAssetCost}
+                      onChange={(e) => setNewAssetCost(e.target.value)}
+                      placeholder="تكلفة الشراء (YER)"
+                      className="rounded-xl border border-slate-300 bg-transparent px-3 py-2 font-mono"
+                    />
+                    <input id={`${formUid}-f17`} name="number_field_17" aria-label="العمر الإنتاجي بالأشهر (60)"
+                      type="number"
+                      value={newAssetLifeMonths}
+                      onChange={(e) => setNewAssetLifeMonths(e.target.value)}
+                      placeholder="العمر الإنتاجي بالأشهر (60)"
+                      className="rounded-xl border border-slate-300 bg-transparent px-3 py-2 font-mono"
+                    />
+                    <select
+                      id={`${formUid}-asset-funding`}
+                      name="asset_funding_source"
+                      aria-label="مصدر التمويل"
+                      value={newAssetFundingSource}
+                      onChange={(e) => setNewAssetFundingSource(e.target.value as "OPENING_CAPITAL" | "TREASURY" | "VENDOR_AP")}
+                      className="rounded-xl border border-slate-300 bg-transparent px-3 py-2"
+                    >
+                      <option value="OPENING_CAPITAL">رأس مال افتتاحي (311101)</option>
+                      <option value="TREASURY">صرف من خزينة / بنك</option>
+                      <option value="VENDOR_AP">شراء آجل من مورد (AP 2111xx)</option>
+                    </select>
+                    {newAssetFundingSource === "TREASURY" && (
+                      <select
+                        id={`${formUid}-asset-treasury`}
+                        name="asset_treasury_id"
+                        aria-label="اختر الخزينة"
+                        value={newAssetTreasuryId}
+                        onChange={(e) => setNewAssetTreasuryId(e.target.value)}
+                        className="rounded-xl border border-slate-300 bg-transparent px-3 py-2"
+                      >
+                        <option value="">الخزينة الافتراضية</option>
+                        {treasuryOptions.map((t) => (
+                          <option key={t.id} value={t.id}>{t.nameAr} ({t.currency || "YER"})</option>
+                        ))}
+                      </select>
+                    )}
+                    {newAssetFundingSource === "VENDOR_AP" && (
+                      <select
+                        id={`${formUid}-asset-vendor`}
+                        name="asset_vendor_id"
+                        aria-label="اختر المورد"
+                        value={newAssetVendorId}
+                        onChange={(e) => setNewAssetVendorId(e.target.value)}
+                        className="rounded-xl border border-slate-300 bg-transparent px-3 py-2"
+                      >
+                        <option value="">-- اختر المورد --</option>
+                        {stmtOptions.vendors.map((v) => (
+                          <option key={v.id} value={v.id}>{v.code} • {v.nameAr}</option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
                   <button
-                    type="button"
+                    type="submit"
                     disabled={assetBusy}
-                    onClick={handleRunDepreciation}
                     className="px-4 py-2 rounded-xl accent-bg font-bold disabled:opacity-50"
                   >
-                    ترحيل إهلاك الفترة ({deprPeriodCode})
+                    + إثبات الأصل الثابت بالقيد المحاسبي
                   </button>
+                </form>
+
+                <div className="p-4 rounded-2xl border space-y-2.5 flex flex-col justify-between">
+                  <div>
+                    <h4 className="font-extrabold text-sm">ترحيل الإهلاك الشهري (Run Monthly Depreciation)</h4>
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      يتم احتساب الإهلاك الشهري بطريقة القسط الثابت (مع التناسب التلقائي للشهر الأول) ومنع التكرار لنفس الفترة.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input id={`${formUid}-f18`} name="month_field_18" aria-label="حقل إدخال"
+                      type="month"
+                      value={deprPeriodCode}
+                      onChange={(e) => setDeprPeriodCode(e.target.value)}
+                      className="rounded-xl border border-slate-300 bg-transparent px-3 py-2 font-mono"
+                    />
+                    <button
+                      type="button"
+                      disabled={assetBusy}
+                      onClick={handleRunDepreciation}
+                      className="px-4 py-2 rounded-xl accent-bg font-bold disabled:opacity-50"
+                    >
+                      ترحيل إهلاك الفترة ({deprPeriodCode})
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
 
             <div className="overflow-x-auto rounded-xl border">
               <table className="w-full text-right text-xs">
@@ -1819,12 +2675,13 @@ export function FinancialReportsTab({
                     <th className="p-2.5">مجمع الإهلاك</th>
                     <th className="p-2.5">القيمة الدفترية</th>
                     <th className="p-2.5">الحالة</th>
+                    <th className="p-2.5 no-print">إجراءات</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y">
                   {(fixedAssetsData?.assets || []).length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="p-6 text-center text-slate-500">
+                      <td colSpan={9} className="p-6 text-center text-slate-500">
                         لا توجد أصول ثابتة مسجلة حالياً.
                       </td>
                     </tr>
@@ -1835,16 +2692,124 @@ export function FinancialReportsTab({
                         <td className="p-2.5 font-bold">{a.nameAr}</td>
                         <td className="p-2.5 font-mono text-[11px]">{a.category}</td>
                         <td className="p-2.5 font-mono">{formatIsoToDmy(a.acquisitionDate)}</td>
-                        <td className="p-2.5 font-mono"><bdi dir="ltr">{fmtNum(Number(a.acquisitionCost))}</bdi></td>
-                        <td className="p-2.5 font-mono text-amber-700"><bdi dir="ltr">{fmtNum(Number(a.accumulatedDepreciation))}</bdi></td>
-                        <td className="p-2.5 font-mono text-emerald-700 font-bold"><bdi dir="ltr">{fmtNum(Number(a.netBookValue))}</bdi></td>
+                        <td className="p-2.5 font-mono"><bdi dir="ltr">{fmtAmt(Number(a.acquisitionCost))}</bdi></td>
+                        <td className="p-2.5 font-mono text-amber-700"><bdi dir="ltr">{fmtAmt(Number(a.accumulatedDepreciation))}</bdi></td>
+                        <td className="p-2.5 font-mono text-emerald-700 font-bold"><bdi dir="ltr">{fmtAmt(Number(a.netBookValue))}</bdi></td>
                         <td className="p-2.5 font-mono font-bold">{a.status}</td>
+                        <td className="p-2.5 no-print">
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => void handleOpenAssetSchedule(a)}
+                              className="px-2 py-1 rounded-lg border border-sky-300 text-sky-700 font-bold hover:bg-sky-50"
+                            >
+                              جدول الإهلاك
+                            </button>
+                            {assetsEditable && a.status !== "DISPOSED" && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDisposalTarget(a);
+                                  setDisposalDate(new Date().toISOString().slice(0, 10));
+                                  setDisposalProceeds("0");
+                                }}
+                                className="px-2 py-1 rounded-lg border border-rose-300 text-rose-700 font-bold hover:bg-rose-50"
+                              >
+                                استبعاد / بيع
+                              </button>
+                            )}
+                          </div>
+                        </td>
                       </tr>
                     ))
                   )}
                 </tbody>
               </table>
             </div>
+
+            {schedulePreview && (
+              <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" dir="rtl">
+                <div className="card-surface bg-white dark:bg-slate-900 rounded-2xl max-w-2xl w-full max-h-[80vh] flex flex-col shadow-2xl border p-4 space-y-3">
+                  <div className="flex items-center justify-between border-b pb-2">
+                    <div className="font-extrabold text-sm">
+                      جدول الإهلاك المتوقع والمرحّل — {schedulePreview.assetCode} ({schedulePreview.assetNameAr})
+                    </div>
+                    <button type="button" onClick={() => setSchedulePreview(null)} className="p-1 rounded-lg hover:bg-slate-100">
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="overflow-y-auto flex-1">
+                    <table className="w-full text-right text-xs">
+                      <thead className="bg-slate-100 dark:bg-slate-800 font-extrabold">
+                        <tr>
+                          <th className="p-2">الفترة</th>
+                          <th className="p-2">قسط الإهلاك</th>
+                          <th className="p-2">المجمع التراكمي</th>
+                          <th className="p-2">القيمة الدفترية</th>
+                          <th className="p-2">الحالة</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y">
+                        {schedulePreview.schedule.map((row) => (
+                          <tr key={row.periodCode}>
+                            <td className="p-2 font-mono">{row.periodCode}</td>
+                            <td className="p-2 font-mono"><bdi dir="ltr">{fmtAmt(row.amount)}</bdi></td>
+                            <td className="p-2 font-mono text-amber-700"><bdi dir="ltr">{fmtAmt(row.accumulatedAfter)}</bdi></td>
+                            <td className="p-2 font-mono text-emerald-700"><bdi dir="ltr">{fmtAmt(row.netBookValueAfter)}</bdi></td>
+                            <td className="p-2 font-bold">{row.isPosted ? "✅ مرحّل" : "مجدول"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {disposalTarget && (
+              <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" dir="rtl">
+                <form onSubmit={handleDisposeAsset} className="card-surface bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full shadow-2xl border p-5 space-y-3">
+                  <div className="flex items-center justify-between border-b pb-2">
+                    <div className="font-extrabold text-sm">استبعاد / بيع أصل ثابت: {disposalTarget.assetCode}</div>
+                    <button type="button" onClick={() => setDisposalTarget(null)} className="p-1 rounded-lg hover:bg-slate-100">
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div>
+                    <label htmlFor={`${formUid}-disp-date`} className="block font-bold mb-1">تاريخ الاستبعاد</label>
+                    <input id={`${formUid}-disp-date`} name="disposal_date" aria-label="تاريخ الاستبعاد" type="date" value={disposalDate} onChange={(e) => setDisposalDate(e.target.value)} required className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2 font-mono" />
+                  </div>
+                  <div>
+                    <label htmlFor={`${formUid}-disp-proceeds`} className="block font-bold mb-1">متحصلات البيع (YER)</label>
+                    <input id={`${formUid}-disp-proceeds`} name="disposal_proceeds" aria-label="متحصلات البيع (YER)" type="number" min="0" step="any" value={disposalProceeds} onChange={(e) => setDisposalProceeds(e.target.value)} className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2 font-mono" />
+                  </div>
+                  <div>
+                    <label htmlFor={`${formUid}-disp-treasury`} className="block font-bold mb-1">الخزينة المستلمة (اتركه فارغاً للبيع الآجل على الذمم)</label>
+                    <select id={`${formUid}-disp-treasury`} name="disposal_treasury_id" aria-label="الخزينة المستلمة" value={disposalTreasuryId} onChange={(e) => setDisposalTreasuryId(e.target.value)} className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2">
+                      <option value="">بيع آجل على الذمم (AR 1121xx)</option>
+                      {treasuryOptions.map((t) => (
+                        <option key={t.id} value={t.id}>{t.nameAr} ({t.currency || "YER"})</option>
+                      ))}
+                    </select>
+                  </div>
+                  {!disposalTreasuryId && Number(disposalProceeds) > 0 && (
+                    <div>
+                      <label htmlFor={`${formUid}-disp-customer`} className="block font-bold mb-1">العميل المشتري (للبيع الآجل)</label>
+                      <select id={`${formUid}-disp-customer`} name="disposal_customer_id" aria-label="العميل المشتري" value={disposalCustomerId} onChange={(e) => setDisposalCustomerId(e.target.value)} className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2">
+                        <option value="">حساب مديني بيع أصول ثابتة الافتراضي</option>
+                        {stmtOptions.customers.map((c) => (
+                          <option key={c.id} value={c.id}>{c.code} • {c.nameAr}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button type="button" onClick={() => setDisposalTarget(null)} className="px-3 py-2 rounded-xl border font-bold">إلغاء</button>
+                    <button type="submit" disabled={assetBusy} className="px-4 py-2 rounded-xl bg-rose-600 text-white font-bold disabled:opacity-50">تأكيد الاستبعاد والترحيل</button>
+                  </div>
+                </form>
+              </div>
+            )}
           </div>
         )}
 
@@ -1859,13 +2824,15 @@ export function FinancialReportsTab({
                   {reconciliationData.isAllReconciled ? "✅ مطابقة بالكامل (Zero Variance)" : "⚠️ توجد فروقات مطابقة"}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={handleSyncTreasuryGl}
-                className="px-3.5 py-1.5 rounded-xl accent-bg font-bold"
-              >
-                مزامنة أرصدة الخزائن مع الأستاذ العام
-              </button>
+              {assetsEditable && (
+                <button
+                  type="button"
+                  onClick={handleSyncTreasuryGl}
+                  className="px-3.5 py-1.5 rounded-xl accent-bg font-bold"
+                >
+                  مزامنة أرصدة الخزائن مع الأستاذ العام
+                </button>
+              )}
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
               {[

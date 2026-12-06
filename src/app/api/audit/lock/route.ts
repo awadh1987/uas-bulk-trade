@@ -49,6 +49,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         periodId: targetPeriodId,
         status: rawStatus as AccountingPeriodStatus,
         actorUserId: actor.userId,
+        actorRole: actor.userRole,
         notes: body.notes !== undefined ? (body.notes ? String(body.notes) : null) : undefined,
       });
 
@@ -64,6 +65,20 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           : null;
       if (nextLockDate && !/^\d{4}-\d{2}-\d{2}$/.test(nextLockDate)) {
         return jsonError("صيغة تاريخ القفل المحاسبي غير صالحة (YYYY-MM-DD)", 400);
+      }
+
+      const closedFy = await prisma.fiscalYear.findFirst({
+        where: { status: "CLOSED" },
+        orderBy: { endDate: "desc" },
+        select: { code: true, endDate: true },
+      });
+      if (closedFy) {
+        const closedEndYmd = closedFy.endDate.toISOString().slice(0, 10);
+        if (!nextLockDate || nextLockDate < closedEndYmd) {
+          return forbiddenError(
+            `CLOSED_FISCAL_YEAR_LOCK_FORBIDDEN: لا يمكن إلغاء أو إرجاع تاريخ قفل الفترات لما قبل نهاية السنة المالية المقفلة (${closedFy.code}: ${closedEndYmd}).`
+          );
+        }
       }
 
       await prisma.$transaction(async (tx) => {
@@ -143,6 +158,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     }
     if (error instanceof Error && error.message === "ACCOUNTING_PERIOD_NOT_FOUND") {
       return jsonError("الفترة المحاسبية غير موجودة", 404);
+    }
+    if (
+      error instanceof Error &&
+      (error.message.includes("FORBIDDEN") || error.message.includes("REOPEN_REASON_REQUIRED"))
+    ) {
+      return jsonError(error.message, error.message.includes("FORBIDDEN") ? 403 : 400);
     }
     console.error("POST /api/audit/lock error:", error);
     return jsonError("تعذر تغيير حالة القفل المحاسبي", 500);

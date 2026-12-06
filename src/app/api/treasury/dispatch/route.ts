@@ -26,13 +26,16 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
       const result = await executeBankOrWalletPayout({
         treasuryAccountId: String(body.treasuryAccountId || ""),
-        sourceVoucherType: String(body.sourceVoucherType || "PAYMENT_VOUCHER") as any,
+        sourceVoucherType: String(body.sourceVoucherType || "PAYMENT_VOUCHER"),
         sourceVoucherId: String(body.sourceVoucherId || "MANUAL"),
         beneficiaryName: String(body.beneficiaryName || ""),
         beneficiaryAccountOrPhone: String(body.beneficiaryAccountOrPhone || ""),
         amount: Number(body.amount),
         currencyCode: String(body.currencyCode || "YER"),
-        exchangeRate: Number(body.exchangeRate) || 1,
+        exchangeRate:
+          body.exchangeRate !== undefined && body.exchangeRate !== null && body.exchangeRate !== ""
+            ? Number(body.exchangeRate)
+            : undefined,
         costCenterId: body.costCenterId ? String(body.costCenterId) : null,
         idempotencyKey,
         actor: {
@@ -43,12 +46,13 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       });
 
       return NextResponse.json(result, { status: 200 });
-    } catch (err: any) {
-      const msg = err?.message || "DISPATCH_FAILED";
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "DISPATCH_FAILED";
       const isDailyLimit = msg.includes("DAILY_LIMIT_EXCEEDED");
       const isInsufficient = msg.includes("INSUFFICIENT_TREASURY_BALANCE");
-      const isFiscalYear = msg.includes("FISCAL_YEAR_CLOSED");
-      const status = isDailyLimit || isInsufficient || isFiscalYear ? 422 : 400;
+      const isFiscalYear = msg.includes("FISCAL_YEAR_CLOSED") || msg.includes("PERIOD_LOCKED");
+      const isGatewayFailed = msg.includes("GATEWAY_DISPATCH_FAILED");
+      const status = isGatewayFailed ? 502 : isFiscalYear ? 423 : isDailyLimit || isInsufficient ? 422 : 400;
 
       return NextResponse.json(
         {
@@ -57,10 +61,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           messageAr: isDailyLimit
             ? "تجاوز مبلغ التحويل الحد اليومي المسموح به للخزينة"
             : isInsufficient
-            ? "رصيد الخزينة أو المحفظة غير كافٍ لإتمام التحويل والرسوم"
-            : isFiscalYear
-            ? "لا يمكن ترحيل قيود في سنة مالية مقفلة"
-            : msg,
+              ? "رصيد الخزينة أو المحفظة غير كافٍ لإتمام التحويل والرسوم"
+              : isFiscalYear
+                ? "لا يمكن ترحيل قيود في سنة مالية مقفلة"
+                : msg,
           messageEn: msg,
         },
         { status }

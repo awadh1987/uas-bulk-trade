@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
-import { DEFAULT_WAREHOUSES, slugifyLookupCode } from "@/lib/multiUnitInventoryEngine";
+import { slugifyLookupCode } from "@/lib/multiUnitInventoryEngine";
+import { ensureDefaultWarehousesSeeded } from "@/lib/inventory/defaultSeedHelpers";
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
 import { provisionEntityGen6AccountAndCostCenter } from "@/lib/accountingCoreEngine";
 import { withIdempotency } from "@/lib/idempotencyGuard";
@@ -12,18 +13,6 @@ import {
 } from "@/lib/masterLifecycle";
 
 export const dynamic = "force-dynamic";
-
-export async function ensureDefaultWarehousesSeeded() {
-  const count = await prisma.warehouse.count();
-  if (count > 0) return;
-  for (const w of DEFAULT_WAREHOUSES) {
-    await prisma.warehouse.upsert({
-      where: { code: w.code },
-      update: {},
-      create: w,
-    });
-  }
-}
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {

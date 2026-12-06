@@ -26,6 +26,14 @@ function getSessionSecret(): string {
   if (configured.trim().length >= 16) {
     return configured.trim();
   }
+  if (
+    process.env.NODE_ENV === "production" &&
+    process.env.NEXT_PHASE !== "phase-production-build"
+  ) {
+    throw new Error(
+      "SECURITY_CONFIG_ERROR: UAS_SESSION_SECRET must be configured (>= 16 chars) in production."
+    );
+  }
   return "uas-enterprise-hmac-session-secret-2026";
 }
 
@@ -193,4 +201,40 @@ export function clearSessionCookies(res: NextResponse): void {
       secure: process.env.NODE_ENV === "production",
     });
   }
+}
+
+export function signConfirmationCard<T extends Record<string, unknown>>(
+  card: T,
+  ctx: { tenantSlug: string; userId?: string | null }
+): T & { signature: string } {
+  const restObj = { ...card } as Record<string, unknown>;
+  delete restObj.signature;
+  const payload = JSON.stringify({
+    tenantSlug: String(ctx.tenantSlug || "default").trim().toLowerCase(),
+    userId: ctx.userId ?? null,
+    actionId: restObj.actionId ?? null,
+    operationType: restObj.operationType ?? null,
+    date: restObj.date ?? null,
+    totalDebit: restObj.totalDebit ?? null,
+    totalCredit: restObj.totalCredit ?? null,
+    lines: restObj.lines ?? null,
+    executionPayload: restObj.executionPayload ?? null,
+  });
+  const sig = crypto
+    .createHmac("sha256", getSessionSecret())
+    .update(`AI_CONFIRM_CARD_V1|${payload}`, "utf8")
+    .digest("base64url");
+  return { ...(restObj as T), signature: sig };
+}
+
+export function verifyConfirmationCard(
+  card: Record<string, unknown>,
+  ctx: { tenantSlug: string; userId?: string | null }
+): boolean {
+  const sig = typeof card.signature === "string" ? card.signature.trim() : "";
+  if (!sig) return false;
+  const expected = signConfirmationCard(card, ctx).signature;
+  const a = Buffer.from(sig, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }

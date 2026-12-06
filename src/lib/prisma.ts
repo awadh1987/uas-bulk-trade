@@ -1,6 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import { getTenantContext } from "./tenant/tenantContext";
 import { applyPgBouncerParams } from "./tenant/tenantDbManager";
+import { assertNotProdDatabaseInTest } from "./testDbGuard";
 
 const globalForPrisma = globalThis as unknown as {
   defaultPrisma: PrismaClient | undefined;
@@ -8,6 +9,7 @@ const globalForPrisma = globalThis as unknown as {
 
 function createCappedDefaultPrisma(): PrismaClient {
   const rawUrl = (process.env.DATABASE_URL || "").trim().replace(/^["']|["']$/g, "");
+  assertNotProdDatabaseInTest(rawUrl);
   const isPg =
     rawUrl.toLowerCase().startsWith("postgresql://") ||
     rawUrl.toLowerCase().startsWith("postgres://");

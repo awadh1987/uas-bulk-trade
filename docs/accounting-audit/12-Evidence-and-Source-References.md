@@ -1,81 +1,72 @@
-# 12 — Evidence and Source References
+# 12 — Evidence & Source References Index
 
-Complete catalog of verified source files, symbols, API endpoints, database models, UI screens, and test files examined during this independent read-only audit.
+**Audit Date:** 2026-12-06 | **Baseline:** Git `3210bc5` (`/var/www/trading-ye`)
 
----
-
-## 1. Core Documentation, Schema & Configuration
-
-- Audit Charter: [Comprehensive Accounting System Audit.md](file:///e:/2026/uas-accounting-system/docs/Comprehensive%20Accounting%20System%20Audit.md)
-- Architecture Notes: [UAS-ARCHITECTURE-AND-IMPROVEMENTS.md](file:///e:/2026/uas-accounting-system/docs/UAS-ARCHITECTURE-AND-IMPROVEMENTS.md)
-- Dependencies & Scripts: [package.json](file:///e:/2026/uas-accounting-system/package.json), [tsconfig.json](file:///e:/2026/uas-accounting-system/tsconfig.json)
-- Request Proxy / Subdomain Header Injection: [proxy.ts](file:///e:/2026/uas-accounting-system/src/proxy.ts)
-- Database Schema (**55 Models**): [schema.prisma](file:///e:/2026/uas-accounting-system/prisma/schema.prisma)
-- Database Migration (**55 Tables**, SQLite DDL): [migration.sql](file:///e:/2026/uas-accounting-system/prisma/migrations/20261117000000_init/migration.sql), [sqliteInitSql.ts](file:///e:/2026/uas-accounting-system/src/lib/sqliteInitSql.ts)
-- Database Seed & Baseline Init: [seed.ts](file:///e:/2026/uas-accounting-system/prisma/seed.ts), [sqliteBootstrap.ts](file:///e:/2026/uas-accounting-system/src/lib/sqliteBootstrap.ts), [serverBootstrap.ts](file:///e:/2026/uas-accounting-system/src/lib/serverBootstrap.ts)
-- Shared Types: [uas.ts](file:///e:/2026/uas-accounting-system/src/types/uas.ts)
+This index catalogs all primary source files, database objects, configuration files, and test suites directly inspected during the read-only audit.
 
 ---
 
-## 2. Core Accounting, Sub-Ledger, FX, Closing & ERP Libraries
+## 1. Environment, Infrastructure & Live PostgreSQL Observations (Read-Only)
 
-| File | Key Symbols Audited | Primary Audit Relevance |
-|---|---|---|
-| [ledgerService.ts](file:///e:/2026/uas-accounting-system/src/lib/accounting/ledgerService.ts) | `nextSequenceCode` (L198), `postJournalEntry` (L481), `reverseJournalEntry` (L675), `postVendorBill` (L739), `postVendorPayment` (L858), `postSalesInvoice` (L1011), `postCustomerReceipt` (L1118), `postOperatingExpenseJournalTx` (L1238), `postWorkerWageJournalTx` (L1314), `createHierarchicalAccount` (L1685), `getCoaTreeWithBalances` (L1824), `buildPostedLineWhere` (L1849), `generateFinancialReports` (L1879), `updateJournalEntry` (L2780), `updateOperatingExpenseAtomic` (L2933), `updateWorkerWageAtomic` (L3070) | Core GL posting/reversal double-inversion bug, mutable posted JEs, BS date filter, closed FY zeroing, Treasury drift on expenses/wages, hardcoded COA & race-prone sequencing. |
-| [coaCatalog.ts](file:///e:/2026/uas-accounting-system/src/lib/accounting/coaCatalog.ts) | `STANDARD_COA_NODES`, `mapExpenseCategoryToCoaCode`, `mapProjectIdToSalesRevenueCode` | Authoritative 6-Gen COA seed (`212101` Labor Payables, `114101` Vendor Advances). |
-| [accountingCoreEngine.ts](file:///e:/2026/uas-accounting-system/src/lib/accountingCoreEngine.ts) | `ensure6GenerationCoaHierarchy`, `provisionEntityGen6AccountAndCostCenter`, `assertPostableAccount`, `costCenterProfitAndLoss` (L461) | Gen-6 sub-ledger provisioning & Cost Center P&L (`YEAR_END_CLOSING` inclusion defect). |
-| [accountingSettings.ts](file:///e:/2026/uas-accounting-system/src/lib/accountingSettings.ts) | `ControlAccountsMap`, `DEFAULT_CONTROL_ACCOUNTS` (L47), `DEFAULT_DOCUMENT_SEQUENCES` (L66), `assertNotInLockedPeriod` (L161), `generateNextDocumentNumber` (L182) | Unwired control accounts & sequence maps; colliding `taxPayableAccount`/`taxReceivableAccount`; `periodLockDate` helper omitted in `ledgerService`. |
-| [formulas.ts](file:///e:/2026/uas-accounting-system/src/lib/formulas.ts) | `computeOperatingExpenseTotal`, `computeWorkerWageTotals`, `computeSaleTotals`, `computeRemainingStock`, `computeQrVerificationCode` | Pure JS binary float math & FNV-1a QR hash. |
-| [multiCurrencyEngine.ts](file:///e:/2026/uas-accounting-system/src/lib/multiCurrencyEngine.ts) | `DEFAULT_CURRENCIES`, `balanceDualCurrencyLines` (L102), `computeRealizedFxGainLoss` (L215), `computeUnrealizedFxRevaluation` (L266) | Valid FX calculators, **unwired** for realized FX & journal line rounding. |
-| [fiscalYearClosingEngine.ts](file:///e:/2026/uas-accounting-system/src/lib/fiscalYearClosingEngine.ts) | `assertDateNotInClosedFiscalYear` (L225), `runFiscalYearPrecheck` (L256), `executeFiscalYearCloseAndRollover` (L494) | P&L close (`YEAR_END_CLOSING`) & Gen-6/FX rollover (`OPENING`); `entryType` filter mismatch vs `ledgerService` reports. |
-| [multiUnitInventoryEngine.ts](file:///e:/2026/uas-accounting-system/src/lib/multiUnitInventoryEngine.ts) | `computeWeightedAverageCost` (L64), `checkNegativeStockPolicy` | WAC & negative stock rules; FIFO unimplemented; no GL posting. |
-| [bankWalletGateway.ts](file:///e:/2026/uas-accounting-system/src/lib/treasury/bankWalletGateway.ts) | `executeBankOrWalletPayout` (L132), `processInboundCollectionWebhook` (L471), `exportBulkBankTransferFile`, `autoReconcileStatementRows` | Direct `journalEntry.create` bypass, arbitrary `findFirst` beneficiary COA, unverified webhook signature & missing webhook GL entry. |
-| [approvalEngine.ts](file:///e:/2026/uas-accounting-system/src/lib/approvalEngine.ts) | `createApprovalRule`, `findMatchingApprovalRule`, `submitApprovalRequest`, `decideApprovalRequest` | State machine & self-approval protection bypassed by core REST APIs. |
-| [workspaceDraftsEngine.ts](file:///e:/2026/uas-accounting-system/src/lib/workspaceDraftsEngine.ts) | `createWorkspaceDraft`, `promoteWorkspaceDraft` (L254) | Only applies `PENDING_APPROVAL` to `JOURNAL_VOUCHER` without creating `ApprovalRequest`. |
+| Source / Command | Key Verified Facts |
+|---|---|
+| `git -C /var/www/trading-ye log -n 10 --oneline` | `HEAD` is `3210bc5` (`feat(trading): consolidate commercial sector defaults and remove harvest mode`). |
+| `/var/www/trading-ye/.env.production` (Boolean key presence only) | `SESSION_SECRET=SET`, `JWT_SECRET=SET`, `DATABASE_URL=SET`; **`UAS_SESSION_SECRET=UNSET`**, **`UAS_VENDOR_ADMIN_TOKEN=UNSET`**, **`UAS_CLIENT_PORTAL_SECRET=UNSET`**, **`UAS_WEBHOOK_SECRET=UNSET`**, **`TRADING_YE_GATE_TOKEN=UNSET`**, **`TRADING_YE_GATE_URL=UNSET`**. |
+| `systemctl is-active ...` & `ss -tlnp` | `trading-ye.service` (`127.0.0.1:3010`), `uas-qat.service`, `eventledger-api.service`, `eventledger-web.service`, `eventledger-worker.service` all `active`. `python3` actively listening on `127.0.0.1:8765`. |
+| `/etc/nginx/sites-enabled/*trading-ye*` | Proxies `trading-ye.online`, `*.trading-ye.online`, and `adminportal.trading-ye.online` `location /` -> `127.0.0.1:3010`; no block on `/api/internal/*` or `/api/voice-gate`. |
+| `/var/www/trading-ye/tenants_registry.json` | Lists `default` and `alnsyry` (`trading_ye_alnsyry`); omits `kamel` present in `public.tenants`. |
+| PostgreSQL `trading_ye_prod` (`SET default_transaction_read_only = on`) | 6 schemas (`public`, `tenant_alpha_1796424408853`, `tenant_beta_1796424408853`, `tenant_gamma_1796424408853`, `tenant_kamel`, `tenant_sync_gov_test_520652`). `_prisma_migrations` does not exist. 204 numeric columns are `numeric(65,30)`. `0` `CHECK` constraints, `0` triggers. `JournalEntry`: 14 rows (`JV-2026-00015` `POSTED` Debit `700.00` Credit `0.00`; `JV-2026-00003`/`JV-2026-00007` `VOIDED` unbalanced). `AccountingPeriod`: 12 rows (`fiscalYearId = NULL`). `Currency`: 0, `ExchangeRate`: 0, `CurrencyRate`: 3 (`YER=1`, `SAR=425`, `USD=1620`). `24` harvest-named accounts. |
+| PostgreSQL `trading_ye_alnsyry` (`SET default_transaction_read_only = on`) | 86 tables; `_prisma_migrations` does not exist; 204 `numeric(65,30)` cols; `0` CHECK/triggers; `FiscalYear=0`, `AccountingPeriod=0`, `Currency=0`, `ExchangeRate=0`, `JournalEntry=0`, `ClientGoodsRequest=5`, `5` harvest-named accounts. |
+| PostgreSQL `\l` | ~48 leftover test databases owned by `trading_ye_user` (`trading_ye_p1_*`..`p6_*`, `phase0_*`, `phase2_3_*`, etc.). |
 
 ---
 
-## 3. Security, Multi-Tenancy, Sync, Offline, AI, Export & Governance Libraries
+## 2. Schema & Migration Sources (`prisma/`)
 
-- Multi-Tenancy & Prisma Routing: [prisma.ts](file:///e:/2026/uas-accounting-system/src/lib/prisma.ts), [tenantContext.ts](file:///e:/2026/uas-accounting-system/src/lib/tenant/tenantContext.ts), [tenantRegistry.ts](file:///e:/2026/uas-accounting-system/src/lib/tenant/tenantRegistry.ts), [tenantDbManager.ts](file:///e:/2026/uas-accounting-system/src/lib/tenant/tenantDbManager.ts)
-- RBAC & API Auth Helpers: [permissions.ts](file:///e:/2026/uas-accounting-system/src/lib/permissions.ts), [apiHelpers.ts](file:///e:/2026/uas-accounting-system/src/lib/apiHelpers.ts), [guard.ts](file:///e:/2026/uas-accounting-system/src/lib/licensing/guard.ts)
-- Idempotency & Entity Lifecycle: [idempotencyGuard.ts](file:///e:/2026/uas-accounting-system/src/lib/idempotencyGuard.ts), [masterLifecycle.ts](file:///e:/2026/uas-accounting-system/src/lib/masterLifecycle.ts), [userLifecycle.ts](file:///e:/2026/uas-accounting-system/src/lib/userLifecycle.ts)
-- Scoped Reset & Backup/Restore: [scopedResetEngine.ts](file:///e:/2026/uas-accounting-system/src/lib/scopedResetEngine.ts), [backupService.ts](file:///e:/2026/uas-accounting-system/src/lib/backupService.ts)
-- Client API, Offline Sync & Android Local Adapter: [apiClient.ts](file:///e:/2026/uas-accounting-system/src/lib/apiClient.ts), [offlineDb.ts](file:///e:/2026/uas-accounting-system/src/lib/offlineDb.ts), [offlineAndroidStore.ts](file:///e:/2026/uas-accounting-system/src/lib/offlineAndroidStore.ts), [syncEngine.ts](file:///e:/2026/uas-accounting-system/src/lib/sync/syncEngine.ts)
-- AI Copilot & Extraction: [agentServerExecutor.ts](file:///e:/2026/uas-accounting-system/src/lib/ai/agentServerExecutor.ts), [documentExtractionEngine.ts](file:///e:/2026/uas-accounting-system/src/lib/ai/documentExtractionEngine.ts), [uasAgentTools.ts](file:///e:/2026/uas-accounting-system/src/lib/ai/uasAgentTools.ts), [offlineAgentEngine.ts](file:///e:/2026/uas-accounting-system/src/lib/ai/offlineAgentEngine.ts)
-- Export & Print Engines: [excelExport.ts](file:///e:/2026/uas-accounting-system/src/lib/excelExport.ts), [uasDocumentPrinter.ts](file:///e:/2026/uas-accounting-system/src/lib/print/uasDocumentPrinter.ts)
+| File | Verified References |
+|---|---|
+| `prisma/schema.prisma` | 2,420 lines, `postgresql`, 0 `Float` fields, all monetary/qty fields `Decimal`; `JournalEntry` (`L57-86`), `JournalEntryLine` (`L88-119`, 0 indexes), `EnterpriseProfile` (`L135-184`), `SystemSettings` (`L186-211`), `CurrencyRate`/`Currency`/`ExchangeRate` (`L213-247`), `PurchaseOrder`/`GoodsReceipt`/`VendorBill`/`PaymentVoucher` (`L411-610`), `Customer`/`SalesInvoice`/`ReceiptVoucher` (`L616-761`), `InventoryLot` (`L767-794`), `TreasuryAccount`/`TreasuryTransaction` (`L816-857, 1123-1138`), `AuditLog`/`ImmutableAuditLog` (`L1029-1052`, 0 indexes), `InventoryItem`/`StockBalance`/`StockMovement` (`L1188-1337`), `CostCenter`/`FiscalYear`/`AccountingPeriod`/`TaxCode`/`TaxRate` (`L1471-1574`), `FixedAsset`/`FixedAssetDepreciation` (`L2367-2420`). `onDelete: Cascade` on `L91, 468, 771, 799, 862, 906, 909, 939, 947, 1285, 1287, 1306, 1865, 2324, 2407`. |
+| `prisma/migrations/*/migration.sql` | 6 migrations (`00000000000000_baseline_postgresql` through `20261203170000_license_seat_device_requests`); 41 columns across 7 tables missing from migrations (`GoodsReceipt`, `InventoryLot`, `InventoryItem`, `StockBalance`, `StockMovement`, `ClientGoodsRequestLine`, `PortalCatalogBoardItem`). |
+| `prisma/seed.ts` | Default `EnterpriseProfile`, COA seeding (`L64-85`). |
 
 ---
 
-## 4. Audited API Endpoints (**90** Routes Under `src/app/api/`)
+## 3. Core Backend Libraries (`src/lib/`)
 
-- **Accounting (13 routes — 0 with `withTenantRoute`)**:
-  `coa`, `cost-centers`, `currencies`, `exchange-rates`, `fx-revaluation`, `fiscal-years`, `fiscal-years/[id]/precheck`, `fiscal-years/[id]/close-and-rollover`, `journal`, `reports/trial-balance`, `reports/income-statement`, `reports/balance-sheet`, `reports/cost-centers`
-- **Procurement & AP (4 routes — 0 with `withTenantRoute`)**:
-  `vendors`, `pos`, `bills`, `payments`
-- **Sales, AR & Installments (6 routes — 0 with `withTenantRoute`)**:
-  `sales`, `sales/[id]`, `sales/customers`, `sales/invoices`, `sales/receipts`, `installments`
-- **Expenses & Workers (4 routes — 0 with `withTenantRoute`)**:
-  `expenses`, `expenses/[id]`, `workers`, `workers/[id]`
-- **Inventory & Projects (10 routes — 0 with `withTenantRoute`)**:
-  `inventory`, `inventory/uom`, `inventory/categories`, `inventory/warehouses`, `inventory/items`, `inventory/movements`, `projects`, `projects/sub-projects`, `projects/acquisitions`, `projects/harvests`
-- **Treasury & Bank Gateway (7 routes — 0 with `withTenantRoute`)**:
-  `treasury`, `treasury/transfer`, `treasury/reconcile`, `treasury/reconcile-import`, `treasury/dispatch`, `treasury/batch-export`, `treasury/webhook/[provider]`
-- **Audit, Approvals & Drafts (9 routes — 0 with `withTenantRoute`)**:
-  `audit/adjustments`, `audit/lock`, `audit/log`, `approvals`, `approvals/rules`, `approvals/[id]/decide`, `drafts`, `drafts/[id]`, `drafts/[id]/promote`
-- **Auth, Users, System, Tenant, Sync, Devices, Notifications, AI, Support, Licensing (37 routes — 23 with `withTenantRoute`)**:
-  `auth/login` (`T`), `auth/logout`, `auth/recover-admin`, `bootstrap` (`T`), `users` (`T`), `users/[id]` (`T`), `users/[id]/reset-password` (`T`), `users/me/profile`, `users/me/password`, `system/settings` (`T`), `system/branding` (`T`), `system/backup` (`T`), `system/backups` (`T`), `system/restore` (`T`), `system/runtime` (`T`), `system/lifecycle`, `system/reset`, `tenant/config` (`T`), `tenants/provision`, `sync/push` (`T`), `sync/pull` (`T`), `sync/conflicts` (`T`), `devices` (`T`), `devices/[deviceId]` (`T`), `notifications` (`T`), `notifications/[id]/read` (`T`), `ai/agent`, `ai/extract-document` (`T`), `ai/extract-document/post` (`T`), `support/chat`, `public/tenant` (`T`), `public/verify` (`T`), `licensing/activate`, `licensing/status`, `licensing/seats`, `licensing/seats/release`, `licensing/verify-key`
-
----
-
-## 5. Audited Frontend UI Components (`src/components/`)
-
-- Shell & Auth: [UasAppShell.tsx](file:///e:/2026/uas-accounting-system/src/components/UasAppShell.tsx), [LoginView.tsx](file:///e:/2026/uas-accounting-system/src/components/LoginView.tsx), [SystemTab.tsx](file:///e:/2026/uas-accounting-system/src/components/tabs/SystemTab.tsx)
-- Accounting & Reports UI: [GeneralLedgerTab.tsx](file:///e:/2026/uas-accounting-system/src/components/GeneralLedgerTab.tsx), [CoaTreeTab.tsx](file:///e:/2026/uas-accounting-system/src/components/CoaTreeTab.tsx), [FinancialReportsTab.tsx](file:///e:/2026/uas-accounting-system/src/components/FinancialReportsTab.tsx), [AccountingSettingsPanel.tsx](file:///e:/2026/uas-accounting-system/src/components/AccountingSettingsPanel.tsx), [MultiCurrencyFxPanel.tsx](file:///e:/2026/uas-accounting-system/src/components/MultiCurrencyFxPanel.tsx), [FiscalYearClosingModal.tsx](file:///e:/2026/uas-accounting-system/src/components/FiscalYearClosingModal.tsx), [AuditTab.tsx](file:///e:/2026/uas-accounting-system/src/components/tabs/AuditTab.tsx)
-- Operations & Sub-Ledgers UI: [ProcurementTab.tsx](file:///e:/2026/uas-accounting-system/src/components/ProcurementTab.tsx), [SalesTab.tsx](file:///e:/2026/uas-accounting-system/src/components/tabs/SalesTab.tsx), [CustomersTab.tsx](file:///e:/2026/uas-accounting-system/src/components/tabs/CustomersTab.tsx), [TreasuryTab.tsx](file:///e:/2026/uas-accounting-system/src/components/tabs/TreasuryTab.tsx) (`L432` calls nonexistent `/api/records/lifecycle`), [BankPayoutModal.tsx](file:///e:/2026/uas-accounting-system/src/components/BankPayoutModal.tsx), [ExpensesTab.tsx](file:///e:/2026/uas-accounting-system/src/components/tabs/ExpensesTab.tsx), [WorkersTab.tsx](file:///e:/2026/uas-accounting-system/src/components/tabs/WorkersTab.tsx), [InventoryTab.tsx](file:///e:/2026/uas-accounting-system/src/components/tabs/InventoryTab.tsx), [MultiUnitInventoryPanel.tsx](file:///e:/2026/uas-accounting-system/src/components/MultiUnitInventoryPanel.tsx), [ProjectsManagerTab.tsx](file:///e:/2026/uas-accounting-system/src/components/ProjectsManagerTab.tsx), [ProjectsTab.tsx](file:///e:/2026/uas-accounting-system/src/components/tabs/ProjectsTab.tsx), [DashboardTab.tsx](file:///e:/2026/uas-accounting-system/src/components/tabs/DashboardTab.tsx), [ApprovalsCenter.tsx](file:///e:/2026/uas-accounting-system/src/components/ApprovalsCenter.tsx), [ApprovalRulesMatrixPanel.tsx](file:///e:/2026/uas-accounting-system/src/components/ApprovalRulesMatrixPanel.tsx), [UasAiCopilot.tsx](file:///e:/2026/uas-accounting-system/src/components/UasAiCopilot.tsx)
+| File | Verified Functions & Line References |
+|---|---|
+| `src/lib/accounting/ledgerService.ts` | `getExchangeRateToYER` (`L262-270`), `nextSequenceCode` (`L357-402`), `resolvePostingAccount` (`L415-430`), `postJournalEntry` (`L653-965`), `documentDelegatedSources` (`L873-891`), `reverseJournalEntry` (`L971-1061`), `postVendorBill` (`L1068-1545`), `postVendorPayment` (`L1551-1865`), `postSalesInvoice` (`L1872-2350`), `postCustomerReceipt` (`L2356-2640`), `postOperatingExpenseJournalTx` (`L2645-2805`), `postWorkerWageJournalTx` (`L2810-2960`), `buildHierarchicalCoaTree` (`L3095-3113`), `createHierarchicalAccount` (`L3275-3289`), `getCoaTreeWithBalances` (`L3370-3393`), `generateFinancialReports` (`L3407-3685`), `createTreasuryAccount` (`L3751-3910`), `syncTreasuryBalancesFromGlTx` (`L4022-4065`), `transferBetweenTreasuries` (`L4114-4204`), `getTreasuryLedgerAndReconcile` (`L4232-4357`), `updateJournalEntry` (`L4515-4665`), `updateSaleTransactionAtomic` (`L5021-5227`). |
+| `src/lib/accounting/coaCatalog.ts` | 6-generation COA catalog (`L1-223`, `121300` Vehicles `L94`, contra `122101` `L98`, `411401` `L155`). |
+| `src/lib/accountingCoreEngine.ts` | `SUB_LEDGER_CONTROL_SPECS` (`L103-108` `121300` collision), `assertPostableAccount` (`L372-387`), `costCenterProfitAndLoss` (`L475-538`). |
+| `src/lib/accountingSettings.ts` | `DEFAULT_CONTROL_ACCOUNTS` (`L114-143`), `parseAccountingSettings` (`L175-263`). |
+| `src/lib/accounting/periodEngine.ts` | `assertDateInOpenAccountingPeriod` (`L105`), `assertCommercialPostingDateOpenTx` (`L126-160`), `runPeriodCloseChecklist` (`L162-256`), `updateAccountingPeriodStatus` (`L258-295`). |
+| `src/lib/fiscalYearClosingEngine.ts` | `createFiscalYear` (`L178-206`), `runFiscalYearPrecheck` (`L256-487`), `executeFiscalYearCloseAndRollover` (`L497-931`, `OPN` `L853-875`, RE plug `L830-850`, FX sign `L799`). |
+| `src/lib/multiCurrencyEngine.ts` | `DEFAULT_CURRENCIES` (`L15-66`), `balanceDualCurrencyLines` (`L126-198`), `computeRealizedFxGainLoss` (`L215-241`), `computeUnrealizedFxRevaluation` (`L266-379`). |
+| `src/lib/accounting/fixedAssetEngine.ts` | `registerFixedAsset` (`L114-287`), `runMonthlyDepreciation` (`L302-454`), `disposeFixedAsset` (`L456-620`). |
+| `src/lib/accounting/taxEngine.ts` | Default tax codes (`L19-55`), `resolveTaxCodeTx` (`L91-120`), `computeDocumentTaxTx` (`L135-185`), `generateTaxSummaryReport` (`L187-338`). |
+| `src/lib/accounting/statutoryReportsEngine.ts` | `generateCashFlowStatement` (`L26-216`), `generateStatementOfChangesInEquity` (`L221-276`), `generateAgingReport` (`L281-506`), `generatePartyStatement` (`L511-665`), `generateFinancialRatios` (`L662-720`), `drilldown` (`L725-825, 1038-1254`), `generateStatutoryDisclosureNotes` (`L838-1033`). |
+| `src/lib/accounting/reconciliationEngine.ts` | `runSubLedgerReconciliation` (`L31-252`, `tolerance=1` `L197`, `Math.max` `L180`). |
+| `src/lib/decimalMath.ts` | `BigInt` 10^8 scale, `scaledIntToNumber` (`L69`). |
+| `src/lib/excelExport.ts` | `exportFinancialStatementsToExcel` (`L432-493`). |
+| `src/lib/treasury/bankWalletGateway.ts` | `executeBankOrWalletPayout` (`L184-530`, `fetch` in tx `L312-327`, fake hash `L516`), webhook (`L537-736`, fallback secret `L552-555`), `autoReconcileStatementRows` (`L849-942`). |
+| `src/lib/ops/core2OpsService.ts` | Inbound GRN (`L1374-1520`), Outbound Dispatch (`L2256-2462`, WAC `L2380`, replacement skip `L2415`), Returns (`L2761-3150`). |
+| `src/lib/multiUnitInventoryEngine.ts` & `src/lib/inventoryGlBridge.ts` & `src/lib/catalog/catalogImportEngine.ts` | Negative WAC `Math.max(0, prevQtyBase)` (`multiUnitInventoryEngine.ts:85`); stock layer GL bridge; unposted bulk import (`catalogImportEngine.ts:904-951`). |
+| `src/lib/clientPortal/portalService.ts` & `paymentGateService.ts` | Post-handover `AMEND` (`portalService.ts:2576-2880`), `HANDOVER` (`L3349-3425`), payment gate (`paymentGateService.ts:885-1130`), `clientAuth.ts:126-138`. |
+| `src/lib/authSession.ts`, `permissions.ts`, `approvalEngine.ts`, `apiHelpers.ts`, `idempotencyGuard.ts` | Session fallback (`authSession.ts:21-30`), RBAC matrix (`permissions.ts:249-308, 706-726`), `decideApprovalRequest` (`approvalEngine.ts:487-803`), `resolveVerifiedActor` (`apiHelpers.ts:176-264`), `inFlightMap` (`idempotencyGuard.ts:14-243`). |
+| `src/lib/tenant/tenantDbManager.ts`, `tenantContext.ts`, `src/proxy.ts`, `src/lib/prisma.ts` | `AsyncLocalStorage` proxy (`prisma.ts:30-40`), `POOLED_RLS` (`tenantDbManager.ts:316-374`), runtime column patch (`L938-995, 1255-1258`), header precedence (`tenantContext.ts:76-134`, `proxy.ts:145-167`). |
+| `src/lib/serverBootstrap.ts`, `backupService.ts`, `scopedResetEngine.ts`, `sync/syncEngine.ts`, `ai/agentServerExecutor.ts`, `billing/subscriptionService.ts` | `generateAuditHash` (`serverBootstrap.ts:127-137`), restore audit wipe (`backupService.ts:136-137, 1737-1789`), reset (`scopedResetEngine.ts:84,248,546-604`), unposted sync (`syncEngine.ts:643-727`), AI agent (`agentServerExecutor.ts:315-343, 1080-1349`), SaaS `orders.json` (`subscriptionService.ts`). |
 
 ---
 
-## 6. Inspected Test Suite (`tests/*.test.ts` — **33** Files)
+## 4. API Routes (`src/app/api/`)
 
-All 33 test files were cataloged via read-only static inspection ([ledger.test.ts](file:///e:/2026/uas-accounting-system/tests/ledger.test.ts), [accountingCore6GenAndCostCenter.test.ts](file:///e:/2026/uas-accounting-system/tests/accountingCore6GenAndCostCenter.test.ts), [multiCurrencyAndFx.test.ts](file:///e:/2026/uas-accounting-system/tests/multiCurrencyAndFx.test.ts), [fiscalYearClosingAndRollover.test.ts](file:///e:/2026/uas-accounting-system/tests/fiscalYearClosingAndRollover.test.ts), [approvalAndAmendmentEngine.test.ts](file:///e:/2026/uas-accounting-system/tests/approvalAndAmendmentEngine.test.ts), [multiUnitInventory.test.ts](file:///e:/2026/uas-accounting-system/tests/multiUnitInventory.test.ts), [bankWalletGateway.test.ts](file:///e:/2026/uas-accounting-system/tests/bankWalletGateway.test.ts), [idempotencyAndLifecycleInvariants.test.ts](file:///e:/2026/uas-accounting-system/tests/idempotencyAndLifecycleInvariants.test.ts), [multiTenantIsolationAndSync.test.ts](file:///e:/2026/uas-accounting-system/tests/multiTenantIsolationAndSync.test.ts), [phase3ScopedResetAndFactoryFormat.test.ts](file:///e:/2026/uas-accounting-system/tests/phase3ScopedResetAndFactoryFormat.test.ts), [phase4Mission3ControlsAndRbac.test.ts](file:///e:/2026/uas-accounting-system/tests/phase4Mission3ControlsAndRbac.test.ts), [recoveryAndBackup.test.ts](file:///e:/2026/uas-accounting-system/tests/recoveryAndBackup.test.ts), [sqliteBootstrap.test.ts](file:///e:/2026/uas-accounting-system/tests/sqliteBootstrap.test.ts), [formulas.test.ts](file:///e:/2026/uas-accounting-system/tests/formulas.test.ts), [licensingV2.test.ts](file:///e:/2026/uas-accounting-system/tests/licensingV2.test.ts), plus remaining 18 domain/UI/sync/licensing/AI test files).
+- **Accounting & Reports:** `/api/accounting/coa`, `cost-centers`, `currencies`, `exchange-rates`, `fiscal-years/*`, `fixed-assets`, `fx-revaluation`, `journal`, `periods`, `reconciliation`, `taxes`, and all 12 `/api/accounting/reports/*` routes.
+- **Subledgers & Operations:** `/api/sales`, `/api/sales/[id]`, `invoices`, `receipts`, `customers`, `/api/installments`, `/api/procurement/{vendors,pos,bills,payments}`, `/api/treasury/*`, `/api/inventory/*`, `/api/ops/*`, `/api/commercial/ops`, `/api/expenses/*`, `/api/workers/*`, `/api/projects/*`, `/api/portal/*`, `/api/portal-admin/*`.
+- **Governance, Sync, AI & Voice:** `/api/approvals/*`, `/api/audit/*`, `/api/auth/*`, `/api/bootstrap`, `/api/users/*`, `/api/system/{settings,reset,restore}`, `/api/sync/*`, `/api/ai/{agent,extract-document/post}`, `/api/support/chat`, `/api/public/verify`, `/api/voice-gate`, `/api/internal/voice-gate/execute`.
+
+---
+
+## 5. UI Components (`src/components/`) & Test Suite (`tests/`)
+
+- **UI Audited:** `CoaTreeTab.tsx`, `GeneralLedgerTab.tsx`, `FinancialReportsTab.tsx`, `FiscalYearClosingModal.tsx`, `MultiCurrencyFxPanel.tsx`, `AccountingSettingsPanel.tsx`, `ProcurementTab.tsx`, `ApprovalsCenter.tsx`, `ApprovalRulesMatrixPanel.tsx`, `VoucherModal.tsx`, `UasAppShell.tsx`, `CommercialCore2OpsPanel.tsx`, `ProjectsManagerTab.tsx`, and `tabs/{SalesTab,TreasuryTab,ExpensesTab,InventoryTab,CustomersTab,AuditTab,DashboardTab,WorkersTab,ProjectsTab}.tsx`.
+- **Tests Audited:** All **84** `tests/*.test.ts` files (inventory & categorization in Report 10), including live-DB mutator `tests/accountingCore6GenAndCostCenter.test.ts` (`L45-71, 244-255`).

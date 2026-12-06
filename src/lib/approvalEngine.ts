@@ -12,6 +12,8 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { createWorkspaceDraft } from "@/lib/workspaceDraftsEngine";
 import { emitNotification } from "@/lib/notifications/notificationService";
+import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
+import { dAdd, dDiv, dMul, dSub, toDecimalNumber } from "@/lib/decimalMath";
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -518,6 +520,13 @@ export async function decideApprovalRequest(
           `APPROVAL_ROLE_REQUIRED: يتطلب هذا الاعتماد صلاحية (${req.rule.requiredRole}) أو مدير النظام.`
         );
       }
+    } else if (!req.rule) {
+      const reviewerRole = input.reviewer.userRole.toUpperCase();
+      if (reviewerRole !== "SUPER_ADMIN" && reviewerRole !== "CHIEF_ACCOUNTANT") {
+        throw new Error(
+          "APPROVAL_ROLE_REQUIRED: الاعتماد بدون قاعدة محددة يتطلب صلاحية رئيس الحسابات أو مدير النظام."
+        );
+      }
     }
 
     const beforeSnapshot = req.beforeSnapshotJson ? safeJsonParse(req.beforeSnapshotJson) : null;
@@ -546,6 +555,41 @@ export async function decideApprovalRequest(
           patchFields,
         });
       } else {
+        // Enforce period & fiscal year lock at approval-posting time
+        let postingDateToVerify: Date | null = null;
+        if (req.targetType === "JournalEntry") {
+          const je = await tx.journalEntry.findUnique({ where: { id: req.targetId }, select: { date: true, entryType: true } });
+          if (je && je.entryType !== "YEAR_END_CLOSING" && je.entryType !== "OPENING") {
+            postingDateToVerify = je.date;
+          }
+        } else if (req.targetType === "VendorBill") {
+          const b = await tx.vendorBill.findUnique({ where: { id: req.targetId }, select: { date: true } });
+          if (b) postingDateToVerify = b.date;
+        } else if (req.targetType === "SalesInvoice") {
+          const inv = await tx.salesInvoice.findUnique({ where: { id: req.targetId }, select: { date: true } });
+          if (inv) postingDateToVerify = inv.date;
+        } else if (req.targetType === "PaymentVoucher") {
+          const pv = await tx.paymentVoucher.findUnique({ where: { id: req.targetId }, select: { date: true } });
+          if (pv) postingDateToVerify = pv.date;
+        } else if (req.targetType === "ReceiptVoucher") {
+          const rv = await tx.receiptVoucher.findUnique({ where: { id: req.targetId }, select: { date: true } });
+          if (rv) postingDateToVerify = rv.date;
+        } else if (req.targetType === "OperatingExpense") {
+          const exp = await tx.operatingExpense.findUnique({ where: { id: req.targetId }, select: { expenseDate: true } });
+          if (exp?.expenseDate) postingDateToVerify = new Date(`${exp.expenseDate.slice(0, 10)}T12:00:00Z`);
+        } else if (req.targetType === "WorkerWageEntry") {
+          const w = await tx.workerWageEntry.findUnique({ where: { id: req.targetId }, select: { workDate: true } });
+          if (w?.workDate) postingDateToVerify = new Date(`${w.workDate.slice(0, 10)}T12:00:00Z`);
+        }
+        if (postingDateToVerify && !Number.isNaN(postingDateToVerify.getTime())) {
+          const canOverrideSoft =
+            input.reviewer.userRole.toUpperCase() === "CHIEF_ACCOUNTANT" ||
+            input.reviewer.userRole.toUpperCase() === "SUPER_ADMIN";
+          await assertCommercialPostingDateOpenTx(tx, postingDateToVerify, {
+            allowSoftCloseOverride: canOverrideSoft,
+          });
+        }
+
         // Approve creation / GL posting -> transition from PENDING_APPROVAL to POSTED
         await setTargetDocumentStatus(tx, req.targetType, req.targetId, "POSTED", {
           status:
@@ -588,6 +632,231 @@ export async function decideApprovalRequest(
             where: { sourceId: req.targetId, status: "PENDING_APPROVAL" },
             data: { status: "POSTED", documentStatus: "POSTED" },
           });
+        }
+
+        // Deferred VendorBill stock layer, PO status, and credit-note allocation on approval
+        if (req.targetType === "VendorBill") {
+          const bill = await tx.vendorBill.findUnique({
+            where: { id: req.targetId },
+            include: { items: true },
+          });
+          if (bill) {
+            const isCreditNote = bill.billType === "CREDIT_NOTE";
+            const hasPostedGrn = bill.purchaseOrderId
+              ? Boolean(
+                  await tx.goodsReceipt.findFirst({
+                    where: { purchaseOrderId: bill.purchaseOrderId, journalEntryId: { not: null } },
+                    select: { id: true },
+                  })
+                )
+              : false;
+            if (bill.isInventory && !hasPostedGrn && !isCreditNote && bill.items.length > 0) {
+              const { recordStockLayerInTx } = await import("@/lib/inventoryGlBridge");
+              const { convertToBaseQty } = await import("@/lib/multiUnitInventoryEngine");
+              const defaultWh = await tx.warehouse.findFirst({ orderBy: { isDefault: "desc" } });
+              const rate = toDecimalNumber(bill.exchangeRate) || 1;
+              for (const it of bill.items) {
+                if (!it.itemId) continue;
+                const targetWhId = it.warehouseId || defaultWh?.id;
+                if (!targetWhId) continue;
+                const itemRec = await tx.inventoryItem.findUnique({
+                  where: { id: it.itemId },
+                  include: { conversions: true },
+                });
+                if (!itemRec) continue;
+                let factor = 1;
+                if (it.unitId && it.unitId !== itemRec.baseUnitId) {
+                  const conv = itemRec.conversions.find((c) => c.unitId === it.unitId);
+                  if (conv && Number(conv.factorToBase) > 0) factor = Number(conv.factorToBase);
+                }
+                const qtyBase = convertToBaseQty(toDecimalNumber(it.quantity), factor);
+                const unitCostBase = dMul(dDiv(toDecimalNumber(it.netAmount), qtyBase || 1, 6), rate, 4);
+                await recordStockLayerInTx(tx, {
+                  itemId: it.itemId,
+                  warehouseId: targetWhId,
+                  enteredQty: toDecimalNumber(it.quantity),
+                  enteredUnitId: it.unitId || itemRec.baseUnitId,
+                  factorToBase: factor,
+                  qtyBase,
+                  unitCostBase,
+                  movementType: "PURCHASE_IN",
+                  referenceType: "BILL",
+                  referenceId: bill.id,
+                  projectId: bill.projectId,
+                  costCenterId: bill.costCenterId,
+                  date: bill.date,
+                  postGl: false,
+                });
+              }
+            }
+            if (bill.purchaseOrderId && !isCreditNote) {
+              await tx.purchaseOrder.update({
+                where: { id: bill.purchaseOrderId },
+                data: { status: "POSTED" },
+              });
+            }
+            if (isCreditNote && bill.allocationsJson) {
+              const allocList = safeJsonParse<Array<{ billId: string; amount: number }>>(bill.allocationsJson);
+              if (Array.isArray(allocList)) {
+                for (const alloc of allocList) {
+                  const origBill = await tx.vendorBill.findUnique({ where: { id: alloc.billId } });
+                  if (origBill && origBill.status !== "VOIDED") {
+                    const nextPaid = dAdd(toDecimalNumber(origBill.paidAmount), Number(alloc.amount) || 0, 4);
+                    const nextDue = Math.max(0, dSub(toDecimalNumber(origBill.totalAmount), nextPaid, 4));
+                    await tx.vendorBill.update({
+                      where: { id: origBill.id },
+                      data: {
+                        paidAmount: nextPaid,
+                        balanceDue: nextDue,
+                        status: nextDue <= 0.005 ? "PAID" : "PARTIALLY_PAID",
+                      },
+                    });
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        // Deferred SalesInvoice stock consumption, COGS JE, and credit-note allocation on approval
+        if (req.targetType === "SalesInvoice") {
+          const inv = await tx.salesInvoice.findUnique({
+            where: { id: req.targetId },
+            include: { items: true },
+          });
+          if (inv) {
+            const isCreditNote = inv.invoiceType === "CREDIT_NOTE";
+            if (!isCreditNote && !inv.cogsJournalEntryId && inv.items.some((it) => Boolean(it.itemId))) {
+              const { consumeStockLayersOutTx } = await import("@/lib/inventoryGlBridge");
+              const { convertToBaseQty } = await import("@/lib/multiUnitInventoryEngine");
+              const { postJournalEntry } = await import("@/lib/accounting/ledgerService");
+              const { parseAccountingSettings } = await import("@/lib/accountingSettings");
+              const settingsRow = await tx.systemSettings.findUnique({ where: { id: "default" } });
+              const controlAccounts = parseAccountingSettings(settingsRow).controlAccounts;
+              const defaultWh = await tx.warehouse.findFirst({ orderBy: { isDefault: "desc" } });
+              const cogsGlLines: Array<{
+                accountId?: string;
+                accountCode?: string;
+                debit?: number;
+                credit?: number;
+                projectId?: string | null;
+                subProjectId?: string | null;
+                memo?: string;
+              }> = [];
+
+              for (const dbItem of inv.items) {
+                if (!dbItem.itemId) continue;
+                const itemRec = await tx.inventoryItem.findUnique({
+                  where: { id: dbItem.itemId },
+                  include: { conversions: true },
+                });
+                if (!itemRec || itemRec.itemType === "SERVICE") continue;
+                const targetWhId = dbItem.warehouseId || itemRec.defaultWarehouseId || defaultWh?.id;
+                if (!targetWhId) continue;
+                let factor = 1;
+                if (dbItem.unitId && dbItem.unitId !== itemRec.baseUnitId) {
+                  const conv = itemRec.conversions.find((c) => c.unitId === dbItem.unitId);
+                  if (conv && Number(conv.factorToBase) > 0) factor = Number(conv.factorToBase);
+                }
+                const qtyBase = convertToBaseQty(toDecimalNumber(dbItem.quantity), factor);
+                const consumed = await consumeStockLayersOutTx(tx, {
+                  itemId: itemRec.id,
+                  warehouseId: targetWhId,
+                  enteredQty: toDecimalNumber(dbItem.quantity),
+                  enteredUnitId: dbItem.unitId || itemRec.baseUnitId,
+                  factorToBase: factor,
+                  qtyBase,
+                  movementType: "SALE_OUT",
+                  referenceType: "INVOICE",
+                  referenceId: inv.invoiceNumber,
+                  projectId: inv.projectId,
+                  costCenterId: inv.costCenterId,
+                  date: inv.date,
+                  postGl: false,
+                });
+                await tx.salesInvoiceItem.update({
+                  where: { id: dbItem.id },
+                  data: { costOfGoodsSold: consumed.totalCost },
+                });
+                if (consumed.totalCost > 0.005) {
+                  cogsGlLines.push({
+                    ...(itemRec.cogsAccountId
+                      ? { accountId: itemRec.cogsAccountId }
+                      : { accountCode: controlAccounts.cogsInventoryAccount || controlAccounts.cogsAccount || "512201" }),
+                    debit: consumed.totalCost,
+                    projectId: inv.projectId,
+                    subProjectId: inv.subProjectId ?? null,
+                    memo: `تكلفة مبيعات ${itemRec.nameAr} (${inv.invoiceNumber})`,
+                  });
+                  cogsGlLines.push({
+                    ...(itemRec.inventoryAccountId
+                      ? { accountId: itemRec.inventoryAccountId }
+                      : {
+                        accountCode:
+                          itemRec.itemType === "CONSUMABLE"
+                            ? controlAccounts.inventoryInputsAccount || "113201"
+                            : controlAccounts.inventoryAssetAccount || "113101",
+                      }),
+                    credit: consumed.totalCost,
+                    projectId: inv.projectId,
+                    subProjectId: inv.subProjectId ?? null,
+                    memo: `تخفيض مخزون ${itemRec.nameAr} (${inv.invoiceNumber})`,
+                  });
+                }
+              }
+
+              if (cogsGlLines.length >= 2) {
+                const cogsJe = await postJournalEntry({
+                  tx,
+                  date: inv.date,
+                  costCenterId: inv.costCenterId,
+                  reference: `COGS-${inv.invoiceNumber}`,
+                  narrationAr: `تكلفة مبيعات المخزون - ${inv.invoiceNumber}`,
+                  narrationEn: `Inventory COGS - ${inv.invoiceNumber}`,
+                  sourceType: "SALES_INVOICE",
+                  projectId: inv.projectId,
+                  subProjectId: inv.subProjectId ?? null,
+                  createdById: input.reviewer.userId,
+                  status: "POSTED",
+                  skipApprovalCheck: true,
+                  lines: cogsGlLines,
+                });
+                await tx.salesInvoice.update({
+                  where: { id: inv.id },
+                  data: { cogsJournalEntryId: cogsJe.id },
+                });
+              }
+            }
+            if (isCreditNote && inv.allocationsJson) {
+              const allocList = safeJsonParse<Array<{ invoiceId: string; amount: number }>>(inv.allocationsJson);
+              if (Array.isArray(allocList)) {
+                for (const alloc of allocList) {
+                  const origInv = await tx.salesInvoice.findUnique({ where: { id: alloc.invoiceId } });
+                  if (origInv && origInv.status !== "VOIDED") {
+                    const nextPaid = dAdd(toDecimalNumber(origInv.paidAmount), Number(alloc.amount) || 0, 4);
+                    const nextDue = Math.max(0, dSub(toDecimalNumber(origInv.totalAmount), nextPaid, 4));
+                    await tx.salesInvoice.update({
+                      where: { id: origInv.id },
+                      data: {
+                        paidAmount: nextPaid,
+                        balanceDue: nextDue,
+                        status: nextDue <= 0.005 ? "PAID" : "PARTIALLY_PAID",
+                      },
+                    });
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        if (
+          req.targetType === "OperatingExpense" ||
+          req.targetType === "WorkerWageEntry" ||
+          req.targetType === "JournalEntry"
+        ) {
+          const { syncTreasuryBalancesFromGlTx } = await import("@/lib/accounting/ledgerService");
+          await syncTreasuryBalancesFromGlTx(tx);
         }
 
         if (req.targetType === "PaymentVoucher") {
@@ -781,6 +1050,56 @@ export async function decideApprovalRequest(
         isAmend ? "POSTED" : "REJECTED",
         !isAmend && req.targetType === "JournalEntry" ? { status: "VOIDED" } : undefined
       );
+      if (!isAmend) {
+        // Void any linked PENDING_APPROVAL JournalEntry rows so rejected documents never leave orphan pending JEs
+        if (req.targetType === "VendorBill") {
+          const b = await tx.vendorBill.findUnique({ where: { id: req.targetId }, select: { journalEntryId: true } });
+          if (b?.journalEntryId) {
+            await tx.journalEntry.updateMany({
+              where: { id: b.journalEntryId, status: "PENDING_APPROVAL" },
+              data: { status: "VOIDED", documentStatus: "VOIDED" },
+            });
+          }
+        } else if (req.targetType === "SalesInvoice") {
+          const inv = await tx.salesInvoice.findUnique({ where: { id: req.targetId }, select: { journalEntryId: true, cogsJournalEntryId: true } });
+          const jeIds = [inv?.journalEntryId, inv?.cogsJournalEntryId].filter((x): x is string => Boolean(x));
+          if (jeIds.length > 0) {
+            await tx.journalEntry.updateMany({
+              where: { id: { in: jeIds }, status: "PENDING_APPROVAL" },
+              data: { status: "VOIDED", documentStatus: "VOIDED" },
+            });
+          }
+        } else if (req.targetType === "PaymentVoucher") {
+          const pv = await tx.paymentVoucher.findUnique({ where: { id: req.targetId }, select: { journalEntryId: true } });
+          if (pv?.journalEntryId) {
+            await tx.journalEntry.updateMany({
+              where: { id: pv.journalEntryId, status: "PENDING_APPROVAL" },
+              data: { status: "VOIDED", documentStatus: "VOIDED" },
+            });
+          }
+        } else if (req.targetType === "ReceiptVoucher") {
+          const rv = await tx.receiptVoucher.findUnique({ where: { id: req.targetId }, select: { journalEntryId: true } });
+          if (rv?.journalEntryId) {
+            await tx.journalEntry.updateMany({
+              where: { id: rv.journalEntryId, status: "PENDING_APPROVAL" },
+              data: { status: "VOIDED", documentStatus: "VOIDED" },
+            });
+          }
+        } else if (req.targetType === "OperatingExpense") {
+          const exp = await tx.operatingExpense.findUnique({ where: { id: req.targetId }, select: { journalEntryId: true } });
+          if (exp?.journalEntryId) {
+            await tx.journalEntry.updateMany({
+              where: { id: exp.journalEntryId, status: "PENDING_APPROVAL" },
+              data: { status: "VOIDED", documentStatus: "VOIDED" },
+            });
+          }
+        } else if (req.targetType === "WorkerWageEntry") {
+          await tx.journalEntry.updateMany({
+            where: { sourceId: req.targetId, status: "PENDING_APPROVAL" },
+            data: { status: "VOIDED", documentStatus: "VOIDED" },
+          });
+        }
+      }
       if (req.targetType === "ClientReturnRequest") {
         await tx.clientReturnRequest.updateMany({
           where: { id: req.targetId, status: "PENDING_APPROVAL" },

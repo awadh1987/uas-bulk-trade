@@ -80,9 +80,18 @@ model JournalEntry {
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
   documentStatus    String   @default("POSTED") // DRAFT | PENDING_APPROVAL | APPROVED | POSTED | AMENDMENT_PENDING | REJECTED | VOIDED
-  revisionNumber    Int      @default(1)
-  isReversed        Boolean  @default(false)
-  reversedByEntryId String?
+  revisionNumber        Int       @default(1)
+  isReversed            Boolean   @default(false)
+  reversedByEntryId     String?
+  autoReverseNextPeriod Boolean   @default(false)
+  autoReverseDate       DateTime?
+  autoReversedByEntryId String?
+  recurringScheduleId   String?
+
+  @@index([date, status])
+  @@index([sourceType, sourceId])
+  @@index([fiscalYearId])
+  @@index([autoReverseNextPeriod, autoReverseDate])
 }
 
 model JournalEntryLine {
@@ -116,6 +125,10 @@ model JournalEntryLine {
 
   costCenterId String?
   costCenter   CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
+
+  @@index([journalEntryId])
+  @@index([accountId])
+  @@index([costCenterId])
 }
 
 model Attachment {
@@ -539,12 +552,16 @@ model VendorBill {
   paymentVouchers PaymentVoucher[]
   createdAt       DateTime         @default(now())
 
-  costCenterId   String?
-  costCenter     CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
-  documentStatus String      @default("POSTED") // DRAFT | PENDING_APPROVAL | APPROVED | POSTED | AMENDMENT_PENDING | REJECTED | VOIDED
-  revisionNumber Int         @default(1)
+  costCenterId            String?
+  costCenter              CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
+  documentStatus          String      @default("POSTED") // DRAFT | PENDING_APPROVAL | APPROVED | POSTED | AMENDMENT_PENDING | REJECTED | VOIDED
+  revisionNumber          Int         @default(1)
+  supplierInvoiceNumber   String?
+  duplicateOverrideById   String?
+  duplicateOverrideReason String?
 
   @@index([tenantSlug, vendorId, date])
+  @@index([tenantSlug, vendorId, supplierInvoiceNumber])
 }
 
 model VendorBillItem {
@@ -601,10 +618,11 @@ model PaymentVoucher {
 
   createdAt DateTime @default(now())
 
-  costCenterId   String?
-  costCenter     CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
-  documentStatus String      @default("POSTED") // DRAFT | PENDING_APPROVAL | APPROVED | POSTED | AMENDMENT_PENDING | REJECTED | VOIDED
-  revisionNumber Int         @default(1)
+  costCenterId         String?
+  costCenter           CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
+  documentStatus       String      @default("POSTED") // DRAFT | PENDING_APPROVAL | APPROVED | POSTED | AMENDMENT_PENDING | REJECTED | VOIDED
+  revisionNumber       Int         @default(1)
+  unappliedAccountCode String?
 
   @@index([tenantSlug, vendorId, date])
 }
@@ -692,10 +710,11 @@ model SalesInvoice {
   receipts  ReceiptVoucher[]
   createdAt DateTime           @default(now())
 
-  costCenterId   String?
-  costCenter     CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
-  documentStatus String      @default("POSTED") // DRAFT | PENDING_APPROVAL | APPROVED | POSTED | AMENDMENT_PENDING | REJECTED | VOIDED
-  revisionNumber Int         @default(1)
+  costCenterId     String?
+  costCenter       CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
+  documentStatus   String      @default("POSTED") // DRAFT | PENDING_APPROVAL | APPROVED | POSTED | AMENDMENT_PENDING | REJECTED | VOIDED
+  revisionNumber   Int         @default(1)
+  writtenOffAmount Decimal     @default(0)
 
   @@index([tenantSlug, customerId, createdAt])
   @@index([tenantSlug, status])
@@ -751,10 +770,11 @@ model ReceiptVoucher {
   qrVerificationHash String?
   createdAt          DateTime @default(now())
 
-  costCenterId   String?
-  costCenter     CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
-  documentStatus String      @default("POSTED") // DRAFT | PENDING_APPROVAL | APPROVED | POSTED | AMENDMENT_PENDING | REJECTED | VOIDED
-  revisionNumber Int         @default(1)
+  costCenterId         String?
+  costCenter           CostCenter? @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
+  documentStatus       String      @default("POSTED") // DRAFT | PENDING_APPROVAL | APPROVED | POSTED | AMENDMENT_PENDING | REJECTED | VOIDED
+  revisionNumber       Int         @default(1)
+  unappliedAccountCode String?
 
   @@index([tenantSlug, customerId, createdAt])
   @@index([tenantSlug, referenceNumber])
@@ -1036,6 +1056,10 @@ model AuditLog {
   details   Json
   ipAddress String?
   timestamp DateTime @default(now())
+
+  @@index([timestamp])
+  @@index([userId])
+  @@index([entity, entityId])
 }
 
 model ImmutableAuditLog {
@@ -1049,6 +1073,9 @@ model ImmutableAuditLog {
   details         String
   sha256Hash      String
   createdAt       DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([actionType])
 }
 
 model AdjustmentEntry {
@@ -1652,6 +1679,7 @@ model IdempotencyRecord {
   endpoint       String
   method         String
   userId         String?
+  requestHash    String?
   statusCode     Int
   responseJson   String
   expiresAt      DateTime
@@ -2417,4 +2445,612 @@ model FixedAssetDepreciation {
 
   @@unique([assetId, periodCode])
   @@index([tenantSlug, periodCode])
+}
+
+// =============================================================================
+// Wave 4 (Phase 4): Commercial Cash/Bank Controls, AR/AP & Inventory Valuation
+// =============================================================================
+
+model BankReconciliationStatement {
+  id                       String                   @id @default(cuid())
+  tenantSlug               String                   @default("default")
+  statementNumber          String                   @unique
+  treasuryId               String
+  statementDate            DateTime
+  openingBalance           Decimal                  @default(0)
+  closingBalance           Decimal                  @default(0)
+  glBookBalance            Decimal                  @default(0)
+  depositsInTransitTotal   Decimal                  @default(0)
+  outstandingChequesTotal  Decimal                  @default(0)
+  adjustedBankBalance      Decimal                  @default(0)
+  unreconciledDifference   Decimal                  @default(0)
+  status                   String                   @default("DRAFT") // DRAFT | FINALIZED
+  notes                    String?
+  createdById              String?
+  finalizedById            String?
+  finalizedAt              DateTime?
+  createdAt                DateTime                 @default(now())
+  updatedAt                DateTime                 @updatedAt
+  lines                    BankReconciliationLine[]
+
+  @@index([tenantSlug, treasuryId, statementDate])
+  @@index([tenantSlug, status])
+}
+
+model BankReconciliationLine {
+  id                       String                      @id @default(cuid())
+  tenantSlug               String                      @default("default")
+  statementId              String
+  statement                BankReconciliationStatement @relation(fields: [statementId], references: [id], onDelete: Cascade)
+  lineType                 String                      @default("STATEMENT_ROW") // STATEMENT_ROW | DEPOSIT_IN_TRANSIT | OUTSTANDING_CHEQUE | BANK_FEE | BANK_INTEREST
+  lineDate                 DateTime
+  reference                String?
+  description              String
+  debit                    Decimal                     @default(0)
+  credit                   Decimal                     @default(0)
+  signedAmount             Decimal                     @default(0)
+  matchStatus              String                      @default("UNMATCHED_BANK") // MATCHED | UNMATCHED_BANK | DEPOSIT_IN_TRANSIT | OUTSTANDING_CHEQUE | ADJUSTMENT_POSTED
+  matchedJournalLineId     String?
+  matchedJournalEntryId    String?
+  matchedDispatchId        String?
+  adjustmentJournalEntryId String?
+  createdAt                DateTime                    @default(now())
+  updatedAt                DateTime                    @updatedAt
+
+  @@index([statementId, matchStatus])
+  @@index([matchedJournalLineId])
+  @@index([matchedJournalEntryId])
+}
+
+model PostDatedCheque {
+  id                   String    @id @default(cuid())
+  tenantSlug           String    @default("default")
+  pdcNumber            String    @unique
+  direction            String // RECEIVABLE | PAYABLE
+  chequeNumber         String
+  bankName             String
+  issueDate            DateTime
+  maturityDate         DateTime
+  customerId           String?
+  vendorId             String?
+  treasuryId           String?
+  amount               Decimal
+  currencyCode         String    @default("YER")
+  exchangeRate         Decimal   @default(1.0)
+  baseAmount           Decimal
+  allocationsJson      String?
+  unappliedAmount      Decimal   @default(0)
+  status               String    @default("RECEIVED") // RECEIVED | ISSUED | DEPOSITED | CLEARED | BOUNCED | CANCELLED
+  issueJournalEntryId  String?
+  clearJournalEntryId  String?
+  bounceJournalEntryId String?
+  clearedAt            DateTime?
+  bouncedAt            DateTime?
+  bounceReason         String?
+  notes                String?
+  createdById          String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@index([tenantSlug, direction, status, maturityDate])
+  @@index([customerId, status])
+  @@index([vendorId, status])
+}
+
+model PettyCashFund {
+  id                 String             @id @default(cuid())
+  tenantSlug         String             @default("default")
+  code               String             @unique
+  nameAr             String
+  nameEn             String             @default("")
+  custodianUserId    String?
+  custodianName      String
+  treasuryAccountId  String             @unique
+  accountId          String             @unique
+  imprestLimit       Decimal
+  singleExpenseLimit Decimal            @default(0)
+  currentBalance     Decimal            @default(0)
+  currencyCode       String             @default("YER")
+  isActive           Boolean            @default(true)
+  costCenterId       String?
+  notes              String?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  vouchers           PettyCashVoucher[]
+
+  @@index([tenantSlug, isActive])
+}
+
+model PettyCashVoucher {
+  id               String        @id @default(cuid())
+  tenantSlug       String        @default("default")
+  voucherNumber    String        @unique
+  fundId           String
+  fund             PettyCashFund @relation(fields: [fundId], references: [id], onDelete: Restrict)
+  voucherType      String // REPLENISHMENT | EXPENSE | COUNT_VARIANCE
+  date             DateTime
+  amount           Decimal
+  countedAmount    Decimal?
+  varianceAmount   Decimal?      @default(0)
+  expenseAccountId String?
+  sourceTreasuryId String?
+  costCenterId     String?
+  projectId        String?
+  description      String
+  receiptRef       String?
+  status           String        @default("POSTED") // POSTED | VOIDED
+  journalEntryId   String?
+  createdById      String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  @@index([tenantSlug, fundId, date])
+}
+
+model BadDebtProvisionRun {
+  id                  String   @id @default(cuid())
+  tenantSlug          String   @default("default")
+  runNumber           String   @unique
+  asOfDate            DateTime
+  bucketRatesJson     String
+  totalArExposedBase  Decimal  @default(0)
+  requiredAllowance   Decimal  @default(0)
+  previousAllowance   Decimal  @default(0)
+  adjustmentDeltaBase Decimal  @default(0)
+  journalEntryId      String?
+  notes               String?
+  createdById         String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([tenantSlug, asOfDate])
+}
+
+model BadDebtWriteOff {
+  id             String   @id @default(cuid())
+  tenantSlug     String   @default("default")
+  writeOffNumber String   @unique
+  actionType     String   @default("WRITE_OFF") // WRITE_OFF | RECOVERY
+  customerId     String
+  invoiceId      String
+  date           DateTime
+  amountBase     Decimal
+  allowanceUsed  Decimal  @default(0)
+  directExpense  Decimal  @default(0)
+  treasuryId     String?
+  reason         String
+  journalEntryId String?
+  createdById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([tenantSlug, customerId, date])
+  @@index([invoiceId, date])
+}
+
+model LandedCostAllocation {
+  id                       String                     @id @default(cuid())
+  tenantSlug               String                     @default("default")
+  allocationNumber         String                     @unique
+  date                     DateTime
+  allocationMethod         String                     @default("VALUE") // VALUE | QUANTITY | WEIGHT | VOLUME
+  fundingSource            String                     @default("CLEARING") // CLEARING | VENDOR_AP | TREASURY
+  vendorId                 String?
+  vendorBillId             String?
+  treasuryId               String?
+  freightBase              Decimal                    @default(0)
+  customsBase              Decimal                    @default(0)
+  clearanceBase            Decimal                    @default(0)
+  handlingBase             Decimal                    @default(0)
+  totalLandedCostBase      Decimal                    @default(0)
+  capitalizedInventoryBase Decimal                    @default(0)
+  cogsExpensedBase         Decimal                    @default(0)
+  status                   String                     @default("POSTED") // POSTED | VOIDED
+  journalEntryId           String?
+  notes                    String?
+  createdById              String?
+  createdAt                DateTime                   @default(now())
+  updatedAt                DateTime                   @updatedAt
+  lines                    LandedCostAllocationLine[]
+
+  @@index([tenantSlug, date, status])
+}
+
+model LandedCostAllocationLine {
+  id                String               @id @default(cuid())
+  tenantSlug        String               @default("default")
+  allocationId      String
+  allocation        LandedCostAllocation @relation(fields: [allocationId], references: [id], onDelete: Cascade)
+  lotId             String
+  itemId            String
+  warehouseId       String
+  basisWeight       Decimal              @default(0)
+  allocatedCostBase Decimal              @default(0)
+  capitalizedBase   Decimal              @default(0)
+  cogsExpensedBase  Decimal              @default(0)
+  qtyOnHandAtAlloc  Decimal              @default(0)
+  qtyInitial        Decimal              @default(0)
+  unitCostBefore    Decimal              @default(0)
+  unitCostAfter     Decimal              @default(0)
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+
+  @@index([allocationId])
+  @@index([lotId])
+  @@index([itemId, warehouseId])
+}
+
+model InventoryNrvValuation {
+  id                  String   @id @default(cuid())
+  tenantSlug          String   @default("default")
+  valuationNumber     String   @unique
+  asOfDate            DateTime
+  itemId              String
+  warehouseId         String
+  lotId               String?
+  qtyOnHandBase       Decimal  @default(0)
+  costPerUnitBase     Decimal  @default(0)
+  nrvPerUnitBase      Decimal  @default(0)
+  requiredWriteDown   Decimal  @default(0)
+  previousWriteDown   Decimal  @default(0)
+  adjustmentDeltaBase Decimal  @default(0)
+  status              String   @default("POSTED") // POSTED | REVERSED
+  journalEntryId      String?
+  notes               String?
+  createdById         String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([tenantSlug, itemId, warehouseId, asOfDate])
+}
+
+// =============================================================================
+// Wave 4 (Phase 4): Budgeting, Recurring/Auto-Reversing Journals & SaaS GL
+// =============================================================================
+
+model BudgetHeader {
+  id              String       @id @default(cuid())
+  tenantSlug      String       @default("default")
+  budgetCode      String       @unique
+  nameAr          String
+  nameEn          String       @default("")
+  fiscalYearCode  String
+  status          String       @default("DRAFT") // DRAFT | APPROVED | REVISED | CLOSED
+  controlPolicy   String       @default("WARN") // OFF | WARN | BLOCK
+  revisionNumber  Int          @default(1)
+  totalBudgetBase Decimal      @default(0)
+  approvedById    String?
+  approvedAt      DateTime?
+  notes           String?
+  createdById     String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  lines           BudgetLine[]
+
+  @@index([tenantSlug, fiscalYearCode, status])
+}
+
+model BudgetLine {
+  id             String       @id @default(cuid())
+  tenantSlug     String       @default("default")
+  budgetId       String
+  budget         BudgetHeader @relation(fields: [budgetId], references: [id], onDelete: Cascade)
+  accountId      String
+  costCenterId   String?
+  projectId      String?
+  month          Int // 1..12
+  periodCode     String // e.g. "2026-05"
+  budgetedAmount Decimal      @default(0)
+  notes          String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([budgetId, accountId, costCenterId, projectId, month])
+  @@index([tenantSlug, periodCode, accountId])
+  @@index([costCenterId, periodCode])
+}
+
+model RecurringJournalSchedule {
+  id              String    @id @default(cuid())
+  tenantSlug      String    @default("default")
+  scheduleCode    String    @unique
+  nameAr          String
+  nameEn          String    @default("")
+  frequency       String // DAILY | WEEKLY | MONTHLY | QUARTERLY | ANNUAL
+  startDate       DateTime
+  nextRunDate     DateTime
+  endDate         DateTime?
+  lastRunAt       DateTime?
+  lastRunEntryId  String?
+  status          String    @default("ACTIVE") // ACTIVE | PAUSED | COMPLETED
+  autoPost        Boolean   @default(true)
+  autoReverseNext Boolean   @default(false)
+  linesJson       String
+  runCount        Int       @default(0)
+  createdById     String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([tenantSlug, status, nextRunDate])
+}
+
+model SaasSubscriptionRevenueSchedule {
+  id                   String                      @id @default(cuid())
+  tenantSlug           String                      @default("default")
+  orderId              String                      @unique
+  orderNumber          String
+  customerTenantSlug   String?
+  planId               String
+  billingCycle         String // MONTHLY | ANNUAL
+  currencyCode         String                      @default("USD")
+  exchangeRate         Decimal                     @default(1)
+  grossForeignAmount   Decimal                     @default(0)
+  totalBaseAmount      Decimal                     @default(0)
+  recognizedBaseAmount Decimal                     @default(0)
+  deferredBaseBalance  Decimal                     @default(0)
+  serviceStartDate     DateTime
+  serviceEndDate       DateTime
+  validityDays         Int                         @default(30)
+  collectionJournalId  String?
+  status               String                      @default("ACTIVE") // ACTIVE | FULLY_RECOGNIZED | CANCELLED
+  createdAt            DateTime                    @default(now())
+  updatedAt            DateTime                    @updatedAt
+  recognitionLogs      SaasRevenueRecognitionLog[]
+
+  @@index([status, serviceEndDate])
+}
+
+model SaasRevenueRecognitionLog {
+  id             String                          @id @default(cuid())
+  tenantSlug     String                          @default("default")
+  scheduleId     String
+  schedule       SaasSubscriptionRevenueSchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  periodCode     String
+  recognizedDate DateTime
+  amountBase     Decimal
+  journalEntryId String?
+  createdAt      DateTime                        @default(now())
+  updatedAt      DateTime                        @updatedAt
+
+  @@unique([scheduleId, periodCode])
+  @@index([periodCode])
+}
+
+// =============================================================================
+// Wave 4 (Phase 5): Scope-Dependent Enterprise Extensions (Feature-Gated)
+// =============================================================================
+
+model ConsolidationGroup {
+  id                String                        @id @default(cuid())
+  tenantSlug        String                        @default("default")
+  groupCode         String                        @unique
+  nameAr            String
+  nameEn            String                        @default("")
+  parentTenantSlug  String                        @default("default")
+  reportingCurrency String                        @default("YER")
+  isActive          Boolean                       @default(true)
+  createdById       String?
+  createdAt         DateTime                      @default(now())
+  updatedAt         DateTime                      @updatedAt
+  entities          ConsolidationEntity[]
+  eliminations      IntercompanyEliminationRule[]
+  runs              ConsolidationRun[]
+
+  @@index([tenantSlug, isActive])
+}
+
+model ConsolidationEntity {
+  id                       String             @id @default(cuid())
+  tenantSlug               String             @default("default")
+  groupId                  String
+  group                    ConsolidationGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  entityCode               String
+  entityNameAr             String
+  entityNameEn             String             @default("")
+  memberTenantSlug         String?
+  functionalCurrency       String             @default("YER")
+  ownershipPct             Decimal            @default(100)
+  consolidationMethod      String             @default("FULL") // FULL | PROPORTIONAL | EQUITY
+  isParent                 Boolean            @default(false)
+  closingRateOverride      Decimal?
+  averageRateOverride      Decimal?
+  externalTrialBalanceJson String?
+  isActive                 Boolean            @default(true)
+  createdAt                DateTime           @default(now())
+  updatedAt                DateTime           @updatedAt
+
+  @@unique([groupId, entityCode])
+  @@index([groupId, isActive])
+}
+
+model IntercompanyEliminationRule {
+  id                    String             @id @default(cuid())
+  tenantSlug            String             @default("default")
+  groupId               String
+  group                 ConsolidationGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  ruleType              String // IC_RECEIVABLE_PAYABLE | IC_REVENUE_EXPENSE | UNREALIZED_INVENTORY_PROFIT
+  sourceEntityCode      String
+  targetEntityCode      String
+  debitAccountCode      String
+  creditAccountCode     String
+  eliminationAmountBase Decimal            @default(0)
+  description           String
+  isActive              Boolean            @default(true)
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+
+  @@index([groupId, isActive])
+}
+
+model ConsolidationRun {
+  id                String             @id @default(cuid())
+  tenantSlug        String             @default("default")
+  groupId           String
+  group             ConsolidationGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  runNumber         String             @unique
+  asOfDate          DateTime
+  summaryJson       String
+  isBalanced        Boolean            @default(true)
+  ctaAmountBase     Decimal            @default(0)
+  nciEquityBase     Decimal            @default(0)
+  eliminationsTotal Decimal            @default(0)
+  createdById       String?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  @@index([groupId, asOfDate])
+}
+
+model PosShift {
+  id                    String                @id @default(cuid())
+  tenantSlug            String                @default("default")
+  shiftNumber           String                @unique
+  registerCode          String                @default("POS-01")
+  warehouseId           String
+  treasuryId            String
+  projectId             String
+  costCenterId          String?
+  cashierUserId         String
+  cashierName           String
+  status                String                @default("OPEN") // OPEN | CLOSED
+  openingFloatBase      Decimal               @default(0)
+  cashSalesBase         Decimal               @default(0)
+  cardSalesBase         Decimal               @default(0)
+  cashReturnsBase       Decimal               @default(0)
+  cashInBase            Decimal               @default(0)
+  cashOutBase           Decimal               @default(0)
+  taxTotalBase          Decimal               @default(0)
+  cogsTotalBase         Decimal               @default(0)
+  expectedCashBase      Decimal               @default(0)
+  countedCashBase       Decimal?
+  overShortBase         Decimal               @default(0)
+  openedAt              DateTime              @default(now())
+  closedAt              DateTime?
+  zReportJournalEntryId String?
+  notes                 String?
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+  transactions          PosShiftTransaction[]
+
+  @@index([tenantSlug, registerCode, status])
+  @@index([cashierUserId, status])
+}
+
+model PosShiftTransaction {
+  id            String   @id @default(cuid())
+  tenantSlug    String   @default("default")
+  shiftId       String
+  shift         PosShift @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  txNumber      String   @unique
+  txType        String // SALE | RETURN | CASH_IN | CASH_OUT
+  paymentMethod String   @default("CASH") // CASH | CARD | WALLET
+  itemId        String?
+  unitId        String?
+  quantity      Decimal  @default(1)
+  subTotalBase  Decimal  @default(0)
+  taxBase       Decimal  @default(0)
+  totalBase     Decimal  @default(0)
+  cogsBase      Decimal  @default(0)
+  description   String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([shiftId, txType])
+}
+
+model HrEmployee {
+  id                       String             @id @default(cuid())
+  tenantSlug               String             @default("default")
+  employeeCode             String             @unique
+  fullNameAr               String
+  fullNameEn               String             @default("")
+  jobTitle                 String             @default("")
+  department               String             @default("")
+  hireDate                 DateTime
+  terminationDate          DateTime?
+  status                   String             @default("ACTIVE") // ACTIVE | ON_LEAVE | TERMINATED
+  basicSalaryBase          Decimal            @default(0)
+  housingAllowance         Decimal            @default(0)
+  transportAllowance       Decimal            @default(0)
+  otherAllowances          Decimal            @default(0)
+  monthlyLeaveDays         Decimal            @default(2.5)
+  eosbMonthsPerYear        Decimal            @default(1.0)
+  accumulatedEosbBase      Decimal            @default(0)
+  accumulatedLeaveBase     Decimal            @default(0)
+  advanceBalanceBase       Decimal            @default(0)
+  costCenterId             String?
+  salaryExpenseAccountCode String             @default("535101")
+  notes                    String?
+  createdAt                DateTime           @default(now())
+  updatedAt                DateTime           @updatedAt
+  payrollSlips             PayrollSlip[]
+  eosbEntries              EosbAccrualEntry[]
+
+  @@index([tenantSlug, status])
+}
+
+model PayrollRun {
+  id                    String        @id @default(cuid())
+  tenantSlug            String        @default("default")
+  runNumber             String        @unique
+  periodCode            String
+  payDate               DateTime
+  status                String        @default("POSTED") // DRAFT | POSTED | PAID | VOIDED
+  totalGrossBase        Decimal       @default(0)
+  totalDeductionsBase   Decimal       @default(0)
+  totalTaxWithheldBase  Decimal       @default(0)
+  totalNetPayBase       Decimal       @default(0)
+  totalLeaveAccrualBase Decimal       @default(0)
+  totalEosbAccrualBase  Decimal       @default(0)
+  accrualJournalEntryId String?
+  payoutJournalEntryId  String?
+  treasuryId            String?
+  notes                 String?
+  createdById           String?
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+  slips                 PayrollSlip[]
+
+  @@unique([tenantSlug, periodCode])
+  @@index([tenantSlug, status])
+}
+
+model PayrollSlip {
+  id               String     @id @default(cuid())
+  tenantSlug       String     @default("default")
+  payrollRunId     String
+  payrollRun       PayrollRun @relation(fields: [payrollRunId], references: [id], onDelete: Cascade)
+  employeeId       String
+  employee         HrEmployee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  basicSalaryBase  Decimal    @default(0)
+  allowancesBase   Decimal    @default(0)
+  grossPayBase     Decimal    @default(0)
+  absenceDeduction Decimal    @default(0)
+  advanceDeduction Decimal    @default(0)
+  taxWithheldBase  Decimal    @default(0)
+  netPayBase       Decimal    @default(0)
+  leaveAccrualBase Decimal    @default(0)
+  eosbAccrualBase  Decimal    @default(0)
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  @@unique([payrollRunId, employeeId])
+  @@index([employeeId])
+}
+
+model EosbAccrualEntry {
+  id             String     @id @default(cuid())
+  tenantSlug     String     @default("default")
+  employeeId     String
+  employee       HrEmployee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  entryType      String // MONTHLY_ACCRUAL | TERMINATION_SETTLEMENT
+  periodCode     String
+  date           DateTime
+  amountBase     Decimal
+  journalEntryId String?
+  notes          String?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  @@index([employeeId, periodCode])
 }

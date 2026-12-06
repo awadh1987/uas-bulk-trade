@@ -129,6 +129,16 @@ function getClientPortalSecret(): string {
     process.env.UAS_SESSION_SECRET ||
     process.env.UAS_VENDOR_ADMIN_TOKEN ||
     "";
+  if (configured.trim().length < 16) {
+    if (
+      process.env.NODE_ENV === "production" &&
+      process.env.NEXT_PHASE !== "phase-production-build"
+    ) {
+      throw new Error(
+        "SECURITY_CONFIG_ERROR: UAS_CLIENT_PORTAL_SECRET or UAS_SESSION_SECRET must be configured (>= 16 chars) in production."
+      );
+    }
+  }
   const base =
     configured.trim().length >= 16
       ? configured.trim()

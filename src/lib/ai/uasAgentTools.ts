@@ -216,6 +216,7 @@ export interface ConfirmationPreviewCard {
   confirmButtonLabel: string;
   sourceAttachment?: VisionSourceAttachment | null;
   executionPayload: Record<string, unknown>;
+  signature?: string;
 }
 
 export interface UasAgentJournalSummary {

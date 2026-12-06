@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
 import { getActiveTenantId } from "@/lib/tenant/tenantContext";
-import { authorizeApiAction } from "@/lib/apiHelpers";
+import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
+import { signConfirmationCard, verifyConfirmationCard } from "@/lib/authSession";
 import { getBootstrapState } from "@/lib/serverBootstrap";
 import {
   UAS_AGENT_TOOL_SCHEMAS,
@@ -64,10 +65,22 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     // 1. Handle explicit user confirmation click ("تأكيد وترحيل / Confirm & Execute")
     if (body.confirmAction && typeof body.confirmAction === "object") {
       const card = body.confirmAction as ConfirmationPreviewCard;
+      const activeTenant = getActiveTenantId();
+      if (
+        !verifyConfirmationCard(card as unknown as Record<string, unknown>, {
+          tenantSlug: activeTenant,
+          userId: actor.userId,
+        })
+      ) {
+        return jsonError(
+          "INVALID_CONFIRMATION_TOKEN: بطاقة التأكيد غير موقعة أو تم تعديلها. يرجى إعادة المعاينة من المساعد الذكي.",
+          403
+        );
+      }
       const execRes = await executeConfirmedAiAction({
         confirmationCard: card,
         actor,
-        tenantSlug: getActiveTenantId(),
+        tenantSlug: activeTenant,
       });
 
       const state = execRes.ok ? await getBootstrapState() : undefined;
@@ -107,13 +120,13 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const imageAttachment =
       imageAttachmentRaw && typeof imageAttachmentRaw.imageBase64 === "string"
         ? {
-            imageBase64: imageAttachmentRaw.imageBase64,
-            mimeType: String(imageAttachmentRaw.mimeType ?? "image/jpeg"),
-            fileName:
-              typeof imageAttachmentRaw.fileName === "string"
-                ? imageAttachmentRaw.fileName
-                : undefined,
-          }
+          imageBase64: imageAttachmentRaw.imageBase64,
+          mimeType: String(imageAttachmentRaw.mimeType ?? "image/jpeg"),
+          fileName:
+            typeof imageAttachmentRaw.fileName === "string"
+              ? imageAttachmentRaw.fileName
+              : undefined,
+        }
         : undefined;
 
     const tenantSlug = normalizeMemoryTenantSlug(
@@ -125,9 +138,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       typeof body.dialectLearningEnabled === "boolean"
         ? body.dialectLearningEnabled
         : getUserDialectLearningEnabled({
-            tenantSlug,
-            userId: actor.userId,
-          });
+          tenantSlug,
+          userId: actor.userId,
+        });
 
     const rawMemories = retrieveServerCopilotMemories({
       tenantSlug,
@@ -168,20 +181,31 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const learnResult =
       prompt || editedDraftContext
         ? await learnFromCopilotTurn({
-            prompt,
-            assistantReply: agentResponse.reply,
-            tenantSlug,
-            userId: actor.userId ?? undefined,
-            activeTab: workspaceContext?.activeTab,
-            editedDraftContext,
-            dialect,
-            dialectLearningEnabled,
-          })
+          prompt,
+          assistantReply: agentResponse.reply,
+          tenantSlug,
+          userId: actor.userId ?? undefined,
+          activeTab: workspaceContext?.activeTab,
+          editedDraftContext,
+          dialect,
+          dialectLearningEnabled,
+        })
         : { learnedEvents: [], forgottenEntries: [] };
+
+    const signedResponse =
+      agentResponse.confirmationCard
+        ? {
+          ...agentResponse,
+          confirmationCard: signConfirmationCard(
+            agentResponse.confirmationCard as unknown as Record<string, unknown>,
+            { tenantSlug: getActiveTenantId(), userId: actor.userId }
+          ),
+        }
+        : agentResponse;
 
     return NextResponse.json({
       success: true,
-      ...agentResponse,
+      ...signedResponse,
       ...(learnResult.learnedEvents.length > 0
         ? { learnedEvents: learnResult.learnedEvents }
         : {}),

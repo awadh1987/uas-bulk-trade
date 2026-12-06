@@ -17,6 +17,37 @@ import { withIdempotency } from "@/lib/idempotencyGuard";
 
 export const dynamic = "force-dynamic";
 
+function validateAttachmentInputs(raw: unknown): { ok: true; list?: AttachmentInput[] } | { ok: false; message: string } {
+  if (raw === undefined || raw === null) return { ok: true, list: undefined };
+  if (!Array.isArray(raw)) {
+    return { ok: false, message: "INVALID_ATTACHMENT_URL: تنسيق المرفقات غير صالح." };
+  }
+  const clean: AttachmentInput[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") {
+      return { ok: false, message: "INVALID_ATTACHMENT_URL: بيانات المرفق غير صالحة." };
+    }
+    const rec = item as Record<string, unknown>;
+    const fileUrl = String(rec.fileUrl || "").trim();
+    const fileName = String(rec.fileName || "").trim();
+    const fileType = String(rec.fileType || "application/pdf").trim();
+    if (!fileUrl || fileUrl.startsWith("/attachments/")) {
+      return {
+        ok: false,
+        message: "INVALID_ATTACHMENT_URL: لا يُسمح بروابط مرفقات وهمية؛ يجب رفع الملف فعلياً عبر /api/payments/attachments.",
+      };
+    }
+    if (!fileUrl.startsWith("/api/") && !fileUrl.startsWith("https://")) {
+      return {
+        ok: false,
+        message: "INVALID_ATTACHMENT_URL: مسار المرفق يجب أن يكون من خدمة المرفقات المعتمدة.",
+      };
+    }
+    clean.push({ fileName: fileName || "attachment", fileUrl, fileType });
+  }
+  return { ok: true, list: clean };
+}
+
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
     const auth = await authorizeApiAction({}, req, { moduleId: "accounting", action: "view" });
@@ -44,11 +75,11 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         ...(projectId && projectId !== "ALL" ? { projectId } : {}),
         ...(subProjectId && subProjectId !== "ALL"
           ? {
-              OR: [
-                { subProjectId },
-                { lines: { some: { subProjectId } } },
-              ],
-            }
+            OR: [
+              { subProjectId },
+              { lines: { some: { subProjectId } } },
+            ],
+          }
           : {}),
         ...(status && status !== "ALL" ? { status } : {}),
         ...(fromDate || toDate ? { date: dateFilter } : {}),
@@ -57,12 +88,12 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           : {}),
         ...(search
           ? {
-              OR: [
-                { entryNumber: { contains: search } },
-                { reference: { contains: search } },
-                { narrationAr: { contains: search } },
-              ],
-            }
+            OR: [
+              { entryNumber: { contains: search } },
+              { reference: { contains: search } },
+              { narrationAr: { contains: search } },
+            ],
+          }
           : {}),
       },
       include: {
@@ -100,6 +131,10 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         narrationAr: e.narrationAr,
         narrationEn: e.narrationEn,
         status: e.status,
+        documentStatus: e.documentStatus,
+        entryType: e.entryType,
+        isReversed: e.isReversed,
+        reversedByEntryId: e.reversedByEntryId,
         sourceType: e.sourceType,
         projectId: e.projectId,
         project: e.project,
@@ -177,17 +212,24 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         body.subProjectId && body.subProjectId !== "ALL" ? String(body.subProjectId) : null;
       const date = body.date ? String(body.date) : new Date().toISOString();
       const lines = Array.isArray(body.lines) ? (body.lines as JournalLineInput[]) : [];
-      const attachments = Array.isArray(body.attachments)
-        ? (body.attachments as AttachmentInput[])
-        : undefined;
+      const attCheck = validateAttachmentInputs(body.attachments);
+      if (!attCheck.ok) {
+        return jsonError(attCheck.message, 400);
+      }
+      const attachments = attCheck.list;
 
       if (!narrationAr) {
         return jsonError("يرجى إدخال البيان المحاسبي للقيد", 400);
       }
 
       const rawEntryType = String(body.entryType || "NORMAL").trim().toUpperCase();
-      const entryType =
-        rawEntryType === "ADJUSTMENT" || rawEntryType === "OPENING" ? rawEntryType : "NORMAL";
+      if (rawEntryType === "OPENING") {
+        return jsonError(
+          "OPENING_ENTRY_FORBIDDEN: قيود الأرصدة الافتتاحية تُنشأ فقط عبر الترحيل السنوي أو تأسيس النظام / Opening entries cannot be posted via manual journal endpoint.",
+          403
+        );
+      }
+      const entryType = rawEntryType === "ADJUSTMENT" ? "ADJUSTMENT" : "NORMAL";
       const wantsSoftOverride = Boolean(body.allowLockedAdjustment);
       const canOverrideSoft = actor.userRole === "SUPER_ADMIN" || actor.userRole === "CHIEF_ACCOUNTANT";
       if (wantsSoftOverride && !canOverrideSoft) {
@@ -206,6 +248,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         sourceType: "MANUAL",
         entryType,
         allowLockedAdjustment: (wantsSoftOverride || entryType === "ADJUSTMENT") && canOverrideSoft,
+        autoReverseNextPeriod: Boolean(body.autoReverseNextPeriod),
+        autoReverseDate: body.autoReverseDate ? String(body.autoReverseDate) : undefined,
         status: "POSTED",
         lines,
         attachments,
@@ -215,7 +259,17 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     } catch (error) {
       const msg = error instanceof Error ? error.message : "تعذر ترحيل القيد المحاسبي";
       if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
-      const status = msg.includes("UNBALANCED") || msg.includes("NON_POSTING") ? 400 : 500;
+      const status =
+        msg.includes("CONTROL_ACCOUNT_MANUAL_POSTING_FORBIDDEN") ||
+          msg.includes("ACCOUNT_INACTIVE_OR_ARCHIVED")
+          ? 403
+          : msg.includes("UNBALANCED") ||
+            msg.includes("NON_POSTING") ||
+            msg.includes("PENDING_APPROVAL_JOURNAL_IMMUTABLE") ||
+            msg.includes("JOURNAL_ALREADY_REVERSED") ||
+            msg.includes("SUBLEDGER_JOURNAL_REVERSAL_FORBIDDEN")
+            ? 400
+            : 500;
       return jsonError(msg, status);
     }
   });
@@ -229,6 +283,16 @@ async function handleJournalUpdate(req: NextRequest) {
 
     const existing = await prisma.journalEntry.findUnique({ where: { id } });
     if (!existing) return jsonError("القيد المحاسبي غير موجود", 404);
+    if (existing.status !== "DRAFT") {
+      return jsonError(
+        "POSTED_JOURNAL_IMMUTABLE: لا يمكن تعديل قيد مرحّل أو قيد بانتظار الاعتماد؛ يرجى استخدام القيد العكسي.",
+        400
+      );
+    }
+    if (body.attachments !== undefined) {
+      const attCheck = validateAttachmentInputs(body.attachments);
+      if (!attCheck.ok) return jsonError(attCheck.message, 400);
+    }
 
     const dateChanged =
       body.date !== undefined &&

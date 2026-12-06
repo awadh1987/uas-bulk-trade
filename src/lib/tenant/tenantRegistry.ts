@@ -649,7 +649,11 @@ export function registerTenant(params: {
   const resolvedIsolationMode: TenantIsolationMode =
     params.isolationMode ||
     existing?.isolationMode ||
-    (isLegacySchemaTenant ? "SCHEMA" : "DEDICATED_DB");
+    (process.env.UAS_TEST_DEFAULT_SCHEMA_ISOLATION === "1" && !params.postgresDb
+      ? "SCHEMA"
+      : isLegacySchemaTenant
+        ? "SCHEMA"
+        : "DEDICATED_DB");
 
   const pgPrefix = resolveTenantPgDbPrefix();
   const resolvedPostgresDb =

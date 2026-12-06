@@ -32,7 +32,7 @@ describe("Phase 1 — AI Copilot Arabic Voice, Master/Operational Actions & Chat
       "export_client_report",
     ];
     for (const tool of required) {
-      assert.ok(names.includes(tool as any), `Tool ${tool} must be registered in schemas`);
+      assert.ok((names as string[]).includes(tool), `Tool ${tool} must be registered in schemas`);
     }
   });
 

@@ -2,11 +2,16 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { PrismaClient } from "@prisma/client";
+import { assertNotProdDatabaseInTest } from "@/lib/testDbGuard";
 import { STANDARD_COA_NODES } from "@/lib/accounting/coaCatalog";
 import { EMBEDDED_SQLITE_MIGRATION_SQL } from "@/lib/sqliteInitSql";
 import { resolveDefaultCloudDomain } from "@/lib/serverConnection";
 import { hashPassword } from "@/lib/serverBootstrap";
-import { ensureSqliteAdditiveSchema, isSqliteRuntime, resolveSqliteFilePath } from "@/lib/sqliteBootstrap";
+import {
+  ensureSqliteAdditiveSchema,
+  isSqliteRuntime,
+  resolveSqliteFilePath,
+} from "@/lib/sqliteBootstrap";
 import {
   buildPostgresPortalDdlStatements,
   ensureDefaultPortalSettingsRow,
@@ -280,240 +285,233 @@ export function resolveTenantDatabaseUrl(
   }
 
   // PostgreSQL runtime:
-  if (tenantId === "default" || meta?.isolationMode === "POOLED_RLS") {
-    return applyPgBouncerParams(rawBaseUrl);
+    if (meta?.isolationMode === "POOLED_RLS") {
+      throw new Error(
+        "POOLED_RLS_DISABLED: POOLED_RLS isolation is disabled until full 86-table RLS and setTenantRlsContextTx() are enforced. Use DEDICATED_DB or SCHEMA."
+      );
+    }
+    if (tenantId === "default") {
+      return applyPgBouncerParams(rawBaseUrl);
+    }
+
+    if (
+      meta?.isolationMode === "DEDICATED_DB" ||
+      (meta?.isolationMode !== "SCHEMA" && meta?.postgresDb)
+    ) {
+      const targetDb =
+        meta?.postgresDb ||
+        (meta?.schemaOrDb &&
+          meta.schemaOrDb !== "default" &&
+          !meta.schemaOrDb.startsWith("tenant_")
+          ? meta.schemaOrDb
+          : resolveTenantPostgresDbName(tenantId));
+      return replacePostgresDatabaseName(rawBaseUrl, targetDb, "public");
+    }
+
+    const schemaName = resolveTenantSchemaName(tenantId);
+    try {
+      const url = new URL(applyPgBouncerParams(rawBaseUrl));
+      url.searchParams.set("schema", schemaName);
+      return url.toString();
+    } catch {
+      const sep = rawBaseUrl.includes("?") ? "&" : "?";
+      return `${rawBaseUrl}${sep}schema=${schemaName}`;
+    }
   }
 
-  if (
-    meta?.isolationMode === "DEDICATED_DB" ||
-    (meta?.isolationMode !== "SCHEMA" && meta?.postgresDb)
-  ) {
-    const targetDb =
-      meta?.postgresDb ||
-      (meta?.schemaOrDb &&
-      meta.schemaOrDb !== "default" &&
-      !meta.schemaOrDb.startsWith("tenant_")
-        ? meta.schemaOrDb
-        : resolveTenantPostgresDbName(tenantId));
-    return replacePostgresDatabaseName(rawBaseUrl, targetDb, "public");
-  }
-
-  const schemaName = resolveTenantSchemaName(tenantId);
-  try {
-    const url = new URL(applyPgBouncerParams(rawBaseUrl));
-    url.searchParams.set("schema", schemaName);
-    return url.toString();
-  } catch {
-    const sep = rawBaseUrl.includes("?") ? "&" : "?";
-    return `${rawBaseUrl}${sep}schema=${schemaName}`;
-  }
-}
-
-/**
- * Sets transaction-local PostgreSQL RLS tenant context (`SET LOCAL` equivalent via `set_config(..., true)`),
- * which is 100% safe under PgBouncer `pool_mode = transaction`.
- */
-export async function setTenantRlsContextTx(
-  client: QueryableClient,
-  tenantSlug: string
-): Promise<void> {
-  if (isSqliteRuntime()) return;
-  const cleanSlug = String(tenantSlug || "default").trim().toLowerCase() || "default";
-  await client.$queryRawUnsafe(
-    `SELECT set_config('app.current_tenant', $1, true);`,
-    cleanSlug
-  );
-}
-
-export function buildPooledTenantRlsStatements(
-  tables: string[],
-  schemaName = "public"
-): string[] {
-  const stmts: string[] = [];
-  for (const tbl of tables) {
-    const fq = `"${schemaName}"."${tbl}"`;
-    const policyName = `uas_rls_${tbl.toLowerCase()}_tenant`;
-    stmts.push(
-      `ALTER TABLE ${fq} ENABLE ROW LEVEL SECURITY;`,
-      `ALTER TABLE ${fq} FORCE ROW LEVEL SECURITY;`,
-      `DROP POLICY IF EXISTS "${policyName}" ON ${fq};`,
-      `CREATE POLICY "${policyName}" ON ${fq} USING (
-        current_setting('app.bypass_rls', true) = 'on'
-        OR NULLIF(current_setting('app.current_tenant', true), '') IS NULL
-        OR "tenantSlug" = current_setting('app.current_tenant', true)
-      ) WITH CHECK (
-        current_setting('app.bypass_rls', true) = 'on'
-        OR NULLIF(current_setting('app.current_tenant', true), '') IS NULL
-        OR "tenantSlug" = current_setting('app.current_tenant', true)
-      );`
+  /**
+   * Sets transaction-local PostgreSQL RLS tenant context (`SET LOCAL` equivalent via `set_config(..., true)`),
+   * which is 100% safe under PgBouncer `pool_mode = transaction`.
+   */
+  export async function setTenantRlsContextTx(
+    client: QueryableClient,
+    tenantSlug: string
+  ): Promise<void> {
+    if (isSqliteRuntime()) return;
+    const cleanSlug = String(tenantSlug || "default").trim().toLowerCase() || "default";
+    await client.$queryRawUnsafe(
+      `SELECT set_config('app.current_tenant', $1, true);`,
+      cleanSlug
     );
   }
-  return stmts;
-}
 
-/**
- * Enables and forces PostgreSQL Row-Level Security (RLS) on pooled multi-tenant tables
- * so `POOLED_RLS` tenants are isolated at the database engine layer.
- */
-export async function provisionPooledTenantRlsPolicies(
-  client: QueryableClient,
-  schemaName = "public"
-): Promise<void> {
-  if (isSqliteRuntime()) return;
-  const stmts = buildPooledTenantRlsStatements(
-    [
-      "ClientPortalAccount",
-      "ClientGoodsRequest",
-      "TenantPaymentChannel",
-      "ClientPaymentReceipt",
-      "Customer",
-      "SalesInvoice",
-      "ReceiptVoucher",
-    ],
-    schemaName
-  );
-  for (const sql of stmts) {
-    try {
-      await client.$executeRawUnsafe(sql);
-    } catch {
-      // Table may not exist on partial schemas yet
+  export function buildPooledTenantRlsStatements(
+    tables: string[],
+    schemaName = "public"
+  ): string[] {
+    const stmts: string[] = [];
+    for (const tbl of tables) {
+      const fq = `"${schemaName}"."${tbl}"`;
+      const policyName = `uas_rls_${tbl.toLowerCase()}_tenant`;
+      stmts.push(
+        `ALTER TABLE ${fq} ENABLE ROW LEVEL SECURITY;`,
+        `ALTER TABLE ${fq} FORCE ROW LEVEL SECURITY;`,
+        `DROP POLICY IF EXISTS "${policyName}" ON ${fq};`,
+        `CREATE POLICY "${policyName}" ON ${fq} USING (
+        current_setting('app.bypass_rls', true) = 'on'
+        OR "tenantSlug" = NULLIF(current_setting('app.current_tenant', true), '')
+      ) WITH CHECK (
+        current_setting('app.bypass_rls', true) = 'on'
+        OR "tenantSlug" = NULLIF(current_setting('app.current_tenant', true), '')
+      );`
+      );
     }
+    return stmts;
   }
-}
 
-export function splitSqlStatements(rawSql: string): string[] {
-  const clean = rawSql.replace(/^\uFEFF/, "");
-  const statements: string[] = [];
-  let current = "";
-  let inSingleQuote = false;
-  let inDoubleQuote = false;
+  /**
+   * Enables and forces PostgreSQL Row-Level Security (RLS) on pooled multi-tenant tables
+   * so `POOLED_RLS` tenants are isolated at the database engine layer.
+   */
+  export async function provisionPooledTenantRlsPolicies(
+    _client: QueryableClient,
+    _schemaName = "public"
+  ): Promise<void> {
+    void _client;
+    void _schemaName;
+    throw new Error(
+      "POOLED_RLS_DISABLED: POOLED_RLS provisioning is disabled until full 86-table RLS and setTenantRlsContextTx() are enforced."
+    );
+  }
 
-  const lines = clean.split(/\r?\n/);
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!inSingleQuote && !inDoubleQuote && (trimmed.startsWith("--") || trimmed === "")) {
-      continue;
+  export function splitSqlStatements(rawSql: string): string[] {
+    const clean = rawSql.replace(/^\uFEFF/, "");
+    const statements: string[] = [];
+    let current = "";
+    let inSingleQuote = false;
+    let inDoubleQuote = false;
+    let inDollarQuote = false;
+
+    const lines = clean.split(/\r?\n/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!inSingleQuote && !inDoubleQuote && !inDollarQuote && (trimmed.startsWith("--") || trimmed === "")) {
+        continue;
+      }
+
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (!inSingleQuote && !inDoubleQuote && ch === "$" && line[i + 1] === "$") {
+          inDollarQuote = !inDollarQuote;
+          current += "$$";
+          i++;
+        } else if (ch === "'" && !inDoubleQuote && !inDollarQuote) {
+          inSingleQuote = !inSingleQuote;
+          current += ch;
+        } else if (ch === '"' && !inSingleQuote && !inDollarQuote) {
+          inDoubleQuote = !inDoubleQuote;
+          current += ch;
+        } else if (ch === ";" && !inSingleQuote && !inDoubleQuote && !inDollarQuote) {
+          const stmt = current.trim();
+          if (stmt) statements.push(stmt);
+          current = "";
+        } else {
+          current += ch;
+        }
+      }
+      current += "\n";
     }
 
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (ch === "'" && !inDoubleQuote) {
-        inSingleQuote = !inSingleQuote;
-        current += ch;
-      } else if (ch === '"' && !inSingleQuote) {
-        inDoubleQuote = !inDoubleQuote;
-        current += ch;
-      } else if (ch === ";" && !inSingleQuote && !inDoubleQuote) {
-        const stmt = current.trim();
-        if (stmt) statements.push(stmt);
-        current = "";
-      } else {
-        current += ch;
+    const tail = current.trim();
+    if (tail) statements.push(tail);
+    return statements;
+  }
+
+  export function makeStatementIdempotent(stmt: string): string {
+    return stmt
+      .replace(/^CREATE\s+TABLE\s+(?!IF\s+NOT\s+EXISTS)/i, "CREATE TABLE IF NOT EXISTS ")
+      .replace(
+        /^CREATE\s+UNIQUE\s+INDEX\s+(?!IF\s+NOT\s+EXISTS)/i,
+        "CREATE UNIQUE INDEX IF NOT EXISTS "
+      )
+      .replace(/^CREATE\s+INDEX\s+(?!IF\s+NOT\s+EXISTS)/i, "CREATE INDEX IF NOT EXISTS ");
+  }
+
+  /**
+   * Converts a SQLite DDL statement into PostgreSQL-compatible DDL targeting the specified schema.
+   */
+  export function convertSqliteStatementToPostgres(stmt: string, schemaName: string): string {
+    let s = stmt.trim();
+    if (!s) return "";
+
+    // Replace SQLite AUTOINCREMENT with PostgreSQL SERIAL
+    s = s.replace(/\bINTEGER\s+NOT\s+NULL\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b/gi, "SERIAL PRIMARY KEY");
+    s = s.replace(/\bAUTOINCREMENT\b/gi, "");
+
+    // Replace DATETIME with TIMESTAMP(3)
+    s = s.replace(/\bDATETIME\b/g, "TIMESTAMP(3)");
+
+    // Qualify CREATE TABLE "TableName" with schemaName
+    s = s.replace(
+      /^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?([a-zA-Z0-9_]+)"?/i,
+      `CREATE TABLE IF NOT EXISTS "${schemaName}"."$1"`
+    );
+
+    // Qualify CREATE [UNIQUE] INDEX "IndexName" ON "TableName"("col")
+    s = s.replace(
+      /^CREATE\s+(UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?"?([a-zA-Z0-9_]+)"?\s+ON\s+"?([a-zA-Z0-9_]+)"?/i,
+      `CREATE $1INDEX IF NOT EXISTS "$2_${schemaName}" ON "${schemaName}"."$3"`
+    );
+
+    // Qualify REFERENCES "TargetTable" with schemaName
+    s = s.replace(
+      /REFERENCES\s+"?([a-zA-Z0-9_]+)"?/gi,
+      `REFERENCES "${schemaName}"."$1"`
+    );
+
+    // Qualify CONSTRAINT "Name" to avoid global collision
+    s = s.replace(
+      /CONSTRAINT\s+"?([a-zA-Z0-9_]+)"?/gi,
+      `CONSTRAINT "$1_${schemaName}"`
+    );
+
+    return s;
+  }
+
+  /**
+   * Generates an array of PostgreSQL DDL statements targeting a tenant schema from raw SQLite migration SQL.
+   */
+  export function generatePostgresDdlFromSqlite(rawSql: string, schemaName: string): string[] {
+    const rawStmts = splitSqlStatements(rawSql);
+    const result: string[] = [];
+    for (const raw of rawStmts) {
+      const converted = convertSqliteStatementToPostgres(raw, schemaName);
+      if (converted) {
+        result.push(converted);
       }
     }
-    current += "\n";
+    return result;
   }
 
-  const tail = current.trim();
-  if (tail) statements.push(tail);
-  return statements;
-}
+  export type QueryableClient = {
+    $executeRawUnsafe: (query: string, ...values: unknown[]) => Promise<unknown>;
+    $queryRawUnsafe: <T = unknown>(query: string, ...values: unknown[]) => Promise<T>;
+  };
 
-export function makeStatementIdempotent(stmt: string): string {
-  return stmt
-    .replace(/^CREATE\s+TABLE\s+(?!IF\s+NOT\s+EXISTS)/i, "CREATE TABLE IF NOT EXISTS ")
-    .replace(
-      /^CREATE\s+UNIQUE\s+INDEX\s+(?!IF\s+NOT\s+EXISTS)/i,
-      "CREATE UNIQUE INDEX IF NOT EXISTS "
-    )
-    .replace(/^CREATE\s+INDEX\s+(?!IF\s+NOT\s+EXISTS)/i, "CREATE INDEX IF NOT EXISTS ");
-}
-
-/**
- * Converts a SQLite DDL statement into PostgreSQL-compatible DDL targeting the specified schema.
- */
-export function convertSqliteStatementToPostgres(stmt: string, schemaName: string): string {
-  let s = stmt.trim();
-  if (!s) return "";
-
-  // Replace SQLite AUTOINCREMENT with PostgreSQL SERIAL
-  s = s.replace(/\bINTEGER\s+NOT\s+NULL\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b/gi, "SERIAL PRIMARY KEY");
-  s = s.replace(/\bAUTOINCREMENT\b/gi, "");
-
-  // Replace DATETIME with TIMESTAMP(3)
-  s = s.replace(/\bDATETIME\b/g, "TIMESTAMP(3)");
-
-  // Qualify CREATE TABLE "TableName" with schemaName
-  s = s.replace(
-    /^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?([a-zA-Z0-9_]+)"?/i,
-    `CREATE TABLE IF NOT EXISTS "${schemaName}"."$1"`
-  );
-
-  // Qualify CREATE [UNIQUE] INDEX "IndexName" ON "TableName"("col")
-  s = s.replace(
-    /^CREATE\s+(UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?"?([a-zA-Z0-9_]+)"?\s+ON\s+"?([a-zA-Z0-9_]+)"?/i,
-    `CREATE $1INDEX IF NOT EXISTS "$2_${schemaName}" ON "${schemaName}"."$3"`
-  );
-
-  // Qualify REFERENCES "TargetTable" with schemaName
-  s = s.replace(
-    /REFERENCES\s+"?([a-zA-Z0-9_]+)"?/gi,
-    `REFERENCES "${schemaName}"."$1"`
-  );
-
-  // Qualify CONSTRAINT "Name" to avoid global collision
-  s = s.replace(
-    /CONSTRAINT\s+"?([a-zA-Z0-9_]+)"?/gi,
-    `CONSTRAINT "$1_${schemaName}"`
-  );
-
-  return s;
-}
-
-/**
- * Generates an array of PostgreSQL DDL statements targeting a tenant schema from raw SQLite migration SQL.
- */
-export function generatePostgresDdlFromSqlite(rawSql: string, schemaName: string): string[] {
-  const rawStmts = splitSqlStatements(rawSql);
-  const result: string[] = [];
-  for (const raw of rawStmts) {
-    const converted = convertSqliteStatementToPostgres(raw, schemaName);
-    if (converted) {
-      result.push(converted);
-    }
+  export interface PostgresProvisioningResult {
+    tablesProvisioned: string[];
+    enumsProvisioned: string[];
+    columnsRemapped: number;
+    fksProvisioned: number;
+    clonedFromPublic: boolean;
   }
-  return result;
-}
 
-export type QueryableClient = {
-  $executeRawUnsafe: (query: string, ...values: unknown[]) => Promise<unknown>;
-  $queryRawUnsafe: <T = unknown>(query: string, ...values: unknown[]) => Promise<T>;
-};
-
-export interface PostgresProvisioningResult {
-  tablesProvisioned: string[];
-  enumsProvisioned: string[];
-  columnsRemapped: number;
-  fksProvisioned: number;
-  clonedFromPublic: boolean;
-}
-
-/**
- * Clones all PostgreSQL ENUM types from the 'public' schema into the target tenant schema.
- */
-export async function clonePostgresEnumTypes(
-  client: QueryableClient,
-  schemaName: string
-): Promise<string[]> {
-  if (isSqliteRuntime()) return [];
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName)) return [];
-  const enumRows = await client.$queryRawUnsafe<
-    Array<{
-      type_name: string;
-      enum_label: string;
-      sort_order?: number;
-    }>
-  >(`
+  /**
+   * Clones all PostgreSQL ENUM types from the 'public' schema into the target tenant schema.
+   */
+  export async function clonePostgresEnumTypes(
+    client: QueryableClient,
+    schemaName: string
+  ): Promise<string[]> {
+    if (isSqliteRuntime()) return [];
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName)) return [];
+    const enumRows = await client.$queryRawUnsafe<
+      Array<{
+        type_name: string;
+        enum_label: string;
+        sort_order?: number;
+      }>
+    >(`
     SELECT
       t.typname AS type_name,
       e.enumlabel AS enum_label,
@@ -525,23 +523,23 @@ export async function clonePostgresEnumTypes(
     ORDER BY t.typname, e.enumsortorder;
   `);
 
-  if (!Array.isArray(enumRows) || enumRows.length === 0) {
-    return [];
-  }
+    if (!Array.isArray(enumRows) || enumRows.length === 0) {
+      return [];
+    }
 
-  const enumMap = new Map<string, string[]>();
-  for (const row of enumRows) {
-    const list = enumMap.get(row.type_name) || [];
-    list.push(row.enum_label);
-    enumMap.set(row.type_name, list);
-  }
+    const enumMap = new Map<string, string[]>();
+    for (const row of enumRows) {
+      const list = enumMap.get(row.type_name) || [];
+      list.push(row.enum_label);
+      enumMap.set(row.type_name, list);
+    }
 
-  const enumsCreated: string[] = [];
+    const enumsCreated: string[] = [];
 
-  for (const [typeName, labels] of enumMap.entries()) {
-    try {
-      const quotedLabels = labels.map((l) => `'${l.replace(/'/g, "''")}'`).join(", ");
-      await client.$executeRawUnsafe(`
+    for (const [typeName, labels] of enumMap.entries()) {
+      try {
+        const quotedLabels = labels.map((l) => `'${l.replace(/'/g, "''")}'`).join(", ");
+        await client.$executeRawUnsafe(`
         DO $$
         BEGIN
           CREATE TYPE "${schemaName}"."${typeName}" AS ENUM (${quotedLabels});
@@ -549,12 +547,12 @@ export async function clonePostgresEnumTypes(
           WHEN duplicate_object THEN NULL;
         END $$;
       `);
-      enumsCreated.push(typeName);
+        enumsCreated.push(typeName);
 
-      // Ensure any additional labels are added if enum already existed
-      for (const label of labels) {
-        try {
-          await client.$executeRawUnsafe(`
+        // Ensure any additional labels are added if enum already existed
+        for (const label of labels) {
+          try {
+            await client.$executeRawUnsafe(`
             DO $$
             BEGIN
               ALTER TYPE "${schemaName}"."${typeName}" ADD VALUE IF NOT EXISTS '${label.replace(/'/g, "''")}';
@@ -562,48 +560,48 @@ export async function clonePostgresEnumTypes(
               WHEN duplicate_object THEN NULL;
             END $$;
           `);
-        } catch {
-          // Non-fatal
+          } catch {
+            // Non-fatal
+          }
         }
+      } catch (enumErr) {
+        console.warn(`[TenantDbManager] Notice creating enum ${typeName} in ${schemaName}:`, enumErr);
       }
-    } catch (enumErr) {
-      console.warn(`[TenantDbManager] Notice creating enum ${typeName} in ${schemaName}:`, enumErr);
     }
+
+    return enumsCreated;
   }
 
-  return enumsCreated;
-}
+  /**
+   * Remaps columns in the tenant schema that reference 'public' ENUM types so they use
+   * the tenant's own isolated enum types (e.g. "tenant_beta"."Role" instead of public."Role").
+   */
+  export async function remapPostgresEnumColumns(
+    client: QueryableClient,
+    schemaName: string,
+    enumNames: Set<string>
+  ): Promise<number> {
+    if (isSqliteRuntime()) return 0;
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName)) return 0;
+    if (enumNames.size === 0) return 0;
 
-/**
- * Remaps columns in the tenant schema that reference 'public' ENUM types so they use
- * the tenant's own isolated enum types (e.g. "tenant_beta"."Role" instead of public."Role").
- */
-export async function remapPostgresEnumColumns(
-  client: QueryableClient,
-  schemaName: string,
-  enumNames: Set<string>
-): Promise<number> {
-  if (isSqliteRuntime()) return 0;
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName)) return 0;
-  if (enumNames.size === 0) return 0;
+    let columnsToRemap: Array<{
+      table_name: string;
+      column_name: string;
+      udt_name: string;
+      column_default: string | null;
+    }> = [];
 
-  let columnsToRemap: Array<{
-    table_name: string;
-    column_name: string;
-    udt_name: string;
-    column_default: string | null;
-  }> = [];
-
-  try {
-    columnsToRemap = await client.$queryRawUnsafe<
-      Array<{
-        table_name: string;
-        column_name: string;
-        udt_name: string;
-        column_default: string | null;
-      }>
-    >(
-      `
+    try {
+      columnsToRemap = await client.$queryRawUnsafe<
+        Array<{
+          table_name: string;
+          column_name: string;
+          udt_name: string;
+          column_default: string | null;
+        }>
+      >(
+        `
       SELECT
         c.table_name,
         c.column_name,
@@ -613,155 +611,155 @@ export async function remapPostgresEnumColumns(
       WHERE c.table_schema = $1
         AND c.udt_schema = 'public';
       `,
-      schemaName
-    );
-  } catch (colErr) {
-    console.warn(`[TenantDbManager] Notice checking columns for enum remapping in ${schemaName}:`, colErr);
-    return 0;
+        schemaName
+      );
+    } catch (colErr) {
+      console.warn(`[TenantDbManager] Notice checking columns for enum remapping in ${schemaName}:`, colErr);
+      return 0;
+    }
+
+    let remappedCount = 0;
+
+    for (const col of columnsToRemap) {
+      if (!enumNames.has(col.udt_name)) continue;
+
+      try {
+        // 1. Drop existing default if present to allow type alteration
+        if (col.column_default) {
+          await client.$executeRawUnsafe(
+            `ALTER TABLE "${schemaName}"."${col.table_name}" ALTER COLUMN "${col.column_name}" DROP DEFAULT;`
+          );
+        }
+
+        // 2. Alter column type to use tenant's enum type
+        await client.$executeRawUnsafe(
+          `ALTER TABLE "${schemaName}"."${col.table_name}" ALTER COLUMN "${col.column_name}" TYPE "${schemaName}"."${col.udt_name}" USING "${col.column_name}"::text::"${schemaName}"."${col.udt_name}";`
+        );
+
+        // 3. Re-apply rewritten default pointing to tenant enum
+        if (col.column_default) {
+          const rewrittenDefault = col.column_default.replace(
+            /(?:"?public"?\.)?"?([a-zA-Z0-9_]+)"?/g,
+            (match, name) => (name === col.udt_name ? `"${schemaName}"."${col.udt_name}"` : match)
+          );
+          await client.$executeRawUnsafe(
+            `ALTER TABLE "${schemaName}"."${col.table_name}" ALTER COLUMN "${col.column_name}" SET DEFAULT ${rewrittenDefault};`
+          );
+        }
+
+        remappedCount++;
+      } catch (remapErr) {
+        console.warn(
+          `[TenantDbManager] Notice remapping column ${col.table_name}.${col.column_name} to ${schemaName}.${col.udt_name}:`,
+          remapErr
+        );
+      }
+    }
+
+    return remappedCount;
   }
 
-  let remappedCount = 0;
+  /**
+   * Ensures all sequences from `public` exist inside the tenant PostgreSQL schema,
+   * rewrites `nextval(...)` column defaults to the tenant schema sequence, and synchronizes `setval`.
+   */
+  export async function syncPostgresTenantSequences(
+    client: QueryableClient,
+    schemaName: string
+  ): Promise<number> {
+    if (isSqliteRuntime()) return 0;
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName) || schemaName === "public") return 0;
 
-  for (const col of columnsToRemap) {
-    if (!enumNames.has(col.udt_name)) continue;
-
+    let syncedCount = 0;
     try {
-      // 1. Drop existing default if present to allow type alteration
-      if (col.column_default) {
+      const pubSeqs = await client.$queryRawUnsafe<Array<{ sequence_name: string }>>(
+        `SELECT sequence_name FROM information_schema.sequences WHERE sequence_schema = 'public';`
+      );
+      for (const seq of pubSeqs || []) {
+        const seqName = seq.sequence_name;
+        if (!seqName || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(seqName)) continue;
         await client.$executeRawUnsafe(
-          `ALTER TABLE "${schemaName}"."${col.table_name}" ALTER COLUMN "${col.column_name}" DROP DEFAULT;`
+          `CREATE SEQUENCE IF NOT EXISTS "${schemaName}"."${seqName}";`
         );
+        syncedCount++;
       }
 
-      // 2. Alter column type to use tenant's enum type
-      await client.$executeRawUnsafe(
-        `ALTER TABLE "${schemaName}"."${col.table_name}" ALTER COLUMN "${col.column_name}" TYPE "${schemaName}"."${col.udt_name}" USING "${col.column_name}"::text::"${schemaName}"."${col.udt_name}";`
-      );
-
-      // 3. Re-apply rewritten default pointing to tenant enum
-      if (col.column_default) {
-        const rewrittenDefault = col.column_default.replace(
-          /(?:"?public"?\.)?"?([a-zA-Z0-9_]+)"?/g,
-          (match, name) => (name === col.udt_name ? `"${schemaName}"."${col.udt_name}"` : match)
-        );
-        await client.$executeRawUnsafe(
-          `ALTER TABLE "${schemaName}"."${col.table_name}" ALTER COLUMN "${col.column_name}" SET DEFAULT ${rewrittenDefault};`
-        );
-      }
-
-      remappedCount++;
-    } catch (remapErr) {
-      console.warn(
-        `[TenantDbManager] Notice remapping column ${col.table_name}.${col.column_name} to ${schemaName}.${col.udt_name}:`,
-        remapErr
-      );
-    }
-  }
-
-  return remappedCount;
-}
-
-/**
- * Ensures all sequences from `public` exist inside the tenant PostgreSQL schema,
- * rewrites `nextval(...)` column defaults to the tenant schema sequence, and synchronizes `setval`.
- */
-export async function syncPostgresTenantSequences(
-  client: QueryableClient,
-  schemaName: string
-): Promise<number> {
-  if (isSqliteRuntime()) return 0;
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName) || schemaName === "public") return 0;
-
-  let syncedCount = 0;
-  try {
-    const pubSeqs = await client.$queryRawUnsafe<Array<{ sequence_name: string }>>(
-      `SELECT sequence_name FROM information_schema.sequences WHERE sequence_schema = 'public';`
-    );
-    for (const seq of pubSeqs || []) {
-      const seqName = seq.sequence_name;
-      if (!seqName || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(seqName)) continue;
-      await client.$executeRawUnsafe(
-        `CREATE SEQUENCE IF NOT EXISTS "${schemaName}"."${seqName}";`
-      );
-      syncedCount++;
-    }
-
-    const nextvalCols = await client.$queryRawUnsafe<
-      Array<{
-        table_name: string;
-        column_name: string;
-        column_default: string | null;
-      }>
-    >(
-      `
+      const nextvalCols = await client.$queryRawUnsafe<
+        Array<{
+          table_name: string;
+          column_name: string;
+          column_default: string | null;
+        }>
+      >(
+        `
       SELECT table_name, column_name, column_default
       FROM information_schema.columns
       WHERE table_schema = $1
         AND column_default LIKE '%nextval(%';
       `,
-      schemaName
-    );
-
-    for (const col of nextvalCols || []) {
-      const def = String(col.column_default || "");
-      const m = def.match(/nextval\('(?:"?[a-zA-Z0-9_]+"?\.)?"?([a-zA-Z0-9_]+)"?'::regclass\)/i);
-      const seqName = m?.[1];
-      if (
-        !seqName ||
-        !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(seqName) ||
-        !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(col.table_name) ||
-        !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(col.column_name)
-      ) {
-        continue;
-      }
-      await client.$executeRawUnsafe(
-        `CREATE SEQUENCE IF NOT EXISTS "${schemaName}"."${seqName}";`
+        schemaName
       );
-      if (!def.includes(`"${schemaName}".`)) {
+
+      for (const col of nextvalCols || []) {
+        const def = String(col.column_default || "");
+        const m = def.match(/nextval\('(?:"?[a-zA-Z0-9_]+"?\.)?"?([a-zA-Z0-9_]+)"?'::regclass\)/i);
+        const seqName = m?.[1];
+        if (
+          !seqName ||
+          !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(seqName) ||
+          !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(col.table_name) ||
+          !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(col.column_name)
+        ) {
+          continue;
+        }
         await client.$executeRawUnsafe(
-          `ALTER TABLE "${schemaName}"."${col.table_name}" ALTER COLUMN "${col.column_name}" SET DEFAULT nextval('"${schemaName}"."${seqName}"'::regclass);`
+          `CREATE SEQUENCE IF NOT EXISTS "${schemaName}"."${seqName}";`
         );
-      }
-      await client.$queryRawUnsafe(
-        `SELECT setval(
+        if (!def.includes(`"${schemaName}".`)) {
+          await client.$executeRawUnsafe(
+            `ALTER TABLE "${schemaName}"."${col.table_name}" ALTER COLUMN "${col.column_name}" SET DEFAULT nextval('"${schemaName}"."${seqName}"'::regclass);`
+          );
+        }
+        await client.$queryRawUnsafe(
+          `SELECT setval(
           '"${schemaName}"."${seqName}"',
           GREATEST(COALESCE((SELECT MAX("${col.column_name}")::bigint FROM "${schemaName}"."${col.table_name}"), 0), 1),
           COALESCE((SELECT MAX("${col.column_name}")::bigint FROM "${schemaName}"."${col.table_name}"), 0) > 0
         );`
-      );
-      syncedCount++;
+        );
+        syncedCount++;
+      }
+    } catch (seqErr) {
+      console.warn(`[TenantDbManager] Notice syncing sequences for ${schemaName}:`, seqErr);
     }
-  } catch (seqErr) {
-    console.warn(`[TenantDbManager] Notice syncing sequences for ${schemaName}:`, seqErr);
+    return syncedCount;
   }
-  return syncedCount;
-}
 
-/**
- * Automatically adds any columns present on matching `public` tables that are missing
- * in the tenant PostgreSQL schema (idempotent schema drift self-repair).
- */
-export async function syncPostgresMissingColumnsFromPublic(
-  client: QueryableClient,
-  schemaName: string
-): Promise<number> {
-  if (isSqliteRuntime()) return 0;
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName) || schemaName === "public") return 0;
+  /**
+   * Automatically adds any columns present on matching `public` tables that are missing
+   * in the tenant PostgreSQL schema (idempotent schema drift self-repair).
+   */
+  export async function syncPostgresMissingColumnsFromPublic(
+    client: QueryableClient,
+    schemaName: string
+  ): Promise<number> {
+    if (isSqliteRuntime()) return 0;
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName) || schemaName === "public") return 0;
 
-  let added = 0;
-  try {
-    const missingCols = await client.$queryRawUnsafe<
-      Array<{
-        table_name: string;
-        column_name: string;
-        formatted_type: string;
-        type_schema: string;
-        type_name: string;
-        not_null: boolean;
-        default_expr: string | null;
-      }>
-    >(
-      `
+    let added = 0;
+    try {
+      const missingCols = await client.$queryRawUnsafe<
+        Array<{
+          table_name: string;
+          column_name: string;
+          formatted_type: string;
+          type_schema: string;
+          type_name: string;
+          not_null: boolean;
+          default_expr: string | null;
+        }>
+      >(
+        `
       SELECT
         c.relname AS table_name,
         a.attname AS column_name,
@@ -788,65 +786,65 @@ export async function syncPostgresMissingColumnsFromPublic(
         )
       ORDER BY c.relname, a.attnum;
       `,
-      schemaName
-    );
+        schemaName
+      );
 
-    for (const col of missingCols || []) {
-      if (
-        !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(col.table_name) ||
-        !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(col.column_name)
-      ) {
-        continue;
+      for (const col of missingCols || []) {
+        if (
+          !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(col.table_name) ||
+          !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(col.column_name)
+        ) {
+          continue;
+        }
+        const isPublicEnumOrCustom = col.type_schema === "public" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(col.type_name);
+        const colType = isPublicEnumOrCustom
+          ? `"${schemaName}"."${col.type_name}"`
+          : col.formatted_type;
+        let defaultExpr = col.default_expr ? String(col.default_expr) : "";
+        if (defaultExpr) {
+          defaultExpr = defaultExpr.replace(
+            /::(?:"?public"?\.)?"?([a-zA-Z_][a-zA-Z0-9_]*)"?/g,
+            (match, typeIdent) =>
+              isPublicEnumOrCustom && typeIdent === col.type_name
+                ? `::"${schemaName}"."${col.type_name}"`
+                : match
+          );
+        }
+        const defaultClause = defaultExpr ? ` DEFAULT ${defaultExpr}` : "";
+        const nullClause = col.not_null && defaultClause ? " NOT NULL" : "";
+        try {
+          await client.$executeRawUnsafe(
+            `ALTER TABLE "${schemaName}"."${col.table_name}" ADD COLUMN IF NOT EXISTS "${col.column_name}" ${colType}${defaultClause}${nullClause};`
+          );
+          added++;
+        } catch (colErr) {
+          console.warn(
+            `[TenantDbManager] Notice adding missing column ${schemaName}.${col.table_name}.${col.column_name}:`,
+            colErr
+          );
+        }
       }
-      const isPublicEnumOrCustom = col.type_schema === "public" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(col.type_name);
-      const colType = isPublicEnumOrCustom
-        ? `"${schemaName}"."${col.type_name}"`
-        : col.formatted_type;
-      let defaultExpr = col.default_expr ? String(col.default_expr) : "";
-      if (defaultExpr) {
-        defaultExpr = defaultExpr.replace(
-          /::(?:"?public"?\.)?"?([a-zA-Z_][a-zA-Z0-9_]*)"?/g,
-          (match, typeIdent) =>
-            isPublicEnumOrCustom && typeIdent === col.type_name
-              ? `::"${schemaName}"."${col.type_name}"`
-              : match
-        );
-      }
-      const defaultClause = defaultExpr ? ` DEFAULT ${defaultExpr}` : "";
-      const nullClause = col.not_null && defaultClause ? " NOT NULL" : "";
-      try {
-        await client.$executeRawUnsafe(
-          `ALTER TABLE "${schemaName}"."${col.table_name}" ADD COLUMN IF NOT EXISTS "${col.column_name}" ${colType}${defaultClause}${nullClause};`
-        );
-        added++;
-      } catch (colErr) {
-        console.warn(
-          `[TenantDbManager] Notice adding missing column ${schemaName}.${col.table_name}.${col.column_name}:`,
-          colErr
-        );
-      }
+    } catch (err) {
+      console.warn(`[TenantDbManager] Notice syncing missing columns for ${schemaName}:`, err);
     }
-  } catch (err) {
-    console.warn(`[TenantDbManager] Notice syncing missing columns for ${schemaName}:`, err);
+    return added;
   }
-  return added;
-}
 
-async function executePostgresFallbackDdl(
-  client: QueryableClient,
-  schemaName: string
-): Promise<{ tablesProvisioned: string[]; enumsProvisioned: string[]; fksProvisioned: number }> {
-  const roleLabels = [
-    "SUPER_ADMIN",
-    "PROJECT_MANAGER",
-    "CHIEF_ACCOUNTANT",
-    "PROCUREMENT_OFFICER",
-    "SALES_COLLECTOR",
-    "FIELD_ACCOUNTANT",
-    "EXTERNAL_AUDITOR",
-  ];
-  const quotedRoleLabels = roleLabels.map((l) => `'${l}'`).join(", ");
-  await client.$executeRawUnsafe(`
+  async function executePostgresFallbackDdl(
+    client: QueryableClient,
+    schemaName: string
+  ): Promise<{ tablesProvisioned: string[]; enumsProvisioned: string[]; fksProvisioned: number }> {
+    const roleLabels = [
+      "SUPER_ADMIN",
+      "PROJECT_MANAGER",
+      "CHIEF_ACCOUNTANT",
+      "PROCUREMENT_OFFICER",
+      "SALES_COLLECTOR",
+      "FIELD_ACCOUNTANT",
+      "EXTERNAL_AUDITOR",
+    ];
+    const quotedRoleLabels = roleLabels.map((l) => `'${l}'`).join(", ");
+    await client.$executeRawUnsafe(`
     DO $$
     BEGIN
       CREATE TYPE "${schemaName}"."Role" AS ENUM (${quotedRoleLabels});
@@ -855,225 +853,231 @@ async function executePostgresFallbackDdl(
     END $$;
   `);
 
-  const postgresStatements = generatePostgresDdlFromSqlite(EMBEDDED_SQLITE_MIGRATION_SQL, schemaName);
-  const tableStatements: string[] = [];
-  const indexStatements: string[] = [];
-  const deferredFks: Array<{ table: string; name: string; def: string }> = [];
+    const postgresStatements = generatePostgresDdlFromSqlite(EMBEDDED_SQLITE_MIGRATION_SQL, schemaName);
+    const tableStatements: string[] = [];
+    const indexStatements: string[] = [];
+    const deferredFks: Array<{ table: string; name: string; def: string }> = [];
 
-  for (const stmt of postgresStatements) {
-    const createTableMatch = stmt.match(
-      new RegExp(`^CREATE\\s+TABLE\\s+IF\\s+NOT\\s+EXISTS\\s+"${schemaName}"\\."([^"]+)"`, "i")
-    );
-    if (createTableMatch) {
-      const tableName = createTableMatch[1];
-      let adjusted = stmt;
-
-      if (tableName === "AuditLog") {
-        adjusted = adjusted.replace(/"details"\s+TEXT\s+NOT\s+NULL/i, `"details" JSONB NOT NULL`);
-      }
-      if (tableName === "User") {
-        adjusted = adjusted.replace(
-          /"role"\s+TEXT\s+NOT\s+NULL\s+DEFAULT\s+'FIELD_ACCOUNTANT'/i,
-          `"role" "${schemaName}"."Role" NOT NULL DEFAULT 'FIELD_ACCOUNTANT'::"${schemaName}"."Role"`
-        );
-      }
-
-      const fkRegex =
-        /,\s*CONSTRAINT\s+"([^"]+)"\s+(FOREIGN\s+KEY\s*\([^)]+\)\s*REFERENCES\s+[^\n;]+?)(?=\s*(?:,\s*CONSTRAINT|\r?\n\s*\)))/gi;
-      adjusted = adjusted.replace(fkRegex, (_match, name: string, def: string) => {
-        deferredFks.push({ table: tableName, name: name.slice(0, 63), def: def.trim() });
-        return "";
-      });
-
-      adjusted = adjusted.replace(/,\s*\n(\s*\);?\s*)$/, "\n$1");
-      tableStatements.push(adjusted);
-    } else {
-      indexStatements.push(stmt);
-    }
-  }
-
-  const tablesProvisioned: string[] = [];
-  for (const stmt of tableStatements) {
-    try {
-      await client.$executeRawUnsafe(stmt);
-      tablesProvisioned.push("DDL_STATEMENT");
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes("already exists") || msg.includes("duplicate")) continue;
-      throw err;
-    }
-  }
-
-  for (const stmt of indexStatements) {
-    try {
-      await client.$executeRawUnsafe(stmt);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes("already exists") || msg.includes("duplicate")) continue;
-      console.warn(`[TenantDbManager] Fallback index creation notice for ${schemaName}:`, msg);
-    }
-  }
-
-  let fksProvisioned = 0;
-  for (const fk of deferredFks) {
-    try {
-      await client.$executeRawUnsafe(
-        `ALTER TABLE "${schemaName}"."${fk.table}" ADD CONSTRAINT "${fk.name}" ${fk.def};`
+    for (const stmt of postgresStatements) {
+      const createTableMatch = stmt.match(
+        new RegExp(`^CREATE\\s+TABLE\\s+IF\\s+NOT\\s+EXISTS\\s+"${schemaName}"\\."([^"]+)"`, "i")
       );
-      fksProvisioned++;
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes("already exists") || msg.includes("duplicate")) continue;
-      console.warn(`[TenantDbManager] Fallback FK notice on ${schemaName}.${fk.table}:`, msg);
+      if (createTableMatch) {
+        const tableName = createTableMatch[1];
+        let adjusted = stmt;
+
+        if (tableName === "AuditLog") {
+          adjusted = adjusted.replace(/"details"\s+TEXT\s+NOT\s+NULL/i, `"details" JSONB NOT NULL`);
+        }
+        if (tableName === "User") {
+          adjusted = adjusted.replace(
+            /"role"\s+TEXT\s+NOT\s+NULL\s+DEFAULT\s+'FIELD_ACCOUNTANT'/i,
+            `"role" "${schemaName}"."Role" NOT NULL DEFAULT 'FIELD_ACCOUNTANT'::"${schemaName}"."Role"`
+          );
+        }
+
+        const fkRegex =
+          /,\s*CONSTRAINT\s+"([^"]+)"\s+(FOREIGN\s+KEY\s*\([^)]+\)\s*REFERENCES\s+[^\n;]+?)(?=\s*(?:,\s*CONSTRAINT|\r?\n\s*\)))/gi;
+        adjusted = adjusted.replace(fkRegex, (_match, name: string, def: string) => {
+          deferredFks.push({ table: tableName, name: name.slice(0, 63), def: def.trim() });
+          return "";
+        });
+
+        adjusted = adjusted.replace(/,\s*\n(\s*\);?\s*)$/, "\n$1");
+        tableStatements.push(adjusted);
+      } else {
+        indexStatements.push(stmt);
+      }
     }
-  }
 
-  return {
-    tablesProvisioned,
-    enumsProvisioned: ["Role"],
-    fksProvisioned,
-  };
-}
-
-export async function ensurePostgresInventoryAndMediaColumns(
-  client: QueryableClient,
-  schemaName: string
-): Promise<void> {
-  if (isSqliteRuntime()) return;
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName)) return;
-  const lotIdxName = `InventoryLot_itemId_warehouseId_expiresAt_${schemaName}_idx`.slice(0, 63);
-  const statements = [
-    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "orderedTotalQty" NUMERIC(65,30);`,
-    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "receivedTotalQty" NUMERIC(65,30);`,
-    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "invoicedTotalQty" NUMERIC(65,30);`,
-    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "qtyVariance" NUMERIC(65,30);`,
-    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "deliveryNoteRef" TEXT;`,
-    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "shipmentRef" TEXT;`,
-    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "grossWeightKg" NUMERIC(65,30);`,
-    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "volumeCbm" NUMERIC(65,30);`,
-    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "palletCount" INTEGER;`,
-    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "cartonCount" INTEGER;`,
-    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "whZone" TEXT;`,
-    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "zoneLocation" TEXT;`,
-    `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "zoneBin" TEXT;`,
-    `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "batchCode" TEXT;`,
-    `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "supplierBatchCode" TEXT;`,
-    `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "manufacturedAt" TEXT;`,
-    `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "expiresAt" TEXT;`,
-    `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "whZone" TEXT;`,
-    `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "zoneLocation" TEXT;`,
-    `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "zoneBin" TEXT;`,
-    `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "shipmentRef" TEXT;`,
-    `CREATE INDEX IF NOT EXISTS "${lotIdxName}" ON "${schemaName}"."InventoryLot"("itemId", "warehouseId", "expiresAt");`,
-    `ALTER TABLE "${schemaName}"."InventoryItem" ADD COLUMN IF NOT EXISTS "imageUrl" TEXT;`,
-    `ALTER TABLE "${schemaName}"."InventoryItem" ADD COLUMN IF NOT EXISTS "whZone" TEXT;`,
-    `ALTER TABLE "${schemaName}"."InventoryItem" ADD COLUMN IF NOT EXISTS "zoneLocation" TEXT;`,
-    `ALTER TABLE "${schemaName}"."InventoryItem" ADD COLUMN IF NOT EXISTS "zoneBin" TEXT;`,
-    `ALTER TABLE "${schemaName}"."StockBalance" ADD COLUMN IF NOT EXISTS "whZone" TEXT;`,
-    `ALTER TABLE "${schemaName}"."StockBalance" ADD COLUMN IF NOT EXISTS "zoneLocation" TEXT;`,
-    `ALTER TABLE "${schemaName}"."StockBalance" ADD COLUMN IF NOT EXISTS "zoneBin" TEXT;`,
-    `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "batchCode" TEXT;`,
-    `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "expiresAt" TEXT;`,
-    `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "whZone" TEXT;`,
-    `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "zoneLocation" TEXT;`,
-    `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "zoneBin" TEXT;`,
-    `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "shipmentRef" TEXT;`,
-    `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "deliveryNoteRef" TEXT;`,
-    `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "orderedQty" NUMERIC(65,30);`,
-    `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "receivedQty" NUMERIC(65,30);`,
-    `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "qtyVariance" NUMERIC(65,30);`,
-    `ALTER TABLE "${schemaName}"."ClientGoodsRequestLine" ADD COLUMN IF NOT EXISTS "referenceImageUrl" TEXT;`,
-    `ALTER TABLE "${schemaName}"."PortalCatalogBoardItem" ADD COLUMN IF NOT EXISTS "imageUrl" TEXT;`,
-  ];
-  for (const stmt of statements) {
-    try {
-      await client.$executeRawUnsafe(stmt);
-    } catch {
-      // Non-fatal idempotent additive column check
+    const tablesProvisioned: string[] = [];
+    for (const stmt of tableStatements) {
+      try {
+        await client.$executeRawUnsafe(stmt);
+        tablesProvisioned.push("DDL_STATEMENT");
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes("already exists") || msg.includes("duplicate")) continue;
+        throw err;
+      }
     }
-  }
-}
 
-async function ensurePostgresPhase9Tables(
-  client: QueryableClient,
-  schemaName: string,
-  tenantSlug = "default"
-): Promise<void> {
-  if (isSqliteRuntime()) return;
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName)) return;
-  const statements = buildPostgresPortalDdlStatements(schemaName, tenantSlug);
-  for (const stmt of statements) {
-    try {
-      await client.$executeRawUnsafe(stmt);
-    } catch {
-      // Non-fatal idempotent additive creation
+    for (const stmt of indexStatements) {
+      try {
+        await client.$executeRawUnsafe(stmt);
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes("already exists") || msg.includes("duplicate")) continue;
+        console.warn(`[TenantDbManager] Fallback index creation notice for ${schemaName}:`, msg);
+      }
     }
-  }
-}
 
-/**
- * Provisions all Prisma tables, indexes, constraints, and sequences into a PostgreSQL tenant schema.
- * Clones structure from the authoritative 'public' schema using:
- * `CREATE TABLE IF NOT EXISTS "${schemaName}"."${tbl}" (LIKE public."${tbl}" INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING INDEXES)`
- * and replicates intra-schema foreign key constraints.
- */
-export async function provisionPostgresTenantSchema(
-  client: QueryableClient,
-  schemaName: string
-): Promise<PostgresProvisioningResult> {
-  if (isSqliteRuntime()) {
+    let fksProvisioned = 0;
+    for (const fk of deferredFks) {
+      try {
+        await client.$executeRawUnsafe(
+          `ALTER TABLE "${schemaName}"."${fk.table}" ADD CONSTRAINT "${fk.name}" ${fk.def};`
+        );
+        fksProvisioned++;
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes("already exists") || msg.includes("duplicate")) continue;
+        console.warn(`[TenantDbManager] Fallback FK notice on ${schemaName}.${fk.table}:`, msg);
+      }
+    }
+
     return {
-      tablesProvisioned: [],
-      enumsProvisioned: [],
-      columnsRemapped: 0,
-      fksProvisioned: 0,
-      clonedFromPublic: false,
+      tablesProvisioned,
+      enumsProvisioned: ["Role"],
+      fksProvisioned,
     };
   }
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName)) {
-    throw new Error(`Invalid PostgreSQL tenant schema identifier: "${schemaName}"`);
+
+  export async function ensurePostgresInventoryAndMediaColumns(
+    client: QueryableClient,
+    schemaName: string
+  ): Promise<void> {
+    if (isSqliteRuntime()) return;
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName)) return;
+    const lotIdxName = `InventoryLot_itemId_warehouseId_expiresAt_${schemaName}_idx`.slice(0, 63);
+    const statements = [
+      `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "orderedTotalQty" NUMERIC(65,30);`,
+      `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "receivedTotalQty" NUMERIC(65,30);`,
+      `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "invoicedTotalQty" NUMERIC(65,30);`,
+      `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "qtyVariance" NUMERIC(65,30);`,
+      `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "deliveryNoteRef" TEXT;`,
+      `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "shipmentRef" TEXT;`,
+      `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "grossWeightKg" NUMERIC(65,30);`,
+      `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "volumeCbm" NUMERIC(65,30);`,
+      `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "palletCount" INTEGER;`,
+      `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "cartonCount" INTEGER;`,
+      `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "whZone" TEXT;`,
+      `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "zoneLocation" TEXT;`,
+      `ALTER TABLE "${schemaName}"."GoodsReceipt" ADD COLUMN IF NOT EXISTS "zoneBin" TEXT;`,
+      `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "batchCode" TEXT;`,
+      `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "supplierBatchCode" TEXT;`,
+      `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "manufacturedAt" TEXT;`,
+      `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "expiresAt" TEXT;`,
+      `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "whZone" TEXT;`,
+      `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "zoneLocation" TEXT;`,
+      `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "zoneBin" TEXT;`,
+      `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "shipmentRef" TEXT;`,
+      `CREATE INDEX IF NOT EXISTS "${lotIdxName}" ON "${schemaName}"."InventoryLot"("itemId", "warehouseId", "expiresAt");`,
+      `ALTER TABLE "${schemaName}"."InventoryItem" ADD COLUMN IF NOT EXISTS "imageUrl" TEXT;`,
+      `ALTER TABLE "${schemaName}"."InventoryItem" ADD COLUMN IF NOT EXISTS "whZone" TEXT;`,
+      `ALTER TABLE "${schemaName}"."InventoryItem" ADD COLUMN IF NOT EXISTS "zoneLocation" TEXT;`,
+      `ALTER TABLE "${schemaName}"."InventoryItem" ADD COLUMN IF NOT EXISTS "zoneBin" TEXT;`,
+      `ALTER TABLE "${schemaName}"."StockBalance" ADD COLUMN IF NOT EXISTS "whZone" TEXT;`,
+      `ALTER TABLE "${schemaName}"."StockBalance" ADD COLUMN IF NOT EXISTS "zoneLocation" TEXT;`,
+      `ALTER TABLE "${schemaName}"."StockBalance" ADD COLUMN IF NOT EXISTS "zoneBin" TEXT;`,
+      `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "batchCode" TEXT;`,
+      `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "expiresAt" TEXT;`,
+      `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "whZone" TEXT;`,
+      `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "zoneLocation" TEXT;`,
+      `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "zoneBin" TEXT;`,
+      `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "shipmentRef" TEXT;`,
+      `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "deliveryNoteRef" TEXT;`,
+      `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "orderedQty" NUMERIC(65,30);`,
+      `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "receivedQty" NUMERIC(65,30);`,
+      `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "qtyVariance" NUMERIC(65,30);`,
+      `ALTER TABLE "${schemaName}"."ClientGoodsRequestLine" ADD COLUMN IF NOT EXISTS "referenceImageUrl" TEXT;`,
+      `ALTER TABLE "${schemaName}"."PortalCatalogBoardItem" ADD COLUMN IF NOT EXISTS "imageUrl" TEXT;`,
+    ];
+    for (const stmt of statements) {
+      try {
+        await client.$executeRawUnsafe(stmt);
+      } catch {
+        // Non-fatal idempotent additive column check
+      }
+    }
   }
 
-  // 1. Ensure schema exists
-  await client.$executeRawUnsafe(`CREATE SCHEMA IF NOT EXISTS "${schemaName}";`);
-
-  // 2. Clone all PostgreSQL ENUM types from 'public' into the tenant schema BEFORE cloning tables
-  let enumsProvisioned: string[] = [];
-  try {
-    enumsProvisioned = await clonePostgresEnumTypes(client, schemaName);
-  } catch (enumErr) {
-    console.warn(`[TenantDbManager] Notice cloning enums for ${schemaName}:`, enumErr);
-  }
-  const clonedEnumSet = new Set(enumsProvisioned);
-
-  // 3. Query existing tables in tenant schema
-  let existingRows: Array<{ tablename: string }> = [];
-  try {
-    existingRows = await client.$queryRawUnsafe<Array<{ tablename: string }>>(
-      `SELECT tablename FROM pg_tables WHERE schemaname = $1;`,
-      schemaName
-    );
-  } catch {
-    existingRows = [];
-  }
-  const existingSet = new Set((existingRows || []).map((r) => r.tablename));
-
-  // 4. Query public schema tables (authoritative Prisma tables)
-  let publicRows: Array<{ tablename: string }> = [];
-  try {
-    publicRows = await client.$queryRawUnsafe<Array<{ tablename: string }>>(
-      `SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename NOT LIKE '_prisma_%';`
-    );
-  } catch (err) {
-    console.warn(`[TenantDbManager] Notice checking public schema tables on PostgreSQL:`, err);
+  async function ensurePostgresPhase9Tables(
+    client: QueryableClient,
+    schemaName: string,
+    tenantSlug = "default"
+  ): Promise<void> {
+    if (isSqliteRuntime()) return;
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName)) return;
+    const statements = buildPostgresPortalDdlStatements(schemaName, tenantSlug);
+    for (const stmt of statements) {
+      try {
+        await client.$executeRawUnsafe(stmt);
+      } catch {
+        // Non-fatal idempotent additive creation
+      }
+    }
   }
 
-  const tablesProvisioned: string[] = [];
-  let columnsRemapped = 0;
-  let fksProvisioned = 0;
+  async function ensurePostgresWave4Schema(
+    client: QueryableClient,
+    schemaName: string
+  ): Promise<void> {
+    if (isSqliteRuntime()) return;
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName)) return;
+    const alterStmts = [
+      `ALTER TABLE "${schemaName}"."JournalEntry" ADD COLUMN IF NOT EXISTS "autoReverseNextPeriod" BOOLEAN NOT NULL DEFAULT false;`,
+      `ALTER TABLE "${schemaName}"."JournalEntry" ADD COLUMN IF NOT EXISTS "autoReverseDate" TIMESTAMP(3);`,
+      `ALTER TABLE "${schemaName}"."JournalEntry" ADD COLUMN IF NOT EXISTS "autoReversedByEntryId" TEXT;`,
+      `ALTER TABLE "${schemaName}"."JournalEntry" ADD COLUMN IF NOT EXISTS "recurringScheduleId" TEXT;`,
+      `ALTER TABLE "${schemaName}"."VendorBill" ADD COLUMN IF NOT EXISTS "supplierInvoiceNumber" TEXT;`,
+      `ALTER TABLE "${schemaName}"."VendorBill" ADD COLUMN IF NOT EXISTS "duplicateOverrideById" TEXT;`,
+      `ALTER TABLE "${schemaName}"."VendorBill" ADD COLUMN IF NOT EXISTS "duplicateOverrideReason" TEXT;`,
+      `ALTER TABLE "${schemaName}"."PaymentVoucher" ADD COLUMN IF NOT EXISTS "unappliedAccountCode" TEXT;`,
+      `ALTER TABLE "${schemaName}"."SalesInvoice" ADD COLUMN IF NOT EXISTS "writtenOffAmount" DECIMAL(65,30) NOT NULL DEFAULT 0;`,
+      `ALTER TABLE "${schemaName}"."ReceiptVoucher" ADD COLUMN IF NOT EXISTS "unappliedAccountCode" TEXT;`,
+      `CREATE INDEX IF NOT EXISTS "JournalEntry_autoReverseNextPeriod_autoReverseDate_idx" ON "${schemaName}"."JournalEntry"("autoReverseNextPeriod", "autoReverseDate");`,
+      `CREATE INDEX IF NOT EXISTS "VendorBill_tenantSlug_vendorId_supplierInvoiceNumber_idx" ON "${schemaName}"."VendorBill"("tenantSlug", "vendorId", "supplierInvoiceNumber");`,
+    ];
+    for (const stmt of alterStmts) {
+      try {
+        await client.$executeRawUnsafe(stmt);
+      } catch {
+        // Non-fatal idempotent additive check
+      }
+    }
+    try {
+      const migPath = path.resolve(
+        /*turbopackIgnore: true*/ process.cwd(),
+        "prisma",
+        "migrations",
+        "20261206180000_wave4_commercial_controls_and_extensions",
+        "migration.sql"
+      );
+      if (fs.existsSync(/*turbopackIgnore: true*/ migPath)) {
+        const raw = fs.readFileSync(/*turbopackIgnore: true*/ migPath, "utf8");
+        const scoped = raw
+          .replace(/CREATE TABLE IF NOT EXISTS "/g, `CREATE TABLE IF NOT EXISTS "${schemaName}"."`)
+          .replace(/ON "([A-Za-z0-9_]+)"\(/g, `ON "${schemaName}"."$1"(`)
+          .replace(/ALTER TABLE "/g, `ALTER TABLE "${schemaName}"."`)
+          .replace(/REFERENCES "([A-Za-z0-9_]+)"\(/g, `REFERENCES "${schemaName}"."$1"(`);
+        const statements = splitSqlStatements(scoped);
+        for (const piece of statements) {
+          const s = piece.trim();
+          if (!s || s.startsWith("--") || /^DO\s+\$\$/i.test(s)) continue;
+          try {
+            await client.$executeRawUnsafe(s);
+          } catch {
+            // Non-fatal idempotent additive check
+          }
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
 
-  if (schemaName === "public") {
-    if (Array.isArray(publicRows) && publicRows.length > 0) {
+  /**
+   * Provisions all Prisma tables, indexes, constraints, and sequences into a PostgreSQL tenant schema.
+   * Clones structure from the authoritative 'public' schema using:
+   * `CREATE TABLE IF NOT EXISTS "${schemaName}"."${tbl}" (LIKE public."${tbl}" INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING INDEXES)`
+   * and replicates intra-schema foreign key constraints.
+   */
+  export async function provisionPostgresTenantSchema(
+    client: QueryableClient,
+    schemaName: string
+  ): Promise<PostgresProvisioningResult> {
+    if (isSqliteRuntime()) {
       return {
         tablesProvisioned: [],
         enumsProvisioned: [],
@@ -1082,59 +1086,111 @@ export async function provisionPostgresTenantSchema(
         clonedFromPublic: false,
       };
     }
-    const fallback = await executePostgresFallbackDdl(client, "public");
-    return {
-      tablesProvisioned: fallback.tablesProvisioned,
-      enumsProvisioned: fallback.enumsProvisioned,
-      columnsRemapped: 0,
-      fksProvisioned: fallback.fksProvisioned,
-      clonedFromPublic: false,
-    };
-  }
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName)) {
+      throw new Error(`Invalid PostgreSQL tenant schema identifier: "${schemaName}"`);
+    }
 
-  if (Array.isArray(publicRows) && publicRows.length > 0) {
-    // Clone each table from public into tenant schema
-    for (const row of publicRows) {
-      const tbl = row.tablename;
-      if (!existingSet.has(tbl)) {
-        await client.$executeRawUnsafe(
-          `CREATE TABLE IF NOT EXISTS "${schemaName}"."${tbl}" (LIKE public."${tbl}" INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING INDEXES);`
-        );
-        tablesProvisioned.push(tbl);
+    // 1. Ensure schema exists
+    await client.$executeRawUnsafe(`CREATE SCHEMA IF NOT EXISTS "${schemaName}";`);
+
+    // 2. Clone all PostgreSQL ENUM types from 'public' into the tenant schema BEFORE cloning tables
+    let enumsProvisioned: string[] = [];
+    try {
+      enumsProvisioned = await clonePostgresEnumTypes(client, schemaName);
+    } catch (enumErr) {
+      console.warn(`[TenantDbManager] Notice cloning enums for ${schemaName}:`, enumErr);
+    }
+    const clonedEnumSet = new Set(enumsProvisioned);
+
+    // 3. Query existing tables in tenant schema
+    let existingRows: Array<{ tablename: string }> = [];
+    try {
+      existingRows = await client.$queryRawUnsafe<Array<{ tablename: string }>>(
+        `SELECT tablename FROM pg_tables WHERE schemaname = $1;`,
+        schemaName
+      );
+    } catch {
+      existingRows = [];
+    }
+    const existingSet = new Set((existingRows || []).map((r) => r.tablename));
+
+    // 4. Query public schema tables (authoritative Prisma tables)
+    let publicRows: Array<{ tablename: string }> = [];
+    try {
+      publicRows = await client.$queryRawUnsafe<Array<{ tablename: string }>>(
+        `SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename NOT LIKE '_prisma_%';`
+      );
+    } catch (err) {
+      console.warn(`[TenantDbManager] Notice checking public schema tables on PostgreSQL:`, err);
+    }
+
+    const tablesProvisioned: string[] = [];
+    let columnsRemapped = 0;
+    let fksProvisioned = 0;
+
+    if (schemaName === "public") {
+      if (Array.isArray(publicRows) && publicRows.length > 0) {
+        return {
+          tablesProvisioned: [],
+          enumsProvisioned: [],
+          columnsRemapped: 0,
+          fksProvisioned: 0,
+          clonedFromPublic: false,
+        };
       }
+      const fallback = await executePostgresFallbackDdl(client, "public");
+      return {
+        tablesProvisioned: fallback.tablesProvisioned,
+        enumsProvisioned: fallback.enumsProvisioned,
+        columnsRemapped: 0,
+        fksProvisioned: fallback.fksProvisioned,
+        clonedFromPublic: false,
+      };
     }
 
-    // 5. Remap all columns that were copied from public referencing public ENUMs to the tenant's own ENUMs
-    try {
-      columnsRemapped = await remapPostgresEnumColumns(client, schemaName, clonedEnumSet);
-    } catch (colErr) {
-      console.warn(`[TenantDbManager] Notice remapping enum columns for ${schemaName}:`, colErr);
-    }
+    if (Array.isArray(publicRows) && publicRows.length > 0) {
+      // Clone each table from public into tenant schema
+      for (const row of publicRows) {
+        const tbl = row.tablename;
+        if (!existingSet.has(tbl)) {
+          await client.$executeRawUnsafe(
+            `CREATE TABLE IF NOT EXISTS "${schemaName}"."${tbl}" (LIKE public."${tbl}" INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING INDEXES);`
+          );
+          tablesProvisioned.push(tbl);
+        }
+      }
 
-    // 5b. Sync any missing columns added to public migrations & tenant-local sequences
-    await syncPostgresMissingColumnsFromPublic(client, schemaName);
-    await syncPostgresTenantSequences(client, schemaName);
+      // 5. Remap all columns that were copied from public referencing public ENUMs to the tenant's own ENUMs
+      try {
+        columnsRemapped = await remapPostgresEnumColumns(client, schemaName, clonedEnumSet);
+      } catch (colErr) {
+        console.warn(`[TenantDbManager] Notice remapping enum columns for ${schemaName}:`, colErr);
+      }
 
-    // 6. Replicate foreign keys silently & idempotently
-    try {
-      const existingFkRows = await client.$queryRawUnsafe<Array<{ conname: string }>>(
-        `
+      // 5b. Sync any missing columns added to public migrations & tenant-local sequences
+      await syncPostgresMissingColumnsFromPublic(client, schemaName);
+      await syncPostgresTenantSequences(client, schemaName);
+
+      // 6. Replicate foreign keys silently & idempotently
+      try {
+        const existingFkRows = await client.$queryRawUnsafe<Array<{ conname: string }>>(
+          `
         SELECT c.conname
         FROM pg_constraint c
         JOIN pg_namespace n ON n.oid = c.connamespace
         WHERE n.nspname = $1 AND c.contype = 'f';
         `,
-        schemaName
-      );
-      const existingFkNames = new Set((existingFkRows || []).map((r) => r.conname));
+          schemaName
+        );
+        const existingFkNames = new Set((existingFkRows || []).map((r) => r.conname));
 
-      const fkRows = await client.$queryRawUnsafe<
-        Array<{
-          constraint_name: string;
-          table_name: string;
-          def: string;
-        }>
-      >(`
+        const fkRows = await client.$queryRawUnsafe<
+          Array<{
+            constraint_name: string;
+            table_name: string;
+            def: string;
+          }>
+        >(`
         SELECT
           c.conname AS constraint_name,
           src_tbl.relname AS table_name,
@@ -1145,17 +1201,17 @@ export async function provisionPostgresTenantSchema(
         WHERE n.nspname = 'public' AND c.contype = 'f';
       `);
 
-      if (Array.isArray(fkRows)) {
-        for (const fk of fkRows) {
-          const safeConstraintName = `${fk.constraint_name}_${schemaName}`.slice(0, 63);
-          if (existingFkNames.has(safeConstraintName)) continue;
-          try {
-            const rewrittenDef = fk.def.replace(
-              /REFERENCES\s+(?:"?public"?\.)?"?([a-zA-Z0-9_]+)"?/i,
-              `REFERENCES "${schemaName}"."$1"`
-            );
-            const escapedStmt = `ALTER TABLE "${schemaName}"."${fk.table_name}" ADD CONSTRAINT "${safeConstraintName}" ${rewrittenDef};`;
-            await client.$executeRawUnsafe(`
+        if (Array.isArray(fkRows)) {
+          for (const fk of fkRows) {
+            const safeConstraintName = `${fk.constraint_name}_${schemaName}`.slice(0, 63);
+            if (existingFkNames.has(safeConstraintName)) continue;
+            try {
+              const rewrittenDef = fk.def.replace(
+                /REFERENCES\s+(?:"?public"?\.)?"?([a-zA-Z0-9_]+)"?/i,
+                `REFERENCES "${schemaName}"."$1"`
+              );
+              const escapedStmt = `ALTER TABLE "${schemaName}"."${fk.table_name}" ADD CONSTRAINT "${safeConstraintName}" ${rewrittenDef};`;
+              await client.$executeRawUnsafe(`
               DO $$
               BEGIN
                 ${escapedStmt}
@@ -1163,366 +1219,328 @@ export async function provisionPostgresTenantSchema(
                 WHEN duplicate_object THEN NULL;
               END $$;
             `);
-            fksProvisioned++;
-          } catch {
-            // Foreign key may fail non-fatally if target constraint differs
+              fksProvisioned++;
+            } catch {
+              // Foreign key may fail non-fatally if target constraint differs
+            }
           }
         }
+      } catch (fkErr) {
+        console.warn(`[TenantDbManager] Non-fatal notice cloning foreign keys for ${schemaName}:`, fkErr);
       }
-    } catch (fkErr) {
-      console.warn(`[TenantDbManager] Non-fatal notice cloning foreign keys for ${schemaName}:`, fkErr);
-    }
 
-    return {
-      tablesProvisioned,
-      enumsProvisioned,
-      columnsRemapped,
-      fksProvisioned,
-      clonedFromPublic: true,
-    };
-  } else {
-    // Fallback: public schema is empty or inaccessible, provision from embedded migration DDL
-    const fallback = await executePostgresFallbackDdl(client, schemaName);
-    return {
-      tablesProvisioned: fallback.tablesProvisioned,
-      enumsProvisioned: fallback.enumsProvisioned,
-      columnsRemapped: 0,
-      fksProvisioned: fallback.fksProvisioned,
-      clonedFromPublic: false,
-    };
-  }
-}
-
-/**
- * Initializes and seeds a newly provisioned tenant database/schema.
- */
-async function initializeTenantDatabase(
-  client: PrismaClient,
-  tenantId: string,
-  options?: TenantInitOptions,
-  effectiveDbUrl?: string
-): Promise<void> {
-  let connectedSchema: string | undefined;
-  if (effectiveDbUrl && !isSqliteRuntime()) {
-    try {
-      connectedSchema = new URL(effectiveDbUrl).searchParams.get("schema") || undefined;
-    } catch {
-      // Ignore URL parse error
+      return {
+        tablesProvisioned,
+        enumsProvisioned,
+        columnsRemapped,
+        fksProvisioned,
+        clonedFromPublic: true,
+      };
+    } else {
+      // Fallback: public schema is empty or inaccessible, provision from embedded migration DDL
+      const fallback = await executePostgresFallbackDdl(client, schemaName);
+      return {
+        tablesProvisioned: fallback.tablesProvisioned,
+        enumsProvisioned: fallback.enumsProvisioned,
+        columnsRemapped: 0,
+        fksProvisioned: fallback.fksProvisioned,
+        clonedFromPublic: false,
+      };
     }
   }
-  let meta = getTenantMetadata(tenantId) || ensureTenantRegistered(tenantId);
-  if (
-    !isSqliteRuntime() &&
-    tenantId !== "default" &&
-    connectedSchema &&
-    connectedSchema !== "public" &&
-    meta.isolationMode !== "SCHEMA"
-  ) {
-    meta =
-      updateTenantMetadata(tenantId, {
-        isolationMode: "SCHEMA",
-        postgresDb: undefined,
-        schemaOrDb: connectedSchema,
-      }) || meta;
-  }
-  const companyName = meta.companyName || (tenantId === "default" ? "النظام المحاسبي الموحد" : `منشأة ${tenantId}`);
 
-  if (isSqliteRuntime()) {
-    try {
-      await client.$executeRawUnsafe("PRAGMA foreign_keys = ON;");
-      await client.$queryRawUnsafe("PRAGMA journal_mode = WAL;");
-      await client.$queryRawUnsafe("PRAGMA busy_timeout = 5000;");
-    } catch {
-      // Non-fatal
-    }
-
-    const statements = splitSqlStatements(EMBEDDED_SQLITE_MIGRATION_SQL);
-    for (const rawStmt of statements) {
-      const stmt = makeStatementIdempotent(rawStmt);
+  /**
+   * Initializes and seeds a newly provisioned tenant database/schema.
+   */
+  async function initializeTenantDatabase(
+    client: PrismaClient,
+    tenantId: string,
+    options?: TenantInitOptions,
+    effectiveDbUrl?: string
+  ): Promise<void> {
+    let connectedSchema: string | undefined;
+    if (effectiveDbUrl && !isSqliteRuntime()) {
       try {
-        await client.$executeRawUnsafe(stmt);
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (msg.includes("already exists") || msg.includes("duplicate column name")) {
-          continue;
+        connectedSchema = new URL(effectiveDbUrl).searchParams.get("schema") || undefined;
+      } catch {
+        // Ignore URL parse error
+      }
+    }
+    let meta = getTenantMetadata(tenantId) || ensureTenantRegistered(tenantId);
+    if (
+      !isSqliteRuntime() &&
+      tenantId !== "default" &&
+      connectedSchema &&
+      connectedSchema !== "public" &&
+      meta.isolationMode !== "SCHEMA"
+    ) {
+      meta =
+        updateTenantMetadata(tenantId, {
+          isolationMode: "SCHEMA",
+          postgresDb: undefined,
+          schemaOrDb: connectedSchema,
+        }) || meta;
+    }
+    const companyName = meta.companyName || (tenantId === "default" ? "النظام المحاسبي الموحد" : `منشأة ${tenantId}`);
+
+    if (isSqliteRuntime()) {
+      try {
+        await client.$executeRawUnsafe("PRAGMA foreign_keys = ON;");
+        await client.$queryRawUnsafe("PRAGMA journal_mode = WAL;");
+        await client.$queryRawUnsafe("PRAGMA busy_timeout = 5000;");
+      } catch {
+        // Non-fatal
+      }
+
+      const statements = splitSqlStatements(EMBEDDED_SQLITE_MIGRATION_SQL);
+      for (const rawStmt of statements) {
+        const stmt = makeStatementIdempotent(rawStmt);
+        try {
+          await client.$executeRawUnsafe(stmt);
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (msg.includes("already exists") || msg.includes("duplicate column name")) {
+            continue;
+          }
+          throw err;
         }
-        throw err;
+      }
+      await ensureSqliteAdditiveSchema(client);
+    } else {
+      // PostgreSQL runtime:
+      if (tenantId === "default") {
+        // Default tenant continues using existing public schema without alteration
+        return;
+      }
+      const schemaName =
+        connectedSchema ||
+        (meta.isolationMode !== "SCHEMA" && meta.postgresDb ? "public" : resolveTenantSchemaName(tenantId));
+      await provisionPostgresTenantSchema(client, schemaName);
+
+      const requiredCoreTables = [
+        "User",
+        "EnterpriseProfile",
+        "SystemSettings",
+        "Account",
+        "TreasuryAccount",
+        "CurrencyRate",
+        "LicenseState",
+        "ImmutableAuditLog",
+        "SyncChangeLog",
+        "TenantDevice",
+      ];
+      const tableRows = await client.$queryRawUnsafe<Array<{ tablename: string }>>(
+        `SELECT tablename FROM pg_tables WHERE schemaname = $1;`,
+        schemaName
+      );
+      const presentTables = new Set((tableRows || []).map((r) => r.tablename));
+      const missingTables = requiredCoreTables.filter((tbl) => !presentTables.has(tbl));
+      if (missingTables.length > 0) {
+        throw new Error(
+          `PostgreSQL tenant schema "${schemaName}" is incomplete; missing required tables: ${missingTables.join(", ")}`
+        );
+      }
+      try {
+        await client.$executeRawUnsafe(
+          `ALTER TABLE "${schemaName}"."TenantDevice" ADD COLUMN IF NOT EXISTS "activationKey" TEXT;`
+        );
+      } catch {
+        // Non-fatal additive column check
+      }
+      await ensurePostgresInventoryAndMediaColumns(client, schemaName);
+      await ensurePostgresPhase9Tables(client, schemaName, meta.slug || tenantId);
+      await ensurePostgresWave4Schema(client, schemaName);
+      if (meta.isolationMode === "POOLED_RLS") {
+        await provisionPooledTenantRlsPolicies(client, schemaName);
+        throw new Error(
+          "POOLED_RLS_DISABLED: POOLED_RLS isolation is disabled until full 86-table RLS and setTenantRlsContextTx() are enforced."
+        );
       }
     }
-    await ensureSqliteAdditiveSchema(client);
-  } else {
-    // PostgreSQL runtime:
-    if (tenantId === "default") {
-      // Default tenant continues using existing public schema without alteration
-      return;
-    }
-    const schemaName =
-      connectedSchema ||
-      (meta.isolationMode !== "SCHEMA" && meta.postgresDb ? "public" : resolveTenantSchemaName(tenantId));
-    await provisionPostgresTenantSchema(client, schemaName);
 
-    const requiredCoreTables = [
-      "User",
-      "EnterpriseProfile",
-      "SystemSettings",
-      "Account",
-      "TreasuryAccount",
-      "CurrencyRate",
-      "LicenseState",
-      "ImmutableAuditLog",
-      "SyncChangeLog",
-      "TenantDevice",
-    ];
-    const tableRows = await client.$queryRawUnsafe<Array<{ tablename: string }>>(
-      `SELECT tablename FROM pg_tables WHERE schemaname = $1;`,
-      schemaName
-    );
-    const presentTables = new Set((tableRows || []).map((r) => r.tablename));
-    const missingTables = requiredCoreTables.filter((tbl) => !presentTables.has(tbl));
-    if (missingTables.length > 0) {
-      throw new Error(
-        `PostgreSQL tenant schema "${schemaName}" is incomplete; missing required tables: ${missingTables.join(", ")}`
-      );
-    }
-    try {
-      await client.$executeRawUnsafe(
-        `ALTER TABLE "${schemaName}"."TenantDevice" ADD COLUMN IF NOT EXISTS "activationKey" TEXT;`
-      );
-    } catch {
-      // Non-fatal additive column check
-    }
-    await ensurePostgresInventoryAndMediaColumns(client, schemaName);
-    await ensurePostgresPhase9Tables(client, schemaName, meta.slug || tenantId);
-    if (meta.isolationMode === "POOLED_RLS") {
-      await provisionPooledTenantRlsPolicies(client, schemaName);
-    }
-  }
-
-  // 1. EnterpriseProfile
-  const profileNameAr = meta.nameAr || companyName;
-  const profileNameEn = meta.nameEn || `${tenantId.toUpperCase()} Enterprise`;
-  const profileSlug = meta.slug && meta.slug !== "default" ? meta.slug : null;
-  await client.enterpriseProfile.upsert({
-    where: { id: "default" },
-    update: {
-      legalNameAr: profileNameAr,
-      ...(meta.nameEn ? { legalNameEn: profileNameEn } : {}),
-      ...(profileSlug ? { tenantSlug: profileSlug } : {}),
-    },
-    create: {
-      id: "default",
-      legalNameAr: profileNameAr,
-      legalNameEn: profileNameEn,
-      tenantSlug: profileSlug,
-      taxNumber: "",
-      commercialReg: "",
-      currencyCode: "YER",
-      isConfigured: true,
-      address: "",
-      phone: "",
-      email: "",
-      logoUrl: "/uas-logo.png",
-      faviconUrl: null,
-      brandColor: "#059669",
-      taglineAr: "",
-      taglineEn: "",
-      showUasLogo: true,
-      uasLogoStyle: "official-brand",
-      showEnterpriseLogo: false,
-      contactPhone: "",
-      contactWhatsApp: "",
-      contactAddress: "",
-    },
-  });
-
-  // 2. SystemSettings
-  await client.systemSettings.upsert({
-    where: { id: "default" },
-    update: {
-      orgName: companyName,
-    },
-    create: {
-      id: "default",
-      orgName: companyName,
-      logoText: "UAS",
-      defaultLang: "ar",
-      defaultTheme: "emerald",
-      defaultCurrency: "YER",
-    },
-  });
-
-  // 3. LicenseState
-  await client.licenseState.upsert({
-    where: { id: "active" },
-    update: {},
-    create: {
-      id: "active",
-      status: "ACTIVE",
-      seatRegistryJson: "[]",
-    },
-  });
-
-  // 4. Default Currencies & Rates
-  const ratesCount = await client.currencyRate.count();
-  if (ratesCount === 0) {
-    await client.currencyRate.createMany({
-      data: [
-        { currencyCode: "YER", rateToYER: 1 },
-        { currencyCode: "SAR", rateToYER: 425 },
-        { currencyCode: "USD", rateToYER: 1620 },
-      ],
-    });
-  }
-
-  // 5. 6-Generation Chart of Accounts
-  const accountCount = await client.account.count();
-  let cashAccId: string | undefined;
-  if (accountCount === 0) {
-    const accountIdByCode = new Map<string, string>();
-    for (const level of [1, 2, 3, 4, 5, 6] as const) {
-      const nodes = STANDARD_COA_NODES.filter((n) => n.level === level);
-      for (const node of nodes) {
-        const parentId = node.parentCode
-          ? (accountIdByCode.get(node.parentCode) ?? null)
-          : null;
-        const created = await client.account.create({
-          data: {
-            code: node.code,
-            nameAr: node.nameAr,
-            nameEn: node.nameEn,
-            level: node.level,
-            type: node.type,
-            isPosting: node.isPosting,
-            parentCode: node.parentCode,
-            parentId,
-            generation: node.level,
-            isPostable: node.isPosting,
-            parentAccountId: parentId,
-          },
-        });
-        accountIdByCode.set(node.code, created.id);
-      }
-    }
-    cashAccId = accountIdByCode.get("111101");
-  }
-
-  // 6. Main Cash Vault
-  const treasuryCount = await client.treasuryAccount.count();
-  if (treasuryCount === 0) {
-    if (!cashAccId) {
-      const acc = await client.account.findUnique({ where: { code: "111101" } });
-      cashAccId = acc?.id;
-    }
-    if (cashAccId) {
-      await client.treasuryAccount.create({
-        data: {
-          id: "t1",
-          code: "TR-VAULT-YER",
-          name: "الصندوق الرئيسي - يمني (Main Cash Vault - YER)",
-          nameAr: "الصندوق الرئيسي - يمني",
-          nameEn: "Main Cash Vault - YER",
-          type: "VAULT",
-          providerNameAr: "الخزينة النقدية الرئيسية",
-          providerNameEn: "Main Cash Vault",
-          accountHolderName: "الإدارة المالية",
-          accountNumber: "CASH-01",
-          branchOrAgent: "المركز الرئيسي",
-          transferFeePercent: 0,
-          dailyLimit: 0,
-          isDefaultReceipts: true,
-          isDefaultPayments: true,
-          isActive: true,
-          accountId: cashAccId,
-          currency: "YER",
-          currencyCode: "YER",
-          balance: 0,
-          balanceYER: 0,
-        },
-      });
-    }
-  }
-
-  // 7. Initial SUPER_ADMIN / OWNER user
-  const hasExplicitAdminInput = Boolean(
-    options?.adminUsername || options?.adminEmail || options?.adminPassword
-  );
-  const adminUsername = (options?.adminUsername || "system_owner").trim() || "system_owner";
-  const adminEmail = (
-    options?.adminEmail ||
-    (tenantId === "default"
-      ? "admin@uas-ye.com"
-      : meta.slug && meta.slug !== "default"
-        ? `admin@${meta.slug}.${resolveDefaultCloudDomain()}`
-        : `admin@${tenantId}.uas`)
-  )
-    .trim()
-    .toLowerCase();
-  const adminPassword = options?.adminPassword || "123456";
-  const adminName = (options?.adminName || "مدير النظام العام").trim() || "مدير النظام العام";
-
-  const activeSuperAdmin = await client.user.findFirst({
-    where: {
-      role: "SUPER_ADMIN",
-      active: true,
-      isActive: true,
-    },
-    select: { id: true },
-  });
-
-  if (!activeSuperAdmin) {
-    const existingU1 = await client.user.findUnique({ where: { id: "u1" }, select: { id: true } });
-    const targetId = existingU1 ? undefined : "u1";
-    await client.user.create({
-      data: {
-        ...(targetId ? { id: targetId } : {}),
-        username: existingU1 ? `${adminUsername}_${tenantId}` : adminUsername,
-        name: adminName,
-        fullName: `${adminName} / ${companyName}`,
-        displayName: "مدير النظام",
+    // 1. EnterpriseProfile
+    const profileNameAr = meta.nameAr || companyName;
+    const profileNameEn = meta.nameEn || `${tenantId.toUpperCase()} Enterprise`;
+    const profileSlug = meta.slug && meta.slug !== "default" ? meta.slug : null;
+    await client.enterpriseProfile.upsert({
+      where: { id: "default" },
+      update: {
+        legalNameAr: profileNameAr,
+        ...(meta.nameEn ? { legalNameEn: profileNameEn } : {}),
+        ...(profileSlug ? { tenantSlug: profileSlug } : {}),
+      },
+      create: {
+        id: "default",
+        legalNameAr: profileNameAr,
+        legalNameEn: profileNameEn,
+        tenantSlug: profileSlug,
+        taxNumber: "",
+        commercialReg: "",
+        currencyCode: "YER",
+        isConfigured: true,
+        address: "",
         phone: "",
-        email: existingU1 ? `owner.${Date.now()}@${tenantId}.uas` : adminEmail,
-        passwordHash: hashPassword(adminPassword),
-        role: "SUPER_ADMIN",
-        department: "الإدارة العليا",
-        active: true,
-        isActive: true,
-        avatarChar: adminName.charAt(0) || "م",
-        avatarColor: "#059669",
-        preferredLang: "ar",
-        preferredCurrency: "YER",
-        preferredTheme: "emerald",
-        assignedProjects: "[]",
+        email: "",
+        logoUrl: "/uas-logo.png",
+        faviconUrl: null,
+        brandColor: "#059669",
+        taglineAr: "",
+        taglineEn: "",
+        showUasLogo: true,
+        uasLogoStyle: "official-brand",
+        showEnterpriseLogo: false,
+        contactPhone: "",
+        contactWhatsApp: "",
+        contactAddress: "",
       },
     });
-  } else if (hasExplicitAdminInput) {
-    const matchedAdmin = await client.user.findFirst({
+
+    // 2. SystemSettings
+    await client.systemSettings.upsert({
+      where: { id: "default" },
+      update: {
+        orgName: companyName,
+      },
+      create: {
+        id: "default",
+        orgName: companyName,
+        logoText: "UAS",
+        defaultLang: "ar",
+        defaultTheme: "emerald",
+        defaultCurrency: "YER",
+      },
+    });
+
+    // 3. LicenseState
+    await client.licenseState.upsert({
+      where: { id: "active" },
+      update: {},
+      create: {
+        id: "active",
+        status: "ACTIVE",
+        seatRegistryJson: "[]",
+      },
+    });
+
+    // 4. Default Currencies & Rates
+    const ratesCount = await client.currencyRate.count();
+    if (ratesCount === 0) {
+      await client.currencyRate.createMany({
+        data: [
+          { currencyCode: "YER", rateToYER: 1 },
+          { currencyCode: "SAR", rateToYER: 425 },
+          { currencyCode: "USD", rateToYER: 1620 },
+        ],
+      });
+    }
+
+    // 5. 6-Generation Chart of Accounts
+    const accountCount = await client.account.count();
+    let cashAccId: string | undefined;
+    if (accountCount === 0) {
+      const accountIdByCode = new Map<string, string>();
+      for (const level of [1, 2, 3, 4, 5, 6] as const) {
+        const nodes = STANDARD_COA_NODES.filter((n) => n.level === level);
+        for (const node of nodes) {
+          const parentId = node.parentCode
+            ? (accountIdByCode.get(node.parentCode) ?? null)
+            : null;
+          const created = await client.account.create({
+            data: {
+              code: node.code,
+              nameAr: node.nameAr,
+              nameEn: node.nameEn,
+              level: node.level,
+              type: node.type,
+              isPosting: node.isPosting,
+              parentCode: node.parentCode,
+              parentId,
+              generation: node.level,
+              isPostable: node.isPosting,
+              parentAccountId: parentId,
+            },
+          });
+          accountIdByCode.set(node.code, created.id);
+        }
+      }
+      cashAccId = accountIdByCode.get("111101");
+    }
+
+    // 6. Main Cash Vault
+    const treasuryCount = await client.treasuryAccount.count();
+    if (treasuryCount === 0) {
+      if (!cashAccId) {
+        const acc = await client.account.findUnique({ where: { code: "111101" } });
+        cashAccId = acc?.id;
+      }
+      if (cashAccId) {
+        await client.treasuryAccount.create({
+          data: {
+            id: "t1",
+            code: "TR-VAULT-YER",
+            name: "الصندوق الرئيسي - يمني (Main Cash Vault - YER)",
+            nameAr: "الصندوق الرئيسي - يمني",
+            nameEn: "Main Cash Vault - YER",
+            type: "VAULT",
+            providerNameAr: "الخزينة النقدية الرئيسية",
+            providerNameEn: "Main Cash Vault",
+            accountHolderName: "الإدارة المالية",
+            accountNumber: "CASH-01",
+            branchOrAgent: "المركز الرئيسي",
+            transferFeePercent: 0,
+            dailyLimit: 0,
+            isDefaultReceipts: true,
+            isDefaultPayments: true,
+            isActive: true,
+            accountId: cashAccId,
+            currency: "YER",
+            currencyCode: "YER",
+            balance: 0,
+            balanceYER: 0,
+          },
+        });
+      }
+    }
+
+    // 7. Initial SUPER_ADMIN / OWNER user
+    const hasExplicitAdminInput = Boolean(
+      options?.adminUsername || options?.adminEmail || options?.adminPassword
+    );
+    const adminUsername = (options?.adminUsername || "system_owner").trim() || "system_owner";
+    const adminEmail = (
+      options?.adminEmail ||
+      (tenantId === "default"
+        ? "admin@uas-ye.com"
+        : meta.slug && meta.slug !== "default"
+          ? `admin@${meta.slug}.${resolveDefaultCloudDomain()}`
+          : `admin@${tenantId}.uas`)
+    )
+      .trim()
+      .toLowerCase();
+    const adminPassword = options?.adminPassword || "123456";
+    const adminName = (options?.adminName || "مدير النظام العام").trim() || "مدير النظام العام";
+
+    const activeSuperAdmin = await client.user.findFirst({
       where: {
-        OR: [{ username: adminUsername }, { email: adminEmail }],
+        role: "SUPER_ADMIN",
+        active: true,
+        isActive: true,
       },
       select: { id: true },
     });
 
-    if (matchedAdmin) {
-      await client.user.update({
-        where: { id: matchedAdmin.id },
-        data: {
-          role: "SUPER_ADMIN",
-          active: true,
-          isActive: true,
-          archivedAt: null,
-          ...(options?.adminName ? { name: adminName, fullName: `${adminName} / ${companyName}` } : {}),
-          ...(options?.adminPassword ? { passwordHash: hashPassword(adminPassword) } : {}),
-        },
-      });
-    } else {
+    if (!activeSuperAdmin) {
+      const existingU1 = await client.user.findUnique({ where: { id: "u1" }, select: { id: true } });
+      const targetId = existingU1 ? undefined : "u1";
       await client.user.create({
         data: {
-          username: adminUsername,
+          ...(targetId ? { id: targetId } : {}),
+          username: existingU1 ? `${adminUsername}_${tenantId}` : adminUsername,
           name: adminName,
           fullName: `${adminName} / ${companyName}`,
           displayName: "مدير النظام",
           phone: "",
-          email: adminEmail,
+          email: existingU1 ? `owner.${Date.now()}@${tenantId}.uas` : adminEmail,
           passwordHash: hashPassword(adminPassword),
           role: "SUPER_ADMIN",
           department: "الإدارة العليا",
@@ -1536,215 +1554,256 @@ async function initializeTenantDatabase(
           assignedProjects: "[]",
         },
       });
+    } else if (hasExplicitAdminInput) {
+      const matchedAdmin = await client.user.findFirst({
+        where: {
+          OR: [{ username: adminUsername }, { email: adminEmail }],
+        },
+        select: { id: true },
+      });
+
+      if (matchedAdmin) {
+        await client.user.update({
+          where: { id: matchedAdmin.id },
+          data: {
+            role: "SUPER_ADMIN",
+            active: true,
+            isActive: true,
+            archivedAt: null,
+            ...(options?.adminName ? { name: adminName, fullName: `${adminName} / ${companyName}` } : {}),
+            ...(options?.adminPassword ? { passwordHash: hashPassword(adminPassword) } : {}),
+          },
+        });
+      } else {
+        await client.user.create({
+          data: {
+            username: adminUsername,
+            name: adminName,
+            fullName: `${adminName} / ${companyName}`,
+            displayName: "مدير النظام",
+            phone: "",
+            email: adminEmail,
+            passwordHash: hashPassword(adminPassword),
+            role: "SUPER_ADMIN",
+            department: "الإدارة العليا",
+            active: true,
+            isActive: true,
+            avatarChar: adminName.charAt(0) || "م",
+            avatarColor: "#059669",
+            preferredLang: "ar",
+            preferredCurrency: "YER",
+            preferredTheme: "emerald",
+            assignedProjects: "[]",
+          },
+        });
+      }
     }
+
+    // 8. Baseline Audit Log
+    const auditCount = await client.immutableAuditLog.count();
+    if (auditCount === 0) {
+      const nowStr = new Date().toISOString().slice(0, 16).replace("T", " ");
+      const hash =
+        "SHA256-" +
+        crypto
+          .createHash("sha256")
+          .update(`UAS-TENANT-${tenantId}-INIT`)
+          .digest("hex")
+          .slice(0, 12)
+          .toUpperCase();
+
+      await client.immutableAuditLog.create({
+        data: {
+          id: `aud-init-${tenantId}`,
+          timestamp: nowStr,
+          userId: "u1",
+          userDisplay: "مدير النظام العام (SUPER_ADMIN)",
+          userRole: "SUPER_ADMIN",
+          actionType: "تهيئة قاعدة بيانات المنشأة المستقلة",
+          entityReference: `TENANT:${tenantId}`,
+          details: `تمت تهيئة قاعدة البيانات المستقلة للمنشأة (${companyName}) بنجاح مع شجرة الحسابات والمسؤول الافتراضي.`,
+          sha256Hash: hash,
+        },
+      });
+    }
+
+    // 9. Ensure default Client Portal form configuration row is present for new tenants
+    await ensureDefaultPortalSettingsRow(client);
   }
 
-  // 8. Baseline Audit Log
-  const auditCount = await client.immutableAuditLog.count();
-  if (auditCount === 0) {
-    const nowStr = new Date().toISOString().slice(0, 16).replace("T", " ");
-    const hash =
-      "SHA256-" +
-      crypto
-        .createHash("sha256")
-        .update(`UAS-TENANT-${tenantId}-INIT`)
-        .digest("hex")
-        .slice(0, 12)
-        .toUpperCase();
-
-    await client.immutableAuditLog.create({
-      data: {
-        id: `aud-init-${tenantId}`,
-        timestamp: nowStr,
-        userId: "u1",
-        userDisplay: "مدير النظام العام (SUPER_ADMIN)",
-        userRole: "SUPER_ADMIN",
-        actionType: "تهيئة قاعدة بيانات المنشأة المستقلة",
-        entityReference: `TENANT:${tenantId}`,
-        details: `تمت تهيئة قاعدة البيانات المستقلة للمنشأة (${companyName}) بنجاح مع شجرة الحسابات والمسؤول الافتراضي.`,
-        sha256Hash: hash,
-      },
+  async function ensurePostgresDatabaseExists(
+    baseDbUrl: string,
+    dbName: string
+  ): Promise<"db_ready" | "fallback_schema"> {
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(dbName)) {
+      throw new Error(`Invalid PostgreSQL database identifier: "${dbName}"`);
+    }
+    assertNotProdDatabaseInTest(baseDbUrl);
+    const adminClient = new PrismaClient({
+      datasources: { db: { url: applyPgBouncerParams(baseDbUrl, { connectionLimit: 1 }) } },
+      log: ["error"],
     });
-  }
-
-  // 9. Ensure default Client Portal form configuration row is present for new tenants
-  await ensureDefaultPortalSettingsRow(client);
-}
-
-async function ensurePostgresDatabaseExists(
-  baseDbUrl: string,
-  dbName: string
-): Promise<"db_ready" | "fallback_schema"> {
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(dbName)) {
-    throw new Error(`Invalid PostgreSQL database identifier: "${dbName}"`);
-  }
-  const adminClient = new PrismaClient({
-    datasources: { db: { url: applyPgBouncerParams(baseDbUrl, { connectionLimit: 1 }) } },
-    log: ["error"],
-  });
-  try {
-    const rows = await adminClient.$queryRawUnsafe<Array<{ datname: string }>>(
-      `SELECT datname FROM pg_database WHERE datname = $1;`,
-      dbName
-    );
-    if (Array.isArray(rows) && rows.length > 0) {
-      return "db_ready";
-    }
-
-    const privRows = await adminClient.$queryRawUnsafe<Array<{ rolcreatedb: boolean; rolsuper: boolean }>>(
-      `SELECT rolcreatedb, rolsuper FROM pg_roles WHERE rolname = current_user;`
-    );
-    const canCreateDb = Boolean(privRows?.[0]?.rolcreatedb || privRows?.[0]?.rolsuper);
-    if (!canCreateDb) {
-      return "fallback_schema";
-    }
-
     try {
-      await adminClient.$executeRawUnsafe(`CREATE DATABASE "${dbName}";`);
-      return "db_ready";
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (/permission denied|42501|insufficient_privilege/i.test(msg)) {
+      const rows = await adminClient.$queryRawUnsafe<Array<{ datname: string }>>(
+        `SELECT datname FROM pg_database WHERE datname = $1;`,
+        dbName
+      );
+      if (Array.isArray(rows) && rows.length > 0) {
+        return "db_ready";
+      }
+
+      const privRows = await adminClient.$queryRawUnsafe<Array<{ rolcreatedb: boolean; rolsuper: boolean }>>(
+        `SELECT rolcreatedb, rolsuper FROM pg_roles WHERE rolname = current_user;`
+      );
+      const canCreateDb = Boolean(privRows?.[0]?.rolcreatedb || privRows?.[0]?.rolsuper);
+      if (!canCreateDb) {
         return "fallback_schema";
       }
-      throw err;
-    }
-  } finally {
-    await adminClient.$disconnect().catch(() => { });
-  }
-}
 
-/**
- * Retrieves or initializes an isolated PrismaClient for the given tenant ID.
- * Never caches an uninitialized client or marks a URL ready if initialization fails.
- */
-export async function getTenantPrisma(
-  rawTenantId?: string | null,
-  options?: TenantInitOptions
-): Promise<PrismaClient> {
-  const tenantId = normalizeTenantId(rawTenantId);
-  const tenantDbUrl = resolveTenantDatabaseUrl(tenantId);
-
-  if (!options?.forceReinitialize) {
-    const existing = tenantPrismaCache.get(tenantId);
-    if (existing && existing.dbUrl === tenantDbUrl && readyTenantDbUrls.has(tenantDbUrl)) {
-      // LRU touch: update timestamp and move to end of Map
-      const now = Date.now();
-      existing.lastUsedAt = now;
-      tenantPrismaCache.delete(tenantId);
-      tenantPrismaCache.set(tenantId, existing);
-      if (now - lastIdleSweepAtMs > 30_000) {
-        lastIdleSweepAtMs = now;
-        void evictTenantPrismaCacheIfNeeded(tenantId);
+      try {
+        await adminClient.$executeRawUnsafe(`CREATE DATABASE "${dbName}";`);
+        return "db_ready";
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/permission denied|42501|insufficient_privilege/i.test(msg)) {
+          return "fallback_schema";
+        }
+        throw err;
       }
-      return existing.client;
-    }
-    if (existing && existing.dbUrl !== tenantDbUrl) {
-      tenantPrismaCache.delete(tenantId);
-      readyTenantDbUrls.delete(existing.dbUrl);
-      await existing.client.$disconnect().catch(() => { });
-    }
-  } else {
-    const stale = tenantPrismaCache.get(tenantId);
-    if (stale) {
-      tenantPrismaCache.delete(tenantId);
-      readyTenantDbUrls.delete(tenantDbUrl);
-      await stale.client.$disconnect().catch(() => { });
+    } finally {
+      await adminClient.$disconnect().catch(() => { });
     }
   }
 
-  const inflight = pendingTenantInitializations.get(tenantId);
-  if (inflight) {
-    return inflight;
-  }
+  /**
+   * Retrieves or initializes an isolated PrismaClient for the given tenant ID.
+   * Never caches an uninitialized client or marks a URL ready if initialization fails.
+   */
+  export async function getTenantPrisma(
+    rawTenantId?: string | null,
+    options?: TenantInitOptions
+  ): Promise<PrismaClient> {
+    const tenantId = normalizeTenantId(rawTenantId);
+    const tenantDbUrl = resolveTenantDatabaseUrl(tenantId);
 
-  const initPromise = (async (): Promise<PrismaClient> => {
-    let meta = getTenantMetadata(tenantId) || findTenantBySlug(rawTenantId);
-    let effectiveDbUrl = tenantDbUrl;
-    if (
-      isPostgresRuntime() &&
-      tenantId !== "default" &&
-      meta?.postgresDb &&
-      meta?.isolationMode !== "POOLED_RLS" &&
-      meta?.isolationMode !== "SCHEMA"
-    ) {
-      const dbResult = await ensurePostgresDatabaseExists(
-        cleanEnvDatabaseUrl(process.env.DATABASE_URL),
-        meta.postgresDb
+    if (!options?.forceReinitialize) {
+      const existing = tenantPrismaCache.get(tenantId);
+      if (existing && existing.dbUrl === tenantDbUrl && readyTenantDbUrls.has(tenantDbUrl)) {
+        // LRU touch: update timestamp and move to end of Map
+        const now = Date.now();
+        existing.lastUsedAt = now;
+        tenantPrismaCache.delete(tenantId);
+        tenantPrismaCache.set(tenantId, existing);
+        if (now - lastIdleSweepAtMs > 30_000) {
+          lastIdleSweepAtMs = now;
+          void evictTenantPrismaCacheIfNeeded(tenantId);
+        }
+        return existing.client;
+      }
+      if (existing && existing.dbUrl !== tenantDbUrl) {
+        tenantPrismaCache.delete(tenantId);
+        readyTenantDbUrls.delete(existing.dbUrl);
+        await existing.client.$disconnect().catch(() => { });
+      }
+    } else {
+      const stale = tenantPrismaCache.get(tenantId);
+      if (stale) {
+        tenantPrismaCache.delete(tenantId);
+        readyTenantDbUrls.delete(tenantDbUrl);
+        await stale.client.$disconnect().catch(() => { });
+      }
+    }
+
+    const inflight = pendingTenantInitializations.get(tenantId);
+    if (inflight) {
+      return inflight;
+    }
+
+    const initPromise = (async (): Promise<PrismaClient> => {
+      let meta = getTenantMetadata(tenantId) || findTenantBySlug(rawTenantId);
+      let effectiveDbUrl = tenantDbUrl;
+      if (
+        isPostgresRuntime() &&
+        tenantId !== "default" &&
+        meta?.postgresDb &&
+        meta?.isolationMode !== "POOLED_RLS" &&
+        meta?.isolationMode !== "SCHEMA"
+      ) {
+        const dbResult = await ensurePostgresDatabaseExists(
+          cleanEnvDatabaseUrl(process.env.DATABASE_URL),
+          meta.postgresDb
+        );
+        if (dbResult === "fallback_schema") {
+          const schemaName = resolveTenantSchemaName(tenantId);
+          meta =
+            updateTenantMetadata(tenantId, {
+              isolationMode: "SCHEMA",
+              postgresDb: undefined,
+              schemaOrDb: schemaName,
+            }) || meta;
+          effectiveDbUrl = resolveTenantDatabaseUrl(tenantId);
+        }
+      }
+
+      await evictTenantPrismaCacheIfNeeded(
+        tenantId,
+        Math.max(1, getMaxCachedTenantClients() - 1)
       );
-      if (dbResult === "fallback_schema") {
-        const schemaName = resolveTenantSchemaName(tenantId);
-        meta =
-          updateTenantMetadata(tenantId, {
-            isolationMode: "SCHEMA",
-            postgresDb: undefined,
-            schemaOrDb: schemaName,
-          }) || meta;
-        effectiveDbUrl = resolveTenantDatabaseUrl(tenantId);
-      }
-    }
 
-    await evictTenantPrismaCacheIfNeeded(
-      tenantId,
-      Math.max(1, getMaxCachedTenantClients() - 1)
-    );
-
-    const client = new PrismaClient({
-      datasources: {
-        db: {
-          url: effectiveDbUrl,
+      assertNotProdDatabaseInTest(effectiveDbUrl);
+      const client = new PrismaClient({
+        datasources: {
+          db: {
+            url: effectiveDbUrl,
+          },
         },
-      },
-      log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
+        log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
+      });
+
+      try {
+        if (meta?.isolationMode === "POOLED_RLS") {
+          throw new Error(
+            "POOLED_RLS_DISABLED: POOLED_RLS isolation is disabled until full 86-table RLS and setTenantRlsContextTx() are enforced."
+          );
+        }
+        await initializeTenantDatabase(client, tenantId, options, effectiveDbUrl);
+        readyTenantDbUrls.add(effectiveDbUrl);
+        const now = Date.now();
+        tenantPrismaCache.set(tenantId, {
+          client,
+          dbUrl: effectiveDbUrl,
+          lastUsedAt: now,
+          createdAt: now,
+        });
+        await evictTenantPrismaCacheIfNeeded(tenantId);
+        return client;
+      } catch (err) {
+        readyTenantDbUrls.delete(effectiveDbUrl);
+        tenantPrismaCache.delete(tenantId);
+        await client.$disconnect().catch(() => { });
+        console.error(`[TenantDbManager] Error initializing tenant DB for '${tenantId}':`, err);
+        throw err;
+      }
+    })().finally(() => {
+      pendingTenantInitializations.delete(tenantId);
     });
 
-    try {
-      if (meta?.isolationMode !== "POOLED_RLS") {
-        await initializeTenantDatabase(client, tenantId, options, effectiveDbUrl);
-      } else if (!isSqliteRuntime()) {
-        await ensurePostgresInventoryAndMediaColumns(client, "public");
-        await ensurePostgresPhase9Tables(client, "public", meta?.slug || tenantId);
-        await provisionPooledTenantRlsPolicies(client, "public");
-      } else {
-        await ensureSqliteAdditiveSchema(client);
-      }
-      readyTenantDbUrls.add(effectiveDbUrl);
-      const now = Date.now();
-      tenantPrismaCache.set(tenantId, {
-        client,
-        dbUrl: effectiveDbUrl,
-        lastUsedAt: now,
-        createdAt: now,
-      });
-      await evictTenantPrismaCacheIfNeeded(tenantId);
-      return client;
-    } catch (err) {
-      readyTenantDbUrls.delete(effectiveDbUrl);
-      tenantPrismaCache.delete(tenantId);
-      await client.$disconnect().catch(() => { });
-      console.error(`[TenantDbManager] Error initializing tenant DB for '${tenantId}':`, err);
-      throw err;
+      pendingTenantInitializations.set(tenantId, initPromise);
+      return initPromise;
     }
-  })().finally(() => {
-    pendingTenantInitializations.delete(tenantId);
-  });
-
-  pendingTenantInitializations.set(tenantId, initPromise);
-  return initPromise;
-}
 
 /**
  * Resets tenant clients cache and disconnects all connections (for test cleanup).
  */
 export async function resetTenantClientsForTests(): Promise<void> {
-  for (const entry of tenantPrismaCache.values()) {
-    try {
-      await entry.client.$disconnect();
-    } catch {
-      // Ignore disconnect error
+      for (const entry of tenantPrismaCache.values()) {
+        try {
+          await entry.client.$disconnect();
+        } catch {
+          // Ignore disconnect error
+        }
+      }
+      tenantPrismaCache.clear();
+      readyTenantDbUrls.clear();
+      pendingTenantInitializations.clear();
     }
-  }
-  tenantPrismaCache.clear();
-  readyTenantDbUrls.clear();
-  pendingTenantInitializations.clear();
-}

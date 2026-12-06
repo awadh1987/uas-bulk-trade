@@ -48,7 +48,6 @@
     "out",
     "dist",
     "release",
-    "tests",
     ".capacitor-api-backup",
     ".capacitor-apk-stash"
   ]

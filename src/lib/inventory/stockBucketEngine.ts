@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { parseAccountingSettings } from "@/lib/accountingSettings";
 import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
@@ -7,7 +8,7 @@ import {
   parseFlexibleDateToYmd,
   sortLotsForFefoPick,
 } from "@/lib/multiUnitInventoryEngine";
-import { dAdd, dSub, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
+import { dAdd, dDiv, dMul, dSub, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { recordAuditDiffTx } from "@/lib/accounting/ledgerService";
 
@@ -27,6 +28,8 @@ export interface StockBucketState {
   outboundStagedBaseQty: number;
   availableBaseQty: number;
   avgUnitCostBase: number;
+  totalCost?: number;
+  unitCostOutBase?: number;
 }
 
 export function computeAvailableBaseQty(
@@ -291,6 +294,7 @@ export async function receiveStockBucketTx(
     orderedQty?: number | null;
     receivedQty?: number | null;
     qtyVariance?: number | null;
+    skipLotCreation?: boolean;
     actor: StockBucketActor;
   }
 ): Promise<StockBucketState> {
@@ -312,7 +316,7 @@ export async function receiveStockBucketTx(
       : bal.avgCost || round4Decimal(item.purchasePrice);
 
   const wac = computeWeightedAverageCost({
-    prevQtyBase: Math.max(0, bal.onHand),
+    prevQtyBase: bal.onHand,
     prevAvgCostBase: bal.avgCost,
     incomingQtyBase: qtyBase,
     incomingUnitCostBase: inCost,
@@ -327,8 +331,8 @@ export async function receiveStockBucketTx(
     params.qtyVariance !== undefined && params.qtyVariance !== null
       ? round4Decimal(params.qtyVariance)
       : params.orderedQty !== undefined && params.orderedQty !== null && params.receivedQty !== undefined && params.receivedQty !== null
-      ? round4Decimal(params.receivedQty - params.orderedQty)
-      : null;
+        ? round4Decimal(params.receivedQty - params.orderedQty)
+        : null;
 
   const nextAvailable = computeAvailableBaseQty(wac.newQtyBase, bal.reserved, bal.staged);
   const updated = await tx.stockBalance.update({
@@ -353,6 +357,27 @@ export async function receiveStockBucketTx(
     onHandDelta: qtyBase,
     newAvgCostBase: wac.newAvgCostBase,
   });
+
+  if (!params.skipLotCreation) {
+    await tx.inventoryLot.create({
+      data: {
+        lotNumber: `LOT-${crypto.randomBytes(4).toString("hex").toUpperCase()}`,
+        itemId: item.id,
+        warehouseId: params.warehouseId,
+        grade: item.grade || item.nameAr,
+        initialQuantity: qtyBase,
+        currentQuantity: qtyBase,
+        unitCost: inCost,
+        receivedDate: params.postingDate ? new Date(params.postingDate) : new Date(),
+        batchCode: params.batchCode?.trim() || null,
+        expiresAt: resolvedExpiresAt,
+        whZone: resolvedZone,
+        zoneLocation: resolvedLocation,
+        zoneBin: resolvedBin,
+        shipmentRef: params.shipmentRef?.trim() || null,
+      },
+    });
+  }
 
   await tx.stockMovement.create({
     data: {
@@ -690,7 +715,10 @@ export async function commitOutboundDispatchBucketTx(
     stagedDelta: -qtyBase,
   });
 
-  // Deplete open inventory lots via FEFO (earliest expiresAt first) then FIFO
+  const settingsRow = await tx.systemSettings.findUnique({ where: { id: "default" } });
+  const settings = parseAccountingSettings(settingsRow);
+
+  // Deplete open inventory lots via FEFO (earliest expiresAt first) then FIFO & track exact FIFO cost
   const rawLots = await tx.inventoryLot.findMany({
     where: {
       itemId: item.id,
@@ -702,16 +730,28 @@ export async function commitOutboundDispatchBucketTx(
   const fefoLots = sortLotsForFefoPick(rawLots);
   const firstPickedLot = fefoLots[0] ?? null;
   let lotRem = qtyBase;
+  let fifoTotalCost = 0;
   for (const lot of fefoLots) {
     if (lotRem <= 0.0001) break;
     const lotAvail = toDecimalNumber(lot.currentQuantity, 0);
     const take = Math.min(lotRem, lotAvail);
     lotRem = dSub(lotRem, take, 4);
+    const lotCost = toDecimalNumber(lot.unitCost, bal.avgCost);
+    fifoTotalCost = dAdd(fifoTotalCost, dMul(take, lotCost, 4), 4);
     await tx.inventoryLot.update({
       where: { id: lot.id },
       data: { currentQuantity: round4Decimal(dSub(lotAvail, take, 4)) },
     });
   }
+  if (lotRem > 0.0001) {
+    fifoTotalCost = dAdd(fifoTotalCost, dMul(lotRem, bal.avgCost, 4), 4);
+  }
+
+  const totalCost =
+    settings.costingMethod === "FIFO" && fefoLots.length > 0
+      ? round4Decimal(fifoTotalCost)
+      : round4Decimal(dMul(qtyBase, bal.avgCost, 4));
+  const unitCostOutBase = qtyBase > 0 ? round4Decimal(dDiv(totalCost, qtyBase, 4)) : bal.avgCost;
 
   await tx.stockMovement.create({
     data: {
@@ -722,7 +762,7 @@ export async function commitOutboundDispatchBucketTx(
       enteredUnitId: item.baseUnitId,
       factorToBase: 1,
       baseQtyDelta: -qtyBase,
-      unitCostBase: bal.avgCost,
+      unitCostBase: unitCostOutBase,
       referenceType: params.referenceType || "DISPATCH",
       referenceId: params.referenceId || null,
       batchCode: firstPickedLot?.batchCode || firstPickedLot?.lotNumber || null,
@@ -751,6 +791,8 @@ export async function commitOutboundDispatchBucketTx(
     outboundStagedBaseQty: toDecimalNumber(updated.outboundStagedBaseQty),
     availableBaseQty: toDecimalNumber(updated.availableBaseQty),
     avgUnitCostBase: toDecimalNumber(updated.avgUnitCostBase),
+    totalCost,
+    unitCostOutBase,
   };
 }
 
@@ -842,6 +884,26 @@ export async function adjustStockBucketTx(
     onHandDelta: -outQty,
   });
 
+  const adjRawLots = await tx.inventoryLot.findMany({
+    where: {
+      itemId: item.id,
+      warehouseId: params.warehouseId,
+      currentQuantity: { gt: 0 },
+    },
+    orderBy: [{ receivedDate: "asc" }, { createdAt: "asc" }],
+  });
+  let adjRem = outQty;
+  for (const lot of sortLotsForFefoPick(adjRawLots)) {
+    if (adjRem <= 0.0001) break;
+    const avail = toDecimalNumber(lot.currentQuantity, 0);
+    const take = Math.min(adjRem, avail);
+    adjRem = dSub(adjRem, take, 4);
+    await tx.inventoryLot.update({
+      where: { id: lot.id },
+      data: { currentQuantity: round4Decimal(dSub(avail, take, 4)) },
+    });
+  }
+
   await tx.stockMovement.create({
     data: {
       itemId: item.id,
@@ -930,7 +992,7 @@ export async function transferWarehouseStockBucketTx(
   });
 
   const dstWac = computeWeightedAverageCost({
-    prevQtyBase: Math.max(0, dstBal.onHand),
+    prevQtyBase: dstBal.onHand,
     prevAvgCostBase: dstBal.avgCost,
     incomingQtyBase: qtyBase,
     incomingUnitCostBase: srcBal.avgCost,
@@ -962,6 +1024,56 @@ export async function transferWarehouseStockBucketTx(
     newAvgCostBase: dstWac.newAvgCostBase,
   });
 
+  // Deplete source warehouse lots and create corresponding destination lot(s)
+  const srcLots = await tx.inventoryLot.findMany({
+    where: {
+      itemId: item.id,
+      warehouseId: params.fromWarehouseId,
+      currentQuantity: { gt: 0 },
+    },
+    orderBy: [{ receivedDate: "asc" }, { createdAt: "asc" }],
+  });
+  let trRem = qtyBase;
+  for (const lot of sortLotsForFefoPick(srcLots)) {
+    if (trRem <= 0.0001) break;
+    const avail = toDecimalNumber(lot.currentQuantity, 0);
+    const take = Math.min(trRem, avail);
+    trRem = dSub(trRem, take, 4);
+    await tx.inventoryLot.update({
+      where: { id: lot.id },
+      data: { currentQuantity: round4Decimal(dSub(avail, take, 4)) },
+    });
+    await tx.inventoryLot.create({
+      data: {
+        lotNumber: `TRF-${crypto.randomBytes(4).toString("hex").toUpperCase()}`,
+        itemId: item.id,
+        warehouseId: params.toWarehouseId,
+        grade: item.grade || item.nameAr,
+        initialQuantity: take,
+        currentQuantity: take,
+        unitCost: lot.unitCost,
+        batchCode: lot.batchCode,
+        expiresAt: lot.expiresAt,
+        whZone: lot.whZone,
+        zoneLocation: lot.zoneLocation,
+        zoneBin: lot.zoneBin,
+      },
+    });
+  }
+  if (trRem > 0.0001) {
+    await tx.inventoryLot.create({
+      data: {
+        lotNumber: `TRF-${crypto.randomBytes(4).toString("hex").toUpperCase()}`,
+        itemId: item.id,
+        warehouseId: params.toWarehouseId,
+        grade: item.grade || item.nameAr,
+        initialQuantity: trRem,
+        currentQuantity: trRem,
+        unitCost: srcBal.avgCost,
+      },
+    });
+  }
+
   await tx.stockMovement.create({
     data: {
       itemId: item.id,
@@ -977,6 +1089,7 @@ export async function transferWarehouseStockBucketTx(
       notes: params.notes || `تحويل صادر إلى مستودع ${params.toWarehouseId}`,
     },
   });
+
   await tx.stockMovement.create({
     data: {
       itemId: item.id,

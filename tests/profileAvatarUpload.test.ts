@@ -41,11 +41,13 @@ describe("Phase 4: Real User Profile Picture Support", () => {
   let userToken = "";
 
   before(async () => {
-    const tmpDb = path.join(process.cwd(), "data", `test_phase4_base_${TEST_TAG}.db`);
-    process.env.DATABASE_URL = `file:${tmpDb}`;
+    if (!process.env.DATABASE_URL) {
+      const tmpDb = path.join(process.cwd(), "data", `test_phase4_base_${TEST_TAG}.db`);
+      process.env.DATABASE_URL = `file:${tmpDb}`;
+    }
 
     const dbFile = resolveTenantDbFilePath(TEST_TENANT);
-    if (fs.existsSync(dbFile)) fs.unlinkSync(dbFile);
+    if (dbFile && fs.existsSync(dbFile)) fs.unlinkSync(dbFile);
     ensureTenantRegistered(TEST_TENANT, "Avatar Test Org", { slug: TEST_TENANT });
 
     await runWithTenant(TEST_TENANT, async () => {
@@ -81,7 +83,7 @@ describe("Phase 4: Real User Profile Picture Support", () => {
     }
     resetTenantClientsForTests();
     const dbFile = resolveTenantDbFilePath(TEST_TENANT);
-    if (fs.existsSync(dbFile)) fs.unlinkSync(dbFile);
+    if (dbFile && fs.existsSync(dbFile)) fs.unlinkSync(dbFile);
     const baseDb = path.join(process.cwd(), "data", `test_phase4_base_${TEST_TAG}.db`);
     if (fs.existsSync(baseDb)) fs.unlinkSync(baseDb);
   });

@@ -45,7 +45,7 @@ describe("Voice Permissions, Transport Resilience & AI Copilot Document Extracti
         },
       };
 
-      const diag = await checkMicrophoneDiagnostics(mockWin as any);
+      const diag = await checkMicrophoneDiagnostics(mockWin as unknown as Parameters<typeof checkMicrophoneDiagnostics>[0]);
       assert.equal(diag.permissionState, "granted");
       assert.equal(diag.isNativeAndroid, true);
       assert.equal(diag.unusedAppRestrictionsEnabled, true);

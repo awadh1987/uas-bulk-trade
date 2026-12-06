@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
-import { authorizeApiAction, corsOptionsResponse, jsonError } from "@/lib/apiHelpers";
+import { authorizeApiAction, corsOptionsResponse, isCommercialPeriodLockError, jsonError, periodLockedError } from "@/lib/apiHelpers";
+import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
 import { resolveRequestTenantScope } from "@/lib/clientPortal/clientAuth";
 import { listStaffCatalogBoard, upsertStaffCatalogBoardItem } from "@/lib/clientPortal/catalogBoard";
@@ -278,27 +279,44 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       }
 
       const grnRes = await prisma.$transaction(async (tx) => {
+        const postDate = body.date ? new Date(String(body.date)) : new Date();
+        await assertCommercialPostingDateOpenTx(tx, postDate);
         const item = await tx.inventoryItem.findUnique({
           where: { id: itemId },
           include: { baseUnit: true, conversions: true },
         });
         if (!item) throw new Error("الصنف المخزني غير موجود");
-        const factorToBase = 1;
+        const wh = await tx.warehouse.findUnique({
+          where: { id: warehouseId },
+          select: { id: true, costCenterId: true },
+        });
+        if (!wh) throw new Error("المستودع غير موجود");
+
+        const unitId = body.unitId ? String(body.unitId).trim() : item.baseUnitId;
+        let factorToBase = 1;
+        if (unitId !== item.baseUnitId) {
+          const conv = item.conversions.find((c) => c.unitId === unitId);
+          if (conv && Number(conv.factorToBase) > 0) factorToBase = Number(conv.factorToBase);
+        }
         const qtyBase = convertToBaseQty(enteredQty, factorToBase);
+        const unitCostBase = factorToBase > 0 ? unitCost / factorToBase : unitCost;
+        const resolvedCostCenterId = body.costCenterId ? String(body.costCenterId) : wh.costCenterId ?? null;
+
         const rec = await recordStockLayerInTx(tx, {
           itemId: item.id,
           warehouseId,
           enteredQty,
-          enteredUnitId: item.baseUnitId,
+          enteredUnitId: unitId,
           factorToBase,
           qtyBase,
-          unitCostBase: unitCost,
+          unitCostBase,
           movementType: "PURCHASE_IN",
           referenceType: "COMMERCIAL_GRN",
           referenceId: body.vendorId ? String(body.vendorId) : undefined,
+          costCenterId: resolvedCostCenterId,
           notes: body.notes ? String(body.notes) : "استلام بضاعة القطاع التجاري (GRN)",
-          date: new Date(),
-          postGl: false,
+          date: postDate,
+          postGl: true,
           createdById: actor.userId ?? undefined,
           postJeFn: postJournalEntry,
         });
@@ -317,7 +335,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       return NextResponse.json({
         success: true,
         movementId: grnRes.movement.id,
-        message: "✅ تم قيد استلام البضاعة وتحديث أرصدة المستودع والكتالوج المنشور",
+        journalEntryId: grnRes.journalEntry?.id ?? null,
+        message: "✅ تم قيد استلام البضاعة وترحيل القيد المحاسبي وتحديث أرصدة المستودع والكتالوج",
       });
     }
 
@@ -416,6 +435,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     return jsonError("إجراء غير معروف في عمليات القطاع التجاري", 400);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "تعذر تنفيذ العملية التجارية";
+    if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     return jsonError(msg, 400);
   }
 });

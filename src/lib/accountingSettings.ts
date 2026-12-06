@@ -22,11 +22,28 @@ export interface ControlAccountsMap {
   taxPayableAccount: string;
   taxReceivableAccount: string;
   whtPayableAccount?: string;
+  whtReceivableAccount?: string;
   retainedEarningsAccount: string;
   accumulatedDepreciationAccount?: string;
   depreciationExpenseAccount?: string;
   assetDisposalGainAccount?: string;
   assetDisposalLossAccount?: string;
+  customerDepositsAccount?: string;
+  vendorAdvancesAccount?: string;
+  pdcReceivableAccount?: string;
+  pdcPayableAccount?: string;
+  pettyCashAccount?: string;
+  eclAllowanceAccount?: string;
+  badDebtExpenseAccount?: string;
+  badDebtRecoveryAccount?: string;
+  nrvAllowanceAccount?: string;
+  nrvExpenseAccount?: string;
+  landedCostClearingAccount?: string;
+  bankInterestAccount?: string;
+  cashOverAccount?: string;
+  cashShortAccount?: string;
+  deferredSaasRevenueAccount?: string;
+  saasRevenueAccount?: string;
 }
 
 export interface DocumentSequenceConfig {
@@ -107,6 +124,10 @@ export interface AccountingSettingsConfig {
   negativeStockPolicy: "BLOCK" | "WARN";
   printLayout: "A4" | "80MM" | string;
   diskAlertThresholdPercent: number;
+  budgetControlPolicy: "OFF" | "WARN" | "BLOCK";
+  enableMultiCompanyConsolidation: boolean;
+  enablePosShifts: boolean;
+  enableHrPayrollEosb: boolean;
   controlAccounts: ControlAccountsMap;
   documentSequences: DocumentSequencesMap;
 }
@@ -135,11 +156,28 @@ export const DEFAULT_CONTROL_ACCOUNTS: ControlAccountsMap = {
   taxPayableAccount: "214101",
   taxReceivableAccount: "114301",
   whtPayableAccount: "214201",
+  whtReceivableAccount: "114401",
   retainedEarningsAccount: "312101",
   accumulatedDepreciationAccount: "122101",
   depreciationExpenseAccount: "533101",
   assetDisposalGainAccount: "422101",
   assetDisposalLossAccount: "534101",
+  customerDepositsAccount: "213101",
+  vendorAdvancesAccount: "114101",
+  pdcReceivableAccount: "112301",
+  pdcPayableAccount: "211201",
+  pettyCashAccount: "111301",
+  eclAllowanceAccount: "112201",
+  badDebtExpenseAccount: "534201",
+  badDebtRecoveryAccount: "424101",
+  nrvAllowanceAccount: "113901",
+  nrvExpenseAccount: "512401",
+  landedCostClearingAccount: "215201",
+  bankInterestAccount: "423101",
+  cashOverAccount: "423102",
+  cashShortAccount: "531301",
+  deferredSaasRevenueAccount: "213201",
+  saasRevenueAccount: "413101",
 };
 
 export const DEFAULT_DOCUMENT_SEQUENCES: DocumentSequencesMap = {
@@ -168,6 +206,10 @@ export const DEFAULT_ACCOUNTING_SETTINGS: AccountingSettingsConfig = {
   negativeStockPolicy: "BLOCK",
   printLayout: "A4",
   diskAlertThresholdPercent: DEFAULT_DISK_ALERT_THRESHOLD_PERCENT,
+  budgetControlPolicy: "OFF",
+  enableMultiCompanyConsolidation: false,
+  enablePosShifts: false,
+  enableHrPayrollEosb: false,
   controlAccounts: { ...DEFAULT_CONTROL_ACCOUNTS },
   documentSequences: structuredClone(DEFAULT_DOCUMENT_SEQUENCES),
 };
@@ -228,6 +270,11 @@ export function parseAccountingSettings(row: {
     TRN: { ...DEFAULT_DOCUMENT_SEQUENCES.TRN, ...(parsedSeq.TRN || {}) },
   };
 
+  const adminCfg = parseTenantAdminConfigJson(row.tenantAdminConfigJson);
+  const rawBudgetPolicy = String(adminCfg.budgetControlPolicy || "OFF").trim().toUpperCase();
+  const budgetControlPolicy: "OFF" | "WARN" | "BLOCK" =
+    rawBudgetPolicy === "BLOCK" ? "BLOCK" : rawBudgetPolicy === "WARN" ? "WARN" : "OFF";
+
   return {
     orgName: row.orgName || DEFAULT_ACCOUNTING_SETTINGS.orgName,
     logoText: row.logoText || DEFAULT_ACCOUNTING_SETTINGS.logoText,
@@ -257,6 +304,10 @@ export function parseAccountingSettings(row: {
     negativeStockPolicy: row.negativeStockPolicy === "WARN" ? "WARN" : "BLOCK",
     printLayout: row.printLayout || "A4",
     diskAlertThresholdPercent: resolveEffectiveDiskThresholdPercent(row),
+    budgetControlPolicy,
+    enableMultiCompanyConsolidation: Boolean(adminCfg.enableMultiCompanyConsolidation),
+    enablePosShifts: Boolean(adminCfg.enablePosShifts),
+    enableHrPayrollEosb: Boolean(adminCfg.enableHrPayrollEosb),
     controlAccounts: { ...DEFAULT_CONTROL_ACCOUNTS, ...parsedControl },
     documentSequences: mergedSequences,
   };

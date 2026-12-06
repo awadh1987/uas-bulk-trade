@@ -152,6 +152,10 @@ async function handleExpensePatch(req: NextRequest) {
       unitPrice: body.unitPrice !== undefined ? Number(body.unitPrice) : undefined,
       date: body.date ? String(body.date) : undefined,
       notes: body.notes !== undefined ? String(body.notes) : undefined,
+      taxCodeId: body.taxCodeId !== undefined ? (body.taxCodeId ? String(body.taxCodeId).trim() : null) : undefined,
+      whtCodeId: body.whtCodeId !== undefined ? (body.whtCodeId ? String(body.whtCodeId).trim() : null) : undefined,
+      taxInclusive: typeof body.taxInclusive === "boolean" ? body.taxInclusive : undefined,
+      treasuryAccountId: body.treasuryAccountId ? String(body.treasuryAccountId).trim() : undefined,
       createdById: auth.actor.userId ?? undefined,
     });
 

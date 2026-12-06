@@ -103,7 +103,8 @@ export async function checkMicrophoneDiagnostics(
   winOverride?: NativeWindowLike
 ): Promise<VoiceDiagnosticStatus> {
   const win: (NativeWindowLike & { UasAndroidNative?: Record<string, (...args: unknown[]) => unknown> }) | undefined =
-    (winOverride as any) ?? (typeof window !== "undefined" ? (window as any) : undefined);
+    (winOverride as (NativeWindowLike & { UasAndroidNative?: Record<string, (...args: unknown[]) => unknown> }) | undefined) ??
+    (typeof window !== "undefined" ? (window as unknown as NativeWindowLike & { UasAndroidNative?: Record<string, (...args: unknown[]) => unknown> }) : undefined);
 
   const isNative = Boolean(win?.UasAndroidNative || win?.Capacitor?.isNativePlatform?.());
 
@@ -166,8 +167,9 @@ export async function checkMicrophoneDiagnostics(
 export async function requestMicrophoneAccess(
   winOverride?: NativeWindowLike
 ): Promise<MicPermissionState> {
-  const win: any =
-    winOverride ?? (typeof window !== "undefined" ? (window as any) : undefined);
+  const win: (NativeWindowLike & { UasAndroidNative?: Record<string, (...args: unknown[]) => unknown> }) | undefined =
+    (winOverride as (NativeWindowLike & { UasAndroidNative?: Record<string, (...args: unknown[]) => unknown> }) | undefined) ??
+    (typeof window !== "undefined" ? (window as unknown as NativeWindowLike & { UasAndroidNative?: Record<string, (...args: unknown[]) => unknown> }) : undefined);
 
   if (win?.UasAndroidNative && typeof win.UasAndroidNative.requestMicrophonePermission === "function") {
     try {
@@ -196,8 +198,9 @@ export async function requestMicrophoneAccess(
 }
 
 export function openNativeAppSettings(winOverride?: NativeWindowLike): boolean {
-  const win: any =
-    winOverride ?? (typeof window !== "undefined" ? (window as any) : undefined);
+  const win: (NativeWindowLike & { UasAndroidNative?: Record<string, (...args: unknown[]) => unknown> }) | undefined =
+    (winOverride as (NativeWindowLike & { UasAndroidNative?: Record<string, (...args: unknown[]) => unknown> }) | undefined) ??
+    (typeof window !== "undefined" ? (window as unknown as NativeWindowLike & { UasAndroidNative?: Record<string, (...args: unknown[]) => unknown> }) : undefined);
   if (win?.UasAndroidNative && typeof win.UasAndroidNative.openAppSettings === "function") {
     try {
       return Boolean(win.UasAndroidNative.openAppSettings());
@@ -209,8 +212,9 @@ export function openNativeAppSettings(winOverride?: NativeWindowLike): boolean {
 }
 
 export function openUnusedAppRestrictionsSettings(winOverride?: NativeWindowLike): boolean {
-  const win: any =
-    winOverride ?? (typeof window !== "undefined" ? (window as any) : undefined);
+  const win: (NativeWindowLike & { UasAndroidNative?: Record<string, (...args: unknown[]) => unknown> }) | undefined =
+    (winOverride as (NativeWindowLike & { UasAndroidNative?: Record<string, (...args: unknown[]) => unknown> }) | undefined) ??
+    (typeof window !== "undefined" ? (window as unknown as NativeWindowLike & { UasAndroidNative?: Record<string, (...args: unknown[]) => unknown> }) : undefined);
   if (win?.UasAndroidNative && typeof win.UasAndroidNative.openUnusedAppSettings === "function") {
     try {
       return Boolean(win.UasAndroidNative.openUnusedAppSettings());

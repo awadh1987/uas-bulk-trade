@@ -11,7 +11,8 @@ import {
   slugifyLookupCode,
 } from "@/lib/multiUnitInventoryEngine";
 import { parseAccountingSettings } from "@/lib/accountingSettings";
-import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
+import { authorizeApiAction, isCommercialPeriodLockError, jsonError, periodLockedError } from "@/lib/apiHelpers";
+import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
 import { postJournalEntry } from "@/lib/accounting/ledgerService";
 import { consumeStockLayersOutTx, recordStockLayerInTx } from "@/lib/inventoryGlBridge";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
@@ -167,10 +168,11 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         const whForCc = await tx.warehouse.findUnique({ where: { id: warehouseId }, select: { costCenterId: true } });
         const resolvedCostCenterId = body.costCenterId ? String(body.costCenterId) : whForCc?.costCenterId ?? null;
         const projectId = body.projectId ? String(body.projectId).trim() : null;
-        const postGl = body.postGl !== false;
+        const moveDate = body.date ? new Date(String(body.date)) : new Date();
+        await assertCommercialPostingDateOpenTx(tx, moveDate);
+        const postGl = movementType !== "TRANSFER_IN" && movementType !== "TRANSFER_OUT";
         const contraAccountCode = body.contraAccountCode ? String(body.contraAccountCode).trim() : undefined;
         const contraAccountId = body.contraAccountId ? String(body.contraAccountId).trim() : undefined;
-        const moveDate = body.date ? new Date(String(body.date)) : new Date();
 
         let movement;
         let balance;
@@ -226,8 +228,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             body.receivedQty !== undefined && body.receivedQty !== "" && Number.isFinite(Number(body.receivedQty))
               ? Number(body.receivedQty)
               : orderedQtyVal !== null
-              ? enteredQty
-              : null;
+                ? enteredQty
+                : null;
 
           const inRes = await recordStockLayerInTx(tx, {
             itemId: item.id,
@@ -332,6 +334,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
       return NextResponse.json({ success: true, ...result }, { status: 201 });
     } catch (error) {
+      const msg = error instanceof Error ? error.message : "";
+      if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
       console.error("POST /api/inventory/movements error:", error);
       return jsonError("تعذر تسجيل الحركة المخزنية / Failed to record stock movement", 500);
     }

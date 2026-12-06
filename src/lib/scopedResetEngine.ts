@@ -186,7 +186,7 @@ export async function precheckScopedReset(params: {
           select: { nameAr: true, nameEn: true },
         });
         if (p) projName = p.nameAr || p.nameEn || unitId;
-      } catch {}
+      } catch { }
       targetDescAr = `وحدة المشروع الزراعي / التجاري: ${projName}`;
       targetDescEn = `Project Unit: ${projName}`;
 
@@ -210,7 +210,7 @@ export async function precheckScopedReset(params: {
           select: { nameAr: true, nameEn: true },
         });
         if (c) ccName = c.nameAr || c.nameEn || unitId;
-      } catch {}
+      } catch { }
       targetDescAr = `مركز التكلفة / القطاع: ${ccName}`;
       targetDescEn = `Cost Center Unit: ${ccName}`;
 
@@ -643,15 +643,15 @@ export async function executeScopedReset(
     scope === "section"
       ? `تمت إعادة ضبط قسم (${modAr}) بنجاح. تم حفظ نسخة أمان: ${preResetBackupFilename}`
       : scope === "unit"
-      ? `تمت إعادة ضبط الوحدة (${unitId || unitType}) بنجاح. تم حفظ نسخة أمان: ${preResetBackupFilename}`
-      : `تمت التهيئة المصنعية الشاملة (${coaMode === "blank_coa" ? "دليل حسابات فارغ" : "قالب قياسي"}) بنجاح مع صيانة التراخيص والمقاعد. نسخة الأمان: ${preResetBackupFilename}`;
+        ? `تمت إعادة ضبط الوحدة (${unitId || unitType}) بنجاح. تم حفظ نسخة أمان: ${preResetBackupFilename}`
+        : `تمت التهيئة المصنعية الشاملة (${coaMode === "blank_coa" ? "دليل حسابات فارغ" : "قالب قياسي"}) بنجاح مع صيانة التراخيص والمقاعد. نسخة الأمان: ${preResetBackupFilename}`;
 
   const summaryEn =
     scope === "section"
       ? `Section (${sectionModule}) reset successfully. Safety backup created: ${preResetBackupFilename}`
       : scope === "unit"
-      ? `Unit (${unitId || unitType}) reset successfully. Safety backup created: ${preResetBackupFilename}`
-      : `Factory format (${coaMode}) completed successfully preserving licensing and seats. Safety backup: ${preResetBackupFilename}`;
+        ? `Unit (${unitId || unitType}) reset successfully. Safety backup created: ${preResetBackupFilename}`
+        : `Factory format (${coaMode}) completed successfully preserving licensing and seats. Safety backup: ${preResetBackupFilename}`;
 
   return {
     ok: true,
@@ -665,7 +665,7 @@ export async function executeScopedReset(
 }
 
 async function safeCount(modelKey: string, where?: Record<string, unknown>): Promise<number> {
-  const delegate = (prisma as any)[modelKey];
+  const delegate = (prisma as unknown as Record<string, { count?: (args?: { where?: Record<string, unknown> }) => Promise<number> }>)[modelKey];
   if (delegate && typeof delegate.count === "function") {
     try {
       return await delegate.count({ where });

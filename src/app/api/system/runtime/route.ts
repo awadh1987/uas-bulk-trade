@@ -83,9 +83,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       firewall: firewallResult,
       lanUrl: getLanServerUrl(updated.port),
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     return NextResponse.json(
-      { error: err?.message || "Failed to switch runtime mode" },
+      { error: err instanceof Error ? err.message : "Failed to switch runtime mode" },
       { status: 500 }
     );
   }

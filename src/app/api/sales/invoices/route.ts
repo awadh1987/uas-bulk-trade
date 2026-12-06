@@ -1,11 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import {
+  ensureControlAccountTx,
+  getControlAccountsTx,
+  getExchangeRateToYER,
   postJournalEntry,
   postSalesInvoice,
   recordAuditDiffTx,
-  reverseJournalEntry,
 } from "@/lib/accounting/ledgerService";
+import { computeDocumentTaxTx } from "@/lib/accounting/taxEngine";
+import { reverseSalesInvoiceStockTx } from "@/lib/inventoryGlBridge";
+import {
+  parseAllocationsJson,
+  revertSalesCreditNoteAllocationsTx,
+  voidOrReverseSubledgerJeTx,
+  type InvoiceAllocationEntry,
+} from "@/lib/accounting/subledgerReversalHelpers";
+import { dAdd, dSub, round4Decimal } from "@/lib/decimalMath";
 import { mapProjectIdToSalesRevenueCode } from "@/lib/accounting/coaCatalog";
 import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
 import {
@@ -27,9 +38,11 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const tenantSlug = getActiveTenantSlug();
     const { searchParams } = new URL(req.url);
     const projectId = searchParams.get("projectId");
+    const includeVoided = searchParams.get("includeVoided") === "true";
     const invoices = await prisma.salesInvoice.findMany({
       where: {
         tenantSlug,
+        ...(!includeVoided ? { status: { not: "VOIDED" }, documentStatus: { not: "VOIDED" } } : {}),
         ...(projectId && projectId !== "ALL" ? { projectId } : {}),
       },
       include: {
@@ -166,10 +179,15 @@ async function handleInvoiceUpdate(req: NextRequest) {
     const tenantSlug = getActiveTenantSlug();
     const existing = await prisma.salesInvoice.findFirst({
       where: { id, tenantSlug },
-      include: { customer: true, project: true, harvestCycle: true },
+      include: { customer: true, project: true, harvestCycle: true, items: true },
     });
     if (!existing) return jsonError("فاتورة المبيعات غير موجودة", 404);
-    if (existing.status === "VOIDED") return jsonError("لا يمكن تعديل فاتورة ملغاة", 400);
+    if (existing.status === "VOIDED" || existing.documentStatus === "VOIDED") {
+      return jsonError("لا يمكن تعديل فاتورة ملغاة", 400);
+    }
+    if (existing.status === "PENDING_APPROVAL" || existing.documentStatus === "PENDING_APPROVAL" || existing.documentStatus === "REJECTED") {
+      return jsonError("لا يمكن تعديل فاتورة قيد الاعتماد أو مرفوضة", 400);
+    }
 
     const dateChanged =
       body.date !== undefined &&
@@ -182,8 +200,9 @@ async function handleInvoiceUpdate(req: NextRequest) {
     });
     if (!auth.ok) return auth.response;
 
-    const nextAmount = body.amount !== undefined ? Number(body.amount) : Number(existing.totalAmount);
-    if (!Number.isFinite(nextAmount) || nextAmount <= 0) {
+    const isCreditNote = existing.invoiceType === "CREDIT_NOTE";
+    const rawAmount = body.amount !== undefined ? Number(body.amount) : Number(existing.subTotal) || Number(existing.totalAmount);
+    if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
       return jsonError("قيمة الفاتورة غير صالحة", 400);
     }
     const nextProjectId = body.projectId ? String(body.projectId).trim() : existing.projectId;
@@ -202,38 +221,201 @@ async function handleInvoiceUpdate(req: NextRequest) {
     const nextDate = body.date ? new Date(String(body.date)) : existing.date;
     const nextNotes =
       body.notes !== undefined ? (body.notes ? String(body.notes).trim() : null) : existing.notes;
+    const nextTaxCodeId = body.taxCodeId !== undefined ? (body.taxCodeId ? String(body.taxCodeId).trim() : null) : (existing.items?.[0]?.taxCodeId ?? null);
+    const nextWhtCodeId = body.whtCodeId !== undefined ? (body.whtCodeId ? String(body.whtCodeId).trim() : null) : null;
+    const taxOverrideProvided =
+      body.taxCodeId !== undefined || body.whtCodeId !== undefined || body.taxInclusive !== undefined || body.amount !== undefined;
 
-    const financialChanged =
-      dateChanged ||
-      Math.abs(nextAmount - Number(existing.totalAmount)) > 0.005 ||
-      nextProjectId !== existing.projectId ||
-      nextSubProjectId !== existing.subProjectId ||
-      nextCycleId !== existing.harvestCycleId;
-
+    const existingTotal = Number(existing.totalAmount);
     const updated = await prisma.$transaction(async (tx) => {
       await assertCommercialPostingDateOpenTx(tx, existing.date);
       if (dateChanged) {
         await assertCommercialPostingDateOpenTx(tx, nextDate);
       }
+
+      const controlAccounts = await getControlAccountsTx(tx);
+      const curr = (existing.currency || "YER").toUpperCase();
+      const rate =
+        !dateChanged && Number(existing.exchangeRate) > 0 && curr !== "YER"
+          ? Number(existing.exchangeRate)
+          : await getExchangeRateToYER(tx, curr, nextDate);
+
+      let nextNet = Number(existing.subTotal) || existingTotal;
+      let nextTax = Number(existing.taxAmount) || 0;
+      let nextWht = Number(existing.whtAmount) || 0;
+      let nextTotal = existingTotal;
+      let salesVatCode = controlAccounts.taxPayableAccount || "214101";
+
+      if (taxOverrideProvided) {
+        if (nextTaxCodeId || nextWhtCodeId) {
+          const taxBreak = await computeDocumentTaxTx(tx, {
+            baseAmount: rawAmount,
+            taxCodeId: nextTaxCodeId,
+            whtCodeId: nextWhtCodeId,
+            taxInclusive: typeof body.taxInclusive === "boolean" ? body.taxInclusive : undefined,
+            asOfDate: nextDate,
+          });
+          nextNet = taxBreak.netAmount;
+          nextTax = taxBreak.taxAmount;
+          nextWht = taxBreak.whtAmount;
+          nextTotal = taxBreak.payableAfterWht;
+          salesVatCode = taxBreak.salesTaxAccountCode || salesVatCode;
+        } else if (body.taxCodeId === null) {
+          nextNet = round4Decimal(rawAmount);
+          nextTax = 0;
+          nextWht = 0;
+          nextTotal = round4Decimal(rawAmount);
+        } else {
+          // Proportionally preserve existing VAT & WHT when amount edits omit taxCodeId
+          const origGross = existingTotal + nextWht;
+          const ratio = origGross > 0 ? round4Decimal(rawAmount / (Number(existing.subTotal) || origGross)) : 1;
+          nextNet = round4Decimal(rawAmount);
+          nextTax = Number(existing.taxAmount) > 0 ? round4Decimal(Number(existing.taxAmount) * ratio) : 0;
+          nextWht = Number(existing.whtAmount) > 0 ? round4Decimal(Number(existing.whtAmount) * ratio) : 0;
+          nextTotal = round4Decimal(dSub(dAdd(nextNet, nextTax, 4), nextWht, 4));
+        }
+      }
+
+      const paid = Number(existing.paidAmount);
+      if (!isCreditNote && nextTotal + 0.005 < paid) {
+        throw new Error(
+          `AMEND_BELOW_PAID_AMOUNT: لا يمكن تقليص الفاتورة (${nextTotal}) لأقل من المبلغ المحصل (${paid}).`
+        );
+      }
+
+      const financialChanged =
+        dateChanged ||
+        Math.abs(nextTotal - existingTotal) > 0.005 ||
+        Math.abs(nextTax - Number(existing.taxAmount)) > 0.005 ||
+        Math.abs(nextWht - Number(existing.whtAmount)) > 0.005 ||
+        nextProjectId !== existing.projectId ||
+        nextSubProjectId !== existing.subProjectId ||
+        nextCycleId !== existing.harvestCycleId;
+
       let nextJournalEntryId = existing.journalEntryId;
       if (financialChanged && existing.journalEntryId) {
-        await reverseJournalEntry({
-          tx,
+        await voidOrReverseSubledgerJeTx(tx, {
           journalEntryId: existing.journalEntryId,
-          createdById: auth.actor.userId ?? undefined,
+          targetType: "SalesInvoice",
+          targetId: existing.id,
+          createdById: auth.actor.userId,
           reason: `تعديل فاتورة مبيعات ${existing.invoiceNumber}`,
         });
 
-        const rateRow = await tx.currencyRate.findUnique({ where: { currencyCode: existing.currency } });
-        const rate =
-          existing.currency === "YER"
-            ? 1
-            : Number(rateRow?.rateToYER) || (existing.currency === "SAR" ? 425 : 1620);
+        const revCode =
+          existing.revenueAccountCode ||
+          (isCreditNote ? controlAccounts.salesReturnsAccount || "411401" : mapProjectIdToSalesRevenueCode(nextProjectId));
+
+        let whtRecAccountId: string | null = null;
+        if (nextWht > 0.005) {
+          const whtRecAcc = await ensureControlAccountTx(tx, controlAccounts.whtReceivableAccount || "114401", {
+            nameAr: "ضريبة استقطاع من المنبع لدى العملاء",
+            nameEn: "Withholding Tax Receivable",
+            type: "ASSET",
+            parentCode: "114400",
+          });
+          whtRecAccountId = whtRecAcc.id;
+        }
+
+        const lines = !isCreditNote
+          ? [
+            {
+              accountId: existing.customer.accountId,
+              debit: nextTotal,
+              currency: curr,
+              exchangeRate: rate,
+              memo: `ذمة مدينة معدلة - ${existing.customer.nameAr}`,
+              projectId: nextProjectId,
+              subProjectId: nextSubProjectId,
+              harvestCycleId: nextCycleId,
+            },
+            ...(nextWht > 0.005 && whtRecAccountId
+              ? [{
+                accountId: whtRecAccountId,
+                debit: nextWht,
+                currency: curr,
+                exchangeRate: rate,
+                memo: `ضريبة مستقطعة لدى العميل - ${existing.invoiceNumber}`,
+                projectId: nextProjectId,
+                subProjectId: nextSubProjectId,
+                harvestCycleId: nextCycleId,
+              }]
+              : []),
+            {
+              accountCode: revCode,
+              credit: nextNet,
+              currency: curr,
+              exchangeRate: rate,
+              memo: nextNotes || `إيراد مبيعات معدل`,
+              projectId: nextProjectId,
+              subProjectId: nextSubProjectId,
+              harvestCycleId: nextCycleId,
+            },
+            ...(nextTax > 0.005
+              ? [{
+                accountCode: salesVatCode,
+                credit: nextTax,
+                currency: curr,
+                exchangeRate: rate,
+                memo: `ضريبة مخرجات معدلة - ${existing.invoiceNumber}`,
+                projectId: nextProjectId,
+                subProjectId: nextSubProjectId,
+                harvestCycleId: nextCycleId,
+              }]
+              : []),
+          ]
+          : [
+            {
+              accountCode: revCode,
+              debit: nextNet,
+              currency: curr,
+              exchangeRate: rate,
+              memo: nextNotes || `إشعار دائن مبيعات معدل ${existing.invoiceNumber}`,
+              projectId: nextProjectId,
+              subProjectId: nextSubProjectId,
+              harvestCycleId: nextCycleId,
+            },
+            ...(nextTax > 0.005
+              ? [{
+                accountCode: salesVatCode,
+                debit: nextTax,
+                currency: curr,
+                exchangeRate: rate,
+                memo: `عكس ضريبة مخرجات معدلة - ${existing.invoiceNumber}`,
+                projectId: nextProjectId,
+                subProjectId: nextSubProjectId,
+                harvestCycleId: nextCycleId,
+              }]
+              : []),
+            ...(nextWht > 0.005 && whtRecAccountId
+              ? [{
+                accountId: whtRecAccountId,
+                credit: nextWht,
+                currency: curr,
+                exchangeRate: rate,
+                memo: `عكس ضريبة مستقطعة معدلة - ${existing.invoiceNumber}`,
+                projectId: nextProjectId,
+                subProjectId: nextSubProjectId,
+                harvestCycleId: nextCycleId,
+              }]
+              : []),
+            {
+              accountId: existing.customer.accountId,
+              credit: nextTotal,
+              currency: curr,
+              exchangeRate: rate,
+              memo: `تخفيض ذمة عميل (إشعار دائن معدل) - ${existing.customer.nameAr}`,
+              projectId: nextProjectId,
+              subProjectId: nextSubProjectId,
+              harvestCycleId: nextCycleId,
+            },
+          ];
 
         const newJe = await postJournalEntry({
           tx,
           date: nextDate,
-          reference: `${existing.invoiceNumber}-REV`,
+          costCenterId: existing.costCenterId ?? null,
+          reference: `${existing.invoiceNumber}-R${existing.revisionNumber + 1}`,
           narrationAr: `قيد معدل لفاتورة مبيعات ${existing.invoiceNumber} - ${existing.customer.nameAr}`,
           narrationEn: `Amended Sales Invoice ${existing.invoiceNumber}`,
           sourceType: "SALES_INVOICE",
@@ -241,34 +423,13 @@ async function handleInvoiceUpdate(req: NextRequest) {
           projectId: nextProjectId,
           subProjectId: nextSubProjectId,
           createdById: auth.actor.userId ?? undefined,
-          lines: [
-            {
-              accountId: existing.customer.accountId,
-              debit: nextAmount,
-              currency: existing.currency,
-              exchangeRate: rate,
-              memo: `ذمة مدينة معدلة - ${existing.customer.nameAr}`,
-              projectId: nextProjectId,
-              subProjectId: nextSubProjectId,
-              harvestCycleId: nextCycleId,
-            },
-            {
-              accountCode: mapProjectIdToSalesRevenueCode(nextProjectId),
-              credit: nextAmount,
-              currency: existing.currency,
-              exchangeRate: rate,
-              memo: nextNotes || `إيراد مبيعات معدل`,
-              projectId: nextProjectId,
-              subProjectId: nextSubProjectId,
-              harvestCycleId: nextCycleId,
-            },
-          ],
+          skipApprovalCheck: true,
+          lines,
         });
         nextJournalEntryId = newJe.id;
       }
 
-      const paid = Number(existing.paidAmount);
-      const nextDue = Math.max(0, nextAmount - paid);
+      const nextDue = isCreditNote ? 0 : Math.max(0, round4Decimal(dSub(nextTotal, paid, 4)));
       const invoice = await tx.salesInvoice.update({
         where: { id },
         data: {
@@ -276,9 +437,17 @@ async function handleInvoiceUpdate(req: NextRequest) {
           subProjectId: nextSubProjectId,
           harvestCycleId: nextCycleId,
           date: nextDate,
-          totalAmount: nextAmount,
+          subTotal: nextNet,
+          taxAmount: nextTax,
+          whtAmount: nextWht,
+          totalAmount: nextTotal,
+          paidAmount: isCreditNote ? nextTotal : paid,
           balanceDue: nextDue,
-          status: nextDue <= 0.005 ? "PAID" : paid > 0 ? "PARTIALLY_PAID" : "POSTED",
+          exchangeRate: rate,
+          foreignAmount: nextTotal,
+          baseAmount: round4Decimal(nextTotal * rate),
+          revisionNumber: existing.revisionNumber + 1,
+          status: isCreditNote ? "PAID" : nextDue <= 0.005 ? "PAID" : paid > 0 ? "PARTIALLY_PAID" : "POSTED",
           notes: nextNotes,
           journalEntryId: nextJournalEntryId,
         },
@@ -292,11 +461,17 @@ async function handleInvoiceUpdate(req: NextRequest) {
         entityId: id,
         before: {
           date: existing.date.toISOString().slice(0, 10),
-          totalAmount: Number(existing.totalAmount),
+          subTotal: Number(existing.subTotal),
+          taxAmount: Number(existing.taxAmount),
+          whtAmount: Number(existing.whtAmount),
+          totalAmount: existingTotal,
           projectId: existing.projectId,
         },
         after: {
           date: invoice.date.toISOString().slice(0, 10),
+          subTotal: Number(invoice.subTotal),
+          taxAmount: Number(invoice.taxAmount),
+          whtAmount: Number(invoice.whtAmount),
           totalAmount: Number(invoice.totalAmount),
           projectId: invoice.projectId,
         },
@@ -319,5 +494,140 @@ export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {
 
 export const PUT = withTenantRoute(async function PUT(req: NextRequest) {
   return handleInvoiceUpdate(req);
+});
+
+export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
+  return withIdempotency(req, async (r) => {
+    try {
+      const { searchParams } = new URL(r.url);
+      let id = searchParams.get("id");
+      let body: Record<string, unknown> = {};
+      try {
+        body = (await r.json()) as Record<string, unknown>;
+        if (!id && body.id) id = String(body.id).trim();
+      } catch {
+        // Optional body when id passed as query param
+      }
+      if (!id) return jsonError("يرجى تحديد معرف فاتورة المبيعات المطلوب إلغاؤها", 400);
+
+      const auth = await authorizeApiAction(body, r, {
+        moduleId: "sales",
+        action: "delete",
+      });
+      if (!auth.ok) return auth.response;
+
+      const tenantSlug = getActiveTenantSlug();
+      const existing = await prisma.salesInvoice.findFirst({
+        where: { id, tenantSlug },
+      });
+      if (!existing) return jsonError("فاتورة المبيعات غير موجودة", 404);
+      if (existing.status === "VOIDED" || existing.documentStatus === "VOIDED") {
+        return jsonError("فاتورة المبيعات ملغاة مسبقاً", 400);
+      }
+
+      const isCreditNote = existing.invoiceType === "CREDIT_NOTE";
+      const isPending = existing.status === "PENDING_APPROVAL" || existing.documentStatus === "PENDING_APPROVAL";
+
+      if (!isCreditNote && !isPending) {
+        if (Number(existing.paidAmount) > 0.005) {
+          return jsonError("لا يمكن إلغاء فاتورة مبيعات تم تحصيلها أو تحصيل جزء منها. يرجى إلغاء سندات القبض المرتبطة أولاً.", 400);
+        }
+        const activeReceipts = await prisma.receiptVoucher.findMany({
+          where: { tenantSlug, documentStatus: { not: "VOIDED" } },
+          select: { id: true, voucherNumber: true, invoiceId: true, allocationsJson: true },
+        });
+        const linkedRcp = activeReceipts.find(
+          (rcp) =>
+            rcp.invoiceId === id ||
+            parseAllocationsJson<InvoiceAllocationEntry>(rcp.allocationsJson).some((a) => a.invoiceId === id)
+        );
+        if (linkedRcp) {
+          return jsonError(`لا يمكن إلغاء الفاتورة لوجود سند قبض مرتبط (${linkedRcp.voucherNumber}).`, 400);
+        }
+        const activeCreditNotes = await prisma.salesInvoice.findMany({
+          where: { tenantSlug, invoiceType: "CREDIT_NOTE", status: { not: "VOIDED" }, documentStatus: { not: "VOIDED" } },
+          select: { id: true, invoiceNumber: true, originalInvoiceId: true, allocationsJson: true },
+        });
+        const linkedCn = activeCreditNotes.find(
+          (cn) =>
+            cn.id !== id &&
+            (cn.originalInvoiceId === id ||
+              parseAllocationsJson<InvoiceAllocationEntry>(cn.allocationsJson).some((a) => a.invoiceId === id))
+        );
+        if (linkedCn) {
+          return jsonError(`لا يمكن إلغاء الفاتورة لوجود إشعار دائن مرتبط (${linkedCn.invoiceNumber}).`, 400);
+        }
+      }
+
+      await prisma.$transaction(async (tx) => {
+        await assertCommercialPostingDateOpenTx(tx, existing.date);
+
+        await voidOrReverseSubledgerJeTx(tx, {
+          journalEntryId: existing.journalEntryId,
+          targetType: "SalesInvoice",
+          targetId: existing.id,
+          createdById: auth.actor.userId,
+          reason: `إلغاء وعكس فاتورة مبيعات: ${existing.invoiceNumber}`,
+        });
+
+        if (existing.cogsJournalEntryId) {
+          await voidOrReverseSubledgerJeTx(tx, {
+            journalEntryId: existing.cogsJournalEntryId,
+            targetType: "SalesInvoice",
+            targetId: existing.id,
+            createdById: auth.actor.userId,
+            reason: `عكس تكلفة مبيعات عند إلغاء الفاتورة: ${existing.invoiceNumber}`,
+          });
+        }
+
+        if (!isPending && !isCreditNote) {
+          await reverseSalesInvoiceStockTx(tx, {
+            invoiceNumber: existing.invoiceNumber,
+            createdById: auth.actor.userId ?? undefined,
+            reason: `استرداد مخزون عند إلغاء الفاتورة ${existing.invoiceNumber}`,
+          });
+        }
+
+        if (!isPending && isCreditNote) {
+          await revertSalesCreditNoteAllocationsTx(tx, {
+            id: existing.id,
+            allocationsJson: existing.allocationsJson,
+            originalInvoiceId: existing.originalInvoiceId,
+            totalAmount: existing.totalAmount,
+          });
+        }
+
+        await tx.salesInvoice.update({
+          where: { id },
+          data: { status: "VOIDED", documentStatus: "VOIDED", balanceDue: 0 },
+        });
+
+        await recordAuditDiffTx(tx, {
+          userId: auth.actor.userId,
+          action: "VOID",
+          entity: "SalesInvoice",
+          entityId: id,
+          before: {
+            invoiceNumber: existing.invoiceNumber,
+            totalAmount: Number(existing.totalAmount),
+            status: existing.status,
+            documentStatus: existing.documentStatus,
+          },
+          after: { status: "VOIDED", documentStatus: "VOIDED", balanceDue: 0 },
+        });
+      });
+
+      return NextResponse.json({
+        success: true,
+        voided: true,
+        deletedId: id,
+        invoiceNumber: existing.invoiceNumber,
+      });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "تعذر إلغاء فاتورة المبيعات";
+      if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
+      return jsonError(msg, 400);
+    }
+  });
 });
 

@@ -131,6 +131,12 @@ describe("Phase 1 — Core Accounting Integrity, Financial Reports, Treasury Syn
   let equityAccountId = "";
 
   before(async () => {
+    PREV_DATA_DIR = process.env.UAS_DATA_DIR;
+    if (!PREV_DATA_DIR || path.resolve(PREV_DATA_DIR).startsWith(process.cwd())) {
+      TMP_DATA_DIR = fs.mkdtempSync("/tmp/uas-p1core-data-");
+      process.env.UAS_DATA_DIR = path.join(TMP_DATA_DIR, "data");
+      fs.mkdirSync(process.env.UAS_DATA_DIR, { recursive: true });
+    }
     const defaultLicense = loadInstalledLicense("default").license;
     const licensedCompanyName =
       defaultLicense?.company_name || "وكالة الجابري لتجارة القات";
@@ -141,9 +147,6 @@ describe("Phase 1 — Core Accounting Integrity, Financial Reports, Treasury Syn
     if (defaultLicense) {
       saveInstalledLicense(defaultLicense, TEST_TENANT);
     } else {
-      PREV_DATA_DIR = process.env.UAS_DATA_DIR;
-      TMP_DATA_DIR = fs.mkdtempSync("/tmp/uas-p1core-data-");
-      process.env.UAS_DATA_DIR = path.join(TMP_DATA_DIR, "data");
       const ephemKeys = crypto.generateKeyPairSync("ed25519");
       const origVerify = crypto.verify.bind(crypto);
       mock.method(
@@ -805,10 +808,11 @@ describe("Phase 1 — Core Accounting Integrity, Financial Reports, Treasury Syn
       });
 
       // Revalue at 430 -> gain of +500 YER (baseDebit=500, debit=0, foreignDebit=0)
+      const fxRevalDate = new Date().toISOString().slice(0, 10);
       const rev1 = await fxRevalPOST(
         makeAuthedReq("/api/accounting/fx-revaluation", "POST", adminToken, {
           spotRates: { SAR: 430 },
-          date: "2026-05-31",
+          date: fxRevalDate,
         })
       );
       assert.equal(rev1.ok, true);
@@ -820,7 +824,7 @@ describe("Phase 1 — Core Accounting Integrity, Financial Reports, Treasury Syn
       const rev2 = await fxRevalPOST(
         makeAuthedReq("/api/accounting/fx-revaluation", "POST", adminToken, {
           spotRates: { SAR: 430 },
-          date: "2026-05-31",
+          date: fxRevalDate,
         })
       );
       assert.equal(rev2.ok, true);

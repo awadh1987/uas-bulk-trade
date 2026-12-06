@@ -63,11 +63,13 @@ describe("Phase 3: Harvest Reconciliation & Stock Integrity", () => {
   let treasuryId = "";
 
   before(async () => {
-    const tmpDb = path.join(process.cwd(), "data", `test_phase3_base_${TEST_TAG}.db`);
-    process.env.DATABASE_URL = `file:${tmpDb}`;
+    if (!process.env.DATABASE_URL) {
+      const tmpDb = path.join(process.cwd(), "data", `test_phase3_base_${TEST_TAG}.db`);
+      process.env.DATABASE_URL = `file:${tmpDb}`;
+    }
 
     const dbFile = resolveTenantDbFilePath(TEST_TENANT);
-    if (fs.existsSync(dbFile)) fs.unlinkSync(dbFile);
+    if (dbFile && fs.existsSync(dbFile)) fs.unlinkSync(dbFile);
     ensureTenantRegistered(TEST_TENANT, "Harvest Reconciliation Test", { slug: TEST_TENANT });
 
     const privPath = path.join(process.cwd(), "keys", "uas-license-private.pem");
@@ -169,7 +171,7 @@ describe("Phase 3: Harvest Reconciliation & Stock Integrity", () => {
   after(async () => {
     resetTenantClientsForTests();
     const dbFile = resolveTenantDbFilePath(TEST_TENANT);
-    if (fs.existsSync(dbFile)) fs.unlinkSync(dbFile);
+    if (dbFile && fs.existsSync(dbFile)) fs.unlinkSync(dbFile);
     const licFile = resolveTenantLicensePath(TEST_TENANT);
     if (fs.existsSync(licFile)) fs.unlinkSync(licFile);
     const baseDb = path.join(process.cwd(), "data", `test_phase3_base_${TEST_TAG}.db`);

@@ -82,16 +82,25 @@ export function computeWeightedAverageCost(params: {
   incomingQtyBase: number;
   incomingUnitCostBase: number;
 }): { newQtyBase: number; newAvgCostBase: number } {
-  const prevQty = Math.max(0, round4Decimal(params.prevQtyBase));
+  const actualPrevQty = round4Decimal(params.prevQtyBase);
   const prevCost = Math.max(0, round4Decimal(params.prevAvgCostBase));
   const inQty = Math.max(0, round4Decimal(params.incomingQtyBase));
   const inCost = Math.max(0, round4Decimal(params.incomingUnitCostBase));
 
-  const newQtyBase = dAdd(prevQty, inQty, 4);
+  const newQtyBase = dAdd(actualPrevQty, inQty, 4);
+
+  if (actualPrevQty < 0) {
+    if (newQtyBase <= 0) {
+      return { newQtyBase, newAvgCostBase: inCost > 0 ? inCost : prevCost };
+    }
+    // Prior negative stock was already issued; only the net positive recovered units remain at incoming cost
+    return { newQtyBase, newAvgCostBase: inCost > 0 ? inCost : prevCost };
+  }
+
   if (newQtyBase <= 0) {
     return { newQtyBase: 0, newAvgCostBase: prevCost };
   }
-  const prevValue = dMul(prevQty, prevCost, 4);
+  const prevValue = dMul(actualPrevQty, prevCost, 4);
   const inValue = dMul(inQty, inCost, 4);
   const totalValue = dAdd(prevValue, inValue, 4);
   const newAvgCostBase = dDiv(totalValue, newQtyBase, 4);
@@ -241,13 +250,13 @@ export function sortLotsForFefoPick<T extends PickableLotLike>(lots: T[]): T[] {
     const timeA = a.receivedDate
       ? new Date(a.receivedDate).getTime()
       : a.createdAt
-      ? new Date(a.createdAt).getTime()
-      : 0;
+        ? new Date(a.createdAt).getTime()
+        : 0;
     const timeB = b.receivedDate
       ? new Date(b.receivedDate).getTime()
       : b.createdAt
-      ? new Date(b.createdAt).getTime()
-      : 0;
+        ? new Date(b.createdAt).getTime()
+        : 0;
     return timeA - timeB;
   });
 }

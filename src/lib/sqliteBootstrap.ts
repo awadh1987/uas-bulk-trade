@@ -452,6 +452,7 @@ export function sanitizePostgresStatementForSqlite(rawStmt: string): string | nu
     /^(?:CREATE|ALTER|DROP)\s+ROLE\b/i.test(s) ||
     /^(?:CREATE(?:\s+OR\s+REPLACE)?|DROP)\s+FUNCTION\b/i.test(s) ||
     /^(?:CREATE|DROP)\s+TRIGGER\b/i.test(s) ||
+    /^(?:CREATE|DROP)\s+(?:CONSTRAINT\s+)?TRIGGER\b/i.test(s) ||
     /^DO\s+\$/i.test(s) ||
     /^(?:GRANT|REVOKE)\b/i.test(s) ||
     /^COMMENT\s+ON\b/i.test(s) ||
@@ -2052,6 +2053,30 @@ async function ensureAdditiveColumns(client: {
     } catch {
       // Non-fatal idempotent index guard
     }
+  }
+
+  // Wave 4 additive SQLite schema parity (load Wave 4 migration file if present and apply sanitized DDL)
+  try {
+    const wave4MigPath = path.resolve(
+      /*turbopackIgnore: true*/ process.cwd(),
+      "prisma",
+      "migrations",
+      "20261206180000_wave4_commercial_controls_and_extensions",
+      "migration.sql"
+    );
+    if (fs.existsSync(/*turbopackIgnore: true*/ wave4MigPath)) {
+      const wave4Raw = fs.readFileSync(/*turbopackIgnore: true*/ wave4MigPath, "utf8");
+      const wave4Stmts = prepareSqliteMigrationStatements(wave4Raw);
+      for (const stmt of wave4Stmts) {
+        try {
+          await client.$executeRawUnsafe(stmt);
+        } catch {
+          // Non-fatal idempotent guard
+        }
+      }
+    }
+  } catch {
+    // Non-fatal
   }
 }
 

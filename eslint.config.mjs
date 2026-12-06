@@ -3,7 +3,21 @@ import nextTs from "eslint-config-next/typescript";
 
 const eslintConfig = [
   {
-    ignores: [".next/**", "out/**", "android/**", "ios/**", "node_modules/**", "public/**"],
+    ignores: [
+      ".next/**",
+      "out/**",
+      "android/**",
+      "ios/**",
+      "node_modules/**",
+      "public/**",
+      "release/**",
+      "backups/**",
+      "data/**",
+      ".cache/**",
+      "src-tauri/**",
+      "tmp/**",
+      "dist/**",
+    ],
   },
   ...nextVitals,
   ...nextTs,

@@ -2,9 +2,11 @@ import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
-import { ensureDefaultUomsSeeded } from "@/app/api/inventory/uom/route";
-import { ensureDefaultCategoriesSeeded } from "@/app/api/inventory/categories/route";
-import { ensureDefaultWarehousesSeeded } from "@/app/api/inventory/warehouses/route";
+import {
+  ensureDefaultCategoriesSeeded,
+  ensureDefaultUomsSeeded,
+  ensureDefaultWarehousesSeeded,
+} from "@/lib/inventory/defaultSeedHelpers";
 import {
   authorizeApiAction,
   isCommercialPeriodLockError,
@@ -37,9 +39,11 @@ import {
 } from "@/lib/inventory/stockBucketEngine";
 import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
 import { postJournalEntry, recordAuditDiffTx } from "@/lib/accounting/ledgerService";
+import { parseAccountingSettings } from "@/lib/accountingSettings";
+import { resolveInventoryGlAccountSpec } from "@/lib/inventoryGlBridge";
 import { evaluateAndRouteApprovalTx } from "@/lib/approvalEngine";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
-import { dAdd, dSub, round2Decimal, round4Decimal, toDecimalNumber, type DecimalLike } from "@/lib/decimalMath";
+import { dAdd, dMul, dSub, round2Decimal, round4Decimal, toDecimalNumber, type DecimalLike } from "@/lib/decimalMath";
 
 export const dynamic = "force-dynamic";
 
@@ -500,18 +504,63 @@ async function handlePost(req: NextRequest) {
       }
 
       const bucketResult = await prisma.$transaction(async (tx) => {
+        const postDate = body.postingDate ? new Date(String(body.postingDate)) : new Date();
+        const whRow = await tx.warehouse.findUnique({ where: { id: whId }, select: { costCenterId: true } });
+        const resolvedCcId = body.costCenterId ? String(body.costCenterId) : whRow?.costCenterId ?? null;
+
         if (op === "RECEIVE") {
-          return receiveStockBucketTx(tx, {
+          const qtyIn = Number(body.qtyBase ?? body.qty ?? 0);
+          const recState = await receiveStockBucketTx(tx, {
             tenantSlug,
             itemId,
             warehouseId: whId,
             variantId,
-            qtyBase: Number(body.qtyBase ?? body.qty ?? 0),
+            qtyBase: qtyIn,
             unitCostBase: body.unitCostBase !== undefined ? Number(body.unitCostBase) : undefined,
             notes: body.notes ? String(body.notes) : undefined,
             postingDate: body.postingDate ? String(body.postingDate) : undefined,
             actor,
           });
+          const item = await tx.inventoryItem.findUnique({ where: { id: itemId } });
+          if (item) {
+            const unitCost =
+              body.unitCostBase !== undefined
+                ? Number(body.unitCostBase)
+                : toDecimalNumber(recState.avgUnitCostBase, 0) || toDecimalNumber(item.purchasePrice, 0);
+            const recVal = round2Decimal(dMul(qtyIn, unitCost, 4));
+            if (recVal > 0.005) {
+              const settingsRow = await tx.systemSettings.findUnique({ where: { id: "default" } });
+              const controlAccounts = parseAccountingSettings(settingsRow).controlAccounts;
+              const invSpec = resolveInventoryGlAccountSpec(item, controlAccounts);
+              const defProj = await tx.project.findFirst({ orderBy: { createdAt: "asc" }, select: { id: true } });
+              await postJournalEntry({
+                tx,
+                date: postDate,
+                reference: `RCV-${item.sku}`,
+                narrationAr: `توريد مخزون ${item.nameAr} (${item.sku}) × ${qtyIn}`,
+                narrationEn: `Inventory Receipt (${item.sku})`,
+                sourceType: "INVENTORY_MOVEMENT",
+                sourceId: itemId,
+                projectId: defProj?.id ?? null,
+                costCenterId: resolvedCcId,
+                createdById: actor.userId ?? undefined,
+                status: "POSTED",
+                skipApprovalCheck: true,
+                lines: [
+                  { ...invSpec, debit: recVal, costCenterId: resolvedCcId, memo: `وارد مخزون: ${item.nameAr}` },
+                  {
+                    accountCode: body.contraAccountCode
+                      ? String(body.contraAccountCode).trim()
+                      : controlAccounts.grnClearingAccount || "215101",
+                    credit: recVal,
+                    costCenterId: resolvedCcId,
+                    memo: `وسيط استلام / توريد مخزني - ${item.sku}`,
+                  },
+                ],
+              });
+            }
+          }
+          return recState;
         }
         if (op === "RESERVE") {
           return reserveStockBucketTx(tx, {
@@ -554,23 +603,57 @@ async function handlePost(req: NextRequest) {
           });
         }
         if (op === "DISPATCH_COMMIT") {
-          return commitOutboundDispatchBucketTx(tx, {
+          const qtyOut = Number(body.qtyBase ?? body.qty ?? 0);
+          const dispState = await commitOutboundDispatchBucketTx(tx, {
             tenantSlug,
             itemId,
             warehouseId: whId,
             variantId,
-            qtyBase: Number(body.qtyBase ?? body.qty ?? 0),
+            qtyBase: qtyOut,
             referenceId: body.referenceId ? String(body.referenceId) : null,
             notes: body.notes ? String(body.notes) : undefined,
             postingDate: body.postingDate ? String(body.postingDate) : undefined,
             actor,
           });
+          const item = await tx.inventoryItem.findUnique({ where: { id: itemId } });
+          if (item) {
+            const dispVal = round2Decimal(
+              dispState.totalCost ?? dMul(qtyOut, dispState.unitCostOutBase ?? dispState.avgUnitCostBase, 4)
+            );
+            if (dispVal > 0.005) {
+              const settingsRow = await tx.systemSettings.findUnique({ where: { id: "default" } });
+              const controlAccounts = parseAccountingSettings(settingsRow).controlAccounts;
+              const invSpec = resolveInventoryGlAccountSpec(item, controlAccounts);
+              const cogsSpec = item.cogsAccountId
+                ? { accountId: item.cogsAccountId }
+                : { accountCode: controlAccounts.cogsInventoryAccount || controlAccounts.cogsAccount || "512201" };
+              const defProj = await tx.project.findFirst({ orderBy: { createdAt: "asc" }, select: { id: true } });
+              await postJournalEntry({
+                tx,
+                date: postDate,
+                reference: `DSP-${item.sku}`,
+                narrationAr: `صرف مخزني وتكلفة مبيعات ${item.nameAr} (${item.sku}) × ${qtyOut}`,
+                narrationEn: `Inventory Dispatch Commit (${item.sku})`,
+                sourceType: "INVENTORY_MOVEMENT",
+                sourceId: itemId,
+                projectId: defProj?.id ?? null,
+                costCenterId: resolvedCcId,
+                createdById: actor.userId ?? undefined,
+                status: "POSTED",
+                skipApprovalCheck: true,
+                lines: [
+                  { ...cogsSpec, debit: dispVal, costCenterId: resolvedCcId, memo: `تكلفة منصرف مخزني - ${item.sku}` },
+                  { ...invSpec, credit: dispVal, costCenterId: resolvedCcId, memo: `منصرف مخزون - ${item.sku}` },
+                ],
+              });
+            }
+          }
+          return dispState;
         }
         if (op === "ADJUST") {
           const deltaBaseQty = Number(body.deltaBaseQty ?? body.qtyBase ?? 0);
           const item = await tx.inventoryItem.findFirst({
             where: { id: itemId, tenantSlug },
-            select: { id: true, sku: true, nameAr: true, purchasePrice: true },
           });
           if (!item) throw new Error("TENANT_SCOPE_MISMATCH: الصنف غير موجود.");
           const existingSb = await tx.stockBalance.findUnique({
@@ -624,28 +707,42 @@ async function handlePost(req: NextRequest) {
             postingDate: body.postingDate ? String(body.postingDate) : undefined,
             actor,
           });
-          if (deltaBaseQty < 0) {
-            const shrinkVal = round2Decimal(Math.abs(deltaBaseQty) * (unitCost || adjRes.avgUnitCostBase || 0));
-            if (shrinkVal > 0.005) {
-              const defProj = await tx.project.findFirst({ orderBy: { createdAt: "asc" }, select: { id: true } });
-              await postJournalEntry({
-                tx,
-                date: body.postingDate ? new Date(String(body.postingDate)) : new Date(),
-                reference: `ADJ-${item.sku}`,
-                narrationAr: `تسوية عجز / تلف مخزون ${item.nameAr} (${item.sku})`,
-                narrationEn: `Inventory Shrinkage Adjustment (${item.sku})`,
-                sourceType: "INVENTORY_MOVEMENT",
-                sourceId: itemId,
-                projectId: defProj?.id ?? null,
-                createdById: actor.userId ?? undefined,
-                status: "POSTED",
-                skipApprovalCheck: true,
-                lines: [
-                  { accountCode: "512301", debit: shrinkVal, memo: `فروق تسوية وتلف مخزني - ${item.sku}` },
-                  { accountCode: "113101", credit: shrinkVal, memo: `تخفيض رصيد المخزون - ${item.sku}` },
-                ],
-              });
-            }
+          const adjVal = round2Decimal(Math.abs(deltaBaseQty) * (unitCost || adjRes.avgUnitCostBase || 0));
+          if (adjVal > 0.005 && Math.abs(deltaBaseQty) > 0.0001) {
+            const settingsRow = await tx.systemSettings.findUnique({ where: { id: "default" } });
+            const controlAccounts = parseAccountingSettings(settingsRow).controlAccounts;
+            const invSpec = resolveInventoryGlAccountSpec(item, controlAccounts);
+            const varianceCode = body.contraAccountCode
+              ? String(body.contraAccountCode).trim()
+              : controlAccounts.inventoryShrinkageAccount || "512301";
+            const defProj = await tx.project.findFirst({ orderBy: { createdAt: "asc" }, select: { id: true } });
+            await postJournalEntry({
+              tx,
+              date: postDate,
+              reference: `ADJ-${item.sku}`,
+              narrationAr:
+                deltaBaseQty < 0
+                  ? `تسوية عجز / تلف مخزون ${item.nameAr} (${item.sku})`
+                  : `تسوية زيادة مخزون ${item.nameAr} (${item.sku})`,
+              narrationEn: `Inventory Adjustment (${item.sku})`,
+              sourceType: "INVENTORY_MOVEMENT",
+              sourceId: itemId,
+              projectId: defProj?.id ?? null,
+              costCenterId: resolvedCcId,
+              createdById: actor.userId ?? undefined,
+              status: "POSTED",
+              skipApprovalCheck: true,
+              lines:
+                deltaBaseQty < 0
+                  ? [
+                    { accountCode: varianceCode, debit: adjVal, costCenterId: resolvedCcId, memo: `فروق تسوية وتلف مخزني - ${item.sku}` },
+                    { ...invSpec, credit: adjVal, costCenterId: resolvedCcId, memo: `تخفيض رصيد المخزون - ${item.sku}` },
+                  ]
+                  : [
+                    { ...invSpec, debit: adjVal, costCenterId: resolvedCcId, memo: `زيادة جردية للمخزون - ${item.sku}` },
+                    { accountCode: varianceCode, credit: adjVal, costCenterId: resolvedCcId, memo: `مقابل تسوية زيادة مخزنية - ${item.sku}` },
+                  ],
+            });
           }
           return adjRes;
         }
@@ -1064,6 +1161,36 @@ async function handlePost(req: NextRequest) {
             notes: "رصيد افتتاحي عند تسجيل الصنف",
             actor,
           });
+          const openVal = round2Decimal(dMul(openingBase, itemData.purchasePrice, 4));
+          if (openVal > 0.005) {
+            const whCcRow = await tx.warehouse.findUnique({ where: { id: wh.id }, select: { costCenterId: true } });
+            const whCcId = whCcRow?.costCenterId ?? null;
+            const settingsRow = await tx.systemSettings.findUnique({ where: { id: "default" } });
+            const controlAccounts = parseAccountingSettings(settingsRow).controlAccounts;
+            const invSpec = resolveInventoryGlAccountSpec(item, controlAccounts);
+            await postJournalEntry({
+              tx,
+              date: new Date(),
+              reference: `OPEN-${item.sku}`,
+              narrationAr: `قيد رصيد مخزون افتتاحي (${item.nameAr})`,
+              narrationEn: `Opening Stock Entry (${item.sku})`,
+              sourceType: "INVENTORY_MOVEMENT",
+              sourceId: item.id,
+              costCenterId: whCcId,
+              createdById: actor.userId ?? undefined,
+              status: "POSTED",
+              skipApprovalCheck: true,
+              lines: [
+                { ...invSpec, debit: openVal, costCenterId: whCcId, memo: `رصيد افتتاحي: ${item.nameAr}` },
+                {
+                  accountCode: controlAccounts.capitalAccount || "311101",
+                  credit: openVal,
+                  costCenterId: whCcId,
+                  memo: `مقابل أرصدة مخزون افتتاحية (${item.sku})`,
+                },
+              ],
+            });
+          }
         }
 
         const full = await tx.inventoryItem.findUniqueOrThrow({

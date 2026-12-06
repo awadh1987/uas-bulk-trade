@@ -27,7 +27,7 @@ describe("Phase 4 — Cross-Module RBAC Tool Registry & Financial Safety Guardra
       "search_user_manual",
     ];
     for (const tool of expected) {
-      assert.ok(names.includes(tool as any), `Tool ${tool} must be registered`);
+      assert.ok((names as string[]).includes(tool), `Tool ${tool} must be registered`);
     }
   });
 
@@ -271,12 +271,17 @@ describe("Phase 4 — Bilingual (Arabic / English) Offline Deterministic Reasoni
     } finally {
       // Clean up test journal entry & audit records so baseline stays clean
       if (confirmed.journalEntryId) {
+        await prisma.journalEntry.updateMany({
+          where: { id: confirmed.journalEntryId },
+          data: { status: "VOIDED", documentStatus: "VOIDED" },
+        });
         await prisma.journalEntryLine.deleteMany({ where: { journalEntryId: confirmed.journalEntryId } });
         await prisma.auditLog.deleteMany({ where: { entityId: confirmed.journalEntryId } });
         await prisma.journalEntry.deleteMany({ where: { id: confirmed.journalEntryId } });
       }
       if (confirmed.entryNumber) {
-        await prisma.immutableAuditLog.deleteMany({ where: { entityReference: confirmed.entryNumber } });
+        // ImmutableAuditLog enforces append-only trigger in PostgreSQL; tolerate rejection during cleanup
+        await prisma.immutableAuditLog.deleteMany({ where: { entityReference: confirmed.entryNumber } }).catch(() => {});
       }
     }
   });

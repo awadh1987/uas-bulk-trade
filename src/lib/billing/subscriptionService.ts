@@ -518,6 +518,14 @@ export async function confirmPaymentAndIssueLicense(
         o.lastError = undefined;
         o.adminPasswordEnc = undefined;
       });
+      if (Number(done.amount) > 0 && source !== "ADMIN_OVERRIDE") {
+        try {
+          const { recordPaidSubscriptionOrderToGl } = await import("./saasBillingGlEngine");
+          await recordPaidSubscriptionOrderToGl(done);
+        } catch (glErr) {
+          console.warn("[SaaS Billing GL] Deferred revenue GL posting skipped/warn:", glErr);
+        }
+      }
       onIssued?.(done);
       return done;
     } catch (err) {

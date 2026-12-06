@@ -17,7 +17,7 @@ import { attachmentResponse, readUpload, ATTACHMENT_NO_STORE } from "@/lib/attac
 
 export const dynamic = "force-dynamic";
 
-const ERP_SCOPES = ["PAYMENT_VOUCHER", "RECEIPT_VOUCHER"] as const;
+const ERP_SCOPES = ["PAYMENT_VOUCHER", "RECEIPT_VOUCHER", "JOURNAL_ENTRY"] as const;
 
 function scopeOf(raw: string | null | undefined): AttachmentScope | null {
   const v = String(raw || "").toUpperCase();
@@ -40,7 +40,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     if (!auth.ok) return auth.response;
     const { file, fields } = await readUpload(req);
     const scope = scopeOf(fields.scope);
-    if (!scope) return jsonError("scope must be PAYMENT_VOUCHER or RECEIPT_VOUCHER", 400);
+    if (!scope) return jsonError("scope must be PAYMENT_VOUCHER, RECEIPT_VOUCHER or JOURNAL_ENTRY", 400);
     if (!file) return jsonError("file is required", 400);
 
     const meta = saveAttachment({
@@ -74,7 +74,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     if (!auth.ok) return auth.response;
     const sp = req.nextUrl.searchParams;
     const scope = scopeOf(sp.get("scope"));
-    if (!scope) return jsonError("scope must be PAYMENT_VOUCHER or RECEIPT_VOUCHER", 400);
+    if (!scope) return jsonError("scope must be PAYMENT_VOUCHER, RECEIPT_VOUCHER or JOURNAL_ENTRY", 400);
     const tenantKey = getActiveTenantSlug();
     const id = sp.get("id");
     if (id) {

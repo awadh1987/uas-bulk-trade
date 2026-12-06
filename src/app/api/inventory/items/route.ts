@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
-import { ensureDefaultUomsSeeded } from "@/app/api/inventory/uom/route";
-import { ensureDefaultCategoriesSeeded } from "@/app/api/inventory/categories/route";
-import { ensureDefaultWarehousesSeeded } from "@/app/api/inventory/warehouses/route";
+import {
+  ensureDefaultCategoriesSeeded,
+  ensureDefaultUomsSeeded,
+  ensureDefaultWarehousesSeeded,
+} from "@/lib/inventory/defaultSeedHelpers";
 import {
   evaluateExpiryStatus,
   formatCompoundStockBreakdown,
@@ -16,8 +18,11 @@ import {
 import { normalizeTagsInput, parseTagsJson } from "@/lib/catalog/intensiveCatalogEngine";
 import { dAdd, dSub, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
 import { getActiveTenantSlug } from "@/lib/tenant";
-import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
+import { authorizeApiAction, isCommercialPeriodLockError, jsonError, periodLockedError } from "@/lib/apiHelpers";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
+import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
+import { postJournalEntry } from "@/lib/accounting/ledgerService";
+import { recordStockLayerInTx } from "@/lib/inventoryGlBridge";
 import { withIdempotency } from "@/lib/idempotencyGuard";
 import {
   archiveMasterRecord,
@@ -81,9 +86,9 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const openLotsRows =
       itemIds.length > 0
         ? await prisma.inventoryLot.findMany({
-            where: { itemId: { in: itemIds }, currentQuantity: { gt: 0 } },
-            orderBy: [{ receivedDate: "asc" }, { createdAt: "asc" }],
-          })
+          where: { itemId: { in: itemIds }, currentQuantity: { gt: 0 } },
+          orderBy: [{ receivedDate: "asc" }, { createdAt: "asc" }],
+        })
         : [];
     const lotsByItemId = new Map<string, typeof openLotsRows>();
     for (const lotRow of openLotsRows) {
@@ -165,8 +170,8 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
             expiredLotsCount > 0
               ? ("EXPIRED" as const)
               : nearExpiryLotsCount > 0
-              ? ("NEAR_EXPIRY" as const)
-              : itemExp.status,
+                ? ("NEAR_EXPIRY" as const)
+                : itemExp.status,
           daysRemaining: itemExp.daysRemaining,
           nearestExpiresAt: fefoLots.find((l) => l.expiresAt)?.expiresAt || itemExp.expiresAt,
           expiredCount: expiredLotsCount,
@@ -354,34 +359,31 @@ async function upsertItem(req: NextRequest) {
               where: { itemId_warehouseId: { itemId: upserted.id, warehouseId: fallbackWh.id } },
             });
             if (!existingBal) {
+              await assertCommercialPostingDateOpenTx(tx, new Date());
               const unitCostBase = pPrice + dCost;
-              await tx.stockBalance.create({
-                data: {
-                  tenantSlug: itemPayload.tenantSlug,
-                  itemId: upserted.id,
-                  warehouseId: fallbackWh.id,
-                  qtyOnHandBase: openQty,
-                  onHandBaseQty: openQty,
-                  reservedBaseQty: 0,
-                  outboundStagedBaseQty: 0,
-                  availableBaseQty: openQty,
-                  avgUnitCostBase: unitCostBase,
-                },
-              });
-              await tx.stockMovement.create({
-                data: {
-                  itemId: upserted.id,
-                  warehouseId: fallbackWh.id,
-                  movementType: "OPENING",
-                  enteredQty: openQty,
-                  enteredUnitId: resolvedUnitId,
-                  factorToBase: 1,
-                  baseQtyDelta: openQty,
-                  unitCostBase,
-                  referenceType: "BULK_IMPORT",
-                  referenceId: upserted.id,
-                  notes: "استيراد جماعي — رصيد افتتاحي",
-                },
+              await recordStockLayerInTx(tx, {
+                itemId: upserted.id,
+                warehouseId: fallbackWh.id,
+                enteredQty: openQty,
+                enteredUnitId: resolvedUnitId,
+                factorToBase: 1,
+                qtyBase: openQty,
+                unitCostBase,
+                movementType: "OPENING",
+                referenceType: "BULK_IMPORT",
+                referenceId: upserted.id,
+                costCenterId: fallbackWh.costCenterId ?? null,
+                batchCode: row.batchCode ? String(row.batchCode).trim() : null,
+                manufacturedAt: prodDate,
+                expiresAt: expDate,
+                whZone: rowWhZone,
+                zoneLocation: rowZoneLocation,
+                zoneBin: rowZoneBin,
+                notes: "استيراد جماعي — رصيد افتتاحي",
+                date: new Date(),
+                postGl: true,
+                createdById: actor.userId ?? undefined,
+                postJeFn: postJournalEntry,
               });
             }
           }
@@ -602,8 +604,8 @@ async function upsertItem(req: NextRequest) {
       const unitTiersInput = Array.isArray(body.units)
         ? (body.units as Array<Record<string, unknown>>)
         : Array.isArray(body.conversions)
-        ? (body.conversions as Array<Record<string, unknown>>)
-        : null;
+          ? (body.conversions as Array<Record<string, unknown>>)
+          : null;
       if (unitTiersInput) {
         await tx.itemUnitConversion.deleteMany({ where: { itemId: item.id } });
         for (let idx = 0; idx < unitTiersInput.length; idx++) {
@@ -645,8 +647,8 @@ async function upsertItem(req: NextRequest) {
             rawConv.bulkUnitPrice !== undefined && rawConv.bulkUnitPrice !== null
               ? Number(rawConv.bulkUnitPrice)
               : rawConv.sellPrice !== undefined && rawConv.sellPrice !== null
-              ? Number(rawConv.sellPrice)
-              : null;
+                ? Number(rawConv.sellPrice)
+                : null;
           const partialPrice =
             rawConv.partialUnitPrice !== undefined && rawConv.partialUnitPrice !== null
               ? Number(rawConv.partialUnitPrice)
@@ -700,13 +702,13 @@ async function upsertItem(req: NextRequest) {
         }
       }
 
-      // 5b. Record opening stock balance & movement if openingQty > 0 on creation
+      // 5b. Record opening stock balance, lot, movement & GL if openingQty > 0 on creation
       const openingQty = Number(body.openingQty || 0);
       if (!body.id && Number.isFinite(openingQty) && openingQty > 0) {
-        const whId =
-          defaultWarehouseId ||
-          (await tx.warehouse.findFirst({ orderBy: { isDefault: "desc" } }))?.id ||
-          null;
+        const whRec = defaultWarehouseId
+          ? await tx.warehouse.findUnique({ where: { id: defaultWarehouseId }, select: { id: true, costCenterId: true } })
+          : await tx.warehouse.findFirst({ orderBy: { isDefault: "desc" }, select: { id: true, costCenterId: true } });
+        const whId = whRec?.id || null;
         if (whId) {
           const unitCostBase =
             Math.max(0, Number(body.purchasePrice || 0)) + Math.max(0, Number(body.dispatchCost || 0));
@@ -714,59 +716,31 @@ async function upsertItem(req: NextRequest) {
             where: { itemId_warehouseId: { itemId: item.id, warehouseId: whId } },
           });
           if (!existingBal) {
-            await tx.stockBalance.create({
-              data: {
-                tenantSlug,
-                itemId: item.id,
-                warehouseId: whId,
-                qtyOnHandBase: openingQty,
-                onHandBaseQty: openingQty,
-                reservedBaseQty: 0,
-                outboundStagedBaseQty: 0,
-                availableBaseQty: openingQty,
-                avgUnitCostBase: unitCostBase,
-                whZone,
-                zoneLocation,
-                zoneBin,
-              },
-            });
+            await assertCommercialPostingDateOpenTx(tx, new Date());
             const openingBatchList = parseBatchCodesList(body.batchCode ? String(body.batchCode) : null);
-            await tx.inventoryLot.create({
-              data: {
-                lotNumber: `LOT-OPEN-${Date.now().toString(36).toUpperCase()}`,
-                itemId: item.id,
-                warehouseId: whId,
-                grade: item.grade || item.nameAr,
-                initialQuantity: openingQty,
-                currentQuantity: openingQty,
-                unitCost: unitCostBase,
-                batchCode: openingBatchList[0] || null,
-                manufacturedAt: productionDate,
-                expiresAt: expiryDate,
-                whZone,
-                zoneLocation,
-                zoneBin,
-              },
-            });
-            await tx.stockMovement.create({
-              data: {
-                itemId: item.id,
-                warehouseId: whId,
-                movementType: "OPENING",
-                enteredQty: openingQty,
-                enteredUnitId: baseUnitId,
-                factorToBase: 1,
-                baseQtyDelta: openingQty,
-                unitCostBase,
-                referenceType: "ITEM_OPENING",
-                referenceId: item.id,
-                batchCode: openingBatchList[0] || null,
-                expiresAt: expiryDate,
-                whZone,
-                zoneLocation,
-                zoneBin,
-                notes: "رصيد افتتاحي عند إنشاء الصنف",
-              },
+            await recordStockLayerInTx(tx, {
+              itemId: item.id,
+              warehouseId: whId,
+              enteredQty: openingQty,
+              enteredUnitId: baseUnitId,
+              factorToBase: 1,
+              qtyBase: openingQty,
+              unitCostBase,
+              movementType: "OPENING",
+              referenceType: "ITEM_OPENING",
+              referenceId: item.id,
+              costCenterId: whRec?.costCenterId ?? null,
+              batchCode: openingBatchList[0] || null,
+              manufacturedAt: productionDate,
+              expiresAt: expiryDate,
+              whZone,
+              zoneLocation,
+              zoneBin,
+              notes: "رصيد افتتاحي عند إنشاء الصنف",
+              date: new Date(),
+              postGl: true,
+              createdById: actor.userId ?? undefined,
+              postJeFn: postJournalEntry,
             });
           }
         }
@@ -793,6 +767,8 @@ async function upsertItem(req: NextRequest) {
 
     return NextResponse.json({ success: true, item: saved }, { status: body.id ? 200 : 201 });
   } catch (error) {
+    const msg = error instanceof Error ? error.message : "";
+    if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     console.error("POST/PUT /api/inventory/items error:", error);
     return jsonError("تعذر حفظ بطاقة الصنف / Failed to save inventory item", 500);
   }

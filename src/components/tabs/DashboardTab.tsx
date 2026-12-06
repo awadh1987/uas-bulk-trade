@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import {
   ArcElement,
   BarElement,
@@ -79,8 +79,36 @@ export function DashboardTab({
   const formUid = useId();
   const [refreshing, setRefreshing] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
+  const [glIncomeSummary, setGlIncomeSummary] = useState<{
+    totalRevenue: number;
+    totalExpenses: number;
+    netProfit: number;
+  } | null>(null);
   const dict = getDict(lang, sector);
   const [searchVal, setSearchVal] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const qs = new URLSearchParams();
+    if (selectedProjectId && selectedProjectId !== "ALL") qs.set("projectId", selectedProjectId);
+    if (selectedSubProjectId && selectedSubProjectId !== "ALL") qs.set("subProjectId", selectedSubProjectId);
+    fetch(`/api/accounting/reports/income-statement?${qs.toString()}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { totalRevenue?: number; totalExpenses?: number; netProfit?: number } | null) => {
+        if (!active || !d || typeof d.netProfit !== "number") return;
+        setGlIncomeSummary({
+          totalRevenue: Number(d.totalRevenue || 0),
+          totalExpenses: Number(d.totalExpenses || 0),
+          netProfit: Number(d.netProfit || 0),
+        });
+      })
+      .catch(() => {
+        if (active) setGlIncomeSummary(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedProjectId, selectedSubProjectId, state.sales.length, state.expenses.length, state.workers.length, lastRefreshedAt]);
 
   const formatAmt = (amountYER: number) =>
     currency === "YER"
@@ -153,7 +181,11 @@ export function DashboardTab({
   const totalWrkCredit = postedFilteredWorkers.reduce((acc, w) => acc + (Number(w.credit) || 0), 0);
   const totalWrkDebit = postedFilteredWorkers.reduce((acc, w) => acc + (Number(w.debit) || 0), 0);
 
-  const netProfit = computeNetOperatingProfit(totalSales, totalOpExp, totalWrkWages);
+  const operationalNetProfit = computeNetOperatingProfit(totalSales, totalOpExp, totalWrkWages);
+  const netProfit =
+    selectedBatch === "ALL" && glIncomeSummary !== null
+      ? glIncomeSummary.netProfit
+      : operationalNetProfit;
 
   const availableSubProjects = useMemo(() => {
     if (selectedProjectId === "ALL") {
@@ -261,25 +293,25 @@ export function DashboardTab({
   const reportItems =
     lang === "ar"
       ? [
-          { num: 1, label: "المشاريع والفروع التجارية والدورات", badge: "محفظة" },
-          { num: 2, label: "القوائم المالية وتقرير الربح والخسارة (P&L)", badge: "P&L" },
-          { num: 3, label: "دفعات المخزون والمستودعات والأصناف", badge: "مخزون" },
-          { num: 4, label: "الرسوم البيانية التحليلية للمشاريع", badge: "عرض" },
-          { num: 5, label: "المبيعات والفواتير والإيرادات", badge: "مبيعات" },
-          { num: 6, label: "المشتريات والتوريد والموردون", badge: "مشتريات" },
-          { num: 7, label: "كشوفات العملاء والذمم المدينة", badge: "عملاء" },
-          { num: 8, label: "أجور العمال والمصروفات التشغيلية", badge: "أجور" },
-        ]
+        { num: 1, label: "المشاريع والفروع التجارية والدورات", badge: "محفظة" },
+        { num: 2, label: "القوائم المالية وتقرير الربح والخسارة (P&L)", badge: "P&L" },
+        { num: 3, label: "دفعات المخزون والمستودعات والأصناف", badge: "مخزون" },
+        { num: 4, label: "الرسوم البيانية التحليلية للمشاريع", badge: "عرض" },
+        { num: 5, label: "المبيعات والفواتير والإيرادات", badge: "مبيعات" },
+        { num: 6, label: "المشتريات والتوريد والموردون", badge: "مشتريات" },
+        { num: 7, label: "كشوفات العملاء والذمم المدينة", badge: "عملاء" },
+        { num: 8, label: "أجور العمال والمصروفات التشغيلية", badge: "أجور" },
+      ]
       : [
-          { num: 1, label: "Trading Projects, Branches & Cycles", badge: "Portfolio" },
-          { num: 2, label: "Financial Statements & P&L", badge: "P&L" },
-          { num: 3, label: "Inventory Batches, Lots & Warehouses", badge: "Stock" },
-          { num: 4, label: "Analytical Performance Charts", badge: "View" },
-          { num: 5, label: "Sales Invoices & Revenues", badge: "Sales" },
-          { num: 6, label: "Procurement, POs & Vendors", badge: "POs" },
-          { num: 7, label: "Customer Statements & Receivables", badge: "AR" },
-          { num: 8, label: "Worker Wages & Payroll", badge: "Payroll" },
-        ];
+        { num: 1, label: "Trading Projects, Branches & Cycles", badge: "Portfolio" },
+        { num: 2, label: "Financial Statements & P&L", badge: "P&L" },
+        { num: 3, label: "Inventory Batches, Lots & Warehouses", badge: "Stock" },
+        { num: 4, label: "Analytical Performance Charts", badge: "View" },
+        { num: 5, label: "Sales Invoices & Revenues", badge: "Sales" },
+        { num: 6, label: "Procurement, POs & Vendors", badge: "POs" },
+        { num: 7, label: "Customer Statements & Receivables", badge: "AR" },
+        { num: 8, label: "Worker Wages & Payroll", badge: "Payroll" },
+      ];
 
   const searchedProjects = filteredProjects.filter((p) => {
     const q = searchVal.trim().toLowerCase();
@@ -400,6 +432,7 @@ export function DashboardTab({
             </label>
             <select
               id={`${formUid}-proj-filter`}
+              name="dashboard_project_filter"
               value={selectedProjectId}
               onChange={(e) => onProjectChange?.(e.target.value)}
               disabled={!onProjectChange}
@@ -419,6 +452,7 @@ export function DashboardTab({
             </label>
             <select
               id={`${formUid}-subproj-filter`}
+              name="dashboard_subproject_filter"
               value={selectedSubProjectId}
               onChange={(e) => onSubProjectChange?.(e.target.value)}
               disabled={!onSubProjectChange}
@@ -438,6 +472,7 @@ export function DashboardTab({
             </label>
             <select
               id={`${formUid}-batch-filter`}
+              name="dashboard_batch_filter"
               value={selectedBatch}
               onChange={(e) => onBatchChange?.(e.target.value)}
               disabled={!onBatchChange}
@@ -514,7 +549,13 @@ export function DashboardTab({
             {formatAmt(netProfit)}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
-            {lang === "ar" ? "الإيرادات - (المصروفات + الأجور)" : "Revenues - (Expenses + Wages)"}
+            {selectedBatch === "ALL" && glIncomeSummary !== null
+              ? lang === "ar"
+                ? "صافي الربح المرحّل في الأستاذ العام (Posted GL)"
+                : "Posted GL Net Income"
+              : lang === "ar"
+                ? "الإيرادات - (المصروفات + الأجور)"
+                : "Revenues - (Expenses + Wages)"}
           </div>
         </div>
       </div>

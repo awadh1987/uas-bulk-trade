@@ -211,6 +211,8 @@ test(
         email: "admin@al-rawdah.qat.world",
         role: "SUPER_ADMIN",
         isActive: true,
+        active: true,
+        avatarChar: "م",
       },
       lang: "ar",
       state: INITIAL_FALLBACK_STATE,

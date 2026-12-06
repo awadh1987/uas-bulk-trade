@@ -33,6 +33,7 @@ import { SaveDraftButton } from "@/components/SaveDraftButton";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
 import { SelectWithOther } from "@/components/SelectWithOther";
 import { BankPayoutModal, type PayoutInitialData } from "@/components/BankPayoutModal";
+import { TreasuryControlsSubPanel } from "./TreasuryControlsSubPanel";
 import { fmtNum, formatCurrencyVal, type CurrencyCode } from "@/lib/formulas";
 import type {
   UasInstallmentVoucher,
@@ -172,7 +173,7 @@ export function TreasuryTab({
   const [amount, setAmount] = useState("25000");
   const [voucherNo, setVoucherNo] = useState("RV-INST-201");
   const [costCenterId, setCostCenterId] = useState("");
-  const [date, setDate] = useState("2026-11-10");
+  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [voucherAttachmentIds, setVoucherAttachmentIds] = useState<string[]>([]);
@@ -193,7 +194,7 @@ export function TreasuryTab({
   const [tFeePercent, setTFeePercent] = useState("0");
   const [tDailyLimit, setTDailyLimit] = useState("0");
   const [tOpeningBalance, setTOpeningBalance] = useState("0");
-  const [tOpeningDate, setTOpeningDate] = useState("2026-11-10");
+  const [tOpeningDate, setTOpeningDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [tDefReceipts, setTDefReceipts] = useState(false);
   const [tDefPayments, setTDefPayments] = useState(false);
   const [tIsActive, setTIsActive] = useState(true);
@@ -220,7 +221,7 @@ export function TreasuryTab({
   const [txApplyDefaultFee, setTxApplyDefaultFee] = useState(true);
   const [txFeeAmount, setTxFeeAmount] = useState("");
   const [txRateOverride, setTxRateOverride] = useState("");
-  const [txDate, setTxDate] = useState("2026-11-10");
+  const [txDate, setTxDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [txReference, setTxReference] = useState("");
   const [txNotes, setTxNotes] = useState("");
   const [submittingTransfer, setSubmittingTransfer] = useState(false);
@@ -230,7 +231,7 @@ export function TreasuryTab({
   const [reconcileLoading, setReconcileLoading] = useState(false);
   const [reconcileData, setReconcileData] = useState<ReconcilePayload | null>(null);
   const [stmtBalance, setStmtBalance] = useState("");
-  const [stmtDate, setStmtDate] = useState("2026-11-10");
+  const [stmtDate, setStmtDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [stmtNotes, setStmtNotes] = useState("");
   const [savingReconcile, setSavingReconcile] = useState(false);
 
@@ -308,7 +309,7 @@ export function TreasuryTab({
       treasuryId: treasuryId || treasuryAccounts[0]?.id || "t1",
       amount: numericAmount,
       voucherNo: voucherNo.trim() || `RV-INST-${Math.floor(100 + Math.random() * 900)}`,
-      date: date || "2026-11-10",
+      date: date || new Date().toISOString().slice(0, 10),
       notes: notes.trim() || "دفعة مسجلة",
       costCenterId: costCenterId || undefined,
     });
@@ -343,7 +344,7 @@ export function TreasuryTab({
     setTFeePercent("0");
     setTDailyLimit("0");
     setTOpeningBalance("0");
-    setTOpeningDate("2026-11-10");
+    setTOpeningDate(new Date().toISOString().slice(0, 10));
     setTDefReceipts(false);
     setTDefPayments(false);
     setTIsActive(true);
@@ -421,9 +422,9 @@ export function TreasuryTab({
           dailyLimit: Number(tDailyLimit) || 0,
           ...(!isEdit && (Number(tOpeningBalance) || 0) > 0
             ? {
-                openingBalance: Number(tOpeningBalance),
-                openingDate: tOpeningDate || "2026-11-10",
-              }
+              openingBalance: Number(tOpeningBalance),
+              openingDate: tOpeningDate || new Date().toISOString().slice(0, 10),
+            }
             : {}),
           isDefaultReceipts: tDefReceipts,
           isDefaultPayments: tDefPayments,
@@ -468,8 +469,8 @@ export function TreasuryTab({
       action === "ARCHIVE"
         ? "أرشفة"
         : action === "RESTORE"
-        ? "استعادة"
-        : "حذف";
+          ? "استعادة"
+          : "حذف";
 
     if (
       !skipConfirm &&
@@ -525,7 +526,7 @@ export function TreasuryTab({
           feeAmount: txFeeAmount.trim() !== "" ? Number(txFeeAmount) : undefined,
           exchangeRateOverride:
             txRateOverride.trim() !== "" ? Number(txRateOverride) : undefined,
-          date: txDate || "2026-11-10",
+          date: txDate || new Date().toISOString().slice(0, 10),
           reference: txReference.trim() || undefined,
           notes: txNotes.trim() || undefined,
           actor,
@@ -607,7 +608,7 @@ export function TreasuryTab({
         body: JSON.stringify({
           treasuryId: reconcileData.treasury.id,
           statementBalance: Number(stmtBalance) || 0,
-          statementDate: stmtDate || "2026-11-10",
+          statementDate: stmtDate || new Date().toISOString().slice(0, 10),
           notes: stmtNotes.trim() || "مطابقة دورية مع كشف الحساب",
           actor,
         }),
@@ -638,20 +639,10 @@ export function TreasuryTab({
         notes: e.narrationAr || "تسديد بنكي معتمد",
       }));
 
-      // Fallback sample if empty
-      const payloadItems =
-        items.length > 0
-          ? items
-          : [
-              {
-                beneficiaryName: "مستفيد تجريبي",
-                accountOrPhone: "770000000",
-                amount: 50000,
-                currencyCode: reconcileData.treasury.currency || "YER",
-                reference: "DSP-TEST-001",
-                notes: "إرسالية دفع تجريبية",
-              },
-            ];
+      if (items.length === 0) {
+        onToast("⚠️ لا توجد حركات أو حوالات في الكشف لتصديرها");
+        return;
+      }
 
       const res = await fetch("/api/treasury/batch-export", {
         method: "POST",
@@ -660,7 +651,7 @@ export function TreasuryTab({
           treasuryAccountId: reconcileData.treasury.id,
           treasuryName: reconcileData.treasury.nameAr,
           provider: reconcileData.treasury.type,
-          items: payloadItems,
+          items,
           format: batchFormat,
         }),
       });
@@ -811,72 +802,71 @@ export function TreasuryTab({
             </div>
 
             <div className="hidden md:flex flex-wrap items-center gap-2">
-            <div className="text-xs font-bold accent-badge px-3 py-1.5 rounded-xl tabular-nums">
-              1 SAR = {exchangeRates.SAR || 425} YER | 1 USD = {fmtNum(exchangeRates.USD || 1620)} YER
-            </div>
+              <div className="text-xs font-bold accent-badge px-3 py-1.5 rounded-xl tabular-nums">
+                1 SAR = {exchangeRates.SAR || 425} YER | 1 USD = {fmtNum(exchangeRates.USD || 1620)} YER
+              </div>
 
-            {/* Archive Toggle Filter */}
-            <button
-              type="button"
-              onClick={() => setShowArchivedTreasuries((p) => !p)}
-              className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold transition ${
-                showArchivedTreasuries
+              {/* Archive Toggle Filter */}
+              <button
+                type="button"
+                onClick={() => setShowArchivedTreasuries((p) => !p)}
+                className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold transition ${showArchivedTreasuries
                   ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-700"
                   : "bg-slate-200/50 dark:bg-slate-700/50 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-600"
-              }`}
-            >
-              {showArchivedTreasuries ? "إخفاء المؤرشفين" : "إظهار المؤرشفين"}
-            </button>
+                  }`}
+              >
+                {showArchivedTreasuries ? "إخفاء المؤرشفين" : "إظهار المؤرشفين"}
+              </button>
 
-            {!readOnly && canManageTreasury && (
-              <>
-                {/* Live Payout Dispatch Button */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPayoutInitialData({
-                      sourceVoucherType: "TREASURY_TRANSFER",
-                      sourceVoucherId: `DISP-${Date.now()}`,
-                      beneficiaryName: "",
-                      beneficiaryAccountOrPhone: "",
-                      amount: 0,
-                      currencyCode: "YER",
-                      notes: "صرف أو تحويل بنكي مباشر",
-                    });
-                    setPayoutModalOpen(true);
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>تنفيذ تحويل بنكي / محفظة</span>
-                </button>
+              {!readOnly && canManageTreasury && (
+                <>
+                  {/* Live Payout Dispatch Button */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPayoutInitialData({
+                        sourceVoucherType: "TREASURY_TRANSFER",
+                        sourceVoucherId: `DISP-${Date.now()}`,
+                        beneficiaryName: "",
+                        beneficiaryAccountOrPhone: "",
+                        amount: 0,
+                        currencyCode: "YER",
+                        notes: "صرف أو تحويل بنكي مباشر",
+                      });
+                      setPayoutModalOpen(true);
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>تنفيذ تحويل بنكي / محفظة</span>
+                  </button>
 
-                {/* FX Inter-Treasury Transfer Button */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTxFromId(treasuryAccounts[0]?.id || "");
-                    setTxToId(treasuryAccounts[1]?.id || treasuryAccounts[0]?.id || "");
-                    setTransferDrawerOpen(true);
-                  }}
-                  disabled={treasuryAccounts.length < 2}
-                  className="px-3.5 py-2 rounded-xl border border-indigo-600/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 text-xs font-extrabold inline-flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  <ArrowLeftRight className="w-3.5 h-3.5" />
-                  <span>تحويل بين الخزائن (FX)</span>
-                </button>
+                  {/* FX Inter-Treasury Transfer Button */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTxFromId(treasuryAccounts[0]?.id || "");
+                      setTxToId(treasuryAccounts[1]?.id || treasuryAccounts[0]?.id || "");
+                      setTransferDrawerOpen(true);
+                    }}
+                    disabled={treasuryAccounts.length < 2}
+                    className="px-3.5 py-2 rounded-xl border border-indigo-600/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 text-xs font-extrabold inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5" />
+                    <span>تحويل بين الخزائن (FX)</span>
+                  </button>
 
-                {/* Add Treasury Button */}
-                <button
-                  type="button"
-                  onClick={openCreateTreasury}
-                  className="px-3.5 py-2 rounded-xl accent-bg text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>إضافة صندوق / بنك / محفظة</span>
-                </button>
-              </>
-            )}
+                  {/* Add Treasury Button */}
+                  <button
+                    type="button"
+                    onClick={openCreateTreasury}
+                    className="px-3.5 py-2 rounded-xl accent-bg text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>إضافة صندوق / بنك / محفظة</span>
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -893,11 +883,10 @@ export function TreasuryTab({
             return (
               <div
                 key={t.id}
-                className={`p-4 rounded-2xl border space-y-2.5 flex flex-col justify-between transition ${
-                  isArchived
-                    ? "border-amber-300/60 bg-amber-50/20 dark:bg-amber-950/10 dark:border-amber-800/40 opacity-75"
-                    : "border-slate-200 dark:border-slate-700 bg-white/50 dark:bg-slate-900/30 hover:border-slate-300 dark:hover:border-slate-600"
-                }`}
+                className={`p-4 rounded-2xl border space-y-2.5 flex flex-col justify-between transition ${isArchived
+                  ? "border-amber-300/60 bg-amber-50/20 dark:bg-amber-950/10 dark:border-amber-800/40 opacity-75"
+                  : "border-slate-200 dark:border-slate-700 bg-white/50 dark:bg-slate-900/30 hover:border-slate-300 dark:hover:border-slate-600"
+                  }`}
               >
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-1 flex-wrap">
@@ -1045,6 +1034,14 @@ export function TreasuryTab({
           })}
         </div>
       </div>
+
+      <TreasuryControlsSubPanel
+        treasuryAccounts={treasuryAccounts}
+        readOnly={readOnly}
+        canManageTreasury={canManageTreasury}
+        onToast={onToast}
+        onRefreshState={onRefreshState}
+      />
 
       {/* Create / Edit Vault, Bank, or Wallet Drawer */}
       <SlideOverDrawer
@@ -1399,8 +1396,8 @@ export function TreasuryTab({
             {savingTreasury
               ? "جاري الحفظ..."
               : editingTreasuryId
-              ? "حفظ التعديلات على الحساب"
-              : "+ إنشاء الحساب وربطه بشجرة الحسابات"}
+                ? "حفظ التعديلات على الحساب"
+                : "+ إنشاء الحساب وربطه بشجرة الحسابات"}
           </button>
         </form>
       </SlideOverDrawer>
@@ -1569,11 +1566,10 @@ export function TreasuryTab({
               <div>
                 <div className="text-[10px] text-slate-500">الفرق الدفتري</div>
                 <div
-                  className={`font-extrabold ${
-                    Math.abs(reconcileData.treasury.varianceYER) < 0.01
-                      ? "text-emerald-600"
-                      : "text-rose-600"
-                  }`}
+                  className={`font-extrabold ${Math.abs(reconcileData.treasury.varianceYER) < 0.01
+                    ? "text-emerald-600"
+                    : "text-rose-600"
+                    }`}
                 >
                   {fmtNum(reconcileData.treasury.varianceYER)} YER
                 </div>
@@ -1699,19 +1695,18 @@ export function TreasuryTab({
                           <div className="flex items-center gap-2">
                             <span className="font-bold tabular-nums">{fmtNum(d.amount)}</span>
                             <span
-                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
-                                d.status === "MATCHED"
-                                  ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
-                                  : d.status === "UNMATCHED_IN_SYSTEM"
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${d.status === "MATCHED"
+                                ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
+                                : d.status === "UNMATCHED_IN_SYSTEM"
                                   ? "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200"
                                   : "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-200"
-                              }`}
+                                }`}
                             >
                               {d.status === "MATCHED"
                                 ? "مطابق"
                                 : d.status === "UNMATCHED_IN_SYSTEM"
-                                ? "بالبنك فقط"
-                                : "بالنظام فقط"}
+                                  ? "بالبنك فقط"
+                                  : "بالنظام فقط"}
                             </span>
                           </div>
                         </div>
@@ -1824,11 +1819,10 @@ export function TreasuryTab({
                         type="button"
                         onClick={() => void handleToggleReconciledEntry(entry)}
                         disabled={readOnly || !canManageTreasury}
-                        className={`px-2.5 py-1.5 rounded-lg text-[10px] font-bold shrink-0 inline-flex items-center gap-1 disabled:opacity-60 ${
-                          entry.reconciled
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "border border-slate-300 text-slate-600"
-                        }`}
+                        className={`px-2.5 py-1.5 rounded-lg text-[10px] font-bold shrink-0 inline-flex items-center gap-1 disabled:opacity-60 ${entry.reconciled
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "border border-slate-300 text-slate-600"
+                          }`}
                       >
                         <CheckCircle2 className="w-3 h-3" />
                         <span>{entry.reconciled ? "مطابق" : "تأشير"}</span>
@@ -1876,15 +1870,15 @@ export function TreasuryTab({
             >
               {type === "CUSTOMER_RECEIPT"
                 ? sales.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.customer} — {s.batch} (مدين متبقي: {fmtNum(s.debit)} ريال)
-                    </option>
-                  ))
+                  <option key={s.id} value={s.id}>
+                    {s.customer} — {s.batch} (مدين متبقي: {fmtNum(s.debit)} ريال)
+                  </option>
+                ))
                 : workers.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.name} — {w.harvest} (متبقي له: {fmtNum(w.debit)} ريال)
-                    </option>
-                  ))}
+                  <option key={w.id} value={w.id}>
+                    {w.name} — {w.harvest} (متبقي له: {fmtNum(w.debit)} ريال)
+                  </option>
+                ))}
             </select>
           </div>
           <div>
@@ -2043,11 +2037,10 @@ export function TreasuryTab({
                     <td className="p-2.5 font-mono font-bold">{inst.voucherNo}</td>
                     <td className="p-2.5">
                       <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                          isCust
-                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
-                            : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
-                        }`}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${isCust
+                          ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
+                          : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+                          }`}
                       >
                         {isCust ? "قبض من عميل" : "صرف لعامل"}
                       </span>

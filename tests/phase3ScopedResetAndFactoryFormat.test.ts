@@ -156,7 +156,7 @@ describe("Mission 5: Phase 3 — Scoped Reset & Factory Format Engine", () => {
 
     it("executes scoped section reset offline in Android Local Mode and purges deleted sync queue items", async () => {
       const storage = createMockStorage();
-      const state = createCleanOfflineCompanyState() as any;
+      const state = createCleanOfflineCompanyState() as unknown as Record<string, unknown> & ReturnType<typeof createCleanOfflineCompanyState>;
 
       // Seed dummy sales invoice and queued sync mutation
       state.salesInvoices = [
@@ -216,7 +216,10 @@ describe("Mission 5: Phase 3 — Scoped Reset & Factory Format Engine", () => {
       assert.equal(resData.result.scope, "section");
 
       // Verify offline state was cleared
-      const stateAfter = loadOfflineAndroidState(storage) as any;
+      const stateAfter = loadOfflineAndroidState(storage) as unknown as {
+        salesInvoices?: unknown[];
+        customers: Array<{ balance: number }>;
+      };
       assert.equal((stateAfter.salesInvoices || []).length, 0);
       assert.equal(stateAfter.customers[0].balance, 0);
 
@@ -228,7 +231,7 @@ describe("Mission 5: Phase 3 — Scoped Reset & Factory Format Engine", () => {
 
     it("executes full factory format offline, zeroing balances and preserving root accounts & licensing", async () => {
       const storage = createMockStorage();
-      const state = createCleanOfflineCompanyState() as any;
+      const state = createCleanOfflineCompanyState() as unknown as Record<string, unknown> & ReturnType<typeof createCleanOfflineCompanyState>;
 
       // Seed dirty operational records
       state.salesInvoices = [{ id: "inv-1" }];
@@ -262,7 +265,13 @@ describe("Mission 5: Phase 3 — Scoped Reset & Factory Format Engine", () => {
       assert.equal(resData.ok, true);
       assert.equal(resData.result.preservedLicense, true);
 
-      const stateAfter = loadOfflineAndroidState(storage) as any;
+      const stateAfter = loadOfflineAndroidState(storage) as unknown as {
+        salesInvoices?: unknown[];
+        purchaseOrders?: unknown[];
+        journalEntries?: unknown[];
+        accounts: Array<{ code: string }>;
+        users: Array<{ role: string }>;
+      };
       assert.equal((stateAfter.salesInvoices || []).length, 0);
       assert.equal((stateAfter.purchaseOrders || []).length, 0);
       assert.equal((stateAfter.journalEntries || []).length, 0);
@@ -272,14 +281,14 @@ describe("Mission 5: Phase 3 — Scoped Reset & Factory Format Engine", () => {
       assert.equal(syncQueueAfter.length, 0);
 
       // Verify root accounts remain
-      assert.ok(stateAfter.accounts.some((a: any) => a.code === "1"));
-      assert.ok(stateAfter.accounts.some((a: any) => a.code === "2"));
-      assert.ok(stateAfter.accounts.some((a: any) => a.code === "3"));
-      assert.ok(stateAfter.accounts.some((a: any) => a.code === "4"));
-      assert.ok(stateAfter.accounts.some((a: any) => a.code === "5"));
+      assert.ok(stateAfter.accounts.some((a) => a.code === "1"));
+      assert.ok(stateAfter.accounts.some((a) => a.code === "2"));
+      assert.ok(stateAfter.accounts.some((a) => a.code === "3"));
+      assert.ok(stateAfter.accounts.some((a) => a.code === "4"));
+      assert.ok(stateAfter.accounts.some((a) => a.code === "5"));
 
       // Verify admin user is preserved
-      assert.ok(stateAfter.users.some((u: any) => u.role === "SUPER_ADMIN"));
+      assert.ok(stateAfter.users.some((u) => u.role === "SUPER_ADMIN"));
     });
   });
 });

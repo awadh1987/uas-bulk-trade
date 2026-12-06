@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { computeQrVerificationCode } from "@/lib/formulas";
-import { ensureWorkerWithAccountTx, postJournalEntry, reverseJournalEntry } from "@/lib/accounting/ledgerService";
+import {
+  ensureWorkerWithAccountTx,
+  postJournalEntry,
+  syncTreasuryBalancesFromGlTx,
+} from "@/lib/accounting/ledgerService";
+import { voidOrReverseSubledgerJeTx } from "@/lib/accounting/subledgerReversalHelpers";
 import { appendAuditLogTx, getBootstrapState } from "@/lib/serverBootstrap";
 import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
 import {
@@ -180,8 +185,16 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             : await ensureWorkerWithAccountTx(tx, { name: workerEntry.workerName });
 
           if (workerRec.accountId) {
+            const wProject = await tx.project.findUnique({
+              where: { id: workerEntry.projectId },
+              select: { costCenterId: true },
+            });
+            const costCenterId = body.costCenterId
+              ? String(body.costCenterId).trim()
+              : wProject?.costCenterId ?? null;
             const je = await postJournalEntry({
               tx,
+              costCenterId,
               date: new Date(`${paymentDate}T12:00:00Z`),
               reference: voucherNo,
               narrationAr: `سند صرف دفعة أجر ${voucherNo} للعامل ${workerEntry.workerName}`,
@@ -289,9 +302,16 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
       await assertCommercialPostingDateOpenTx(tx, voucher.paymentDate);
 
       const voucherAmt = Number(voucher.amountYER);
+      const jeRes = await voidOrReverseSubledgerJeTx(tx, {
+        journalEntryId: voucher.journalEntryId,
+        targetType: "InstallmentVoucher",
+        targetId: voucher.id,
+        createdById: actor.userId,
+        reason: `إلغاء سند دفعة: ${voucher.voucherNo}`,
+      });
 
-      // Revert sale balances
-      if (voucher.saleTransactionId) {
+      // Revert sale & linked SalesInvoice balances only if JE was not merely PENDING_APPROVAL
+      if (!jeRes.wasPending && voucher.saleTransactionId) {
         const sale = await tx.saleTransaction.findUnique({ where: { id: voucher.saleTransactionId } });
         if (sale) {
           const nextCredit = Math.max(0, dSub(Number(sale.creditPaid), voucherAmt, 4));
@@ -300,11 +320,35 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
             where: { id: sale.id },
             data: { creditPaid: nextCredit, debitReceivable: nextDebit },
           });
+
+          const linkedInv =
+            (sale.journalEntryId
+              ? await tx.salesInvoice.findFirst({
+                where: { journalEntryId: sale.journalEntryId, status: { not: "VOIDED" } },
+              })
+              : null) ||
+            (sale.sequenceNumber
+              ? await tx.salesInvoice.findFirst({
+                where: { sequenceNumber: sale.sequenceNumber, status: { not: "VOIDED" } },
+              })
+              : null);
+          if (linkedInv) {
+            const invPaid = Math.max(0, round4Decimal(dSub(Number(linkedInv.paidAmount), voucherAmt, 4)));
+            const invDue = Math.max(0, round4Decimal(dSub(Number(linkedInv.totalAmount), invPaid, 4)));
+            await tx.salesInvoice.update({
+              where: { id: linkedInv.id },
+              data: {
+                paidAmount: invPaid,
+                balanceDue: invDue,
+                status: invDue <= 0.005 ? "PAID" : invPaid > 0.005 ? "PARTIALLY_PAID" : "POSTED",
+              },
+            });
+          }
         }
       }
 
       // Revert worker balances
-      if (voucher.workerWageEntryId) {
+      if (!jeRes.wasPending && voucher.workerWageEntryId) {
         const worker = await tx.workerWageEntry.findUnique({ where: { id: voucher.workerWageEntryId } });
         if (worker) {
           const nextCredit = Math.max(0, dSub(Number(worker.creditAmount), voucherAmt, 4));
@@ -316,38 +360,8 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
         }
       }
 
-      // Revert treasury balance & balanceYER atomically
-      const treasury = await tx.treasuryAccount.findUnique({ where: { id: voucher.treasuryAccountId } });
-      if (treasury) {
-        const tCur = (treasury.currency || "YER").toUpperCase();
-        const tRateRow =
-          tCur === "YER" ? null : await tx.currencyRate.findUnique({ where: { currencyCode: tCur } });
-        const tRate = tCur === "YER" ? 1 : Number(tRateRow?.rateToYER) || (tCur === "SAR" ? 425 : 1620);
-        const delta = voucher.type === "CUSTOMER_RECEIPT" ? -voucherAmt : voucherAmt;
-        await tx.treasuryAccount.update({
-          where: { id: treasury.id },
-          data: {
-            balance: round4Decimal(dAdd(Number(treasury.balance), dDiv(delta, tRate, 4), 4)),
-            balanceYER: round4Decimal(dAdd(Number(treasury.balanceYER), delta, 4)),
-          },
-        });
-      }
-
-      // Atomic reversal of journal entry (never hard-delete posted GL entries)
-      if (voucher.journalEntryId) {
-        const existingJe = await tx.journalEntry.findUnique({
-          where: { id: voucher.journalEntryId },
-          select: { status: true, isReversed: true },
-        });
-        if (existingJe && existingJe.status !== "VOIDED" && !existingJe.isReversed) {
-          await reverseJournalEntry({
-            journalEntryId: voucher.journalEntryId,
-            reason: `إلغاء سند دفعة: ${voucher.voucherNo}`,
-            createdById: actor.userId ?? undefined,
-            tx,
-          });
-        }
-      }
+      // Reconcile Treasury balance strictly from GL (eliminates manual drift & double-decrement)
+      await syncTreasuryBalancesFromGlTx(tx);
 
       await appendAuditLogTx(tx, {
         ...actor,

@@ -204,7 +204,7 @@ describe("Trading-First Defaults & Strict HARVEST Sector Scoping", () => {
       assert.equal(secondary.defaultExpanded, false);
     }
 
-    const overviewItemIds = commSections[0].items.map((item) => item.id);
+    const overviewItemIds: string[] = commSections[0].items.map((item) => item.id);
     assert.ok(overviewItemIds.indexOf("sector_commercial") < overviewItemIds.indexOf("sector_harvest"));
     assert.equal(agriPattern.test(JSON.stringify(commSections)), false);
 

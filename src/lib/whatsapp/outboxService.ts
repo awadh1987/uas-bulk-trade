@@ -70,11 +70,24 @@ export const DEFAULT_WHATSAPP_TEMPLATES: Record<WhatsAppEventType, string> = {
 };
 
 function deriveTenantEncryptionKey(tenantSlug: string): Buffer {
-  const baseSecret =
+  const configured =
     process.env.UAS_TENANT_INTEGRATION_KEY ||
     process.env.UAS_SESSION_SECRET ||
     process.env.UAS_VENDOR_ADMIN_TOKEN ||
-    "uas-enterprise-tenant-integration-secret-2026";
+  "";
+  if (
+    configured.trim().length < 16 &&
+    process.env.NODE_ENV === "production" &&
+    process.env.NEXT_PHASE !== "phase-production-build"
+  ) {
+    throw new Error(
+      "SECURITY_CONFIG_ERROR: UAS_TENANT_INTEGRATION_KEY or UAS_SESSION_SECRET must be configured (>= 16 chars) in production."
+    );
+  }
+  const baseSecret =
+    configured.trim().length >= 16
+      ? configured.trim()
+      : "uas-enterprise-tenant-integration-secret-2026";
   return crypto
     .createHash("sha256")
     .update(`WA_CRED_V1|${tenantSlug.toLowerCase()}|${baseSecret}`)
@@ -379,20 +392,20 @@ export async function approveAndSendWhatsAppDraft(params: {
       const payload =
         settingsRow.provider === "CLOUD_API"
           ? {
-              messaging_product: "whatsapp",
-              to: targetPhone,
-              type: "text",
-              text: { body: finalMessage },
-            }
+            messaging_product: "whatsapp",
+            to: targetPhone,
+            type: "text",
+            text: { body: finalMessage },
+          }
           : {
-              tenantSlug: params.tenantSlug,
-              draftNumber: existing.draftNumber,
-              eventType: existing.eventType,
-              recipientName: existing.recipientName,
-              recipientPhone: targetPhone,
-              senderPhone: settingsRow.senderPhone || "",
-              messageText: finalMessage,
-            };
+            tenantSlug: params.tenantSlug,
+            draftNumber: existing.draftNumber,
+            eventType: existing.eventType,
+            recipientName: existing.recipientName,
+            recipientPhone: targetPhone,
+            senderPhone: settingsRow.senderPhone || "",
+            messageText: finalMessage,
+          };
 
       const res = await fetch(settingsRow.gatewayUrl.trim(), {
         method: "POST",

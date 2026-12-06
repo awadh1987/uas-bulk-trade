@@ -37,7 +37,7 @@ export interface StockPostJournalFn {
   }): Promise<{ id: string; entryNumber: string; status: string }>;
 }
 
-function resolveInventoryGlAccountSpec(
+export function resolveInventoryGlAccountSpec(
   item: { inventoryAccountId?: string | null; itemType?: string | null },
   controlAccounts: ReturnType<typeof parseAccountingSettings>["controlAccounts"]
 ): { accountId?: string; accountCode?: string } {
@@ -73,7 +73,7 @@ export async function recordStockLayerInTx(
     factorToBase?: number;
     qtyBase: number;
     unitCostBase: number;
-    movementType: "PURCHASE_IN" | "ADJUSTMENT_IN" | "TRANSFER_IN" | "OPENING";
+    movementType: "PURCHASE_IN" | "ADJUSTMENT_IN" | "TRANSFER_IN" | "OPENING" | "RETURN_IN";
     referenceType?: string;
     referenceId?: string;
     projectId?: string | null;
@@ -116,8 +116,8 @@ export async function recordStockLayerInTx(
     params.qtyVariance !== undefined && params.qtyVariance !== null
       ? round4Decimal(params.qtyVariance)
       : params.orderedQty !== undefined && params.orderedQty !== null && params.receivedQty !== undefined && params.receivedQty !== null
-      ? round4Decimal(params.receivedQty - params.orderedQty)
-      : null;
+        ? round4Decimal(params.receivedQty - params.orderedQty)
+        : null;
 
   const prevQty = Number(existingBalance?.onHandBaseQty ?? existingBalance?.qtyOnHandBase ?? 0);
   const prevReserved = Number(existingBalance?.reservedBaseQty ?? 0);
@@ -223,14 +223,14 @@ export async function recordStockLayerInTx(
     const contraSpec = params.contraAccountId
       ? { accountId: params.contraAccountId }
       : {
-          accountCode:
-            params.contraAccountCode ||
-            (params.movementType === "OPENING"
-              ? settings.controlAccounts.capitalAccount || "311101"
-              : params.movementType === "PURCHASE_IN"
+        accountCode:
+          params.contraAccountCode ||
+          (params.movementType === "OPENING"
+            ? settings.controlAccounts.capitalAccount || "311101"
+            : params.movementType === "PURCHASE_IN"
               ? settings.controlAccounts.grnClearingAccount || "215101"
               : settings.controlAccounts.inventoryShrinkageAccount || "512301"),
-        };
+      };
 
     journalEntry = await params.postJeFn({
       tx,
@@ -418,12 +418,12 @@ export async function consumeStockLayersOutTx(
     const contraSpec = params.contraAccountId
       ? { accountId: params.contraAccountId }
       : params.contraAccountCode
-      ? { accountCode: params.contraAccountCode }
-      : params.movementType === "SALE_OUT"
-      ? resolveCogsGlAccountSpec(item, settings.controlAccounts)
-      : {
-          accountCode: settings.controlAccounts.inventoryShrinkageAccount || "512301",
-        };
+        ? { accountCode: params.contraAccountCode }
+        : params.movementType === "SALE_OUT"
+          ? resolveCogsGlAccountSpec(item, settings.controlAccounts)
+          : {
+            accountCode: settings.controlAccounts.inventoryShrinkageAccount || "512301",
+          };
 
     journalEntry = await params.postJeFn({
       tx,
@@ -467,4 +467,113 @@ export async function consumeStockLayersOutTx(
     warning: policy.warning,
     journalEntry,
   };
+}
+
+/**
+ * Symmetrically restores stock layers (`InventoryLot` + `StockBalance` + `RETURN_IN` movement)
+ * for `SALE_OUT` movements created under `referenceType: "INVOICE"` when an invoice/sale is voided or amended.
+ */
+export async function reverseSalesInvoiceStockTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    invoiceNumber: string;
+    createdById?: string;
+    reason?: string;
+  }
+) {
+  const movements = await tx.stockMovement.findMany({
+    where: {
+      referenceType: "INVOICE",
+      referenceId: params.invoiceNumber,
+      movementType: "SALE_OUT",
+    },
+  });
+  if (movements.length === 0) return { restoredCount: 0 };
+
+  const existingVoidMovements = await tx.stockMovement.count({
+    where: {
+      referenceType: "INVOICE_VOID",
+      referenceId: params.invoiceNumber,
+    },
+  });
+  if (existingVoidMovements > 0) {
+    return { restoredCount: 0 };
+  }
+
+  let restoredCount = 0;
+  for (const mv of movements) {
+    const qtyBase = Math.abs(Number(mv.baseQtyDelta) || 0);
+    if (qtyBase <= 0.0001) continue;
+    await recordStockLayerInTx(tx, {
+      itemId: mv.itemId,
+      warehouseId: mv.warehouseId,
+      enteredQty: qtyBase,
+      enteredUnitId: mv.enteredUnitId,
+      factorToBase: 1,
+      qtyBase,
+      unitCostBase: Number(mv.unitCostBase) || 0,
+      movementType: "RETURN_IN",
+      referenceType: "INVOICE_VOID",
+      referenceId: params.invoiceNumber,
+      notes: params.reason || `عكس صرف مبيعات عند إلغاء/تعديل الفاتورة ${params.invoiceNumber}`,
+      createdById: params.createdById,
+      postGl: false,
+    });
+    restoredCount += 1;
+  }
+  return { restoredCount };
+}
+
+/**
+ * Symmetrically reverses `PURCHASE_IN` stock layers (`referenceType: "BILL"`, `referenceId: billId`)
+ * when an inventory VendorBill is voided, checking that stock has not already been consumed.
+ */
+export async function reverseVendorBillStockTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    billId: string;
+    createdById?: string;
+    reason?: string;
+  }
+) {
+  const movements = await tx.stockMovement.findMany({
+    where: {
+      referenceType: "BILL",
+      referenceId: params.billId,
+      movementType: "PURCHASE_IN",
+    },
+  });
+  if (movements.length === 0) return { reversedCount: 0 };
+
+  const existingVoidMovements = await tx.stockMovement.count({
+    where: {
+      referenceType: "BILL_VOID",
+      referenceId: params.billId,
+    },
+  });
+  if (existingVoidMovements > 0) {
+    return { reversedCount: 0 };
+  }
+
+  let reversedCount = 0;
+  for (const mv of movements) {
+    const qtyBase = Math.abs(Number(mv.baseQtyDelta) || 0);
+    if (qtyBase <= 0.0001) continue;
+    await consumeStockLayersOutTx(tx, {
+      itemId: mv.itemId,
+      warehouseId: mv.warehouseId,
+      enteredQty: qtyBase,
+      enteredUnitId: mv.enteredUnitId,
+      factorToBase: 1,
+      qtyBase,
+      movementType: "ADJUSTMENT_OUT",
+      referenceType: "BILL_VOID",
+      referenceId: params.billId,
+      notes: params.reason || `عكس توريد مخزون عند إلغاء فاتورة المشتريات ${params.billId}`,
+      createdById: params.createdById,
+      postGl: false,
+    });
+    reversedCount += 1;
+  }
+  return { reversedCount };
 }

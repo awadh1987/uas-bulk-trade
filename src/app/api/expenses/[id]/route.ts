@@ -146,6 +146,7 @@ export const DELETE = withTenantRoute(async function DELETE(
             journalEntryId,
             createdById: actor.userId ?? undefined,
             reason,
+            allowSubledgerReversal: true,
             tx,
           });
         }

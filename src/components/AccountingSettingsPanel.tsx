@@ -4,6 +4,7 @@ import React, { useId, useCallback, useEffect, useState } from "react";
 import { Calendar, FileText, Lock, RefreshCw, Save, Settings2 } from "lucide-react";
 import { safeFetchJson } from "@/lib/apiClient";
 import { FiscalYearClosingModal } from "@/components/FiscalYearClosingModal";
+import { Phase5ExtensionsSubPanel } from "@/components/Phase5ExtensionsSubPanel";
 import {
   DEFAULT_ACCOUNTING_SETTINGS,
   type AccountingSettingsConfig,
@@ -33,6 +34,8 @@ const CONTROL_ACCOUNT_LABELS: Array<{ key: keyof ControlAccountsMap; labelAr: st
   { key: "fxRoundingAccount", labelAr: "حساب فروق التقريب", labelEn: "FX Rounding Account" },
   { key: "taxPayableAccount", labelAr: "ضريبة القيمة المضافة المستحقة", labelEn: "Tax Payable Account" },
   { key: "taxReceivableAccount", labelAr: "ضريبة المدخلات القابلة للاسترداد", labelEn: "Tax Receivable Account" },
+  { key: "whtPayableAccount", labelAr: "ضريبة الاستقطاع المستحقة للدفع (WHT)", labelEn: "WHT Payable Account" },
+  { key: "whtReceivableAccount", labelAr: "ضريبة استقطاع من المنبع لدى العملاء", labelEn: "WHT Receivable Account" },
   { key: "retainedEarningsAccount", labelAr: "حساب الأرباح المبقاة", labelEn: "Retained Earnings Account" },
 ];
 
@@ -305,6 +308,75 @@ export function AccountingSettingsPanel({
             </span>
           </label>
         </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-1">
+          <label className="space-y-1">
+            <span className="font-bold text-slate-600 dark:text-slate-300">
+              {isAr ? "سياسة الرقابة على الموازنات" : "Budget Control Policy"}
+            </span>
+            <select
+              id={`${formUid}-budget-policy`}
+              name="budgetControlPolicy"
+              value={config.budgetControlPolicy}
+              onChange={(e) =>
+                setConfig({
+                  ...config,
+                  budgetControlPolicy:
+                    e.target.value === "BLOCK" ? "BLOCK" : e.target.value === "WARN" ? "WARN" : "OFF",
+                })
+              }
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
+            >
+              <option value="OFF">{isAr ? "معطّل (OFF)" : "Off"}</option>
+              <option value="WARN">{isAr ? "تنبيه عند التجاوز (WARN)" : "Warn on Overrun"}</option>
+              <option value="BLOCK">{isAr ? "منع الصرف عند التجاوز (BLOCK)" : "Block on Overrun"}</option>
+            </select>
+          </label>
+
+          <label className="flex items-center gap-2 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer self-end">
+            <input
+              id={`${formUid}-enable-consolidation`}
+              name="enableMultiCompanyConsolidation"
+              type="checkbox"
+              checked={config.enableMultiCompanyConsolidation}
+              onChange={(e) =>
+                setConfig({ ...config, enableMultiCompanyConsolidation: e.target.checked })
+              }
+              className="rounded border-slate-400 text-emerald-600"
+            />
+            <span className="font-bold">
+              {isAr ? "توحيد القوائم للمجموعة (Consolidation)" : "Enable Multi-Company Consolidation"}
+            </span>
+          </label>
+
+          <label className="flex items-center gap-2 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer self-end">
+            <input
+              id={`${formUid}-enable-pos`}
+              name="enablePosShifts"
+              type="checkbox"
+              checked={config.enablePosShifts}
+              onChange={(e) => setConfig({ ...config, enablePosShifts: e.target.checked })}
+              className="rounded border-slate-400 text-emerald-600"
+            />
+            <span className="font-bold">
+              {isAr ? "تفعيل ورديات نقاط البيع (POS Shifts)" : "Enable POS Shifts & Z-Report"}
+            </span>
+          </label>
+
+          <label className="flex items-center gap-2 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer self-end">
+            <input
+              id={`${formUid}-enable-hr`}
+              name="enableHrPayrollEosb"
+              type="checkbox"
+              checked={config.enableHrPayrollEosb}
+              onChange={(e) => setConfig({ ...config, enableHrPayrollEosb: e.target.checked })}
+              className="rounded border-slate-400 text-emerald-600"
+            />
+            <span className="font-bold">
+              {isAr ? "تفعيل مسير الرواتب ونهاية الخدمة (HR/EOSB)" : "Enable HR Payroll & IAS 19 EOSB"}
+            </span>
+          </label>
+        </div>
       </div>
 
       {/* Section 2: Document Auto-Numbering Sequences */}
@@ -392,6 +464,14 @@ export function AccountingSettingsPanel({
           ))}
         </div>
       </div>
+
+      <Phase5ExtensionsSubPanel
+        lang={lang}
+        enableConsolidation={config.enableMultiCompanyConsolidation}
+        enablePosShifts={config.enablePosShifts}
+        enableHrPayrollEosb={config.enableHrPayrollEosb}
+        onToast={onToast}
+      />
     </form>
   );
 }

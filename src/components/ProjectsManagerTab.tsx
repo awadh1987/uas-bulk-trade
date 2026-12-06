@@ -227,7 +227,7 @@ export function ProjectsManagerTab({
   const [payTreasuryId, setPayTreasuryId] = useState(treasuryAccounts[0]?.id || "");
   const [payAmount, setPayAmount] = useState("100000");
   const [payFee, setPayFee] = useState("0");
-  const [payDate, setPayDate] = useState("2026-11-10");
+  const [payDate, setPayDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [payRef, setPayRef] = useState("");
   const [payNotes, setPayNotes] = useState("");
 
@@ -658,7 +658,7 @@ export function ProjectsManagerTab({
       : Math.max(0, ac.contractAmount - ac.totalPaid);
     setPayAmount(String(suggested > 0 ? suggested : ac.contractAmount));
     setPayFee("0");
-    setPayDate("2026-11-10");
+    setPayDate(new Date().toISOString().slice(0, 10));
     setPayRef("");
     setPayNotes(`دفعة سداد مالك المشروع — ${ac.cycleTitle}`);
     setDrawerMode("batchPayment");

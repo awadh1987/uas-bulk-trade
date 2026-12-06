@@ -1,51 +1,104 @@
 # 11 — Recommended Implementation Roadmap
 
-> **Note:** Per Audit Directive, zero source changes were made during this audit. The roadmap below sequences remediation strictly by **severity, foundational dependency order, and financial integrity impact**.
+**Audit Date:** 2026-12-06 | **Baseline:** Git `3210bc5` (`/var/www/trading-ye`)  
+**Current Score:** `42.40 / 100` (`محدود / Limited`) — **LIVE GO-LIVE BLOCKED**
+
+This dependency-ordered roadmap provides a concrete, staged engineering and accounting remediation plan. *Per strict audit rules, no changes have been applied yet.*
 
 ---
 
-## Phase 0 — Emergency Security, Multi-Tenancy & Posting Stop-The-Bleed (Mandatory Before Any Live Data Entry)
+## Phase 0 — Immediate Emergency Production Lockdown (24–48 Hours / Stop-Bleeding)
+**Goal:** Eliminate active remote takeover vectors, live secret fallbacks, and live database corruption before any production accounting activity continues.
 
-| Step | Target Area | Specific Engineering & Accounting Remediation | Depends On | Priority |
-|---|---|---|---|---|
-| **0.1** | **Server Authentication & Sessions** | Implement cryptographically signed HTTP-only session cookies or short-lived JWTs validated in middleware/server helper inside `POST /api/auth/login` & `/logout`; migrate `hashPassword` from unsalted SHA-256 to `argon2id`/`scrypt` (`serverBootstrap.ts`) and force immediate rotation of `"123456"` defaults (`seed.ts`, `tenantDbManager.ts`). | None | **P0 — BLOCKER** |
-| **0.2** | **Eliminate `SUPER_ADMIN` Default & Actor Spoofing** | Remove `\|\| "u1"` / `\|\| "SUPER_ADMIN"` fallback in `extractActor()` (`apiHelpers.ts`), `system/reset/route.ts`, and `treasury/dispatch/route.ts`. Reject any request without verified server session identity (`401`). Fail **closed** if `checkLicenseAndClock` throws. | `0.1` | **P0 — BLOCKER** |
-| **0.3** | **Enforce `withTenantRoute` & Auth on All 90 API Routes** | Wrap all **67** unprotected `src/app/api/**/route.ts` handlers with `withTenantRoute`, apply `authorizeApiAction` across every mutating and financial-read route (replacing bare `extractActor()` on 29 routes and adding auth to 25 open routes including `reports/*`, `fx-revaluation`, `audit/*`, `drafts/*`, `approvals/*`, `system/reset`, `system/lifecycle`, `treasury/*`), and verify HMAC signatures in `/api/treasury/webhook/[provider]`. | `0.1`, `0.2` | **P0 — BLOCKER** |
-| **0.4** | **Restore Journal Immutability & Disable Destructive Deletes** | Block line/amount/date editing of `POSTED` `JournalEntry` rows inside `updateJournalEntry()` (require Reversal + Re-post or `ApprovalRequest` for non-financial metadata only). Replace `DELETE` endpoints on bills, payments, sales, expenses, workers, and installments with atomic **Void / Reverse** workflows (`reverseJournalEntry` + sub-ledger status `VOIDED`), removing all `catch { journalEntry.delete }` code! | None | **P0 — BLOCKER** |
-
----
-
-## Phase 1 — Core General Ledger, Reversals, Financial Statements & Period Controls
-
-| Step | Target Area | Specific Engineering & Accounting Remediation | Depends On | Priority |
-|---|---|---|---|---|
-| **1.1** | **Fix Journal Reversal Double-Inversion & `costCenterId` Loss** | Choose one consistent accounting convention and enforce everywhere: Keep original `JournalEntry` `status: "POSTED"` (marking `isReversed: true` / `reversedByEntryId`) alongside its `POSTED` reversal entry so `Orig + Rev === 0.00` naturally in reports; copy `costCenterId`, `currencyCode`, `foreign*`, `base*` onto every reversal line (`reverseJournalEntry` L701). | `0.4` | **P0 — CRITICAL** |
-| **1.2** | **Fix Balance Sheet, Income Statement & Cost Center Queries** | Refactor `generateFinancialReports()` (`ledgerService.ts:L1879`) into separate queries:<br>1. **Income Statement & Project/CC P&L**: Filter `fromDate..toDate`, explicitly **excluding `entryType: "YEAR_END_CLOSING"`** (unless post-close inspection mode requested).<br>2. **Balance Sheet**: Query cumulative posted lines **`date <= toDate`** up to latest fiscal boundary (or opening balance of active fiscal year + period-to-date movement up to `toDate`, **never double-counting `OPENING` + prior year `NORMAL`**!). Compute `currentYearNetProfit` cumulatively up to `toDate`. | `1.1` | **P0 — CRITICAL** |
-| **1.3** | **Enforce `periodLockDate` & Closed FY Across Every Posting Path** | Move `assertNotInLockedPeriod()` inside `postJournalEntry()` (L481) and `fx-revaluation` / `bankWalletGateway` (have `bankWalletGateway` delegate strictly to `postJournalEntry()` instead of raw `tx.journalEntry.create`), ensuring closed fiscal years and locked dates cannot be bypassed. | `1.1` | **P1 — CRITICAL** |
-| **1.4** | **Eliminate GL ↔ Treasury Drift** | Ensure `postOperatingExpenseJournalTx`, `postWorkerWageJournalTx` (initial payout), `POST /api/audit/adjustments`, `DELETE/VOID /api/procurement/payments`, `DELETE/VOID /api/installments`, `DELETE/VOID /api/sales/[id]`, and verified inbound webhooks atomically adjust **both `TreasuryAccount.balance` and `balanceYER`** matching the GL currency. Fix `DELETE /api/workers/[id]` to reverse both `WORKER_ACCRUAL` and `WORKER_PAYOUT` entries. Fix `TreasuryTab.tsx` L432 endpoint from `/api/records/lifecycle` to `/api/system/lifecycle` (`id` field). | `0.4` | **P1 — CRITICAL** |
-| **1.5** | **Fix Multi-Currency FX Revaluation & Wire Realized FX** | Track cumulative base value of monetary foreign balances in their native currency (store `revaluedBaseDelta` or record valuation adjustment lines in a linked foreign-currency revaluation sub-account / adjustment tracker so re-running at identical spot rate calculates `diff = 0`). Wire `computeRealizedFxGainLoss()` into `postVendorPayment()` and `postCustomerReceipt()`, and wire `balanceDualCurrencyLines()` into `postJournalEntry()`. Convert all `Float` monetary/FX columns in `schema.prisma` to `Decimal` and use decimal arithmetic (`decimal.js`) in TypeScript. | `1.1`, `1.2` | **P1 — HIGH** |
-| **1.6** | **Wire Control Accounts, Document Sequences & Fix Scoped Reset** | Replace hardcoded account literals (`111101`, `113201`, `524101`, `511101`, `531201`, `311101`) in `ledgerService.ts` with `parseAccountingSettings().controlAccounts` (fixing colliding `taxPayableAccount`/`taxReceivableAccount` defaults); replace `nextSequenceCode` with transactional `generateNextDocumentNumber()` row locks; fix `scopedResetEngine.ts` to only delete balanced entire `JournalEntry` graphs (never single-sided lines by `costCenterId`), match `"ACTIVE_DRAFT"`, and keep `"100000".."500000"` Gen-1 COA nodes. | `1.1` | **P1 — HIGH** |
+1. **Fix Production Environment Secrets & Purge Hardcoded Fallbacks:**
+   - Align `.env.production` and `authSession.ts` / `clientAuth.ts` / `outboxService.ts` / `bankWalletGateway.ts` so they require non-empty `UAS_SESSION_SECRET`, `UAS_CLIENT_PORTAL_SECRET`, and `UAS_WEBHOOK_SECRET` (minimum 32 chars) and **throw hard startup errors** in production instead of falling back to `"uas-enterprise-hmac-session-secret-2026"` or `"uas-default-webhook-hmac-secret-2026"`.
+2. **Lock Down Voice-Gate & Unauthenticated Endpoints:**
+   - Make `TRADING_YE_GATE_TOKEN` mandatory with constant-time comparison (`crypto.timingSafeEqual`) in `/api/internal/voice-gate/execute`, wrap it in `withTenantRoute`, and remove hardcoded `SUPERADMIN` bypasses for unlicensed/unauthenticated callers.
+   - Add strict session auth + RBAC to `/api/voice-gate`, `/api/support/chat`, `/api/system/settings` (`GET`), `/api/portal/thread-file/[tenantKey]/[filename]`, and `/api/public/vision-attachment/[tenantKey]/[filename]`.
+   - Enforce `showPublicMetrics` / `showPublicVerify` in `/api/public/verify` and block sequential document enumeration.
+   - Add an explicit Nginx `location ^~ /api/internal/` `deny all;` rule on `trading-ye.online`.
+3. **Quarantine `POOLED_RLS` & Live DB Hygiene:**
+   - Disable `POOLED_RLS` tenant provisioning until `setTenantRlsContextTx()` is wired on every transaction, `NULL` bypass is removed, and RLS covers all 86 tables.
+   - In `trading_ye_prod`: resolve unbalanced test entry `JV-2026-00015` via an audited reversing/correcting entry (or quarantine in a dedicated test-cleanup migration), link the 12 `2026` `AccountingPeriod` rows to `FY-2026`, reconcile `tenants_registry.json` with `public.tenants` (`kamel`), and create `FY-2026` + 12 periods in `trading_ye_alnsyry`.
+   - Revoke `CREATEDB` from `trading_ye_user` in production and add an automated test guard refusing to run any test when `DATABASE_URL` points to `trading_ye_prod`.
 
 ---
 
-## Phase 2 — ERP Sub-Ledger Integration, Approvals & Missing Core Controls
+## Phase 1 — Ledger, Closing, Multi-Currency & Database Integrity Hardening (Weeks 1–3)
+**Target Domains:** Core Accounting, GL, Closing, DB Integrity, Internal Controls (`Score impact: ~42 -> ~68`)
 
-| Step | Target Area | Specific Engineering & Accounting Remediation | Depends On | Priority |
-|---|---|---|---|---|
-| **2.1** | **Bridge Inventory ↔ Procurement ↔ Sales ↔ GL** | 1. Make `POST /api/inventory/movements` post balanced GL journals using `InventoryItem.inventoryAccountId` / `cogsAccountId` / inventory adjustment accounts.<br>2. When `VendorBill` (`isInventory=true`) or `GoodsReceipt` is posted, create `StockMovement` + update `StockBalance` (and accrued GRN/IR clearing if 2-step GRN→Bill).<br>3. On Sales (`POST /api/sales` / `postSalesInvoice`), check/deduct `StockBalance` & `HarvestInventoryBatch` and post `DR COGS / CR Inventory` at WAC/FIFO.<br>4. Implement `FIFO` layer consumption via `InventoryLot`. | `1.2`, `1.4` | **P1 — CRITICAL** |
-| **2.2** | **Enforce Approval Workflows Everywhere** | Inject unified `evaluateAndRouteApproval()` inside `postJournalEntry()`, `postVendorBill()`, `postVendorPayment()`, `postSalesInvoice()`, `postCustomerReceipt()`, `POST /api/expenses`, `POST /api/workers`, and `promoteWorkspaceDraft()`, creating real `ApprovalRequest` entries when `requireApprovalWorkflow` or an `ApprovalRule` matches. | `0.3`, `1.1` | **P1 — HIGH** |
-| **2.3** | **Fix AR/AP Sub-Ledger Completeness** | Enforce `Customer.creditLimit` in `postSalesInvoice` / `POST /api/sales`; enforce configurable 3-Way Matching tolerance (PO vs GRN vs Bill) in `POST /api/procurement/bills`; add `VendorBillItem` & `SalesInvoiceItem` tables; eliminate duplicate `ReceiptVoucher`+`InstallmentVoucher` double-creation in `POST /api/sales`; add Sales/Purchase Credit & Debit Notes and Multi-Invoice Payment Allocation. | `2.1`, `2.2` | **P2 — HIGH** |
-| **2.4** | **Monthly Accounting Periods (`AccountingPeriod`)** | Introduce per-month open/soft-close/hard-close `AccountingPeriod` model integrated with `postJournalEntry` and period-end close checklists (depreciation run, inventory-to-GL tie-out, FX reval). | `1.3` | **P2 — HIGH** |
+1. **Fix Post-Rollover Double-Counting Across All Engines:**
+   - Refactor `getCoaTreeWithBalances()`, Trial Balance, `syncTreasuryBalancesFromGlTx()`, `getTreasuryLedgerAndReconcile()`, `collectOpenFxPositions()`, `generateCashFlowStatement()`, and `generateStatementOfChangesInEquity()` to share a single `latestOpeningEntry` anchor and properly exclude rolled-over prior-year profit from Year-2 `contributedEquity` deltas.
+2. **Eliminate Journal Lifecycle & Approval Bypasses:**
+   - Restrict `entryType: "OPENING"` to internal closing/migration services (never callable via `POST /api/accounting/journal` into closed periods/years).
+   - Block editing lines/amounts on `PENDING_APPROVAL` and `POSTED` entries (`updateJournalEntry`); require `reverseJournalEntry()` with atomic `updateMany({ where: { id, isReversed: false } })` and block reversing `DRAFT`/`PENDING_APPROVAL`/`REVERSAL`/subledger-owned JEs directly.
+   - Defer ALL Stock, Treasury, and PO mutations until `ApprovalRequest` is `APPROVED`; validate period & FY locks inside `decideApprovalRequest()`; roll back cleanly on `REJECTED`.
+   - Block `sourceType: "MANUAL"` postings to Control Accounts (`1121*`, `2111*`, `113*`, `215101`, `114301`, `214101`, `214201`) and block posting to `isActive=false` / `archivedAt != null` accounts.
+3. **Database & Migration Hardening:**
+   - Generate a clean reconciled baseline + delta migration covering all **41 missing columns** so `prisma migrate deploy` matches `schema.prisma` 100%.
+   - Add PostgreSQL deferred constraint trigger enforcing `SUM(debit) = SUM(credit)` and `SUM(debitBase) = SUM(creditBase)` on `POSTED` entries, `CHECK` constraints (`debit >= 0`, `credit >= 0`, single-sided lines), and append-only triggers on `ImmutableAuditLog`.
+   - Replace dangerous `onDelete: Cascade` on financial subledgers with `onDelete: Restrict`; add missing FKs (`journalEntryId`, `TreasuryTransaction.treasuryId`) and missing indexes on `JournalEntryLine(journalEntryId, accountId, costCenterId)`, `JournalEntry(date, status, sourceType, sourceId)`, and audit tables.
+   - Fix `idempotencyGuard.ts` using DB atomic reservation (`INSERT ... ON CONFLICT`) scoped by `(tenantId, method, path, idempotencyKey, bodyHash)`.
+4. **Harden Closing & RBAC Controls:**
+   - Remove `canConfigureApprovals` from `CHIEF_ACCOUNTANT` (or enforce `allowSelfApproval` immutably `false` for non-owners) and remove `canLockPeriod` / null-rule GL approval from `PROJECT_MANAGER`.
+   - Enforce `runPeriodCloseChecklist` before `HARD_CLOSED` (guard `forceClose` to `SUPER_ADMIN` with mandatory audit reason), close/create monthly `AccountingPeriod` rows during year-end rollover, fix `Math.abs(grp.netForeign)` sign flip, and remove unbounded Retained Earnings plug.
+   - Fix `POST /api/audit/log` (`EXTERNAL_AUDITOR` write block), `POST /api/sync/push` (module RBAC + GL posting), `POST /api/ai/agent` (`canManageTreasury` + signed action tokens + idempotency), and `POST /api/system/restore` (auth before disk read; exclude `ImmutableAuditLog` overwrite).
 
 ---
 
-## Phase 3 — Missing Statutory Reports, Tax, Fixed Assets & Offline Parity
+## Phase 2 — Subledger-to-GL Integrity, Multi-Currency FX & Tax Accuracy (Weeks 4–6)
+**Target Domains:** AR, AP, Cash/Bank, Inventory, Multi-Currency, Tax, ERP Integration (`Score impact: ~68 -> ~80`)
 
-| Step | Target Area | Specific Engineering & Accounting Remediation | Depends On | Priority |
-|---|---|---|---|---|
-| **3.1** | **Statutory Statements & Analytical Reports** | Implement Cash Flow Statement (IAS 7 Indirect & Direct), Statement of Changes in Equity, Disclosure Notes, AR/AP Aging Reports (`dueDate` on `SalesInvoice`), GL-derived Customer/Vendor Statements, Account Ledger Running Balance report, Financial Ratios, Comparatives, and click-through GL/Voucher **Drill-Down** UI in `FinancialReportsTab.tsx`. | `1.2`, `2.1`, `2.3` | **P2 — HIGH** |
-| **3.2** | **Tax / VAT / Withholding Tax Engine** | Create `TaxCode`/`TaxRate` schema & rules; compute line-level VAT and WHT on invoices, bills, and expenses; post split tax lines to dedicated COA accounts; add Tax Summary & VAT Return reports. | `1.6`, `2.3` | **P2 — HIGH** |
-| **3.3** | **Fixed Assets & Cheque/PDC Sub-Ledgers** | Build `FixedAsset`, `AssetCategory`, and automated monthly Depreciation Run → GL posting (`IAS 16`/`IAS 36`); add `ChequeRegister` & PDC clearing statuses under Treasury. | `1.3`, `2.4` | **P3 — MEDIUM/HIGH** |
-| **3.4** | **Budget Controls & Costing Rules** | Build account-level annual/departmental Budgets with pre-posting commitment/override rules; add automated indirect Overhead Allocation rules (`CostCenter`). | `2.4` | **P3 — MEDIUM** |
-| **3.5** | **Consolidation / Intercompany (If Multi-Entity Group Applies)** | Add Intercompany Due-To/Due-From rules, Group COA mapping, elimination journals, and IAS 21 subsidiary currency translation. | `3.1` | **P4 — ENTITY DEPENDENT** |
-| **3.6** | **Android Offline Accounting Parity & Comprehensive Automated Test Suite** | Replace `offlineAndroidStore.ts` stub responses with real local double-entry ledger, WAC stock, and TB/IS/BS calculators (or restrict offline mode strictly to validated capture queues pending server posting). Add HTTP API RBAC/multi-tenant integration tests, Ledger invariant tests (`reversal`, `BS asOfDate`, `FY close`, `FX idempotency`, `Treasury=GL`), Inventory-to-GL tests, and Playwright UI E2E tests. | `0.3`–`3.2` | **P1–P2 — ONGOING** |
+1. **Rebuild Symmetric Document Void / Reversal & Edit Flows:**
+   - Add proper void/credit-note workflows for `SalesInvoice` and `ReceiptVoucher`.
+   - Fix `updateSaleTransactionAtomic`, `DELETE /api/sales/[id]`, `DELETE /api/installments`, `PATCH/DELETE /api/procurement/bills`, `PATCH/DELETE /api/procurement/payments`, and `portalService` post-handover edits/handover (`unitId`, `CREDIT_NOTE` preservation, VAT/WHT, COGS/inventory layer reversal, multi-invoice/multi-bill `allocationsJson` reversal).
+   - Fix `POST /api/audit/adjustments` (signed debit/credit direction, proper accounts, period/approval enforcement).
+2. **Fix Bank Gateway & Inventory-to-GL Gaps:**
+   - In `bankWalletGateway.ts`: eliminate `PAYMENT_VOUCHER` double-posting, update `VendorBill`/`WorkerWageEntry` when dispatching against them, move HTTP `fetch()` outside `prisma.$transaction` (state machine `INITIATED -> SENT -> CONFIRMED/FAILED`), and add FX checks on limits.
+   - Wire GL posting into all 7 unposted stock paths (`inventory/items`, `catalogImportEngine`, `commercial/ops`, `ops/inventory/control`, `inventory/movements`, `HarvestInventoryBatch`, Core 2 replacement dispatches).
+   - Fix foreign-currency GRNs (multiply PO prices by `exchangeRate`), fix Core 2 FIFO COGS (`core2OpsService.ts:2380`), and fix negative-stock WAC recovery (`multiUnitInventoryEngine.ts:85`).
+   - Route AI/OCR document posting through subledger services (`postSalesInvoice`/`postVendorBill`/`postCustomerReceipt`/`postVendorPayment`), remove hardcoded `530/2000` FX, and eliminate duplicate `ApprovalRequest` creation.
+3. **Fix Multi-Currency FX & Tax Engines:**
+   - Rewrite `getExchangeRateToYER(currency, txDate)` to resolve `ExchangeRate` by `rateDate <= txDate`, forbid silent `rate = 1` fallbacks, stop overwriting spot `CurrencyRate` on backdated entries, and pass configured `defaultCurrency` instead of hardcoded `"YER"`.
+   - Fix realized FX calculation to iterate every entry in `allocations[]` using strictly the settled foreign amount (never dividing unapplied overpayments).
+   - Restrict `fx-revaluation` to **monetary accounts only** (Cash/Bank, AR, AP, Monetary Loans — excluding Inventory, Fixed Assets, Advances), enforce `asOfDate`, ignore client-supplied `positions`, require server recalculation, add next-period auto-reversal, and sync Treasury balances.
+   - Route Sales WHT to a dedicated WHT Receivable account (`1144xx`, NEVER `114301` Input VAT), honor `TaxCode` configured GL accounts on bills/invoices, exclude unapproved docs from `generateTaxSummaryReport`, and build a full **Tax Codes & Rates Configuration UI**.
+
+---
+
+## Phase 3 — Financial Reporting, Reconciliation & UI/UX Polish (Weeks 7–9)
+**Target Domains:** Financial Reporting, Cost Accounting, UI/UX (`Score impact: ~80 -> ~86`)
+
+1. **Fix Statutory Statements & Exports:**
+   - Fix Income Statement to include ALL `EXPENSE` accounts (`51*` COGS, `52*` Selling/Opex, `53*–59*` Admin/Other) so P&L Net Profit === Balance Sheet Net Profit.
+   - Fix `generateAgingReport` and `runSubLedgerReconciliation` to reconstruct point-in-time historical `asOfDate` balances from ledger/settlement history, remove zero-flooring of unapplied customer/vendor advances, lower reconciliation tolerance from `1` to `0.01`, and fix `arDaysDso`/`apDaysDpo` period-days multiplier.
+   - Fix Cash Flow prefix coverage (`115*`, `13*`, `23*`) and Direct CF `TREASURY_TRANSFER` fee tracking.
+   - Fix `excelExport.ts` (leaf-only TB totals + full P&L lines), fix PDF printing across all 14 `FinancialReportsTab` tabs + include `currentYearNetProfit` on Balance Sheet PDF, wire or remove the dead FX presentation toggle, add `isReversed` to `GET /api/accounting/journal`, remove `"2026-11-10"` hardcoded dates and dummy CSV beneficiary, align `DashboardTab` profit with GL, and add pagination + debounced report loading.
+2. **Fix Fixed Assets & Cost Center Gaps:**
+   - Route `VENDOR_AP` fixed-asset acquisition through `VendorBill` (and credit disposal through `SalesInvoice`), support FX treasuries, implement pro-rata depreciation, fix `Note 5`, and build UI for Asset Disposal, Schedule, and Cash/AP funding.
+   - Add parent roll-up to `costCenterProfitAndLoss()`.
+
+---
+
+## Phase 4 — Commercial Enterprise Capabilities & QA Automation (Weeks 10–14)
+**Target Domains:** Budgeting, AR/AP/Cash Controls, IAS/IFRS Compliance, Testing (`Score impact: ~86 -> 92+`)
+
+1. **Commercial Must-Haves:**
+   - Persistent `BankReconciliationStatement` model + GL-aware auto-matching.
+   - Cheques & Post-Dated Cheques (PDC) register + Petty Cash imprest management.
+   - Duplicate Supplier Invoice Number detection (`(vendorId, supplierInvoiceNo)`).
+   - Bad Debt Provision (IFRS 9 ECL matrix) & Write-off/Recovery workflow + separated Customer/Vendor Advance accounts (`213101` / `1141xx`).
+   - Landed Cost allocation (freight/customs onto `InventoryLot`) & IAS 2 NRV write-down engine.
+   - GL Account & Cost-Center Monthly Budgeting + Budget Control alerts.
+   - Recurring & Auto-Reversing Journal templates; SaaS Billing GL + IFRS 15 Deferred Revenue integration.
+2. **Automated Testing Overhaul:**
+   - Isolate all 16 live-DB tests into ephemeral per-run PostgreSQL schemas/DBs with automatic teardown.
+   - Add real DB concurrency tests (stock overselling, receipt overpayment, double-reversal), post-rollover Cash Flow/Equity/TB regression tests, historical `asOfDate` aging/reconciliation tests, multi-currency rounding/revaluation tests, real HTTP `proxy.ts` security tests, and Playwright E2E tests for core accounting workflows.
+
+---
+
+## Phase 5 — Optional / Scope-Dependent Enterprise Extensions (Backlog)
+- Multi-Company Consolidation & Intercompany Eliminations (`M`)
+- Point of Sale (POS) shift/Z-report module (`P.04`)
+- Full HR & Salaried Payroll + IAS 19 EOSB (`P.05`, `P.06`)
+- Fixed Asset Revaluation / Impairment / Components (`IAS 16/36`) & IFRS 16 Lease schedules

@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { generateFinancialReports } from "@/lib/accounting/ledgerService";
+import { generateFinancialReports, getExchangeRateToYER, resolveLatestRolloverAnchorDate } from "@/lib/accounting/ledgerService";
 import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import { dAdd, dDiv, dMul, dSub, round2Decimal, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
 
@@ -38,21 +38,32 @@ export async function generateCashFlowStatement(
     })()
     : new Date();
 
-  const openingToDate = fromDt ? new Date(fromDt.getTime() - 1) : null;
+  const anchorAtEnd = await resolveLatestRolloverAnchorDate(client, endDt);
+  const effectiveFromDt = fromDt ?? anchorAtEnd ?? null;
+  const openingToDate = effectiveFromDt ? new Date(effectiveFromDt.getTime() - 1) : null;
+  const effectiveFromInput = filters.fromDate ?? (anchorAtEnd ?? undefined);
 
   const [periodReports, openingReports, periodLines] = await Promise.all([
-    generateFinancialReports({
-      fromDate: filters.fromDate,
-      toDate: endDt,
-      projectId: filters.projectId,
-      costCenterId: filters.costCenterId,
-    }),
-    openingToDate
-      ? generateFinancialReports({
-        toDate: openingToDate,
+    generateFinancialReports(
+      {
+        fromDate: effectiveFromInput,
+        toDate: endDt,
         projectId: filters.projectId,
         costCenterId: filters.costCenterId,
-      })
+        client,
+      },
+      client
+    ),
+    openingToDate
+      ? generateFinancialReports(
+        {
+          toDate: openingToDate,
+          projectId: filters.projectId,
+          costCenterId: filters.costCenterId,
+          client,
+        },
+        client
+      )
       : Promise.resolve(null),
     client.journalEntryLine.findMany({
       where: {
@@ -62,18 +73,22 @@ export async function generateCashFlowStatement(
           status: "POSTED",
           documentStatus: "POSTED",
           entryType: { notIn: ["YEAR_END_CLOSING", "OPENING"] },
-          ...(filters.fromDate || filters.toDate ? { date: buildDateFilter(filters.fromDate, endDt) } : {}),
+          ...(effectiveFromInput || filters.toDate ? { date: buildDateFilter(effectiveFromInput, endDt) } : {}),
         },
       },
       include: {
         account: { select: { code: true, type: true } },
-        journalEntry: { select: { sourceType: true } },
+        journalEntry: { select: { id: true, sourceType: true } },
       },
     }),
   ]);
 
   const sumCode = (lines: Array<{ code: string; balance: number }>, prefix: string) =>
     lines.filter((l) => l.code.startsWith(prefix)).reduce((s, l) => dAdd(s, l.balance, 4), 0);
+  const sumAssets = (lines: Array<{ code: string; balance: number }>, pred: (code: string) => boolean) =>
+    lines.filter((l) => pred(l.code)).reduce((s, l) => dAdd(s, l.balance, 4), 0);
+  const sumLiabs = (lines: Array<{ code: string; balance: number }>, pred: (code: string) => boolean) =>
+    lines.filter((l) => pred(l.code)).reduce((s, l) => dAdd(s, l.balance, 4), 0);
 
   const openBs = openingReports?.balanceSheet;
   const closeBs = periodReports.balanceSheet;
@@ -81,24 +96,29 @@ export async function generateCashFlowStatement(
   const openingCash = openBs ? round4Decimal(sumCode(openBs.assetLines, "111")) : 0;
   const closingCash = round4Decimal(sumCode(closeBs.assetLines, "111"));
 
-  const openAr = openBs ? sumCode(openBs.assetLines, "112") + sumCode(openBs.assetLines, "114") : 0;
-  const closeAr = sumCode(closeBs.assetLines, "112") + sumCode(closeBs.assetLines, "114");
+  const openAr = openBs ? sumAssets(openBs.assetLines, (c) => c.startsWith("112") || c.startsWith("114")) : 0;
+  const closeAr = sumAssets(closeBs.assetLines, (c) => c.startsWith("112") || c.startsWith("114"));
   const changeInReceivables = round4Decimal(dSub(openAr, closeAr, 4)); // Increase in AR is cash outflow
 
   const openInv = openBs ? sumCode(openBs.assetLines, "113") : 0;
   const closeInv = sumCode(closeBs.assetLines, "113");
   const changeInInventory = round4Decimal(dSub(openInv, closeInv, 4));
 
+  const isOtherWcAsset = (c: string) => c.startsWith("115") || c.startsWith("13");
+  const openOtherWc = openBs ? sumAssets(openBs.assetLines, isOtherWcAsset) : 0;
+  const closeOtherWc = sumAssets(closeBs.assetLines, isOtherWcAsset);
+  const changeInOtherWorkingCapital = round4Decimal(dSub(openOtherWc, closeOtherWc, 4));
+
   const openAp = openBs ? sumCode(openBs.liabilityLines, "21") : 0;
   const closeAp = sumCode(closeBs.liabilityLines, "21");
-  const changeInPayables = round4Decimal(dSub(closeAp, openAp, 4)); // Increase in AP is cash inflow
+  const changeInPayables = round4Decimal(dSub(closeAp, openAp, 4)); // Increase in AP/21* is cash inflow
 
   let depreciationAndAmortization = 0;
   let assetDisposalGain = 0;
   let assetDisposalLoss = 0;
   for (const line of periodLines) {
     const code = line.account.code;
-    if (code.startsWith("533")) {
+    if (code.startsWith("533") || code.startsWith("523")) {
       depreciationAndAmortization = dAdd(
         depreciationAndAmortization,
         dSub(Number(line.baseDebit), Number(line.baseCredit), 4),
@@ -121,30 +141,41 @@ export async function generateCashFlowStatement(
   depreciationAndAmortization = round4Decimal(depreciationAndAmortization);
   const disposalGainLossAdjustment = round4Decimal(dSub(assetDisposalLoss, assetDisposalGain, 4));
 
-  const openFixed = openBs ? sumCode(openBs.assetLines, "12") : 0;
-  const closeFixed = sumCode(closeBs.assetLines, "12");
+  const isNonWcNonCashAsset = (c: string) =>
+    !c.startsWith("111") &&
+    !c.startsWith("112") &&
+    !c.startsWith("113") &&
+    !c.startsWith("114") &&
+    !c.startsWith("115") &&
+    !c.startsWith("13");
+  const openFixedAndOtherAssets = openBs ? sumAssets(openBs.assetLines, isNonWcNonCashAsset) : 0;
+  const closeFixedAndOtherAssets = sumAssets(closeBs.assetLines, isNonWcNonCashAsset);
   const investingCashFlow = round4Decimal(
     dSub(
-      dSub(openFixed, closeFixed, 4),
+      dSub(openFixedAndOtherAssets, closeFixedAndOtherAssets, 4),
       dAdd(depreciationAndAmortization, disposalGainLossAdjustment, 4),
       4
     )
   );
 
-  const openEquity = openBs ? openBs.contributedEquity : 0;
-  const closeEquity = closeBs.contributedEquity;
-  const openNonCurrentLiab = openBs ? sumCode(openBs.liabilityLines, "22") : 0;
-  const closeNonCurrentLiab = sumCode(closeBs.liabilityLines, "22");
+  const openTotalEquity = openBs ? openBs.totalEquity : 0;
+  const closeTotalEquity = closeBs.totalEquity;
+  const netProfit = periodReports.incomeStatement.netProfit;
+  const equityFinancingMovement = round4Decimal(dSub(dSub(closeTotalEquity, openTotalEquity, 4), netProfit, 4));
+  const openNonCurrentLiab = openBs ? sumLiabs(openBs.liabilityLines, (c) => !c.startsWith("21")) : 0;
+  const closeNonCurrentLiab = sumLiabs(closeBs.liabilityLines, (c) => !c.startsWith("21"));
   const financingCashFlow = round4Decimal(
-    dAdd(dSub(closeEquity, openEquity, 4), dSub(closeNonCurrentLiab, openNonCurrentLiab, 4), 4)
+    dAdd(equityFinancingMovement, dSub(closeNonCurrentLiab, openNonCurrentLiab, 4), 4)
   );
 
-  // Exclude prior closing/retained shift if rolled over inside period; true period net profit comes from P&L
-  const netProfit = periodReports.incomeStatement.netProfit;
   const indirectOperatingCashFlow = round4Decimal(
     dAdd(
       dAdd(netProfit, dAdd(depreciationAndAmortization, disposalGainLossAdjustment, 4), 4),
-      dAdd(changeInReceivables, dAdd(changeInInventory, changeInPayables, 4), 4),
+      dAdd(
+        dAdd(changeInReceivables, changeInInventory, 4),
+        dAdd(changeInOtherWorkingCapital, changeInPayables, 4),
+        4
+      ),
       4
     )
   );
@@ -152,18 +183,22 @@ export async function generateCashFlowStatement(
     dAdd(indirectOperatingCashFlow, dAdd(investingCashFlow, financingCashFlow, 4), 4)
   );
 
-  // Direct Method from cash-account postings in the period
+  // Direct Method from cash-account postings in the period (group TREASURY_TRANSFER so bank fees net cleanly)
   let directReceiptsFromCustomers = 0;
   let directPaidToSuppliersAndExpenses = 0;
   let directPaidToEmployees = 0;
   let directFinancingOrCapital = 0;
   let directInvesting = 0;
+  const transferCashByJe = new Map<string, number>();
 
   for (const line of periodLines) {
     if (!line.account.code.startsWith("111")) continue;
     const netDelta = dSub(Number(line.baseDebit), Number(line.baseCredit), 4);
     const st = (line.journalEntry.sourceType || "").toUpperCase();
-    if (st === "TREASURY_TRANSFER") continue; // internal cash movement nets to zero
+    if (st === "TREASURY_TRANSFER") {
+      transferCashByJe.set(line.journalEntry.id, dAdd(transferCashByJe.get(line.journalEntry.id) ?? 0, netDelta, 4));
+      continue;
+    }
     if (st.includes("RECEIPT") || st === "BANK_GATEWAY_COLLECTION" || st === "INSTALLMENT") {
       directReceiptsFromCustomers = dAdd(directReceiptsFromCustomers, netDelta, 4);
     } else if (st.includes("WORKER")) {
@@ -178,9 +213,17 @@ export async function generateCashFlowStatement(
       directPaidToSuppliersAndExpenses = dAdd(directPaidToSuppliersAndExpenses, netDelta, 4);
     }
   }
+  for (const transferFeeCashDelta of transferCashByJe.values()) {
+    if (Math.abs(transferFeeCashDelta) > 0.0001) {
+      directPaidToSuppliersAndExpenses = dAdd(directPaidToSuppliersAndExpenses, transferFeeCashDelta, 4);
+    }
+  }
 
   const directOperatingCashFlow = round4Decimal(
     dAdd(directReceiptsFromCustomers, dAdd(directPaidToSuppliersAndExpenses, directPaidToEmployees, 4), 4)
+  );
+  const directNetCashChange = round4Decimal(
+    dAdd(directOperatingCashFlow, dAdd(directInvesting, directFinancingOrCapital, 4), 4)
   );
 
   return {
@@ -190,6 +233,7 @@ export async function generateCashFlowStatement(
       adjustments: {
         changeInReceivables,
         changeInInventory,
+        changeInOtherWorkingCapital,
         changeInPayables,
         depreciationAndAmortization,
         disposalGainLossAdjustment,
@@ -206,6 +250,7 @@ export async function generateCashFlowStatement(
       operatingCashFlow: directOperatingCashFlow,
       investingCashFlow: round4Decimal(directInvesting),
       financingCashFlow: round4Decimal(directFinancingOrCapital),
+      netChangeInCash: directNetCashChange,
     },
     reconciliation: {
       openingCashBalance: openingCash,
@@ -219,41 +264,129 @@ export async function generateCashFlowStatement(
  * Step 3.1: Statement of Changes in Equity
  */
 export async function generateStatementOfChangesInEquity(
-  filters: { fromDate?: string | Date; toDate?: string | Date; projectId?: string } = {}
+  filters: { fromDate?: string | Date; toDate?: string | Date; projectId?: string; costCenterId?: string } = {},
+  client: Db = prisma
 ) {
   const fromDt = filters.fromDate ? new Date(filters.fromDate) : null;
-  const openingToDate = fromDt ? new Date(fromDt.getTime() - 1) : null;
+  const endDt = filters.toDate
+    ? (() => {
+      const d = new Date(filters.toDate);
+      if (typeof filters.toDate === "string" && filters.toDate.length <= 10) {
+        d.setUTCHours(23, 59, 59, 999);
+      }
+      return d;
+    })()
+    : new Date();
+  const anchorAtEnd = await resolveLatestRolloverAnchorDate(client, endDt);
+  const effectiveFromDt = fromDt ?? anchorAtEnd ?? null;
+  const openingToDate = effectiveFromDt ? new Date(effectiveFromDt.getTime() - 1) : null;
+  const effectiveFromInput = filters.fromDate ?? (anchorAtEnd ?? undefined);
 
-  const [periodReports, openingReports] = await Promise.all([
-    generateFinancialReports({
-      fromDate: filters.fromDate,
-      toDate: filters.toDate,
-      projectId: filters.projectId,
-    }),
-    openingToDate
-      ? generateFinancialReports({
-        toDate: openingToDate,
+  const [periodReports, openingReports, periodEquityLines, year1OpeningLines] = await Promise.all([
+    generateFinancialReports(
+      {
+        fromDate: effectiveFromInput,
+        toDate: endDt,
         projectId: filters.projectId,
-      })
+        costCenterId: filters.costCenterId,
+        client,
+      },
+      client
+    ),
+    openingToDate
+      ? generateFinancialReports(
+        {
+          toDate: openingToDate,
+          projectId: filters.projectId,
+          costCenterId: filters.costCenterId,
+          client,
+        },
+        client
+      )
       : Promise.resolve(null),
+    client.journalEntryLine.findMany({
+      where: {
+        ...(filters.projectId && filters.projectId !== "ALL" ? { projectId: filters.projectId } : {}),
+        ...(filters.costCenterId && filters.costCenterId !== "ALL" ? { costCenterId: filters.costCenterId } : {}),
+        account: { type: "EQUITY" },
+        journalEntry: {
+          status: "POSTED",
+          documentStatus: "POSTED",
+          entryType: { notIn: ["YEAR_END_CLOSING", "OPENING"] },
+          ...(effectiveFromInput || filters.toDate ? { date: buildDateFilter(effectiveFromInput, endDt) } : {}),
+        },
+      },
+      include: { account: { select: { code: true } } },
+    }),
+    !openingToDate
+      ? client.journalEntryLine.findMany({
+        where: {
+          ...(filters.projectId && filters.projectId !== "ALL" ? { projectId: filters.projectId } : {}),
+          ...(filters.costCenterId && filters.costCenterId !== "ALL" ? { costCenterId: filters.costCenterId } : {}),
+          account: { type: "EQUITY" },
+          journalEntry: {
+            status: "POSTED",
+            documentStatus: "POSTED",
+            entryType: "OPENING",
+            ...(filters.toDate ? { date: buildDateFilter(undefined, endDt) } : {}),
+          },
+        },
+        include: { account: { select: { code: true } } },
+      })
+      : Promise.resolve([]),
   ]);
 
   const sumCode = (lines: Array<{ code: string; balance: number }>, prefix: string) =>
     lines.filter((l) => l.code.startsWith(prefix)).reduce((s, l) => dAdd(s, l.balance, 4), 0);
 
-  const openingEquity = openingReports ? openingReports.balanceSheet.totalEquity : 0;
-  const openingCapital = openingReports
-    ? round4Decimal(sumCode(openingReports.balanceSheet.equityLines, "31"))
-    : 0;
-  const openingRetainedEarnings = round4Decimal(dSub(openingEquity, openingCapital, 4));
+  let openingEquity = 0;
+  let openingCapital = 0;
+  let openingRetainedEarnings = 0;
+  if (openingReports) {
+    openingEquity = openingReports.balanceSheet.totalEquity;
+    openingCapital = round4Decimal(
+      dAdd(
+        sumCode(openingReports.balanceSheet.equityLines, "311"),
+        sumCode(openingReports.balanceSheet.equityLines, "312"),
+        4
+      )
+    );
+    openingRetainedEarnings = round4Decimal(dSub(openingEquity, openingCapital, 4));
+  } else if (year1OpeningLines.length > 0) {
+    for (const ol of year1OpeningLines) {
+      const netCr = dSub(Number(ol.baseCredit), Number(ol.baseDebit), 4);
+      openingEquity = dAdd(openingEquity, netCr, 4);
+      if (ol.account.code.startsWith("311") || ol.account.code.startsWith("312")) {
+        openingCapital = dAdd(openingCapital, netCr, 4);
+      }
+    }
+    openingEquity = round4Decimal(openingEquity);
+    openingCapital = round4Decimal(openingCapital);
+    openingRetainedEarnings = round4Decimal(dSub(openingEquity, openingCapital, 4));
+  }
 
-  const closingContributedEquity = periodReports.balanceSheet.contributedEquity;
-  const openingContributedEquity = openingReports ? openingReports.balanceSheet.contributedEquity : 0;
-  const capitalChanges = round4Decimal(dSub(closingContributedEquity, openingContributedEquity, 4));
-  const closingCapital = round4Decimal(sumCode(periodReports.balanceSheet.equityLines, "31"));
-  const capDelta = round4Decimal(dSub(closingCapital, openingCapital, 4));
-  const capitalAdditions = capDelta > 0 ? capDelta : 0;
-  const ownerDrawings = capDelta < 0 ? round4Decimal(Math.abs(capDelta)) : 0;
+  let capitalAdditions = 0;
+  let ownerDrawings = 0;
+  let directRetainedAdjustments = 0;
+  for (const el of periodEquityLines) {
+    const c = el.account.code;
+    const dr = Number(el.baseDebit);
+    const cr = Number(el.baseCredit);
+    if (c.startsWith("311") || c.startsWith("312")) {
+      capitalAdditions = dAdd(capitalAdditions, cr, 4);
+      ownerDrawings = dAdd(ownerDrawings, dr, 4);
+    } else if (c.startsWith("32")) {
+      ownerDrawings = dAdd(ownerDrawings, dSub(dr, cr, 4), 4);
+    } else {
+      directRetainedAdjustments = dAdd(directRetainedAdjustments, dSub(cr, dr, 4), 4);
+    }
+  }
+  capitalAdditions = round4Decimal(capitalAdditions);
+  ownerDrawings = round4Decimal(Math.max(0, ownerDrawings));
+  const capitalChanges = round4Decimal(
+    dAdd(dSub(capitalAdditions, ownerDrawings, 4), directRetainedAdjustments, 4)
+  );
+
   const netProfitForPeriod = periodReports.incomeStatement.netProfit;
   const closingEquity = periodReports.balanceSheet.totalEquity;
   const expectedClosing = round4Decimal(
@@ -275,22 +408,634 @@ export async function generateStatementOfChangesInEquity(
   };
 }
 
+const SUBLEDGER_EXCLUDED_STATUSES = [
+  "VOIDED",
+  "DRAFT",
+  "PENDING_APPROVAL",
+  "REJECTED",
+  "RETURNED_FOR_EDIT",
+  "CANCELLED",
+];
+
+function safeParseAllocs<T extends Record<string, unknown>>(raw: string | null | undefined): T[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export interface ReconstructedOpenDocument {
+  id: string;
+  partyId: string;
+  partyCode: string;
+  partyName: string;
+  date: Date;
+  dueDate: Date;
+  currency: string;
+  bookedRate: number;
+  openForeign: number;
+  openBase: number;
+}
+
+export interface ReconstructedUnappliedCredit {
+  id: string;
+  partyId: string;
+  partyCode: string;
+  partyName: string;
+  date: Date;
+  currency: string;
+  rate: number;
+  unappliedForeign: number;
+  unappliedBase: number;
+  accountCode?: string | null;
+}
+
+export interface SubledgerOpenPositionsSnapshot {
+  asOf: Date;
+  openDocuments: ReconstructedOpenDocument[];
+  unappliedCredits: ReconstructedUnappliedCredit[];
+  openDocumentsBaseTotal: number;
+  unappliedCreditsBaseTotal: number;
+  separatedAdvancesBaseTotal: number;
+  glControlOpenBaseTotal: number;
+  netOpenBaseTotal: number;
+}
+
 /**
- * Step 3.1: AR & AP Aging Report (uses dueDate ?? date)
+ * Reconstructs point-in-time historical AR or AP open balances as of `asOfDate`.
+ * Excludes DRAFT/PENDING_APPROVAL/REJECTED/VOIDED/RETURNED_FOR_EDIT/CANCELLED documents
+ * and any linked JournalEntry that is not POSTED or is reversed or dated after `asOfEnd`.
  */
-export async function generateAgingReport(
-  params: { type: "AR" | "AP"; asOfDate?: string | Date; projectId?: string },
-  client: Db = prisma
-) {
-  const asOf = params.asOfDate
+export async function reconstructSubledgerOpenPositionsAsOf(
+  client: Db,
+  params: {
+    asOfDate?: string | Date;
+    type: "AR" | "AP";
+    projectId?: string;
+    costCenterId?: string;
+  }
+): Promise<SubledgerOpenPositionsSnapshot> {
+  const asOfEnd = params.asOfDate
     ? (() => {
       const d = new Date(params.asOfDate);
+      if (Number.isNaN(d.getTime())) {
+        throw new Error("INVALID_AS_OF_DATE");
+      }
       if (typeof params.asOfDate === "string" && params.asOfDate.length <= 10) {
         d.setUTCHours(23, 59, 59, 999);
       }
       return d;
     })()
     : new Date();
+
+  const resolveFxRate = async (currency: string, docRate: Parameters<typeof toDecimalNumber>[0], dt: Date): Promise<number> => {
+    const cur = (currency || "YER").toUpperCase();
+    if (cur === "YER") return 1;
+    const explicit = toDecimalNumber(docRate, 0);
+    if (explicit > 0) return explicit;
+    return getExchangeRateToYER(client, cur, dt);
+  };
+
+  const openDocuments: ReconstructedOpenDocument[] = [];
+  const unappliedCredits: ReconstructedUnappliedCredit[] = [];
+
+  const filterValidByJe = async <T extends { journalEntryId: string | null }>(rows: T[]): Promise<T[]> => {
+    const jeIds = Array.from(new Set(rows.map((r) => r.journalEntryId).filter((id): id is string => Boolean(id))));
+    if (jeIds.length === 0) return rows;
+    const jes = await client.journalEntry.findMany({
+      where: { id: { in: jeIds } },
+      select: { id: true, status: true, documentStatus: true, isReversed: true, date: true },
+    });
+    const jeMap = new Map(jes.map((j) => [j.id, j]));
+    return rows.filter((r) => {
+      if (!r.journalEntryId) return true;
+      const je = jeMap.get(r.journalEntryId);
+      if (!je) return false;
+      if (je.status !== "POSTED" || je.documentStatus !== "POSTED" || je.isReversed) return false;
+      return je.date.getTime() <= asOfEnd.getTime();
+    });
+  };
+
+  if (params.type === "AR") {
+    const [rawDocs, rawReceipts, rawInstallments, rawPdcs, rawWriteOffs] = await Promise.all([
+      client.salesInvoice.findMany({
+        where: {
+          date: { lte: asOfEnd },
+          status: { notIn: SUBLEDGER_EXCLUDED_STATUSES },
+          documentStatus: { notIn: SUBLEDGER_EXCLUDED_STATUSES },
+          ...(params.projectId && params.projectId !== "ALL" ? { projectId: params.projectId } : {}),
+          ...(params.costCenterId && params.costCenterId !== "ALL" ? { costCenterId: params.costCenterId } : {}),
+        },
+        include: { customer: { select: { id: true, code: true, nameAr: true } } },
+      }),
+      client.receiptVoucher.findMany({
+        where: {
+          date: { lte: asOfEnd },
+          documentStatus: { notIn: SUBLEDGER_EXCLUDED_STATUSES },
+          ...(params.costCenterId && params.costCenterId !== "ALL" ? { costCenterId: params.costCenterId } : {}),
+        },
+        include: { customer: { select: { id: true, code: true, nameAr: true } } },
+      }),
+      client.installmentVoucher.findMany({
+        where: {
+          type: "CUSTOMER_RECEIPT",
+        },
+        include: {
+          saleTransaction: {
+            select: {
+              sequenceNumber: true,
+              journalEntryId: true,
+            },
+          },
+        },
+      }),
+      client.postDatedCheque.findMany({
+        where: {
+          direction: "RECEIVABLE",
+          issueDate: { lte: asOfEnd },
+          status: { not: "CANCELLED" },
+        },
+      }),
+      client.badDebtWriteOff.findMany({
+        where: {
+          actionType: "WRITE_OFF",
+          date: { lte: asOfEnd },
+        },
+      }),
+    ]);
+
+    const asOfYmd = asOfEnd.toISOString().slice(0, 10);
+    const datedInstallments = rawInstallments.filter((inst) => {
+      const pDate = String(inst.paymentDate || "").slice(0, 10);
+      if (!pDate) return false;
+      return pDate <= asOfYmd;
+    });
+
+    const activePdcs = rawPdcs.filter(
+      (p) => !(p.status === "BOUNCED" && p.bouncedAt && p.bouncedAt.getTime() <= asOfEnd.getTime())
+    );
+
+    const [validDocs, validReceipts, validInstallments, validPdcs, validWriteOffs] = await Promise.all([
+      filterValidByJe(rawDocs),
+      filterValidByJe(rawReceipts),
+      filterValidByJe(datedInstallments),
+      filterValidByJe(activePdcs.map((p) => ({ ...p, journalEntryId: p.issueJournalEntryId }))),
+      filterValidByJe(rawWriteOffs),
+    ]);
+
+    const invoices = validDocs.filter((d) => d.invoiceType !== "CREDIT_NOTE");
+    const creditNotes = validDocs.filter((d) => d.invoiceType === "CREDIT_NOTE");
+    const invMap = new Map(invoices.map((i) => [i.id, i]));
+    const custMap = new Map(validDocs.map((d) => [d.customerId, d.customer]));
+    const invBySeq = new Map<string, (typeof invoices)[number]>();
+    const invByJe = new Map<string, (typeof invoices)[number]>();
+    for (const inv of invoices) {
+      if (inv.sequenceNumber) invBySeq.set(inv.sequenceNumber, inv);
+      if (inv.journalEntryId) invByJe.set(inv.journalEntryId, inv);
+    }
+    const settledInDocCurByInvId = new Map<string, number>();
+
+    for (const inst of validInstallments) {
+      const st = inst.saleTransaction;
+      const inv =
+        (st?.sequenceNumber ? invBySeq.get(st.sequenceNumber) : undefined) ||
+        (st?.journalEntryId ? invByJe.get(st.journalEntryId) : undefined);
+      if (!inv) continue;
+      const amtYer = round4Decimal(toDecimalNumber(inst.amountYER, 0));
+      if (amtYer <= 0) continue;
+      const iCur = (inv.currency || "YER").toUpperCase();
+      const instDate = new Date(`${String(inst.paymentDate).slice(0, 10)}T12:00:00Z`);
+      const iSpot = iCur === "YER" ? 1 : await resolveFxRate(iCur, undefined, instDate);
+      const amtInv = iCur === "YER" ? amtYer : dDiv(amtYer, iSpot, 4);
+      settledInDocCurByInvId.set(inv.id, dAdd(settledInDocCurByInvId.get(inv.id) ?? 0, amtInv, 4));
+    }
+
+    for (const r of validReceipts) {
+      const rCur = (r.currency || "YER").toUpperCase();
+      const rRate = await resolveFxRate(rCur, r.exchangeRate, r.date);
+      const parsed = safeParseAllocs<{ invoiceId?: string; amount?: number; appliedAt?: string; settledViaAdvance?: boolean }>(
+        r.allocationsJson
+      ).filter((a) => {
+        if (!a.invoiceId || !(Number(a.amount) > 0)) return false;
+        if (a.appliedAt) {
+          const apTs = new Date(a.appliedAt).getTime();
+          if (!Number.isNaN(apTs) && apTs > asOfEnd.getTime()) return false;
+        }
+        return true;
+      });
+      const allocs =
+        parsed.length > 0
+          ? parsed
+          : r.invoiceId && invMap.has(r.invoiceId) && !r.unappliedAccountCode
+            ? [{ invoiceId: r.invoiceId, amount: toDecimalNumber(r.amount, 0), appliedAt: undefined, settledViaAdvance: false }]
+            : [];
+
+      let allocatedInRcpCur = 0;
+      for (const a of allocs) {
+        const inv = invMap.get(a.invoiceId!);
+        if (!inv) continue;
+        const amtRcp = round4Decimal(Number(a.amount) || 0);
+        if (amtRcp <= 0) continue;
+        const iCur = (inv.currency || "YER").toUpperCase();
+        const effDate = a.appliedAt ? new Date(a.appliedAt) : r.date;
+        const effRRate = a.settledViaAdvance ? await resolveFxRate(rCur, undefined, effDate) : rRate;
+        const iSpot = iCur === rCur ? effRRate : await resolveFxRate(iCur, undefined, effDate);
+        const amtInv = iCur === rCur ? amtRcp : dDiv(dMul(amtRcp, effRRate, 4), iSpot, 4);
+        settledInDocCurByInvId.set(inv.id, dAdd(settledInDocCurByInvId.get(inv.id) ?? 0, amtInv, 4));
+        allocatedInRcpCur = dAdd(allocatedInRcpCur, amtRcp, 4);
+      }
+
+      const unappliedRcp = Math.max(0, round4Decimal(dSub(toDecimalNumber(r.amount, 0), allocatedInRcpCur, 4)));
+      if (unappliedRcp > 0.005 && r.customer) {
+        unappliedCredits.push({
+          id: r.id,
+          partyId: r.customerId,
+          partyCode: r.customer.code,
+          partyName: r.customer.nameAr,
+          date: r.date,
+          currency: rCur,
+          rate: rRate,
+          unappliedForeign: unappliedRcp,
+          unappliedBase: round4Decimal(dMul(unappliedRcp, rRate, 4)),
+          accountCode: r.unappliedAccountCode || null,
+        });
+      }
+    }
+
+    for (const pdc of validPdcs) {
+      const pCur = (pdc.currencyCode || "YER").toUpperCase();
+      const pRate = await resolveFxRate(pCur, pdc.exchangeRate, pdc.issueDate);
+      const parsed = safeParseAllocs<{ invoiceId?: string; amount?: number; settledDocAmt?: number }>(pdc.allocationsJson).filter(
+        (a) => a.invoiceId && Number(a.amount) > 0
+      );
+      let allocTotal = 0;
+      for (const a of parsed) {
+        const inv = invMap.get(a.invoiceId!);
+        if (!inv) continue;
+        const amtDoc = round4Decimal(Number(a.settledDocAmt ?? a.amount) || 0);
+        if (amtDoc > 0) {
+          settledInDocCurByInvId.set(inv.id, dAdd(settledInDocCurByInvId.get(inv.id) ?? 0, amtDoc, 4));
+        }
+        allocTotal = dAdd(allocTotal, Number(a.amount) || 0, 4);
+      }
+      const unappPdc = Math.max(0, round4Decimal(dSub(toDecimalNumber(pdc.amount, 0), allocTotal, 4)));
+      if (unappPdc > 0.005 && pdc.customerId) {
+        const cInfo = custMap.get(pdc.customerId);
+        unappliedCredits.push({
+          id: pdc.id,
+          partyId: pdc.customerId,
+          partyCode: cInfo?.code || "",
+          partyName: cInfo?.nameAr || pdc.pdcNumber,
+          date: pdc.issueDate,
+          currency: pCur,
+          rate: pRate,
+          unappliedForeign: unappPdc,
+          unappliedBase: round4Decimal(dMul(unappPdc, pRate, 4)),
+          accountCode: "213101",
+        });
+      }
+    }
+
+    for (const wo of validWriteOffs) {
+      const inv = invMap.get(wo.invoiceId);
+      if (!inv) continue;
+      const iCur = (inv.currency || "YER").toUpperCase();
+      const iRate = toDecimalNumber(inv.exchangeRate, 1) || 1;
+      const woBase = round4Decimal(toDecimalNumber(wo.amountBase, 0));
+      const amtInv = iCur === "YER" ? woBase : dDiv(woBase, iRate, 4);
+      if (amtInv > 0) {
+        settledInDocCurByInvId.set(inv.id, dAdd(settledInDocCurByInvId.get(inv.id) ?? 0, amtInv, 4));
+      }
+    }
+
+    for (const cn of creditNotes) {
+      const cnCur = (cn.currency || "YER").toUpperCase();
+      const cnRate = await resolveFxRate(cnCur, cn.exchangeRate, cn.date);
+      const parsed = safeParseAllocs<{ invoiceId?: string; amount?: number }>(cn.allocationsJson).filter(
+        (a) => a.invoiceId && Number(a.amount) > 0
+      );
+      const allocs =
+        parsed.length > 0
+          ? parsed
+          : cn.originalInvoiceId && invMap.has(cn.originalInvoiceId)
+            ? [{ invoiceId: cn.originalInvoiceId, amount: toDecimalNumber(cn.totalAmount, 0) }]
+            : [];
+
+      let allocatedInCnCur = 0;
+      for (const a of allocs) {
+        const inv = invMap.get(a.invoiceId!);
+        if (!inv) continue;
+        const amtCn = round4Decimal(Number(a.amount) || 0);
+        if (amtCn <= 0) continue;
+        const iCur = (inv.currency || "YER").toUpperCase();
+        const iSpot = iCur === cnCur ? cnRate : await resolveFxRate(iCur, undefined, cn.date);
+        const amtInv = iCur === cnCur ? amtCn : dDiv(dMul(amtCn, cnRate, 4), iSpot, 4);
+        settledInDocCurByInvId.set(inv.id, dAdd(settledInDocCurByInvId.get(inv.id) ?? 0, amtInv, 4));
+        allocatedInCnCur = dAdd(allocatedInCnCur, amtCn, 4);
+      }
+
+      const unappliedCn = Math.max(0, round4Decimal(dSub(toDecimalNumber(cn.totalAmount, 0), allocatedInCnCur, 4)));
+      if (unappliedCn > 0.005) {
+        unappliedCredits.push({
+          id: cn.id,
+          partyId: cn.customerId,
+          partyCode: cn.customer.code,
+          partyName: cn.customer.nameAr,
+          date: cn.date,
+          currency: cnCur,
+          rate: cnRate,
+          unappliedForeign: unappliedCn,
+          unappliedBase: round4Decimal(dMul(unappliedCn, cnRate, 4)),
+        });
+      }
+    }
+
+    for (const inv of invoices) {
+      const total = toDecimalNumber(inv.totalAmount, 0);
+      const settled = settledInDocCurByInvId.get(inv.id) ?? 0;
+      const openForeign = round4Decimal(Math.max(0, dSub(total, settled, 4)));
+      if (openForeign <= 0.005) continue;
+      const iCur = (inv.currency || "YER").toUpperCase();
+      const bookedRate = await resolveFxRate(iCur, inv.exchangeRate, inv.date);
+      openDocuments.push({
+        id: inv.id,
+        partyId: inv.customerId,
+        partyCode: inv.customer.code,
+        partyName: inv.customer.nameAr,
+        date: inv.date,
+        dueDate: inv.dueDate || inv.date,
+        currency: iCur,
+        bookedRate,
+        openForeign,
+        openBase: round4Decimal(dMul(openForeign, bookedRate, 4)),
+      });
+    }
+  } else {
+    const [rawBills, rawPayments, rawBillDispatches, rawPayablePdcs] = await Promise.all([
+      client.vendorBill.findMany({
+        where: {
+          date: { lte: asOfEnd },
+          status: { notIn: SUBLEDGER_EXCLUDED_STATUSES },
+          documentStatus: { notIn: SUBLEDGER_EXCLUDED_STATUSES },
+          ...(params.projectId && params.projectId !== "ALL" ? { projectId: params.projectId } : {}),
+          ...(params.costCenterId && params.costCenterId !== "ALL" ? { costCenterId: params.costCenterId } : {}),
+        },
+        include: { vendor: { select: { id: true, code: true, nameAr: true } } },
+      }),
+      client.paymentVoucher.findMany({
+        where: {
+          date: { lte: asOfEnd },
+          documentStatus: { notIn: SUBLEDGER_EXCLUDED_STATUSES },
+          ...(params.costCenterId && params.costCenterId !== "ALL" ? { costCenterId: params.costCenterId } : {}),
+        },
+        include: { vendor: { select: { id: true, code: true, nameAr: true } } },
+      }),
+      client.bankPaymentDispatch.findMany({
+        where: {
+          sourceVoucherType: "VENDOR_BILL",
+          status: { in: ["EXECUTED", "RECONCILED"] },
+          createdAt: { lte: asOfEnd },
+          ...(params.costCenterId && params.costCenterId !== "ALL" ? { costCenterId: params.costCenterId } : {}),
+        },
+      }),
+      client.postDatedCheque.findMany({
+        where: {
+          direction: "PAYABLE",
+          issueDate: { lte: asOfEnd },
+          status: { not: "CANCELLED" },
+        },
+      }),
+    ]);
+
+    const activePayablePdcs = rawPayablePdcs.filter(
+      (p) => !(p.status === "BOUNCED" && p.bouncedAt && p.bouncedAt.getTime() <= asOfEnd.getTime())
+    );
+
+    const [validBills, validPayments, validPayPdcs] = await Promise.all([
+      filterValidByJe(rawBills),
+      filterValidByJe(rawPayments),
+      filterValidByJe(activePayablePdcs.map((p) => ({ ...p, journalEntryId: p.issueJournalEntryId }))),
+    ]);
+
+    const bills = validBills.filter((b) => b.billType !== "CREDIT_NOTE");
+    const creditNotes = validBills.filter((b) => b.billType === "CREDIT_NOTE");
+    const billMap = new Map(bills.map((b) => [b.id, b]));
+    const vendMap = new Map(validBills.map((b) => [b.vendorId, b.vendor]));
+    const settledInDocCurByBillId = new Map<string, number>();
+
+    for (const p of validPayments) {
+      const pCur = (p.currency || "YER").toUpperCase();
+      const pRate = await resolveFxRate(pCur, p.exchangeRate, p.date);
+      const parsed = safeParseAllocs<{ billId?: string; amount?: number; appliedAt?: string; settledViaAdvance?: boolean }>(
+        p.allocationsJson
+      ).filter((a) => {
+        if (!a.billId || !(Number(a.amount) > 0)) return false;
+        if (a.appliedAt) {
+          const apTs = new Date(a.appliedAt).getTime();
+          if (!Number.isNaN(apTs) && apTs > asOfEnd.getTime()) return false;
+        }
+        return true;
+      });
+      const allocs =
+        parsed.length > 0
+          ? parsed
+          : p.billId && billMap.has(p.billId) && !p.unappliedAccountCode
+            ? [{ billId: p.billId, amount: toDecimalNumber(p.amount, 0), appliedAt: undefined, settledViaAdvance: false }]
+            : [];
+
+      let allocatedInPayCur = 0;
+      for (const a of allocs) {
+        const bill = billMap.get(a.billId!);
+        if (!bill) continue;
+        const amtPay = round4Decimal(Number(a.amount) || 0);
+        if (amtPay <= 0) continue;
+        const bCur = (bill.currency || "YER").toUpperCase();
+        const effDate = a.appliedAt ? new Date(a.appliedAt) : p.date;
+        const effPRate = a.settledViaAdvance ? await resolveFxRate(pCur, undefined, effDate) : pRate;
+        const bSpot = bCur === pCur ? effPRate : await resolveFxRate(bCur, undefined, effDate);
+        const amtBill = bCur === pCur ? amtPay : dDiv(dMul(amtPay, effPRate, 4), bSpot, 4);
+        settledInDocCurByBillId.set(bill.id, dAdd(settledInDocCurByBillId.get(bill.id) ?? 0, amtBill, 4));
+        allocatedInPayCur = dAdd(allocatedInPayCur, amtPay, 4);
+      }
+
+      const unappliedPay = Math.max(0, round4Decimal(dSub(toDecimalNumber(p.amount, 0), allocatedInPayCur, 4)));
+      if (unappliedPay > 0.005 && p.vendor) {
+        unappliedCredits.push({
+          id: p.id,
+          partyId: p.vendorId,
+          partyCode: p.vendor.code,
+          partyName: p.vendor.nameAr,
+          date: p.date,
+          currency: pCur,
+          rate: pRate,
+          unappliedForeign: unappliedPay,
+          unappliedBase: round4Decimal(dMul(unappliedPay, pRate, 4)),
+          accountCode: p.unappliedAccountCode || null,
+        });
+      }
+    }
+
+    for (const pdc of validPayPdcs) {
+      const pCur = (pdc.currencyCode || "YER").toUpperCase();
+      const pRate = await resolveFxRate(pCur, pdc.exchangeRate, pdc.issueDate);
+      const parsed = safeParseAllocs<{ billId?: string; amount?: number; settledDocAmt?: number }>(pdc.allocationsJson).filter(
+        (a) => a.billId && Number(a.amount) > 0
+      );
+      let allocTotal = 0;
+      for (const a of parsed) {
+        const bill = billMap.get(a.billId!);
+        if (!bill) continue;
+        const amtDoc = round4Decimal(Number(a.settledDocAmt ?? a.amount) || 0);
+        if (amtDoc > 0) {
+          settledInDocCurByBillId.set(bill.id, dAdd(settledInDocCurByBillId.get(bill.id) ?? 0, amtDoc, 4));
+        }
+        allocTotal = dAdd(allocTotal, Number(a.amount) || 0, 4);
+      }
+      const unappPdc = Math.max(0, round4Decimal(dSub(toDecimalNumber(pdc.amount, 0), allocTotal, 4)));
+      if (unappPdc > 0.005 && pdc.vendorId) {
+        const vInfo = vendMap.get(pdc.vendorId);
+        unappliedCredits.push({
+          id: pdc.id,
+          partyId: pdc.vendorId,
+          partyCode: vInfo?.code || "",
+          partyName: vInfo?.nameAr || pdc.pdcNumber,
+          date: pdc.issueDate,
+          currency: pCur,
+          rate: pRate,
+          unappliedForeign: unappPdc,
+          unappliedBase: round4Decimal(dMul(unappPdc, pRate, 4)),
+          accountCode: "114101",
+        });
+      }
+    }
+
+    for (const dsp of rawBillDispatches) {
+      const effDate = dsp.executedAt || dsp.createdAt;
+      if (effDate.getTime() > asOfEnd.getTime()) continue;
+      const targetBill =
+        billMap.get(dsp.sourceVoucherId) ||
+        bills.find((b) => b.billNumber === dsp.sourceVoucherId);
+      if (!targetBill) continue;
+      const bCur = (targetBill.currency || "YER").toUpperCase();
+      const bRate = await resolveFxRate(bCur, targetBill.exchangeRate, effDate);
+      const amtBill = dDiv(toDecimalNumber(dsp.baseAmount, 0), bRate, 4);
+      settledInDocCurByBillId.set(targetBill.id, dAdd(settledInDocCurByBillId.get(targetBill.id) ?? 0, amtBill, 4));
+    }
+
+    for (const cn of creditNotes) {
+      const cnCur = (cn.currency || "YER").toUpperCase();
+      const cnRate = await resolveFxRate(cnCur, cn.exchangeRate, cn.date);
+      const parsed = safeParseAllocs<{ billId?: string; amount?: number }>(cn.allocationsJson).filter(
+        (a) => a.billId && Number(a.amount) > 0
+      );
+      const allocs =
+        parsed.length > 0
+          ? parsed
+          : cn.originalBillId && billMap.has(cn.originalBillId)
+            ? [{ billId: cn.originalBillId, amount: toDecimalNumber(cn.totalAmount, 0) }]
+            : [];
+
+      let allocatedInCnCur = 0;
+      for (const a of allocs) {
+        const bill = billMap.get(a.billId!);
+        if (!bill) continue;
+        const amtCn = round4Decimal(Number(a.amount) || 0);
+        if (amtCn <= 0) continue;
+        const bCur = (bill.currency || "YER").toUpperCase();
+        const bSpot = bCur === cnCur ? cnRate : await resolveFxRate(bCur, undefined, cn.date);
+        const amtBill = bCur === cnCur ? amtCn : dDiv(dMul(amtCn, cnRate, 4), bSpot, 4);
+        settledInDocCurByBillId.set(bill.id, dAdd(settledInDocCurByBillId.get(bill.id) ?? 0, amtBill, 4));
+        allocatedInCnCur = dAdd(allocatedInCnCur, amtCn, 4);
+      }
+
+      const unappliedCn = Math.max(0, round4Decimal(dSub(toDecimalNumber(cn.totalAmount, 0), allocatedInCnCur, 4)));
+      if (unappliedCn > 0.005) {
+        unappliedCredits.push({
+          id: cn.id,
+          partyId: cn.vendorId,
+          partyCode: cn.vendor.code,
+          partyName: cn.vendor.nameAr,
+          date: cn.date,
+          currency: cnCur,
+          rate: cnRate,
+          unappliedForeign: unappliedCn,
+          unappliedBase: round4Decimal(dMul(unappliedCn, cnRate, 4)),
+        });
+      }
+    }
+
+    for (const bill of bills) {
+      const total = toDecimalNumber(bill.totalAmount, 0);
+      const settled = settledInDocCurByBillId.get(bill.id) ?? 0;
+      const openForeign = round4Decimal(Math.max(0, dSub(total, settled, 4)));
+      if (openForeign <= 0.005) continue;
+      const bCur = (bill.currency || "YER").toUpperCase();
+      const bookedRate = await resolveFxRate(bCur, bill.exchangeRate, bill.date);
+      openDocuments.push({
+        id: bill.id,
+        partyId: bill.vendorId,
+        partyCode: bill.vendor.code,
+        partyName: bill.vendor.nameAr,
+        date: bill.date,
+        dueDate: bill.dueDate || bill.date,
+        currency: bCur,
+        bookedRate,
+        openForeign,
+        openBase: round4Decimal(dMul(openForeign, bookedRate, 4)),
+      });
+    }
+  }
+
+  const openDocumentsBaseTotal = round4Decimal(
+    openDocuments.reduce((s, d) => dAdd(s, d.openBase, 4), 0)
+  );
+  const unappliedCreditsBaseTotal = round4Decimal(
+    unappliedCredits.reduce((s, c) => dAdd(s, c.unappliedBase, 4), 0)
+  );
+  const isSeparatedAccountCode = (code?: string | null) =>
+    Boolean(code && (code.startsWith("2131") || code.startsWith("1141")));
+  const separatedAdvancesBaseTotal = round4Decimal(
+    unappliedCredits
+      .filter((c) => isSeparatedAccountCode(c.accountCode))
+      .reduce((s, c) => dAdd(s, c.unappliedBase, 4), 0)
+  );
+  const controlUnappliedBaseTotal = round4Decimal(
+    unappliedCredits
+      .filter((c) => !isSeparatedAccountCode(c.accountCode))
+      .reduce((s, c) => dAdd(s, c.unappliedBase, 4), 0)
+  );
+  const glControlOpenBaseTotal = round4Decimal(dSub(openDocumentsBaseTotal, controlUnappliedBaseTotal, 4));
+  const netOpenBaseTotal = round4Decimal(dSub(openDocumentsBaseTotal, unappliedCreditsBaseTotal, 4));
+
+  return {
+    asOf: asOfEnd,
+    openDocuments,
+    unappliedCredits,
+    openDocumentsBaseTotal,
+    unappliedCreditsBaseTotal,
+    separatedAdvancesBaseTotal,
+    glControlOpenBaseTotal,
+    netOpenBaseTotal,
+  };
+}
+
+/**
+ * Step 3.1: Point-in-Time AR & AP Aging Report (uses dueDate ?? date, preserves negative unapplied advances)
+ */
+export async function generateAgingReport(
+  params: { type: "AR" | "AP"; asOfDate?: string | Date; projectId?: string; costCenterId?: string; tenantSlug?: string },
+  client: Db = prisma
+) {
+  const snapshot = await reconstructSubledgerOpenPositionsAsOf(client, {
+    type: params.type,
+    asOfDate: params.asOfDate,
+    projectId: params.projectId,
+    costCenterId: params.costCenterId,
+  });
+  const asOf = snapshot.asOf;
 
   const bucketFor = (dueDt: Date) => {
     const diffDays = Math.floor((asOf.getTime() - dueDt.getTime()) / (1000 * 60 * 60 * 24));
@@ -338,122 +1083,18 @@ export async function generateAgingReport(
     return created;
   };
 
-  if (params.type === "AR") {
-    const [invoices, creditNotes, receipts] = await Promise.all([
-      client.salesInvoice.findMany({
-        where: {
-          balanceDue: { gt: 0.005 },
-          status: { notIn: ["VOIDED", "PENDING_APPROVAL", "REJECTED"] },
-          documentStatus: { notIn: ["VOIDED", "PENDING_APPROVAL", "REJECTED"] },
-          invoiceType: { not: "CREDIT_NOTE" },
-          date: { lte: asOf },
-          ...(params.projectId && params.projectId !== "ALL" ? { projectId: params.projectId } : {}),
-        },
-        include: { customer: { select: { id: true, code: true, nameAr: true } } },
-      }),
-      client.salesInvoice.findMany({
-        where: {
-          invoiceType: "CREDIT_NOTE",
-          unappliedAmount: { gt: 0.005 },
-          status: { notIn: ["VOIDED", "PENDING_APPROVAL", "REJECTED"] },
-          documentStatus: "POSTED",
-          date: { lte: asOf },
-          ...(params.projectId && params.projectId !== "ALL" ? { projectId: params.projectId } : {}),
-        },
-        include: { customer: { select: { id: true, code: true, nameAr: true } } },
-      }),
-      client.receiptVoucher.findMany({
-        where: {
-          unappliedAmount: { gt: 0.005 },
-          documentStatus: "POSTED",
-          date: { lte: asOf },
-          ...(params.projectId && params.projectId !== "ALL" ? { projectId: params.projectId } : {}),
-        },
-        include: { customer: { select: { id: true, code: true, nameAr: true } } },
-      }),
-    ]);
+  for (const doc of snapshot.openDocuments) {
+    const bucket = bucketFor(doc.dueDate);
+    const row = ensureRow(doc.partyId, doc.partyCode, doc.partyName);
+    row[bucket] = round4Decimal(dAdd(row[bucket], doc.openBase, 4));
+    row.grossTotalOpen = round4Decimal(dAdd(row.grossTotalOpen, doc.openBase, 4));
+    row.totalOpen = row.grossTotalOpen;
+    row.documentsCount += 1;
+  }
 
-    for (const inv of invoices) {
-      const due = inv.dueDate || inv.date;
-      const bucket = bucketFor(due);
-      const amtBase = round4Decimal(dMul(Number(inv.balanceDue), Number(inv.exchangeRate) || 1, 4));
-      const row = ensureRow(inv.customerId, inv.customer.code, inv.customer.nameAr);
-      row[bucket] = round4Decimal(dAdd(row[bucket], amtBase, 4));
-      row.grossTotalOpen = round4Decimal(dAdd(row.grossTotalOpen, amtBase, 4));
-      row.totalOpen = row.grossTotalOpen;
-      row.documentsCount += 1;
-    }
-
-    for (const cn of creditNotes) {
-      const creditBase = round4Decimal(dMul(Number(cn.unappliedAmount), Number(cn.exchangeRate) || 1, 4));
-      const row = ensureRow(cn.customerId, cn.customer.code, cn.customer.nameAr);
-      row.unappliedCredits = round4Decimal(dAdd(row.unappliedCredits, creditBase, 4));
-    }
-
-    for (const rc of receipts) {
-      if (!rc.customer) continue;
-      const creditBase = round4Decimal(dMul(Number(rc.unappliedAmount), Number(rc.exchangeRate) || 1, 4));
-      const row = ensureRow(rc.customerId, rc.customer.code, rc.customer.nameAr);
-      row.unappliedCredits = round4Decimal(dAdd(row.unappliedCredits, creditBase, 4));
-    }
-  } else {
-    const [bills, debitNotes, payments] = await Promise.all([
-      client.vendorBill.findMany({
-        where: {
-          balanceDue: { gt: 0.005 },
-          status: { notIn: ["VOIDED", "PENDING_APPROVAL", "REJECTED"] },
-          documentStatus: { notIn: ["VOIDED", "PENDING_APPROVAL", "REJECTED"] },
-          billType: { not: "CREDIT_NOTE" },
-          date: { lte: asOf },
-          ...(params.projectId && params.projectId !== "ALL" ? { projectId: params.projectId } : {}),
-        },
-        include: { vendor: { select: { id: true, code: true, nameAr: true } } },
-      }),
-      client.vendorBill.findMany({
-        where: {
-          billType: "CREDIT_NOTE",
-          unappliedAmount: { gt: 0.005 },
-          status: { notIn: ["VOIDED", "PENDING_APPROVAL", "REJECTED"] },
-          documentStatus: "POSTED",
-          date: { lte: asOf },
-          ...(params.projectId && params.projectId !== "ALL" ? { projectId: params.projectId } : {}),
-        },
-        include: { vendor: { select: { id: true, code: true, nameAr: true } } },
-      }),
-      client.paymentVoucher.findMany({
-        where: {
-          unappliedAmount: { gt: 0.005 },
-          documentStatus: "POSTED",
-          date: { lte: asOf },
-          ...(params.projectId && params.projectId !== "ALL" ? { projectId: params.projectId } : {}),
-        },
-        include: { vendor: { select: { id: true, code: true, nameAr: true } } },
-      }),
-    ]);
-
-    for (const bill of bills) {
-      const due = bill.dueDate || bill.date;
-      const bucket = bucketFor(due);
-      const amtBase = round4Decimal(dMul(Number(bill.balanceDue), Number(bill.exchangeRate) || 1, 4));
-      const row = ensureRow(bill.vendorId, bill.vendor.code, bill.vendor.nameAr);
-      row[bucket] = round4Decimal(dAdd(row[bucket], amtBase, 4));
-      row.grossTotalOpen = round4Decimal(dAdd(row.grossTotalOpen, amtBase, 4));
-      row.totalOpen = row.grossTotalOpen;
-      row.documentsCount += 1;
-    }
-
-    for (const dn of debitNotes) {
-      const creditBase = round4Decimal(dMul(Number(dn.unappliedAmount), Number(dn.exchangeRate) || 1, 4));
-      const row = ensureRow(dn.vendorId, dn.vendor.code, dn.vendor.nameAr);
-      row.unappliedCredits = round4Decimal(dAdd(row.unappliedCredits, creditBase, 4));
-    }
-
-    for (const pv of payments) {
-      if (!pv.vendor) continue;
-      const creditBase = round4Decimal(dMul(Number(pv.unappliedAmount), Number(pv.exchangeRate) || 1, 4));
-      const row = ensureRow(pv.vendorId, pv.vendor.code, pv.vendor.nameAr);
-      row.unappliedCredits = round4Decimal(dAdd(row.unappliedCredits, creditBase, 4));
-    }
+  for (const credit of snapshot.unappliedCredits) {
+    const row = ensureRow(credit.partyId, credit.partyCode, credit.partyName);
+    row.unappliedCredits = round4Decimal(dAdd(row.unappliedCredits, credit.unappliedBase, 4));
   }
 
   for (const row of map.values()) {
@@ -467,6 +1108,10 @@ export async function generateAgingReport(
         const deduct = Math.min(avail, remCredit);
         row[bk] = round4Decimal(dSub(avail, deduct, 4));
         remCredit = round4Decimal(dSub(remCredit, deduct, 4));
+      }
+      // Preserve negative net balance on `current` and `totalOpen` for excess unapplied credits/advances
+      if (remCredit > 0.0001) {
+        row.current = round4Decimal(dSub(row.current, remCredit, 4));
       }
       row.totalOpen = round4Decimal(
         dAdd(
@@ -659,14 +1304,37 @@ export async function generateEntityOrAccountStatement(
 /**
  * Step 3.1: Financial Ratios & Liquidity / Profitability Metrics
  */
-export async function generateFinancialRatios(filters: {
-  fromDate?: string | Date;
-  toDate?: string | Date;
-  projectId?: string;
-} = {}) {
-  const reports = await generateFinancialReports(filters);
+export async function generateFinancialRatios(
+  filters: {
+    fromDate?: string | Date;
+    toDate?: string | Date;
+    projectId?: string;
+    costCenterId?: string;
+    subProjectId?: string;
+  } = {},
+  client: Db = prisma
+) {
+  const reports = await generateFinancialReports({ ...filters, client }, client);
   const bs = reports.balanceSheet;
   const pl = reports.incomeStatement;
+
+  const endDt = filters.toDate
+    ? (() => {
+      const d = new Date(filters.toDate);
+      if (typeof filters.toDate === "string" && filters.toDate.length <= 10) {
+        d.setUTCHours(23, 59, 59, 999);
+      }
+      return d;
+    })()
+    : new Date();
+  const anchorAtEnd = filters.fromDate ? undefined : await resolveLatestRolloverAnchorDate(client, endDt);
+  const effectiveStart = filters.fromDate ? new Date(filters.fromDate) : anchorAtEnd;
+  let periodDays = 365;
+  if (effectiveStart) {
+    const startMid = Date.UTC(effectiveStart.getUTCFullYear(), effectiveStart.getUTCMonth(), effectiveStart.getUTCDate());
+    const endMid = Date.UTC(endDt.getUTCFullYear(), endDt.getUTCMonth(), endDt.getUTCDate());
+    periodDays = Math.max(1, Math.floor((endMid - startMid) / 86_400_000) + 1);
+  }
 
   const currentAssets = bs.assetLines
     .filter((a) => a.code.startsWith("11"))
@@ -694,10 +1362,11 @@ export async function generateFinancialRatios(filters: {
   const returnOnAssetsPct =
     bs.totalAssets > 0 ? round2Decimal(dMul(dDiv(pl.netProfit, bs.totalAssets, 6), 100, 4)) : 0;
   const debtToEquity = bs.totalEquity > 0 ? round2Decimal(dDiv(bs.totalLiabilities, bs.totalEquity, 4)) : 0;
-  const arDaysDso = pl.totalRevenue > 0 ? round2Decimal(dMul(dDiv(arAssets, pl.totalRevenue, 6), 365, 4)) : 0;
-  const apDaysDpo = pl.totalCogs > 0 ? round2Decimal(dMul(dDiv(apLiabilities, pl.totalCogs, 6), 365, 4)) : 0;
+  const arDaysDso = pl.totalRevenue > 0 ? round2Decimal(dMul(dDiv(arAssets, pl.totalRevenue, 6), periodDays, 4)) : 0;
+  const apDaysDpo = pl.totalCogs > 0 ? round2Decimal(dMul(dDiv(apLiabilities, pl.totalCogs, 6), periodDays, 4)) : 0;
 
   return {
+    periodDays,
     liquidity: {
       currentAssets: round4Decimal(currentAssets),
       currentLiabilities: round4Decimal(currentLiabilities),
@@ -847,25 +1516,52 @@ export async function generateStatutoryDisclosureNotes(
 ): Promise<StatutoryDisclosureNote[]> {
   const tenantSlug =
     (filters.tenantSlug || getActiveTenantSlug() || "default").trim().toLowerCase() || "default";
+  const endDt = filters.toDate
+    ? (() => {
+      const d = new Date(filters.toDate);
+      if (typeof filters.toDate === "string" && filters.toDate.length <= 10) {
+        d.setUTCHours(23, 59, 59, 999);
+      }
+      return d;
+    })()
+    : null;
 
-  const [reports, arAging, apAging, fixedAssets, treasuries, cashFlow, taxRows] = await Promise.all([
-    generateFinancialReports({
-      fromDate: filters.fromDate,
-      toDate: filters.toDate,
-      projectId: filters.projectId,
-      costCenterId: filters.costCenterId,
-    }),
-    generateAgingReport({ type: "AR", asOfDate: filters.toDate, projectId: filters.projectId }, client),
-    generateAgingReport({ type: "AP", asOfDate: filters.toDate, projectId: filters.projectId }, client),
+  const [reports, arAging, apAging, fixedAssets, histDeprRuns, treasuries, cashFlow, taxRows, enterpriseProfile, sysSettings] = await Promise.all([
+    generateFinancialReports(
+      {
+        fromDate: filters.fromDate,
+        toDate: filters.toDate,
+        projectId: filters.projectId,
+        costCenterId: filters.costCenterId,
+        client,
+      },
+      client
+    ),
+    generateAgingReport({ type: "AR", asOfDate: filters.toDate, projectId: filters.projectId, costCenterId: filters.costCenterId, tenantSlug }, client),
+    generateAgingReport({ type: "AP", asOfDate: filters.toDate, projectId: filters.projectId, costCenterId: filters.costCenterId, tenantSlug }, client),
     client.fixedAsset.findMany({
-      where: { tenantSlug },
+      where: {
+        tenantSlug,
+        ...(endDt ? { acquisitionDate: { lte: endDt } } : {}),
+      },
       select: {
         id: true,
         status: true,
+        depreciationMethod: true,
+        acquisitionDate: true,
+        disposedAt: true,
         acquisitionCost: true,
         accumulatedDepreciation: true,
         netBookValue: true,
       },
+    }),
+    client.fixedAssetDepreciation.findMany({
+      where: {
+        tenantSlug,
+        status: "POSTED",
+        ...(endDt ? { depreciationDate: { lte: endDt } } : {}),
+      },
+      select: { assetId: true, amount: true },
     }),
     client.treasuryAccount.findMany({
       select: { id: true, nameAr: true, currencyCode: true, balanceYER: true },
@@ -889,6 +1585,8 @@ export async function generateStatutoryDisclosureNotes(
       },
       include: { account: { select: { code: true } } },
     }),
+    client.enterpriseProfile.findFirst({ where: { tenantSlug }, select: { currencyCode: true } }),
+    client.systemSettings.findUnique({ where: { id: "default" }, select: { defaultCurrency: true, costingMethod: true } }),
   ]);
 
   const bs = reports.balanceSheet;
@@ -905,21 +1603,40 @@ export async function generateStatutoryDisclosureNotes(
   const grnClearing = sumPrefix(bs.liabilityLines, "2151");
   const apGl = sumPrefix(bs.liabilityLines, "211");
 
+  const activeAssetsAsOf = fixedAssets.filter((a) => {
+    if (a.status !== "DISPOSED") return true;
+    if (endDt && a.disposedAt && a.disposedAt.getTime() > endDt.getTime()) return true;
+    return false;
+  });
+  const accumByAsset = new Map<string, number>();
+  for (const r of histDeprRuns) {
+    accumByAsset.set(r.assetId, dAdd(accumByAsset.get(r.assetId) ?? 0, toDecimalNumber(r.amount), 4));
+  }
   const fixedCostTotal = round4Decimal(
-    fixedAssets
-      .filter((a) => a.status !== "DISPOSED")
-      .reduce((s, a) => dAdd(s, toDecimalNumber(a.acquisitionCost), 4), 0)
+    activeAssetsAsOf.reduce((s, a) => dAdd(s, toDecimalNumber(a.acquisitionCost), 4), 0)
   );
   const fixedAccumTotal = round4Decimal(
-    fixedAssets
-      .filter((a) => a.status !== "DISPOSED")
-      .reduce((s, a) => dAdd(s, toDecimalNumber(a.accumulatedDepreciation), 4), 0)
+    activeAssetsAsOf.reduce(
+      (s, a) => dAdd(s, endDt ? (accumByAsset.get(a.id) ?? 0) : toDecimalNumber(a.accumulatedDepreciation), 4),
+      0
+    )
   );
-  const fixedNbvTotal = round4Decimal(
-    fixedAssets
-      .filter((a) => a.status !== "DISPOSED")
-      .reduce((s, a) => dAdd(s, toDecimalNumber(a.netBookValue), 4), 0)
-  );
+  const fixedNbvTotal = round4Decimal(Math.max(0, dSub(fixedCostTotal, fixedAccumTotal, 4)));
+
+  const baseCurrency = (enterpriseProfile?.currencyCode || sysSettings?.defaultCurrency || "YER").toUpperCase();
+  const costingMethodLabel =
+    sysSettings?.costingMethod === "FIFO"
+      ? "FIFO (First-In First-Out)"
+      : "Weighted Average Cost (Base Unit)";
+  const deprMethodCounts = new Map<string, number>();
+  for (const a of activeAssetsAsOf) {
+    const m = a.depreciationMethod || "STRAIGHT_LINE";
+    deprMethodCounts.set(m, (deprMethodCounts.get(m) ?? 0) + 1);
+  }
+  const predominantDepr =
+    Array.from(deprMethodCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] || "STRAIGHT_LINE";
+  const deprMethodLabel =
+    predominantDepr === "DECLINING_BALANCE" ? "Declining Balance Monthly" : "Straight-Line Monthly";
 
   let outputVat = 0;
   let inputVat = 0;
@@ -943,10 +1660,10 @@ export async function generateStatutoryDisclosureNotes(
       summaryAr:
         "تُعد القوائم المالية وفق نظام القيد المزدوج وأساس الاستحقاق المحاسبي بعملة الأساس (YER) ومعيار التدفقات النقدية IAS 7، مع تقييم المخزون التجاري متعدد الوحدات بطريقة المتوسط المرجح للتكلفة بالوحدة الأساسية وربط استلام المشتريات وإرسالية المبيعات بحسابات التسوية والمطابقة.",
       metrics: {
-        baseCurrency: "YER",
-        trialBalanceBalanced: reports.balanceSheet.isBalanced,
-        inventoryValuationMethod: "Weighted Average Cost (Base Unit)",
-        depreciationMethod: "Straight-Line Monthly",
+        baseCurrency,
+        trialBalanceBalanced: reports.trialBalance.isBalanced,
+        inventoryValuationMethod: costingMethodLabel,
+        depreciationMethod: deprMethodLabel,
       },
     },
     {
@@ -993,7 +1710,7 @@ export async function generateStatutoryDisclosureNotes(
       summaryAr:
         "تُثبت الأصول الثابتة التجارية (121xxx) بالتكلفة التاريخية وتُهلك شهرياً بطريقة القسط الثابت في مجمع الإهلاك (122101) ومصروف الإهلاك (533101)، مع إثبات أرباح أو خسائر الاستبعاد عند التخريد أو البيع.",
       metrics: {
-        totalAssetsCount: fixedAssets.length,
+        totalAssetsCount: activeAssetsAsOf.length,
         activeGrossCost: fixedCostTotal,
         accumulatedDepreciation: fixedAccumTotal,
         netBookValue: fixedNbvTotal,

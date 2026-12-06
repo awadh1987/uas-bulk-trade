@@ -3,7 +3,12 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ensure6GenerationCoaHierarchy } from "@/lib/accountingCoreEngine";
 import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
-import { postJournalEntry, syncTreasuryBalancesFromGlTx } from "@/lib/accounting/ledgerService";
+import {
+  ensureCustomerWithAccountTx,
+  getExchangeRateToYER,
+  postJournalEntry,
+  syncTreasuryBalancesFromGlTx,
+} from "@/lib/accounting/ledgerService";
 import { parseAccountingSettings } from "@/lib/accountingSettings";
 import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import { dAdd, dDiv, dMul, dSub, round2Decimal, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
@@ -48,6 +53,9 @@ export async function listFixedAssets(params: { tenantSlug?: string; status?: st
 
   const totals = assets.reduce(
     (acc, a) => {
+      if (a.status === "DISPOSED") {
+        return acc;
+      }
       const cost = toDecimalNumber(a.acquisitionCost);
       const accum = toDecimalNumber(a.accumulatedDepreciation);
       const nbv = toDecimalNumber(a.netBookValue);
@@ -169,7 +177,13 @@ export async function registerFixedAsset(input: RegisterFixedAssetInput) {
     const vendorId: string | null = input.vendorId ?? null;
 
     if (fundingSource !== "NONE") {
-      let creditLine: { accountId?: string; accountCode?: string; memo: string };
+      type JeLineInput = Parameters<typeof postJournalEntry>[0]["lines"][number];
+      let creditLine: JeLineInput;
+      let usedVendor: { id: string; accountId: string; nameAr: string } | null = null;
+      let treasuryFxCur = "YER";
+      let treasuryFxRate = 1;
+      let treasuryForeignAmt = acquisitionCost;
+
       if (fundingSource === "TREASURY") {
         const treasury = treasuryId
           ? await tx.treasuryAccount.findUnique({ where: { id: treasuryId } })
@@ -178,18 +192,46 @@ export async function registerFixedAsset(input: RegisterFixedAssetInput) {
           throw new FixedAssetError("TREASURY_NOT_FOUND", "حساب الخزينة/البنك المطلوب لتمويل الأصل غير موجود", 404);
         }
         treasuryId = treasury.id;
-        creditLine = { accountId: treasury.accountId, memo: `سداد تكلفة الأصل ${nameAr} من ${treasury.nameAr}` };
+        treasuryFxCur = (treasury.currency || "YER").toUpperCase();
+        if (treasuryFxCur !== "YER") {
+          treasuryFxRate = (await getExchangeRateToYER(tx, treasuryFxCur, acqDate)) || 1;
+          treasuryForeignAmt = round2Decimal(dDiv(acquisitionCost, treasuryFxRate, 4));
+        }
+        creditLine = {
+          accountId: treasury.accountId,
+          credit: treasuryForeignAmt,
+          currency: treasuryFxCur,
+          exchangeRate: treasuryFxRate,
+          foreignCredit: treasuryForeignAmt,
+          baseCredit: acquisitionCost,
+          memo: `سداد تكلفة الأصل ${nameAr} من ${treasury.nameAr}`,
+          projectId,
+          costCenterId: input.costCenterId ?? null,
+        };
       } else if (fundingSource === "VENDOR_AP") {
         if (!vendorId) {
           throw new FixedAssetError("VENDOR_REQUIRED", "يرجى تحديد المورد عند الاستحواذ على الحساب", 400);
         }
         const vendor = await tx.vendor.findUnique({ where: { id: vendorId } });
         if (!vendor) throw new FixedAssetError("VENDOR_NOT_FOUND", "المورد غير موجود", 404);
-        creditLine = { accountId: vendor.accountId, memo: `مستحقات شراء أصل ثابت ${nameAr} للمورد ${vendor.nameAr}` };
+        if (!projectId) {
+          throw new FixedAssetError("PROJECT_REQUIRED", "يرجى ربط الأصل بمشروع لإنشاء فاتورة المورد المستحقة", 400);
+        }
+        usedVendor = vendor;
+        creditLine = {
+          accountId: vendor.accountId,
+          credit: acquisitionCost,
+          memo: `مستحقات شراء أصل ثابت ${nameAr} للمورد ${vendor.nameAr}`,
+          projectId,
+          costCenterId: input.costCenterId ?? null,
+        };
       } else {
         creditLine = {
           accountCode: ctrl.capitalAccount || "311101",
+          credit: acquisitionCost,
           memo: `إثبات رأس المال المقابل للأصل الثابت ${nameAr}`,
+          projectId,
+          costCenterId: input.costCenterId ?? null,
         };
       }
 
@@ -213,24 +255,52 @@ export async function registerFixedAsset(input: RegisterFixedAssetInput) {
             projectId,
             costCenterId: input.costCenterId ?? null,
           },
-          {
-            ...creditLine,
-            credit: acquisitionCost,
-            projectId,
-            costCenterId: input.costCenterId ?? null,
-          } as unknown as Parameters<typeof postJournalEntry>[0]["lines"][number],
+          creditLine,
         ],
       });
       acquisitionJournalEntryId = je.id;
+
+      if (fundingSource === "VENDOR_AP" && usedVendor && projectId) {
+        const assetGl = await tx.account.findUnique({ where: { code: assetAccountCode }, select: { id: true } });
+        await tx.vendorBill.create({
+          data: {
+            tenantSlug,
+            billNumber: `BILL-${assetCode}`,
+            billType: "BILL",
+            vendorId: usedVendor.id,
+            projectId,
+            costCenterId: input.costCenterId ?? null,
+            date: acqDate,
+            dueDate: acqDate,
+            status: "POSTED",
+            documentStatus: "POSTED",
+            subTotal: acquisitionCost,
+            taxAmount: 0,
+            whtAmount: 0,
+            totalAmount: acquisitionCost,
+            paidAmount: 0,
+            balanceDue: acquisitionCost,
+            currency: "YER",
+            currencyCode: "YER",
+            exchangeRate: 1,
+            foreignAmount: acquisitionCost,
+            baseAmount: acquisitionCost,
+            isInventory: false,
+            debitAccountId: assetGl?.id ?? null,
+            journalEntryId: je.id,
+            notes: `فاتورة استحواذ أصل ثابت: ${nameAr} (${assetCode})`,
+          },
+        });
+      }
 
       if (fundingSource === "TREASURY" && treasuryId) {
         await tx.treasuryTransaction.create({
           data: {
             treasuryId,
             direction: "OUT",
-            currencyCode: "YER",
-            exchangeRate: 1,
-            foreignAmount: acquisitionCost,
+            currencyCode: treasuryFxCur,
+            exchangeRate: treasuryFxRate,
+            foreignAmount: treasuryForeignAmt,
             baseAmount: acquisitionCost,
             referenceType: "FIXED_ASSET",
             referenceId: assetCode,
@@ -299,6 +369,147 @@ function periodEndDateUtc(periodCode: string): Date {
   return new Date(Date.UTC(year, month, 0, 12, 0, 0, 0));
 }
 
+function formatUtcPeriodCode(dt: Date): string {
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function addMonthsPeriodCode(periodCode: string, offset: number): string {
+  const m = /^(\d{4})-(\d{2})$/.exec(periodCode);
+  if (!m) return periodCode;
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1 + offset, 15, 12, 0, 0));
+  return formatUtcPeriodCode(dt);
+}
+
+function computeMonthlyDeprAmount(params: {
+  method: string;
+  cost: number;
+  salvage: number;
+  usefulLifeMonths: number;
+  currentNbv: number;
+  inServiceDate: Date;
+  periodCode: string;
+  overrideActiveDays?: number;
+}): number {
+  const depreciableRemaining = dSub(params.currentNbv, params.salvage, 4);
+  if (depreciableRemaining <= 0.005 || params.usefulLifeMonths <= 0 || params.method === "NONE") {
+    return 0;
+  }
+  const fullMonthly =
+    params.method === "DECLINING_BALANCE"
+      ? round2Decimal(dMul(params.currentNbv, dDiv(2, params.usefulLifeMonths, 8), 4))
+      : round2Decimal(dDiv(dSub(params.cost, params.salvage, 4), params.usefulLifeMonths, 4));
+
+  const m = /^(\d{4})-(\d{2})$/.exec(params.periodCode.trim());
+  let proRataFactor = 1;
+  if (m) {
+    const daysInMonth = new Date(Date.UTC(Number(m[1]), Number(m[2]), 0)).getUTCDate();
+    if (params.overrideActiveDays !== undefined) {
+      proRataFactor = Math.max(0, Math.min(1, params.overrideActiveDays / daysInMonth));
+    } else if (formatUtcPeriodCode(params.inServiceDate) === params.periodCode) {
+      const startDay = params.inServiceDate.getUTCDate();
+      if (startDay > 1) {
+        const activeDays = Math.max(1, daysInMonth - startDay + 1);
+        proRataFactor = activeDays / daysInMonth;
+      }
+    }
+  }
+  const rawMonthly = round2Decimal(dMul(fullMonthly, proRataFactor, 6));
+  return round2Decimal(Math.min(Math.max(0, rawMonthly), depreciableRemaining));
+}
+
+export async function previewAssetDepreciationSchedule(
+  params: { assetId: string; tenantSlug?: string },
+  client: Prisma.TransactionClient | typeof prisma = prisma
+) {
+  const tenantSlug = (params.tenantSlug || getActiveTenantSlug() || "default").trim().toLowerCase() || "default";
+  const asset = await client.fixedAsset.findFirst({
+    where: { id: params.assetId, tenantSlug },
+    include: {
+      depreciationRuns: {
+        where: { status: "POSTED" },
+        orderBy: { periodCode: "asc" },
+      },
+    },
+  });
+  if (!asset) {
+    throw new FixedAssetError("NOT_FOUND", "الأصل الثابت غير موجود ضمن نطاق المنشأة", 404);
+  }
+
+  const cost = toDecimalNumber(asset.acquisitionCost);
+  const salvage = toDecimalNumber(asset.salvageValue);
+  const postedByPeriod = new Map(asset.depreciationRuns.map((r) => [r.periodCode, r]));
+  const schedule: Array<{
+    periodCode: string;
+    amount: number;
+    accumulatedAfter: number;
+    netBookValueAfter: number;
+    isPosted: boolean;
+  }> = [];
+
+  if (asset.depreciationMethod === "NONE" || asset.category === "LAND" || asset.usefulLifeMonths <= 0) {
+    return {
+      assetId: asset.id,
+      assetCode: asset.assetCode,
+      acquisitionCost: cost,
+      salvageValue: salvage,
+      usefulLifeMonths: asset.usefulLifeMonths,
+      schedule,
+    };
+  }
+
+  const startPeriod = formatUtcPeriodCode(asset.inServiceDate);
+  let simAccum = 0;
+  let simNbv = cost;
+  const maxSteps = asset.usefulLifeMonths + 12;
+
+  for (let i = 0; i < maxSteps && simNbv > salvage + 0.005; i++) {
+    const pCode = addMonthsPeriodCode(startPeriod, i);
+    const posted = postedByPeriod.get(pCode);
+    if (posted) {
+      const amt = toDecimalNumber(posted.amount);
+      simAccum = toDecimalNumber(posted.accumulatedAfter);
+      simNbv = toDecimalNumber(posted.netBookValueAfter);
+      schedule.push({
+        periodCode: pCode,
+        amount: amt,
+        accumulatedAfter: simAccum,
+        netBookValueAfter: simNbv,
+        isPosted: true,
+      });
+      continue;
+    }
+
+    const amt = computeMonthlyDeprAmount({
+      method: asset.depreciationMethod,
+      cost,
+      salvage,
+      usefulLifeMonths: asset.usefulLifeMonths,
+      currentNbv: simNbv,
+      inServiceDate: asset.inServiceDate,
+      periodCode: pCode,
+    });
+    if (amt <= 0.005) break;
+    simAccum = round2Decimal(dAdd(simAccum, amt, 4));
+    simNbv = round2Decimal(dSub(cost, simAccum, 4));
+    schedule.push({
+      periodCode: pCode,
+      amount: amt,
+      accumulatedAfter: simAccum,
+      netBookValueAfter: simNbv,
+      isPosted: false,
+    });
+  }
+
+  return {
+    assetId: asset.id,
+    assetCode: asset.assetCode,
+    acquisitionCost: cost,
+    salvageValue: salvage,
+    usefulLifeMonths: asset.usefulLifeMonths,
+    schedule,
+  };
+}
+
 export async function runMonthlyDepreciation(input: {
   periodCode: string;
   postingDate?: string | Date;
@@ -354,19 +565,15 @@ export async function runMonthlyDepreciation(input: {
       const salvage = toDecimalNumber(asset.salvageValue);
       const prevAccum = toDecimalNumber(asset.accumulatedDepreciation);
       const currentNbv = toDecimalNumber(asset.netBookValue);
-      const depreciableRemaining = dSub(currentNbv, salvage, 4);
-      if (depreciableRemaining <= 0.005) {
-        skippedCount += 1;
-        continue;
-      }
-
-      let rawMonthly = 0;
-      if (asset.depreciationMethod === "DECLINING_BALANCE") {
-        rawMonthly = round2Decimal(dMul(currentNbv, dDiv(2, asset.usefulLifeMonths, 8), 4));
-      } else {
-        rawMonthly = round2Decimal(dDiv(dSub(cost, salvage, 4), asset.usefulLifeMonths, 4));
-      }
-      const deprAmount = round2Decimal(Math.min(Math.max(0, rawMonthly), depreciableRemaining));
+      const deprAmount = computeMonthlyDeprAmount({
+        method: asset.depreciationMethod,
+        cost,
+        salvage,
+        usefulLifeMonths: asset.usefulLifeMonths,
+        currentNbv,
+        inServiceDate: asset.inServiceDate,
+        periodCode,
+      });
       if (deprAmount <= 0.005) {
         skippedCount += 1;
         continue;
@@ -458,6 +665,7 @@ export async function disposeFixedAsset(input: {
   disposalDate?: string | Date;
   proceeds?: number;
   treasuryId?: string | null;
+  customerId?: string | null;
   notes?: string;
   createdById?: string;
   tenantSlug?: string;
@@ -482,40 +690,141 @@ export async function disposeFixedAsset(input: {
     const ctrl = parseAccountingSettings(settingsRow).controlAccounts;
 
     const cost = toDecimalNumber(asset.acquisitionCost);
-    const accum = toDecimalNumber(asset.accumulatedDepreciation);
+    const salvage = toDecimalNumber(asset.salvageValue);
+    let accum = toDecimalNumber(asset.accumulatedDepreciation);
+    let currentNbv = dSub(cost, accum, 4);
+
+    // Pro-rata disposal-month depreciation if no POSTED run exists yet for disposal month
+    const dispPeriodCode = formatUtcPeriodCode(dispDate);
+    const dispDay = dispDate.getUTCDate();
+    if (
+      asset.depreciationMethod !== "NONE" &&
+      asset.category !== "LAND" &&
+      asset.usefulLifeMonths > 0 &&
+      dispDate.getTime() > asset.inServiceDate.getTime() &&
+      dispDay > 1 &&
+      dSub(currentNbv, salvage, 4) > 0.005
+    ) {
+      const existingDispRun = await tx.fixedAssetDepreciation.findFirst({
+        where: { assetId: asset.id, periodCode: dispPeriodCode, status: "POSTED" },
+        select: { id: true },
+      });
+      if (!existingDispRun) {
+        const activeDays =
+          formatUtcPeriodCode(asset.inServiceDate) === dispPeriodCode
+            ? Math.max(0, dispDay - asset.inServiceDate.getUTCDate() + 1)
+            : dispDay;
+        const proRataDispDepr = computeMonthlyDeprAmount({
+          method: asset.depreciationMethod,
+          cost,
+          salvage,
+          usefulLifeMonths: asset.usefulLifeMonths,
+          currentNbv,
+          inServiceDate: asset.inServiceDate,
+          periodCode: dispPeriodCode,
+          overrideActiveDays: activeDays,
+        });
+        if (proRataDispDepr > 0.005) {
+          accum = round2Decimal(dAdd(accum, proRataDispDepr, 4));
+          currentNbv = round2Decimal(dSub(cost, accum, 4));
+          const deprJe = await postJournalEntry({
+            tx,
+            date: dispDate,
+            reference: `DEP-${dispPeriodCode}-${asset.assetCode}`,
+            narrationAr: `إهلاك نسبي حتى تاريخ الاستبعاد (${dispPeriodCode}) للأصل ${asset.nameAr}`,
+            narrationEn: `Disposal Pro-Rata Depreciation (${dispPeriodCode}) - ${asset.nameEn || asset.nameAr}`,
+            sourceType: "FIXED_ASSET_DEPRECIATION",
+            sourceId: asset.id,
+            projectId: asset.projectId ?? null,
+            costCenterId: asset.costCenterId ?? null,
+            createdById: input.createdById,
+            status: "POSTED",
+            skipApprovalCheck: true,
+            lines: [
+              {
+                accountCode: asset.deprExpenseAccountCode || "533101",
+                debit: proRataDispDepr,
+                memo: `مصروف إهلاك استبعاد ${asset.nameAr}`,
+                projectId: asset.projectId ?? null,
+                costCenterId: asset.costCenterId ?? null,
+              },
+              {
+                accountCode: asset.accumDeprAccountCode || "122101",
+                credit: proRataDispDepr,
+                memo: `مجمع إهلاك استبعاد ${asset.nameAr}`,
+                projectId: asset.projectId ?? null,
+                costCenterId: asset.costCenterId ?? null,
+              },
+            ],
+          });
+          await tx.fixedAssetDepreciation.create({
+            data: {
+              tenantSlug,
+              assetId: asset.id,
+              periodCode: dispPeriodCode,
+              depreciationDate: dispDate,
+              amount: proRataDispDepr,
+              accumulatedAfter: accum,
+              netBookValueAfter: currentNbv,
+              journalEntryId: deprJe.id,
+              status: "POSTED",
+              createdById: input.createdById ?? null,
+            },
+          });
+        }
+      }
+    }
+
     const nbv = dSub(cost, accum, 4);
     const gainOrLoss = round2Decimal(dSub(proceeds, nbv, 4)); // >0 gain, <0 loss
 
-    const lines: Prisma.TransactionClient extends never
-      ? never
-      : Array<{
-          accountId?: string;
-          accountCode?: string;
-          debit?: number;
-          credit?: number;
-          memo: string;
-          projectId?: string | null;
-          costCenterId?: string | null;
-        }> = [];
+    type JeLineInput = Parameters<typeof postJournalEntry>[0]["lines"][number];
+    const lines: JeLineInput[] = [];
 
     let usedTreasuryId: string | null = null;
+    let trFxCur = "YER";
+    let trFxRate = 1;
+    let trForeignProceeds = proceeds;
+    let creditCustomer: { id: string; accountId: string; nameAr: string } | null = null;
+
     if (proceeds > 0.005) {
       if (input.treasuryId) {
         const treasury = await tx.treasuryAccount.findUnique({ where: { id: input.treasuryId } });
         if (!treasury) throw new FixedAssetError("TREASURY_NOT_FOUND", "الخزينة المحددة غير موجودة", 404);
         usedTreasuryId = treasury.id;
+        trFxCur = (treasury.currency || "YER").toUpperCase();
+        if (trFxCur !== "YER") {
+          trFxRate = (await getExchangeRateToYER(tx, trFxCur, dispDate)) || 1;
+          trForeignProceeds = round2Decimal(dDiv(proceeds, trFxRate, 4));
+        }
         lines.push({
           accountId: treasury.accountId,
-          debit: proceeds,
+          debit: trForeignProceeds,
+          currency: trFxCur,
+          exchangeRate: trFxRate,
+          foreignDebit: trForeignProceeds,
+          baseDebit: proceeds,
           memo: `متحصلات بيع واستبعاد الأصل ${asset.nameAr}`,
           projectId: asset.projectId ?? null,
           costCenterId: asset.costCenterId ?? null,
         });
       } else {
+        const customer = input.customerId
+          ? await tx.customer.findUnique({ where: { id: input.customerId } })
+          : await ensureCustomerWithAccountTx(tx, {
+            name: "مدينو بيع أصول ثابتة",
+            nameEn: "Fixed Asset Disposal Receivables",
+            costCenterId: asset.costCenterId ?? null,
+            tenantSlug,
+          });
+        if (!customer) {
+          throw new FixedAssetError("CUSTOMER_NOT_FOUND", "العميل المحدد لبيع الأصل غير موجود", 404);
+        }
+        creditCustomer = customer;
         lines.push({
-          accountCode: ctrl.arAccount || "112101",
+          accountId: customer.accountId,
           debit: proceeds,
-          memo: `ذمم بيع أصل ثابت ${asset.nameAr}`,
+          memo: `ذمم بيع أصل ثابت ${asset.nameAr} (${customer.nameAr})`,
           projectId: asset.projectId ?? null,
           costCenterId: asset.costCenterId ?? null,
         });
@@ -574,14 +883,50 @@ export async function disposeFixedAsset(input: {
       lines,
     });
 
+    if (creditCustomer && proceeds > 0.005) {
+      const invProjectId =
+        asset.projectId ||
+        (await tx.project.findFirst({ orderBy: { createdAt: "asc" }, select: { id: true } }))?.id ||
+        null;
+      if (invProjectId) {
+        await tx.salesInvoice.create({
+          data: {
+            tenantSlug,
+            invoiceNumber: `INV-DISP-${asset.assetCode}`,
+            invoiceType: "ASSET_DISPOSAL",
+            customerId: creditCustomer.id,
+            projectId: invProjectId,
+            costCenterId: asset.costCenterId ?? null,
+            date: dispDate,
+            dueDate: dispDate,
+            subTotal: proceeds,
+            taxAmount: 0,
+            whtAmount: 0,
+            totalAmount: proceeds,
+            paidAmount: 0,
+            balanceDue: proceeds,
+            status: "POSTED",
+            documentStatus: "POSTED",
+            currency: "YER",
+            currencyCode: "YER",
+            exchangeRate: 1,
+            foreignAmount: proceeds,
+            baseAmount: proceeds,
+            journalEntryId: je.id,
+            notes: `ذمم بيع واستبعاد أصل ثابت: ${asset.nameAr} (${asset.assetCode})`,
+          },
+        });
+      }
+    }
+
     if (usedTreasuryId && proceeds > 0.005) {
       await tx.treasuryTransaction.create({
         data: {
           treasuryId: usedTreasuryId,
           direction: "IN",
-          currencyCode: "YER",
-          exchangeRate: 1,
-          foreignAmount: proceeds,
+          currencyCode: trFxCur,
+          exchangeRate: trFxRate,
+          foreignAmount: trForeignProceeds,
           baseAmount: proceeds,
           referenceType: "FIXED_ASSET_DISPOSAL",
           referenceId: asset.assetCode,
@@ -596,6 +941,7 @@ export async function disposeFixedAsset(input: {
       where: { id: asset.id },
       data: {
         status: "DISPOSED",
+        accumulatedDepreciation: accum,
         netBookValue: 0,
         disposedAt: dispDate,
         disposalProceeds: proceeds,

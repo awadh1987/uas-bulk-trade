@@ -478,7 +478,12 @@ describe("Commercial Copy Cleanup, 10MB Thread Attachments, Download Panel & Spr
       if (!saved.ok) continue;
 
       const fileGet = await threadFileGET(
-        new NextRequest(`http://${SLUG_A}.trading-ye.online${saved.attachment.downloadUrl}`),
+        new NextRequest(`http://${SLUG_A}.trading-ye.online${saved.attachment.downloadUrl}`, {
+          headers: {
+            cookie: `${SESSION_COOKIE_NAME}=${staffTokenA}`,
+            "x-uas-tenant-id": SLUG_A,
+          },
+        }),
         {
           params: Promise.resolve({
             tenantKey: SLUG_A,

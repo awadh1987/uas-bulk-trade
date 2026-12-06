@@ -365,6 +365,8 @@ export function exportFullWorkbookToExcel(
 }
 
 export interface FinancialExportPayload {
+  currencyCode?: string;
+  fxRateToYer?: number;
   trialBalance: {
     rows: Array<{
       code: string;
@@ -372,20 +374,34 @@ export interface FinancialExportPayload {
       nameEn: string;
       level: number;
       type: string;
+      isPosting?: boolean;
       totalDebit: number;
       totalCredit: number;
       netDebit: number;
       netCredit: number;
+      openingDebit?: number;
+      openingCredit?: number;
+      periodDebit?: number;
+      periodCredit?: number;
+      endingDebit?: number;
+      endingCredit?: number;
     }>;
     totalDebits: number;
     totalCredits: number;
   };
   incomeStatement: {
+    revenueLines?: Array<{ code: string; nameAr: string; balance: number }>;
+    cogsLines?: Array<{ code: string; nameAr: string; balance: number }>;
+    operatingExpenseLines?: Array<{ code: string; nameAr: string; balance: number }>;
+    adminExpenseLines?: Array<{ code: string; nameAr: string; balance: number }>;
+    otherExpenseLines?: Array<{ code: string; nameAr: string; balance: number }>;
     totalRevenue: number;
     totalCogs: number;
     grossProfit: number;
     totalOperatingExpenses: number;
     totalAdminExpenses: number;
+    totalOtherExpenses?: number;
+    totalExpenses?: number;
     netProfit: number;
     projectBreakdown: Array<{
       code: string;
@@ -415,140 +431,293 @@ export interface FinancialExportPayload {
     currentYearNetProfit: number;
     totalAssets: number;
     totalLiabilities: number;
+    contributedEquity?: number;
     totalEquity: number;
+    liabilitiesPlusEquity?: number;
   };
 }
 
-export function exportFinancialStatementsToExcel(
+export function buildFinancialStatementsWorkbook(
   data: FinancialExportPayload & {
     tenantSlug?: string | null;
     exportedBy?: ExportActorMeta | null;
   }
-): void {
+): XLSX.WorkBook {
   const wb = XLSX.utils.book_new();
   wb.Workbook = { Views: [{ RTL: true }] };
 
-  // 1. Trial Balance with Freeze Panes & Active SUM Formulas
-  const tbRows = data.trialBalance.rows.map((r) => {
-    const indent = "  ".repeat(Math.max(0, r.level - 1));
-    return {
+  const curCode = (data.currencyCode || "YER").trim().toUpperCase() || "YER";
+  const fx = data.fxRateToYer && Number(data.fxRateToYer) > 0 ? Number(data.fxRateToYer) : 1;
+  const conv = (v: number) => Math.round(((Number(v) || 0) / fx) * 100) / 100;
+
+  // 1. Trial Balance — leaf / deepest rows only so hierarchical parents do not multiply totals
+  const allTbRows = data.trialBalance.rows || [];
+  const hasLeafMarker = allTbRows.some((r) => r.isPosting === true);
+  const leafTbRows = allTbRows.filter((r) => {
+    if (hasLeafMarker && r.isPosting === false) return false;
+    return !allTbRows.some((other) => other.code !== r.code && other.code.startsWith(r.code));
+  });
+  const hasOpeningCols = leafTbRows.some(
+    (r) => r.openingDebit !== undefined || r.endingDebit !== undefined
+  );
+
+  const tbRows = leafTbRows.map((r) => {
+    const baseRow: Record<string, unknown> = {
       "رقم الحساب": r.code,
-      "اسم الحساب": `${indent}${r.nameAr}`,
-      "Account Name": `${indent}${r.nameEn || ""}`,
+      "اسم الحساب": r.nameAr,
+      "Account Name": r.nameEn || "",
       "الجيل / المستوى": `الجيل ${r.level}`,
       "التصنيف": r.type,
-      "إجمالي المدين": Number(r.totalDebit),
-      "إجمالي الدائن": Number(r.totalCredit),
-      "رصيد مدين": Number(r.netDebit),
-      "رصيد دائن": Number(r.netCredit),
+      "إجمالي المدين": conv(r.totalDebit),
+      "إجمالي الدائن": conv(r.totalCredit),
+      "رصيد مدين": conv(r.netDebit),
+      "رصيد دائن": conv(r.netCredit),
     };
+    if (hasOpeningCols) {
+      baseRow["افتتاحي مدين"] = conv(r.openingDebit ?? 0);
+      baseRow["افتتاحي دائن"] = conv(r.openingCredit ?? 0);
+      baseRow["حركة الفترة مدين"] = conv(r.periodDebit ?? 0);
+      baseRow["حركة الفترة دائن"] = conv(r.periodCredit ?? 0);
+    }
+    return baseRow;
   });
-  const tbSheet = createRtlSheet(tbRows, [
+
+  const tbNumCols = [
     "إجمالي المدين",
     "إجمالي الدائن",
     "رصيد مدين",
     "رصيد دائن",
-  ]);
+    ...(hasOpeningCols
+      ? ["افتتاحي مدين", "افتتاحي دائن", "حركة الفترة مدين", "حركة الفترة دائن"]
+      : []),
+  ];
+  const tbSheet = createRtlSheet(tbRows, tbNumCols);
   const lastRow = tbRows.length + 1;
   if (tbRows.length > 0) {
-    XLSX.utils.sheet_add_aoa(
-      tbSheet,
-      [
-        [
-          "الإجمالي العام (ميزان المراجعة)",
-          "",
-          "",
-          "",
-          "",
-          { t: "n", v: data.trialBalance.totalDebits, z: "#,##0" },
-          { t: "n", v: data.trialBalance.totalCredits, z: "#,##0" },
-          { t: "n", f: `SUM(H2:H${lastRow})`, z: "#,##0" },
-          { t: "n", f: `SUM(I2:I${lastRow})`, z: "#,##0" },
-        ],
-      ],
-      { origin: -1 }
-    );
+    const sumDR = Math.round(leafTbRows.reduce((s, r) => s + conv(r.totalDebit), 0) * 100) / 100;
+    const sumCR = Math.round(leafTbRows.reduce((s, r) => s + conv(r.totalCredit), 0) * 100) / 100;
+    const sumNDR = Math.round(leafTbRows.reduce((s, r) => s + conv(r.netDebit), 0) * 100) / 100;
+    const sumNCR = Math.round(leafTbRows.reduce((s, r) => s + conv(r.netCredit), 0) * 100) / 100;
+    const totalAoaRow: unknown[] = [
+      "الإجمالي العام (ميزان المراجعة)",
+      "",
+      "",
+      "",
+      "",
+      { t: "n", f: `SUM(F2:F${lastRow})`, v: sumDR, z: "#,##0.##" },
+      { t: "n", f: `SUM(G2:G${lastRow})`, v: sumCR, z: "#,##0.##" },
+      { t: "n", f: `SUM(H2:H${lastRow})`, v: sumNDR, z: "#,##0.##" },
+      { t: "n", f: `SUM(I2:I${lastRow})`, v: sumNCR, z: "#,##0.##" },
+    ];
+    if (hasOpeningCols) {
+      const sumOpDr = Math.round(leafTbRows.reduce((s, r) => s + conv(r.openingDebit ?? 0), 0) * 100) / 100;
+      const sumOpCr = Math.round(leafTbRows.reduce((s, r) => s + conv(r.openingCredit ?? 0), 0) * 100) / 100;
+      const sumPrDr = Math.round(leafTbRows.reduce((s, r) => s + conv(r.periodDebit ?? 0), 0) * 100) / 100;
+      const sumPrCr = Math.round(leafTbRows.reduce((s, r) => s + conv(r.periodCredit ?? 0), 0) * 100) / 100;
+      totalAoaRow.push(
+        { t: "n", f: `SUM(J2:J${lastRow})`, v: sumOpDr, z: "#,##0.##" },
+        { t: "n", f: `SUM(K2:K${lastRow})`, v: sumOpCr, z: "#,##0.##" },
+        { t: "n", f: `SUM(L2:L${lastRow})`, v: sumPrDr, z: "#,##0.##" },
+        { t: "n", f: `SUM(M2:M${lastRow})`, v: sumPrCr, z: "#,##0.##" }
+      );
+    }
+    XLSX.utils.sheet_add_aoa(tbSheet, [totalAoaRow], { origin: -1 });
   }
   tbSheet["!views"] = [{ rightToLeft: true, state: "frozen", ySplit: 1 }];
   XLSX.utils.book_append_sheet(wb, tbSheet, "Trial Balance");
 
-  // 2. Profit & Loss & Budget Variance
-  const plRows = data.incomeStatement.projectBreakdown.map((p) => ({
-    "الرمز": p.code,
-    "المشروع": p.nameAr,
-    "الموازنة التقديرية": Number(p.budgetTotal),
-    "الإيرادات": Number(p.revenue),
-    "التكاليف الفعلية": Number(p.actualCost),
-    "صافي الربح": Number(p.netProfit),
-    "انحراف الموازنة": Number(p.variance),
-  }));
-  const plSheet = createRtlSheet(plRows, [
-    "الموازنة التقديرية",
-    "الإيرادات",
-    "التكاليف الفعلية",
-    "صافي الربح",
-    "انحراف الموازنة",
-  ]);
+  // 2. Full Account-Level Income Statement + Project Breakdown
+  const amtCol = `المبلغ (${curCode})`;
+  const pl = data.incomeStatement;
+  const otherLines = pl.otherExpenseLines ?? pl.adminExpenseLines ?? [];
+  const totalOtherVal = pl.totalOtherExpenses ?? pl.totalAdminExpenses ?? 0;
+  const totalExpensesVal =
+    pl.totalExpenses ??
+    (Number(pl.totalCogs) || 0) +
+      (Number(pl.totalOperatingExpenses) || 0) +
+      (Number(totalOtherVal) || 0);
+
+  const plStatementAoa: unknown[][] = [
+    ["القسم / Section", "رقم الحساب / Code", "البيان / Account", amtCol],
+    ...(pl.revenueLines || []).map((l) => ["الإيرادات (Revenue)", l.code, l.nameAr, conv(l.balance)]),
+    ["الإجمالي", "", "إجمالي الإيرادات (Total Revenue)", conv(pl.totalRevenue)],
+    ...(pl.cogsLines || []).map((l) => ["تكلفة المبيعات (COGS)", l.code, l.nameAr, conv(l.balance)]),
+    ["الإجمالي", "", "تكلفة البضاعة المباعة (Total COGS)", conv(pl.totalCogs)],
+    ["النتيجة", "", "مجمل الربح (Gross Profit)", conv(pl.grossProfit)],
+    ...(pl.operatingExpenseLines || []).map((l) => [
+      "المصروفات التشغيلية (Operating Expenses)",
+      l.code,
+      l.nameAr,
+      conv(l.balance),
+    ]),
+    ["الإجمالي", "", "إجمالي المصروفات التشغيلية", conv(pl.totalOperatingExpenses)],
+    ...otherLines.map((l) => [
+      "المصروفات الإدارية والأخرى (Admin & Other)",
+      l.code,
+      l.nameAr,
+      conv(l.balance),
+    ]),
+    ["الإجمالي", "", "إجمالي المصروفات الإدارية والأخرى", conv(totalOtherVal)],
+    ["الإجمالي", "", "إجمالي التكاليف والمصروفات (Total Expenses)", conv(totalExpensesVal)],
+    ["صافي النتيجة", "", "صافي الربح / الخسارة (Net Profit)", conv(pl.netProfit)],
+  ];
+
+  const plSheet = XLSX.utils.aoa_to_sheet(plStatementAoa);
   plSheet["!views"] = [{ rightToLeft: true, state: "frozen", ySplit: 1 }];
+  for (let r = 1; r < plStatementAoa.length; r++) {
+    const cellRef = XLSX.utils.encode_cell({ r, c: 3 });
+    if (plSheet[cellRef] && typeof plSheet[cellRef].v === "number") {
+      plSheet[cellRef].z = "#,##0.##";
+    }
+  }
+
+  if (pl.projectBreakdown && pl.projectBreakdown.length > 0) {
+    const projHeaderStart = plStatementAoa.length + 1; // leaves 1 blank row
+    const projAoa: unknown[][] = [
+      [
+        "الرمز",
+        "المشروع",
+        `الموازنة التقديرية (${curCode})`,
+        `الإيرادات (${curCode})`,
+        `التكاليف الفعلية (${curCode})`,
+        `صافي الربح (${curCode})`,
+        `انحراف الموازنة (${curCode})`,
+      ],
+      ...pl.projectBreakdown.map((p) => [
+        p.code,
+        p.nameAr,
+        conv(p.budgetTotal),
+        conv(p.revenue),
+        conv(p.actualCost),
+        conv(p.netProfit),
+        conv(p.variance),
+      ]),
+    ];
+    const firstProjExcelRow = projHeaderStart + 2;
+    const lastProjExcelRow = projHeaderStart + 1 + pl.projectBreakdown.length;
+    projAoa.push([
+      "الإجمالي",
+      "إجمالي المشاريع",
+      {
+        t: "n",
+        f: `SUM(C${firstProjExcelRow}:C${lastProjExcelRow})`,
+        v: Math.round(pl.projectBreakdown.reduce((s, p) => s + conv(p.budgetTotal), 0) * 100) / 100,
+        z: "#,##0.##",
+      },
+      {
+        t: "n",
+        f: `SUM(D${firstProjExcelRow}:D${lastProjExcelRow})`,
+        v: Math.round(pl.projectBreakdown.reduce((s, p) => s + conv(p.revenue), 0) * 100) / 100,
+        z: "#,##0.##",
+      },
+      {
+        t: "n",
+        f: `SUM(E${firstProjExcelRow}:E${lastProjExcelRow})`,
+        v: Math.round(pl.projectBreakdown.reduce((s, p) => s + conv(p.actualCost), 0) * 100) / 100,
+        z: "#,##0.##",
+      },
+      {
+        t: "n",
+        f: `SUM(F${firstProjExcelRow}:F${lastProjExcelRow})`,
+        v: Math.round(pl.projectBreakdown.reduce((s, p) => s + conv(p.netProfit), 0) * 100) / 100,
+        z: "#,##0.##",
+      },
+      {
+        t: "n",
+        f: `SUM(G${firstProjExcelRow}:G${lastProjExcelRow})`,
+        v: Math.round(pl.projectBreakdown.reduce((s, p) => s + conv(p.variance), 0) * 100) / 100,
+        z: "#,##0.##",
+      },
+    ]);
+    XLSX.utils.sheet_add_aoa(plSheet, projAoa, { origin: { r: projHeaderStart, c: 0 } });
+  }
   XLSX.utils.book_append_sheet(wb, plSheet, "Profit & Loss");
 
   // 3. Balance Sheet
+  const bsBalCol = `الرصيد (${curCode})`;
+  const liabPlusEq =
+    data.balanceSheet.liabilitiesPlusEquity ??
+    (Number(data.balanceSheet.totalLiabilities) || 0) + (Number(data.balanceSheet.totalEquity) || 0);
   const bsRows = [
     ...data.balanceSheet.assetLines.map((a) => ({
       "القسم": "الأصول (Assets)",
       "رقم الحساب": a.code,
       "الحساب": a.nameAr,
-      "الرصيد (YER)": Number(a.balance),
+      [bsBalCol]: conv(a.balance),
     })),
+    {
+      "القسم": "إجمالي الأصول",
+      "رقم الحساب": "",
+      "الحساب": "إجمالي الأصول (Total Assets)",
+      [bsBalCol]: conv(data.balanceSheet.totalAssets),
+    },
     ...data.balanceSheet.liabilityLines.map((l) => ({
       "القسم": "الالتزامات (Liabilities)",
       "رقم الحساب": l.code,
       "الحساب": l.nameAr,
-      "الرصيد (YER)": Number(l.balance),
+      [bsBalCol]: conv(l.balance),
     })),
+    {
+      "القسم": "إجمالي الالتزامات",
+      "رقم الحساب": "",
+      "الحساب": "إجمالي الالتزامات (Total Liabilities)",
+      [bsBalCol]: conv(data.balanceSheet.totalLiabilities),
+    },
     ...data.balanceSheet.equityLines.map((eq) => ({
       "القسم": "حقوق الملكية (Equity)",
       "رقم الحساب": eq.code,
       "الحساب": eq.nameAr,
-      "الرصيد (YER)": Number(eq.balance),
+      [bsBalCol]: conv(eq.balance),
     })),
     {
       "القسم": "حقوق الملكية (Equity)",
       "رقم الحساب": "313101",
       "الحساب": "صافي ربح العام المالي الجاري",
-      "الرصيد (YER)": Number(data.balanceSheet.currentYearNetProfit),
+      [bsBalCol]: conv(data.balanceSheet.currentYearNetProfit),
+    },
+    {
+      "القسم": "إجمالي حقوق الملكية",
+      "رقم الحساب": "",
+      "الحساب": "إجمالي حقوق الملكية (Total Equity)",
+      [bsBalCol]: conv(data.balanceSheet.totalEquity),
+    },
+    {
+      "القسم": "الإجمالي العام",
+      "رقم الحساب": "",
+      "الحساب": "إجمالي الالتزامات وحقوق الملكية (Liabilities + Equity)",
+      [bsBalCol]: conv(liabPlusEq),
     },
   ];
-  const bsSheet = createRtlSheet(bsRows, ["الرصيد (YER)"]);
+  const bsSheet = createRtlSheet(bsRows, [bsBalCol]);
   bsSheet["!views"] = [{ rightToLeft: true, state: "frozen", ySplit: 1 }];
   XLSX.utils.book_append_sheet(wb, bsSheet, "Balance Sheet");
 
   // 4. Sub-Projects Cost Centers Breakdown
   if (data.incomeStatement.subProjectBreakdown && data.incomeStatement.subProjectBreakdown.length > 0) {
     const spRows = data.incomeStatement.subProjectBreakdown.map((sp) => {
-      const budget = Number(sp.budget) || 0;
-      const actual = Number(sp.actualCost) || 0;
-      const rev = Number(sp.revenue) || 0;
-      const profit = Number(sp.netProfit) || 0;
+      const budget = conv(Number(sp.budget) || 0);
+      const actual = conv(Number(sp.actualCost) || 0);
+      const rev = conv(Number(sp.revenue) || 0);
+      const profit = conv(Number(sp.netProfit) || 0);
       const margin = rev > 0 ? (profit / rev) * 100 : 0;
       return {
         "كود القطاع": sp.code,
         "اسم القطاع الفرعي": sp.nameAr,
         "المشروع الرئيسي": sp.projectNameAr || "—",
-        "الموازنة التقديرية (YER)": budget,
-        "الإيرادات (YER)": rev,
-        "التكاليف الفعلية (YER)": actual,
-        "صافي الربح (YER)": profit,
-        "المتبقي من الموازنة": Number(sp.variance),
+        [`الموازنة التقديرية (${curCode})`]: budget,
+        [`الإيرادات (${curCode})`]: rev,
+        [`التكاليف الفعلية (${curCode})`]: actual,
+        [`صافي الربح (${curCode})`]: profit,
+        "المتبقي من الموازنة": conv(Number(sp.variance)),
         "نسبة الاستهلاك": `${(Number(sp.utilizationPct) || 0).toFixed(1)}%`,
         "هامش الربح %": `${margin.toFixed(1)}%`,
       };
     });
     const spSheet = createRtlSheet(spRows, [
-      "الموازنة التقديرية (YER)",
-      "الإيرادات (YER)",
-      "التكاليف الفعلية (YER)",
-      "صافي الربح (YER)",
+      `الموازنة التقديرية (${curCode})`,
+      `الإيرادات (${curCode})`,
+      `التكاليف الفعلية (${curCode})`,
+      `صافي الربح (${curCode})`,
       "المتبقي من الموازنة",
     ]);
     spSheet["!views"] = [{ rightToLeft: true, state: "frozen", ySplit: 1 }];
@@ -566,7 +735,20 @@ export function exportFinancialStatementsToExcel(
     appendExportSignatureToWorksheet(ws, range.e.r + 1, fsSig);
   }
   appendExportSignatureSheet(wb, fsSig);
+  return wb;
+}
 
+export function exportFinancialStatementsToExcel(
+  data: FinancialExportPayload & {
+    tenantSlug?: string | null;
+    exportedBy?: ExportActorMeta | null;
+  }
+): void {
+  const wb = buildFinancialStatementsWorkbook(data);
+  const fsSig = resolveExportSignature({
+    actor: data.exportedBy ?? getActiveClientExportActor(),
+    tenantSlug: data.tenantSlug,
+  });
   const fsDateTag = new Date().toISOString().slice(0, 10);
   const fsSafeTenant = String(fsSig.tenantSlug || "default")
     .trim()

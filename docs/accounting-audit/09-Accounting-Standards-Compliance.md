@@ -1,81 +1,41 @@
-# 09 — Accounting Standards Compliance Audit (IAS & IFRS)
+# 09 — Accounting Standards & Compliance Audit (IAS & IFRS)
 
-> **Methodology Note (Section 4.O & Section 8):** Presence of an account name or screen does not prove compliance. Each standard below distinguishes **(a) Proven Technical Implementation in Code**, **(b) Gaps & Non-Compliance Defects**, and **(c) Entity-Nature / Specialized Accounting Evaluation**.
+**Audit Date:** 2026-12-06 | **Baseline:** Git `3210bc5` (`/var/www/trading-ye`)
 
----
-
-## Summary Compliance Matrix
-
-| Standard | Subject | Technical Status | Critical Gap / Blocker |
-|---|---|---|---|
-| **IAS 1** | Presentation of Financial Statements | `IMPLEMENTED BUT DEFECTIVE` | Balance Sheet period filter (`fromDate..toDate`), missing Cash Flow & Equity Statement, missing Notes & comparatives, no current/non-current subtotals. |
-| **IAS 2** | Inventories | `IMPLEMENTED BUT DEFECTIVE` | Standalone WAC math only; **zero Inventory-to-GL integration**, zero COGS on sales, FIFO non-functional, no NRV lower-of-cost assessment. |
-| **IAS 7** | Statement of Cash Flows | `MISSING` | Completely absent from code, APIs, and UI. |
-| **IAS 8** | Accounting Policies, Estimates & Errors | `IMPLEMENTED BUT DEFECTIVE` | `updateJournalEntry()` silently overwrites `POSTED` entries; hard deletes destroy records; no prospective/retrospective restatement support. |
-| **IAS 10** | Events After the Reporting Period | `PARTIALLY IMPLEMENTED` | `periodLockDate` & `FiscalYear` exist, **but `periodLockDate` is not checked inside `postJournalEntry()` or sub-ledger posting**. |
-| **IAS 12** | Income Taxes | `MISSING` | Zero corporate tax provision or deferred tax asset/liability engine. Requires entity jurisdiction review. |
-| **IAS 16** | Property, Plant & Equipment | `MISSING` | Zero fixed asset register, capitalization, depreciation schedules, derecognition, or revaluation beyond COA placeholder names. |
-| **IAS 19** | Employee Benefits | `PARTIALLY IMPLEMENTED` | Daily wage accrual & payout (`WorkerWageEntry`), **but** Treasury mismatch on cash payout + absence of salaried payroll, leave/EOSB accruals. |
-| **IAS 21** | Effects of Changes in FX Rates | `IMPLEMENTED BUT DEFECTIVE` | Functional base `YER` & rate tables exist, **but Realized FX is unwired**, **Unrealized FX double-posts on re-run**, no translation of foreign operations. |
-| **IAS 36** | Impairment of Assets | `MISSING` | Zero asset impairment / CGU recoverable-amount models or write-down journals. |
-| **IAS 37** | Provisions, Contingent Liabilities & Assets | `MISSING` | Zero provision recognition, unwinding, or contingent disclosure notes. |
-| **IFRS 9** | Financial Instruments (ECL / Impairment) | `MISSING` | Customer receivables carry zero Expected Credit Loss (ECL) allowance or write-off controls; `creditLimit` is unenforced. |
-| **IFRS 15** | Revenue from Contracts with Customers | `PARTIALLY IMPLEMENTED` | Basic point-in-time `SalesInvoice` GL recognition; lacks sales returns/credit notes, contract liabilities (customer advances), and COGS matching. |
-| **IFRS 16** | Leases | `MISSING` | Agricultural leases/acquisition contracts (`ProjectAcquisitionCycle`) post as immediate `VendorBill` AP obligations—no ROU asset or discounted lease liability. |
-| **IAS 41*** | Agriculture (Entity-Specific Evaluation) | `MISSING` / `SPECIALIZED` | UAS targets agricultural farms/harvests (`HarvestCycle`, `HarvestInventoryBatch`), yet measures harvests only in physical `bundles` with zero Fair-Value-Less-Costs-to-Sell or biological bearer-plant accounting. |
+This report evaluates the system against the 14 International Accounting Standards (IAS) and International Financial Reporting Standards (IFRS) listed in Section 4.O, distinguishing **commercial trading applicability** vs **specialized/policy evaluation**, and **proven software defects** vs **missing policy modules**.
 
 ---
 
-## Detailed Standard-by-Standard Assessment
+## 1. Standards Compliance Matrix
 
-### 1. IAS 1 — Presentation of Financial Statements (`IMPLEMENTED BUT DEFECTIVE`)
-- **Proven Implementation**: `generateFinancialReports()` produces Trial Balance, Income Statement, and Balance Sheet from `JournalEntryLine`s ([ledgerService.ts:L1879-2083](file:///e:/2026/uas-accounting-system/src/lib/accounting/ledgerService.ts#L1879-L2083)).
-- **Non-Compliance**:
-  - A complete set of financial statements under IAS 1.10 requires: Balance Sheet, Statement of Profit or Loss, Statement of Changes in Equity (**missing**), Statement of Cash Flows (**missing**), Notes (**missing**), and Comparative Information for the preceding period (**missing**).
-  - Balance Sheet mathematically violates IAS 1 point-in-time reporting by filtering lines using `fromDate..toDate` instead of cumulative balance `<= asOfDate`.
-  - No explicit Current vs Non-Current Asset/Liability subtotals (only individual COA lines listed).
+| Standard | Commercial Trading Applicability | Status | Severity | Proven Implementation & Evidence | Proven Compliance Gaps / Breaches |
+|---|---|---|---|---|---|
+| **IAS 1** — Presentation of Financial Statements | **Core Mandatory** (all trading entities) | `IMPLEMENTED BUT DEFECTIVE` | `CRITICAL` | Complete set structure exists: Balance Sheet, Income Statement, Cash Flow, Changes in Equity, and 7 Statutory Disclosures (`ledgerService.ts:3426-3685`, `statutoryReportsEngine.ts:26-276, 838-1033`). | **1.** Income Statement silently drops any `EXPENSE` account outside `51*/52*/53*` (`ledgerService.ts:3459-3475`).<br>**2.** Changes in Equity fails reconciliation (`isReconciled: false`) after fiscal year rollover & when `fromDate` omitted (`statutoryReportsEngine.ts:244-262`).<br>**3.** Unapplied customer/vendor deposits net against AR/AP rather than presenting separate Liabilities/Prepayments.<br>**4.** Note 1 (`L947-949`) checks BS instead of TB and hardcodes policy strings; comparative UI omits L&E (`FinancialReportsTab.tsx:1339-1399`); PDF BS omits `currentYearNetProfit`. |
+| **IAS 2** — Inventories | **Core Mandatory** (primary trading asset) | `IMPLEMENTED BUT DEFECTIVE` | `CRITICAL` | Perpetual inventory GL bridge (`inventoryGlBridge.ts`), FIFO/FEFO (`InventoryLot.expiresAt`) and Weighted Average (`multiUnitInventoryEngine.ts`), and shrinkage expense (`512301`). | **1. No NRV (Lower of Cost or Net Realizable Value)** testing, write-down, or reversal mechanism anywhere.<br>**2. Seven stock paths skip GL posting** (`inventory/items`, `catalogImportEngine`, `commercial/ops`, `ops/inventory/control`, `inventory/movements postGl:false`, `HarvestInventoryBatch`, Core 2 replacement dispatches).<br>**3. Core 2 ignores FIFO** (`core2OpsService.ts:2380` forces WAC even when `costingMethod="FIFO"`).<br>**4. Negative-stock WAC bug** (`multiUnitInventoryEngine.ts:85`: `Math.max(0, prevQtyBase)`) fabricates stock.<br>**5. Foreign GRNs** drop FX conversion (`pos/route.ts:231`, `core2OpsService.ts:1374`) & **no Landed Cost capitalization** (freight/customs allocation). |
+| **IAS 7** — Statement of Cash Flows | **Core Mandatory** | `IMPLEMENTED BUT DEFECTIVE` | `CRITICAL` | Both Indirect and Direct Cash Flow methods implemented (`statutoryReportsEngine.ts:26-216`). | **1.** Post-rollover `financingCashFlow` (`L134-140`) double-counts prior-year net profit rolled into `312101`.<br>**2.** Prefix whitelist (`111..22`) drops `115*/13*/23*` BS movements.<br>**3.** Direct method (`L162-180`) uses heuristic `sourceType` guessing and skips `TREASURY_TRANSFER` lines (losing bank transfer fees). |
+| **IAS 8** — Accounting Policies, Changes in Estimates & Errors | **Core Mandatory** | `PARTIALLY IMPLEMENTED` | `HIGH` | `SystemSettings` tracks `costingMethod`; `AuditLog` / `ImmutableAuditLog` log changes. | **1.** No formal **Prior Period Error Restatement** workflow or comparative restatement disclosure.<br>**2.** Multiple **period-lock bypasses** (`entryType: "OPENING"`, `approvalEngine`, `audit/adjustments`) threaten period cutoff.<br>**3.** `reopen` / `periodLockDate` rollback allowed even across closed fiscal years (`settings/route.ts:71-76`, `periods/route.ts:72-79`). |
+| **IAS 10** — Events After the Reporting Period | **Core Mandatory** (cutoff & disclosures) | `MISSING` | `LOW` | Manual journal posting with date validation exists; Note disclosures exist. | No workflow or disclosure tagging distinguishing **adjusting** vs **non-adjusting** post-balance-sheet events between year-end and statement authorization date. |
+| **IAS 12** — Income Taxes | **Specialized / Jurisdictional Policy** *(Mandatory for corporate profit tax; N/A for Zakat-only or non-taxable sole proprietors — requires CA evaluation)* | `MISSING` | `LOW` | Only transactional VAT/WHT exists (`taxEngine.ts`). | Zero corporate income tax expense accrual, taxable vs accounting profit temporary differences, or Deferred Tax Asset / Liability (DTA/DTL) schedules. |
+| **IAS 16** — Property, Plant and Equipment | **Core Mandatory** (when entity holds warehouses/fleet/equipment) | `IMPLEMENTED BUT DEFECTIVE` | `HIGH` | `FixedAsset` & `FixedAssetDepreciation` (`fixedAssetEngine.ts:114-620`) cover acquisition, Straight-Line & 200% DDB depreciation, and disposal gain/loss. | **1.** No **pro-rata** depreciation when acquired/disposed mid-month (`L363-369`).<br>**2.** No **Revaluation Model**, **Component Accounting** (useful life per major component), or **Asset Transfers**.<br>**3.** `VENDOR_AP` acquisition skips `VendorBill` (breaks AP rec); `DISPOSAL` credit proceeds skip `SalesInvoice` (breaks AR rec); foreign treasuries hardcoded YER.<br>**4.** Note 5 ignores `toDate` and hardcodes `"Straight-Line Monthly"`. |
+| **IAS 19** — Employee Benefits | **Specialized Evaluation** *(Daily casual labor needs only accrual/payout; salaried staff under Yemeni Labor Law require leave & end-of-service indemnity)* | `MISSING` | `MEDIUM` | Only daily `WorkerWageEntry` accrual (`DR 511101 / CR 2121xx`) & payout (`workers/route.ts`). | Zero employee master, salaried payroll, paid-leave accrual, or End-of-Service Benefit (EOSB / gratuity) defined-benefit/post-employment liability accounting. |
+| **IAS 21** — Effects of Changes in Foreign Exchange Rates | **Core Mandatory** (multi-currency `YER`/`SAR`/`USD` trading) | `IMPLEMENTED BUT DEFECTIVE` | `CRITICAL` | `Currency`, `ExchangeRate`, `CurrencyRate`, `multiCurrencyEngine.ts`, realized FX (`ledgerService.ts:1675,2474`), and `/api/accounting/fx-revaluation`. | **1.** Historical spot rates ignored (`getExchangeRateToYER` ignores date & `ExchangeRate` table); **silent fallback `rate=1`** (`ledgerService.ts:269`, `fx-revaluation/route.ts:94`).<br>**2.** **Severe IAS 21 breach:** `collectOpenFxPositions` (`fx-revaluation/route.ts:66-67`) revalues **non-monetary** items (Inventory, Fixed Assets, Prepayments, Unearned Revenue) at closing rate!<br>**3.** Realized FX skipped on `allocations[]` and miscalculated on partial allocations.<br>**4.** Revaluation omits `asOfDate` filter, lacks next-period auto-reversal, and trusts client `positions`; **Currency Translation (CTA)** for foreign operations is absent. |
+| **IAS 36** — Impairment of Assets | **Core / Policy Evaluation** (needed if PPE or Goodwill impaired) | `MISSING` | `MEDIUM` | None (`FixedAsset` carries only cost & accumulated depreciation). | No recoverable amount (VIU vs FVLCD) testing, impairment loss posting, or impairment reversal tracking. |
+| **IAS 37** — Provisions, Contingent Liabilities & Contingent Assets | **Specialized / Policy Evaluation** (needed for warranties, legal claims, onerous contracts) | `MISSING` | `LOW` | None. | No provision recognition, discounting/unwinding, or contingent liability disclosure register. |
+| **IFRS 9** — Financial Instruments | **Core Mandatory** (Trade Receivables Expected Credit Loss — Simplified Approach) | `IMPLEMENTED BUT DEFECTIVE` | `HIGH` | Trade AR (`Customer`, `SalesInvoice`) & AP (`Vendor`, `VendorBill`) carried at transaction cost; AR Aging (`statutoryReportsEngine.ts:281-506`) exists. | **1. Zero Expected Credit Loss (ECL) / Bad Debt Allowance (`1122xx`)** or aging-matrix impairment workflow.<br>**2. Zero Bad Debt Write-Off / Recovery** workflow.<br>**3.** No amortized-cost / effective-interest-rate calculation for long-term notes/installments. |
+| **IFRS 15** — Revenue from Contracts with Customers | **Core Mandatory** (Commercial point-in-time + SaaS subscriptions) | `PARTIALLY IMPLEMENTED` | `HIGH` | Point-in-time goods revenue recognized on invoice/handover (`ledgerService.ts:1872+`, `portalService.ts:3349`). | **1. SaaS Platform Billing (`subscriptionService.ts`)** records monthly/annual payments in `orders.json` with **zero GL and zero IFRS 15 Contract Liability (Deferred Revenue)** amortization over the subscription term.<br>**2.** Unapplied customer advances credit AR (`1121xx`) instead of Contract Liability (`213101`).<br>**3.** `SalesInvoice` `CREDIT_NOTE` omits COGS restock/return accounting unless routed via Core 2 RMA. |
+| **IFRS 16** — Leases | **Specialized Evaluation** *(Required if entity holds material warehouse/fleet operating leases >12 months)* | `MISSING` | `LOW` | `ProjectAcquisitionCycle` records short-term owner lease contract totals as `VendorBill` (`512101`/`121101`). | Zero Right-of-Use (ROU) Asset, Lease Liability present-value schedule, interest unwinding, or ROU depreciation. |
 
-### 2. IAS 2 — Inventories (`IMPLEMENTED BUT DEFECTIVE`)
-- **Proven Implementation**: `multiUnitInventoryEngine.ts` computes Weighted Average Cost (`computeWeightedAverageCost`), enforces `convertToBaseQty`, and checks negative-stock policy; `InventoryTab` tracks agricultural `HarvestInventoryBatch` bundles/shrinkage.
-- **Non-Compliance**:
-  - Zero synchronization between physical warehouse inventory (`StockBalance`, `StockMovement`) and GL Inventory Asset (`113xxx`) or COGS (`51xxxx`).
-  - Sales do not recognize Cost of Goods Sold simultaneously with Revenue (violating matching & IAS 2.34).
-  - Configured `costingMethod: "FIFO"` is unimplemented in runtime code.
-  - Zero Net Realizable Value (NRV) lower-of-cost write-down support (IAS 2.9, IAS 2.34) or agricultural inventory cost absorption from direct farm expenses/wages.
+---
 
-### 3. IAS 7 — Statement of Cash Flows (`MISSING`)
-- **Finding**: No Direct or Indirect Cash Flow Statement exists in backend or frontend. Existing `TreasuryTransaction` and `JournalEntry` rows are not classified into Operating, Investing, and Financing activities.
+## 2. Key Distinction: Software Defects vs. Chartered-Accountant Policy Decisions
 
-### 4. IAS 8 — Accounting Policies, Changes in Accounting Estimates and Errors (`IMPLEMENTED BUT DEFECTIVE`)
-- **Finding**: IAS 8 mandates transparent correction/disclosure of prior-period errors and controlled changes in accounting policies. UAS permits silent in-place line replacement on `POSTED` entries via `updateJournalEntry()` (`ledgerService.ts:L2780`) with no line-level diff log, plus physical `DELETE` endpoints for bills, payments, sales, expenses, workers, and installments.
-
-### 5. IAS 10 — Events After the Reporting Period (`PARTIALLY IMPLEMENTED`)
-- **Finding**: Year-end close enforces `FiscalYear.status === "CLOSED"` inside `postJournalEntry()`, **but** `periodLockDate` is omitted from `postJournalEntry()`, `updateJournalEntry()`, and operational vouchers, and closed-year `YEAR_END_CLOSING` entries corrupt historical Income Statement reporting.
-
-### 6. IAS 12 — Income Taxes (`MISSING` — Entity Evaluation Needed)
-- **Finding**: Zero income tax expense, current tax payable accrual, tax loss carryforward, or deferred tax temporary difference tracking exists. Applicability depends on legal jurisdiction and tax status of the agricultural/commercial entity.
-
-### 7. IAS 16 — Property, Plant & Equipment (`MISSING`)
-- **Finding**: Even though `coaCatalog.ts` lists fixed asset nodes (`121xxx`), zero Fixed Asset Registry, capitalization threshold/pipeline, useful life, depreciation engine (Straight-Line / Declining Balance), or disposal gain/loss posting exists. Requires specialized engineering and accounting evaluation if farms own wells, solar pumps, greenhouses, machinery, or vehicles.
-
-### 8. IAS 19 — Employee Benefits (`PARTIALLY IMPLEMENTED`)
-- **Proven Implementation**: `Worker` + `WorkerWageEntry` posts daily wage accrual (`DR Direct Labor 511101 / CR Worker Payable 212190xxx`) and cash payout (`DR Worker / CR 111101`).
-- **Gaps**: Cash payout fails to update `TreasuryAccount`; `DELETE /api/workers/[id]` orphans the `WORKER_PAYOUT` JE when deleting an entry with `creditAmount > 0`; zero support for monthly salaried payroll, compensated absences/annual leave accruals, or End-of-Service Benefits (EOSB).
-
-### 9. IAS 21 — Effects of Changes in Foreign Exchange Rates (`IMPLEMENTED BUT DEFECTIVE`)
-- **Proven Implementation**: Dual base/foreign columns on `JournalEntryLine`, rate history (`ExchangeRate`), helper functions for realized/unrealized FX (`multiCurrencyEngine.ts`).
-- **Non-Compliance**:
-  - **IAS 21.28 (Settlement Differences)**: `computeRealizedFxGainLoss()` is never wired into `postVendorPayment()` or `postCustomerReceipt()`, omitting mandatory P&L recognition of FX differences on settlement.
-  - **IAS 21.23 (Period-End Re-measurement)**: `POST /api/accounting/fx-revaluation` posts adjustment lines as `currencyCode: "YER"` while querying `currencyCode: { not: "YER" }`—double-posting identical gains/losses if run twice instead of evaluating cumulative base vs closing spot rate (`L17-77, 194-196`).
-  - Functional currency hardcoded as `"YER"` with no multi-currency subsidiary translation (IAS 21.39).
-
-### 10. IAS 36 (Impairment), IAS 37 (Provisions) & IFRS 9 (ECL) (`MISSING`)
-- **Finding**: Zero receivable Expected Credit Loss (`ECL`) lifetime staging or bad-debt allowance (IFRS 9.5.5); zero asset impairment tests (IAS 36); zero litigation/warranty/onerous-contract provisions (IAS 37).
-
-### 11. IFRS 15 — Revenue from Contracts with Customers (`PARTIALLY IMPLEMENTED`)
-- **Proven Implementation**: Records point-in-time invoice receivable (`DR AR / CR Revenue`).
-- **Gaps**: No customer advance contract liabilities (IFRS 15.106), no sales returns/credit notes / refund liabilities (IFRS 15.55), and `POST /api/sales` hardcodes `"YER"` while omitting COGS recognition.
-
-### 12. IFRS 16 — Leases & Specialized Agricultural Evaluation (`IAS 41`)
-- **IFRS 16 (`MISSING`)**: `ProjectAcquisitionCycle` manages seasonal farm/plot acquisition contracts by generating direct `VendorBill` liabilities (`generateAcquisitionBill`), without evaluating whether multi-year land/greenhouse/equipment leases meet IFRS 16 Right-of-Use Asset + Discounted Lease Liability capitalization criteria (short-term <12-month leases may qualify for exemption under IFRS 16.5, requiring specialized accounting review per contract).
-- **IAS 41 — Agriculture (`SPECIALIZED EVALUATION REQUIRED`)**: UAS's primary vertical models agricultural projects, sprays/harvests (`HarvestCycle`), and harvest stock (`HarvestInventoryBatch`). Currently harvest batches record **physical bundle counts only (`unitCost = 0`)** without fair value less costs to sell valuation or biological asset cost capitalization. Whether IAS 41 fair value or IAS 2/cost model applies depends on materiality, market observability, and whether assets are consumable crops vs bearer plants (IAS 16).
+1. **Proven Software Breaches (Must Be Fixed Regardless of Entity Size):**
+   - **IAS 1:** Income Statement dropping `54+` expenses; Equity Statement failing post-rollover reconciliation.
+   - **IAS 2:** Unposted stock movements, Core 2 ignoring FIFO, broken negative-stock WAC, and foreign GRNs un-converted to YER.
+   - **IAS 7:** Post-rollover Financing Cash Flow double-counting prior-year net profit.
+   - **IAS 21:** Revaluing non-monetary assets (`Inventory`/`FixedAssets`), silent `rate = 1`, ignored historical rates, and corrupted multi-allocation realized FX.
+   - **IFRS 9 / 15:** Absent AR Bad Debt/ECL allowance and unrecorded SaaS Deferred Revenue.
+2. **Items Requiring Specialized Chartered-Accountant Evaluation:**
+   - **IAS 12 (Income Tax vs Zakat):** Depends on legal corporate structure and Yemeni tax jurisdiction.
+   - **IAS 19 (EOSB/Indemnity):** Required only if full-time salaried employees are added beyond daily casual labor.
+   - **IFRS 16 (Leases) & IAS 36/37:** Materiality depends on multi-year warehouse/fleet leases, legal claims, or warranty obligations.

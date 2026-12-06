@@ -1,3 +1,4 @@
+import "./_guardProdDb";
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -27,25 +28,7 @@ function ensureDatabaseEnvForSchema(): void {
   const schemaText = fs.existsSync(schemaPath) ? fs.readFileSync(schemaPath, "utf8") : "";
   const isPostgresSchema = /provider\s*=\s*"postgresql"/.test(schemaText);
 
-  if (isPostgresSchema) {
-    const envProdPath = path.join(REPO_ROOT, ".env.production");
-    if (fs.existsSync(envProdPath)) {
-      for (const rawLine of fs.readFileSync(envProdPath, "utf8").split(/\r?\n/)) {
-        const line = rawLine.trim();
-        if (!line || line.startsWith("#")) continue;
-        const eq = line.indexOf("=");
-        if (eq <= 0) continue;
-        const key = line.slice(0, eq).trim();
-        let val = line.slice(eq + 1).trim();
-        if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-          val = val.slice(1, -1);
-        }
-        if (key && process.env[key] === undefined) {
-          process.env[key] = val;
-        }
-      }
-    }
-  } else {
+  if (!isPostgresSchema) {
     process.env.DATABASE_URL = `file:${path.join(REPO_ROOT, "prisma", "dev.db")}`;
   }
 }

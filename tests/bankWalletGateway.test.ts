@@ -184,12 +184,12 @@ describe("Phase 1 — Bank & E-Wallet Gateway Engine Invariants", () => {
     assert.equal(res1.dispatch.status, "EXECUTED");
 
     // Verify GL Double-Entry balance
-    const journalEntry: any = await prisma.journalEntry.findUniqueOrThrow({
+    const journalEntry = await prisma.journalEntry.findUniqueOrThrow({
       where: { id: res1.journalEntryId || undefined },
       include: { lines: true },
     });
-    const totalDebit = journalEntry.lines.reduce((s: number, l: any) => s + Number(l.debit), 0);
-    const totalCredit = journalEntry.lines.reduce((s: number, l: any) => s + Number(l.credit), 0);
+    const totalDebit = journalEntry.lines.reduce((s: number, l) => s + Number(l.debit), 0);
+    const totalCredit = journalEntry.lines.reduce((s: number, l) => s + Number(l.credit), 0);
     assert.equal(totalDebit, totalCredit, "GL entry must be perfectly balanced");
     assert.equal(totalDebit, totalDeductExpected);
 
@@ -431,7 +431,7 @@ describe("Phase 1 — Bank & E-Wallet Gateway Engine Invariants", () => {
         status: "ACTIVE",
         gatewayProvider: "JAWALI_API",
         isSandbox: true,
-      } as any,
+      } as unknown as NonNullable<typeof state.treasuryAccounts>[number],
     ];
     saveOfflineAndroidState(state, memStorage);
 

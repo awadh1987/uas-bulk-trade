@@ -138,10 +138,20 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     }
 
     const activeTenant = getActiveTenantId();
+    // Authorize BEFORE parsing uploads, JSON envelopes, or touching disk snapshots!
+    const preAuth = await authorizeApiAction({}, req, {
+      moduleId: "system",
+      action: "delete",
+    });
+    if (!preAuth.ok) return preAuth.response;
+    const actor = preAuth.actor;
+    if (actor.userRole !== "SUPER_ADMIN") {
+      return forbiddenError("⛔ استعادة النسخ الاحتياطية محصورة بمدير النظام العام (SUPER_ADMIN)");
+    }
+
     const contentType = req.headers.get("content-type") || "";
     const isFormData = contentType.includes("multipart/form-data");
 
-    let actorInput: Record<string, unknown> = {};
     let parsedPayload: ParsedRestorePayload = {
       sqliteBuffer: null,
       pgDumpBuffer: null,
@@ -182,7 +192,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       }
     } else {
       const body = (await req.json()) as Record<string, unknown>;
-      actorInput = body;
 
       if (body.localSnapshotName) {
         const snapshotName = String(body.localSnapshotName).trim();
@@ -227,16 +236,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       } else {
         return jsonError("يرجى إرسال ملف النسخة الاحتياطية أو تحديد اسم النسخة المحلية", 400);
       }
-    }
-
-    const auth = await authorizeApiAction(actorInput, req, {
-      moduleId: "system",
-      action: "delete",
-    });
-    if (!auth.ok) return auth.response;
-    const actor = auth.actor;
-    if (actor.userRole !== "SUPER_ADMIN") {
-      return forbiddenError("⛔ استعادة النسخ الاحتياطية محصورة بمدير النظام العام (SUPER_ADMIN)");
     }
 
     if (parsedPayload.pgDumpBuffer) {

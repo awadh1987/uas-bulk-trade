@@ -116,12 +116,14 @@ describe("Phases 11–14 — Published Catalog Board, Bulk Import, Return-to-Cli
   let publishedBoardView: ClientCatalogBoardItemView | null = null;
 
   before(async () => {
-    const tmpBase = path.join(process.cwd(), "data", `test_p11_base_${TEST_TAG}.db`);
-    process.env.DATABASE_URL = `file:${tmpBase}`;
+    if (!process.env.DATABASE_URL) {
+      const tmpBase = path.join(process.cwd(), "data", `test_p11_base_${TEST_TAG}.db`);
+      process.env.DATABASE_URL = `file:${tmpBase}`;
+    }
 
     for (const slug of [TENANT_A, TENANT_B]) {
       const dbFile = resolveTenantDbFilePath(slug);
-      if (fs.existsSync(dbFile)) fs.unlinkSync(dbFile);
+      if (dbFile && fs.existsSync(dbFile)) fs.unlinkSync(dbFile);
       ensureTenantRegistered(slug, `Workspace ${slug}`, { slug });
       seedTenantLicense(slug);
 
@@ -181,12 +183,11 @@ describe("Phases 11–14 — Published Catalog Board, Bulk Import, Return-to-Cli
 
         if (slug === TENANT_A) {
           projectIdA = prj.id;
-          treasuryIdA = trs.id;
+          treasuryIdA = trs.treasury.id;
           staffAdminToken = issueSessionToken({
             userId: admin.id,
-            role: admin.role,
+            userRole: admin.role,
             tenantId: TENANT_A,
-            sessionVersion: 1,
           });
         }
       });
@@ -665,7 +666,7 @@ describe("Phases 11–14 — Published Catalog Board, Bulk Import, Return-to-Cli
 
     // 7. New tenant parity: newly registered tenant gets portal tables & form defaults automatically
     const dbFileNew = resolveTenantDbFilePath(TENANT_NEW);
-    if (fs.existsSync(dbFileNew)) fs.unlinkSync(dbFileNew);
+    if (dbFileNew && fs.existsSync(dbFileNew)) fs.unlinkSync(dbFileNew);
     ensureTenantRegistered(TENANT_NEW, `New Tenant ${TENANT_NEW}`, { slug: TENANT_NEW });
     seedTenantLicense(TENANT_NEW);
 

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
+import { authorizeApiAction } from "@/lib/apiHelpers";
 import { getActiveTenantId } from "@/lib/tenant/tenantContext";
 import { UAS_SUPPORT_CHAPTERS } from "@/lib/uasSupportKnowledge";
 import {
@@ -16,6 +17,12 @@ export const dynamic = "force-dynamic";
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeApiAction({}, req, {
+      moduleId: "dashboard",
+      action: "view",
+    });
+    if (!auth.ok) return auth.response;
+
     const liveDiagnostics = await collectServerSupportDiagnostics();
     const q = (req.nextUrl?.searchParams.get("q") || "").trim();
     const langParam = req.nextUrl?.searchParams.get("lang");
@@ -51,6 +58,12 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
   try {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const auth = await authorizeApiAction(body, req, {
+      moduleId: "dashboard",
+      action: "view",
+    });
+    if (!auth.ok) return auth.response;
+
     const query = String(body.query ?? body.message ?? body.prompt ?? "").trim();
     const lang = body.lang === "en" || body.lang === "ar" ? body.lang : undefined;
     const clientDiag =

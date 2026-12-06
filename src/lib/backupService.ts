@@ -132,6 +132,32 @@ export const FULL_SCHEMA_TABLE_ORDER = [
   "whatsAppOutboxMessage",
   "fixedAsset",
   "fixedAssetDepreciation",
+  // 5b. Wave 4 Commercial Controls, Planning & Phase 5 Enterprise Extensions
+  "bankReconciliationStatement",
+  "bankReconciliationLine",
+  "postDatedCheque",
+  "pettyCashFund",
+  "pettyCashVoucher",
+  "badDebtProvisionRun",
+  "badDebtWriteOff",
+  "landedCostAllocation",
+  "landedCostAllocationLine",
+  "inventoryNrvValuation",
+  "budgetHeader",
+  "budgetLine",
+  "recurringJournalSchedule",
+  "saasSubscriptionRevenueSchedule",
+  "saasRevenueRecognitionLog",
+  "consolidationGroup",
+  "consolidationEntity",
+  "intercompanyEliminationRule",
+  "consolidationRun",
+  "posShift",
+  "posShiftTransaction",
+  "hrEmployee",
+  "payrollRun",
+  "payrollSlip",
+  "eosbAccrualEntry",
   // 6. Audit Logs & Sync/Notification/Device Governance
   "auditLog",
   "immutableAuditLog",
@@ -820,7 +846,7 @@ export async function createPostgresPgDumpSnapshot(params?: {
     params?.licenseId
   );
 
-  const tmpDumpPath = path.join(/*turbopackIgnore: true*/ 
+  const tmpDumpPath = path.join(/*turbopackIgnore: true*/
     os.tmpdir(),
     `uas-pgdump-${tenantSlug}-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.dump`
   );
@@ -985,7 +1011,7 @@ export function validateAndInspectCandidateDb(
     };
   }
 
-  const tempCandidatePath = path.join(/*turbopackIgnore: true*/ 
+  const tempCandidatePath = path.join(/*turbopackIgnore: true*/
     os.tmpdir(),
     `candidate-check-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.db`
   );
@@ -1543,7 +1569,7 @@ export async function restorePostgresFromPgDumpBuffer(
   });
   await saveBackupEnvelopeToTenantDir(preRestoreFilename, preSnap.envelope, activeTenant);
 
-  const tmpDumpPath = path.join(/*turbopackIgnore: true*/ 
+  const tmpDumpPath = path.join(/*turbopackIgnore: true*/
     os.tmpdir(),
     `uas-restore-tmp-${activeSlug}-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.dump`
   );
@@ -1733,9 +1759,10 @@ export async function restoreFullSchemaJsonBackup(
       await prisma.$executeRawUnsafe("PRAGMA foreign_keys = OFF;");
     } catch { }
     try {
-      // 1. Delete rows in REVERSE topological order (children first)
+      // 1. Delete rows in REVERSE topological order (children first) — preserve append-only immutableAuditLog!
       const reversedOrder = [...FULL_SCHEMA_TABLE_ORDER].reverse();
       for (const tableKey of reversedOrder) {
+        if (tableKey === "immutableAuditLog") continue;
         const delegate = (prisma as unknown as Record<string, { deleteMany?: () => Promise<unknown> }>)[tableKey];
         if (delegate && typeof delegate.deleteMany === "function") {
           try {
@@ -1782,6 +1809,7 @@ export async function restoreFullSchemaJsonBackup(
       async (tx) => {
         const reversedOrder = [...FULL_SCHEMA_TABLE_ORDER].reverse();
         for (const tableKey of reversedOrder) {
+          if (tableKey === "immutableAuditLog") continue;
           const delegate = (tx as unknown as Record<string, { deleteMany?: () => Promise<unknown> }>)[tableKey];
           if (delegate && typeof delegate.deleteMany === "function") {
             await delegate.deleteMany();
@@ -1799,7 +1827,11 @@ export async function restoreFullSchemaJsonBackup(
               restoredTables.push(tableKey);
             } else if (typeof delegate.create === "function") {
               for (const r of rows) {
-                await delegate.create({ data: r });
+                if (tableKey === "immutableAuditLog") {
+                  await delegate.create({ data: r }).catch(() => { });
+                } else {
+                  await delegate.create({ data: r });
+                }
               }
               restoredTables.push(tableKey);
             }
@@ -1971,7 +2003,7 @@ export function extractFullSchemaFromSqliteBuffer(
     throw new Error(inspection.error || "Invalid SQLite backup file");
   }
 
-  const tempPath = path.join(/*turbopackIgnore: true*/ 
+  const tempPath = path.join(/*turbopackIgnore: true*/
     os.tmpdir(),
     `uas-xengine-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.db`
   );

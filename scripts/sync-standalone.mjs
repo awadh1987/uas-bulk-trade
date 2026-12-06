@@ -41,6 +41,7 @@ if (fs.existsSync(schemaSrc)) {
   fs.copyFileSync(schemaSrc, path.join(standaloneDir, "prisma", "schema.prisma"));
 }
 copyDirClean(path.join(rootDir, "prisma", "migrations"), path.join(standaloneDir, "prisma", "migrations"));
+copyDirClean(path.join(rootDir, "node_modules", ".prisma"), path.join(standaloneDir, "node_modules", ".prisma"));
 
 // Verify all binaries and manifest in public/downloads/ were preserved cleanly in standalone
 const pubDownloads = path.join(rootDir, "public", "downloads");

@@ -121,7 +121,14 @@ describe("Phase 21 & 22 — Unlimited Scale (1,000+ Tenants × 1,000+ Clients) &
   }
 
   before(async () => {
-    process.env.DATABASE_URL = `file:${tmpDbPath}`;
+    if (!process.env.DATABASE_URL) {
+      process.env.DATABASE_URL = `file:${tmpDbPath}`;
+    }
+    if (!process.env.UAS_DATA_DIR || path.resolve(process.env.UAS_DATA_DIR).startsWith(process.cwd())) {
+      const ephemData = path.join(tmpDir, "data");
+      fs.mkdirSync(ephemData, { recursive: true });
+      process.env.UAS_DATA_DIR = ephemData;
+    }
     process.env.UAS_TENANT_DB_MODE = "shared";
 
     ({ defaultPrisma } = await import("../src/lib/prisma"));
@@ -158,6 +165,18 @@ describe("Phase 21 & 22 — Unlimited Scale (1,000+ Tenants × 1,000+ Clients) &
     await ensureSqliteDatabaseReady();
     await ensure6GenerationCoaHierarchy(defaultPrisma);
 
+    const activePgDb = (() => {
+      try {
+        const u = new URL(process.env.DATABASE_URL || "");
+        if (u.protocol === "postgresql:" || u.protocol === "postgres:") {
+          return u.pathname.replace(/^\/+/, "") || "ephem_ty_test_local";
+        }
+      } catch {}
+      return null;
+    })();
+    const isoMode = activePgDb ? "DEDICATED_DB" : "POOLED_RLS";
+    const schemaOrDbName = activePgDb || "uas_qat_prod";
+
     // Register two active test tenants in central registry table & invalidate cache
     for (const [slug, nameAr] of [
       [TEST_SLUG_A, "مؤسسة ألفا التجارية"],
@@ -165,7 +184,7 @@ describe("Phase 21 & 22 — Unlimited Scale (1,000+ Tenants × 1,000+ Clients) &
     ] as const) {
       await defaultPrisma.tenantRegistry.upsert({
         where: { slug },
-        update: { status: "ACTIVE", nameAr, isolationMode: "POOLED_RLS" },
+        update: { status: "ACTIVE", nameAr, isolationMode: isoMode, schemaOrDb: schemaOrDbName, postgresDb: schemaOrDbName },
         create: {
           slug,
           tenantId: slug.replace(/-/g, "_"),
@@ -173,9 +192,9 @@ describe("Phase 21 & 22 — Unlimited Scale (1,000+ Tenants × 1,000+ Clients) &
           nameEn: slug,
           companyName: nameAr,
           status: "ACTIVE",
-          isolationMode: "POOLED_RLS",
-          schemaOrDb: "uas_qat_prod",
-          postgresDb: "uas_qat_prod",
+          isolationMode: isoMode,
+          schemaOrDb: schemaOrDbName,
+          postgresDb: schemaOrDbName,
           tenantUrl: `https://${slug}.qat.world`,
         },
       });
@@ -260,9 +279,9 @@ describe("Phase 21 & 22 — Unlimited Scale (1,000+ Tenants × 1,000+ Clients) &
       nameEn: `Scale Tenant ${idx}`,
       companyName: `Scale Tenant ${idx}`,
       status: "ACTIVE",
-      isolationMode: "POOLED_RLS",
-      schemaOrDb: "uas_qat_prod",
-      postgresDb: "uas_qat_prod",
+      isolationMode: "SCHEMA",
+      schemaOrDb: "ephem_scale_test",
+      postgresDb: null,
       tenantUrl: `https://scale-tenant-${String(idx).padStart(4, "0")}.qat.world`,
     }));
 

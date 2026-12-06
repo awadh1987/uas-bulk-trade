@@ -1,11 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import {
+  applyVendorAdvanceToBills,
+  getControlAccountsTx,
+  getExchangeRateToYER,
   postJournalEntry,
   postVendorPayment,
   recordAuditDiffTx,
-  reverseJournalEntry,
+  syncTreasuryBalancesFromGlTx,
 } from "@/lib/accounting/ledgerService";
+import {
+  applyPaymentAllocationsAndBuildLinesTx,
+  parseAllocationsJson,
+  revertPaymentAllocationsTx,
+  voidOrReverseSubledgerJeTx,
+  type BillAllocationEntry,
+} from "@/lib/accounting/subledgerReversalHelpers";
 import {
   authorizeApiAction,
   isCommercialPeriodLockError,
@@ -13,7 +23,7 @@ import {
   periodLockedError,
 } from "@/lib/apiHelpers";
 import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
-import { dAdd, dDiv, dMul, dSub, round4Decimal } from "@/lib/decimalMath";
+import { dAdd, dMul, round4Decimal } from "@/lib/decimalMath";
 import { withIdempotency } from "@/lib/idempotencyGuard";
 import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 
@@ -91,6 +101,27 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       if (!auth.ok) return auth.response;
       const actor = auth.actor;
 
+      const action = String(body.action || "").trim().toUpperCase();
+      if (action === "APPLY_ADVANCE") {
+        const paymentVoucherId = String(body.paymentVoucherId || body.id || "").trim();
+        const allocations = Array.isArray(body.allocations)
+          ? (body.allocations as Array<Record<string, unknown>>)
+              .filter((a) => a.billId && Number(a.amount) > 0)
+              .map((a) => ({ billId: String(a.billId).trim(), amount: Number(a.amount) }))
+          : [];
+        if (!paymentVoucherId || allocations.length === 0) {
+          return jsonError("يرجى تحديد سند الصرف وفواتير المشتريات", 400);
+        }
+        const appliedRes = await applyVendorAdvanceToBills({
+          paymentVoucherId,
+          allocations,
+          date: body.date ? String(body.date) : new Date(),
+          notes: body.notes ? String(body.notes) : undefined,
+          createdById: actor.userId ?? undefined,
+        });
+        return NextResponse.json(appliedRes, { status: 200 });
+      }
+
       const vendorId = String(body.vendorId || "").trim();
       const billId = body.billId ? String(body.billId).trim() : null;
       const projectId = body.projectId ? String(body.projectId).trim() : null;
@@ -163,6 +194,9 @@ async function handlePaymentUpdate(req: NextRequest) {
     if (existing.documentStatus === "VOIDED") {
       return jsonError("لا يمكن تعديل سند صرف ملغى", 400);
     }
+    if (existing.documentStatus === "PENDING_APPROVAL" || existing.documentStatus === "REJECTED") {
+      return jsonError("لا يمكن تعديل سند صرف قيد الاعتماد أو مرفوض", 400);
+    }
 
     const dateChanged =
       body.date !== undefined &&
@@ -197,13 +231,17 @@ async function handlePaymentUpdate(req: NextRequest) {
           ? String(body.referenceNumber).trim()
           : null
         : existing.referenceNumber;
+    const nextAllocsInput = Array.isArray(body.allocations)
+      ? (body.allocations as BillAllocationEntry[])
+      : undefined;
 
     const financialChanged =
       dateChanged ||
       Math.abs(nextAmount - Number(existing.amount)) > 0.005 ||
       Math.abs(nextFee - Number(existing.transferFee)) > 0.005 ||
       nextTreasuryId !== existing.treasuryId ||
-      nextSubProjectId !== existing.subProjectId;
+      nextSubProjectId !== existing.subProjectId ||
+      Boolean(nextAllocsInput);
 
     const updated = await prisma.$transaction(async (tx) => {
       await assertCommercialPostingDateOpenTx(tx, existing.date);
@@ -212,96 +250,77 @@ async function handlePaymentUpdate(req: NextRequest) {
       }
 
       let nextJournalEntryId = existing.journalEntryId;
+      const payCurr = (existing.currency || "YER").toUpperCase();
+      let payRate = Number(existing.exchangeRate) > 0 && payCurr !== "YER" ? Number(existing.exchangeRate) : 1;
+      let nextAllocsRaw: BillAllocationEntry[] = parseAllocationsJson<BillAllocationEntry>(existing.allocationsJson);
+      let nextUnapplied = Number(existing.unappliedAmount) || 0;
 
       if (financialChanged) {
-        const rateRow = await tx.currencyRate.findUnique({ where: { currencyCode: existing.currency } });
-        const payRate =
-          existing.currency === "YER"
-            ? 1
-            : Number(rateRow?.rateToYER) || (existing.currency === "SAR" ? 425 : 1620);
-
-        const oldOut = dAdd(Number(existing.amount), Number(existing.transferFee), 4);
-        const oldOutYER = dMul(oldOut, payRate, 4);
-        const oldTrRateRow = await tx.currencyRate.findUnique({
-          where: { currencyCode: existing.treasury.currency },
-        });
-        const oldTrRate =
-          existing.treasury.currency === "YER"
-            ? 1
-            : Number(oldTrRateRow?.rateToYER) || (existing.treasury.currency === "SAR" ? 425 : 1620);
-
-        // Restore old treasury deduction
-        await tx.treasuryAccount.update({
-          where: { id: existing.treasuryId },
-          data: {
-            balance: round4Decimal(dAdd(Number(existing.treasury.balance), dDiv(oldOutYER, oldTrRate, 4), 4)),
-            balanceYER: round4Decimal(dAdd(Number(existing.treasury.balanceYER), oldOutYER, 4)),
-          },
-        });
-
+        const controlAccounts = await getControlAccountsTx(tx);
         const nextTreasury = await tx.treasuryAccount.findUnique({ where: { id: nextTreasuryId } });
         if (!nextTreasury) throw new Error("TREASURY_NOT_FOUND");
-        const nextTrRateRow = await tx.currencyRate.findUnique({
-          where: { currencyCode: nextTreasury.currency },
+
+        payRate =
+          !dateChanged && Number(existing.exchangeRate) > 0 && payCurr !== "YER"
+            ? Number(existing.exchangeRate)
+            : await getExchangeRateToYER(tx, payCurr, nextDate);
+
+        // 1) Revert ALL existing bill allocations (multi-bill allocationsJson or singular billId)
+        await revertPaymentAllocationsTx(tx, existing);
+
+        // 2) Reverse old GL entry cleanly
+        await voidOrReverseSubledgerJeTx(tx, {
+          journalEntryId: existing.journalEntryId,
+          targetType: "PaymentVoucher",
+          targetId: existing.id,
+          createdById: auth.actor.userId,
+          reason: `تعديل سند الصرف ${existing.voucherNumber}`,
         });
-        const nextTrRate =
-          nextTreasury.currency === "YER"
-            ? 1
-            : Number(nextTrRateRow?.rateToYER) || (nextTreasury.currency === "SAR" ? 425 : 1620);
+
+        // 3) Resolve target allocations
+        let targetAllocs: BillAllocationEntry[];
+        if (nextAllocsInput) {
+          targetAllocs = nextAllocsInput;
+        } else {
+          const existingAllocs = parseAllocationsJson<BillAllocationEntry>(existing.allocationsJson);
+          if (existingAllocs.length === 1) {
+            targetAllocs = [{ billId: existingAllocs[0].billId, amount: nextAmount }];
+          } else if (existingAllocs.length > 1) {
+            targetAllocs = existingAllocs;
+          } else if (existing.billId) {
+            targetAllocs = [{ billId: existing.billId, amount: nextAmount }];
+          } else {
+            targetAllocs = [];
+          }
+        }
+
+        // 4) Re-apply allocations & compute Realized FX Gain/Loss per bill
+        const applied = await applyPaymentAllocationsAndBuildLinesTx(tx, {
+          vendorId: existing.vendorId,
+          vendorNameAr: existing.vendor.nameAr,
+          vendorAccountId: existing.vendor.accountId,
+          paymentAmount: nextAmount,
+          currency: payCurr,
+          rate: payRate,
+          date: nextDate,
+          voucherNumber: existing.voucherNumber,
+          notes: nextNotes,
+          allocations: targetAllocs,
+          defaultProjectId: existing.projectId,
+          defaultSubProjectId: nextSubProjectId,
+          unappliedAccountCode: existing.unappliedAccountCode,
+        });
+        nextAllocsRaw = applied.allocList;
+        nextUnapplied = applied.unappliedAmount;
+
         const newOut = dAdd(nextAmount, nextFee, 4);
-        const newOutYER = dMul(newOut, payRate, 4);
-
-        await tx.treasuryAccount.update({
-          where: { id: nextTreasury.id },
-          data: {
-            balance: round4Decimal(dSub(Number(nextTreasury.balance), dDiv(newOutYER, nextTrRate, 4), 4)),
-            balanceYER: round4Decimal(dSub(Number(nextTreasury.balanceYER), newOutYER, 4)),
-          },
-        });
-
-        if (existing.billId) {
-          const bill = await tx.vendorBill.findUnique({ where: { id: existing.billId } });
-          if (bill) {
-            const billRateRow = await tx.currencyRate.findUnique({
-              where: { currencyCode: bill.currency },
-            });
-            const billRate =
-              bill.currency === "YER"
-                ? 1
-                : Number(billRateRow?.rateToYER) || (bill.currency === "SAR" ? 425 : 1620);
-            const deltaInBill = dDiv(dMul(dSub(nextAmount, Number(existing.amount), 4), payRate, 4), billRate, 4);
-            const nextPaid = Math.max(0, round4Decimal(dAdd(Number(bill.paidAmount), deltaInBill, 4)));
-            const nextDue = Math.max(0, round4Decimal(dSub(Number(bill.totalAmount), nextPaid, 4)));
-            await tx.vendorBill.update({
-              where: { id: bill.id },
-              data: {
-                paidAmount: nextPaid,
-                balanceDue: nextDue,
-                status: nextDue <= 0.005 ? "PAID" : nextPaid > 0 ? "PARTIALLY_PAID" : "POSTED",
-              },
-            });
-          }
-        }
-
-        if (existing.journalEntryId) {
-          const existingJe = await tx.journalEntry.findUnique({
-            where: { id: existing.journalEntryId },
-            select: { status: true, isReversed: true },
-          });
-          if (existingJe && existingJe.status !== "VOIDED" && !existingJe.isReversed) {
-            await reverseJournalEntry({
-              tx,
-              journalEntryId: existing.journalEntryId,
-              createdById: auth.actor.userId ?? undefined,
-              reason: `تعديل سند الصرف ${existing.voucherNumber}`,
-            });
-          }
-        }
+        const feeAccountCode = controlAccounts.bankFeeAccount || "531201";
 
         const newJe = await postJournalEntry({
           tx,
           date: nextDate,
-          reference: `${existing.voucherNumber}-REV`,
+          costCenterId: existing.costCenterId ?? existing.vendor.costCenterId ?? null,
+          reference: `${existing.voucherNumber}-R${existing.revisionNumber + 1}`,
           narrationAr: `قيد معدل لسند الصرف ${existing.voucherNumber} - ${existing.vendor.nameAr}`,
           narrationEn: `Amended Payment Voucher ${existing.voucherNumber}`,
           sourceType: "VENDOR_PAYMENT",
@@ -309,33 +328,25 @@ async function handlePaymentUpdate(req: NextRequest) {
           projectId: existing.projectId,
           subProjectId: nextSubProjectId,
           createdById: auth.actor.userId ?? undefined,
+          skipApprovalCheck: true,
           lines: [
-            {
-              accountId: existing.vendor.accountId,
-              debit: nextAmount,
-              currency: existing.currency,
-              exchangeRate: payRate,
-              memo: nextNotes || `سداد معدل للمورد ${existing.vendor.nameAr}`,
-              projectId: existing.projectId,
-              subProjectId: nextSubProjectId,
-            },
+            ...applied.apLines,
             ...(nextFee > 0
-              ? [
-                {
-                  accountCode: "531201",
-                  debit: nextFee,
-                  currency: existing.currency,
-                  exchangeRate: payRate,
-                  memo: `رسوم تحويل معدلة ${existing.voucherNumber}`,
-                  projectId: existing.projectId,
-                  subProjectId: nextSubProjectId,
-                },
-              ]
+              ? [{
+                accountCode: feeAccountCode,
+                debit: nextFee,
+                currency: payCurr,
+                exchangeRate: payRate,
+                memo: `رسوم تحويل معدلة ${existing.voucherNumber}`,
+                projectId: existing.projectId,
+                subProjectId: nextSubProjectId,
+              }]
               : []),
+            ...(applied.fxLine ? [applied.fxLine] : []),
             {
               accountId: nextTreasury.accountId,
               credit: newOut,
-              currency: existing.currency,
+              currency: payCurr,
               exchangeRate: payRate,
               memo: `صرف من ${nextTreasury.nameAr}`,
               projectId: existing.projectId,
@@ -344,8 +355,12 @@ async function handlePaymentUpdate(req: NextRequest) {
           ],
         });
         nextJournalEntryId = newJe.id;
+
+        // 5) Reconcile Treasury balances directly from GL once
+        await syncTreasuryBalancesFromGlTx(tx);
       }
 
+      const nextBaseYER = round4Decimal(dMul(nextAmount, payRate, 4));
       const voucher = await tx.paymentVoucher.update({
         where: { id },
         data: {
@@ -354,6 +369,13 @@ async function handlePaymentUpdate(req: NextRequest) {
           subProjectId: nextSubProjectId,
           amount: nextAmount,
           transferFee: nextFee,
+          foreignAmount: nextAmount,
+          exchangeRate: payRate,
+          baseAmount: nextBaseYER,
+          allocationsJson: nextAllocsRaw.length > 0 ? JSON.stringify(nextAllocsRaw) : null,
+          unappliedAmount: nextUnapplied,
+          billId: nextAllocsRaw[0]?.billId ?? existing.billId,
+          revisionNumber: existing.revisionNumber + 1,
           referenceNumber: nextRef,
           notes: nextNotes,
           journalEntryId: nextJournalEntryId,
@@ -400,149 +422,94 @@ export const PUT = withTenantRoute(async function PUT(req: NextRequest) {
 });
 
 export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
-  try {
-    const { searchParams } = new URL(req.url);
-    let id = searchParams.get("id");
-    let body: Record<string, unknown> = {};
+  return withIdempotency(req, async (r) => {
     try {
-      body = (await req.json()) as Record<string, unknown>;
-      if (!id && body.id) id = String(body.id).trim();
-    } catch {
-      // Body may be empty when passing query param ?id=...
-    }
-
-    if (!id) return jsonError("يرجى تحديد معرف سند الصرف المطلوب حذفه", 400);
-
-    const auth = await authorizeApiAction(body, req, {
-      moduleId: "procurement",
-      action: "delete",
-    });
-    if (!auth.ok) return auth.response;
-
-    const existing = await prisma.paymentVoucher.findUnique({
-      where: { id },
-      include: { bill: true, treasury: true },
-    });
-    if (!existing) return jsonError("سند صرف المورد غير موجود", 404);
-    if (existing.documentStatus === "VOIDED") {
-      return jsonError("سند صرف المورد ملغى مسبقاً", 400);
-    }
-
-    await prisma.$transaction(async (tx) => {
-      await assertCommercialPostingDateOpenTx(tx, existing.date);
-
-      // 1. Revert bill balance if linked
-      if (existing.billId && existing.bill) {
-        const payRateRow = await tx.currencyRate.findUnique({ where: { currencyCode: existing.currency } });
-        const payRate =
-          existing.currency === "YER"
-            ? 1
-            : Number(payRateRow?.rateToYER) || (existing.currency === "SAR" ? 425 : 1620);
-        const billRateRow = await tx.currencyRate.findUnique({ where: { currencyCode: existing.bill.currency } });
-        const billRate =
-          existing.bill.currency === "YER"
-            ? 1
-            : Number(billRateRow?.rateToYER) || (existing.bill.currency === "SAR" ? 425 : 1620);
-
-        const revertInBill = dDiv(dMul(Number(existing.amount), payRate, 4), billRate, 4);
-        const nextPaid = Math.max(0, round4Decimal(dSub(Number(existing.bill.paidAmount), revertInBill, 4)));
-        const nextDue = Math.max(0, round4Decimal(dSub(Number(existing.bill.totalAmount), nextPaid, 4)));
-        const nextStatus =
-          existing.bill.status === "VOIDED"
-            ? "VOIDED"
-            : nextPaid <= 0.005
-              ? "POSTED"
-              : "PARTIALLY_PAID";
-        await tx.vendorBill.update({
-          where: { id: existing.billId },
-          data: {
-            paidAmount: nextPaid,
-            balanceDue: nextDue,
-            status: nextStatus,
-          },
-        });
+      const { searchParams } = new URL(r.url);
+      let id = searchParams.get("id");
+      let body: Record<string, unknown> = {};
+      try {
+        body = (await r.json()) as Record<string, unknown>;
+        if (!id && body.id) id = String(body.id).trim();
+      } catch {
+        // Body may be empty when passing query param ?id=...
       }
 
-      // 2. Restore Treasury balance & balanceYER (amount + transferFee) using booked rates/amounts
-      if (existing.treasury) {
-        const payCur = (existing.currency || "YER").toUpperCase();
-        const trCur = (existing.treasury.currency || "YER").toUpperCase();
-        const payRate =
-          Number(existing.exchangeRate) > 0 && payCur !== "YER"
-            ? Number(existing.exchangeRate)
-            : payCur === "YER"
-              ? 1
-              : Number((await tx.currencyRate.findUnique({ where: { currencyCode: payCur } }))?.rateToYER) ||
-              (payCur === "SAR" ? 425 : 1620);
-        const trRateRow =
-          trCur === "YER" ? null : await tx.currencyRate.findUnique({ where: { currencyCode: trCur } });
-        const trRate = trCur === "YER" ? 1 : Number(trRateRow?.rateToYER) || (trCur === "SAR" ? 425 : 1620);
+      if (!id) return jsonError("يرجى تحديد معرف سند الصرف المطلوب حذفه", 400);
 
-        const totalOutForeign = dAdd(Number(existing.amount), Number(existing.transferFee), 4);
-        const totalOutYER = dMul(totalOutForeign, payRate, 4);
-        const restoreForeign =
-          payCur === trCur ? totalOutForeign : dDiv(totalOutYER, trRate, 4);
-        await tx.treasuryAccount.update({
-          where: { id: existing.treasuryId },
-          data: {
-            balance: round4Decimal(dAdd(Number(existing.treasury.balance), restoreForeign, 4)),
-            balanceYER: round4Decimal(dAdd(Number(existing.treasury.balanceYER), totalOutYER, 4)),
-          },
-        });
-      }
-
-      // 3. Atomic GL reversal (never hard-delete posted GL entries)
-      if (existing.journalEntryId) {
-        const existingJe = await tx.journalEntry.findUnique({
-          where: { id: existing.journalEntryId },
-          select: { status: true, isReversed: true },
-        });
-        if (existingJe && existingJe.status !== "VOIDED" && !existingJe.isReversed) {
-          await reverseJournalEntry({
-            journalEntryId: existing.journalEntryId,
-            reason: `إلغاء وعكس سند صرف مورد: ${existing.voucherNumber}`,
-            createdById: auth.actor.userId ?? undefined,
-            tx,
-          });
-        }
-      }
-
-      // 4. Audit trail
-      await recordAuditDiffTx(tx, {
-        userId: auth.actor.userId,
-        action: "VOID",
-        entity: "PaymentVoucher",
-        entityId: id,
-        before: {
-          voucherNumber: existing.voucherNumber,
-          vendorId: existing.vendorId,
-          amount: Number(existing.amount),
-          transferFee: Number(existing.transferFee),
-          documentStatus: existing.documentStatus,
-          date: existing.date.toISOString().slice(0, 10),
-        },
-        after: {
-          documentStatus: "VOIDED",
-        },
+      const auth = await authorizeApiAction(body, r, {
+        moduleId: "procurement",
+        action: "delete",
       });
+      if (!auth.ok) return auth.response;
 
-      // 5. Soft-void payment voucher instead of hard-delete
-      await tx.paymentVoucher.update({
+      const existing = await prisma.paymentVoucher.findUnique({
         where: { id },
-        data: { documentStatus: "VOIDED" },
+        include: { bill: true, treasury: true },
       });
-    });
+      if (!existing) return jsonError("سند صرف المورد غير موجود", 404);
+      if (existing.documentStatus === "VOIDED") {
+        return jsonError("سند صرف المورد ملغى مسبقاً", 400);
+      }
 
-    return NextResponse.json({
-      success: true,
-      voided: true,
-      deletedId: id,
-      voucherNumber: existing.voucherNumber,
-    });
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : "تعذر إلغاء سند الصرف";
-    if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
-    return jsonError(msg, 400);
-  }
+      const isPending = existing.documentStatus === "PENDING_APPROVAL";
+
+      await prisma.$transaction(async (tx) => {
+        await assertCommercialPostingDateOpenTx(tx, existing.date);
+
+        // 1. Revert ALL allocated bill balances cleanly (multi-bill allocationsJson or singular billId)
+        if (!isPending) {
+          await revertPaymentAllocationsTx(tx, existing);
+        }
+
+        // 2. Atomic GL reversal or PENDING_APPROVAL voiding
+        await voidOrReverseSubledgerJeTx(tx, {
+          journalEntryId: existing.journalEntryId,
+          targetType: "PaymentVoucher",
+          targetId: existing.id,
+          createdById: auth.actor.userId,
+          reason: `إلغاء وعكس سند صرف مورد: ${existing.voucherNumber}`,
+        });
+
+        // 3. Reconcile Treasury balance strictly from GL (no manual double-restore)
+        await syncTreasuryBalancesFromGlTx(tx);
+
+        // 4. Audit trail
+        await recordAuditDiffTx(tx, {
+          userId: auth.actor.userId,
+          action: "VOID",
+          entity: "PaymentVoucher",
+          entityId: id,
+          before: {
+            voucherNumber: existing.voucherNumber,
+            vendorId: existing.vendorId,
+            amount: Number(existing.amount),
+            transferFee: Number(existing.transferFee),
+            documentStatus: existing.documentStatus,
+            date: existing.date.toISOString().slice(0, 10),
+          },
+          after: {
+            documentStatus: "VOIDED",
+          },
+        });
+
+        // 5. Soft-void payment voucher instead of hard-delete
+        await tx.paymentVoucher.update({
+          where: { id },
+          data: { documentStatus: "VOIDED" },
+        });
+      });
+
+      return NextResponse.json({
+        success: true,
+        voided: true,
+        deletedId: id,
+        voucherNumber: existing.voucherNumber,
+      });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "تعذر إلغاء سند الصرف";
+      if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
+      return jsonError(msg, 400);
+    }
+  });
 });
 

@@ -1,8 +1,11 @@
+import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getActiveTenantId } from "@/lib/tenant/tenantContext";
 
 export const IDEMPOTENCY_HEADER = "x-idempotency-key";
 export const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const IN_PROGRESS_STATUS = 102;
 
 interface InFlightEntry {
   status: number;
@@ -10,8 +13,26 @@ interface InFlightEntry {
   headers: Record<string, string>;
 }
 
-// In-process deduplication tracker for rapid concurrent double-clicks/taps
+// In-process deduplication tracker scoped by (tenantId, method, endpoint, key)
 const inFlightMap = new Map<string, Promise<InFlightEntry>>();
+
+function buildScopedKey(tenantId: string, method: string, endpoint: string, rawKey: string): string {
+  return crypto
+    .createHash("sha256")
+    .update(`${tenantId.toLowerCase()}|${method.toUpperCase()}|${endpoint}|${rawKey}`, "utf8")
+    .digest("hex");
+}
+
+function hashPayload(raw: string): string {
+  return crypto.createHash("sha256").update(raw, "utf8").digest("hex");
+}
+
+function isUniqueViolation(err: unknown): boolean {
+  const e = err as { code?: string; message?: string } | null;
+  if (e?.code === "P2002") return true;
+  const msg = String(e?.message || "").toLowerCase();
+  return msg.includes("unique constraint") || msg.includes("duplicate key");
+}
 
 /**
  * Extracts the idempotency key from request headers (case-insensitive).
@@ -27,9 +48,8 @@ export function extractIdempotencyKey(req: NextRequest | Request): string | null
 
 /**
  * Executes a Next.js route handler guarded by the `X-Idempotency-Key` header.
- * If an active cached response exists for the key, it is returned immediately
- * without re-executing the handler (preventing duplicate GL entries, stock deductions,
- * drafts promotions, or approval decisions).
+ * Scopes keys by (tenantId, method, endpoint), verifies request payload hash,
+ * and atomically claims a DB lock row before execution.
  */
 export async function withIdempotency(
   req: NextRequest,
@@ -39,205 +59,292 @@ export async function withIdempotency(
   }
 ): Promise<NextResponse> {
   const method = req.method.toUpperCase();
-  // Idempotency applies to mutating operations
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") {
     return handler(req);
   }
 
   const key = extractIdempotencyKey(req);
   if (!key) {
-    // If no key provided, execute normally
     return handler(req);
   }
 
   const endpoint = req.nextUrl?.pathname || new URL(req.url, "http://localhost").pathname;
+  const tenantId = getActiveTenantId();
+  const scopedKey = buildScopedKey(tenantId, method, endpoint, key);
 
-  // 1. Concurrency Lock: Check if identical request is currently in-flight synchronously
-  const executionPromise = inFlightMap.get(key);
-  if (executionPromise) {
+    let rawReqBody = "";
     try {
-      const cached = await executionPromise;
-      return new NextResponse(cached.bodyText, {
-        status: cached.status,
-        headers: {
-          ...cached.headers,
-          "Content-Type": "application/json",
-          "X-Idempotency-Hit": "true",
-          "X-Idempotency-Key": key,
-        },
-      });
+      rawReqBody = await req.clone().text();
     } catch {
-      // In-flight execution failed; fall through to run fresh
+      rawReqBody = "";
     }
-  }
+    const requestHash = hashPayload(rawReqBody);
 
-  // 2. Register in inFlightMap synchronously BEFORE any async yields
-  const inFlight = (async (): Promise<InFlightEntry> => {
-    // Check persistent SQLite/PostgreSQL store first
-    try {
-      const existing = await prisma.idempotencyRecord.findUnique({
-        where: { idempotencyKey: key },
-      });
-
-      if (existing && existing.expiresAt > new Date()) {
-        return {
-          status: existing.statusCode,
-          bodyText: existing.responseJson,
+    // 1. In-process concurrency lock (scoped by tenant+method+endpoint+key)
+    const existingInFlight = inFlightMap.get(scopedKey);
+    if (existingInFlight) {
+      try {
+        const cached = await existingInFlight;
+        return new NextResponse(cached.bodyText, {
+          status: cached.status,
           headers: {
+            ...cached.headers,
             "Content-Type": "application/json",
             "X-Idempotency-Hit": "true",
             "X-Idempotency-Key": key,
           },
-        };
-      }
-    } catch (err) {
-      console.warn("[idempotencyGuard] DB lookup failed, falling back to handler:", err);
-    }
-
-    const res = await handler(req);
-    const status = res.status;
-    let bodyText = "";
-    try {
-      bodyText = await res.clone().text();
-    } catch {
-      bodyText = JSON.stringify({ success: res.ok });
-    }
-
-    const headers: Record<string, string> = {};
-    res.headers.forEach((val, k) => {
-      headers[k] = val;
-    });
-
-    // Only cache successful or client-error responses (not 5xx server crashes)
-    if (status < 500) {
-      try {
-        const expiresAt = new Date(Date.now() + IDEMPOTENCY_TTL_MS);
-        await prisma.idempotencyRecord.upsert({
-          where: { idempotencyKey: key },
-          create: {
-            idempotencyKey: key,
-            endpoint,
-            method,
-            userId: opts?.userId ?? null,
-            statusCode: status,
-            responseJson: bodyText,
-            expiresAt,
-          },
-          update: {
-            statusCode: status,
-            responseJson: bodyText,
-            expiresAt,
-          },
         });
-      } catch (dbErr) {
-        console.warn("[idempotencyGuard] Failed to persist idempotency record:", dbErr);
+      } catch {
+        // In-flight execution failed; fall through to DB check / fresh execution
       }
     }
 
-    return { status, bodyText, headers };
-  })();
-
-  inFlightMap.set(key, inFlight);
-
-  try {
-    const entry = await inFlight;
-    return new NextResponse(entry.bodyText, {
-      status: entry.status,
-      headers: {
-        ...entry.headers,
-        "X-Idempotency-Hit": entry.headers["X-Idempotency-Hit"] || "false",
-        "X-Idempotency-Key": key,
-      },
-    });
-  } finally {
-    inFlightMap.delete(key);
-  }
-}
-
-const inFlightFnMap = new Map<string, Promise<{ statusCode: number; data: unknown; cached: boolean }>>();
-
-/**
- * Functional wrapper for programmatic operations (e.g. within services/actions).
- */
-export async function executeWithIdempotency<T>(
-  key: string | null | undefined,
-  meta: {
-    endpoint: string;
-    method: string;
-    userId?: string | null;
-  },
-  fn: () => Promise<{ statusCode: number; data: T }>
-): Promise<{ statusCode: number; data: T; cached: boolean }> {
-  if (!key || !key.trim()) {
-    const fresh = await fn();
-    return { ...fresh, cached: false };
-  }
-
-  const cleanKey = key.trim();
-
-  // 1. Check in-flight promise synchronously
-  const existingInFlight = inFlightFnMap.get(cleanKey);
-  if (existingInFlight) {
-    try {
-      const res = await existingInFlight;
-      return { statusCode: res.statusCode, data: res.data as T, cached: true };
-    } catch {
-      // failed; fall through
-    }
-  }
-
-  // 2. Register in inFlightFnMap synchronously BEFORE any async await
-  const promise = (async () => {
-    // Check DB first
-    try {
-      const existing = await prisma.idempotencyRecord.findUnique({
-        where: { idempotencyKey: cleanKey },
-      });
-      if (existing && existing.expiresAt > new Date()) {
-        return {
-          statusCode: existing.statusCode,
-          data: JSON.parse(existing.responseJson) as T,
-          cached: true,
-        };
-      }
-    } catch (err) {
-      console.warn("[executeWithIdempotency] DB lookup error:", err);
-    }
-
-    const result = await fn();
-
-    if (result.statusCode < 500) {
-      try {
+    const inFlight = (async (): Promise<InFlightEntry> => {
         const expiresAt = new Date(Date.now() + IDEMPOTENCY_TTL_MS);
-        await prisma.idempotencyRecord.upsert({
-          where: { idempotencyKey: cleanKey },
-          create: {
-            idempotencyKey: cleanKey,
-            endpoint: meta.endpoint,
-            method: meta.method,
-            userId: meta.userId ?? null,
-            statusCode: result.statusCode,
-            responseJson: JSON.stringify(result.data),
-            expiresAt,
-          },
-          update: {
-            statusCode: result.statusCode,
-            responseJson: JSON.stringify(result.data),
-            expiresAt,
-          },
-        });
-      } catch (err) {
-        console.warn("[executeWithIdempotency] DB persist error:", err);
-      }
-    }
+        let claimedInDb = false;
 
-    return { ...result, cached: false };
-  })();
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              await prisma.idempotencyRecord.create({
+                data: {
+                  idempotencyKey: scopedKey,
+                  endpoint,
+                  method,
+                  userId: opts?.userId ?? null,
+                  requestHash,
+                  statusCode: IN_PROGRESS_STATUS,
+                  responseJson: "__IN_PROGRESS__",
+                  expiresAt,
+                },
+              });
+              claimedInDb = true;
+              break;
+            } catch (claimErr) {
+              if (!isUniqueViolation(claimErr)) {
+                console.warn("[idempotencyGuard] DB claim error, proceeding with in-process lock:", claimErr);
+                break;
+              }
+              const existing = await prisma.idempotencyRecord.findUnique({
+                where: { idempotencyKey: scopedKey },
+              });
+              if (!existing) {
+                continue;
+              }
+              if (existing.expiresAt <= new Date()) {
+                await prisma.idempotencyRecord.deleteMany({
+                  where: { idempotencyKey: scopedKey, expiresAt: { lte: new Date() } },
+                });
+                continue;
+              }
+              if (existing.requestHash && existing.requestHash !== requestHash) {
+                return {
+                  status: 409,
+                  bodyText: JSON.stringify({
+                    error: "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH: Idempotency key reused with a different request payload.",
+                  }),
+                  headers: { "Content-Type": "application/json" },
+                };
+              }
+              if (existing.statusCode === IN_PROGRESS_STATUS) {
+                return {
+                  status: 409,
+                  bodyText: JSON.stringify({
+                    error: "IDEMPOTENCY_REQUEST_IN_PROGRESS: A matching request is currently executing.",
+                  }),
+                  headers: { "Content-Type": "application/json" },
+                };
+              }
+              return {
+                status: existing.statusCode,
+                bodyText: existing.responseJson,
+                headers: {
+                  "Content-Type": "application/json",
+                  "X-Idempotency-Hit": "true",
+                  "X-Idempotency-Key": key,
+                },
+              };
+            }
+          }
 
-  inFlightFnMap.set(cleanKey, promise);
-  try {
-    return (await promise) as { statusCode: number; data: T; cached: boolean };
-  } finally {
-    inFlightFnMap.delete(cleanKey);
-  }
-}
+          let res: NextResponse;
+          try {
+            res = await handler(req);
+          } catch (handlerErr) {
+            if (claimedInDb) {
+              await prisma.idempotencyRecord.deleteMany({ where: { idempotencyKey: scopedKey } }).catch(() => { });
+            }
+            throw handlerErr;
+          }
+
+          const status = res.status;
+          let bodyText = "";
+          try {
+            bodyText = await res.clone().text();
+          } catch {
+            bodyText = JSON.stringify({ success: res.ok });
+          }
+
+          const headers: Record<string, string> = {};
+          res.headers.forEach((val, k) => {
+            headers[k] = val;
+          });
+
+              if (claimedInDb) {
+                if (status >= 200 && status < 400) {
+                  await prisma.idempotencyRecord
+                    .update({
+                      where: { idempotencyKey: scopedKey },
+                      data: {
+                        statusCode: status,
+                        responseJson: bodyText,
+                        expiresAt: new Date(Date.now() + IDEMPOTENCY_TTL_MS),
+                      },
+                    })
+                    .catch((dbErr) => {
+                      console.warn("[idempotencyGuard] Failed to finalize idempotency record:", dbErr);
+                    });
+                } else {
+                  await prisma.idempotencyRecord.deleteMany({ where: { idempotencyKey: scopedKey } }).catch(() => { });
+                }
+              }
+
+              return { status, bodyText, headers };
+            }) ();
+
+            inFlightMap.set(scopedKey, inFlight);
+
+            try {
+              const entry = await inFlight;
+              return new NextResponse(entry.bodyText, {
+                status: entry.status,
+                headers: {
+                  ...entry.headers,
+                  "X-Idempotency-Hit": entry.headers["X-Idempotency-Hit"] || "false",
+                  "X-Idempotency-Key": key,
+                },
+              });
+            } finally {
+              inFlightMap.delete(scopedKey);
+            }
+          }
+
+          const inFlightFnMap = new Map<string, Promise<{ statusCode: number; data: unknown; cached: boolean }>>();
+
+          /**
+           * Functional wrapper for programmatic operations (e.g. within services/actions).
+           */
+          export async function executeWithIdempotency<T>(
+            key: string | null | undefined,
+            meta: {
+              endpoint: string;
+              method: string;
+              userId?: string | null;
+              payloadHash?: string | null;
+            },
+            fn: () => Promise<{ statusCode: number; data: T }>
+          ): Promise<{ statusCode: number; data: T; cached: boolean }> {
+            if (!key || !key.trim()) {
+              const fresh = await fn();
+              return { ...fresh, cached: false };
+            }
+
+            const cleanKey = key.trim();
+            const tenantId = getActiveTenantId();
+            const scopedKey = buildScopedKey(tenantId, meta.method, meta.endpoint, cleanKey);
+            const reqHash = meta.payloadHash || hashPayload(`${meta.method}|${meta.endpoint}|${cleanKey}`);
+
+            const existingInFlight = inFlightFnMap.get(scopedKey);
+            if (existingInFlight) {
+              try {
+                const res = await existingInFlight;
+                return { statusCode: res.statusCode, data: res.data as T, cached: true };
+              } catch {
+                // failed; fall through
+              }
+            }
+
+            const promise = (async () => {
+              const expiresAt = new Date(Date.now() + IDEMPOTENCY_TTL_MS);
+              let claimed = false;
+
+                for (let attempt = 0; attempt < 2; attempt++) {
+                  try {
+                        await prisma.idempotencyRecord.create({
+                          data: {
+                            idempotencyKey: scopedKey,
+                            endpoint: meta.endpoint,
+                            method: meta.method,
+                            userId: meta.userId ?? null,
+                            requestHash: reqHash,
+                            statusCode: IN_PROGRESS_STATUS,
+                            responseJson: "__IN_PROGRESS__",
+                            expiresAt,
+                          },
+                        });
+                        claimed = true;
+                        break;
+                      } catch(err) {
+                        if (!isUniqueViolation(err)) {
+                          console.warn("[executeWithIdempotency] DB claim error:", err);
+                          break;
+                        }
+                        const existing = await prisma.idempotencyRecord.findUnique({
+                          where: { idempotencyKey: scopedKey },
+                        });
+                        if (!existing) continue;
+                        if (existing.expiresAt <= new Date()) {
+                          await prisma.idempotencyRecord.deleteMany({
+                            where: { idempotencyKey: scopedKey, expiresAt: { lte: new Date() } },
+                          });
+                          continue;
+                        }
+                        if (existing.statusCode === IN_PROGRESS_STATUS) {
+                          throw new Error("IDEMPOTENCY_REQUEST_IN_PROGRESS");
+                        }
+                        return {
+                          statusCode: existing.statusCode,
+                          data: JSON.parse(existing.responseJson) as T,
+                          cached: true,
+                        };
+                      }
+                    }
+
+    let result: { statusCode: number; data: T };
+                    try {
+                      result = await fn();
+                    } catch (fnErr) {
+                      if (claimed) {
+                        await prisma.idempotencyRecord.deleteMany({ where: { idempotencyKey: scopedKey } }).catch(() => { });
+                      }
+                      throw fnErr;
+                    }
+
+                    if (claimed) {
+                      if (result.statusCode >= 200 && result.statusCode < 400) {
+                        await prisma.idempotencyRecord
+                          .update({
+                            where: { idempotencyKey: scopedKey },
+                            data: {
+                              statusCode: result.statusCode,
+                              responseJson: JSON.stringify(result.data),
+                              expiresAt: new Date(Date.now() + IDEMPOTENCY_TTL_MS),
+                            },
+                          })
+                          .catch((err) => {
+                            console.warn("[executeWithIdempotency] DB finalize error:", err);
+                          });
+                      } else {
+                        await prisma.idempotencyRecord.deleteMany({ where: { idempotencyKey: scopedKey } }).catch(() => { });
+                      }
+                    }
+
+                    return { ...result, cached: false };
+                  }) ();
+
+                  inFlightFnMap.set(scopedKey, promise);
+                  try {
+                    return (await promise) as { statusCode: number; data: T; cached: boolean };
+                  } finally {
+                    inFlightFnMap.delete(scopedKey);
+                  }
+                }

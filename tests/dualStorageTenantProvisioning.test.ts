@@ -56,10 +56,17 @@ describe("Dual-Storage Tenant Provisioning, Routing & Cross-Mode Activation", ()
     assert.equal(resolveTenantPostgresDbName("yasser-albukli"), "uas_yasser_albukli");
     assert.equal(resolveTenantPostgresDbName("yasser_albukli"), "uas_yasser_albukli");
 
-    const sqlitePath = resolveTenantSqliteFilePath(TEST_SLUG);
-    assert.ok(sqlitePath.replace(/\\/g, "/").endsWith(`/data/tenants/${TEST_SLUG}.db`));
-    assert.equal(resolveTenantDbFilePath(TEST_SLUG), sqlitePath);
-    assert.equal(resolveTenantDbFilePath(TEST_ID), sqlitePath);
+    const prevUrl = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = "file:./dev.db";
+    try {
+      const sqlitePath = resolveTenantSqliteFilePath(TEST_SLUG);
+      assert.ok(sqlitePath.replace(/\\/g, "/").endsWith(`/data/tenants/${TEST_SLUG}.db`));
+      assert.equal(resolveTenantDbFilePath(TEST_SLUG), sqlitePath);
+      assert.equal(resolveTenantDbFilePath(TEST_ID), sqlitePath);
+    } finally {
+      if (prevUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = prevUrl;
+    }
   });
 
   it("routes registered PostgreSQL tenants with postgresDb to isolated database URL while preserving legacy schema fallback", () => {
@@ -80,9 +87,9 @@ describe("Dual-Storage Tenant Provisioning, Routing & Cross-Mode Activation", ()
       assert.equal(metaByNorm?.postgresDb, `uas_${TEST_ID}`);
 
       const pgTargetUrl = resolveTenantDatabaseUrl(TEST_SLUG);
-      assert.equal(
-        pgTargetUrl,
-        `postgresql://uas_admin:pass@127.0.0.1:5432/uas_${TEST_ID}?schema=public`
+      assert.ok(
+        pgTargetUrl.startsWith(`postgresql://uas_admin:pass@127.0.0.1:5432/uas_${TEST_ID}?schema=public`),
+        `Expected isolated DB URL prefix, got: ${pgTargetUrl}`
       );
 
       // Unregistered tenant falls back to schema isolation

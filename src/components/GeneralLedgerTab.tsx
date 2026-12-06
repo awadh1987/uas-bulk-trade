@@ -9,7 +9,7 @@ import {
 } from "@/lib/print/uasDocumentPrinter";
 import { SaveDraftButton } from "@/components/SaveDraftButton";
 import { useFormDraft } from "@/hooks/useFormDraft";
-import { BookOpen, CheckCircle2, Pencil, Plus, RefreshCw, RotateCcw, Search, Trash2, AlertTriangle } from "lucide-react";
+import { BookOpen, CheckCircle2, Paperclip, Pencil, Plus, Printer, RefreshCw, RotateCcw, Search, Trash2, AlertTriangle, X } from "lucide-react";
 import { fmtNum } from "@/lib/formulas";
 import { UasDateInput } from "@/components/UasDateInput";
 import { formatRefreshTimestamp } from "@/lib/uiFormatters";
@@ -53,6 +53,8 @@ interface JournalEntryRecord {
   reference: string | null;
   narrationAr: string;
   status: string;
+  isReversed?: boolean;
+  reversedByEntryId?: string | null;
   sourceType: string | null;
   projectId?: string | null;
   project?: { id: string; code: string; nameAr: string } | null;
@@ -85,6 +87,7 @@ interface GeneralLedgerTabProps {
   selectedSubProjectId?: string;
   readOnly?: boolean;
   canPost?: boolean;
+  canReverse?: boolean;
   canEditDate?: boolean;
   onToast: (msg: string) => void;
 }
@@ -98,6 +101,7 @@ export function GeneralLedgerTab({
   selectedSubProjectId = "ALL",
   readOnly = false,
   canPost = true,
+  canReverse,
   canEditDate = false,
   onToast,
 }: GeneralLedgerTabProps) {
@@ -122,8 +126,11 @@ export function GeneralLedgerTab({
   const [narrationAr, setNarrationAr] = useState("");
   const [headerProjectId, setHeaderProjectId] = useState(projects[0]?.id || "");
   const [headerSubProjectId, setHeaderSubProjectId] = useState("");
-  const [attachmentName, setAttachmentName] = useState("");
+  const [uploadedAttachments, setUploadedAttachments] = useState<Array<{ fileName: string; fileUrl: string; fileType: string }>>([]);
+  const [uploadingAttachment, setUploadingAttachment] = useState(false);
   const [costCenterId, setCostCenterId] = useState("");
+  const [autoReverseNextPeriod, setAutoReverseNextPeriod] = useState(false);
+  const [runningRecurring, setRunningRecurring] = useState(false);
   const [quickCoaOpen, setQuickCoaOpen] = useState(false);
   const [draftLines, setDraftLines] = useState<DraftLine[]>([
     { accountId: "", debit: "10000", credit: "0", currency: "YER", memo: "", projectId: projects[0]?.id || "", subProjectId: "" },
@@ -163,9 +170,9 @@ export function GeneralLedgerTab({
     return {
       jData: journalRes.ok
         ? ((await journalRes.json()) as {
-            entries: JournalEntryRecord[];
-            summary: { count: number; totalDebitBase: number; totalCreditBase: number; isLedgerBalanced: boolean };
-          })
+          entries: JournalEntryRecord[];
+          summary: { count: number; totalDebitBase: number; totalCreditBase: number; isLedgerBalanced: boolean };
+        })
         : null,
       cData: coaRes.ok ? ((await coaRes.json()) as { flat: AccountOption[] }) : null,
     };
@@ -251,7 +258,7 @@ export function GeneralLedgerTab({
     setNarrationAr("");
     setHeaderProjectId(projects[0]?.id || "");
     setHeaderSubProjectId("");
-    setAttachmentName("");
+    setUploadedAttachments([]);
     setDraftLines([
       {
         accountId: postingAccounts[0]?.id || "",
@@ -282,7 +289,7 @@ export function GeneralLedgerTab({
     setNarrationAr(je.narrationAr);
     setHeaderProjectId(je.projectId || je.project?.id || "");
     setHeaderSubProjectId(je.subProjectId || je.subProject?.id || "");
-    setAttachmentName("");
+    setUploadedAttachments([]);
     setDraftLines(
       je.lines.map((l) => ({
         accountId: l.accountId,
@@ -295,6 +302,43 @@ export function GeneralLedgerTab({
       }))
     );
     setShowBuilder(true);
+  }
+
+  async function handleAttachmentUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setUploadingAttachment(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("scope", "JOURNAL_ENTRY");
+      if (editingEntryId) fd.append("ownerId", editingEntryId);
+      const res = await fetch("/api/payments/attachments", {
+        method: "POST",
+        body: fd,
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        attachment?: { id: string; fileName?: string; originalName?: string; mimeType?: string };
+      };
+      if (!res.ok || !data.attachment?.id) {
+        onToast(data.error || "تعذر رفع ملف المرفق");
+        return;
+      }
+      const att = data.attachment;
+      setUploadedAttachments((prev) => [
+        ...prev,
+        {
+          fileName: att.originalName || att.fileName || file.name,
+          fileUrl: `/api/payments/attachments?id=${encodeURIComponent(att.id)}&scope=JOURNAL_ENTRY`,
+          fileType: att.mimeType || file.type || "application/pdf",
+        },
+      ]);
+      onToast(`✅ تم رفع المرفق: ${file.name}`);
+    } finally {
+      setUploadingAttachment(false);
+    }
   }
 
   async function handlePostJournal(e: React.FormEvent) {
@@ -319,6 +363,7 @@ export function GeneralLedgerTab({
           reference: reference.trim() || undefined,
           narrationAr: narrationAr.trim(),
           costCenterId: costCenterId || undefined,
+          autoReverseNextPeriod,
           projectId: headerProjectId || (selectedProjectId !== "ALL" ? selectedProjectId : draftLines[0]?.projectId || null),
           subProjectId: headerSubProjectId || (selectedSubProjectId !== "ALL" ? selectedSubProjectId : draftLines[0]?.subProjectId || null),
           actor: {
@@ -336,12 +381,10 @@ export function GeneralLedgerTab({
             projectId: l.projectId || headerProjectId || null,
             subProjectId: l.subProjectId || headerSubProjectId || null,
           })),
-          ...(!isEdit && attachmentName.trim()
+          ...(!isEdit && uploadedAttachments.length > 0
             ? {
-                attachments: [
-                  { fileName: attachmentName.trim(), fileUrl: `/attachments/${attachmentName.trim()}`, fileType: "application/pdf" },
-                ],
-              }
+              attachments: uploadedAttachments,
+            }
             : {}),
         }),
       });
@@ -358,8 +401,9 @@ export function GeneralLedgerTab({
       setEditingEntryId(null);
       setNarrationAr("");
       setReference("");
-      setAttachmentName("");
+      setUploadedAttachments([]);
       setCostCenterId("");
+      setAutoReverseNextPeriod(false);
       setShowBuilder(false);
       await loadData();
     } finally {
@@ -394,7 +438,7 @@ export function GeneralLedgerTab({
   return (
     <section className="space-y-5">
       {showFxPanel && (
-        <MultiCurrencyFxPanel readOnly={readOnly} onToast={onToast} />
+        <MultiCurrencyFxPanel readOnly={readOnly || !canPost} onToast={onToast} />
       )}
       <FiscalYearClosingModal
         open={showYearEndWizard}
@@ -441,22 +485,53 @@ export function GeneralLedgerTab({
             <button
               type="button"
               onClick={() => setShowFxPanel((v) => !v)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition ${
-                showFxPanel
-                  ? "border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300"
-                  : "border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-              }`}
+              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition ${showFxPanel
+                ? "border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300"
+                : "border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
             >
               💱 العملات وإعادة التقييم (FX)
             </button>
             {canPost && !readOnly && (
-              <button
-                type="button"
-                onClick={() => setShowYearEndWizard(true)}
-                className="px-3 py-1.5 rounded-xl text-xs font-extrabold border border-amber-500 text-amber-700 dark:text-amber-300 bg-amber-50/50 dark:bg-amber-950/30 hover:bg-amber-100/70 transition"
+              <>
+                <button
+                  type="button"
+                  disabled={runningRecurring}
+                  onClick={async () => {
+                    setRunningRecurring(true);
+                    try {
+                      const [r1, r2] = await Promise.all([
+                        fetch("/api/accounting/recurring-journals", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ action: "RUN_DUE" }),
+                        }).then((r) => r.json() as Promise<{ postedCount?: number }>),
+                        fetch("/api/accounting/recurring-journals", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ action: "RUN_AUTO_REVERSALS" }),
+                        }).then((r) => r.json() as Promise<{ reversedCount?: number }>),
+                      ]);
+                      onToast(
+                        `✅ القيود الدورية والعكسية: تم ترحيل ${r1.postedCount || 0} قيد دوري وعكس ${r2.reversedCount || 0} مستحق`
+                      );
+                      await loadData();
+                    } finally {
+                      setRunningRecurring(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-xl text-xs font-extrabold border border-indigo-400 text-indigo-700 dark:text-indigo-300 bg-indigo-50/40 dark:bg-indigo-950/30 hover:bg-indigo-100/60 transition disabled:opacity-50"
+                >
+                  🔁 تشغيل القيود الدورية والعكسية
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowYearEndWizard(true)}
+              className="px-3 py-1.5 rounded-xl text-xs font-extrabold border border-amber-500 text-amber-700 dark:text-amber-300 bg-amber-50/50 dark:bg-amber-950/30 hover:bg-amber-100/70 transition"
               >
                 🔒 إقفال السنة المالية
               </button>
+              </>
             )}
             <button
               type="button"
@@ -491,7 +566,7 @@ export function GeneralLedgerTab({
                         entryNumber: e.entryNumber,
                         date: String(e.date).slice(0, 10),
                         narrationAr: e.narrationAr,
-                        status: e.status,
+                        status: e.isReversed ? "معكوس / REVERSED" : e.status,
                         debit: fmtNum(e.lines.reduce((s, l) => s + Number(l.debitBase || l.debit || 0), 0)),
                         credit: fmtNum(e.lines.reduce((s, l) => s + Number(l.creditBase || l.credit || 0), 0)),
                       })),
@@ -509,11 +584,10 @@ export function GeneralLedgerTab({
               🖨️ طباعة اليومية PDF
             </button>
             <span
-              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1.5 ${
-                summary.isLedgerBalanced
-                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                  : "bg-rose-50 text-rose-700 border border-rose-200"
-              }`}
+              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1.5 ${summary.isLedgerBalanced
+                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                : "bg-rose-50 text-rose-700 border border-rose-200"
+                }`}
             >
               {summary.isLedgerBalanced ? (
                 <CheckCircle2 className="w-4 h-4" />
@@ -815,19 +889,48 @@ export function GeneralLedgerTab({
                   <Plus className="w-3.5 h-3.5" />
                   <span>+ حساب جديد بالدليل</span>
                 </button>
-                <input id={`${formUid}-f14`} name="text_field_14" aria-label="اسم ملف المرفق (اختياري، مثال: invoice.pdf)"
-                  type="text"
-                  value={attachmentName}
-                  onChange={(e) => setAttachmentName(e.target.value)}
-                  placeholder="اسم ملف المرفق (اختياري، مثال: invoice.pdf)"
-                  className="rounded-xl border border-slate-300 bg-white dark:bg-slate-900 px-3 py-1.5"
-                />
+                <label className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white dark:bg-slate-900 font-bold cursor-pointer inline-flex items-center gap-1.5 hover:bg-slate-50">
+                  <Paperclip className="w-3.5 h-3.5" />
+                  <span>{uploadingAttachment ? "جاري الرفع..." : "إرفاق مستند (PDF/صورة)"}</span>
+                  <input
+                    id={`${formUid}-f14`}
+                    name="attachment_file"
+                    type="file"
+                    accept=".pdf,image/png,image/jpeg,image/webp"
+                    disabled={uploadingAttachment}
+                    onChange={(e) => void handleAttachmentUpload(e)}
+                    className="hidden"
+                  />
+                </label>
+                {uploadedAttachments.map((att, aIdx) => (
+                  <span key={`${att.fileUrl}-${aIdx}`} className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold">
+                    <span>{att.fileName}</span>
+                    <button
+                      type="button"
+                      onClick={() => setUploadedAttachments((prev) => prev.filter((_, i) => i !== aIdx))}
+                      className="text-rose-600 hover:text-rose-800"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
               </div>
 
               <div className="flex items-center gap-4">
                 <div className={`font-extrabold ${totals.balanced ? "text-emerald-600" : "text-rose-600"}`}>
                   مدين: {fmtNum(totals.drBase)} | دائن: {fmtNum(totals.crBase)} | الفرق: {fmtNum(totals.diff)} YER
                 </div>
+                <label htmlFor={`${formUid}-autorev`} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white dark:bg-slate-900 font-bold cursor-pointer">
+                  <input
+                    id={`${formUid}-autorev`}
+                    name="autoReverseNextPeriod"
+                    type="checkbox"
+                    checked={autoReverseNextPeriod}
+                    onChange={(e) => setAutoReverseNextPeriod(e.target.checked)}
+                    className="rounded"
+                  />
+                  <span>عكس تلقائي بداية الفترة التالية</span>
+                </label>
                 <SaveDraftButton
                   module="ACCOUNTING"
                   formType="JOURNAL_VOUCHER"
@@ -860,8 +963,8 @@ export function GeneralLedgerTab({
                   {submitting
                     ? "جاري الحفظ..."
                     : editingEntryId
-                    ? "حفظ تعديلات القيد"
-                    : "ترحيل القيد (Post)"}
+                      ? "حفظ تعديلات القيد"
+                      : "ترحيل القيد (Post)"}
                 </button>
               </div>
             </div>
@@ -953,11 +1056,10 @@ export function GeneralLedgerTab({
             {entries.map((je) => (
               <div
                 key={je.id}
-                className={`rounded-2xl border p-4 space-y-2.5 text-xs ${
-                  je.status === "VOIDED" || Boolean((je as { isReversed?: boolean }).isReversed)
-                    ? "border-rose-200 bg-rose-50/30 opacity-75"
-                    : "border-slate-200 dark:border-slate-700"
-                }`}
+                className={`rounded-2xl border p-4 space-y-2.5 text-xs ${je.status === "VOIDED" || Boolean((je as { isReversed?: boolean }).isReversed)
+                  ? "border-rose-200 bg-rose-50/30 opacity-75"
+                  : "border-slate-200 dark:border-slate-700"
+                  }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
@@ -985,35 +1087,100 @@ export function GeneralLedgerTab({
 
                   <div className="flex items-center gap-2">
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                        je.status === "POSTED" && !Boolean((je as { isReversed?: boolean }).isReversed)
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${Boolean(je.isReversed) || je.status === "VOIDED"
+                        ? "bg-rose-100 text-rose-800"
+                        : je.status === "POSTED"
                           ? "bg-emerald-100 text-emerald-800"
-                          : "bg-rose-100 text-rose-800"
-                      }`}
+                          : je.status === "PENDING_APPROVAL"
+                            ? "bg-amber-100 text-amber-800"
+                            : "bg-slate-100 text-slate-700"
+                        }`}
                     >
-                      {Boolean((je as { isReversed?: boolean }).isReversed) ? "REVERSED" : je.status}
+                      {Boolean(je.isReversed)
+                        ? "معكوس / REVERSED"
+                        : je.status === "PENDING_APPROVAL"
+                          ? "بانتظار الاعتماد (PENDING_APPROVAL)"
+                          : je.status === "DRAFT"
+                            ? "مسودة (DRAFT)"
+                            : je.status}
                     </span>
-                    {je.status === "POSTED" && !Boolean((je as { isReversed?: boolean }).isReversed) && canPost && !readOnly && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => openEditEntry(je)}
-                          className="px-2.5 py-1 rounded-lg border border-indigo-300 text-indigo-700 hover:bg-indigo-50 font-bold flex items-center gap-1"
-                          title="تعديل بيانات وأسطر القيد"
-                        >
-                          <Pencil className="w-3 h-3" />
-                          <span>تعديل</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleReverse(je.id, je.entryNumber)}
-                          className="px-2.5 py-1 rounded-lg border border-rose-300 text-rose-700 hover:bg-rose-50 font-bold flex items-center gap-1"
-                          title="عكس القيد المحاسبي"
-                        >
-                          <RotateCcw className="w-3 h-3" />
-                          <span>قيد عكسي</span>
-                        </button>
-                      </>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void printUasDocument({
+                          titleAr: `قيد يومية رقم ${je.entryNumber}`,
+                          titleEn: `Journal Voucher ${je.entryNumber}`,
+                          documentNumber: je.entryNumber,
+                          documentDate: String(je.date).slice(0, 10),
+                          currency: "YER",
+                          status: je.isReversed
+                            ? "VOID"
+                            : je.status === "PENDING_APPROVAL"
+                              ? "PENDING_APPROVAL"
+                              : je.status === "DRAFT"
+                                ? "DRAFT"
+                                : "POSTED",
+                          format: "A4_PORTRAIT",
+                          letterhead: resolveLetterheadFromProfile(enterpriseProfile),
+                          printedBy: currentUser.name,
+                          metadata: [
+                            { labelAr: "البيان", labelEn: "Narration", value: je.narrationAr },
+                            ...(je.isReversed
+                              ? [{ labelAr: "حالة العكس", labelEn: "Reversal State", value: `معكوس / REVERSED (${je.reversedByEntryId || ""})` }]
+                              : []),
+                          ],
+                          tables: [
+                            {
+                              headingAr: "تفاصيل القيد المزدوج",
+                              headingEn: "Double-Entry Lines",
+                              columns: [
+                                { key: "code", labelAr: "الحساب", labelEn: "Account" },
+                                { key: "memo", labelAr: "البيان", labelEn: "Memo" },
+                                { key: "debit", labelAr: "مدين", labelEn: "Debit", numeric: true },
+                                { key: "credit", labelAr: "دائن", labelEn: "Credit", numeric: true },
+                              ],
+                              rows: je.lines.map((l) => ({
+                                code: `${l.account.code} • ${l.account.nameAr}`,
+                                memo: l.memo || "—",
+                                debit: fmtNum(l.debitBase),
+                                credit: fmtNum(l.creditBase),
+                              })),
+                              totalsRow: {
+                                code: "الإجمالي",
+                                debit: fmtNum(je.totalDebitBase),
+                                credit: fmtNum(je.totalCreditBase),
+                              },
+                            },
+                          ],
+                        })
+                      }
+                      className="px-2 py-1 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 font-bold flex items-center gap-1"
+                      title="طباعة القيد PDF"
+                    >
+                      <Printer className="w-3 h-3" />
+                      <span>PDF</span>
+                    </button>
+                    {je.status === "DRAFT" && !Boolean(je.isReversed) && canPost && !readOnly && (
+                      <button
+                        type="button"
+                        onClick={() => openEditEntry(je)}
+                        className="px-2.5 py-1 rounded-lg border border-indigo-300 text-indigo-700 hover:bg-indigo-50 font-bold flex items-center gap-1"
+                        title="تعديل بيانات وأسطر المسودة"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        <span>تعديل</span>
+                      </button>
+                    )}
+                    {je.status === "POSTED" && !Boolean(je.isReversed) && (canReverse ?? canPost) && !readOnly && (
+                      <button
+                        type="button"
+                        onClick={() => handleReverse(je.id, je.entryNumber)}
+                        className="px-2.5 py-1 rounded-lg border border-rose-300 text-rose-700 hover:bg-rose-50 font-bold flex items-center gap-1"
+                        title="عكس القيد المحاسبي"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>قيد عكسي</span>
+                      </button>
                     )}
                   </div>
                 </div>

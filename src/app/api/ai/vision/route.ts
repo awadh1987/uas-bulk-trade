@@ -10,6 +10,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
 import { authorizeApiAction } from "@/lib/apiHelpers";
+import { signConfirmationCard } from "@/lib/authSession";
 import { getActiveTenantId } from "@/lib/tenant/tenantContext";
 import { normalizeMemoryTenantSlug } from "@/lib/ai/copilotMemoryTypes";
 import { retrieveServerCopilotMemories } from "@/lib/ai/copilotMemoryStore";
@@ -147,6 +148,13 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const replyAr = `${extraction.summaryAr}\n\n${toolResult.summaryAr}`;
     const replyEn = `${extraction.summaryEn}\n\n${toolResult.summaryEn}`;
 
+    const signedConfirmationCard = toolResult.confirmationCard
+      ? signConfirmationCard(
+        toolResult.confirmationCard as unknown as Record<string, unknown>,
+        { tenantSlug: getActiveTenantId(), userId: actor.userId }
+      )
+      : undefined;
+
     return NextResponse.json({
       success: true,
       tenantSlug,
@@ -154,11 +162,13 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       sourceAttachment,
       toolName: extraction.mappedToolCall.toolName,
       toolArgs: extraction.mappedToolCall.args,
-      toolResult,
+      toolResult: signedConfirmationCard
+        ? { ...toolResult, confirmationCard: signedConfirmationCard }
+        : toolResult,
       requiresConfirmation: Boolean(
-        toolResult.confirmationCard || toolResult.requiresConfirmation
+        signedConfirmationCard || toolResult.requiresConfirmation
       ),
-      confirmationCard: toolResult.confirmationCard,
+      confirmationCard: signedConfirmationCard,
       clarificationPrompt: toolResult.clarificationPrompt,
       escalationCard: toolResult.escalationCard,
       reply: lang === "en" ? replyEn : replyAr,

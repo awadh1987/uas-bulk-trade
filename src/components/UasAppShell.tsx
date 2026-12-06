@@ -1816,6 +1816,7 @@ export function UasAppShell() {
 
               {activeTab === "commercial" ? (
                 <CommercialSectorWorkspace
+                  readOnly={userReadOnly || !canEdit(currentUser, "inventory")}
                   onRefreshState={refreshFromServer}
                   onToast={showToast}
                 />
@@ -2016,6 +2017,7 @@ export function UasAppShell() {
                         selectedSubProjectId={selectedSubProjectId}
                         readOnly={userReadOnly}
                         canPost={userCanPost}
+                        canReverse={userCanPost || userCanApprove}
                         canEditDate={userCanEditDate}
                         onToast={showToast}
                       />
@@ -2045,6 +2047,10 @@ export function UasAppShell() {
                         selectedProjectId={selectedProjectId}
                         selectedSubProjectId={selectedSubProjectId}
                         enterpriseProfile={state.enterpriseProfile}
+                        exchangeRates={state.exchangeRates}
+                        readOnly={userReadOnly}
+                        canManageAssets={!userReadOnly && userCanPost}
+                        canApproveReval={!userReadOnly && userCanApprove}
                         onToast={showToast}
                       />
                     )}

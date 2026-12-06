@@ -106,6 +106,7 @@ interface CommercialRequestView {
 }
 
 interface CommercialSectorWorkspaceProps {
+  readOnly?: boolean;
   onRefreshState?: () => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -127,6 +128,7 @@ const TRIP_STATUS_LABELS: Record<string, string> = {
 };
 
 export function CommercialSectorWorkspace({
+  readOnly = false,
   onRefreshState,
   onToast,
 }: CommercialSectorWorkspaceProps) {
@@ -501,7 +503,7 @@ export function CommercialSectorWorkspace({
                   ))}
                 </div>
 
-                {r.status !== "COMPLETED" && r.status !== "CANCELLED" && (
+                {!readOnly && r.status !== "COMPLETED" && r.status !== "CANCELLED" && (
                   <div className="flex flex-wrap gap-2 pt-1">
                     <button
                       type="button"
@@ -529,6 +531,7 @@ export function CommercialSectorWorkspace({
       {/* 2. Commercial Catalog Setup (Bulk & Partial, Multi-Sector Categories) */}
       {subTab === "catalog" && (
         <div className="space-y-4">
+          {!readOnly && (
           <form
             onSubmit={handleAddCommercialItem}
             className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
@@ -677,6 +680,7 @@ export function CommercialSectorWorkspace({
               />
             </div>
           </form>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {commercialCatalog.map((item) => (
@@ -734,6 +738,7 @@ export function CommercialSectorWorkspace({
       {/* 3. Warehouse Multi-Unit Stock Buckets & Inbound GRN */}
       {subTab === "warehouse" && (
         <div className="space-y-4">
+          {!readOnly && (
           <form
             onSubmit={handleCreateGrn}
             className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end"
@@ -808,6 +813,7 @@ export function CommercialSectorWorkspace({
               + قيد استلام وارد (GRN)
             </button>
           </form>
+          )}
 
           <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 overflow-x-auto">
             <table className="w-full text-right border-collapse">
@@ -921,6 +927,7 @@ export function CommercialSectorWorkspace({
 
           <MultiUnitInventoryPanel
             sectorFilter="COMMERCIAL"
+            readOnly={readOnly}
             onRefreshState={() => loadCommercial(false)}
             onToast={onToast}
           />
@@ -935,6 +942,7 @@ export function CommercialSectorWorkspace({
       {/* 4. Outbound Picking, Packing & Dispatch POD */}
       {subTab === "dispatch" && (
         <div className="space-y-4">
+          {!readOnly && (
           <form
             onSubmit={handleCreateDispatch}
             className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end"
@@ -977,6 +985,7 @@ export function CommercialSectorWorkspace({
               <span>إنشاء أمر تجهيز وتوصيل</span>
             </button>
           </form>
+          )}
 
           <div className="space-y-3">
             {dispatches.map((d, __idx0) => (
@@ -999,6 +1008,7 @@ export function CommercialSectorWorkspace({
                   </span>
                 </div>
 
+                {!readOnly && (
                 <div className="flex flex-wrap items-center gap-2">
                   <input id={`${formUid}-f24-${__idx0}`} name={`text_field_24_${__idx0}`} aria-label="ملاحظات إثبات التسليم (POD) أو المرتجع"
                     type="text"
@@ -1021,6 +1031,7 @@ export function CommercialSectorWorkspace({
                     </button>
                   ))}
                 </div>
+                )}
               </div>
             ))}
           </div>

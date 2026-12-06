@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { dAdd, dDiv, dMul, dSub, round4Decimal } from "@/lib/decimalMath";
+import { parseAccountingSettings } from "@/lib/accountingSettings";
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -102,17 +103,22 @@ export async function resolveTaxCodeTx(
     },
     include: {
       rates: {
-        where: {
-          effectiveFrom: { lte: asOfDate },
-          OR: [{ effectiveTo: null }, { effectiveTo: { gte: asOfDate } }],
-        },
         orderBy: { effectiveFrom: "desc" },
-        take: 1,
       },
     },
   });
   if (!tc) return null;
-  const effectivePct = tc.rates[0] ? Number(tc.rates[0].ratePct) : Number(tc.ratePct);
+  const effectiveMatch = tc.rates.find((r) => {
+    const fromOk = r.effectiveFrom.getTime() <= asOfDate.getTime();
+    const toOk = !r.effectiveTo || r.effectiveTo.getTime() >= asOfDate.getTime();
+    return fromOk && toOk;
+  });
+  const earliestRate = tc.rates.length > 0 ? tc.rates[tc.rates.length - 1] : null;
+  const effectivePct = effectiveMatch
+    ? Number(effectiveMatch.ratePct)
+    : earliestRate && asOfDate.getTime() < earliestRate.effectiveFrom.getTime()
+      ? 0
+      : Number(tc.ratePct);
   return {
     ...tc,
     effectivePct,
@@ -130,6 +136,7 @@ export interface ComputedTaxLine {
   salesTaxAccountCode: string;
   purchaseTaxAccountCode: string;
   whtAccountCode: string;
+  whtReceivableAccountCode: string;
 }
 
 export async function computeDocumentTaxTx(
@@ -166,7 +173,9 @@ export async function computeDocumentTaxTx(
     }
   }
 
-  const whtAmount = whtRate > 0 ? round4Decimal(dDiv(dMul(netAmount, whtRate, 6), 100, 4)) : 0;
+  // Compound WHT applies on (net + tax) when whtTax.isCompound is enabled; standard WHT applies on net.
+  const whtBase = whtTax?.isCompound ? dAdd(netAmount, taxAmount, 4) : netAmount;
+  const whtAmount = whtRate > 0 ? round4Decimal(dDiv(dMul(whtBase, whtRate, 6), 100, 4)) : 0;
   const grossAmount = round4Decimal(dAdd(netAmount, taxAmount, 4));
   const payableAfterWht = round4Decimal(dSub(grossAmount, whtAmount, 4));
 
@@ -181,6 +190,7 @@ export async function computeDocumentTaxTx(
     salesTaxAccountCode: vatTax?.salesTaxAccountCode || "214101",
     purchaseTaxAccountCode: vatTax?.purchaseTaxAccountCode || "114301",
     whtAccountCode: whtTax?.whtAccountCode || vatTax?.whtAccountCode || "214201",
+    whtReceivableAccountCode: "114401",
   };
 }
 
@@ -198,11 +208,21 @@ export async function generateTaxSummaryReport(
     dateFilter.lte = end;
   }
 
-  const [invoices, bills, expenses, glTaxLines] = await Promise.all([
+  const [settingsRow, configuredTaxCodes, invoices, bills, expenses] = await Promise.all([
+    client.systemSettings.findUnique({ where: { id: "default" } }),
+    client.taxCode.findMany({
+      where: { isActive: true },
+      select: {
+        taxType: true,
+        salesTaxAccountCode: true,
+        purchaseTaxAccountCode: true,
+        whtAccountCode: true,
+      },
+    }),
     client.salesInvoice.findMany({
       where: {
-        status: { not: "VOIDED" },
-        documentStatus: { not: "VOIDED" },
+        status: { in: ["POSTED", "APPROVED", "PARTIALLY_PAID", "PAID"] },
+        documentStatus: { in: ["POSTED", "APPROVED"] },
         ...(filters.projectId && filters.projectId !== "ALL" ? { projectId: filters.projectId } : {}),
         ...(filters.fromDate || filters.toDate ? { date: dateFilter } : {}),
       },
@@ -213,14 +233,15 @@ export async function generateTaxSummaryReport(
         date: true,
         subTotal: true,
         taxAmount: true,
+        whtAmount: true,
         totalAmount: true,
         exchangeRate: true,
       },
     }),
     client.vendorBill.findMany({
       where: {
-        status: { not: "VOIDED" },
-        documentStatus: { not: "VOIDED" },
+        status: { in: ["POSTED", "APPROVED", "PARTIALLY_PAID", "PAID"] },
+        documentStatus: { in: ["POSTED", "APPROVED"] },
         ...(filters.projectId && filters.projectId !== "ALL" ? { projectId: filters.projectId } : {}),
         ...(filters.fromDate || filters.toDate ? { date: dateFilter } : {}),
       },
@@ -238,6 +259,7 @@ export async function generateTaxSummaryReport(
     }),
     client.operatingExpense.findMany({
       where: {
+        documentStatus: { in: ["POSTED", "APPROVED"] },
         ...(filters.projectId && filters.projectId !== "ALL" ? { projectId: filters.projectId } : {}),
       },
       select: {
@@ -249,30 +271,50 @@ export async function generateTaxSummaryReport(
         totalAmount: true,
       },
     }),
-    client.journalEntryLine.findMany({
-      where: {
-        account: { code: { in: ["214101", "114301", "214201"] } },
-        journalEntry: {
-          status: "POSTED",
-          documentStatus: "POSTED",
-          entryType: { not: "YEAR_END_CLOSING" },
-          ...(filters.fromDate || filters.toDate ? { date: dateFilter } : {}),
-        },
-        ...(filters.projectId && filters.projectId !== "ALL" ? { projectId: filters.projectId } : {}),
-      },
-      include: { account: { select: { code: true } } },
-    }),
   ]);
+
+  const settings = parseAccountingSettings(settingsRow);
+  const outputVatAccounts = new Set<string>([settings.controlAccounts.taxPayableAccount || "214101"]);
+  const inputVatAccounts = new Set<string>([settings.controlAccounts.taxReceivableAccount || "114301"]);
+  const whtPayableAccounts = new Set<string>([settings.controlAccounts.whtPayableAccount || "214201"]);
+  const whtReceivableAccounts = new Set<string>([settings.controlAccounts.whtReceivableAccount || "114401"]);
+
+  for (const tc of configuredTaxCodes) {
+    if (tc.salesTaxAccountCode) outputVatAccounts.add(tc.salesTaxAccountCode.trim());
+    if (tc.purchaseTaxAccountCode) inputVatAccounts.add(tc.purchaseTaxAccountCode.trim());
+    if (tc.whtAccountCode) whtPayableAccounts.add(tc.whtAccountCode.trim());
+  }
+
+  const allTaxAccountCodes = Array.from(
+    new Set([...outputVatAccounts, ...inputVatAccounts, ...whtPayableAccounts, ...whtReceivableAccounts])
+  );
+
+  const glTaxLines = await client.journalEntryLine.findMany({
+    where: {
+      account: { code: { in: allTaxAccountCodes } },
+      journalEntry: {
+        status: "POSTED",
+        documentStatus: "POSTED",
+        entryType: { not: "YEAR_END_CLOSING" },
+        ...(filters.fromDate || filters.toDate ? { date: dateFilter } : {}),
+      },
+      ...(filters.projectId && filters.projectId !== "ALL" ? { projectId: filters.projectId } : {}),
+    },
+    include: { account: { select: { code: true } } },
+  });
 
   let taxableSalesBase = 0;
   let outputVatFromDocs = 0;
+  let whtReceivableFromDocs = 0;
   for (const inv of invoices) {
     const rate = Number(inv.exchangeRate) || 1;
     const sign = inv.invoiceType === "CREDIT_NOTE" ? -1 : 1;
     const vat = dMul(Number(inv.taxAmount), rate, 4) * sign;
+    const whtRec = dMul(Number(inv.whtAmount), rate, 4) * sign;
     const net = dMul(Number(inv.subTotal) || Number(inv.totalAmount), rate, 4) * sign;
     if (Math.abs(vat) > 0) taxableSalesBase = dAdd(taxableSalesBase, net, 4);
     outputVatFromDocs = dAdd(outputVatFromDocs, vat, 4);
+    whtReceivableFromDocs = dAdd(whtReceivableFromDocs, whtRec, 4);
   }
 
   let taxablePurchasesBase = 0;
@@ -306,12 +348,16 @@ export async function generateTaxSummaryReport(
   let glOutputVat = 0;
   let glInputVat = 0;
   let glWhtPayable = 0;
+  let glWhtReceivable = 0;
   for (const l of glTaxLines) {
-    if (l.account.code === "214101") {
+    const accCode = l.account.code;
+    if (whtReceivableAccounts.has(accCode)) {
+      glWhtReceivable = dAdd(glWhtReceivable, dSub(Number(l.baseDebit), Number(l.baseCredit), 4), 4);
+    } else if (outputVatAccounts.has(accCode)) {
       glOutputVat = dAdd(glOutputVat, dSub(Number(l.baseCredit), Number(l.baseDebit), 4), 4);
-    } else if (l.account.code === "114301") {
+    } else if (inputVatAccounts.has(accCode)) {
       glInputVat = dAdd(glInputVat, dSub(Number(l.baseDebit), Number(l.baseCredit), 4), 4);
-    } else if (l.account.code === "214201") {
+    } else if (whtPayableAccounts.has(accCode)) {
       glWhtPayable = dAdd(glWhtPayable, dSub(Number(l.baseCredit), Number(l.baseDebit), 4), 4);
     }
   }
@@ -325,10 +371,12 @@ export async function generateTaxSummaryReport(
     inputVat: round4Decimal(glInputVat),
     netVatPayable,
     whtPayable: round4Decimal(glWhtPayable),
+    whtReceivable: round4Decimal(glWhtReceivable),
     documentTotals: {
       outputVatFromDocs: round4Decimal(outputVatFromDocs),
       inputVatFromDocs: round4Decimal(inputVatFromDocs),
       whtFromDocs: round4Decimal(whtFromDocs),
+      whtReceivableFromDocs: round4Decimal(whtReceivableFromDocs),
     },
     counts: {
       invoicesCount: invoices.length,

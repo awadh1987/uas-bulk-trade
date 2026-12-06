@@ -1,23 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
-import { DEFAULT_UOMS, slugifyLookupCode } from "@/lib/multiUnitInventoryEngine";
+import { slugifyLookupCode } from "@/lib/multiUnitInventoryEngine";
+import { ensureDefaultUomsSeeded } from "@/lib/inventory/defaultSeedHelpers";
 import { authorizeApiAction, forbiddenError, jsonError } from "@/lib/apiHelpers";
 import { hasGranularPermission } from "@/lib/permissions";
 
 export const dynamic = "force-dynamic";
-
-export async function ensureDefaultUomsSeeded() {
-  const count = await prisma.unitOfMeasure.count();
-  if (count > 0) return;
-  for (const u of DEFAULT_UOMS) {
-    await prisma.unitOfMeasure.upsert({
-      where: { code: u.code },
-      update: {},
-      create: u,
-    });
-  }
-}
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {

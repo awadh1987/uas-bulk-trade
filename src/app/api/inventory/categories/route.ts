@@ -1,22 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
-import { DEFAULT_CATEGORIES, slugifyLookupCode } from "@/lib/multiUnitInventoryEngine";
+import { slugifyLookupCode } from "@/lib/multiUnitInventoryEngine";
+import { ensureDefaultCategoriesSeeded } from "@/lib/inventory/defaultSeedHelpers";
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
 
 export const dynamic = "force-dynamic";
-
-export async function ensureDefaultCategoriesSeeded() {
-  const count = await prisma.itemCategory.count();
-  if (count > 0) return;
-  for (const c of DEFAULT_CATEGORIES) {
-    await prisma.itemCategory.upsert({
-      where: { code: c.code },
-      update: {},
-      create: c,
-    });
-  }
-}
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {

@@ -251,7 +251,7 @@ describe("Isolated Multi-Tenant Databases, Multi-Device Sync & Notification Fixe
         const targetAdmin = superAdmins[0];
         if (superAdmins.length > 1) {
           for (let i = 1; i < superAdmins.length; i++) {
-            await prisma.user.delete({ where: { id: superAdmins[i].id } }).catch(() => {});
+            await prisma.user.delete({ where: { id: superAdmins[i].id } }).catch(() => { });
           }
         }
 
@@ -368,7 +368,7 @@ describe("Isolated Multi-Tenant Databases, Multi-Device Sync & Notification Fixe
       assert.equal(inspection.ok, false, "Cross-company validation must fail");
       assert.ok(
         inspection.error?.includes("اسم المنشأة") ||
-          inspection.error?.includes("غير متطابقة"),
+        inspection.error?.includes("غير متطابقة"),
         "Error must describe company name mismatch protection"
       );
 
@@ -480,7 +480,7 @@ describe("Isolated Multi-Tenant Databases, Multi-Device Sync & Notification Fixe
           executedSql.push(query);
           return 1;
         },
-        async $queryRawUnsafe<T = any>(query: string): Promise<T> {
+        async $queryRawUnsafe<T = unknown>(query: string): Promise<T> {
           if (query.includes("FROM pg_type t") && query.includes("JOIN pg_enum e")) {
             return [
               { type_name: "Role", enum_label: "SUPER_ADMIN", sort_order: 1 },
@@ -516,7 +516,7 @@ describe("Isolated Multi-Tenant Databases, Multi-Device Sync & Notification Fixe
           executedSql.push(query);
           return 1;
         },
-        async $queryRawUnsafe<T = any>(query: string): Promise<T> {
+        async $queryRawUnsafe<T = unknown>(query: string): Promise<T> {
           if (query.includes("information_schema.columns") && query.includes("udt_schema = 'public'")) {
             return [
               {
@@ -571,7 +571,7 @@ describe("Isolated Multi-Tenant Databases, Multi-Device Sync & Notification Fixe
           executedSql.push(query);
           return 1;
         },
-        async $queryRawUnsafe<T = any>(query: string): Promise<T> {
+        async $queryRawUnsafe<T = unknown>(query: string): Promise<T> {
           if (query.includes("FROM pg_type t") && query.includes("JOIN pg_enum e")) {
             return [
               { type_name: "Role", enum_label: "SUPER_ADMIN", sort_order: 1 },
@@ -652,7 +652,7 @@ describe("Isolated Multi-Tenant Databases, Multi-Device Sync & Notification Fixe
           executedSql.push(query);
           return 1;
         },
-        async $queryRawUnsafe<T = any>(): Promise<T> {
+        async $queryRawUnsafe<T = unknown>(): Promise<T> {
           // Both tenant schema and public schema return 0 tables
           return [] as unknown as T;
         },

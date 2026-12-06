@@ -218,7 +218,10 @@ describe("Phase 4: Configurable Disk Threshold, Scheduled Runner & Alert Dedupli
 
         const getRes = await settingsGET(
           new NextRequest(`https://${TENANT_MON}.qat.world/api/system/settings`, {
-            headers: { "x-uas-tenant-id": TENANT_MON },
+            headers: {
+              "x-uas-tenant-id": TENANT_MON,
+              "x-uas-session-token": token,
+            },
           })
         );
         const getJson = (await getRes.json()) as {

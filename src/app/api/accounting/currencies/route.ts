@@ -38,6 +38,11 @@ async function ensureDefaultCurrenciesSeeded() {
         },
       });
     }
+    await prisma.currencyRate.upsert({
+      where: { currencyCode: c.code },
+      update: {},
+      create: { currencyCode: c.code, rateToYER: c.defaultRateToBase },
+    });
   }
 }
 
@@ -48,40 +53,57 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     if (!auth.ok) return auth.response;
     await ensureDefaultCurrenciesSeeded();
 
-    const currencies = await prisma.currency.findMany({
-      orderBy: [{ isBaseCurrency: "desc" }, { code: "asc" }],
-      include: {
-        exchangeRates: {
-          orderBy: { rateDate: "desc" },
-          take: 1,
+    const [currencies, spotRates] = await Promise.all([
+      prisma.currency.findMany({
+        orderBy: [{ isBaseCurrency: "desc" }, { code: "asc" }],
+        include: {
+          exchangeRates: {
+            orderBy: { rateDate: "desc" },
+            take: 1,
+          },
         },
-      },
-    });
+      }),
+      prisma.currencyRate.findMany(),
+    ]);
+    const spotMap = new Map(spotRates.map((r) => [r.currencyCode.toUpperCase(), Number(r.rateToYER)]));
 
-    const mapped = currencies.map((c) => ({
-      id: c.id,
-      code: c.code,
-      nameAr: c.nameAr,
-      nameEn: c.nameEn,
-      symbol: c.symbol,
-      decimalPlaces: c.decimalPlaces,
-      isBaseCurrency: c.isBaseCurrency,
-      isCustom: c.isCustom,
-      isActive: c.isActive,
-      latestRate: c.exchangeRates[0]
+    const mapped = currencies.map((c) => {
+      const spotVal = spotMap.get(c.code.toUpperCase());
+      const latest = c.exchangeRates[0]
         ? {
             buyRate: c.exchangeRates[0].buyRate,
             sellRate: c.exchangeRates[0].sellRate,
             midRate: c.exchangeRates[0].midRate,
             rateDate: c.exchangeRates[0].rateDate.toISOString(),
           }
-        : {
-            buyRate: c.isBaseCurrency ? 1 : 1,
-            sellRate: c.isBaseCurrency ? 1 : 1,
-            midRate: c.isBaseCurrency ? 1 : 1,
-            rateDate: c.createdAt.toISOString(),
-          },
-    }));
+        : c.isBaseCurrency
+          ? {
+              buyRate: 1,
+              sellRate: 1,
+              midRate: 1,
+              rateDate: c.createdAt.toISOString(),
+            }
+          : spotVal && spotVal > 0
+            ? {
+                buyRate: spotVal,
+                sellRate: spotVal,
+                midRate: spotVal,
+                rateDate: c.createdAt.toISOString(),
+              }
+            : null;
+      return {
+        id: c.id,
+        code: c.code,
+        nameAr: c.nameAr,
+        nameEn: c.nameEn,
+        symbol: c.symbol,
+        decimalPlaces: c.decimalPlaces,
+        isBaseCurrency: c.isBaseCurrency,
+        isCustom: c.isCustom,
+        isActive: c.isActive,
+        latestRate: latest,
+      };
+    });
 
     return NextResponse.json({ currencies: mapped });
   } catch (error) {
@@ -111,10 +133,17 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       : 2;
     const isBaseCurrency = Boolean(body.isBaseCurrency);
     const isCustom = body.isCustom !== undefined ? Boolean(body.isCustom) : true;
-    const initialRate = Number(body.initialRate ?? body.midRate ?? 1);
+    const rawRate = body.initialRate ?? body.midRate;
+    const initialRate = isBaseCurrency ? 1 : Number(rawRate ?? 0);
 
     if (!code || code.length < 2 || code.length > 10) {
       return jsonError("يرجى إدخال رمز عملة صالح (2-10 أحرف) / Valid currency code (2-10 chars) is required.", 400);
+    }
+    if (!isBaseCurrency && (!Number.isFinite(initialRate) || initialRate <= 0)) {
+      return jsonError(
+        "INVALID_INITIAL_RATE: يجب إدخال سعر صرف افتتاحي موجب للعملة الأجنبية / A positive initialRate is required for non-base currencies.",
+        400
+      );
     }
 
     const created = await prisma.$transaction(async (tx) => {

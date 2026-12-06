@@ -26,19 +26,39 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       if (effective) {
         return NextResponse.json({ currencyCode, effectiveRate: effective });
       }
-      const fallback = await prisma.currencyRate.findUnique({ where: { currencyCode } });
-      const midRate = fallback?.rateToYER ?? (currencyCode === "YER" ? 1 : 1);
-      return NextResponse.json({
-        currencyCode,
-        effectiveRate: {
+      const settingsRow = await prisma.systemSettings.findUnique({ where: { id: "default" } });
+      const baseCur = (settingsRow?.defaultCurrency || "YER").toUpperCase();
+      if (currencyCode === baseCur || currencyCode === "YER") {
+        return NextResponse.json({
           currencyCode,
-          buyRate: midRate,
-          sellRate: midRate,
-          midRate,
-          rateDate: new Date().toISOString(),
-          source: "FALLBACK",
-        },
-      });
+          effectiveRate: {
+            currencyCode,
+            buyRate: 1,
+            sellRate: 1,
+            midRate: 1,
+            rateDate: new Date().toISOString(),
+            source: "BASE_CURRENCY",
+          },
+        });
+      }
+      const fallback = await prisma.currencyRate.findUnique({ where: { currencyCode } });
+      if (fallback && Number(fallback.rateToYER) > 0) {
+        return NextResponse.json({
+          currencyCode,
+          effectiveRate: {
+            currencyCode,
+            buyRate: fallback.rateToYER,
+            sellRate: fallback.rateToYER,
+            midRate: fallback.rateToYER,
+            rateDate: new Date().toISOString(),
+            source: "SPOT_FALLBACK",
+          },
+        });
+      }
+      return jsonError(
+        `FX_RATE_NOT_FOUND: لا يوجد سعر صرف معرف للعملة ${currencyCode} في التاريخ المطلوب / No exchange rate found for ${currencyCode}.`,
+        404
+      );
     }
 
     const rates = await prisma.exchangeRate.findMany({
@@ -105,10 +125,16 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         },
       });
 
+      // Only update spot CurrencyRate to the chronologically latest ExchangeRate so backdated inserts never clobber spot
+      const latestEffective = await tx.exchangeRate.findFirst({
+        where: { currencyCode },
+        orderBy: [{ rateDate: "desc" }, { createdAt: "desc" }],
+      });
+      const spotMid = latestEffective ? Number(latestEffective.midRate) : midRate;
       await tx.currencyRate.upsert({
         where: { currencyCode },
-        update: { rateToYER: midRate },
-        create: { currencyCode, rateToYER: midRate },
+        update: { rateToYER: spotMid },
+        create: { currencyCode, rateToYER: spotMid },
       });
 
       await appendAuditLogTx(tx, {

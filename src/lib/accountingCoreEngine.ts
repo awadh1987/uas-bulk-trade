@@ -261,7 +261,7 @@ async function nextLeafCode(tx: Db, controlCode: string, controlId: string): Pro
     if (Number.isFinite(n) && n > max) max = n;
   }
   let seq = max + 1;
-  for (;;) {
+  for (; ;) {
     const code = `${controlCode}${String(seq).padStart(3, "0")}`;
     if (!(await tx.account.findUnique({ where: { code } }))) return code;
     seq++;
@@ -271,7 +271,7 @@ async function nextLeafCode(tx: Db, controlCode: string, controlId: string): Pro
 async function nextCostCenterCode(tx: Db, prefix: string): Promise<string> {
   const count = await tx.costCenter.count({ where: { code: { startsWith: `CC-${prefix}-` } } });
   let seq = count + 1;
-  for (;;) {
+  for (; ;) {
     const code = `CC-${prefix}-${String(seq).padStart(4, "0")}`;
     if (!(await tx.costCenter.findUnique({ where: { code } }))) return code;
     seq++;
@@ -371,8 +371,22 @@ export async function provisionEntityGen6AccountAndCostCenter(input: ProvisionEn
  */
 export async function assertPostableAccount(
   tx: Db,
-  account: { id: string; code: string; nameAr: string; level: number; isPosting: boolean; isPostable: boolean }
+  account: {
+    id: string;
+    code: string;
+    nameAr: string;
+    level: number;
+    isPosting: boolean;
+    isPostable: boolean;
+    isActive?: boolean;
+    archivedAt?: Date | string | null;
+  }
 ) {
+  if (account.isActive === false || Boolean(account.archivedAt)) {
+    throw new Error(
+      `ACCOUNT_INACTIVE_OR_ARCHIVED: Account ${account.code} (${account.nameAr}) is inactive or archived and cannot accept journal postings.`
+    );
+  }
   if (!account.isPosting) {
     throw new Error(
       `NON_POSTING_ACCOUNT: Account ${account.code} (${account.nameAr}) is Tier-${account.level}. Only operational posting leaf accounts (isPostable = true) accept direct journal postings.`
@@ -491,6 +505,31 @@ export async function costCenterProfitAndLoss(
     dateFilter.lte = end;
   }
 
+  const centers = await client.costCenter.findMany({ orderBy: { code: "asc" } });
+  const byId = new Map(centers.map((c) => [c.id, c]));
+  const childrenByParent = new Map<string, typeof centers>();
+  for (const c of centers) {
+    if (c.parentId && c.parentId !== c.id && byId.has(c.parentId)) {
+      const arr = childrenByParent.get(c.parentId) ?? [];
+      arr.push(c);
+      childrenByParent.set(c.parentId, arr);
+    }
+  }
+
+  let allowedCcIds: Set<string> | null = null;
+  if (filters.costCenterId) {
+    allowedCcIds = new Set<string>();
+    const queue = [filters.costCenterId];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      if (allowedCcIds.has(cur)) continue;
+      allowedCcIds.add(cur);
+      for (const ch of childrenByParent.get(cur) ?? []) {
+        if (!allowedCcIds.has(ch.id)) queue.push(ch.id);
+      }
+    }
+  }
+
   const where: Prisma.JournalEntryLineWhereInput = {
     journalEntry: {
       status: "POSTED",
@@ -499,40 +538,160 @@ export async function costCenterProfitAndLoss(
       ...(filters.fromDate || filters.toDate ? { date: dateFilter } : {}),
     },
     account: { type: { in: ["REVENUE", "EXPENSE"] } },
-    ...(filters.costCenterId ? { costCenterId: filters.costCenterId } : {}),
+    ...(allowedCcIds ? { costCenterId: { in: Array.from(allowedCcIds) } } : {}),
   };
   const lines = await client.journalEntryLine.findMany({ where, include: { account: true } });
-  const centers = await client.costCenter.findMany();
-  const byId = new Map(centers.map((c) => [c.id, c]));
-  const rows = new Map<string, { costCenterId: string | null; code: string; nameAr: string; nameEn: string; revenue: number; expense: number; net: number }>();
+
+  const directRevMap = new Map<string, number>();
+  const directExpMap = new Map<string, number>();
   for (const l of lines) {
     const key = l.costCenterId ?? "__none__";
-    const cc = l.costCenterId ? byId.get(l.costCenterId) : null;
-    const row = rows.get(key) ?? {
-      costCenterId: l.costCenterId, code: cc?.code ?? "—", nameAr: cc?.nameAr ?? "بدون مركز تكلفة", nameEn: cc?.nameEn ?? "Unassigned", revenue: 0, expense: 0, net: 0,
-    };
     const rate = toDecimalNumber(l.exchangeRate, 1) || 1;
     const baseDr = toDecimalNumber(l.baseDebit) || toDecimalNumber(l.debitBase) || dMul(l.debit, rate, 4);
     const baseCr = toDecimalNumber(l.baseCredit) || toDecimalNumber(l.creditBase) || dMul(l.credit, rate, 4);
-    if (l.account.type === "REVENUE") row.revenue = dAdd(row.revenue, dSub(baseCr, baseDr, 4), 4);
-    else row.expense = dAdd(row.expense, dSub(baseDr, baseCr, 4), 4);
-    rows.set(key, row);
+    if (l.account.type === "REVENUE") {
+      directRevMap.set(key, dAdd(directRevMap.get(key) ?? 0, dSub(baseCr, baseDr, 4), 4));
+    } else {
+      directExpMap.set(key, dAdd(directExpMap.get(key) ?? 0, dSub(baseDr, baseCr, 4), 4));
+    }
   }
-  const out = [...rows.values()].map((r) => ({
-    ...r,
-    revenue: round4Decimal(r.revenue),
-    expense: round4Decimal(r.expense),
-    net: dSub(r.revenue, r.expense, 4),
-  }));
+
+  const rolledCache = new Map<string, { totalRevenue: number; totalExpenses: number }>();
+  const computeRollup = (ccId: string, visited = new Set<string>()): { totalRevenue: number; totalExpenses: number } => {
+    if (rolledCache.has(ccId)) return rolledCache.get(ccId)!;
+    if (visited.has(ccId)) return { totalRevenue: 0, totalExpenses: 0 };
+    const nextVisited = new Set(visited);
+    nextVisited.add(ccId);
+
+    let rev = directRevMap.get(ccId) ?? 0;
+    let exp = directExpMap.get(ccId) ?? 0;
+    for (const child of childrenByParent.get(ccId) ?? []) {
+      const ch = computeRollup(child.id, nextVisited);
+      rev = dAdd(rev, ch.totalRevenue, 4);
+      exp = dAdd(exp, ch.totalExpenses, 4);
+    }
+    const res = { totalRevenue: round4Decimal(rev), totalExpenses: round4Decimal(exp) };
+    rolledCache.set(ccId, res);
+    return res;
+  };
+
+  interface CcRowOut {
+    costCenterId: string | null;
+    parentId: string | null;
+    level: number;
+    childCount: number;
+    code: string;
+    nameAr: string;
+    nameEn: string;
+    directRevenue: number;
+    directExpense: number;
+    directNet: number;
+    totalRevenue: number;
+    totalExpenses: number;
+    netProfitOrLoss: number;
+    revenue: number;
+    expense: number;
+    net: number;
+  }
+
+  const out: CcRowOut[] = [];
+  const includedDirectKeys = new Set<string>();
+  const appendedIds = new Set<string>();
+
+  const visitTree = (cc: (typeof centers)[number], level: number) => {
+    if (appendedIds.has(cc.id)) return;
+    appendedIds.add(cc.id);
+
+    const children = childrenByParent.get(cc.id) ?? [];
+    const rollup = computeRollup(cc.id);
+    const hasActivity = Math.abs(rollup.totalRevenue) > 0 || Math.abs(rollup.totalExpenses) > 0;
+    const withinFilter = !allowedCcIds || allowedCcIds.has(cc.id);
+
+    if (withinFilter && hasActivity) {
+      const dirRev = round4Decimal(directRevMap.get(cc.id) ?? 0);
+      const dirExp = round4Decimal(directExpMap.get(cc.id) ?? 0);
+      const net = dSub(rollup.totalRevenue, rollup.totalExpenses, 4);
+      includedDirectKeys.add(cc.id);
+      out.push({
+        costCenterId: cc.id,
+        parentId: cc.parentId ?? null,
+        level,
+        childCount: children.length,
+        code: cc.code,
+        nameAr: cc.nameAr,
+        nameEn: cc.nameEn,
+        directRevenue: dirRev,
+        directExpense: dirExp,
+        directNet: dSub(dirRev, dirExp, 4),
+        totalRevenue: rollup.totalRevenue,
+        totalExpenses: rollup.totalExpenses,
+        netProfitOrLoss: net,
+        revenue: rollup.totalRevenue,
+        expense: rollup.totalExpenses,
+        net,
+      });
+    }
+
+    for (const ch of children) {
+      visitTree(ch, withinFilter ? level + 1 : level);
+    }
+  };
+
+  const roots = filters.costCenterId && byId.has(filters.costCenterId)
+    ? [byId.get(filters.costCenterId)!]
+    : centers.filter((c) => !c.parentId || c.parentId === c.id || !byId.has(c.parentId));
+
+  for (const r of roots) visitTree(r, 0);
+  // Catch any cycle/orphan nodes not reached from roots
+  for (const c of centers) {
+    if (!appendedIds.has(c.id)) visitTree(c, 0);
+  }
+
+  const noneRev = round4Decimal(directRevMap.get("__none__") ?? 0);
+  const noneExp = round4Decimal(directExpMap.get("__none__") ?? 0);
+  if (!filters.costCenterId && (Math.abs(noneRev) > 0 || Math.abs(noneExp) > 0)) {
+    const noneNet = dSub(noneRev, noneExp, 4);
+    includedDirectKeys.add("__none__");
+    out.push({
+      costCenterId: null,
+      parentId: null,
+      level: 0,
+      childCount: 0,
+      code: "—",
+      nameAr: "بدون مركز تكلفة",
+      nameEn: "Unassigned",
+      directRevenue: noneRev,
+      directExpense: noneExp,
+      directNet: noneNet,
+      totalRevenue: noneRev,
+      totalExpenses: noneExp,
+      netProfitOrLoss: noneNet,
+      revenue: noneRev,
+      expense: noneExp,
+      net: noneNet,
+    });
+  }
+
+  // Grand totals strictly sum DIRECT figures of included nodes so parent roll-ups never double-count
+  let grandRev = 0;
+  let grandExp = 0;
+  for (const k of includedDirectKeys) {
+    grandRev = dAdd(grandRev, directRevMap.get(k) ?? 0, 4);
+    grandExp = dAdd(grandExp, directExpMap.get(k) ?? 0, 4);
+  }
+  const roundedRev = round4Decimal(grandRev);
+  const roundedExp = round4Decimal(grandExp);
+  const roundedNet = dSub(roundedRev, roundedExp, 4);
+
   return {
     rows: out,
-    totals: out.reduce(
-      (t, r) => ({
-        revenue: dAdd(t.revenue, r.revenue, 4),
-        expense: dAdd(t.expense, r.expense, 4),
-        net: dAdd(t.net, r.net, 4),
-      }),
-      { revenue: 0, expense: 0, net: 0 }
-    ),
+    totals: {
+      revenue: roundedRev,
+      expense: roundedExp,
+      net: roundedNet,
+      grandTotalRevenue: roundedRev,
+      grandTotalExpenses: roundedExp,
+      grandNetProfit: roundedNet,
+    },
   };
 }

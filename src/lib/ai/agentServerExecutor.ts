@@ -6,6 +6,7 @@ import {
   ensureCustomerWithAccountTx,
   ensureWorkerWithAccountTx,
   generateFinancialReports,
+  getExchangeRateToYER,
   postCustomerReceipt,
   postJournalEntry,
   postOperatingExpenseJournalTx,
@@ -14,6 +15,7 @@ import {
   recordAuditDiffTx,
   transferBetweenTreasuries,
 } from "@/lib/accounting/ledgerService";
+import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
 import {
   computeOperatingExpenseTotal,
   computeSaleTotals,
@@ -21,8 +23,6 @@ import {
 } from "@/lib/formulas";
 import { validateHarvestStockForSaleTx } from "@/lib/harvestStockGuard";
 import { provisionEntityGen6AccountAndCostCenter } from "@/lib/accountingCoreEngine";
-import { assertDateNotInClosedFiscalYear } from "@/lib/fiscalYearClosingEngine";
-import { findMatchingApprovalRule, submitApprovalRequest } from "@/lib/approvalEngine";
 import { createWorkspaceDraft } from "@/lib/workspaceDraftsEngine";
 import {
   appendAuditLogTx,
@@ -42,6 +42,7 @@ import type { VisionSourceAttachment } from "./copilotVisionTypes";
 import {
   canCreate,
   canLockPeriod,
+  canManageTreasury,
   canPostLedger,
   isReadOnly,
   normalizeRole,
@@ -260,8 +261,8 @@ export async function executeConfirmedAiAction(input: {
   const { confirmationCard, actor } = input;
   const resolvedTenantSlug = normalizeMemoryTenantSlug(
     input.tenantSlug ||
-      confirmationCard.sourceAttachment?.tenantSlug ||
-      getActiveTenantId()
+    confirmationCard.sourceAttachment?.tenantSlug ||
+    getActiveTenantId()
   );
   const rawAttachment =
     confirmationCard.sourceAttachment ||
@@ -269,7 +270,7 @@ export async function executeConfirmedAiAction(input: {
       null);
   const sourceAttachment =
     rawAttachment &&
-    normalizeMemoryTenantSlug(rawAttachment.tenantSlug) === resolvedTenantSlug
+      normalizeMemoryTenantSlug(rawAttachment.tenantSlug) === resolvedTenantSlug
       ? rawAttachment
       : null;
   const targetUser = actor.user ?? actor.userRole;
@@ -338,6 +339,17 @@ export async function executeConfirmedAiAction(input: {
         executed_by_ai: false,
         summaryAr: `⛔ غير مصرح: إغلاق أو فتح فترات الحصاد محصور بالإدارة العليا ورئيس الحسابات.`,
         summaryEn: `⛔ RBAC Blocked: Locking/unlocking harvest periods requires SUPER_ADMIN or CHIEF_ACCOUNTANT.`,
+      };
+    }
+  } else if (op === "TREASURY_TRANSFER") {
+    if (!canManageTreasury(targetUser)) {
+      return {
+        ok: false,
+        status: 403,
+        code: "RBAC_FORBIDDEN",
+        executed_by_ai: false,
+        summaryAr: `⛔ غير مصرح: التحويل بين الخزائن يتطلب صلاحية إدارة الخزينة (دورك: ${role}).`,
+        summaryEn: `⛔ RBAC Blocked: Treasury transfers require canManageTreasury permission (role: ${role}).`,
       };
     }
   } else if (!canCreate(targetUser, requiredModule)) {
@@ -574,6 +586,7 @@ export async function executeConfirmedAiAction(input: {
       if (await isHarvestLockedTx(tx, projectId, harvestName)) {
         return { locked: true as const };
       }
+      await assertCommercialPostingDateOpenTx(tx, new Date());
       const cycle = await findHarvestCycle(tx, projectId, harvestName);
       const batch = await tx.harvestInventoryBatch.create({
         data: {
@@ -609,12 +622,12 @@ export async function executeConfirmedAiAction(input: {
 
     const linkedAttachment = sourceAttachment
       ? linkArchivedAttachmentToRecord({
-          tenantSlug: resolvedTenantSlug,
-          attachmentId: sourceAttachment.attachmentId,
-          recordType: "RECORD_HARVEST_BATCH",
-          recordId: res.batch.id,
-          entryNumber: res.batch.id,
-        }) || sourceAttachment
+        tenantSlug: resolvedTenantSlug,
+        attachmentId: sourceAttachment.attachmentId,
+        recordType: "RECORD_HARVEST_BATCH",
+        recordId: res.batch.id,
+        entryNumber: res.batch.id,
+      }) || sourceAttachment
       : null;
 
     return {
@@ -666,14 +679,14 @@ export async function executeConfirmedAiAction(input: {
       const customer = await ensureCustomerWithAccountTx(tx, { name: customerName, phone: customerPhone });
       const stockGuard = bundlesCount > 0
         ? await validateHarvestStockForSaleTx(tx, {
-            projectId,
-            subProjectId,
-            harvestName,
-            productGrade,
-            requestedBundles: bundlesCount,
-            allowNegativeStock: Boolean(p.allowNegativeStock),
-            actorRole: actor.userRole,
-          })
+          projectId,
+          subProjectId,
+          harvestName,
+          productGrade,
+          requestedBundles: bundlesCount,
+          allowNegativeStock: Boolean(p.allowNegativeStock),
+          actorRole: actor.userRole,
+        })
         : { overridden: false, availableBundles: 0, shortageBundles: 0 };
 
       let journalEntryId: string | null = null;
@@ -764,12 +777,12 @@ export async function executeConfirmedAiAction(input: {
 
     const linkedSaleAttachment = sourceAttachment
       ? linkArchivedAttachmentToRecord({
-          tenantSlug: resolvedTenantSlug,
-          attachmentId: sourceAttachment.attachmentId,
-          recordType: "RECORD_SALE",
-          recordId: res.sequenceNumber,
-          entryNumber: res.sequenceNumber,
-        }) || sourceAttachment
+        tenantSlug: resolvedTenantSlug,
+        attachmentId: sourceAttachment.attachmentId,
+        recordType: "RECORD_SALE",
+        recordId: res.sequenceNumber,
+        entryNumber: res.sequenceNumber,
+      }) || sourceAttachment
       : null;
 
     return {
@@ -804,6 +817,7 @@ export async function executeConfirmedAiAction(input: {
       if (await isHarvestLockedTx(tx, projectId, harvestName)) {
         return { locked: true as const };
       }
+      await assertCommercialPostingDateOpenTx(tx, new Date());
       const cycle = await findHarvestCycle(tx, projectId, harvestName);
       const expense = await tx.operatingExpense.create({
         data: {
@@ -857,12 +871,12 @@ export async function executeConfirmedAiAction(input: {
 
     const linkedExpenseAttachment = sourceAttachment
       ? linkArchivedAttachmentToRecord({
-          tenantSlug: resolvedTenantSlug,
-          attachmentId: sourceAttachment.attachmentId,
-          recordType: "RECORD_EXPENSE",
-          recordId: res.expense.id,
-          entryNumber: res.entryNumber,
-        }) || sourceAttachment
+        tenantSlug: resolvedTenantSlug,
+        attachmentId: sourceAttachment.attachmentId,
+        recordType: "RECORD_EXPENSE",
+        recordId: res.expense.id,
+        entryNumber: res.entryNumber,
+      }) || sourceAttachment
       : null;
 
     return {
@@ -893,6 +907,7 @@ export async function executeConfirmedAiAction(input: {
       if (await isHarvestLockedTx(tx, projectId, harvestName)) {
         return { locked: true as const };
       }
+      await assertCommercialPostingDateOpenTx(tx, new Date());
       const cycle = await findHarvestCycle(tx, projectId, harvestName);
       const worker = await ensureWorkerWithAccountTx(tx, { name, defaultDailyWage: dailyWage, phone: "" });
       const entry = await tx.workerWageEntry.create({
@@ -1136,133 +1151,44 @@ export async function executeConfirmedAiAction(input: {
     };
   }
 
-  // 2. Fiscal Year Period Lock Verification
+  // 2. Fiscal Year & Commercial Period Lock Verification
   const entryDateStr = confirmationCard.date || new Date().toISOString().slice(0, 10);
   try {
-    await assertDateNotInClosedFiscalYear(prisma, new Date(entryDateStr));
-  } catch {
+    await assertCommercialPostingDateOpenTx(prisma, new Date(entryDateStr));
+  } catch (err) {
+    const lockMsg = err instanceof Error ? err.message : "";
+    const isFy = lockMsg.includes("FISCAL_YEAR_CLOSED");
     return {
       ok: false,
-      status: 400,
-      code: "FISCAL_YEAR_CLOSED",
+      status: isFy ? 400 : 423,
+      code: isFy ? "FISCAL_YEAR_CLOSED" : "PERIOD_LOCKED",
       executed_by_ai: false,
-      summaryAr: `⛔ لا يمكن ترحيل العملية: الفترة المالية لتاريخ (${entryDateStr}) مغلقة ومقفلة بالكامل.`,
-      summaryEn: `⛔ Transaction blocked: Fiscal year for date (${entryDateStr}) is closed and locked.`,
+      summaryAr: `⛔ لا يمكن ترحيل العملية: الفترة المالية لتاريخ (${entryDateStr}) مغلقة أو غير مفتوحة للترحيل.`,
+      summaryEn: `⛔ Transaction blocked: Accounting period for date (${entryDateStr}) is closed or locked.`,
     };
   }
 
-  // 3. Approval Engine Governance & Threshold Evaluation
+  // 3. Exchange Rate Lookup (Historical DB FX, never hardcoded 530/2000)
+  const cardCur = (confirmationCard.currency || "YER").toUpperCase();
   let exchangeRate = Number(confirmationCard.exchangeRate || 0);
   if (exchangeRate <= 0) {
-    if (confirmationCard.currency === "SAR") exchangeRate = 530;
-    else if (confirmationCard.currency === "USD") exchangeRate = 2000;
-    else exchangeRate = 1.0;
+    try {
+      exchangeRate = cardCur === "YER" ? 1 : await getExchangeRateToYER(prisma, cardCur, entryDateStr);
+    } catch (fxErr) {
+      return {
+        ok: false,
+        status: 400,
+        code: "FX_RATE_NOT_FOUND",
+        executed_by_ai: false,
+        summaryAr: `⛔ تعذر العثور على سعر صرف مسجل للعملة (${cardCur}) بتاريخ ${entryDateStr}.`,
+        summaryEn: fxErr instanceof Error ? fxErr.message : `Missing FX rate for ${cardCur}`,
+      };
+    }
   }
   const totalDrBase = Number((totalDr * exchangeRate).toFixed(2));
 
-  const matchingRule = await findMatchingApprovalRule(
-    { module: "ACCOUNTING", actionType: "GL_POSTING", amountBase: totalDrBase },
-    prisma
-  );
-
   try {
-    if (matchingRule) {
-      // Create journal entry with PENDING_APPROVAL status and route to Approval Queue
-      const result = await prisma.$transaction(async (tx) => {
-        const entry = await postJournalEntry({
-          tx,
-          date: entryDateStr,
-          narrationAr: confirmationCard.narrationAr,
-          narrationEn: confirmationCard.narrationEn,
-          sourceType: `AI_COPILOT_${op}`,
-          projectId: confirmationCard.projectId ?? null,
-          createdById: actor.userId ?? undefined,
-          lines: lines.map((l) => ({
-            accountCode: l.accountCode,
-            debit: l.debit,
-            credit: l.credit,
-            currency: l.currency || confirmationCard.currency || "YER",
-            exchangeRate: l.exchangeRate || exchangeRate,
-            costCenterId: l.costCenterId || confirmationCard.costCenterId || null,
-            memo: l.memo || confirmationCard.narrationAr,
-          })),
-        });
-
-        await tx.journalEntry.updateMany({
-          where: { id: entry.id },
-          data: { status: "PENDING_APPROVAL", documentStatus: "PENDING_APPROVAL" },
-        });
-
-        return entry;
-      });
-
-      const aprReq = await submitApprovalRequest({
-        module: "ACCOUNTING",
-        actionType: "GL_POSTING",
-        targetType: "JournalEntry",
-        targetId: result.id,
-        documentNumber: result.entryNumber,
-        summaryAr: confirmationCard.narrationAr,
-        amountBase: totalDrBase,
-        currencyCode: confirmationCard.currency || "YER",
-        afterSnapshot: {
-          entryNumber: result.entryNumber,
-          totalDebit: totalDr,
-          lines,
-          executed_by_ai: true,
-        },
-        actor: {
-          userId: actor.userId || "u1",
-          userName: actor.userDisplay || "AI Copilot",
-          userRole: actor.userRole || "FIELD_ACCOUNTANT",
-        },
-      });
-
-      await prisma.$transaction(async (tx) => {
-        await recordAuditDiffTx(tx, {
-          userId: actor.userId,
-          action: "CREATE",
-          entity: "ApprovalRequest",
-          entityId: aprReq.id,
-          before: null,
-          after: {
-            requestNumber: aprReq.requestNumber,
-            targetDocument: result.entryNumber,
-            amountBase: totalDrBase,
-            ruleId: matchingRule.id,
-            executed_by_ai: true,
-          },
-        });
-
-        await appendAuditLogTx(tx, {
-          ...actor,
-          actionType: `إحالة عملية المساعد الذكي للاعتماد (${aprReq.requestNumber}) [executed_by_ai: true]`,
-          entityReference: aprReq.requestNumber,
-          details: JSON.stringify({
-            requestNumber: aprReq.requestNumber,
-            entryNumber: result.entryNumber,
-            amountBase: totalDrBase,
-            requiredRole: matchingRule.requiredRole,
-          }),
-        });
-      });
-
-      return {
-        ok: true,
-        status: 202,
-        code: "SUBMITTED_FOR_APPROVAL",
-        executed_by_ai: true,
-        entryNumber: result.entryNumber,
-        journalEntryId: result.id,
-        approvalRequired: true,
-        approvalRequestNumber: aprReq.requestNumber,
-        summaryAr: `⏳ **تم إنشاء القيد بنجاح (${result.entryNumber}) وإحالته لطابور الاعتماد (${aprReq.requestNumber})** نظراً لأن المبلغ (${totalDrBase.toLocaleString()} YER) يتجاوز الحد المالي للقواعد (${matchingRule.minAmountBase.toLocaleString()} YER). يتطلب موافقة: ${matchingRule.requiredRole}.`,
-        summaryEn: `⏳ **Journal entry (${result.entryNumber}) created and routed to Approval Queue (${aprReq.requestNumber})** as amount (${totalDrBase.toLocaleString()} YER) exceeds rule threshold (${matchingRule.minAmountBase.toLocaleString()} YER). Requires: ${matchingRule.requiredRole}.`,
-      };
-    }
-
-    // Direct posting when no approval rule matches
-    const posted = await prisma.$transaction(async (tx) => {
+    const txOut = await prisma.$transaction(async (tx) => {
       const entry = await postJournalEntry({
         tx,
         date: entryDateStr,
@@ -1275,12 +1201,43 @@ export async function executeConfirmedAiAction(input: {
           accountCode: l.accountCode,
           debit: l.debit,
           credit: l.credit,
-          currency: l.currency || confirmationCard.currency || "YER",
+          currency: l.currency || cardCur,
           exchangeRate: l.exchangeRate || exchangeRate,
           costCenterId: l.costCenterId || confirmationCard.costCenterId || null,
           memo: l.memo || confirmationCard.narrationAr,
         })),
       });
+
+      if (entry.status === "PENDING_APPROVAL") {
+        const aprReq = await tx.approvalRequest.findFirst({
+          where: { targetType: "JournalEntry", targetId: entry.id },
+          orderBy: { createdAt: "desc" },
+        });
+        await recordAuditDiffTx(tx, {
+          userId: actor.userId,
+          action: "CREATE",
+          entity: "ApprovalRequest",
+          entityId: aprReq?.id || entry.id,
+          before: null,
+          after: {
+            requestNumber: aprReq?.requestNumber ?? null,
+            targetDocument: entry.entryNumber,
+            amountBase: totalDrBase,
+            executed_by_ai: true,
+          },
+        });
+        await appendAuditLogTx(tx, {
+          ...actor,
+          actionType: `إحالة عملية المساعد الذكي للاعتماد (${aprReq?.requestNumber || entry.entryNumber}) [executed_by_ai: true]`,
+          entityReference: aprReq?.requestNumber || entry.entryNumber,
+          details: JSON.stringify({
+            requestNumber: aprReq?.requestNumber ?? null,
+            entryNumber: entry.entryNumber,
+            amountBase: totalDrBase,
+          }),
+        });
+        return { entry, aprReq };
+      }
 
       await recordAuditDiffTx(tx, {
         userId: actor.userId,
@@ -1294,7 +1251,7 @@ export async function executeConfirmedAiAction(input: {
           totalDebit: totalDr,
           totalCredit: totalCr,
           costCenterId: confirmationCard.costCenterId,
-          currency: confirmationCard.currency || "YER",
+          currency: cardCur,
           exchangeRate,
           executed_by_ai: true,
         },
@@ -1310,30 +1267,47 @@ export async function executeConfirmedAiAction(input: {
           narrationAr: confirmationCard.narrationAr,
           totalDebit: totalDr,
           totalCredit: totalCr,
-          currency: confirmationCard.currency || "YER",
+          currency: cardCur,
           exchangeRate,
           costCenterId: confirmationCard.costCenterId,
           ...(sourceAttachment
             ? {
-                sourceAttachmentId: sourceAttachment.attachmentId,
-                sourceAttachmentUrl: sourceAttachment.attachmentUrl,
-              }
+              sourceAttachmentId: sourceAttachment.attachmentId,
+              sourceAttachmentUrl: sourceAttachment.attachmentUrl,
+            }
             : {}),
           executed_by_ai: true,
         }),
       });
 
-      return entry;
+      return { entry, aprReq: null };
     });
+
+    if (txOut.entry.status === "PENDING_APPROVAL") {
+      return {
+        ok: true,
+        status: 202,
+        code: "SUBMITTED_FOR_APPROVAL",
+        executed_by_ai: true,
+        entryNumber: txOut.entry.entryNumber,
+        journalEntryId: txOut.entry.id,
+        approvalRequired: true,
+        approvalRequestNumber: txOut.aprReq?.requestNumber ?? undefined,
+        summaryAr: `⏳ **تم إنشاء القيد بنجاح (${txOut.entry.entryNumber}) وإحالته لطابور الاعتماد${txOut.aprReq?.requestNumber ? ` (${txOut.aprReq.requestNumber})` : ""}** نظراً لأن المبلغ (${totalDrBase.toLocaleString()} YER) يتطلب موافقة إدارية.`,
+        summaryEn: `⏳ **Journal entry (${txOut.entry.entryNumber}) created and routed to Approval Queue${txOut.aprReq?.requestNumber ? ` (${txOut.aprReq.requestNumber})` : ""}** as amount (${totalDrBase.toLocaleString()} YER) requires approval.`,
+      };
+    }
+
+    const posted = txOut.entry;
 
     const linkedGlAttachment = sourceAttachment
       ? linkArchivedAttachmentToRecord({
-          tenantSlug: resolvedTenantSlug,
-          attachmentId: sourceAttachment.attachmentId,
-          recordType: op,
-          recordId: posted.id,
-          entryNumber: posted.entryNumber,
-        }) || sourceAttachment
+        tenantSlug: resolvedTenantSlug,
+        attachmentId: sourceAttachment.attachmentId,
+        recordType: op,
+        recordId: posted.id,
+        entryNumber: posted.entryNumber,
+      }) || sourceAttachment
       : null;
 
     return {

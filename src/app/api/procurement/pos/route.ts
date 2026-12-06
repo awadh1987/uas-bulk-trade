@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
-import { postJournalEntry, recordAuditDiffTx } from "@/lib/accounting/ledgerService";
+import { getExchangeRateToYER, postJournalEntry, recordAuditDiffTx } from "@/lib/accounting/ledgerService";
+import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
 import { parseAccountingSettings } from "@/lib/accountingSettings";
+import { dDiv, dMul } from "@/lib/decimalMath";
+import { withIdempotency } from "@/lib/idempotencyGuard";
 import { recordStockLayerInTx } from "@/lib/inventoryGlBridge";
 import {
   computeGrnVarianceSummary,
@@ -10,7 +13,7 @@ import {
   parseBatchCodesList,
   parseFlexibleDateToYmd,
 } from "@/lib/multiUnitInventoryEngine";
-import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
+import { authorizeApiAction, isCommercialPeriodLockError, jsonError, periodLockedError } from "@/lib/apiHelpers";
 
 export const dynamic = "force-dynamic";
 
@@ -140,230 +143,241 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 });
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
-  try {
-    const body = (await req.json()) as Record<string, unknown>;
-    const auth = await authorizeApiAction(body, req, {
-      moduleId: "procurement",
-      action: "create",
-      dateChanged: Boolean(body.date),
-    });
-    if (!auth.ok) return auth.response;
-
-    // Action: Create Goods Receipt Note (GRN) for Three-Way Matching
-    if (body.action === "CREATE_GRN") {
-      const purchaseOrderId = String(body.purchaseOrderId || "").trim();
-      const warehouseNotes = String(body.warehouseNotes || "").trim();
-      if (!purchaseOrderId) return jsonError("معرف أمر الشراء مطلوب", 400);
-
-      const po = await prisma.purchaseOrder.findUnique({
-        where: { id: purchaseOrderId },
-        include: { items: true },
+  return withIdempotency(req, async (guardedReq) => {
+    try {
+      const body = (await guardedReq.json()) as Record<string, unknown>;
+      const auth = await authorizeApiAction(body, guardedReq, {
+        moduleId: "procurement",
+        action: "create",
+        dateChanged: Boolean(body.date),
       });
-      if (!po) return jsonError("أمر الشراء غير موجود", 404);
+      if (!auth.ok) return auth.response;
 
-      const grnItemsInput = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : [];
-      const orderedTotalQty = po.items.reduce((s, it) => s + Number(it.quantity), 0);
-      const receivedTotalQty =
-        grnItemsInput.length > 0
-          ? grnItemsInput.reduce((s, it) => s + Math.max(0, Number(it.quantity) || 0), 0)
-          : body.receivedTotalQty !== undefined
-          ? Number(body.receivedTotalQty)
-          : orderedTotalQty;
-      const qtySummary = computeGrnVarianceSummary({
-        orderedTotalQty,
-        receivedTotalQty,
-      });
+      // Action: Create Goods Receipt Note (GRN) for Three-Way Matching
+      if (body.action === "CREATE_GRN") {
+        const purchaseOrderId = String(body.purchaseOrderId || "").trim();
+        const warehouseNotes = String(body.warehouseNotes || "").trim();
+        if (!purchaseOrderId) return jsonError("معرف أمر الشراء مطلوب", 400);
 
-      const receivedTotal = body.receivedTotal !== undefined ? Number(body.receivedTotal) : Number(po.grandTotal);
-      const hasVariance = Math.abs(receivedTotal - Number(po.grandTotal)) > 0.01 || qtySummary.hasVariance;
-      const count = await prisma.goodsReceipt.count();
-      const grnNumber = `GRN-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}-${Date.now().toString().slice(-3)}`;
+        const po = await prisma.purchaseOrder.findUnique({
+          where: { id: purchaseOrderId },
+          include: { items: true },
+        });
+        if (!po) return jsonError("أمر الشراء غير موجود", 404);
 
-      const deliveryNoteRef = body.deliveryNoteRef ? String(body.deliveryNoteRef).trim() : null;
-      const shipmentRef = body.shipmentRef ? String(body.shipmentRef).trim() : null;
-      const grossWeightKg = body.grossWeightKg !== undefined && body.grossWeightKg !== "" ? Number(body.grossWeightKg) : null;
-      const volumeCbm = body.volumeCbm !== undefined && body.volumeCbm !== "" ? Number(body.volumeCbm) : null;
-      const palletCount = body.palletCount !== undefined && body.palletCount !== "" ? Math.trunc(Number(body.palletCount)) : null;
-      const cartonCount = body.cartonCount !== undefined && body.cartonCount !== "" ? Math.trunc(Number(body.cartonCount)) : null;
-      const whZone = body.whZone ? String(body.whZone).trim() : null;
-      const zoneLocation = body.zoneLocation ? String(body.zoneLocation).trim() : null;
-      const zoneBin = body.zoneBin ? String(body.zoneBin).trim() : null;
-
-      const grn = await prisma.$transaction(async (tx) => {
-        const warehouseId = body.warehouseId ? String(body.warehouseId).trim() : null;
-        const grnItems = grnItemsInput;
-        let grnJournalEntryId: string | null = null;
-
-        const created = await tx.goodsReceipt.create({
-          data: {
-            grnNumber,
-            purchaseOrderId: po.id,
-            warehouseId,
-            receivedTotal,
-            orderedTotalQty: orderedTotalQty > 0 ? orderedTotalQty : null,
-            receivedTotalQty,
-            qtyVariance: orderedTotalQty > 0 ? qtySummary.qtyVariance : null,
-            hasVariance,
-            deliveryNoteRef,
-            shipmentRef,
-            grossWeightKg,
-            volumeCbm,
-            palletCount,
-            cartonCount,
-            whZone,
-            zoneLocation,
-            zoneBin,
-            itemsJson: grnItems.length > 0 ? JSON.stringify(grnItems) : null,
-            warehouseNotes: warehouseNotes || (hasVariance ? "يوجد فرق استلام مخزني" : "مطابق للكمية المطلوبة"),
-          },
+        const grnItemsInput = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : [];
+        const orderedTotalQty = po.items.reduce((s, it) => s + Number(it.quantity), 0);
+        const receivedTotalQty =
+          grnItemsInput.length > 0
+            ? grnItemsInput.reduce((s, it) => s + Math.max(0, Number(it.quantity) || 0), 0)
+            : body.receivedTotalQty !== undefined
+              ? Number(body.receivedTotalQty)
+              : orderedTotalQty;
+        const qtySummary = computeGrnVarianceSummary({
+          orderedTotalQty,
+          receivedTotalQty,
         });
 
-        // Bridge Step 2.1: If GRN specifies inventory items, post StockMovement + FIFO InventoryLot + DR Inventory / CR GRN-IR Clearing (215101)
-        const defaultWh = warehouseId
-          ? await tx.warehouse.findUnique({ where: { id: warehouseId } })
-          : await tx.warehouse.findFirst({ orderBy: { isDefault: "desc" } });
-        if (grnItems.length > 0 && defaultWh) {
-          const settingsRow = await tx.systemSettings.findUnique({ where: { id: "default" } });
-          const controlAccounts = parseAccountingSettings(settingsRow).controlAccounts;
-          for (const rawIt of grnItems) {
-            const itemId = rawIt.itemId ? String(rawIt.itemId).trim() : "";
-            const qty = Number(rawIt.quantity) || 0;
-            const unitCost = Number(rawIt.unitCost ?? rawIt.unitPrice ?? 0);
-            if (!itemId || qty <= 0) continue;
-            const itemRec = await tx.inventoryItem.findUnique({
-              where: { id: itemId },
-              include: { conversions: true },
-            });
-            if (!itemRec) continue;
-            const whId = rawIt.warehouseId ? String(rawIt.warehouseId).trim() : defaultWh.id;
-            const unitId = rawIt.unitId ? String(rawIt.unitId).trim() : itemRec.baseUnitId;
-            let factor = 1;
-            if (unitId !== itemRec.baseUnitId) {
-              const conv = itemRec.conversions.find((c) => c.unitId === unitId);
-              if (conv && Number(conv.factorToBase) > 0) factor = Number(conv.factorToBase);
-            }
-            const qtyBase = convertToBaseQty(qty, factor);
-            const unitCostBase = factor > 0 ? unitCost / factor : unitCost;
-            const lineBatchList = parseBatchCodesList(
-              rawIt.batchCode ? String(rawIt.batchCode) : null
-            );
-            const lineImageUrl =
-              typeof rawIt.imageUrl === "string" && rawIt.imageUrl.trim()
-                ? rawIt.imageUrl.trim()
-                : null;
-            if (lineImageUrl) {
-              await tx.inventoryItem.update({
-                where: { id: itemId },
-                data: { imageUrl: lineImageUrl },
-              });
-              await tx.portalCatalogBoardItem.updateMany({
-                where: { inventoryItemId: itemId },
-                data: { imageUrl: lineImageUrl },
-              });
-            }
-            const resLayer = await recordStockLayerInTx(tx, {
-              itemId,
-              warehouseId: whId,
-              enteredQty: qty,
-              enteredUnitId: unitId,
-              factorToBase: factor,
-              qtyBase,
-              unitCostBase,
-              movementType: "PURCHASE_IN",
-              referenceType: "GRN",
-              referenceId: created.id,
-              projectId: po.projectId,
-              whZone: rawIt.whZone ? String(rawIt.whZone).trim() : whZone,
-              zoneLocation: rawIt.zoneLocation ? String(rawIt.zoneLocation).trim() : zoneLocation,
-              zoneBin: rawIt.zoneBin ? String(rawIt.zoneBin).trim() : zoneBin,
-              batchCode: lineBatchList[0] || null,
-              supplierBatchCode: rawIt.supplierBatchCode ? String(rawIt.supplierBatchCode).trim() : null,
-              manufacturedAt: parseFlexibleDateToYmd(rawIt.manufacturedAt),
-              expiresAt: parseFlexibleDateToYmd(rawIt.expiresAt, { endOfMonthForMonthOnly: true }),
-              shipmentRef,
-              deliveryNoteRef,
-              orderedQty: orderedTotalQty > 0 ? orderedTotalQty : null,
-              receivedQty: receivedTotalQty,
-              qtyVariance: orderedTotalQty > 0 ? qtySummary.qtyVariance : null,
-              notes: `استلام مخزني ${grnNumber} لأمر الشراء ${po.poNumber}`,
-              postGl: true,
-              contraAccountCode: controlAccounts.grnClearingAccount || "215101",
-              createdById: auth.actor.userId ?? undefined,
-              postJeFn: postJournalEntry,
-            });
-            if (resLayer.journalEntry) grnJournalEntryId = resLayer.journalEntry.id;
-          }
-          if (grnJournalEntryId) {
-            await tx.goodsReceipt.update({
-              where: { id: created.id },
-              data: { journalEntryId: grnJournalEntryId },
-            });
-          }
-        }
+        const receivedTotal = body.receivedTotal !== undefined ? Number(body.receivedTotal) : Number(po.grandTotal);
+        const hasVariance = Math.abs(receivedTotal - Number(po.grandTotal)) > 0.01 || qtySummary.hasVariance;
+        const count = await prisma.goodsReceipt.count();
+        const grnNumber = `GRN-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}-${Date.now().toString().slice(-3)}`;
 
-        if (po.status === "DRAFT" || po.status === "PENDING_APPROVAL") {
-          await tx.purchaseOrder.update({ where: { id: po.id }, data: { status: "APPROVED" } });
-        }
-        return grnJournalEntryId ? { ...created, journalEntryId: grnJournalEntryId } : created;
+        const deliveryNoteRef = body.deliveryNoteRef ? String(body.deliveryNoteRef).trim() : null;
+        const shipmentRef = body.shipmentRef ? String(body.shipmentRef).trim() : null;
+        const grossWeightKg = body.grossWeightKg !== undefined && body.grossWeightKg !== "" ? Number(body.grossWeightKg) : null;
+        const volumeCbm = body.volumeCbm !== undefined && body.volumeCbm !== "" ? Number(body.volumeCbm) : null;
+        const palletCount = body.palletCount !== undefined && body.palletCount !== "" ? Math.trunc(Number(body.palletCount)) : null;
+        const cartonCount = body.cartonCount !== undefined && body.cartonCount !== "" ? Math.trunc(Number(body.cartonCount)) : null;
+        const whZone = body.whZone ? String(body.whZone).trim() : null;
+        const zoneLocation = body.zoneLocation ? String(body.zoneLocation).trim() : null;
+        const zoneBin = body.zoneBin ? String(body.zoneBin).trim() : null;
+
+        const grn = await prisma.$transaction(async (tx) => {
+          const warehouseId = body.warehouseId ? String(body.warehouseId).trim() : null;
+          const grnDate = body.date ? new Date(String(body.date)) : new Date();
+          await assertCommercialPostingDateOpenTx(tx, grnDate);
+          const poCurrency = (po.currency || "YER").toUpperCase();
+          const poRate = poCurrency === "YER" ? 1 : await getExchangeRateToYER(tx, poCurrency, grnDate);
+          const grnItems = grnItemsInput;
+          let grnJournalEntryId: string | null = null;
+
+          const created = await tx.goodsReceipt.create({
+            data: {
+              grnNumber,
+              purchaseOrderId: po.id,
+              warehouseId,
+              receivedTotal,
+              receivedDate: grnDate,
+              orderedTotalQty: orderedTotalQty > 0 ? orderedTotalQty : null,
+              receivedTotalQty,
+              qtyVariance: orderedTotalQty > 0 ? qtySummary.qtyVariance : null,
+              hasVariance,
+              deliveryNoteRef,
+              shipmentRef,
+              grossWeightKg,
+              volumeCbm,
+              palletCount,
+              cartonCount,
+              whZone,
+              zoneLocation,
+              zoneBin,
+              itemsJson: grnItems.length > 0 ? JSON.stringify(grnItems) : null,
+              warehouseNotes: warehouseNotes || (hasVariance ? "يوجد فرق استلام مخزني" : "مطابق للكمية المطلوبة"),
+            },
+          });
+
+          // Bridge Step 2.1: If GRN specifies inventory items, post StockMovement + FIFO InventoryLot + DR Inventory / CR GRN-IR Clearing (215101)
+          const defaultWh = warehouseId
+            ? await tx.warehouse.findUnique({ where: { id: warehouseId } })
+            : await tx.warehouse.findFirst({ orderBy: { isDefault: "desc" } });
+          if (grnItems.length > 0 && defaultWh) {
+            const settingsRow = await tx.systemSettings.findUnique({ where: { id: "default" } });
+            const controlAccounts = parseAccountingSettings(settingsRow).controlAccounts;
+            for (const rawIt of grnItems) {
+              const itemId = rawIt.itemId ? String(rawIt.itemId).trim() : "";
+              const qty = Number(rawIt.quantity) || 0;
+              const unitCost = Number(rawIt.unitCost ?? rawIt.unitPrice ?? 0);
+              if (!itemId || qty <= 0) continue;
+              const itemRec = await tx.inventoryItem.findUnique({
+                where: { id: itemId },
+                include: { conversions: true },
+              });
+              if (!itemRec) continue;
+              const whId = rawIt.warehouseId ? String(rawIt.warehouseId).trim() : defaultWh.id;
+              const unitId = rawIt.unitId ? String(rawIt.unitId).trim() : itemRec.baseUnitId;
+              let factor = 1;
+              if (unitId !== itemRec.baseUnitId) {
+                const conv = itemRec.conversions.find((c) => c.unitId === unitId);
+                if (conv && Number(conv.factorToBase) > 0) factor = Number(conv.factorToBase);
+              }
+              const qtyBase = convertToBaseQty(qty, factor);
+              const unitCostInPoCurr = factor > 0 ? dDiv(unitCost, factor, 4) : unitCost;
+              const unitCostBase = dMul(unitCostInPoCurr, poRate, 4);
+              const lineBatchList = parseBatchCodesList(
+                rawIt.batchCode ? String(rawIt.batchCode) : null
+              );
+              const lineImageUrl =
+                typeof rawIt.imageUrl === "string" && rawIt.imageUrl.trim()
+                  ? rawIt.imageUrl.trim()
+                  : null;
+              if (lineImageUrl) {
+                await tx.inventoryItem.update({
+                  where: { id: itemId },
+                  data: { imageUrl: lineImageUrl },
+                });
+                await tx.portalCatalogBoardItem.updateMany({
+                  where: { inventoryItemId: itemId },
+                  data: { imageUrl: lineImageUrl },
+                });
+              }
+              const resLayer = await recordStockLayerInTx(tx, {
+                itemId,
+                warehouseId: whId,
+                enteredQty: qty,
+                enteredUnitId: unitId,
+                factorToBase: factor,
+                qtyBase,
+                unitCostBase,
+                movementType: "PURCHASE_IN",
+                referenceType: "GRN",
+                referenceId: created.id,
+                projectId: po.projectId,
+                whZone: rawIt.whZone ? String(rawIt.whZone).trim() : whZone,
+                zoneLocation: rawIt.zoneLocation ? String(rawIt.zoneLocation).trim() : zoneLocation,
+                zoneBin: rawIt.zoneBin ? String(rawIt.zoneBin).trim() : zoneBin,
+                batchCode: lineBatchList[0] || null,
+                supplierBatchCode: rawIt.supplierBatchCode ? String(rawIt.supplierBatchCode).trim() : null,
+                manufacturedAt: parseFlexibleDateToYmd(rawIt.manufacturedAt),
+                expiresAt: parseFlexibleDateToYmd(rawIt.expiresAt, { endOfMonthForMonthOnly: true }),
+                shipmentRef,
+                deliveryNoteRef,
+                orderedQty: orderedTotalQty > 0 ? orderedTotalQty : null,
+                receivedQty: receivedTotalQty,
+                qtyVariance: orderedTotalQty > 0 ? qtySummary.qtyVariance : null,
+                notes: `استلام مخزني ${grnNumber} لأمر الشراء ${po.poNumber}`,
+                postGl: true,
+                contraAccountCode: controlAccounts.grnClearingAccount || "215101",
+                createdById: auth.actor.userId ?? undefined,
+                postJeFn: postJournalEntry,
+              });
+              if (resLayer.journalEntry) grnJournalEntryId = resLayer.journalEntry.id;
+            }
+            if (grnJournalEntryId) {
+              await tx.goodsReceipt.update({
+                where: { id: created.id },
+                data: { journalEntryId: grnJournalEntryId },
+              });
+            }
+          }
+
+          if (po.status === "DRAFT" || po.status === "PENDING_APPROVAL") {
+            await tx.purchaseOrder.update({ where: { id: po.id }, data: { status: "APPROVED" } });
+          }
+          return grnJournalEntryId ? { ...created, journalEntryId: grnJournalEntryId } : created;
+        });
+
+        return NextResponse.json({ goodsReceipt: grn }, { status: 201 });
+      }
+
+      const vendorId = String(body.vendorId || "").trim();
+      const projectId = String(body.projectId || "").trim();
+      const subProjectId = body.subProjectId ? String(body.subProjectId).trim() : null;
+      const currency = String(body.currency || "YER").toUpperCase();
+      const taxTotal = Math.max(0, Number(body.taxTotal) || 0);
+      const notes = body.notes ? String(body.notes).trim() : null;
+      const rawItems = Array.isArray(body.items) ? body.items : [];
+
+      if (!vendorId || !projectId || rawItems.length === 0) {
+        return jsonError("يرجى تحديد المورد والمشروع وإضافة صنف واحد على الأقل", 400);
+      }
+
+      const parsedItems = rawItems.map((raw) => {
+        const r = raw as Record<string, unknown>;
+        const qty = Math.max(0.01, Number(r.quantity) || 1);
+        const price = Math.max(0, Number(r.unitPrice) || 0);
+        return {
+          description: String(r.description || "صنف مشتريات").trim(),
+          unit: String(r.unit || "وحدة").trim(),
+          quantity: qty,
+          unitPrice: price,
+          totalPrice: Math.round(qty * price * 10000) / 10000,
+        };
       });
 
-      return NextResponse.json({ goodsReceipt: grn }, { status: 201 });
+      const subTotal = parsedItems.reduce((s, it) => s + it.totalPrice, 0);
+      const grandTotal = subTotal + taxTotal;
+      const count = await prisma.purchaseOrder.count();
+      const poNumber = `PO-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}-${Date.now().toString().slice(-3)}`;
+
+      const po = await prisma.purchaseOrder.create({
+        data: {
+          poNumber,
+          vendorId,
+          projectId,
+          subProjectId,
+          acquisitionCycleId: body.acquisitionCycleId ? String(body.acquisitionCycleId) : null,
+          ...(body.date ? { date: new Date(String(body.date)) } : {}),
+          status: String(body.status || "APPROVED"),
+          subTotal,
+          taxTotal,
+          grandTotal,
+          currency,
+          notes,
+          items: { create: parsedItems },
+        },
+        include: { vendor: true, project: true, subProject: true, items: true },
+      });
+
+      return NextResponse.json({ purchaseOrder: po }, { status: 201 });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "";
+      if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
+      if (msg.includes("FX_RATE_NOT_FOUND")) return jsonError(msg, 400);
+      console.error("POST /api/procurement/pos error:", error);
+      return jsonError("تعذر إنشاء أمر الشراء", 500);
     }
-
-    const vendorId = String(body.vendorId || "").trim();
-    const projectId = String(body.projectId || "").trim();
-    const subProjectId = body.subProjectId ? String(body.subProjectId).trim() : null;
-    const currency = String(body.currency || "YER").toUpperCase();
-    const taxTotal = Math.max(0, Number(body.taxTotal) || 0);
-    const notes = body.notes ? String(body.notes).trim() : null;
-    const rawItems = Array.isArray(body.items) ? body.items : [];
-
-    if (!vendorId || !projectId || rawItems.length === 0) {
-      return jsonError("يرجى تحديد المورد والمشروع وإضافة صنف واحد على الأقل", 400);
-    }
-
-    const parsedItems = rawItems.map((raw) => {
-      const r = raw as Record<string, unknown>;
-      const qty = Math.max(0.01, Number(r.quantity) || 1);
-      const price = Math.max(0, Number(r.unitPrice) || 0);
-      return {
-        description: String(r.description || "صنف مشتريات").trim(),
-        unit: String(r.unit || "وحدة").trim(),
-        quantity: qty,
-        unitPrice: price,
-        totalPrice: Math.round(qty * price * 10000) / 10000,
-      };
-    });
-
-    const subTotal = parsedItems.reduce((s, it) => s + it.totalPrice, 0);
-    const grandTotal = subTotal + taxTotal;
-    const count = await prisma.purchaseOrder.count();
-    const poNumber = `PO-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}-${Date.now().toString().slice(-3)}`;
-
-    const po = await prisma.purchaseOrder.create({
-      data: {
-        poNumber,
-        vendorId,
-        projectId,
-        subProjectId,
-        acquisitionCycleId: body.acquisitionCycleId ? String(body.acquisitionCycleId) : null,
-        ...(body.date ? { date: new Date(String(body.date)) } : {}),
-        status: String(body.status || "APPROVED"),
-        subTotal,
-        taxTotal,
-        grandTotal,
-        currency,
-        notes,
-        items: { create: parsedItems },
-      },
-      include: { vendor: true, project: true, subProject: true, items: true },
-    });
-
-    return NextResponse.json({ purchaseOrder: po }, { status: 201 });
-  } catch (error) {
-    console.error("POST /api/procurement/pos error:", error);
-    return jsonError("تعذر إنشاء أمر الشراء", 500);
-  }
+  });
 });
 
 async function handlePoUpdate(req: NextRequest) {

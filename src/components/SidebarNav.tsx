@@ -236,7 +236,7 @@ export function SidebarNav({
         break;
       case "voice_console":
         if (typeof window !== "undefined") {
-          window.location.assign("/voice-console.html");
+          window.open("/voice-console.html", "_self");
         }
         break;
       case "system":

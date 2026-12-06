@@ -18,6 +18,7 @@ import { parseAccountingSettings } from "@/lib/accountingSettings";
 import {
   createVendorWithAccountTx,
   ensureCustomerWithAccountTx,
+  getExchangeRateToYER,
   postCustomerReceipt,
   postJournalEntry,
   postSalesInvoice,
@@ -1353,9 +1354,12 @@ export async function postGoodsReceipt(
         }));
 
     let receivedTotal = 0;
+    let receivedTotalBase = 0;
     let receivedTotalQty = 0;
+    const poCurrency = (po.currency || "YER").toUpperCase();
+    const poRate = poCurrency === "YER" ? 1 : await getExchangeRateToYER(tx, poCurrency, postDate);
     const orderedTotalQty = po.items.reduce((s, it) => dAdd(s, toDecimalNumber(it.quantity, 0), 4), 0);
-    const glLines: Array<{ accountId?: string; accountCode?: string; debit?: number; credit?: number; memo: string; projectId: string; costCenterId: string | null }> = [];
+    const glLines: Array<{ accountId?: string; accountCode?: string; debit?: number; credit?: number; currency?: string; exchangeRate?: number; memo: string; projectId: string; costCenterId: string | null }> = [];
     const lotMeta: Array<Record<string, unknown>> = [];
     const grnNumber = existingGrn?.grnNumber || `GRN-${compactDate()}-${suffix()}${suffix()}`;
 
@@ -1372,7 +1376,9 @@ export async function postGoodsReceipt(
       const lineOrderedQty = poItem ? toDecimalNumber(poItem.quantity, 0) : null;
       const lineQtyVariance = lineOrderedQty !== null ? round4Decimal(qty - lineOrderedQty) : null;
       const lineVal = dMul(qty, unitCost, 2);
+      const lineValBase = round2Decimal(dMul(lineVal, poRate, 4));
       receivedTotal = dAdd(receivedTotal, lineVal, 2);
+      receivedTotalBase = dAdd(receivedTotalBase, lineValBase, 2);
 
       if (itemId) {
         const itemRec = await tx.inventoryItem.findFirst({
@@ -1380,7 +1386,7 @@ export async function postGoodsReceipt(
         });
         if (!itemRec) throw new Core2OpsError("NOT_FOUND", `الصنف (${itemId}) غير موجود في المنشأة`, 404);
         const qtyBase = dMul(qty, mult, 4);
-        const unitCostBase = dDiv(unitCost, mult, 4);
+        const unitCostBase = dMul(dDiv(unitCost, mult, 4), poRate, 4);
         const resolvedZone = line.whZone?.trim() || input.whZone?.trim() || itemRec.whZone || null;
         const resolvedLocation = line.zoneLocation?.trim() || input.zoneLocation?.trim() || itemRec.zoneLocation || null;
         const resolvedBin = line.zoneBin?.trim() || input.zoneBin?.trim() || itemRec.zoneBin || null;
@@ -1412,6 +1418,7 @@ export async function postGoodsReceipt(
           orderedQty: lineOrderedQty,
           receivedQty: qty,
           qtyVariance: lineQtyVariance,
+          skipLotCreation: true,
           actor,
         });
 
@@ -1455,7 +1462,7 @@ export async function postGoodsReceipt(
           });
         }
 
-        if (lineVal > 0.005) {
+        if (lineValBase > 0.005) {
           glLines.push({
             ...(itemRec.inventoryAccountId
               ? { accountId: itemRec.inventoryAccountId }
@@ -1465,8 +1472,10 @@ export async function postGoodsReceipt(
                     ? controlAccounts.inventoryInputsAccount || "113201"
                     : controlAccounts.inventoryAssetAccount || "113101",
               }),
-            debit: lineVal,
-            memo: `وارد مخزون ${itemRec.nameAr} (${grnNumber})`,
+            debit: lineValBase,
+            currency: "YER",
+            exchangeRate: 1,
+            memo: `وارد مخزون ${itemRec.nameAr} (${grnNumber})${poCurrency !== "YER" ? ` [${lineVal} ${poCurrency} @ ${poRate}]` : ""}`,
             projectId: po.projectId,
             costCenterId: po.project.costCenterId ?? po.vendor.costCenterId ?? null,
           });
@@ -1493,11 +1502,13 @@ export async function postGoodsReceipt(
     }
 
     let journalEntry: { id: string; entryNumber: string } | null = null;
-    if (receivedTotal > 0.005 && glLines.length > 0) {
+    if (receivedTotalBase > 0.005 && glLines.length > 0) {
       const totalDebits = glLines.reduce((s, l) => dAdd(s, l.debit || 0, 2), 0);
       glLines.push({
         accountCode: grnClearingCode,
         credit: totalDebits,
+        currency: "YER",
+        exchangeRate: 1,
         memo: `وسيط استلام بضائع غير مفوترة (${grnNumber} / ${po.poNumber})`,
         projectId: po.projectId,
         costCenterId: po.project.costCenterId ?? po.vendor.costCenterId ?? null,
@@ -2330,7 +2341,7 @@ export async function recordTripDeliveryAndPostAccounting(
         });
         if (!item) throw new Core2OpsError("NOT_FOUND", `الصنف (${pl.itemId}) غير موجود`, 404);
 
-        let avgCostBase = 0;
+        let lineCost = 0;
         if (delivBase > 0 && item.itemType !== "SERVICE") {
           const state = await commitOutboundDispatchBucketTx(tx, {
             tenantSlug: actor.tenantSlug,
@@ -2344,7 +2355,7 @@ export async function recordTripDeliveryAndPostAccounting(
             notes: `تسليم رحلة ${trip.tripNumber} للطلب ${req.requestNumber}`,
             actor,
           });
-          avgCostBase = state.avgUnitCostBase;
+          lineCost = round2Decimal(state.totalCost ?? dMul(delivBase, state.unitCostOutBase ?? state.avgUnitCostBase, 4));
         }
         if (undeliveredBase > 0 && item.itemType !== "SERVICE") {
           await unstageUndeliveredBucketTx(tx, {
@@ -2377,7 +2388,6 @@ export async function recordTripDeliveryAndPostAccounting(
           });
         }
 
-        const lineCost = round2Decimal(dMul(delivBase, avgCostBase, 4));
         if (lineCost > 0.005) {
           orderCogsTotal = dAdd(orderCogsTotal, lineCost, 2);
           cogsGlLines.push({
@@ -2439,28 +2449,6 @@ export async function recordTripDeliveryAndPostAccounting(
         });
         invoiceId = invRes.invoice.id;
 
-        if (cogsGlLines.length >= 2 && orderCogsTotal > 0.005) {
-          const cogsJe = await postJournalEntry({
-            tx,
-            date: postDate,
-            reference: `COGS-${invRes.invoice.invoiceNumber}`,
-            narrationAr: `تكلفة البضاعة المباعة للطلب ${req.requestNumber} (${invRes.invoice.invoiceNumber})`,
-            narrationEn: `COGS ${invRes.invoice.invoiceNumber}`,
-            sourceType: "SALES_INVOICE",
-            sourceId: invRes.invoice.id,
-            projectId: project.id,
-            createdById: actor.userId ?? undefined,
-            status: "POSTED",
-            skipApprovalCheck: true,
-            lines: cogsGlLines,
-          });
-          cogsJeId = cogsJe.id;
-          await tx.salesInvoice.update({
-            where: { id: invoiceId },
-            data: { cogsJournalEntryId: cogsJeId },
-          });
-        }
-
         if (dSpec?.settlementMode === "CASH_TREASURY" && dSpec.treasuryId) {
           const recRes = await postCustomerReceipt({
             customerId,
@@ -2477,6 +2465,30 @@ export async function recordTripDeliveryAndPostAccounting(
             tx,
           });
           receiptId = recRes.receipt.id;
+        }
+      }
+
+      if (cogsGlLines.length >= 2 && orderCogsTotal > 0.005) {
+        const cogsJe = await postJournalEntry({
+          tx,
+          date: postDate,
+          reference: `COGS-${trip.tripNumber}-${req.requestNumber}`,
+          narrationAr: `تكلفة البضاعة المباعة للطلب ${req.requestNumber} (رحلة ${trip.tripNumber})`,
+          narrationEn: `COGS ${req.requestNumber}`,
+          sourceType: invoiceId ? "SALES_INVOICE" : "INVENTORY_MOVEMENT",
+          sourceId: invoiceId ?? req.id,
+          projectId: project.id,
+          createdById: actor.userId ?? undefined,
+          status: "POSTED",
+          skipApprovalCheck: true,
+          lines: cogsGlLines,
+        });
+        cogsJeId = cogsJe.id;
+        if (invoiceId) {
+          await tx.salesInvoice.update({
+            where: { id: invoiceId },
+            data: { cogsJournalEntryId: cogsJeId },
+          });
         }
       }
 
@@ -3122,6 +3134,8 @@ export async function approveAndSettleReturnRequest(
       const refundNet = refundTax ? refundTax.netAmount : approvedAmount;
       const refundVat = refundTax ? refundTax.taxAmount : 0;
       const refundGross = refundTax ? refundTax.grossAmount : approvedAmount;
+      const refundCur = (row.currency || "YER").toUpperCase();
+      const refundRate = refundCur === "YER" ? 1 : await getExchangeRateToYER(tx, refundCur, postDate);
       const refundJe = await postJournalEntry({
         tx,
         date: postDate,
@@ -3139,7 +3153,8 @@ export async function approveAndSettleReturnRequest(
           {
             accountCode: controlAccounts.salesReturnsAccount || "411401",
             debit: refundNet,
-            currency: row.currency || "YER",
+            currency: refundCur,
+            exchangeRate: refundRate,
             memo: `مردودات ومسموحات مبيعات - ${row.returnNumber}`,
             projectId: project.id,
           },
@@ -3148,7 +3163,8 @@ export async function approveAndSettleReturnRequest(
               {
                 accountCode: controlAccounts.taxPayableAccount || "214101",
                 debit: refundVat,
-                currency: row.currency || "YER",
+                currency: refundCur,
+                exchangeRate: refundRate,
                 memo: `عكس ضريبة مخرجات استرداد - ${row.returnNumber}`,
                 projectId: project.id,
               },
@@ -3157,7 +3173,8 @@ export async function approveAndSettleReturnRequest(
           {
             accountId: treasury.accountId,
             credit: refundGross,
-            currency: row.currency || "YER",
+            currency: refundCur,
+            exchangeRate: refundRate,
             memo: `صرف استرداد من ${treasury.nameAr} - ${row.returnNumber}`,
             projectId: project.id,
           },
@@ -3168,10 +3185,10 @@ export async function approveAndSettleReturnRequest(
         data: {
           treasuryId: treasury.id,
           direction: "OUT",
-          currencyCode: row.currency || "YER",
-          exchangeRate: 1,
-          foreignAmount: approvedAmount,
-          baseAmount: approvedAmount,
+          currencyCode: refundCur,
+          exchangeRate: refundRate,
+          foreignAmount: refundGross,
+          baseAmount: dMul(refundGross, refundRate, 4),
           referenceType: "CLIENT_REFUND",
           referenceId: row.id,
           notes: `استرداد طلب ${row.returnNumber}`,

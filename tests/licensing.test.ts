@@ -22,7 +22,9 @@ describe("UAS Ed25519 Cryptographic Licensing Engine", () => {
   });
 
   it("verifies freshly issued license against public key", () => {
-    const licensePath = path.resolve(process.cwd(), "license.uas");
+    const licensePath = fs.existsSync(path.resolve(process.cwd(), "license.uas"))
+      ? path.resolve(process.cwd(), "license.uas")
+      : path.resolve(process.cwd(), "data/licenses/default/license.uas");
     assert.ok(fs.existsSync(licensePath), "license.uas should exist from issuance test");
 
     const raw = fs.readFileSync(licensePath, "utf8");
@@ -39,7 +41,9 @@ describe("UAS Ed25519 Cryptographic Licensing Engine", () => {
   });
 
   it("rejects tampered license payloads", () => {
-    const licensePath = path.resolve(process.cwd(), "license.uas");
+    const licensePath = fs.existsSync(path.resolve(process.cwd(), "license.uas"))
+      ? path.resolve(process.cwd(), "license.uas")
+      : path.resolve(process.cwd(), "data/licenses/default/license.uas");
     const raw = fs.readFileSync(licensePath, "utf8");
     const tampered = JSON.parse(raw);
 

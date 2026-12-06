@@ -74,6 +74,7 @@ import {
 import { exportOrShareBinaryFile } from "@/lib/nativeBridge";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { AccountingSettingsPanel } from "@/components/AccountingSettingsPanel";
+import { TaxCodesPanel } from "@/components/TaxCodesPanel";
 import { ApprovalRulesMatrixPanel } from "@/components/ApprovalRulesMatrixPanel";
 import { TenantAdminConfigPanel } from "@/components/TenantAdminConfigPanel";
 import { TenantDevicesPanel } from "@/components/TenantDevicesPanel";
@@ -1885,6 +1886,11 @@ export function SystemTab({
               onToast={onToast}
             />
           </div>
+          <TaxCodesPanel
+            lang={lang}
+            readOnly={readOnly || !canManageUsers}
+            onToast={onToast}
+          />
           <ApprovalRulesMatrixPanel
             readOnly={readOnly || !canManageUsers}
             onToast={onToast}

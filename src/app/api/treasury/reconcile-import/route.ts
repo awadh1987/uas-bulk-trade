@@ -27,7 +27,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     let statementRows: StatementRowInput[] = [];
 
     if (Array.isArray(body.statementRows)) {
-      statementRows = body.statementRows.map((r: any) => ({
+      statementRows = body.statementRows.map((r: Record<string, unknown>) => ({
         date: String(r.date || new Date().toISOString().slice(0, 10)),
         referenceId: r.referenceId ? String(r.referenceId).trim() : undefined,
         description: r.description ? String(r.description).trim() : undefined,
@@ -40,7 +40,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       const workbook = XLSX.read(buffer, { type: "buffer" });
       const firstSheetName = workbook.SheetNames[0];
       const sheet = workbook.Sheets[firstSheetName];
-      const rawRows = XLSX.utils.sheet_to_json<Record<string, any>>(sheet);
+      const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet);
 
       statementRows = rawRows.map((r) => {
         // Find date, ref, desc, debit, credit
@@ -76,9 +76,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       ok: true,
       result,
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     return NextResponse.json(
-      { ok: false, error: err?.message || "RECONCILE_IMPORT_FAILED" },
+      { ok: false, error: err instanceof Error ? err.message : "RECONCILE_IMPORT_FAILED" },
       { status: 400 }
     );
   }

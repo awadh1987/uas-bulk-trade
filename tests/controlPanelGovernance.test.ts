@@ -71,7 +71,7 @@ describe("Phase 1: UAS Platform Control Panel Governance Suite", () => {
     fs.mkdirSync(tmpDataDir, { recursive: true });
 
     process.env.UAS_DATA_DIR = tmpDataDir;
-    if (!process.env.DATABASE_URL || !process.env.DATABASE_URL.startsWith("file:")) {
+    if (!process.env.DATABASE_URL) {
       process.env.DATABASE_URL = `file:${path.join(process.cwd(), "prisma", "dev.db")}`;
     }
 

@@ -123,6 +123,11 @@ describe("Phase 2 & Phase 3 Core — Inventory↔GL, Approvals, AR/AP Controls, 
   let equityLeafId = "";
 
   before(async () => {
+    if (!process.env.UAS_DATA_DIR || path.resolve(process.env.UAS_DATA_DIR).startsWith(process.cwd())) {
+      const tmpRoot = fs.mkdtempSync("/tmp/uas-p23-data-");
+      process.env.UAS_DATA_DIR = path.join(tmpRoot, "data");
+      fs.mkdirSync(process.env.UAS_DATA_DIR, { recursive: true });
+    }
     const defaultLicense = loadInstalledLicense("default").license;
     const licensedCompanyName =
       defaultLicense?.company_name || "وكالة الجابري لتجارة القات";

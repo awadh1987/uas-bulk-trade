@@ -13,6 +13,7 @@ import {
   disposeFixedAsset,
   FixedAssetError,
   listFixedAssets,
+  previewAssetDepreciationSchedule,
   registerFixedAsset,
   runMonthlyDepreciation,
 } from "@/lib/accounting/fixedAssetEngine";
@@ -25,10 +26,21 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const auth = await authorizeApiAction({}, req, { moduleId: "accounting", action: "view" });
     if (!auth.ok) return auth.response;
 
-    const status = new URL(req.url).searchParams.get("status");
-    const result = await listFixedAssets({ tenantSlug: getActiveTenantSlug(), status });
+    const sp = new URL(req.url).searchParams;
+    const tenantSlug = getActiveTenantSlug();
+    if (sp.get("action") === "schedule") {
+      const assetId = sp.get("assetId") || "";
+      if (!assetId) return jsonError("معرف الأصل مطلوب لعرض جدول الإهلاك", 400);
+      const scheduleRes = await previewAssetDepreciationSchedule({ assetId, tenantSlug });
+      return NextResponse.json({ success: true, ...scheduleRes });
+    }
+    const status = sp.get("status");
+    const result = await listFixedAssets({ tenantSlug, status });
     return NextResponse.json({ success: true, ...result });
   } catch (error) {
+    if (error instanceof FixedAssetError) {
+      return NextResponse.json({ success: false, code: error.code, error: error.message }, { status: error.status });
+    }
     console.error("GET /api/accounting/fixed-assets error:", error);
     return jsonError("تعذر تحميل سجل الأصول الثابتة والإهلاك", 500);
   }
@@ -96,6 +108,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           disposalDate: body.disposalDate ? String(body.disposalDate) : undefined,
           proceeds: body.proceeds !== undefined ? Number(body.proceeds) : 0,
           treasuryId: body.treasuryId ? String(body.treasuryId) : null,
+          customerId: body.customerId ? String(body.customerId) : null,
           notes: body.notes ? String(body.notes) : undefined,
           createdById: auth.actor.userId ?? undefined,
           tenantSlug,

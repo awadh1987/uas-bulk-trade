@@ -727,6 +727,8 @@ export function TenantAdminConfigPanel({
                 </span>
               </div>
               <input
+                id={`${formUid}-show-homepage`}
+                name="show_on_homepage"
                 type="checkbox"
                 disabled={readOnly || saving}
                 checked={config.showOnHomepage !== false}

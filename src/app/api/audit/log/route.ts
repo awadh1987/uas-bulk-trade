@@ -27,32 +27,37 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as Record<string, unknown>;
-    const auth = await authorizeApiAction(body, req, {});
+    const auth = await authorizeApiAction(body, req, { moduleId: "audit", action: "create" });
     if (!auth.ok) return auth.response;
     const actor = auth.actor;
 
-    const actionType = String(body.action || "").trim();
+    const rawActionType = String(body.action || "").trim();
     const details = String(body.details || "").trim();
     const entityReference = String(body.entityReference || "system").trim();
 
-    if (!actionType) {
-      return jsonError("نوع الحدث مطلوب", 400);
-    }
+      if (!rawActionType) {
+        return jsonError("نوع الحدث مطلوب", 400);
+      }
 
-    await prisma.$transaction(async (tx) => {
-      await appendAuditLogTx(tx, {
-        ...actor,
-        actionType,
-        entityReference,
-        details,
+      const actionType =
+        rawActionType.startsWith("UI_") || rawActionType.startsWith("CLIENT_")
+          ? rawActionType
+          : `CLIENT_EVENT:${rawActionType}`;
+
+      await prisma.$transaction(async (tx) => {
+        await appendAuditLogTx(tx, {
+          ...actor,
+          actionType,
+          entityReference,
+          details,
+        });
       });
-    });
 
-    const state = await getBootstrapState();
-    return NextResponse.json({ state }, { status: 201 });
-  } catch (error) {
-    console.error("POST /api/audit/log error:", error);
-    return jsonError("تعذر توثيق الحدث", 500);
-  }
-});
+      const state = await getBootstrapState();
+      return NextResponse.json({ state }, { status: 201 });
+    } catch (error) {
+      console.error("POST /api/audit/log error:", error);
+      return jsonError("تعذر توثيق الحدث", 500);
+    }
+  });
 

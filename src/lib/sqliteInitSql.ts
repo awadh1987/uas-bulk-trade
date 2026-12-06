@@ -1355,6 +1355,7 @@ CREATE TABLE "IdempotencyRecord" (
     "endpoint" TEXT NOT NULL,
     "method" TEXT NOT NULL,
     "userId" TEXT,
+    "requestHash" TEXT,
     "statusCode" INTEGER NOT NULL,
     "responseJson" TEXT NOT NULL,
     "expiresAt" DATETIME NOT NULL,

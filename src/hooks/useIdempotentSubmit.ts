@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 function generateUuid(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -39,7 +39,10 @@ export function useIdempotentSubmit<TArgs extends unknown[], TResult>(
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() => generateUuid());
   const activeKeyRef = useRef(idempotencyKey);
-  activeKeyRef.current = idempotencyKey;
+
+  useEffect(() => {
+    activeKeyRef.current = idempotencyKey;
+  }, [idempotencyKey]);
 
   const isLockedRef = useRef(false);
 

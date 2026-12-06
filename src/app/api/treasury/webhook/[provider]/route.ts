@@ -25,8 +25,8 @@ export const POST = withTenantRoute(async function POST(
     });
 
     return NextResponse.json(result, { status: 200 });
-  } catch (err: any) {
-    const msg = err?.message || "WEBHOOK_PROCESSING_FAILED";
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : "WEBHOOK_PROCESSING_FAILED";
     const status = msg.includes("INVALID_WEBHOOK_SIGNATURE") ? 401 : 400;
     return NextResponse.json(
       {

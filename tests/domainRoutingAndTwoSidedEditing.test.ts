@@ -107,8 +107,10 @@ describe("Domain Routing Audit, Two-Sided Order Editing & Tenant Landing Portal 
   let boardItemId = "";
 
   before(async () => {
-    const tmpBase = path.join(process.cwd(), "data", `test_dr_base_${TEST_TAG}.db`);
-    process.env.DATABASE_URL = `file:${tmpBase}`;
+    if (!process.env.DATABASE_URL) {
+      const tmpBase = path.join(process.cwd(), "data", `test_dr_base_${TEST_TAG}.db`);
+      process.env.DATABASE_URL = `file:${tmpBase}`;
+    }
 
     for (const slug of [TENANT_HYPHEN, TENANT_OTHER]) {
       const dbFile = resolveTenantDbFilePath(slug);

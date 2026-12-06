@@ -2,6 +2,9 @@ import crypto from "node:crypto";
 import * as XLSX from "xlsx";
 import type { Prisma } from "@prisma/client";
 import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
+import { parseAccountingSettings } from "@/lib/accountingSettings";
+import { postJournalEntry } from "@/lib/accounting/ledgerService";
+import { resolveInventoryGlAccountSpec } from "@/lib/inventoryGlBridge";
 import {
   normalizeTagsInput,
   resolveOrCreateCustomCategoryTx,
@@ -948,7 +951,7 @@ export async function commitCatalogImportBatchTx(
             },
           });
         }
-        await tx.stockMovement.create({
+        const openingMv = await tx.stockMovement.create({
           data: {
             itemId: item.id,
             warehouseId: wh.id,
@@ -969,6 +972,41 @@ export async function commitCatalogImportBatchTx(
             notes: `استيراد ملف (${params.fileName}) — رصيد افتتاحي`,
           },
         });
+        const openingValue = round2Decimal(dMul(row.openingQtyBase, row.purchasePrice, 4));
+        if (openingValue > 0.005) {
+          const whCcRow = await tx.warehouse.findUnique({ where: { id: wh.id }, select: { costCenterId: true } });
+          const whCcId = whCcRow?.costCenterId ?? null;
+          const settingsRow = await tx.systemSettings.findUnique({ where: { id: "default" } });
+          const controlAccounts = parseAccountingSettings(settingsRow).controlAccounts;
+          const invSpec = resolveInventoryGlAccountSpec(item, controlAccounts);
+          await postJournalEntry({
+            tx,
+            date: new Date(),
+            reference: `IMP-OPEN-${item.sku}`,
+            narrationAr: `قيد رصيد مخزون افتتاحي (${params.fileName}): ${item.nameAr} × ${row.openingQtyBase}`,
+            narrationEn: `Catalog Import Opening Inventory (${item.sku})`,
+            sourceType: "INVENTORY_MOVEMENT",
+            sourceId: openingMv.id,
+            costCenterId: whCcId,
+            createdById: params.actor.userId ?? undefined,
+            status: "POSTED",
+            skipApprovalCheck: true,
+            lines: [
+              {
+                ...invSpec,
+                debit: openingValue,
+                costCenterId: whCcId,
+                memo: `وارد مخزون افتتاحي: ${item.nameAr}`,
+              },
+              {
+                accountCode: controlAccounts.capitalAccount || "311101",
+                credit: openingValue,
+                costCenterId: whCcId,
+                memo: `مقابل أرصدة مخزون افتتاحية (${item.sku})`,
+              },
+            ],
+          });
+        }
       }
     }
 

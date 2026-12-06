@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import {
-  reverseJournalEntry,
+  syncTreasuryBalancesFromGlTx,
   updateSaleTransactionAtomic,
 } from "@/lib/accounting/ledgerService";
+import { voidOrReverseSubledgerJeTx } from "@/lib/accounting/subledgerReversalHelpers";
+import { reverseSalesInvoiceStockTx } from "@/lib/inventoryGlBridge";
 import { appendAuditLogTx, getBootstrapState } from "@/lib/serverBootstrap";
 import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
 import {
@@ -13,7 +15,6 @@ import {
   periodLockedError,
 } from "@/lib/apiHelpers";
 import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
-import { dDiv, dSub, round4Decimal } from "@/lib/decimalMath";
 
 async function handleSaleByIdUpdate(
   req: NextRequest,
@@ -113,87 +114,101 @@ export const DELETE = withTenantRoute(async function DELETE(
       if (!rec) return { status: "NOT_FOUND" as const };
       await assertCommercialPostingDateOpenTx(tx, rec.saleDate);
 
-      const reversedJeIds = new Set<string>();
-      const reverseIfPosted = async (journalEntryId: string, reason: string) => {
-        if (!journalEntryId || reversedJeIds.has(journalEntryId)) return;
-        const je = await tx.journalEntry.findUnique({
-          where: { id: journalEntryId },
-          select: { status: true, isReversed: true },
-        });
-        if (je && je.status !== "VOIDED" && !je.isReversed) {
-          await reverseJournalEntry({
-            journalEntryId,
-            createdById: actor.userId ?? undefined,
-            reason,
-            tx,
-          });
-        }
-        reversedJeIds.add(journalEntryId);
-      };
-
-      const resolveTreasuryRate = async (currency: string) => {
-        const c = (currency || "YER").toUpperCase();
-        if (c === "YER") return 1;
-        const r = await tx.currencyRate.findUnique({ where: { currencyCode: c } });
-        return Number(r?.rateToYER) || (c === "SAR" ? 425 : c === "USD" ? 1620 : 1);
-      };
-
-      // 1. Reverse and remove any linked installment vouchers first + restore their treasury balances
+      // 1. Reverse or void any linked installment vouchers and remove them
       const linkedInstallments = await tx.installmentVoucher.findMany({
         where: { saleTransactionId: rec.id },
       });
-      let installmentPaidTotal = 0;
       for (const inst of linkedInstallments) {
-        const instAmt = Number(inst.amountYER);
-        installmentPaidTotal += instAmt;
         if (inst.journalEntryId) {
-          await reverseIfPosted(inst.journalEntryId, `عكس سند دفعة بيع ملغى: ${inst.voucherNo}`);
-        }
-        const tr = await tx.treasuryAccount.findUnique({ where: { id: inst.treasuryAccountId } });
-        if (tr) {
-          const trRate = await resolveTreasuryRate(tr.currency);
-          await tx.treasuryAccount.update({
-            where: { id: tr.id },
-            data: {
-              balance: round4Decimal(dSub(Number(tr.balance), dDiv(instAmt, trRate, 4), 4)),
-              balanceYER: round4Decimal(dSub(Number(tr.balanceYER), instAmt, 4)),
-            },
+          await voidOrReverseSubledgerJeTx(tx, {
+            journalEntryId: inst.journalEntryId,
+            targetType: "InstallmentVoucher",
+            targetId: inst.id,
+            createdById: actor.userId,
+            reason: `عكس سند دفعة بيع ملغى: ${inst.voucherNo}`,
           });
         }
         await tx.installmentVoucher.delete({ where: { id: inst.id } });
       }
 
-      // 2. Reverse remaining direct cash receipt from treasury if collected at sale creation
-      const directCashPaid = Math.max(0, dSub(Number(rec.creditPaid), installmentPaidTotal, 4));
-      if (directCashPaid > 0.005) {
-        const directTreasury = rec.treasuryAccountId
-          ? await tx.treasuryAccount.findUnique({ where: { id: rec.treasuryAccountId } })
-          : await tx.treasuryAccount.findFirst({ where: { isDefaultReceipts: true } });
-        if (directTreasury) {
-          const trRate = await resolveTreasuryRate(directTreasury.currency);
-          await tx.treasuryAccount.update({
-            where: { id: directTreasury.id },
-            data: {
-              balance: round4Decimal(
-                dSub(Number(directTreasury.balance), dDiv(directCashPaid, trRate, 4), 4)
-              ),
-              balanceYER: round4Decimal(dSub(Number(directTreasury.balanceYER), directCashPaid, 4)),
-            },
+      // 2. Locate linked SalesInvoice & ReceiptVoucher(s), reverse COGS + stock + receipts, and void them
+      const linkedInvoice =
+        (rec.journalEntryId
+          ? await tx.salesInvoice.findFirst({
+            where: { journalEntryId: rec.journalEntryId, status: { not: "VOIDED" } },
+          })
+          : null) ||
+        (rec.sequenceNumber
+          ? await tx.salesInvoice.findFirst({
+            where: { sequenceNumber: rec.sequenceNumber, status: { not: "VOIDED" } },
+          })
+          : null);
+
+      if (linkedInvoice) {
+        const linkedReceipts = await tx.receiptVoucher.findMany({
+          where: {
+            invoiceId: linkedInvoice.id,
+            documentStatus: { not: "VOIDED" },
+          },
+        });
+        for (const rcp of linkedReceipts) {
+          await voidOrReverseSubledgerJeTx(tx, {
+            journalEntryId: rcp.journalEntryId,
+            targetType: "ReceiptVoucher",
+            targetId: rcp.id,
+            createdById: actor.userId,
+            reason: `عكس سند قبض لبيع محذوف: ${rcp.voucherNumber}`,
+          });
+          await tx.receiptVoucher.update({
+            where: { id: rcp.id },
+            data: { documentStatus: "VOIDED" },
           });
         }
+
+        if (linkedInvoice.cogsJournalEntryId) {
+          await voidOrReverseSubledgerJeTx(tx, {
+            journalEntryId: linkedInvoice.cogsJournalEntryId,
+            targetType: "SalesInvoice",
+            targetId: linkedInvoice.id,
+            createdById: actor.userId,
+            reason: `عكس تكلفة مبيعات لبيع محذوف: ${linkedInvoice.invoiceNumber}`,
+          });
+        }
+
+        await reverseSalesInvoiceStockTx(tx, {
+          invoiceNumber: linkedInvoice.invoiceNumber,
+          createdById: actor.userId ?? undefined,
+          reason: `استرداد مخزون لبيع محذوف (${linkedInvoice.invoiceNumber})`,
+        });
+
+        await tx.salesInvoice.update({
+          where: { id: linkedInvoice.id },
+          data: { status: "VOIDED", documentStatus: "VOIDED", balanceDue: 0 },
+        });
       }
 
-      // 3. Reverse primary sale journal entry and all linked sourceId journal entries
-      if (rec.journalEntryId) {
-        await reverseIfPosted(rec.journalEntryId, `عكس وإلغاء عملية بيع (${rec.customerName})`);
-      }
+      // 3. Reverse/void primary sale journal entry and any extra linked sourceId journal entries
+      await voidOrReverseSubledgerJeTx(tx, {
+        journalEntryId: rec.journalEntryId,
+        targetType: "SalesInvoice",
+        targetId: linkedInvoice?.id,
+        createdById: actor.userId,
+        reason: `عكس وإلغاء عملية بيع (${rec.customerName})`,
+      });
       const linkedJes = await tx.journalEntry.findMany({
-        where: { sourceId: rec.id, status: "POSTED", isReversed: false },
+        where: { sourceId: rec.id, status: { in: ["POSTED", "PENDING_APPROVAL"] }, isReversed: false },
         select: { id: true },
       });
       for (const je of linkedJes) {
-        await reverseIfPosted(je.id, `عكس قيد بيع مرتبط (${rec.customerName})`);
+        await voidOrReverseSubledgerJeTx(tx, {
+          journalEntryId: je.id,
+          createdById: actor.userId,
+          reason: `عكس قيد بيع مرتبط (${rec.customerName})`,
+        });
       }
+
+      // 4. Reconcile Treasury balances strictly from GL once
+      await syncTreasuryBalancesFromGlTx(tx);
 
       await tx.saleTransaction.delete({ where: { id } });
       await appendAuditLogTx(tx, {

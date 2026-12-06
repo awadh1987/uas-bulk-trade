@@ -5,7 +5,8 @@ import { assertNotInLockedPeriod } from "@/lib/accountingSettings";
 import { computeOperatingExpenseTotal, computeSaleTotals, computeWorkerWageTotals } from "@/lib/formulas";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { emitNotification } from "@/lib/notifications/notificationService";
-import type { UasSyncConflict } from "@/types/uas";
+import { canCreate, canEdit, type ModuleIdentifier } from "@/lib/permissions";
+import type { UasSyncConflict, UasUser } from "@/types/uas";
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -38,7 +39,7 @@ export interface SyncPushOutcomeItem {
   idempotencyKey: string;
   entityType: string;
   entityId: string;
-  status: "APPLIED" | "DUPLICATE_SKIPPED" | "CONFLICT_PENDING";
+  status: "APPLIED" | "DUPLICATE_SKIPPED" | "CONFLICT_PENDING" | "FORBIDDEN";
   cursor?: number;
   conflictId?: string;
   reason?: string;
@@ -565,8 +566,8 @@ async function applySafeEntityMutation(
   if (entityType === "ClientReturnRequest" && (op === "CREATE" || op === "UPDATE")) {
     const existing = providedId
       ? await tx.clientReturnRequest.findFirst({
-          where: { id: providedId, tenantSlug: activeTenantSlug },
-        })
+        where: { id: providedId, tenantSlug: activeTenantSlug },
+      })
       : null;
     if (existing) {
       const updateData: Prisma.ClientReturnRequestUpdateInput = {};
@@ -607,7 +608,7 @@ async function applySafeEntityMutation(
       if (account) {
         const returnNumber = String(
           payload.returnNumber ||
-            `RMA-SYNC-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`
+          `RMA-SYNC-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`
         );
         const created = await tx.clientReturnRequest.create({
           data: {
@@ -733,7 +734,7 @@ export async function pushClientMutations(input: {
   deviceId?: string | null;
   clientCursor?: number;
   mutations: ClientSyncMutationInput[];
-  actor: { userId?: string | null; userDisplay: string; userRole: string };
+  actor: { userId?: string | null; userDisplay: string; userRole: string; user?: UasUser | null };
 }): Promise<{
   ok: boolean;
   status: number;
@@ -793,6 +794,33 @@ export async function pushClientMutations(input: {
 
     if (!idempotencyKey) {
       throw new Error("Each sync mutation must include an idempotencyKey");
+    }
+
+    // 0. Per-entity module RBAC enforcement
+    const syncModuleMap: Record<string, ModuleIdentifier> = {
+      OperatingExpense: "expenses",
+      WorkerWageEntry: "workers",
+      SaleTransaction: "sales",
+      InventoryItem: "inventory",
+      ClientReturnRequest: "sales",
+      ClientPortalThreadMessage: "sales",
+    };
+    const requiredSyncModule = syncModuleMap[entityType] || "system";
+    const actorTarget = input.actor.user ?? input.actor.userRole;
+    const opUpper = String(mutation.operation || "CREATE").toUpperCase();
+    const hasSyncPerm =
+      opUpper === "UPDATE"
+        ? canEdit(actorTarget, requiredSyncModule)
+        : canCreate(actorTarget, requiredSyncModule);
+    if (!hasSyncPerm) {
+      results.push({
+        idempotencyKey,
+        entityType,
+        entityId: rawEntityId || "forbidden",
+        status: "FORBIDDEN",
+        reason: `RBAC_FORBIDDEN: Role (${input.actor.userRole}) lacks ${opUpper} permission on '${requiredSyncModule}' (${entityType}).`,
+      });
+      continue;
     }
 
     // 1. Check idempotency across SyncChangeLog & IdempotencyRecord

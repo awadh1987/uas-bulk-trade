@@ -124,6 +124,7 @@ describe("Phase 1 — Accounting-Core: 6-Generation COA & Cost Centers", () => {
     const gen1Before = sumBefore.flat.find((n) => n.code === "100000")!;
     await postJournalEntry({
       narrationAr: `اختبار تجميع ${TAG}`,
+      sourceType: "SALES_INVOICE",
       lines: [
         { accountId: leaf.id, debit: 1234 },
         { accountCode: "411101", credit: 1234 },
@@ -243,6 +244,7 @@ describe("Phase 1 — Accounting-Core: 6-Generation COA & Cost Centers", () => {
     assert.equal(custCenter.isCustom, true);
     const je = await postJournalEntry({
       narrationAr: `تدفق مراكز التكلفة ${TAG}`,
+      sourceType: "SALES_INVOICE",
       costCenterId: projProv.costCenterId,
       lines: [
         { accountId: customer.accountId, debit: 700 },
@@ -255,6 +257,7 @@ describe("Phase 1 — Accounting-Core: 6-Generation COA & Cost Centers", () => {
 
     const je2 = await postJournalEntry({
       narrationAr: `fallback ${TAG}`,
+      sourceType: "SALES_INVOICE",
       lines: [
         { accountId: customer.accountId, debit: 50 },
         { accountCode: "411101", credit: 50 },

@@ -111,6 +111,7 @@ export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: P
   const processing = useProcessing();
   const [config, setConfig] = useState<Config | null>(null);
   const [orders, setOrders] = useState<OrderRow[]>([]);
+  const [saasSummary, setSaasSummary] = useState<{ totalContractBase: number; recognizedBase: number; deferredBalanceBase: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
@@ -514,6 +515,57 @@ export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: P
           </table>
         </div>
       </section>
+      )}
+
+      {show.orders && (
+        <section className="glass-card rounded-2xl p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-black">
+                {isAr ? "إيرادات الاشتراكات السحابية المؤجلة (IFRS 15)" : "SaaS Deferred Revenue Schedule (IFRS 15)"}
+              </h3>
+              {saasSummary && (
+                <p className="text-xs text-slate-500 tabular-nums">
+                  {isAr
+                    ? `العقود: ${saasSummary.totalContractBase.toLocaleString()} YER | المحقق: ${saasSummary.recognizedBase.toLocaleString()} YER | المؤجل (213201): ${saasSummary.deferredBalanceBase.toLocaleString()} YER`
+                    : `Contracts: ${saasSummary.totalContractBase} | Recognized: ${saasSummary.recognizedBase} | Deferred (213201): ${saasSummary.deferredBalanceBase} YER`}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  const res = await safeFetchJson<{
+                    ok?: boolean;
+                    totals?: { totalContractBase: number; recognizedBase: number; deferredBalanceBase: number };
+                    recognition?: { recognizedCount: number };
+                  }>("/api/control-panel/saas-revenue", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ action: "RECOGNIZE" }),
+                  });
+                  if (res.data?.totals) setSaasSummary(res.data.totals);
+                  setMsg({
+                    kind: "ok",
+                    text: isAr
+                      ? `✅ تمت مزامنة الفواتير وإثبات ${res.data?.recognition?.recognizedCount ?? 0} قيد إيراد مكتسب (IFRS 15)`
+                      : `✅ Synced orders and recognized ${res.data?.recognition?.recognizedCount ?? 0} IFRS 15 revenue entries`,
+                  });
+                } catch (err) {
+                  setMsg({ kind: "err", text: err instanceof Error ? err.message : "Failed" });
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="rounded-lg accent-bg px-3 py-1.5 text-xs font-bold min-h-9"
+            >
+              {isAr ? "مزامنة وترحيل الإيراد المكتسب (IFRS 15)" : "Sync & Recognize SaaS Revenue"}
+            </button>
+          </div>
+        </section>
       )}
     </div>
   );

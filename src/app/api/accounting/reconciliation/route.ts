@@ -16,12 +16,18 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const asOfDate = searchParams.get("asOfDate") || searchParams.get("toDate") || undefined;
+    if (asOfDate && Number.isNaN(new Date(asOfDate).getTime())) {
+      return jsonError("تاريخ المطابقة غير صالح / Invalid asOfDate", 400);
+    }
     const reconciliation = await runSubLedgerReconciliation({
       asOfDate,
       tenantSlug: getActiveTenantSlug(),
     });
     return NextResponse.json({ success: true, ...reconciliation });
   } catch (error) {
+    if (error instanceof Error && error.message === "INVALID_AS_OF_DATE") {
+      return jsonError("تاريخ المطابقة غير صالح / Invalid asOfDate", 400);
+    }
     console.error("GET /api/accounting/reconciliation error:", error);
     return jsonError("تعذر إجراء مطابقة الأستاذ الفرعي والعام", 500);
   }
@@ -41,8 +47,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       });
     }
 
+    const rawAsOfDate = body.asOfDate ? String(body.asOfDate) : undefined;
+    if (rawAsOfDate && Number.isNaN(new Date(rawAsOfDate).getTime())) {
+      return jsonError("تاريخ المطابقة غير صالح / Invalid asOfDate", 400);
+    }
     const reconciliation = await runSubLedgerReconciliation({
-      asOfDate: body.asOfDate ? String(body.asOfDate) : undefined,
+      asOfDate: rawAsOfDate,
       tenantSlug: getActiveTenantSlug(),
     });
     return NextResponse.json({ success: true, ...reconciliation });

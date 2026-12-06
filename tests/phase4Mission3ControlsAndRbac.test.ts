@@ -111,7 +111,7 @@ describe("Phase 4: Excel/CSV Import Parser & Template Invariants", () => {
     XLSX.utils.book_append_sheet(wb, ws, "Sales");
 
     const buf = XLSX.write(wb, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
-    const parsed = parseExcelImport<any>(buf, "sales");
+    const parsed = parseExcelImport<Record<string, unknown>>(buf, "sales");
 
     assert.equal(parsed.length, 1);
     assert.equal(parsed[0].CustomerName, "Al-Amal Co");
@@ -147,7 +147,7 @@ describe("Phase 4: Excel/CSV Import Parser & Template Invariants", () => {
     XLSX.utils.book_append_sheet(wb, ws, "Sales");
 
     const buf = XLSX.write(wb, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
-    const parsed = parseExcelImport<any>(buf, "sales");
+    const parsed = parseExcelImport<Record<string, unknown>>(buf, "sales");
 
     assert.equal(parsed.length, 1);
     assert.equal(parsed[0].customer, "شركة الأمل للتجارة");

@@ -18,8 +18,18 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const costCenterId = searchParams.get("costCenterId") || undefined;
     const levelParam = Number(searchParams.get("level") || 6);
     const maxLevel = Number.isFinite(levelParam) ? Math.min(6, Math.max(1, levelParam)) : 6;
+    const includeClosingParam = searchParams.get("includeYearEndClosing");
+    const includeYearEndClosing = includeClosingParam === "true" || includeClosingParam === "1";
 
-    const reports = await generateFinancialReports({ fromDate, toDate, projectId, costCenterId, subProjectId, maxLevel });
+    const reports = await generateFinancialReports({
+      fromDate,
+      toDate,
+      projectId,
+      costCenterId,
+      subProjectId,
+      maxLevel,
+      includeYearEndClosing,
+    });
     return NextResponse.json({
       filters: reports.filters,
       ...reports.trialBalance,

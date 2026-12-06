@@ -51,10 +51,10 @@ export function FiscalYearClosingModal({
   const [executing, setExecuting] = useState(false);
   const [precheck, setPrecheck] = useState<FiscalYearPrecheckResult | null>(null);
   const [showCreate, setShowCreate] = useState(false);
-  const [newCode, setNewCode] = useState("FY-2027");
-  const [newNameAr, setNewNameAr] = useState("السنة المالية 2027");
-  const [newStart, setNewStart] = useState("2027-01-01");
-  const [newEnd, setNewEnd] = useState("2027-12-31");
+  const [newCode, setNewCode] = useState(() => `FY-${new Date().getFullYear() + 1}`);
+  const [newNameAr, setNewNameAr] = useState(() => `السنة المالية ${new Date().getFullYear() + 1}`);
+  const [newStart, setNewStart] = useState(() => `${new Date().getFullYear() + 1}-01-01`);
+  const [newEnd, setNewEnd] = useState(() => `${new Date().getFullYear() + 1}-12-31`);
 
   const runPrecheck = useCallback(async (fyId: string) => {
     if (!fyId) return;
@@ -241,8 +241,8 @@ export function FiscalYearClosingModal({
 
         {showCreate && (
           <div className="rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/20 p-3 grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
-            <input id={`${formUid}-f2`} name="input_field_2" aria-label="FY-2027" value={newCode} onChange={(e) => setNewCode(e.target.value)} placeholder="FY-2027" className="rounded-lg border border-slate-300 bg-transparent px-2.5 py-1.5 font-mono" />
-            <input id={`${formUid}-f3`} name="input_field_3" aria-label="السنة المالية 2027" value={newNameAr} onChange={(e) => setNewNameAr(e.target.value)} placeholder="السنة المالية 2027" className="rounded-lg border border-slate-300 bg-transparent px-2.5 py-1.5" />
+            <input id={`${formUid}-f2`} name="input_field_2" aria-label="رمز السنة المالية الجديدة" value={newCode} onChange={(e) => setNewCode(e.target.value)} placeholder={`FY-${new Date().getFullYear() + 1}`} className="rounded-lg border border-slate-300 bg-transparent px-2.5 py-1.5 font-mono" />
+            <input id={`${formUid}-f3`} name="input_field_3" aria-label="اسم السنة المالية الجديدة" value={newNameAr} onChange={(e) => setNewNameAr(e.target.value)} placeholder={`السنة المالية ${new Date().getFullYear() + 1}`} className="rounded-lg border border-slate-300 bg-transparent px-2.5 py-1.5" />
             <input id={`${formUid}-f4`} name="date_field_4" aria-label="اختيار التاريخ" type="date" value={newStart} onChange={(e) => setNewStart(e.target.value)} className="rounded-lg border border-slate-300 bg-transparent px-2.5 py-1.5" />
             <div className="flex gap-1.5">
               <input id={`${formUid}-f5`} name="date_field_5" aria-label="اختيار التاريخ" type="date" value={newEnd} onChange={(e) => setNewEnd(e.target.value)} className="flex-1 rounded-lg border border-slate-300 bg-transparent px-2 py-1.5" />
@@ -264,11 +264,10 @@ export function FiscalYearClosingModal({
               key={s.num}
               type="button"
               onClick={() => setStep(s.num)}
-              className={`px-3 py-2 rounded-xl font-extrabold border text-center transition ${
-                step === s.num
-                  ? "accent-bg border-transparent"
-                  : "border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400"
-              }`}
+              className={`px-3 py-2 rounded-xl font-extrabold border text-center transition ${step === s.num
+                ? "accent-bg border-transparent"
+                : "border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400"
+                }`}
             >
               {s.label}
             </button>
@@ -292,11 +291,10 @@ export function FiscalYearClosingModal({
             {precheck.checks.map((c) => (
               <div
                 key={c.key}
-                className={`rounded-xl border p-3.5 flex items-start justify-between gap-3 ${
-                  c.passed
-                    ? "border-emerald-300 bg-emerald-50/50 dark:bg-emerald-950/20"
-                    : "border-rose-300 bg-rose-50/60 dark:bg-rose-950/20"
-                }`}
+                className={`rounded-xl border p-3.5 flex items-start justify-between gap-3 ${c.passed
+                  ? "border-emerald-300 bg-emerald-50/50 dark:bg-emerald-950/20"
+                  : "border-rose-300 bg-rose-50/60 dark:bg-rose-950/20"
+                  }`}
               >
                 <div className="flex items-start gap-2.5">
                   {c.passed ? (
@@ -311,9 +309,8 @@ export function FiscalYearClosingModal({
                   </div>
                 </div>
                 <span
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
-                    c.passed ? "bg-emerald-600 text-white" : "bg-rose-600 text-white"
-                  }`}
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${c.passed ? "bg-emerald-600 text-white" : "bg-rose-600 text-white"
+                    }`}
                 >
                   {c.passed ? "اجتاز ✔" : "يتطلب معالجة ✖"}
                 </span>

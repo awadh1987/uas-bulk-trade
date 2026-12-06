@@ -123,19 +123,31 @@ export function balanceDualCurrencyLines(
     };
   }
 
+  for (const l of lines) {
+    const cur = (l.currencyCode || "YER").trim().toUpperCase();
+    if (cur !== "YER" && (!l.exchangeRate || !Number.isFinite(Number(l.exchangeRate)) || Number(l.exchangeRate) <= 0)) {
+      return {
+        ok: false,
+        error: `MISSING_EXCHANGE_RATE: سعر الصرف غير محدد للعملة ${cur} / Missing positive exchangeRate for currency ${cur}.`,
+        totalBaseDebit: 0,
+        totalBaseCredit: 0,
+      };
+    }
+  }
+
   const normalized: BalancedDualCurrencyLine[] = lines.map((l) => {
     const currencyCode = (l.currencyCode || "YER").trim().toUpperCase();
-    const rate = currencyCode === "YER" ? 1 : Number(l.exchangeRate || 1);
+    const rate = currencyCode === "YER" ? 1 : Number(l.exchangeRate);
     const foreignDebit = roundMoney(Number(l.foreignDebit || 0), 4);
     const foreignCredit = roundMoney(Number(l.foreignCredit || 0), 4);
     const baseDebit =
       l.baseDebit !== undefined && l.baseDebit > 0
-        ? roundMoney(Number(l.baseDebit), 2)
-        : roundMoney(foreignDebit * rate, 2);
+        ? roundMoney(Number(l.baseDebit), 4)
+        : roundMoney(dMul(foreignDebit, rate, 4), 4);
     const baseCredit =
       l.baseCredit !== undefined && l.baseCredit > 0
-        ? roundMoney(Number(l.baseCredit), 2)
-        : roundMoney(foreignCredit * rate, 2);
+        ? roundMoney(Number(l.baseCredit), 4)
+        : roundMoney(dMul(foreignCredit, rate, 4), 4);
 
     return {
       accountId: l.accountId,
@@ -150,9 +162,9 @@ export function balanceDualCurrencyLines(
     };
   });
 
-  let sumBaseDebit = roundMoney(normalized.reduce((acc, l) => acc + l.baseDebit, 0), 2);
-  let sumBaseCredit = roundMoney(normalized.reduce((acc, l) => acc + l.baseCredit, 0), 2);
-  const diff = roundMoney(sumBaseDebit - sumBaseCredit, 2);
+  let sumBaseDebit = normalized.reduce((acc, l) => dAdd(acc, l.baseDebit, 4), 0);
+  let sumBaseCredit = normalized.reduce((acc, l) => dAdd(acc, l.baseCredit, 4), 0);
+  const diff = roundMoney(dSub(sumBaseDebit, sumBaseCredit, 4), 4);
 
   if (Math.abs(diff) > 1.0) {
     return {
@@ -373,7 +385,7 @@ export function computeUnrealizedFxRevaluation(
     rows,
     totalUnrealizedGain,
     totalUnrealizedLoss,
-    netImpact: roundMoney(totalUnrealizedGain - totalUnrealizedLoss, 2),
+    netImpact: roundMoney(dSub(totalUnrealizedGain, totalUnrealizedLoss, 4), 2),
     journalLines,
   };
 }

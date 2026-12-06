@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
-import { recordAuditDiffTx } from "@/lib/accounting/ledgerService";
+import { postJournalEntry, recordAuditDiffTx } from "@/lib/accounting/ledgerService";
+import { parseAccountingSettings } from "@/lib/accountingSettings";
+import { dMul, dSub, round2Decimal } from "@/lib/decimalMath";
 import {
   appendAuditLogTx,
   findHarvestCycle,
@@ -46,6 +48,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const productGrade = String(body.grade || "رقم 1").trim();
     const harvestedBundles = Math.max(0, Math.round(Number(body.harvestedBundles) || 0));
     const shrinkageBundles = Math.max(0, Math.round(Number(body.shrinkageBundles) || 0));
+    const unitCost = Math.max(0, Number(body.unitCost) || 0);
     const notes = String(body.notes || "").trim();
 
     if (!projectId || !harvestName) {
@@ -68,6 +71,70 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           notes,
         },
       });
+
+      if (unitCost > 0) {
+        const netBundles = Math.max(0, harvestedBundles - shrinkageBundles);
+        const netVal = round2Decimal(dMul(netBundles, unitCost, 4));
+        const shrinkVal = round2Decimal(dMul(shrinkageBundles, unitCost, 4));
+        const project = await tx.project.findUnique({ where: { id: projectId }, select: { costCenterId: true } });
+        const settingsRow = await tx.systemSettings.findUnique({ where: { id: "default" } });
+        const controlAccounts = parseAccountingSettings(settingsRow).controlAccounts;
+        const invCode = controlAccounts.inventoryAssetAccount || "113101";
+        const contraCode = body.contraAccountCode
+          ? String(body.contraAccountCode).trim()
+          : controlAccounts.capitalAccount || "311101";
+        const shrinkCode = controlAccounts.inventoryShrinkageAccount || "512301";
+        const glLines: Array<{ accountCode: string; debit?: number; credit?: number; memo: string; projectId: string; costCenterId: string | null }> = [];
+        if (netVal > 0.005) {
+          glLines.push({
+            accountCode: invCode,
+            debit: netVal,
+            memo: `إثبات مخزون دفعة ${harvestName} (${productGrade})`,
+            projectId,
+            costCenterId: project?.costCenterId ?? null,
+          });
+          glLines.push({
+            accountCode: contraCode,
+            credit: netVal,
+            memo: `مقابل توريد مخزون ${harvestName}`,
+            projectId,
+            costCenterId: project?.costCenterId ?? null,
+          });
+        }
+        if (shrinkVal > 0.005) {
+          glLines.push({
+            accountCode: shrinkCode,
+            debit: shrinkVal,
+            memo: `فاقد وتلف دفعة ${harvestName} (${productGrade})`,
+            projectId,
+            costCenterId: project?.costCenterId ?? null,
+          });
+          glLines.push({
+            accountCode: invCode,
+            credit: shrinkVal,
+            memo: `تخفيض مخزون مقابل فاقد ${harvestName}`,
+            projectId,
+            costCenterId: project?.costCenterId ?? null,
+          });
+        }
+        if (glLines.length >= 2) {
+          await postJournalEntry({
+            tx,
+            date: new Date(),
+            reference: `BATCH-${batch.id.slice(-6).toUpperCase()}`,
+            narrationAr: `قيد مخزون دفعة ${harvestName} (${productGrade})`,
+            narrationEn: `Inventory Batch ${harvestName} (${productGrade})`,
+            sourceType: "INVENTORY_MOVEMENT",
+            sourceId: batch.id,
+            projectId,
+            costCenterId: project?.costCenterId ?? null,
+            createdById: actor.userId ?? undefined,
+            status: "POSTED",
+            skipApprovalCheck: true,
+            lines: glLines,
+          });
+        }
+      }
 
       await appendAuditLogTx(tx, {
         ...actor,
@@ -154,6 +221,43 @@ async function handleInventoryUpdate(req: NextRequest) {
           ...(body.notes !== undefined ? { notes: String(body.notes).trim() } : {}),
         },
       });
+
+      const unitCost = Math.max(0, Number(body.unitCost) || 0);
+      const prevNet = Math.max(0, existing.harvestedBundles - existing.shrinkageBundles);
+      const nextNet = Math.max(0, nextHarvestedBundles - nextShrinkageBundles);
+      const netDelta = dSub(nextNet, prevNet, 4);
+      const deltaVal = round2Decimal(dMul(Math.abs(netDelta), unitCost, 4));
+      if (unitCost > 0 && Math.abs(netDelta) > 0.0001 && deltaVal > 0.005) {
+        const project = await tx.project.findUnique({ where: { id: nextProjectId }, select: { costCenterId: true } });
+        const settingsRow = await tx.systemSettings.findUnique({ where: { id: "default" } });
+        const controlAccounts = parseAccountingSettings(settingsRow).controlAccounts;
+        const invCode = controlAccounts.inventoryAssetAccount || "113101";
+        const varianceCode = controlAccounts.inventoryShrinkageAccount || "512301";
+        await postJournalEntry({
+          tx,
+          date: existing.createdAt,
+          reference: `BATCH-ADJ-${id.slice(-6).toUpperCase()}`,
+          narrationAr: `تسوية مخزون دفعة ${updated.harvestName} (${updated.productGrade})`,
+          narrationEn: `Inventory Batch Adjustment ${updated.harvestName}`,
+          sourceType: "INVENTORY_MOVEMENT",
+          sourceId: updated.id,
+          projectId: nextProjectId,
+          costCenterId: project?.costCenterId ?? null,
+          createdById: auth.actor.userId ?? undefined,
+          status: "POSTED",
+          skipApprovalCheck: true,
+          lines:
+            netDelta > 0
+              ? [
+                  { accountCode: invCode, debit: deltaVal, memo: `زيادة رصيد الدفعة`, projectId: nextProjectId, costCenterId: project?.costCenterId ?? null },
+                  { accountCode: varianceCode, credit: deltaVal, memo: `مقابل تسوية دفعة`, projectId: nextProjectId, costCenterId: project?.costCenterId ?? null },
+                ]
+              : [
+                  { accountCode: varianceCode, debit: deltaVal, memo: `تخفيض / فاقد دفعة`, projectId: nextProjectId, costCenterId: project?.costCenterId ?? null },
+                  { accountCode: invCode, credit: deltaVal, memo: `تخفيض رصيد الدفعة`, projectId: nextProjectId, costCenterId: project?.costCenterId ?? null },
+                ],
+        });
+      }
 
       if (stockCheck.overridden) {
         await appendAuditLogTx(tx, {

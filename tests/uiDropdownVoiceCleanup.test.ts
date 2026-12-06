@@ -100,9 +100,9 @@ test("cleanup_dummy_projects tool enforces RBAC, supports dryRun, and stages Con
   const mixedState = {
     ...INITIAL_FALLBACK_STATE,
     projects: [
-      { id: "real-farm-1", code: "PRJ-01", name: "مزرعة الوادي", budgetTotal: 500000, harvests: ["القطفة الأولى"] },
-      { id: "dummy-p1", code: "PRJ-P1778221111", name: "مشروع P1778221111", budgetTotal: 10000, harvests: [] },
-      { id: "dummy-fp2", code: "PRJ-FP1778222222", name: "مشروع ربحية P1778222222", budgetTotal: 10000, harvests: [] },
+      { id: "real-farm-1", code: "PRJ-01", name: "مزرعة الوادي", type: "MAIN", parentProjectId: "", estimatedValue: 500000, budgetTotal: 500000, plannedHarvests: 1, harvests: ["القطفة الأولى"], notes: "" },
+      { id: "dummy-p1", code: "PRJ-P1778221111", name: "مشروع P1778221111", type: "MAIN", parentProjectId: "", estimatedValue: 10000, budgetTotal: 10000, plannedHarvests: 0, harvests: [], notes: "" },
+      { id: "dummy-fp2", code: "PRJ-FP1778222222", name: "مشروع ربحية P1778222222", type: "MAIN", parentProjectId: "", estimatedValue: 10000, budgetTotal: 10000, plannedHarvests: 0, harvests: [], notes: "" },
     ],
   };
 
@@ -226,7 +226,7 @@ test("deleteConfirmedDummyProjects deletes only validated test projects and prot
   } finally {
     await prisma.auditLog.deleteMany({
       where: { entityId: { startsWith: "CLEANUP-" } },
-    }).catch(() => {});
+    }).catch(() => { });
     await prisma.project.deleteMany({
       where: { id: { in: [dummyProj.id, realProj.id] } },
     });
