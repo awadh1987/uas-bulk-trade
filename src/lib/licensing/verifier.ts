@@ -156,10 +156,10 @@ export function verifyLicense(
  * walks two levels up to the real project root so files are never written inside `.next/standalone`.
  */
 export function resolveWritableProjectRoot(cwdOverride?: string): string {
-  const cwd = path.resolve(cwdOverride || process.cwd());
+  const cwd = path.resolve(/*turbopackIgnore: true*/ cwdOverride || process.cwd());
   const normalized = cwd.replace(/\\/g, "/").replace(/\/+$/, "");
   if (normalized.endsWith("/.next/standalone")) {
-    return path.resolve(cwd, "..", "..");
+    return path.resolve(/*turbopackIgnore: true*/ cwd, "..", "..");
   }
   return cwd;
 }

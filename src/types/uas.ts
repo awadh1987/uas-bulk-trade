@@ -620,6 +620,7 @@ export interface UasTenantAdminConfig {
   requireDeviceApproval: boolean;
   showPublicMetrics: boolean;
   showPublicVerify: boolean;
+  showOnHomepage?: boolean;
 }
 
 export interface ExtractedDocumentLine {

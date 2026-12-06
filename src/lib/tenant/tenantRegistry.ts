@@ -23,6 +23,7 @@ export interface TenantMetadata {
   createdAt: string;
   updatedAt: string;
   maxSeats?: number;
+  showOnHomepage?: boolean;
 }
 
 const inMemoryRegistry = new Map<string, TenantMetadata>();
@@ -374,8 +375,12 @@ export async function syncTenantRegistryWithDb(force = false): Promise<void> {
         dbByTenantId.set(mapped.tenantId, existingMem);
         staleDbEntriesToUpsert.push(existingMem);
       } else {
-        dbByTenantId.set(mapped.tenantId, mapped);
-        indexTenantMetadata(mapped);
+        const merged =
+          existingMem?.showOnHomepage !== undefined
+            ? { ...mapped, showOnHomepage: existingMem.showOnHomepage }
+            : mapped;
+        dbByTenantId.set(mapped.tenantId, merged);
+        indexTenantMetadata(merged);
       }
     }
 
@@ -505,6 +510,7 @@ export function updateTenantMetadata(
       | "isolationMode"
       | "postgresDb"
       | "schemaOrDb"
+      | "showOnHomepage"
     >
   >
 ): TenantMetadata | null {
@@ -526,6 +532,7 @@ export function updateTenantMetadata(
     ...(patch.nameEn !== undefined ? { nameEn: patch.nameEn } : {}),
     ...(patch.isolationMode !== undefined ? { isolationMode: patch.isolationMode } : {}),
     ...(patch.schemaOrDb !== undefined ? { schemaOrDb: patch.schemaOrDb } : {}),
+    ...(patch.showOnHomepage !== undefined ? { showOnHomepage: Boolean(patch.showOnHomepage) } : {}),
     updatedAt: new Date().toISOString(),
   };
 
@@ -682,6 +689,7 @@ export function registerTenant(params: {
     createdAt: existing?.createdAt || now,
     updatedAt: now,
     maxSeats: params.maxSeats ?? existing?.maxSeats ?? 10,
+    ...(existing?.showOnHomepage !== undefined ? { showOnHomepage: existing.showOnHomepage } : {}),
   };
 
   indexTenantMetadata(meta);

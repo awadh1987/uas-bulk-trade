@@ -712,6 +712,32 @@ export function TenantAdminConfigPanel({
           </button>
         </div>
       )}
-    </form>
+    
+            <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 cursor-pointer">
+              <div className="space-y-0.5">
+                <span className="block text-xs font-black">
+                  {isAr
+                    ? "إظهار المنشأة في الصفحة الرئيسية للمنصة"
+                    : "Show Organization on Platform Homepage"}
+                </span>
+                <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                  {isAr
+                    ? "يتحكم مدير المنشأة في ظهور بوابة المنشأة ضمن قائمة المنشآت المعروضة بترتيب عشوائي في الصفحة الرئيسية"
+                    : "Allows the tenant admin to opt in or hide this organization on the randomized homepage directory"}
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                disabled={readOnly || saving}
+                checked={config.showOnHomepage !== false}
+                onChange={(e) =>
+                  setConfig((prev) =>
+                    prev ? { ...prev, showOnHomepage: e.target.checked } : prev
+                  )
+                }
+                className="w-4 h-4 accent-emerald-600 rounded"
+              />
+            </label>
+          </form>
   );
 }

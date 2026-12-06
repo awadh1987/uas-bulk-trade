@@ -163,6 +163,7 @@ export async function GET(req: NextRequest) {
         .filter(
           (t) =>
             t.status === "ACTIVE" &&
+            t.showOnHomepage !== false &&
             t.slug &&
             t.slug !== "default" &&
             !isSyntheticPublicTenant(t)

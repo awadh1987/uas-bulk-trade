@@ -151,6 +151,7 @@ export function LandingPage({
     windows: false,
     android: false,
   });
+  const [tenantSearchQuery, setTenantSearchQuery] = useState("");
   const [activeTenants, setActiveTenants] = useState<
     Array<{ slug: string; nameAr: string; nameEn: string; tenantUrl: string }>
   >([]);
@@ -935,8 +936,33 @@ export function LandingPage({
               </span>
             </div>
 
+            <div className="flex items-center justify-between gap-3">
+              <input
+                type="search"
+                value={tenantSearchQuery}
+                onChange={(e) => setTenantSearchQuery(e.target.value)}
+                placeholder={
+                  isAr
+                    ? "ابحث باسم المنشأة أو النطاق الفرعي..."
+                    : "Filter workspaces by name or subdomain..."
+                }
+                aria-label={isAr ? "بحث عن منشأة" : "Filter workspaces"}
+                className="w-full sm:w-80 px-3.5 py-2 rounded-xl text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {activeTenants.map((tenant) => (
+              {activeTenants
+                .filter((t) => {
+                  const q = tenantSearchQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    t.slug.toLowerCase().includes(q) ||
+                    t.nameAr.toLowerCase().includes(q) ||
+                    t.nameEn.toLowerCase().includes(q) ||
+                    t.tenantUrl.toLowerCase().includes(q)
+                  );
+                })
+                .map((tenant) => (
                 <a
                   key={tenant.slug}
                   href={tenant.tenantUrl}

@@ -7,6 +7,7 @@ import {
   buildTenantWorkspaceUrl,
   getActiveTenantId,
   getTenantMetadata,
+  updateTenantMetadata,
 } from "@/lib/tenant";
 import { checkProfileUpdateAgainstLock } from "@/lib/licensing/companyLock";
 import { loadActiveLockedLicense } from "@/lib/licensing/companyLockServer";
@@ -24,8 +25,9 @@ function buildTenantAdminConfig(params: {
   slug: string;
   profile: Awaited<ReturnType<typeof prisma.enterpriseProfile.findUnique>>;
   settings: Awaited<ReturnType<typeof prisma.systemSettings.findUnique>>;
+  showOnHomepage?: boolean;
 }): UasTenantAdminConfig {
-  const { tenantId, slug, profile, settings } = params;
+  const { tenantId, slug, profile, settings, showOnHomepage } = params;
   return {
     tenantId,
     slug,
@@ -56,6 +58,7 @@ function buildTenantAdminConfig(params: {
     requireDeviceApproval: Boolean(settings?.requireDeviceApproval),
     showPublicMetrics: profile?.showPublicMetrics ?? true,
     showPublicVerify: profile?.showPublicVerify ?? true,
+    showOnHomepage: showOnHomepage !== false,
   };
 }
 
@@ -72,7 +75,13 @@ export const GET = withTenantRoute(async function GET() {
     ]);
 
     const slug = profile?.tenantSlug || meta?.slug || tenantId;
-    const config = buildTenantAdminConfig({ tenantId, slug, profile, settings });
+    const config = buildTenantAdminConfig({
+      tenantId,
+      slug,
+      profile,
+      settings,
+      showOnHomepage: meta?.showOnHomepage !== false,
+    });
 
     return NextResponse.json({
       success: true,
@@ -336,8 +345,26 @@ async function handleSaveTenantConfig(req: NextRequest) {
       return { profile: savedProfile, settings: savedSettings };
     });
 
+    const showOnHomepage = boolOpt("showOnHomepage");
+    const updatedMeta =
+      showOnHomepage !== undefined
+        ? updateTenantMetadata(tenantId, { showOnHomepage })
+        : null;
+    const effectiveShowOnHomepage =
+      updatedMeta?.showOnHomepage !== undefined
+        ? updatedMeta.showOnHomepage
+        : showOnHomepage !== undefined
+          ? showOnHomepage
+          : meta?.showOnHomepage !== false;
+
     const slug = profile.tenantSlug || meta?.slug || tenantId;
-    const config = buildTenantAdminConfig({ tenantId, slug, profile, settings });
+    const config = buildTenantAdminConfig({
+      tenantId,
+      slug,
+      profile,
+      settings,
+      showOnHomepage: effectiveShowOnHomepage,
+    });
     const state = await getBootstrapState();
 
     return NextResponse.json({

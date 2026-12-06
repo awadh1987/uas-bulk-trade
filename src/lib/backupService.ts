@@ -297,7 +297,7 @@ export function getBackupsDirectory(): string {
   const customDir = (process.env.UAS_BACKUPS_DIR || process.env.BACKUP_DIR || "").trim();
   if (customDir) {
     const abs = path.resolve(/*turbopackIgnore: true*/ customDir);
-    if (!fs.existsSync(abs)) {
+    if (!fs.existsSync(/*turbopackIgnore: true*/ abs)) {
       fs.mkdirSync(abs, { recursive: true });
     }
     return abs;
@@ -307,7 +307,7 @@ export function getBackupsDirectory(): string {
   if (process.platform === "win32") {
     const winDataBackups = "C:\\UAS-Data\\backups";
     try {
-      if (fs.existsSync("C:\\UAS-Data") || !fs.existsSync(winDataBackups)) {
+      if (fs.existsSync(/*turbopackIgnore: true*/ "C:\\UAS-Data") || !fs.existsSync(/*turbopackIgnore: true*/ winDataBackups)) {
         fs.mkdirSync(winDataBackups, { recursive: true });
         return winDataBackups;
       }
@@ -318,8 +318,8 @@ export function getBackupsDirectory(): string {
 
   const envDataDir = (process.env.UAS_DATA_DIR || "").trim();
   if (envDataDir) {
-    const target = path.join(path.resolve(/*turbopackIgnore: true*/ envDataDir), "backups");
-    if (!fs.existsSync(target)) {
+    const target = path.join(/*turbopackIgnore: true*/ path.resolve(/*turbopackIgnore: true*/ envDataDir), "backups");
+    if (!fs.existsSync(/*turbopackIgnore: true*/ target)) {
       fs.mkdirSync(target, { recursive: true });
     }
     return target;
@@ -327,8 +327,8 @@ export function getBackupsDirectory(): string {
 
   const dbPath = isSqliteRuntime() ? resolveSqliteFilePath() : null;
   const parentDir = dbPath ? path.dirname(dbPath) : resolveAppProjectRoot();
-  const target = path.join(parentDir, "backups");
-  if (!fs.existsSync(target)) {
+  const target = path.join(/*turbopackIgnore: true*/ parentDir, "backups");
+  if (!fs.existsSync(/*turbopackIgnore: true*/ target)) {
     fs.mkdirSync(target, { recursive: true });
   }
   return target;
@@ -338,11 +338,11 @@ export function getTenantBackupsDirectory(
   tenantIdOrSlug?: string | null,
   baseBackupsDir?: string
 ): string {
-  const base = baseBackupsDir ? path.resolve(baseBackupsDir) : getBackupsDirectory();
+  const base = baseBackupsDir ? path.resolve(/*turbopackIgnore: true*/ baseBackupsDir) : getBackupsDirectory();
   const slug = normalizeBackupTenantSlug(tenantIdOrSlug ?? getActiveTenantId());
   const safeSlug = slug.replace(/[^a-z0-9_-]/g, "") || "default";
-  const dir = path.join(base, safeSlug);
-  if (!fs.existsSync(dir)) {
+  const dir = path.join(/*turbopackIgnore: true*/ base, safeSlug);
+  if (!fs.existsSync(/*turbopackIgnore: true*/ dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
   return dir;
@@ -404,7 +404,7 @@ const PROTECTED_NON_BACKUP_DIR_NAMES = new Set([
 ]);
 
 function isProtectedPath(candidatePath: string): boolean {
-  const parts = path.resolve(candidatePath).split(path.sep).map((p) => p.toLowerCase());
+  const parts = path.resolve(/*turbopackIgnore: true*/ candidatePath).split(path.sep).map((p) => p.toLowerCase());
   return parts.some((p) => PROTECTED_NON_BACKUP_DIR_NAMES.has(p));
 }
 
@@ -444,7 +444,7 @@ export function pruneTenantBackups(
 ): PruneTenantBackupsResult {
   const tenantSlug = normalizeBackupTenantSlug(opts.tenantSlug ?? getActiveTenantId());
   const baseDir = opts.baseBackupsDir
-    ? path.resolve(opts.baseBackupsDir)
+    ? path.resolve(/*turbopackIgnore: true*/ opts.baseBackupsDir)
     : getBackupsDirectory();
   const tenantDir = getTenantBackupsDirectory(tenantSlug, baseDir);
   const now = opts.now ?? new Date();
@@ -461,25 +461,25 @@ export function pruneTenantBackups(
 
   const scanDirs = Array.from(new Set([tenantDir, baseDir]));
   for (const dir of scanDirs) {
-    if (!fs.existsSync(dir) || isProtectedPath(dir)) continue;
+    if (!fs.existsSync(/*turbopackIgnore: true*/ dir) || isProtectedPath(dir)) continue;
     let entries: string[] = [];
     try {
       entries = fs.readdirSync(dir);
     } catch {
       continue;
     }
-    const isTenantSubdir = path.resolve(dir) === path.resolve(tenantDir);
+    const isTenantSubdir = path.resolve(/*turbopackIgnore: true*/ dir) === path.resolve(/*turbopackIgnore: true*/ tenantDir);
     for (const file of entries) {
       if (isExcludedDevBackupFile(file)) continue;
       if (!/\.(uasbak|db|dump|json)$/i.test(file)) continue;
       if (!isTenantSubdir && !doesBackupFilenameBelongToTenant(file, tenantSlug)) {
         continue;
       }
-      const full = path.join(dir, file);
+      const full = path.join(/*turbopackIgnore: true*/ dir, file);
       if (seenPaths.has(full)) continue;
       seenPaths.add(full);
       try {
-        const stat = fs.statSync(full);
+        const stat = fs.statSync(/*turbopackIgnore: true*/ full);
         if (!stat.isFile()) continue;
         const date = parseBackupDateFromFilenameOrStat(file, stat.mtime);
         if (/^pre-restore-/i.test(file)) {
@@ -571,23 +571,23 @@ export function pruneTenantBackups(
   const cutoffMs = now.getTime() - orphanTempMaxAgeDays * 86400_000;
   const tempScanDirs = Array.from(new Set(opts.tempDirs ?? [tenantDir, baseDir, os.tmpdir()]));
   for (const tDir of tempScanDirs) {
-    if (!fs.existsSync(tDir) || isProtectedPath(tDir)) continue;
+    if (!fs.existsSync(/*turbopackIgnore: true*/ tDir) || isProtectedPath(tDir)) continue;
     let entries: string[] = [];
     try {
       entries = fs.readdirSync(tDir);
     } catch {
       continue;
     }
-    const isSystemTmp = path.resolve(tDir) === path.resolve(os.tmpdir());
+    const isSystemTmp = path.resolve(/*turbopackIgnore: true*/ tDir) === path.resolve(/*turbopackIgnore: true*/ os.tmpdir());
     for (const file of entries) {
       const isUasTempPattern =
         /^uas-(snap|xengine|pgdump|restore-tmp)-/i.test(file) ||
         (!isSystemTmp && /\.(tmp|part|toc)$/i.test(file));
       if (!isUasTempPattern) continue;
-      const full = path.join(tDir, file);
+      const full = path.join(/*turbopackIgnore: true*/ tDir, file);
       if (isProtectedPath(full)) continue;
       try {
-        const stat = fs.statSync(full);
+        const stat = fs.statSync(/*turbopackIgnore: true*/ full);
         if (stat.isFile() && stat.mtimeMs < cutoffMs) {
           fs.unlinkSync(full);
           deletedFiles.push(file);
@@ -621,15 +621,15 @@ export function pruneTenantBackups(
 }
 
 export function pruneRollingBackups(backupsDir: string, maxRetention = 14): number {
-  if (!fs.existsSync(backupsDir)) return 0;
+  if (!fs.existsSync(/*turbopackIgnore: true*/ backupsDir)) return 0;
   let deletedCount = 0;
   try {
     const files = fs
       .readdirSync(backupsDir)
       .filter((f) => /^uas-auto-\d{4}-\d{2}-\d{2}\.db$/i.test(f))
       .map((f) => {
-        const full = path.join(backupsDir, f);
-        const stat = fs.statSync(full);
+        const full = path.join(/*turbopackIgnore: true*/ backupsDir, f);
+        const stat = fs.statSync(/*turbopackIgnore: true*/ full);
         return { name: f, full, mtime: stat.mtimeMs };
       })
       .sort((a, b) => b.name.localeCompare(a.name)); // Latest date first
@@ -661,16 +661,16 @@ export async function performDailyAutoBackupIfNeeded(): Promise<{
   }
 
   const activeDbPath = resolveSqliteFilePath();
-  if (!activeDbPath || !fs.existsSync(activeDbPath)) {
+  if (!activeDbPath || !fs.existsSync(/*turbopackIgnore: true*/ activeDbPath)) {
     return { created: false, reason: "no_active_database_file" };
   }
 
   const backupsDir = getBackupsDirectory();
   const todayStr = new Date().toISOString().slice(0, 10);
   const targetFilename = `uas-auto-${todayStr}.db`;
-  const targetPath = path.join(backupsDir, targetFilename);
+  const targetPath = path.join(/*turbopackIgnore: true*/ backupsDir, targetFilename);
 
-  if (fs.existsSync(targetPath) && fs.statSync(targetPath).size > 0) {
+  if (fs.existsSync(/*turbopackIgnore: true*/ targetPath) && fs.statSync(/*turbopackIgnore: true*/ targetPath).size > 0) {
     return { created: false, reason: "already_exists_today", path: targetPath };
   }
 
@@ -697,7 +697,7 @@ export async function createTempBackupSnapshot(): Promise<{
   }
 
   const tempFilename = `uas-snap-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.db`;
-  const tempPath = path.join(os.tmpdir(), tempFilename);
+  const tempPath = path.join(/*turbopackIgnore: true*/ os.tmpdir(), tempFilename);
   const escaped = tempPath.replace(/\\/g, "/").replace(/'/g, "''");
 
   await prisma.$executeRawUnsafe(`VACUUM INTO '${escaped}'`);
@@ -820,7 +820,7 @@ export async function createPostgresPgDumpSnapshot(params?: {
     params?.licenseId
   );
 
-  const tmpDumpPath = path.join(
+  const tmpDumpPath = path.join(/*turbopackIgnore: true*/ 
     os.tmpdir(),
     `uas-pgdump-${tenantSlug}-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.dump`
   );
@@ -901,7 +901,7 @@ export async function createPostgresPgDumpSnapshot(params?: {
     return { buffer, sha256, sizeBytes, manifest, envelope, filename };
   } finally {
     try {
-      if (fs.existsSync(tmpDumpPath)) fs.unlinkSync(tmpDumpPath);
+      if (fs.existsSync(/*turbopackIgnore: true*/ tmpDumpPath)) fs.unlinkSync(tmpDumpPath);
     } catch {
       // Ignore temp unlink
     }
@@ -985,7 +985,7 @@ export function validateAndInspectCandidateDb(
     };
   }
 
-  const tempCandidatePath = path.join(
+  const tempCandidatePath = path.join(/*turbopackIgnore: true*/ 
     os.tmpdir(),
     `candidate-check-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.db`
   );
@@ -1072,7 +1072,7 @@ export function validateAndInspectCandidateDb(
     };
   } finally {
     try {
-      if (fs.existsSync(tempCandidatePath)) {
+      if (fs.existsSync(/*turbopackIgnore: true*/ tempCandidatePath)) {
         fs.unlinkSync(tempCandidatePath);
       }
     } catch {
@@ -1160,21 +1160,21 @@ export function resolveTenantBackupFilePath(filename: string, tenantId?: string)
   const activeTenant = tenantId || getActiveTenantId();
   const targetSlug = normalizeBackupTenantSlug(activeTenant);
   const tenantDir = getTenantBackupsDirectory(targetSlug);
-  const candidateInTenant = path.resolve(tenantDir, safeName);
+  const candidateInTenant = path.resolve(/*turbopackIgnore: true*/ tenantDir, safeName);
   if (
-    candidateInTenant.startsWith(path.resolve(tenantDir) + path.sep) &&
-    fs.existsSync(candidateInTenant) &&
-    fs.statSync(candidateInTenant).isFile()
+    candidateInTenant.startsWith(path.resolve(/*turbopackIgnore: true*/ tenantDir) + path.sep) &&
+    fs.existsSync(/*turbopackIgnore: true*/ candidateInTenant) &&
+    fs.statSync(/*turbopackIgnore: true*/ candidateInTenant).isFile()
   ) {
     return candidateInTenant;
   }
 
   const baseDir = getBackupsDirectory();
-  const candidateInBase = path.resolve(baseDir, safeName);
+  const candidateInBase = path.resolve(/*turbopackIgnore: true*/ baseDir, safeName);
   if (
-    candidateInBase.startsWith(path.resolve(baseDir) + path.sep) &&
-    fs.existsSync(candidateInBase) &&
-    fs.statSync(candidateInBase).isFile() &&
+    candidateInBase.startsWith(path.resolve(/*turbopackIgnore: true*/ baseDir) + path.sep) &&
+    fs.existsSync(/*turbopackIgnore: true*/ candidateInBase) &&
+    fs.statSync(/*turbopackIgnore: true*/ candidateInBase).isFile() &&
     doesBackupFilenameBelongToTenant(safeName, targetSlug)
   ) {
     return candidateInBase;
@@ -1193,8 +1193,8 @@ export function listLocalBackups(tenantId?: string): BackupFileInfo[] {
 
   const scanDirs = Array.from(new Set([tenantDir, baseDir]));
   for (const dir of scanDirs) {
-    if (!fs.existsSync(dir)) continue;
-    const isTenantSubdir = path.resolve(dir) === path.resolve(tenantDir);
+    if (!fs.existsSync(/*turbopackIgnore: true*/ dir)) continue;
+    const isTenantSubdir = path.resolve(/*turbopackIgnore: true*/ dir) === path.resolve(/*turbopackIgnore: true*/ tenantDir);
     try {
       const entries = fs.readdirSync(dir);
       for (const file of entries) {
@@ -1204,9 +1204,9 @@ export function listLocalBackups(tenantId?: string): BackupFileInfo[] {
           continue;
         }
         if (seenFilenames.has(file)) continue;
-        const full = path.join(dir, file);
+        const full = path.join(/*turbopackIgnore: true*/ dir, file);
         try {
-          const stat = fs.statSync(full);
+          const stat = fs.statSync(/*turbopackIgnore: true*/ full);
           if (!stat.isFile()) continue;
           seenFilenames.add(file);
           let type: "auto" | "pre-restore" | "manual" = "manual";
@@ -1251,7 +1251,7 @@ export async function saveBackupEnvelopeToTenantDir(
 ): Promise<string> {
   const safeName = path.basename(filename);
   const tenantDir = getTenantBackupsDirectory(tenantId ?? getActiveTenantId());
-  const fullPath = path.join(tenantDir, safeName);
+  const fullPath = path.join(/*turbopackIgnore: true*/ tenantDir, safeName);
   const tmpPath = `${fullPath}.${Date.now()}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(envelope, null, 2), "utf8");
   fs.renameSync(tmpPath, fullPath);
@@ -1338,9 +1338,9 @@ export async function restoreDatabaseFromBuffer(
     .slice(0, 14);
   const tenantPrefix = tenantSlug !== "default" ? `pre-restore-${tenantSlug}-` : "pre-restore-";
   const preRestoreFilename = `${tenantPrefix}${timestamp}.db`;
-  const preRestorePath = path.join(backupsDir, preRestoreFilename);
+  const preRestorePath = path.join(/*turbopackIgnore: true*/ backupsDir, preRestoreFilename);
 
-  if (fs.existsSync(activeDbPath)) {
+  if (fs.existsSync(/*turbopackIgnore: true*/ activeDbPath)) {
     fs.copyFileSync(activeDbPath, preRestorePath);
     console.log(`[BackupService] Safety pre-restore snapshot saved to: ${preRestoreFilename}`);
   }
@@ -1354,7 +1354,7 @@ export async function restoreDatabaseFromBuffer(
   fs.renameSync(tmpRestorePath, activeDbPath);
   for (const suffix of ["-wal", "-shm"]) {
     try {
-      if (fs.existsSync(`${activeDbPath}${suffix}`)) {
+      if (fs.existsSync(/*turbopackIgnore: true*/ `${activeDbPath}${suffix}`)) {
         fs.unlinkSync(`${activeDbPath}${suffix}`);
       }
     } catch { }
@@ -1543,7 +1543,7 @@ export async function restorePostgresFromPgDumpBuffer(
   });
   await saveBackupEnvelopeToTenantDir(preRestoreFilename, preSnap.envelope, activeTenant);
 
-  const tmpDumpPath = path.join(
+  const tmpDumpPath = path.join(/*turbopackIgnore: true*/ 
     os.tmpdir(),
     `uas-restore-tmp-${activeSlug}-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.dump`
   );
@@ -1602,7 +1602,7 @@ export async function restorePostgresFromPgDumpBuffer(
   } finally {
     for (const p of [tmpDumpPath, tmpTocPath]) {
       try {
-        if (fs.existsSync(p)) fs.unlinkSync(p);
+        if (fs.existsSync(/*turbopackIgnore: true*/ p)) fs.unlinkSync(p);
       } catch { }
     }
   }
@@ -1703,13 +1703,13 @@ export async function restoreFullSchemaJsonBackup(
   let preRestoreFilename = "";
   if (isSqliteRuntime()) {
     const activeDbPath = resolveTenantDbFilePath(activeTenant) || resolveSqliteFilePath();
-    if (activeDbPath && fs.existsSync(activeDbPath)) {
+    if (activeDbPath && fs.existsSync(/*turbopackIgnore: true*/ activeDbPath)) {
       const backupsDir = getTenantBackupsDirectory(activeSlug);
       const timestamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
       const tenantPrefix = activeSlug !== "default" ? `pre-restore-${activeSlug}-` : "pre-restore-";
       preRestoreFilename = `${tenantPrefix}${timestamp}.db`;
       try {
-        fs.copyFileSync(activeDbPath, path.join(backupsDir, preRestoreFilename));
+        fs.copyFileSync(activeDbPath, path.join(/*turbopackIgnore: true*/ backupsDir, preRestoreFilename));
       } catch { }
     }
   } else {
@@ -1971,7 +1971,7 @@ export function extractFullSchemaFromSqliteBuffer(
     throw new Error(inspection.error || "Invalid SQLite backup file");
   }
 
-  const tempPath = path.join(
+  const tempPath = path.join(/*turbopackIgnore: true*/ 
     os.tmpdir(),
     `uas-xengine-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.db`
   );
@@ -2000,7 +2000,7 @@ export function extractFullSchemaFromSqliteBuffer(
       } catch { }
     }
     try {
-      if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+      if (fs.existsSync(/*turbopackIgnore: true*/ tempPath)) fs.unlinkSync(tempPath);
     } catch { }
   }
 
