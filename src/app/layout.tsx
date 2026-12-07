@@ -13,7 +13,7 @@ import {
 import {
   extractSubdomainSlugFromHost,
   findTenantBySlug,
-  normalizeTenantId,
+  resolveTenantBySlugAsync,
   runWithTenant,
 } from "@/lib/tenant";
 
@@ -52,28 +52,31 @@ export async function generateMetadata(): Promise<Metadata> {
       const reqHeaders = await headers();
       const host = reqHeaders.get("x-forwarded-host") || reqHeaders.get("host") || "";
       const hostSlug = extractSubdomainSlugFromHost(host);
-      const matched = hostSlug ? findTenantBySlug(hostSlug) : null;
-      const targetTenantId =
-        matched && matched.status === "ACTIVE"
-          ? matched.tenantId
-          : hostSlug
-          ? normalizeTenantId(hostSlug)
-          : "default";
+      const matched = hostSlug
+        ? (await resolveTenantBySlugAsync(hostSlug)) || findTenantBySlug(hostSlug)
+        : null;
 
-      const profile = await runWithTenant(targetTenantId, async () =>
-        prisma.enterpriseProfile.findUnique({ where: { id: "default" } })
-      );
+      if (hostSlug && (!matched || matched.status !== "ACTIVE")) {
+        title = DEFAULT_TAB_TITLE;
+        icons = DEFAULT_UAS_ICONS;
+      } else {
+        const targetTenantId = matched ? matched.tenantId : "default";
 
-      const effectiveSlug = hostSlug || profile?.tenantSlug || null;
-      const brand = resolveEffectiveBrandInfo(profile, effectiveSlug);
-      title = brand.tabTitleEn;
+        const profile = await runWithTenant(targetTenantId, async () =>
+          prisma.enterpriseProfile.findUnique({ where: { id: "default" } })
+        );
 
-      if (brand.hasCustomBrand) {
-        icons = {
-          icon: [{ url: brand.effectiveFaviconUrl }],
-          shortcut: [{ url: brand.effectiveFaviconUrl }],
-          apple: [{ url: brand.effectiveFaviconUrl }],
-        };
+        const effectiveSlug = hostSlug || profile?.tenantSlug || null;
+        const brand = resolveEffectiveBrandInfo(profile, effectiveSlug);
+        title = brand.tabTitleEn;
+
+        if (brand.hasCustomBrand) {
+          icons = {
+            icon: [{ url: brand.effectiveFaviconUrl }],
+            shortcut: [{ url: brand.effectiveFaviconUrl }],
+            apple: [{ url: brand.effectiveFaviconUrl }],
+          };
+        }
       }
     } catch {
       title = DEFAULT_TAB_TITLE;
@@ -84,7 +87,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title,
     description:
-      "Unified Accounting System (UAS) — Enterprise Resource Planning, General Ledger, Treasury & Inventory",
+      "UAS | Trading Online — Wholesale & Partial Goods Trading, Warehouses, General Ledger & Client Portals",
     manifest: "/manifest.webmanifest",
     icons,
     appleWebApp: {

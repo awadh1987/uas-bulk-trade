@@ -2,7 +2,7 @@ import type { LanguageCode, UasEnterpriseProfile } from "@/types/uas";
 
 export const DEFAULT_TAGLINE_AR = "منظومة مالية ومحاسبية مؤسسية";
 export const DEFAULT_TAGLINE_EN = "Financial & Accounting Enterprise System";
-export const DEFAULT_TAB_TITLE = "UAS Accounting System";
+export const DEFAULT_TAB_TITLE = "UAS | Trading Online";
 export const DEFAULT_UAS_LOGO_URL = "/uas-logo.png";
 export const DEFAULT_UAS_FAVICON_URL = "/favicon-32x32.png";
 export const DEFAULT_UAS_APPLE_ICON_URL = "/apple-touch-icon.png";
@@ -39,6 +39,11 @@ const GENERIC_EN_PLACEHOLDERS = new Set<string>([
   "uas accounting system",
   "accounting system",
   "default",
+  "(default)",
+  "(uas)",
+  "uas | trading online",
+  "trading online",
+  "uas wholesale & partial goods trading platform",
 ]);
 
 const GENERIC_AR_PLACEHOLDERS = new Set<string>([
@@ -270,14 +275,14 @@ export function resolveBrandDisplayName(
   }
 
   if (customEn) return customEn;
-  const strippedLegalEn = stripArabicChars(legalEn);
+  const strippedLegalEn = sanitizeEnglishBrandText(legalEn);
   if (strippedLegalEn && (!isWhiteLabel || !GENERIC_EN_PLACEHOLDERS.has(strippedLegalEn.toLowerCase()))) {
     return strippedLegalEn;
   }
   if (isWhiteLabel) {
     return slugFallback || "Enterprise Portal";
   }
-  return legalEn || "Unified Accounting System";
+  return strippedLegalEn || "UAS | Trading Online";
 }
 
 export function resolveBrandMonogram(
@@ -354,6 +359,14 @@ export function stripArabicChars(input: string): string {
     .trim();
 }
 
+export function sanitizeEnglishBrandText(input: string): string {
+  return stripArabicChars(input)
+    .replace(/\(\s*(?:default|uas)\s*\)/gi, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s|•\-–—/]+|[\s|•\-–—/]+$/g, "")
+    .trim();
+}
+
 export function formatSlugAsEnglishTitle(slug?: string | null): string {
   const clean = String(slug || "")
     .trim()
@@ -404,8 +417,8 @@ export function resolveEffectiveBrandInfo(
     HEX_COLOR_RE.test((profile?.primaryColor || "").trim())
       ? profile!.primaryColor!.trim().toLowerCase()
       : HEX_COLOR_RE.test((profile?.brandColor || "").trim())
-      ? profile!.brandColor!.trim().toLowerCase()
-      : "#059669";
+        ? profile!.brandColor!.trim().toLowerCase()
+        : "#059669";
   const accentColor =
     HEX_COLOR_RE.test((profile?.accentColor || "").trim())
       ? profile!.accentColor!.trim().toLowerCase()
@@ -500,8 +513,8 @@ export function buildEnglishTabTitle(
   const isTenantWorkspace = Boolean(cleanSlug && cleanSlug !== "default");
   const isWhiteLabel = Boolean(profile?.whiteLabelEnabled);
 
-  const rawBrandEn = stripArabicChars(String(profile?.brandDisplayNameEn || ""));
-  const rawLegalEn = stripArabicChars(String(profile?.legalNameEn || ""));
+  const rawBrandEn = sanitizeEnglishBrandText(String(profile?.brandDisplayNameEn || ""));
+  const rawLegalEn = sanitizeEnglishBrandText(String(profile?.legalNameEn || ""));
   const candidateEn = rawBrandEn || rawLegalEn;
   const isMeaningfulEn =
     Boolean(candidateEn) && !GENERIC_EN_PLACEHOLDERS.has(candidateEn.toLowerCase());

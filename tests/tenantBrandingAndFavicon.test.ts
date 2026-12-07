@@ -80,11 +80,25 @@ describe("Tenant Branding, Custom Favicon/Logo, Editable Tagline & English-Only 
   });
 
   it("enforces English-only browser tab <title> regardless of active locale or mixed Arabic input", () => {
-    // Default qat.world root
+    // Default qat.world / trading-ye.online root
     assert.equal(buildEnglishTabTitle(null, null), DEFAULT_TAB_TITLE);
     assert.equal(
       buildEnglishTabTitle({ legalNameAr: "النظام المحاسبي الموحد", legalNameEn: "Unified Accounting System" }, "default"),
-      "UAS Accounting System"
+      "UAS | Trading Online"
+    );
+    assert.equal(
+      buildEnglishTabTitle(
+        {
+          legalNameAr: "منصة تجارة الجملة والتجزئة الموحدة (UAS)",
+          legalNameEn: "منصة تجارة الجملة والتجزئة الموحدة (UAS)",
+        },
+        "default"
+      ),
+      "UAS | Trading Online"
+    );
+    assert.equal(
+      buildEnglishTabTitle({ legalNameAr: "النظام المحاسبي الموحد (Default)", legalNameEn: "(Default)" }, "default"),
+      "UAS | Trading Online"
     );
     assert.equal(HAS_ARABIC_REGEX.test(DEFAULT_TAB_TITLE), false);
 

@@ -1,7 +1,7 @@
 {
   "id": "/?source=pwa",
-  "name": "النظام المحاسبي الموحد UAS",
-  "short_name": "UAS",
+  "name": "UAS | Trading Online — منصة التجارة الموحدة",
+  "short_name": "UAS Trading",
   "description": "نظام محاسبي متكامل لإدارة المشاريع الزراعية، القطفات، المصروفات التشغيلية، أجور العمال، المبيعات، الخزينة والمخزون",
   "start_url": "/",
   "scope": "/",

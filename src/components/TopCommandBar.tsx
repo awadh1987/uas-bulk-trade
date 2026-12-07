@@ -250,7 +250,7 @@ export function TopCommandBar({
                   ? resolveBrandDisplayName(enterpriseProfile, isAr ? "ar" : "en")
                   : isAr
                     ? enterpriseProfile?.legalNameAr?.trim() || "النظام المحاسبي الموحد"
-                    : enterpriseProfile?.legalNameEn?.trim() || "UAS Accounting System"}
+                    : enterpriseProfile?.legalNameEn?.trim() || "UAS | Trading Online"}
               </span>
             )}
           </div>

@@ -1,5 +1,5 @@
 export const COMMERCIAL_ROOT_NAME_AR = "منصة تجارة الجملة والتجزئة الموحدة (UAS)";
-export const COMMERCIAL_ROOT_NAME_EN = "UAS Wholesale & Partial Goods Trading Platform";
+export const COMMERCIAL_ROOT_NAME_EN = "UAS | Trading Online";
 
 export const COMMERCIAL_TAGLINE_AR =
   "تجارة الجملة والتجزئة • المستودعات والفروع • بوابات العملاء والمحاسبة";
@@ -85,10 +85,10 @@ export function normalizeCommercialLandingCopy<T extends CommercialCopyFields>(
     ...profile,
     ...(profile.taglineAr !== undefined
       ? {
-          taglineAr: profile.taglineAr
-            ? stripCommercialSortingWord(profile.taglineAr)
-            : profile.taglineAr,
-        }
+        taglineAr: profile.taglineAr
+          ? stripCommercialSortingWord(profile.taglineAr)
+          : profile.taglineAr,
+      }
       : {}),
     heroBadgeAr: pickCommercialField(profile.heroBadgeAr, COMMERCIAL_HERO_BADGE_AR),
     heroBadgeEn: pickCommercialField(profile.heroBadgeEn, COMMERCIAL_HERO_BADGE_EN),
