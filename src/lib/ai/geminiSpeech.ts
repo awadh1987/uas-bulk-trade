@@ -1,5 +1,6 @@
 import { GoogleGenAI } from "@google/genai";
 import {
+  sanitizeCopilotVisibleReply,
   splitTextForSequentialSpeech,
   type CopilotDialectMode,
 } from "@/lib/ai/yemeniLocalization";
@@ -67,7 +68,7 @@ export async function synthesizeGeminiSpeechAudio(params: {
   speakReasoning?: boolean;
 }): Promise<{ ok: true; wavBuffer: Buffer; model: string } | { ok: false; reason: string }> {
   const speakReasoning = params.speakReasoning === true;
-  const sanitized = sanitizeSpeechText(params.text, {
+  const sanitized = sanitizeSpeechText(sanitizeCopilotVisibleReply(params.text), {
     lang: params.lang,
     speakReasoning,
   });

@@ -13,6 +13,7 @@ import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
 import android.print.PrintManager;
 import android.provider.Settings;
+import android.speech.tts.TextToSpeech;
 import android.util.Base64;
 import android.webkit.ConsoleMessage;
 import android.webkit.GeolocationPermissions;
@@ -34,6 +35,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class MainActivity extends BridgeActivity {
     private static final int REQ_CODE_RECORD_AUDIO = 4101;
@@ -290,6 +292,37 @@ public class MainActivity extends BridgeActivity {
         return 0;
     }
 
+    private TextToSpeech tts = null;
+    private boolean ttsReady = false;
+    private boolean ttsInitFailed = false;
+
+    private synchronized void ensureTts() {
+        if (tts != null || ttsInitFailed) return;
+        try {
+            tts = new TextToSpeech(getApplicationContext(), status -> {
+                if (status == TextToSpeech.SUCCESS) {
+                    ttsReady = true;
+                } else {
+                    ttsInitFailed = true;
+                }
+            });
+        } catch (Exception e) {
+            ttsInitFailed = true;
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        try {
+            if (tts != null) {
+                tts.stop();
+                tts.shutdown();
+            }
+        } catch (Exception ignored) {
+        }
+        super.onDestroy();
+    }
+
     public static class UasNativeJsBridge {
         private final MainActivity activity;
         private final WebView webView;
@@ -485,6 +518,58 @@ public class MainActivity extends BridgeActivity {
                 return true;
             } catch (Exception e) {
                 return false;
+            }
+        }
+
+        /** Returns "ok", "missing_language", "initializing" or "unavailable". */
+        @JavascriptInterface
+        public String getTtsStatus(final String langTag) {
+            activity.ensureTts();
+            if (activity.ttsInitFailed) return "unavailable";
+            if (!activity.ttsReady || activity.tts == null) return "initializing";
+            try {
+                int r = activity.tts.isLanguageAvailable(Locale.forLanguageTag(
+                    langTag != null && !langTag.isEmpty() ? langTag : "ar"));
+                return r >= TextToSpeech.LANG_AVAILABLE ? "ok" : "missing_language";
+            } catch (Exception e) {
+                return "unavailable";
+            }
+        }
+
+        @JavascriptInterface
+        public boolean speakText(final String text, final String langTag, final float rate, final boolean queue) {
+            activity.ensureTts();
+            if (text == null || text.trim().isEmpty()) return false;
+            for (int i = 0; i < 20 && !activity.ttsReady && !activity.ttsInitFailed; i++) {
+                try { Thread.sleep(100); } catch (InterruptedException ignored) { break; }
+            }
+            if (!activity.ttsReady || activity.tts == null) return false;
+            try {
+                Locale loc = Locale.forLanguageTag(langTag != null && !langTag.isEmpty() ? langTag : "ar");
+                int lr = activity.tts.setLanguage(loc);
+                if (lr == TextToSpeech.LANG_MISSING_DATA || lr == TextToSpeech.LANG_NOT_SUPPORTED) return false;
+                activity.tts.setSpeechRate(rate > 0 ? rate : 1.0f);
+                int mode = queue ? TextToSpeech.QUEUE_ADD : TextToSpeech.QUEUE_FLUSH;
+                return activity.tts.speak(text, mode, null, "uas-" + System.nanoTime()) == TextToSpeech.SUCCESS;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean isSpeaking() {
+            try {
+                return activity.tts != null && activity.tts.isSpeaking();
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void stopSpeech() {
+            try {
+                if (activity.tts != null) activity.tts.stop();
+            } catch (Exception ignored) {
             }
         }
 

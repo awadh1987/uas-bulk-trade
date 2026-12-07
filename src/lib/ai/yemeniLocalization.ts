@@ -181,7 +181,7 @@ export function formatSpokenTextForGeminiTts(
     speakReasoning?: boolean;
   } = {}
 ): string {
-  return sanitizeSpeechText(rawText, {
+  return sanitizeSpeechText(sanitizeCopilotVisibleReply(rawText), {
     lang: opts.lang,
     maxChars: opts.maxChars ?? 12000,
     speakReasoning: opts.speakReasoning === true,

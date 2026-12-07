@@ -119,6 +119,7 @@ import {
 } from "@/lib/ai/conversationArchiveEngine";
 import {
   buildCopilotGreetingFallback,
+  sanitizeCopilotVisibleReply,
   splitTextForSequentialSpeech,
   type CopilotDialectMode,
 } from "@/lib/ai/yemeniLocalization";
@@ -174,6 +175,13 @@ interface SpeechRecognitionInstance {
   start: () => void;
   stop: () => void;
   abort: () => void;
+}
+
+interface AndroidNativeTts {
+  speakText: (text: string, lang: string, rate: number, queue: boolean) => boolean;
+  stopSpeech?: () => void;
+  isSpeaking?: () => boolean;
+  getTtsStatus?: (lang: string) => string;
 }
 
 interface WindowWithSpeech {
@@ -395,6 +403,8 @@ export function UasAiCopilot({
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const [speakingProgress, setSpeakingProgress] = useState<{ current: number; total: number } | null>(null);
   const [audioLoadingMsgId, setAudioLoadingMsgId] = useState<string | null>(null);
+  const [speechNotice, setSpeechNotice] = useState<{ msgId: string; text: string } | null>(null);
+  const speechNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
   const activeAudioUrlRef = useRef<string | null>(null);
   const preloadedUrlsRef = useRef<Set<string>>(new Set());
@@ -737,9 +747,102 @@ export function UasAiCopilot({
         // ignore
       }
     }
+    try {
+      getAndroidNativeTts()?.stopSpeech?.();
+    } catch {
+      // ignore
+    }
     setSpeakingMsgId(null);
     setSpeakingProgress(null);
     setAudioLoadingMsgId(null);
+  }
+
+  function getAndroidNativeTts(): AndroidNativeTts | null {
+    if (typeof window === "undefined") return null;
+    const native = (window as unknown as { UasAndroidNative?: AndroidNativeTts }).UasAndroidNative;
+    return native && typeof native.speakText === "function" ? native : null;
+  }
+
+  function showSpeechNotice(msgId: string | undefined, text: string) {
+    setSpeechNotice({ msgId: msgId ?? "", text });
+    if (speechNoticeTimerRef.current) clearTimeout(speechNoticeTimerRef.current);
+    speechNoticeTimerRef.current = setTimeout(() => setSpeechNotice(null), 9000);
+  }
+
+  function waitForBrowserVoices(timeoutMs = 1500): Promise<SpeechSynthesisVoice[]> {
+    return new Promise((resolve) => {
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+        resolve([]);
+        return;
+      }
+      const synth = window.speechSynthesis;
+      const initial = synth.getVoices?.() ?? [];
+      if (initial.length > 0) {
+        resolve(initial);
+        return;
+      }
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        synth.removeEventListener?.("voiceschanged", finish);
+        resolve(synth.getVoices?.() ?? []);
+      };
+      synth.addEventListener?.("voiceschanged", finish);
+      setTimeout(finish, timeoutMs);
+    });
+  }
+
+  /** Android APK: speak through the native TextToSpeech engine (WebView speechSynthesis is often muted/unavailable). */
+  async function speakChunksViaAndroidNative(
+    chunks: string[],
+    msgId: string | undefined,
+    sessionId: number
+  ): Promise<boolean> {
+    const native = getAndroidNativeTts();
+    if (!native) return false;
+    const langTag = isAr ? "ar" : "en-US";
+    let status = "";
+    try {
+      status = String(native.getTtsStatus?.(langTag) ?? "");
+    } catch {
+      status = "";
+    }
+    if (status === "unavailable") return false;
+    if (status === "missing_language") {
+      showSpeechNotice(
+        msgId,
+        isAr
+          ? "لا يوجد صوت عربي مثبّت على هذا الجهاز. ثبّت بيانات الصوت العربي من إعدادات تحويل النص إلى كلام (Google TTS)."
+          : "No Arabic text-to-speech voice is installed on this device. Install Arabic voice data in Android Text-to-speech settings."
+      );
+      return false;
+    }
+    try {
+      if (msgId) setSpeakingMsgId(msgId);
+      for (let i = 0; i < chunks.length; i++) {
+        if (speechSessionRef.current !== sessionId) return true;
+        setSpeakingProgress({ current: i + 1, total: chunks.length });
+        const ok = native.speakText(chunks[i], langTag, isAr ? 0.96 : 1.0, i > 0);
+        if (!ok) return i > 0;
+        const estMs = Math.max(2500, chunks[i].length * 130);
+        const started = Date.now();
+        await new Promise((r) => setTimeout(r, 400));
+        while (
+          speechSessionRef.current === sessionId &&
+          Date.now() - started < estMs * 3 &&
+          Boolean(native.isSpeaking?.())
+        ) {
+          await new Promise((r) => setTimeout(r, 250));
+        }
+      }
+      return true;
+    } finally {
+      if (speechSessionRef.current === sessionId) {
+        setSpeakingMsgId(null);
+        setSpeakingProgress(null);
+      }
+    }
   }
 
   function playSingleBrowserChunk(
@@ -761,9 +864,9 @@ export function UasAiCopilot({
         utterance.rate = isAr ? 0.96 : 1.0;
         const voices = window.speechSynthesis.getVoices?.() ?? [];
         const preferredVoice = isAr
-          ? voices.find((v) => /ar-ye/i.test(v.lang)) ||
-          voices.find((v) => /ar-sa|ar-ae|ar-/i.test(v.lang))
-          : voices.find((v) => /en-/i.test(v.lang));
+          ? voices.find((v) => /^ar[-_]ye/i.test(v.lang)) ||
+          voices.find((v) => /^ar([-_]|$)/i.test(v.lang))
+          : voices.find((v) => /^en([-_]|$)/i.test(v.lang));
         if (preferredVoice) utterance.voice = preferredVoice;
         let settled = false;
         const finish = (ok: boolean) => {
@@ -789,14 +892,33 @@ export function UasAiCopilot({
     sessionId: number,
     startIdx = 0
   ) {
+    if (startIdx === 0 || getAndroidNativeTts()) {
+      const handled = await speakChunksViaAndroidNative(chunks.slice(startIdx), msgId, sessionId);
+      if (handled) return;
+    }
     if (typeof window === "undefined" || !("speechSynthesis" in window)) {
       if (speechSessionRef.current === sessionId) {
         setSpeakingMsgId(null);
         setSpeakingProgress(null);
       }
+      showSpeechNotice(
+        msgId,
+        isAr
+          ? "القراءة الصوتية غير متاحة على هذا الجهاز."
+          : "Read-aloud is not available on this device."
+      );
       return;
     }
     try {
+      const availableVoices = await waitForBrowserVoices();
+      if (isAr && availableVoices.length > 0 && !availableVoices.some((v) => /^ar([-_]|$)/i.test(v.lang))) {
+        showSpeechNotice(
+          msgId,
+          isAr
+            ? "لا يوجد صوت عربي مثبّت على هذا الجهاز؛ سيتم استخدام الصوت الافتراضي. ثبّت بيانات الصوت العربي من إعدادات الجهاز."
+            : "No Arabic voice installed."
+        );
+      }
       window.speechSynthesis.cancel();
       if (msgId) setSpeakingMsgId(msgId);
       for (let i = startIdx; i < chunks.length; i++) {
@@ -893,7 +1015,7 @@ export function UasAiCopilot({
     const sessionId = speechSessionRef.current;
 
     // Strictly speak only sanitized chat output (never internal thoughts, prompts, or tool traces)
-    const chatOnlyText = sanitizeSpeechText(text, {
+    const chatOnlyText = sanitizeSpeechText(sanitizeCopilotVisibleReply(text), {
       speakReasoning: false,
       lang: isAr ? "ar" : "en",
     });
@@ -3162,6 +3284,15 @@ export function UasAiCopilot({
                                         : "Listen"}
                                 </span>
                               </button>
+                              {speechNotice && speechNotice.msgId === msg.id && (
+                                <span
+                                  role="status"
+                                  data-testid={`msg-speech-notice-${msg.id}`}
+                                  className="font-sans text-[10px] text-amber-700 dark:text-amber-300"
+                                >
+                                  {speechNotice.text}
+                                </span>
+                              )}
                             </div>
                           )}
                           {msg.imagePreviewUrl && (

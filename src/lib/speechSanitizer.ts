@@ -15,7 +15,7 @@ export interface SpeechSanitizeOptions {
 }
 
 const REASONING_OR_PROMPT_LINE_RE =
-  /^(?:system|developer|assistant[_\s-]?thought|internal(?:[_\s-]?(?:note|prompt|reasoning|thought|check|rule))?|note\s+to\s+self|self[- ]?note|meta[- ]?instruction|operational\s*(?:&|and)?\s*accounting\s+rules|thought|thinking|reasoning(?:[_\s-]?(?:trace|step|steps))?|chain[_\s-]?of[_\s-]?thought|tool(?:[_\s-]?(?:call|trace|args|output|result))?|function[_\s-]?call|observation|action|prompt|role|modelUsed|tierUsed|ConfirmationPreviewCard|requiresConfirmation|According\s+to\s+(?:operational\s+)?rule\s*#?\d+|Rule\s*#?\d+|التعليمات\s+الداخلية|سلسلة\s+التفكير|تفكير\s+(?:النموذج|داخلي)|مسار\s+التحقق|المعطيات\s+الفنية|خطوة\s+التفكير|طبقاً\s+للقاعدة|حسب\s+التعليمات\s+الداخلية|بناءً\s+على\s+القواعد\s+النظامية|ملاحظة\s+ذاتية)\s*[:：\-—]?/i;
+  /^(?:system|developer|assistant[_\s-]?thought|internal(?:[_\s-]?(?:note|prompt|reasoning|thought|check|rule))?|note\s+to\s+self|self[- ]?note|meta[- ]?instruction|operational\s*(?:&|and)?\s*accounting\s+rules|thought|thinking|reasoning(?:[_\s-]?(?:trace|step|steps))?|chain[_\s-]?of[_\s-]?thought|tool(?:[_\s-]?(?:call|trace|args|output|result))?|function[_\s-]?call|observation|action|prompt|role|modelUsed|tierUsed|ConfirmationPreviewCard|requiresConfirmation|According\s+to\s+(?:operational\s+)?rule\s*#?\d+|Rule\s*#?\d+|التعليمات\s+الداخلية|سلسلة\s+التفكير|تفكير\s+(?:النموذج|داخلي)|مسار\s+التحقق|المعطيات\s+الفنية|خطوة\s+التفكير|طبقاً\s+للقاعدة|حسب\s+التعليمات\s+الداخلية|بناءً\s+على\s+القواعد\s+النظامية|ملاحظة\s+ذاتية|to\s+self|to[- ]self|مع\s+نفسي|إلى\s+نفسي|لنفسي|stage\s+direction|guidelines|instructions|confirmation(?:[_\s-]?(?:schema|tag|card))?|rules?\s+header|قواعد\s+النظام)\s*[:：\-—]?/i;
 
 const DELIVERY_PROMPT_ECHO_RE =
   /^(?:اقرأ\s+النص\s+التالي\s+بصوت[\s\S]{0,120}?[:：]|Read\s+the\s+following\s+text\s+aloud[\s\S]{0,120}?[:：]|SYSTEM\s+INSTRUCTION\s*[:：]|CRITICAL\s+RULE\s*[:：]|STRICT\s+RULES\s*[:：]|طبقاً\s+للقاعدة\s*[:：]|حسب\s+التعليمات\s+الداخلية\s*[:：]|بناءً\s+على\s+القواعد\s+النظامية\s*[:：]|According\s+to\s+(?:operational\s+)?rule\s*#?\d*\s*[:：]?)/i;
@@ -64,6 +64,18 @@ export function sanitizeSpeechText(
       .replace(/\b(?:ConfirmationPreviewCard|requiresConfirmation)\b/g, " ");
   } else {
     text = text.replace(/<\/?(?:think|reasoning|analysis|scratchpad)\b[^>]*>/gi, " ");
+  }
+
+  if (!speakReasoning) {
+    // Stage directions / to-self asides / confirmation schema tags
+    text = text
+      .replace(/\((?:\s*)(?:to\s+self|note\s+to\s+self|aside|internal|thinking|thought|pause|sigh|smiles?|laughs?)\b[^)]*\)/gi, " ")
+      .replace(/\((?:\s*)(?:إلى\s+نفسي|لنفسي|ملاحظة\s+داخلية|تفكير\s+داخلي)[^)]*\)/g, " ")
+      .replace(/\*\s*\((?:[^)]{0,160})\)\s*\*/g, " ")
+      .replace(/\[(?:\s*)(?:to\s+self|aside|internal|system|thinking|pause|stage\s+direction|action|tool(?:_call)?|confirmation[^\]]*|ConfirmationPreviewCard)\b[^\]]*\]/gi, " ")
+      .replace(/\[(?:\s*)(?:إلى\s+نفسي|ملاحظة\s+داخلية|توقف|تأكيد)[^\]]*\]/g, " ")
+      .replace(/<\/?(?:confirmation|confirm|action|tool_result|function_call|stage_direction|aside)\b[^>]*>/gi, " ")
+      .replace(/\{\{[\s\S]*?\}\}/g, " ");
   }
 
   // Strip fenced code / JSON / SQL blocks & internal JSON traces

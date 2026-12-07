@@ -15,6 +15,7 @@ import { withTenantRoute } from "@/lib/prisma";
 import { authorizeApiAction } from "@/lib/apiHelpers";
 import { synthesizeGeminiSpeechAudio } from "@/lib/ai/geminiSpeech";
 import { sanitizeSpeechText } from "@/lib/speechSanitizer";
+import { sanitizeCopilotVisibleReply } from "@/lib/ai/yemeniLocalization";
 
 export const dynamic = "force-dynamic";
 
@@ -24,7 +25,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const rawSource = String(body.visibleReply ?? body.text ?? "").trim();
     const lang = body.lang === "en" || body.lang === "ar" ? body.lang : undefined;
     const speakReasoning = body.speakReasoning === true;
-    const sanitizedText = sanitizeSpeechText(rawSource, {
+    const sanitizedText = sanitizeSpeechText(sanitizeCopilotVisibleReply(rawSource), {
       lang,
       speakReasoning,
     });
