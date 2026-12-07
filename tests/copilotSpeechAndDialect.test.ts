@@ -203,3 +203,17 @@ describe("Phase 6: Copilot Chat-Only Speech Sanitization, Continuous Audio & Yem
     assert.ok(src.includes("PREFETCH_LOOKAHEAD"));
   });
 });
+
+describe("TTS never receives delivery-prompt prefix", () => {
+  it("strips Arabic/English delivery instructions and geminiSpeech does not prepend one", () => {
+    const prompt =
+      "اقرأ النص التالي بصوت دافئ وهادئ وواضح بنبرة عربية يمنية طبيعية ومحببة بدون زيادة أو تغيير في النص.";
+    const out = sanitizeSpeechText(`${prompt}\n\nرصيد الصندوق 5000 ريال`, { lang: "ar" });
+    assert.equal(out.includes("اقرأ النص"), false);
+    assert.equal(out.includes("بصوت دافئ"), false);
+    assert.ok(out.includes("رصيد الصندوق"));
+    const src = fs.readFileSync(path.join(process.cwd(), "src/lib/ai/geminiSpeech.ts"), "utf8");
+    assert.equal(src.includes("اقرأ النص التالي"), false);
+    assert.ok(src.includes("contents: chunkText"));
+  });
+});

@@ -313,7 +313,19 @@
       } catch {}
     }
 
+    function stripVoicePrompt(raw) {
+      return String(raw || "")
+        .replace(/اقرأ\s+النص\s+التالي[^\n:：]{0,160}?[:：]/g, " ")
+        .replace(/بصوت\s+دافئ\s+وهادئ[^\n:：]{0,120}?[:：]/g, " ")
+        .replace(/Read\s+the\s+following\s+text\s+aloud[^\n:：]{0,160}?[:：]/gi, " ")
+        .replace(/<(think|reasoning|analysis|scratchpad|internal)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+        .replace(/^\s*(?:note\s+to\s+self|system|developer|thought|ملاحظة\s+ذاتية)\s*[:：].*$/gim, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
     function speakText(text, loc) {
+      text = stripVoicePrompt(text);
       if (!els.speakToggle.checked || !text || !("speechSynthesis" in window)) return;
       try {
         window.speechSynthesis.cancel();

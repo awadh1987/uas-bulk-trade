@@ -20,6 +20,19 @@ const REASONING_OR_PROMPT_LINE_RE =
 const DELIVERY_PROMPT_ECHO_RE =
   /^(?:اقرأ\s+النص\s+التالي\s+بصوت[\s\S]{0,120}?[:：]|Read\s+the\s+following\s+text\s+aloud[\s\S]{0,120}?[:：]|SYSTEM\s+INSTRUCTION\s*[:：]|CRITICAL\s+RULE\s*[:：]|STRICT\s+RULES\s*[:：]|طبقاً\s+للقاعدة\s*[:：]|حسب\s+التعليمات\s+الداخلية\s*[:：]|بناءً\s+على\s+القواعد\s+النظامية\s*[:：]|According\s+to\s+(?:operational\s+)?rule\s*#?\d*\s*[:：]?)/i;
 
+
+const INLINE_DELIVERY_PROMPT_RES: RegExp[] = [
+  /اقرأ\s+النص\s+التالي[^\n:：.]{0,160}?(?:[:：]|(?:في\s+النص|إضافة|زيادة\s+أو\s+تغيير\s+في\s+النص)\s*[.:：]?)/g,
+  /بصوت\s+دافئ\s+وهادئ[^\n:：.]{0,120}?(?:[:：]|النص|إضافة)\s*[.:：]?/g,
+  /Read\s+the\s+following\s+text\s+aloud[^\n:：]{0,160}?[:：]/gi,
+];
+
+function stripInlineDeliveryPrompts(input: string): string {
+  let out = input;
+  for (const re of INLINE_DELIVERY_PROMPT_RES) out = out.replace(re, " ");
+  return out;
+}
+
 function normalizeEasternArabicDigits(input: string): string {
   return input.replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (ch) => {
     const code = ch.charCodeAt(0);
@@ -43,7 +56,7 @@ export function sanitizeSpeechText(
 ): string {
   const speakReasoning = opts.speakReasoning === true;
   const maxChars = Math.max(100, opts.maxChars ?? 12000);
-  let text = String(rawText ?? "");
+  let text = stripInlineDeliveryPrompts(String(rawText ?? ""));
   if (!text.trim()) return "";
 
   if (!speakReasoning) {

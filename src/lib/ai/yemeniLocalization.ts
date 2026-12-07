@@ -146,7 +146,9 @@ const META_SELF_LINE_RE =
  * while preserving markdown structure, tables, amounts, account codes, and confirmation summaries.
  */
 export function sanitizeCopilotVisibleReply(rawText: string): string {
-  const input = String(rawText ?? "");
+  const input = String(rawText ?? "")
+    .replace(/اقرأ\s+النص\s+التالي[^\n:：]{0,160}?(?:[:：]|(?:في\s+النص|إضافة)\s*[.:：]?)/g, " ")
+    .replace(/Read\s+the\s+following\s+text\s+aloud[^\n:：]{0,160}?[:：]/gi, " ");
   if (!input.trim()) return "";
 
   const withoutThinkBlocks = input
