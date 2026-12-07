@@ -2,7 +2,15 @@ export const DEFAULT_ROOT_DOMAIN = "qat.world";
 
 export const TENANT_SLUG_REGEX = /^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])$/;
 
+/** DNS / infrastructure hostnames that must never become tenants (cPanel, mail, NS, etc.). */
+export const INFRA_DNS_HOST_SLUGS = new Set<string>(["webdisk", "webmail", "pop3", "autodiscover", "autoconfig", "lyncdiscover", "news", "www2", "www3", "blog", "forum", "mail2", "ns1", "ns2", "ns3", "ns4", "dns1", "dns2", "old", "new", "mysql", "server", "mx1", "mx2", "wap", "svn", "sites", "proxy", "ads", "host", "crm", "cms", "backup", "cpanel", "whm", "cpcalendars", "cpcontacts"]);
+
+export function isInfraDnsHostSlug(raw?: string | null): boolean {
+  return INFRA_DNS_HOST_SLUGS.has(String(raw || "").trim().toLowerCase());
+}
+
 export const RESERVED_TENANT_SLUGS = new Set<string>([
+  ...INFRA_DNS_HOST_SLUGS,
   "www",
   "api",
   "app",

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { normalizeTenantId } from "./tenantContext";
-import { buildTenantWorkspaceUrl, generateTenantSlug } from "./tenantSlug";
+import { buildTenantWorkspaceUrl, generateTenantSlug, isInfraDnsHostSlug } from "./tenantSlug";
 
 export type TenantIsolationMode =
   | "DEDICATED_DB"
@@ -304,6 +304,8 @@ function mapDbRowToTenantMetadata(row: {
  * Persists a single tenant record to the central `tenants` table asynchronously (non-blocking for sync callers).
  */
 export async function upsertTenantInCentralDb(meta: TenantMetadata): Promise<void> {
+  // Never persist DNS/infrastructure hostnames (webdisk, pop3, autodiscover, ...) as tenants.
+  if (isInfraDnsHostSlug(meta.slug) || isInfraDnsHostSlug(meta.tenantId)) return;
   try {
     const { defaultPrisma } = await import("@/lib/prisma");
     const { ensureCentralPostgresRegistryReady } = await import("@/lib/clientPortal/ensurePortalSchema");
