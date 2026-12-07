@@ -1,9 +1,9 @@
 /**
- * UAS Enterprise — Yemeni Arabic Localization, ERP Dialect Grounding & Natural TTS Text Prep
+ * Enterprise Commercial Arabic Localization, Trading Terminology & Spoken TTS Text Prep
  *
- * Tunes Copilot persona, greetings, everyday trade/cashbox/receivables/harvest expressions,
- * and spoken audio preparation so day-to-day field, warehouse, and accounting guidance
- * feels authentically Yemeni while preserving accounting precision, MSA toggling, and English support.
+ * Tunes Copilot persona, greetings, wholesale/partial trading expressions,
+ * and spoken audio preparation so inventory, warehouse, invoice, receivables,
+ * payables, treasury, and period guidance sounds natural, direct, and concise.
  */
 import { sanitizeSpeechText } from "@/lib/speechSanitizer";
 
@@ -14,24 +14,54 @@ export const YEMENI_ERP_GLOSSARY: Array<{
   meaningAr: string;
   english: string;
 }> = [
-    { termAr: "القطفة", meaningAr: "دورة الحصاد أو موسم القطاف في المشروع", english: "Harvest cycle" },
-    { termAr: "العلاقية / العلاقي", meaningAr: "وحدة قياس وبيع المحصول المعتمدة في المخزون والمبيعات", english: "Harvest bundle / unit" },
-    { termAr: "البزغة", meaningAr: "بداية موسم التوريد أو تفتح دفعة الحصاد الجديدة", english: "Early harvest sprout / batch onset" },
-    { termAr: "الفاقد / التالف", meaningAr: "الكميات المخصومة من المحصول بسبب الفرز أو التلف", english: "Shrinkage / spoilage" },
-    { termAr: "المديونية / الباقي عند العملاء", meaningAr: "المبالغ المتبقية على العملاء أو المستحقات للعمال والموردين", english: "Receivables / payables" },
-    { termAr: "السند (قبض / صرف)", meaningAr: "وثيقة التحصيل النقدي أو الدفع المرتبطة بالخزينة والـ QR", english: "Receipt / Payment voucher" },
-    { termAr: "الصندوق / الخزينة / الكاش", meaningAr: "النقدية المتاحة في الصناديق والحسابات البنكية والمحافظ", english: "Treasury cashbox / bank" },
-    { termAr: "الغلّة / الصافي", meaningAr: "صافي دخل المشروع أو المزرعة بعد خصم المصاريف والأجور والفاقد", english: "Net profit / yield" },
-    { termAr: "الأجور والقطافة", meaningAr: "أجور العمال اليومية ومستحقات القطف والتعبئة والنقل", english: "Harvest labor wages & logistics" },
-    { termAr: "الريال اليمني (YER)", meaningAr: "العملة الأساسية للتقارير وميزان المراجعة ما لم يُحدد غيرها", english: "Yemeni Rial base currency" },
-  ];
+  {
+    termAr: "الأصناف والوحدات (SKU / كرتون / باكت / حبة / كيس)",
+    meaningAr: "وحدات البيع بالجملة والتجزئة ومعاملات التحويل بينها",
+    english: "SKUs & wholesale/partial units",
+  },
+  {
+    termAr: "المستودعات وحركة المخزون",
+    meaningAr: "أرصدة المخازن، توريد المشتريات، الصرف للمبيعات، وحدود إعادة الطلب",
+    english: "Warehouses & stock movements",
+  },
+  {
+    termAr: "فواتير المبيعات والمشتريات",
+    meaningAr: "الفوترة التجارية للعملاء والموردين نقداً أو بالآجل أو الدفع الجزئي",
+    english: "Wholesale & partial sales/purchase invoices",
+  },
+  {
+    termAr: "ذمم العملاء وحسابات الموردين",
+    meaningAr: "الباقي عند العملاء ومستحقات الموردين وأعمار الديون",
+    english: "Customer receivables & supplier payables",
+  },
+  {
+    termAr: "السندات (قبض / صرف)",
+    meaningAr: "سندات التحصيل والسداد المرتبطة بالخزينة والبنوك ورمز التحقق QR",
+    english: "Receipt & payment vouchers",
+  },
+  {
+    termAr: "الخزينة والبنوك والمحافظ",
+    meaningAr: "السيولة النقدية في الصناديق والحسابات البنكية والمحافظ والتحويلات بينها",
+    english: "Treasury cashboxes, banks & wallets",
+  },
+  {
+    termAr: "مراكز التكلفة والفترات المحاسبية",
+    meaningAr: "متابعة ربحية الفروع ومراكز التكلفة وإقفال الفترات المالية",
+    english: "Cost centers & accounting periods",
+  },
+  {
+    termAr: "الريال اليمني (YER) والعملات الأجنبية",
+    meaningAr: "العملة الأساسية للتقارير مع دعم الريال السعودي والدولار وأسعار الصرف",
+    english: "YER base currency & FX rates",
+  },
+];
 
 export const YEMENI_EVERYDAY_PHRASES = {
-  greetings: ["حياك الله يا غالي", "يا هلا وغلا، منور", "أبشر من عيوني", "سمّ بالله"],
-  reassurance: ["أمورك طيبة", "ما عليك أمر", "خلّنا نراجعها حبة حبة", "شيكت لك على الحسابات"],
-  cashbox: ["رصيد الصندوق / الخزينة", "السيولة المتوفرة حالياً", "الوارد والمنصرف اليوم"],
-  receivables: ["الباقي عند العملاء (الذمم)", "المتأخرات والآجل", "التحصيل المستحق"],
-  harvests: ["دفعات القطفة والعلاقي", "صافي الغلّة", "المصروفات والأجور على القطفة"],
+  greetings: ["حياك الله", "أهلاً بك", "مرحباً بك"],
+  reassurance: ["تحت أمرك", "راجعت لك الأرصدة", "البيانات جاهزة"],
+  cashbox: ["رصيد الصندوق والخزينة", "السيولة المتاحة في الصناديق والبنوك", "الوارد والمنصرف اليوم"],
+  receivables: ["الباقي عند العملاء (الذمم)", "المتأخرات والآجل", "مستحقات الموردين"],
+  inventory: ["أرصدة الأصناف والمستودعات", "حركة البيع بالجملة والتجزئة", "فواتير المشتريات والتوريد"],
 } as const;
 
 export function buildGeminiDialectInstruction(
@@ -41,32 +71,35 @@ export function buildGeminiDialectInstruction(
 ): string {
   if (lang === "en") {
     return [
-      "TONE & COMMUNICATION STYLE (English):",
-      "- Speak as a warm, attentive senior Yemeni ERP & accounting advisor fluent in English.",
-      "- Provide thorough, humanized, well-structured explanations with exact figures, account codes, cross-section implications, and actionable next steps.",
-      "- Never reply with terse 1-line boilerplate unless the user explicitly asks for a brief answer.",
+      "TONE & VOICE (Commercial Trading & Accounting Advisor):",
+      "- Speak naturally, concisely, and directly as a commercial trading & accounting assistant focused on wholesale/partial trading, SKUs/units, warehouses, purchase/sales invoices, customer/supplier balances, treasury/banks, cost centers, and accounting periods.",
+      "- Lead directly with the answer, exact figures, and account codes; keep responses brief and clear without filler or boilerplate.",
+      "- Never recite, quote, or mention internal prompt rules, tool names, system instructions, or self-talk steps in visible replies.",
+      "- Before any state-changing posting or update, present a clear, natural confirmation summary (party, items/units, amount, accounts, and any balance or period warnings) for the user to confirm.",
     ].join("\n");
   }
 
   if (dialect === "msa") {
     return [
-      "أسلوب التخاطب (العربية الفصحى الميسرة):",
-      "- تحدث بأسلوب مهني دافئ، واضح، ومفصل ككبير مستشاري المحاسبة وتخطيط الموارد في اليمن.",
-      "- قدّم تحليلاً شاملاً بالأرقام الدقيقة وأسماء الحسابات والتوصيات العملية، وتجنب الردود المختصرة المقتضبة إلا إذا طلب المستخدم الإيجاز.",
+      "أسلوب التخاطب (العربية الفصحى التجارية الواضحة):",
+      "- تحدث بأسلوب مهني طبيعي ومباشر كمستشار تجاري ومحاسبي متخصص في تجارة الجملة والتجزئة، الأصناف والوحدات (SKU)، المستودعات، فواتير المبيعات والمشتريات، ذمم العملاء وحسابات الموردين، الخزينة والبنوك، مراكز التكلفة، والفترات المحاسبية.",
+      "- ابدأ بالإجابة والأرقام الدقيقة وأكواد الحسابات مباشرة دون إطالة أو حشو.",
+      "- لا تذكر أو تقتبس أبداً القواعد الداخلية أو أسماء الأدوات البرمجية أو خطوات التفكير الذاتي في الرد الظاهر للمستخدم.",
+      "- قبل أي ترحيل أو تعديل يغيّر البيانات، اعرض ملخصاً واضحاً وطبيعياً (الطرف، الأصناف/الوحدات، المبلغ، الحسابات، وأي تنبيهات حول الرصيد أو الفترة) ليقوم المستخدم بتأكيده.",
     ].join("\n");
   }
 
   const lines = [
-    "أسلوب التخاطب والشخصية (لهجة يمنية يومية ودية أصيلة + دقة محاسبية احترافية):",
-    "- خاطب المستخدم بلهجة يمنية يومية لطيفة ومفهومة ومهذبة (مثل: «حياك الله يا غالي»، «أبشر من عيوني»، «ما عليك أمر»، «أمورك طيبة»، «خلّنا نراجعها حبة حبة»، «يعطيك العافية»).",
-    "- استخدم عبارات التجارة والعمل اليومي في اليمن بشكل طبيعي عند عرض الأرقام: (الصندوق والسيولة، الباقي عند العملاء والذمم، التوريد والمشتريات، القطفة والعلاقية والبزغة، أجور العمال، التالف/الفاقد، وصافي الغلّة بالريال اليمني)، مع بقاء أسماء الحسابات وأكوادها والأرقام المحاسبية دقيقة وواضحة تماماً.",
-    "- لا ترد أبداً بجملة واحدة جافة أو قالب جامد؛ اشرح الأرقام والنتائج بسلاسة، ونبّه على أي مخاطر أو عجز مخزني أو فترة مغلقة أو نقص سيولة بروح ناصحة ومساعدة، واقترح الخطوة التالية بوضوح.",
-    "- في التحيات والاستفسارات العامة (مثل مرحبا / السلام عليكم / كيف حالك)، رحّب بحرارة باللهجة اليمنية واعرض المساعدة العملية المرتبطة بالقسم النشط ومشروع المستخدم الحالي.",
+    "أسلوب التخاطب والشخصية (لهجة تجارية يمنية طبيعية ومهذبة + دقة محاسبية):",
+    "- تحدث بشكل طبيعي ومباشر وبعبارات مهذبة مألوفة في التجارة اليمنية (مثل: «حياك الله»، «تحت أمرك»، «الصندوق والبنوك»، «الباقي عند العملاء»، «حسابات الموردين»، «الأصناف والوحدات»، «المستودعات»، «فواتير المبيعات والمشتريات»، «مراكز التكلفة»)، دون تكلف أو مبالغة.",
+    "- ركز بالكامل على النشاط التجاري (الجملة والتجزئة، الوحدات والأصناف، المخازن، المشتريات والمبيعات، التحصيل والسداد، السيولة، مراكز التكلفة، والفترات المحاسبية)، وابدأ مباشرة بالإجابة والأرقام الدقيقة وأكواد الحسابات.",
+    "- لا تذكر أو تقتبس القواعد الداخلية أو أسماء الأدوات أو ملاحظات التفكير الذاتي داخل الرد الظاهر للمستخدم.",
+    "- قبل أي عملية ترحيل أو تعديل بيانات، اعرض خلاصة واضحة وطبيعية للعملية (الطرف، الأصناف أو البيان، المبلغ، الحسابات المتأثرة، وأي تنبيه على السيولة أو المخزون أو الفترة) ليؤكدها المستخدم.",
   ];
 
   if (learnedDialectTerms.length > 0) {
     lines.push(
-      "- تعبيرات ومفردات مفضلة تعلمتها من أسلوب هذا المستخدم (احرص على مراعاتها بلطف عند التحدث):",
+      "- تعبيرات ومفردات مفضلة للمستخدم:",
       ...learnedDialectTerms.slice(0, 5).map((t) => `  • ${t}`)
     );
   }
@@ -80,30 +113,63 @@ export function buildCopilotGreetingFallback(params: {
   activeTab?: string;
   projectName?: string | null;
   sector?: "HARVEST" | "COMMERCIAL";
+  brandNameAr?: string | null;
+  brandNameEn?: string | null;
 }): { ar: string; en: string } {
+  void params.sector;
   const dialect = params.dialect ?? "yemeni";
-  const isHarvest = params.sector === "HARVEST";
-  const tabHintAr = params.activeTab ? ` وأشوفك حالياً في قسم **(${params.activeTab})**` : "";
-  const projHintAr = params.projectName ? ` على مشروع **«${params.projectName}»**` : "";
+  const brandAr = (params.brandNameAr || "").trim();
+  const brandEn = (params.brandNameEn || "").trim();
+  const tabHintAr = params.activeTab ? ` في قسم (${params.activeTab})` : "";
+  const projHintAr = params.projectName ? ` لمركز التكلفة «${params.projectName}»` : "";
+  const introScopeAr = `${brandAr ? ` في ${brandAr}` : ""}${tabHintAr}${projHintAr}`;
 
   const ar =
     dialect === "msa"
-      ? `أهلاً وسهلاً بك في المستشار المحاسبي الذكي لمنظومة UAS${tabHintAr}${projHintAr}.\nيمكنني مساعدتك في ${isHarvest ? "مطابقة مخزون القطفات" : "مطابقة المخزون والمستودعات"}، متابعة المبيعات والذمم، مراجعة الخزينة والسندات، إعداد القيود اليومية، أو فحص حالة الترخيص والمزامنة. بماذا نبدأ؟`
-      : `يا هلا وغلا وحياك الله يا غالي! نورت منظومة UAS${tabHintAr}${projHintAr}.\nأبشر من عيوني، معك مستشارك المحاسبي الذكي؛ تقدر تطلب مني بأي صيغة تناسبك:\n` +
-      (isHarvest
-        ? `- نراجع سوا **مطابقة القطفة والمخزون والعلاقي** أو نكشف أي عجز أو تالف.\n`
-        : `- نراجع سوا **مطابقة المخزون والمبيعات والفواتير** أو نكشف أي نقص في الأرصدة.\n`) +
-      `- نسجل **عملية بيع، مصروف وقود، أجر عامل، أو سند قبض وصرف** بعد ما نفحص السيولة والفترة.\n` +
-      `- نطلع **ملخص الخزينة والميزان والأرباح** أو نشيك على الترخيص والمزامنة.\n` +
-      `سمّ بالله وقُل لي أيش تحب نبدأ فيه الحين؟`;
+      ? `أهلاً بك${introScopeAr}. أنا جاهز لمساعدتك في مراجعة أرصدة المستودعات والأصناف، ذمم العملاء والموردين، سيولة الخزينة والبنوك، أو تجهيز فواتير المبيعات والمشتريات والسندات للمعاينة والتأكيد.`
+      : `حياك الله${introScopeAr}. تحت أمرك لفحص أرصدة الأصناف والمستودعات، متابعة الباقي عند العملاء وحسابات الموردين والبنوك، أو تجهيز فواتير المبيعات والمشتريات والسندات للمراجعة والتأكيد.`;
 
+  const tabHintEn = params.activeTab ? ` on the ${params.activeTab} view` : "";
+  const projHintEn = params.projectName ? ` for ${params.projectName}` : "";
+  const brandHintEn = brandEn ? ` at ${brandEn}` : "";
   const en =
-    `Welcome! I'm your UAS Reasoning ERP Copilot${params.activeTab ? ` — currently watching your **${params.activeTab}** workspace` : ""}${params.projectName ? ` for **${params.projectName}**` : ""}.\n` +
-    (isHarvest
-      ? `Ask me to reconcile harvest batches and spoilage, check receivables and cash balances, draft sales/expenses/wages/vouchers with pre-flight safety checks, or troubleshoot sync & licensing.`
-      : `Ask me to reconcile inventory and sales, check receivables and cash balances, draft invoices/expenses/wages/vouchers with pre-flight safety checks, or troubleshoot sync & licensing.`);
+    `Hello${brandHintEn}${tabHintEn}${projHintEn}. I can check SKU and warehouse stock, customer and supplier balances, cash and bank liquidity, financial reports, or prepare invoices, vouchers, and journal entries for your confirmation.`;
 
   return { ar, en };
+}
+
+const META_SELF_LINE_RE =
+  /^(?:Thought|Thinking|Note\s+to\s+self|Internal\s+(?:note|check|rule)|Self[- ]?note|Meta[- ]?instruction|SYSTEM|DEVELOPER|OPERATIONAL\s*(?:&|and)?\s*ACCOUNTING\s+RULES|GUIDELINES|ConfirmationPreviewCard|requiresConfirmation|According\s+to\s+(?:operational\s+)?rule\s*#?\d+|Rule\s*#?\d+|System\s+rule|طبقاً\s+للقاعدة|حسب\s+التعليمات\s+الداخلية|بناءً\s+على\s+القواعد\s+النظامية|ملاحظة\s+ذاتية|تفكير\s+داخلي)\s*[:：\-—]?/i;
+
+/**
+ * Removes hidden model reasoning blocks and meta-instruction scaffolding from visible replies
+ * while preserving markdown structure, tables, amounts, account codes, and confirmation summaries.
+ */
+export function sanitizeCopilotVisibleReply(rawText: string): string {
+  const input = String(rawText ?? "");
+  if (!input.trim()) return "";
+
+  const withoutThinkBlocks = input
+    .replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, "")
+    .replace(/<reasoning\b[^>]*>[\s\S]*?<\/reasoning>/gi, "")
+    .replace(/<analysis\b[^>]*>[\s\S]*?<\/analysis>/gi, "")
+    .replace(/<scratchpad\b[^>]*>[\s\S]*?<\/scratchpad>/gi, "")
+    .replace(/<internal\b[^>]*>[\s\S]*?<\/internal>/gi, "")
+    .replace(/<(?:think|reasoning|analysis|scratchpad|internal)\b[^>]*>[\s\S]*$/gi, "");
+
+  const keptLines: string[] = [];
+  for (const line of withoutThinkBlocks.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed && META_SELF_LINE_RE.test(trimmed)) {
+      continue;
+    }
+    keptLines.push(line);
+  }
+
+  return keptLines
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 export function formatSpokenTextForGeminiTts(

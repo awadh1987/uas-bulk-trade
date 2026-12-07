@@ -490,7 +490,7 @@ describe("Phase 21 & 22 — Unlimited Scale (1,000+ Tenants × 1,000+ Clients) &
     );
     assert.equal(crossTenantAttempt.status, 403);
 
-    // My Tenants / Workspace Switcher lists BOTH Alpha & Beta
+    // Portal tenants endpoint stays strictly scoped to active tenant Alpha (never leaks Beta)
     const listTenantsRes = await tenantsRoute.GET(
       makeReq("http://localhost/api/client-portal/tenants", {
         tenantSlug: TEST_SLUG_A,
@@ -501,9 +501,10 @@ describe("Phase 21 & 22 — Unlimited Scale (1,000+ Tenants × 1,000+ Clients) &
     const listTenantsData = await listTenantsRes.json();
     const slugs = (listTenantsData.memberships as Array<{ tenantSlug: string }>).map((m) => m.tenantSlug);
     assert.ok(slugs.includes(TEST_SLUG_A));
-    assert.ok(slugs.includes(TEST_SLUG_B));
+    assert.equal(slugs.includes(TEST_SLUG_B), false);
+    assert.equal((listTenantsData.availableTenants as unknown[]).length, 0);
 
-    // Switch tenant from Alpha -> Beta issues Beta-scoped token
+    // Cross-tenant switch from Alpha -> Beta is strictly denied (403)
     const switchRes = await switchTenantRoute.POST(
       makeReq("http://localhost/api/client-portal/switch-tenant", {
         method: "POST",
@@ -512,11 +513,18 @@ describe("Phase 21 & 22 — Unlimited Scale (1,000+ Tenants × 1,000+ Clients) &
         body: { targetTenantSlug: TEST_SLUG_B },
       })
     );
-    assert.equal(switchRes.status, 200);
-    const switchData = await switchRes.json();
-    assert.equal(switchData.tenantSlug, TEST_SLUG_B);
-    assert.equal(switchData.account.id, clientBetaId);
-    clientBetaToken = switchData.token;
+    assert.equal(switchRes.status, 403);
+
+    // Log in directly against Beta's portal to verify Beta statement isolation
+    const loginBetaRes = await loginRoute.POST(
+      makeReq("http://localhost/api/client-portal/login", {
+        method: "POST",
+        tenantSlug: TEST_SLUG_B,
+        body: { identifier: "771234567", password: unifiedPass },
+      })
+    );
+    assert.equal(loginBetaRes.status, 200);
+    clientBetaToken = (await loginBetaRes.json()).token;
     assert.ok(clientBetaToken);
 
     // Beta's statement has 0 invoices (isolated from Alpha's 40,000 invoice)

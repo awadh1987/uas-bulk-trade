@@ -53,7 +53,6 @@ import {
 } from "@/components/client-portal/ClientPaymentsSection";
 import { ClientTradeCenter } from "@/components/client-portal/ClientTradeCenter";
 import { ItemThumbnailPreview } from "@/components/client-portal/ItemThumbnailPreview";
-import type { GlobalClientMembershipView } from "@/lib/clientPortal/globalClientService";
 import { UasDateInput } from "@/components/UasDateInput";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
 import { PhoneContactInput } from "@/components/PhoneContactInput";
@@ -466,10 +465,19 @@ function apiUrl(path: string): string {
   return `${base}${path.startsWith("/") ? path : `/${path}`}`;
 }
 
-function navigateToTenantPortalUrl(tenantUrl: string): void {
-  if (typeof window === "undefined") return;
-  const dest = new URL("/portal", tenantUrl).toString();
-  window.location.href = dest;
+interface PortalSubAccountView {
+  id: string;
+  tenantSlug: string;
+  tenantName: string;
+  customerId: string | null;
+  customerName: string | null;
+  fullName: string;
+  tradeName: string | null;
+  clientType: string;
+  status: string;
+  creditLimit: number;
+  balance: number;
+  isCurrent: boolean;
 }
 
 export function ClientPortalApp({
@@ -477,23 +485,49 @@ export function ClientPortalApp({
   initialAuthTab,
   initialPortalSection,
   initialSector,
+  initialStmtTab,
 }: {
   onBackHomeAction?: () => void;
   initialAuthTab?: "login" | "register" | "forgot";
   initialPortalSection?: PortalSectionTab;
   initialSector?: "HARVEST" | "COMMERCIAL";
+  initialStmtTab?: "bills" | "receipts" | "ledger" | "notifications";
 }) {
   void initialSector;
   const formUid = useId();
+  const [hydrated, setHydrated] = useState(false);
+  const [systemPrefersDark, setSystemPrefersDark] = useState(false);
+  const [isSubdomainHost, setIsSubdomainHost] = useState(false);
+  const [footerYear, setFooterYear] = useState(2026);
   const [loadingConfig, setLoadingConfig] = useState(true);
   const [tenantNameAr, setTenantNameAr] = useState("بوابة العملاء");
   const [tenantSlug, setTenantSlug] = useState("default");
   const [brandColor, setBrandColor] = useState("#059669");
-  const [portalTheme, setPortalTheme] = useState<ThemeName>(() =>
-    readStoredThemePreset(PORTAL_THEME_STORAGE_KEY, "emerald")
-  );
+  const [portalTheme, setPortalTheme] = useState<ThemeName>("emerald");
   const [logoUrl, setLogoUrl] = useState("");
   const [contactPhone, setContactPhone] = useState("");
+  const [whiteLabelBranding, setWhiteLabelBranding] = useState<{
+    whiteLabelEnabled?: boolean;
+    brandDisplayNameAr?: string;
+    brandDisplayNameEn?: string;
+    brandShortMark?: string;
+    primaryColor?: string;
+    accentColor?: string;
+    surfaceThemeDefault?: string | null;
+    effectiveLogoLightUrl?: string;
+    effectiveLogoDarkUrl?: string;
+    effectiveFaviconUrl?: string;
+    loginBannerUrl?: string | null;
+    loginHeadlineAr?: string | null;
+    loginHeadlineEn?: string | null;
+    loginSubtitleAr?: string | null;
+    loginSubtitleEn?: string | null;
+    footerCopyrightAr?: string | null;
+    footerCopyrightEn?: string | null;
+    documentFooterNoteAr?: string | null;
+    documentFooterNoteEn?: string | null;
+    tabTitleEn?: string;
+  } | null>(null);
   const [formConfig, setFormConfig] = useState<TenantFormConfig | null>(null);
   const [catalogItems, setCatalogItems] = useState<CatalogItemOption[]>([]);
   const [boardItems, setBoardItems] = useState<ClientCatalogBoardItemView[]>([]);
@@ -501,53 +535,15 @@ export function ClientPortalApp({
   const [boardLoading, setBoardLoading] = useState(false);
 
   const [account, setAccount] = useState<ClientAccountView | null>(null);
-  const [authTab, setAuthTab] = useState<"login" | "register" | "forgot">(() => {
-    if (initialAuthTab) return initialAuthTab;
-    if (typeof window !== "undefined") {
-      const sp = new URLSearchParams(window.location.search);
-      if (sp.get("tab") === "register") return "register";
-      if (sp.get("tab") === "forgot") return "forgot";
-    }
-    return "login";
-  });
-  const [portalTab, setPortalTab] = useState<PortalSectionTab>(() => {
-    if (initialPortalSection) return initialPortalSection;
-    if (typeof window !== "undefined") {
-      const routed = resolvePortalRouteSection(window.location.pathname);
-      if (routed) return routed.tab;
-      try {
-        const sp = new URLSearchParams(window.location.search);
-        const sec = (sp.get("section") || sp.get("portalTab") || "").trim();
-        if (
-          sec === "catalog" ||
-          sec === "new_request" ||
-          sec === "requests" ||
-          sec === "statement" ||
-          sec === "payments" ||
-          sec === "trade" ||
-          sec === "profile"
-        ) {
-          return sec;
-        }
-      } catch {
-        // ignore
-      }
-    }
-    return "new_request";
-  });
-  const [guestSection, setGuestSection] = useState<"auth" | "catalog">(() => {
-    if (initialPortalSection === "catalog") return "catalog";
-    if (typeof window !== "undefined") {
-      try {
-        const sp = new URLSearchParams(window.location.search);
-        const sec = (sp.get("section") || sp.get("portalTab") || "").trim();
-        if (sec === "catalog") return "catalog";
-      } catch {
-        // ignore
-      }
-    }
-    return "auth";
-  });
+  const [authTab, setAuthTab] = useState<"login" | "register" | "forgot">(
+    initialAuthTab ?? "login"
+  );
+  const [portalTab, setPortalTab] = useState<PortalSectionTab>(
+    initialPortalSection ?? "new_request"
+  );
+  const [guestSection, setGuestSection] = useState<"auth" | "catalog">(
+    initialPortalSection === "catalog" ? "catalog" : "auth"
+  );
   const [toast, setToast] = useState<string | null>(null);
   const [showBulkImportModal, setShowBulkImportModal] = useState(false);
   const [showQuickRepeat, setShowQuickRepeat] = useState(false);
@@ -628,13 +624,10 @@ export function ClientPortalApp({
   const [reqLoading, setReqLoading] = useState(false);
   const [reqRefreshedAt, setReqRefreshedAt] = useState("");
 
-  // Multi-Tenant Workspace Switcher & Payment Gate State (Phases 21-22)
-  const [memberships, setMemberships] = useState<GlobalClientMembershipView[]>([]);
-  const [availableTenants, setAvailableTenants] = useState<
-    Array<{ slug: string; tenantId: string; nameAr: string; nameEn: string; tenantUrl: string }>
-  >([]);
-  const [showWorkspaceModal, setShowWorkspaceModal] = useState(false);
-  const [switchingTenantSlug, setSwitchingTenantSlug] = useState<string | null>(null);
+  // Single-Tenant Sub-Accounts & Payment Gate State
+  const [subAccounts, setSubAccounts] = useState<PortalSubAccountView[]>([]);
+  const [showSubAccountsModal, setShowSubAccountsModal] = useState(false);
+  const [switchingAccountId, setSwitchingAccountId] = useState<string | null>(null);
 
   const [paymentChannels, setPaymentChannels] = useState<ClientPaymentChannelView[]>([]);
   const [clientPayments, setClientPayments] = useState<ClientPaymentReceiptView[]>([]);
@@ -660,13 +653,9 @@ export function ClientPortalApp({
     resubmitTarget?: ClientPaymentReceiptView | null;
   }>({});
 
-  const [stmtTab, setStmtTab] = useState<"bills" | "receipts" | "ledger" | "notifications">(() => {
-    if (typeof window !== "undefined") {
-      const routed = resolvePortalRouteSection(window.location.pathname);
-      if (routed?.stmtTab) return routed.stmtTab;
-    }
-    return "bills";
-  });
+  const [stmtTab, setStmtTab] = useState<"bills" | "receipts" | "ledger" | "notifications">(
+    initialStmtTab ?? "bills"
+  );
   const [billStatusFilter, setBillStatusFilter] = useState<"ALL" | "OPEN" | "PAID">("ALL");
   const [stmtSummary, setStmtSummary] = useState<ClientStatementSummaryView>({
     creditLimit: 0,
@@ -703,7 +692,74 @@ export function ClientPortalApp({
   const [changingPass, setChangingPass] = useState(false);
 
   useEffect(() => {
-    applyThemeToDocument(portalTheme, brandColor, PORTAL_THEME_STORAGE_KEY);
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active || typeof window === "undefined") return;
+      const storedTheme = readStoredThemePreset(PORTAL_THEME_STORAGE_KEY, "emerald");
+      setPortalTheme(storedTheme);
+      setSystemPrefersDark(
+        typeof window.matchMedia === "function" &&
+          window.matchMedia("(prefers-color-scheme: dark)").matches
+      );
+      setIsSubdomainHost(Boolean(extractSubdomainSlugFromHost(window.location.host)));
+      setFooterYear(new Date().getFullYear());
+
+      const routed = resolvePortalRouteSection(window.location.pathname);
+      let sp: URLSearchParams | null = null;
+      try {
+        sp = new URLSearchParams(window.location.search);
+      } catch {
+        sp = null;
+      }
+
+      if (!initialAuthTab && sp) {
+        const tabParam = sp.get("tab");
+        if (tabParam === "register" || tabParam === "forgot") {
+          setAuthTab(tabParam);
+        }
+      }
+
+      if (!initialPortalSection) {
+        if (routed) {
+          setPortalTab(routed.tab);
+        } else if (sp) {
+          const sec = (sp.get("section") || sp.get("portalTab") || "").trim();
+          if (
+            sec === "catalog" ||
+            sec === "new_request" ||
+            sec === "requests" ||
+            sec === "statement" ||
+            sec === "payments" ||
+            sec === "trade" ||
+            sec === "profile"
+          ) {
+            setPortalTab(sec);
+          }
+          if (sec === "catalog") {
+            setGuestSection("catalog");
+          }
+        }
+      }
+
+      if (!initialStmtTab && routed?.stmtTab) {
+        setStmtTab(routed.stmtTab);
+      }
+
+      setHydrated(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [initialAuthTab, initialPortalSection, initialStmtTab]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    applyThemeToDocument(
+      portalTheme,
+      brandColor,
+      PORTAL_THEME_STORAGE_KEY,
+      whiteLabelBranding?.accentColor
+    );
     if (
       portalTheme !== "system" ||
       typeof window === "undefined" ||
@@ -712,10 +768,38 @@ export function ClientPortalApp({
       return;
     }
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = () => applyThemeToDocument("system", brandColor, PORTAL_THEME_STORAGE_KEY);
+    const onChange = () => {
+      setSystemPrefersDark(mq.matches);
+      applyThemeToDocument(
+        "system",
+        brandColor,
+        PORTAL_THEME_STORAGE_KEY,
+        whiteLabelBranding?.accentColor
+      );
+    };
     mq.addEventListener?.("change", onChange);
     return () => mq.removeEventListener?.("change", onChange);
-  }, [portalTheme, brandColor]);
+  }, [hydrated, portalTheme, brandColor, whiteLabelBranding?.accentColor]);
+
+  useEffect(() => {
+    if (typeof document === "undefined" || !whiteLabelBranding) return;
+    if (whiteLabelBranding.tabTitleEn) {
+      document.title = whiteLabelBranding.tabTitleEn;
+    }
+    const fav = (whiteLabelBranding.effectiveFaviconUrl || "").trim();
+    if (!fav) return;
+    for (const rel of ["icon", "shortcut icon", "apple-touch-icon"]) {
+      let link = document.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
+      if (!link) {
+        link = document.createElement("link");
+        link.rel = rel;
+        document.head.appendChild(link);
+      }
+      if (link.getAttribute("href") !== fav) {
+        link.setAttribute("href", fav);
+      }
+    }
+  }, [whiteLabelBranding]);
 
   const showNotice = useCallback((msg: string) => {
     setToast(msg);
@@ -741,6 +825,7 @@ export function ClientPortalApp({
           brandColor?: string;
           effectiveLogoUrl?: string;
           contactPhone?: string;
+          whiteLabelBranding?: NonNullable<typeof whiteLabelBranding>;
           formConfig?: TenantFormConfig;
           boardItems?: ClientCatalogBoardItemView[];
           boardStats?: ClientCatalogBoardStats;
@@ -751,6 +836,22 @@ export function ClientPortalApp({
         if (data.brandColor) setBrandColor(data.brandColor);
         if (data.effectiveLogoUrl) setLogoUrl(data.effectiveLogoUrl);
         if (data.contactPhone) setContactPhone(data.contactPhone);
+        if (data.whiteLabelBranding) {
+          setWhiteLabelBranding(data.whiteLabelBranding);
+          const defTheme = data.whiteLabelBranding.surfaceThemeDefault as ThemeName | null | undefined;
+          if (
+            defTheme &&
+            (defTheme === "light" ||
+              defTheme === "dark" ||
+              defTheme === "emerald" ||
+              defTheme === "royal" ||
+              defTheme === "system") &&
+            typeof window !== "undefined" &&
+            !window.localStorage.getItem(PORTAL_THEME_STORAGE_KEY)
+          ) {
+            setPortalTheme(defTheme);
+          }
+        }
         if (data.formConfig) {
           setFormConfig(data.formConfig);
           const firstPickup = data.formConfig.pickupOptions[0];
@@ -834,7 +935,7 @@ export function ClientPortalApp({
     }
   }, [showNotice]);
 
-  const loadWorkspaces = useCallback(async () => {
+  const loadSubAccounts = useCallback(async () => {
     try {
       const res = await fetch(apiUrl("/api/client-portal/tenants"), {
         cache: "no-store",
@@ -843,17 +944,9 @@ export function ClientPortalApp({
       });
       if (res.ok) {
         const data = (await res.json()) as {
-          memberships?: GlobalClientMembershipView[];
-          availableTenants?: Array<{
-            slug: string;
-            tenantId: string;
-            nameAr: string;
-            nameEn: string;
-            tenantUrl: string;
-          }>;
+          subAccounts?: PortalSubAccountView[];
         };
-        setMemberships(data.memberships || []);
-        setAvailableTenants(data.availableTenants || []);
+        setSubAccounts(data.subAccounts || []);
       }
     } catch {
       // non-fatal
@@ -988,64 +1081,41 @@ export function ClientPortalApp({
     }
   }
 
-  async function handleSwitchTenant(targetSlug: string, joinIfMissing = false) {
-    setSwitchingTenantSlug(targetSlug);
+  async function handleSwitchSubAccount(targetClientAccountId: string) {
+    setSwitchingAccountId(targetClientAccountId);
     try {
       const res = await fetch(apiUrl("/api/client-portal/switch-tenant"), {
         method: "POST",
         credentials: "include",
         headers: resolveClientHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ targetTenantSlug: targetSlug, joinIfMissing }),
+        body: JSON.stringify({ targetTenantSlug: tenantSlug, targetClientAccountId }),
       });
       const data = (await res.json()) as {
         error?: string;
         tenantSlug?: string;
-        tenantId?: string;
-        tenantUrl?: string;
         token?: string;
         account?: ClientAccountView;
       };
       if (!res.ok) {
-        showNotice(data.error || "تعذر التبديل إلى مساحة المنشأة المختارة");
+        showNotice(data.error || "تعذر التبديل إلى الحساب الفرعي المختار");
         return;
       }
-      const nextSlug = data.tenantSlug || targetSlug;
       if (data.token) {
-        storeClientToken(data.token, nextSlug);
+        storeClientToken(data.token, tenantSlug);
       }
-      setStoredTenantId(nextSlug);
-      if (
-        typeof window !== "undefined" &&
-        !isInstalledClientApp() &&
-        extractSubdomainSlugFromHost(window.location.host) &&
-        data.tenantUrl
-      ) {
-        navigateToTenantPortalUrl(data.tenantUrl);
-        return;
-      }
-      if (typeof window !== "undefined" && !isInstalledClientApp()) {
-        const nextUrl = new URL(window.location.href);
-        if (nextSlug && nextSlug !== "default") {
-          nextUrl.searchParams.set("slug", nextSlug);
-        } else {
-          nextUrl.searchParams.delete("slug");
-        }
-        window.history.replaceState({}, "", nextUrl.toString());
-      }
-      setTenantSlug(nextSlug);
       setRequestsList([]);
       setBillsList([]);
       setReceiptsList([]);
       setClientPayments([]);
       setPaymentChannels([]);
       setConfirmedReceipt(null);
-      setShowWorkspaceModal(false);
-      await Promise.all([loadConfig(), syncProfile(false)]);
-      showNotice(`✅ تم التبديل إلى مساحة منشأة: ${nextSlug}`);
+      setShowSubAccountsModal(false);
+      await Promise.all([loadConfig(), syncProfile(false), loadSubAccounts()]);
+      showNotice("✅ تم التبديل إلى الحساب الفرعي المحدد");
     } catch {
-      showNotice("تعذر الاتصال بالخادم أثناء تبديل المنشأة");
+      showNotice("تعذر الاتصال بالخادم أثناء تبديل الحساب");
     } finally {
-      setSwitchingTenantSlug(null);
+      setSwitchingAccountId(null);
     }
   }
 
@@ -1153,13 +1223,13 @@ export function ClientPortalApp({
     };
   }, [account, portalTab, loadPayments]);
 
-  // Pre-load workspaces, recent requests/bills & payment channels on login
+  // Pre-load same-tenant sub-accounts, recent requests/bills & payment channels on login
   useEffect(() => {
     if (!account) return;
     let active = true;
     Promise.resolve().then(() => {
       if (!active) return;
-      void loadWorkspaces();
+      void loadSubAccounts();
       if (account.status === "ACTIVE") {
         if (requestsList.length === 0) void loadRequests(false);
         if (billsList.length === 0) void loadStatement(false);
@@ -1306,16 +1376,28 @@ export function ClientPortalApp({
   const portalLetterhead = useMemo(
     () => ({
       companyNameAr: tenantNameAr,
-      companyNameEn: tenantSlug.toUpperCase(),
-      logoUrl,
+      companyNameEn: whiteLabelBranding?.brandDisplayNameEn || tenantSlug.toUpperCase(),
+      logoUrl: whiteLabelBranding?.effectiveLogoLightUrl || logoUrl,
       phone: contactPhone,
       tenantSlug,
-      isCustomTenantBrand: tenantSlug !== "default",
+      isCustomTenantBrand: Boolean(whiteLabelBranding?.whiteLabelEnabled || tenantSlug !== "default"),
+      whiteLabelEnabled: Boolean(whiteLabelBranding?.whiteLabelEnabled),
+      brandShortMark: whiteLabelBranding?.brandShortMark,
+      primaryColor: whiteLabelBranding?.primaryColor || brandColor,
+      accentColor: whiteLabelBranding?.accentColor,
+      documentFooterNoteAr: whiteLabelBranding?.documentFooterNoteAr || undefined,
+      documentFooterNoteEn: whiteLabelBranding?.documentFooterNoteEn || undefined,
     }),
-    [tenantNameAr, tenantSlug, logoUrl, contactPhone]
+    [tenantNameAr, tenantSlug, logoUrl, contactPhone, brandColor, whiteLabelBranding]
   );
 
   const portalExportActor = useMemo(() => {
+    const wlFields = {
+      whiteLabelEnabled: Boolean(whiteLabelBranding?.whiteLabelEnabled),
+      brandShortMark: whiteLabelBranding?.brandShortMark,
+      documentFooterNoteAr: whiteLabelBranding?.documentFooterNoteAr,
+      documentFooterNoteEn: whiteLabelBranding?.documentFooterNoteEn,
+    };
     if (!account) {
       return {
         username: "portal_guest",
@@ -1324,6 +1406,7 @@ export function ClientPortalApp({
         titleEn: "Client Portal User",
         tenantSlug,
         tenantName: tenantNameAr,
+        ...wlFields,
       };
     }
     return {
@@ -1333,8 +1416,9 @@ export function ClientPortalApp({
       titleEn: "Client Portal User",
       tenantSlug,
       tenantName: tenantNameAr,
+      ...wlFields,
     };
-  }, [account, tenantSlug, tenantNameAr]);
+  }, [account, tenantSlug, tenantNameAr, whiteLabelBranding]);
 
   useEffect(() => {
     setActiveClientExportActor(portalExportActor);
@@ -1715,8 +1799,8 @@ export function ClientPortalApp({
     storeClientToken("");
     setAccount(null);
     setConfirmedReceipt(null);
-    setMemberships([]);
-    setAvailableTenants([]);
+    setSubAccounts([]);
+    setShowSubAccountsModal(false);
     setClientPayments([]);
     setPaymentChannels([]);
     setRequestsList([]);
@@ -2129,6 +2213,9 @@ export function ClientPortalApp({
       tenantSlug,
       module: "ClientStatement",
       ext: "xlsx",
+      whiteLabelEnabled: Boolean(whiteLabelBranding?.whiteLabelEnabled),
+      brandShortMark: whiteLabelBranding?.brandShortMark,
+      brandName: tenantNameAr,
     });
     const arr = XLSX.write(wb, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
     void exportOrShareBinaryFile({
@@ -2179,12 +2266,18 @@ export function ClientPortalApp({
       [csvCell("Username"), csvCell(sig.username), csvCell("Display Name"), csvCell(sig.displayName)].join(","),
       [csvCell("Title"), csvCell(`${sig.titleAr} (${sig.titleEn})`), csvCell("Workspace"), csvCell(`${sig.tenantName} (${sig.tenantSlug})`)].join(","),
       [csvCell("Exported At"), csvCell(sig.exportedAtDisplay)].join(","),
+      ...(sig.documentFooterNoteAr
+        ? [[csvCell("Document Note"), csvCell(sig.documentFooterNoteAr)].join(",")]
+        : []),
     ];
     const csvContent = "\uFEFF" + [headers.map(csvCell).join(","), ...bodyRows, ...sigFooter].join("\r\n");
     const filename = buildTenantExportFilename({
       tenantSlug,
       module: "ClientStatement",
       ext: "csv",
+      whiteLabelEnabled: Boolean(whiteLabelBranding?.whiteLabelEnabled),
+      brandShortMark: whiteLabelBranding?.brandShortMark,
+      brandName: tenantNameAr,
     });
     const bytes = new TextEncoder().encode(csvContent);
     void exportOrShareBinaryFile({
@@ -2263,23 +2356,41 @@ export function ClientPortalApp({
       >
         <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            {logoUrl ? (
-              <>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={logoUrl}
-                  alt={tenantNameAr}
-                  className="w-10 h-10 rounded-xl object-contain bg-white border border-slate-200 p-0.5 shrink-0"
-                />
-              </>
-            ) : (
-              <div
-                className="w-10 h-10 rounded-xl flex items-center justify-center text-white font-black shrink-0"
-                style={{ backgroundColor: brandColor }}
-              >
-                <Package className="w-5 h-5" />
-              </div>
-            )}
+            {(() => {
+              const isDarkSurface =
+                portalTheme === "dark" ||
+                (portalTheme === "system" && hydrated && systemPrefersDark);
+              const headerLogo =
+                (isDarkSurface
+                  ? whiteLabelBranding?.effectiveLogoDarkUrl
+                  : whiteLabelBranding?.effectiveLogoLightUrl) || logoUrl;
+              if (headerLogo) {
+                return (
+                  <>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={headerLogo}
+                      alt={tenantNameAr}
+                      className="w-10 h-10 rounded-xl object-contain bg-white border border-slate-200 p-0.5 shrink-0"
+                    />
+                  </>
+                );
+              }
+              return (
+                <div
+                  className="w-10 h-10 rounded-xl flex items-center justify-center text-white font-black shrink-0"
+                  style={{ backgroundColor: brandColor }}
+                >
+                  {whiteLabelBranding?.whiteLabelEnabled ? (
+                    <span className="text-xs font-black">
+                      {whiteLabelBranding.brandShortMark || "CO"}
+                    </span>
+                  ) : (
+                    <Package className="w-5 h-5" />
+                  )}
+                </div>
+              );
+            })()}
             <div className="min-w-0">
               <h1 className="text-sm sm:text-base font-black truncate">{tenantNameAr}</h1>
               <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
@@ -2295,18 +2406,18 @@ export function ClientPortalApp({
           </div>
 
           <div className="flex items-center gap-2 text-xs flex-wrap">
-            {account && (
+            {account && subAccounts.length > 1 && (
               <button
                 type="button"
-                data-testid="portal-workspace-switcher-btn"
+                data-testid="portal-subaccounts-switcher-btn"
                 onClick={() => {
-                  setShowWorkspaceModal(true);
-                  void loadWorkspaces();
+                  setShowSubAccountsModal(true);
+                  void loadSubAccounts();
                 }}
                 className="px-3 py-1.5 rounded-xl border border-emerald-400 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 font-extrabold inline-flex items-center gap-1 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
               >
                 <Building2 className="w-3.5 h-3.5" />
-                <span>منشآتي ({Math.max(1, memberships.length)})</span>
+                <span>حساباتي الفرعية ({subAccounts.length})</span>
               </button>
             )}
             <ThemeSwitcherControl
@@ -2338,8 +2449,8 @@ export function ClientPortalApp({
             ) : (
               <Link
                 href={
-                  typeof window !== "undefined" &&
-                    !extractSubdomainSlugFromHost(window.location.host) &&
+                  hydrated &&
+                    !isSubdomainHost &&
                     tenantSlug &&
                     tenantSlug !== "default"
                     ? `/?slug=${encodeURIComponent(tenantSlug)}`
@@ -2428,6 +2539,36 @@ export function ClientPortalApp({
               </div>
             ) : (
               <div className="max-w-xl mx-auto card-surface rounded-2xl p-5 sm:p-6 space-y-5 shadow-md">
+                {(whiteLabelBranding?.loginBannerUrl ||
+                  whiteLabelBranding?.loginHeadlineAr ||
+                  whiteLabelBranding?.loginSubtitleAr) && (
+                    <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50">
+                      {whiteLabelBranding?.loginBannerUrl && (
+                        <>
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={whiteLabelBranding.loginBannerUrl}
+                            alt={tenantNameAr}
+                            className="w-full h-32 object-cover"
+                          />
+                        </>
+                      )}
+                      {(whiteLabelBranding?.loginHeadlineAr || whiteLabelBranding?.loginSubtitleAr) && (
+                        <div className="p-3 space-y-0.5">
+                          {whiteLabelBranding?.loginHeadlineAr && (
+                            <div className="text-sm font-black text-slate-900 dark:text-slate-100">
+                              {whiteLabelBranding.loginHeadlineAr}
+                            </div>
+                          )}
+                          {whiteLabelBranding?.loginSubtitleAr && (
+                            <div className="text-xs text-slate-600 dark:text-slate-300">
+                              {whiteLabelBranding.loginSubtitleAr}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 <div className="flex rounded-xl border border-slate-200 dark:border-slate-700 p-1 bg-slate-100 dark:bg-slate-800/60 text-xs">
                   <button
                     type="button"
@@ -3833,11 +3974,11 @@ export function ClientPortalApp({
                       })
                       .map((r, __idx0) => {
                         const stepperStages = [
-                          { key: "PENDING_REVIEW", label: "قيد المراجعة" },
-                          { key: "RETURNED_TO_CLIENT", label: "معاد للموافقة" },
-                          { key: "CONFIRMED", label: "مؤكد" },
-                          { key: "READY_FOR_PICKUP", label: "جاهز للاستلام" },
-                          { key: "COMPLETED", label: "تم الاستلام" },
+                          { key: "PENDING_REVIEW", label: "مُرسل / قيد المراجعة", en: "Submitted" },
+                          { key: "RETURNED_TO_CLIENT", label: "تسعير / مراجعة العميل", en: "Priced" },
+                          { key: "CONFIRMED", label: "مؤكد ومحجوز", en: "Reserved" },
+                          { key: "READY_FOR_PICKUP", label: "جاهز / مشحون", en: "Dispatched" },
+                          { key: "COMPLETED", label: "تم التسليم والتسوية", en: "Delivered / Settled" },
                         ];
                         const activeStageIdx = stepperStages.findIndex((st) => st.key === r.status);
                         const isTerminalClosed = r.status === "CANCELLED" || r.status === "REJECTED";
@@ -4067,7 +4208,8 @@ export function ClientPortalApp({
                                           : "bg-slate-50 dark:bg-slate-900 text-slate-400 border-slate-200 dark:border-slate-800"
                                         }`}
                                     >
-                                      {idx + 1}. {st.label}
+                                      <div>{idx + 1}. {st.label}</div>
+                                      <div className="text-[9px] opacity-80">{st.en}</div>
                                     </div>
                                   );
                                 })}
@@ -5051,11 +5193,11 @@ export function ClientPortalApp({
         />
       )}
 
-      {/* Multi-Tenant Workspace Switcher Modal (Phase 21) */}
-      {showWorkspaceModal && account && (
+      {/* Single-Tenant Sub-Accounts Summary Modal */}
+      {showSubAccountsModal && account && subAccounts.length > 1 && (
         <div
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setShowWorkspaceModal(false)}
+          onClick={() => setShowSubAccountsModal(false)}
         >
           <div
             dir="rtl"
@@ -5065,11 +5207,11 @@ export function ClientPortalApp({
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
               <h3 className="text-sm font-black flex items-center gap-2">
                 <Building2 className="w-4 h-4 text-emerald-600" />
-                <span>منشآتي ومساحات العمل المسجلة</span>
+                <span>حساباتك الفرعية لدى {tenantNameAr}</span>
               </h3>
               <button
                 type="button"
-                onClick={() => setShowWorkspaceModal(false)}
+                onClick={() => setShowSubAccountsModal(false)}
                 className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="w-4 h-4" />
@@ -5077,96 +5219,55 @@ export function ClientPortalApp({
             </div>
 
             <div className="space-y-2">
-              <div className="text-[11px] font-bold text-slate-500">
-                حساباتك الحالية ({memberships.length || 1})
-              </div>
-              {memberships.length === 0 ? (
-                <div className="p-3 rounded-xl border border-emerald-300 bg-emerald-50/50 dark:bg-emerald-950/30 flex items-center justify-between">
-                  <div>
-                    <div className="font-black">{tenantNameAr}</div>
-                    <div className="text-[11px] font-mono text-slate-500">
-                      <bdi dir="ltr">{tenantSlug}</bdi>
-                    </div>
-                  </div>
-                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-600 text-white font-bold">
-                    الحالية
-                  </span>
-                </div>
-              ) : (
-                memberships.map((m) => {
-                  const isCurrent = m.tenantSlug === tenantSlug;
-                  return (
-                    <div
-                      key={m.id}
-                      className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${isCurrent
-                        ? "border-emerald-400 bg-emerald-50/60 dark:bg-emerald-950/30"
-                        : "border-slate-200 dark:border-slate-700"
-                        }`}
-                    >
-                      <div className="space-y-0.5">
-                        <div className="font-black text-xs flex items-center gap-2">
-                          <span>{m.tenantName}</span>
-                          <span className="font-mono text-[10px] text-slate-500">
-                            <bdi dir="ltr">{m.tenantSlug}</bdi>
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          الرصيد: <strong>{formatMoney(m.balance)}</strong> • الحد الائتماني:{" "}
-                          <strong>{formatMoney(m.creditLimit)}</strong>
-                        </div>
-                      </div>
-                      {isCurrent ? (
-                        <span className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-extrabold">
-                          المساحة النشطة
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={switchingTenantSlug === m.tenantSlug}
-                          onClick={() => void handleSwitchTenant(m.tenantSlug, false)}
-                          className="px-3 py-1.5 rounded-lg border border-emerald-500 text-emerald-700 dark:text-emerald-300 font-extrabold hover:bg-emerald-50 dark:hover:bg-emerald-950/40 disabled:opacity-50"
-                        >
-                          {switchingTenantSlug === m.tenantSlug ? "جاري التبديل..." : "الدخول للمنشأة"}
-                        </button>
+              {subAccounts.map((sa) => (
+                <div
+                  key={sa.id}
+                  className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${sa.isCurrent
+                    ? "border-emerald-400 bg-emerald-50/60 dark:bg-emerald-950/30"
+                    : "border-slate-200 dark:border-slate-700"
+                    }`}
+                >
+                  <div className="space-y-0.5">
+                    <div className="font-black text-xs flex items-center gap-2">
+                      <span>{sa.tradeName || sa.fullName}</span>
+                      {sa.customerName && (
+                        <span className="text-[10px] text-slate-500">({sa.customerName})</span>
                       )}
                     </div>
-                  );
-                })
-              )}
-            </div>
-
-            {availableTenants.length > 0 && (
-              <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                <div className="text-[11px] font-bold text-slate-500">
-                  الانضمام السريع لمنشأة أخرى بنفس رقم الجوال والبريد الموحد
-                </div>
-                <div className="space-y-1.5 max-h-44 overflow-y-auto">
-                  {availableTenants.map((t) => (
-                    <div
-                      key={t.slug}
-                      className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2"
-                    >
-                      <div>
-                        <div className="font-bold">{t.nameAr}</div>
-                        <div className="text-[10px] font-mono text-slate-500">
-                          <bdi dir="ltr">{t.slug}</bdi>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={switchingTenantSlug === t.slug}
-                        onClick={() => void handleSwitchTenant(t.slug, true)}
-                        className="px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold disabled:opacity-50"
-                      >
-                        {switchingTenantSlug === t.slug ? "جاري الربط..." : "تسجيل ودخول"}
-                      </button>
+                    <div className="text-[11px] text-slate-500">
+                      الرصيد: <strong>{formatMoney(sa.balance)}</strong> • الحد الائتماني:{" "}
+                      <strong>{formatMoney(sa.creditLimit)}</strong>
                     </div>
-                  ))}
+                  </div>
+                  {sa.isCurrent ? (
+                    <span className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-extrabold">
+                      الحساب النشط
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={switchingAccountId === sa.id}
+                      onClick={() => void handleSwitchSubAccount(sa.id)}
+                      className="px-3 py-1.5 rounded-lg border border-emerald-500 text-emerald-700 dark:text-emerald-300 font-extrabold hover:bg-emerald-50 dark:hover:bg-emerald-950/40 disabled:opacity-50"
+                    >
+                      {switchingAccountId === sa.id ? "جاري التبديل..." : "عرض هذا الحساب"}
+                    </button>
+                  )}
                 </div>
-              </div>
-            )}
+              ))}
+            </div>
           </div>
         </div>
+      )}
+
+      {(whiteLabelBranding?.whiteLabelEnabled || whiteLabelBranding?.footerCopyrightAr) && (
+        <footer
+          data-testid="portal-brand-footer"
+          className="max-w-5xl mx-auto mt-8 px-4 pt-4 border-t border-slate-200 dark:border-slate-800 text-center text-[11px] text-slate-500 dark:text-slate-400"
+        >
+          {whiteLabelBranding?.footerCopyrightAr ||
+            `© ${footerYear} ${tenantNameAr}`}
+        </footer>
       )}
     </div>
   );

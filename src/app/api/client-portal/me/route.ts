@@ -64,12 +64,17 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         }),
     ]);
 
+    const activeSlug = auth.scope.tenantSlug.toLowerCase();
+    const sameTenantMemberships = memberships.filter(
+      (m) => m.tenantSlug.toLowerCase() === activeSlug
+    );
+
     return NextResponse.json({
       success: true,
       tenantSlug: auth.scope.tenantSlug,
       account,
       summary: snapshot.summary,
-      memberships,
+      memberships: sameTenantMemberships,
     });
   } catch (err) {
     console.error("GET /api/client-portal/me error:", err);

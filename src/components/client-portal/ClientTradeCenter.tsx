@@ -3,11 +3,14 @@
 import { useId, useCallback, useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import {
+  Camera,
   ClipboardList,
   FileSpreadsheet,
+  FileText,
   MessageSquare,
   Minus,
   PackagePlus,
+  Paperclip,
   Plus,
   Printer,
   RefreshCw,
@@ -95,11 +98,24 @@ interface QuoteResult {
   lines: QuoteLine[];
   errors: Array<{ index: number; error: string }>;
   totals: { grossTotal: number; discountTotal: number; netTotal: number; currency: string };
+  clientTier?: string;
+  creditStatus?: {
+    creditLimit: number;
+    openReceivable: number;
+    overdueBalance: number;
+    overdueInvoiceCount: number;
+    projectedReceivable: number;
+    exceedsCreditLimit: boolean;
+    hasOverdueBalance: boolean;
+    warnings: string[];
+  };
 }
 
 interface TimelineStep {
   state: string;
+  stageKey?: string;
   labelAr: string;
+  labelEn?: string;
   reached: boolean;
   isCurrent: boolean;
   atDisplay: string | null;
@@ -163,6 +179,7 @@ interface ReturnView {
   currency: string;
   createdAtDisplay: string;
   canCancel: boolean;
+  attachments?: PortalAttachmentRef[];
   lines: Array<{ itemTitle: string; breakdown: string; amount: number }>;
 }
 
@@ -275,6 +292,8 @@ export function ClientTradeCenter({
   const [hubContext, setHubContext] = useState<ThreadOrderContextView | null>(null);
   const [hubLoading, setHubLoading] = useState(false);
   const [podNotes, setPodNotes] = useState("");
+  const [returnAttachments, setReturnAttachments] = useState<PortalAttachmentRef[]>([]);
+  const [uploadingReturnAttachment, setUploadingReturnAttachment] = useState(false);
   const [returnForm, setReturnForm] = useState<{
     open: boolean;
     kind: "RETURN" | "BILLING_DEDUCTION";
@@ -717,6 +736,50 @@ export function ClientTradeCenter({
     if (res.ok && tab === "threads") await loadHubThread(selectedThreadKey);
   };
 
+  const uploadReturnEvidenceFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0 || !detail) return;
+    setUploadingReturnAttachment(true);
+    try {
+      const uploaded: PortalAttachmentRef[] = [];
+      for (const file of Array.from(files)) {
+        if (file.size > MAX_CLIENT_ATTACHMENT_BYTES) {
+          onToast(`الملف "${file.name}" يتجاوز الحد الأقصى المسموح به (10 MB).`);
+          continue;
+        }
+        const fd = new FormData();
+        fd.set("action", "UPLOAD");
+        fd.set("requestId", detail.id);
+        fd.set("file", file);
+        const res = await fetch(apiUrl("/api/portal/threads"), {
+          method: "POST",
+          headers: resolveHeaders(),
+          body: fd,
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          attachment?: PortalAttachmentRef;
+          attachments?: PortalAttachmentRef[];
+        };
+        const items = Array.isArray(data.attachments)
+          ? data.attachments
+          : data.attachment
+            ? [data.attachment]
+            : [];
+        if (!res.ok || items.length === 0) {
+          onToast(data.error || `تعذر رفع الملف ${file.name}`);
+          continue;
+        }
+        uploaded.push(...items);
+      }
+      if (uploaded.length > 0) {
+        setReturnAttachments((prev) => [...prev, ...uploaded]);
+        onToast(`تم إرفاق ${uploaded.length} مستند/صورة لإثبات المرتجع`);
+      }
+    } finally {
+      setUploadingReturnAttachment(false);
+    }
+  };
+
   const submitReturn = async () => {
     if (!detail) return;
     const lines = Object.entries(returnForm.qtyByLine)
@@ -733,10 +796,12 @@ export function ClientTradeCenter({
         settlementPreference: returnForm.settlement,
         requestedAmount: returnForm.kind === "BILLING_DEDUCTION" ? Number(returnForm.amount || 0) : undefined,
         lines: returnForm.kind === "RETURN" ? lines : [],
+        attachments: returnAttachments,
       },
     });
     onToast(res.ok ? res.data.message || "✅ تم إرسال الطلب" : res.data.error || "تعذر إرسال طلب الإرجاع");
     if (res.ok) {
+      setReturnAttachments([]);
       await loadAll(false);
       await openDetail(detail.id);
     }
@@ -1164,6 +1229,13 @@ export function ClientTradeCenter({
                     <span>خصومات العروض</span>
                     <span>-{fmtNum(quote?.totals.discountTotal || 0)}</span>
                   </div>
+                  {(quote?.creditStatus?.warnings?.length ?? 0) > 0 && (
+                    <div className="p-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-200 text-[10px] font-sans font-bold space-y-0.5">
+                      {quote?.creditStatus?.warnings.map((w, i) => (
+                        <div key={i}>⚠️ {w}</div>
+                      ))}
+                    </div>
+                  )}
                   <div className="flex justify-between font-black text-sm">
                     <span>الإجمالي التقديري</span>
                     <span>{fmtNum(quote?.totals.netTotal || 0)} ر.ي</span>
@@ -1345,8 +1417,27 @@ export function ClientTradeCenter({
                       )}
                       <div className="text-[10px] text-slate-400">{s.submissionType === "client_goods_registration" ? "تسجيل بضائع" : "طلب كتالوج"}</div>
                     </td>
-                    <td className="p-2">
+                    <td className="p-2 space-y-1">
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${LIFECYCLE_TONE[s.lifecycleStatus] || ""}`}>{s.lifecycleLabelAr}</span>
+                      {Array.isArray(s.timeline) && s.timeline.length > 0 && (
+                        <div className="flex flex-wrap gap-0.5 text-[9px]">
+                          {s.timeline.map((step) => (
+                            <span
+                              key={step.state}
+                              title={`${step.labelAr} (${step.stageKey || step.labelEn || step.state})`}
+                              className={`px-1 py-0.2 rounded border ${
+                                step.isCurrent
+                                  ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-200 font-bold"
+                                  : step.reached
+                                    ? "border-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300"
+                                    : "border-slate-200 dark:border-slate-800 text-slate-400"
+                              }`}
+                            >
+                              {step.stageKey || step.labelAr}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </td>
                     <td className="p-2">{s.fulfillmentLabelAr}</td>
                     <td className="p-2 font-mono">{s.requestedDeliveryDateDmy || "—"}</td>
@@ -1483,6 +1574,22 @@ export function ClientTradeCenter({
                     {l.itemTitle}: {l.breakdown} ({fmtNum(l.amount)})
                   </div>
                 ))}
+                {(r.attachments?.length ?? 0) > 0 && (
+                  <div className="flex flex-wrap gap-1 pt-1">
+                    {r.attachments?.map((att, aIdx) => (
+                      <a
+                        key={`${r.id}-att-${aIdx}`}
+                        href={att.downloadUrl || att.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[10px] font-bold text-indigo-700 dark:text-indigo-300"
+                      >
+                        <FileText className="w-3 h-3" />
+                        <span>{att.name}</span>
+                      </a>
+                    ))}
+                  </div>
+                )}
                 <div className="text-[10px] text-slate-400 font-mono">{r.createdAtDisplay}</div>
               </div>
               <div className="text-left space-y-1">
@@ -1521,14 +1628,15 @@ export function ClientTradeCenter({
       >
         {detail && (
           <div dir="rtl" className="space-y-4 text-xs pb-16">
-            <ol className="flex flex-wrap gap-1.5">
+            <ol className="grid grid-cols-2 sm:grid-cols-6 gap-1.5">
               {detail.timeline.map((t) => (
                 <li
                   key={t.state}
-                  className={`px-2 py-1 rounded-lg border text-[10px] ${t.isCurrent ? "accent-bg border-transparent font-black" : t.reached ? "border-emerald-300 text-emerald-700" : "border-slate-200 text-slate-400 dark:border-slate-700"}`}
+                  className={`px-2 py-1.5 rounded-lg border text-[10px] text-center ${t.isCurrent ? "accent-bg border-transparent font-black" : t.reached ? "border-emerald-300 text-emerald-700 dark:text-emerald-300 font-bold" : "border-slate-200 text-slate-400 dark:border-slate-700"}`}
                 >
-                  {t.labelAr}
-                  {t.atDisplay ? <span className="block font-mono">{t.atDisplay}</span> : null}
+                  <div>{t.labelAr}</div>
+                  {t.stageKey ? <div className="text-[9px] opacity-80">{t.stageKey}</div> : null}
+                  {t.atDisplay ? <span className="block font-mono text-[9px]">{t.atDisplay}</span> : null}
                 </li>
               ))}
             </ol>
@@ -1704,6 +1812,75 @@ export function ClientTradeCenter({
                   placeholder="تفاصيل السبب (مطلوبة عند اختيار أخرى)"
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2"
                 />
+                <div className="space-y-2 rounded-xl border border-dashed border-orange-300 dark:border-orange-800 p-2.5 bg-orange-50/40 dark:bg-orange-950/20">
+                  <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                    إرفاق صور البضاعة التالفة أو مستندات PDF (اختياري)
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label
+                      htmlFor={`${formUid}-ret-file`}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-[11px] cursor-pointer"
+                    >
+                      <Paperclip className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>{uploadingReturnAttachment ? "جاري الرفع..." : "اختيار صورة أو PDF"}</span>
+                      <input
+                        id={`${formUid}-ret-file`}
+                        name="returnAttachmentFiles"
+                        type="file"
+                        multiple
+                        accept=".jpg,.jpeg,.png,.webp,.pdf"
+                        className="sr-only"
+                        disabled={uploadingReturnAttachment}
+                        onChange={(e) => {
+                          void uploadReturnEvidenceFiles(e.target.files);
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                    <label
+                      htmlFor={`${formUid}-ret-cam`}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-500/60 bg-white dark:bg-slate-900 font-bold text-[11px] text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>تصوير بالكاميرا</span>
+                      <input
+                        id={`${formUid}-ret-cam`}
+                        name="returnAttachmentCamera"
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        className="sr-only"
+                        disabled={uploadingReturnAttachment}
+                        onChange={(e) => {
+                          void uploadReturnEvidenceFiles(e.target.files);
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                  </div>
+                  {returnAttachments.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {returnAttachments.map((att, idx) => (
+                        <span
+                          key={`${att.url}-${idx}`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-orange-200 dark:border-orange-800 text-[10px] font-bold"
+                        >
+                          <span>{att.name}</span>
+                          <button
+                            type="button"
+                            aria-label={`إزالة ${att.name}`}
+                            onClick={() =>
+                              setReturnAttachments((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="text-rose-600"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
                 <button type="button" onClick={() => void submitReturn()} className="w-full px-3 py-2 rounded-xl accent-bg font-extrabold">
                   إرسال الطلب للمراجعة
                 </button>

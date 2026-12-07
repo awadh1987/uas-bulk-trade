@@ -9,13 +9,16 @@ export async function register() {
         "UAS_CLIENT_PORTAL_SECRET",
         "UAS_WEBHOOK_SECRET",
         "TRADING_YE_GATE_TOKEN",
+        "TENANT_DB_ENCRYPTION_KEY",
       ] as const;
       const missing = requiredSecrets.filter(
-        (k) => (process.env[k] || "").trim().length < 16
+        (k) =>
+          (process.env[k] || "").trim().length <
+          (k === "TENANT_DB_ENCRYPTION_KEY" ? 32 : 16)
       );
       if (missing.length > 0) {
         throw new Error(
-          `SECURITY_STARTUP_ABORT: Missing or weak (<16 chars) production secrets: ${missing.join(", ")}`
+          `SECURITY_STARTUP_ABORT: Missing or weak production secrets: ${missing.join(", ")}`
         );
       }
     }

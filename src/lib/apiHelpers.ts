@@ -9,6 +9,7 @@ import {
   canEdit,
   canEditDate,
   canManageLandingCms,
+  canManageSettings,
   canManageTreasury,
   canPostLedger,
   isReadOnly,
@@ -421,7 +422,7 @@ export async function resolveVerifiedActor(
 
 export interface ApiAuthCheck {
   moduleId?: ModuleIdentifier;
-  action?: "view" | "create" | "edit" | "delete" | "approve" | "post" | "treasury" | "cms";
+  action?: "view" | "create" | "edit" | "delete" | "approve" | "post" | "treasury" | "cms" | "settings";
   dateChanged?: boolean;
 }
 
@@ -621,6 +622,12 @@ export async function authorizeApiAction(
     return {
       ok: false,
       response: forbiddenError("⛔ تعديل الهوية البصرية وبوابة CMS محصور بمدير النظام العام"),
+    };
+  }
+  if (check.action === "settings" && !canManageSettings(target)) {
+    return {
+      ok: false,
+      response: forbiddenError("⛔ تعديل إعدادات المنشأة والهوية البصرية يتطلب صلاحية إدارة الإعدادات / Settings management permission required"),
     };
   }
 

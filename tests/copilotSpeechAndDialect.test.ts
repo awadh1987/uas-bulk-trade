@@ -100,13 +100,13 @@ describe("Phase 6: Copilot Chat-Only Speech Sanitization, Continuous Audio & Yem
     const prompt = buildGeminiDialectInstruction("ar", "yemeni", [
       "يفضل المستخدم عبارة الباقي عند العملاء للذمم",
     ]);
-    assert.ok(prompt.includes("حياك الله يا غالي"));
-    assert.ok(prompt.includes("العلاقي"));
+    assert.ok(prompt.includes("حياك الله"));
+    assert.ok(prompt.includes("الفاتورة") || prompt.includes("المخزون"));
     assert.ok(prompt.includes("الباقي عند العملاء"));
-    assert.ok(prompt.includes("الغلّة"));
+    assert.equal(prompt.includes("العلاقي"), false);
 
     const longReply = Array.from({ length: 12 }, (_, idx) =>
-      `حياك الله، القطفة رقم ${idx + 1} جاهزة وصافي الغلة في الصندوق 25000 ريال يمني.`
+      `حياك الله، فاتورة المبيعات رقم ${idx + 1} جاهزة ورصيد الصندوق 25000 ريال يمني.`
     ).join(" ");
     const chunks = splitTextForSequentialSpeech(longReply, {
       lang: "ar",

@@ -7,6 +7,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
+import {
+  isUnboundExternalCustomHost,
+  resolveActiveCustomDomainSlugSync,
+} from "@/lib/tenant/customDomainService";
 import { buildCorsHeaders } from "@/lib/cors";
 import { AUTH_COOKIE_NAMES, SESSION_COOKIE_NAME } from "@/lib/authSession";
 
@@ -144,24 +148,56 @@ export function proxy(request: NextRequest) {
   const corsHeaders = isApiRoute ? buildCorsHeaders(request.headers.get("origin")) : {};
   const forwardedHost = request.headers.get("x-forwarded-host");
   const hostHeader = request.headers.get("host");
-  const resolvedSlug =
+  const effectiveHost = forwardedHost || hostHeader;
+  const customDomainSlug =
+    resolveActiveCustomDomainSlugSync(forwardedHost) ||
+    resolveActiveCustomDomainSlugSync(hostHeader);
+  const subSlug =
     extractSubdomainSlugFromHost(forwardedHost) ||
     extractSubdomainSlugFromHost(hostHeader);
+  const resolvedSlug = customDomainSlug || subSlug;
 
   if (isApiRoute && request.method === "OPTIONS") {
     return new NextResponse(null, { status: 204, headers: corsHeaders });
   }
 
+  if (!resolvedSlug && isUnboundExternalCustomHost(effectiveHost)) {
+    return new NextResponse(
+      isApiRoute
+        ? JSON.stringify({
+            success: false,
+            code: "CUSTOM_DOMAIN_NOT_ACTIVE",
+            error: "Domain is not bound to an active tenant workspace",
+          })
+        : "Not Found",
+      {
+        status: 404,
+        headers: {
+          "Content-Type": isApiRoute ? "application/json" : "text/plain; charset=utf-8",
+          "Cache-Control": "no-store",
+          Vary: "Host, X-Forwarded-Host",
+          ...corsHeaders,
+        },
+      }
+    );
+  }
+
   const requestHeaders = new Headers(request.headers);
   const explicitQuerySlug = (request.nextUrl.searchParams.get("slug") || "").trim().toLowerCase();
   const onApexWithoutSubdomain =
-    !resolvedSlug && isApexCloudHost(forwardedHost || hostHeader);
+    !resolvedSlug && isApexCloudHost(effectiveHost);
   const shouldEnforceApexDefault =
     onApexWithoutSubdomain && !isApiRoute && !explicitQuerySlug;
 
   if (resolvedSlug) {
-    // Authoritatively bind subdomain slug from Host/X-Forwarded-Host so spoofed client headers cannot override it.
+    // Authoritatively bind subdomain or active custom-domain slug from Host/X-Forwarded-Host
+    // so spoofed client tenant headers cannot override it.
     requestHeaders.set("x-uas-resolved-tenant", resolvedSlug);
+    requestHeaders.set("x-uas-tenant-id", resolvedSlug);
+    requestHeaders.delete("x-tenant-id");
+    requestHeaders.delete("x-uas-company-id");
+    requestHeaders.delete("x-uas-company");
+    requestHeaders.delete("x-uas-session-tenant");
   } else if (shouldEnforceApexDefault) {
     requestHeaders.set("x-uas-resolved-tenant", "default");
   }
@@ -177,16 +213,29 @@ export function proxy(request: NextRequest) {
     response.headers.set("x-uas-tenant-slug", resolvedSlug);
   }
 
-  if (shouldEnforceApexDefault) {
+  const shouldClearCrossTenantNavCookies =
+    shouldEnforceApexDefault || Boolean(resolvedSlug && !isApiRoute);
+
+  if (shouldClearCrossTenantNavCookies) {
     const cookieTid = readUnverifiedSessionTenantFromCookie(
       request.cookies.get(SESSION_COOKIE_NAME)?.value
     );
     const tenantCookie = (request.cookies.get("uas_tenant_id")?.value || "")
       .trim()
       .toLowerCase();
-    const hasNonDefaultSession = Boolean(cookieTid && cookieTid !== "default");
-    const hasNonDefaultTenantCookie = Boolean(tenantCookie && tenantCookie !== "default");
-    if (hasNonDefaultSession || hasNonDefaultTenantCookie) {
+    const expectedSlug = resolvedSlug || "default";
+    const mismatchSession = Boolean(
+      cookieTid && cookieTid !== "default" && cookieTid.replace(/_/g, "-") !== expectedSlug
+    );
+    const mismatchTenantCookie = Boolean(
+      tenantCookie &&
+        tenantCookie !== "default" &&
+        tenantCookie.replace(/_/g, "-") !== expectedSlug
+    );
+    if (
+      (shouldEnforceApexDefault && (mismatchSession || mismatchTenantCookie)) ||
+      (resolvedSlug && !isApiRoute && (mismatchSession || mismatchTenantCookie))
+    ) {
       for (const name of AUTH_COOKIE_NAMES) {
         response.cookies.set(name, "", {
           maxAge: 0,

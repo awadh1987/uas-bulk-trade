@@ -5,7 +5,7 @@ import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
 import { signConfirmationCard, verifyConfirmationCard } from "@/lib/authSession";
 import { getBootstrapState } from "@/lib/serverBootstrap";
 import {
-  UAS_AGENT_TOOL_SCHEMAS,
+  getAgentToolSchemasForSector,
   type ConfirmationPreviewCard,
   type UasAgentToolName,
   type UasWorkspaceContext,
@@ -38,9 +38,10 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
   if (!auth.ok) return auth.response;
 
   const geminiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
+  const commercialTools = getAgentToolSchemasForSector("COMMERCIAL");
   return NextResponse.json({
     success: true,
-    agent: "UAS Enterprise Bilingual Voice + Text Reasoning ERP Copilot",
+    agent: "Commercial Trading & Accounting AI Copilot",
     geminiEnabled: geminiConfigured,
     models: {
       fast: process.env.UAS_GEMINI_FAST_MODEL || DEFAULT_GEMINI_FAST_MODEL,
@@ -50,7 +51,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       ? ["gemini_4_argon", "gemini_3_8_flash", "tier2_local_ollama", "tier3_offline_deterministic"]
       : ["tier2_local_ollama", "tier3_offline_deterministic"],
     confirmationGate: "MANDATORY_FOR_ALL_FINANCIAL_WRITES",
-    tools: UAS_AGENT_TOOL_SCHEMAS,
+    tools: commercialTools,
   });
 });
 
@@ -160,6 +161,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       workspaceContext: {
         ...workspaceContext,
         dialect,
+        activeTradingSector: "COMMERCIAL",
       },
       explicitTool,
       conversationHistory,

@@ -243,11 +243,11 @@ export function ClientPaymentsSection({
       {/* Tenant Configured Receiving Channels */}
       <div className="card-surface rounded-2xl p-4 space-y-3">
         <div className="font-black text-xs text-slate-700 dark:text-slate-200">
-          قنوات وحسابات الاستلام المعتمدة لدى المنشأة ({channels.length})
+          حسابات وقنوات السداد المعتمدة ({channels.length})
         </div>
         {channels.length === 0 ? (
           <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 text-center text-slate-500">
-            لم تقم المنشأة بتفعيل قنوات استلام إلكترونية بعد — يمكنك مراجعة إدارة المنشأة لتفعيل الحسابات.
+            لا توجد حسابات تحصيل إلكترونية مفعّلة حالياً — يرجى التواصل مع قسم الحسابات للمتابعة.
           </div>
         ) : (
           <div className="space-y-3">

@@ -3,6 +3,11 @@ import type { PrismaClient } from "@prisma/client";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { extractSubdomainSlugFromHost, validateTenantSlug } from "./tenantSlug";
+import {
+  isUnboundExternalCustomHost,
+  resolveActiveCustomDomainSlugAsync,
+  resolveActiveCustomDomainSlugSync,
+} from "./customDomainService";
 import { extractSessionTokenFromRequest } from "@/lib/authSession";
 
 export interface TenantContext {
@@ -13,6 +18,7 @@ export interface TenantContext {
 }
 
 export type TenantResolutionSource =
+  | "custom_domain"
   | "subdomain"
   | "header"
   | "session"
@@ -72,7 +78,7 @@ export function extractTenantResolutionFromRequest(
   if (req) {
     const headers = req.headers;
 
-    // 1. Subdomain from X-Forwarded-Host / Host / request URL
+    // 1. Active Custom Domain or Subdomain from X-Forwarded-Host / Host / request URL
     const forwardedHost = headers.get("x-forwarded-host");
     const hostHeader = headers.get("host");
     let urlHost = "";
@@ -81,6 +87,20 @@ export function extractTenantResolutionFromRequest(
     } catch {
       urlHost = "";
     }
+    const effectiveHost = forwardedHost || hostHeader || urlHost;
+
+    const customDomainSlug =
+      resolveActiveCustomDomainSlugSync(forwardedHost) ||
+      resolveActiveCustomDomainSlugSync(hostHeader) ||
+      resolveActiveCustomDomainSlugSync(urlHost);
+    if (customDomainSlug) {
+      return {
+        tenantId: normalizeTenantId(customDomainSlug),
+        slug: customDomainSlug,
+        source: "custom_domain",
+      };
+    }
+
     const subSlug =
       extractSubdomainSlugFromHost(forwardedHost) ||
       extractSubdomainSlugFromHost(hostHeader) ||
@@ -91,6 +111,10 @@ export function extractTenantResolutionFromRequest(
         slug: subSlug,
         source: "subdomain",
       };
+    }
+
+    if (isUnboundExternalCustomHost(effectiveHost)) {
+      return { tenantId: "default", slug: null, source: "default" };
     }
 
     // 2. Explicit x-uas-tenant-id / alias header (Desktop / Mobile / API / LAN clients).
@@ -283,6 +307,39 @@ export function withTenantRoute<Args extends unknown[]>(
   handler: (req: NextRequest, ...args: Args) => Promise<NextResponse>
 ): (req: NextRequest, ...args: Args) => Promise<NextResponse> {
   return async (req: NextRequest, ...args: Args): Promise<NextResponse> => {
+    const effectiveHost =
+      req.headers.get("x-forwarded-host") ||
+      req.headers.get("host") ||
+      (() => {
+        try {
+          return new URL(req.url, "http://localhost").host;
+        } catch {
+          return "";
+        }
+      })();
+    if (
+      !extractSubdomainSlugFromHost(effectiveHost) &&
+      isUnboundExternalCustomHost(effectiveHost)
+    ) {
+      const asyncCustomSlug = await resolveActiveCustomDomainSlugAsync(effectiveHost);
+      if (!asyncCustomSlug) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: "CUSTOM_DOMAIN_NOT_ACTIVE",
+            error: "Domain is not bound to an active tenant workspace",
+          },
+          {
+            status: 404,
+            headers: {
+              "Cache-Control": "no-store",
+              Vary: "Host, X-Forwarded-Host",
+            },
+          }
+        );
+      }
+    }
+
     const resolution = extractTenantResolutionFromRequest(req);
     const tenantId = resolution.tenantId;
     return runWithTenant(resolution.slug || tenantId, async () => {

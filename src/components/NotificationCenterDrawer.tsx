@@ -89,10 +89,11 @@ export function NotificationCenterDrawer({
 
   async function handleMarkRead(notif: UasNotificationEvent) {
     if (!notif.isRead) {
-      const res = await safeFetchJson<{ success?: boolean }>(
-        `/api/notifications/${encodeURIComponent(notif.id)}/read`,
-        { method: "POST" }
-      );
+      const res = await safeFetchJson<{ success?: boolean }>("/api/notifications/mark-read", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: notif.id }),
+      });
       if (res.ok) {
         setNotifications((prev) =>
           prev.map((n) => (n.id === notif.id ? { ...n, isRead: true } : n))
@@ -102,6 +103,20 @@ export function NotificationCenterDrawer({
         onUnreadCountChange?.(nextUnread);
       }
     }
+    if (
+      (notif.channel === "chat" || notif.targetEntityType === "TeamChatChannel") &&
+      typeof window !== "undefined"
+    ) {
+      const chId =
+        typeof notif.metadata?.channelId === "string"
+          ? notif.metadata.channelId
+          : notif.targetEntityId || "";
+      window.dispatchEvent(
+        new CustomEvent("uas:open-team-chat", { detail: { channelId: chId } })
+      );
+      onClose();
+      return;
+    }
     if (notif.targetTab) {
       onNavigateTab(notif.targetTab as TabId);
       onClose();
@@ -109,10 +124,10 @@ export function NotificationCenterDrawer({
   }
 
   async function handleMarkAllRead() {
-    const res = await safeFetchJson<{ success?: boolean }>("/api/notifications", {
+    const res = await safeFetchJson<{ success?: boolean }>("/api/notifications/mark-read", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "mark_all_read", userId: currentUser.id }),
+      body: JSON.stringify({ markAll: true }),
     });
     if (res.ok) {
       setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
@@ -214,6 +229,8 @@ export function NotificationCenterDrawer({
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-bold"
           >
             <option value="ALL">{isAr ? "كل القنوات" : "All Channels"}</option>
+            <option value="chat">{isAr ? "محادثات الفريق (Team Chat)" : "Team Chat"}</option>
+            <option value="operations">{isAr ? "العمليات والتوصيل (Operations)" : "Operations"}</option>
             <option value="approvals">{isAr ? "الاعتمادات (Approvals)" : "Approvals"}</option>
             <option value="sync">{isAr ? "المزامنة (Sync)" : "Sync"}</option>
             <option value="security">{isAr ? "الأمان والأجهزة (Security)" : "Security"}</option>

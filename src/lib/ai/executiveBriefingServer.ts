@@ -157,6 +157,7 @@ export async function buildServerExecutiveBriefing(params: {
     lowStockThreshold: params.lowStockThreshold,
     defaultCreditTermDays: params.defaultCreditTermDays,
     focus: params.focus,
+    sector: "COMMERCIAL",
   });
 
   DAILY_BRIEFING_CACHE.set(cacheKey, report);

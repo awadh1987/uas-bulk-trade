@@ -12,8 +12,9 @@
 import { detectSupportLanguage, normalizeSupportText } from "@/lib/localSupportEngine";
 import {
   executeUasAgentTool,
+  getAgentToolSchemasForSector,
+  isCommercialAgentMode,
   resolveNavigationTarget,
-  UAS_AGENT_TOOL_SCHEMAS,
   type CitationLink,
   type ClarificationPromptData,
   type ConfirmationPreviewCard,
@@ -22,6 +23,7 @@ import {
   type UasAgentToolName,
   type UasAgentToolResult,
 } from "./uasAgentTools";
+import { sanitizeCopilotVisibleReply } from "./yemeniLocalization";
 import {
   detectForgetMemoryIntent,
   extractDeterministicMemories,
@@ -185,7 +187,7 @@ export function extractMultiUnitQuantityFromPrompt(prompt: string): {
   } else if (["درزن", "درازن", "dozen", "dozens"].includes(unitWord)) {
     factorToBase = 12;
   } else if (["كيس", "أكياس", "اكياس", "bag", "bags"].includes(unitWord)) {
-    factorToBase = 50; // Standard agricultural bag = 50 kg/units
+    factorToBase = 50; // Standard wholesale bag = 50 kg/units
   } else if (["كيلو", "كجم", "kg"].includes(unitWord)) {
     factorToBase = 1;
   } else {
@@ -250,13 +252,13 @@ function inferAccountsFromKeywords(prompt: string): { debitCode: string; creditC
   let debitCode = "524101"; // مصروف الصيانة والمصروفات الأخرى
   let creditCode = "111101"; // الصندوق الرئيسي - يمني
 
-  if (norm.includes("وقود") || norm.includes("ديزل") || norm.includes("fuel") || norm.includes("diesel")) {
-    debitCode = "521101";
-  } else if (norm.includes("وجبات") || norm.includes("غذاء") || norm.includes("meal")) {
+  if (norm.includes("ايجار") || norm.includes("إيجار") || norm.includes("مرافق") || norm.includes("كهرباء") || norm.includes("rent") || norm.includes("utilities")) {
+    debitCode = "524101";
+  } else if (norm.includes("ضياف") || norm.includes("وجبات") || norm.includes("غذاء") || norm.includes("meal")) {
     debitCode = "522101";
-  } else if (norm.includes("نقل") || norm.includes("توريد") || norm.includes("transport")) {
+  } else if (norm.includes("شحن") || norm.includes("توصيل") || norm.includes("نقل") || norm.includes("توريد") || norm.includes("freight") || norm.includes("shipping") || norm.includes("transport")) {
     debitCode = "523101";
-  } else if (norm.includes("اجور") || norm.includes("عمال") || norm.includes("wage") || norm.includes("labor")) {
+  } else if (norm.includes("رواتب") || norm.includes("مرتبات") || norm.includes("اجور") || norm.includes("عمال") || norm.includes("salar") || norm.includes("wage") || norm.includes("labor")) {
     debitCode = "511101";
   } else if (norm.includes("مبيعات") || norm.includes("ايراد") || norm.includes("sales") || norm.includes("revenue")) {
     debitCode = "111101";
@@ -309,6 +311,7 @@ export function parseBilingualAgentIntent(
   const activeTab = ctx?.workspaceContext?.activeTab;
   const activeProjectId = ctx?.workspaceContext?.selectedProjectId ?? undefined;
   const activeHarvest = ctx?.workspaceContext?.selectedHarvest ?? undefined;
+  const commercialMode = isCommercialAgentMode(ctx?.workspaceContext?.activeTradingSector);
 
   // 0. Proactive Daily Executive Briefing, Low-Stock & Overdue Receivable Alerts
   if (
@@ -327,13 +330,17 @@ export function parseBilingualAgentIntent(
       args: { focus },
       thoughtAr:
         focus === "low_stock"
-          ? "تحليل النية: استعراض تنبيهات نقص المخزون ودفعات الحصاد تحت الحد."
+          ? commercialMode
+            ? "تحليل النية: استعراض تنبيهات نقص المخزون والأصناف تحت حد إعادة الطلب."
+            : "تحليل النية: استعراض تنبيهات نقص المخزون ودفعات الحصاد تحت الحد."
           : focus === "overdue_receivables"
           ? "تحليل النية: استعراض المديونيات والفواتير المتأخرة عن السداد."
           : "تحليل النية: توليد الملخص التنفيذي اليومي والأولويات والتنبيهات الاستباقية.",
       thoughtEn:
         focus === "low_stock"
-          ? "Intent parsed: Inspect low-stock items and harvest batch depletion alerts."
+          ? commercialMode
+            ? "Intent parsed: Inspect low-stock SKU alerts and reorder thresholds."
+            : "Intent parsed: Inspect low-stock items and harvest batch depletion alerts."
           : focus === "overdue_receivables"
           ? "Intent parsed: Inspect overdue customer receivables and aging priority."
           : "Intent parsed: Generate Daily Executive Briefing with low-stock and overdue-receivable alerts.",
@@ -342,17 +349,18 @@ export function parseBilingualAgentIntent(
 
   // 0.1 Search Archived Scans / Vision Documents
   if (
-    /(?:ارشيف\s+المسح|أرشيف\s+المسح|ارشيف\s+الصور|أرشيف\s+الصور|المستندات\s+المؤرشف|الصور\s+المؤرشف|كشوفات\s+القطف[هة]\s+المؤرشف|search\s+archived\s+scans|vision\s+archive|archived\s+receipts)/i.test(
+    /(?:ارشيف\s+المسح|أرشيف\s+المسح|ارشيف\s+الصور|أرشيف\s+الصور|المستندات\s+المؤرشف|الصور\s+المؤرشف|كشوفات\s+القطف[هة]\s+المؤرشف|محاضر\s+الاستلام\s+المؤرشف|search\s+archived\s+scans|vision\s+archive|archived\s+receipts)/i.test(
       norm
     )
   ) {
-    const documentType = /(?:قطف|حصاد|tally|harvest)/i.test(norm)
-      ? "harvest_tally_sheet"
-      : /(?:مصروف|مورد|expense|supplier)/i.test(norm)
-      ? "expense_or_supplier_receipt"
-      : /(?:بيع|مبيع|عميل|sales|customer)/i.test(norm)
-      ? "sales_or_customer_slip"
-      : "all";
+    const documentType =
+      !commercialMode && /(?:قطف|حصاد|tally|harvest)/i.test(norm)
+        ? "harvest_tally_sheet"
+        : /(?:مصروف|مورد|expense|supplier)/i.test(norm)
+        ? "expense_or_supplier_receipt"
+        : /(?:بيع|مبيع|عميل|sales|customer)/i.test(norm)
+        ? "sales_or_customer_slip"
+        : "all";
     return {
       toolName: "search_archived_scans",
       args: { documentType, q: "" },
@@ -471,16 +479,18 @@ export function parseBilingualAgentIntent(
     const budgetMatch = raw.match(/(?:موازنة|ميزانية|budget)\s*[:=]?\s*(\d+(?:\.\d+)?)/i);
     const amounts = extractMonetaryAmounts(raw);
     const budgetTotal = budgetMatch ? Number(budgetMatch[1]) : (amounts[0] ?? 0);
-    const harvestMatch = raw.match(/(\d+)\s*(?:قطفات|قطفة|دورات|دورة|harvests|cycles)/i);
+    const harvestMatch = raw.match(/(\d+)\s*(?:فترات|فترة|قطفات|قطفة|دورات|دورة|periods|cycles|harvests)/i);
     const plannedHarvests = harvestMatch ? Number(harvestMatch[1]) : 1;
 
     let projName = raw
-      .replace(/(?:انشئ|أنشئ|اضف|أضف|سجل|تسجيل|جديد|مشروع|create|add|new|project)\b/gi, "")
+      .replace(/(?:انشئ|أنشئ|اضف|أضف|سجل|تسجيل|جديد|مشروع|فرع|create|add|new|project|branch)\b/gi, "")
       .replace(/(?:موازنة|ميزانية|budget)\s*[:=]?\s*\d+(?:\.\d+)?/gi, "")
-      .replace(/\b\d+\s*(?:قطفات|قطفة|دورات|دورة|harvests|cycles)\b/gi, "")
+      .replace(/\b\d+\s*(?:فترات|فترة|قطفات|قطفة|دورات|دورة|periods|cycles|harvests)\b/gi, "")
       .replace(/(?:مركز\s+تكلفة|cost\s*center)\s*[:=]?\s*[A-Za-z0-9_\u0600-\u06FF-]+/gi, "")
       .trim();
-    if (!projName || projName.length < 2) projName = "مشروع إنتاجي جديد";
+    if (!projName || projName.length < 2) {
+      projName = commercialMode ? "فرع تجاري جديد" : "مشروع إنتاجي جديد";
+    }
 
     return {
       toolName: "create_project",
@@ -490,8 +500,12 @@ export function parseBilingualAgentIntent(
         plannedHarvests,
         costCenterId,
       },
-      thoughtAr: `تحليل النية: طلب إنشاء مشروع جديد (${projName})${budgetTotal > 0 ? ` بموازنة: ${budgetTotal}` : ""} ودورات حصاد: ${plannedHarvests}. سيتم توليد حساب Gen-6 ومركز تكلفة وبطاقة التأكيد.`,
-      thoughtEn: `Intent parsed: Create new project (${projName})${budgetTotal > 0 ? ` budget: ${budgetTotal}` : ""} harvests: ${plannedHarvests}. Generates Gen-6 leaf and confirmation card.`,
+      thoughtAr: commercialMode
+        ? `تحليل النية: طلب إنشاء فرع/مركز تكلفة جديد (${projName})${budgetTotal > 0 ? ` بموازنة: ${budgetTotal}` : ""} وعدد فترات: ${plannedHarvests}. سيتم توليد حساب Gen-6 وبطاقة التأكيد.`
+        : `تحليل النية: طلب إنشاء مشروع جديد (${projName})${budgetTotal > 0 ? ` بموازنة: ${budgetTotal}` : ""} ودورات حصاد: ${plannedHarvests}. سيتم توليد حساب Gen-6 ومركز تكلفة وبطاقة التأكيد.`,
+      thoughtEn: commercialMode
+        ? `Intent parsed: Create new branch/cost center (${projName})${budgetTotal > 0 ? ` budget: ${budgetTotal}` : ""} periods: ${plannedHarvests}. Generates Gen-6 leaf and confirmation card.`
+        : `Intent parsed: Create new project (${projName})${budgetTotal > 0 ? ` budget: ${budgetTotal}` : ""} harvests: ${plannedHarvests}. Generates Gen-6 leaf and confirmation card.`,
     };
   }
 
@@ -612,23 +626,28 @@ export function parseBilingualAgentIntent(
     };
   }
 
-  // 2.0 Operational Execution Intents (Harvest Batch, Sales, Expenses, Worker Wages, Treasury Transfer, Period Lock, Harvest Cycle)
-  // 2.0a Period Lock / Unlock ("إغلاق القطفة ...", "قفل القطفة ...", "فتح القطفة ...", "lock period", "unlock harvest")
+  // 2.0 Operational Execution Intents (Period Lock, Treasury Transfer, Sales, Expenses, Wages)
+  // 2.0a Period Lock / Unlock
   if (
-    /(?:اغلاق\s+القطف|إغلاق\s+القطف|قفل\s+القطف|فتح\s+القطف|اقفال\s+الفتر|إقفال\s+الفتر|lock\s+(?:period|harvest)|unlock\s+(?:period|harvest)|toggle\s+lock)/i.test(
+    /(?:اغلاق\s+الفتر|إغلاق\s+الفتر|اقفال\s+الفتر|إقفال\s+الفتر|فتح\s+الفتر|اغلاق\s+القطف|إغلاق\s+القطف|قفل\s+القطف|فتح\s+القطف|lock\s+(?:period|harvest)|unlock\s+(?:period|harvest)|toggle\s+lock)/i.test(
       norm
     )
   ) {
     return {
       toolName: "toggle_period_lock",
-      args: { projectId: activeProjectId, harvest: activeHarvest },
-      thoughtAr: `تحليل النية: طلب تغيير حالة الإقفال المحاسبي للقطفة${activeHarvest ? ` (${activeHarvest})` : ""} مع فحص صلاحية الإدارة ومطابقة المخزون.`,
+      args: { projectId: activeProjectId, period: activeHarvest, harvest: activeHarvest },
+      thoughtAr: commercialMode
+        ? `تحليل النية: طلب تغيير حالة إقفال الفترة المحاسبية${activeHarvest ? ` (${activeHarvest})` : ""} مع فحص الصلاحيات.`
+        : `تحليل النية: طلب تغيير حالة الإقفال المحاسبي للقطفة${activeHarvest ? ` (${activeHarvest})` : ""} مع فحص صلاحية الإدارة ومطابقة المخزون.`,
       thoughtEn: `Intent parsed: Toggle accounting period lock${activeHarvest ? ` (${activeHarvest})` : ""} with RBAC & inventory pre-lock checks.`,
     };
   }
 
-  // 2.0b Add Harvest Cycle ("أضف قطفة ...", "قطفة جديدة ...", "add harvest cycle")
-  if (/(?:اضف\s+قطف|أضف\s+قطف|اضافه\s+قطف|قطفه\s+جديد|add\s+harvest\s+cycle|new\s+harvest)/i.test(norm)) {
+  // 2.0b Legacy Add Harvest Cycle (only in explicit HARVEST mode)
+  if (
+    !commercialMode &&
+    /(?:اضف\s+قطف|أضف\s+قطف|اضافه\s+قطف|قطفه\s+جديد|add\s+harvest\s+cycle|new\s+harvest)/i.test(norm)
+  ) {
     const m = raw.match(/(?:باسم|قطفة|مرشة|harvest(?:\s+cycle)?)\s*[:=]?\s*([^\d،,\n]{2,40})$/i);
     const name = m ? m[1].trim() : "";
     return {
@@ -654,8 +673,9 @@ export function parseBilingualAgentIntent(
     };
   }
 
-  // 2.0d Record Harvest Inventory Batch ("سجل دفعة حصاد ...", "إضافة دفعة مخزون ...", "record harvest batch")
+  // 2.0d Legacy Harvest Batch (only in explicit HARVEST mode)
   if (
+    !commercialMode &&
     /(?:دفعه\s+حصاد|دفعه\s+مخزون|سجل\s+حصاد|اضف\s+مخزون|اضافه\s+مخزون|record\s+harvest|add\s+harvest\s+batch|log\s+harvest)/i.test(
       norm
     )
@@ -672,12 +692,12 @@ export function parseBilingualAgentIntent(
         grade: gradeMatch ? gradeMatch[1].trim() : "رقم 1",
         notes: raw,
       },
-      thoughtAr: `تحليل النية: تسجيل دفعة مخزون حصاد (${bundles} علاقي) ضمن سياق المشروع/القطفة النشطة.`,
-      thoughtEn: `Intent parsed: Record harvest inventory batch (${bundles} bundles) in active project/harvest context.`,
+      thoughtAr: `تحليل النية: تسجيل دفعة مخزون حصاد (${bundles} وحدة) ضمن سياق المشروع والمرحلة النشطة.`,
+      thoughtEn: `Intent parsed: Record harvest inventory batch (${bundles} units) in active project/period context.`,
     };
   }
 
-  // 2.0e Record Sale Transaction ("سجل بيع ...", "عملية بيع ...", "record sale", "sell bundles")
+  // 2.0e Record Sale Transaction ("سجل بيع ...", "عملية بيع ...", "record sale")
   if (
     /(?:سجل\s+بيع|عمليه\s+بيع|بيع\s+\d+|record\s+sale|sell\s+\d+|post\s+sale)/i.test(norm) &&
     !/(?:فاتور|invoice)/i.test(norm)
@@ -698,23 +718,28 @@ export function parseBilingualAgentIntent(
         credit,
         notes: raw,
       },
-      thoughtAr: `تحليل النية: إعداد عملية بيع من مخزون الحصاد مع فحص إغلاق القطفة وتوفر الكمية بالقطفة.`,
-      thoughtEn: `Intent parsed: Draft harvest sale transaction with period-lock & stock availability cross-checks.`,
+      thoughtAr: commercialMode
+        ? `تحليل النية: إعداد عملية بيع تجارية مع فحص إقفال الفترة وتوفر المخزون.`
+        : `تحليل النية: إعداد عملية بيع مع فحص إغلاق الفترة وتوفر الكمية بالمخزون.`,
+      thoughtEn: commercialMode
+        ? `Intent parsed: Draft commercial sale transaction with period-lock & stock availability checks.`
+        : `Intent parsed: Draft sale transaction with period-lock & stock availability cross-checks.`,
     };
   }
 
-  // 2.0f Record Operating Expense ("سجل مصروف ...", "مصروف وقود ...", "record expense", "operating expense")
+  // 2.0f Record Operating Expense ("سجل مصروف ...", "مصروف شحن ...", "record expense", "operating expense")
   if (
-    /(?:سجل\s+مصروف|اضف\s+مصروف|مصروف\s+وقود|مصروف\s+نقل|مصروف\s+صيانه|record\s+expense|add\s+expense|operating\s+expense)/i.test(
+    /(?:سجل\s+مصروف|اضف\s+مصروف|مصروف\s+شحن|مصروف\s+ايجار|مصروف\s+وقود|مصروف\s+نقل|مصروف\s+صيانه|record\s+expense|add\s+expense|operating\s+expense)/i.test(
       norm
     )
   ) {
     const amounts = extractMonetaryAmounts(raw);
     const amount = amounts[0] ?? 0;
     let category = "مصروفات تشغيلية";
-    if (norm.includes("وقود") || norm.includes("ديزل") || norm.includes("fuel")) category = "وقود/محروقات";
+    if (norm.includes("شحن") || norm.includes("توصيل") || norm.includes("shipping") || norm.includes("freight")) category = "شحن وتوصيل";
     else if (norm.includes("نقل") || norm.includes("transport")) category = "نقل وتوريد";
-    else if (norm.includes("وجب") || norm.includes("meal")) category = "وجبات/إعاشة";
+    else if (norm.includes("ايجار") || norm.includes("إيجار") || norm.includes("مرافق") || norm.includes("rent")) category = "إيجار ومرافق";
+    else if (norm.includes("وجب") || norm.includes("ضياف") || norm.includes("meal")) category = "ضيافة ووجبات";
     else if (norm.includes("صيان") || norm.includes("maint")) category = "صيانة ومستلزمات";
     return {
       toolName: "draft_operating_expense",
@@ -731,15 +756,15 @@ export function parseBilingualAgentIntent(
     };
   }
 
-  // 2.0g Record Worker Wage ("سجل أجر ...", "أجر عامل ...", "يومية عامل ...", "record wage", "worker wage")
+  // 2.0g Record Worker / Staff Wage ("سجل أجر ...", "أجر عامل ...", "يومية ...", "record wage")
   if (
-    /(?:سجل\s+اجر|اجر\s+عامل|اجر\s+العامل|يوميه\s+عامل|record\s+wage|worker\s+wage|add\s+wage)/i.test(norm)
+    /(?:سجل\s+اجر|اجر\s+عامل|اجر\s+العامل|يوميه\s+عامل|يومية\s+موظف|record\s+wage|worker\s+wage|add\s+wage)/i.test(norm)
   ) {
     const amounts = extractMonetaryAmounts(raw);
     const dailyWage = amounts[0] ?? 0;
     const daysMatch = raw.match(/(?:لمدة|عدد)\s*(\d+)\s*(?:يوم|ايام|أيام|days?)/i);
     const days = daysMatch ? Number(daysMatch[1]) : 1;
-    const nameMatch = raw.match(/(?:للعامل|العامل|worker)\s+([^\d،,\n]{2,30})/i);
+    const nameMatch = raw.match(/(?:للعامل|العامل|للموظف|الموظف|worker|staff)\s+([^\d،,\n]{2,30})/i);
     const name = nameMatch ? nameMatch[1].replace(/\b(بمبلغ|مبلغ|لمدة|في|at|for)\b.*$/i, "").trim() : "";
     return {
       toolName: "draft_worker_wage",
@@ -751,8 +776,8 @@ export function parseBilingualAgentIntent(
         days,
         notes: raw,
       },
-      thoughtAr: `تحليل النية: إعداد قيد أجر عامل${name ? ` (${name})` : ""} بمعدل ${dailyWage} × ${days} يوم.`,
-      thoughtEn: `Intent parsed: Draft worker wage${name ? ` (${name})` : ""} at ${dailyWage} × ${days} days.`,
+      thoughtAr: `تحليل النية: إعداد قيد أجر يومي${name ? ` (${name})` : ""} بمعدل ${dailyWage} × ${days} يوم.`,
+      thoughtEn: `Intent parsed: Draft daily wage entry${name ? ` (${name})` : ""} at ${dailyWage} × ${days} days.`,
     };
   }
 
@@ -893,12 +918,20 @@ export function parseBilingualAgentIntent(
     };
   }
 
-  // 8. Check reconcile_harvest_inventory & check_item_stock
+  // 8. Check inventory reconciliation & check_item_stock
   if (
-    /(?:مطابقه\s+الحصاد|مطابقه\s+المخزون|تالف\s+الحصاد|عجز\s+المخزون|reconcile\s+harvest|harvest\s+reconciliation|stock\s+shortage|shrinkage)/i.test(
+    /(?:مطابقه\s+المخزون|عجز\s+المخزون|مطابقه\s+الحصاد|تالف\s+الحصاد|reconcile\s+harvest|harvest\s+reconciliation|stock\s+shortage|shrinkage)/i.test(
       norm
     )
   ) {
+    if (commercialMode) {
+      return {
+        toolName: "check_item_stock",
+        args: { query: "" },
+        thoughtAr: "تحليل النية: جرد ومطابقة كميات الأصناف المتاحة في المخازن.",
+        thoughtEn: "Intent parsed: Inspect and reconcile SKU quantities across warehouses.",
+      };
+    }
     return {
       toolName: "reconcile_harvest_inventory",
       args: { projectId: activeProjectId, harvest: activeHarvest },
@@ -915,8 +948,8 @@ export function parseBilingualAgentIntent(
     return {
       toolName: "analyze_workspace_context",
       args: { focus: activeTab || "dashboard" },
-      thoughtAr: `تحليل النية: فحص سياق الشاشة النشطة (${activeTab || "dashboard"}) ومؤشرات المشروع والسيولة وحالة المزامنة.`,
-      thoughtEn: `Intent parsed: Inspect active tab (${activeTab || "dashboard"}), project/harvest KPIs, and online/offline sync status.`,
+      thoughtAr: `تحليل النية: فحص سياق الشاشة النشطة (${activeTab || "dashboard"}) ومؤشرات الأداء والسيولة وحالة المزامنة.`,
+      thoughtEn: `Intent parsed: Inspect active tab (${activeTab || "dashboard"}), KPIs, and online/offline sync status.`,
     };
   }
 
@@ -928,18 +961,22 @@ export function parseBilingualAgentIntent(
     return {
       toolName: "check_item_stock",
       args: { query: "" },
-      thoughtAr: "تحليل النية: فحص الكميات المتاحة في المخزون ودفعات المحصول.",
-      thoughtEn: "Intent parsed: Check available inventory stock and harvest batches.",
+      thoughtAr: commercialMode
+        ? "تحليل النية: فحص الكميات والأصناف المتاحة في المخازن."
+        : "تحليل النية: فحص الكميات المتاحة في المخزون.",
+      thoughtEn: commercialMode
+        ? "Intent parsed: Check available SKU quantities and warehouse inventory balances."
+        : "Intent parsed: Check available inventory stock and balances.",
     };
   }
 
-  // 8.5 Workspace Workers / Audit / Treasury Query
-  if (/(?:اجور\s+العمال|ملخص\s+العمال|مستحقات\s+العمال|workers\s+summary|payroll\s+summary)/i.test(norm)) {
+  // 8.5 Workspace Staff Wages / Audit / Treasury Query
+  if (/(?:اجور\s+العمال|ملخص\s+العمال|مستحقات\s+العمال|ملخص\s+الرواتب|workers\s+summary|payroll\s+summary)/i.test(norm)) {
     return {
       toolName: "query_workspace_data",
       args: { scope: "workers", query: raw },
-      thoughtAr: "تحليل النية: استعراض ملخص أجور العمال والمبالغ المدفوعة والمتبقية.",
-      thoughtEn: "Intent parsed: Query worker wage totals and unpaid balances.",
+      thoughtAr: "تحليل النية: استعراض ملخص الأجور والرواتب والمبالغ المدفوعة والمتبقية.",
+      thoughtEn: "Intent parsed: Query wage/payroll totals and unpaid balances.",
     };
   }
 
@@ -947,8 +984,8 @@ export function parseBilingualAgentIntent(
     return {
       toolName: "query_workspace_data",
       args: { scope: "audit", query: raw },
-      thoughtAr: "تحليل النية: فحص سجل التدقيق وإقفال القطفات وطابور المزامنة.",
-      thoughtEn: "Intent parsed: Query audit trail, locked harvest periods, and offline sync queue.",
+      thoughtAr: "تحليل النية: فحص سجل التدقيق والفترات المغلقة وطابور المزامنة.",
+      thoughtEn: "Intent parsed: Query audit trail, closed accounting periods, and offline sync queue.",
     };
   }
 
@@ -1023,9 +1060,10 @@ async function tryLocalOllamaIntent(
 ): Promise<ParsedAgentIntent | null> {
   try {
     const cleanBase = ollamaUrl.replace(/\/+$/, "");
-    const toolNames = UAS_AGENT_TOOL_SCHEMAS.map((t) => `${t.name}: ${t.descriptionEn}`).join("\n");
+    const commercialSchemas = getAgentToolSchemasForSector("COMMERCIAL");
+    const toolNames = commercialSchemas.map((t) => `${t.name}: ${t.descriptionEn}`).join("\n");
     const sysPrompt =
-      `You are the UAS ERP AI router. Pick ONE tool from:\n${toolNames}\n` +
+      `You are the Commercial ERP AI router. Pick ONE tool from:\n${toolNames}\n` +
       `Respond ONLY with valid JSON: {"toolName":"...","args":{...},"thoughtAr":"...","thoughtEn":"..."}`;
 
     const res = await fetch(`${cleanBase}/api/chat`, {
@@ -1049,7 +1087,7 @@ async function tryLocalOllamaIntent(
     const parsed = JSON.parse(content) as Partial<ParsedAgentIntent>;
     if (
       parsed.toolName &&
-      UAS_AGENT_TOOL_SCHEMAS.some((s) => s.name === parsed.toolName)
+      commercialSchemas.some((s) => s.name === parsed.toolName)
     ) {
       return {
         toolName: parsed.toolName as UasAgentToolName,
@@ -1070,9 +1108,10 @@ async function tryOnlineCloudLlmIntent(
   apiUrl = "https://api.openai.com/v1/chat/completions"
 ): Promise<ParsedAgentIntent | null> {
   try {
-    const toolNames = UAS_AGENT_TOOL_SCHEMAS.map((t) => `${t.name}: ${t.descriptionEn}`).join("\n");
+    const commercialSchemas = getAgentToolSchemasForSector("COMMERCIAL");
+    const toolNames = commercialSchemas.map((t) => `${t.name}: ${t.descriptionEn}`).join("\n");
     const sysPrompt =
-      `You are the UAS ERP AI reasoning agent. Pick ONE tool from:\n${toolNames}\n` +
+      `You are the Commercial ERP AI reasoning agent. Pick ONE tool from:\n${toolNames}\n` +
       `Respond ONLY with JSON: {"toolName":"...","args":{...},"thoughtAr":"...","thoughtEn":"..."}`;
 
     const res = await fetch(apiUrl, {
@@ -1100,7 +1139,7 @@ async function tryOnlineCloudLlmIntent(
     const parsed = JSON.parse(content) as Partial<ParsedAgentIntent>;
     if (
       parsed.toolName &&
-      UAS_AGENT_TOOL_SCHEMAS.some((s) => s.name === parsed.toolName)
+      commercialSchemas.some((s) => s.name === parsed.toolName)
     ) {
       return {
         toolName: parsed.toolName as UasAgentToolName,
@@ -1314,8 +1353,8 @@ export async function runUasAiAgent(
       ? `\n\n🧠 **Active tenant memory applied:** ${appliedMemories.slice(0, 2).map((m) => m.content).join(" • ")}`
       : "";
 
-  const finalAr = `${toolResult.summaryAr}${memoryNoticeAr}`;
-  const finalEn = `${toolResult.summaryEn}${memoryNoticeEn}`;
+  const finalAr = sanitizeCopilotVisibleReply(`${toolResult.summaryAr}${memoryNoticeAr}`);
+  const finalEn = sanitizeCopilotVisibleReply(`${toolResult.summaryEn}${memoryNoticeEn}`);
 
   return {
     ok: toolResult.ok,

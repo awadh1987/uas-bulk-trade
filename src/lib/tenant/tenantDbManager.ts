@@ -42,7 +42,37 @@ interface CachedTenantClientEntry {
 const tenantPrismaCache = new Map<string, CachedTenantClientEntry>();
 const readyTenantDbUrls = new Set<string>();
 const pendingTenantInitializations = new Map<string, Promise<PrismaClient>>();
+const provisionedCustomPostgresUrlCache = new Map<string, string>();
 let lastIdleSweepAtMs = 0;
+
+export function setProvisionedCustomPostgresUrlSync(
+  rawTenantId: string,
+  url: string | null
+): void {
+  const tid = normalizeTenantId(rawTenantId);
+  if (!tid || tid === "default") return;
+  if (url && url.trim()) {
+    provisionedCustomPostgresUrlCache.set(tid, url.trim());
+  } else {
+    provisionedCustomPostgresUrlCache.delete(tid);
+  }
+}
+
+export function getProvisionedCustomPostgresUrlSync(rawTenantId: string): string | null {
+  const tid = normalizeTenantId(rawTenantId);
+  if (!tid || tid === "default") return null;
+  return provisionedCustomPostgresUrlCache.get(tid) ?? null;
+}
+
+export async function evictTenantPrismaClient(rawTenantId: string): Promise<void> {
+  const tid = normalizeTenantId(rawTenantId);
+  const existing = tenantPrismaCache.get(tid);
+  if (existing) {
+    tenantPrismaCache.delete(tid);
+    readyTenantDbUrls.delete(existing.dbUrl);
+    await existing.client.$disconnect().catch(() => { });
+  }
+}
 
 export function getMaxCachedTenantClients(): number {
   const parsed = Number(process.env.UAS_TENANT_PRISMA_MAX_CLIENTS || 8);
@@ -276,7 +306,7 @@ export function resolveTenantDatabaseUrl(
 
   const meta = !overrideBaseUrl ? getTenantMetadata(tenantId) || findTenantBySlug(rawTenantId) : null;
 
-  if (isSqlite) {
+  if (isSqlite || (!overrideBaseUrl && meta?.isolationMode === "LOCAL_SQLITE")) {
     if (tenantId === "default" || meta?.isolationMode === "POOLED_RLS") {
       return rawBaseUrl;
     }
@@ -285,19 +315,30 @@ export function resolveTenantDatabaseUrl(
   }
 
   // PostgreSQL runtime:
-    if (meta?.isolationMode === "POOLED_RLS") {
-      throw new Error(
-        "POOLED_RLS_DISABLED: POOLED_RLS isolation is disabled until full 86-table RLS and setTenantRlsContextTx() are enforced. Use DEDICATED_DB or SCHEMA."
-      );
-    }
-    if (tenantId === "default") {
-      return applyPgBouncerParams(rawBaseUrl);
-    }
+  if (meta?.isolationMode === "POOLED_RLS") {
+    throw new Error(
+      "POOLED_RLS_DISABLED: POOLED_RLS isolation is disabled until full 86-table RLS and setTenantRlsContextTx() are enforced. Use DEDICATED_DB or SCHEMA."
+    );
+  }
+  if (tenantId === "default") {
+    return applyPgBouncerParams(rawBaseUrl);
+  }
 
+  // BYO-DB / Custom dedicated PostgreSQL server
+  if (!overrideBaseUrl) {
+    const customHostUrl = getProvisionedCustomPostgresUrlSync(tenantId);
     if (
-      meta?.isolationMode === "DEDICATED_DB" ||
-      (meta?.isolationMode !== "SCHEMA" && meta?.postgresDb)
+      customHostUrl &&
+      (meta?.isolationMode === "DEDICATED_HOST_PG" || !meta?.isolationMode)
     ) {
+      return customHostUrl;
+    }
+  }
+
+  if (
+    meta?.isolationMode === "DEDICATED_DB" ||
+    (meta?.isolationMode !== "SCHEMA" && meta?.postgresDb)
+  ) {
       const targetDb =
         meta?.postgresDb ||
         (meta?.schemaOrDb &&
@@ -992,7 +1033,7 @@ export function resolveTenantDatabaseUrl(
     }
   }
 
-  async function ensurePostgresPhase9Tables(
+  export async function ensurePostgresPhase9Tables(
     client: QueryableClient,
     schemaName: string,
     tenantSlug = "default"
@@ -1009,7 +1050,7 @@ export function resolveTenantDatabaseUrl(
     }
   }
 
-  async function ensurePostgresWave4Schema(
+  export async function ensurePostgresWave4Schema(
     client: QueryableClient,
     schemaName: string
   ): Promise<void> {
@@ -1064,6 +1105,495 @@ export function resolveTenantDatabaseUrl(
       }
     } catch {
       // Non-fatal
+    }
+  }
+
+  export async function ensurePostgresPhaseAWhiteLabelColumns(
+    client: QueryableClient,
+    schemaName: string
+  ): Promise<void> {
+    if (isSqliteRuntime()) return;
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName)) return;
+    const alterStmts = [
+      `ALTER TABLE "${schemaName}"."EnterpriseProfile" ADD COLUMN IF NOT EXISTS "faviconUrl" TEXT;`,
+      `ALTER TABLE "${schemaName}"."EnterpriseProfile" ADD COLUMN IF NOT EXISTS "whiteLabelEnabled" BOOLEAN NOT NULL DEFAULT false;`,
+      `ALTER TABLE "${schemaName}"."EnterpriseProfile" ADD COLUMN IF NOT EXISTS "brandDisplayNameAr" TEXT;`,
+      `ALTER TABLE "${schemaName}"."EnterpriseProfile" ADD COLUMN IF NOT EXISTS "brandDisplayNameEn" TEXT;`,
+      `ALTER TABLE "${schemaName}"."EnterpriseProfile" ADD COLUMN IF NOT EXISTS "brandShortMark" TEXT;`,
+      `ALTER TABLE "${schemaName}"."EnterpriseProfile" ADD COLUMN IF NOT EXISTS "primaryColor" TEXT;`,
+      `ALTER TABLE "${schemaName}"."EnterpriseProfile" ADD COLUMN IF NOT EXISTS "accentColor" TEXT;`,
+      `ALTER TABLE "${schemaName}"."EnterpriseProfile" ADD COLUMN IF NOT EXISTS "surfaceThemeDefault" TEXT;`,
+      `ALTER TABLE "${schemaName}"."EnterpriseProfile" ADD COLUMN IF NOT EXISTS "logoLightUrl" TEXT;`,
+      `ALTER TABLE "${schemaName}"."EnterpriseProfile" ADD COLUMN IF NOT EXISTS "logoDarkUrl" TEXT;`,
+      `ALTER TABLE "${schemaName}"."EnterpriseProfile" ADD COLUMN IF NOT EXISTS "loginBannerUrl" TEXT;`,
+      `ALTER TABLE "${schemaName}"."EnterpriseProfile" ADD COLUMN IF NOT EXISTS "loginHeadlineAr" TEXT;`,
+      `ALTER TABLE "${schemaName}"."EnterpriseProfile" ADD COLUMN IF NOT EXISTS "loginHeadlineEn" TEXT;`,
+      `ALTER TABLE "${schemaName}"."EnterpriseProfile" ADD COLUMN IF NOT EXISTS "loginSubtitleAr" TEXT;`,
+      `ALTER TABLE "${schemaName}"."EnterpriseProfile" ADD COLUMN IF NOT EXISTS "loginSubtitleEn" TEXT;`,
+      `ALTER TABLE "${schemaName}"."EnterpriseProfile" ADD COLUMN IF NOT EXISTS "footerCopyrightAr" TEXT;`,
+      `ALTER TABLE "${schemaName}"."EnterpriseProfile" ADD COLUMN IF NOT EXISTS "footerCopyrightEn" TEXT;`,
+      `ALTER TABLE "${schemaName}"."EnterpriseProfile" ADD COLUMN IF NOT EXISTS "documentFooterNoteAr" TEXT;`,
+      `ALTER TABLE "${schemaName}"."EnterpriseProfile" ADD COLUMN IF NOT EXISTS "documentFooterNoteEn" TEXT;`,
+    ];
+    for (const stmt of alterStmts) {
+      try {
+        await client.$executeRawUnsafe(stmt);
+      } catch {
+        // Non-fatal idempotent additive check
+      }
+    }
+  }
+
+  /**
+   * Ensures Phase D Team Chat & Attachment tables & indexes exist on a PostgreSQL tenant schema (or public for BYO-DB).
+   */
+  export async function ensurePostgresPhaseDTeamChatSchema(
+    client: QueryableClient,
+    schemaName: string
+  ): Promise<void> {
+    if (isSqliteRuntime()) return;
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName)) return;
+
+    try {
+      const existingTbls = await client.$queryRawUnsafe<Array<{ tablename: string }>>(
+        `SELECT tablename FROM pg_tables WHERE schemaname = $1 AND tablename IN ('TeamChatChannel', 'TeamChatMember', 'TeamChatMessage', 'TeamChatAttachment');`,
+        schemaName
+      );
+      const existingIdxs = await client.$queryRawUnsafe<Array<{ indexname: string }>>(
+        `SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND tablename IN ('TeamChatChannel', 'TeamChatMember', 'TeamChatMessage', 'TeamChatAttachment') AND indexname IN (
+          'TeamChatChannel_tenantSlug_code_key',
+          'TeamChatChannel_tenantSlug_channelType_isArchived_idx',
+          'TeamChatChannel_tenantSlug_linkedEntityType_linkedEntityId_idx',
+          'TeamChatMember_channelId_userId_key',
+          'TeamChatMember_userId_muted_idx',
+          'TeamChatMessage_channelId_createdAt_idx',
+          'TeamChatMessage_tenantSlug_linkedEntityType_linkedEntityId_idx',
+          'TeamChatMessage_senderId_createdAt_idx',
+          'TeamChatAttachment_tenantSlug_channelId_createdAt_idx',
+          'TeamChatAttachment_messageId_idx',
+          'TeamChatAttachment_uploadedById_createdAt_idx'
+        );`,
+        schemaName
+      );
+      if ((existingTbls?.length ?? 0) === 4 && (existingIdxs?.length ?? 0) === 11) {
+        return;
+      }
+    } catch {
+      // Fall through to idempotent DDL execution
+    }
+
+    const ddlStmts = [
+      `CREATE TABLE IF NOT EXISTS "${schemaName}"."TeamChatChannel" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+        "code" TEXT NOT NULL,
+        "nameAr" TEXT NOT NULL,
+        "nameEn" TEXT NOT NULL,
+        "channelType" TEXT NOT NULL DEFAULT 'PUBLIC',
+        "linkedEntityType" TEXT,
+        "linkedEntityId" TEXT,
+        "linkedEntityRef" TEXT,
+        "createdById" TEXT,
+        "isArchived" BOOLEAN NOT NULL DEFAULT false,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "TeamChatChannel_tenantSlug_code_key" ON "${schemaName}"."TeamChatChannel"("tenantSlug", "code");`,
+      `CREATE INDEX IF NOT EXISTS "TeamChatChannel_tenantSlug_channelType_isArchived_idx" ON "${schemaName}"."TeamChatChannel"("tenantSlug", "channelType", "isArchived");`,
+      `CREATE INDEX IF NOT EXISTS "TeamChatChannel_tenantSlug_linkedEntityType_linkedEntityId_idx" ON "${schemaName}"."TeamChatChannel"("tenantSlug", "linkedEntityType", "linkedEntityId");`,
+      `CREATE TABLE IF NOT EXISTS "${schemaName}"."TeamChatMember" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "channelId" TEXT NOT NULL,
+        "userId" TEXT NOT NULL,
+        "role" TEXT NOT NULL DEFAULT 'MEMBER',
+        "lastReadAt" TIMESTAMP(3),
+        "muted" BOOLEAN NOT NULL DEFAULT false,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "TeamChatMember_channelId_fkey" FOREIGN KEY ("channelId") REFERENCES "${schemaName}"."TeamChatChannel"("id") ON DELETE CASCADE ON UPDATE CASCADE
+      );`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "TeamChatMember_channelId_userId_key" ON "${schemaName}"."TeamChatMember"("channelId", "userId");`,
+      `CREATE INDEX IF NOT EXISTS "TeamChatMember_userId_muted_idx" ON "${schemaName}"."TeamChatMember"("userId", "muted");`,
+      `CREATE TABLE IF NOT EXISTS "${schemaName}"."TeamChatMessage" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+        "channelId" TEXT NOT NULL,
+        "senderId" TEXT NOT NULL,
+        "senderName" TEXT NOT NULL DEFAULT '',
+        "senderRole" TEXT NOT NULL DEFAULT '',
+        "body" TEXT NOT NULL,
+        "mentionsJson" TEXT,
+        "linkedEntityType" TEXT,
+        "linkedEntityId" TEXT,
+        "linkedEntityRef" TEXT,
+        "replyToMessageId" TEXT,
+        "editedAt" TIMESTAMP(3),
+        "deletedAt" TIMESTAMP(3),
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "TeamChatMessage_channelId_fkey" FOREIGN KEY ("channelId") REFERENCES "${schemaName}"."TeamChatChannel"("id") ON DELETE CASCADE ON UPDATE CASCADE
+      );`,
+      `CREATE INDEX IF NOT EXISTS "TeamChatMessage_channelId_createdAt_idx" ON "${schemaName}"."TeamChatMessage"("channelId", "createdAt");`,
+      `CREATE INDEX IF NOT EXISTS "TeamChatMessage_tenantSlug_linkedEntityType_linkedEntityId_idx" ON "${schemaName}"."TeamChatMessage"("tenantSlug", "linkedEntityType", "linkedEntityId");`,
+      `CREATE INDEX IF NOT EXISTS "TeamChatMessage_senderId_createdAt_idx" ON "${schemaName}"."TeamChatMessage"("senderId", "createdAt");`,
+      `CREATE TABLE IF NOT EXISTS "${schemaName}"."TeamChatAttachment" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+        "channelId" TEXT,
+        "messageId" TEXT,
+        "fileName" TEXT NOT NULL,
+        "storedPath" TEXT NOT NULL,
+        "mimeType" TEXT NOT NULL,
+        "fileSizeBytes" INTEGER NOT NULL,
+        "attachmentKind" TEXT NOT NULL DEFAULT 'PDF',
+        "sha256" TEXT NOT NULL,
+        "summaryJson" TEXT,
+        "uploadedById" TEXT NOT NULL,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "TeamChatAttachment_messageId_fkey" FOREIGN KEY ("messageId") REFERENCES "${schemaName}"."TeamChatMessage"("id") ON DELETE SET NULL ON UPDATE CASCADE
+      );`,
+      `CREATE INDEX IF NOT EXISTS "TeamChatAttachment_tenantSlug_channelId_createdAt_idx" ON "${schemaName}"."TeamChatAttachment"("tenantSlug", "channelId", "createdAt");`,
+      `CREATE INDEX IF NOT EXISTS "TeamChatAttachment_messageId_idx" ON "${schemaName}"."TeamChatAttachment"("messageId");`,
+      `CREATE INDEX IF NOT EXISTS "TeamChatAttachment_uploadedById_createdAt_idx" ON "${schemaName}"."TeamChatAttachment"("uploadedById", "createdAt");`,
+    ];
+    for (const stmt of ddlStmts) {
+      try {
+        await client.$executeRawUnsafe(stmt);
+      } catch {
+        // Non-fatal idempotent additive check
+      }
+    }
+  }
+
+  /**
+   * Ensures Phase E WhatsApp Gateway & Commercial Pricing Tier columns/indexes exist on a PostgreSQL tenant schema.
+   */
+  export async function ensurePostgresPhaseEWhatsappAndPortalSchema(
+    client: QueryableClient,
+    schemaName: string
+  ): Promise<void> {
+    if (isSqliteRuntime()) return;
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName)) return;
+
+    const ddlStmts = [
+      `ALTER TABLE "${schemaName}"."Customer" ADD COLUMN IF NOT EXISTS "pricingTier" TEXT NOT NULL DEFAULT 'WHOLESALE';`,
+      `ALTER TABLE "${schemaName}"."WhatsAppOutboxMessage" ADD COLUMN IF NOT EXISTS "tenantSlug" TEXT NOT NULL DEFAULT 'default';`,
+      `ALTER TABLE "${schemaName}"."WhatsAppOutboxMessage" ADD COLUMN IF NOT EXISTS "idempotencyKey" TEXT;`,
+      `ALTER TABLE "${schemaName}"."WhatsAppOutboxMessage" ADD COLUMN IF NOT EXISTS "direction" TEXT NOT NULL DEFAULT 'OUTBOUND';`,
+      `ALTER TABLE "${schemaName}"."WhatsAppOutboxMessage" ADD COLUMN IF NOT EXISTS "externalMessageId" TEXT;`,
+      `ALTER TABLE "${schemaName}"."WhatsAppOutboxMessage" ADD COLUMN IF NOT EXISTS "retryCount" INTEGER NOT NULL DEFAULT 0;`,
+      `ALTER TABLE "${schemaName}"."WhatsAppOutboxMessage" ADD COLUMN IF NOT EXISTS "lastError" TEXT;`,
+      `ALTER TABLE "${schemaName}"."WhatsAppOutboxMessage" ADD COLUMN IF NOT EXISTS "deliveredAt" TIMESTAMP(3);`,
+      `ALTER TABLE "${schemaName}"."WhatsAppOutboxMessage" ADD COLUMN IF NOT EXISTS "readAt" TIMESTAMP(3);`,
+      `ALTER TABLE "${schemaName}"."WhatsAppOutboxMessage" ADD COLUMN IF NOT EXISTS "mediaUrl" TEXT;`,
+      `ALTER TABLE "${schemaName}"."WhatsAppOutboxMessage" ADD COLUMN IF NOT EXISTS "metadataJson" TEXT NOT NULL DEFAULT '{}';`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "WhatsAppOutboxMessage_idempotencyKey_key" ON "${schemaName}"."WhatsAppOutboxMessage"("idempotencyKey");`,
+      `CREATE INDEX IF NOT EXISTS "WhatsAppOutboxMessage_tenantSlug_status_createdAt_idx" ON "${schemaName}"."WhatsAppOutboxMessage"("tenantSlug", "status", "createdAt");`,
+      `CREATE INDEX IF NOT EXISTS "WhatsAppOutboxMessage_tenantSlug_direction_createdAt_idx" ON "${schemaName}"."WhatsAppOutboxMessage"("tenantSlug", "direction", "createdAt");`,
+      `CREATE INDEX IF NOT EXISTS "WhatsAppOutboxMessage_externalMessageId_idx" ON "${schemaName}"."WhatsAppOutboxMessage"("externalMessageId");`,
+    ];
+    for (const stmt of ddlStmts) {
+      try {
+        await client.$executeRawUnsafe(stmt);
+      } catch {
+        // Non-fatal idempotent additive check
+      }
+    }
+  }
+
+  /**
+   * Ensures Wave 1 PostgreSQL integrity controls on a tenant schema (including BYO-DB public schema):
+   * - JournalEntryLine non-negative & single-sided CHECK constraints
+   * - Deferred constraint trigger enforcing SUM(debitBase) == SUM(creditBase) & >= 2 lines on POSTED entries
+   * - Append-only trigger blocking UPDATE/DELETE on ImmutableAuditLog
+   */
+  export async function ensurePostgresWave1IntegrityConstraintsAndTriggers(
+    client: QueryableClient,
+    schemaName = "public"
+  ): Promise<void> {
+    if (isSqliteRuntime()) return;
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schemaName)) return;
+
+    const hasBothJelConstraints = async (): Promise<boolean> => {
+      try {
+        const tbl = await client.$queryRawUnsafe<Array<{ tablename: string }>>(
+          `SELECT tablename FROM pg_tables WHERE schemaname = $1 AND tablename = 'JournalEntryLine';`,
+          schemaName
+        );
+        if (!tbl || tbl.length === 0) return true;
+        const rows = await client.$queryRawUnsafe<Array<{ conname: string }>>(
+          `SELECT c.conname FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace WHERE n.nspname = $1 AND c.conname IN ('chk_jel_non_negative_amounts', 'chk_jel_single_sided');`,
+          schemaName
+        );
+        return (rows?.length ?? 0) === 2;
+      } catch {
+        return false;
+      }
+    };
+
+    const hasJournalBalanceGuard = async (): Promise<boolean> => {
+      try {
+        const fnRows = await client.$queryRawUnsafe<Array<{ proname: string }>>(
+          `SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = $1 AND p.proname = 'uas_fn_enforce_posted_journal_balance';`,
+          schemaName
+        );
+        if (!fnRows || fnRows.length === 0) return false;
+        const trigRows = await client.$queryRawUnsafe<Array<{ tgname: string }>>(
+          `SELECT t.tgname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND NOT t.tgisinternal AND ((c.relname = 'JournalEntry' AND t.tgname = 'uas_enforce_posted_journal_balance_je') OR (c.relname = 'JournalEntryLine' AND t.tgname = 'uas_enforce_posted_journal_balance_line'));`,
+          schemaName
+        );
+        return (trigRows?.length ?? 0) === 2;
+      } catch {
+        return false;
+      }
+    };
+
+    const hasImmutableAuditGuard = async (): Promise<boolean> => {
+      try {
+        const fnRows = await client.$queryRawUnsafe<Array<{ proname: string }>>(
+          `SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = $1 AND p.proname = 'uas_fn_prevent_immutable_audit_mutation';`,
+          schemaName
+        );
+        if (!fnRows || fnRows.length === 0) return false;
+        const trigRows = await client.$queryRawUnsafe<Array<{ tgname: string }>>(
+          `SELECT t.tgname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND NOT t.tgisinternal AND c.relname = 'ImmutableAuditLog' AND t.tgname = 'uas_prevent_immutable_audit_mutation';`,
+          schemaName
+        );
+        return (trigRows?.length ?? 0) === 1;
+      } catch {
+        return false;
+      }
+    };
+
+    if (!(await hasBothJelConstraints())) {
+      const constraintStmt = `DO $$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = '${schemaName}' AND tablename = 'JournalEntryLine')
+           AND NOT EXISTS (
+             SELECT 1 FROM pg_constraint c
+             JOIN pg_namespace n ON n.oid = c.connamespace
+             WHERE n.nspname = '${schemaName}' AND c.conname = 'chk_jel_non_negative_amounts'
+           ) THEN
+          ALTER TABLE "${schemaName}"."JournalEntryLine" ADD CONSTRAINT "chk_jel_non_negative_amounts"
+            CHECK (
+              "debit" >= 0 AND "credit" >= 0 AND
+              "debitBase" >= 0 AND "creditBase" >= 0 AND
+              "baseDebit" >= 0 AND "baseCredit" >= 0 AND
+              "foreignDebit" >= 0 AND "foreignCredit" >= 0
+            );
+        END IF;
+        IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = '${schemaName}' AND tablename = 'JournalEntryLine')
+           AND NOT EXISTS (
+             SELECT 1 FROM pg_constraint c
+             JOIN pg_namespace n ON n.oid = c.connamespace
+             WHERE n.nspname = '${schemaName}' AND c.conname = 'chk_jel_single_sided'
+           ) THEN
+          ALTER TABLE "${schemaName}"."JournalEntryLine" ADD CONSTRAINT "chk_jel_single_sided"
+            CHECK (
+              NOT ("debit" > 0 AND "credit" > 0) AND
+              NOT ("debitBase" > 0 AND "creditBase" > 0) AND
+              NOT ("baseDebit" > 0 AND "baseCredit" > 0)
+            );
+        END IF;
+      END $$;`;
+      try {
+        await client.$executeRawUnsafe(constraintStmt);
+      } catch (err) {
+        if (!(await hasBothJelConstraints())) {
+          throw err;
+        }
+      }
+    }
+
+    if (!(await hasJournalBalanceGuard())) {
+      const journalStatements = [
+        `CREATE OR REPLACE FUNCTION "${schemaName}".uas_fn_enforce_posted_journal_balance()
+        RETURNS TRIGGER AS $fn$
+        DECLARE
+          v_je_id TEXT;
+          v_status TEXT;
+          v_line_count INT;
+          v_diff NUMERIC;
+        BEGIN
+          IF TG_TABLE_NAME = 'JournalEntry' THEN
+            v_je_id := NEW."id";
+          ELSE
+            v_je_id := COALESCE(NEW."journalEntryId", OLD."journalEntryId");
+          END IF;
+
+          IF v_je_id IS NULL THEN
+            RETURN NULL;
+          END IF;
+
+          EXECUTE format('SELECT "status" FROM %I."JournalEntry" WHERE "id" = $1', TG_TABLE_SCHEMA)
+            INTO v_status USING v_je_id;
+          IF v_status IS NULL OR v_status <> 'POSTED' THEN
+            RETURN NULL;
+          END IF;
+
+          EXECUTE format('SELECT COUNT(*), COALESCE(ABS(SUM("debitBase") - SUM("creditBase")), 0) FROM %I."JournalEntryLine" WHERE "journalEntryId" = $1', TG_TABLE_SCHEMA)
+            INTO v_line_count, v_diff USING v_je_id;
+
+          IF v_line_count < 2 THEN
+            RAISE EXCEPTION 'DB_INTEGRITY_VIOLATION: POSTED JournalEntry % must have at least 2 lines (found %)', v_je_id, v_line_count;
+          END IF;
+
+          IF v_diff > 0.005 THEN
+            RAISE EXCEPTION 'DB_INTEGRITY_VIOLATION: POSTED JournalEntry % is unbalanced by % base units', v_je_id, v_diff;
+          END IF;
+
+          RETURN NULL;
+        END;
+        $fn$ LANGUAGE plpgsql;`,
+        `DROP TRIGGER IF EXISTS "uas_enforce_posted_journal_balance_je" ON "${schemaName}"."JournalEntry";`,
+        `CREATE CONSTRAINT TRIGGER "uas_enforce_posted_journal_balance_je"
+          AFTER INSERT OR UPDATE OF "status" ON "${schemaName}"."JournalEntry"
+          DEFERRABLE INITIALLY DEFERRED
+          FOR EACH ROW
+          EXECUTE FUNCTION "${schemaName}".uas_fn_enforce_posted_journal_balance();`,
+        `DROP TRIGGER IF EXISTS "uas_enforce_posted_journal_balance_line" ON "${schemaName}"."JournalEntryLine";`,
+        `CREATE CONSTRAINT TRIGGER "uas_enforce_posted_journal_balance_line"
+          AFTER INSERT OR UPDATE OR DELETE ON "${schemaName}"."JournalEntryLine"
+          DEFERRABLE INITIALLY DEFERRED
+          FOR EACH ROW
+          EXECUTE FUNCTION "${schemaName}".uas_fn_enforce_posted_journal_balance();`,
+      ];
+      try {
+        for (const stmt of journalStatements) {
+          await client.$executeRawUnsafe(stmt);
+        }
+      } catch (err) {
+        if (!(await hasJournalBalanceGuard())) {
+          throw err;
+        }
+      }
+    }
+
+    if (!(await hasImmutableAuditGuard())) {
+      const auditStatements = [
+        `CREATE OR REPLACE FUNCTION "${schemaName}".uas_fn_prevent_immutable_audit_mutation()
+        RETURNS TRIGGER AS $fn$
+        BEGIN
+          RAISE EXCEPTION 'IMMUTABLE_AUDIT_LOG_VIOLATION: UPDATE or DELETE on ImmutableAuditLog is prohibited';
+        END;
+        $fn$ LANGUAGE plpgsql;`,
+        `DROP TRIGGER IF EXISTS "uas_prevent_immutable_audit_mutation" ON "${schemaName}"."ImmutableAuditLog";`,
+        `CREATE TRIGGER "uas_prevent_immutable_audit_mutation"
+          BEFORE UPDATE OR DELETE ON "${schemaName}"."ImmutableAuditLog"
+          FOR EACH ROW
+          EXECUTE FUNCTION "${schemaName}".uas_fn_prevent_immutable_audit_mutation();`,
+      ];
+      try {
+        for (const stmt of auditStatements) {
+          await client.$executeRawUnsafe(stmt);
+        }
+      } catch (err) {
+        if (!(await hasImmutableAuditGuard())) {
+          throw err;
+        }
+      }
+    }
+  }
+
+  const MONTH_NAMES_AR = [
+    "يناير",
+    "فبراير",
+    "مارس",
+    "أبريل",
+    "مايو",
+    "يونيو",
+    "يوليو",
+    "أغسطس",
+    "سبتمبر",
+    "أكتوبر",
+    "نوفمبر",
+    "ديسمبر",
+  ];
+  const MONTH_NAMES_EN = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+  ];
+
+  /**
+   * Idempotently seeds base Currencies (YER, SAR, USD), FX rates, FiscalYear (`FY-2026`),
+   * and all 12 monthly AccountingPeriod rows on a provisioned tenant or BYO-DB PostgreSQL database.
+   */
+  export async function ensureCommercialFiscalAndCurrencyBaseline(
+    client: PrismaClient,
+    fiscalYearNum = 2026
+  ): Promise<void> {
+    const currencyDefs = [
+      { code: "YER", nameAr: "ريال يمني", nameEn: "Yemeni Rial", symbol: "ر.ي", decimalPlaces: 0, isBaseCurrency: true },
+      { code: "SAR", nameAr: "ريال سعودي", nameEn: "Saudi Riyal", symbol: "ر.س", decimalPlaces: 2, isBaseCurrency: false },
+      { code: "USD", nameAr: "دولار أمريكي", nameEn: "US Dollar", symbol: "$", decimalPlaces: 2, isBaseCurrency: false },
+    ];
+    for (const c of currencyDefs) {
+      await client.currency.upsert({
+        where: { code: c.code },
+        update: {},
+        create: {
+          ...c,
+          isCustom: false,
+          isActive: true,
+        },
+      });
+    }
+
+    const existingFxCount = await client.exchangeRate.count();
+    if (existingFxCount === 0) {
+      await client.exchangeRate.createMany({
+        data: [
+          { currencyCode: "YER", buyRate: 1, sellRate: 1, midRate: 1, source: "SYSTEM" },
+          { currencyCode: "SAR", buyRate: 425, sellRate: 425, midRate: 425, source: "SYSTEM" },
+          { currencyCode: "USD", buyRate: 1620, sellRate: 1620, midRate: 1620, source: "SYSTEM" },
+        ],
+      });
+    }
+
+    const fyCode = `FY-${fiscalYearNum}`;
+    const fy = await client.fiscalYear.upsert({
+      where: { code: fyCode },
+      update: {},
+      create: {
+        code: fyCode,
+        nameAr: `السنة المالية ${fiscalYearNum}`,
+        nameEn: `Fiscal Year ${fiscalYearNum}`,
+        startDate: new Date(Date.UTC(fiscalYearNum, 0, 1, 0, 0, 0, 0)),
+        endDate: new Date(Date.UTC(fiscalYearNum, 11, 31, 23, 59, 59, 999)),
+        status: "OPEN",
+      },
+    });
+
+    for (let idx = 0; idx < 12; idx++) {
+      const month = idx + 1;
+      const code = `${fiscalYearNum}-${String(month).padStart(2, "0")}`;
+      const startDate = new Date(Date.UTC(fiscalYearNum, idx, 1, 0, 0, 0, 0));
+      const endDate = new Date(Date.UTC(fiscalYearNum, idx + 1, 0, 23, 59, 59, 999));
+      await client.accountingPeriod.upsert({
+        where: { code },
+        update: {},
+        create: {
+          fiscalYearId: fy.id,
+          year: fiscalYearNum,
+          month,
+          code,
+          nameAr: `${MONTH_NAMES_AR[idx]} ${fiscalYearNum}`,
+          nameEn: `${MONTH_NAMES_EN[idx]} ${fiscalYearNum}`,
+          startDate,
+          endDate,
+          status: "OPEN",
+        },
+      });
     }
   }
 
@@ -1129,7 +1659,15 @@ export function resolveTenantDatabaseUrl(
     let fksProvisioned = 0;
 
     if (schemaName === "public") {
-      if (Array.isArray(publicRows) && publicRows.length > 0) {
+      const publicSet = new Set((publicRows || []).map((r) => r.tablename));
+      const hasAllPublicCore =
+        publicSet.has("User") &&
+        publicSet.has("Account") &&
+        publicSet.has("JournalEntry") &&
+        publicSet.has("JournalEntryLine") &&
+        publicSet.has("FiscalYear") &&
+        publicSet.has("AccountingPeriod");
+      if (hasAllPublicCore) {
         return {
           tablesProvisioned: [],
           enumsProvisioned: [],
@@ -1252,7 +1790,7 @@ export function resolveTenantDatabaseUrl(
   /**
    * Initializes and seeds a newly provisioned tenant database/schema.
    */
-  async function initializeTenantDatabase(
+  export async function initializeTenantDatabase(
     client: PrismaClient,
     tenantId: string,
     options?: TenantInitOptions,
@@ -1267,8 +1805,10 @@ export function resolveTenantDatabaseUrl(
       }
     }
     let meta = getTenantMetadata(tenantId) || ensureTenantRegistered(tenantId);
+    const hasCustomPostgresUrl = Boolean(getProvisionedCustomPostgresUrlSync(tenantId));
     if (
       !isSqliteRuntime() &&
+      !hasCustomPostgresUrl &&
       tenantId !== "default" &&
       connectedSchema &&
       connectedSchema !== "public" &&
@@ -1283,7 +1823,7 @@ export function resolveTenantDatabaseUrl(
     }
     const companyName = meta.companyName || (tenantId === "default" ? "النظام المحاسبي الموحد" : `منشأة ${tenantId}`);
 
-    if (isSqliteRuntime()) {
+    if (isSqliteRuntime() || (!effectiveDbUrl && meta.isolationMode === "LOCAL_SQLITE") || (effectiveDbUrl || "").startsWith("file:")) {
       try {
         await client.$executeRawUnsafe("PRAGMA foreign_keys = ON;");
         await client.$queryRawUnsafe("PRAGMA journal_mode = WAL;");
@@ -1350,6 +1890,10 @@ export function resolveTenantDatabaseUrl(
       await ensurePostgresInventoryAndMediaColumns(client, schemaName);
       await ensurePostgresPhase9Tables(client, schemaName, meta.slug || tenantId);
       await ensurePostgresWave4Schema(client, schemaName);
+      await ensurePostgresPhaseAWhiteLabelColumns(client, schemaName);
+      await ensurePostgresPhaseDTeamChatSchema(client, schemaName);
+      await ensurePostgresPhaseEWhatsappAndPortalSchema(client, schemaName);
+      await ensurePostgresWave1IntegrityConstraintsAndTriggers(client, schemaName);
       if (meta.isolationMode === "POOLED_RLS") {
         await provisionPooledTenantRlsPolicies(client, schemaName);
         throw new Error(
@@ -1684,6 +2228,14 @@ export function resolveTenantDatabaseUrl(
     options?: TenantInitOptions
   ): Promise<PrismaClient> {
     const tenantId = normalizeTenantId(rawTenantId);
+    if (tenantId !== "default" && !getProvisionedCustomPostgresUrlSync(tenantId)) {
+      try {
+        const { syncTenantDbConfigCacheForTenantAsync } = await import("./customDbService");
+        await syncTenantDbConfigCacheForTenantAsync(tenantId);
+      } catch {
+        // Non-fatal fallback if central TenantDatabaseConfig table is unavailable yet
+      }
+    }
     const tenantDbUrl = resolveTenantDatabaseUrl(tenantId);
 
     if (!options?.forceReinitialize) {
@@ -1725,6 +2277,9 @@ export function resolveTenantDatabaseUrl(
       if (
         isPostgresRuntime() &&
         tenantId !== "default" &&
+        !getProvisionedCustomPostgresUrlSync(tenantId) &&
+        meta?.isolationMode !== "DEDICATED_HOST_PG" &&
+        meta?.isolationMode !== "LOCAL_SQLITE" &&
         meta?.postgresDb &&
         meta?.isolationMode !== "POOLED_RLS" &&
         meta?.isolationMode !== "SCHEMA"
@@ -1806,4 +2361,5 @@ export async function resetTenantClientsForTests(): Promise<void> {
       tenantPrismaCache.clear();
       readyTenantDbUrls.clear();
       pendingTenantInitializations.clear();
+      provisionedCustomPostgresUrlCache.clear();
     }

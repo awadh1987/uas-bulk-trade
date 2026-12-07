@@ -34,6 +34,7 @@ export interface ThreadMessageMetaView {
   skuRef?: string | null;
   itemRef?: string | null;
   returnRef?: string | null;
+  orderRef?: string | null;
   actionTag?: string | null;
 }
 
@@ -107,6 +108,11 @@ export interface ThreadOrderContextView {
     returnNumber: string;
     reasonLabelAr?: string | null;
     status?: string | null;
+  }>;
+  orderRefs?: Array<{
+    id: string;
+    requestNumber: string;
+    lifecycleLabelAr?: string | null;
   }>;
 }
 
@@ -233,6 +239,7 @@ export default function ThreadAttachmentsPanel({
   } | null>(null);
   const [skuRefDraft, setSkuRefDraft] = useState("");
   const [returnRefDraft, setReturnRefDraft] = useState("");
+  const [orderRefDraft, setOrderRefDraft] = useState("");
   const [actionTagDraft, setActionTagDraft] = useState("");
 
   // Deduplicated fallback if parent didn't pass explicit attachmentsSummary
@@ -281,11 +288,13 @@ export default function ThreadAttachmentsPanel({
     const metaPayload: ThreadMessageMetaView = {};
     if (skuRefDraft.trim()) metaPayload.skuRef = skuRefDraft.trim();
     if (returnRefDraft.trim()) metaPayload.returnRef = returnRefDraft.trim();
+    if (orderRefDraft.trim()) metaPayload.orderRef = orderRefDraft.trim();
     if (actionTagDraft.trim()) metaPayload.actionTag = actionTagDraft.trim();
     const hasMeta = Object.keys(metaPayload).length > 0;
     await onSendMessage(hasMeta ? metaPayload : null);
     setSkuRefDraft("");
     setReturnRefDraft("");
+    setOrderRefDraft("");
     setActionTagDraft("");
   };
 
@@ -349,9 +358,23 @@ export default function ThreadAttachmentsPanel({
             </div>
           )}
 
-          {/* Linked SKU / Item & Return pills */}
-          {((threadContext.itemRefs?.length ?? 0) > 0 || (threadContext.returnRefs?.length ?? 0) > 0) && (
+          {/* Linked Order / SKU / Return Quick-Reference Pills */}
+          {((threadContext.itemRefs?.length ?? 0) > 0 ||
+            (threadContext.returnRefs?.length ?? 0) > 0 ||
+            (threadContext.orderRefs?.length ?? 0) > 0) && (
             <div className="flex flex-wrap gap-1.5 pt-1">
+              {threadContext.orderRefs?.slice(0, 4).map((ord) => (
+                <button
+                  key={ord.id}
+                  type="button"
+                  onClick={() => setOrderRefDraft(ord.requestNumber)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-700 text-[11px] text-emerald-900 dark:text-emerald-200 font-semibold"
+                  title="انقر لإدراج مرجع الطلب في الرسالة"
+                >
+                  <span dir="ltr">{ord.requestNumber}</span>
+                  {ord.lifecycleLabelAr ? <span className="text-[10px]">({ord.lifecycleLabelAr})</span> : null}
+                </button>
+              ))}
               {threadContext.itemRefs?.slice(0, 6).map((item, idx) => (
                 <button
                   key={item.id ?? `${item.itemName}-${idx}`}
@@ -538,9 +561,14 @@ export default function ThreadAttachmentsPanel({
                   </div>
                 </div>
 
-                {/* Message Metadata Chips (SKU / Return / Quick Tag) */}
-                {m.meta && (m.meta.skuRef || m.meta.itemRef || m.meta.returnRef || m.meta.actionTag) && (
+                {/* Message Metadata Chips (Order / SKU / Return / Quick Tag) */}
+                {m.meta && (m.meta.orderRef || m.meta.skuRef || m.meta.itemRef || m.meta.returnRef || m.meta.actionTag) && (
                   <div className="flex flex-wrap gap-1 mb-1.5">
+                    {m.meta.orderRef && (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-900 dark:text-emerald-200 text-[10px] font-semibold">
+                        مرجع الطلب: <bdi dir="ltr">{m.meta.orderRef}</bdi>
+                      </span>
+                    )}
                     {(m.meta.skuRef || m.meta.itemRef) && (
                       <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/60 text-indigo-900 dark:text-indigo-200 text-[10px] font-semibold">
                         مرجع الصنف: {m.meta.skuRef || m.meta.itemRef}
@@ -735,9 +763,23 @@ export default function ThreadAttachmentsPanel({
         </div>
       )}
 
-      {/* Optional SKU / Return / Tag Reference Inputs */}
+      {/* Optional Order / SKU / Return / Tag Reference Inputs */}
       {showSkuAndTagControls && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+          <div>
+            <label htmlFor={`${uid}-ord`} className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
+              مرجع الطلب (اختياري)
+            </label>
+            <input
+              id={`${uid}-ord`}
+              name="threadOrderRef"
+              type="text"
+              value={orderRefDraft}
+              onChange={(e) => setOrderRefDraft(e.target.value)}
+              placeholder="مثال: CREQ-2026..."
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-600 px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+            />
+          </div>
           <div>
             <label htmlFor={`${uid}-sku`} className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-0.5">
               مرجع الصنف / SKU (اختياري)

@@ -72,13 +72,14 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       inventoryItemId: String(l.inventoryItemId || ""),
       variantId: l.variantId ? String(l.variantId) : null,
       unitCode: l.unitCode ? String(l.unitCode) : null,
-      saleMode: l.saleMode ? String(l.saleMode) : "BULK",
+      saleMode: l.saleMode ? String(l.saleMode) : undefined,
       qty: Number(l.qty ?? l.requestedQty ?? 0),
       optionValueIds: Array.isArray(l.optionValueIds) ? l.optionValueIds.map(String) : [],
     }));
     const quote = await quotePortalCatalogLines({
       tenantSlug: auth.ctx.tenantSlug,
       clientTier: auth.ctx.account.clientType,
+      customerId: auth.ctx.account.customerId,
       lines,
     });
     return NextResponse.json({ success: true, ...quote });

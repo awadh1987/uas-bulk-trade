@@ -10,6 +10,7 @@ import {
   Home,
   LogOut,
   Menu,
+  MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
@@ -24,6 +25,7 @@ import {
 } from "lucide-react";
 import { SvgAvatar } from "@/components/SvgAvatar";
 import { DualLogoBadge } from "@/components/DualLogoBadge";
+import { resolveBrandDisplayName } from "@/lib/branding";
 import { getBreadcrumb, resolveGroupForTab } from "@/lib/erpNavigation";
 import type { CurrencyCode } from "@/lib/formulas";
 import { getDict } from "@/lib/i18n";
@@ -78,6 +80,8 @@ interface TopCommandBarProps {
   pendingApprovalsCount?: number;
   onOpenNotifications?: () => void;
   unreadNotificationsCount?: number;
+  onOpenTeamChat?: () => void;
+  unreadChatCount?: number;
   transportBadge?: string;
   pendingConflictsCount?: number;
   onLogout?: () => void;
@@ -123,6 +127,8 @@ export function TopCommandBar({
   pendingApprovalsCount = 0,
   onOpenNotifications,
   unreadNotificationsCount = 0,
+  onOpenTeamChat,
+  unreadChatCount = 0,
   transportBadge,
   pendingConflictsCount = 0,
   onLogout,
@@ -240,9 +246,11 @@ export function TopCommandBar({
             <DualLogoBadge profile={enterpriseProfile} logoText={logoText} size="sm" iconOnly />
             {sidebarCollapsed && !mobileSimulatorActive && (
               <span className="hidden md:inline-flex items-center font-black text-xs tracking-tight text-slate-900 dark:text-white truncate max-w-[150px]">
-                {isAr
-                  ? enterpriseProfile?.legalNameAr?.trim() || "النظام المحاسبي الموحد"
-                  : enterpriseProfile?.legalNameEn?.trim() || "UAS Accounting System"}
+                {enterpriseProfile?.whiteLabelEnabled
+                  ? resolveBrandDisplayName(enterpriseProfile, isAr ? "ar" : "en")
+                  : isAr
+                    ? enterpriseProfile?.legalNameAr?.trim() || "النظام المحاسبي الموحد"
+                    : enterpriseProfile?.legalNameEn?.trim() || "UAS Accounting System"}
               </span>
             )}
           </div>
@@ -326,6 +334,30 @@ export function TopCommandBar({
             {isAr ? "المساعد الذكي" : "AI Copilot"}
           </span>
         </button>
+
+        {/* Team Chat Trigger */}
+        {onOpenTeamChat && (
+          <button
+            type="button"
+            data-testid="topbar-team-chat-btn"
+            onClick={onOpenTeamChat}
+            title={isAr ? "محادثات الفريق والمرفقات" : "Team Chat & Attachments"}
+            className="relative inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-indigo-500/50 bg-indigo-50/80 dark:bg-indigo-950/35 hover:bg-indigo-100/80 text-indigo-800 dark:text-indigo-200 text-xs font-extrabold transition shrink-0"
+          >
+            <MessageSquare className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+            <span className="hidden sm:inline text-[11px]">
+              {isAr ? "محادثة الفريق" : "Team Chat"}
+            </span>
+            {unreadChatCount > 0 && (
+              <span
+                data-testid="topbar-team-chat-unread-badge"
+                className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black tabular-nums leading-none"
+              >
+                {unreadChatCount}
+              </span>
+            )}
+          </button>
+        )}
 
         {/* Notification Center Bell */}
         {onOpenNotifications && (
@@ -424,53 +456,76 @@ export function TopCommandBar({
                 </div>
               </div>
 
-              {/* Workflows: Approvals & Shared Drafts */}
-              {(onOpenApprovalsCenter || onOpenDraftsCenter) && (
+              {/* Workflows: Team Chat, Approvals & Shared Drafts */}
+              {(onOpenTeamChat || onOpenApprovalsCenter || onOpenDraftsCenter) && (
                 <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
                   <div className="text-[10px] font-black uppercase tracking-wider text-slate-400 px-1">
-                    {isAr ? "الاعتمادات والمسودات" : "Approvals & Drafts"}
+                    {isAr ? "التواصل والاعتمادات والمسودات" : "Collaboration, Approvals & Drafts"}
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {onOpenApprovalsCenter && (
-                      <button
-                        type="button"
-                        data-testid="topbar-approvals-btn"
-                        onClick={() => {
-                          setUtilitiesOpen(false);
-                          onOpenApprovalsCenter();
-                        }}
-                        className="px-2.5 py-2 rounded-xl border border-indigo-400/50 bg-indigo-50/60 dark:bg-indigo-950/30 hover:bg-indigo-100/80 text-indigo-800 dark:text-indigo-200 text-[11px] font-extrabold flex items-center justify-between gap-1 transition"
-                      >
-                        <span className="inline-flex items-center gap-1.5 truncate">
-                          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                          <span className="truncate">{isAr ? "الاعتمادات" : "Approvals"}</span>
+                  {onOpenTeamChat && (
+                    <button
+                      type="button"
+                      data-testid="topbar-utilities-team-chat-btn"
+                      onClick={() => {
+                        setUtilitiesOpen(false);
+                        onOpenTeamChat();
+                      }}
+                      className="w-full px-2.5 py-2 rounded-xl border border-indigo-500/50 bg-indigo-50/80 dark:bg-indigo-950/35 hover:bg-indigo-100/80 text-indigo-800 dark:text-indigo-200 text-[11px] font-extrabold flex items-center justify-between gap-2 transition"
+                    >
+                      <span className="inline-flex items-center gap-1.5 truncate">
+                        <MessageSquare className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                        <span className="truncate">
+                          {isAr ? "محادثات الفريق والمرفقات" : "Team Chat & Attachments"}
                         </span>
-                        <span className="px-1.5 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-black tabular-nums leading-none">
-                          {pendingApprovalsCount}
-                        </span>
-                      </button>
-                    )}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-black tabular-nums leading-none">
+                        {unreadChatCount}
+                      </span>
+                    </button>
+                  )}
+                  {(onOpenApprovalsCenter || onOpenDraftsCenter) && (
+                    <div className="grid grid-cols-2 gap-2">
+                      {onOpenApprovalsCenter && (
+                        <button
+                          type="button"
+                          data-testid="topbar-approvals-btn"
+                          onClick={() => {
+                            setUtilitiesOpen(false);
+                            onOpenApprovalsCenter();
+                          }}
+                          className="px-2.5 py-2 rounded-xl border border-indigo-400/50 bg-indigo-50/60 dark:bg-indigo-950/30 hover:bg-indigo-100/80 text-indigo-800 dark:text-indigo-200 text-[11px] font-extrabold flex items-center justify-between gap-1 transition"
+                        >
+                          <span className="inline-flex items-center gap-1.5 truncate">
+                            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">{isAr ? "الاعتمادات" : "Approvals"}</span>
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-black tabular-nums leading-none">
+                            {pendingApprovalsCount}
+                          </span>
+                        </button>
+                      )}
 
-                    {onOpenDraftsCenter && (
-                      <button
-                        type="button"
-                        data-testid="topbar-drafts-btn"
-                        onClick={() => {
-                          setUtilitiesOpen(false);
-                          onOpenDraftsCenter();
-                        }}
-                        className="px-2.5 py-2 rounded-xl border border-amber-400/50 bg-amber-50/60 dark:bg-amber-950/30 hover:bg-amber-100/80 text-amber-800 dark:text-amber-200 text-[11px] font-extrabold flex items-center justify-between gap-1 transition"
-                      >
-                        <span className="inline-flex items-center gap-1.5 truncate">
-                          <FileClock className="w-3.5 h-3.5 shrink-0" />
-                          <span className="truncate">{isAr ? "المسودات" : "Drafts"}</span>
-                        </span>
-                        <span className="px-1.5 py-0.5 rounded-full bg-amber-600 text-white text-[10px] font-black tabular-nums leading-none">
-                          {draftsCount}
-                        </span>
-                      </button>
-                    )}
-                  </div>
+                      {onOpenDraftsCenter && (
+                        <button
+                          type="button"
+                          data-testid="topbar-drafts-btn"
+                          onClick={() => {
+                            setUtilitiesOpen(false);
+                            onOpenDraftsCenter();
+                          }}
+                          className="px-2.5 py-2 rounded-xl border border-amber-400/50 bg-amber-50/60 dark:bg-amber-950/30 hover:bg-amber-100/80 text-amber-800 dark:text-amber-200 text-[11px] font-extrabold flex items-center justify-between gap-1 transition"
+                        >
+                          <span className="inline-flex items-center gap-1.5 truncate">
+                            <FileClock className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">{isAr ? "المسودات" : "Drafts"}</span>
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded-full bg-amber-600 text-white text-[10px] font-black tabular-nums leading-none">
+                            {draftsCount}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 

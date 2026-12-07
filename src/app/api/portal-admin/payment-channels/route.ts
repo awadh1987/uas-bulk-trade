@@ -52,7 +52,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     });
   } catch (err) {
     console.error("GET /api/portal-admin/payment-channels error:", err);
-    return jsonError("تعذر تحميل قنوات استلام السداد", 500);
+    return jsonError("تعذر تحميل قنوات وحسابات التحصيل", 500);
   }
 });
 
@@ -95,13 +95,13 @@ async function handleSaveChannel(req: NextRequest) {
         success: true,
         channel,
         message: body.id
-          ? "✅ تم تحديث قناة استلام السداد بنجاح"
-          : "✅ تم إضافة قناة استلام السداد وربطها بالحساب المحاسبي بنجاح",
+          ? "✅ تم تحديث حساب التحصيل بنجاح"
+          : "✅ تم إضافة حساب التحصيل وربطه بالدليل المحاسبي بنجاح",
       },
       { status: body.id ? 200 : 201 }
     );
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "تعذر حفظ قناة استلام السداد";
+    const msg = err instanceof Error ? err.message : "تعذر حفظ حساب التحصيل";
     return jsonError(msg, 400);
   }
 }
@@ -127,7 +127,7 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
     if (!auth.ok) return auth.response;
 
     const id = String(searchParams.get("id") || body.id || "").trim();
-    if (!id) return jsonError("معرف قناة السداد مطلوب", 400);
+    if (!id) return jsonError("معرف حساب التحصيل مطلوب", 400);
 
     const res = await deleteOrTogglePaymentChannel({
       tenantSlug: scope.tenantSlug,
@@ -144,10 +144,10 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
     return NextResponse.json({
       success: true,
       ...res,
-      message: "✅ تم تحديث حالة قناة السداد",
+      message: "✅ تم تحديث حالة حساب التحصيل",
     });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "تعذر حذف أو تعطيل قناة السداد";
+    const msg = err instanceof Error ? err.message : "تعذر حذف أو تعطيل حساب التحصيل";
     return jsonError(msg, 400);
   }
 });

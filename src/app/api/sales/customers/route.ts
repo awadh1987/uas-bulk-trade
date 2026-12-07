@@ -15,6 +15,22 @@ import {
 
 export const dynamic = "force-dynamic";
 
+function normalizePricingTier(raw: unknown): string {
+  const val = String(raw || "WHOLESALE").trim().toUpperCase();
+  if (
+    val === "BULK_WHOLESALE" ||
+    val === "PARTIAL_RETAIL" ||
+    val === "VIP_DISTRIBUTOR" ||
+    val === "WHOLESALE" ||
+    val === "RETAIL" ||
+    val === "DISTRIBUTOR" ||
+    val === "DIRECT_CLIENT"
+  ) {
+    return val;
+  }
+  return "WHOLESALE";
+}
+
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
     const auth = await authorizeApiAction({}, req, { moduleId: "customers", action: "view" });
@@ -48,7 +64,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         include: {
           account: { select: { id: true, code: true, nameAr: true, nameEn: true } },
           invoices: {
-            select: { id: true, totalAmount: true, paidAmount: true, balanceDue: true },
+            select: { id: true, status: true, date: true, dueDate: true, totalAmount: true, paidAmount: true, balanceDue: true },
           },
           sales: { select: { id: true, totalAmount: true, creditPaid: true, debitReceivable: true } },
         },
@@ -66,9 +82,23 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         hasMore: hasPaging ? page < totalPages : false,
       },
       customers: customers.map((c) => {
-        const totalInvoiced = c.invoices.reduce((s, i) => s + Number(i.totalAmount), 0);
-        const totalCollected = c.invoices.reduce((s, i) => s + Number(i.paidAmount), 0);
-        const totalReceivable = c.invoices.reduce((s, i) => s + Number(i.balanceDue), 0);
+        const activeInvs = c.invoices.filter((i) => !["VOIDED", "DRAFT", "CANCELLED"].includes(i.status));
+        const totalInvoiced = activeInvs.reduce((s, i) => s + Number(i.totalAmount), 0);
+        const totalCollected = activeInvs.reduce((s, i) => s + Number(i.paidAmount), 0);
+        const totalReceivable = activeInvs.reduce((s, i) => s + Number(i.balanceDue), 0);
+        const nowMs = Date.now();
+        const thirtyDaysAgoMs = nowMs - 30 * 24 * 60 * 60 * 1000;
+        let overdueBalance = 0;
+        let overdueInvoiceCount = 0;
+        for (const inv of activeInvs) {
+          const due = Number(inv.balanceDue || 0);
+          if (due <= 0.005) continue;
+          const isOverdue = inv.dueDate ? inv.dueDate.getTime() < nowMs : inv.date.getTime() < thirtyDaysAgoMs;
+          if (isOverdue) {
+            overdueBalance += due;
+            overdueInvoiceCount += 1;
+          }
+        }
         return {
           id: c.id,
           code: c.code,
@@ -78,6 +108,9 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           phone: c.phone,
           address: c.address,
           creditLimit: Number(c.creditLimit) || 0,
+          pricingTier: c.pricingTier || "WHOLESALE",
+          overdueBalance: Math.round(overdueBalance * 100) / 100,
+          overdueInvoiceCount,
           accountId: c.accountId,
           account: c.account,
           invoiceCount: c.invoices.length,
@@ -119,10 +152,17 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           tenantSlug: getActiveTenantSlug(),
         });
 
-        if (body.creditLimit !== undefined) {
+        if (body.creditLimit !== undefined || body.pricingTier !== undefined) {
           await tx.customer.update({
             where: { id: created.id },
-            data: { creditLimit: Math.max(0, Number(body.creditLimit) || 0) },
+            data: {
+              ...(body.creditLimit !== undefined
+                ? { creditLimit: Math.max(0, Number(body.creditLimit) || 0) }
+                : {}),
+              ...(body.pricingTier !== undefined
+                ? { pricingTier: normalizePricingTier(body.pricingTier) }
+                : {}),
+            },
           });
         }
 
@@ -184,6 +224,9 @@ async function handleUpdateCustomer(req: NextRequest) {
           ...(body.phone !== undefined ? { phone: String(body.phone).trim() } : {}),
           ...(body.creditLimit !== undefined
             ? { creditLimit: Math.max(0, Number(body.creditLimit) || 0) }
+            : {}),
+          ...(body.pricingTier !== undefined
+            ? { pricingTier: normalizePricingTier(body.pricingTier) }
             : {}),
           ...(body.address !== undefined
             ? { address: body.address ? String(body.address).trim() : null }

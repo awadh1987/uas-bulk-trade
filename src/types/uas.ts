@@ -56,6 +56,7 @@ export interface UasUserCustomOverrides {
   canLockPeriod?: boolean;
   canManageTreasury?: boolean;
   canManageLandingCms?: boolean;
+  canManageSettings?: boolean;
   canManageUsers?: boolean;
   canCloseFiscalYear?: boolean;
   canFxRevalue?: boolean;
@@ -139,6 +140,24 @@ export interface UasEnterpriseProfile {
   welcomeNoticeAr?: string;
   welcomeNoticeEn?: string;
   supportEmail?: string;
+  whiteLabelEnabled?: boolean;
+  brandDisplayNameAr?: string | null;
+  brandDisplayNameEn?: string | null;
+  brandShortMark?: string | null;
+  primaryColor?: string | null;
+  accentColor?: string | null;
+  surfaceThemeDefault?: string | null;
+  logoLightUrl?: string | null;
+  logoDarkUrl?: string | null;
+  loginBannerUrl?: string | null;
+  loginHeadlineAr?: string | null;
+  loginHeadlineEn?: string | null;
+  loginSubtitleAr?: string | null;
+  loginSubtitleEn?: string | null;
+  footerCopyrightAr?: string | null;
+  footerCopyrightEn?: string | null;
+  documentFooterNoteAr?: string | null;
+  documentFooterNoteEn?: string | null;
 }
 
 export type CoaGenerationLevel = 1 | 2 | 3 | 4 | 5 | 6;
@@ -494,7 +513,14 @@ export interface VoucherModalPayload {
 export type NotificationEventType =
   | "JOURNAL_POSTED"
   | "APPROVAL_REQUIRED"
+  | "APPROVAL_DECIDED"
   | "LOW_STOCK"
+  | "ORDER_STATUS_CHANGED"
+  | "DISPATCH_UPDATED"
+  | "INVOICE_OVERDUE"
+  | "CHAT_MESSAGE"
+  | "CHAT_MENTION"
+  | "CHAT_ATTACHMENT"
   | "SYNC_COMPLETED"
   | "SYNC_CONFLICT"
   | "BACKUP_COMPLETED"
@@ -503,7 +529,13 @@ export type NotificationEventType =
   | "PASSWORD_RESET"
   | "SYSTEM_ALERT";
 
-export type NotificationChannelId = "approvals" | "sync" | "security" | "general";
+export type NotificationChannelId =
+  | "approvals"
+  | "chat"
+  | "operations"
+  | "sync"
+  | "security"
+  | "general";
 
 export type NotificationSeverity = "INFO" | "SUCCESS" | "WARNING" | "CRITICAL";
 
@@ -621,6 +653,24 @@ export interface UasTenantAdminConfig {
   showPublicMetrics: boolean;
   showPublicVerify: boolean;
   showOnHomepage?: boolean;
+  whiteLabelEnabled?: boolean;
+  brandDisplayNameAr?: string | null;
+  brandDisplayNameEn?: string | null;
+  brandShortMark?: string | null;
+  primaryColor?: string | null;
+  accentColor?: string | null;
+  surfaceThemeDefault?: string | null;
+  logoLightUrl?: string | null;
+  logoDarkUrl?: string | null;
+  loginBannerUrl?: string | null;
+  loginHeadlineAr?: string | null;
+  loginHeadlineEn?: string | null;
+  loginSubtitleAr?: string | null;
+  loginSubtitleEn?: string | null;
+  footerCopyrightAr?: string | null;
+  footerCopyrightEn?: string | null;
+  documentFooterNoteAr?: string | null;
+  documentFooterNoteEn?: string | null;
 }
 
 export interface ExtractedDocumentLine {

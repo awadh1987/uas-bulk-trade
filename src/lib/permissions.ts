@@ -234,6 +234,7 @@ export interface GranularActionPermissions {
   canLockPeriod: boolean;
   canManageTreasury: boolean;
   canManageLandingCms: boolean;
+  canManageSettings: boolean;
   canManageUsers: boolean;
   canCloseFiscalYear: boolean;
   canFxRevalue: boolean;
@@ -256,6 +257,7 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<UserRole, GranularActionPermission
     canLockPeriod: true,
     canManageTreasury: true,
     canManageLandingCms: true,
+    canManageSettings: true,
     canManageUsers: true,
     canCloseFiscalYear: true,
     canFxRevalue: true,
@@ -276,6 +278,7 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<UserRole, GranularActionPermission
     canLockPeriod: false,
     canManageTreasury: false,
     canManageLandingCms: false,
+    canManageSettings: false,
     canManageUsers: false,
     canCloseFiscalYear: false,
     canFxRevalue: false,
@@ -296,6 +299,7 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<UserRole, GranularActionPermission
     canLockPeriod: true,
     canManageTreasury: true,
     canManageLandingCms: false,
+    canManageSettings: false,
     canManageUsers: false,
     canCloseFiscalYear: true,
     canFxRevalue: true,
@@ -316,6 +320,7 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<UserRole, GranularActionPermission
     canLockPeriod: false,
     canManageTreasury: false,
     canManageLandingCms: false,
+    canManageSettings: false,
     canManageUsers: false,
     canCloseFiscalYear: false,
     canFxRevalue: false,
@@ -336,6 +341,7 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<UserRole, GranularActionPermission
     canLockPeriod: false,
     canManageTreasury: false,
     canManageLandingCms: false,
+    canManageSettings: false,
     canManageUsers: false,
     canCloseFiscalYear: false,
     canFxRevalue: false,
@@ -356,6 +362,7 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<UserRole, GranularActionPermission
     canLockPeriod: false,
     canManageTreasury: false,
     canManageLandingCms: false,
+    canManageSettings: false,
     canManageUsers: false,
     canCloseFiscalYear: false,
     canFxRevalue: false,
@@ -376,6 +383,7 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<UserRole, GranularActionPermission
     canLockPeriod: false,
     canManageTreasury: false,
     canManageLandingCms: false,
+    canManageSettings: false,
     canManageUsers: false,
     canCloseFiscalYear: false,
     canFxRevalue: false,
@@ -458,6 +466,7 @@ export function resolveCustomOverrides(user: UasUser): UasUserCustomOverrides {
     canLockPeriod: actions.canLockPeriod,
     canManageTreasury: actions.canManageTreasury,
     canManageLandingCms: actions.canManageLandingCms,
+    canManageSettings: actions.canManageSettings,
     canManageUsers: actions.canManageUsers,
     canCloseFiscalYear: actions.canCloseFiscalYear,
     canFxRevalue: actions.canFxRevalue,
@@ -512,6 +521,9 @@ export function canAccessModule(
   if (userOrRole && typeof userOrRole === "object" && userOrRole.useCustomPermissions) {
     const overrides = resolveCustomOverrides(userOrRole);
     const allowed = overrides.allowedGroups || [];
+    if (moduleId === "system" && (overrides.canManageSettings === true || overrides.canManageLandingCms === true) && !isReadOnly(userOrRole)) {
+      return true;
+    }
     if (moduleId in MODULE_TO_GROUP) {
       const group = MODULE_TO_GROUP[moduleId as TabId] || "public";
       if (group === "public") return true;
@@ -608,6 +620,22 @@ export function canManageTreasury(userOrRole?: UasUser | string | null): boolean
 
 export function canManageLandingCms(userOrRole?: UasUser | string | null): boolean {
   return evaluateActionRight(userOrRole, "canManageLandingCms", true);
+}
+
+export function canManageSettings(userOrRole?: UasUser | string | null): boolean {
+  if (!isUserActive(userOrRole)) return false;
+  if (isSuperAdmin(userOrRole)) return true;
+  if (isReadOnly(userOrRole)) return false;
+  if (userOrRole && typeof userOrRole === "object" && userOrRole.useCustomPermissions) {
+    const overrides = resolveCustomOverrides(userOrRole);
+    if (typeof overrides.canManageSettings === "boolean") {
+      return Boolean(overrides.canManageSettings);
+    }
+    if (overrides.canManageLandingCms === true) {
+      return true;
+    }
+  }
+  return evaluateActionRight(userOrRole, "canManageSettings", true);
 }
 
 export function canLockPeriod(userOrRole?: UasUser | string | null): boolean {

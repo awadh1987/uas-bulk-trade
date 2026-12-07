@@ -135,6 +135,9 @@ export function buildTenantExportFilename(params: {
   module: string;
   ext: "pdf" | "xlsx" | "csv" | "html";
   date?: Date | string | null;
+  whiteLabelEnabled?: boolean | null;
+  brandShortMark?: string | null;
+  brandName?: string | null;
 }): string {
   const rawSlug = String(params.tenantSlug || "default")
     .trim()
@@ -153,6 +156,17 @@ export function buildTenantExportFilename(params: {
       : new Date(params.date).toISOString().slice(0, 10)
     : new Date().toISOString().slice(0, 10);
 
+  if (params.whiteLabelEnabled) {
+    const customPrefixRaw = String(params.brandShortMark || params.brandName || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    const prefix =
+      customPrefixRaw || (rawSlug !== "default" ? rawSlug : "enterprise");
+    return `${prefix}-${rawMod}-${dt}.${params.ext}`;
+  }
+
   return `UAS-${rawSlug}-${rawMod}-${dt}.${params.ext}`;
 }
 
@@ -164,6 +178,10 @@ export interface ExportActorMeta {
   tenantSlug?: string | null;
   tenantName?: string | null;
   exportedAt?: string | null;
+  whiteLabelEnabled?: boolean | null;
+  brandShortMark?: string | null;
+  documentFooterNoteAr?: string | null;
+  documentFooterNoteEn?: string | null;
 }
 
 export interface ResolvedExportSignature {
@@ -176,6 +194,10 @@ export interface ResolvedExportSignature {
   dateDmy: string;
   timeStr: string;
   exportedAtDisplay: string;
+  whiteLabelEnabled: boolean;
+  brandShortMark?: string;
+  documentFooterNoteAr?: string;
+  documentFooterNoteEn?: string;
 }
 
 const ROLE_TITLES_AR: Record<string, { ar: string; en: string }> = {
@@ -209,6 +231,10 @@ export function resolveExportSignature(input?: {
   fallbackPrintedBy?: string | null;
   tenantSlug?: string | null;
   tenantName?: string | null;
+  whiteLabelEnabled?: boolean | null;
+  brandShortMark?: string | null;
+  documentFooterNoteAr?: string | null;
+  documentFooterNoteEn?: string | null;
   now?: Date;
 }): ResolvedExportSignature {
   const dt = input?.now || new Date();
@@ -241,13 +267,32 @@ export function resolveExportSignature(input?: {
     actor?.titleEn || roleTitle?.en,
     "System User"
   );
+  const whiteLabelEnabled = Boolean(
+    actor?.whiteLabelEnabled ?? input?.whiteLabelEnabled
+  );
+  const brandShortMark = sanitizeExportText(
+    actor?.brandShortMark ?? input?.brandShortMark,
+    ""
+  );
+  const documentFooterNoteAr = sanitizeExportText(
+    actor?.documentFooterNoteAr ?? input?.documentFooterNoteAr,
+    ""
+  );
+  const documentFooterNoteEn = sanitizeExportText(
+    actor?.documentFooterNoteEn ?? input?.documentFooterNoteEn,
+    ""
+  );
   const tenantSlug = sanitizeExportText(
     actor?.tenantSlug ?? input?.tenantSlug,
     "default"
   );
   const tenantName = sanitizeExportText(
     actor?.tenantName ?? input?.tenantName,
-    tenantSlug === "default" ? "النظام المحاسبي الموحد" : tenantSlug
+    whiteLabelEnabled
+      ? brandShortMark || (tenantSlug !== "default" ? tenantSlug : "Enterprise")
+      : tenantSlug === "default"
+      ? "النظام المحاسبي الموحد"
+      : tenantSlug
   );
 
   return {
@@ -260,6 +305,10 @@ export function resolveExportSignature(input?: {
     dateDmy,
     timeStr,
     exportedAtDisplay: `${dateDmy} • ${timeStr}`,
+    whiteLabelEnabled,
+    brandShortMark: brandShortMark || undefined,
+    documentFooterNoteAr: documentFooterNoteAr || undefined,
+    documentFooterNoteEn: documentFooterNoteEn || undefined,
   };
 }
 

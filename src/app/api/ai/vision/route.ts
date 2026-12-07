@@ -107,6 +107,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       memories: activeMemories,
       selectedProjectId: workspaceContext?.selectedProjectId,
       selectedHarvest: workspaceContext?.selectedHarvest,
+      sector: "COMMERCIAL",
     });
 
     if (!visionRes.ok) {
@@ -139,7 +140,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       {
         ...serverCtx,
         lang,
-        workspaceContext,
+        workspaceContext: {
+          ...workspaceContext,
+          activeTradingSector: "COMMERCIAL",
+        },
         memories: activeMemories,
         sourceAttachment,
       }

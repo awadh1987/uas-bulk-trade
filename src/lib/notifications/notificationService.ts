@@ -13,7 +13,14 @@ type Db = Prisma.TransactionClient | typeof prisma;
 export const NOTIFICATION_EVENT_TYPES: NotificationEventType[] = [
   "JOURNAL_POSTED",
   "APPROVAL_REQUIRED",
+  "APPROVAL_DECIDED",
   "LOW_STOCK",
+  "ORDER_STATUS_CHANGED",
+  "DISPATCH_UPDATED",
+  "INVOICE_OVERDUE",
+  "CHAT_MESSAGE",
+  "CHAT_MENTION",
+  "CHAT_ATTACHMENT",
   "SYNC_COMPLETED",
   "SYNC_CONFLICT",
   "BACKUP_COMPLETED",
@@ -25,8 +32,17 @@ export const NOTIFICATION_EVENT_TYPES: NotificationEventType[] = [
 
 export function resolveChannelForEvent(eventType: NotificationEventType): NotificationChannelId {
   switch (eventType) {
+    case "CHAT_MESSAGE":
+    case "CHAT_MENTION":
+    case "CHAT_ATTACHMENT":
+      return "chat";
     case "APPROVAL_REQUIRED":
+    case "APPROVAL_DECIDED":
       return "approvals";
+    case "ORDER_STATUS_CHANGED":
+    case "DISPATCH_UPDATED":
+    case "INVOICE_OVERDUE":
+      return "operations";
     case "SYNC_COMPLETED":
     case "SYNC_CONFLICT":
       return "sync";
@@ -46,8 +62,11 @@ export function resolveDefaultSeverityForEvent(eventType: NotificationEventType)
     case "APPROVAL_REQUIRED":
     case "LOW_STOCK":
     case "PASSWORD_RESET":
+    case "CHAT_MENTION":
+    case "INVOICE_OVERDUE":
       return "WARNING";
     case "JOURNAL_POSTED":
+    case "APPROVAL_DECIDED":
     case "SYNC_COMPLETED":
     case "BACKUP_COMPLETED":
     case "RESTORE_COMPLETED":
@@ -214,15 +233,40 @@ export async function listNotifications(
 
 export async function markNotificationRead(
   id: string,
-  client: Db = prisma
+  client: Db = prisma,
+  recipientUserId?: string
 ): Promise<UasNotificationEvent | null> {
   const existing = await client.notificationEvent.findUnique({ where: { id } });
   if (!existing) return null;
+  if (recipientUserId && existing.recipientUserId && existing.recipientUserId !== recipientUserId) {
+    return null;
+  }
   const updated = await client.notificationEvent.update({
     where: { id },
     data: { isRead: true, readAt: existing.readAt ?? new Date() },
   });
   return mapNotificationRow(updated);
+}
+
+export async function markChatChannelNotificationsRead(
+  params: { channelId: string; userId: string },
+  client: Db = prisma
+): Promise<number> {
+  try {
+    const res = await client.notificationEvent.updateMany({
+      where: {
+        isRead: false,
+        channel: "chat",
+        targetEntityType: "TeamChatChannel",
+        targetEntityId: params.channelId,
+        OR: [{ recipientUserId: null }, { recipientUserId: params.userId }],
+      },
+      data: { isRead: true, readAt: new Date() },
+    });
+    return res.count;
+  } catch {
+    return 0;
+  }
 }
 
 export async function markAllNotificationsRead(

@@ -4,6 +4,7 @@ import { reconcileHarvestInventory } from "@/lib/harvestReconciliation";
 import { type TradingSectorMode } from "@/lib/sectorTerminology";
 import { exportOrShareBinaryFile } from "@/lib/nativeBridge";
 import {
+  buildTenantExportFilename,
   getActiveClientExportActor,
   resolveExportSignature,
   type ExportActorMeta,
@@ -66,17 +67,20 @@ export function appendExportSignatureToWorksheet(
   sig: ResolvedExportSignature
 ): void {
   const startRow = Math.max(2, dataRowCount + 3);
-  XLSX.utils.sheet_add_aoa(
-    ws,
-    [
-      ["توقيع وبيانات المُصدِر / Export Issuer Signature"],
-      ["اسم المستخدم / Username", sig.username, "الاسم / Display Name", sig.displayName],
-      ["المسمى / Title", `${sig.titleAr} (${sig.titleEn})`],
-      ["مساحة العمل / Workspace", `${sig.tenantName} (${sig.tenantSlug})`],
-      ["تاريخ ووقت التصدير / Exported At", sig.exportedAtDisplay],
-    ],
-    { origin: { r: startRow, c: 0 } }
-  );
+  const rows: (string | number)[][] = [
+    ["توقيع وبيانات المُصدِر / Export Issuer Signature"],
+    ["اسم المستخدم / Username", sig.username, "الاسم / Display Name", sig.displayName],
+    ["المسمى / Title", `${sig.titleAr} (${sig.titleEn})`],
+    ["مساحة العمل / Workspace", `${sig.tenantName} (${sig.tenantSlug})`],
+    ["تاريخ ووقت التصدير / Exported At", sig.exportedAtDisplay],
+  ];
+  if (sig.documentFooterNoteAr) {
+    rows.push(["ملاحظة المستند / Document Note (AR)", sig.documentFooterNoteAr]);
+  }
+  if (sig.documentFooterNoteEn) {
+    rows.push(["ملاحظة المستند / Document Note (EN)", sig.documentFooterNoteEn]);
+  }
+  XLSX.utils.sheet_add_aoa(ws, rows, { origin: { r: startRow, c: 0 } });
 }
 
 /**
@@ -94,20 +98,43 @@ export function appendExportSignatureSheet(
     { "الحقل / Field": "تاريخ التصدير / Date", "القيمة / Value": sig.dateDmy },
     { "الحقل / Field": "وقت التصدير / Time", "القيمة / Value": sig.timeStr },
   ];
+  if (sig.documentFooterNoteAr) {
+    sigRows.push({
+      "الحقل / Field": "ملاحظة التذييل / Footer Note (AR)",
+      "القيمة / Value": sig.documentFooterNoteAr,
+    });
+  }
+  if (sig.documentFooterNoteEn) {
+    sigRows.push({
+      "الحقل / Field": "ملاحظة التذييل / Footer Note (EN)",
+      "القيمة / Value": sig.documentFooterNoteEn,
+    });
+  }
   XLSX.utils.book_append_sheet(wb, createRtlSheet(sigRows), "توقيع المُصدِر");
 }
 
-export function exportFullWorkbookToExcel(
+function applyWorkbookBrandProps(wb: XLSX.WorkBook, sig: ResolvedExportSignature): void {
+  wb.Props = {
+    ...(wb.Props || {}),
+    Company: sig.tenantName,
+    Author: sig.displayName,
+    Title: sig.whiteLabelEnabled ? `${sig.tenantName} Financial Report` : `UAS — ${sig.tenantName}`,
+  };
+}
+
+export interface FullWorkbookExportOptions {
+  filename?: string;
+  workerFilter?: string;
+  customerFilter?: string;
+  tenantSlug?: string | null;
+  exportedBy?: ExportActorMeta | null;
+  sector?: TradingSectorMode;
+}
+
+export function buildFullWorkbook(
   state: UasBootstrapState,
-  options?: {
-    filename?: string;
-    workerFilter?: string;
-    customerFilter?: string;
-    tenantSlug?: string | null;
-    exportedBy?: ExportActorMeta | null;
-    sector?: TradingSectorMode;
-  }
-): void {
+  options?: FullWorkbookExportOptions
+): { wb: XLSX.WorkBook; sig: ResolvedExportSignature; filename: string } {
   void options?.sector;
   const cycleColHeader = "الدفعة / الفترة";
   const countColHeader = "عدد الدورات";
@@ -341,11 +368,20 @@ export function exportFullWorkbookToExcel(
   }));
   XLSX.utils.book_append_sheet(wb, createRtlSheet(auditRows), "Audit Log");
 
+  const profile = state.enterpriseProfile;
   const sig = resolveExportSignature({
     actor: options?.exportedBy ?? getActiveClientExportActor(),
-    tenantSlug: options?.tenantSlug ?? state.enterpriseProfile?.tenantSlug,
-    tenantName: state.enterpriseProfile?.legalNameAr,
+    tenantSlug: options?.tenantSlug ?? profile?.tenantSlug,
+    tenantName:
+      (profile?.whiteLabelEnabled
+        ? profile.brandDisplayNameAr || profile.brandDisplayNameEn || profile.legalNameAr
+        : profile?.legalNameAr) ?? undefined,
+    whiteLabelEnabled: profile?.whiteLabelEnabled,
+    brandShortMark: profile?.brandShortMark,
+    documentFooterNoteAr: profile?.documentFooterNoteAr,
+    documentFooterNoteEn: profile?.documentFooterNoteEn,
   });
+  applyWorkbookBrandProps(wb, sig);
 
   // Add cleanly separated footer signature block to every sheet without breaking table sorting/totals
   for (const sheetName of wb.SheetNames) {
@@ -356,12 +392,25 @@ export function exportFullWorkbookToExcel(
   }
   appendExportSignatureSheet(wb, sig);
 
-  const dateTag = new Date().toISOString().slice(0, 10);
-  const safeTenant = String(sig.tenantSlug || "default")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-") || "default";
-  void saveOrShareWorkbook(wb, options?.filename || `UAS-${safeTenant}-Workbook-${dateTag}.xlsx`);
+  const filename =
+    options?.filename ||
+    buildTenantExportFilename({
+      tenantSlug: sig.tenantSlug,
+      module: "Workbook",
+      ext: "xlsx",
+      whiteLabelEnabled: sig.whiteLabelEnabled,
+      brandShortMark: sig.brandShortMark,
+      brandName: sig.tenantName,
+    });
+  return { wb, sig, filename };
+}
+
+export function exportFullWorkbookToExcel(
+  state: UasBootstrapState,
+  options?: FullWorkbookExportOptions
+): void {
+  const { wb, filename } = buildFullWorkbook(state, options);
+  void saveOrShareWorkbook(wb, filename);
 }
 
 export interface FinancialExportPayload {
@@ -440,6 +489,11 @@ export interface FinancialExportPayload {
 export function buildFinancialStatementsWorkbook(
   data: FinancialExportPayload & {
     tenantSlug?: string | null;
+    tenantName?: string | null;
+    whiteLabelEnabled?: boolean;
+    brandShortMark?: string | null;
+    documentFooterNoteAr?: string | null;
+    documentFooterNoteEn?: string | null;
     exportedBy?: ExportActorMeta | null;
   }
 ): XLSX.WorkBook {
@@ -727,7 +781,13 @@ export function buildFinancialStatementsWorkbook(
   const fsSig = resolveExportSignature({
     actor: data.exportedBy ?? getActiveClientExportActor(),
     tenantSlug: data.tenantSlug,
+    tenantName: data.tenantName,
+    whiteLabelEnabled: data.whiteLabelEnabled,
+    brandShortMark: data.brandShortMark,
+    documentFooterNoteAr: data.documentFooterNoteAr,
+    documentFooterNoteEn: data.documentFooterNoteEn,
   });
+  applyWorkbookBrandProps(wb, fsSig);
   for (const sheetName of wb.SheetNames) {
     const ws = wb.Sheets[sheetName];
     if (!ws || !ws["!ref"]) continue;
@@ -741,6 +801,11 @@ export function buildFinancialStatementsWorkbook(
 export function exportFinancialStatementsToExcel(
   data: FinancialExportPayload & {
     tenantSlug?: string | null;
+    tenantName?: string | null;
+    whiteLabelEnabled?: boolean;
+    brandShortMark?: string | null;
+    documentFooterNoteAr?: string | null;
+    documentFooterNoteEn?: string | null;
     exportedBy?: ExportActorMeta | null;
   }
 ): void {
@@ -748,23 +813,58 @@ export function exportFinancialStatementsToExcel(
   const fsSig = resolveExportSignature({
     actor: data.exportedBy ?? getActiveClientExportActor(),
     tenantSlug: data.tenantSlug,
+    tenantName: data.tenantName,
+    whiteLabelEnabled: data.whiteLabelEnabled,
+    brandShortMark: data.brandShortMark,
+    documentFooterNoteAr: data.documentFooterNoteAr,
+    documentFooterNoteEn: data.documentFooterNoteEn,
   });
-  const fsDateTag = new Date().toISOString().slice(0, 10);
-  const fsSafeTenant = String(fsSig.tenantSlug || "default")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-") || "default";
-  void saveOrShareWorkbook(wb, `UAS-${fsSafeTenant}-Financial-Statements-${fsDateTag}.xlsx`);
+  const filename = buildTenantExportFilename({
+    tenantSlug: fsSig.tenantSlug,
+    module: "Financial-Statements",
+    ext: "xlsx",
+    whiteLabelEnabled: fsSig.whiteLabelEnabled,
+    brandShortMark: fsSig.brandShortMark,
+    brandName: fsSig.tenantName,
+  });
+  void saveOrShareWorkbook(wb, filename);
 }
 
 export type TemplateModule = "sales" | "expenses" | "items" | "customers" | "vendors" | "journal";
 
-export async function exportUasModuleTemplate(module: TemplateModule): Promise<void> {
+export async function exportUasModuleTemplate(
+  module: TemplateModule,
+  options?: {
+    whiteLabelEnabled?: boolean;
+    brandShortMark?: string | null;
+    tenantSlug?: string | null;
+    tenantName?: string | null;
+  }
+): Promise<void> {
   const wb = XLSX.utils.book_new();
   wb.Workbook = { Views: [{ RTL: true }] };
+  const actor = getActiveClientExportActor();
+  const wl = Boolean(options?.whiteLabelEnabled ?? actor?.whiteLabelEnabled);
+  const shortMark = options?.brandShortMark ?? actor?.brandShortMark;
+  const tenantName = options?.tenantName ?? actor?.tenantName;
+  if (wl) {
+    wb.Props = {
+      Company: tenantName || shortMark || "Enterprise",
+      Title: `${tenantName || shortMark || "Enterprise"} Import Template (${module})`,
+    };
+  }
 
   let sampleRows: Record<string, unknown>[] = [];
-  const filename = `UAS_Template_${module.toUpperCase()}.xlsx`;
+  const filename = wl
+    ? buildTenantExportFilename({
+        tenantSlug: options?.tenantSlug ?? actor?.tenantSlug,
+        module: `Template-${module.toUpperCase()}`,
+        ext: "xlsx",
+        whiteLabelEnabled: true,
+        brandShortMark: shortMark,
+        brandName: tenantName,
+      })
+    : `UAS_Template_${module.toUpperCase()}.xlsx`;
 
   if (module === "sales") {
     sampleRows = [

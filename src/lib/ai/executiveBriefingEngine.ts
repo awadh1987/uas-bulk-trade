@@ -149,6 +149,7 @@ export interface GenerateExecutiveBriefingInput {
   lowStockThreshold?: number;
   defaultCreditTermDays?: number;
   focus?: "all" | "low_stock" | "overdue_receivables";
+  sector?: "HARVEST" | "COMMERCIAL";
 }
 
 function parseIsoDayMs(raw: string | null | undefined): number | null {
@@ -277,8 +278,8 @@ export function generateExecutiveBriefing(
     }
   }
 
-  // 2. Harvest Batch Reconciliation Stock Alerts
-  if (canInspectInventory && state) {
+  // 2. Harvest Batch Reconciliation Stock Alerts (skipped in COMMERCIAL mode)
+  if (canInspectInventory && state && input.sector !== "COMMERCIAL") {
     const batches = state.inventoryBatches ?? [];
     const sales = state.sales ?? [];
     const projectsById = new Map((state.projects ?? []).map((p) => [p.id, p]));
@@ -519,23 +520,24 @@ export function generateExecutiveBriefing(
   }
 
   // 6. Compose Humanized Narrative (Yemeni / MSA / English)
+  const commercialMode = input.sector === "COMMERCIAL";
   const greetingLineAr =
     dialect === "msa"
       ? `**الموجز التنفيذي اليومي (${refDate}) — دور (${role}):**`
-      : `**حياك الله يا غالي — هذا ملخص اليوم (${refDate}) (${role}):**`;
+      : `**حياك الله — ملخص اليوم (${refDate}) (${role}):**`;
 
   const arSections: string[] = [greetingLineAr];
   if (canInspectTreasury) {
     arSections.push(
       dialect === "msa"
         ? `💰 **السيولة والنشاط اليومي:** رصيد الخزينة الحالي **${Math.round(cashBalanceYer).toLocaleString()} ريال يمني**، ومبيعات اليوم **${Math.round(todayRevenueYer).toLocaleString()} ريال يمني** مقابل مصروفات وأجور **${Math.round(todayExpensesYer).toLocaleString()} ريال يمني**.`
-        : `💰 **الخزينة وحركة اليوم:** المتاح الحين في الصناديق والخزائن **${Math.round(cashBalanceYer).toLocaleString()} ريال يمني**، ومبيعات اليوم **${Math.round(todayRevenueYer).toLocaleString()} YER** والمصروفات والأجور **${Math.round(todayExpensesYer).toLocaleString()} YER**.`
+        : `💰 **الخزينة وحركة اليوم:** المتاح الآن في الصناديق والبنوك **${Math.round(cashBalanceYer).toLocaleString()} ريال يمني**، ومبيعات اليوم **${Math.round(todayRevenueYer).toLocaleString()} ريال** مقابل مصروفات وأجور **${Math.round(todayExpensesYer).toLocaleString()} ريال**.`
     );
   }
 
   if (lowStockAlerts.length > 0) {
     arSections.push(
-      `📦 **تنبيهات انخفاض المخزون والدفعات (${lowStockAlerts.length}):**\n` +
+      `📦 **${commercialMode ? "تنبيهات انخفاض المخزون والأصناف" : "تنبيهات انخفاض المخزون والدفعات"} (${lowStockAlerts.length}):**\n` +
         lowStockAlerts
           .slice(0, 4)
           .map((a) => `- ${a.severity === "critical" ? "🚨" : "⚠️"} ${a.summaryAr}`)
@@ -544,8 +546,8 @@ export function generateExecutiveBriefing(
   } else if (canInspectInventory) {
     arSections.push(
       dialect === "msa"
-        ? "✅ **المخزون والدفعات:** لا توجد أصناف أو دفعات تحت حد التنبيه."
-        : "✅ **المخزون والدفعات:** أمور المخزون طيبة اليوم وما في أي نقص أو عجز تحت الحد."
+        ? `✅ **${commercialMode ? "المخزون والأصناف" : "المخزون والدفعات"}:** لا توجد أصناف تحت حد التنبيه.`
+        : `✅ **${commercialMode ? "المخزون والأصناف" : "المخزون والدفعات"}:** المخزون مستقر اليوم ولا يوجد أي صنف تحت حد الطلب.`
     );
   }
 
@@ -588,14 +590,18 @@ export function generateExecutiveBriefing(
   }
   if (lowStockAlerts.length > 0) {
     enSections.push(
-      `📦 **Low-Stock & Batch Alerts (${lowStockAlerts.length}):**\n` +
+      `📦 **${commercialMode ? "Low-Stock & SKU Alerts" : "Low-Stock & Batch Alerts"} (${lowStockAlerts.length}):**\n` +
         lowStockAlerts
           .slice(0, 4)
           .map((a) => `- ${a.severity === "critical" ? "🚨" : "⚠️"} ${a.summaryEn}`)
           .join("\n")
     );
   } else if (canInspectInventory) {
-    enSections.push("✅ **Inventory & Batches:** All batches and catalog items are above reorder thresholds.");
+    enSections.push(
+      commercialMode
+        ? "✅ **Inventory & SKUs:** All warehouse items are above reorder thresholds."
+        : "✅ **Inventory & Batches:** All batches and catalog items are above reorder thresholds."
+    );
   }
   if (overdueReceivableAlerts.length > 0) {
     enSections.push(

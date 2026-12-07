@@ -23,7 +23,10 @@ import {
 } from "@/lib/apiHelpers";
 import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
-import { createWhatsAppDraftTx } from "@/lib/whatsapp/outboxService";
+import {
+  createWhatsAppDraftTx,
+  triggerAutoWhatsAppAfterCommit,
+} from "@/lib/whatsapp/outboxService";
 import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import { dMul, round4Decimal } from "@/lib/decimalMath";
 import { withIdempotency } from "@/lib/idempotencyGuard";
@@ -75,8 +78,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         const receiptVoucherId = String(body.receiptVoucherId || body.id || "").trim();
         const allocations = Array.isArray(body.allocations)
           ? (body.allocations as Array<Record<string, unknown>>)
-              .filter((a) => a.invoiceId && Number(a.amount) > 0)
-              .map((a) => ({ invoiceId: String(a.invoiceId).trim(), amount: Number(a.amount) }))
+            .filter((a) => a.invoiceId && Number(a.amount) > 0)
+            .map((a) => ({ invoiceId: String(a.invoiceId).trim(), amount: Number(a.amount) }))
           : [];
         if (!receiptVoucherId || allocations.length === 0) {
           return jsonError("يرجى تحديد سند القبض وفواتير التوزيع", 400);
@@ -144,7 +147,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             select: { balanceDue: true },
           });
           const balanceDue = openInvs.reduce((s, row) => s + Number(row.balanceDue || 0), 0);
-          await createWhatsAppDraftTx(prisma, {
+          const tenantSlug = getActiveTenantSlug();
+          const draft = await createWhatsAppDraftTx(prisma, {
+            tenantSlug,
+            idempotencyKey: `wa:receipt:${result.receipt.id}`,
             eventType: "PAYMENT_RECEIPT",
             clientAccountId: portalAcc?.id ?? null,
             customerId: result.receipt.customerId,
@@ -157,6 +163,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
               currency: result.receipt.currency || "YER",
             },
           });
+          if (draft?.status === "QUEUED") {
+            await triggerAutoWhatsAppAfterCommit(tenantSlug, draft);
+          }
         }
       } catch {
         // Non-fatal: accounting receipt already posted

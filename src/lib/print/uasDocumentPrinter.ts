@@ -14,6 +14,7 @@ import { isCapacitorNative, triggerNativePrint } from "@/lib/nativeBridge";
 import { resolveTenantCloudUrl } from "@/lib/serverConnection";
 import {
   DEFAULT_UAS_LOGO_URL,
+  isDefaultUasAssetUrl,
   resolveEffectiveBrandInfo,
   resolveEffectiveTagline,
 } from "@/lib/branding";
@@ -42,6 +43,12 @@ export interface CompanyLetterheadMeta {
   tenantUrl?: string;
   tenantSlug?: string | null;
   isCustomTenantBrand?: boolean;
+  whiteLabelEnabled?: boolean;
+  brandShortMark?: string;
+  primaryColor?: string;
+  accentColor?: string;
+  documentFooterNoteAr?: string;
+  documentFooterNoteEn?: string;
 }
 
 export interface PrintKeyValue {
@@ -195,37 +202,49 @@ export function resolveLetterheadFromProfile(
   profile?: UasEnterpriseProfile | null
 ): CompanyLetterheadMeta {
   const brand = resolveEffectiveBrandInfo(profile, profile?.tenantSlug);
+  const whiteLabelEnabled = brand.whiteLabelEnabled;
   const rawAr = stripDefaultSuffix(profile?.legalNameAr);
   const rawEn = stripDefaultSuffix(profile?.legalNameEn);
 
-  const companyNameAr =
-    rawAr && rawAr !== "اسم المنشأة" ? rawAr : "النظام المحاسبي الموحد";
-  const companyNameEn =
-    rawEn && rawEn !== "Enterprise Name" ? rawEn : "Unified Accounting System";
+  const companyNameAr = whiteLabelEnabled
+    ? brand.brandDisplayNameAr || (rawAr && !isGenericUasName(rawAr, undefined) ? rawAr : "بوابة الأعمال")
+    : rawAr && rawAr !== "اسم المنشأة"
+    ? rawAr
+    : "النظام المحاسبي الموحد";
+  const companyNameEn = whiteLabelEnabled
+    ? brand.brandDisplayNameEn || (rawEn && !isGenericUasName(undefined, rawEn) ? rawEn : "Enterprise Portal")
+    : rawEn && rawEn !== "Enterprise Name"
+    ? rawEn
+    : "Unified Accounting System";
 
   const hasSlug = Boolean(profile?.tenantSlug && profile.tenantSlug !== "default");
   const isCustomTenantBrand = Boolean(
-    brand.hasCustomBrand ||
+    whiteLabelEnabled ||
+      brand.hasCustomBrand ||
       hasSlug ||
       (profile?.isConfigured && !isGenericUasName(companyNameAr, companyNameEn))
   );
 
   const taglineAr =
-    (profile?.taglineAr || "").trim() || resolveEffectiveTagline(profile, "ar");
+    (profile?.taglineAr || "").trim() ||
+    (whiteLabelEnabled ? "" : resolveEffectiveTagline(profile, "ar"));
   const taglineEn =
-    (profile?.taglineEn || "").trim() || resolveEffectiveTagline(profile, "en");
+    (profile?.taglineEn || "").trim() ||
+    (whiteLabelEnabled ? "" : resolveEffectiveTagline(profile, "en"));
 
   return {
     companyNameAr,
     companyNameEn,
-    logoUrl: brand.effectiveLogoUrl || DEFAULT_UAS_LOGO_URL,
+    logoUrl: whiteLabelEnabled
+      ? brand.effectiveLogoLightUrl
+      : brand.effectiveLogoUrl || DEFAULT_UAS_LOGO_URL,
     crNumber: profile?.commercialReg?.trim() || undefined,
     taxNumber: profile?.taxNumber?.trim() || undefined,
     phone: profile?.contactPhone?.trim() || profile?.phone?.trim() || undefined,
     address: profile?.contactAddress?.trim() || profile?.address?.trim() || undefined,
-    taglineAr,
-    taglineEn,
-    slogan: taglineAr,
+    taglineAr: taglineAr || undefined,
+    taglineEn: taglineEn || undefined,
+    slogan: taglineAr || undefined,
     tenantUrl: hasSlug
       ? resolveTenantCloudUrl(
           profile!.tenantSlug,
@@ -234,6 +253,12 @@ export function resolveLetterheadFromProfile(
       : undefined,
     tenantSlug: hasSlug ? profile!.tenantSlug : "default",
     isCustomTenantBrand,
+    whiteLabelEnabled,
+    brandShortMark: brand.brandShortMark,
+    primaryColor: brand.primaryColor,
+    accentColor: brand.accentColor,
+    documentFooterNoteAr: profile?.documentFooterNoteAr?.trim() || undefined,
+    documentFooterNoteEn: profile?.documentFooterNoteEn?.trim() || undefined,
   };
 }
 
@@ -284,19 +309,50 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
   const defaultResolved = !spec.letterhead
     ? resolveLetterheadFromProfile(activePrintProfile)
     : null;
+  const whiteLabelEnabled = Boolean(
+    spec.letterhead?.whiteLabelEnabled ??
+      defaultResolved?.whiteLabelEnabled ??
+      activePrintProfile?.whiteLabelEnabled
+  );
+  const brandShortMark =
+    spec.letterhead?.brandShortMark ?? defaultResolved?.brandShortMark;
   const rawCompanyAr = stripDefaultSuffix(
-    spec.letterhead?.companyNameAr || defaultResolved?.companyNameAr || "النظام المحاسبي الموحد"
+    spec.letterhead?.companyNameAr ||
+      defaultResolved?.companyNameAr ||
+      (whiteLabelEnabled ? brandShortMark || "بوابة الأعمال" : "النظام المحاسبي الموحد")
   );
   const rawCompanyEn = stripDefaultSuffix(
-    spec.letterhead?.companyNameEn ?? defaultResolved?.companyNameEn ?? "Unified Accounting System"
+    spec.letterhead?.companyNameEn ??
+      defaultResolved?.companyNameEn ??
+      (whiteLabelEnabled ? brandShortMark || "Enterprise Portal" : "Unified Accounting System")
   );
+  const resolvedPrimaryColor = /^#[0-9a-fA-F]{6}$/.test(
+    String(spec.letterhead?.primaryColor ?? defaultResolved?.primaryColor ?? "").trim()
+  )
+    ? String(spec.letterhead?.primaryColor ?? defaultResolved?.primaryColor).trim()
+    : "#0F172A";
+  const resolvedAccentColor = /^#[0-9a-fA-F]{6}$/.test(
+    String(spec.letterhead?.accentColor ?? defaultResolved?.accentColor ?? "").trim()
+  )
+    ? String(spec.letterhead?.accentColor ?? defaultResolved?.accentColor).trim()
+    : whiteLabelEnabled
+    ? resolvedPrimaryColor
+    : "#059669";
+
+  const candidateLogoUrl =
+    spec.letterhead !== undefined
+      ? spec.letterhead.logoUrl ?? null
+      : defaultResolved?.logoUrl || (whiteLabelEnabled ? null : DEFAULT_UAS_LOGO_URL);
+  const safeLogoUrl =
+    whiteLabelEnabled && isDefaultUasAssetUrl(candidateLogoUrl)
+      ? null
+      : candidateLogoUrl;
+
   const lh: CompanyLetterheadMeta = {
-    companyNameAr: rawCompanyAr || "النظام المحاسبي الموحد",
+    companyNameAr:
+      rawCompanyAr || (whiteLabelEnabled ? brandShortMark || "بوابة الأعمال" : "النظام المحاسبي الموحد"),
     companyNameEn: rawCompanyEn || undefined,
-    logoUrl:
-      spec.letterhead !== undefined
-        ? spec.letterhead.logoUrl ?? null
-        : defaultResolved?.logoUrl || DEFAULT_UAS_LOGO_URL,
+    logoUrl: safeLogoUrl,
     branchName: spec.letterhead?.branchName ?? defaultResolved?.branchName,
     crNumber: spec.letterhead?.crNumber ?? defaultResolved?.crNumber,
     taxNumber: spec.letterhead?.taxNumber ?? defaultResolved?.taxNumber,
@@ -308,7 +364,17 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
     tenantUrl: spec.letterhead?.tenantUrl ?? defaultResolved?.tenantUrl,
     tenantSlug: spec.letterhead?.tenantSlug ?? defaultResolved?.tenantSlug ?? activePrintProfile?.tenantSlug,
     isCustomTenantBrand:
-      spec.letterhead?.isCustomTenantBrand ?? defaultResolved?.isCustomTenantBrand ?? false,
+      spec.letterhead?.isCustomTenantBrand ??
+      defaultResolved?.isCustomTenantBrand ??
+      whiteLabelEnabled,
+    whiteLabelEnabled,
+    brandShortMark,
+    primaryColor: resolvedPrimaryColor,
+    accentColor: resolvedAccentColor,
+    documentFooterNoteAr:
+      spec.letterhead?.documentFooterNoteAr ?? defaultResolved?.documentFooterNoteAr,
+    documentFooterNoteEn:
+      spec.letterhead?.documentFooterNoteEn ?? defaultResolved?.documentFooterNoteEn,
   };
 
   const issueDate = spec.issueDate || new Date().toISOString().slice(0, 16).replace("T", " ");
@@ -320,15 +386,21 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
     fallbackPrintedBy: spec.printedBy,
     tenantSlug: lh.tenantSlug,
     tenantName: lh.companyNameAr,
+    whiteLabelEnabled: lh.whiteLabelEnabled,
+    brandShortMark: lh.brandShortMark,
+    documentFooterNoteAr: lh.documentFooterNoteAr,
+    documentFooterNoteEn: lh.documentFooterNoteEn,
   });
   const printedAt = sig.exportedAtDisplay;
   const printedBy = spec.printedBy || `${sig.displayName} (${sig.username})`;
 
   const logoHtml = lh.logoUrl
     ? `<img src="${escapeHtml(lh.logoUrl)}" alt="${escapeHtml(lh.companyNameAr)}" class="uas-logo-img" />`
-    : isGenericUasName(lh.companyNameAr, lh.companyNameEn)
+    : !lh.whiteLabelEnabled && isGenericUasName(lh.companyNameAr, lh.companyNameEn)
     ? `<img src="${DEFAULT_UAS_LOGO_URL}" alt="UAS" class="uas-logo-img" />`
-    : `<div class="uas-logo-monogram">${escapeHtml(buildMonogram(lh.companyNameAr, lh.companyNameEn))}</div>`;
+    : `<div class="uas-logo-monogram">${escapeHtml(
+        (lh.brandShortMark || "").trim() || buildMonogram(lh.companyNameAr, lh.companyNameEn)
+      )}</div>`;
 
   const taglineDisplay = (lh.taglineAr || lh.slogan || "").trim();
   const companyDetailsParts: string[] = [];
@@ -482,7 +554,7 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
       justify-content: space-between;
       align-items: center;
       gap: 14px;
-      border-bottom: 2.5px solid #0F172A;
+      border-bottom: 2.5px solid ${resolvedPrimaryColor};
       padding-bottom: 10px;
       margin-bottom: 12px;
     }
@@ -493,7 +565,8 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
     }
     .uas-logo-monogram {
       width: 54px; height: 54px; border-radius: 10px;
-      background: #0F172A; color: #FFFFFF;
+      background: linear-gradient(135deg, ${resolvedPrimaryColor}, ${resolvedAccentColor});
+      color: #FFFFFF;
       display: flex; align-items: center; justify-content: center;
       font-size: 20px; font-weight: 900; letter-spacing: 1px;
     }
@@ -620,8 +693,21 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
     .uas-footer {
       margin-top: 18px;
       padding-top: 10px;
-      border-top: 1.5px solid #0F172A;
+      border-top: 1.5px solid ${resolvedPrimaryColor};
       page-break-inside: avoid;
+    }
+    .uas-doc-footer-note {
+      font-size: 9.5px;
+      color: #334155;
+      background: #F8FAFC;
+      border: 1px solid #E2E8F0;
+      border-right: 3px solid ${resolvedAccentColor};
+      border-radius: 6px;
+      padding: 6px 10px;
+      margin-bottom: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
     }
     .uas-signatures {
       display: grid;
@@ -683,7 +769,7 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
       font-size: 9.5px;
     }
     .uas-powered-dot {
-      width: 7px; height: 7px; border-radius: 999px; background: #059669; display: inline-block;
+      width: 7px; height: 7px; border-radius: 999px; background: ${resolvedAccentColor}; display: inline-block;
     }
   </style>
 </head>
@@ -737,13 +823,22 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
           <span>تاريخ التصدير: ${isolateBdi(sig.exportedAtDisplay)}</span>
         </div>
 
+        ${
+          lh.documentFooterNoteAr || lh.documentFooterNoteEn
+            ? `<div class="uas-doc-footer-note" data-testid="document-footer-note">
+                ${lh.documentFooterNoteAr ? `<div>${escapeHtml(lh.documentFooterNoteAr)}</div>` : ""}
+                ${lh.documentFooterNoteEn ? `<div dir="ltr">${escapeHtml(lh.documentFooterNoteEn)}</div>` : ""}
+              </div>`
+            : ""
+        }
+
         <div class="uas-audit-strip">
           <span>طُبع بواسطة: <strong>${escapeHtml(printedBy)}</strong> • ${escapeHtml(sig.titleAr)} • ${isolateBdi(printedAt)}</span>
           <span class="uas-page-num">صفحة ${isolateBdi("1")} من ${isolateBdi("1")}</span>
           <span class="uas-powered-badge">
             <span class="uas-powered-dot"></span>
             ${
-              lh.isCustomTenantBrand
+              lh.whiteLabelEnabled || lh.isCustomTenantBrand
                 ? `<span>${escapeHtml(lh.companyNameAr)}${
                     lh.tenantUrl
                       ? ` • ${isolateBdi(lh.tenantUrl)}`
@@ -766,10 +861,21 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
  * Builds a clean, filesystem-safe, tenant- and date-stamped PDF / print job filename.
  */
 export function buildUasPrintJobTitle(spec: UasPrintDocumentSpec): string {
-  const slugPart = String(spec.letterhead?.tenantSlug || "uas")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-") || "uas";
+  const wl = Boolean(spec.letterhead?.whiteLabelEnabled ?? activePrintProfile?.whiteLabelEnabled);
+  const rawSlug = String(spec.letterhead?.tenantSlug || "").trim();
+  const shortMark = String(
+    spec.letterhead?.brandShortMark || activePrintProfile?.brandShortMark || ""
+  ).trim();
+  const fallbackSlug = wl ? shortMark || "doc" : "uas";
+  const chosenPrefix =
+    wl && (!rawSlug || rawSlug === "default")
+      ? shortMark || rawSlug || "doc"
+      : rawSlug || fallbackSlug;
+  const slugPart =
+    chosenPrefix
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || fallbackSlug;
   const datePart = /^\d{4}-\d{2}-\d{2}/.test(spec.documentDate || "")
     ? String(spec.documentDate).slice(0, 10)
     : new Date().toISOString().slice(0, 10);

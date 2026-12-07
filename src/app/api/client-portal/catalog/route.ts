@@ -30,7 +30,8 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const auth = await resolveAuthenticatedClient(req);
     if (auth.ok) {
       const access = await resolveClientSectorAccess(auth.account);
-      const wanted = (new URL(req.url).searchParams.get("sectorType") || "").trim().toUpperCase();
+      const sp = new URL(req.url).searchParams;
+      const wanted = (sp.get("sectorType") || sp.get("sector") || "").trim().toUpperCase();
       if (wanted && !isSectorAllowed(access.sectorMode, wanted)) {
         return jsonError("⛔ هذا القطاع غير متاح لحسابك", 403);
       }

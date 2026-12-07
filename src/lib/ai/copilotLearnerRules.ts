@@ -258,7 +258,7 @@ export function extractDeterministicMemories(
   }
 
   // 3. Yemeni / local domain aliases & terminology definitions
-  // e.g. "لما أقول القات الفاخر أقصد الدرجة الأولى من الروضة" or "العلاقية عندنا 10 ربطات"
+  // e.g. "لما أقول الصنف المميز أقصد صنف التوريد الرئيسي" or "الكرتون عندنا 12 حبة"
   const aliasAr = rawPrompt.match(
     /(?:لما\s+(?:أقول|اقول|نقول)|المقصود\s+بـ?|كلمة\s+["«]?[^"»]+["»]?\s+(?:تعني|تقصد|يعني))\s*(.+)$/i
   );
@@ -298,7 +298,7 @@ export function extractDeterministicMemories(
   // 4. Client / supplier / project / operational durable facts
   // e.g. "العميل هائل يتعامل بالآجل لمدة 30 يوم" / "مصاريف التوصيل لصنعاء تسجل تحت مصروفات النقل"
   const clientTermsAr = rawPrompt.match(
-    /((?:العميل|المورد|المزرعة|مشروع|الشريك|السائق)\s+[^\n.!؟]{3,40}\s+(?:يتعامل|دائماً|حد\s+ائتمانه|بالآجل|نقداً|رقمه|بفرع|نسبته|عمولته)[^\n.!؟]{3,70})/i
+    /((?:العميل|المورد|الفرع|المستودع|مشروع|الشريك|السائق)\s+[^\n.!؟]{3,40}\s+(?:يتعامل|دائماً|حد\s+ائتمانه|بالآجل|نقداً|رقمه|بفرع|نسبته|عمولته)[^\n.!؟]{3,70})/i
   );
   if (clientTermsAr?.[1]) {
     pushCandidate(clientTermsAr[1], {
@@ -348,7 +348,7 @@ export function extractDeterministicMemories(
       });
     } else {
       const yemeniIdiomMatch = rawPrompt.match(
-        /\b(العلاقي|العلاقية|القطفة|البزغة|الحواصل|الجعالة|المخارج|الغل[ةه]|زبط\s+لي|شيك\s+على\s+(?:الصندوق|الخزينة|الباقي)|الباقي\s+عند\s+العملاء)\b/i
+        /\b(الكرتون|الدرزن|الصنف|المديونية|العهدة|الحوالة|الجرد|الحواصل|زبط\s+لي|شيك\s+على\s+(?:الصندوق|الخزينة|الباقي)|الباقي\s+عند\s+العملاء)\b/i
       );
       if (yemeniIdiomMatch?.[1]) {
         const idiom = yemeniIdiomMatch[1].trim();

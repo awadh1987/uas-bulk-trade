@@ -10,7 +10,14 @@ import {
   decodeDataUrlAsset,
   deleteTenantBrandAssetFile,
   saveTenantBrandAssetFile,
+  type TenantBrandAssetKind,
 } from "@/lib/brandingAssets";
+import {
+  validateBrandShortMark,
+  validateHexColor,
+  validateSafeBrandAssetUrl,
+  validateSurfaceThemeDefault,
+} from "@/lib/branding";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +34,7 @@ export const GET = withTenantRoute(async function GET() {
 function persistInlineDataUrlIfNeeded(
   rawUrl: string | null | undefined,
   tenantKey: string,
-  kind: "logo" | "favicon"
+  kind: TenantBrandAssetKind
 ): string | null | undefined {
   if (rawUrl === undefined) return undefined;
   if (rawUrl === null) return null;
@@ -102,6 +109,24 @@ async function handleUpdateBranding(req: NextRequest) {
             uasLogoCustomUrl: "/uas-logo.png",
             taglineAr: "",
             taglineEn: "",
+            whiteLabelEnabled: false,
+            brandDisplayNameAr: null,
+            brandDisplayNameEn: null,
+            brandShortMark: null,
+            primaryColor: null,
+            accentColor: null,
+            surfaceThemeDefault: null,
+            logoLightUrl: null,
+            logoDarkUrl: null,
+            loginBannerUrl: null,
+            loginHeadlineAr: null,
+            loginHeadlineEn: null,
+            loginSubtitleAr: null,
+            loginSubtitleEn: null,
+            footerCopyrightAr: null,
+            footerCopyrightEn: null,
+            documentFooterNoteAr: null,
+            documentFooterNoteEn: null,
           },
           create: {
             id: "default",
@@ -118,6 +143,7 @@ async function handleUpdateBranding(req: NextRequest) {
             uasLogoCustomUrl: "/uas-logo.png",
             taglineAr: "",
             taglineEn: "",
+            whiteLabelEnabled: false,
           },
         });
         await appendAuditLogTx(tx, {
@@ -135,16 +161,62 @@ async function handleUpdateBranding(req: NextRequest) {
     const rawLogoUrl = nullableStrOpt("logoUrl");
     const rawEntLogoUrl = nullableStrOpt("enterpriseLogoCustomUrl");
     const rawFaviconUrl = nullableStrOpt("faviconUrl");
+    const rawLogoLightUrl = nullableStrOpt("logoLightUrl");
+    const rawLogoDarkUrl = nullableStrOpt("logoDarkUrl");
+    const rawLoginBannerUrl = nullableStrOpt("loginBannerUrl");
+
+    for (const candidate of [
+      rawLogoUrl,
+      rawEntLogoUrl,
+      rawFaviconUrl,
+      rawLogoLightUrl,
+      rawLogoDarkUrl,
+      rawLoginBannerUrl,
+    ]) {
+      if (candidate !== undefined) {
+        const chk = validateSafeBrandAssetUrl(candidate);
+        if (!chk.ok) {
+          return NextResponse.json({ error: chk.error, code: "INVALID_ASSET_URL" }, { status: 400 });
+        }
+      }
+    }
+
+    for (const colorVal of [body.brandColor, body.primaryColor, body.accentColor]) {
+      if (colorVal !== undefined) {
+        const chk = validateHexColor(colorVal);
+        if (!chk.ok) {
+          return NextResponse.json({ error: chk.error, code: "INVALID_HEX_COLOR" }, { status: 400 });
+        }
+      }
+    }
+
+    if (body.surfaceThemeDefault !== undefined) {
+      const chk = validateSurfaceThemeDefault(body.surfaceThemeDefault);
+      if (!chk.ok) {
+        return NextResponse.json({ error: chk.error, code: "INVALID_SURFACE_THEME" }, { status: 400 });
+      }
+    }
+
+    if (body.brandShortMark !== undefined) {
+      const chk = validateBrandShortMark(body.brandShortMark);
+      if (!chk.ok) {
+        return NextResponse.json({ error: chk.error, code: "INVALID_BRAND_SHORT_MARK" }, { status: 400 });
+      }
+    }
 
     const resolvedEntLogoUrl = persistInlineDataUrlIfNeeded(rawEntLogoUrl, tenantKey, "logo");
     const resolvedLogoUrl =
       persistInlineDataUrlIfNeeded(rawLogoUrl, tenantKey, "logo") ??
       (resolvedEntLogoUrl !== undefined && resolvedEntLogoUrl ? resolvedEntLogoUrl : undefined);
     const resolvedFaviconUrl = persistInlineDataUrlIfNeeded(rawFaviconUrl, tenantKey, "favicon");
+    const resolvedLogoLightUrl = persistInlineDataUrlIfNeeded(rawLogoLightUrl, tenantKey, "logo-light");
+    const resolvedLogoDarkUrl = persistInlineDataUrlIfNeeded(rawLogoDarkUrl, tenantKey, "logo-dark");
+    const resolvedLoginBannerUrl = persistInlineDataUrlIfNeeded(rawLoginBannerUrl, tenantKey, "login-banner");
 
-    if (rawFaviconUrl === null) {
-      deleteTenantBrandAssetFile(tenantKey, "favicon");
-    }
+    if (rawFaviconUrl === null) deleteTenantBrandAssetFile(tenantKey, "favicon");
+    if (rawLogoLightUrl === null) deleteTenantBrandAssetFile(tenantKey, "logo-light");
+    if (rawLogoDarkUrl === null) deleteTenantBrandAssetFile(tenantKey, "logo-dark");
+    if (rawLoginBannerUrl === null) deleteTenantBrandAssetFile(tenantKey, "login-banner");
     if (rawEntLogoUrl === null && (rawLogoUrl === null || rawLogoUrl === "/uas-logo.png")) {
       deleteTenantBrandAssetFile(tenantKey, "logo");
     }
@@ -208,6 +280,54 @@ async function handleUpdateBranding(req: NextRequest) {
         ? { welcomeNoticeEn: strOpt("welcomeNoticeEn") }
         : {}),
       ...(strOpt("supportEmail") !== undefined ? { supportEmail: strOpt("supportEmail") } : {}),
+      ...(boolOpt("whiteLabelEnabled") !== undefined
+        ? { whiteLabelEnabled: boolOpt("whiteLabelEnabled") }
+        : {}),
+      ...(nullableStrOpt("brandDisplayNameAr") !== undefined
+        ? { brandDisplayNameAr: nullableStrOpt("brandDisplayNameAr") }
+        : {}),
+      ...(nullableStrOpt("brandDisplayNameEn") !== undefined
+        ? { brandDisplayNameEn: nullableStrOpt("brandDisplayNameEn") }
+        : {}),
+      ...(nullableStrOpt("brandShortMark") !== undefined
+        ? { brandShortMark: nullableStrOpt("brandShortMark") }
+        : {}),
+      ...(nullableStrOpt("primaryColor") !== undefined
+        ? { primaryColor: nullableStrOpt("primaryColor")?.toLowerCase() ?? null }
+        : {}),
+      ...(nullableStrOpt("accentColor") !== undefined
+        ? { accentColor: nullableStrOpt("accentColor")?.toLowerCase() ?? null }
+        : {}),
+      ...(nullableStrOpt("surfaceThemeDefault") !== undefined
+        ? { surfaceThemeDefault: nullableStrOpt("surfaceThemeDefault")?.toLowerCase() ?? null }
+        : {}),
+      ...(resolvedLogoLightUrl !== undefined ? { logoLightUrl: resolvedLogoLightUrl } : {}),
+      ...(resolvedLogoDarkUrl !== undefined ? { logoDarkUrl: resolvedLogoDarkUrl } : {}),
+      ...(resolvedLoginBannerUrl !== undefined ? { loginBannerUrl: resolvedLoginBannerUrl } : {}),
+      ...(nullableStrOpt("loginHeadlineAr") !== undefined
+        ? { loginHeadlineAr: nullableStrOpt("loginHeadlineAr") }
+        : {}),
+      ...(nullableStrOpt("loginHeadlineEn") !== undefined
+        ? { loginHeadlineEn: nullableStrOpt("loginHeadlineEn") }
+        : {}),
+      ...(nullableStrOpt("loginSubtitleAr") !== undefined
+        ? { loginSubtitleAr: nullableStrOpt("loginSubtitleAr") }
+        : {}),
+      ...(nullableStrOpt("loginSubtitleEn") !== undefined
+        ? { loginSubtitleEn: nullableStrOpt("loginSubtitleEn") }
+        : {}),
+      ...(nullableStrOpt("footerCopyrightAr") !== undefined
+        ? { footerCopyrightAr: nullableStrOpt("footerCopyrightAr") }
+        : {}),
+      ...(nullableStrOpt("footerCopyrightEn") !== undefined
+        ? { footerCopyrightEn: nullableStrOpt("footerCopyrightEn") }
+        : {}),
+      ...(nullableStrOpt("documentFooterNoteAr") !== undefined
+        ? { documentFooterNoteAr: nullableStrOpt("documentFooterNoteAr") }
+        : {}),
+      ...(nullableStrOpt("documentFooterNoteEn") !== undefined
+        ? { documentFooterNoteEn: nullableStrOpt("documentFooterNoteEn") }
+        : {}),
     };
 
     const updated = await prisma.$transaction(async (tx) => {

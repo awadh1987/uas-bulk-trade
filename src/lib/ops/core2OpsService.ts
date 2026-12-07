@@ -58,6 +58,10 @@ import {
 } from "@/lib/multiUnitInventoryEngine";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { emitNotification } from "@/lib/notifications/notificationService";
+import {
+  createWhatsAppDraftTx,
+  triggerAutoWhatsAppAfterCommit,
+} from "@/lib/whatsapp/outboxService";
 import { evaluateAndRouteApprovalTx } from "@/lib/approvalEngine";
 import { computeDocumentTaxTx } from "@/lib/accounting/taxEngine";
 import { dAdd, dDiv, dMul, dSub, round2Decimal, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
@@ -2221,7 +2225,7 @@ export async function createDispatchTrip(
 }
 
 export async function startTripTransit(actor: Core2Actor, tripId: string) {
-  return prisma.$transaction(async (tx) => {
+  const { result, queuedDraftIds } = await prisma.$transaction(async (tx) => {
     const trip = await tx.commercialDispatchTrip.findFirst({
       where: { id: tripId, tenantSlug: actor.tenantSlug },
     });
@@ -2240,14 +2244,38 @@ export async function startTripTransit(actor: Core2Actor, tripId: string) {
       data: { status: "dispatched" },
     });
 
+    const queuedIds: string[] = [];
     for (const o of outbounds) {
-      await advanceClientOrderLifecycleTx(tx, {
+      const updatedReq = await advanceClientOrderLifecycleTx(tx, {
         tenantSlug: actor.tenantSlug,
         requestId: o.requestId,
         to: "dispatched",
         actorName: actor.userDisplay,
         note: `غادرت الشحنة ضمن رحلة ${trip.tripNumber} (السائق: ${trip.driverName})`,
       });
+      const clientAcc = await tx.clientPortalAccount.findFirst({
+        where: { id: updatedReq.clientAccountId, tenantSlug: actor.tenantSlug },
+        select: { id: true, fullName: true, tradeName: true, phone: true, customerId: true },
+      });
+      if (clientAcc?.phone) {
+        const waDraft = await createWhatsAppDraftTx(tx, {
+          tenantSlug: actor.tenantSlug,
+          idempotencyKey: `wa:dispatch:${trip.id}:${o.requestId}`,
+          eventType: "DISPATCH_OUT_FOR_DELIVERY",
+          clientAccountId: clientAcc.id,
+          customerId: clientAcc.customerId,
+          requestId: o.requestId,
+          recipientName: clientAcc.tradeName || clientAcc.fullName,
+          recipientPhone: clientAcc.phone,
+          variables: {
+            requestNumber: updatedReq.requestNumber,
+            tripNumber: trip.tripNumber,
+            driverName: trip.driverName,
+            vehicleInfo: trip.vehicleInfo,
+          },
+        }).catch(() => null);
+        if (waDraft?.status === "QUEUED") queuedIds.push(waDraft.id);
+      }
     }
 
     const updated = await tx.commercialDispatchTrip.update({
@@ -2260,8 +2288,31 @@ export async function startTripTransit(actor: Core2Actor, tripId: string) {
       data: { tripStatus: "IN_TRANSIT", dispatchedAt: new Date() },
     });
 
-    return { trip: serializeDispatchTrip(updated) };
+    await emitNotification(
+      {
+        eventType: "DISPATCH_UPDATED",
+        channel: "operations",
+        severity: "INFO",
+        titleAr: `انطلاق رحلة توصيل (${trip.tripNumber})`,
+        titleEn: `Dispatch Trip Departed (${trip.tripNumber})`,
+        messageAr: `الرحلة ${trip.tripNumber} في الطريق حالياً — السائق: ${trip.driverName}`,
+        messageEn: `Dispatch trip ${trip.tripNumber} is now in transit (Driver: ${trip.driverName})`,
+        targetTab: "commercial",
+        targetEntityType: "CommercialDispatchTrip",
+        targetEntityId: trip.id,
+        actorUserId: actor.userId ?? null,
+        metadata: { tripNumber: trip.tripNumber, status: "in_transit" },
+      },
+      tx
+    );
+
+    return { result: { trip: serializeDispatchTrip(updated) }, queuedDraftIds: queuedIds };
   });
+
+  for (const draftId of queuedDraftIds) {
+    await triggerAutoWhatsAppAfterCommit(actor.tenantSlug, draftId);
+  }
+  return result;
 }
 
 export async function recordTripDeliveryAndPostAccounting(
@@ -2279,7 +2330,7 @@ export async function recordTripDeliveryAndPostAccounting(
     }>;
   }
 ) {
-  return prisma.$transaction(async (tx) => {
+  const { txResult, queuedWaIds } = await prisma.$transaction(async (tx) => {
     await ensure6GenerationCoaHierarchy(tx);
     const postDate = input.postingDate ? new Date(input.postingDate) : new Date();
     await assertCommercialPostingDateOpenTx(tx, postDate);
@@ -2300,9 +2351,11 @@ export async function recordTripDeliveryAndPostAccounting(
     const project = await ensureDefaultCommercialProjectTx(tx);
     const settingsRow = await tx.systemSettings.findUnique({ where: { id: "default" } });
     const controlAccounts = parseAccountingSettings(settingsRow).controlAccounts;
+    const profileRow = await tx.enterpriseProfile.findUnique({ where: { id: "default" } }).catch(() => null);
 
     let anyPartial = false;
     const stopResults: Array<Record<string, unknown>> = [];
+    const queuedIds: string[] = [];
 
     for (const out of outbounds) {
       const req = await tx.clientGoodsRequest.findFirst({
@@ -2526,6 +2579,34 @@ export async function recordTripDeliveryAndPostAccounting(
         data: { status: orderPartial ? "partial_return" : "delivered" },
       });
 
+      if (invoiceId && req.clientAccount.phone) {
+        const invDoc = await tx.salesInvoice.findUnique({
+          where: { id: invoiceId },
+          select: { invoiceNumber: true },
+        }).catch(() => null);
+        const paidNow = dSpec?.settlementMode === "CASH_TREASURY" && receiptId ? orderDeliveredTotal : 0;
+        const dueNow = Math.max(0, dSub(orderDeliveredTotal, paidNow, 2));
+        const waDraft = await createWhatsAppDraftTx(tx, {
+          tenantSlug: actor.tenantSlug,
+          idempotencyKey: `wa:invoice:${invoiceId}`,
+          eventType: "INVOICE_OR_RECEIPT_ISSUED",
+          clientAccountId: req.clientAccountId,
+          customerId: req.customerId || req.clientAccount.customerId || null,
+          requestId: req.id,
+          recipientName: req.clientAccount.tradeName || req.clientAccount.fullName,
+          recipientPhone: req.clientAccount.phone,
+          variables: {
+            companyName: profileRow?.legalNameAr || "المنشأة",
+            documentNumber: invDoc?.invoiceNumber || req.requestNumber,
+            totalAmount: orderDeliveredTotal.toLocaleString("en-US"),
+            paidAmount: paidNow.toLocaleString("en-US"),
+            balanceDue: dueNow.toLocaleString("en-US"),
+            currency: req.currency || "YER",
+          },
+        }).catch(() => null);
+        if (waDraft?.status === "QUEUED") queuedIds.push(waDraft.id);
+      }
+
       stopResults.push({
         outboundOrderId: out.id,
         requestId: req.id,
@@ -2557,6 +2638,28 @@ export async function recordTripDeliveryAndPostAccounting(
       },
     });
 
+    await emitNotification(
+      {
+        eventType: "DISPATCH_UPDATED",
+        channel: "operations",
+        severity: anyPartial ? "WARNING" : "SUCCESS",
+        titleAr: anyPartial
+          ? `تسليم جزئي للرحلة (${trip.tripNumber})`
+          : `اكتمل تسليم الرحلة (${trip.tripNumber})`,
+        titleEn: anyPartial
+          ? `Dispatch Partially Delivered (${trip.tripNumber})`
+          : `Dispatch Delivered (${trip.tripNumber})`,
+        messageAr: `رحلة ${trip.tripNumber}: تم إقفال التسليم والفوترة لـ ${stopResults.length} طلبات`,
+        messageEn: `Trip ${trip.tripNumber}: ${tripStatus} — stops settled: ${stopResults.length}`,
+        targetTab: "commercial",
+        targetEntityType: "CommercialDispatchTrip",
+        targetEntityId: trip.id,
+        actorUserId: actor.userId ?? null,
+        metadata: { tripNumber: trip.tripNumber, status: tripStatus, stopsCount: stopResults.length },
+      },
+      tx
+    );
+
     await appendAuditLogTx(tx, {
       ...actor,
       actionType: "إثبات تسليم رحلة وإقفال الفوترة والـ COGS",
@@ -2564,8 +2667,13 @@ export async function recordTripDeliveryAndPostAccounting(
       details: `رحلة ${trip.tripNumber}: ${tripStatus} — محطات: ${stopResults.length}`,
     });
 
-    return { trip: serializeDispatchTrip(updatedTrip), stops: stopResults };
+    return { txResult: { trip: serializeDispatchTrip(updatedTrip), stops: stopResults }, queuedWaIds: queuedIds };
   });
+
+  for (const draftId of queuedWaIds) {
+    await triggerAutoWhatsAppAfterCommit(actor.tenantSlug, draftId);
+  }
+  return txResult;
 }
 
 // ===========================================================================

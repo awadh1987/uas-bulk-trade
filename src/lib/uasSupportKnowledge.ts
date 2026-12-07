@@ -115,9 +115,9 @@ export const UAS_SUPPORT_CHAPTERS: SupportChapter[] = [
         summaryEn:
           "Granular role-based access control across SUPER_ADMIN, PROJECT_MANAGER, CHIEF_ACCOUNTANT, FIELD_ACCOUNTANT, PROCUREMENT_OFFICER, SALES_COLLECTOR, and EXTERNAL_AUDITOR.",
         contentAr:
-          "تعتمد منظومة UAS سبعة أدوار وظيفية محكمة:\n1. مدير النظام العام (SUPER_ADMIN): صلاحية كاملة، إدارة المستخدمين، الهوية المؤسسية CMS، وإلغاء ربط مقاعد أجهزة الترخيص.\n2. مدير المشاريع (PROJECT_MANAGER): إدارة المشاريع، المشاريع الفرعية، مواسم الحصاد/القطفات، واعتماد العمليات.\n3. رئيس الحسابات (CHIEF_ACCOUNTANT): إدارة شجرة الحسابات، ترحيل وعكس القيود اليومية، إقفال الفترات، والتقارير الختامية.\n4. المحاسب الميداني (FIELD_ACCOUNTANT): تسجيل المصروفات، أجور العمال، والعمليات اليومية للمشاريع المسندة إليه.\n5. مسؤول المشتريات (PROCUREMENT_OFFICER): إدارة الموردين، أوامر الشراء، استلام البضائع، وفواتير الموردين.\n6. محصل المبيعات (SALES_COLLECTOR): إدارة العملاء، فواتير المبيعات الفورية والآجلة، وسندات القبض والأقساط.\n7. المدقق المالي الخارجي (EXTERNAL_AUDITOR): صلاحية قراءة فقط (Read-Only) لمراجعة الدفاتر وسجل التدقيق غير القابل للتعديل دون أي صلاحية إضافة أو تعديل.",
+          "تعتمد منظومة UAS سبعة أدوار وظيفية محكمة:\n1. مدير النظام العام (SUPER_ADMIN): صلاحية كاملة، إدارة المستخدمين، الهوية المؤسسية CMS، وإلغاء ربط مقاعد أجهزة الترخيص.\n2. مدير المشاريع/الفروع (PROJECT_MANAGER): إدارة الفروع، مراكز التكلفة، الفترات المحاسبية، واعتماد العمليات.\n3. رئيس الحسابات (CHIEF_ACCOUNTANT): إدارة شجرة الحسابات، ترحيل وعكس القيود اليومية، إقفال الفترات، والتقارير الختامية.\n4. المحاسب الميداني (FIELD_ACCOUNTANT): تسجيل المصروفات، أجور الموظفين، والعمليات اليومية للفروع المسندة إليه.\n5. مسؤول المشتريات (PROCUREMENT_OFFICER): إدارة الموردين، أوامر الشراء، استلام البضائع، وفواتير الموردين.\n6. محصل المبيعات (SALES_COLLECTOR): إدارة العملاء، فواتير المبيعات الفورية والآجلة، وسندات القبض والأقساط.\n7. المدقق المالي الخارجي (EXTERNAL_AUDITOR): صلاحية قراءة فقط (Read-Only) لمراجعة الدفاتر وسجل التدقيق غير القابل للتعديل دون أي صلاحية إضافة أو تعديل.",
         contentEn:
-          "UAS enforces 7 enterprise RBAC roles:\n1. SUPER_ADMIN: Full system control, user & role administration, Enterprise CMS branding, and releasing device license seats.\n2. PROJECT_MANAGER: Manages projects, sub-projects, harvest cycles, and operational approvals.\n3. CHIEF_ACCOUNTANT: Manages the Chart of Accounts, posts/reverses journal entries, locks accounting periods, and audits financial statements.\n4. FIELD_ACCOUNTANT: Records operating expenses, worker wages, and daily transactions for assigned projects.\n5. PROCUREMENT_OFFICER: Manages vendors, purchase orders, goods receipts, and vendor bills.\n6. SALES_COLLECTOR: Manages customers, concurrent sales invoices, receipt vouchers, and installment collections.\n7. EXTERNAL_AUDITOR: Strict Read-Only access to inspect ledgers, reports, and the immutable SHA-256 audit log.",
+          "UAS enforces 7 enterprise RBAC roles:\n1. SUPER_ADMIN: Full system control, user & role administration, Enterprise CMS branding, and releasing device license seats.\n2. PROJECT_MANAGER: Manages branches, sub-cost centers, accounting periods, and operational approvals.\n3. CHIEF_ACCOUNTANT: Manages the Chart of Accounts, posts/reverses journal entries, locks accounting periods, and audits financial statements.\n4. FIELD_ACCOUNTANT: Records operating expenses, staff wages, and daily transactions for assigned branches/cost centers.\n5. PROCUREMENT_OFFICER: Manages vendors, purchase orders, goods receipts, and vendor bills.\n6. SALES_COLLECTOR: Manages customers, concurrent sales invoices, receipt vouchers, and installment collections.\n7. EXTERNAL_AUDITOR: Strict Read-Only access to inspect ledgers, reports, and the immutable SHA-256 audit log.",
         stepsAr: [
           "لتخصيص صلاحيات مستخدم معين، افتح (إدارة النظام) > (المستخدمون والصلاحيات).",
           "فعّل خيار (استخدام صلاحيات مخصصة Use Custom Permissions) لتحديد المجموعات المسموحة أو صلاحيات الإضافة/التعديل/الترحيل بدقة.",
@@ -790,12 +790,12 @@ export const UAS_SUPPORT_CHAPTERS: SupportChapter[] = [
   {
     chapterNumber: 5,
     id: "ch5-vouchers-treasury-projects",
-    titleAr: "5. سندات القبض والصرف، الخزينة ومراكز التكلفة والمشاريع",
+    titleAr: "5. سندات القبض والصرف، الخزينة ومراكز التكلفة والفروع",
     titleEn: "5. Receipts, Payment Vouchers, Treasury & Cost Centers",
     descriptionAr:
-      "إدارة الصناديق والبنوك والمحافظ، سندات القبض والصرف، التحويلات المالية، والمشاريع ومواسم الحصاد.",
+      "إدارة الصناديق والبنوك والمحافظ، سندات القبض والصرف، التحويلات المالية، ومراكز التكلفة والفترات المحاسبية.",
     descriptionEn:
-      "Managing cash vaults, bank accounts, e-wallets, receipt/payment vouchers, FX transfers, and project/harvest cost centers.",
+      "Managing cash vaults, bank accounts, e-wallets, receipt/payment vouchers, FX transfers, and commercial cost centers & accounting periods.",
     icon: "Wallet",
     targetTab: "treasury",
     sections: [
@@ -855,43 +855,41 @@ export const UAS_SUPPORT_CHAPTERS: SupportChapter[] = [
         id: "ch5-sec2-cost-centers-projects",
         chapterNumber: 5,
         chapterId: "ch5-vouchers-treasury-projects",
-        titleAr: "مراكز التكلفة، المشاريع، المشاريع الفرعية ومواسم الحصاد",
-        titleEn: "Cost Centers, Projects, Sub-Projects & Harvest Cycles",
+        titleAr: "مراكز التكلفة، الفروع، الأقسام والفترات المحاسبية",
+        titleEn: "Cost Centers, Branches & Accounting Periods",
         summaryAr:
-          "تتبع ربحية وتكاليف كل مشروع ومشروع فرعي وموسم حصاد (قطفة) بشكل مستقل مع إمكانية إقفال الفترة.",
+          "تتبع ربحية وتكاليف كل فرع وقسم وفترة محاسبية بشكل مستقل مع إمكانية إقفال الفترة.",
         summaryEn:
-          "Tracks acquisition costs, operating expenses, wages, and sales revenue per Project, Sub-Project, and Harvest Cycle with period locking.",
+          "Tracks purchasing costs, operating expenses, payroll, and sales revenue per Branch, Cost Center, and Accounting Period with period locking.",
         contentAr:
-          "تعمل المشاريع (Projects) والمشاريع الفرعية (Sub-Projects) ومواسم الحصاد/القطفات (Harvest Cycles) كمراكز تكلفة وربحية متعددة الأبعاد:\n• يمكن ربط أي قيد، فاتورة، مصروف، أو أجر عامل بمشروع محدد وموسم حصاد محدد.\n• يتيح فلتر المشاريع في الشريط العلوي تصفية لوحة القيادة والتقارير المالية فوراً حسب المشروع أو القطفة.\n• عند اكتمال موسم الحصاد، يمكن لرئيس الحسابات أو مدير النظام قفل القطفة محاسبياً (Period Lock) لمنع أي تعديل لاحق إلا عبر قيد تسوية رسمي.",
+          "تعمل الفروع ومراكز التكلفة والفترات المحاسبية كمحاور لقياس الربحية والتكاليف:\n• يمكن ربط أي قيد، فاتورة مبيعات أو مشتريات، مصروف، أو أجر موظف بفرع أو مركز تكلفة وفترة محاسبية محددة.\n• يتيح فلتر الفروع في الشريط العلوي تصفية لوحة القيادة والتقارير المالية فوراً حسب المركز أو الفترة.\n• عند إقفال الفترة المحاسبية، يمكن لرئيس الحسابات أو مدير النظام قفلها لمنع أي تعديل لاحق إلا عبر قيد تسوية رسمي.",
         contentEn:
-          "Projects, Sub-Projects, and Harvest Cycles act as multi-dimensional cost and profit centers:\n• Every invoice, expense, wage entry, and journal voucher can be tagged with a Project, Sub-Project, and Harvest Cycle.\n• Use the global top bar filters to slice the Dashboard and Financial Reports by project or harvest cycle.\n• Completed harvest cycles can be locked (Harvest Cycle Lock) to prevent retroactive edits unless posted via an audited Adjustment Entry.",
+          "Branches, Cost Centers, and Accounting Periods act as multi-dimensional profit and cost centers:\n• Every invoice, expense, wage entry, and journal voucher can be tagged with a Branch, Cost Center, and Accounting Period.\n• Use the global top bar filters to slice the Dashboard and Financial Reports by branch or period.\n• Closed accounting periods can be locked (Period Lock) to prevent retroactive edits unless posted via an audited Adjustment Entry.",
         stepsAr: [
-          "افتح تبويب (إدارة المشاريع Projects) لإنشاء مشروع جديد أو مشروع فرعي أو موسم حصاد.",
-          "عند تسجيل أي مصروف أو عملية بيع، اختر المشروع والقطفة لربط التكلفة والإيراد بمركز التكلفة الصحيح.",
+          "افتح تبويب (مراكز التكلفة والفروع) لإنشاء فرع أو مركز تكلفة أو فترة محاسبية جديدة.",
+          "عند تسجيل أي مصروف أو فاتورة، اختر المركز والفترة لربط التكلفة والإيراد بالمركز الصحيح.",
         ],
         stepsEn: [
-          "Open the Projects tab to create a Project, Sub-Project, or Harvest Cycle.",
-          "Select the target Project and Harvest Cycle when recording sales, procurement bills, expenses, or worker wages.",
+          "Open the Branches / Cost Centers tab to create a new Branch, Cost Center, or Accounting Period.",
+          "Select the target Branch and Accounting Period when recording sales, procurement bills, expenses, or wages.",
         ],
         keywordsAr: [
           "مركز تكلفة",
           "مراكز التكلفة",
+          "فرع",
+          "فروع",
+          "فترة محاسبية",
+          "إغلاق الفترة",
           "مشروع",
           "مشاريع",
-          "مشروع فرعي",
-          "قطفة",
-          "موسم حصاد",
-          "إغلاق القطفة",
-          "استحواذ",
         ],
         keywordsEn: [
           "cost center",
+          "branch",
+          "branches",
           "project",
           "projects",
-          "sub-project",
-          "harvest",
-          "harvest cycle",
-          "acquisition",
+          "accounting period",
           "period lock",
         ],
         targetTab: "projects",
@@ -926,18 +924,18 @@ export const UAS_SUPPORT_CHAPTERS: SupportChapter[] = [
         summaryEn:
           "Purchase bills and sales invoices atomically update inventory lots, customer/vendor balances, treasury accounts, and the General Ledger.",
         contentAr:
-          "تتكامل دورة الفوترة والمخزون في عملية ذرية واحدة (Atomic Transaction):\n• دورة المشتريات (Procurement): تسجيل الموردين -> أوامر الشراء (PO) -> استلام البضائع وزيادة المخزون -> فاتورة المورد وسند الصرف.\n• دورة المبيعات (Sales): تسجيل العملاء -> إصدار فاتورة مبيعات (نقدية، آجلة، أو جزئية) مع دعم البيع المتزامن لعدة محصلين -> خصم الكمية من المخزون وترحيل قيد الإيراد والذمم المدينة آلياً.\n• إدارة المخزون (Inventory): متابعة الأصناف، الدفعات (Inventory Lots & Harvest Batches)، الكميات المتوفرة، وتنبيهات إعادة الطلب.",
+          "تتكامل دورة الفوترة والمخزون في عملية ذرية واحدة (Atomic Transaction):\n• دورة المشتريات (Procurement): تسجيل الموردين -> أوامر الشراء (PO) -> استلام البضائع وزيادة المخزون -> فاتورة المورد وسند الصرف.\n• دورة المبيعات (Sales): تسجيل العملاء -> إصدار فاتورة مبيعات (نقدية، آجلة، أو جزئية) مع دعم البيع المتزامن لعدة محصلين -> خصم الكمية من المخزون وترحيل قيد الإيراد والذمم المدينة آلياً.\n• إدارة المخزون (Inventory): متابعة الأصناف (SKUs)، المستودعات، الوحدات (كرتون/درزن/كيلو/حبة)، الكميات المتوفرة، وتنبيهات إعادة الطلب.",
         contentEn:
-          "Invoicing and inventory operate atomically:\n• Procurement Cycle: Vendors -> Purchase Orders -> Goods Receipts (increments stock) -> Vendor Bills & Payment Vouchers.\n• Sales Cycle: Customers -> Concurrent multi-officer Sales Invoices (Cash, Credit, or Partial payment) -> decrements stock and posts Revenue + Accounts Receivable/Treasury journal lines.\n• Inventory Control: Tracks Inventory Lots and Harvest Batches with real-time available quantities and valuation.",
+          "Invoicing and inventory operate atomically:\n• Procurement Cycle: Vendors -> Purchase Orders -> Goods Receipts (increments stock) -> Vendor Bills & Payment Vouchers.\n• Sales Cycle: Customers -> Concurrent multi-officer Sales Invoices (Cash, Credit, or Partial payment) -> decrements stock and posts Revenue + Accounts Receivable/Treasury journal lines.\n• Inventory Control: Tracks SKUs, warehouses, packaging units, available quantities, and reorder valuation.",
         stepsAr: [
           "لإصدار فاتورة مبيعات: افتح تبويب (المبيعات Sales)، اختر العميل والصنف والكمية وطريقة الدفع (نقدي/آجل) ثم احفظ الفاتورة.",
           "لتسجيل فاتورة مشتريات: افتح تبويب (المشتريات Procurement)، اختر المورد والأصناف المستلمة وطريقة السداد.",
-          "لفحص رصيد المخزون: افتح تبويب (المخزون Inventory) لمراجعة الكميات المتبقية وتكلفة كل صنف.",
+          "لفحص رصيد المخزون: افتح تبويب (المخزون Inventory) لمراجعة الكميات المتبقية وتكلفة كل صنف في المستودع.",
         ],
         stepsEn: [
-          "To create a Sales Invoice: open the Sales tab, select the customer, item/batch, quantity, unit price, and payment method.",
+          "To create a Sales Invoice: open the Sales tab, select the customer, item, quantity, unit price, and payment method.",
           "To record a Purchase Bill: open the Procurement tab, select the vendor, items, and payment terms.",
-          "To inspect stock levels: open the Inventory tab to view available quantities across lots and harvest batches.",
+          "To inspect stock levels: open the Inventory tab to view available quantities across SKUs and warehouses.",
         ],
         keywordsAr: [
           "فاتورة",

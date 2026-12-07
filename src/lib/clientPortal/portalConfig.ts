@@ -110,6 +110,9 @@ export const DEFAULT_TENANT_FORM_CONFIG: TenantFormConfig = {
   ],
   unitOptions: COMMERCIAL_DEFAULT_UNIT_OPTIONS.map((u) => ({ ...u })),
   clientTypes: [
+    { code: "BULK_WHOLESALE", labelAr: "جملة كبرى (BULK)", labelEn: "Bulk Wholesale" },
+    { code: "PARTIAL_RETAIL", labelAr: "تجزئة / قطاعي (PARTIAL)", labelEn: "Partial Retail" },
+    { code: "VIP_DISTRIBUTOR", labelAr: "موزع معتمد VIP", labelEn: "VIP Distributor" },
     { code: "WHOLESALE", labelAr: "تاجر جملة", labelEn: "Wholesale" },
     { code: "RETAIL", labelAr: "محل تجزئة", labelEn: "Retail" },
     { code: "DISTRIBUTOR", labelAr: "موزع", labelEn: "Distributor" },

@@ -155,6 +155,7 @@ interface StaffRequestItem {
 interface WhatsAppDraftRecord {
   id: string;
   draftNumber: string;
+  direction?: string;
   eventType: string;
   recipientName: string;
   recipientPhone: string;
@@ -162,11 +163,16 @@ interface WhatsAppDraftRecord {
   finalMessageText: string;
   status: string;
   dispatchChannel: string;
+  externalMessageId?: string | null;
+  retryCount?: number;
+  lastError?: string | null;
   approvedByName: string | null;
   approvedAt?: string | null;
   approvedAtDisplay?: string | null;
   sentAt: string | null;
   sentAtDisplay?: string | null;
+  deliveredAtDisplay?: string | null;
+  readAtDisplay?: string | null;
   skippedReason: string | null;
   createdAt: string;
   createdAtDisplay?: string;
@@ -314,6 +320,8 @@ export function TenantClientPortalAdminPanel({
   const [waEdits, setWaEdits] = useState<Record<string, string>>({});
   const [waSettings, setWaSettings] = useState<TenantWhatsAppSettingsPublic | null>(null);
   const [waApiTokenInput, setWaApiTokenInput] = useState("");
+  const [waWebhookSecretInput, setWaWebhookSecretInput] = useState("");
+  const [waVerifyTokenInput, setWaVerifyTokenInput] = useState("");
 
   // Form Config
   const [formCfg, setFormCfg] = useState<TenantFormConfig | null>(null);
@@ -642,6 +650,22 @@ export function TenantClientPortalAdminPanel({
     await loadAll(false);
   }
 
+  async function handleRetryWhatsApp(draft: WhatsAppDraftRecord) {
+    const edited = waEdits[draft.id] !== undefined ? waEdits[draft.id] : draft.finalMessageText;
+    const res = await fetch("/api/whatsapp-outbox", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "RETRY",
+        id: draft.id,
+        editedMessageText: edited,
+      }),
+    });
+    const data = (await res.json()) as { message?: string; error?: string };
+    onToast(res.ok ? data.message || "✅ تمت إعادة المحاولة" : data.error || "تعذر إعادة الإرسال");
+    await loadAll(false);
+  }
+
   async function handleStaffRequestLifecycle(
     reqItem: StaffRequestItem,
     action: "ARCHIVE" | "UNARCHIVE" | "HIDE" | "UNHIDE" | "DELETE"
@@ -720,7 +744,7 @@ export function TenantClientPortalAdminPanel({
               { id: "whatsapp" as const, label: `الإشعارات (${pendingWaCount})`, Icon: MessageSquare },
               ...(canManageSettings
                 ? [
-                  { id: "payment_channels" as const, label: "بوابات وحسابات الاستلام", Icon: Wallet },
+                  { id: "payment_channels" as const, label: "قنوات وحسابات التحصيل", Icon: Wallet },
                   { id: "settings" as const, label: "تخصيص النماذج والإشعارات", Icon: Settings },
                 ]
                 : []),
@@ -1957,14 +1981,20 @@ export function TenantClientPortalAdminPanel({
       {activeSection === "whatsapp" && (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <select id={`${formUid}-f30`} name="select_field_30" aria-label="اختيار قيمة"
+            <select id={`${formUid}-f30`} name="select_field_30" aria-label="اختيار حالة الرسائل"
               value={waStatusFilter}
               onChange={(e) => setWaStatusFilter(e.target.value)}
               className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 font-bold"
             >
               <option value="PENDING_APPROVAL">بانتظار الاعتماد والتعديل قبل الإرسال</option>
+              <option value="QUEUED">في طابور الإرسال التلقائي (QUEUED)</option>
+              <option value="SENT">مُرسلة عبر البوابة (SENT)</option>
+              <option value="APPROVED_SENT">معتمدة ومُرسلة (APPROVED_SENT)</option>
+              <option value="DELIVERED">تم التوصيل (DELIVERED)</option>
+              <option value="READ">تمت القراءة (READ)</option>
               <option value="DISPATCHED_LINK">تم الفتح عبر الرابط المباشر</option>
-              <option value="APPROVED_SENT">تم الإرسال عبر البوابة</option>
+              <option value="RECEIVED">رسائل واردة (INBOUND)</option>
+              <option value="FAILED">فشل الإرسال (FAILED)</option>
               <option value="SKIPPED">المتجاهلة</option>
               <option value="ALL">جميع المسودات والرسائل</option>
             </select>
@@ -1999,6 +2029,27 @@ export function TenantClientPortalAdminPanel({
                       <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 font-bold text-[10px]">
                         {d.status}
                       </span>
+                      {d.direction && (
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
+                            d.direction === "INBOUND"
+                              ? "bg-teal-100 text-teal-800 dark:bg-teal-950/50 dark:text-teal-300"
+                              : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                          }`}
+                        >
+                          {d.direction === "INBOUND" ? "وارد" : "صادر"}
+                        </span>
+                      )}
+                      {d.externalMessageId && (
+                        <span className="font-mono text-[10px] text-slate-400">
+                          ID: <bdi dir="ltr">{d.externalMessageId}</bdi>
+                        </span>
+                      )}
+                      {typeof d.retryCount === "number" && d.retryCount > 0 && (
+                        <span className="font-mono text-[10px] text-amber-600">
+                          retries: {d.retryCount}
+                        </span>
+                      )}
                       <span className="font-mono text-slate-400 text-[10px] inline-flex items-center gap-1">
                         <Clock className="w-3 h-3" />
                         <bdi dir="ltr">{d.createdAtDisplay || formatIsoToDmyTime(d.createdAt)}</bdi>
@@ -2008,6 +2059,16 @@ export function TenantClientPortalAdminPanel({
                           أُرسلت: <bdi dir="ltr">{d.sentAtDisplay || formatIsoToDmyTime(d.sentAt)}</bdi>
                         </span>
                       )}
+                      {d.deliveredAtDisplay && (
+                        <span className="font-mono text-sky-600 dark:text-sky-400 text-[10px]">
+                          توصيل: <bdi dir="ltr">{d.deliveredAtDisplay}</bdi>
+                        </span>
+                      )}
+                      {d.readAtDisplay && (
+                        <span className="font-mono text-indigo-600 dark:text-indigo-400 text-[10px]">
+                          قراءة: <bdi dir="ltr">{d.readAtDisplay}</bdi>
+                        </span>
+                      )}
                     </div>
                     {d.approvedByName && (
                       <span className="text-[10px] text-slate-400">
@@ -2015,6 +2076,12 @@ export function TenantClientPortalAdminPanel({
                       </span>
                     )}
                   </div>
+
+                  {d.lastError && (
+                    <div className="p-2 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-[11px] text-rose-700 dark:text-rose-300 font-semibold">
+                      خطأ البوابة: <bdi dir="ltr">{d.lastError}</bdi>
+                    </div>
+                  )}
 
                   <textarea id={`${formUid}-f31-${__idx0}`} name={`textarea_field_31_${__idx0}`} aria-label="إدخال نص"
                     rows={4}
@@ -2045,6 +2112,16 @@ export function TenantClientPortalAdminPanel({
                         >
                           تجاهل
                         </button>
+                        {d.status === "FAILED" && (
+                          <button
+                            type="button"
+                            onClick={() => void handleRetryWhatsApp(d)}
+                            className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold inline-flex items-center gap-1"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            <span>إعادة المحاولة</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => void handleApproveAndSendWhatsApp(d)}
@@ -2348,11 +2425,16 @@ export function TenantClientPortalAdminPanel({
                   body: JSON.stringify({
                     action: "SAVE_SETTINGS",
                     provider: waSettings.provider,
+                    dispatchPolicy: waSettings.dispatchPolicy,
                     gatewayUrl: waSettings.gatewayUrl,
+                    phoneNumberId: waSettings.phoneNumberId,
+                    twilioAccountSid: waSettings.twilioAccountSid,
                     senderPhone: waSettings.senderPhone,
                     defaultCountryCode: waSettings.defaultCountryCode,
                     apiToken: waApiTokenInput.trim() || undefined,
-                    isActive: waSettings.isActive,
+                    webhookSecret: waWebhookSecretInput.trim() || undefined,
+                    verifyToken: waVerifyTokenInput.trim() || undefined,
+                    isActive: waSettings.provider !== "DISABLED",
                   }),
                 });
                 const data = (await res.json()) as {
@@ -2363,54 +2445,142 @@ export function TenantClientPortalAdminPanel({
                 if (res.ok && data.settings) {
                   setWaSettings(data.settings);
                   setWaApiTokenInput("");
+                  setWaWebhookSecretInput("");
+                  setWaVerifyTokenInput("");
                 }
                 onToast(res.ok ? data.message || "✅ تم حفظ إعدادات الإشعارات" : data.error || "تعذر الحفظ");
               }}
               className="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 space-y-3"
             >
-              <h4 className="font-black text-sm">إعدادات بوابة الإشعارات المعزولة للمنشأة</h4>
-              <div>
-                <label htmlFor={`${formUid}-f6`} className="block font-bold mb-1">قناة الإرسال</label>
-                <select id={`${formUid}-f6`} name="select_field_6"
-                  value={waSettings.provider}
-                  onChange={(e) =>
-                    setWaSettings({
-                      ...waSettings,
-                      provider: e.target.value as TenantWhatsAppSettingsPublic["provider"],
-                    })
-                  }
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
-                >
-                  <option value="WHATSAPP_WEB_LINK">رابط الإرسال المباشر (بعد الاعتماد والتعديل)</option>
-                  <option value="CLOUD_API">بوابة الإشعارات السحابية (Cloud API لكل منشأة مفاتيحها المعزولة)</option>
-                  <option value="CUSTOM_WEBHOOK">Webhook / مزود خاص للمنشأة</option>
-                </select>
+              <h4 className="font-black text-sm">إعدادات بوابة الواتساب المعزولة للمنشأة</h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label htmlFor={`${formUid}-f6`} className="block font-bold mb-1">قناة الإرسال</label>
+                  <select id={`${formUid}-f6`} name="select_field_6"
+                    value={waSettings.provider}
+                    onChange={(e) =>
+                      setWaSettings({
+                        ...waSettings,
+                        provider: e.target.value as TenantWhatsAppSettingsPublic["provider"],
+                      })
+                    }
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
+                  >
+                    <option value="DISABLED">معطل (DISABLED)</option>
+                    <option value="WHATSAPP_WEB_LINK">رابط الإرسال المباشر (WHATSAPP_WEB_LINK)</option>
+                    <option value="META_CLOUD_API">Meta WhatsApp Cloud API</option>
+                    <option value="TWILIO_WHATSAPP">Twilio WhatsApp</option>
+                    <option value="CUSTOM_WEBHOOK">Webhook / مزود خاص للمنشأة</option>
+                    {waSettings.provider === "CLOUD_API" && (
+                      <option value="CLOUD_API">Cloud API (Legacy)</option>
+                    )}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor={`${formUid}-f6b`} className="block font-bold mb-1">سياسة الإرسال</label>
+                  <select id={`${formUid}-f6b`} name="waDispatchPolicy"
+                    value={waSettings.dispatchPolicy || "MANUAL_REVIEW_QUEUE"}
+                    onChange={(e) =>
+                      setWaSettings({
+                        ...waSettings,
+                        dispatchPolicy: e.target.value as TenantWhatsAppSettingsPublic["dispatchPolicy"],
+                      })
+                    }
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
+                  >
+                    <option value="MANUAL_REVIEW_QUEUE">مراجعة يدوية قبل الإرسال (MANUAL_REVIEW_QUEUE)</option>
+                    <option value="AUTO_EVENT_RULES">إرسال تلقائي عند تحقق الأحداث (AUTO_EVENT_RULES)</option>
+                  </select>
+                </div>
               </div>
-              {waSettings.provider !== "WHATSAPP_WEB_LINK" && (
+              {waSettings.provider !== "WHATSAPP_WEB_LINK" && waSettings.provider !== "DISABLED" && (
                 <>
-                  <div>
-                    <label htmlFor={`${formUid}-f7`} className="block font-bold mb-1">رابط البوابة / Webhook URL</label>
-                    <input id={`${formUid}-f7`} name="url_field_7"
-                      type="url"
-                      dir="ltr"
-                      value={waSettings.gatewayUrl}
-                      onChange={(e) => setWaSettings({ ...waSettings, gatewayUrl: e.target.value })}
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-right"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label htmlFor={`${formUid}-f7`} className="block font-bold mb-1">رابط البوابة / Gateway URL (اختياري لـ Meta/Twilio)</label>
+                      <input id={`${formUid}-f7`} name="url_field_7"
+                        type="url"
+                        dir="ltr"
+                        value={waSettings.gatewayUrl}
+                        onChange={(e) => setWaSettings({ ...waSettings, gatewayUrl: e.target.value })}
+                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-right"
+                      />
+                    </div>
+                    {waSettings.provider === "TWILIO_WHATSAPP" ? (
+                      <div>
+                        <label htmlFor={`${formUid}-f7b`} className="block font-bold mb-1">Twilio Account SID</label>
+                        <input id={`${formUid}-f7b`} name="twilioAccountSid"
+                          type="text"
+                          dir="ltr"
+                          value={waSettings.twilioAccountSid || ""}
+                          onChange={(e) => setWaSettings({ ...waSettings, twilioAccountSid: e.target.value })}
+                          placeholder="ACxxxxxxxxxxxxxxxx"
+                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-right font-mono"
+                        />
+                      </div>
+                    ) : (
+                      <div>
+                        <label htmlFor={`${formUid}-f7c`} className="block font-bold mb-1">Meta Phone Number ID</label>
+                        <input id={`${formUid}-f7c`} name="phoneNumberId"
+                          type="text"
+                          dir="ltr"
+                          value={waSettings.phoneNumberId || ""}
+                          onChange={(e) => setWaSettings({ ...waSettings, phoneNumberId: e.target.value })}
+                          placeholder="123456789012345"
+                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-right font-mono"
+                        />
+                      </div>
+                    )}
                   </div>
-                  <div>
-                    <label htmlFor={`${formUid}-f8`} className="block font-bold mb-1">
-                      مفتاح API {waSettings.hasApiToken ? `(محفوظ: ${waSettings.maskedApiToken})` : ""}
-                    </label>
-                    <input id={`${formUid}-f8`} name="password_field_8"
-                      type="password"
-                      dir="ltr"
-                      value={waApiTokenInput}
-                      onChange={(e) => setWaApiTokenInput(e.target.value)}
-                      placeholder="اتركه فارغاً للإبقاء على المفتاح الحالي"
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-right"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div>
+                      <label htmlFor={`${formUid}-f8`} className="block font-bold mb-1">
+                        مفتاح API {waSettings.hasApiToken ? `(${waSettings.maskedApiToken})` : ""}
+                      </label>
+                      <input id={`${formUid}-f8`} name="password_field_8"
+                        type="password"
+                        dir="ltr"
+                        value={waApiTokenInput}
+                        onChange={(e) => setWaApiTokenInput(e.target.value)}
+                        placeholder="اتركه فارغاً للإبقاء على الحالي"
+                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-right"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor={`${formUid}-f8b`} className="block font-bold mb-1">
+                        Webhook HMAC Secret {waSettings.hasWebhookSecret ? `(${waSettings.maskedWebhookSecret})` : ""}
+                      </label>
+                      <input id={`${formUid}-f8b`} name="waWebhookSecret"
+                        type="password"
+                        dir="ltr"
+                        value={waWebhookSecretInput}
+                        onChange={(e) => setWaWebhookSecretInput(e.target.value)}
+                        placeholder="للتحقق من تواقيع الويب هوك"
+                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-right"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor={`${formUid}-f8c`} className="block font-bold mb-1">
+                        Verify Token {waSettings.hasVerifyToken ? `(${waSettings.maskedVerifyToken})` : ""}
+                      </label>
+                      <input id={`${formUid}-f8c`} name="waVerifyToken"
+                        type="password"
+                        dir="ltr"
+                        value={waVerifyTokenInput}
+                        onChange={(e) => setWaVerifyTokenInput(e.target.value)}
+                        placeholder="hub.verify_token"
+                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-right"
+                      />
+                    </div>
                   </div>
+                  {waSettings.webhookPath && (
+                    <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span className="font-bold">رابط Webhook الوارد:</span>
+                      <code dir="ltr" className="font-mono text-indigo-700 dark:text-indigo-300 break-all">
+                        {typeof window !== "undefined" ? `${window.location.origin}${waSettings.webhookPath}` : waSettings.webhookPath}
+                      </code>
+                    </div>
+                  )}
                 </>
               )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

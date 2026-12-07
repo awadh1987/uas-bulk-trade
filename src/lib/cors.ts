@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { resolveDefaultCloudUrl } from "@/lib/serverConnection";
 import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
+import { resolveActiveCustomDomainSlugSync } from "@/lib/tenant/customDomainService";
 
 const ALLOWED_CORS_ORIGINS = new Set([
   "https://localhost",
@@ -36,6 +37,13 @@ export function isAllowedCorsOrigin(origin: string | null): boolean {
       (host.endsWith(".trading-ye.online") || host.endsWith(".qat.world"))
     ) {
       return Boolean(extractSubdomainSlugFromHost(parsed.host));
+    }
+    if (
+      (parsed.protocol === "https:" ||
+        (process.env.NODE_ENV !== "production" && parsed.protocol === "http:")) &&
+      resolveActiveCustomDomainSlugSync(parsed.host)
+    ) {
+      return true;
     }
   } catch {
     return false;

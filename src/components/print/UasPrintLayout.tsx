@@ -132,7 +132,11 @@ export function UasPrintLayout({ open, spec, onClose }: UasPrintLayoutProps) {
         )}
         <div className="flex-1 bg-slate-200 p-3 overflow-hidden">
           <iframe
-            title="UAS Print Preview"
+            title={
+              spec?.letterhead?.whiteLabelEnabled
+                ? `${spec.titleAr} — Print Preview`
+                : "UAS Print Preview"
+            }
             srcDoc={previewHtml}
             className="w-full h-full bg-white rounded-xl shadow-md border border-slate-300"
           />

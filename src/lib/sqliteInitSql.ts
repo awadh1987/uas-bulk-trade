@@ -138,6 +138,24 @@ CREATE TABLE "EnterpriseProfile" (
     "welcomeNoticeAr" TEXT NOT NULL DEFAULT '',
     "welcomeNoticeEn" TEXT NOT NULL DEFAULT '',
     "supportEmail" TEXT NOT NULL DEFAULT '',
+    "whiteLabelEnabled" BOOLEAN NOT NULL DEFAULT false,
+    "brandDisplayNameAr" TEXT,
+    "brandDisplayNameEn" TEXT,
+    "brandShortMark" TEXT,
+    "primaryColor" TEXT,
+    "accentColor" TEXT,
+    "surfaceThemeDefault" TEXT,
+    "logoLightUrl" TEXT,
+    "logoDarkUrl" TEXT,
+    "loginBannerUrl" TEXT,
+    "loginHeadlineAr" TEXT,
+    "loginHeadlineEn" TEXT,
+    "loginSubtitleAr" TEXT,
+    "loginSubtitleEn" TEXT,
+    "footerCopyrightAr" TEXT,
+    "footerCopyrightEn" TEXT,
+    "documentFooterNoteAr" TEXT,
+    "documentFooterNoteEn" TEXT,
     "updatedAt" DATETIME NOT NULL
 );
 
@@ -485,6 +503,7 @@ CREATE TABLE "Customer" (
     "phone" TEXT NOT NULL DEFAULT '',
     "address" TEXT,
     "creditLimit" DECIMAL NOT NULL DEFAULT 0,
+    "pricingTier" TEXT NOT NULL DEFAULT 'WHOLESALE',
     "accountId" TEXT NOT NULL,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "glAccountId" TEXT,
@@ -1740,7 +1759,10 @@ CREATE TABLE "CommercialDispatchTrip" (
 -- CreateTable
 CREATE TABLE "WhatsAppOutboxMessage" (
     "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
     "draftNumber" TEXT NOT NULL,
+    "idempotencyKey" TEXT,
+    "direction" TEXT NOT NULL DEFAULT 'OUTBOUND',
     "eventType" TEXT NOT NULL,
     "clientAccountId" TEXT,
     "customerId" TEXT,
@@ -1752,6 +1774,13 @@ CREATE TABLE "WhatsAppOutboxMessage" (
     "finalMessageText" TEXT NOT NULL,
     "status" TEXT NOT NULL DEFAULT 'PENDING_APPROVAL',
     "dispatchChannel" TEXT NOT NULL DEFAULT 'WHATSAPP_LINK',
+    "externalMessageId" TEXT,
+    "retryCount" INTEGER NOT NULL DEFAULT 0,
+    "lastError" TEXT,
+    "deliveredAt" DATETIME,
+    "readAt" DATETIME,
+    "mediaUrl" TEXT,
+    "metadataJson" TEXT NOT NULL DEFAULT '{}',
     "approvedByUserId" TEXT,
     "approvedByName" TEXT,
     "approvedAt" DATETIME,
@@ -1863,12 +1892,49 @@ CREATE TABLE "tenants" (
     "isolationMode" TEXT NOT NULL DEFAULT 'DEDICATED_DB',
     "postgresDb" TEXT,
     "sqliteDbPath" TEXT,
+    "localDbHost" TEXT,
     "schemaOrDb" TEXT NOT NULL,
     "allowedModesJson" TEXT NOT NULL DEFAULT '["local","lan","cloud"]',
     "maxSeats" INTEGER NOT NULL DEFAULT 10,
     "status" TEXT NOT NULL DEFAULT 'ACTIVE',
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" DATETIME NOT NULL
+);
+
+-- CreateTable
+CREATE TABLE "TenantCustomDomain" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL,
+    "domain" TEXT NOT NULL,
+    "verificationToken" TEXT NOT NULL,
+    "status" TEXT NOT NULL DEFAULT 'PENDING_DNS',
+    "sslStatus" TEXT NOT NULL DEFAULT 'PENDING',
+    "isPrimary" BOOLEAN NOT NULL DEFAULT false,
+    "lastCheckedAt" DATETIME,
+    "verifiedAt" DATETIME,
+    "lastError" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- CreateTable
+CREATE TABLE "TenantDatabaseConfig" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL,
+    "dbMode" TEXT NOT NULL DEFAULT 'DEDICATED_DB',
+    "localDbHost" TEXT,
+    "host" TEXT,
+    "port" INTEGER NOT NULL DEFAULT 5432,
+    "database" TEXT,
+    "username" TEXT,
+    "sslMode" TEXT NOT NULL DEFAULT 'require',
+    "encryptedCredentials" TEXT,
+    "connectionStatus" TEXT NOT NULL DEFAULT 'UNCONFIGURED',
+    "lastTestedAt" DATETIME,
+    "lastHealthAt" DATETIME,
+    "lastError" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 -- CreateTable
@@ -1900,6 +1966,7 @@ CREATE TABLE "GlobalClientMembership" (
     "normalizedEmail" TEXT NOT NULL,
     "status" TEXT NOT NULL DEFAULT 'PENDING_APPROVAL',
     "creditLimit" DECIMAL NOT NULL DEFAULT 0,
+    "pricingTier" TEXT NOT NULL DEFAULT 'WHOLESALE',
     "balance" DECIMAL NOT NULL DEFAULT 0,
     "deviceLimit" INTEGER NOT NULL DEFAULT 3,
     "lastSyncedAt" DATETIME,
@@ -2426,7 +2493,19 @@ CREATE INDEX "CommercialDispatchTrip_tenantSlug_status_createdAt_idx" ON "Commer
 CREATE UNIQUE INDEX "WhatsAppOutboxMessage_draftNumber_key" ON "WhatsAppOutboxMessage"("draftNumber");
 
 -- CreateIndex
+CREATE UNIQUE INDEX "WhatsAppOutboxMessage_idempotencyKey_key" ON "WhatsAppOutboxMessage"("idempotencyKey");
+
+-- CreateIndex
 CREATE INDEX "WhatsAppOutboxMessage_status_createdAt_idx" ON "WhatsAppOutboxMessage"("status", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "WhatsAppOutboxMessage_tenantSlug_status_createdAt_idx" ON "WhatsAppOutboxMessage"("tenantSlug", "status", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "WhatsAppOutboxMessage_tenantSlug_direction_createdAt_idx" ON "WhatsAppOutboxMessage"("tenantSlug", "direction", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "WhatsAppOutboxMessage_externalMessageId_idx" ON "WhatsAppOutboxMessage"("externalMessageId");
 
 -- CreateIndex
 CREATE INDEX "WhatsAppOutboxMessage_clientAccountId_createdAt_idx" ON "WhatsAppOutboxMessage"("clientAccountId", "createdAt");
@@ -2463,6 +2542,21 @@ CREATE INDEX "tenants_status_updatedAt_idx" ON "tenants"("status", "updatedAt");
 
 -- CreateIndex
 CREATE INDEX "tenants_slug_status_idx" ON "tenants"("slug", "status");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "TenantCustomDomain_domain_key" ON "TenantCustomDomain"("domain");
+
+-- CreateIndex
+CREATE INDEX "TenantCustomDomain_tenantSlug_status_idx" ON "TenantCustomDomain"("tenantSlug", "status");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "TenantDatabaseConfig_tenantSlug_key" ON "TenantDatabaseConfig"("tenantSlug");
+
+-- CreateIndex
+CREATE INDEX "TenantDatabaseConfig_dbMode_connectionStatus_idx" ON "TenantDatabaseConfig"("dbMode", "connectionStatus");
+
+-- CreateIndex
+CREATE INDEX "TenantCustomDomain_status_updatedAt_idx" ON "TenantCustomDomain"("status", "updatedAt");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "GlobalClientIdentity_normalizedPhone_key" ON "GlobalClientIdentity"("normalizedPhone");
@@ -2545,5 +2639,85 @@ CREATE TABLE IF NOT EXISTS "LicenseSeatDeviceRequest" (
 CREATE UNIQUE INDEX IF NOT EXISTS "LicenseSeatDeviceRequest_licenseId_userEmail_platform_hwid_key" ON "LicenseSeatDeviceRequest"("licenseId", "userEmail", "platform", "hwid");
 
 CREATE INDEX IF NOT EXISTS "LicenseSeatDeviceRequest_licenseId_status_idx" ON "LicenseSeatDeviceRequest"("licenseId", "status");
+
+CREATE TABLE IF NOT EXISTS "TeamChatChannel" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+  "code" TEXT NOT NULL,
+  "nameAr" TEXT NOT NULL,
+  "nameEn" TEXT NOT NULL,
+  "channelType" TEXT NOT NULL DEFAULT 'PUBLIC',
+  "linkedEntityType" TEXT,
+  "linkedEntityId" TEXT,
+  "linkedEntityRef" TEXT,
+  "createdById" TEXT,
+  "isArchived" BOOLEAN NOT NULL DEFAULT false,
+  "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "TeamChatChannel_tenantSlug_code_key" ON "TeamChatChannel"("tenantSlug", "code");
+CREATE INDEX IF NOT EXISTS "TeamChatChannel_tenantSlug_channelType_isArchived_idx" ON "TeamChatChannel"("tenantSlug", "channelType", "isArchived");
+CREATE INDEX IF NOT EXISTS "TeamChatChannel_tenantSlug_linkedEntityType_linkedEntityId_idx" ON "TeamChatChannel"("tenantSlug", "linkedEntityType", "linkedEntityId");
+
+CREATE TABLE IF NOT EXISTS "TeamChatMember" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "channelId" TEXT NOT NULL,
+  "userId" TEXT NOT NULL,
+  "role" TEXT NOT NULL DEFAULT 'MEMBER',
+  "lastReadAt" DATETIME,
+  "muted" BOOLEAN NOT NULL DEFAULT false,
+  "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT "TeamChatMember_channelId_fkey" FOREIGN KEY ("channelId") REFERENCES "TeamChatChannel"("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "TeamChatMember_channelId_userId_key" ON "TeamChatMember"("channelId", "userId");
+CREATE INDEX IF NOT EXISTS "TeamChatMember_userId_muted_idx" ON "TeamChatMember"("userId", "muted");
+
+CREATE TABLE IF NOT EXISTS "TeamChatMessage" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+  "channelId" TEXT NOT NULL,
+  "senderId" TEXT NOT NULL,
+  "senderName" TEXT NOT NULL DEFAULT '',
+  "senderRole" TEXT NOT NULL DEFAULT '',
+  "body" TEXT NOT NULL,
+  "mentionsJson" TEXT,
+  "linkedEntityType" TEXT,
+  "linkedEntityId" TEXT,
+  "linkedEntityRef" TEXT,
+  "replyToMessageId" TEXT,
+  "editedAt" DATETIME,
+  "deletedAt" DATETIME,
+  "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT "TeamChatMessage_channelId_fkey" FOREIGN KEY ("channelId") REFERENCES "TeamChatChannel"("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS "TeamChatMessage_channelId_createdAt_idx" ON "TeamChatMessage"("channelId", "createdAt");
+CREATE INDEX IF NOT EXISTS "TeamChatMessage_tenantSlug_linkedEntityType_linkedEntityId_idx" ON "TeamChatMessage"("tenantSlug", "linkedEntityType", "linkedEntityId");
+CREATE INDEX IF NOT EXISTS "TeamChatMessage_senderId_createdAt_idx" ON "TeamChatMessage"("senderId", "createdAt");
+
+CREATE TABLE IF NOT EXISTS "TeamChatAttachment" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+  "channelId" TEXT,
+  "messageId" TEXT,
+  "fileName" TEXT NOT NULL,
+  "storedPath" TEXT NOT NULL,
+  "mimeType" TEXT NOT NULL,
+  "fileSizeBytes" INTEGER NOT NULL,
+  "attachmentKind" TEXT NOT NULL DEFAULT 'PDF',
+  "sha256" TEXT NOT NULL,
+  "summaryJson" TEXT,
+  "uploadedById" TEXT NOT NULL,
+  "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT "TeamChatAttachment_messageId_fkey" FOREIGN KEY ("messageId") REFERENCES "TeamChatMessage"("id") ON DELETE SET NULL ON UPDATE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS "TeamChatAttachment_tenantSlug_channelId_createdAt_idx" ON "TeamChatAttachment"("tenantSlug", "channelId", "createdAt");
+CREATE INDEX IF NOT EXISTS "TeamChatAttachment_messageId_idx" ON "TeamChatAttachment"("messageId");
+CREATE INDEX IF NOT EXISTS "TeamChatAttachment_uploadedById_createdAt_idx" ON "TeamChatAttachment"("uploadedById", "createdAt");
 
 `;

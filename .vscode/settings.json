@@ -1,9 +1,15 @@
 {
   "css.lint.unknownAtRules": "ignore",
+  "files.associations": {
+    "*.sql": "postgres"
+  },
+  "mssql.intelliSense.enableIntelliSense": false,
   "mssql.intelliSense.enableErrorChecking": false,
+  "mssql.sqlLanguage.diagnostics.enabled": false,
   "editor.formatOnSave": true,
   "typescript.tsdk": "node_modules/typescript/lib",
   "typescript.enablePromptUseWorkspaceTsdk": true,
+  "typescript.tsserver.maxTsServerMemory": 3072,
   "java.jdt.ls.java.home": "/usr/lib/jvm/java-21-openjdk-amd64",
   "java.import.gradle.java.home": "/usr/lib/jvm/java-21-openjdk-amd64",
   "java.import.gradle.wrapper.enabled": true,
@@ -34,6 +40,7 @@
     "**/.next/**": true,
     "**/out/**": true,
     "**/release/**": true,
-    "**/node_modules/**": true
+    "**/backups/**": true,
+    "**/data/**": true
   }
 }

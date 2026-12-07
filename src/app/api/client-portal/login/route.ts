@@ -23,6 +23,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const identifier = String(body.identifier || body.phone || body.email || "");
     const password = String(body.password || "");
+    if (!identifier.trim() || !password) {
+      return jsonError("يرجى إدخال رقم الجوال أو البريد الإلكتروني وكلمة المرور", 400);
+    }
 
     const { sessionVersion, ...baseAccount } = await authenticateClientPortalAccount({
       identifier,
@@ -51,7 +54,19 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     return attachClientSessionCookie(res, token, req, scope.tenantSlug);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "تعذر تسجيل الدخول";
-    const status = msg.includes("رفض") || msg.includes("تعليق") ? 403 : 401;
+    const isRejectedOrSuspended =
+      msg.includes("رفض") || msg.includes("تعليق") || msg.includes("أرشفة");
+    const isAuthRejection =
+      isRejectedOrSuspended ||
+      msg.includes("بيانات الدخول غير صحيحة") ||
+      msg.includes("يرجى إدخال") ||
+      msg.includes("قيد المراجعة") ||
+      msg.includes("الموافقة");
+    if (!isAuthRejection) {
+      console.error("POST /api/client-portal/login error:", err);
+      return jsonError("تعذر إتمام تسجيل الدخول حالياً، يرجى المحاولة لاحقاً", 500);
+    }
+    const status = isRejectedOrSuspended ? 403 : 401;
     return jsonError(msg, status);
   }
 });

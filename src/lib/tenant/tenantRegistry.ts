@@ -3,7 +3,12 @@ import path from "node:path";
 import { normalizeTenantId } from "./tenantContext";
 import { buildTenantWorkspaceUrl, generateTenantSlug } from "./tenantSlug";
 
-export type TenantIsolationMode = "DEDICATED_DB" | "SCHEMA" | "POOLED_RLS";
+export type TenantIsolationMode =
+  | "DEDICATED_DB"
+  | "DEDICATED_HOST_PG"
+  | "SCHEMA"
+  | "LOCAL_SQLITE"
+  | "POOLED_RLS";
 
 export interface TenantMetadata {
   tenantId: string;
@@ -17,6 +22,7 @@ export interface TenantMetadata {
   isolationMode?: TenantIsolationMode;
   postgresDb?: string;
   sqliteDbPath?: string;
+  localDbHost?: string;
   allowedModes?: ("local" | "lan" | "cloud")[];
   schemaOrDb: string;
   status: "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED" | "ARCHIVED";
@@ -236,6 +242,7 @@ function mapDbRowToTenantMetadata(row: {
   isolationMode: string;
   postgresDb: string | null;
   sqliteDbPath: string | null;
+  localDbHost?: string | null;
   schemaOrDb: string;
   allowedModesJson: string;
   maxSeats: number;
@@ -252,21 +259,24 @@ function mapDbRowToTenantMetadata(row: {
   } catch {
     allowedModes = undefined;
   }
-  const iso =
-    row.isolationMode === "POOLED_RLS" || row.isolationMode === "SCHEMA"
+  const iso: TenantIsolationMode =
+    row.isolationMode === "POOLED_RLS" ||
+      row.isolationMode === "SCHEMA" ||
+      row.isolationMode === "DEDICATED_HOST_PG" ||
+      row.isolationMode === "LOCAL_SQLITE"
       ? row.isolationMode
       : "DEDICATED_DB";
   const normId = normalizeTenantId(row.tenantId);
   const resolvedPostgresDb =
     iso === "DEDICATED_DB" && normId !== "default"
       ? row.postgresDb ||
-        (row.schemaOrDb &&
+      (row.schemaOrDb &&
         row.schemaOrDb !== "default" &&
         !row.schemaOrDb.startsWith("tenant_")
-          ? row.schemaOrDb
-          : isPostgresRuntimeUrl()
-            ? `${resolveTenantPgDbPrefix()}${normId.replace(/^(?:uas_|trading_ye_)/, "")}`
-            : undefined)
+        ? row.schemaOrDb
+        : isPostgresRuntimeUrl()
+          ? `${resolveTenantPgDbPrefix()}${normId.replace(/^(?:uas_|trading_ye_)/, "")}`
+          : undefined)
       : undefined;
   return {
     tenantId: row.tenantId,
@@ -280,6 +290,7 @@ function mapDbRowToTenantMetadata(row: {
     isolationMode: iso,
     ...(resolvedPostgresDb ? { postgresDb: resolvedPostgresDb } : {}),
     ...(row.sqliteDbPath ? { sqliteDbPath: row.sqliteDbPath } : {}),
+    ...(row.localDbHost ? { localDbHost: row.localDbHost } : {}),
     ...(allowedModes ? { allowedModes } : {}),
     schemaOrDb: resolvedPostgresDb || row.schemaOrDb,
     status: (row.status as TenantMetadata["status"]) || "ACTIVE",
@@ -315,6 +326,7 @@ export async function upsertTenantInCentralDb(meta: TenantMetadata): Promise<voi
         isolationMode: meta.isolationMode || "DEDICATED_DB",
         postgresDb: meta.postgresDb ?? null,
         sqliteDbPath: meta.sqliteDbPath ?? null,
+        localDbHost: meta.localDbHost ?? null,
         schemaOrDb: meta.schemaOrDb,
         allowedModesJson: JSON.stringify(meta.allowedModes || ["local", "lan", "cloud"]),
         maxSeats: meta.maxSeats ?? 10,
@@ -332,6 +344,7 @@ export async function upsertTenantInCentralDb(meta: TenantMetadata): Promise<voi
         isolationMode: meta.isolationMode || "DEDICATED_DB",
         postgresDb: meta.postgresDb ?? null,
         sqliteDbPath: meta.sqliteDbPath ?? null,
+        localDbHost: meta.localDbHost ?? null,
         schemaOrDb: meta.schemaOrDb,
         allowedModesJson: JSON.stringify(meta.allowedModes || ["local", "lan", "cloud"]),
         maxSeats: meta.maxSeats ?? 10,
@@ -509,6 +522,8 @@ export function updateTenantMetadata(
       | "nameEn"
       | "isolationMode"
       | "postgresDb"
+      | "sqliteDbPath"
+      | "localDbHost"
       | "schemaOrDb"
       | "showOnHomepage"
     >
@@ -541,6 +556,20 @@ export function updateTenantMetadata(
       updated.postgresDb = patch.postgresDb;
     } else {
       delete updated.postgresDb;
+    }
+  }
+  if ("localDbHost" in patch) {
+    if (patch.localDbHost) {
+      updated.localDbHost = patch.localDbHost;
+    } else {
+      delete updated.localDbHost;
+    }
+  }
+  if ("sqliteDbPath" in patch) {
+    if (patch.sqliteDbPath) {
+      updated.sqliteDbPath = patch.sqliteDbPath;
+    } else {
+      delete updated.sqliteDbPath;
     }
   }
 

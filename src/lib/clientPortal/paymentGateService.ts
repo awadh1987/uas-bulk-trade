@@ -4,7 +4,10 @@ import { prisma } from "@/lib/prisma";
 import { ensure6GenerationCoaHierarchy } from "@/lib/accountingCoreEngine";
 import { ensureCustomerWithAccountTx, postCustomerReceipt } from "@/lib/accounting/ledgerService";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
-import { createWhatsAppDraftTx } from "@/lib/whatsapp/outboxService";
+import {
+  createWhatsAppDraftTx,
+  triggerAutoWhatsAppAfterCommit,
+} from "@/lib/whatsapp/outboxService";
 import { emitNotification } from "@/lib/notifications/notificationService";
 import { getClientPortalFinancialSnapshot } from "@/lib/clientPortal/portalService";
 import { syncGlobalClientMembershipStatus } from "@/lib/clientPortal/globalClientService";
@@ -1062,7 +1065,9 @@ export async function reviewClientPaymentReceipt(params: {
         `المُصدِر: ${sig.username} (${sig.displayName}) — الصفة: ${sig.titleAr}`,
       ].join("\n");
 
-      await createWhatsAppDraftTx(tx, {
+      const waDraft = await createWhatsAppDraftTx(tx, {
+        tenantSlug: params.tenantSlug,
+        idempotencyKey: `wa:payment-approved:${fresh.id}`,
         eventType: "PAYMENT_RECEIPT",
         clientAccountId: fresh.clientAccountId,
         customerId,
@@ -1085,9 +1090,14 @@ export async function reviewClientPaymentReceipt(params: {
         voucherId: posted.receipt.id,
         voucherNumber: posted.receipt.voucherNumber,
         journalEntryId: posted.journalEntry.id,
+        waDraftId: waDraft?.id ?? null,
         idempotentReplay: false,
       };
     });
+
+    if (result.waDraftId && !result.idempotentReplay) {
+      await triggerAutoWhatsAppAfterCommit(params.tenantSlug, result.waDraftId);
+    }
 
     // Recompute live balance and sync Global Client Membership
     if (result.payment.customerId) {

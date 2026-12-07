@@ -12,6 +12,11 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { createWorkspaceDraft } from "@/lib/workspaceDraftsEngine";
 import { emitNotification } from "@/lib/notifications/notificationService";
+import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
+import {
+  createWhatsAppDraftTx,
+  triggerAutoWhatsAppAfterCommit,
+} from "@/lib/whatsapp/outboxService";
 import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
 import { dAdd, dDiv, dMul, dSub, toDecimalNumber } from "@/lib/decimalMath";
 
@@ -378,7 +383,8 @@ export async function submitApprovalRequest(
   input: SubmitApprovalRequestInput,
   client: typeof prisma = prisma
 ) {
-  return client.$transaction(async (tx) => {
+  const tenantSlug = getActiveTenantSlug();
+  const { approvalPayload, urgentWaDraftId } = await client.$transaction(async (tx) => {
     const mod = input.module.toUpperCase();
     const rule = await findMatchingApprovalRule(
       { module: mod, actionType: input.actionType, amountBase: input.amountBase ?? 0 },
@@ -436,13 +442,48 @@ export async function submitApprovalRequest(
       tx
     );
 
+    let waDraftId: string | null = null;
+    try {
+      const waCfg = await tx.tenantIntegrationSetting.findUnique({ where: { id: "whatsapp" } });
+      const alertPhone = waCfg?.senderPhone?.trim();
+      if (alertPhone) {
+        const prof = await tx.enterpriseProfile.findUnique({ where: { id: "default" } });
+        const draft = await createWhatsAppDraftTx(tx, {
+          tenantSlug,
+          idempotencyKey: `wa:approval:${request.id}`,
+          eventType: "URGENT_APPROVAL_ALERT",
+          recipientName: "إدارة الاعتماد والرقابة",
+          recipientPhone: alertPhone,
+          variables: {
+            companyName: prof?.legalNameAr || "المنشأة",
+            requestNumber,
+            summaryAr: input.summaryAr,
+            actorName: input.actor.userName,
+            amountBase: Number(input.amountBase || 0).toLocaleString("en-US"),
+            currency: (input.currencyCode || "YER").toUpperCase(),
+          },
+        });
+        if (draft?.status === "QUEUED") waDraftId = draft.id;
+      }
+    } catch {
+      // Non-fatal alert
+    }
+
     return {
-      ...request,
-      beforeSnapshot: input.beforeSnapshot ?? null,
-      afterSnapshot: input.afterSnapshot,
-      diffs: computeSnapshotDiff(input.beforeSnapshot, input.afterSnapshot),
+      urgentWaDraftId: waDraftId,
+      approvalPayload: {
+        ...request,
+        beforeSnapshot: input.beforeSnapshot ?? null,
+        afterSnapshot: input.afterSnapshot,
+        diffs: computeSnapshotDiff(input.beforeSnapshot, input.afterSnapshot),
+      },
     };
   });
+
+  if (urgentWaDraftId) {
+    await triggerAutoWhatsAppAfterCommit(tenantSlug, urgentWaDraftId);
+  }
+  return approvalPayload;
 }
 
 export async function listApprovalRequests(
@@ -1159,6 +1200,39 @@ export async function decideApprovalRequest(
       },
       include: { rule: true },
     });
+
+    await emitNotification(
+      {
+        eventType: "APPROVAL_DECIDED",
+        channel: "approvals",
+        severity: input.decision === "APPROVED" ? "SUCCESS" : "WARNING",
+        titleAr:
+          input.decision === "APPROVED"
+            ? `تم اعتماد الطلب (${req.requestNumber})`
+            : input.decision === "REJECTED"
+              ? `تم رفض الطلب (${req.requestNumber})`
+              : `تمت إعادة الطلب للتعديل (${req.requestNumber})`,
+        titleEn:
+          input.decision === "APPROVED"
+            ? `Approval Approved (${req.requestNumber})`
+            : input.decision === "REJECTED"
+              ? `Approval Rejected (${req.requestNumber})`
+              : `Approval Returned for Edit (${req.requestNumber})`,
+        messageAr: `${req.summaryAr} — المراجع: ${input.reviewer.userName}`,
+        messageEn: `${req.summaryEn || req.summaryAr} — Reviewed by: ${input.reviewer.userName}`,
+        targetTab: "audit",
+        targetEntityType: "ApprovalRequest",
+        targetEntityId: req.id,
+        recipientUserId: req.requestedById,
+        actorUserId: input.reviewer.userId,
+        metadata: {
+          requestNumber: req.requestNumber,
+          decision: input.decision,
+          documentNumber: req.documentNumber,
+        },
+      },
+      tx
+    );
 
     return {
       request: {

@@ -813,6 +813,27 @@ async function ensureAdditiveColumns(client: {
           name: "taglineEn",
           ddl: 'ALTER TABLE "EnterpriseProfile" ADD COLUMN "taglineEn" TEXT NOT NULL DEFAULT \'\'',
         },
+        {
+          name: "whiteLabelEnabled",
+          ddl: 'ALTER TABLE "EnterpriseProfile" ADD COLUMN "whiteLabelEnabled" INTEGER NOT NULL DEFAULT 0',
+        },
+        { name: "brandDisplayNameAr", ddl: 'ALTER TABLE "EnterpriseProfile" ADD COLUMN "brandDisplayNameAr" TEXT' },
+        { name: "brandDisplayNameEn", ddl: 'ALTER TABLE "EnterpriseProfile" ADD COLUMN "brandDisplayNameEn" TEXT' },
+        { name: "brandShortMark", ddl: 'ALTER TABLE "EnterpriseProfile" ADD COLUMN "brandShortMark" TEXT' },
+        { name: "primaryColor", ddl: 'ALTER TABLE "EnterpriseProfile" ADD COLUMN "primaryColor" TEXT' },
+        { name: "accentColor", ddl: 'ALTER TABLE "EnterpriseProfile" ADD COLUMN "accentColor" TEXT' },
+        { name: "surfaceThemeDefault", ddl: 'ALTER TABLE "EnterpriseProfile" ADD COLUMN "surfaceThemeDefault" TEXT' },
+        { name: "logoLightUrl", ddl: 'ALTER TABLE "EnterpriseProfile" ADD COLUMN "logoLightUrl" TEXT' },
+        { name: "logoDarkUrl", ddl: 'ALTER TABLE "EnterpriseProfile" ADD COLUMN "logoDarkUrl" TEXT' },
+        { name: "loginBannerUrl", ddl: 'ALTER TABLE "EnterpriseProfile" ADD COLUMN "loginBannerUrl" TEXT' },
+        { name: "loginHeadlineAr", ddl: 'ALTER TABLE "EnterpriseProfile" ADD COLUMN "loginHeadlineAr" TEXT' },
+        { name: "loginHeadlineEn", ddl: 'ALTER TABLE "EnterpriseProfile" ADD COLUMN "loginHeadlineEn" TEXT' },
+        { name: "loginSubtitleAr", ddl: 'ALTER TABLE "EnterpriseProfile" ADD COLUMN "loginSubtitleAr" TEXT' },
+        { name: "loginSubtitleEn", ddl: 'ALTER TABLE "EnterpriseProfile" ADD COLUMN "loginSubtitleEn" TEXT' },
+        { name: "footerCopyrightAr", ddl: 'ALTER TABLE "EnterpriseProfile" ADD COLUMN "footerCopyrightAr" TEXT' },
+        { name: "footerCopyrightEn", ddl: 'ALTER TABLE "EnterpriseProfile" ADD COLUMN "footerCopyrightEn" TEXT' },
+        { name: "documentFooterNoteAr", ddl: 'ALTER TABLE "EnterpriseProfile" ADD COLUMN "documentFooterNoteAr" TEXT' },
+        { name: "documentFooterNoteEn", ddl: 'ALTER TABLE "EnterpriseProfile" ADD COLUMN "documentFooterNoteEn" TEXT' },
       ],
     },
     {
@@ -898,6 +919,22 @@ async function ensureAdditiveColumns(client: {
       table: "Customer",
       columns: [
         { name: "tenantSlug", ddl: 'ALTER TABLE "Customer" ADD COLUMN "tenantSlug" TEXT NOT NULL DEFAULT \'default\'' },
+        { name: "pricingTier", ddl: 'ALTER TABLE "Customer" ADD COLUMN "pricingTier" TEXT NOT NULL DEFAULT \'WHOLESALE\'' },
+      ],
+    },
+    {
+      table: "WhatsAppOutboxMessage",
+      columns: [
+        { name: "tenantSlug", ddl: 'ALTER TABLE "WhatsAppOutboxMessage" ADD COLUMN "tenantSlug" TEXT NOT NULL DEFAULT \'default\'' },
+        { name: "idempotencyKey", ddl: 'ALTER TABLE "WhatsAppOutboxMessage" ADD COLUMN "idempotencyKey" TEXT' },
+        { name: "direction", ddl: 'ALTER TABLE "WhatsAppOutboxMessage" ADD COLUMN "direction" TEXT NOT NULL DEFAULT \'OUTBOUND\'' },
+        { name: "externalMessageId", ddl: 'ALTER TABLE "WhatsAppOutboxMessage" ADD COLUMN "externalMessageId" TEXT' },
+        { name: "retryCount", ddl: 'ALTER TABLE "WhatsAppOutboxMessage" ADD COLUMN "retryCount" INTEGER NOT NULL DEFAULT 0' },
+        { name: "lastError", ddl: 'ALTER TABLE "WhatsAppOutboxMessage" ADD COLUMN "lastError" TEXT' },
+        { name: "deliveredAt", ddl: 'ALTER TABLE "WhatsAppOutboxMessage" ADD COLUMN "deliveredAt" DATETIME' },
+        { name: "readAt", ddl: 'ALTER TABLE "WhatsAppOutboxMessage" ADD COLUMN "readAt" DATETIME' },
+        { name: "mediaUrl", ddl: 'ALTER TABLE "WhatsAppOutboxMessage" ADD COLUMN "mediaUrl" TEXT' },
+        { name: "metadataJson", ddl: 'ALTER TABLE "WhatsAppOutboxMessage" ADD COLUMN "metadataJson" TEXT NOT NULL DEFAULT \'{}\'' },
       ],
     },
     {
@@ -1599,6 +1636,7 @@ async function ensureAdditiveColumns(client: {
       "isolationMode" TEXT NOT NULL DEFAULT 'DEDICATED_DB',
       "postgresDb" TEXT,
       "sqliteDbPath" TEXT,
+      "localDbHost" TEXT,
       "schemaOrDb" TEXT NOT NULL,
       "allowedModesJson" TEXT NOT NULL DEFAULT '["local","lan","cloud"]',
       "maxSeats" INTEGER NOT NULL DEFAULT 10,
@@ -1610,6 +1648,43 @@ async function ensureAdditiveColumns(client: {
     `CREATE UNIQUE INDEX IF NOT EXISTS "tenants_slug_key" ON "tenants"("slug")`,
     `CREATE INDEX IF NOT EXISTS "tenants_status_updatedAt_idx" ON "tenants"("status", "updatedAt")`,
     `CREATE INDEX IF NOT EXISTS "tenants_slug_status_idx" ON "tenants"("slug", "status")`,
+    `CREATE TABLE IF NOT EXISTS "TenantCustomDomain" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "tenantSlug" TEXT NOT NULL,
+      "domain" TEXT NOT NULL,
+      "verificationToken" TEXT NOT NULL,
+      "status" TEXT NOT NULL DEFAULT 'PENDING_DNS',
+      "sslStatus" TEXT NOT NULL DEFAULT 'PENDING',
+      "isPrimary" BOOLEAN NOT NULL DEFAULT false,
+      "lastCheckedAt" DATETIME,
+      "verifiedAt" DATETIME,
+      "lastError" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "TenantCustomDomain_domain_key" ON "TenantCustomDomain"("domain")`,
+    `CREATE INDEX IF NOT EXISTS "TenantCustomDomain_tenantSlug_status_idx" ON "TenantCustomDomain"("tenantSlug", "status")`,
+    `CREATE INDEX IF NOT EXISTS "TenantCustomDomain_status_updatedAt_idx" ON "TenantCustomDomain"("status", "updatedAt")`,
+    `CREATE TABLE IF NOT EXISTS "TenantDatabaseConfig" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "tenantSlug" TEXT NOT NULL,
+      "dbMode" TEXT NOT NULL DEFAULT 'DEDICATED_DB',
+      "localDbHost" TEXT,
+      "host" TEXT,
+      "port" INTEGER NOT NULL DEFAULT 5432,
+      "database" TEXT,
+      "username" TEXT,
+      "sslMode" TEXT NOT NULL DEFAULT 'require',
+      "encryptedCredentials" TEXT,
+      "connectionStatus" TEXT NOT NULL DEFAULT 'UNCONFIGURED',
+      "lastTestedAt" DATETIME,
+      "lastHealthAt" DATETIME,
+      "lastError" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "TenantDatabaseConfig_tenantSlug_key" ON "TenantDatabaseConfig"("tenantSlug")`,
+    `CREATE INDEX IF NOT EXISTS "TenantDatabaseConfig_dbMode_connectionStatus_idx" ON "TenantDatabaseConfig"("dbMode", "connectionStatus")`,
     `CREATE TABLE IF NOT EXISTS "GlobalClientIdentity" (
       "id" TEXT NOT NULL PRIMARY KEY,
       "normalizedPhone" TEXT NOT NULL,
@@ -1988,6 +2063,26 @@ async function ensureAdditiveColumns(client: {
     )`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "FixedAssetDepreciation_assetId_periodCode_key" ON "FixedAssetDepreciation"("assetId", "periodCode")`,
     `CREATE INDEX IF NOT EXISTS "FixedAssetDepreciation_tenantSlug_periodCode_idx" ON "FixedAssetDepreciation"("tenantSlug", "periodCode")`,
+    `CREATE TABLE IF NOT EXISTS "TenantDatabaseConfig" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "tenantSlug" TEXT NOT NULL,
+      "dbMode" TEXT NOT NULL DEFAULT 'DEDICATED_DB',
+      "localDbHost" TEXT,
+      "host" TEXT,
+      "port" INTEGER NOT NULL DEFAULT 5432,
+      "database" TEXT,
+      "username" TEXT,
+      "sslMode" TEXT NOT NULL DEFAULT 'require',
+      "encryptedCredentials" TEXT,
+      "connectionStatus" TEXT NOT NULL DEFAULT 'UNCONFIGURED',
+      "lastTestedAt" DATETIME,
+      "lastHealthAt" DATETIME,
+      "lastError" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "TenantDatabaseConfig_tenantSlug_key" ON "TenantDatabaseConfig"("tenantSlug")`,
+    `CREATE INDEX IF NOT EXISTS "TenantDatabaseConfig_dbMode_connectionStatus_idx" ON "TenantDatabaseConfig"("dbMode", "connectionStatus")`,
   ];
 
   for (const ddl of additiveTables) {
@@ -1996,6 +2091,17 @@ async function ensureAdditiveColumns(client: {
     } catch {
       // Ignore table already exists / lock
     }
+  }
+
+  try {
+    const tCols = (await client.$queryRawUnsafe<Array<{ name: string }>>(
+      `PRAGMA table_info("tenants");`
+    )) as Array<{ name: string }>;
+    if (!tCols.some((c) => c.name === "localDbHost")) {
+      await client.$executeRawUnsafe(`ALTER TABLE "tenants" ADD COLUMN "localDbHost" TEXT;`);
+    }
+  } catch {
+    // Non-fatal SQLite column migration check
   }
 
   for (const spec of specs) {
@@ -2046,6 +2152,10 @@ async function ensureAdditiveColumns(client: {
     `CREATE INDEX IF NOT EXISTS "InventoryItem_tenantSlug_sectorType_isActive_idx" ON "InventoryItem"("tenantSlug", "sectorType", "isActive")`,
     `CREATE INDEX IF NOT EXISTS "InventoryItem_tenantSlug_status_idx" ON "InventoryItem"("tenantSlug", "status")`,
     `CREATE INDEX IF NOT EXISTS "StockBalance_tenantSlug_itemId_warehouseId_idx" ON "StockBalance"("tenantSlug", "itemId", "warehouseId")`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "WhatsAppOutboxMessage_idempotencyKey_key" ON "WhatsAppOutboxMessage"("idempotencyKey")`,
+    `CREATE INDEX IF NOT EXISTS "WhatsAppOutboxMessage_tenantSlug_status_createdAt_idx" ON "WhatsAppOutboxMessage"("tenantSlug", "status", "createdAt")`,
+    `CREATE INDEX IF NOT EXISTS "WhatsAppOutboxMessage_tenantSlug_direction_createdAt_idx" ON "WhatsAppOutboxMessage"("tenantSlug", "direction", "createdAt")`,
+    `CREATE INDEX IF NOT EXISTS "WhatsAppOutboxMessage_externalMessageId_idx" ON "WhatsAppOutboxMessage"("externalMessageId")`,
   ];
   for (const sql of postColumnSql) {
     try {

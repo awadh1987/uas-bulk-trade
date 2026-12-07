@@ -26,6 +26,7 @@ export function buildPostgresCentralRegistryDdlStatements(schemaName = "public")
       "isolationMode" TEXT NOT NULL DEFAULT 'DEDICATED_DB',
       "postgresDb" TEXT,
       "sqliteDbPath" TEXT,
+      "localDbHost" TEXT,
       "schemaOrDb" TEXT NOT NULL,
       "allowedModesJson" TEXT NOT NULL DEFAULT '["local","lan","cloud"]',
       "maxSeats" INTEGER NOT NULL DEFAULT 10,
@@ -37,6 +38,44 @@ export function buildPostgresCentralRegistryDdlStatements(schemaName = "public")
     `CREATE UNIQUE INDEX IF NOT EXISTS "tenants_slug_key" ON ${q("tenants")}("slug");`,
     `CREATE INDEX IF NOT EXISTS "tenants_status_updatedAt_idx" ON ${q("tenants")}("status", "updatedAt");`,
     `CREATE INDEX IF NOT EXISTS "tenants_slug_status_idx" ON ${q("tenants")}("slug", "status");`,
+    `CREATE TABLE IF NOT EXISTS ${q("TenantCustomDomain")} (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "tenantSlug" TEXT NOT NULL,
+      "domain" TEXT NOT NULL,
+      "verificationToken" TEXT NOT NULL,
+      "status" TEXT NOT NULL DEFAULT 'PENDING_DNS',
+      "sslStatus" TEXT NOT NULL DEFAULT 'PENDING',
+      "isPrimary" BOOLEAN NOT NULL DEFAULT false,
+      "lastCheckedAt" TIMESTAMP(3),
+      "verifiedAt" TIMESTAMP(3),
+      "lastError" TEXT,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "TenantCustomDomain_domain_key" ON ${q("TenantCustomDomain")}("domain");`,
+    `CREATE INDEX IF NOT EXISTS "TenantCustomDomain_tenantSlug_status_idx" ON ${q("TenantCustomDomain")}("tenantSlug", "status");`,
+    `CREATE INDEX IF NOT EXISTS "TenantCustomDomain_status_updatedAt_idx" ON ${q("TenantCustomDomain")}("status", "updatedAt");`,
+    `ALTER TABLE ${q("tenants")} ADD COLUMN IF NOT EXISTS "localDbHost" TEXT;`,
+    `CREATE TABLE IF NOT EXISTS ${q("TenantDatabaseConfig")} (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "tenantSlug" TEXT NOT NULL,
+      "dbMode" TEXT NOT NULL DEFAULT 'DEDICATED_DB',
+      "localDbHost" TEXT,
+      "host" TEXT,
+      "port" INTEGER NOT NULL DEFAULT 5432,
+      "database" TEXT,
+      "username" TEXT,
+      "sslMode" TEXT NOT NULL DEFAULT 'require',
+      "encryptedCredentials" TEXT,
+      "connectionStatus" TEXT NOT NULL DEFAULT 'UNCONFIGURED',
+      "lastTestedAt" TIMESTAMP(3),
+      "lastHealthAt" TIMESTAMP(3),
+      "lastError" TEXT,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "TenantDatabaseConfig_tenantSlug_key" ON ${q("TenantDatabaseConfig")}("tenantSlug");`,
+    `CREATE INDEX IF NOT EXISTS "TenantDatabaseConfig_dbMode_connectionStatus_idx" ON ${q("TenantDatabaseConfig")}("dbMode", "connectionStatus");`,
     `CREATE TABLE IF NOT EXISTS ${q("GlobalClientIdentity")} (
       "id" TEXT NOT NULL PRIMARY KEY,
       "normalizedPhone" TEXT NOT NULL,
@@ -158,6 +197,7 @@ export function buildPostgresPortalDdlStatements(schemaName?: string, defaultTen
     `CREATE INDEX IF NOT EXISTS "ClientPortalAccount_status_createdAt_idx" ON ${q("ClientPortalAccount")}("status", "createdAt");`,
     `CREATE INDEX IF NOT EXISTS "ClientPortalAccount_customerId_idx" ON ${q("ClientPortalAccount")}("customerId");`,
     `ALTER TABLE ${q("Customer")} ADD COLUMN IF NOT EXISTS "tenantSlug" TEXT NOT NULL DEFAULT '${safeSlugLit}';`,
+    `ALTER TABLE ${q("Customer")} ADD COLUMN IF NOT EXISTS "pricingTier" TEXT NOT NULL DEFAULT 'WHOLESALE';`,
     `CREATE INDEX IF NOT EXISTS "Customer_tenantSlug_phone_idx" ON ${q("Customer")}("tenantSlug", "phone");`,
     `CREATE INDEX IF NOT EXISTS "Customer_tenantSlug_isActive_idx" ON ${q("Customer")}("tenantSlug", "isActive");`,
     `ALTER TABLE ${q("SalesInvoice")} ADD COLUMN IF NOT EXISTS "tenantSlug" TEXT NOT NULL DEFAULT '${safeSlugLit}';`,
@@ -295,7 +335,10 @@ export function buildPostgresPortalDdlStatements(schemaName?: string, defaultTen
     `CREATE INDEX IF NOT EXISTS "ClientGoodsRequestLine_requestId_idx" ON ${q("ClientGoodsRequestLine")}("requestId");`,
     `CREATE TABLE IF NOT EXISTS ${q("WhatsAppOutboxMessage")} (
       "id" TEXT NOT NULL PRIMARY KEY,
+      "tenantSlug" TEXT NOT NULL DEFAULT '${safeSlugLit}',
       "draftNumber" TEXT NOT NULL,
+      "idempotencyKey" TEXT,
+      "direction" TEXT NOT NULL DEFAULT 'OUTBOUND',
       "eventType" TEXT NOT NULL,
       "clientAccountId" TEXT,
       "customerId" TEXT,
@@ -307,6 +350,13 @@ export function buildPostgresPortalDdlStatements(schemaName?: string, defaultTen
       "finalMessageText" TEXT NOT NULL,
       "status" TEXT NOT NULL DEFAULT 'PENDING_APPROVAL',
       "dispatchChannel" TEXT NOT NULL DEFAULT 'WHATSAPP_LINK',
+      "externalMessageId" TEXT,
+      "retryCount" INTEGER NOT NULL DEFAULT 0,
+      "lastError" TEXT,
+      "deliveredAt" TIMESTAMP(3),
+      "readAt" TIMESTAMP(3),
+      "mediaUrl" TEXT,
+      "metadataJson" TEXT NOT NULL DEFAULT '{}',
       "approvedByUserId" TEXT,
       "approvedByName" TEXT,
       "approvedAt" TIMESTAMP(3),
@@ -316,8 +366,22 @@ export function buildPostgresPortalDdlStatements(schemaName?: string, defaultTen
       "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
       "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
     );`,
+    `ALTER TABLE ${q("WhatsAppOutboxMessage")} ADD COLUMN IF NOT EXISTS "tenantSlug" TEXT NOT NULL DEFAULT '${safeSlugLit}';`,
+    `ALTER TABLE ${q("WhatsAppOutboxMessage")} ADD COLUMN IF NOT EXISTS "idempotencyKey" TEXT;`,
+    `ALTER TABLE ${q("WhatsAppOutboxMessage")} ADD COLUMN IF NOT EXISTS "direction" TEXT NOT NULL DEFAULT 'OUTBOUND';`,
+    `ALTER TABLE ${q("WhatsAppOutboxMessage")} ADD COLUMN IF NOT EXISTS "externalMessageId" TEXT;`,
+    `ALTER TABLE ${q("WhatsAppOutboxMessage")} ADD COLUMN IF NOT EXISTS "retryCount" INTEGER NOT NULL DEFAULT 0;`,
+    `ALTER TABLE ${q("WhatsAppOutboxMessage")} ADD COLUMN IF NOT EXISTS "lastError" TEXT;`,
+    `ALTER TABLE ${q("WhatsAppOutboxMessage")} ADD COLUMN IF NOT EXISTS "deliveredAt" TIMESTAMP(3);`,
+    `ALTER TABLE ${q("WhatsAppOutboxMessage")} ADD COLUMN IF NOT EXISTS "readAt" TIMESTAMP(3);`,
+    `ALTER TABLE ${q("WhatsAppOutboxMessage")} ADD COLUMN IF NOT EXISTS "mediaUrl" TEXT;`,
+    `ALTER TABLE ${q("WhatsAppOutboxMessage")} ADD COLUMN IF NOT EXISTS "metadataJson" TEXT NOT NULL DEFAULT '{}';`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "WhatsAppOutboxMessage_draftNumber_key" ON ${q("WhatsAppOutboxMessage")}("draftNumber");`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "WhatsAppOutboxMessage_idempotencyKey_key" ON ${q("WhatsAppOutboxMessage")}("idempotencyKey");`,
     `CREATE INDEX IF NOT EXISTS "WhatsAppOutboxMessage_status_createdAt_idx" ON ${q("WhatsAppOutboxMessage")}("status", "createdAt");`,
+    `CREATE INDEX IF NOT EXISTS "WhatsAppOutboxMessage_tenantSlug_status_createdAt_idx" ON ${q("WhatsAppOutboxMessage")}("tenantSlug", "status", "createdAt");`,
+    `CREATE INDEX IF NOT EXISTS "WhatsAppOutboxMessage_tenantSlug_direction_createdAt_idx" ON ${q("WhatsAppOutboxMessage")}("tenantSlug", "direction", "createdAt");`,
+    `CREATE INDEX IF NOT EXISTS "WhatsAppOutboxMessage_externalMessageId_idx" ON ${q("WhatsAppOutboxMessage")}("externalMessageId");`,
     `CREATE INDEX IF NOT EXISTS "WhatsAppOutboxMessage_clientAccountId_createdAt_idx" ON ${q("WhatsAppOutboxMessage")}("clientAccountId", "createdAt");`,
     `CREATE INDEX IF NOT EXISTS "WhatsAppOutboxMessage_customerId_createdAt_idx" ON ${q("WhatsAppOutboxMessage")}("customerId", "createdAt");`,
     `CREATE TABLE IF NOT EXISTS ${q("TenantIntegrationSetting")} (
@@ -873,6 +937,20 @@ export function buildPostgresPortalDdlStatements(schemaName?: string, defaultTen
  */
 export async function ensureCentralPostgresRegistryReady(): Promise<void> {
   if (isSqliteRuntime() || ensuredCentralPostgres) return;
+  try {
+    const existingTbls = await defaultPrisma.$queryRawUnsafe<Array<{ tablename: string }>>(
+      `SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename IN ('tenants', 'TenantCustomDomain', 'TenantDatabaseConfig', 'GlobalClientIdentity', 'GlobalClientMembership');`
+    );
+    const hasLocalDbCol = await defaultPrisma.$queryRawUnsafe<Array<{ column_name: string }>>(
+      `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'tenants' AND column_name = 'localDbHost';`
+    );
+    if ((existingTbls?.length ?? 0) === 5 && (hasLocalDbCol?.length ?? 0) === 1) {
+      ensuredCentralPostgres = true;
+      return;
+    }
+  } catch {
+    // Fall through to idempotent DDL execution
+  }
   const stmts = buildPostgresCentralRegistryDdlStatements("public");
   for (const sql of stmts) {
     try {

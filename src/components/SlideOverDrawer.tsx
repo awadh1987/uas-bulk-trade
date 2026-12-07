@@ -11,15 +11,16 @@ interface SlideOverDrawerProps {
   title: string;
   subtitle?: string;
   lang?: LanguageCode;
-  size?: "md" | "lg" | "xl";
+  size?: "md" | "lg" | "xl" | "2xl";
   children: React.ReactNode;
   footer?: React.ReactNode;
 }
 
-const SIZE_CLASSES: Record<"md" | "lg" | "xl", string> = {
+const SIZE_CLASSES: Record<"md" | "lg" | "xl" | "2xl", string> = {
   md: "max-w-md",
   lg: "max-w-xl",
   xl: "max-w-3xl",
+  "2xl": "max-w-4xl",
 };
 
 const drawerNoopSubscribe = () => () => {};

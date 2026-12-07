@@ -90,30 +90,37 @@ export interface TenantAccentVars {
   "--accent-hover"?: string;
   "--accent-soft"?: string;
   "--accent-contrast"?: string;
+  "--brand-primary"?: string;
+  "--brand-accent"?: string;
 }
 
 /**
- * Generates semantic CSS custom properties for a tenant's custom brandColor
+ * Generates semantic CSS custom properties for a tenant's custom primary/accent colors
  * without overriding base light/dark contrast or breaking financial figure legibility.
  */
 export function buildTenantAccentVars(
   brandColor?: string | null,
-  resolvedMode: ResolvedThemeMode = "light"
+  resolvedMode: ResolvedThemeMode = "light",
+  accentColor?: string | null
 ): TenantAccentVars {
   const parsed = parseHexColor(brandColor);
-  if (!parsed) return {};
+  const parsedAccent = parseHexColor(accentColor) || parsed;
+  if (!parsed && !parsedAccent) return {};
+  const base = parsed || parsedAccent!;
   const softAlpha = resolvedMode === "dark" ? 0.2 : 0.12;
-  const hoverHex = darkenRgb(parsed.r, parsed.g, parsed.b, resolvedMode === "dark" ? 1.08 : 0.85);
-  const contrast = computeContrastColor(parsed.r, parsed.g, parsed.b);
+  const hoverHex = darkenRgb(base.r, base.g, base.b, resolvedMode === "dark" ? 1.08 : 0.85);
+  const contrast = computeContrastColor(base.r, base.g, base.b);
   return {
-    "--tenant-accent": parsed.hex,
+    "--tenant-accent": base.hex,
     "--tenant-accent-hover": hoverHex,
-    "--tenant-accent-soft": `rgba(${parsed.r}, ${parsed.g}, ${parsed.b}, ${softAlpha})`,
-    "--tenant-accent-ring": `rgba(${parsed.r}, ${parsed.g}, ${parsed.b}, 0.28)`,
-    "--accent": parsed.hex,
+    "--tenant-accent-soft": `rgba(${base.r}, ${base.g}, ${base.b}, ${softAlpha})`,
+    "--tenant-accent-ring": `rgba(${base.r}, ${base.g}, ${base.b}, 0.28)`,
+    "--accent": base.hex,
     "--accent-hover": hoverHex,
-    "--accent-soft": `rgba(${parsed.r}, ${parsed.g}, ${parsed.b}, ${softAlpha})`,
+    "--accent-soft": `rgba(${base.r}, ${base.g}, ${base.b}, ${softAlpha})`,
     "--accent-contrast": contrast,
+    "--brand-primary": base.hex,
+    "--brand-accent": (parsedAccent || base).hex,
   };
 }
 
@@ -146,7 +153,8 @@ export function persistThemePreset(
 export function applyThemeToDocument(
   preset: ThemeName,
   brandColor?: string | null,
-  storageKey?: string
+  storageKey?: string,
+  accentColor?: string | null
 ): ResolvedThemeMode {
   const normalized = normalizeThemePreset(preset);
   if (storageKey) {
@@ -182,7 +190,7 @@ export function applyThemeToDocument(
   root.setAttribute("data-theme-preset", normalized);
   root.setAttribute("data-theme-mode", resolved);
 
-  const accentVars = buildTenantAccentVars(brandColor, resolved);
+  const accentVars = buildTenantAccentVars(brandColor, resolved, accentColor);
   const accentKeys: Array<keyof TenantAccentVars> = [
     "--tenant-accent",
     "--tenant-accent-hover",
@@ -192,6 +200,8 @@ export function applyThemeToDocument(
     "--accent-hover",
     "--accent-soft",
     "--accent-contrast",
+    "--brand-primary",
+    "--brand-accent",
   ];
   for (const key of accentKeys) {
     const val = accentVars[key];

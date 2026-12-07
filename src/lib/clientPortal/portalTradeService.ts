@@ -13,6 +13,8 @@ import crypto from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
+  clientTierMatchesOfferTier,
+  resolveDefaultSaleModeForClientTier,
   resolveEffectiveCatalogPrice,
   sanitizeCatalogItemForPortal,
   validateUnitTierOrderRules,
@@ -29,7 +31,10 @@ import {
 } from "@/lib/clientPortal/portalPolicy";
 import { getTenantFormConfig } from "@/lib/clientPortal/portalConfig";
 import { serializeRequest } from "@/lib/clientPortal/portalService";
-import { createWhatsAppDraftTx } from "@/lib/whatsapp/outboxService";
+import {
+  createWhatsAppDraftTx,
+  triggerAutoWhatsAppAfterCommit,
+} from "@/lib/whatsapp/outboxService";
 import { emitNotification } from "@/lib/notifications/notificationService";
 import { formatIsoToDmy, formatIsoToDmyTime } from "@/lib/uiFormatters";
 import { parseBulkOrderFileBuffer, type CatalogItemMatchSource } from "@/lib/clientPortal/bulkRequestParser";
@@ -145,6 +150,30 @@ export function canTransitionLifecycle(from: ClientLifecycleState, to: ClientLif
   return CLIENT_LIFECYCLE_TRANSITIONS[from].includes(to);
 }
 
+const LIFECYCLE_LABELS_EN: Record<ClientLifecycleState, string> = {
+  draft: "Draft",
+  submitted: "Submitted",
+  under_review: "Priced / Review",
+  confirmed: "Reserved / Confirmed",
+  outbound_picking: "Reserved & Picking",
+  dispatched: "Dispatched",
+  delivered: "Delivered / Settled",
+  partially_delivered: "Partially Delivered",
+  cancelled: "Cancelled",
+};
+
+const LIFECYCLE_MILESTONE_KEYS: Record<ClientLifecycleState, string> = {
+  draft: "Submitted",
+  submitted: "Submitted",
+  under_review: "Priced",
+  confirmed: "Reserved",
+  outbound_picking: "Reserved",
+  dispatched: "Dispatched",
+  delivered: "Delivered / Settled",
+  partially_delivered: "Delivered / Settled",
+  cancelled: "Cancelled",
+};
+
 export function buildLifecycleTimeline(req: {
   createdAt: Date;
   submittedAt?: Date | null;
@@ -180,7 +209,9 @@ export function buildLifecycleTimeline(req: {
       req.current !== "cancelled" && req.current !== "draft" && (currentIdx >= idx || Boolean(ts));
     return {
       state,
+      stageKey: LIFECYCLE_MILESTONE_KEYS[state],
       labelAr: CLIENT_LIFECYCLE_LABELS_AR[state],
+      labelEn: LIFECYCLE_LABELS_EN[state],
       reached,
       isCurrent: state === req.current,
       at: ts ? ts.toISOString() : null,
@@ -250,6 +281,7 @@ export interface ThreadMessageMetaInput {
   skuRef?: string | null;
   itemRef?: string | null;
   returnRef?: string | null;
+  orderRef?: string | null;
   actionTag?: string | null;
 }
 
@@ -258,11 +290,13 @@ function normalizeMessageMeta(raw?: ThreadMessageMetaInput | null): Record<strin
   const skuRef = cleanText(raw.skuRef, 80);
   const itemRef = cleanText(raw.itemRef, 160);
   const returnRef = cleanText(raw.returnRef, 80);
+  const orderRef = cleanText(raw.orderRef, 80);
   const actionTag = cleanText(raw.actionTag, 80);
   const out: Record<string, string> = {};
   if (skuRef) out.skuRef = skuRef;
   if (itemRef) out.itemRef = itemRef;
   if (returnRef) out.returnRef = returnRef;
+  if (orderRef) out.orderRef = orderRef;
   if (actionTag) out.actionTag = actionTag;
   return Object.keys(out).length > 0 ? out : null;
 }
@@ -458,7 +492,6 @@ function buildUnitTiers(item: PortalCatalogItemRow): PortalUnitTier[] {
 }
 
 function offersVisibleToClient(item: PortalCatalogItemRow, clientTier: string | null): SpecialOfferInput[] {
-  const tier = (clientTier || "").trim().toLowerCase();
   return item.specialOffers
     .map((o) => ({
       id: o.id,
@@ -482,7 +515,7 @@ function offersVisibleToClient(item: PortalCatalogItemRow, clientTier: string | 
       isActive: o.isActive,
     }))
     .filter((o) => isOfferCurrentlyValid(o))
-    .filter((o) => !o.clientTier || o.clientTier.trim().toLowerCase() === tier);
+    .filter((o) => clientTierMatchesOfferTier(clientTier, o.clientTier));
 }
 
 export function serializePortalCatalogItem(item: PortalCatalogItemRow, clientTier: string | null) {
@@ -700,11 +733,6 @@ async function priceSinglePortalLine(
     return fail("ITEM_NOT_AVAILABLE", "الصنف غير متاح للطلب في هذه المنشأة");
   }
 
-  const saleMode: "BULK" | "PARTIAL" =
-    String(input.saleMode || "BULK").trim().toUpperCase() === "PARTIAL" ? "PARTIAL" : "BULK";
-  const qty = round4Decimal(Number(input.qty));
-  if (!Number.isFinite(qty) || qty <= 0) return fail("INVALID_ORDER_QTY", "الكمية يجب أن تكون أكبر من صفر");
-
   const tiers = buildUnitTiers(item);
   let variant: PortalCatalogItemRow["variants"][number] | null = null;
   if (input.variantId) {
@@ -719,6 +747,22 @@ async function priceSinglePortalLine(
   if (!tier && !(variant && variant.unitCode && variant.unitCode.toUpperCase() === requestedUnit)) {
     return fail("UNIT_NOT_AVAILABLE", "وحدة البيع المحددة غير معرفة لهذا الصنف");
   }
+
+  const rawSaleMode = String(input.saleMode || "").trim().toUpperCase();
+  const preferredMode =
+    rawSaleMode === "PARTIAL" || rawSaleMode === "BULK"
+      ? rawSaleMode
+      : resolveDefaultSaleModeForClientTier(clientTier);
+  const saleMode: "BULK" | "PARTIAL" =
+    preferredMode === "PARTIAL" && (tier ? tier.allowPartial : true)
+      ? "PARTIAL"
+      : preferredMode === "BULK" && (tier ? tier.allowBulk : true)
+      ? "BULK"
+      : rawSaleMode === "PARTIAL"
+      ? "PARTIAL"
+      : "BULK";
+  const qty = round4Decimal(Number(input.qty));
+  if (!Number.isFinite(qty) || qty <= 0) return fail("INVALID_ORDER_QTY", "الكمية يجب أن تكون أكبر من صفر");
 
   // Effective tier rules & price (variant overrides take precedence when defined for the selected mode)
   let multiplierToBase = tier ? tier.multiplierToBase : 1;
@@ -838,9 +882,127 @@ async function priceSinglePortalLine(
   };
 }
 
+export interface CustomerCreditStatusSummary {
+  customerId: string | null;
+  pricingTier: string;
+  creditLimit: number;
+  openReceivable: number;
+  overdueBalance: number;
+  overdueInvoiceCount: number;
+  projectedReceivable: number;
+  exceedsCreditLimit: boolean;
+  hasOverdueBalance: boolean;
+  warnings: string[];
+}
+
+export async function evaluateCustomerCreditStatus(
+  db: Tx | typeof prisma,
+  params: {
+    tenantSlug: string;
+    customerId?: string | null;
+    additionalAmount?: number;
+    fallbackTier?: string | null;
+  }
+): Promise<CustomerCreditStatusSummary> {
+  const defaultTier = String(params.fallbackTier || "WHOLESALE").trim().toUpperCase();
+  if (!params.customerId) {
+    return {
+      customerId: null,
+      pricingTier: defaultTier,
+      creditLimit: 0,
+      openReceivable: 0,
+      overdueBalance: 0,
+      overdueInvoiceCount: 0,
+      projectedReceivable: Math.max(0, round2Decimal(params.additionalAmount || 0)),
+      exceedsCreditLimit: false,
+      hasOverdueBalance: false,
+      warnings: [],
+    };
+  }
+  const customer = await db.customer.findFirst({
+    where: { id: params.customerId, tenantSlug: params.tenantSlug },
+    select: {
+      id: true,
+      creditLimit: true,
+      pricingTier: true,
+      invoices: {
+        where: {
+          status: { notIn: ["VOIDED", "DRAFT", "CANCELLED"] },
+          balanceDue: { gt: 0 },
+        },
+        select: {
+          balanceDue: true,
+          date: true,
+          dueDate: true,
+        },
+      },
+    },
+  });
+  if (!customer) {
+    return {
+      customerId: params.customerId,
+      pricingTier: defaultTier,
+      creditLimit: 0,
+      openReceivable: 0,
+      overdueBalance: 0,
+      overdueInvoiceCount: 0,
+      projectedReceivable: Math.max(0, round2Decimal(params.additionalAmount || 0)),
+      exceedsCreditLimit: false,
+      hasOverdueBalance: false,
+      warnings: [],
+    };
+  }
+  const now = new Date();
+  const thirtyDaysAgoMs = now.getTime() - 30 * 24 * 60 * 60 * 1000;
+  let openReceivable = 0;
+  let overdueBalance = 0;
+  let overdueInvoiceCount = 0;
+  for (const inv of customer.invoices) {
+    const bal = Math.max(0, round2Decimal(toDecimalNumber(inv.balanceDue, 0)));
+    if (bal <= 0) continue;
+    openReceivable = dAdd(openReceivable, bal, 2);
+    const isOverdue = inv.dueDate
+      ? inv.dueDate.getTime() < now.getTime()
+      : inv.date.getTime() < thirtyDaysAgoMs;
+    if (isOverdue) {
+      overdueBalance = dAdd(overdueBalance, bal, 2);
+      overdueInvoiceCount += 1;
+    }
+  }
+  const creditLimit = Math.max(0, round2Decimal(toDecimalNumber(customer.creditLimit, 0)));
+  const addAmt = Math.max(0, round2Decimal(params.additionalAmount || 0));
+  const projectedReceivable = dAdd(openReceivable, addAmt, 2);
+  const exceedsCreditLimit = creditLimit > 0 && dSub(projectedReceivable, creditLimit, 2) > 0.005;
+  const hasOverdueBalance = overdueBalance > 0.005;
+  const warnings: string[] = [];
+  if (hasOverdueBalance) {
+    warnings.push(
+      `تنبيه رصيد متأخر السداد: يوجد على الحساب ${overdueInvoiceCount} فاتورة متأخرة بإجمالي ${overdueBalance.toLocaleString("en-US")} (Overdue balance warning).`
+    );
+  }
+  if (exceedsCreditLimit) {
+    warnings.push(
+      `تنبيه تجاوز الحد الائتماني: الرصيد المتوقع (${projectedReceivable.toLocaleString("en-US")}) يتجاوز الحد الائتماني (${creditLimit.toLocaleString("en-US")}) — Credit limit exceeded.`
+    );
+  }
+  return {
+    customerId: customer.id,
+    pricingTier: customer.pricingTier || defaultTier,
+    creditLimit,
+    openReceivable,
+    overdueBalance,
+    overdueInvoiceCount,
+    projectedReceivable,
+    exceedsCreditLimit,
+    hasOverdueBalance,
+    warnings,
+  };
+}
+
 export async function quotePortalCatalogLines(params: {
   tenantSlug: string;
   clientTier: string | null;
+  customerId?: string | null;
   lines: PortalQuoteLineInput[];
   db?: Tx | typeof prisma;
 }) {
@@ -865,7 +1027,19 @@ export async function quotePortalCatalogLines(params: {
     }),
     { grossTotal: 0, discountTotal: 0, netTotal: 0 }
   );
-  return { lines: okLines, errors, totals: { ...totals, currency: "YER" } };
+  const creditStatus = await evaluateCustomerCreditStatus(db, {
+    tenantSlug: params.tenantSlug,
+    customerId: params.customerId ?? null,
+    additionalAmount: totals.netTotal,
+    fallbackTier: params.clientTier,
+  });
+  return {
+    lines: okLines,
+    errors,
+    totals: { ...totals, currency: "YER" },
+    clientTier: params.clientTier || creditStatus.pricingTier,
+    creditStatus,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1272,7 +1446,7 @@ export async function createPortalSubmission(ctx: PortalClientContext, input: Po
   const requestNumber = `${prefix}-${ymdCompact()}-${randomSuffix()}${randomSuffix()}`;
   const now = new Date();
 
-  const created = await prisma.$transaction(async (tx) => {
+  const { created, waDraft } = await prisma.$transaction(async (tx) => {
     const row = await tx.clientGoodsRequest.create({
       data: {
         tenantSlug: ctx.tenantSlug,
@@ -1302,16 +1476,28 @@ export async function createPortalSubmission(ctx: PortalClientContext, input: Po
       include: SUBMISSION_INCLUDE,
     });
 
-    if (!isDraft) {
-      await onSubmissionSubmittedTx(tx, ctx, row);
-    }
-    return row;
+    const draft = !isDraft ? await onSubmissionSubmittedTx(tx, ctx, row) : null;
+    return { created: row, waDraft: draft };
   });
 
+  const creditStatus = await evaluateCustomerCreditStatus(prisma, {
+    tenantSlug: ctx.tenantSlug,
+    customerId: ctx.account.customerId,
+    additionalAmount: totalEstimated,
+    fallbackTier: ctx.account.clientType,
+  }).catch(() => null);
+  const combinedWarnings = [
+    ...warnings,
+    ...(creditStatus?.warnings || []),
+  ];
+
   if (!isDraft) {
+    if (waDraft?.status === "QUEUED") {
+      await triggerAutoWhatsAppAfterCommit(ctx.tenantSlug, waDraft);
+    }
     await notifyStaffOfSubmission(ctx, created).catch(() => null);
   }
-  return { submission: serializePortalSubmission(created), warnings };
+  return { submission: serializePortalSubmission(created), warnings: combinedWarnings, creditStatus };
 }
 
 async function onSubmissionSubmittedTx(tx: Tx, ctx: PortalClientContext, row: SubmissionRow) {
@@ -1322,7 +1508,9 @@ async function onSubmissionSubmittedTx(tx: Tx, ctx: PortalClientContext, row: Su
     body: `تم استلام ${row.submissionType === "client_goods_registration" ? "طلب تسجيل البضائع" : "طلب الشراء"} رقم ${row.requestNumber} وهو الآن بانتظار المراجعة.`,
   });
   const profile = await tx.enterpriseProfile.findUnique({ where: { id: "default" } }).catch(() => null);
-  await createWhatsAppDraftTx(tx, {
+  return createWhatsAppDraftTx(tx, {
+    tenantSlug: ctx.tenantSlug,
+    idempotencyKey: `wa:received:${row.id}`,
     eventType: "REQUEST_RECEIVED",
     clientAccountId: ctx.account.id,
     customerId: ctx.account.customerId,
@@ -1545,7 +1733,7 @@ export async function submitPortalDraft(ctx: PortalClientContext, requestId: str
   );
 
   const now = new Date();
-  const updated = await prisma.$transaction(async (tx) => {
+  const { updated, waDraft } = await prisma.$transaction(async (tx) => {
     if (submissionType === "catalog_order") {
       await tx.clientGoodsRequestLine.deleteMany({ where: { requestId: existing.id } });
       await tx.clientGoodsRequestLine.createMany({
@@ -1566,9 +1754,12 @@ export async function submitPortalDraft(ctx: PortalClientContext, requestId: str
       },
       include: SUBMISSION_INCLUDE,
     });
-    await onSubmissionSubmittedTx(tx, ctx, row);
-    return row;
+    const draft = await onSubmissionSubmittedTx(tx, ctx, row);
+    return { updated: row, waDraft: draft };
   });
+  if (waDraft?.status === "QUEUED") {
+    await triggerAutoWhatsAppAfterCommit(ctx.tenantSlug, waDraft);
+  }
   await notifyStaffOfSubmission(ctx, updated).catch(() => null);
   return { submission: serializePortalSubmission(updated), warnings: reprice.warnings };
 }
@@ -1756,6 +1947,32 @@ export async function advanceClientOrderLifecycleTx(
     requestId: row.id,
     body: `تم تحديث حالة الطلب ${row.requestNumber} إلى: ${CLIENT_LIFECYCLE_LABELS_AR[params.to]}${params.note ? ` — ${cleanText(params.note, 300)}` : ""}`,
   });
+  if (params.to === "confirmed") {
+    const clientAcc = await tx.clientPortalAccount.findFirst({
+      where: { id: row.clientAccountId, tenantSlug: params.tenantSlug },
+      select: { fullName: true, tradeName: true, phone: true, customerId: true },
+    });
+    const profile = await tx.enterpriseProfile.findUnique({ where: { id: "default" } }).catch(() => null);
+    if (clientAcc?.phone) {
+      await createWhatsAppDraftTx(tx, {
+        tenantSlug: params.tenantSlug,
+        idempotencyKey: `wa:confirmed:${row.id}`,
+        eventType: "REQUEST_CONFIRMED",
+        clientAccountId: row.clientAccountId,
+        customerId: clientAcc.customerId,
+        requestId: row.id,
+        recipientName: clientAcc.tradeName || clientAcc.fullName,
+        recipientPhone: clientAcc.phone,
+        variables: {
+          companyName: profile?.legalNameAr || "المنشأة",
+          requestNumber: row.requestNumber,
+          pickupLocation: row.pickupLocation,
+          totalAmount: toDecimalNumber(row.totalConfirmed || row.totalEstimated, 0).toLocaleString("en-US"),
+          currency: row.currency || "YER",
+        },
+      }).catch(() => null);
+    }
+  }
   return updated;
 }
 
@@ -1936,7 +2153,67 @@ async function buildThreadContextSummary(params: {
     if (acc) clientSummary = acc;
   }
 
+  let recentOrderRefs: Array<{ id: string; requestNumber: string; lifecycleLabelAr: string }> = [];
+  let orderReturns: Array<{ id: string; returnNumber: string; reasonLabelAr: string; status: string }> = [];
+  if (effectiveClientId) {
+    const [recentOrders, recentReturns] = await Promise.all([
+      prisma.clientGoodsRequest.findMany({
+        where: { tenantSlug: params.tenantSlug, clientAccountId: effectiveClientId },
+        orderBy: { createdAt: "desc" },
+        take: 6,
+        select: { id: true, requestNumber: true, status: true, lifecycleStatus: true, reviewedAt: true },
+      }),
+      prisma.clientReturnRequest.findMany({
+        where: {
+          tenantSlug: params.tenantSlug,
+          clientAccountId: effectiveClientId,
+          ...(effectiveRequestId ? { requestId: effectiveRequestId } : {}),
+        },
+        orderBy: { createdAt: "desc" },
+        take: 6,
+      }),
+    ]);
+    recentOrderRefs = recentOrders.map((ro) => ({
+      id: ro.id,
+      requestNumber: ro.requestNumber,
+      lifecycleLabelAr: CLIENT_LIFECYCLE_LABELS_AR[deriveClientLifecycleStatus(ro)],
+    }));
+    orderReturns = recentReturns.map((rr) => ({
+      id: rr.id,
+      returnNumber: rr.returnNumber,
+      reasonLabelAr: RETURN_REASON_LABELS_AR[rr.reasonCode] || rr.reasonCode,
+      status: rr.status,
+    }));
+  }
+
+  const orderLines = Array.isArray(orderSummary?.lines)
+    ? (orderSummary.lines as Array<Record<string, unknown>>)
+    : [];
+
   return {
+    kind: returnSummary ? "RETURN" : orderSummary ? "ORDER" : "GENERAL",
+    requestId: (orderSummary?.id as string | undefined) || null,
+    returnRequestId: returnSummary?.id || null,
+    requestNumber: (orderSummary?.requestNumber as string | undefined) || null,
+    returnNumber: returnSummary?.returnNumber || null,
+    referenceNumber:
+      returnSummary?.returnNumber || (orderSummary?.requestNumber as string | undefined) || null,
+    lifecycleStatus: (orderSummary?.lifecycleStatus as string | undefined) || null,
+    lifecycleLabelAr: (orderSummary?.lifecycleLabelAr as string | undefined) || null,
+    clientName:
+      (clientSummary?.tradeName as string | undefined) ||
+      (clientSummary?.fullName as string | undefined) ||
+      null,
+    itemRefs: orderLines.map((l) => ({
+      id: String(l.id || ""),
+      itemId: l.itemId ? String(l.itemId) : null,
+      itemName: String(l.itemTitle || ""),
+      sku: l.sku ? String(l.sku) : null,
+      qty: typeof l.requestedQty === "number" ? l.requestedQty : undefined,
+      unitName: l.unitLabel ? String(l.unitLabel) : null,
+    })),
+    returnRefs: orderReturns,
+    orderRefs: recentOrderRefs,
     order: orderSummary,
     returnRequest: returnSummary,
     client: clientSummary,

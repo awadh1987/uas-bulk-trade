@@ -348,6 +348,33 @@ export function isOfferCurrentlyValid(offer: SpecialOfferInput, now: Date = new 
   return true;
 }
 
+export function resolveDefaultSaleModeForClientTier(
+  clientTier?: string | null
+): "BULK" | "PARTIAL" {
+  const tier = String(clientTier || "").trim().toUpperCase();
+  if (tier === "PARTIAL_RETAIL" || tier === "RETAIL" || tier === "DIRECT_CLIENT") {
+    return "PARTIAL";
+  }
+  return "BULK";
+}
+
+export function clientTierMatchesOfferTier(
+  clientTier?: string | null,
+  offerTier?: string | null
+): boolean {
+  const wanted = String(offerTier || "").trim().toUpperCase();
+  if (!wanted) return true;
+  const actual = String(clientTier || "").trim().toUpperCase();
+  if (!actual) return false;
+  if (actual === wanted) return true;
+  if (actual === "BULK_WHOLESALE" && wanted === "WHOLESALE") return true;
+  if (actual === "PARTIAL_RETAIL" && wanted === "RETAIL") return true;
+  if (actual === "VIP_DISTRIBUTOR" && (wanted === "DISTRIBUTOR" || wanted === "WHOLESALE")) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Evaluates bulk/partial price + option delta + best matching active special offer
  * using exact Decimal arithmetic (`round2Decimal` / `dMul` / `dSub`).
@@ -391,10 +418,8 @@ export function resolveEffectiveCatalogPrice(params: {
     if (offer.unitCode && params.unitCode && offer.unitCode.toUpperCase() !== params.unitCode.toUpperCase()) {
       continue;
     }
-    if (offer.clientTier) {
-      if (!params.clientTier || offer.clientTier.trim().toLowerCase() !== params.clientTier.trim().toLowerCase()) {
-        continue;
-      }
+    if (!clientTierMatchesOfferTier(params.clientTier, offer.clientTier)) {
+      continue;
     }
 
     const minQtyReq = toDecimalNumber(offer.minQty, 1);

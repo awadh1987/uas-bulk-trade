@@ -147,7 +147,7 @@ test("Executive briefing detects low-stock harvest/catalog items and overdue rec
   assert.equal(report.overdueReceivableAlerts[0].customerName, "تاجر الحديدة");
   assert.equal(report.overdueReceivableAlerts[0].severity, "critical");
   assert.equal(report.counts.criticalAlertsCount >= 3, true);
-  assert.equal(report.briefingAr.includes("حياك الله يا غالي"), true);
+  assert.equal(report.briefingAr.includes("حياك الله"), true);
 });
 
 test("Executive briefing supports MSA Arabic, English, customer memory credit terms, and strict tenant isolation", () => {

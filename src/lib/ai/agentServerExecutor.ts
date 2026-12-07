@@ -484,8 +484,8 @@ export async function executeConfirmedAiAction(input: {
     const code = String(payload.code || `PRJ-${String(count + 1).padStart(3, "0")}`).trim();
     const notes = String(payload.notes || "").trim();
 
-    const ORDINAL_HARVESTS = ["القطفة الأولى", "القطفة الثانية", "القطفة الثالثة", "القطفة الرابعة", "القطفة الخامسة"];
-    const harvests = Array.from({ length: plannedHarvestCount }, (_, i) => ORDINAL_HARVESTS[i] || `القطفة ${i + 1}`);
+    const ORDINAL_PERIODS = ["الفترة الأولى", "الفترة الثانية", "الفترة الثالثة", "الفترة الرابعة", "الفترة الخامسة"];
+    const harvests = Array.from({ length: plannedHarvestCount }, (_, i) => ORDINAL_PERIODS[i] || `الفترة ${i + 1}`);
 
     const project = await prisma.$transaction(async (tx) => {
       const uniqueCode = (await tx.project.findUnique({ where: { code } }))
@@ -615,8 +615,8 @@ export async function executeConfirmedAiAction(input: {
         status: 423,
         code: "PERIOD_LOCKED",
         executed_by_ai: false,
-        summaryAr: "🔒 تعذر التنفيذ: هذه القطفة مغلقة محاسبياً.",
-        summaryEn: "🔒 Blocked: This harvest period is locked in the audit trail.",
+        summaryAr: "🔒 تعذر التنفيذ: هذه الفترة المحاسبية مغلقة.",
+        summaryEn: "🔒 Blocked: This accounting period is locked in the audit trail.",
       };
     }
 
@@ -770,8 +770,8 @@ export async function executeConfirmedAiAction(input: {
         status: 423,
         code: "PERIOD_LOCKED",
         executed_by_ai: false,
-        summaryAr: "🔒 تعذر ترحيل البيع: القطفة مغلقة محاسبياً.",
-        summaryEn: "🔒 Sale blocked: Target harvest period is locked.",
+        summaryAr: "🔒 تعذر ترحيل البيع: الفترة المحاسبية مغلقة.",
+        summaryEn: "🔒 Sale blocked: Target accounting period is locked.",
       };
     }
 
@@ -792,7 +792,7 @@ export async function executeConfirmedAiAction(input: {
       entryNumber: res.sequenceNumber,
       ...(linkedSaleAttachment ? { sourceAttachment: linkedSaleAttachment } : {}),
       summaryAr: `✅ **تم تسجيل وترحيل عملية البيع بنجاح (${res.sequenceNumber})!** العميل: **${customerName}** • الإجمالي: **${totalAmount.toLocaleString()} YER** [executed_by_ai: true].`,
-      summaryEn: `✅ **Harvest Sale Posted (${res.sequenceNumber})!** Customer: **${customerName}** • Total: **${totalAmount.toLocaleString()} YER** [executed_by_ai: true].`,
+      summaryEn: `✅ **Sale Transaction Posted (${res.sequenceNumber})!** Customer: **${customerName}** • Total: **${totalAmount.toLocaleString()} YER** [executed_by_ai: true].`,
     };
   }
 
@@ -801,7 +801,7 @@ export async function executeConfirmedAiAction(input: {
     const projectId = String(p.projectId || confirmationCard.projectId || "").trim();
     const subProjectId = p.subProjectId ? String(p.subProjectId).trim() : null;
     const harvestName = String(p.harvest || "").trim();
-    const category = String(p.category || "وقود/محروقات").trim();
+    const category = String(p.category || "مصروفات تشغيلية").trim();
     const subType = String(p.subType || category).trim();
     const quantity = Number(p.qty) || 1;
     const unitPrice = Number(p.unitPrice) || 0;
@@ -864,8 +864,8 @@ export async function executeConfirmedAiAction(input: {
         status: 423,
         code: "PERIOD_LOCKED",
         executed_by_ai: false,
-        summaryAr: "🔒 تعذر تسجيل المصروف: القطفة مغلقة محاسبياً.",
-        summaryEn: "🔒 Blocked: Harvest period is locked.",
+        summaryAr: "🔒 تعذر تسجيل المصروف: الفترة المحاسبية مغلقة.",
+        summaryEn: "🔒 Blocked: Accounting period is locked.",
       };
     }
 
@@ -960,8 +960,8 @@ export async function executeConfirmedAiAction(input: {
         status: 423,
         code: "PERIOD_LOCKED",
         executed_by_ai: false,
-        summaryAr: "🔒 تعذر تسجيل الأجر: القطفة مغلقة محاسبياً.",
-        summaryEn: "🔒 Blocked: Harvest period is locked.",
+        summaryAr: "🔒 تعذر تسجيل الأجر: الفترة المحاسبية مغلقة.",
+        summaryEn: "🔒 Blocked: Accounting period is locked.",
       };
     }
 
@@ -1015,7 +1015,7 @@ export async function executeConfirmedAiAction(input: {
       });
       await appendAuditLogTx(tx, {
         ...actor,
-        actionType: `${nextLocked ? "إغلاق فترة قطفة 🔒" : "إعادة فتح فترة قطفة 🔓"} عبر المساعد الذكي [executed_by_ai: true]`,
+        actionType: `${nextLocked ? "إغلاق فترة محاسبية 🔒" : "إعادة فتح فترة محاسبية 🔓"} عبر المساعد الذكي [executed_by_ai: true]`,
         entityReference: cycle.id,
         details: `${projectId}::${harvestName}`,
       });
@@ -1026,8 +1026,8 @@ export async function executeConfirmedAiAction(input: {
       status: 200,
       executed_by_ai: true,
       entryNumber: lockRes.cycle.id,
-      summaryAr: `✅ **تم ${lockRes.nextLocked ? "الإغلاق المحاسبي 🔒" : "إعادة الفتح 🔓"} للقطفة (${harvestName}) بنجاح!** [executed_by_ai: true]`,
-      summaryEn: `✅ **Harvest Period "${harvestName}" ${lockRes.nextLocked ? "Locked 🔒" : "Unlocked 🔓"}!** [executed_by_ai: true]`,
+      summaryAr: `✅ **تم ${lockRes.nextLocked ? "الإغلاق المحاسبي 🔒" : "إعادة الفتح 🔓"} للفترة (${harvestName}) بنجاح!** [executed_by_ai: true]`,
+      summaryEn: `✅ **Accounting Period "${harvestName}" ${lockRes.nextLocked ? "Locked 🔒" : "Unlocked 🔓"}!** [executed_by_ai: true]`,
     };
   }
 

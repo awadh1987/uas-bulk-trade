@@ -193,6 +193,26 @@ model EnterpriseProfile {
   welcomeNoticeEn String  @default("")
   supportEmail    String  @default("")
 
+  // Phase A: Total White-Label & Custom Branding fields
+  whiteLabelEnabled    Boolean @default(false)
+  brandDisplayNameAr   String?
+  brandDisplayNameEn   String?
+  brandShortMark       String?
+  primaryColor         String?
+  accentColor          String?
+  surfaceThemeDefault  String?
+  logoLightUrl         String?
+  logoDarkUrl          String?
+  loginBannerUrl       String?
+  loginHeadlineAr      String?
+  loginHeadlineEn      String?
+  loginSubtitleAr      String?
+  loginSubtitleEn      String?
+  footerCopyrightAr    String?
+  footerCopyrightEn    String?
+  documentFooterNoteAr String?
+  documentFooterNoteEn String?
+
   updatedAt DateTime @updatedAt
 }
 
@@ -641,6 +661,7 @@ model Customer {
   phone       String  @default("")
   address     String?
   creditLimit Decimal @default(0)
+  pricingTier String  @default("WHOLESALE") // BULK_WHOLESALE | PARTIAL_RETAIL | VIP_DISTRIBUTOR | WHOLESALE | RETAIL | DISTRIBUTOR | DIRECT_CLIENT
 
   accountId String  @unique // Linked Tier 5 Receivables Account (1121xx)
   account   Account @relation(fields: [accountId], references: [id], onDelete: Restrict)
@@ -2121,8 +2142,11 @@ model CommercialDispatchTrip {
 
 model WhatsAppOutboxMessage {
   id                   String    @id @default(cuid())
+  tenantSlug           String    @default("default")
   draftNumber          String    @unique
-  eventType            String // CLIENT_APPROVED | REQUEST_RECEIVED | REQUEST_CONFIRMED | READY_FOR_PICKUP | HANDOVER_INVOICE | PAYMENT_RECEIPT | BALANCE_SUMMARY | CUSTOM
+  idempotencyKey       String?   @unique
+  direction            String    @default("OUTBOUND") // OUTBOUND | INBOUND
+  eventType            String // CLIENT_APPROVED | REQUEST_RECEIVED | REQUEST_CONFIRMED | READY_FOR_PICKUP | HANDOVER_INVOICE | PAYMENT_RECEIPT | BALANCE_SUMMARY | DISPATCH_OUT_FOR_DELIVERY | INVOICE_OR_RECEIPT_ISSUED | URGENT_APPROVAL_ALERT | TEAM_CHAT_SHARE | INBOUND_MESSAGE | CUSTOM
   clientAccountId      String?
   customerId           String?
   requestId            String?
@@ -2131,8 +2155,15 @@ model WhatsAppOutboxMessage {
   templateKey          String?
   originalMessageText  String
   finalMessageText     String
-  status               String    @default("PENDING_APPROVAL") // PENDING_APPROVAL | APPROVED_SENT | DISPATCHED_LINK | SKIPPED | FAILED
-  dispatchChannel      String    @default("WHATSAPP_LINK") // WHATSAPP_LINK | GATEWAY_API
+  status               String    @default("PENDING_APPROVAL") // PENDING_APPROVAL | QUEUED | APPROVED_SENT | DISPATCHED_LINK | SENT | DELIVERED | READ | RECEIVED | SKIPPED | FAILED
+  dispatchChannel      String    @default("WHATSAPP_LINK") // WHATSAPP_LINK | GATEWAY_API | INBOUND_WEBHOOK
+  externalMessageId    String?
+  retryCount           Int       @default(0)
+  lastError            String?
+  deliveredAt          DateTime?
+  readAt               DateTime?
+  mediaUrl             String?
+  metadataJson         String    @default("{}")
   approvedByUserId     String?
   approvedByName       String?
   approvedAt           DateTime?
@@ -2143,6 +2174,9 @@ model WhatsAppOutboxMessage {
   updatedAt            DateTime  @updatedAt
 
   @@index([status, createdAt])
+  @@index([tenantSlug, status, createdAt])
+  @@index([tenantSlug, direction, createdAt])
+  @@index([externalMessageId])
   @@index([clientAccountId, createdAt])
   @@index([customerId, createdAt])
 }
@@ -2253,9 +2287,10 @@ model TenantRegistry {
   tenantUrl        String?
   licenseId        String?
   plan             String?
-  isolationMode    String   @default("DEDICATED_DB") // DEDICATED_DB | SCHEMA | POOLED_RLS
+  isolationMode    String   @default("DEDICATED_DB") // DEDICATED_DB | DEDICATED_HOST_PG | SCHEMA | LOCAL_SQLITE | POOLED_RLS
   postgresDb       String?
   sqliteDbPath     String?
+  localDbHost      String?
   schemaOrDb       String
   allowedModesJson String   @default("[\"local\",\"lan\",\"cloud\"]")
   maxSeats         Int      @default(10)
@@ -2266,6 +2301,45 @@ model TenantRegistry {
   @@index([status, updatedAt])
   @@index([slug, status])
   @@map("tenants")
+}
+
+model TenantCustomDomain {
+  id                String    @id @default(cuid())
+  tenantSlug        String
+  domain            String    @unique
+  verificationToken String
+  status            String    @default("PENDING_DNS") // PENDING_DNS | VERIFIED | ACTIVE | SUSPENDED | FAILED
+  sslStatus         String    @default("PENDING") // PENDING | ISSUED | RENEWAL_DUE | ERROR
+  isPrimary         Boolean   @default(false)
+  lastCheckedAt     DateTime?
+  verifiedAt        DateTime?
+  lastError         String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([tenantSlug, status])
+  @@index([status, updatedAt])
+}
+
+model TenantDatabaseConfig {
+  id                   String    @id @default(cuid())
+  tenantSlug           String    @unique
+  dbMode               String    @default("DEDICATED_DB") // DEDICATED_DB | DEDICATED_HOST_PG | SCHEMA | LOCAL_SQLITE
+  localDbHost          String?
+  host                 String?
+  port                 Int       @default(5432)
+  database             String?
+  username             String?
+  sslMode              String    @default("require") // disable | prefer | require | verify-ca | verify-full
+  encryptedCredentials String?
+  connectionStatus     String    @default("UNCONFIGURED") // UNCONFIGURED | CONFIGURED | TEST_OK | TEST_FAILED | PROVISIONED | ERROR
+  lastTestedAt         DateTime?
+  lastHealthAt         DateTime?
+  lastError            String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@index([dbMode, connectionStatus])
 }
 
 model GlobalClientIdentity {
@@ -3053,4 +3127,91 @@ model EosbAccrualEntry {
   updatedAt      DateTime   @updatedAt
 
   @@index([employeeId, periodCode])
+}
+
+// =============================================================================
+// Enterprise Expansion Phase D: Tenant Team Chat, Attachments & Notifications
+// =============================================================================
+
+model TeamChatChannel {
+  id               String            @id @default(cuid())
+  tenantSlug       String            @default("default")
+  code             String
+  nameAr           String
+  nameEn           String
+  channelType      String            @default("PUBLIC") // PUBLIC | PRIVATE | DIRECT | DOCUMENT
+  linkedEntityType String? // ORDER | INVOICE | BILL | DISPATCH | RETURN
+  linkedEntityId   String?
+  linkedEntityRef  String?
+  createdById      String?
+  isArchived       Boolean           @default(false)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  members          TeamChatMember[]
+  messages         TeamChatMessage[]
+
+  @@unique([tenantSlug, code])
+  @@index([tenantSlug, channelType, isArchived])
+  @@index([tenantSlug, linkedEntityType, linkedEntityId])
+}
+
+model TeamChatMember {
+  id         String          @id @default(cuid())
+  channelId  String
+  channel    TeamChatChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  userId     String
+  role       String          @default("MEMBER") // OWNER | MEMBER
+  lastReadAt DateTime?
+  muted      Boolean         @default(false)
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+
+  @@unique([channelId, userId])
+  @@index([userId, muted])
+}
+
+model TeamChatMessage {
+  id               String               @id @default(cuid())
+  tenantSlug       String               @default("default")
+  channelId        String
+  channel          TeamChatChannel      @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  senderId         String
+  senderName       String               @default("")
+  senderRole       String               @default("")
+  body             String
+  mentionsJson     String?
+  linkedEntityType String?
+  linkedEntityId   String?
+  linkedEntityRef  String?
+  replyToMessageId String?
+  editedAt         DateTime?
+  deletedAt        DateTime?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+  attachments      TeamChatAttachment[]
+
+  @@index([channelId, createdAt])
+  @@index([tenantSlug, linkedEntityType, linkedEntityId])
+  @@index([senderId, createdAt])
+}
+
+model TeamChatAttachment {
+  id             String           @id @default(cuid())
+  tenantSlug     String           @default("default")
+  channelId      String?
+  messageId      String?
+  message        TeamChatMessage? @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  fileName       String
+  storedPath     String
+  mimeType       String
+  fileSizeBytes  Int
+  attachmentKind String           @default("PDF") // PDF | CSV | SPREADSHEET | IMAGE | CAMERA
+  sha256         String
+  summaryJson    String?
+  uploadedById   String
+  createdAt      DateTime         @default(now())
+
+  @@index([tenantSlug, channelId, createdAt])
+  @@index([messageId])
+  @@index([uploadedById, createdAt])
 }

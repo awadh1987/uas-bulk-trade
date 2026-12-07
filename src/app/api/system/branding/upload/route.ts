@@ -6,12 +6,54 @@ import { getActiveTenantId, getTenantMetadata } from "@/lib/tenant";
 import {
   decodeDataUrlAsset,
   deleteTenantBrandAssetFile,
+  isSvgBufferSafe,
   normalizeAssetMimeType,
   saveTenantBrandAssetFile,
   type TenantBrandAssetKind,
 } from "@/lib/brandingAssets";
 
 export const dynamic = "force-dynamic";
+
+function parseAssetKind(raw?: string | null): TenantBrandAssetKind {
+  const clean = String(raw || "logo").trim().toLowerCase();
+  if (clean === "favicon") return "favicon";
+  if (clean === "logo-light" || clean === "logolight" || clean === "logo_light") return "logo-light";
+  if (clean === "logo-dark" || clean === "logodark" || clean === "logo_dark") return "logo-dark";
+  if (clean === "login-banner" || clean === "loginbanner" || clean === "login_banner") {
+    return "login-banner";
+  }
+  return "logo";
+}
+
+function buildKindProfilePatch(kind: TenantBrandAssetKind, publicUrl: string) {
+  switch (kind) {
+    case "favicon":
+      return { isConfigured: true, faviconUrl: publicUrl };
+    case "logo-light":
+      return {
+        isConfigured: true,
+        logoLightUrl: publicUrl,
+        logoUrl: publicUrl,
+        enterpriseLogoCustomUrl: publicUrl,
+        enterpriseLogoStyle: "custom",
+        showEnterpriseLogo: true,
+      };
+    case "logo-dark":
+      return { isConfigured: true, logoDarkUrl: publicUrl };
+    case "login-banner":
+      return { isConfigured: true, loginBannerUrl: publicUrl };
+    case "logo":
+    default:
+      return {
+        isConfigured: true,
+        logoUrl: publicUrl,
+        logoLightUrl: publicUrl,
+        enterpriseLogoCustomUrl: publicUrl,
+        enterpriseLogoStyle: "custom",
+        showEnterpriseLogo: true,
+      };
+  }
+}
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
   try {
@@ -23,8 +65,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
     if (contentType.includes("multipart/form-data")) {
       const formData = await req.formData();
-      const rawKind = String(formData.get("kind") || "logo").trim().toLowerCase();
-      kind = rawKind === "favicon" ? "favicon" : "logo";
+      kind = parseAssetKind(String(formData.get("kind") || "logo"));
       const fileEntry = formData.get("file");
       if (fileEntry && typeof fileEntry === "object" && "arrayBuffer" in fileEntry) {
         const file = fileEntry as File;
@@ -42,8 +83,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     } else {
       const json = (await req.json().catch(() => ({}))) as Record<string, unknown>;
       bodyForAuth = json;
-      const rawKind = String(json.kind || "logo").trim().toLowerCase();
-      kind = rawKind === "favicon" ? "favicon" : "logo";
+      kind = parseAssetKind(typeof json.kind === "string" ? json.kind : "logo");
       const dataUrl = typeof json.dataUrl === "string" ? json.dataUrl : "";
       const decoded = decodeDataUrlAsset(dataUrl);
       if (decoded) {
@@ -54,13 +94,20 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
     const auth = await authorizeApiAction(bodyForAuth, req, {
       moduleId: "system",
-      action: "cms",
+      action: "settings",
     });
     if (!auth.ok) return auth.response;
 
-    if (!assetBuffer || !mimeInfo) {
+    if (!assetBuffer || !mimeInfo || assetBuffer.length === 0 || assetBuffer.length > 1024 * 1024) {
       return jsonError(
         "ملف الشعار أو الأيقونة غير صالح أو يتجاوز الحد المسموح (1 ميجابايت) / Invalid or oversized image file (max 1MB)",
+        400
+      );
+    }
+
+    if (mimeInfo.ext === "svg" && !isSvgBufferSafe(assetBuffer)) {
+      return jsonError(
+        "UNSAFE_SVG_ASSET: ملف SVG يحتوي على وسوم برمجية غير مسموحة / SVG contains disallowed active content",
         400
       );
     }
@@ -79,19 +126,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     });
 
     const updated = await prisma.$transaction(async (tx) => {
-      const patch =
-        kind === "favicon"
-          ? {
-              isConfigured: true,
-              faviconUrl: savedFile.publicUrl,
-            }
-          : {
-              isConfigured: true,
-              logoUrl: savedFile.publicUrl,
-              enterpriseLogoCustomUrl: savedFile.publicUrl,
-              enterpriseLogoStyle: "custom",
-              showEnterpriseLogo: true,
-            };
+      const patch = buildKindProfilePatch(kind, savedFile.publicUrl);
 
       const profile = await tx.enterpriseProfile.upsert({
         where: { id: "default" },
@@ -107,9 +142,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
       await appendAuditLogTx(tx, {
         ...auth.actor,
-        actionType: kind === "favicon" ? "تحديث أيقونة المتصفح للمنشأة" : "تحديث شعار المنشأة المخصص",
+        actionType: `تحديث أصل الهوية البصرية (${kind})`,
         entityReference: "enterprise_profile",
-        details: `رفع وحفظ ${kind === "favicon" ? "Favicon" : "Logo"} مخصص لنطاق المنشأة (${tenantKey})`,
+        details: `رفع وحفظ أصل الهوية (${kind}) لنطاق المنشأة (${tenantKey})`,
       });
 
       return profile;
@@ -133,14 +168,14 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
   try {
     const auth = await authorizeApiAction({}, req, {
       moduleId: "system",
-      action: "cms",
+      action: "settings",
     });
     if (!auth.ok) return auth.response;
 
     const url = new URL(req.url, "http://localhost");
     const rawKind = (url.searchParams.get("kind") || "all").trim().toLowerCase();
     const kind: TenantBrandAssetKind | "all" =
-      rawKind === "logo" ? "logo" : rawKind === "favicon" ? "favicon" : "all";
+      rawKind === "all" ? "all" : parseAssetKind(rawKind);
 
     const tenantId = getActiveTenantId();
     const meta = getTenantMetadata(tenantId);
@@ -153,9 +188,16 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
       const resetData =
         kind === "favicon"
           ? { faviconUrl: null }
+          : kind === "logo-light"
+          ? { logoLightUrl: null }
+          : kind === "logo-dark"
+          ? { logoDarkUrl: null }
+          : kind === "login-banner"
+          ? { loginBannerUrl: null }
           : kind === "logo"
           ? {
               logoUrl: "/uas-logo.png",
+              logoLightUrl: null,
               enterpriseLogoCustomUrl: null,
               enterpriseLogoStyle: "agri-leaf",
               showEnterpriseLogo: false,
@@ -171,6 +213,24 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
               uasLogoCustomUrl: "/uas-logo.png",
               taglineAr: "",
               taglineEn: "",
+              whiteLabelEnabled: false,
+              brandDisplayNameAr: null,
+              brandDisplayNameEn: null,
+              brandShortMark: null,
+              primaryColor: null,
+              accentColor: null,
+              surfaceThemeDefault: null,
+              logoLightUrl: null,
+              logoDarkUrl: null,
+              loginBannerUrl: null,
+              loginHeadlineAr: null,
+              loginHeadlineEn: null,
+              loginSubtitleAr: null,
+              loginSubtitleEn: null,
+              footerCopyrightAr: null,
+              footerCopyrightEn: null,
+              documentFooterNoteAr: null,
+              documentFooterNoteEn: null,
             };
 
       const profile = await tx.enterpriseProfile.upsert({

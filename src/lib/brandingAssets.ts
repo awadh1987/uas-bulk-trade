@@ -2,7 +2,20 @@ import fs from "node:fs";
 import path from "node:path";
 import { getDynamicDataDirectory } from "@/lib/tenant/tenantRegistry";
 
-export type TenantBrandAssetKind = "logo" | "favicon";
+export type TenantBrandAssetKind =
+  | "logo"
+  | "logo-light"
+  | "logo-dark"
+  | "favicon"
+  | "login-banner";
+
+const ALL_BRAND_ASSET_KINDS: TenantBrandAssetKind[] = [
+  "logo",
+  "logo-light",
+  "logo-dark",
+  "favicon",
+  "login-banner",
+];
 
 const MAX_BRAND_ASSET_BYTES = 1024 * 1024; // 1 MB
 
@@ -95,6 +108,19 @@ export function resolvePublicFilePath(relativePublicPath: string): string | null
   return null;
 }
 
+export function isSvgBufferSafe(buffer: Buffer): boolean {
+  const head = buffer.toString("utf8", 0, Math.min(buffer.length, 65536)).toLowerCase();
+  if (
+    head.includes("<script") ||
+    head.includes("<foreignobject") ||
+    head.includes("javascript:") ||
+    /\bon[a-z]+\s*=/.test(head)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function decodeDataUrlAsset(
   dataUrl: string
 ): { buffer: Buffer; contentType: string; ext: string } | null {
@@ -121,6 +147,10 @@ export function decodeDataUrlAsset(
   }
 
   if (buffer.length === 0 || buffer.length > MAX_BRAND_ASSET_BYTES) {
+    return null;
+  }
+
+  if (ext === "svg" && !isSvgBufferSafe(buffer)) {
     return null;
   }
 
@@ -193,7 +223,10 @@ export function saveTenantBrandAssetFile(params: {
 
   const version = Date.now();
   const slugPart = safeKey !== "default" ? `slug=${encodeURIComponent(safeKey)}&` : "";
-  const publicUrl = `/api/public/tenant/${params.kind}?${slugPart}v=${version}`;
+  const publicUrl =
+    params.kind === "logo" || params.kind === "favicon"
+      ? `/api/public/tenant/${params.kind}?${slugPart}v=${version}`
+      : `/api/public/tenant/asset?kind=${encodeURIComponent(params.kind)}&${slugPart}v=${version}`;
   return { filePath, publicUrl, version };
 }
 
@@ -205,7 +238,7 @@ export function deleteTenantBrandAssetFile(
   const dirs = [resolveTenantBrandingDir(safeKey), resolveStandaloneBrandingDir(safeKey)].filter(
     (d): d is string => Boolean(d)
   );
-  const kinds: TenantBrandAssetKind[] = kind === "all" ? ["logo", "favicon"] : [kind];
+  const kinds: TenantBrandAssetKind[] = kind === "all" ? ALL_BRAND_ASSET_KINDS : [kind];
   for (const dir of dirs) {
     for (const k of kinds) {
       removeKindFilesInDir(dir, k);

@@ -36,6 +36,8 @@ const EXE_MIRROR = String(PROFILE.tauri?.mirrorArtifactName || "UAS-Setup-Win64.
 
 const pkgJson = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "package.json"), "utf8"));
 const APP_VERSION = String(pkgJson.version || "1.0.0");
+const gradleSrc = fs.readFileSync(path.join(PROJECT_ROOT, "android", "app", "build.gradle"), "utf8");
+const ANDROID_VERSION_CODE = Number(gradleSrc.match(/versionCode\s+(\d+)/)?.[1] || 1);
 
 function formatDownloadBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
@@ -86,6 +88,11 @@ function createSanitizedBuildEnv() {
     "SESSION_SECRET",
     "JWT_SECRET",
     "UAS_LICENSE_PRIVATE_KEY",
+    "UAS_SESSION_SECRET",
+    "UAS_CLIENT_PORTAL_SECRET",
+    "UAS_WEBHOOK_SECRET",
+    "TRADING_YE_GATE_TOKEN",
+    "TENANT_DB_ENCRYPTION_KEY",
   ]) {
     delete env[sensitiveKey];
   }
@@ -109,6 +116,9 @@ function createSanitizedBuildEnv() {
     RUSTUP_HOME,
     CARGO_HOME,
     XDG_CACHE_HOME,
+    NEXT_TELEMETRY_DISABLED: "1",
+    NODE_OPTIONS: env.NODE_OPTIONS || "--max-old-space-size=2048",
+    CARGO_BUILD_JOBS: env.CARGO_BUILD_JOBS || "2",
     UAS_FLAVOR: FLAVOR,
     APP_DOMAIN: TARGET_DOMAIN,
     NEXT_PUBLIC_APP_DOMAIN: TARGET_DOMAIN,
@@ -375,7 +385,7 @@ function writeDownloadsManifest(downloadsDir, apkPath, exePath) {
 
   const manifest = {
     version: APP_VERSION,
-    versionCode: 1,
+    versionCode: ANDROID_VERSION_CODE,
     appName: PROFILE.android?.appName || "UAS Trading-YE",
     domain: TARGET_DOMAIN,
     fileName: APK_MIRROR,
@@ -394,6 +404,7 @@ function writeDownloadsManifest(downloadsDir, apkPath, exePath) {
         appName: PROFILE.android?.appName,
         defaultServerUrl: TARGET_APP_URL,
         version: APP_VERSION,
+        versionCode: ANDROID_VERSION_CODE,
         sizeBytes: apkStat.size,
         sizeFormatted: formatDownloadBytes(apkStat.size),
         sha256: apkSha,

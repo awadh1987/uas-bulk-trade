@@ -23,6 +23,7 @@ import { DRAFTS_CHANGED_EVENT } from "@/hooks/useFormDraft";
 import { UasAiCopilot } from "@/components/UasAiCopilot";
 import { UserProfileDrawer } from "@/components/UserProfileDrawer";
 import { NotificationCenterDrawer } from "@/components/NotificationCenterDrawer";
+import { TeamChatPanel } from "@/components/chat/TeamChatPanel";
 import { VoucherModal } from "@/components/VoucherModal";
 import { AuditTab } from "@/components/tabs/AuditTab";
 import { CustomersTab } from "@/components/tabs/CustomersTab";
@@ -91,7 +92,7 @@ import { INITIAL_FALLBACK_STATE } from "@/lib/seedFallback";
 import { performManualSyncNow, startAutoSyncController } from "@/lib/sync/clientSyncManager";
 import { resolveTransportTarget } from "@/lib/transportResolver";
 import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
-import { resolveEffectiveBrandInfo } from "@/lib/branding";
+import { resolveBrandDisplayName, resolveBrandMonogram, resolveEffectiveBrandInfo } from "@/lib/branding";
 import {
   THEME_STORAGE_KEY,
   applyThemeToDocument,
@@ -167,6 +168,9 @@ export function UasAppShell() {
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
   const [notificationsDrawerOpen, setNotificationsDrawerOpen] = useState(false);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
+  const [teamChatOpen, setTeamChatOpen] = useState(false);
+  const [activeChatChannelId, setActiveChatChannelId] = useState<string | null>(null);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [pendingConflictsCount, setPendingConflictsCount] = useState(0);
   const [licenseStatus, setLicenseStatus] = useState<LicenseStatusData | null>(null);
   const [licenseModalOpen, setLicenseModalOpen] = useState(false);
@@ -218,6 +222,27 @@ export function UasAppShell() {
         .catch(() => undefined);
     };
     refreshNotificationsCount();
+    const refreshChatUnreadCount = () => {
+      safeFetchJson<{ totalUnreadCount?: number }>("/api/chat/channels?includeReferences=0", {
+        cache: "no-store",
+      })
+        .then((res) => {
+          if (res.ok && typeof res.data?.totalUnreadCount === "number") {
+            setUnreadChatCount(res.data.totalUnreadCount);
+          }
+        })
+        .catch(() => undefined);
+    };
+    refreshChatUnreadCount();
+    const handleOpenTeamChat = (ev: Event) => {
+      const customEv = ev as CustomEvent<{ channelId?: string }>;
+      if (customEv.detail?.channelId) {
+        setActiveChatChannelId(customEv.detail.channelId);
+      }
+      setTeamChatOpen(true);
+    };
+    window.addEventListener("uas:open-team-chat", handleOpenTeamChat);
+    window.addEventListener("uas:chat-unread-changed", refreshChatUnreadCount);
     void ensureNotificationChannelsAndPermission().then(() => {
       flushQueuedNotifications();
     });
@@ -231,12 +256,15 @@ export function UasAppShell() {
         setOfflineQueueCount(syncRes.remainingQueue);
         setPendingConflictsCount(syncRes.conflictCount);
         refreshNotificationsCount();
+        refreshChatUnreadCount();
       },
     });
 
     return () => {
       window.removeEventListener(DRAFTS_CHANGED_EVENT, refreshDraftCount);
       window.removeEventListener(APPROVALS_CHANGED_EVENT, refreshApprovalsCount);
+      window.removeEventListener("uas:open-team-chat", handleOpenTeamChat);
+      window.removeEventListener("uas:chat-unread-changed", refreshChatUnreadCount);
       stopAutoSync();
     };
   }, [currentUser, state.settings.autoSyncEnabled, state.settings.autoSyncIntervalSec]);
@@ -408,7 +436,12 @@ export function UasAppShell() {
       setLang(res.state.settings.defaultLang);
       setTheme((prev) => {
         const stored = typeof window !== "undefined" ? window.localStorage.getItem(THEME_STORAGE_KEY) : null;
-        return normalizeThemePreset(stored || res.state.settings.defaultTheme || prev);
+        return normalizeThemePreset(
+          stored ||
+            res.state.enterpriseProfile?.surfaceThemeDefault ||
+            res.state.settings.defaultTheme ||
+            prev
+        );
       });
       setCurrency(res.state.settings.defaultCurrency);
       setOfflineQueueCount(res.queueCount);
@@ -426,7 +459,12 @@ export function UasAppShell() {
         const rawHash = window.location.hash.replace(/^#\/?/, "");
         if (rawHash) {
           const parts = rawHash.split("/");
-          if (parts[0] === "requests") {
+          if (parts[0] === "chat" || parts[0] === "team-chat") {
+            setTeamChatOpen(true);
+            if (parts[1]) {
+              setActiveChatChannelId(parts[1]);
+            }
+          } else if (parts[0] === "requests") {
             targetTab = "customers";
             setCustomersInitialSection("portal");
             targetSalesView = "customers";
@@ -700,6 +738,13 @@ export function UasAppShell() {
       }
       if (!rawHash) return;
       const [hTab, hSub] = rawHash.split("/");
+      if (hTab === "chat" || hTab === "team-chat") {
+        if (hSub) {
+          setActiveChatChannelId(hSub);
+        }
+        setTeamChatOpen(true);
+        return;
+      }
       if (hTab === "commercial") {
         if (canAccessModule(currentUser, "commercial")) {
           window.sessionStorage.setItem("uas_trading_sector", "COMMERCIAL");
@@ -821,7 +866,13 @@ export function UasAppShell() {
       const resolved = resolveExportSignature({
         user: currentUser,
         tenantSlug: effectiveSlug,
-        tenantName: state.enterpriseProfile?.legalNameAr,
+        tenantName: state.enterpriseProfile?.whiteLabelEnabled
+          ? resolveBrandDisplayName(state.enterpriseProfile, "ar", effectiveSlug)
+          : state.enterpriseProfile?.legalNameAr,
+        whiteLabelEnabled: state.enterpriseProfile?.whiteLabelEnabled,
+        brandShortMark: resolveBrandMonogram(state.enterpriseProfile),
+        documentFooterNoteAr: state.enterpriseProfile?.documentFooterNoteAr,
+        documentFooterNoteEn: state.enterpriseProfile?.documentFooterNoteEn,
       });
       setActiveClientExportActor({
         username: resolved.username,
@@ -830,6 +881,10 @@ export function UasAppShell() {
         titleEn: resolved.titleEn,
         tenantSlug: resolved.tenantSlug,
         tenantName: resolved.tenantName,
+        whiteLabelEnabled: resolved.whiteLabelEnabled,
+        brandShortMark: resolved.brandShortMark,
+        documentFooterNoteAr: resolved.documentFooterNoteAr,
+        documentFooterNoteEn: resolved.documentFooterNoteEn,
       });
       try {
         window.localStorage.setItem("uas_current_username", resolved.username);
@@ -876,16 +931,17 @@ export function UasAppShell() {
   }, [state.enterpriseProfile, lang, viewMode, currentUser]);
 
   useEffect(() => {
-    const brandColor = state.enterpriseProfile?.brandColor;
-    applyThemeToDocument(theme, brandColor, THEME_STORAGE_KEY);
+    const brandColor = state.enterpriseProfile?.primaryColor || state.enterpriseProfile?.brandColor;
+    const accentColor = state.enterpriseProfile?.accentColor || brandColor;
+    applyThemeToDocument(theme, brandColor, THEME_STORAGE_KEY, accentColor);
     if (theme !== "system" || typeof window === "undefined" || typeof window.matchMedia !== "function") {
       return;
     }
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = () => applyThemeToDocument("system", brandColor, THEME_STORAGE_KEY);
+    const onChange = () => applyThemeToDocument("system", brandColor, THEME_STORAGE_KEY, accentColor);
     mq.addEventListener?.("change", onChange);
     return () => mq.removeEventListener?.("change", onChange);
-  }, [theme, state.enterpriseProfile?.brandColor]);
+  }, [theme, state.enterpriseProfile?.brandColor, state.enterpriseProfile?.primaryColor, state.enterpriseProfile?.accentColor]);
 
   useEffect(() => {
     document.body.classList.toggle("mobile-simulator-active", mobileSimulatorActive);
@@ -1078,6 +1134,9 @@ export function UasAppShell() {
   function openSaleVoucher(s: UasSaleTransaction) {
     const proj = state.projects.find((p) => p.id === s.projectId);
     const projName = proj ? proj.name : "";
+    const waBrandTitle = state.enterpriseProfile?.whiteLabelEnabled
+      ? resolveBrandDisplayName(state.enterpriseProfile, "ar")
+      : "النظام المحاسبي الموحد (UAS)";
     setVoucherModal({
       kind: "sale",
       title: `سند دائن / مدين وفاتورة مبيعات — رقم السند: ${s.voucherNo}`,
@@ -1094,13 +1153,16 @@ export function UasAppShell() {
       debitAmount: s.debit,
       notes: s.notes,
       qrPayload: `VOUCHER:${s.voucherNo}|CUST:${s.customer}|TOTAL:${s.total}|CREDIT:${s.credit}|DEBIT:${s.debit}`,
-      whatsappText: `النظام المحاسبي الموحد (UAS)\nسند دائن/مدين رقم: ${s.voucherNo}\nالعميل: ${s.customer}\nالمشروع: ${projName} (${s.harvest})\nالإجمالي: ${fmtNum(s.total)} ريال\nالمقبوض (دائن): ${fmtNum(s.credit)} ريال\nالمتبقي (مدين): ${fmtNum(s.debit)} ريال`,
+      whatsappText: `${waBrandTitle}\nسند دائن/مدين رقم: ${s.voucherNo}\nالعميل: ${s.customer}\nالمشروع: ${projName} (${s.harvest})\nالإجمالي: ${fmtNum(s.total)} ريال\nالمقبوض (دائن): ${fmtNum(s.credit)} ريال\nالمتبقي (مدين): ${fmtNum(s.debit)} ريال`,
     });
   }
 
   function openWorkerVoucher(w: UasWorkerWage) {
     const proj = state.projects.find((p) => p.id === w.projectId);
     const projName = proj ? proj.name : "";
+    const waBrandTitle = state.enterpriseProfile?.whiteLabelEnabled
+      ? resolveBrandDisplayName(state.enterpriseProfile, "ar")
+      : "النظام المحاسبي الموحد (UAS)";
     setVoucherModal({
       kind: "worker",
       title: `سند صرف واستحقاق أجور عامل — ${w.name}`,
@@ -1117,12 +1179,15 @@ export function UasAppShell() {
       debitAmount: w.debit,
       notes: w.notes,
       qrPayload: `WORKER:${w.name}|DAYS:${w.days}|TOTAL:${w.total}|CREDIT:${w.credit}|DEBIT:${w.debit}`,
-      whatsappText: `النظام المحاسبي الموحد (UAS)\nسند استحقاق وصرف أجور عامل: ${w.name}\nالمشروع: ${projName} (${w.harvest})\nالإجمالي: ${fmtNum(w.total)} ريال\nالمسلم (دائن): ${fmtNum(w.credit)} ريال\nالمتبقي (مدين): ${fmtNum(w.debit)} ريال`,
+      whatsappText: `${waBrandTitle}\nسند استحقاق وصرف أجور عامل: ${w.name}\nالمشروع: ${projName} (${w.harvest})\nالإجمالي: ${fmtNum(w.total)} ريال\nالمسلم (دائن): ${fmtNum(w.credit)} ريال\nالمتبقي (مدين): ${fmtNum(w.debit)} ريال`,
     });
   }
 
   function openInstallmentModal(inst: UasInstallmentVoucher) {
     const treas = state.treasuryAccounts.find((t) => t.id === inst.treasuryId);
+    const waBrandTitle = state.enterpriseProfile?.whiteLabelEnabled
+      ? resolveBrandDisplayName(state.enterpriseProfile, "ar")
+      : "النظام المحاسبي الموحد (UAS)";
     const typeTitle =
       inst.type === "CUSTOMER_RECEIPT"
         ? "سند قبض دفعة من عميل"
@@ -1141,7 +1206,7 @@ export function UasAppShell() {
       treasuryName: treas ? treas.name : "",
       singleAmountYER: inst.amount,
       qrPayload: `INST:${inst.voucherNo}|PARTY:${inst.targetName}|AMT:${inst.amount}|DATE:${inst.date}`,
-      whatsappText: `النظام المحاسبي الموحد (UAS)\n${typeTitle}: ${inst.voucherNo}\nالاسم: ${inst.targetName}\nالمبلغ: ${fmtNum(inst.amount)} ريال\nالخزينة/البنك: ${treas ? treas.name : ""}\nالتاريخ: ${inst.date}`,
+      whatsappText: `${waBrandTitle}\n${typeTitle}: ${inst.voucherNo}\nالاسم: ${inst.targetName}\nالمبلغ: ${fmtNum(inst.amount)} ريال\nالخزينة/البنك: ${treas ? treas.name : ""}\nالتاريخ: ${inst.date}`,
     });
   }
 
@@ -1654,6 +1719,9 @@ export function UasAppShell() {
             }}
             onOpenLogin={() => setViewMode("login")}
             onLogout={handleLogout}
+            onOpenTeamChat={() => setTeamChatOpen(true)}
+            unreadChatCount={unreadChatCount}
+            teamChatOpen={teamChatOpen}
           />
 
           <div
@@ -1686,6 +1754,16 @@ export function UasAppShell() {
               onNavigateTab={(tab) => navigateToTab(tab)}
               onToast={showToast}
             />
+            <TeamChatPanel
+              open={teamChatOpen}
+              initialChannelId={activeChatChannelId}
+              onClose={() => setTeamChatOpen(false)}
+              lang={lang}
+              currentUser={currentUser}
+              onNavigateTab={(tab) => navigateToTab(tab)}
+              onUnreadCountChange={setUnreadChatCount}
+              onToast={showToast}
+            />
             <TopCommandBar
               lang={lang}
               theme={theme}
@@ -1714,6 +1792,8 @@ export function UasAppShell() {
               pendingApprovalsCount={pendingApprovalsCount}
               onOpenNotifications={() => setNotificationsDrawerOpen(true)}
               unreadNotificationsCount={unreadNotificationsCount}
+              onOpenTeamChat={() => setTeamChatOpen(true)}
+              unreadChatCount={unreadChatCount}
               transportBadge={
                 lang === "ar"
                   ? resolveTransportTarget({ offlineMode }).badgeLabelAr

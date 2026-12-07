@@ -30,7 +30,7 @@ import { LandingInstallerCards } from "@/components/landing/LandingInstallerCard
 import { ThemeSwitcherControl } from "@/components/ThemeSwitcherControl";
 import { buildTenantAccentVars } from "@/lib/themeEngine";
 import { getApiBaseUrl, resetStaleTenantStateOnApexWeb } from "@/lib/apiClient";
-import { resolveEffectiveTagline } from "@/lib/branding";
+import { resolveBrandDisplayName, resolveEffectiveTagline } from "@/lib/branding";
 import {
   COMMERCIAL_ROOT_NAME_AR,
   COMMERCIAL_ROOT_NAME_EN,
@@ -201,12 +201,26 @@ export function LandingPage({
       });
     }
 
+    fetch(`/api/public/tenant-branding`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data?.branding || typeof data.branding !== "object") return;
+        setPublicProfile((prev) => ({
+          ...(prev || {}),
+          ...(data.branding as Partial<UasEnterpriseProfile>),
+        }));
+      })
+      .catch(() => null);
+
     fetch(`/api/public/tenant${publicSlugSuffix}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (!active || !data) return;
         if (data.profile && typeof data.profile === "object") {
-          setPublicProfile(data.profile as Partial<UasEnterpriseProfile>);
+          setPublicProfile((prev) => ({
+            ...(prev || {}),
+            ...(data.profile as Partial<UasEnterpriseProfile>),
+          }));
         }
         if (Array.isArray(data.activeTenants)) {
           const normalizedTenants = (
@@ -304,7 +318,9 @@ export function LandingPage({
   const effectiveProfile = normalizeCommercialLandingCopy(
     publicProfile ? { ...profile, ...publicProfile } : profile
   );
+  const isWhiteLabel = Boolean(effectiveProfile?.whiteLabelEnabled);
   const isTenantBranded = Boolean(
+    isWhiteLabel ||
     tenantPortalInfo?.isTenantWorkspace ||
     (effectiveProfile?.tenantSlug && effectiveProfile.tenantSlug !== "default")
   );
@@ -325,13 +341,31 @@ export function LandingPage({
       !effectiveProfile?.legalNameAr?.trim() ||
       effectiveProfile.legalNameAr.trim() === "اسم المنشأة" ||
       effectiveProfile.legalNameEn?.trim() === "Enterprise Name");
-  const legalName = isRootPlaceholderName
-    ? isAr
-      ? COMMERCIAL_ROOT_NAME_AR
-      : COMMERCIAL_ROOT_NAME_EN
-    : isAr
-      ? effectiveProfile?.legalNameAr?.trim() || COMMERCIAL_ROOT_NAME_AR
-      : effectiveProfile?.legalNameEn?.trim() || COMMERCIAL_ROOT_NAME_EN;
+  const legalName = isWhiteLabel
+    ? resolveBrandDisplayName(effectiveProfile, isAr ? "ar" : "en", activeTenantSlug)
+    : isRootPlaceholderName
+      ? isAr
+        ? COMMERCIAL_ROOT_NAME_AR
+        : COMMERCIAL_ROOT_NAME_EN
+      : isAr
+        ? effectiveProfile?.legalNameAr?.trim() || COMMERCIAL_ROOT_NAME_AR
+        : effectiveProfile?.legalNameEn?.trim() || COMMERCIAL_ROOT_NAME_EN;
+  const activePrimaryColor = effectiveProfile?.primaryColor || effectiveProfile?.brandColor;
+  const activeAccentColor = effectiveProfile?.accentColor || activePrimaryColor;
+  const footerCopyright = isAr
+    ? (effectiveProfile?.footerCopyrightAr || "").trim()
+    : (effectiveProfile?.footerCopyrightEn || "").trim();
+  const rawHeroBadgeAr =
+    effectiveProfile?.heroBadgeAr || "منصة تجارة الجملة والتجزئة وإدارة المستودعات | UAS Trading";
+  const rawHeroBadgeEn =
+    effectiveProfile?.heroBadgeEn || "Wholesale & Partial Goods Trading Platform | UAS ERP";
+  const heroBadgeText = isAr
+    ? isWhiteLabel
+      ? rawHeroBadgeAr.replace(/\s*\|\s*UAS.*$/i, "").trim() || legalName
+      : rawHeroBadgeAr
+    : isWhiteLabel
+      ? rawHeroBadgeEn.replace(/\s*\|\s*UAS.*$/i, "").trim() || legalName
+      : rawHeroBadgeEn;
   const customTagline = (
     isAr
       ? effectiveProfile?.taglineAr || tenantPortalInfo?.taglineAr || ""
@@ -363,15 +397,19 @@ export function LandingPage({
     <div
       className="min-h-screen flex flex-col overflow-x-hidden pb-24 md:pb-0 bg-[var(--bg-primary)] text-[var(--text-primary)]"
       style={
-        profile?.brandColor
-          ? (buildTenantAccentVars(profile.brandColor, theme === "dark" ? "dark" : "light") as React.CSSProperties)
+        activePrimaryColor
+          ? (buildTenantAccentVars(
+              activePrimaryColor,
+              theme === "dark" ? "dark" : "light",
+              activeAccentColor
+            ) as React.CSSProperties)
           : undefined
       }
     >
       {isTenantBranded && (
         <div
           className="px-4 py-2 text-center text-[11px] font-bold text-white flex flex-wrap items-center justify-center gap-2"
-          style={{ backgroundColor: profile?.brandColor || "#059669" }}
+          style={{ backgroundColor: activePrimaryColor || "#059669" }}
         >
           <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
           <span>
@@ -396,9 +434,10 @@ export function LandingPage({
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-2.5">
           <div className="flex items-start sm:items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
             <div className="shrink-0"><DualLogoBadge
-              profile={profile}
+              profile={effectiveProfile}
               logoText={state.settings.logoText}
               size="md"
+              onDark={theme === "dark"}
             /></div>
             <div className="min-w-0 flex-1">
               <h1 className="font-black text-[13px] sm:text-base leading-snug break-words">
@@ -519,11 +558,7 @@ export function LandingPage({
           <div className={`${effectiveProfile?.showPublicVerify !== false ? "lg:col-span-7" : "lg:col-span-12 max-w-4xl"} space-y-6`}>
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full accent-badge text-xs font-black">
               <ShieldCheck className="w-4 h-4" />
-              <span>
-                {isAr
-                  ? effectiveProfile?.heroBadgeAr || "منصة تجارة الجملة والتجزئة وإدارة المستودعات | UAS Trading"
-                  : effectiveProfile?.heroBadgeEn || "Wholesale & Partial Goods Trading Platform | UAS ERP"}
-              </span>
+              <span>{heroBadgeText}</span>
             </div>
 
             <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black leading-tight tracking-tight">
@@ -1121,7 +1156,10 @@ export function LandingPage({
       {/* Corporate Footer */}
       <footer className="border-t border-slate-200 dark:border-slate-800 py-6 px-4 text-center text-xs text-slate-500 dark:text-slate-400 space-y-1">
         <p>
-          {legalName} — Unified Accounting System (UAS Enterprise ERP)
+          {footerCopyright ||
+            (isWhiteLabel
+              ? `© ${new Date().getFullYear()} ${legalName}`
+              : `${legalName} — Unified Accounting System (UAS Enterprise ERP)`)}
           {(profile?.contactAddress || profile?.address) ? ` • ${profile?.contactAddress || profile?.address}` : ""}
           {profile?.email ? ` • ${profile.email}` : ""}
         </p>

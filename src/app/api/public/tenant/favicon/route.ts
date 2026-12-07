@@ -3,7 +3,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { runWithTenant } from "@/lib/tenant";
 import { resolvePublicTenantFromRequest } from "@/lib/publicTenantResolver";
-import { resolveCustomFaviconUrl, resolveCustomLogoUrl } from "@/lib/branding";
+import {
+  buildSvgMonogramMarkup,
+  resolveBrandMonogram,
+  resolveCustomFaviconUrl,
+  resolveCustomLogoUrl,
+} from "@/lib/branding";
 import {
   decodeDataUrlAsset,
   readTenantBrandAssetFile,
@@ -137,6 +142,24 @@ export async function GET(req: NextRequest) {
       }
       const derived = tryServeUrlOrFile(customLogo, tenantKey, "logo", tenantHeaders);
       if (derived) return derived;
+    }
+
+    if (profile?.whiteLabelEnabled) {
+      const svg = buildSvgMonogramMarkup(
+        resolveBrandMonogram(profile),
+        profile.primaryColor || profile.brandColor,
+        profile.accentColor || profile.brandColor
+      );
+      return new NextResponse(svg, {
+        status: 200,
+        headers: {
+          "Content-Type": "image/svg+xml; charset=utf-8",
+          "Cache-Control": "public, max-age=60, must-revalidate",
+          "X-Content-Type-Options": "nosniff",
+          "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+          ...tenantHeaders,
+        },
+      });
     }
 
     return serveFallbackUasFavicon(tenantHeaders);

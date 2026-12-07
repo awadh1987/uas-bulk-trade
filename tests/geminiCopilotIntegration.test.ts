@@ -16,6 +16,7 @@ import {
   buildGeminiDialectInstruction,
   formatSpokenTextForGeminiTts,
 } from "../src/lib/ai/yemeniLocalization";
+import { UAS_AGENT_TOOL_SCHEMAS } from "../src/lib/ai/uasAgentTools";
 import { POST as speakPost } from "../src/app/api/ai/speak/route";
 import { synthesizeGeminiSpeechAudio } from "../src/lib/ai/geminiSpeech";
 import { INITIAL_FALLBACK_STATE } from "../src/lib/seedFallback";
@@ -214,6 +215,7 @@ test("Gemini multi-step tool loop executes tools, preserves ConfirmationPreviewC
         selectedProjectId: "prj-g1",
         selectedHarvest: "القطفة الأولى",
         tenantSlug: "aljabri",
+        activeTradingSector: "HARVEST",
       },
       geminiApiKey: "test-server-only-key",
       clientFactory: mockFactory,
@@ -231,6 +233,11 @@ test("Gemini multi-step tool loop executes tools, preserves ConfirmationPreviewC
   assert.ok(res.replyEn.includes("145,000"));
   assert.ok(res.reasoningTrace.some((s) => s.toolName === "reconcile_harvest_inventory"));
   assert.ok(res.reasoningTrace.some((s) => s.toolName === "toggle_period_lock"));
+  assert.equal(
+    UAS_AGENT_TOOL_SCHEMAS.some((s) => s.name === "reconcile_harvest_inventory"),
+    false,
+    "Default COMMERCIAL UAS_AGENT_TOOL_SCHEMAS must omit harvest-only tools"
+  );
 
   // Verify RBAC enforcement still blocks unauthorized role even inside Gemini function call loop
   let rbacStep = 0;
@@ -296,7 +303,7 @@ test("Gemini Copilot and Support cleanly fall back to deterministic local engine
         },
       },
     });
-    const errorFallback = await runGeminiCopilotAgent("Reconcile harvest inventory", {
+    const errorFallback = await runGeminiCopilotAgent("Check available stock balances", {
       lang: "en",
       user: "SUPER_ADMIN",
       state,
@@ -306,7 +313,7 @@ test("Gemini Copilot and Support cleanly fall back to deterministic local engine
     assert.equal(errorFallback.ok, true);
     assert.equal(errorFallback.tierUsed, "tier3_offline_deterministic");
     assert.equal(errorFallback.modelUsed, "Offline Local Engine");
-    assert.equal(errorFallback.toolName, "reconcile_harvest_inventory");
+    assert.equal(errorFallback.toolName, "check_item_stock");
 
     // Support synthesis works when Gemini responds and returns null cleanly on missing key
     const supportMissing = await runGeminiSupportSynthesis({
@@ -411,14 +418,21 @@ test("Model failover cascades from gemini-4-argon to gemini-3.8-flash before off
 test("Yemeni localization, rich greetings, spoken TTS formatting & /api/ai/speak graceful fallback", async () => {
   const yemeniPrompt = buildGeminiDialectInstruction("ar", "yemeni");
   assert.ok(yemeniPrompt.includes("حياك الله"));
-  assert.ok(yemeniPrompt.includes("القطفة"));
-  assert.ok(yemeniPrompt.includes("العلاقية"));
+  assert.ok(yemeniPrompt.includes("فواتير"));
+  assert.ok(yemeniPrompt.includes("المستودعات"));
+  assert.equal(yemeniPrompt.includes("القطفة"), false);
+  assert.equal(yemeniPrompt.includes("العلاقية"), false);
 
   const msaPrompt = buildGeminiDialectInstruction("ar", "msa");
   assert.ok(msaPrompt.includes("الفصحى"));
 
-  const greet = buildCopilotGreetingFallback({ lang: "ar", dialect: "yemeni", activeTab: "inventory", projectName: "مزرعة الجوف" });
-  assert.ok(greet.ar.includes("يا هلا") && greet.ar.includes("مزرعة الجوف"));
+  const greet = buildCopilotGreetingFallback({
+    lang: "ar",
+    dialect: "yemeni",
+    activeTab: "inventory",
+    projectName: "فرع صنعاء التجاري",
+  });
+  assert.ok(greet.ar.includes("حياك الله") && greet.ar.includes("فرع صنعاء التجاري"));
 
   // Offline greeting should respond with full Yemeni welcome + live context rather than boilerplate
   const offlineGreeting = await runUasAiAgent("مرحبا", {

@@ -21,7 +21,11 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const unreadOnly = searchParams.get("unreadOnly") === "true";
     const channel = searchParams.get("channel") || undefined;
     const severity = searchParams.get("severity") || undefined;
-    const recipientUserId = searchParams.get("userId") || undefined;
+    const requestedUserId = searchParams.get("userId") || undefined;
+    const recipientUserId =
+      auth.actor.userRole === "SUPER_ADMIN" && requestedUserId
+        ? requestedUserId
+        : auth.actor.userId || undefined;
     const limit = Number(searchParams.get("limit") || 60);
 
     const result = await listNotifications({

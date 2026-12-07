@@ -294,19 +294,31 @@ export interface UasAgentToolSchema {
   parameters: Record<string, string>;
 }
 
+export const HARVEST_ONLY_TOOL_NAMES = new Set<UasAgentToolName>([
+  "reconcile_harvest_inventory",
+  "draft_harvest_batch",
+  "add_harvest_cycle",
+]);
+
+export function isCommercialAgentMode(
+  sector?: "HARVEST" | "COMMERCIAL" | null
+): boolean {
+  return sector !== "HARVEST";
+}
+
 export const UAS_AGENT_TOOL_SCHEMAS: UasAgentToolSchema[] = [
   {
     name: "navigate_to_module",
     isWriteTool: false,
-    descriptionAr: "فتح أي قسم أو شاشة في منظومة UAS مباشرة مع التحقق من صلاحية الدور (RBAC).",
-    descriptionEn: "Navigate directly to any UAS ERP module/tab with RBAC permission verification.",
+    descriptionAr: "فتح أي قسم أو شاشة في النظام التجاري (المبيعات، المشتريات، المستودعات، العملاء، الخزينة، القيود، التقارير) مع التحقق من صلاحية الدور.",
+    descriptionEn: "Navigate directly to any ERP module/tab (sales, procurement, warehouses, customers, treasury, ledger, reports) with RBAC verification.",
     parameters: { tab: "dashboard|coa|ledger|treasury|sales|customers|procurement|inventory|projects|expenses|workers|reports|audit|system|mobile" },
   },
   {
     name: "query_account_balance",
     isWriteTool: false,
-    descriptionAr: "الاستعلام عن رصيد وتفاصيل أي حساب في شجرة الحسابات الخماسية أو الخزينة.",
-    descriptionEn: "Query balance and hierarchy metadata for any COA or Treasury account by code or name.",
+    descriptionAr: "الاستعلام عن رصيد وتفاصيل أي حساب في شجرة الحسابات الخماسية أو الخزينة والبنوك.",
+    descriptionEn: "Query balance and hierarchy metadata for any COA, treasury cashbox, or bank account by code or name.",
     parameters: { query: "account code (e.g. 111101) or Arabic/English name" },
   },
   {
@@ -319,7 +331,7 @@ export const UAS_AGENT_TOOL_SCHEMAS: UasAgentToolSchema[] = [
   {
     name: "draft_journal_entry",
     isWriteTool: true,
-    descriptionAr: "إعداد مسودة قيد يومية مزدوج متوازن (Debit === Credit) على حسابات فرعية قابلة للترحيل (يتطلب تأكيد المستخدم).",
+    descriptionAr: "إعداد مسودة قيد يومية مزدوج متوازن على حسابات فرعية قابلة للترحيل (يتطلب تأكيد المستخدم).",
     descriptionEn: "Draft a balanced double-entry journal voucher on valid 5-level leaf COA accounts (requires explicit user confirmation).",
     parameters: {
       narrationAr: "Arabic narration",
@@ -332,27 +344,27 @@ export const UAS_AGENT_TOOL_SCHEMAS: UasAgentToolSchema[] = [
   {
     name: "draft_voucher",
     isWriteTool: true,
-    descriptionAr: "إعداد مسودة سند قبض أو سند صرف مع توليد قيد اليومية المزدوج المعاين (يتطلب تأكيد المستخدم).",
-    descriptionEn: "Draft a Receipt Voucher or Payment Voucher with a balanced Debit/Credit preview card (requires explicit user confirmation).",
+    descriptionAr: "إعداد مسودة سند قبض أو سند صرف مرتبط بالخزينة أو البنك مع معاينة القيد المحاسبي (يتطلب تأكيد المستخدم).",
+    descriptionEn: "Draft a Receipt Voucher or Payment Voucher linked to treasury/bank accounts with balanced entry preview (requires explicit user confirmation).",
     parameters: {
       voucherType: "RECEIPT|PAYMENT",
-      partyName: "customer or payee/vendor name",
+      partyName: "customer or supplier/payee name",
       amount: "positive amount",
       currency: "YER|SAR|USD",
       narration: "description",
-      treasuryAccountCode: "optional treasury COA code (default 111101)",
+      treasuryAccountCode: "optional treasury/bank COA code (default 111101)",
       counterpartyAccountCode: "optional counterparty COA code",
     },
   },
   {
     name: "draft_invoice",
     isWriteTool: true,
-    descriptionAr: "إعداد مسودة فاتورة مبيعات أو فاتورة مشتريات مع معاينة القيد المحاسبي المزدوج (يتطلب تأكيد المستخدم).",
-    descriptionEn: "Draft a Sales Invoice or Purchase Bill with a balanced Debit/Credit preview card (requires explicit user confirmation).",
+    descriptionAr: "إعداد مسودة فاتورة مبيعات أو فاتورة مشتريات بالوحدات والأسعار التجارية (يتطلب تأكيد المستخدم).",
+    descriptionEn: "Draft a wholesale or partial Sales Invoice or Purchase Bill with balanced accounting preview (requires explicit user confirmation).",
     parameters: {
       invoiceType: "SALES|PURCHASE",
-      partyName: "customer or vendor name",
-      itemName: "item or grade description",
+      partyName: "customer or supplier name",
+      itemName: "SKU or item name and unit",
       quantity: "quantity",
       unitPrice: "unit price",
       amount: "optional total amount override",
@@ -363,14 +375,14 @@ export const UAS_AGENT_TOOL_SCHEMAS: UasAgentToolSchema[] = [
   {
     name: "check_item_stock",
     isWriteTool: false,
-    descriptionAr: "فحص الكميات المتوفرة في المخزون والدفعات ومواسم الحصاد.",
-    descriptionEn: "Check available stock quantities across inventory lots and harvest batches.",
-    parameters: { query: "optional item or grade name filter" },
+    descriptionAr: "فحص أرصدة الأصناف والوحدات المتوفرة في المستودعات وحدود إعادة الطلب.",
+    descriptionEn: "Check available SKU and unit quantities across warehouses and reorder thresholds.",
+    parameters: { query: "optional SKU, item name, or warehouse filter" },
   },
   {
     name: "verify_qr_document",
     isWriteTool: false,
-    descriptionAr: "التحقق من صحة وموثوقية أي فاتورة أو سند عبر رقم السند أو بصمة QR الرقمية.",
+    descriptionAr: "التحقق من صحة أي فاتورة أو سند عبر رقم السند أو رمز QR الرقمي.",
     descriptionEn: "Verify authenticity of any voucher, invoice, or document by reference number or SHA-256 QR code.",
     parameters: { code: "voucher number, invoice number, or QR hash" },
   },
@@ -384,22 +396,22 @@ export const UAS_AGENT_TOOL_SCHEMAS: UasAgentToolSchema[] = [
   {
     name: "diagnose_system_health",
     isWriteTool: false,
-    descriptionAr: "تشخيص حالة الترخيص، تطابق اسم المنشأة، مقاعد الـ 7 مستخدمين (ويندوز وأندرويد)، ووضع التشغيل.",
-    descriptionEn: "Run live diagnostics on license validity, company-name lock, 7-user × (1 Win + 1 Android) seats, and runtime mode.",
+    descriptionAr: "تشخيص حالة الترخيص، تطابق اسم المنشأة، مقاعد المستخدمين والأجهزة، ووضع الاتصال والمزامنة.",
+    descriptionEn: "Run live diagnostics on license validity, company lock, user/device seats, and sync health.",
     parameters: {},
   },
   {
     name: "search_user_manual",
     isWriteTool: false,
-    descriptionAr: "البحث في دليل المستخدم وقاعدة معرفة خدمة العملاء (7 فصول بالعربية والإنجليزية).",
-    descriptionEn: "Search the embedded 7-chapter bilingual User Manual and Customer Service knowledge base.",
+    descriptionAr: "البحث في دليل التشغيل وقاعدة معرفة الدعم الفني (بالعربية والإنجليزية).",
+    descriptionEn: "Search the bilingual ERP Operations Manual and Customer Support knowledge base.",
     parameters: { query: "question or topic in Arabic or English" },
   },
   {
     name: "create_customer",
     isWriteTool: true,
-    descriptionAr: "إنشاء عميل (زبون) جديد مع توليد حساب فرعي تلقائي بالجيل السادس (1121xx) ومركز تكلفة خاص (يتطلب تأكيد المستخدم).",
-    descriptionEn: "Create a new client/customer with auto-provisioned Gen-6 GL leaf account (1121xx) and Cost Center (requires explicit user confirmation).",
+    descriptionAr: "إنشاء عميل جديد مع توليد حساب ذمم فرعي (1121xx) ومركز تكلفة خاص (يتطلب تأكيد المستخدم).",
+    descriptionEn: "Create a new customer with auto-provisioned Gen-6 receivable account (1121xx) and Cost Center (requires explicit user confirmation).",
     parameters: {
       name: "Arabic/primary customer name",
       phone: "optional phone number",
@@ -411,8 +423,8 @@ export const UAS_AGENT_TOOL_SCHEMAS: UasAgentToolSchema[] = [
   {
     name: "create_vendor",
     isWriteTool: true,
-    descriptionAr: "إنشاء مورد (vendor) جديد مع توليد حساب فرعي تلقائي بالجيل السادس (2111xx) ومركز تكلفة خاص (يتطلب تأكيد المستخدم).",
-    descriptionEn: "Create a new supplier/vendor with auto-provisioned Gen-6 GL leaf account (2111xx) and Cost Center (requires explicit user confirmation).",
+    descriptionAr: "إنشاء مورد جديد مع توليد حساب مورد فرعي (2111xx) ومركز تكلفة خاص (يتطلب تأكيد المستخدم).",
+    descriptionEn: "Create a new supplier/vendor with auto-provisioned Gen-6 payable account (2111xx) and Cost Center (requires explicit user confirmation).",
     parameters: {
       nameAr: "supplier name in Arabic",
       phone: "contact phone number",
@@ -424,114 +436,84 @@ export const UAS_AGENT_TOOL_SCHEMAS: UasAgentToolSchema[] = [
   {
     name: "create_project",
     isWriteTool: true,
-    descriptionAr: "إنشاء مشروع زراعي/تشغيلي جديد مع تحديد الموازنة ومركز التكلفة ودورات الحصاد (يتطلب تأكيد المستخدم).",
-    descriptionEn: "Create a new project with budget, cost center, and harvest cycles (requires explicit user confirmation).",
+    descriptionAr: "إنشاء مركز تكلفة أو فرع/مشروع تجاري جديد مع تحديد الموازنة التقديرية (يتطلب تأكيد المستخدم).",
+    descriptionEn: "Create a new commercial branch, cost center, or project with an estimated budget (requires explicit user confirmation).",
     parameters: {
-      name: "project name",
+      name: "branch, cost center, or project name",
       budgetTotal: "budget amount in YER",
       costCenterId: "optional cost center code",
-      plannedHarvests: "number of harvest cycles (default 1)",
       notes: "optional notes",
     },
   },
   {
     name: "export_client_report",
     isWriteTool: false,
-    descriptionAr: "توليد كشف حساب وتصدير تقرير عميل مع خيار تضمين تفاصيل كل عملية بيع للطباعة وPDF.",
-    descriptionEn: "Generate and export client account statement with optional itemized per-sale details for PDF/print.",
+    descriptionAr: "توليد كشف حساب عميل وتصديره للطباعة وPDF مع خيار تضمين تفاصيل الفواتير.",
+    descriptionEn: "Generate and export customer statement with optional itemized invoice breakdown for PDF/print.",
     parameters: {
       customerName: "customer name or code",
-      includeSaleDetails: "true | false (include per-sale item breakdown)",
+      includeSaleDetails: "true | false (include itemized invoice breakdown)",
     },
   },
   {
     name: "query_workspace_data",
     isWriteTool: false,
-    descriptionAr: "البحث في بيانات مساحة العمل اللحظية (العملاء، الموردين، المشاريع، المخزون، العمال، الخزينة، التدقيق) مع روابط الاقتباس المباشرة.",
-    descriptionEn: "Live workspace search for customers, vendors, projects, inventory, workers, treasury, audit locks, and vouchers with citation links.",
+    descriptionAr: "البحث في بيانات المنشأة اللحظية (العملاء، الموردين، الفروع ومراكز التكلفة، المستودعات، الأجور، الخزينة والبنوك، التدقيق) مع روابط المباشرة.",
+    descriptionEn: "Live workspace search for customers, suppliers, projects/cost centers, warehouse stock, payroll, treasury/banks, audit locks, and vouchers with links.",
     parameters: {
       query: "search query or target entity name",
       scope: "all|customers|vendors|projects|inventory|vouchers|workers|treasury|audit",
     },
   },
   {
-    name: "reconcile_harvest_inventory",
-    isWriteTool: false,
-    descriptionAr: "مطابقة مخزون الحصاد والمبيعات والفاقد والعجز والمبالغ المستحقة لكل مشروع وقطفة.",
-    descriptionEn: "Cross-check harvest batches, spoilage/shrinkage, sales quantities, shortages, and open receivables per project & harvest.",
-    parameters: {
-      projectId: "optional project ID or name",
-      harvest: "optional harvest cycle name",
-      grade: "optional product grade",
-    },
-  },
-  {
     name: "analyze_workspace_context",
     isWriteTool: false,
-    descriptionAr: "تحليل سياق الشاشة النشطة والمشروع المختار وحالة الاتصال والمزامنة وتقديم توصيات ومؤشرات مخاطر عابرة للأقسام.",
-    descriptionEn: "Inspect active tab, selected project/harvest, online/offline sync state, and surface cross-section risks and next actions.",
+    descriptionAr: "تحليل سياق الشاشة النشطة ومؤشرات المبيعات والذمم والسيولة والمخزون والفترات المحاسبية والمزامنة.",
+    descriptionEn: "Summarize active tab context, sales, customer/supplier balances, warehouse stock, treasury liquidity, accounting periods, and sync status.",
     parameters: {
       focus: "optional topic or section to prioritize",
     },
   },
   {
-    name: "draft_harvest_batch",
-    isWriteTool: true,
-    descriptionAr: "إعداد مسودة تسجيل دفعة قطفة ومخزون حصاد جديدة مع فحص إغلاق القطفة (يتطلب تأكيد المستخدم).",
-    descriptionEn: "Draft a new harvest inventory batch with period-lock pre-flight checks (requires user confirmation).",
-    parameters: {
-      projectId: "optional project ID",
-      projectName: "optional project name",
-      harvest: "harvest cycle name",
-      grade: "product grade (e.g. رقم 1)",
-      harvestedBundles: "harvested bundles count",
-      shrinkageBundles: "optional spoilage/shrinkage count",
-      notes: "optional notes",
-    },
-  },
-  {
     name: "draft_sale_transaction",
     isWriteTool: true,
-    descriptionAr: "إعداد مسودة عملية بيع مع فحص توفر مخزون القطفة وإغلاق الفترة ومديونية العميل ورصيد الخزينة (يتطلب تأكيد المستخدم).",
-    descriptionEn: "Draft a harvest sale transaction with cross-section stock, period-lock, customer AR, and treasury checks (requires user confirmation).",
+    descriptionAr: "إعداد مسودة عملية بيع تجارية مع فحص توفر المخزون وإغلاق الفترة ومديونية العميل والخزينة (يتطلب تأكيد المستخدم).",
+    descriptionEn: "Draft a commercial wholesale or partial sale transaction with stock, period-lock, customer balance, and treasury checks (requires user confirmation).",
     parameters: {
       customer: "customer name",
-      bundles: "quantity sold",
-      price: "unit price",
+      quantity: "quantity sold",
+      unitPrice: "unit price",
       credit: "amount paid immediately",
-      projectId: "optional project ID",
-      harvest: "optional harvest cycle name",
-      grade: "optional product grade",
-      treasuryAccountId: "optional treasury ID",
+      itemName: "optional SKU or item name",
+      projectId: "optional cost center or branch ID",
+      treasuryAccountId: "optional treasury or bank ID",
     },
   },
   {
     name: "draft_operating_expense",
     isWriteTool: true,
-    descriptionAr: "إعداد مسودة مصروف تشغيلي (وقود، وجبات، صيانة، نقل) مع فحص إغلاق القطفة والموازنة وسيولة الخزينة (يتطلب تأكيد المستخدم).",
-    descriptionEn: "Draft an operating expense entry with period-lock, project budget, and treasury balance checks (requires user confirmation).",
+    descriptionAr: "إعداد مسودة مصروف تشغيلي أو تجاري (شحن وتوصيل، إيجار، كهرباء ومرافق، مصاريف إدارية) مع فحص الفترة المحاسبية والموازنة وسيولة الخزينة (يتطلب تأكيد المستخدم).",
+    descriptionEn: "Draft a commercial operating expense (freight/shipping, rent, utilities, admin) with accounting period, budget, and treasury balance checks (requires user confirmation).",
     parameters: {
       category: "expense category",
       subType: "optional expense item details",
       qty: "quantity (default 1)",
       unitPrice: "unit price or total amount",
-      projectId: "optional project ID",
-      harvest: "optional harvest cycle",
-      treasuryAccountId: "optional treasury account ID",
+      projectId: "optional cost center or branch ID",
+      treasuryAccountId: "optional treasury or bank account ID",
     },
   },
   {
     name: "draft_worker_wage",
     isWriteTool: true,
-    descriptionAr: "إعداد مسودة أجر يومي لعامل مع فحص القطفة والموازنة والمصروف المدفوع والمتبقي (يتطلب تأكيد المستخدم).",
-    descriptionEn: "Draft a daily worker wage entry with period-lock and paid vs accrued wage validation (requires user confirmation).",
+    descriptionAr: "إعداد مسودة استحقاق أو صرف أجور يومية للموظفين وعمال المستودعات والتوزيع مع فحص الفترة المحاسبية والسيولة (يتطلب تأكيد المستخدم).",
+    descriptionEn: "Draft a daily staff or warehouse labor wage entry with accounting period and liquidity validation (requires user confirmation).",
     parameters: {
       name: "worker full name",
       dailyWage: "daily wage rate",
       days: "number of days worked (default 1)",
       credit: "amount paid upfront",
-      projectId: "optional project ID",
-      harvest: "optional harvest cycle",
+      projectId: "optional cost center or branch ID",
     },
   },
   {
@@ -540,8 +522,8 @@ export const UAS_AGENT_TOOL_SCHEMAS: UasAgentToolSchema[] = [
     descriptionAr: "إعداد مسودة تحويل مالي بين حسابات الخزينة والبنوك مع فحص كفاية الرصيد ورسوم التحويل (يتطلب تأكيد المستخدم).",
     descriptionEn: "Draft an internal treasury transfer between cashboxes/banks with balance sufficiency check (requires user confirmation).",
     parameters: {
-      fromTreasuryId: "source treasury ID or name",
-      toTreasuryId: "destination treasury ID or name",
+      fromTreasuryId: "source treasury or bank ID or name",
+      toTreasuryId: "destination treasury or bank ID or name",
       amount: "transfer amount",
       notes: "optional transfer reference/notes",
     },
@@ -549,35 +531,24 @@ export const UAS_AGENT_TOOL_SCHEMAS: UasAgentToolSchema[] = [
   {
     name: "toggle_period_lock",
     isWriteTool: true,
-    descriptionAr: "إغلاق أو إعادة فتح فترة قطفة محاسبياً مع فحص صلاحية الإدارة وتدقيق المخزون والذمم قبل الإقفال (يتطلب تأكيد المستخدم).",
-    descriptionEn: "Lock or unlock a harvest period with RBAC verification and stock/receivables pre-lock audit (requires user confirmation).",
+    descriptionAr: "إغلاق أو إعادة فتح فترة محاسبية لمركز تكلفة أو فرع مع فحص الصلاحية ومراجعة الذمم والأرصدة قبل الإقفال (يتطلب تأكيد المستخدم).",
+    descriptionEn: "Lock or reopen an accounting period with RBAC verification and pre-lock receivables/stock review (requires user confirmation).",
     parameters: {
-      projectId: "optional project ID",
-      projectName: "optional project name",
-      harvest: "harvest cycle name",
-    },
-  },
-  {
-    name: "add_harvest_cycle",
-    isWriteTool: true,
-    descriptionAr: "إضافة قطفة أو مرشة جديدة لمشروع قائم مع التحقق من عدم التكرار (يتطلب تأكيد المستخدم).",
-    descriptionEn: "Add a new harvest cycle to an existing project (requires user confirmation).",
-    parameters: {
-      projectId: "optional project ID",
-      projectName: "optional project name",
-      name: "harvest cycle name",
+      projectId: "optional cost center or branch ID",
+      projectName: "optional branch or project name",
+      period: "accounting period label or code",
     },
   },
   {
     name: "get_daily_executive_briefing",
     isWriteTool: false,
     descriptionAr:
-      "توليد الملخص التنفيذي اليومي الاستباقي متضمناً تنبيهات نقص المخزون والقطفات، والذمم والمديونيات المتأخرة، وأرصدة الخزينة والأولويات.",
+      "توليد الملخص التنفيذي اليومي متضمناً تنبيهات نقص أرصدة الأصناف في المستودعات، والذمم المتأخرة، وأرصدة الخزائن والبنوك.",
     descriptionEn:
-      "Generate proactive Daily Executive Briefing with low-stock alerts, overdue customer receivables, cash position, and prioritized next actions.",
+      "Generate Daily Executive Briefing with low-stock SKU alerts, overdue customer receivables, cash/bank position, and prioritized actions.",
     parameters: {
       focus: "optional all|low_stock|overdue_receivables",
-      lowStockThreshold: "optional numeric bundle threshold override",
+      lowStockThreshold: "optional numeric unit reorder threshold override",
       defaultCreditTermDays: "optional overdue credit days threshold override",
     },
   },
@@ -585,14 +556,14 @@ export const UAS_AGENT_TOOL_SCHEMAS: UasAgentToolSchema[] = [
     name: "search_archived_scans",
     isWriteTool: false,
     descriptionAr:
-      "البحث وتصفية الصور والمستندات الممسوحة ضوئياً (كشوف القطفات، سندات المصروفات، فواتير المبيعات) حسب النوع أو التاريخ أو رقم القيد/القطفة.",
+      "البحث وتصفية صور الفواتير وسندات الموردين والمبيعات المؤرشفة حسب النوع أو التاريخ أو الرقم المرجعي.",
     descriptionEn:
-      "Search and filter archived receipt/tally scans for the active tenant by documentType, date range, linked voucher/batch code, or keyword.",
+      "Search and filter archived invoices and supplier/customer receipt scans for the active tenant by documentType, date range, linked code, or keyword.",
     parameters: {
-      documentType: "optional all|harvest_tally_sheet|expense_or_supplier_receipt|sales_or_customer_slip",
+      documentType: "optional all|expense_or_supplier_receipt|sales_or_customer_slip",
       dateFrom: "optional start date YYYY-MM-DD",
       dateTo: "optional end date YYYY-MM-DD",
-      linkedCode: "optional linked voucher number or harvest batch ID",
+      linkedCode: "optional linked voucher or invoice code",
       q: "optional search keyword",
     },
   },
@@ -600,15 +571,64 @@ export const UAS_AGENT_TOOL_SCHEMAS: UasAgentToolSchema[] = [
     name: "cleanup_dummy_projects",
     isWriteTool: true,
     descriptionAr:
-      "فحص وتنظيف المشاريع الوهمية أو مشاريع الاختبار التلقائي (PRJ-Pxxxxxxx / SMOKE / TEST) داخل المنشأة النشطة فقط مع معاينة إجبارية قبل الحذف ودون المساس بأي مزرعة أو مشروع حقيقي (محصور بالمدير العام ومدير المشاريع).",
+      "فحص وتنظيف المشاريع الوهمية أو التجريبية (PRJ-Pxxxxxxx / SMOKE / TEST) داخل المنشأة النشطة مع معاينة إجبارية قبل الحذف ودون المساس بأي فرع أو مشروع حقيقي.",
     descriptionEn:
-      "Inspect (dryRun) or prepare confirmed cleanup of leftover automated test/dummy projects (PRJ-Pxxxxxxx / SMOKE / TEST) strictly within the active tenant without touching real farms (SUPER_ADMIN or PROJECT_MANAGER only; requires ConfirmationPreviewCard).",
+      "Inspect (dryRun) or prepare confirmed cleanup of leftover automated test/dummy records (PRJ-Pxxxxxxx / SMOKE / TEST) within the active tenant without touching real branches or projects (SUPER_ADMIN or PROJECT_MANAGER only).",
     parameters: {
-      dryRun: "optional boolean: true to only list detected test projects without staging deletion",
+      dryRun: "optional boolean: true to only list detected test records without staging deletion",
       projectIds: "optional array of candidate IDs to limit cleanup subset",
     },
   },
 ];
+
+const LEGACY_HARVEST_TOOL_SCHEMAS: UasAgentToolSchema[] = [
+  {
+    name: "reconcile_harvest_inventory",
+    isWriteTool: false,
+    descriptionAr: "مطابقة مخزون القطفات والمبيعات والفاقد والعجز والمبالغ المستحقة لكل مشروع.",
+    descriptionEn: "Cross-check harvest batches, spoilage, sales quantities, shortages, and open receivables per project.",
+    parameters: {
+      projectId: "optional project ID or name",
+      harvest: "optional period/cycle name",
+      grade: "optional item grade",
+    },
+  },
+  {
+    name: "draft_harvest_batch",
+    isWriteTool: true,
+    descriptionAr: "إعداد مسودة تسجيل دفعة مخزون حصاد جديدة مع فحص إغلاق الفترة (يتطلب تأكيد المستخدم).",
+    descriptionEn: "Draft a new harvest inventory batch with period-lock pre-flight checks (requires user confirmation).",
+    parameters: {
+      projectId: "optional project ID",
+      projectName: "optional project name",
+      harvest: "harvest cycle name",
+      grade: "product grade",
+      harvestedBundles: "bundles count",
+      shrinkageBundles: "optional spoilage count",
+      notes: "optional notes",
+    },
+  },
+  {
+    name: "add_harvest_cycle",
+    isWriteTool: true,
+    descriptionAr: "إضافة دورة جديدة لمشروع قائم مع التحقق من عدم التكرار (يتطلب تأكيد المستخدم).",
+    descriptionEn: "Add a new harvest cycle to an existing project (requires user confirmation).",
+    parameters: {
+      projectId: "optional project ID",
+      projectName: "optional project name",
+      name: "cycle name",
+    },
+  },
+];
+
+export function getAgentToolSchemasForSector(
+  sector: "HARVEST" | "COMMERCIAL" = "COMMERCIAL"
+): UasAgentToolSchema[] {
+  if (sector === "HARVEST") {
+    return [...UAS_AGENT_TOOL_SCHEMAS, ...LEGACY_HARVEST_TOOL_SCHEMAS];
+  }
+  return UAS_AGENT_TOOL_SCHEMAS;
+}
 
 // ---------------------------------------------------------------------------
 // COA Resolution & Tab Alias Helpers
@@ -732,8 +752,9 @@ const TAB_ALIASES: Record<string, { tab: TabId; labelAr: string; labelEn: string
   "الموردين": { tab: "procurement", labelAr: "المشتريات والموردون", labelEn: "Procurement & Vendors" },
   inventory: { tab: "inventory", labelAr: "المخزون والدفعات", labelEn: "Inventory & Batches" },
   "المخزون": { tab: "inventory", labelAr: "المخزون والدفعات", labelEn: "Inventory & Batches" },
-  projects: { tab: "projects", labelAr: "المشاريع ومواسم الحصاد", labelEn: "Projects & Harvest Cycles" },
-  "المشاريع": { tab: "projects", labelAr: "المشاريع ومواسم الحصاد", labelEn: "Projects & Harvest Cycles" },
+  projects: { tab: "projects", labelAr: "الفروع ومراكز التكلفة والمشاريع", labelEn: "Branches, Cost Centers & Projects" },
+  "المشاريع": { tab: "projects", labelAr: "الفروع ومراكز التكلفة والمشاريع", labelEn: "Branches, Cost Centers & Projects" },
+  "مراكز التكلفة": { tab: "projects", labelAr: "الفروع ومراكز التكلفة والمشاريع", labelEn: "Branches, Cost Centers & Projects" },
   expenses: { tab: "expenses", labelAr: "المصروفات التشغيلية", labelEn: "Operating Expenses" },
   "المصروفات": { tab: "expenses", labelAr: "المصروفات التشغيلية", labelEn: "Operating Expenses" },
   workers: { tab: "workers", labelAr: "العمال والأجور اليومية", labelEn: "Workers & Daily Wages" },
@@ -914,7 +935,7 @@ function resolveProjectAndHarvest(
   const requestedHarvest = String(args.harvest ?? ctx.workspaceContext?.selectedHarvest ?? "").trim();
   const harvest =
     requestedHarvest ||
-    (project?.harvests && project.harvests.length > 0 ? project.harvests[0] : "القطفة الأولى");
+    (project?.harvests && project.harvests.length > 0 ? project.harvests[0] : "الفترة الافتراضية");
 
   return { project, harvest };
 }
@@ -1384,8 +1405,8 @@ export async function executeUasAgentTool(
         requiresConfirmation: true,
         confirmationCard: card,
         data: { preview: card },
-        summaryAr: `🛡️ **بوابة الأمان المحاسبي:** تم إعداد مسودة قيد يومية متوازن بمبلغ **${totalDebit.toLocaleString()} ${currency}** (${narrationAr}). يرجى مراجعة جدول المدين/الدائن أدناه والضغط على **"تأكيد وترحيل / Confirm & Execute"** لاعتماد الترحيل في دفتر الأستاذ.`,
-        summaryEn: `🛡️ **Accounting Confirmation Gate:** Drafted a balanced journal entry for **${totalDebit.toLocaleString()} ${currency}** (${narrationEn}). Please review the Debit/Credit preview card below and click **"تأكيد وترحيل / Confirm & Execute"** to post to the General Ledger.`,
+        summaryAr: `جهّزت مسودة قيد يومية متوازن بمبلغ **${totalDebit.toLocaleString()} ${currency}** (${narrationAr}). راجع جدول المدين والدائن أدناه واضغط **"تأكيد وترحيل / Confirm & Execute"** لترحيله في دفتر الأستاذ.`,
+        summaryEn: `Prepared a balanced journal entry draft for **${totalDebit.toLocaleString()} ${currency}** (${narrationEn}). Review the Debit/Credit preview below and click **"تأكيد وترحيل / Confirm & Execute"** to post to the General Ledger.`,
       });
     }
 
@@ -1605,8 +1626,8 @@ export async function executeUasAgentTool(
       };
 
       const voucherMsg = appendWarningsText(
-        `🛡️ **بوابة الأمان المحاسبي:** تم إعداد مسودة **${isReceipt ? "سند قبض" : "سند صرف"}** بمبلغ **${amount.toLocaleString()} ${currency}** (${partyName}). راجع القيد المزدوج أدناه واضغط **"تأكيد وترحيل / Confirm & Execute"** للاعتماد.`,
-        `🛡️ **Accounting Confirmation Gate:** Drafted a **${isReceipt ? "Receipt Voucher" : "Payment Voucher"}** for **${amount.toLocaleString()} ${currency}** (${partyName}). Review the Debit/Credit preview card below and click **"تأكيد وترحيل / Confirm & Execute"**.`,
+        `جهّزت مسودة **${isReceipt ? "سند قبض" : "سند صرف"}** بمبلغ **${amount.toLocaleString()} ${currency}** (${partyName}). راجع القيد أدناه واضغط **"تأكيد وترحيل / Confirm & Execute"** لاعتماد السند.`,
+        `Prepared a **${isReceipt ? "Receipt Voucher" : "Payment Voucher"}** draft for **${amount.toLocaleString()} ${currency}** (${partyName}). Review the entry details below and click **"تأكيد وترحيل / Confirm & Execute"** to post.`,
         voucherPreFlight.warningsAr,
         voucherPreFlight.warningsEn
       );
@@ -1705,7 +1726,7 @@ export async function executeUasAgentTool(
       }
 
       const partyName = rawParty;
-      const itemName = String(args.itemName ?? args.grade ?? "صنف 1 ممتاز").trim();
+      const itemName = String(args.itemName ?? args.grade ?? "صنف تجاري عام").trim();
       const paymentMethod = String(args.paymentMethod ?? "CREDIT").toUpperCase() === "CASH" ? "CASH" : "CREDIT";
       const exchangeRate = typeof args.exchangeRate === "number" ? args.exchangeRate : undefined;
       const costCenterId = typeof args.costCenterId === "string" ? args.costCenterId : undefined;
@@ -1817,8 +1838,8 @@ export async function executeUasAgentTool(
       };
 
       const invMsg = appendWarningsText(
-        `🛡️ **بوابة الأمان المحاسبي:** تم إعداد مسودة **${isPurchase ? "فاتورة مشتريات" : "فاتورة مبيعات"}** بمبلغ **${totalAmount.toLocaleString()} ${currency}** (${partyName} — ${itemName}). اضغط **"تأكيد وترحيل / Confirm & Execute"** لترحيل الفاتورة وقيدها المحاسبي.`,
-        `🛡️ **Accounting Confirmation Gate:** Drafted a **${isPurchase ? "Purchase Bill" : "Sales Invoice"}** for **${totalAmount.toLocaleString()} ${currency}** (${partyName} — ${itemName}). Click **"تأكيد وترحيل / Confirm & Execute"** to commit.`,
+        `جهّزت مسودة **${isPurchase ? "فاتورة مشتريات" : "فاتورة مبيعات"}** بمبلغ **${totalAmount.toLocaleString()} ${currency}** (${partyName} — ${itemName}). راجع التفاصيل أدناه واضغط **"تأكيد وترحيل / Confirm & Execute"** لترحيلها.`,
+        `Prepared a **${isPurchase ? "Purchase Bill" : "Sales Invoice"}** draft for **${totalAmount.toLocaleString()} ${currency}** (${partyName} — ${itemName}). Review below and click **"تأكيد وترحيل / Confirm & Execute"** to post.`,
         invPreFlight.warningsAr,
         invPreFlight.warningsEn
       );
@@ -1839,6 +1860,61 @@ export async function executeUasAgentTool(
     // -----------------------------------------------------------------------
     case "check_item_stock": {
       const q = String(args.query ?? args.item ?? "").trim().toLowerCase();
+      const commercialMode = isCommercialAgentMode(ctx.workspaceContext?.activeTradingSector);
+      const catalogItems = ctx.briefingInventoryItems ?? [];
+
+      if (commercialMode && catalogItems.length > 0) {
+        const filteredItems = q
+          ? catalogItems.filter(
+            (it) =>
+              it.nameAr.toLowerCase().includes(q) ||
+              (it.nameEn || "").toLowerCase().includes(q) ||
+              (it.sku || "").toLowerCase().includes(q)
+          )
+          : catalogItems;
+        const totalOnHand = filteredItems.reduce((s, it) => s + (Number(it.qtyOnHand) || 0), 0);
+        const lowItems = filteredItems.filter(
+          (it) => (Number(it.minStockAlert) || 0) > 0 && (Number(it.qtyOnHand) || 0) <= Number(it.minStockAlert)
+        );
+        const topLinesAr = filteredItems
+          .slice(0, 6)
+          .map(
+            (it) =>
+              `- ${it.sku ? `\`${it.sku}\` ` : ""}${it.nameAr}: **${Number(it.qtyOnHand).toLocaleString()} ${it.unitName || "وحدة"}**` +
+              (it.minStockAlert > 0 ? ` (حد التنبيه: ${it.minStockAlert})` : "")
+          )
+          .join("\n");
+        const topLinesEn = filteredItems
+          .slice(0, 6)
+          .map(
+            (it) =>
+              `- ${it.sku ? `\`${it.sku}\` ` : ""}${it.nameEn || it.nameAr}: **${Number(it.qtyOnHand).toLocaleString()} ${it.unitName || "units"}**` +
+              (it.minStockAlert > 0 ? ` (reorder min: ${it.minStockAlert})` : "")
+          )
+          .join("\n");
+
+        return makeResult(lang, {
+          ok: true,
+          toolName,
+          requiresConfirmation: false,
+          navigationTab: "inventory",
+          data: {
+            itemCount: filteredItems.length,
+            totalOnHand,
+            lowStockCount: lowItems.length,
+            items: filteredItems.slice(0, 12),
+          },
+          summaryAr:
+            filteredItems.length > 0
+              ? `📦 **أرصدة الأصناف في المستودعات (${filteredItems.length} صنف):** إجمالي الكمية المتاحة **${totalOnHand.toLocaleString()} وحدة** • أصناف تحت حد إعادة الطلب: **${lowItems.length}**.\n${topLinesAr}`
+              : "📦 **أرصدة المستودعات:** لا توجد أصناف مطابقة لبحثك في المستودعات حالياً.",
+          summaryEn:
+            filteredItems.length > 0
+              ? `📦 **Warehouse SKU Stock (${filteredItems.length} items):** Total on hand: **${totalOnHand.toLocaleString()} units** • Low-stock items: **${lowItems.length}**.\n${topLinesEn}`
+              : "📦 **Warehouse Stock:** No matching SKUs found in warehouse inventory.",
+        });
+      }
+
       const batches = ctx.state?.inventoryBatches ?? [];
       const sales = ctx.state?.sales ?? [];
       const report = reconcileHarvestInventory(batches, sales);
@@ -1851,8 +1927,8 @@ export async function executeUasAgentTool(
         )
         : report.rows;
 
-      const totalHarvested = filteredRows.reduce((s, r) => s + r.harvestedBundles, 0);
-      const totalShrinkage = filteredRows.reduce((s, r) => s + r.shrinkageBundles, 0);
+      const totalInbound = filteredRows.reduce((s, r) => s + r.harvestedBundles, 0);
+      const totalAdjustments = filteredRows.reduce((s, r) => s + r.shrinkageBundles, 0);
       const totalSold = filteredRows.reduce((s, r) => s + r.soldBundles, 0);
       const netAvailable = filteredRows.reduce((s, r) => s + r.remainingBundles, 0);
 
@@ -1863,19 +1939,23 @@ export async function executeUasAgentTool(
         navigationTab: "inventory",
         data: {
           batchCount: filteredRows.length,
-          totalHarvested,
-          totalShrinkage,
+          totalHarvested: totalInbound,
+          totalShrinkage: totalAdjustments,
           totalSold,
           netAvailable,
           batches: filteredRows.slice(0, 10).map((r) => r.batch),
         },
         summaryAr:
           filteredRows.length > 0
-            ? `📦 **فحص المخزون (${filteredRows.length} دفعة):** المقطوف: **${totalHarvested}** • المباع: **${totalSold}** • الفاقد/التالف: **${totalShrinkage}** • الرصيد المتبقي: **${netAvailable} وحدة/علاقية**.`
-            : "📦 **حالة المخزون:** لا توجد دفعات مخزنية مسجلة حالياً (رصيد المخزون: 0).",
+            ? commercialMode
+              ? `📦 **أرصدة المخزون (${filteredRows.length} دفعة):** الوارد: **${totalInbound}** • المنصرف/المباع: **${totalSold}** • التسويات: **${totalAdjustments}** • الرصيد المتاح: **${netAvailable} وحدة**.`
+              : `📦 **فحص المخزون (${filteredRows.length} دفعة):** المقطوف: **${totalInbound}** • المباع: **${totalSold}** • الفاقد/التالف: **${totalAdjustments}** • الرصيد المتبقي: **${netAvailable} وحدة**.`
+            : "📦 **حالة المخزون:** لا توجد أصناف أو دفعات مخزنية مسجلة حالياً (الرصيد: 0).",
         summaryEn:
           filteredRows.length > 0
-            ? `📦 **Inventory Stock (${filteredRows.length} batches):** Total Harvested: **${totalHarvested}** • Sold: **${totalSold}** • Shrinkage: **${totalShrinkage}** • Net Available Stock: **${netAvailable} units**.`
+            ? commercialMode
+              ? `📦 **Warehouse Stock (${filteredRows.length} batches):** Inbound: **${totalInbound}** • Sold: **${totalSold}** • Adjustments: **${totalAdjustments}** • Available: **${netAvailable} units**.`
+              : `📦 **Inventory Stock (${filteredRows.length} batches):** Total Inbound: **${totalInbound}** • Sold: **${totalSold}** • Adjustments: **${totalAdjustments}** • Net Available Stock: **${netAvailable} units**.`
             : "📦 **Inventory Status:** No inventory batches recorded yet (Available stock: 0).",
       });
     }
@@ -2107,7 +2187,7 @@ export async function executeUasAgentTool(
             quickOptions: [
               { labelAr: "شركة الأمل للتجارة", labelEn: "Al-Amal Trading Co.", promptFill: "إنشاء عميل جديد باسم شركة الأمل للتجارة بهاتف 777112233" },
               { labelAr: "مؤسسة النور الحديثة", labelEn: "Al-Noor Modern Est.", promptFill: "إنشاء عميل جديد باسم مؤسسة النور الحديثة بهاتف 777223344" },
-              { labelAr: "مجموعة الفلاح الزراعية", labelEn: "Al-Falah Agri Group", promptFill: "إنشاء عميل جديد باسم مجموعة الفلاح الزراعية بهاتف 777334455" },
+              { labelAr: "مؤسسة الشرقية للتجارة", labelEn: "Al-Sharqiya Trading Est.", promptFill: "إنشاء عميل جديد باسم مؤسسة الشرقية للتجارة بهاتف 777334455" },
             ],
           },
           summaryAr: "❓ **مطلوب توضيح:** يرجى تزويدي باسم العميل الجديد ورقم الهاتف لإنشاء الحساب بالجيل السادس ومركز التكلفة.",
@@ -2169,8 +2249,8 @@ export async function executeUasAgentTool(
         requiresConfirmation: true,
         confirmationCard: card,
         data: { preview: card },
-        summaryAr: `🛡️ **بوابة التأكيد:** تم إعداد مقترح إنشاء العميل **(${name})**${phone ? ` بهاتف: ${phone}` : ""}${creditLimit > 0 ? ` وحد ائتماني: ${creditLimit.toLocaleString()} YER` : ""}.\nسيتم ربطه تلقائياً بحساب فرعي بالجيل السادس (1121xx) ومركز تكلفة خاص. اضغط **"تأكيد وإنشاء العميل"** للاعتماد.`,
-        summaryEn: `🛡️ **Confirmation Gate:** Prepared proposal to create customer **(${name})**${phone ? ` with phone: ${phone}` : ""}${creditLimit > 0 ? ` and credit limit: ${creditLimit.toLocaleString()} YER` : ""}.\nWill auto-provision a Gen-6 GL leaf account (1121xx) and Cost Center. Click **"Confirm & Create Client"** to execute.`,
+        summaryAr: `جهّزت مقترح إنشاء العميل **(${name})**${phone ? ` برقم ${phone}` : ""}${creditLimit > 0 ? ` وبحد ائتماني ${creditLimit.toLocaleString()} YER` : ""} مع ربطه بحساب ذمم (1121xx) ومركز تكلفة. اضغط **"تأكيد وإنشاء العميل"** للاعتماد.`,
+        summaryEn: `Prepared proposal to create customer **(${name})**${phone ? ` (phone ${phone})` : ""}${creditLimit > 0 ? ` with credit limit ${creditLimit.toLocaleString()} YER` : ""}, auto-linked to a Gen-6 receivable account (1121xx) and Cost Center. Click **"Confirm & Create Client"** to save.`,
       });
     }
 
@@ -2201,8 +2281,8 @@ export async function executeUasAgentTool(
             questionEn: "Please specify the supplier or vendor name and phone number:",
             missingFields: ["nameAr"],
             quickOptions: [
-              { labelAr: "مؤسسة البركة للمستلزمات", labelEn: "Al-Baraka Supplies", promptFill: "إنشاء مورد جديد باسم مؤسسة البركة للمستلزمات بهاتف 771122334" },
-              { labelAr: "شركة النصر للأسمدة", labelEn: "Al-Nasr Fertilizers", promptFill: "إنشاء مورد جديد باسم شركة النصر للأسمدة بهاتف 772233445" },
+              { labelAr: "مؤسسة البركة للتوريدات", labelEn: "Al-Baraka Supplies", promptFill: "إنشاء مورد جديد باسم مؤسسة البركة للتوريدات بهاتف 771122334" },
+              { labelAr: "شركة النصر للتجارة والاستيراد", labelEn: "Al-Nasr Trading & Import", promptFill: "إنشاء مورد جديد باسم شركة النصر للتجارة والاستيراد بهاتف 772233445" },
               { labelAr: "مؤسسة الوحدة للتجارة", labelEn: "Al-Wehda Trading", promptFill: "إنشاء مورد جديد باسم مؤسسة الوحدة للتجارة بهاتف 773344556" },
             ],
           },
@@ -2267,8 +2347,8 @@ export async function executeUasAgentTool(
         requiresConfirmation: true,
         confirmationCard: card,
         data: { preview: card },
-        summaryAr: `🛡️ **بوابة التأكيد:** تم إعداد مقترح إنشاء المورد **(${nameAr})**${phone ? ` بهاتف: ${phone}` : ""}.\nسيتم ربطه تلقائياً بحساب فرعي بالجيل السادس (2111xx) ومركز تكلفة خاص. اضغط **"تأكيد وإنشاء المورد"** للاعتماد.`,
-        summaryEn: `🛡️ **Confirmation Gate:** Prepared proposal to create supplier **(${nameAr})**${phone ? ` with phone: ${phone}` : ""}.\nWill auto-provision a Gen-6 GL leaf account (2111xx) and Cost Center. Click **"Confirm & Create Supplier"** to execute.`,
+        summaryAr: `جهّزت مقترح إنشاء المورد **(${nameAr})**${phone ? ` برقم ${phone}` : ""} مع ربطه بحساب مورد (2111xx) ومركز تكلفة. اضغط **"تأكيد وإنشاء المورد"** للاعتماد.`,
+        summaryEn: `Prepared proposal to create supplier **(${nameAr})**${phone ? ` (phone ${phone})` : ""}, auto-linked to a Gen-6 payable account (2111xx) and Cost Center. Click **"Confirm & Create Supplier"** to save.`,
       });
     }
 
@@ -2288,6 +2368,7 @@ export async function executeUasAgentTool(
         });
       }
 
+      const commercialMode = isCommercialAgentMode(ctx.workspaceContext?.activeTradingSector);
       const rawProjectName = String(args.name ?? args.projectName ?? args.title ?? "").trim();
       if (!rawProjectName || rawProjectName === "مشروع جديد" || args.isClarificationNeeded) {
         return makeResult(lang, {
@@ -2295,17 +2376,17 @@ export async function executeUasAgentTool(
           toolName,
           requiresConfirmation: false,
           clarificationPrompt: {
-            questionAr: "يرجى تحديد اسم المشروع والموازنة التقديرية:",
-            questionEn: "Please specify the project name and estimated budget:",
+            questionAr: "يرجى تحديد اسم الفرع أو مركز التكلفة والموازنة التقديرية:",
+            questionEn: "Please specify the branch, cost center, or project name and estimated budget:",
             missingFields: ["name"],
             quickOptions: [
-              { labelAr: "مزرعة الجوف - قطاع أ", labelEn: "Al-Jawf Farm - Sector A", promptFill: "إنشاء مشروع مزرعة الجوف - قطاع أ بموازنة 5000000 YER ودورتي حصاد" },
-              { labelAr: "مشروع البيوت المحمية م/1", labelEn: "Greenhouse Project M1", promptFill: "إنشاء مشروع البيوت المحمية م/1 بموازنة 3000000 YER ودورة حصاد واحدة" },
-              { labelAr: "مشروع وادي سردود الزراعي", labelEn: "Wadi Sardood Agri Project", promptFill: "إنشاء مشروع وادي سردود الزراعي بموازنة 7500000 YER و3 دورات حصاد" },
+              { labelAr: "فرع صنعاء التجاري", labelEn: "Sanaa Commercial Branch", promptFill: "إنشاء مشروع فرع صنعاء التجاري بموازنة 5000000 YER" },
+              { labelAr: "مستودع الجملة الرئيسي", labelEn: "Main Wholesale Warehouse", promptFill: "إنشاء مشروع مستودع الجملة الرئيسي بموازنة 3000000 YER" },
+              { labelAr: "مركز توزيع عدن", labelEn: "Aden Distribution Center", promptFill: "إنشاء مشروع مركز توزيع عدن بموازنة 7500000 YER" },
             ],
           },
-          summaryAr: "❓ **مطلوب توضيح:** يرجى تزويدي باسم المشروع والموازنة التقديرية لإعداد قيد التأسيس وبطاقة المشروع.",
-          summaryEn: "❓ **Clarification Needed:** Please specify the project name and budget to set up the project profile.",
+          summaryAr: "يرجى تحديد اسم الفرع أو مركز التكلفة والموازنة التقديرية لتجهيز بطاقته وحسابه.",
+          summaryEn: "Please specify the branch/cost center name and estimated budget to prepare its profile.",
         }, ctx);
       }
 
@@ -2321,10 +2402,10 @@ export async function executeUasAgentTool(
         actionId: `ai-prj-${Date.now()}`,
         toolName: "create_project",
         operationType: "CREATE_PROJECT",
-        titleAr: `معاينة إنشاء مشروع جديد (${name})`,
-        titleEn: `Create New Project Preview (${name})`,
-        narrationAr: `إضافة مشروع جديد: ${name}${budgetTotal > 0 ? ` • موازنة: ${budgetTotal.toLocaleString()} YER` : ""} • دورات الحصاد: ${plannedHarvests}`,
-        narrationEn: `Create project: ${name}${budgetTotal > 0 ? ` • Budget: ${budgetTotal.toLocaleString()} YER` : ""} • Harvests: ${plannedHarvests}`,
+        titleAr: `معاينة إنشاء فرع / مشروع (${name})`,
+        titleEn: `Create Branch / Project Preview (${name})`,
+        narrationAr: `إضافة ${name}${budgetTotal > 0 ? ` • موازنة: ${budgetTotal.toLocaleString()} YER` : ""}${commercialMode ? "" : ` • دورات: ${plannedHarvests}`}`,
+        narrationEn: `Create ${name}${budgetTotal > 0 ? ` • Budget: ${budgetTotal.toLocaleString()} YER` : ""}${commercialMode ? "" : ` • Cycles: ${plannedHarvests}`}`,
         date: todayIso,
         currency: "YER",
         costCenterId,
@@ -2335,8 +2416,8 @@ export async function executeUasAgentTool(
         lines: [
           {
             accountCode: "121190xxx",
-            accountNameAr: `مشروع: ${name} (حساب رأسمالي / أصول بالجيل السادس)`,
-            accountNameEn: `Project: ${name} (Gen-6 Leaf)`,
+            accountNameAr: `مركز تكلفة / فرع: ${name} (الجيل السادس)`,
+            accountNameEn: `Branch / Cost Center: ${name} (Gen-6 Leaf)`,
             debit: budgetTotal,
             credit: budgetTotal,
             costCenterId,
@@ -2363,8 +2444,8 @@ export async function executeUasAgentTool(
         requiresConfirmation: true,
         confirmationCard: card,
         data: { preview: card },
-        summaryAr: `🛡️ **بوابة التأكيد:** تم إعداد مقترح إنشاء المشروع **(${name})** بموازنة **${budgetTotal.toLocaleString()} YER** ودورات حصاد (${plannedHarvests}).\nسيتم ربطه تلقائياً بمركز تكلفة وحساب Gen-6. اضغط **"تأكيد وإنشاء المشروع"** للاعتماد.`,
-        summaryEn: `🛡️ **Confirmation Gate:** Prepared proposal to create project **(${name})** with budget **${budgetTotal.toLocaleString()} YER** and ${plannedHarvests} harvest cycles.\nWill auto-provision a Gen-6 GL leaf and Cost Center. Click **"Confirm & Create Project"** to execute.`,
+        summaryAr: `جهّزت مقترح إنشاء **(${name})** بموازنة **${budgetTotal.toLocaleString()} YER** مع ربطه بمركز تكلفة وحساب فرعي. اضغط **"تأكيد وإنشاء المشروع"** للاعتماد.`,
+        summaryEn: `Prepared proposal to create **(${name})** with budget **${budgetTotal.toLocaleString()} YER**, auto-linked to a Gen-6 GL leaf and Cost Center. Click **"Confirm & Create Project"** to save.`,
       });
     }
 
@@ -2644,8 +2725,8 @@ export async function executeUasAgentTool(
         const totalOwed = list.reduce((s, w) => s + Number(w.debit ?? Math.max(0, w.total - w.credit)), 0);
 
         citations.push({
-          labelAr: "قسم أجور العمال والحصاد",
-          labelEn: "Workers & Field Payroll",
+          labelAr: "الأجور والمستحقات اليومية",
+          labelEn: "Payroll & Daily Wages",
           tab: "workers",
           type: "tab",
         });
@@ -2665,19 +2746,17 @@ export async function executeUasAgentTool(
             workers: list.slice(-5),
           },
           summaryAr:
-            `👷 **ملخص أجور العمال والعمالة الزراعية:**\n` +
-            `- عدد السجلات: **${list.length}** قيد أجر • إجمالي المستحق: **${totalWages.toLocaleString()} YER**\n` +
-            `- المسدد فعلياً: **${totalPaid.toLocaleString()} YER** • المتبقي غير المدفوع: **${totalOwed.toLocaleString()} YER**\n` +
-            `*(يمكنك تسجيل أجر جديد بمجرد كتابة: سجل أجر للعامل فلان بمبلغ ...)*`,
+            `👷 **ملخص الأجور والمستحقات اليومية:**\n` +
+            `- عدد السجلات: **${list.length}** • إجمالي المستحق: **${totalWages.toLocaleString()} YER**\n` +
+            `- المسدد: **${totalPaid.toLocaleString()} YER** • المتبقي: **${totalOwed.toLocaleString()} YER**`,
           summaryEn:
-            `👷 **Workers & Harvest Payroll Summary:**\n` +
+            `👷 **Payroll & Daily Wages Summary:**\n` +
             `- Entries: **${list.length}** • Gross Wages: **${totalWages.toLocaleString()} YER**\n` +
-            `- Paid: **${totalPaid.toLocaleString()} YER** • Unpaid Payable Balance: **${totalOwed.toLocaleString()} YER**\n` +
-            `*(To post a wage via chat, ask: "record worker wage for <name> daily <amount>")*`,
+            `- Paid: **${totalPaid.toLocaleString()} YER** • Unpaid Balance: **${totalOwed.toLocaleString()} YER**`,
         }, ctx);
       }
 
-      // D1. Scope: Audit Trail & Harvest Locks
+      // D1. Scope: Audit Trail & Period Locks
       if (
         scope === "audit" ||
         queryLower.includes("تدقيق") ||
@@ -2716,13 +2795,13 @@ export async function executeUasAgentTool(
           },
           summaryAr:
             `🔒 **تقرير التدقيق وإقفال الفترات:**\n` +
-            `- عدد القطفات المغلقة محاسبياً: **${locks.length}** ${locks.length > 0 ? `(${locks.slice(0, 3).map(([k]) => k).join("، ")})` : ""}\n` +
-            `- أحدث حركات التدقيق: **${allAudits.length}** حركة • طابور الأوفلاين: **${qCount}** • تعارضات المزامنة: **${cCount}**.\n` +
-            (audits.length > 0 ? `\n**آخر حركات التدقيق:**\n${audits.map((a) => `- [${a.user}] ${a.action} (${a.details})`).join("\n")}` : ""),
+            `- الفترات المحاسبية المغلقة: **${locks.length}** ${locks.length > 0 ? `(${locks.slice(0, 3).map(([k]) => k).join("، ")})` : ""}\n` +
+            `- حركات التدقيق: **${allAudits.length}** حركة • المعلقة للمزامنة: **${qCount}** • التعارضات: **${cCount}**.\n` +
+            (audits.length > 0 ? `\n**آخر الحركات:**\n${audits.map((a) => `- [${a.user}] ${a.action} (${a.details})`).join("\n")}` : ""),
           summaryEn:
             `🔒 **Audit Trail & Period Lock Report:**\n` +
-            `- Locked Harvest Periods: **${locks.length}** ${locks.length > 0 ? `(${locks.slice(0, 3).map(([k]) => k).join(", ")})` : ""}\n` +
-            `- Audit Entries: **${allAudits.length}** • Offline Sync Queue: **${qCount}** • Pending Conflicts: **${cCount}**.\n` +
+            `- Locked Accounting Periods: **${locks.length}** ${locks.length > 0 ? `(${locks.slice(0, 3).map(([k]) => k).join(", ")})` : ""}\n` +
+            `- Audit Entries: **${allAudits.length}** • Sync Queue: **${qCount}** • Conflicts: **${cCount}**.\n` +
             (audits.length > 0 ? `\n**Recent Audit Log:**\n${audits.map((a) => `- [${a.user}] ${a.action} (${a.details})`).join("\n")}` : ""),
         }, ctx);
       }
@@ -2846,22 +2925,29 @@ export async function executeUasAgentTool(
           salesCount,
         },
         summaryAr:
-          `🏢 **ملخص بيانات منظومة UAS وقواعد العمل:**\n` +
-          `- السيولة النقدية المتاحة بالخزائن والبنوك: **${totalCashYER.toLocaleString()} YER**\n` +
-          `- عدد المشاريع المسجلة: **${activeProjectsCount}** مشاريع • عمليات البيع: **${salesCount}** عملية.\n\n` +
-          `📖 **إجابة الاستفسار والقواعد المحاسبية:**\n${supportRes.answerAr}`,
+          `🏢 **ملخص بيانات المنشأة:**\n` +
+          `- السيولة المتاحة بالخزائن والبنوك: **${totalCashYER.toLocaleString()} YER**\n` +
+          `- الفروع ومراكز التكلفة: **${activeProjectsCount}** • عمليات البيع: **${salesCount}**.\n\n` +
+          `${supportRes.answerAr}`,
         summaryEn:
-          `🏢 **UAS System Workspace Snapshot & Rules:**\n` +
+          `🏢 **Workspace Snapshot:**\n` +
           `- Available Treasury & Bank Cash: **${totalCashYER.toLocaleString()} YER**\n` +
-          `- Active Projects: **${activeProjectsCount}** • Sales Transactions: **${salesCount}**.\n\n` +
-          `📖 **Knowledge & Policy Guidance:**\n${supportRes.answerEn}`,
+          `- Active Branches / Cost Centers: **${activeProjectsCount}** • Sales Transactions: **${salesCount}**.\n\n` +
+          `${supportRes.answerEn}`,
       }, ctx);
     }
 
     // -----------------------------------------------------------------------
-    // 17. reconcile_harvest_inventory (CROSS-SECTION REASONING)
+    // 17. reconcile_harvest_inventory (HARVEST-ONLY LEGACY; DELEGATES TO check_item_stock IN COMMERCIAL)
     // -----------------------------------------------------------------------
     case "reconcile_harvest_inventory": {
+      if (ctx.workspaceContext?.activeTradingSector === "COMMERCIAL") {
+        return executeUasAgentTool(
+          "check_item_stock",
+          { query: String(args.grade ?? args.query ?? "") },
+          ctx
+        );
+      }
       const targetProjectId = String(args.projectId ?? ctx.workspaceContext?.selectedProjectId ?? "").trim();
       const targetHarvest = String(args.harvest ?? ctx.workspaceContext?.selectedHarvest ?? "").trim();
       const targetGrade = String(args.grade ?? "").trim().toLowerCase();
@@ -2942,6 +3028,7 @@ export async function executeUasAgentTool(
     // -----------------------------------------------------------------------
     case "analyze_workspace_context": {
       const wCtx = ctx.workspaceContext ?? {};
+      const commercialMode = isCommercialAgentMode(wCtx.activeTradingSector);
       const activeTab = (wCtx.activeTab || "dashboard") as TabId;
       const { project, harvest } = resolveProjectAndHarvest(ctx, args);
       const isOffline = Boolean(wCtx.isOffline || wCtx.offlineQueueCount);
@@ -2959,6 +3046,8 @@ export async function executeUasAgentTool(
       const cashBalance = (ctx.state?.treasuryAccounts ?? []).reduce((s, a) => s + Number(a.balanceYER || a.balance || 0), 0);
       const recon = reconcileHarvestInventory(projectBatches, projectSales);
       const isLocked = project ? Boolean(ctx.state?.lockedPeriods?.[`${project.id}::${harvest}`]) : false;
+      const periodLabelAr = commercialMode ? "الفترة المحاسبية" : "القطفة";
+      const periodLabelEn = commercialMode ? "Period" : "Harvest";
 
       const insightsAr: string[] = [];
       const insightsEn: string[] = [];
@@ -2969,29 +3058,38 @@ export async function executeUasAgentTool(
       }
       const shortageCount = recon.summary.shortageBatchCount;
       if (shortageCount > 0) {
-        insightsAr.push(`📦 تنبيه: يوجد عجز مخزون في **${shortageCount}** دفعات حصاد يتطلب مراجعة.`);
-        insightsEn.push(`📦 Alert: **${shortageCount}** harvest batches show stock shortages.`);
+        insightsAr.push(
+          commercialMode
+            ? `📦 تنبيه: يوجد نقص مخزون في **${shortageCount}** أصناف/دفعات يتطلب مراجعة.`
+            : `📦 تنبيه: يوجد عجز مخزون في **${shortageCount}** دفعات حصاد يتطلب مراجعة.`
+        );
+        insightsEn.push(
+          commercialMode
+            ? `📦 Alert: **${shortageCount}** warehouse stock batches show shortages.`
+            : `📦 Alert: **${shortageCount}** harvest batches show stock shortages.`
+        );
       }
       if (arDue > 0) {
-        insightsAr.push(`💰 مستحقات تحصيل لدى العملاء: **${arDue.toLocaleString()} YER** — يمكنك إصدار سند قبض مباشرة.`);
-        insightsEn.push(`💰 Open customer receivables: **${arDue.toLocaleString()} YER** — you can draft a receipt voucher directly.`);
+        insightsAr.push(`💰 الباقي عند العملاء: **${arDue.toLocaleString()} YER** — يمكنك تجهيز سند قبض مباشرة.`);
+        insightsEn.push(`💰 Open customer receivables: **${arDue.toLocaleString()} YER** — you can prepare a receipt voucher.`);
       }
       if (isLocked) {
-        insightsAr.push(`🔒 تنبيه: القطفة النشطة (**${harvest}**) مقفلة محاسبياً؛ أي قيد عليها سيتطلب فتح الفترة أولاً.`);
-        insightsEn.push(`🔒 Notice: Active harvest (**${harvest}**) is period-locked; new postings require unlocking first.`);
+        insightsAr.push(`🔒 ${periodLabelAr} (**${harvest}**) مقفلة محاسبياً؛ يتطلب الترحيل عليها إعادة فتح الفترة أولاً.`);
+        insightsEn.push(`🔒 ${periodLabelEn} (**${harvest}**) is locked; new postings require unlocking first.`);
       }
       if (project && (project.budgetTotal || 0) > 0 && spend > (project.budgetTotal || 0)) {
-        insightsAr.push(`⚠️ الإنفاق الفعلي (**${spend.toLocaleString()} YER**) تجاوز موازنة المشروع (**${(project.budgetTotal || 0).toLocaleString()} YER**).`);
-        insightsEn.push(`⚠️ Actual spend (**${spend.toLocaleString()} YER**) exceeds project budget (**${(project.budgetTotal || 0).toLocaleString()} YER**).`);
+        insightsAr.push(`⚠️ الإنفاق الفعلي (**${spend.toLocaleString()} YER**) تجاوز الموازنة (**${(project.budgetTotal || 0).toLocaleString()} YER**).`);
+        insightsEn.push(`⚠️ Actual spend (**${spend.toLocaleString()} YER**) exceeds budget (**${(project.budgetTotal || 0).toLocaleString()} YER**).`);
       }
 
       const citations: CitationLink[] = [
         { labelAr: `القسم النشط (${activeTab})`, labelEn: `Active Tab (${activeTab})`, tab: activeTab, type: "tab" },
       ];
       if (shortageCount > 0) {
-        citations.push({ labelAr: "فحص عجز المخزون", labelEn: "Inspect Stock Shortages", tab: "inventory", type: "tab" });
+        citations.push({ labelAr: "فحص أرصدة المخزون", labelEn: "Inspect Warehouse Stock", tab: "inventory", type: "tab" });
       }
 
+      const profile = ctx.state?.enterpriseProfile;
       const isGreeting = String(args.focus ?? "").toLowerCase() === "greeting";
       const greeting = isGreeting
         ? buildCopilotGreetingFallback({
@@ -2999,6 +3097,9 @@ export async function executeUasAgentTool(
           dialect: wCtx.dialect ?? "yemeni",
           activeTab,
           projectName: project?.name ?? null,
+          sector: commercialMode ? "COMMERCIAL" : "HARVEST",
+          brandNameAr: profile?.whiteLabelEnabled ? profile.brandDisplayNameAr || profile.legalNameAr : null,
+          brandNameEn: profile?.whiteLabelEnabled ? profile.brandDisplayNameEn || profile.legalNameEn : null,
         })
         : null;
 
@@ -3024,23 +3125,34 @@ export async function executeUasAgentTool(
         },
         summaryAr:
           (greeting ? `${greeting.ar}\n\n` : "") +
-          `🧠 **ملخص السياق الحالي (${activeTab}):**\n` +
-          (project ? `- المشروع النشط: **${project.name}** • القطفة: **${harvest}** (${isLocked ? "مقفلة 🔒" : "مفتوحة 🔓"})\n` : "") +
-          `- الإيرادات: **${revenue.toLocaleString()} YER** • المصروفات والأجور: **${spend.toLocaleString()} YER** • صافي السيولة بالخزينة: **${cashBalance.toLocaleString()} YER**\n` +
-          (insightsAr.length > 0 ? `\n**تنبيهات وتوصيات تهمك:**\n${insightsAr.map((i) => `- ${i}`).join("\n")}` : "\n✅ المؤشرات متوازنة والأمور طيبة، ما في أي عجز أو تنبيهات حرجة حالياً."),
+          `**ملخص الوضع (${activeTab}):**\n` +
+          (project ? `- ${commercialMode ? "المركز / الفرع" : "المشروع النشط"}: **${project.name}**${commercialMode ? "" : ` • ${periodLabelAr}: **${harvest}**`} (${isLocked ? "مقفلة 🔒" : "مفتوحة 🔓"})\n` : "") +
+          `- المبيعات: **${revenue.toLocaleString()} YER** • المصروفات والأجور: **${spend.toLocaleString()} YER** • السيولة بالخزينة والبنوك: **${cashBalance.toLocaleString()} YER**\n` +
+          (insightsAr.length > 0 ? `\n**تنبيهات وتوصيات:**\n${insightsAr.map((i) => `- ${i}`).join("\n")}` : "\n✅ الأرصدة متوازنة ولا توجد تنبيهات حرجة حالياً."),
         summaryEn:
           (greeting ? `${greeting.en}\n\n` : "") +
-          `🧠 **Cross-Section Workspace Briefing (${activeTab}):**\n` +
-          (project ? `- Active Project: **${project.name}** • Harvest: **${harvest}** (${isLocked ? "Locked 🔒" : "Open 🔓"})\n` : "") +
-          `- Revenue: **${revenue.toLocaleString()} YER** • Spend (Exp+Wages): **${spend.toLocaleString()} YER** • Cash On Hand: **${cashBalance.toLocaleString()} YER**\n` +
-          (insightsEn.length > 0 ? `\n**Cross-Section Insights & Recommendations:**\n${insightsEn.map((i) => `- ${i}`).join("\n")}` : "\n✅ Metrics are balanced with no critical warnings right now."),
+          `**Workspace Summary (${activeTab}):**\n` +
+          (project ? `- ${commercialMode ? "Branch / Cost Center" : "Active Project"}: **${project.name}**${commercialMode ? "" : ` • ${periodLabelEn}: **${harvest}**`} (${isLocked ? "Locked 🔒" : "Open 🔓"})\n` : "") +
+          `- Sales: **${revenue.toLocaleString()} YER** • Spend: **${spend.toLocaleString()} YER** • Cash & Bank Liquidity: **${cashBalance.toLocaleString()} YER**\n` +
+          (insightsEn.length > 0 ? `\n**Alerts & Next Actions:**\n${insightsEn.map((i) => `- ${i}`).join("\n")}` : "\n✅ Balances are healthy with no critical alerts right now."),
       }, ctx);
     }
 
     // -----------------------------------------------------------------------
-    // 19. draft_harvest_batch
+    // 19. draft_harvest_batch (HARVEST-ONLY; BLOCKED IN COMMERCIAL MODE)
     // -----------------------------------------------------------------------
     case "draft_harvest_batch": {
+      if (ctx.workspaceContext?.activeTradingSector === "COMMERCIAL") {
+        return makeResult(lang, {
+          ok: false,
+          toolName,
+          code: "COMMERCIAL_MODE_UNSUPPORTED_TOOL",
+          requiresConfirmation: false,
+          navigationTab: "inventory",
+          summaryAr: "إدخال المخزون في الوضع التجاري يتم عبر فواتير المشتريات واستلام البضائع في المستودعات والأصناف (SKU).",
+          summaryEn: "In Commercial mode, inventory receipts are recorded via Purchase Invoices and Warehouse SKU receiving.",
+        });
+      }
       const perm = checkWritePermission(ctx.user, "inventory", false);
       if (!perm.allowed) {
         return makeResult(lang, { ok: false, toolName, code: "RBAC_FORBIDDEN", requiresConfirmation: false, summaryAr: perm.summaryAr, summaryEn: perm.summaryEn }, ctx);
@@ -3142,11 +3254,12 @@ export async function executeUasAgentTool(
           summaryEn: "Please select an active project before recording a sale.",
         });
       }
+      const commercialMode = isCommercialAgentMode(ctx.workspaceContext?.activeTradingSector);
       const customer = String(args.customer ?? args.partyName ?? "").trim();
       const bundles = Math.max(0, Math.round(Number(args.bundles ?? args.quantity ?? 0)));
       const price = Math.max(0, Number(args.price ?? args.unitPrice ?? 0));
       const credit = Math.max(0, Number(args.credit ?? 0));
-      const grade = String(args.grade ?? "رقم 1").trim();
+      const grade = String(args.itemName ?? args.grade ?? "صنف تجاري").trim();
 
       if (!customer || bundles <= 0 || price <= 0) {
         return makeResult(lang, {
@@ -3154,15 +3267,17 @@ export async function executeUasAgentTool(
           toolName,
           requiresConfirmation: false,
           clarificationPrompt: {
-            questionAr: "لتسجيل البيع، يرجى تحديد اسم العميل، عدد العلاقيات، وسعر الوحدة:",
-            questionEn: "To record a harvest sale, please provide customer name, bundle quantity, and unit price:",
-            missingFields: [!customer ? "customer" : "", bundles <= 0 ? "bundles" : "", price <= 0 ? "price" : ""].filter(Boolean),
+            questionAr: commercialMode
+              ? "لتسجيل البيع، يرجى تحديد اسم العميل، الكمية، وسعر الوحدة:"
+              : "لتسجيل البيع، يرجى تحديد اسم العميل، عدد الوحدات، وسعر الوحدة:",
+            questionEn: "To record a sale, please provide customer name, quantity, and unit price:",
+            missingFields: [!customer ? "customer" : "", bundles <= 0 ? "quantity" : "", price <= 0 ? "unitPrice" : ""].filter(Boolean),
             quickOptions: [
-              { labelAr: "بيع 10 علاقي بسعر 5000 لعميل الأمل", labelEn: "Sell 10 @ 5000 to Al-Amal", promptFill: `سجل بيع 10 علاقي بسعر 5000 للعميل شركة الأمل في ${harvest}` },
+              { labelAr: "بيع 10 وحدات بسعر 5000 لعميل الأمل", labelEn: "Sell 10 @ 5000 to Al-Amal", promptFill: `سجل بيع 10 كرتون بسعر 5000 للعميل شركة الأمل` },
             ],
           },
-          summaryAr: "❓ يرجى تحديد العميل والكمية وسعر العلاقية لإعداد عملية البيع وفحص المخزون.",
-          summaryEn: "❓ Please specify customer name, bundle count, and unit price to validate stock and draft the sale.",
+          summaryAr: "❓ يرجى تحديد العميل والكمية وسعر الوحدة لتجهيز مسودة البيع.",
+          summaryEn: "❓ Please specify customer name, quantity, and unit price to draft the sale.",
         }, ctx);
       }
 
@@ -3187,8 +3302,8 @@ export async function executeUasAgentTool(
         },
         {
           accountCode: "411101",
-          accountNameAr: `إيراد مبيعات (${harvest} - ${grade})`,
-          accountNameEn: `Harvest Sales Revenue (${harvest})`,
+          accountNameAr: `إيراد مبيعات (${grade})`,
+          accountNameEn: `Sales Revenue (${grade})`,
           debit: 0,
           credit: total,
         },
@@ -3199,9 +3314,9 @@ export async function executeUasAgentTool(
         toolName: "draft_sale_transaction",
         operationType: "RECORD_SALE",
         titleAr: `معاينة تسجيل عملية بيع (${customer})`,
-        titleEn: `Harvest Sale Preview (${customer})`,
-        narrationAr: `بيع ${bundles} علاقي ${grade} × ${price.toLocaleString()} = ${total.toLocaleString()} YER للعميل ${customer} (مدفوع: ${credit.toLocaleString()})`,
-        narrationEn: `Sale ${bundles} bundles (${grade}) × ${price.toLocaleString()} = ${total.toLocaleString()} YER to ${customer} (Paid: ${credit.toLocaleString()})`,
+        titleEn: `Sale Preview (${customer})`,
+        narrationAr: `بيع ${bundles} (${grade}) × ${price.toLocaleString()} = ${total.toLocaleString()} YER للعميل ${customer} (مدفوع: ${credit.toLocaleString()})`,
+        narrationEn: `Sale ${bundles} (${grade}) × ${price.toLocaleString()} = ${total.toLocaleString()} YER to ${customer} (Paid: ${credit.toLocaleString()})`,
         date: String(args.date ?? todayIso).slice(0, 10),
         currency: "YER",
         projectId: project.id,
@@ -3238,8 +3353,8 @@ export async function executeUasAgentTool(
       };
 
       const msg = appendWarningsText(
-        `🛡️ **بوابة التأكيد:** جاهز لترحيل عملية بيع بمبلغ **${total.toLocaleString()} YER** للعميل **${customer}** (${bundles} × ${price.toLocaleString()}) من مخزون **${harvest}**.`,
-        `🛡️ **Confirmation Gate:** Ready to post sale of **${total.toLocaleString()} YER** to **${customer}** (${bundles} × ${price.toLocaleString()}) from **${harvest}**.`,
+        `جهّزت مسودة بيع بمبلغ **${total.toLocaleString()} YER** للعميل **${customer}** (${bundles} × ${price.toLocaleString()}). راجع التفاصيل أدناه واضغط **"تأكيد وترحيل البيع"** للاعتماد.`,
+        `Prepared a sale draft of **${total.toLocaleString()} YER** for **${customer}** (${bundles} × ${price.toLocaleString()}). Review below and click **"Confirm & Post Sale"** to post.`,
         preFlight.warningsAr,
         preFlight.warningsEn
       );
@@ -3265,7 +3380,7 @@ export async function executeUasAgentTool(
           summaryEn: "Please select a project before recording an operating expense.",
         });
       }
-      const category = String(args.category ?? "وقود/محروقات").trim();
+      const category = String(args.category ?? "شحن وتوصيل").trim();
       const subType = String(args.subType ?? category).trim();
       const qty = Math.max(1, Number(args.qty ?? args.quantity ?? 1));
       const unitPrice = Math.max(0, Number(args.unitPrice ?? args.amount ?? 0));
@@ -3280,12 +3395,12 @@ export async function executeUasAgentTool(
             questionEn: "What is the expense category and amount?",
             missingFields: ["unitPrice"],
             quickOptions: [
-              { labelAr: "وقود/ديزل 25,000 YER", labelEn: "Fuel/Diesel 25,000 YER", promptFill: `سجل مصروف وقود بمبلغ 25000 YER في ${harvest}` },
-              { labelAr: "نقل/توريد 15,000 YER", labelEn: "Transport 15,000 YER", promptFill: `سجل مصروف نقل بمبلغ 15000 YER في ${harvest}` },
+              { labelAr: "شحن وتوصيل 25,000 YER", labelEn: "Freight & Shipping 25,000 YER", promptFill: `سجل مصروف شحن وتوصيل بمبلغ 25000 YER` },
+              { labelAr: "إيجار ومرافق 50,000 YER", labelEn: "Rent & Utilities 50,000 YER", promptFill: `سجل مصروف إيجار بمبلغ 50000 YER` },
             ],
           },
-          summaryAr: "❓ يرجى تحديد مبلغ المصروف التشغيلي (مثال: سجل مصروف وقود بمبلغ 25000 YER).",
-          summaryEn: "❓ Please specify the expense amount (e.g. record fuel expense of 25000 YER).",
+          summaryAr: "يرجى تحديد فئة ومبلغ المصروف التشغيلي (مثال: سجل مصروف شحن بمبلغ 25000 YER).",
+          summaryEn: "Please specify the expense category and amount (e.g., freight expense of 25000 YER).",
         }, ctx);
       }
 
@@ -3342,8 +3457,8 @@ export async function executeUasAgentTool(
       };
 
       const msg = appendWarningsText(
-        `🛡️ **بوابة التأكيد:** جاهز لترحيل مصروف **${category}** بمبلغ **${total.toLocaleString()} YER** على **${project.name}** (${harvest}).`,
-        `🛡️ **Confirmation Gate:** Ready to post expense **${category}** of **${total.toLocaleString()} YER** on **${project.name}** (${harvest}).`,
+        `جهّزت مسودة مصروف **${category}** بمبلغ **${total.toLocaleString()} YER** على **${project.name}**. راجع التفاصيل أدناه واضغط **"تأكيد وترحيل المصروف"** للاعتماد.`,
+        `Prepared an expense draft (**${category}**) of **${total.toLocaleString()} YER** for **${project.name}**. Review below and click **"Confirm & Post Expense"** to post.`,
         preFlight.warningsAr,
         preFlight.warningsEn
       );
@@ -3416,8 +3531,8 @@ export async function executeUasAgentTool(
         totalCredit: total,
         isBalanced: true,
         lines: [
-          { accountCode: "511101", accountNameAr: `أجور عمال الحصاد (${name})`, accountNameEn: `Harvest Wages (${name})`, debit: total, credit: 0 },
-          { accountCode: credit >= total ? "111101" : "212101", accountNameAr: credit >= total ? "الخزينة" : `مستحقات العامل: ${name}`, accountNameEn: credit >= total ? "Treasury" : `Payable: ${name}`, debit: 0, credit: total },
+          { accountCode: "511101", accountNameAr: `أجور ومرتبات يومية (${name})`, accountNameEn: `Daily Wages (${name})`, debit: total, credit: 0 },
+          { accountCode: credit >= total ? "111101" : "212101", accountNameAr: credit >= total ? "الخزينة" : `مستحقات: ${name}`, accountNameEn: credit >= total ? "Treasury" : `Payable: ${name}`, debit: 0, credit: total },
         ],
         preFlightChecks: preFlight.checks,
         warningsAr: preFlight.warningsAr,
@@ -3442,8 +3557,8 @@ export async function executeUasAgentTool(
         },
       };
       const msg = appendWarningsText(
-        `🛡️ **بوابة التأكيد:** جاهز لتسجيل أجر العامل **${name}** بإجمالي **${total.toLocaleString()} YER** على **${project.name}** (${harvest}).`,
-        `🛡️ **Confirmation Gate:** Ready to record wage for **${name}** totaling **${total.toLocaleString()} YER** on **${project.name}** (${harvest}).`,
+        `جهّزت مسودة أجر يومي لـ **${name}** بإجمالي **${total.toLocaleString()} YER** على **${project.name}**. راجع التفاصيل أدناه واضغط **"تأكيد وتسجيل الأجر"** للاعتماد.`,
+        `Prepared a wage draft for **${name}** totaling **${total.toLocaleString()} YER** on **${project.name}**. Review below and click **"Confirm & Post Wage"** to post.`,
         preFlight.warningsAr,
         preFlight.warningsEn
       );
@@ -3548,8 +3663,8 @@ export async function executeUasAgentTool(
         },
       };
       const msg = appendWarningsText(
-        `🛡️ **بوابة التأكيد:** جاهز لتحويل **${amount.toLocaleString()} ${trfCurrency}** من **${fromLabelAr}** إلى **${toLabelAr}**.`,
-        `🛡️ **Confirmation Gate:** Ready to transfer **${amount.toLocaleString()} ${trfCurrency}** from **${fromLabelEn}** to **${toLabelEn}**.`,
+        `جهّزت مسودة تحويل بمبلغ **${amount.toLocaleString()} ${trfCurrency}** من **${fromLabelAr}** إلى **${toLabelAr}**. راجع التفاصيل أدناه واضغط **"تأكيد التحويل المالي"** للاعتماد.`,
+        `Prepared a transfer draft of **${amount.toLocaleString()} ${trfCurrency}** from **${fromLabelEn}** to **${toLabelEn}**. Review below and click **"Confirm Transfer"** to post.`,
         preFlight.warningsAr,
         preFlight.warningsEn
       );
@@ -3560,6 +3675,7 @@ export async function executeUasAgentTool(
     // 24. toggle_period_lock
     // -----------------------------------------------------------------------
     case "toggle_period_lock": {
+      const commercialMode = isCommercialAgentMode(ctx.workspaceContext?.activeTradingSector);
       const effectiveUser = ctx.user ?? "SUPER_ADMIN";
       if (!canLockPeriod(effectiveUser)) {
         const role = normalizeRole(effectiveUser);
@@ -3568,25 +3684,31 @@ export async function executeUasAgentTool(
           toolName,
           code: "RBAC_FORBIDDEN",
           requiresConfirmation: false,
-          summaryAr: `⛔ غير مصرح: إغلاق أو فتح فترات الحصاد محصور بالإدارة العليا ورئيس الحسابات (دورك: ${role}).`,
-          summaryEn: `⛔ RBAC Blocked: Locking/unlocking harvest periods requires SUPER_ADMIN or CHIEF_ACCOUNTANT (role: ${role}).`,
+          summaryAr: `⛔ غير مصرح: إغلاق أو فتح الفترات المحاسبية محصور بالإدارة العليا ورئيس الحسابات (دورك: ${role}).`,
+          summaryEn: `⛔ RBAC Blocked: Locking or reopening accounting periods requires SUPER_ADMIN or CHIEF_ACCOUNTANT (role: ${role}).`,
         }, ctx);
       }
-      const { project, harvest } = resolveProjectAndHarvest(ctx, args);
+      const { project, harvest: resolvedPeriod } = resolveProjectAndHarvest(ctx, {
+        ...args,
+        harvest: args.period ?? args.harvest,
+      });
+      const harvest = resolvedPeriod;
       if (!project) {
         return makeResult(lang, {
           ok: false,
           toolName,
           code: "PROJECT_REQUIRED",
           requiresConfirmation: false,
-          summaryAr: "يرجى اختيار مشروع لتعديل حالة إغلاق القطفة.",
-          summaryEn: "Please select a project to lock/unlock a harvest period.",
+          summaryAr: "يرجى اختيار الفرع أو مركز التكلفة لتعديل حالة إغلاق الفترة المحاسبية.",
+          summaryEn: "Please select a branch or cost center to lock or reopen an accounting period.",
         });
       }
       const key = `${project.id}::${harvest}`;
       const currentlyLocked = Boolean(ctx.state?.lockedPeriods?.[key]);
       const actionVerbAr = currentlyLocked ? "إعادة فتح" : "إغلاق محاسبي";
       const actionVerbEn = currentlyLocked ? "Unlock" : "Lock";
+      const periodNounAr = commercialMode ? "الفترة المحاسبية" : "القطفة";
+      const periodNounEn = commercialMode ? "accounting period" : "harvest period";
 
       // Audit stock & AR before locking
       const harvestSales = (ctx.state?.sales ?? []).filter((s) => s.projectId === project.id && s.harvest === harvest);
@@ -3598,7 +3720,7 @@ export async function executeUasAgentTool(
         {
           key: "lock_audit",
           status: periodShortages > 0 ? "warning" : "ok",
-          labelAr: `مخزون القطفة: ${recon.rows.reduce((s, r) => s + r.remainingBundles, 0)} متبقي • عجز: ${periodShortages}`,
+          labelAr: `مخزون ${periodNounAr}: ${recon.rows.reduce((s, r) => s + r.remainingBundles, 0)} متبقي • عجز: ${periodShortages}`,
           labelEn: `Period Stock: ${recon.rows.reduce((s, r) => s + r.remainingBundles, 0)} left • shortages: ${periodShortages}`,
         },
         {
@@ -3611,18 +3733,18 @@ export async function executeUasAgentTool(
       const warningsAr: string[] = [];
       const warningsEn: string[] = [];
       if (!currentlyLocked && periodShortages > 0) {
-        warningsAr.push(`⚠️ يوجد عجز مخزون في ${harvest} قبل الإقفال.`);
-        warningsEn.push(`⚠️ Stock shortages exist in ${harvest} prior to locking.`);
+        warningsAr.push(`⚠️ يوجد عجز مخزون في (${harvest}) قبل الإقفال.`);
+        warningsEn.push(`⚠️ Stock shortages exist in (${harvest}) prior to locking.`);
       }
 
       const card: ConfirmationPreviewCard = {
         actionId: `ai-lock-${Date.now()}`,
         toolName: "toggle_period_lock",
         operationType: "TOGGLE_PERIOD_LOCK",
-        titleAr: `${actionVerbAr} فترة (${harvest})`,
+        titleAr: `${actionVerbAr} الفترة (${harvest})`,
         titleEn: `${actionVerbEn} Period (${harvest})`,
-        narrationAr: `${actionVerbAr} فترة "${harvest}" لمشروع ${project.name}`,
-        narrationEn: `${actionVerbEn} harvest period "${harvest}" for ${project.name}`,
+        narrationAr: `${actionVerbAr} "${harvest}" لـ ${project.name}`,
+        narrationEn: `${actionVerbEn} ${periodNounEn} "${harvest}" for ${project.name}`,
         date: todayIso,
         currency: "YER",
         projectId: project.id,
@@ -3648,8 +3770,8 @@ export async function executeUasAgentTool(
         },
       };
       const msg = appendWarningsText(
-        `🛡️ **بوابة الاعتماد:** جاهز لتنفيذ **${actionVerbAr}** على (${project.name} — ${harvest}).`,
-        `🛡️ **Confirmation Gate:** Ready to **${actionVerbEn}** (${project.name} — ${harvest}).`,
+        `جهّزت إجراء **${actionVerbAr}** للفترة (${project.name} — ${harvest}). راجع نتائج الفحص أدناه واضغط للتأكيد.`,
+        `Prepared to **${actionVerbEn}** (${project.name} — ${harvest}). Review the pre-lock check below and click Confirm.`,
         warningsAr,
         warningsEn
       );
@@ -3657,9 +3779,20 @@ export async function executeUasAgentTool(
     }
 
     // -----------------------------------------------------------------------
-    // 25. add_harvest_cycle
+    // 25. add_harvest_cycle (HARVEST-ONLY; BLOCKED IN COMMERCIAL MODE)
     // -----------------------------------------------------------------------
     case "add_harvest_cycle": {
+      if (ctx.workspaceContext?.activeTradingSector === "COMMERCIAL") {
+        return makeResult(lang, {
+          ok: false,
+          toolName,
+          code: "COMMERCIAL_MODE_UNSUPPORTED_TOOL",
+          requiresConfirmation: false,
+          navigationTab: "projects",
+          summaryAr: "إدارة الفترات والمراكز في الوضع التجاري تتم عبر مراكز التكلفة والفترات المحاسبية.",
+          summaryEn: "In Commercial mode, periods and branches are managed via Cost Centers and Accounting Periods.",
+        });
+      }
       const perm = checkWritePermission(ctx.user, "projects", false);
       if (!perm.allowed) {
         return makeResult(lang, { ok: false, toolName, code: "RBAC_FORBIDDEN", requiresConfirmation: false, summaryAr: perm.summaryAr, summaryEn: perm.summaryEn }, ctx);
@@ -3731,6 +3864,7 @@ export async function executeUasAgentTool(
         focusRaw === "low_stock" || focusRaw === "overdue_receivables"
           ? focusRaw
           : "all";
+      const commercialMode = isCommercialAgentMode(ctx.workspaceContext?.activeTradingSector);
       const report = generateExecutiveBriefing({
         tenantSlug:
           ctx.workspaceContext?.tenantSlug ||
@@ -3738,6 +3872,7 @@ export async function executeUasAgentTool(
           "default",
         lang,
         dialect: ctx.workspaceContext?.dialect ?? "yemeni",
+        sector: commercialMode ? "COMMERCIAL" : "HARVEST",
         user: ctx.user,
         userId: typeof ctx.user === "object" && ctx.user ? ctx.user.id : undefined,
         state: ctx.state,
@@ -3757,9 +3892,9 @@ export async function executeUasAgentTool(
       });
 
       const citations: CitationLink[] = [
-        { labelAr: "المخزون والدفعات", labelEn: "Inventory & Batches", tab: "inventory", type: "tab" },
+        { labelAr: "المستودعات والأصناف", labelEn: "Warehouses & SKUs", tab: "inventory", type: "tab" },
         { labelAr: "المبيعات والذمم", labelEn: "Sales & Receivables", tab: "sales", type: "tab" },
-        { labelAr: "الخزينة والصناديق", labelEn: "Treasury Cashboxes", tab: "treasury", type: "tab" },
+        { labelAr: "الخزينة والبنوك", labelEn: "Treasury & Banks", tab: "treasury", type: "tab" },
       ];
 
       return makeResult(
@@ -3994,8 +4129,8 @@ export async function executeUasAgentTool(
             preservedCount,
             candidates: targets,
           },
-          summaryAr: `🧹 **بطاقة تأكيد تنظيف المشاريع الوهمية والاختبارية جاهزة (${tenantSlug}):**\n- المرشح للحذف الآمن: **${targets.length}** مشروع اختباري (${sampleList}${remainingSuffixAr})\n- المحفوظة بدون مساس: **${preservedCount}** مشروع حقيقي.\n\nيرجى مراجعة البطاقة والضغط على **تأكيد التنظيف** للتنفيذ الفعلي.`,
-          summaryEn: `🧹 **Dummy Project Cleanup Confirmation Ready (${tenantSlug}):**\n- Eligible test projects: **${targets.length}** (${sampleList}${remainingSuffixEn})\n- Real projects preserved untouched: **${preservedCount}**.\n\nPlease review the card below and click **Confirm Cleanup** to execute.`,
+          summaryAr: `جهّزت قائمة تنظيف السجلات الاختبارية (${targets.length}) في (${tenantSlug}): ${sampleList}${remainingSuffixAr}، مع الحفاظ على ${preservedCount} فرع/مشروع حقيقي. اضغط **تأكيد التنظيف** للتنفيذ.`,
+          summaryEn: `Prepared cleanup for ${targets.length} test records (${sampleList}${remainingSuffixEn}) in (${tenantSlug}) while preserving ${preservedCount} real branches/projects. Click **Confirm Cleanup** to execute.`,
         },
         ctx
       );

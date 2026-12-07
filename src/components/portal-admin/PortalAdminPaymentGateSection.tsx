@@ -162,7 +162,7 @@ export function PortalAdminPaymentGateSection({
         }
       }
     } catch {
-      onToast("تعذر تحميل قنوات الاستلام");
+      onToast("تعذر تحميل قنوات وحسابات التحصيل");
     } finally {
       setLoadingChannels(false);
     }
@@ -285,10 +285,10 @@ export function PortalAdminPaymentGateSection({
       });
       const data = (await res.json()) as { message?: string; error?: string };
       if (!res.ok) {
-        onToast(data.error || "تعذر حفظ قناة الاستلام");
+        onToast(data.error || "تعذر حفظ قناة التحصيل");
         return;
       }
-      onToast(data.message || "✅ تم حفظ قناة استلام السداد");
+      onToast(data.message || "✅ تم حفظ حساب / قناة التحصيل بنجاح");
       startCreateChannel();
       await loadChannels();
     } finally {
@@ -328,8 +328,8 @@ export function PortalAdminPaymentGateSection({
                   <CreditCard className="w-4 h-4 text-emerald-600" />
                   <span>
                     {editingChannelId
-                      ? "تعديل قناة استلام السداد"
-                      : "إعداد بوابات وحسابات الاستلام للمنشأة"}
+                      ? "تعديل حساب / قناة التحصيل"
+                      : "إعداد قنوات وحسابات التحصيل"}
                   </span>
                 </h4>
                 {editingChannelId && (
@@ -346,7 +346,7 @@ export function PortalAdminPaymentGateSection({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label htmlFor={`${formUid}-f1`} className="block font-bold mb-1">الفئة *</label>
+                  <label htmlFor={`${formUid}-f1`} className="block font-bold mb-1">طريقة التحصيل *</label>
                   <select id={`${formUid}-f1`} name="select_field_1"
                     value={chCategory}
                     onChange={(e) => {
@@ -360,13 +360,13 @@ export function PortalAdminPaymentGateSection({
                     }}
                     className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
                   >
-                    <option value="WALLET">المحافظ الإلكترونية (Jawali / ONE Cash...)</option>
-                    <option value="BANK">التحويلات البنكية (الكريمي / التضامن / كاك...)</option>
-                    <option value="CASH_DEPOSIT">إيداع نقدي / مباشر في الفرع</option>
+                    <option value="WALLET">محافظ مالية إلكترونية (جوالي / ون كاش / فلوسك...)</option>
+                    <option value="BANK">حسابات وتحويلات بنكية (الكريمي / التضامن / كاك...)</option>
+                    <option value="CASH_DEPOSIT">توريد نقدي مباشر لدى الفرع / الصندوق</option>
                   </select>
                 </div>
                 <div>
-                  <label htmlFor={`${formUid}-f2`} className="block font-bold mb-1">المزود الجاهز / النوع</label>
+                  <label htmlFor={`${formUid}-f2`} className="block font-bold mb-1">البنك أو المحفظة</label>
                   <select id={`${formUid}-f2`} name="select_field_2"
                     value={chProviderCode}
                     onChange={(e) => {
@@ -391,7 +391,7 @@ export function PortalAdminPaymentGateSection({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div className="sm:col-span-2">
-                  <label htmlFor={`${formUid}-f3`} className="block font-bold mb-1">اسم القناة الظاهر للعميل *</label>
+                  <label htmlFor={`${formUid}-f3`} className="block font-bold mb-1">مسمى الحساب الظاهر للعميل *</label>
                   <input id={`${formUid}-f3`} name="text_field_3"
                     type="text"
                     required
@@ -417,7 +417,7 @@ export function PortalAdminPaymentGateSection({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label htmlFor={`${formUid}-f5`} className="block font-bold mb-1">رقم المحفظة / الحساب البنكي *</label>
+                  <label htmlFor={`${formUid}-f5`} className="block font-bold mb-1">رقم الحساب البنكي أو المحفظة *</label>
                   <input id={`${formUid}-f5`} name="text_field_5"
                     type="text"
                     required
@@ -429,7 +429,7 @@ export function PortalAdminPaymentGateSection({
                   />
                 </div>
                 <div>
-                  <label htmlFor={`${formUid}-f6`} className="block font-bold mb-1">اسم المستفيد / صاحب الحساب *</label>
+                  <label htmlFor={`${formUid}-f6`} className="block font-bold mb-1">اسم المستفيد (صاحب الحساب) *</label>
                   <input id={`${formUid}-f6`} name="text_field_6"
                     type="text"
                     required
@@ -442,7 +442,7 @@ export function PortalAdminPaymentGateSection({
               </div>
 
               <div>
-                <label htmlFor={`${formUid}-f7`} className="block font-bold mb-1">حساب الخزينة / البنك المحاسبي المقابل (GL) *</label>
+                <label htmlFor={`${formUid}-f7`} className="block font-bold mb-1">حساب الصندوق / البنك المرتبط في الدليل المحاسبي *</label>
                 <select id={`${formUid}-f7`} name="select_field_7"
                   required
                   value={chTreasuryAccountId}
@@ -459,7 +459,7 @@ export function PortalAdminPaymentGateSection({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label htmlFor={`${formUid}-f8`} className="block font-bold mb-1">الفرع / IBAN (اختياري)</label>
+                  <label htmlFor={`${formUid}-f8`} className="block font-bold mb-1">الفرع أو رقم الآيبان IBAN (اختياري)</label>
                   <input id={`${formUid}-f8`} name="text_field_8"
                     type="text"
                     value={chIbanOrBranch}
@@ -468,7 +468,7 @@ export function PortalAdminPaymentGateSection({
                   />
                 </div>
                 <div>
-                  <label htmlFor={`${formUid}-f9`} className="block font-bold mb-1">ترتيب العرض</label>
+                  <label htmlFor={`${formUid}-f9`} className="block font-bold mb-1">أولوية الظهور للعميل</label>
                   <input id={`${formUid}-f9`} name="number_field_9"
                     type="number"
                     min="1"
@@ -480,7 +480,7 @@ export function PortalAdminPaymentGateSection({
               </div>
 
               <div>
-                <label htmlFor={`${formUid}-f10`} className="block font-bold mb-1">تعليمات التحويل للعميل (اختياري)</label>
+                <label htmlFor={`${formUid}-f10`} className="block font-bold mb-1">ملاحظات وتعليمات السداد للعميل (اختياري)</label>
                 <input id={`${formUid}-f10`} name="text_field_10"
                   type="text"
                   value={chInstructionsAr}
@@ -496,7 +496,7 @@ export function PortalAdminPaymentGateSection({
                   checked={chIsActive}
                   onChange={(e) => setChIsActive(e.target.checked)}
                 />
-                <span>القناة مفعلة وظاهرة للعملاء في البوابة</span>
+                <span>تفعيل الحساب وإظهاره للعملاء في بوابة السداد</span>
               </label>
 
               <div>
@@ -506,7 +506,7 @@ export function PortalAdminPaymentGateSection({
                   className="px-5 py-2 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1.5 disabled:opacity-50"
                 >
                   <Save className="w-3.5 h-3.5" />
-                  <span>{savingChannel ? "جاري الحفظ..." : editingChannelId ? "حفظ التعديل" : "إضافة قناة الاستلام"}</span>
+                  <span>{savingChannel ? "جاري الحفظ..." : editingChannelId ? "حفظ التعديل" : "إضافة حساب تحصيل"}</span>
                 </button>
               </div>
             </form>
@@ -515,7 +515,7 @@ export function PortalAdminPaymentGateSection({
           {/* Configured Channels List */}
           <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 space-y-3">
             <div className="flex items-center justify-between">
-              <h4 className="font-black text-sm">الحسابات والقنوات المسجلة ({channels.length})</h4>
+              <h4 className="font-black text-sm">قنوات وحسابات التحصيل المعتمدة ({channels.length})</h4>
               <button
                 type="button"
                 onClick={() => void loadChannels()}
@@ -527,7 +527,7 @@ export function PortalAdminPaymentGateSection({
               </button>
             </div>
             {channels.length === 0 ? (
-              <div className="p-6 text-center text-slate-500">لا توجد قنوات مضافة لهذه المنشأة بعد.</div>
+              <div className="p-6 text-center text-slate-500">لم تتم إضافة أي حسابات أو قنوات تحصيل بعد.</div>
             ) : (
               <div className="space-y-2">
                 {channels.map((ch) => (
@@ -561,7 +561,7 @@ export function PortalAdminPaymentGateSection({
                       رقم الحساب: <bdi dir="ltr" className="font-mono font-bold">{ch.accountOrWalletNumber}</bdi> • المستفيد: {ch.beneficiaryName}
                     </div>
                     <div className="text-[11px] text-slate-500">
-                      الربط المحاسبي: <strong>{ch.treasuryNameAr || ch.treasuryAccountId}</strong>
+                      الحساب المالي المرتبط: <strong>{ch.treasuryNameAr || ch.treasuryAccountId}</strong>
                       {ch.glAccountCode ? ` (GL ${ch.glAccountCode})` : ""}
                     </div>
                     {canManageChannels && (

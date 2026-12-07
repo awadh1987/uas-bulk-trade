@@ -113,6 +113,7 @@ import {
   canApprove,
   canEdit,
   canLockPeriod,
+  canManageSettings,
   canPostLedger,
   getAccessibleGroups,
   getRoleMeta,
@@ -249,49 +250,49 @@ const buildActionPermDefinitions = (): {
     },
     {
       key: "canCloseFiscalYear",
-      labelAr: "إقفال السنة المالية وترحيل الأرصدة (accounting.close_year)",
+      labelAr: "إقفال السنة المالية وترحيل الأرصدة",
       labelEn: "Close Fiscal Year & Rollover",
       descAr: "صلاحية ترحيل أرباح العام وإقفال السنة المحاسبية المنتهية",
     },
     {
       key: "canFxRevalue",
-      labelAr: "إعادة تقييم فروق العملات (accounting.fx_revalue)",
+      labelAr: "إعادة تقييم فروق العملات",
       labelEn: "Foreign Currency Revaluation",
       descAr: "احتساب وترحيل قيود فروق تقييم العملات الأجنبية غير المحققة",
     },
     {
       key: "canDecideApprovals",
-      labelAr: "اتخاذ قرارات الاعتماد (approvals.decide)",
+      labelAr: "اتخاذ قرارات الاعتماد",
       labelEn: "Decide Approval Requests",
       descAr: "اعتماد أو رفض المعاملات المالية وأوامر الصرف والشراء",
     },
     {
       key: "canConfigureApprovals",
-      labelAr: "تهيئة مسارات وقواعد الاعتماد (approvals.configure)",
+      labelAr: "تهيئة مسارات وقواعد الاعتماد",
       labelEn: "Configure Approval Rules",
       descAr: "تحديد السقوف المالية وشروط طلب الاعتماد المسبق",
     },
     {
       key: "canManageAllDrafts",
-      labelAr: "إدارة كافة مسودات العمل (drafts.manage_all)",
+      labelAr: "إدارة كافة مسودات العمل",
       labelEn: "Manage All Workspace Drafts",
       descAr: "الاطلاع على مسودات العمل المشتركة والخاصة وحذفها وترقيتها",
     },
     {
       key: "canCustomUom",
-      labelAr: "إضافة وحدات قياس مخصصة (inventory.custom_uom)",
+      labelAr: "إضافة وحدات قياس مخصصة",
       labelEn: "Create Custom Units of Measure",
       descAr: "إدخال وحدات قياس ومعاملات تحويل ديناميكية مخصصة",
     },
     {
       key: "canArchiveDeleteRecords",
-      labelAr: "أرشفة وحذف السجلات الأساسية (records.archive_delete)",
+      labelAr: "أرشفة وحذف السجلات الأساسية",
       labelEn: "Archive / Safe-Delete Master Records",
       descAr: "أرشفة أو حذف العملاء والموردين والعمال والأصناف والمراكز",
     },
     {
       key: "canExecuteGateway",
-      labelAr: "تنفيذ التحويلات البنكية والمحافظ (treasury.execute_gateway)",
+      labelAr: "تنفيذ التحويلات البنكية والمحافظ",
       labelEn: "Execute Bank & E-Wallet Gateway Payouts",
       descAr: "صلاحية إرسال مبالغ الدفعات إلكترونياً للبنوك والمحافظ الرقمية",
     },
@@ -410,7 +411,6 @@ export function SystemTab({
     | "branding"
     | "users"
     | "accounting"
-    | "tenant-config"
     | "client-portal"
     | "devices"
     | "security"
@@ -421,13 +421,15 @@ export function SystemTab({
   React.useEffect(() => {
     if (typeof window === "undefined") return;
 
+    const normalizeSubTab = (s: string | null | undefined) =>
+      s === "tenant-config" ? "branding" : s;
+
     const isValidSubTab = (
       s: string | null | undefined
     ): s is
       | "branding"
       | "users"
       | "accounting"
-      | "tenant-config"
       | "client-portal"
       | "devices"
       | "security"
@@ -436,7 +438,6 @@ export function SystemTab({
       s === "branding" ||
       s === "users" ||
       s === "accounting" ||
-      s === "tenant-config" ||
       s === "client-portal" ||
       s === "devices" ||
       s === "security" ||
@@ -444,13 +445,14 @@ export function SystemTab({
 
     const readInitialSubTab = () => {
       const rawHash = window.location.hash.replace(/^#\/?/, "");
-      const [hTab, hSub] = rawHash.split("/");
+      const [hTab, rawHSub] = rawHash.split("/");
+      const hSub = normalizeSubTab(rawHSub);
       if (hTab === "system" && isValidSubTab(hSub)) {
         setActiveSubTab(hSub);
         window.sessionStorage.setItem("uas_system_subtab", hSub);
         return;
       }
-      const saved = window.sessionStorage.getItem("uas_system_subtab");
+      const saved = normalizeSubTab(window.sessionStorage.getItem("uas_system_subtab"));
       if (isValidSubTab(saved)) {
         setActiveSubTab(saved);
         if (hTab === "system") {
@@ -463,7 +465,8 @@ export function SystemTab({
 
     const handleHash = () => {
       const rawHash = window.location.hash.replace(/^#\/?/, "");
-      const [hTab, hSub] = rawHash.split("/");
+      const [hTab, rawHSub] = rawHash.split("/");
+      const hSub = normalizeSubTab(rawHSub);
       if (hTab === "system" && isValidSubTab(hSub)) {
         setActiveSubTab(hSub);
         window.sessionStorage.setItem("uas_system_subtab", hSub);
@@ -471,7 +474,7 @@ export function SystemTab({
     };
 
     const handleCustomSubTab = (ev: Event) => {
-      const detail = (ev as CustomEvent<string>).detail;
+      const detail = normalizeSubTab((ev as CustomEvent<string>).detail);
       if (isValidSubTab(detail)) {
         setActiveSubTab(detail);
         window.sessionStorage.setItem("uas_system_subtab", detail);
@@ -491,7 +494,6 @@ export function SystemTab({
       | "branding"
       | "users"
       | "accounting"
-      | "tenant-config"
       | "client-portal"
       | "devices"
       | "security"
@@ -1077,7 +1079,7 @@ export function SystemTab({
         filename,
         mimeType: "application/json",
         data: arrayBuf,
-        title: isAr ? "نسخة احتياطية لنظام UAS" : "UAS Accounting Backup",
+        title: isAr ? "نسخة احتياطية للنظام المحاسبي" : "Accounting System Backup",
       });
 
       onToast(isAr ? "✅ تم تحميل وحفظ النسخة الاحتياطية بنجاح" : "✅ Backup file exported successfully");
@@ -1272,6 +1274,7 @@ export function SystemTab({
     canLockPeriod: false,
     canManageTreasury: false,
     canManageLandingCms: false,
+    canManageSettings: false,
     canManageUsers: false,
     canCloseFiscalYear: false,
     canFxRevalue: false,
@@ -1329,6 +1332,7 @@ export function SystemTab({
         canLockPeriod: u.customOverrides.canLockPeriod ?? roleDefaults.canLockPeriod,
         canManageTreasury: u.customOverrides.canManageTreasury ?? roleDefaults.canManageTreasury,
         canManageLandingCms: u.customOverrides.canManageLandingCms ?? roleDefaults.canManageLandingCms,
+        canManageSettings: u.customOverrides.canManageSettings ?? roleDefaults.canManageSettings,
         canManageUsers: u.customOverrides.canManageUsers ?? roleDefaults.canManageUsers,
         canCloseFiscalYear: u.customOverrides.canCloseFiscalYear ?? roleDefaults.canCloseFiscalYear,
         canFxRevalue: u.customOverrides.canFxRevalue ?? roleDefaults.canFxRevalue,
@@ -1672,33 +1676,30 @@ export function SystemTab({
             className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-extrabold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
           >
             <option value="branding">
-              {isAr ? "الهوية المؤسسية وإدارة الصفحة (Branding & CMS)" : "Branding & Landing CMS"}
+              {isAr ? "الهوية وإعدادات المنشأة" : "Workspace & Branding"}
             </option>
             <option value="users">
-              {isAr ? "المستخدمين وحوكمة الصلاحيات (Users & RBAC)" : "Users & RBAC Matrix"}
+              {isAr ? "المستخدمون والصلاحيات" : "Users & Permissions"}
             </option>
             <option value="accounting">
-              {isAr ? "الإعدادات المحاسبية والتشغيلية (Accounting Settings)" : "Accounting & Operational Settings"}
-            </option>
-            <option value="tenant-config">
-              {isAr ? "إعدادات مساحة المنشأة (Tenant Config)" : "Tenant Admin Config"}
+              {isAr ? "الإعدادات المحاسبية والتشغيلية" : "Accounting & Operational Settings"}
             </option>
             <option value="client-portal">
-              {isAr ? "إدارة بوابة العملاء والكتالوج والإشعارات" : "Client Portal Admin, Catalog & Notifications"}
+              {isAr ? "إدارة بوابة العملاء والكتالوج والإشعارات" : "Client Portal, Catalog & Notifications"}
             </option>
             <option value="devices">
-              {isAr ? "أجهزة المنشأة والمزامنة (Devices)" : "Tenant Devices Control"}
+              {isAr ? "أجهزة المنشأة والمزامنة" : "Devices & Sync"}
             </option>
             <option value="security">
-              {isAr ? "إعدادات النظام والأمان والربط (Settings & Connectivity)" : "System Settings & Connectivity"}
+              {isAr ? "إعدادات النظام والأمان والربط" : "System Settings & Connectivity"}
             </option>
             {isPlatformSuperadmin && (
               <>
                 <option value="superadmin-licenses">
-                  {isAr ? "مولد التراخيص والمنشآت (Superadmin)" : "Superadmin License Generator"}
+                  {isAr ? "إدارة التراخيص والمنشآت" : "License & Workspace Provisioning"}
                 </option>
                 <option value="control-panel">
-                  {isAr ? "لوحة تحكم المنصة (الحوكمة الكاملة)" : "Platform Control Panel"}
+                  {isAr ? "لوحة حوكمة المنصة" : "Platform Governance Console"}
                 </option>
               </>
             )}
@@ -1716,7 +1717,7 @@ export function SystemTab({
               }`}
           >
             <Palette className="w-4 h-4" />
-            <span>{isAr ? "الهوية المؤسسية وإدارة الصفحة (Branding & CMS)" : "Branding & Landing CMS"}</span>
+            <span>{isAr ? "الهوية وإعدادات المنشأة" : "Workspace & Branding"}</span>
           </button>
           <button
             type="button"
@@ -1727,7 +1728,7 @@ export function SystemTab({
               }`}
           >
             <Shield className="w-4 h-4" />
-            <span>{isAr ? "المستخدمين وحوكمة الصلاحيات (Users & RBAC)" : "Users & RBAC Matrix"}</span>
+            <span>{isAr ? "المستخدمون والصلاحيات" : "Users & Permissions"}</span>
           </button>
           <button
             type="button"
@@ -1738,18 +1739,7 @@ export function SystemTab({
               }`}
           >
             <FileText className="w-4 h-4" />
-            <span>{isAr ? "الإعدادات المحاسبية والتشغيلية (Accounting Settings)" : "Accounting & Operational Settings"}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSelectSubTab("tenant-config")}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 transition ${activeSubTab === "tenant-config"
-              ? "accent-bg shadow-sm"
-              : "card-surface hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
-              }`}
-          >
-            <Globe className="w-4 h-4" />
-            <span>{isAr ? "إعدادات مساحة المنشأة (Tenant Config)" : "Tenant Admin Config"}</span>
+            <span>{isAr ? "الإعدادات المحاسبية والتشغيلية" : "Accounting & Operational Settings"}</span>
           </button>
           <button
             type="button"
@@ -1761,7 +1751,7 @@ export function SystemTab({
               }`}
           >
             <MessageSquare className="w-4 h-4" />
-            <span>{isAr ? "إدارة بوابة العملاء والكتالوج والإشعارات" : "Client Portal Admin, Catalog & Notifications"}</span>
+            <span>{isAr ? "إدارة بوابة العملاء والكتالوج والإشعارات" : "Client Portal, Catalog & Notifications"}</span>
           </button>
           <button
             type="button"
@@ -1772,7 +1762,7 @@ export function SystemTab({
               }`}
           >
             <Smartphone className="w-4 h-4" />
-            <span>{isAr ? "أجهزة المنشأة والمزامنة (Devices)" : "Tenant Devices Control"}</span>
+            <span>{isAr ? "أجهزة المنشأة والمزامنة" : "Devices & Sync"}</span>
           </button>
           <button
             type="button"
@@ -1783,7 +1773,7 @@ export function SystemTab({
               }`}
           >
             <Sliders className="w-4 h-4" />
-            <span>{isAr ? "إعدادات النظام والأمان والربط (Settings & Connectivity)" : "System Settings & Connectivity"}</span>
+            <span>{isAr ? "إعدادات النظام والأمان والربط" : "System Settings & Connectivity"}</span>
           </button>
           {isPlatformSuperadmin && (
             <>
@@ -1798,8 +1788,8 @@ export function SystemTab({
                 <KeyRound className="w-4 h-4" />
                 <span>
                   {isAr
-                    ? "مولد التراخيص والمنشآت (Superadmin)"
-                    : "Superadmin License Generator"}
+                    ? "إدارة التراخيص والمنشآت"
+                    : "License & Workspace Provisioning"}
                 </span>
               </button>
               <button
@@ -1813,8 +1803,8 @@ export function SystemTab({
                 <ShieldCheck className="w-4 h-4" />
                 <span>
                   {isAr
-                    ? "لوحة تحكم المنصة (الحوكمة الكاملة)"
-                    : "Platform Control Panel"}
+                    ? "لوحة حوكمة المنصة"
+                    : "Platform Governance Console"}
                 </span>
               </button>
             </>
@@ -1838,16 +1828,6 @@ export function SystemTab({
         />
       )}
 
-      {activeSubTab === "tenant-config" && (
-        <TenantAdminConfigPanel
-          lang={lang}
-          currentUser={currentUser}
-          readOnly={readOnly || (!canManageUsers && !canManageCms)}
-          onRefreshState={onRefreshState}
-          onToast={onToast}
-        />
-      )}
-
       {activeSubTab === "client-portal" && (
         <TenantClientPortalAdminPanel
           mode="full_admin"
@@ -1856,6 +1836,7 @@ export function SystemTab({
             !readOnly &&
             (canManageUsers ||
               canManageCms ||
+              canManageSettings(currentUser) ||
               canEdit(currentUser, "system") ||
               currentUser.role === "SUPER_ADMIN" ||
               currentUser.role === "CHIEF_ACCOUNTANT")
@@ -1900,17 +1881,9 @@ export function SystemTab({
 
       {activeSubTab === "security" && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="lg:col-span-2">
-            <TenantDevicesPanel
-              lang={lang}
-              currentUser={currentUser}
-              readOnly={readOnly || !canManageUsers}
-              onToast={onToast}
-            />
-          </div>
           <div className="card-surface rounded-2xl p-5 space-y-4 text-xs">
             <h3 className="text-sm font-extrabold border-b pb-2">
-              إعدادات النظام والشعار (System Settings &amp; Logo)
+              {isAr ? "إعدادات النظام والشعار" : "System Settings & Logo"}
             </h3>
             <div>
               <label htmlFor={`${formUid}-f1`} className="block font-semibold mb-1">اسم النظام / المؤسسة</label>
@@ -1922,7 +1895,9 @@ export function SystemTab({
               />
             </div>
             <div>
-              <label htmlFor={`${formUid}-f2`} className="block font-semibold mb-1">رمز الشعار (System Logo Text)</label>
+              <label htmlFor={`${formUid}-f2`} className="block font-semibold mb-1">
+                {isAr ? "الرمز المختصر للشعار" : "System Logo Short Mark"}
+              </label>
               <input id={`${formUid}-f2`} name="text_field_2"
                 value={logoText}
                 onChange={(e) => setLogoTextDraft(e.target.value)}
@@ -1933,36 +1908,40 @@ export function SystemTab({
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label htmlFor={`${formUid}-f3`} className="block font-semibold mb-1">لغة النظام (Language)</label>
+                <label htmlFor={`${formUid}-f3`} className="block font-semibold mb-1">
+                  {isAr ? "لغة النظام" : "Language"}
+                </label>
                 <select id={`${formUid}-f3`} name="select_field_3"
                   value={lang}
                   onChange={(e) => onChangeLang(e.target.value as LanguageCode)}
                   className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
                 >
-                  <option value="ar">العربية (Arabic RTL)</option>
+                  <option value="ar">العربية</option>
                   <option value="en">English (LTR)</option>
                 </select>
               </div>
               <div>
-                <label htmlFor={`${formUid}-f4`} className="block font-semibold mb-1">مظهر النظام (Themes)</label>
+                <label htmlFor={`${formUid}-f4`} className="block font-semibold mb-1">
+                  {isAr ? "مظهر النظام" : "Themes"}
+                </label>
                 <select id={`${formUid}-f4`} name="select_field_4"
                   value={theme}
                   onChange={(e) => onChangeTheme(e.target.value as ThemeName)}
                   className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
                 >
-                  <option value="light">النهاري الفاتح (Light)</option>
-                  <option value="emerald">الأخضر المؤسسي (Emerald)</option>
-                  <option value="dark">الوضع الداكن (Dark)</option>
-                  <option value="royal">الأزرق الملكي (Royal)</option>
-                  <option value="system">تلقائي حسب النظام (System)</option>
+                  <option value="light">النهاري الفاتح</option>
+                  <option value="emerald">الأخضر المؤسسي</option>
+                  <option value="dark">الوضع الداكن</option>
+                  <option value="royal">الأزرق الملكي</option>
+                  <option value="system">تلقائي حسب النظام</option>
                 </select>
               </div>
             </div>
             <div className="pt-1 border-t border-slate-200/70 dark:border-slate-700/60">
               <label htmlFor={`${formUid}-f5`} className="block font-semibold mb-1">
                 {isAr
-                  ? "حد تنبيه امتلاء القرص (%) / Disk Alert Threshold (%)"
-                  : "Disk Alert Threshold (%) / حد تنبيه امتلاء القرص"}
+                  ? "حد تنبيه امتلاء القرص (%)"
+                  : "Disk Alert Threshold (%)"}
               </label>
               <div className="flex items-center gap-2">
                 <input id={`${formUid}-f5`} name="disk-alert-threshold-input"
@@ -2016,10 +1995,12 @@ export function SystemTab({
           {/* Current User Profile & Password Reset */}
           <div className="card-surface rounded-2xl p-5 space-y-4 text-xs">
             <h4 className="font-extrabold text-sm border-b pb-2">
-              الملف الشخصي وإعادة تعيين كلمة المرور (User Profile &amp; Password Reset)
+              {isAr ? "الملف الشخصي وتغيير كلمة المرور" : "User Profile & Password Reset"}
             </h4>
             <div>
-              <label htmlFor={`${formUid}-f6`} className="block font-semibold mb-1">الاسم الكامل (User Information)</label>
+              <label htmlFor={`${formUid}-f6`} className="block font-semibold mb-1">
+                {isAr ? "الاسم الكامل" : "Full Name"}
+              </label>
               <input id={`${formUid}-f6`} name="text_field_6"
                 value={profileName}
                 onChange={(e) => setProfileNameDraft(e.target.value)}
@@ -2029,7 +2010,7 @@ export function SystemTab({
             </div>
             <div>
               <label htmlFor={`${formUid}-f7`} className="block font-semibold mb-1">
-                الحرف الرمزي للصورة (Profile Picture Avatar)
+                {isAr ? "الحرف الرمزي للصورة" : "Avatar Initial"}
               </label>
               <input id={`${formUid}-f7`} name="text_field_7"
                 value={profileAvatarChar}
@@ -2041,7 +2022,7 @@ export function SystemTab({
             </div>
             <div>
               <label htmlFor={`${formUid}-f8`} className="block font-semibold mb-1">
-                كلمة المرور الجديدة (Password Reset)
+                {isAr ? "كلمة المرور الجديدة" : "New Password"}
               </label>
               <input id={`${formUid}-f8`} name="password_field_8"
                 value={newPassword}
@@ -2081,8 +2062,8 @@ export function SystemTab({
                   <div>
                     <h3 className="font-extrabold text-sm">
                       {isAr
-                        ? "إعدادات الاتصال بالخادم والشبكة المحلية (Office LAN & Cloud Connection)"
-                        : "Office LAN / Cloud Server Connection (API Base URL)"}
+                        ? "إعدادات الاتصال بالخادم والشبكة المحلية"
+                        : "Office LAN & Cloud Server Connection"}
                     </h3>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
                       {isAr
@@ -2307,7 +2288,7 @@ export function SystemTab({
                   <div>
                     <h3 className="font-extrabold text-sm">
                       {isAr
-                        ? "النسخ الاحتياطي واستعادة البيانات (Backup & Disaster Recovery)"
+                        ? "النسخ الاحتياطي واستعادة البيانات"
                         : "Database Backup & Disaster Recovery"}
                     </h3>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -2363,8 +2344,8 @@ export function SystemTab({
               {/* Informational Note */}
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed text-xs">
                 {isAr
-                  ? "يضمن نظام UAS استمرارية الأعمال وحماية البيانات المالية عبر أخذ نسخ احتياطية ذرية مشفرة. عند استعادة أي نسخة، يتحقق النظام تلقائياً من سلامة قاعدة البيانات وتطابق اسم المنشأة المرخصة، ويحتفظ بنسخة أمان فورية قبل أي تعديل."
-                  : "UAS ensures business continuity through atomic consistent snapshots. Before any restore executes, the system verifies SQLite integrity and company lock, and automatically creates a safety pre-restore backup."}
+                  ? "يضمن النظام استمرارية الأعمال وحماية البيانات المالية عبر أخذ نسخ احتياطية ذرية مشفرة. عند استعادة أي نسخة، يتحقق النظام تلقائياً من سلامة قاعدة البيانات وتطابق اسم المنشأة المرخصة، ويحتفظ بنسخة أمان فورية قبل أي تعديل."
+                  : "The platform ensures business continuity through atomic consistent snapshots. Before any restore executes, the system verifies database integrity and company lock, and automatically creates a safety pre-restore backup."}
               </p>
 
               {/* Storage, Retention & Alert Health Summary */}
@@ -2584,7 +2565,7 @@ export function SystemTab({
                   <div>
                     <h3 className="text-sm font-extrabold text-rose-700 dark:text-rose-400">
                       {isAr
-                        ? "إعادة الضبط الموجه والتهيئة المصنعية (Scoped Reset & Factory Format)"
+                        ? "إعادة الضبط الموجه والتهيئة المصنعية"
                         : "Scoped Reset & Factory Format"}
                     </h3>
                     <p className="text-xs text-slate-500">
@@ -2935,7 +2916,7 @@ export function SystemTab({
             <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
               <div>
                 <h3 className="text-sm font-extrabold">
-                  لوحة تحكم المستخدمين والصلاحيات (Users Control Panel &amp; Roles)
+                  {isAr ? "إدارة المستخدمين والأدوار والصلاحيات" : "Users & Roles Control Panel"}
                 </h3>
                 <p className="text-xs text-slate-500">
                   إدارة حسابات المستخدمين، الأدوار الوظيفية، حالة الحساب، وتسجيل الدخول/الخروج
@@ -2945,7 +2926,7 @@ export function SystemTab({
                 onClick={onOpenLogin}
                 className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold"
               >
-                🔐 تبديل المستخدم (Log in / Log out)
+                {isAr ? "🔐 تبديل الحساب" : "🔐 Switch User"}
               </button>
             </div>
 
@@ -3275,8 +3256,16 @@ export function SystemTab({
         </div>
       )}
 
-      {/* Dual Logo Generator & Landing Page CMS Studio */}
+      {/* Unified Workspace Config + Dual Logo & Landing Page CMS Studio */}
       {activeSubTab === "branding" && (
+        <div className="space-y-6">
+        <TenantAdminConfigPanel
+          lang={lang}
+          currentUser={currentUser}
+          readOnly={readOnly || (!canManageUsers && !canManageCms && !canManageSettings(currentUser))}
+          onRefreshState={onRefreshState}
+          onToast={onToast}
+        />
         <form
           onSubmit={handleSaveCmsSubmit}
           className="card-surface rounded-2xl p-5 space-y-6 text-xs"
@@ -3289,8 +3278,8 @@ export function SystemTab({
               <div>
                 <h3 className="text-sm font-extrabold">
                   {isAr
-                    ? "استوديو الهوية المؤسسية والشعار المزدوج وإدارة الصفحة الرئيسية (Branding & Landing CMS)"
-                    : "Enterprise Dual Logo Generator & Public Landing CMS"}
+                    ? "الشعار المزدوج ومحتوى الصفحة الترحيبية للمنشأة"
+                    : "Enterprise Dual Logo & Public Landing Studio"}
                 </h3>
                 <p className="text-xs text-slate-500">
                   {isAr
@@ -3319,12 +3308,12 @@ export function SystemTab({
                 className="px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold inline-flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
                 title={
                   isAr
-                    ? "إزالة الشعار والأيقونة والشعار الفرعي المخصص والعودة إلى هوية UAS الافتراضية"
-                    : "Remove custom logo/favicon/tagline and restore default UAS branding"
+                    ? "إزالة الشعار والأيقونة والشعار الفرعي المخصص والعودة إلى الهوية الافتراضية"
+                    : "Remove custom logo/favicon/tagline and restore default branding"
                 }
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>{isAr ? "استعادة هوية UAS" : "Reset to UAS"}</span>
+                <span>{isAr ? "استعادة الهوية الافتراضية" : "Reset Default Brand"}</span>
               </button>
               <button
                 type="submit"
@@ -3363,7 +3352,7 @@ export function SystemTab({
               <div className="flex items-center justify-between">
                 <div className="font-extrabold flex items-center gap-1.5">
                   <Sparkles className="w-4 h-4 text-emerald-600" />
-                  <span>{isAr ? "شعار النظام الموحد (UAS Logo)" : "UAS System Logo"}</span>
+                  <span>{isAr ? "شعار المنصة الأساسي" : "Platform Primary Mark"}</span>
                 </div>
                 <label className="inline-flex items-center gap-2 cursor-pointer font-bold">
                   <input id={`${formUid}-f45`} name="checkbox_field_45"
@@ -3445,7 +3434,7 @@ export function SystemTab({
               <div className="flex items-center justify-between">
                 <div className="font-extrabold flex items-center gap-1.5">
                   <Globe className="w-4 h-4 text-indigo-600" />
-                  <span>{isAr ? "شعار المؤسسة المخصص (Enterprise Logo)" : "Enterprise Custom Logo"}</span>
+                  <span>{isAr ? "شعار المؤسسة المخصص" : "Enterprise Custom Logo"}</span>
                 </div>
                 <label className="inline-flex items-center gap-2 cursor-pointer font-bold">
                   <input id={`${formUid}-f48`} name="checkbox_field_48"
@@ -3564,8 +3553,8 @@ export function SystemTab({
                           ? "يتم اشتقاق أيقونة تبويب المتصفح تلقائياً من شعار المؤسسة المخصص."
                           : "Browser tab favicon is automatically derived from your custom enterprise logo."
                         : isAr
-                          ? "يتم استخدام أيقونة UAS الافتراضية حتى يتم رفع شعار أو أيقونة مخصصة."
-                          : "Using default UAS favicon until a custom logo or favicon is uploaded."}
+                          ? "يتم استخدام الأيقونة الافتراضية حتى يتم رفع شعار أو أيقونة مخصصة."
+                          : "Using default platform favicon until a custom logo or favicon is uploaded."}
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
                     <input id={`${formUid}-f51`} name="text_field_51" aria-label="حقل إدخال"
@@ -3614,7 +3603,7 @@ export function SystemTab({
                 <div className="rounded-2xl border border-slate-200 dark:border-slate-700 p-4 space-y-3 bg-slate-50/50 dark:bg-slate-900/30">
                   <div className="font-extrabold">
                     {isAr
-                      ? "الوصف التعريفي أسفل اسم المنشأة (Editable Tagline)"
+                      ? "الوصف التعريفي أسفل اسم المنشأة"
                       : "Editable Brand Subtitle / Tagline"}
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -3684,7 +3673,7 @@ export function SystemTab({
             </div>
             <div>
               <label htmlFor={`${formUid}-f17`} className="block font-bold mb-1">
-                {isAr ? "الرقم الضريبي (Tax ID)" : "Tax Number"}
+                {isAr ? "الرقم الضريبي" : "Tax Number"}
               </label>
               <input id={`${formUid}-f17`} name="text_field_17"
                 type="text"
@@ -3697,7 +3686,7 @@ export function SystemTab({
             </div>
             <div>
               <label htmlFor={`${formUid}-f18`} className="block font-bold mb-1">
-                {isAr ? "السجل التجاري (Commercial Reg)" : "Commercial Reg"}
+                {isAr ? "السجل التجاري" : "Commercial Reg"}
               </label>
               <input id={`${formUid}-f18`} name="text_field_18"
                 type="text"
@@ -3783,7 +3772,7 @@ export function SystemTab({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-200 dark:border-slate-700">
             <div className="space-y-3">
               <h4 className="font-extrabold text-emerald-700 dark:text-emerald-400">
-                {isAr ? "المحتوى العربي للصفحة الرئيسية (AR CMS)" : "Arabic Landing CMS"}
+                {isAr ? "المحتوى العربي للصفحة الرئيسية" : "Arabic Landing CMS"}
               </h4>
               <div>
                 <label htmlFor={`${formUid}-f22`} className="block font-bold mb-1">{isAr ? "شارة الهيرو (عربي)" : "Hero Badge (AR)"}</label>
@@ -3839,7 +3828,7 @@ export function SystemTab({
 
             <div className="space-y-3">
               <h4 className="font-extrabold text-indigo-700 dark:text-indigo-400">
-                {isAr ? "المحتوى الإنجليزي والتواصل (EN & Contact CMS)" : "English & Contact CMS"}
+                {isAr ? "المحتوى الإنجليزي والتواصل" : "English & Contact CMS"}
               </h4>
               <div>
                 <label htmlFor={`${formUid}-f27`} className="block font-bold mb-1">{isAr ? "شارة الهيرو (EN)" : "Hero Badge (EN)"}</label>
@@ -3932,6 +3921,7 @@ export function SystemTab({
             </div>
           </div>
         </form>
+        </div>
       )}
 
       {/* Dynamic RBAC Permissions SlideOverDrawer */}

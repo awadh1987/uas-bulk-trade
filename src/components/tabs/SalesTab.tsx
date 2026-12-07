@@ -54,6 +54,11 @@ interface QuickCustomerOption {
   code: string;
   nameAr: string;
   phone: string;
+  creditLimit?: number;
+  pricingTier?: string;
+  totalReceivable?: number;
+  overdueBalance?: number;
+  overdueInvoiceCount?: number;
 }
 
 export type SalePayload = {
@@ -284,6 +289,27 @@ export function SalesTab({
   }, [sales]);
 
   const preview = computeSaleTotals(Number(bundles), Number(price), Number(credit));
+  const matchedCustomerOption = useMemo(() => {
+    const cleanCust = customer.trim().toLowerCase();
+    const cleanPhone = phone.trim();
+    return (
+      clientOptions.find(
+        (c) =>
+          (cleanCust && c.nameAr.trim().toLowerCase() === cleanCust) ||
+          (cleanPhone && c.phone.trim() === cleanPhone)
+      ) || null
+    );
+  }, [clientOptions, customer, phone]);
+  const projectedCustomerReceivable =
+    (matchedCustomerOption?.totalReceivable || 0) + (preview.debitReceivable || 0);
+  const creditLimitExceeded = Boolean(
+    matchedCustomerOption &&
+      (matchedCustomerOption.creditLimit || 0) > 0 &&
+      projectedCustomerReceivable > (matchedCustomerOption.creditLimit || 0) + 0.01
+  );
+  const hasOverdueBalance = Boolean(
+    matchedCustomerOption && (matchedCustomerOption.overdueBalance || 0) > 0.01
+  );
 
   // Available Officers for filtering
   const officerOptions = useMemo(() => {
@@ -912,10 +938,46 @@ export function SalesTab({
                       <option value="">— اختر عميلاً مسجلاً لتعبئة بياناته آلياً —</option>
                       {clientOptions.map((c) => (
                         <option key={c.id} value={c.id}>
-                          {c.code} — {c.nameAr} ({c.phone})
+                          {c.code} — {c.nameAr} ({c.phone}){c.pricingTier ? ` • ${c.pricingTier}` : ""}
                         </option>
                       ))}
                     </select>
+                    {matchedCustomerOption && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] pt-1">
+                        <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200 font-bold">
+                          الشريحة السعرية:{" "}
+                          {matchedCustomerOption.pricingTier === "BULK_WHOLESALE"
+                            ? "جملة كبرى (BULK_WHOLESALE)"
+                            : matchedCustomerOption.pricingTier === "PARTIAL_RETAIL"
+                              ? "تجزئة / قطاعي (PARTIAL_RETAIL)"
+                              : matchedCustomerOption.pricingTier === "VIP_DISTRIBUTOR"
+                                ? "موزع معتمد VIP (VIP_DISTRIBUTOR)"
+                                : matchedCustomerOption.pricingTier || "WHOLESALE"}
+                        </span>
+                        {(matchedCustomerOption.creditLimit || 0) > 0 && (
+                          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 font-mono font-bold">
+                            الحد الائتماني: {fmtNum(matchedCustomerOption.creditLimit || 0)} | المتاح:{" "}
+                            {fmtNum(Math.max(0, (matchedCustomerOption.creditLimit || 0) - (matchedCustomerOption.totalReceivable || 0)))}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {(hasOverdueBalance || creditLimitExceeded) && (
+                      <div className="mt-1.5 p-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-200 text-[11px] font-bold space-y-0.5">
+                        {hasOverdueBalance && (
+                          <div>
+                            ⚠️ تنبيه رصيد متأخر السداد: يوجد {matchedCustomerOption?.overdueInvoiceCount || 0} فاتورة متأخرة بإجمالي{" "}
+                            {fmtNum(matchedCustomerOption?.overdueBalance || 0)} YER.
+                          </div>
+                        )}
+                        {creditLimitExceeded && (
+                          <div>
+                            ⚠️ تنبيه تجاوز الحد الائتماني: الرصيد المتوقع ({fmtNum(projectedCustomerReceivable)} YER) يتجاوز الحد المعتمد (
+                            {fmtNum(matchedCustomerOption?.creditLimit || 0)} YER).
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
                 <div className="grid grid-cols-2 gap-2">

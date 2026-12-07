@@ -10,8 +10,10 @@ import {
   Paperclip,
   RefreshCw,
   Search,
+  Send,
   X,
 } from "lucide-react";
+import { openExternalOrWhatsApp } from "@/lib/nativeBridge";
 import ThreadAttachmentsPanel, {
   MAX_CLIENT_ATTACHMENT_BYTES,
   type PortalAttachmentRef,
@@ -97,6 +99,7 @@ export function StaffPortalThreadsSection({
   const [attachmentsSummary, setAttachmentsSummary] = useState<ThreadAttachmentSummaryItem[]>([]);
   const [threadContext, setThreadContext] = useState<ThreadOrderContextView | null>(null);
   const [messageDraft, setMessageDraft] = useState("");
+  const [sendingWhatsApp, setSendingWhatsApp] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState<PortalAttachmentRef[]>([]);
   const [uploading, setUploading] = useState(false);
   const [sending, setSending] = useState(false);
@@ -193,7 +196,7 @@ export function StaffPortalThreadsSection({
     [onToast]
   );
 
-  useEffect(() => {
+    useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
       if (active) void loadInbox();
@@ -426,6 +429,50 @@ export function StaffPortalThreadsSection({
     }
   };
 
+  const handleSendViaWhatsApp = async () => {
+    const phone = selectedThread?.clientPhone?.trim() || "";
+    if (!phone) {
+      onToast("لا يوجد رقم جوال مسجل لهذا العميل");
+      return;
+    }
+    const text =
+      messageDraft.trim() ||
+      [...messages].reverse().find((m) => m.senderType !== "CLIENT")?.body ||
+      `مرحباً ${selectedThread?.clientName || ""}، بخصوص ${selectedThread?.requestNumber || selectedThread?.returnNumber || "حسابكم"}`;
+    setSendingWhatsApp(true);
+    try {
+      const res = await fetch("/api/whatsapp-outbox", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "QUICK_SEND",
+          eventType: "CUSTOM",
+          recipientName: selectedThread?.clientName || "العميل",
+          recipientPhone: phone,
+          clientAccountId: selectedThread?.clientAccountId,
+          requestId: selectedThread?.requestId || threadContext?.requestId || undefined,
+          messageText: text,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        message?: string;
+        whatsappUrl?: string;
+        messageRecord?: { dispatchChannel?: string };
+      };
+      if (!res.ok) {
+        onToast(data.error || "تعذر الإرسال عبر واتساب");
+        return;
+      }
+      if (data.whatsappUrl && data.messageRecord?.dispatchChannel !== "GATEWAY_API") {
+        openExternalOrWhatsApp(data.whatsappUrl);
+      }
+      onToast(data.message || "✅ تم تجهيز/إرسال الرسالة عبر واتساب");
+    } finally {
+      setSendingWhatsApp(false);
+    }
+  };
+
   return (
     <div className="space-y-4 text-xs" dir="rtl">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -562,24 +609,42 @@ export function StaffPortalThreadsSection({
           ) : detailLoading ? (
             <div className="py-16 text-center text-slate-500">جاري تحميل المحادثة والمرفقات...</div>
           ) : (
-            <ThreadAttachmentsPanel
-              messages={messages}
-              attachmentsSummary={attachmentsSummary}
-              threadContext={threadContext}
-              viewerRole="STAFF"
-              uploading={uploading}
-              sending={sending}
-              messageDraft={messageDraft}
-              onMessageDraftChange={setMessageDraft}
-              pendingAttachments={pendingAttachments}
-              onUploadFiles={handleUploadFiles}
-              onRemovePendingAttachment={(idx) =>
-                setPendingAttachments((prev) => prev.filter((_, i) => i !== idx))
-              }
-              onSendMessage={handleSendMessage}
-              onImportSpreadsheet={handleOpenSpreadsheetImport}
-              onToast={onToast}
-            />
+            <div className="space-y-3">
+              {selectedThread?.clientPhone && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+                  <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    جوال العميل: <bdi dir="ltr" className="font-mono text-emerald-700 dark:text-emerald-300">{selectedThread.clientPhone}</bdi>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={sendingWhatsApp}
+                    onClick={() => void handleSendViaWhatsApp()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-[11px]"
+                  >
+                    <Send className="w-3 h-3" />
+                    <span>{sendingWhatsApp ? "جاري الإرسال..." : "إرسال عبر واتساب"}</span>
+                  </button>
+                </div>
+              )}
+              <ThreadAttachmentsPanel
+                messages={messages}
+                attachmentsSummary={attachmentsSummary}
+                threadContext={threadContext}
+                viewerRole="STAFF"
+                uploading={uploading}
+                sending={sending}
+                messageDraft={messageDraft}
+                onMessageDraftChange={setMessageDraft}
+                pendingAttachments={pendingAttachments}
+                onUploadFiles={handleUploadFiles}
+                onRemovePendingAttachment={(idx) =>
+                  setPendingAttachments((prev) => prev.filter((_, i) => i !== idx))
+                }
+                onSendMessage={handleSendMessage}
+                onImportSpreadsheet={handleOpenSpreadsheetImport}
+                onToast={onToast}
+              />
+            </div>
           )}
         </div>
       </div>

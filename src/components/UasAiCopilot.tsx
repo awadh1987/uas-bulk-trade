@@ -495,6 +495,7 @@ export function UasAiCopilot({
         memories,
         offlineQueueCount: workspaceContext?.offlineQueueCount ?? 0,
         pendingConflictsCount: workspaceContext?.pendingConflictsCount ?? 0,
+        sector: "COMMERCIAL",
       }),
     [
       activeTenantSlug,
@@ -523,6 +524,7 @@ export function UasAiCopilot({
           (typeof navigator !== "undefined" && !navigator.onLine)),
       currency: workspaceContext?.currency || state.settings.defaultCurrency,
       dialect: isAr ? dialect : undefined,
+      activeTradingSector: "COMMERCIAL",
     }),
     [workspaceContext, activeTenantSlug, offlineMode, state.settings.defaultCurrency, isAr, dialect]
   );
@@ -571,6 +573,13 @@ export function UasAiCopilot({
 
   const welcomeMessage: CopilotChatMessage = useMemo(
     () => {
+      const profile = state.enterpriseProfile;
+      const whiteLabelBrandAr = profile?.whiteLabelEnabled
+        ? profile.brandDisplayNameAr || profile.legalNameAr
+        : null;
+      const whiteLabelBrandEn = profile?.whiteLabelEnabled
+        ? profile.brandDisplayNameEn || profile.legalNameEn
+        : null;
       const greet = buildCopilotGreetingFallback({
         lang: isAr ? "ar" : "en",
         dialect,
@@ -579,6 +588,9 @@ export function UasAiCopilot({
           mergedWorkspaceContext.selectedProjectId
             ? state.projects.find((p) => p.id === mergedWorkspaceContext.selectedProjectId)?.name
             : null,
+        sector: "COMMERCIAL",
+        brandNameAr: whiteLabelBrandAr,
+        brandNameEn: whiteLabelBrandEn,
       });
       return {
         id: "welcome-1",
@@ -587,7 +599,14 @@ export function UasAiCopilot({
         timestamp: "—",
       };
     },
-    [isAr, dialect, mergedWorkspaceContext.activeTab, mergedWorkspaceContext.selectedProjectId, state.projects]
+    [
+      isAr,
+      dialect,
+      mergedWorkspaceContext.activeTab,
+      mergedWorkspaceContext.selectedProjectId,
+      state.projects,
+      state.enterpriseProfile,
+    ]
   );
 
   const [messages, setMessages] = useState<CopilotChatMessage[]>(() => {
@@ -1616,6 +1635,7 @@ export function UasAiCopilot({
           memories,
           offlineQueueCount: workspaceContext?.offlineQueueCount ?? 0,
           pendingConflictsCount: workspaceContext?.pendingConflictsCount ?? 0,
+          sector: "COMMERCIAL",
         });
         saveCachedExecutiveBriefing(activeTenantSlug, offlineReport);
         setBriefing(offlineReport);
@@ -1663,6 +1683,7 @@ export function UasAiCopilot({
         memories,
         offlineQueueCount: workspaceContext?.offlineQueueCount ?? 0,
         pendingConflictsCount: workspaceContext?.pendingConflictsCount ?? 0,
+        sector: "COMMERCIAL",
       });
       saveCachedExecutiveBriefing(activeTenantSlug, fallbackReport);
       setBriefing(fallbackReport);
@@ -2367,20 +2388,20 @@ export function UasAiCopilot({
   const activeTab = mergedWorkspaceContext.activeTab || "dashboard";
   const tabQuickPromptsAr: Partial<Record<TabId, string[]>> = {
     inventory: [
-      "مطابقة المخزون والمستودعات والفاقد",
-      "فحص أرصدة الأصناف والدفعات المتاحة",
+      "فحص أرصدة الأصناف في المستودعات",
+      "عرض الأصناف القريبة من حد إعادة الطلب",
     ],
     sales: [
-      "مطابقة المخزون والمبيعات والذمم",
+      "فحص المبيعات وذمم العملاء المتأخرة",
       "سند قبض من شركة الأمل بمبلغ 40000",
     ],
     expenses: [
-      "سجل مصروف وقود بمبلغ 25000",
-      "ملخص المشروع الحالي والموازنة",
+      "سجل مصروف شحن وتوصيل بمبلغ 25000",
+      "ملخص مراكز التكلفة والموازنة",
     ],
     workers: [
-      "ملخص أجور العمال والمستحقات",
-      "سجل أجر للعامل أحمد بمبلغ 5000 لمدة 1 يوم",
+      "ملخص أجور الموظفين والرواتب",
+      "سجل أجر للموظف أحمد بمبلغ 5000 لمدة 1 يوم",
     ],
     treasury: [
       "أرصدة الخزائن والبنوك المتاحة",
@@ -2397,20 +2418,20 @@ export function UasAiCopilot({
   };
   const tabQuickPromptsEn: Partial<Record<TabId, string[]>> = {
     inventory: [
-      "Reconcile warehouse inventory & shrinkage",
-      "Check available item batches & stock balances",
+      "Check available SKU stock balances across warehouses",
+      "Show low-stock items near reorder threshold",
     ],
     sales: [
-      "Reconcile warehouse stock vs sales & receivables",
+      "Review sales and overdue customer receivables",
       "Receipt voucher from Al-Amal Co for 40000",
     ],
     expenses: [
-      "Record fuel expense 25000 YER",
-      "Analyze current workspace & budget",
+      "Record shipping expense 25000 YER",
+      "Analyze current branch budget & costs",
     ],
     workers: [
-      "Workers payroll summary",
-      "Record worker wage for Ahmed 5000 for 1 day",
+      "Staff payroll & wages summary",
+      "Record daily wage for Ahmed 5000 for 1 day",
     ],
     treasury: [
       "Query treasury & bank balances",
@@ -2574,8 +2595,8 @@ export function UasAiCopilot({
                 <div className="text-xs font-black flex items-center gap-1.5 min-w-0">
                   <span className="truncate">
                     {isAr
-                      ? "وكيل UAS المحاسبي الذكي"
-                      : "UAS Reasoning Copilot"}
+                      ? "المساعد المحاسبي الذكي"
+                      : "Commercial AI Copilot"}
                   </span>
                   <span
                     data-testid="uas-ai-runtime-badge"
@@ -3148,7 +3169,7 @@ export function UasAiCopilot({
                               {/* eslint-disable-next-line @next/next/no-img-element */}
                               <img
                                 src={msg.imagePreviewUrl}
-                                alt={msg.imageFileName || "Attached receipt or harvest sheet"}
+                                alt={msg.imageFileName || "Attached receipt or commercial document"}
                                 className="max-h-40 max-w-full rounded-xl border border-white/25 object-cover shadow-sm"
                               />
                               {msg.imageFileName && (

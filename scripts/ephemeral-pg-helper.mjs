@@ -161,6 +161,8 @@ export function initSchemaAndSeedDb(dbName, baseUrl = resolveBasePostgresUrl()) 
       process.env.UAS_WEBHOOK_SECRET || "test-webhook-secret-0123456789abcdef0123456789abcdef",
     TRADING_YE_GATE_TOKEN:
       process.env.TRADING_YE_GATE_TOKEN || "test-gate-token-0123456789abcdef0123456789abcdef",
+    TENANT_DB_ENCRYPTION_KEY:
+      process.env.TENANT_DB_ENCRYPTION_KEY || "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     UAS_TEST_DEFAULT_SCHEMA_ISOLATION: "1",
   };
 

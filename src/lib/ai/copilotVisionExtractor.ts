@@ -55,15 +55,15 @@ const VISION_EXTRACTION_SCHEMA: Schema = {
     },
     projectName: {
       type: Type.STRING,
-      description: "Farm, plot, or project name when visible.",
+      description: "Branch, cost center, or warehouse name when visible.",
     },
     harvest: {
       type: Type.STRING,
-      description: "Harvest cycle label e.g. القطفة الأولى, القطفة الثانية, البزغة.",
+      description: "Accounting period label e.g. الفترة الأولى, Q1-2026.",
     },
     grade: {
       type: Type.STRING,
-      description: "Primary grade or quality e.g. درجة أولى, علاقي ممتاز.",
+      description: "SKU / item name or specification e.g. صنف تجاري، كرتون قياسي.",
     },
     date: {
       type: Type.STRING,
@@ -71,7 +71,7 @@ const VISION_EXTRACTION_SCHEMA: Schema = {
     },
     reference: {
       type: Type.STRING,
-      description: "Voucher, receipt, or tally sheet reference number.",
+      description: "Invoice, receipt, or slip reference number.",
     },
     currency: {
       type: Type.STRING,
@@ -83,11 +83,11 @@ const VISION_EXTRACTION_SCHEMA: Schema = {
     },
     totalBundles: {
       type: Type.NUMBER,
-      description: "Total harvested/sold bundles (علاقية) written on the sheet.",
+      description: "Total item quantity or packages written on the sheet.",
     },
     shrinkageBundles: {
       type: Type.NUMBER,
-      description: "Spoilage / damaged / shrinkage count (فاقد / تالف).",
+      description: "Damaged or returned units count.",
     },
     handwrittenTotal: {
       type: Type.NUMBER,
@@ -144,7 +144,9 @@ function buildVisionSystemInstruction(params: {
   lang: "ar" | "en";
   dialect: CopilotDialectMode;
   memories: CopilotMemoryEntry[];
+  sector?: "HARVEST" | "COMMERCIAL";
 }): string {
+  const commercialMode = params.sector === "COMMERCIAL";
   const glossaryLines = YEMENI_ERP_GLOSSARY.map(
     (g) => `- ${g.termAr} (${g.english}): ${g.meaningAr}`
   ).join("\n");
@@ -152,6 +154,22 @@ function buildVisionSystemInstruction(params: {
     params.memories.length > 0
       ? params.memories.map((m, i) => `${i + 1}. [${m.category}] ${m.content}`).join("\n")
       : "None";
+
+  if (commercialMode) {
+    return [
+      "You are the Commercial Trading & Accounting Multimodal Vision Extractor specializing in Arabic & English receipts, supplier invoices, customer slips, and warehouse receiving notes.",
+      "Classify each image strictly into one of:",
+      "1. `expense_or_supplier_receipt`: فاتورة مشتريات / سند صرف / مصروف شحن أو تشغيل أو مورد.",
+      "2. `sales_or_customer_slip`: فاتورة مبيعات / سند عميل / مبيعات نقد أو آجل.",
+      "3. `harvest_tally_sheet`: محضر استلام مخزني / كشف جرد كميات وأصناف.",
+      `COMMERCIAL ACCOUNTING TERMINOLOGY:\n${glossaryLines}`,
+      `TENANT LEARNED ALIASES & ACCOUNTING RULES:\n${memoryLines}`,
+      "ACCURACY RULES:",
+      "- Read Arabic-Indic digits (٠-٩) and Western digits (0-9) carefully and output standard JSON numbers.",
+      "- Preserve the grand total actually written on the document in `handwrittenTotal` (or `totalBundles` for quantity sheets) even if it differs from the sum of line items—do NOT silently adjust numbers.",
+      "- Lower `confidence` (< 0.75) if handwriting is smudged, ambiguous, or clipped.",
+    ].join("\n\n");
+  }
 
   return [
     "You are UAS Enterprise Multimodal Vision ERP Extractor specializing in Arabic & English receipts, handwritten supplier bills, sales slips, and Yemeni agricultural harvest tally sheets.",
@@ -255,7 +273,7 @@ async function runVisionModelPass(params: {
           {
             text:
               params.userPrompt.trim() ||
-              "حلل هذه الصورة واستخرج الحقول المحاسبية أو كشف الحصاد بدقة بصيغة JSON.",
+              "حلل هذه الصورة واستخرج الحقول المحاسبية وبيانات المستند بدقة بصيغة JSON.",
           },
         ] as never,
       },
@@ -287,6 +305,7 @@ export async function extractDocumentFromVisionImage(input: {
   memories?: CopilotMemoryEntry[];
   selectedProjectId?: string | null;
   selectedHarvest?: string | null;
+  sector?: "HARVEST" | "COMMERCIAL";
   archiveAttachment?: boolean;
   geminiApiKey?: string;
   clientFactory?: GeminiClientFactory;
@@ -323,9 +342,9 @@ export async function extractDocumentFromVisionImage(input: {
       code: "VISION_OFFLINE_OR_UNCONFIGURED",
       status: 503,
       errorAr:
-        "تحليل الصور والخط اليدوي يتطلب اتصالاً بالإنترنت مع خادم qat.world وتفعيل مفتاح Gemini على السيرفر. يمكنك حفظ الملاحظة محلياً أو إدخال المسودة يدوياً في وضع أوفلاين.",
+        "تحليل الصور والخط اليدوي يتطلب اتصالاً بالإنترنت مع الخادم السحابي وتفعيل مفتاح Gemini على السيرفر. يمكنك حفظ الملاحظة محلياً أو إدخال المسودة يدوياً في وضع أوفلاين.",
       errorEn:
-        "Multimodal Vision OCR requires an online connection to qat.world and server-side Gemini configuration. You can save an image note locally or enter the draft manually offline.",
+        "Multimodal Vision OCR requires an online connection to the cloud server and server-side Gemini configuration. You can save an image note locally or enter the draft manually offline.",
     };
   }
 
@@ -346,6 +365,7 @@ export async function extractDocumentFromVisionImage(input: {
     lang,
     dialect,
     memories,
+    sector: input.sector,
   });
 
   try {
@@ -431,15 +451,20 @@ export async function extractDocumentFromVisionImage(input: {
       : undefined;
 
     const confPct = Math.round(finalConfidence * 100);
+    const commercialMode = input.sector === "COMMERCIAL";
     const docLabelAr =
       check.docType === "harvest_tally_sheet"
-        ? "كشف قطفات وحصاد"
+        ? commercialMode
+          ? "محضر استلام / جرد مخزني"
+          : "كشف قطفات وحصاد"
         : check.docType === "sales_or_customer_slip"
         ? "بيان مبيعات / سند عميل"
         : "فاتورة / سند مصروف";
     const docLabelEn =
       check.docType === "harvest_tally_sheet"
-        ? "Harvest Tally Sheet"
+        ? commercialMode
+          ? "Warehouse Receiving / Stock Slip"
+          : "Harvest Tally Sheet"
         : check.docType === "sales_or_customer_slip"
         ? "Sales / Customer Slip"
         : "Expense / Supplier Receipt";

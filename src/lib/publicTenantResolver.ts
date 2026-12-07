@@ -5,6 +5,8 @@ import {
   extractTenantResolutionFromRequest,
   findTenantBySlug,
   getTenantMetadata,
+  isUnboundExternalCustomHost,
+  resolveActiveCustomDomainSlugAsync,
   resolveTenantBySlugAsync,
   syncTenantRegistryWithDb,
 } from "@/lib/tenant";
@@ -50,13 +52,51 @@ export async function resolvePublicTenantFromRequest(
     await syncTenantRegistryWithDb().catch(() => { });
   }
 
+  const rawHost =
+    req.headers.get("x-forwarded-host") ||
+    req.headers.get("host") ||
+    new URL(req.url, "http://localhost").host;
   const hostSubSlug =
     extractSubdomainSlugFromHost(req.headers.get("x-forwarded-host")) ||
     extractSubdomainSlugFromHost(req.headers.get("host")) ||
     extractSubdomainSlugFromHost(new URL(req.url, "http://localhost").host);
+  const customDomainSlug = hostSubSlug
+    ? null
+    : await resolveActiveCustomDomainSlugAsync(rawHost);
 
   const url = new URL(req.url, "http://localhost");
   const explicitQuerySlug = (url.searchParams.get("slug") || "").trim().toLowerCase();
+
+  if (customDomainSlug) {
+    const matched =
+      (await resolveTenantBySlugAsync(customDomainSlug)) || findTenantBySlug(customDomainSlug);
+    if (!matched || matched.status !== "ACTIVE") {
+      return {
+        found: false,
+        tenantId: "default",
+        resolvedSlug: null,
+        resolutionSource: "custom_domain",
+        explicitQuerySlug,
+      };
+    }
+    return {
+      found: true,
+      tenantId: matched.tenantId,
+      resolvedSlug: matched.slug || customDomainSlug,
+      resolutionSource: "custom_domain",
+      explicitQuerySlug,
+    };
+  }
+
+  if (!hostSubSlug && isUnboundExternalCustomHost(rawHost)) {
+    return {
+      found: false,
+      tenantId: "default",
+      resolvedSlug: null,
+      resolutionSource: "custom_domain",
+      explicitQuerySlug,
+    };
+  }
 
   if (!hostSubSlug && !explicitQuerySlug && isApexCloudRootHost(req)) {
     return {

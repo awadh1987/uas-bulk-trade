@@ -1,7 +1,11 @@
 "use client";
 
 import type { UasEnterpriseProfile } from "@/types/uas";
-import { resolveCustomLogoUrl } from "@/lib/branding";
+import {
+  resolveBrandDisplayName,
+  resolveBrandMonogram,
+  resolveCustomLogoUrl,
+} from "@/lib/branding";
 
 export interface LogoPresetOption {
   id: string;
@@ -153,7 +157,7 @@ export function renderEnterprisePresetSvg(styleId: string, svgClass: string) {
 }
 
 export interface DualLogoBadgeProps {
-  profile?: UasEnterpriseProfile | null;
+  profile?: Partial<UasEnterpriseProfile> | null;
   logoText?: string;
   size?: "sm" | "md" | "lg";
   iconOnly?: boolean;
@@ -170,7 +174,51 @@ export function DualLogoBadge({
   className = "",
 }: DualLogoBadgeProps) {
   const s = SIZE_MAP[size];
-  const brandColor = profile?.brandColor || "#059669";
+  const primaryColor = profile?.primaryColor || profile?.brandColor || "#059669";
+  const accentColor = profile?.accentColor || primaryColor;
+
+  if (profile?.whiteLabelEnabled) {
+    const surfaceMode = onDark ? "dark" : "light";
+    const wlLogoUrl = resolveCustomLogoUrl(profile, surfaceMode);
+    const wlTitle = resolveBrandDisplayName(profile, "en");
+    const wlShortMark = resolveBrandMonogram(profile, logoText);
+    return (
+      <div className={`inline-flex items-center ${s.gap} shrink-0 ${className}`}>
+        <div
+          className={`${s.box} ${s.text} flex items-center justify-center font-black shrink-0 overflow-hidden transition-transform ${
+            wlLogoUrl
+              ? onDark
+                ? "bg-white/15 border border-white/30 text-white backdrop-blur-md"
+                : "bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-sm"
+              : "text-white shadow-sm"
+          }`}
+          style={
+            wlLogoUrl
+              ? undefined
+              : {
+                  background: `linear-gradient(135deg, ${primaryColor}, ${accentColor})`,
+                }
+          }
+          title={wlTitle}
+        >
+          {wlLogoUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={wlLogoUrl}
+              alt={wlTitle}
+              className="w-full h-full object-contain p-0.5"
+            />
+          ) : (
+            <span className="font-black tracking-tight leading-none select-none">
+              {wlShortMark}
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const brandColor = primaryColor;
 
   const showUas = profile?.showUasLogo ?? true;
   const customEntUrl = resolveCustomLogoUrl(profile);

@@ -25,7 +25,8 @@ import {
   X,
 } from "lucide-react";
 import { DualLogoBadge } from "@/components/DualLogoBadge";
-import { resolveEffectiveTagline } from "@/lib/branding";
+import { resolveBrandDisplayName, resolveEffectiveTagline } from "@/lib/branding";
+import { buildTenantAccentVars } from "@/lib/themeEngine";
 import { isInstalledClientApp } from "@/lib/runtimePlatform";
 import {
   getApiBaseUrl,
@@ -451,10 +452,25 @@ export function LoginView({
     await authenticate({ identifierInput: identifier.trim(), passInput: password });
   }
 
-  const legalName = isAr
-    ? enterpriseProfile?.legalNameAr?.trim() || "منظومة تخطيط الموارد المحاسبية"
-    : enterpriseProfile?.legalNameEn?.trim() || "Enterprise Resource Planning";
+  const isWhiteLabel = Boolean(enterpriseProfile?.whiteLabelEnabled);
+  const legalName = isWhiteLabel
+    ? resolveBrandDisplayName(enterpriseProfile, isAr ? "ar" : "en")
+    : isAr
+      ? enterpriseProfile?.legalNameAr?.trim() || "منظومة تخطيط الموارد المحاسبية"
+      : enterpriseProfile?.legalNameEn?.trim() || "Enterprise Resource Planning";
   const tagline = resolveEffectiveTagline(enterpriseProfile, lang);
+  const loginBannerUrl = (enterpriseProfile?.loginBannerUrl || "").trim() || null;
+  const loginHeadline = isAr
+    ? (enterpriseProfile?.loginHeadlineAr || "").trim()
+    : (enterpriseProfile?.loginHeadlineEn || "").trim();
+  const loginSubtitle = isAr
+    ? (enterpriseProfile?.loginSubtitleAr || "").trim()
+    : (enterpriseProfile?.loginSubtitleEn || "").trim();
+  const footerCopyright = isAr
+    ? (enterpriseProfile?.footerCopyrightAr || "").trim()
+    : (enterpriseProfile?.footerCopyrightEn || "").trim();
+  const activeBrandColor = enterpriseProfile?.primaryColor || enterpriseProfile?.brandColor;
+  const activeAccentColor = enterpriseProfile?.accentColor || activeBrandColor;
   const hostSlug =
     typeof window !== "undefined" ? extractSubdomainSlugFromHost(window.location.host) : null;
   const tenantSlug = hostSlug || enterpriseProfile?.tenantSlug || null;
@@ -470,7 +486,14 @@ export function LoginView({
     : enterpriseProfile?.welcomeNoticeEn;
 
   return (
-    <div className="min-h-screen w-full flex flex-col justify-between bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 p-4 sm:p-6 lg:p-8">
+    <div
+      className="min-h-screen w-full flex flex-col justify-between bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 p-4 sm:p-6 lg:p-8"
+      style={
+        activeBrandColor
+          ? (buildTenantAccentVars(activeBrandColor, "light", activeAccentColor) as React.CSSProperties)
+          : undefined
+      }
+    >
       {/* Subtle Top Navigation */}
       <header className="max-w-5xl w-full mx-auto flex items-center justify-between py-2">
         <button
@@ -498,6 +521,16 @@ export function LoginView({
       <main className="w-full flex items-center justify-center my-auto py-6">
         <div className="w-full max-w-md mx-auto">
           <div className="card-surface rounded-3xl p-7 sm:p-9 shadow-xl border border-slate-200 dark:border-slate-800 space-y-6">
+            {loginBannerUrl && (
+              <div className="-mx-2 -mt-2 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 max-h-36">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={loginBannerUrl}
+                  alt={legalName}
+                  className="w-full h-32 object-cover"
+                />
+              </div>
+            )}
             {/* Enterprise Identity Header */}
             <div className="text-center space-y-3">
               <div className="flex justify-center">
@@ -509,10 +542,10 @@ export function LoginView({
               </div>
               <div className="space-y-1">
                 <h1 className="text-xl sm:text-2xl font-black tracking-tight pt-1">
-                  {legalName}
+                  {loginHeadline || legalName}
                 </h1>
                 <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  {tagline}
+                  {loginSubtitle || tagline}
                 </p>
                 {tenantUrl && (
                   <div className="text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-300" dir="ltr">
@@ -847,7 +880,12 @@ export function LoginView({
             .filter(Boolean)
             .join(" • ")}
         </p>
-        <p>© 2026 {legalName} — Unified Accounting System (UAS ERP)</p>
+        <p>
+          {footerCopyright ||
+            (isWhiteLabel
+              ? `© ${new Date().getFullYear()} ${legalName}`
+              : `© 2026 ${legalName} — Unified Accounting System (UAS ERP)`)}
+        </p>
       </footer>
 
       {/* Admin Password Recovery Modal */}

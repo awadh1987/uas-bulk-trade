@@ -158,6 +158,10 @@ export const FULL_SCHEMA_TABLE_ORDER = [
   "payrollRun",
   "payrollSlip",
   "eosbAccrualEntry",
+  "teamChatChannel",
+  "teamChatMember",
+  "teamChatMessage",
+  "teamChatAttachment",
   // 6. Audit Logs & Sync/Notification/Device Governance
   "auditLog",
   "immutableAuditLog",

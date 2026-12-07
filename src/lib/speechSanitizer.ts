@@ -15,10 +15,10 @@ export interface SpeechSanitizeOptions {
 }
 
 const REASONING_OR_PROMPT_LINE_RE =
-  /^(?:system|developer|assistant[_\s-]?thought|internal(?:[_\s-]?(?:note|prompt|reasoning|thought))?|thought|reasoning(?:[_\s-]?(?:trace|step|steps))?|chain[_\s-]?of[_\s-]?thought|tool(?:[_\s-]?(?:call|trace|args|output|result))?|function[_\s-]?call|observation|action|prompt|role|modelUsed|tierUsed|التعليمات\s+الداخلية|سلسلة\s+التفكير|تفكير\s+النموذج|مسار\s+التحقق|المعطيات\s+الفنية|خطوة\s+التفكير)\s*[:：]/i;
+  /^(?:system|developer|assistant[_\s-]?thought|internal(?:[_\s-]?(?:note|prompt|reasoning|thought|check|rule))?|note\s+to\s+self|self[- ]?note|meta[- ]?instruction|operational\s*(?:&|and)?\s*accounting\s+rules|thought|thinking|reasoning(?:[_\s-]?(?:trace|step|steps))?|chain[_\s-]?of[_\s-]?thought|tool(?:[_\s-]?(?:call|trace|args|output|result))?|function[_\s-]?call|observation|action|prompt|role|modelUsed|tierUsed|ConfirmationPreviewCard|requiresConfirmation|According\s+to\s+(?:operational\s+)?rule\s*#?\d+|Rule\s*#?\d+|التعليمات\s+الداخلية|سلسلة\s+التفكير|تفكير\s+(?:النموذج|داخلي)|مسار\s+التحقق|المعطيات\s+الفنية|خطوة\s+التفكير|طبقاً\s+للقاعدة|حسب\s+التعليمات\s+الداخلية|بناءً\s+على\s+القواعد\s+النظامية|ملاحظة\s+ذاتية)\s*[:：\-—]?/i;
 
 const DELIVERY_PROMPT_ECHO_RE =
-  /^(?:اقرأ\s+النص\s+التالي\s+بصوت[\s\S]{0,120}?[:：]|Read\s+the\s+following\s+text\s+aloud[\s\S]{0,120}?[:：]|SYSTEM\s+INSTRUCTION\s*[:：]|CRITICAL\s+RULE\s*[:：]|STRICT\s+RULES\s*[:：])/i;
+  /^(?:اقرأ\s+النص\s+التالي\s+بصوت[\s\S]{0,120}?[:：]|Read\s+the\s+following\s+text\s+aloud[\s\S]{0,120}?[:：]|SYSTEM\s+INSTRUCTION\s*[:：]|CRITICAL\s+RULE\s*[:：]|STRICT\s+RULES\s*[:：]|طبقاً\s+للقاعدة\s*[:：]|حسب\s+التعليمات\s+الداخلية\s*[:：]|بناءً\s+على\s+القواعد\s+النظامية\s*[:：]|According\s+to\s+(?:operational\s+)?rule\s*#?\d*\s*[:：]?)/i;
 
 function normalizeEasternArabicDigits(input: string): string {
   return input.replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (ch) => {
@@ -53,13 +53,15 @@ export function sanitizeSpeechText(
       .replace(/<reasoning\b[^>]*>[\s\S]*?<\/reasoning>/gi, " ")
       .replace(/<analysis\b[^>]*>[\s\S]*?<\/analysis>/gi, " ")
       .replace(/<scratchpad\b[^>]*>[\s\S]*?<\/scratchpad>/gi, " ")
+      .replace(/<internal\b[^>]*>[\s\S]*?<\/internal>/gi, " ")
       .replace(/<system\b[^>]*>[\s\S]*?<\/system>/gi, " ")
       .replace(/<developer\b[^>]*>[\s\S]*?<\/developer>/gi, " ")
       .replace(/<instructions\b[^>]*>[\s\S]*?<\/instructions>/gi, " ")
       .replace(/<tool_call\b[^>]*>[\s\S]*?<\/tool_call>/gi, " ")
       .replace(/<function_call\b[^>]*>[\s\S]*?<\/function_call>/gi, " ")
       // Strip unclosed trailing think/reasoning tags
-      .replace(/<(?:think|reasoning|scratchpad|system|developer)\b[^>]*>[\s\S]*$/gi, " ");
+      .replace(/<(?:think|reasoning|analysis|scratchpad|internal|system|developer)\b[^>]*>[\s\S]*$/gi, " ")
+      .replace(/\b(?:ConfirmationPreviewCard|requiresConfirmation)\b/g, " ");
   } else {
     text = text.replace(/<\/?(?:think|reasoning|analysis|scratchpad)\b[^>]*>/gi, " ");
   }
