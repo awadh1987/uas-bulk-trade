@@ -11,6 +11,8 @@ import {
   extractSubdomainSlugFromHost,
   extractTenantResolutionFromRequest,
   generateTenantSlug,
+  isInfraDnsHostSlug,
+  listRegisteredTenants,
   normalizeTenantId,
   resetTenantClientsForTests,
   resolveTenantDbFilePath,
@@ -688,5 +690,76 @@ describe("Multi-Tenant Subdomain-on-Key, Slug Validation & Tenant Routing", () =
         try { fs.rmSync(tmpDataDir, { recursive: true, force: true }); } catch {}
       }
     }
+  });
+
+  it("blocks infra/scanner slugs and rejects unregistered subdomain probes with 404 without polluting registry", async () => {
+    const blockedSlugs = [
+      "sms",
+      "start",
+      "live",
+      "ipv4",
+      "exchange",
+      "office",
+      "grafana",
+      "git",
+      "gitlab",
+      "pay",
+      "prometheus",
+      "kibana",
+      "panel",
+      "accounts",
+      "sso",
+      "metrics",
+      "monitor",
+      "manage",
+      "webdisk",
+      "autodiscover",
+    ];
+
+    for (const s of blockedSlugs) {
+      assert.equal(isInfraDnsHostSlug(s), true, `Expected ${s} in INFRA_DNS_HOST_SLUGS`);
+      assert.equal(validateTenantSlug(s).valid, false, `Expected validateTenantSlug("${s}") === false`);
+      assert.equal(
+        extractSubdomainSlugFromHost(`${s}.trading-ye.online`),
+        null,
+        `Expected extractSubdomainSlugFromHost("${s}.trading-ye.online") === null`
+      );
+    }
+
+    const beforeSlugs = new Set(listRegisteredTenants().map((t) => t.slug));
+
+    for (const probeHost of [
+      "sms.trading-ye.online",
+      "grafana.trading-ye.online",
+      "unknown-probe-xyz.trading-ye.online",
+    ]) {
+      const res = await publicTenantGET(
+        new NextRequest(`https://${probeHost}/api/public/tenant`, {
+          headers: { host: probeHost, "x-forwarded-host": probeHost },
+        })
+      );
+      assert.equal(res.status, 404, `Expected 404 for ${probeHost}`);
+      const body = (await res.json()) as { success?: boolean; code?: string };
+      assert.equal(body.success, false);
+      assert.equal(body.code, "TENANT_NOT_FOUND");
+    }
+
+    const afterSlugs = listRegisteredTenants().map((t) => t.slug);
+    for (const probe of ["sms", "grafana", "unknown-probe-xyz"]) {
+      assert.equal(afterSlugs.includes(probe), false, `Registry must not contain ${probe}`);
+    }
+
+    const apexRes = await publicTenantGET(
+      new NextRequest("https://trading-ye.online/api/public/tenant", {
+        headers: { host: "trading-ye.online", "x-forwarded-host": "trading-ye.online" },
+      })
+    );
+    assert.equal(apexRes.status, 200);
+    const apexBody = (await apexRes.json()) as { activeTenants?: Array<{ slug: string }> };
+    const activeSlugs = (apexBody.activeTenants || []).map((t) => t.slug);
+    for (const probe of ["sms", "grafana", "unknown-probe-xyz"]) {
+      assert.equal(activeSlugs.includes(probe), false, `activeTenants must not contain ${probe}`);
+    }
+    assert.equal(afterSlugs.length, beforeSlugs.size);
   });
 });

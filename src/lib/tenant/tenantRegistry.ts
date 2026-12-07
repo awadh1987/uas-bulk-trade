@@ -1,7 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { normalizeTenantId } from "./tenantContext";
-import { buildTenantWorkspaceUrl, generateTenantSlug, isInfraDnsHostSlug } from "./tenantSlug";
+import {
+  buildTenantWorkspaceUrl,
+  generateTenantSlug,
+  isInfraDnsHostSlug,
+  isReservedOrInfraTenantSlug,
+} from "./tenantSlug";
 
 export type TenantIsolationMode =
   | "DEDICATED_DB"
@@ -65,6 +70,17 @@ function removeTenantFromIndexes(normId: string): boolean {
 export function invalidateTenantRegistryCache(): void {
   cacheLoadedAtMs = 0;
   centralDbSyncedOnce = false;
+}
+
+function isBlockedInfraTenantEntry(meta: { tenantId?: string | null; slug?: string | null }): boolean {
+  const tid = String(meta.tenantId || "").trim().toLowerCase();
+  const slug = String(meta.slug || "").trim().toLowerCase();
+  if (tid === "default" && (!slug || slug === "default")) return false;
+  return (
+    isInfraDnsHostSlug(slug) ||
+    isInfraDnsHostSlug(tid) ||
+    isReservedOrInfraTenantSlug(slug)
+  );
 }
 
 function createDefaultTenantMetadata(): TenantMetadata {
@@ -167,7 +183,10 @@ function loadRegistryFromDisk(): void {
             if (cleaned.isolationMode === "SCHEMA") {
               delete cleaned.postgresDb;
             }
-            indexTenantMetadata(cleaned as unknown as TenantMetadata);
+            const meta = cleaned as unknown as TenantMetadata;
+            if (!isBlockedInfraTenantEntry(meta)) {
+              indexTenantMetadata(meta);
+            }
           }
         }
       }
@@ -199,26 +218,51 @@ function saveRegistryToDisk(): void {
     if (!fs.existsSync(/*turbopackIgnore: true*/ dir)) {
       fs.mkdirSync(/*turbopackIgnore: true*/ dir, { recursive: true });
     }
-    const list = Array.from(inMemoryRegistry.values());
+    const list = Array.from(inMemoryRegistry.values()).filter((m) => !isBlockedInfraTenantEntry(m));
     const serialized = JSON.stringify(list, null, 2);
     fs.writeFileSync(/*turbopackIgnore: true*/ filePath, serialized, "utf8");
     try {
-      const envDataDir = (process.env.UAS_DATA_DIR || process.env.UAS_BACKUPS_DIR || "").trim();
-      if (!envDataDir && path.basename(dir) !== "data") {
-        const dataMirrorDir = path.join(/*turbopackIgnore: true*/ dir, "data");
-        if (fs.existsSync(/*turbopackIgnore: true*/ dataMirrorDir)) {
-          fs.writeFileSync(
-            /*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ dataMirrorDir, path.basename(filePath)),
-            serialized,
-            "utf8"
-          );
+      if (process.env.NODE_ENV !== "test") {
+        const envDataDir = (process.env.UAS_DATA_DIR || process.env.UAS_BACKUPS_DIR || "").trim();
+        if (!envDataDir && path.basename(dir) !== "data") {
+          const dataMirrorDir = path.join(/*turbopackIgnore: true*/ dir, "data");
+          if (fs.existsSync(/*turbopackIgnore: true*/ dataMirrorDir)) {
+            fs.writeFileSync(
+              /*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ dataMirrorDir, path.basename(filePath)),
+              serialized,
+              "utf8"
+            );
+          }
         }
-      }
-      const standaloneDir = path.join(/*turbopackIgnore: true*/ path.dirname(filePath), ".next", "standalone");
-      if (fs.existsSync(/*turbopackIgnore: true*/ standaloneDir)) {
-        const standalonePath = path.join(/*turbopackIgnore: true*/ standaloneDir, path.basename(filePath));
-        if (path.resolve(standalonePath) !== path.resolve(filePath)) {
-          fs.writeFileSync(/*turbopackIgnore: true*/ standalonePath, serialized, "utf8");
+        if (path.basename(dir) === "data") {
+          const parentDir = path.dirname(dir);
+          if (fs.existsSync(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ parentDir, "package.json"))) {
+            const rootMirrorPath = path.join(/*turbopackIgnore: true*/ parentDir, path.basename(filePath));
+            if (path.resolve(rootMirrorPath) !== path.resolve(filePath)) {
+              fs.writeFileSync(/*turbopackIgnore: true*/ rootMirrorPath, serialized, "utf8");
+            }
+            const standaloneBase = path.join(/*turbopackIgnore: true*/ parentDir, ".next", "standalone");
+            if (fs.existsSync(/*turbopackIgnore: true*/ standaloneBase)) {
+              const standaloneRootMirror = path.join(/*turbopackIgnore: true*/ standaloneBase, path.basename(filePath));
+              if (path.resolve(standaloneRootMirror) !== path.resolve(filePath)) {
+                fs.writeFileSync(/*turbopackIgnore: true*/ standaloneRootMirror, serialized, "utf8");
+              }
+              const standaloneDataDir = path.join(/*turbopackIgnore: true*/ standaloneBase, "data");
+              if (fs.existsSync(/*turbopackIgnore: true*/ standaloneDataDir)) {
+                const standaloneDataMirror = path.join(/*turbopackIgnore: true*/ standaloneDataDir, path.basename(filePath));
+                if (path.resolve(standaloneDataMirror) !== path.resolve(filePath)) {
+                  fs.writeFileSync(/*turbopackIgnore: true*/ standaloneDataMirror, serialized, "utf8");
+                }
+              }
+            }
+          }
+        }
+        const standaloneDir = path.join(/*turbopackIgnore: true*/ path.dirname(filePath), ".next", "standalone");
+        if (fs.existsSync(/*turbopackIgnore: true*/ standaloneDir)) {
+          const standalonePath = path.join(/*turbopackIgnore: true*/ standaloneDir, path.basename(filePath));
+          if (path.resolve(standalonePath) !== path.resolve(filePath)) {
+            fs.writeFileSync(/*turbopackIgnore: true*/ standalonePath, serialized, "utf8");
+          }
         }
       }
     } catch {
@@ -305,7 +349,7 @@ function mapDbRowToTenantMetadata(row: {
  */
 export async function upsertTenantInCentralDb(meta: TenantMetadata): Promise<void> {
   // Never persist DNS/infrastructure hostnames (webdisk, pop3, autodiscover, ...) as tenants.
-  if (isInfraDnsHostSlug(meta.slug) || isInfraDnsHostSlug(meta.tenantId)) return;
+  if (isBlockedInfraTenantEntry(meta)) return;
   try {
     const { defaultPrisma } = await import("@/lib/prisma");
     const { ensureCentralPostgresRegistryReady } = await import("@/lib/clientPortal/ensurePortalSchema");
@@ -382,6 +426,7 @@ export async function syncTenantRegistryWithDb(force = false): Promise<void> {
     const dbByTenantId = new Map<string, TenantMetadata>();
     const staleDbEntriesToUpsert: TenantMetadata[] = [];
     for (const r of rows) {
+      if (isBlockedInfraTenantEntry(r)) continue;
       const mapped = mapDbRowToTenantMetadata(r);
       const existingMem = inMemoryRegistry.get(mapped.tenantId);
       const memUpdatedMs = existingMem ? Date.parse(existingMem.updatedAt || "") : 0;
@@ -401,9 +446,11 @@ export async function syncTenantRegistryWithDb(force = false): Promise<void> {
 
     // Backfill any JSON-only or newer disk entries into central `tenants` table
     for (const meta of staleDbEntriesToUpsert) {
+      if (isBlockedInfraTenantEntry(meta)) continue;
       await upsertTenantInCentralDb(meta);
     }
     for (const meta of inMemoryRegistry.values()) {
+      if (isBlockedInfraTenantEntry(meta)) continue;
       if (!dbByTenantId.has(meta.tenantId)) {
         await upsertTenantInCentralDb(meta);
       }
@@ -589,7 +636,7 @@ export function getTenantMetadata(rawTenantId?: string | null): TenantMetadata |
 
 export function listRegisteredTenants(): TenantMetadata[] {
   ensureRegistryInitialized();
-  return Array.from(inMemoryRegistry.values());
+  return Array.from(inMemoryRegistry.values()).filter((m) => !isBlockedInfraTenantEntry(m));
 }
 
 export function listExistingSlugs(): Set<string> {
@@ -671,6 +718,25 @@ export function registerTenant(params: {
     params.tenantUrl ||
     existing?.tenantUrl ||
     buildTenantWorkspaceUrl(resolvedSlug);
+
+  if (normId !== "default" && isBlockedInfraTenantEntry({ tenantId: normId, slug: resolvedSlug })) {
+    return {
+      tenantId: normId,
+      slug: resolvedSlug,
+      companyName: params.companyName.trim() || normId,
+      nameAr: params.nameAr ?? (params.companyName.trim() || normId),
+      nameEn: params.nameEn ?? (params.companyName.trim() || normId),
+      tenantUrl: resolvedUrl,
+      licenseId: params.licenseId,
+      isolationMode: params.isolationMode || "DEDICATED_DB",
+      schemaOrDb: params.schemaOrDb || resolveSchemaOrDbIdentifier(normId),
+      status: "REVOKED",
+      createdAt: existing?.createdAt || now,
+      updatedAt: now,
+      maxSeats: params.maxSeats ?? 10,
+      showOnHomepage: false,
+    };
+  }
 
   const isLegacySchemaTenant =
     Boolean(existing?.schemaOrDb?.startsWith("tenant_")) &&

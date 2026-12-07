@@ -39,6 +39,8 @@ import {
   getRegistryFilePath,
   getTenantMetadata,
   getTenantPrisma,
+  isInfraDnsHostSlug,
+  isReservedOrInfraTenantSlug,
   listRegisteredTenants,
   normalizeTenantId,
   resetRegistryForTests,
@@ -368,7 +370,14 @@ export function listSuperadminTenantLicenses(): SuperadminTenantLicenseRow[] {
 
   for (const meta of listRegisteredTenants()) {
     const slug = (meta.slug || meta.tenantId || "").trim().toLowerCase();
-    if (!slug || slug === "default" || meta.tenantId === "default") {
+    if (
+      !slug ||
+      slug === "default" ||
+      meta.tenantId === "default" ||
+      isInfraDnsHostSlug(slug) ||
+      isInfraDnsHostSlug(meta.tenantId) ||
+      isReservedOrInfraTenantSlug(slug)
+    ) {
       continue;
     }
     seenSlugs.add(slug);

@@ -5,6 +5,8 @@ import {
   extractTenantResolutionFromRequest,
   findTenantBySlug,
   getTenantMetadata,
+  isInfraDnsHostSlug,
+  isReservedOrInfraTenantSlug,
   isUnboundExternalCustomHost,
   resolveActiveCustomDomainSlugAsync,
   resolveTenantBySlugAsync,
@@ -17,6 +19,24 @@ export interface PublicTenantLookupResult {
   resolvedSlug: string | null;
   resolutionSource: string;
   explicitQuerySlug: string;
+}
+
+function isNonApexPlatformSubdomain(rawHost?: string | null): {
+  isSubdomain: boolean;
+  leadingLabel: string;
+} {
+  const clean = (rawHost || "").split(",")[0].trim().toLowerCase().split(":")[0];
+  if (!clean) return { isSubdomain: false, leadingLabel: "" };
+  for (const root of ["trading-ye.online", "qat.world"]) {
+    if (clean === root || clean === `www.${root}`) {
+      return { isSubdomain: false, leadingLabel: "" };
+    }
+    if (clean.endsWith(`.${root}`)) {
+      const sub = clean.slice(0, -(root.length + 1));
+      return { isSubdomain: true, leadingLabel: sub.split(".")[0] || sub };
+    }
+  }
+  return { isSubdomain: false, leadingLabel: "" };
 }
 
 export function isApexCloudRootHost(req: NextRequest | Request): boolean {
@@ -70,7 +90,12 @@ export async function resolvePublicTenantFromRequest(
   if (customDomainSlug) {
     const matched =
       (await resolveTenantBySlugAsync(customDomainSlug)) || findTenantBySlug(customDomainSlug);
-    if (!matched || matched.status !== "ACTIVE") {
+    if (
+      !matched ||
+      matched.status !== "ACTIVE" ||
+      isInfraDnsHostSlug(matched.slug) ||
+      isReservedOrInfraTenantSlug(matched.slug)
+    ) {
       return {
         found: false,
         tenantId: "default",
@@ -98,7 +123,44 @@ export async function resolvePublicTenantFromRequest(
     };
   }
 
-  if (!hostSubSlug && !explicitQuerySlug && isApexCloudRootHost(req)) {
+  if (hostSubSlug) {
+    const matched =
+      (await resolveTenantBySlugAsync(hostSubSlug)) || findTenantBySlug(hostSubSlug);
+    if (
+      !matched ||
+      matched.status !== "ACTIVE" ||
+      isInfraDnsHostSlug(matched.slug) ||
+      isReservedOrInfraTenantSlug(matched.slug)
+    ) {
+      return {
+        found: false,
+        tenantId: "default",
+        resolvedSlug: hostSubSlug,
+        resolutionSource: "subdomain",
+        explicitQuerySlug: hostSubSlug,
+      };
+    }
+    return {
+      found: true,
+      tenantId: matched.tenantId,
+      resolvedSlug: matched.slug || hostSubSlug,
+      resolutionSource: "subdomain",
+      explicitQuerySlug,
+    };
+  }
+
+  const nonApexSub = isNonApexPlatformSubdomain(rawHost);
+  if (nonApexSub.isSubdomain) {
+    return {
+      found: false,
+      tenantId: "default",
+      resolvedSlug: null,
+      resolutionSource: "subdomain",
+      explicitQuerySlug: nonApexSub.leadingLabel,
+    };
+  }
+
+  if (!explicitQuerySlug && isApexCloudRootHost(req)) {
     return {
       found: true,
       tenantId: "default",
@@ -108,12 +170,22 @@ export async function resolvePublicTenantFromRequest(
     };
   }
 
-  if (!hostSubSlug && explicitQuerySlug) {
+  if (explicitQuerySlug) {
     if (explicitQuerySlug === "default") {
       return {
         found: true,
         tenantId: "default",
         resolvedSlug: null,
+        resolutionSource: "query",
+        explicitQuerySlug,
+      };
+    }
+
+    if (isInfraDnsHostSlug(explicitQuerySlug) || isReservedOrInfraTenantSlug(explicitQuerySlug)) {
+      return {
+        found: false,
+        tenantId: "default",
+        resolvedSlug: explicitQuerySlug,
         resolutionSource: "query",
         explicitQuerySlug,
       };
@@ -140,14 +212,39 @@ export async function resolvePublicTenantFromRequest(
   }
 
   const resolution = extractTenantResolutionFromRequest(req);
+  if (resolution.tenantId === "default") {
+    return {
+      found: true,
+      tenantId: "default",
+      resolvedSlug: null,
+      resolutionSource: resolution.source,
+      explicitQuerySlug,
+    };
+  }
+
   const meta =
     (resolution.slug ? await resolveTenantBySlugAsync(resolution.slug) : null) ||
+    (await resolveTenantBySlugAsync(resolution.tenantId)) ||
     getTenantMetadata(resolution.tenantId);
+  if (
+    !meta ||
+    meta.status !== "ACTIVE" ||
+    isInfraDnsHostSlug(meta.slug) ||
+    isReservedOrInfraTenantSlug(meta.slug)
+  ) {
+    return {
+      found: false,
+      tenantId: "default",
+      resolvedSlug: resolution.slug,
+      resolutionSource: resolution.source,
+      explicitQuerySlug: explicitQuerySlug || resolution.slug || resolution.tenantId,
+    };
+  }
   return {
     found: true,
-    tenantId: meta?.tenantId || resolution.tenantId,
+    tenantId: meta.tenantId,
     resolvedSlug:
-      resolution.slug || (meta?.slug && meta.slug !== "default" ? meta.slug : null),
+      resolution.slug || (meta.slug && meta.slug !== "default" ? meta.slug : null),
     resolutionSource: resolution.source,
     explicitQuerySlug,
   };

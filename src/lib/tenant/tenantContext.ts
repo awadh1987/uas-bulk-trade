@@ -297,6 +297,35 @@ export async function runWithTenant<T>(
   return tenantStorage.run(context, fn);
 }
 
+function canProvisionOrActivateUnregisteredTenant(pathname: string): boolean {
+  return (
+    pathname.startsWith("/api/licensing/activate") ||
+    pathname.startsWith("/api/licensing/verify-key") ||
+    pathname.startsWith("/api/tenants/provision") ||
+    pathname.startsWith("/api/control-panel/") ||
+    pathname.startsWith("/api/superadmin/") ||
+    pathname.startsWith("/api/public/payments/webhook")
+  );
+}
+
+function isUnregisteredReservedPlatformSubdomain(rawHost?: string | null): boolean {
+  const clean = (rawHost || "").split(",")[0].trim().toLowerCase().split(":")[0];
+  if (!clean) return false;
+  for (const root of ["trading-ye.online", "qat.world"]) {
+    if (
+      clean === root ||
+      clean === `www.${root}` ||
+      clean === `adminportal.${root}`
+    ) {
+      return false;
+    }
+    if (clean.endsWith(`.${root}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Higher-order helper for Next.js App Router route handlers.
  * Automatically resolves tenant from request, sets TenantContext in AsyncLocalStorage,
@@ -307,6 +336,13 @@ export function withTenantRoute<Args extends unknown[]>(
   handler: (req: NextRequest, ...args: Args) => Promise<NextResponse>
 ): (req: NextRequest, ...args: Args) => Promise<NextResponse> {
   return async (req: NextRequest, ...args: Args): Promise<NextResponse> => {
+    let pathname = "";
+    try {
+      pathname = req.nextUrl?.pathname || new URL(req.url, "http://localhost").pathname;
+    } catch {
+      pathname = "";
+    }
+
     const effectiveHost =
       req.headers.get("x-forwarded-host") ||
       req.headers.get("host") ||
@@ -317,10 +353,8 @@ export function withTenantRoute<Args extends unknown[]>(
           return "";
         }
       })();
-    if (
-      !extractSubdomainSlugFromHost(effectiveHost) &&
-      isUnboundExternalCustomHost(effectiveHost)
-    ) {
+    const extractedSubSlug = extractSubdomainSlugFromHost(effectiveHost);
+    if (!extractedSubSlug && isUnboundExternalCustomHost(effectiveHost)) {
       const asyncCustomSlug = await resolveActiveCustomDomainSlugAsync(effectiveHost);
       if (!asyncCustomSlug) {
         return NextResponse.json(
@@ -340,15 +374,58 @@ export function withTenantRoute<Args extends unknown[]>(
       }
     }
 
+    if (
+      !extractedSubSlug &&
+      isUnregisteredReservedPlatformSubdomain(effectiveHost) &&
+      !canProvisionOrActivateUnregisteredTenant(pathname)
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: "TENANT_NOT_FOUND",
+          error: "Registered tenant workspace not found",
+        },
+        {
+          status: 404,
+          headers: {
+            "Cache-Control": "no-store",
+            Vary: "Host, X-Forwarded-Host",
+          },
+        }
+      );
+    }
+
     const resolution = extractTenantResolutionFromRequest(req);
     const tenantId = resolution.tenantId;
-    return runWithTenant(resolution.slug || tenantId, async () => {
-      let pathname = "";
-      try {
-        pathname = req.nextUrl?.pathname || new URL(req.url, "http://localhost").pathname;
-      } catch {
-        pathname = "";
+
+    if (tenantId !== "default" && !canProvisionOrActivateUnregisteredTenant(pathname)) {
+      const { findTenantBySlug, getTenantMetadata, resolveTenantBySlugAsync } = await import(
+        "./tenantRegistry"
+      );
+      const registeredMeta =
+        getTenantMetadata(tenantId) ||
+        (resolution.slug ? findTenantBySlug(resolution.slug) : null) ||
+        (await resolveTenantBySlugAsync(resolution.slug || tenantId).catch(() => null));
+      if (!registeredMeta) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: "TENANT_NOT_FOUND",
+            error:
+              "لم يتم العثور على مساحة منشأة مسجلة لهذا النطاق / Registered tenant workspace not found",
+          },
+          {
+            status: 404,
+            headers: {
+              "Cache-Control": "no-store",
+              Vary: "Host, X-Forwarded-Host",
+            },
+          }
+        );
       }
+    }
+
+    return runWithTenant(resolution.slug || tenantId, async () => {
       const deviceId = (req.headers.get("x-uas-device-id") || "").trim();
       if (deviceId) {
         const isExempt =

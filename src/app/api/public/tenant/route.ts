@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import {
   buildTenantWorkspaceUrl,
   getTenantMetadata,
+  isInfraDnsHostSlug,
+  isReservedOrInfraTenantSlug,
   listRegisteredTenants,
   runWithTenant,
 } from "@/lib/tenant";
@@ -186,6 +188,9 @@ export async function GET(req: NextRequest) {
             t.showOnHomepage !== false &&
             t.slug &&
             t.slug !== "default" &&
+            !isInfraDnsHostSlug(t.slug) &&
+            !isInfraDnsHostSlug(t.tenantId) &&
+            !isReservedOrInfraTenantSlug(t.slug) &&
             !isSyntheticPublicTenant(t)
         )
         .map((t) => {
