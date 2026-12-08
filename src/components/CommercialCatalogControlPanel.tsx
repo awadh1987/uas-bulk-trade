@@ -553,16 +553,16 @@ export function CommercialCatalogControlPanel({
         body: JSON.stringify(
           cleanupBatchTarget
             ? {
-                action: "CLEANUP_IMPORT_BATCH",
-                batchId: cleanupBatchTarget.id,
-                referencedPolicy,
-              }
+              action: "CLEANUP_IMPORT_BATCH",
+              batchId: cleanupBatchTarget.id,
+              referencedPolicy,
+            }
             : {
-                action: "BULK_CONTROL_ACTION",
-                bulkOp: "BULK_DELETE",
-                itemIds: ctrlBulk.selectedIds,
-                referencedPolicy,
-              }
+              action: "BULK_CONTROL_ACTION",
+              bulkOp: "BULK_DELETE",
+              itemIds: ctrlBulk.selectedIds,
+              referencedPolicy,
+            }
         ),
       });
       const data = (await res.json()) as { message?: string; error?: string };
@@ -689,11 +689,10 @@ export function CommercialCatalogControlPanel({
               <button
                 type="button"
                 onClick={() => setShowArchived((v) => !v)}
-                className={`px-3 py-1.5 rounded-xl border font-bold ${
-                  showArchived
-                    ? "border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
-                    : "border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
-                }`}
+                className={`px-3 py-1.5 rounded-xl border font-bold ${showArchived
+                  ? "border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                  : "border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                  }`}
               >
                 {showArchived ? "إخفاء المؤرشف" : `عرض المؤرشف (${archivedCount})`}
               </button>
@@ -1203,13 +1202,13 @@ export function CommercialCatalogControlPanel({
         items={
           cleanupBatchTarget
             ? Array.from({ length: cleanupBatchTarget.committedItems }).map((_, idx) => ({
-                id: `${cleanupBatchTarget.id}-${idx}`,
-                sku: cleanupBatchTarget.batchNumber,
-                nameAr: `صنف ضمن دفعة ${cleanupBatchTarget.batchNumber}`,
-              }))
+              id: `${cleanupBatchTarget.id}-${idx}`,
+              sku: cleanupBatchTarget.batchNumber,
+              nameAr: `صنف ضمن دفعة ${cleanupBatchTarget.batchNumber}`,
+            }))
             : visibleItems
-                .filter((i) => ctrlBulk.selectedSet.has(i.id))
-                .map((i) => ({ id: i.id, sku: i.sku, nameAr: i.nameAr }))
+              .filter((i) => ctrlBulk.selectedSet.has(i.id))
+              .map((i) => ({ id: i.id, sku: i.sku, nameAr: i.nameAr }))
         }
         batchLabel={cleanupBatchTarget ? cleanupBatchTarget.batchNumber : null}
         loading={bulkCtrlBusy}
