@@ -152,6 +152,7 @@ export function CommercialCatalogControlPanel({
   const [presets, setPresets] = useState<PresetDef[]>([]);
   const [warehouses, setWarehouses] = useState<Array<{ id: string; nameAr: string }>>([]);
   const [search, setSearch] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
   const [loading, setLoading] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
   const [selectedPreset, setSelectedPreset] = useState("FOOD_GROCERY");
@@ -166,7 +167,16 @@ export function CommercialCatalogControlPanel({
     committedItems: number;
   } | null>(null);
 
-  const ctrlBulk = useBulkSelection(useMemo(() => items.map((i) => i.id), [items]));
+  const archivedCount = useMemo(
+    () => items.filter((i) => i.status === "ARCHIVED").length,
+    [items]
+  );
+  const visibleItems = useMemo(
+    () => (showArchived ? items : items.filter((i) => i.status !== "ARCHIVED")),
+    [items, showArchived]
+  );
+
+  const ctrlBulk = useBulkSelection(useMemo(() => visibleItems.map((i) => i.id), [visibleItems]));
 
   // Inline Per-Cell Edit state
   const [editingCell, setEditingCell] = useState<{
@@ -569,7 +579,7 @@ export function CommercialCatalogControlPanel({
   };
 
   const handleBulkExportControlCsv = () => {
-    const selectedRows = items.filter((i) => ctrlBulk.selectedSet.has(i.id));
+    const selectedRows = visibleItems.filter((i) => ctrlBulk.selectedSet.has(i.id));
     if (selectedRows.length === 0) return;
     const headers = ["SKU", "اسم الصنف", "الفعلي", "المحجوز", "المتاح", "سعر الجملة", "سعر التجزئة", "الحالة"];
     const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
@@ -675,6 +685,19 @@ export function CommercialCatalogControlPanel({
             >
               تجهيز القالب
             </button>
+            {(archivedCount > 0 || showArchived) && (
+              <button
+                type="button"
+                onClick={() => setShowArchived((v) => !v)}
+                className={`px-3 py-1.5 rounded-xl border font-bold ${
+                  showArchived
+                    ? "border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                    : "border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                }`}
+              >
+                {showArchived ? "إخفاء المؤرشف" : `عرض المؤرشف (${archivedCount})`}
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -713,6 +736,19 @@ export function CommercialCatalogControlPanel({
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>قالب CSV</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void downloadFromApi(
+                    "/api/ops/inventory/import?action=template&format=csv&lang=ar",
+                    "uas-catalog-import-template-ar.csv"
+                  )
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 font-bold"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>قالب CSV (عربي)</span>
               </button>
             </div>
           </div>
@@ -939,7 +975,7 @@ export function CommercialCatalogControlPanel({
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-            {items.map((item, __idx0) => {
+            {visibleItems.map((item, __idx0) => {
               const renderEditableNum = (
                 field: "wholesalePrice" | "retailPrice" | "minOrderQty" | "minStockAlert",
                 currentVal: number
@@ -1093,7 +1129,7 @@ export function CommercialCatalogControlPanel({
                 </tr>
               );
             })}
-            {items.length === 0 && (
+            {visibleItems.length === 0 && (
               <tr>
                 <td colSpan={10} className="p-6 text-center text-slate-400">
                   لا توجد أصناف مطابقة بعد — استخدم استيراد Excel أو زر &quot;+ صنف تجاري شامل&quot;.
@@ -1171,7 +1207,7 @@ export function CommercialCatalogControlPanel({
                 sku: cleanupBatchTarget.batchNumber,
                 nameAr: `صنف ضمن دفعة ${cleanupBatchTarget.batchNumber}`,
               }))
-            : items
+            : visibleItems
                 .filter((i) => ctrlBulk.selectedSet.has(i.id))
                 .map((i) => ({ id: i.id, sku: i.sku, nameAr: i.nameAr }))
         }

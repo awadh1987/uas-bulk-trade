@@ -37,9 +37,11 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const action = (req.nextUrl.searchParams.get("action") || "").trim().toLowerCase();
     const formatRaw = (req.nextUrl.searchParams.get("format") || "xlsx").trim().toLowerCase();
     const format: "xlsx" | "csv" = formatRaw === "csv" ? "csv" : "xlsx";
+    const langRaw = (req.nextUrl.searchParams.get("lang") || "en").trim().toLowerCase();
+    const headerLang: "en" | "ar" = langRaw === "ar" ? "ar" : "en";
 
     if (action === "template") {
-      const tpl = generateCatalogImportTemplate(format);
+      const tpl = generateCatalogImportTemplate(format, headerLang);
       return new NextResponse(new Uint8Array(tpl.buffer), {
         status: 200,
         headers: {
@@ -265,16 +267,18 @@ async function handleImportPost(req: NextRequest) {
     }
 
     const idemKey = extractIdempotencyKey(req);
-    const committed = await prisma.$transaction((tx) =>
-      commitCatalogImportBatchTx(tx, {
-        tenantSlug,
-        fileName,
-        fileFormat: parsed.fileFormat,
-        validation,
-        commitValidOnly,
-        idempotencyKey: idemKey ? `${tenantSlug}:${idemKey}` : null,
-        actor,
-      })
+    const committed = await prisma.$transaction(
+      (tx) =>
+        commitCatalogImportBatchTx(tx, {
+          tenantSlug,
+          fileName,
+          fileFormat: parsed.fileFormat,
+          validation,
+          commitValidOnly,
+          idempotencyKey: idemKey ? `${tenantSlug}:${idemKey}` : null,
+          actor,
+        }),
+      { maxWait: 10000, timeout: 60000 }
     );
 
     return NextResponse.json(

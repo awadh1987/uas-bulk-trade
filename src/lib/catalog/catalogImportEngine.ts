@@ -79,7 +79,7 @@ const OPTIONAL_EXTRA_COLUMNS: Array<{ key: CatalogImportField; headerAr: string;
   { key: "productionDate", headerAr: "تاريخ الإنتاج", aliases: ["productiondate", "production_date", "mfgdate", "manufacturedat", "تاريخ الإنتاج", "تاريخ_الإنتاج", "تاريخ الانتاج", "الإنتاج", "prod_date"] },
   { key: "shipmentRef", headerAr: "مرجع الشحنة", aliases: ["shipmentref", "shipment_ref", "manifestref", "رقم الشحنة", "مرجع الشحنة"] },
   { key: "countryOfOrigin", headerAr: "بلد المنشأ", aliases: ["countryoforigin", "country_of_origin", "origin", "country", "madein", "made_in", "بلد المنشأ", "بلد_المنشأ", "المنشأ", "دولة المنشأ", "بلد الصنع"] },
-  { key: "sellPrice", headerAr: "سعر البيع", aliases: ["sellprice", "sell_price", "sellingprice", "selling_price", "saleprice", "sale_price", "unitprice", "unit_price", "price", "سعر البيع", "سعر_البيع", "السعر", "سعر الوحدة"] },
+  { key: "sellPrice", headerAr: "سعر البيع", aliases: ["sellprice", "sell_price", "sellingprice", "selling_price", "saleprice", "sale_price", "unitprice", "unit_price", "price", "سعر البيع", "سعر_البيع", "سعر بيع", "سعر_البيع_ريال_يمني", "سعر البيع ريال يمني", "السعر", "سعر الوحدة"] },
   { key: "dispatchCost", headerAr: "تكلفة التوصيل", aliases: ["dispatchcost", "dispatch_cost", "shippingcost", "shipping_cost", "deliverycost", "تكلفة التوصيل", "تكلفة_التوصيل", "تكلفة الشحن", "أجور النقل"] },
   { key: "taxRate", headerAr: "نسبة الضريبة %", aliases: ["taxrate", "tax_rate", "vat", "vatrate", "vat_rate", "الضريبة", "نسبة الضريبة", "نسبة_الضريبة", "ضريبة القيمة المضافة"] },
   { key: "imageUrl", headerAr: "رابط الصورة", aliases: ["imageurl", "image_url", "image", "photo", "thumbnail", "صورة الصنف", "رابط الصورة"] },
@@ -107,9 +107,9 @@ export const CATALOG_TEMPLATE_COLUMNS: CatalogTemplateColumn[] = [
   { key: "multiplierToBase", headerEn: "multiplierToBase", headerAr: "معامل التحويل للأساسي", aliases: ["multipliertobase", "factortobase", "multiplier", "conversion_factor", "pack_size", "معامل التحويل", "المعامل", "شد التعبئة", "عدد الحبات", "سعة العبوة"] },
   { key: "allowBulk", headerEn: "allowBulk", headerAr: "تفعيل الجملة", aliases: ["allowbulk", "allow_bulk", "جملة", "تفعيل الجملة", "بيع بالجملة"] },
   { key: "allowPartial", headerEn: "allowPartial", headerAr: "تفعيل التجزئة", aliases: ["allowpartial", "allow_partial", "تجزئة", "تفعيل التجزئة", "بيع بالتجزئة"] },
-  { key: "bulkUnitPrice", headerEn: "bulkUnitPrice", headerAr: "سعر الجملة", aliases: ["bulkunitprice", "bulk_price", "wholesaleprice", "wholesale_price", "wholesale_unit_price", "price_wholesale", "سعر الجملة", "سعر_الجملة", "سعر البيع جملة", "سعر_البيع_جملة", "سعر البيع بالجملة", "سعر_البيع_بالجملة", "سعر وحدة الجملة", "بيع جملة"] },
-  { key: "partialUnitPrice", headerEn: "partialUnitPrice", headerAr: "سعر التجزئة للوحدة الأساسية", aliases: ["partialunitprice", "partial_price", "retailprice", "retail_price", "retail_unit_price", "price_retail", "سعر التجزئة", "سعر_التجزئة", "سعر البيع تجزئة", "سعر_البيع_تجزئة", "سعر البيع بالتجزئة", "سعر_البيع_بالتجزئة", "سعر المفرد", "سعر القطعة", "بيع تجزئة"] },
-  { key: "purchasePrice", headerEn: "purchasePrice", headerAr: "سعر التكلفة الأساسي (داخلي)", aliases: ["purchaseprice", "purchase_price", "buy_price", "cost_price", "unit_cost", "cost", "التكلفة", "سعر التكلفة", "سعر_التكلفة", "سعر الشراء", "سعر_الشراء", "تكلفة الوحدة", "تكلفة الشراء", "شراء"] },
+  { key: "bulkUnitPrice", headerEn: "bulkUnitPrice", headerAr: "سعر الجملة", aliases: ["bulkunitprice", "bulk_price", "bulk_sell_price", "bulk_selling_price", "wholesale", "wholesaleprice", "wholesale_price", "wholesale_sell_price", "wholesale_selling_price", "wholesale_unit_price", "price_wholesale", "سعر الجملة", "سعر_الجملة", "سعر جملة", "سعر_البيع_جملة", "سعر البيع جملة", "سعر بيع جملة", "سعر بيع الجملة", "سعر_البيع_بالجملة", "سعر البيع بالجملة", "سعر بيع بالجملة", "سعر_البيع_جملة_ريال_يمني", "سعر البيع جملة ريال يمني", "سعر الجملة ريال يمني", "سعر الجملة للوحدة", "سعر الجملة للوحدة الكبرى", "سعر وحدة الجملة", "سعر الوحدة جملة", "سعر الكرتون", "بيع جملة"] },
+  { key: "partialUnitPrice", headerEn: "partialUnitPrice", headerAr: "سعر التجزئة للوحدة الأساسية", aliases: ["partialunitprice", "partial_price", "partial_sell_price", "partial_selling_price", "retail", "retailprice", "retail_price", "retail_sell_price", "retail_selling_price", "retail_unit_price", "price_retail", "consumer_price", "سعر التجزئة", "سعر_التجزئة", "سعر تجزئة", "سعر_البيع_تجزئة", "سعر البيع تجزئة", "سعر بيع تجزئة", "سعر بيع التجزئة", "سعر_البيع_بالتجزئة", "سعر البيع بالتجزئة", "سعر بيع بالتجزئة", "سعر_البيع_تجزئة_ريال_يمني", "سعر البيع تجزئة ريال يمني", "سعر التجزئة ريال يمني", "سعر التجزئة للوحدة", "سعر الوحدة تجزئة", "سعر المفرد", "سعر البيع مفرد", "سعر بيع مفرد", "سعر القطعة", "سعر الحبة", "سعر المستهلك", "بيع تجزئة"] },
+  { key: "purchasePrice", headerEn: "purchasePrice", headerAr: "سعر التكلفة الأساسي (داخلي)", aliases: ["purchaseprice", "purchase_price", "purchase_cost", "buying_price", "buy_price", "cost_price", "unit_cost", "supplier_price", "cost", "التكلفة", "سعر التكلفة", "سعر_التكلفة", "سعر تكلفة", "سعر التكلفة الأساسي", "سعر التكلفة ريال يمني", "سعر الشراء", "سعر_الشراء", "سعر شراء", "سعر_الشراء_ريال_يمني", "سعر الشراء ريال يمني", "تكلفة الوحدة", "تكلفة الشراء", "تكلفة الصنف", "سعر المورد", "شراء"] },
   { key: "minOrderQty", headerEn: "minOrderQty", headerAr: "الحد الأدنى للطلب", aliases: ["minorderqty", "min_qty", "الحد الأدنى", "الحد الأدنى للطلب"] },
   { key: "stepQty", headerEn: "stepQty", headerAr: "خطوة الطلب", aliases: ["stepqty", "step_qty", "الزيادة", "خطوة الطلب"] },
   { key: "minStockAlert", headerEn: "minStockAlert", headerAr: "حد إعادة الطلب", aliases: ["minstockalert", "reorderpoint", "reorder_level", "min_stock", "minimum_stock", "low_stock_threshold", "حد التنبيه", "الحد الأدنى للمخزون", "الحد_الأدنى_للمخزون", "حد المخزون الأدنى"] },
@@ -302,7 +302,7 @@ function parseNumericCell(v: unknown): number {
     .replace(/[\uFEFF\u200B-\u200F\u202A-\u202E\u2060-\u2069]/g, "")
     .replace(/\u066B/g, ".")
     .replace(/[\u066C،]/g, ",")
-    .replace(/(?:ريال|ر\.ي|ر\.س|yer|sar|usd|eur|[\s$€£%٪])+/gi, "")
+    .replace(/(?:بالريال\s*اليمني|ريال\s*يمني|بالريال\s*السعودي|ريال\s*سعودي|بالدولار(?:\s*الأمريكي|\s*الامريكي)?|دولار(?:\s*أمريكي|\s*امريكي)?|بالريال|ريال|يمني|سعودي|ر\.?\s*ي\.?|ر\.?\s*س\.?|yer|sar|usd|eur|gbp|aed|[\s$€£%٪])+/gi, "")
     .trim();
   if (!cleaned) return NaN;
 
@@ -339,7 +339,7 @@ function normalizeExpiryDateValue(v: unknown, endOfMonth = true): string | null 
   return rawStr.slice(0, 10);
 }
 
-function normalizeHeaderToken(header: string): string {
+function normalizeHeaderPhrase(header: string): string {
   return normalizeArabicDigits(String(header ?? ""))
     .replace(/[\uFEFF\u200B-\u200F\u202A-\u202E\u2060-\u2069]/g, "")
     .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
@@ -348,9 +348,52 @@ function normalizeHeaderToken(header: string): string {
     .replace(/ى/g, "ي")
     .replace(/ؤ/g, "و")
     .replace(/ئ/g, "ي")
-    .trim()
     .toLowerCase()
-    .replace(/[\s_\-/\\:()[\]{}.,،;؛"'`]+/g, "");
+    .replace(/[\s_\-/\\:()[\]{}.,،;؛"'`]+/g, " ")
+    .trim();
+}
+
+function normalizeHeaderToken(header: string): string {
+  return normalizeHeaderPhrase(header).replace(/\s+/g, "");
+}
+
+function stripHeaderCurrencyPhrase(header: string): string {
+  const phrase = normalizeHeaderPhrase(header);
+  return phrase
+    .replace(
+      /(?:^|\s)(?:بالريال\s+اليمني|ريال\s+يمني|بالريال\s+السعودي|ريال\s+سعودي|بالدولار\s+الامريكي|دولار\s+امريكي|بالدولار|دولار|بالريال|ريال|ر\s*ي|ر\s*س|عمله|in\s+yer|in\s+sar|in\s+usd|in\s+eur|yer|sar|usd|eur|gbp|aed|qar|kwd|omr|egp)(?=\s|$)/gi,
+      " "
+    )
+    .replace(/[$€£]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function stripHeaderCurrencyQualifiers(header: string): string {
+  return stripHeaderCurrencyPhrase(header).replace(/\s+/g, "");
+}
+
+function findColumnByNormalizedToken(
+  token: string,
+  usedFields?: Set<CatalogImportField>
+): CatalogImportField | undefined {
+  if (!token) return undefined;
+  const matched = CATALOG_TEMPLATE_COLUMNS.find(
+    (col) =>
+      (!usedFields || !usedFields.has(col.key)) &&
+      (normalizeHeaderToken(col.key) === token ||
+        normalizeHeaderToken(col.headerAr) === token ||
+        col.aliases.some((a) => normalizeHeaderToken(a) === token))
+  );
+  if (matched) return matched.key;
+  const optMatched = OPTIONAL_EXTRA_COLUMNS.find(
+    (col) =>
+      (!usedFields || !usedFields.has(col.key)) &&
+      (normalizeHeaderToken(col.key) === token ||
+        normalizeHeaderToken(col.headerAr) === token ||
+        col.aliases.some((a) => normalizeHeaderToken(a) === token))
+  );
+  return optMatched?.key;
 }
 
 export function buildColumnMapping(
@@ -358,76 +401,108 @@ export function buildColumnMapping(
   customMapping?: Record<string, string>
 ): Record<string, CatalogImportField> {
   const result: Record<string, CatalogImportField> = {};
+  const usedFields = new Set<CatalogImportField>();
   const validFields = new Set<string>([
     ...CATALOG_TEMPLATE_COLUMNS.map((c) => c.key),
     ...OPTIONAL_EXTRA_COLUMNS.map((c) => c.key),
   ]);
 
+  // Pass 1: explicit custom mapping and exact normalized-token matches
   for (const h of headers) {
     const customTarget = customMapping?.[h];
     if (customTarget && validFields.has(customTarget)) {
-      result[h] = customTarget as CatalogImportField;
+      const targetField = customTarget as CatalogImportField;
+      result[h] = targetField;
+      usedFields.add(targetField);
       continue;
     }
     const token = normalizeHeaderToken(h);
-    const matched = CATALOG_TEMPLATE_COLUMNS.find(
-      (col) =>
-        normalizeHeaderToken(col.key) === token ||
-        normalizeHeaderToken(col.headerAr) === token ||
-        col.aliases.some((a) => normalizeHeaderToken(a) === token)
-    );
+    const matched = findColumnByNormalizedToken(token);
     if (matched) {
-      result[h] = matched.key;
-      continue;
-    }
-    const optMatched = OPTIONAL_EXTRA_COLUMNS.find(
-      (col) =>
-        normalizeHeaderToken(col.key) === token ||
-        normalizeHeaderToken(col.headerAr) === token ||
-        col.aliases.some((a) => normalizeHeaderToken(a) === token)
-    );
-    if (optMatched) {
-      result[h] = optMatched.key;
+      result[h] = matched;
+      usedFields.add(matched);
     }
   }
+
+  // Pass 2: strip currency qualifiers (e.g. `_ريال_يمني`, `(YER)`, `USD`) and match unclaimed fields
+  for (const h of headers) {
+    if (result[h]) continue;
+    const strippedToken = stripHeaderCurrencyQualifiers(h);
+    const matched = findColumnByNormalizedToken(strippedToken, usedFields);
+    if (matched) {
+      result[h] = matched;
+      usedFields.add(matched);
+    }
+  }
+
+  // Pass 3: guarded semantic price fallback for remaining unmapped price/cost headers
+  for (const h of headers) {
+    if (result[h]) continue;
+    const phrase = stripHeaderCurrencyPhrase(h);
+    if (!phrase) continue;
+    const hasPriceWord = /(?:سعر|تكلفه|price|cost)/.test(phrase);
+    const hasExcludedQualifier = /(?:تفعيل|allow|خصم|discount|عرض|offer|توصيل|شحن|dispatch|shipping|delivery|ضريب|tax|vat)/.test(
+      phrase
+    );
+    if (!hasPriceWord || hasExcludedQualifier) continue;
+
+    if (/(?:جمله|wholesale|bulk)/.test(phrase) && !usedFields.has("bulkUnitPrice")) {
+      result[h] = "bulkUnitPrice";
+      usedFields.add("bulkUnitPrice");
+    } else if (/(?:تجزيه|تجزئة|مفرد|مستهلك|retail|partial)/.test(phrase) && !usedFields.has("partialUnitPrice")) {
+      result[h] = "partialUnitPrice";
+      usedFields.add("partialUnitPrice");
+    } else if (/(?:شراء|تكلفه|مورد|purchase|cost|buy)/.test(phrase) && !usedFields.has("purchasePrice")) {
+      result[h] = "purchasePrice";
+      usedFields.add("purchasePrice");
+    }
+  }
+
   return result;
 }
 
-export function generateCatalogImportTemplate(format: "xlsx" | "csv" = "xlsx"): {
+export function generateCatalogImportTemplate(
+  format: "xlsx" | "csv" = "xlsx",
+  headerLang: "en" | "ar" = "en"
+): {
   buffer: Buffer;
   contentType: string;
   fileName: string;
 } {
+  const useArabicHeaders = headerLang === "ar";
+  const headers = CATALOG_TEMPLATE_COLUMNS.map((c) => (useArabicHeaders ? c.headerAr : c.headerEn));
   const sheetRows = SAMPLE_TEMPLATE_ROWS.map((row) => {
     const out: Record<string, unknown> = {};
     for (const col of CATALOG_TEMPLATE_COLUMNS) {
-      out[col.headerEn] = row[col.key] ?? "";
+      const headerName = useArabicHeaders ? col.headerAr : col.headerEn;
+      out[headerName] = row[col.key] ?? "";
     }
     return out;
   });
 
   if (format === "csv") {
     const ws = XLSX.utils.json_to_sheet(sheetRows, {
-      header: CATALOG_TEMPLATE_COLUMNS.map((c) => c.headerEn),
+      header: headers,
     });
     const csvBody = XLSX.utils.sheet_to_csv(ws);
     const buffer = Buffer.from(`\uFEFF${csvBody}`, "utf8");
     return {
       buffer,
       contentType: "text/csv; charset=utf-8",
-      fileName: "uas-catalog-import-template.csv",
+      fileName: useArabicHeaders ? "uas-catalog-import-template-ar.csv" : "uas-catalog-import-template.csv",
     };
   }
 
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.json_to_sheet(sheetRows, {
-    header: CATALOG_TEMPLATE_COLUMNS.map((c) => c.headerEn),
+    header: headers,
   });
   XLSX.utils.book_append_sheet(wb, ws, "Catalog_Template");
 
   const guideRows = CATALOG_TEMPLATE_COLUMNS.map((c) => ({
     Column_Key: c.headerEn,
     Arabic_Label: c.headerAr,
+    Accepted_Aliases: c.aliases.slice(0, 6).join(" | "),
   }));
   const guideWs = XLSX.utils.json_to_sheet(guideRows);
   XLSX.utils.book_append_sheet(wb, guideWs, "Field_Guide_AR");
@@ -436,7 +511,7 @@ export function generateCatalogImportTemplate(format: "xlsx" | "csv" = "xlsx"): 
   return {
     buffer,
     contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    fileName: "uas-catalog-import-template.xlsx",
+    fileName: useArabicHeaders ? "uas-catalog-import-template-ar.xlsx" : "uas-catalog-import-template.xlsx",
   };
 }
 
@@ -455,6 +530,21 @@ function isBinaryExcelBuffer(buf: Buffer, fileName?: string): boolean {
     return true;
   }
   return false;
+}
+
+function decodeCsvBufferToText(buf: Buffer): string {
+  let decoded = "";
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    decoded = new TextDecoder("utf-16le").decode(buf);
+  } else if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    decoded = new TextDecoder("utf-16be").decode(buf);
+  } else {
+    decoded = buf.toString("utf8");
+    if (decoded.includes("\uFFFD")) {
+      decoded = new TextDecoder("windows-1256").decode(buf);
+    }
+  }
+  return decoded.replace(/^\uFEFF/, "");
 }
 
 export function parseCatalogImportInput(params: {
@@ -488,12 +578,12 @@ export function parseCatalogImportInput(params: {
       wb = XLSX.read(params.buffer, { type: "buffer" });
     } else {
       detectedFormat = "CSV";
-      const decodedCsv = params.buffer.toString("utf8").replace(/^\uFEFF/, "");
-      wb = XLSX.read(decodedCsv, { type: "string" });
+      const decodedCsv = decodeCsvBufferToText(params.buffer);
+      wb = XLSX.read(decodedCsv, { type: "string", raw: true });
     }
   } else {
     detectedFormat = "CSV";
-    wb = XLSX.read((params.csvText || "").replace(/^\uFEFF/, ""), { type: "string" });
+    wb = XLSX.read((params.csvText || "").replace(/^\uFEFF/, ""), { type: "string", raw: true });
   }
   const firstSheetName = wb.SheetNames[0];
   if (!firstSheetName) {
@@ -947,6 +1037,7 @@ export async function commitCatalogImportBatchTx(
       allowPartial: row.allowPartial,
       minStockAlert: row.minStockAlert,
       isActive: row.status !== "PAUSED" && row.status !== "ARCHIVED",
+      ...(row.status !== "PAUSED" && row.status !== "ARCHIVED" ? { archivedAt: null } : {}),
     };
 
     const item = await tx.inventoryItem.upsert({
@@ -1053,23 +1144,49 @@ export async function commitCatalogImportBatchTx(
       const existingBal = await tx.stockBalance.findUnique({
         where: { itemId_warehouseId: { itemId: item.id, warehouseId: wh.id } },
       });
-      if (!existingBal) {
-        await tx.stockBalance.create({
-          data: {
-            tenantSlug: params.tenantSlug,
-            itemId: item.id,
-            warehouseId: wh.id,
-            qtyOnHandBase: row.openingQtyBase,
-            onHandBaseQty: row.openingQtyBase,
-            reservedBaseQty: 0,
-            outboundStagedBaseQty: 0,
-            availableBaseQty: row.openingQtyBase,
-            avgUnitCostBase: row.purchasePrice,
-            whZone: row.whZone ?? null,
-            zoneLocation: row.zoneLocation ?? null,
-            zoneBin: row.zoneBin ?? null,
-          },
-        });
+      const existingMvCount = existingBal
+        ? await tx.stockMovement.count({ where: { itemId: item.id } })
+        : 0;
+      const isZeroPlaceholderBal = Boolean(
+        existingBal &&
+          existingMvCount === 0 &&
+          toDecimalNumber(existingBal.onHandBaseQty, 0) === 0 &&
+          toDecimalNumber(existingBal.qtyOnHandBase, 0) === 0 &&
+          toDecimalNumber(existingBal.reservedBaseQty, 0) === 0 &&
+          toDecimalNumber(existingBal.outboundStagedBaseQty, 0) === 0
+      );
+      if (!existingBal || isZeroPlaceholderBal) {
+        if (existingBal) {
+          await tx.stockBalance.update({
+            where: { id: existingBal.id },
+            data: {
+              qtyOnHandBase: row.openingQtyBase,
+              onHandBaseQty: row.openingQtyBase,
+              availableBaseQty: row.openingQtyBase,
+              avgUnitCostBase: row.purchasePrice,
+              whZone: row.whZone ?? null,
+              zoneLocation: row.zoneLocation ?? null,
+              zoneBin: row.zoneBin ?? null,
+            },
+          });
+        } else {
+          await tx.stockBalance.create({
+            data: {
+              tenantSlug: params.tenantSlug,
+              itemId: item.id,
+              warehouseId: wh.id,
+              qtyOnHandBase: row.openingQtyBase,
+              onHandBaseQty: row.openingQtyBase,
+              reservedBaseQty: 0,
+              outboundStagedBaseQty: 0,
+              availableBaseQty: row.openingQtyBase,
+              avgUnitCostBase: row.purchasePrice,
+              whZone: row.whZone ?? null,
+              zoneLocation: row.zoneLocation ?? null,
+              zoneBin: row.zoneBin ?? null,
+            },
+          });
+        }
         const batches = row.batchCodes && row.batchCodes.length > 0 ? row.batchCodes : [null];
         let remQty = row.openingQtyBase;
         for (let bIdx = 0; bIdx < batches.length; bIdx++) {

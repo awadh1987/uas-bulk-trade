@@ -29,7 +29,10 @@ import {
   GET as catalogGET,
 } from "../src/app/api/portal-admin/catalog/route";
 import { POST as adminRequestsPOST } from "../src/app/api/portal-admin/requests/route";
-import { POST as controlPOST } from "../src/app/api/ops/inventory/control/route";
+import {
+  GET as controlGET,
+  POST as controlPOST,
+} from "../src/app/api/ops/inventory/control/route";
 import { POST as importPOST } from "../src/app/api/ops/inventory/import/route";
 
 const TEST_TAG = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
@@ -537,5 +540,215 @@ describe("Trading-YE Unified Plan — Optional Project Delivery, Bulk Actions & 
     assert.equal(v1DryJson.previewValidRows[0].bulkUnitPrice, 15);
     assert.equal(v1DryJson.previewValidRows[0].partialUnitPrice, 15);
     assert.equal(v1DryJson.previewValidRows[0].purchasePrice, 10);
+  });
+
+  it("Phase 4: parses 90-row arabic_food_inventory-v3.csv, enforces genuine zero/negative price validation, and cleans up batches cleanly", async () => {
+    const v3Header =
+      "\uFEFFرمز_الصنف,الباركود,اسم_الصنف,التصنيف,وحدة_القياس,سعر_الشراء_ريال_يمني,سعر_البيع_تجزئة_ريال_يمني,سعر_البيع_جملة_ريال_يمني,الكمية_المتوفرة,الحد_الأدنى_للمخزون,تاريخ_الإنتاج,تاريخ_الانتهاء,الشركة_المنتجة,بلد_المنشأ";
+    const v3Rows: string[] = [
+      "FOOD-1001,6291001000001,أرز بسمتي أبيض 5 كجم,الحبوب والأرز,كيس,3800,4500,4150,120,20,2026-09-15,2028-09-14,شركة المحاصيل الذهبية,الهند",
+    ];
+    for (let i = 2; i <= 90; i++) {
+      const sku = `FOOD-${1000 + i}`;
+      const bc = `629100100${String(i).padStart(4, "0")}`;
+      const buy = 500 + i * 20;
+      const bulk = buy + 200;
+      const retail = bulk + 250;
+      v3Rows.push(
+        `${sku},${bc},صنف غذائي عربي رقم ${i},الحبوب والأرز,كيس,${buy},${retail},${bulk},50,10,2026-09-15,2028-09-14,شركة المحاصيل الذهبية,اليمن`
+      );
+    }
+    const csvV3 = [v3Header, ...v3Rows].join("\n");
+
+    // 1. Dry-Run 90-row arabic_food_inventory-v3.csv via multipart File upload
+    const formDryV3 = new FormData();
+    formDryV3.append(
+      "file",
+      new File([Buffer.from(csvV3, "utf8")], "arabic_food_inventory-v3.csv", { type: "text/csv" })
+    );
+    formDryV3.append("mode", "DRY_RUN");
+
+    const dryV3Res = await importPOST(
+      makeReq("/api/ops/inventory/import", "POST", { token: adminToken, formData: formDryV3 })
+    );
+    const dryV3Json = await dryV3Res.json();
+    assert.equal(dryV3Res.status, 200, `v3 DRY_RUN failed: ${JSON.stringify(dryV3Json)}`);
+    assert.equal(dryV3Json.totalRows, 90);
+    assert.equal(dryV3Json.validCount, 90);
+    assert.equal(dryV3Json.invalidCount, 0);
+    assert.equal(dryV3Json.previewValidRows[0].sku, "FOOD-1001");
+    assert.equal(dryV3Json.previewValidRows[0].bulkUnitPrice, 4150);
+    assert.equal(dryV3Json.previewValidRows[0].partialUnitPrice, 4500);
+    assert.equal(dryV3Json.previewValidRows[0].purchasePrice, 3800);
+    assert.equal(dryV3Json.previewValidRows[0].productionDate, "2026-09-15");
+    assert.equal(dryV3Json.previewValidRows[0].expiryDate, "2028-09-14");
+
+    // 2. Genuine zero / negative / empty prices MUST still fail validation
+    const invalidV3 = [
+      v3Header,
+      "FOOD-BAD-1,6299001000001,صنف بسعر جملة صفر,الحبوب,كيس,3000,3500,0,10,2,2026-09-15,2028-09-14,شركة,اليمن",
+      "FOOD-BAD-2,6299001000002,صنف بسعر تجزئة سالب,الحبوب,كيس,3000,-5,3200,10,2,2026-09-15,2028-09-14,شركة,اليمن",
+      "FOOD-BAD-3,6299001000003,صنف بدون أسعار بيع,الحبوب,كيس,3000,,,10,2,2026-09-15,2028-09-14,شركة,اليمن",
+    ].join("\n");
+    const invalidDryRes = await importPOST(
+      makeReq("/api/ops/inventory/import", "POST", {
+        token: adminToken,
+        body: { mode: "DRY_RUN", fileName: "arabic_food_inventory-v3-invalid.csv", csvText: invalidV3 },
+      })
+    );
+    const invalidDryJson = await invalidDryRes.json();
+    assert.equal(invalidDryRes.status, 200);
+    assert.equal(invalidDryJson.validCount, 0);
+    assert.equal(invalidDryJson.invalidCount, 3);
+    assert.ok(invalidDryJson.errors[0].codes.includes("INVALID_BULK_PRICE"));
+    assert.ok(invalidDryJson.errors[1].codes.includes("INVALID_PARTIAL_PRICE"));
+    assert.ok(invalidDryJson.errors[2].codes.includes("INVALID_BULK_PRICE"));
+    assert.ok(invalidDryJson.errors[2].codes.includes("INVALID_PARTIAL_PRICE"));
+
+    // 3. English currency-qualified & semicolon-delimited CSV
+    const semiEnCsv = [
+      "sku;nameAr;wholesale_price_yer;retail_price (YER);purchase_price_yer",
+      `EN-SEMI-${TEST_TAG.slice(-4)};شاي سيلاني فاخر;4200;4800;3600`,
+    ].join("\n");
+    const semiDryRes = await importPOST(
+      makeReq("/api/ops/inventory/import", "POST", {
+        token: adminToken,
+        body: { mode: "DRY_RUN", fileName: "english-semi-yer.csv", csvText: semiEnCsv },
+      })
+    );
+    const semiDryJson = await semiDryRes.json();
+    assert.equal(semiDryRes.status, 200);
+    assert.equal(semiDryJson.validCount, 1);
+    assert.equal(semiDryJson.invalidCount, 0);
+    assert.equal(semiDryJson.previewValidRows[0].bulkUnitPrice, 4200);
+    assert.equal(semiDryJson.previewValidRows[0].partialUnitPrice, 4800);
+    assert.equal(semiDryJson.previewValidRows[0].purchasePrice, 3600);
+
+    // 4. COMMIT all 90 rows of v3 (creates opening stock + IMP-OPEN-* JEs), link 1 item to a portal request,
+    //    then run CLEANUP_IMPORT_BATCH (حذف الدفعة) -> 89 permanently deleted, 1 archived
+    const formCommitV3 = new FormData();
+    formCommitV3.append(
+      "file",
+      new File([Buffer.from(csvV3, "utf8")], "arabic_food_inventory-v3.csv", { type: "text/csv" })
+    );
+    formCommitV3.append("mode", "COMMIT");
+    formCommitV3.append("commitValidOnly", "false");
+
+    const commitV3Res = await importPOST(
+      makeReq("/api/ops/inventory/import", "POST", {
+        token: adminToken,
+        headers: { "X-Idempotency-Key": `csv-v3-commit-${TEST_TAG}` },
+        formData: formCommitV3,
+      })
+    );
+    const commitV3Json = await commitV3Res.json();
+    assert.equal(commitV3Res.status, 201, `v3 COMMIT failed: ${JSON.stringify(commitV3Json)}`);
+    assert.equal(commitV3Json.committedCount, 90);
+    const v3BatchId = commitV3Json.batchId as string;
+
+    // Attach 1 ClientGoodsRequestLine to FOOD-1001 only (leaving FOOD-1002..FOOD-1090 untouched)
+    await runWithTenant(TEST_TENANT, async () => {
+      const food1001 = await prisma.inventoryItem.findUniqueOrThrow({ where: { sku: "FOOD-1001" } });
+      await prisma.clientGoodsRequest.create({
+        data: {
+          tenantSlug: TEST_SLUG,
+          requestNumber: `REQ-REF-${TEST_TAG.slice(-6)}`,
+          clientAccountId,
+          status: "PENDING_REVIEW",
+          pickupLocation: "المستودع الرئيسي",
+          totalEstimated: 4150,
+          totalConfirmed: 4150,
+          lines: {
+            create: [
+              {
+                lineOrder: 1,
+                itemId: food1001.id,
+                itemTitle: food1001.nameAr,
+                requestedQty: 1,
+                confirmedQty: 1,
+                unitCode: "BAG",
+                unitLabel: "كيس",
+                unitPrice: 4150,
+                lineTotal: 4150,
+              },
+            ],
+          },
+        },
+      });
+    });
+
+    const cleanupRes = await controlPOST(
+      makeReq("/api/ops/inventory/control", "POST", {
+        token: adminToken,
+        body: {
+          action: "CLEANUP_IMPORT_BATCH",
+          batchId: v3BatchId,
+          referencedPolicy: "ARCHIVE",
+        },
+      })
+    );
+    const cleanupJson = await cleanupRes.json();
+    assert.equal(cleanupRes.status, 200, `Batch cleanup failed: ${JSON.stringify(cleanupJson)}`);
+    assert.equal(cleanupJson.permanentlyDeletedCount, 89);
+    assert.equal(cleanupJson.archivedCount, 1);
+
+    // Control GET must no longer expose the cleaned-up batch in importBatches
+    const ctrlAfterClean = await controlGET(makeReq("/api/ops/inventory/control", "GET", { token: adminToken }));
+    assert.equal(ctrlAfterClean.status, 200);
+    const ctrlAfterJson = await ctrlAfterClean.json();
+    assert.equal(
+      (ctrlAfterJson.importBatches as Array<{ id: string }>).some((b) => b.id === v3BatchId),
+      false,
+      "Cleaned-up batch should be removed from active importBatches list"
+    );
+
+    // Portal Admin Catalog GET hides archived FOOD-1001 by default, but shows it when includeArchived=true
+    const catDefaultRes = await catalogGET(makeReq("/api/portal-admin/catalog", "GET", { token: adminToken }));
+    assert.equal(catDefaultRes.status, 200);
+    const catDefaultJson = await catDefaultRes.json();
+    assert.equal(
+      (catDefaultJson.items as Array<{ sku?: string | null }>).some((i) => i.sku === "FOOD-1001"),
+      false,
+      "Archived item should be hidden by default in Portal Admin Catalog"
+    );
+
+    const catIncArchRes = await catalogGET(
+      makeReq("/api/portal-admin/catalog?includeArchived=true", "GET", { token: adminToken })
+    );
+    assert.equal(catIncArchRes.status, 200);
+    const catIncArchJson = await catIncArchRes.json();
+    assert.equal(
+      (catIncArchJson.items as Array<{ sku?: string | null }>).some((i) => i.sku === "FOOD-1001"),
+      true,
+      "Archived item should still be returned when includeArchived=true"
+    );
+
+    // Re-importing FOOD-1001 with duplicatePolicy=UPDATE must reactivate it cleanly (archivedAt = null)
+    const reimportCsv = [
+      v3Header,
+      "FOOD-1001,6291001000001,أرز بسمتي أبيض 5 كجم,الحبوب والأرز,كيس,3900,4600,4250,75,20,2026-09-15,2028-09-14,شركة المحاصيل الذهبية,الهند",
+    ].join("\n");
+    const reimportRes = await importPOST(
+      makeReq("/api/ops/inventory/import", "POST", {
+        token: adminToken,
+        headers: { "X-Idempotency-Key": `csv-v3-reimport-${TEST_TAG}` },
+        body: {
+          mode: "COMMIT",
+          duplicatePolicy: "UPDATE",
+          fileName: "reimport-food-1001.csv",
+          csvText: reimportCsv,
+        },
+      })
+    );
+    assert.equal(reimportRes.status, 201);
+
+    await runWithTenant(TEST_TENANT, async () => {
+      const reactivated = await prisma.inventoryItem.findUniqueOrThrow({ where: { sku: "FOOD-1001" } });
+      assert.equal(reactivated.status, "ACTIVE");
+      assert.equal(reactivated.isActive, true);
+      assert.equal(reactivated.archivedAt, null);
+      assert.equal(Number(reactivated.wholesalePrice), 4250);
+      assert.equal(Number(reactivated.retailPrice), 4600);
+    });
   });
 });

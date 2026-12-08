@@ -237,7 +237,9 @@ export async function listPublishedClientCatalogBoard(): Promise<{
   };
 }
 
-export async function listStaffCatalogBoard(): Promise<{
+export async function listStaffCatalogBoard(options?: {
+  includeArchived?: boolean;
+}): Promise<{
   items: StaffCatalogBoardItemView[];
   stats: ClientCatalogBoardStats;
   inventorySuggestions: Array<{
@@ -253,7 +255,7 @@ export async function listStaffCatalogBoard(): Promise<{
   }>;
 }> {
   await syncPublishedCatalogStockTx(prisma).catch(() => null);
-  const [rows, invRows] = await Promise.all([
+  const [rows, invRows, archivedInvRows] = await Promise.all([
     prisma.portalCatalogBoardItem.findMany({
       orderBy: [{ displayOrder: "asc" }, { updatedAt: "desc" }],
       take: 1000,
@@ -275,9 +277,20 @@ export async function listStaffCatalogBoard(): Promise<{
       orderBy: { nameAr: "asc" },
       take: 1000,
     }),
+    options?.includeArchived
+      ? Promise.resolve([] as Array<{ id: string }>)
+      : prisma.inventoryItem.findMany({
+          where: { OR: [{ status: "ARCHIVED" }, { archivedAt: { not: null } }] },
+          select: { id: true },
+        }),
   ]);
 
-  const items: StaffCatalogBoardItemView[] = rows.map((row) => ({
+  const archivedInvSet = new Set(archivedInvRows.map((a) => a.id));
+  const visibleRows = options?.includeArchived
+    ? rows
+    : rows.filter((row) => !row.inventoryItemId || !archivedInvSet.has(row.inventoryItemId));
+
+  const items: StaffCatalogBoardItemView[] = visibleRows.map((row) => ({
     ...sanitizeClientCatalogBoardItem(row),
     isPublished: Boolean(row.isPublished),
     publishedByName: row.publishedByName ?? null,

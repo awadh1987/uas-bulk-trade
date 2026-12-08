@@ -12,6 +12,7 @@ import {
 } from "@/lib/sectorTerminology";
 import { countLinkedRecordsTx } from "@/lib/masterLifecycle";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
+import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
 import { round2Decimal, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
 
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -895,6 +896,101 @@ export interface BulkDeleteUnifiedCatalogResult {
   message: string;
 }
 
+async function permanentlyDeleteInventoryItemTx(tx: Prisma.TransactionClient, itemId: string): Promise<void> {
+  await tx.portalCatalogBoardItem.deleteMany({ where: { inventoryItemId: itemId } });
+  await tx.itemSpecialOffer.deleteMany({ where: { itemId } });
+  await tx.variantStockBalance.deleteMany({ where: { itemId } });
+  await tx.itemVariant.deleteMany({ where: { itemId } });
+  await tx.itemOptionGroup.deleteMany({ where: { itemId } });
+  await tx.itemUnitConversion.deleteMany({ where: { itemId } });
+  await tx.stockBalance.deleteMany({ where: { itemId } });
+  await tx.inventoryItem.delete({ where: { id: itemId } });
+}
+
+async function rollbackUntouchedCatalogImportItemTx(
+  tx: Prisma.TransactionClient,
+  item: { id: string; sku: string },
+  details: Record<string, number>
+): Promise<boolean> {
+  if (
+    (details.salesInvoiceLines || 0) > 0 ||
+    (details.vendorBillLines || 0) > 0 ||
+    (details.purchaseOrderLines || 0) > 0 ||
+    (details.portalRequestLines || 0) > 0
+  ) {
+    return false;
+  }
+
+  const [nonImportMoves, reservedOrStaged, lots, openingMvs] = await Promise.all([
+    tx.stockMovement.count({
+      where: {
+        itemId: item.id,
+        NOT: { movementType: "OPENING", referenceType: "CATALOG_IMPORT" },
+      },
+    }),
+    tx.stockBalance.count({
+      where: {
+        itemId: item.id,
+        OR: [{ reservedBaseQty: { not: 0 } }, { outboundStagedBaseQty: { not: 0 } }],
+      },
+    }),
+    tx.inventoryLot.findMany({
+      where: { itemId: item.id },
+      select: { lotNumber: true, initialQuantity: true, currentQuantity: true },
+    }),
+    tx.stockMovement.findMany({
+      where: { itemId: item.id, movementType: "OPENING", referenceType: "CATALOG_IMPORT" },
+      select: { id: true },
+    }),
+  ]);
+
+  if (nonImportMoves > 0 || reservedOrStaged > 0) return false;
+  if (
+    lots.some(
+      (l) =>
+        !l.lotNumber.startsWith("LOT-IMP-") ||
+        toDecimalNumber(l.currentQuantity, 0) !== toDecimalNumber(l.initialQuantity, 0)
+    )
+  ) {
+    return false;
+  }
+
+  const openingJes = await tx.journalEntry.findMany({
+    where: {
+      sourceType: "INVENTORY_MOVEMENT",
+      OR: [
+        ...(openingMvs.length > 0 ? [{ sourceId: { in: openingMvs.map((m) => m.id) } }] : []),
+        { reference: `IMP-OPEN-${item.sku}` },
+      ],
+    },
+    select: { id: true, date: true },
+  });
+
+  if (openingJes.length > 0) {
+    const jeIds = openingJes.map((j) => j.id);
+    const reversalCount = await tx.journalEntry.count({
+      where: { sourceType: "REVERSAL", sourceId: { in: jeIds } },
+    });
+    if (reversalCount > 0) return false;
+
+    for (const je of openingJes) {
+      try {
+        await assertCommercialPostingDateOpenTx(tx, je.date);
+      } catch {
+        return false;
+      }
+    }
+
+    await tx.journalEntryLine.deleteMany({ where: { journalEntryId: { in: jeIds } } });
+    await tx.journalEntry.deleteMany({ where: { id: { in: jeIds } } });
+  }
+
+  await tx.inventoryLot.deleteMany({ where: { itemId: item.id } });
+  await tx.stockMovement.deleteMany({ where: { itemId: item.id } });
+  await permanentlyDeleteInventoryItemTx(tx, item.id);
+  return true;
+}
+
 export async function bulkDeleteUnifiedCatalogItems(params: {
   itemIds?: string[];
   boardItemIds?: string[];
@@ -916,11 +1012,11 @@ export async function bulkDeleteUnifiedCatalogItems(params: {
 
   return prisma.$transaction(async (tx) => {
     // 1. Resolve importBatchId into InventoryItem IDs if provided
-    let importBatchRecord: { id: string; batchNumber: string; summaryJson: string } | null = null;
+    let importBatchRecord: { id: string; batchNumber: string; status: string; summaryJson: string } | null = null;
     if (params.importBatchId) {
       const batch = await tx.catalogImportBatch.findFirst({
         where: { id: params.importBatchId, tenantSlug },
-        select: { id: true, batchNumber: true, summaryJson: true },
+        select: { id: true, batchNumber: true, status: true, summaryJson: true },
       });
       if (batch) {
         importBatchRecord = batch;
@@ -980,14 +1076,9 @@ export async function bulkDeleteUnifiedCatalogItems(params: {
       for (const it of items) {
         const { count: linkedCount, details } = await countLinkedRecordsTx(tx, "InventoryItem", it.id);
         if (linkedCount === 0) {
-          await tx.portalCatalogBoardItem.deleteMany({ where: { inventoryItemId: it.id } });
-          await tx.itemSpecialOffer.deleteMany({ where: { itemId: it.id } });
-          await tx.variantStockBalance.deleteMany({ where: { itemId: it.id } });
-          await tx.itemVariant.deleteMany({ where: { itemId: it.id } });
-          await tx.itemOptionGroup.deleteMany({ where: { itemId: it.id } });
-          await tx.itemUnitConversion.deleteMany({ where: { itemId: it.id } });
-          await tx.stockBalance.deleteMany({ where: { itemId: it.id } });
-          await tx.inventoryItem.delete({ where: { id: it.id } });
+          await permanentlyDeleteInventoryItemTx(tx, it.id);
+          deletedCount += 1;
+        } else if (importBatchRecord && (await rollbackUntouchedCatalogImportItemTx(tx, it, details))) {
           deletedCount += 1;
         } else {
           if (referencedPolicy === "SKIP") {
@@ -1075,6 +1166,7 @@ export async function bulkDeleteUnifiedCatalogItems(params: {
       await tx.catalogImportBatch.update({
         where: { id: importBatchRecord.id },
         data: {
+          ...(skippedCount === 0 ? { status: "CLEANED_UP" } : {}),
           summaryJson: JSON.stringify({
             ...currentSummary,
             cleanedUpAt: now.toISOString(),
@@ -1114,5 +1206,5 @@ export async function bulkDeleteUnifiedCatalogItems(params: {
       referencedItems,
       message,
     };
-  });
+  }, { maxWait: 10000, timeout: 60000 });
 }

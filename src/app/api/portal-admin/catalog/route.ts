@@ -38,7 +38,8 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 
     const scope = resolveRequestTenantScope(req);
     await ensureCommercialTenantDefaults(undefined, { tenantSlug: scope.tenantSlug, reconcileCatalog: true });
-    const data = await listStaffCatalogBoard();
+    const includeArchived = req.nextUrl.searchParams.get("includeArchived") === "true";
+    const data = await listStaffCatalogBoard({ includeArchived });
 
     return NextResponse.json({
       success: true,

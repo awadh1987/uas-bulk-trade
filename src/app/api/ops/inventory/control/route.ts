@@ -245,8 +245,8 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       prisma.catalogImportBatch.findMany({
         where: { tenantSlug, mode: "COMMIT", status: { in: ["COMMITTED", "PARTIAL_ERRORS"] } },
         orderBy: { createdAt: "desc" },
-        take: 10,
-        select: { id: true, batchNumber: true, fileName: true, committedItems: true, createdAt: true },
+        take: 25,
+        select: { id: true, batchNumber: true, fileName: true, committedItems: true, summaryJson: true, createdAt: true },
       }),
     ]);
 
@@ -266,6 +266,25 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       )
       : items;
 
+    const activeImportBatches = importBatches
+      .filter((b) => {
+        try {
+          const parsed = JSON.parse(b.summaryJson || "{}") as { cleanedUpAt?: string; cleanupSkippedCount?: number };
+          if (parsed.cleanedUpAt && Number(parsed.cleanupSkippedCount ?? 0) === 0) return false;
+        } catch {
+          // keep batch if summary JSON cannot be parsed
+        }
+        return true;
+      })
+      .slice(0, 10)
+      .map((b) => ({
+        id: b.id,
+        batchNumber: b.batchNumber,
+        fileName: b.fileName,
+        committedItems: b.committedItems,
+        createdAt: b.createdAt,
+      }));
+
     return NextResponse.json({
       success: true,
       tenantSlug,
@@ -277,7 +296,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       units,
       categories,
       warehouses,
-      importBatches,
+      importBatches: activeImportBatches,
     });
   } catch (err) {
     console.error("GET /api/ops/inventory/control error:", err);
@@ -386,6 +405,7 @@ async function handlePatch(req: NextRequest) {
           data: {
             status: nextStatus,
             isActive: nextStatus !== "PAUSED" && nextStatus !== "ARCHIVED",
+            archivedAt: nextStatus === "ARCHIVED" ? new Date() : null,
           },
         });
       } else if (field === "offerToggle") {
@@ -1127,6 +1147,7 @@ async function handlePost(req: NextRequest) {
           minStockAlert: Math.max(0, round4Decimal(Number(body.minStockAlert || 0))),
           maxStockLevel: Math.max(0, round4Decimal(Number(body.maxStockLevel || 0))),
           isActive: rawStatus !== "PAUSED" && rawStatus !== "ARCHIVED",
+          archivedAt: rawStatus === "ARCHIVED" ? new Date() : null,
         };
 
         const item = body.id
@@ -1314,6 +1335,7 @@ async function handlePost(req: NextRequest) {
             data: {
               status: nextStatus,
               isActive: nextStatus !== "PAUSED" && nextStatus !== "ARCHIVED",
+              archivedAt: nextStatus === "ARCHIVED" ? new Date() : null,
             },
           });
           await appendAuditLogTx(tx, {
