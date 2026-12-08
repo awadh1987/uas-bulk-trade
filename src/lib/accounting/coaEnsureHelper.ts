@@ -10,10 +10,24 @@ export async function ensureStandardCoaAccountTx(
   code: string
 ): Promise<Account> {
   const cleanCode = String(code || "").trim();
-  const existing = await tx.account.findUnique({ where: { code: cleanCode } });
-  if (existing) return existing;
-
   const node = STANDARD_COA_NODES.find((n) => n.code === cleanCode);
+  const existing = await tx.account.findUnique({ where: { code: cleanCode } });
+  if (existing) {
+    if (existing.parentId === null && node?.parentCode) {
+      const parent = await ensureStandardCoaAccountTx(tx, node.parentCode);
+      return tx.account.update({
+        where: { id: existing.id },
+        data: {
+          parentId: parent.id,
+          parentAccountId: parent.id,
+          parentCode: existing.parentCode ?? node.parentCode,
+          generation: existing.level || node.level,
+        },
+      });
+    }
+    return existing;
+  }
+
   if (!node) {
     throw new Error(`STANDARD_COA_CODE_NOT_FOUND: ${cleanCode}`);
   }
@@ -33,8 +47,12 @@ export async function ensureStandardCoaAccountTx(
       nameEn: node.nameEn,
       type: node.type,
       level: node.level,
+      generation: node.level,
       isPosting: node.isPosting,
+      isPostable: node.isPosting,
+      parentCode: node.parentCode,
       parentId,
+      parentAccountId: parentId,
       isActive: true,
     },
   });

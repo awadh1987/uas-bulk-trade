@@ -175,15 +175,50 @@ export async function countLinkedRecordsTx(
     }
 
     case "InventoryItem": {
-      const [movements, balancesWithStock, conversions] = await Promise.all([
+      const boardRows = await tx.portalCatalogBoardItem
+        .findMany({ where: { inventoryItemId: id }, select: { id: true } })
+        .catch(() => []);
+      const boardIds = boardRows.map((b) => b.id);
+      const [
+        movements,
+        balancesWithStock,
+        salesInvoiceLines,
+        vendorBillLines,
+        purchaseOrderLines,
+        inventoryLots,
+        portalRequestLines,
+      ] = await Promise.all([
         tx.stockMovement.count({ where: { itemId: id } }),
-        tx.stockBalance.count({ where: { itemId: id, qtyOnHandBase: { not: 0 } } }),
-        tx.itemUnitConversion.count({ where: { itemId: id } }),
+        tx.stockBalance.count({
+          where: {
+            itemId: id,
+            OR: [
+              { qtyOnHandBase: { not: 0 } },
+              { onHandBaseQty: { not: 0 } },
+              { reservedBaseQty: { not: 0 } },
+              { outboundStagedBaseQty: { not: 0 } },
+            ],
+          },
+        }),
+        tx.salesInvoiceItem.count({ where: { itemId: id } }),
+        tx.vendorBillItem.count({ where: { itemId: id } }),
+        tx.purchaseOrderItem.count({ where: { itemId: id } }),
+        tx.inventoryLot.count({ where: { itemId: id } }),
+        tx.clientGoodsRequestLine.count({
+          where:
+            boardIds.length > 0
+              ? { OR: [{ itemId: id }, { catalogBoardItemId: { in: boardIds } }] }
+              : { itemId: id },
+        }),
       ]);
 
       details.stockMovements = movements;
       details.stockBalances = balancesWithStock;
-      details.conversions = conversions;
+      details.salesInvoiceLines = salesInvoiceLines;
+      details.vendorBillLines = vendorBillLines;
+      details.purchaseOrderLines = purchaseOrderLines;
+      details.inventoryLots = inventoryLots;
+      details.portalRequestLines = portalRequestLines;
       break;
     }
 
@@ -286,7 +321,7 @@ export async function safeDeleteOrArchiveMasterRecord(
           if (glId) {
             const linesOnGl = await tx.journalEntryLine.count({ where: { accountId: glId } });
             if (linesOnGl === 0) {
-              await tx.account.deleteMany({ where: { id: glId } }).catch(() => {});
+              await tx.account.deleteMany({ where: { id: glId } }).catch(() => { });
             }
           }
           break;
@@ -302,7 +337,7 @@ export async function safeDeleteOrArchiveMasterRecord(
           if (glId) {
             const linesOnGl = await tx.journalEntryLine.count({ where: { accountId: glId } });
             if (linesOnGl === 0) {
-              await tx.account.deleteMany({ where: { id: glId } }).catch(() => {});
+              await tx.account.deleteMany({ where: { id: glId } }).catch(() => { });
             }
           }
           break;
@@ -318,7 +353,7 @@ export async function safeDeleteOrArchiveMasterRecord(
           if (glId) {
             const linesOnGl = await tx.journalEntryLine.count({ where: { accountId: glId } });
             if (linesOnGl === 0) {
-              await tx.account.deleteMany({ where: { id: glId } }).catch(() => {});
+              await tx.account.deleteMany({ where: { id: glId } }).catch(() => { });
             }
           }
           break;
@@ -332,7 +367,7 @@ export async function safeDeleteOrArchiveMasterRecord(
           if (p.glAccountId) {
             const linesOnGl = await tx.journalEntryLine.count({ where: { accountId: p.glAccountId } });
             if (linesOnGl === 0) {
-              await tx.account.deleteMany({ where: { id: p.glAccountId } }).catch(() => {});
+              await tx.account.deleteMany({ where: { id: p.glAccountId } }).catch(() => { });
             }
           }
           break;
@@ -349,7 +384,7 @@ export async function safeDeleteOrArchiveMasterRecord(
           if (wh.glAccountId) {
             const linesOnGl = await tx.journalEntryLine.count({ where: { accountId: wh.glAccountId } });
             if (linesOnGl === 0) {
-              await tx.account.deleteMany({ where: { id: wh.glAccountId } }).catch(() => {});
+              await tx.account.deleteMany({ where: { id: wh.glAccountId } }).catch(() => { });
             }
           }
           break;
@@ -359,7 +394,12 @@ export async function safeDeleteOrArchiveMasterRecord(
           const item = await tx.inventoryItem.findUnique({ where: { id } });
           if (!item) return notFoundResult(entityType, id);
 
-          // Clean unit conversions and 0-qty balances
+          // Delete synchronized catalog board cards, owned variant/offer/conversion config, and 0-qty balances
+          await tx.portalCatalogBoardItem.deleteMany({ where: { inventoryItemId: id } });
+          await tx.itemSpecialOffer.deleteMany({ where: { itemId: id } });
+          await tx.variantStockBalance.deleteMany({ where: { itemId: id } });
+          await tx.itemVariant.deleteMany({ where: { itemId: id } });
+          await tx.itemOptionGroup.deleteMany({ where: { itemId: id } });
           await tx.itemUnitConversion.deleteMany({ where: { itemId: id } });
           await tx.stockBalance.deleteMany({ where: { itemId: id } });
           await tx.inventoryItem.delete({ where: { id } });
@@ -394,7 +434,7 @@ export async function safeDeleteOrArchiveMasterRecord(
           if (trs.accountId) {
             const linesOnGl = await tx.journalEntryLine.count({ where: { accountId: trs.accountId } });
             if (linesOnGl === 0) {
-              await tx.account.deleteMany({ where: { id: trs.accountId } }).catch(() => {});
+              await tx.account.deleteMany({ where: { id: trs.accountId } }).catch(() => { });
             }
           }
           break;
@@ -503,7 +543,11 @@ export async function safeDeleteOrArchiveMasterRecord(
         case "InventoryItem": {
           await tx.inventoryItem.update({
             where: { id },
-            data: { isActive: false, archivedAt: now },
+            data: { isActive: false, status: "ARCHIVED", archivedAt: now },
+          });
+          await tx.portalCatalogBoardItem.updateMany({
+            where: { inventoryItemId: id },
+            data: { isPublished: false, publishedAt: null, availabilityStatus: "UNAVAILABLE" },
           });
           break;
         }
@@ -657,7 +701,11 @@ export async function archiveMasterRecord(
       case "InventoryItem": {
         await tx.inventoryItem.update({
           where: { id },
-          data: { isActive: false, archivedAt: now },
+          data: { isActive: false, status: "ARCHIVED", archivedAt: now },
+        });
+        await tx.portalCatalogBoardItem.updateMany({
+          where: { inventoryItemId: id },
+          data: { isPublished: false, publishedAt: null, availabilityStatus: "UNAVAILABLE" },
         });
         break;
       }
@@ -809,7 +857,7 @@ export async function restoreMasterRecord(
       case "InventoryItem": {
         await tx.inventoryItem.update({
           where: { id },
-          data: { isActive: true, archivedAt: null },
+          data: { isActive: true, status: "ACTIVE", archivedAt: null },
         });
         break;
       }

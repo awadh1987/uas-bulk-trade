@@ -26,6 +26,7 @@ import {
 } from "@/lib/apiHelpers";
 import { withIdempotency } from "@/lib/idempotencyGuard";
 import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
+import { ensureDefaultCommercialProjectTx } from "@/lib/ops/core2OpsService";
 
 export const dynamic = "force-dynamic";
 
@@ -119,7 +120,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       const actor = auth.actor;
 
       const vendorId = String(body.vendorId || "").trim();
-      const projectId = String(body.projectId || "").trim();
+      const rawProjectId = String(body.projectId || "").trim();
       const subProjectId = body.subProjectId ? String(body.subProjectId).trim() : null;
       const purchaseOrderId = body.purchaseOrderId ? String(body.purchaseOrderId).trim() : null;
       const acquisitionCycleId = body.acquisitionCycleId ? String(body.acquisitionCycleId).trim() : null;
@@ -153,9 +154,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           : undefined;
       const notes = body.notes ? String(body.notes).trim() : undefined;
 
-      if (!vendorId || !projectId || totalAmount <= 0) {
-        return jsonError("يرجى تحديد المورد والمشروع وإدخال مبلغ الفاتورة", 400);
+      if (!vendorId || totalAmount <= 0) {
+        return jsonError("يرجى تحديد المورد وإدخال مبلغ الفاتورة", 400);
       }
+
+      const projectId =
+        rawProjectId || (await ensureDefaultCommercialProjectTx(prisma)).id;
 
       const overrideThreeWayMatch =
         Boolean(body.overrideThreeWayMatch) &&

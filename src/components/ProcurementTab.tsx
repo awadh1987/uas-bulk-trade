@@ -242,6 +242,19 @@ export function ProcurementTab({
   const [poUnitPrice, setPoUnitPrice] = useState("");
   const [poCurrency, setPoCurrency] = useState("YER");
   const [poNotes, setPoNotes] = useState("");
+  const [poItemId, setPoItemId] = useState("");
+  const [poCatalogQuery, setPoCatalogQuery] = useState("");
+  const [catalogItems, setCatalogItems] = useState<
+    Array<{
+      id: string;
+      sku: string;
+      barcode?: string | null;
+      nameAr: string;
+      purchasePrice?: number | string;
+      wholesalePrice?: number | string;
+      baseUnit?: { nameAr?: string } | null;
+    }>
+  >([]);
 
   // Inline GRN Manifest / Location / Qty Variance Form state
   const [activeGrnPoId, setActiveGrnPoId] = useState<string | null>(null);
@@ -260,6 +273,8 @@ export function ProcurementTab({
   const [billProjectId, setBillProjectId] = useState(projects[0]?.id || "");
   const [billSubProjectId, setBillSubProjectId] = useState("");
   const [billPoId, setBillPoId] = useState("");
+  const [billItemId, setBillItemId] = useState("");
+  const [billItemQty, setBillItemQty] = useState("1");
   const [billAmount, setBillAmount] = useState("");
   const [billIsInventory, setBillIsInventory] = useState(true);
   const [billDebitCode, setBillDebitCode] = useState("113201");
@@ -332,8 +347,16 @@ export function ProcurementTab({
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const bundle = await fetchProcurementBundle();
+      const [bundle, catRes] = await Promise.all([
+        fetchProcurementBundle(),
+        fetch("/api/inventory/items?sectorType=COMMERCIAL", { cache: "no-store" })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null),
+      ]);
       applyProcurementBundle(bundle);
+      if (catRes && Array.isArray((catRes as { items?: unknown[] }).items)) {
+        setCatalogItems((catRes as { items: typeof catalogItems }).items);
+      }
     } catch {
       onToast("تعذر تحميل بيانات المشتريات والموردين");
     } finally {
@@ -484,8 +507,8 @@ export function ProcurementTab({
 
   async function handleCreatePo(e: React.FormEvent) {
     e.preventDefault();
-    if (!poVendorId || !poProjectId || !poDesc.trim()) {
-      onToast("يرجى تعبئة بيانات المورد والمشروع والبيان");
+    if (!poVendorId || !poDesc.trim()) {
+      onToast("يرجى تعبئة بيانات المورد والبيان");
       return;
     }
     const isEdit = Boolean(editingPoId);
@@ -516,7 +539,7 @@ export function ProcurementTab({
       body: JSON.stringify({
         ...(isEdit ? { id: editingPoId } : {}),
         vendorId: poVendorId,
-        projectId: poProjectId,
+        projectId: poProjectId || undefined,
         subProjectId: poSubProjectId || (isEdit ? null : undefined),
         date: poDate,
         currency: poCurrency,
@@ -524,6 +547,7 @@ export function ProcurementTab({
         actor: actorPayload,
         items: [
           {
+            ...(poItemId ? { itemId: poItemId } : {}),
             description: poDesc.trim(),
             unit: poUnit.trim() || "وحدة",
             quantity: Number(poQty) || 1,
@@ -538,6 +562,8 @@ export function ProcurementTab({
       return;
     }
     setEditingPoId(null);
+    setPoItemId("");
+    setPoCatalogQuery("");
     setPoDesc("");
     setPoNotes("");
     setDrawerKind(null);
@@ -556,19 +582,19 @@ export function ProcurementTab({
         receivedTotal: po.grandTotal,
         ...(isCustomOpen
           ? {
-              receivedTotalQty: grnReceivedTotalQty.trim() ? Number(grnReceivedTotalQty) : undefined,
-              deliveryNoteRef: grnDeliveryNoteRef.trim() || undefined,
-              shipmentRef: grnShipmentRef.trim() || undefined,
-              palletCount: grnPalletCount.trim() ? Number(grnPalletCount) : undefined,
-              cartonCount: grnCartonCount.trim() ? Number(grnCartonCount) : undefined,
-              whZone: grnWhZone.trim() || undefined,
-              zoneLocation: grnZoneLocation.trim() || undefined,
-              zoneBin: grnZoneBin.trim() || undefined,
-              warehouseNotes: grnWarehouseNotes.trim() || undefined,
-            }
+            receivedTotalQty: grnReceivedTotalQty.trim() ? Number(grnReceivedTotalQty) : undefined,
+            deliveryNoteRef: grnDeliveryNoteRef.trim() || undefined,
+            shipmentRef: grnShipmentRef.trim() || undefined,
+            palletCount: grnPalletCount.trim() ? Number(grnPalletCount) : undefined,
+            cartonCount: grnCartonCount.trim() ? Number(grnCartonCount) : undefined,
+            whZone: grnWhZone.trim() || undefined,
+            zoneLocation: grnZoneLocation.trim() || undefined,
+            zoneBin: grnZoneBin.trim() || undefined,
+            warehouseNotes: grnWarehouseNotes.trim() || undefined,
+          }
           : {
-              warehouseNotes: `استلام مخزني مطابق لأمر الشراء ${po.poNumber}`,
-            }),
+            warehouseNotes: `استلام مخزني مطابق لأمر الشراء ${po.poNumber}`,
+          }),
       }),
     });
     if (!res.ok) {
@@ -592,8 +618,8 @@ export function ProcurementTab({
   async function handleCreateBill(e: React.FormEvent) {
     e.preventDefault();
     const numericAmt = Number(billAmount) || 0;
-    if (!billVendorId || !billProjectId || numericAmt <= 0) {
-      onToast("يرجى تحديد المورد والمشروع ومبلغ الفاتورة");
+    if (!billVendorId || numericAmt <= 0) {
+      onToast("يرجى تحديد المورد ومبلغ الفاتورة");
       return;
     }
     const isEdit = Boolean(editingBillId);
@@ -620,29 +646,42 @@ export function ProcurementTab({
       body: JSON.stringify(
         isEdit
           ? {
-              id: editingBillId,
-              projectId: billProjectId,
-              subProjectId: billSubProjectId || null,
-              date: billDate,
-              totalAmount: numericAmt,
-              notes: billNotes.trim() || null,
-              actor: actorPayload,
-            }
+            id: editingBillId,
+            projectId: billProjectId,
+            subProjectId: billSubProjectId || null,
+            date: billDate,
+            totalAmount: numericAmt,
+            notes: billNotes.trim() || null,
+            actor: actorPayload,
+          }
           : {
-              vendorId: billVendorId,
-              projectId: billProjectId,
-              subProjectId: billSubProjectId || undefined,
-              purchaseOrderId: billPoId || undefined,
-              date: billDate,
-              totalAmount: numericAmt,
-              isInventory: billIsInventory,
-              debitAccountCode: billDebitCode || undefined,
-              debitAccountId: billDebitAccountId || undefined,
-              customAccount: billCustomAccount || undefined,
-              notes: billNotes.trim() || undefined,
-              costCenterId: billCostCenterId || undefined,
-              actor: actorPayload,
-            }
+            vendorId: billVendorId,
+            projectId: billProjectId || undefined,
+            subProjectId: billSubProjectId || undefined,
+            purchaseOrderId: billPoId || undefined,
+            date: billDate,
+            totalAmount: numericAmt,
+            isInventory: billIsInventory,
+            ...(billItemId
+              ? {
+                items: [
+                  {
+                    itemId: billItemId,
+                    description:
+                      catalogItems.find((c) => c.id === billItemId)?.nameAr || "بضاعة مخزنية",
+                    quantity: Math.max(1, Number(billItemQty) || 1),
+                    unitPrice: numericAmt / Math.max(1, Number(billItemQty) || 1),
+                  },
+                ],
+              }
+              : {}),
+            debitAccountCode: billDebitCode || undefined,
+            debitAccountId: billDebitAccountId || undefined,
+            customAccount: billCustomAccount || undefined,
+            notes: billNotes.trim() || undefined,
+            costCenterId: billCostCenterId || undefined,
+            actor: actorPayload,
+          }
       ),
     });
     const data = (await res.json()) as { error?: string };
@@ -723,29 +762,29 @@ export function ProcurementTab({
       body: JSON.stringify(
         isEdit
           ? {
-              id: editingPaymentId,
-              treasuryId: payTreasuryId,
-              date: payDate,
-              amount: amt,
-              projectId: payProjectId || null,
-              subProjectId: paySubProjectId || null,
-              referenceNumber: payRef.trim() || null,
-              notes: payNotes.trim() || null,
-              actor: actorPayload,
-            }
+            id: editingPaymentId,
+            treasuryId: payTreasuryId,
+            date: payDate,
+            amount: amt,
+            projectId: payProjectId || null,
+            subProjectId: paySubProjectId || null,
+            referenceNumber: payRef.trim() || null,
+            notes: payNotes.trim() || null,
+            actor: actorPayload,
+          }
           : {
-              vendorId: payVendorId,
-              billId: payBillId || undefined,
-              projectId: payProjectId || undefined,
-              subProjectId: paySubProjectId || undefined,
-              treasuryId: payTreasuryId,
-              date: payDate,
-              amount: amt,
-              referenceNumber: payRef.trim() || undefined,
-              notes: payNotes.trim() || undefined,
-              costCenterId: payCostCenterId || undefined,
-              actor: actorPayload,
-            }
+            vendorId: payVendorId,
+            billId: payBillId || undefined,
+            projectId: payProjectId || undefined,
+            subProjectId: paySubProjectId || undefined,
+            treasuryId: payTreasuryId,
+            date: payDate,
+            amount: amt,
+            referenceNumber: payRef.trim() || undefined,
+            notes: payNotes.trim() || undefined,
+            costCenterId: payCostCenterId || undefined,
+            actor: actorPayload,
+          }
       ),
     });
     const data = (await res.json()) as { error?: string; payment?: { id?: string } };
@@ -913,9 +952,8 @@ export function ProcurementTab({
                 <button
                   key={id}
                   onClick={() => setSubTab(id)}
-                  className={`px-3 py-2 rounded-xl font-bold flex items-center gap-1.5 ${
-                    subTab === id ? "accent-bg" : "border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-                  }`}
+                  className={`px-3 py-2 rounded-xl font-bold flex items-center gap-1.5 ${subTab === id ? "accent-bg" : "border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
                   <span>{label}</span>
@@ -1009,10 +1047,10 @@ export function ProcurementTab({
                   {subTab === "pos"
                     ? "أمر شراء جديد"
                     : subTab === "bills"
-                    ? "فاتورة مورد"
-                    : subTab === "payments"
-                    ? "سند صرف جديد"
-                    : "مورد جديد"}
+                      ? "فاتورة مورد"
+                      : subTab === "payments"
+                        ? "سند صرف جديد"
+                        : "مورد جديد"}
                 </span>
               </button>
             )}
@@ -1070,22 +1108,20 @@ export function ProcurementTab({
                         {po.threeWayMatch.hasGrn ? (
                           <>
                             <span
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold ${
-                                po.threeWayMatch.matched
-                                  ? "bg-emerald-50 text-emerald-700"
-                                  : "bg-amber-50 text-amber-800"
-                              }`}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold ${po.threeWayMatch.matched
+                                ? "bg-emerald-50 text-emerald-700"
+                                : "bg-amber-50 text-amber-800"
+                                }`}
                             >
                               <CheckCircle2 className="w-3.5 h-3.5" />
                               <span>
                                 تم الاستلام ({po.goodsReceipts.map((g) => g.grnNumber).join(", ")})
                                 {po.threeWayMatch.qtyVariance !== undefined &&
-                                Math.abs(po.threeWayMatch.qtyVariance) > 0.0001
-                                  ? ` • فرق الكمية: ${
-                                      po.threeWayMatch.qtyVariance > 0
-                                        ? `+${po.threeWayMatch.qtyVariance}`
-                                        : po.threeWayMatch.qtyVariance
-                                    }`
+                                  Math.abs(po.threeWayMatch.qtyVariance) > 0.0001
+                                  ? ` • فرق الكمية: ${po.threeWayMatch.qtyVariance > 0
+                                    ? `+${po.threeWayMatch.qtyVariance}`
+                                    : po.threeWayMatch.qtyVariance
+                                  }`
                                   : " • مطابق ثلاثياً"}
                               </span>
                             </span>
@@ -1325,13 +1361,12 @@ export function ProcurementTab({
                         </td>
                         <td className="py-2.5 px-2">
                           <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              b.threeWayStatus === "MATCHED"
-                                ? "bg-emerald-100 text-emerald-800"
-                                : b.threeWayStatus === "VARIANCE_DETECTED"
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${b.threeWayStatus === "MATCHED"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : b.threeWayStatus === "VARIANCE_DETECTED"
                                 ? "bg-rose-100 text-rose-800"
                                 : "bg-slate-100 text-slate-700"
-                            }`}
+                              }`}
                           >
                             {b.threeWayStatus}
                           </span>
@@ -1542,11 +1577,10 @@ export function ProcurementTab({
                 <button
                   type="button"
                   onClick={() => setShowArchivedVendors((p) => !p)}
-                  className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold transition ${
-                    showArchivedVendors
-                      ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-700"
-                      : "bg-slate-200/50 dark:bg-slate-700/50 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-600"
-                  }`}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold transition ${showArchivedVendors
+                    ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-700"
+                    : "bg-slate-200/50 dark:bg-slate-700/50 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-600"
+                    }`}
                 >
                   {showArchivedVendors ? "إخفاء المؤرشفين" : "إظهار المؤرشفين"}
                 </button>
@@ -1570,11 +1604,10 @@ export function ProcurementTab({
                     return (
                       <div
                         key={v.id}
-                        className={`p-4 rounded-2xl border text-xs space-y-2 transition ${
-                          isArchived
-                            ? "border-amber-300/60 bg-amber-50/20 dark:bg-amber-950/10 dark:border-amber-800/40 opacity-80"
-                            : "border-slate-200 dark:border-slate-700"
-                        }`}
+                        className={`p-4 rounded-2xl border text-xs space-y-2 transition ${isArchived
+                          ? "border-amber-300/60 bg-amber-50/20 dark:bg-amber-950/10 dark:border-amber-800/40 opacity-80"
+                          : "border-slate-200 dark:border-slate-700"
+                          }`}
                       >
                         <div className="flex justify-between items-start gap-2">
                           <div className="flex items-center gap-1.5 flex-wrap">
@@ -1744,6 +1777,7 @@ export function ProcurementTab({
               }}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
             >
+              <option value="">-- بدون مشروع (مشتريات تجارية عامة) --</option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -1751,6 +1785,57 @@ export function ProcurementTab({
               ))}
             </select>
           </div>
+          {catalogItems.length > 0 && (
+            <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/40 dark:bg-emerald-950/20 p-2.5 space-y-1.5">
+              <label htmlFor={`${formUid}-po-cat`} className="block font-bold text-emerald-900 dark:text-emerald-200">
+                اختيار صنف من الكتالوج الموحد (اختياري)
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                <input
+                  type="text"
+                  value={poCatalogQuery}
+                  onChange={(e) => setPoCatalogQuery(e.target.value)}
+                  placeholder="بحث باسم الصنف / SKU / الباركود..."
+                  className="rounded-xl border border-slate-300 bg-white dark:bg-slate-900 px-2.5 py-1.5"
+                />
+                <select
+                  id={`${formUid}-po-cat`}
+                  value={poItemId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setPoItemId(id);
+                    const picked = catalogItems.find((c) => c.id === id);
+                    if (picked) {
+                      setPoDesc(`${picked.nameAr} (${picked.sku})`);
+                      setPoUnit(picked.baseUnit?.nameAr || "وحدة");
+                      const p = Number(picked.purchasePrice || picked.wholesalePrice || 0);
+                      if (p > 0) setPoUnitPrice(String(p));
+                      if (!poQty) setPoQty("1");
+                    }
+                  }}
+                  className="rounded-xl border border-slate-300 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
+                >
+                  <option value="">-- كتابة وصف حر أو اختيار صنف --</option>
+                  {catalogItems
+                    .filter((c) => {
+                      const q = poCatalogQuery.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        c.nameAr.toLowerCase().includes(q) ||
+                        c.sku.toLowerCase().includes(q) ||
+                        (c.barcode || "").toLowerCase().includes(q)
+                      );
+                    })
+                    .slice(0, 120)
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.nameAr} ({c.sku})
+                      </option>
+                    ))}
+                </select>
+              </div>
+            </div>
+          )}
           {activePoProj?.subProjects && activePoProj.subProjects.length > 0 && (
             <div>
               <label htmlFor={`${formUid}-f4`} className="block font-semibold mb-1">القطاع / المشروع الفرعي</label>
@@ -1913,6 +1998,7 @@ export function ProcurementTab({
               }}
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
             >
+              <option value="">-- بدون مشروع (مشتريات تجارية عامة) --</option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -1920,6 +2006,57 @@ export function ProcurementTab({
               ))}
             </select>
           </div>
+          {catalogItems.length > 0 && !editingBillId && (
+            <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/40 dark:bg-emerald-950/20 p-2.5 grid grid-cols-3 gap-2 items-end">
+              <div className="col-span-2">
+                <label htmlFor={`${formUid}-bill-cat`} className="block font-bold text-emerald-900 dark:text-emerald-200 mb-1">
+                  صنف من الكتالوج الموحد (اختياري)
+                </label>
+                <select
+                  id={`${formUid}-bill-cat`}
+                  value={billItemId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setBillItemId(id);
+                    const picked = catalogItems.find((c) => c.id === id);
+                    if (picked) {
+                      setBillIsInventory(true);
+                      const qty = Math.max(1, Number(billItemQty) || 1);
+                      const unitCost = Number(picked.purchasePrice || picked.wholesalePrice || 0);
+                      if (unitCost > 0) setBillAmount(String(unitCost * qty));
+                    }
+                  }}
+                  className="w-full rounded-xl border border-slate-300 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
+                >
+                  <option value="">-- بدون ربط صنف محدد --</option>
+                  {catalogItems.slice(0, 120).map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.nameAr} ({c.sku})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor={`${formUid}-bill-qty`} className="block font-bold mb-1">الكمية</label>
+                <input
+                  id={`${formUid}-bill-qty`}
+                  type="number"
+                  min="1"
+                  value={billItemQty}
+                  onChange={(e) => {
+                    const q = e.target.value;
+                    setBillItemQty(q);
+                    const picked = catalogItems.find((c) => c.id === billItemId);
+                    if (picked) {
+                      const unitCost = Number(picked.purchasePrice || picked.wholesalePrice || 0);
+                      if (unitCost > 0) setBillAmount(String(unitCost * Math.max(1, Number(q) || 1)));
+                    }
+                  }}
+                  className="w-full rounded-xl border border-slate-300 bg-white dark:bg-slate-900 px-2 py-1.5 font-mono"
+                />
+              </div>
+            </div>
+          )}
           <div>
             <div className="flex items-center justify-between mb-1">
               <label htmlFor={`${formUid}-f13`} className="block font-semibold">القطاع / المشروع الفرعي (Cost Center)</label>

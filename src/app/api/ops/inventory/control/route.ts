@@ -44,10 +44,23 @@ import { resolveInventoryGlAccountSpec } from "@/lib/inventoryGlBridge";
 import { evaluateAndRouteApprovalTx } from "@/lib/approvalEngine";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { dAdd, dMul, dSub, round2Decimal, round4Decimal, toDecimalNumber, type DecimalLike } from "@/lib/decimalMath";
+import {
+  bulkDeleteUnifiedCatalogItems,
+  ensureItemDefaultStockBucketTx,
+  isCatalogConflictError,
+  normalizeCatalogBarcode,
+  normalizeCatalogSku,
+  syncInventoryItemToPortalBoardTx,
+  validateSkuAndBarcodeConflictTx,
+} from "@/lib/catalog/unifiedCatalogService";
+import { ensureCommercialTenantDefaults } from "@/lib/tenant/commercialBootstrapDefaults";
 
 export const dynamic = "force-dynamic";
 
 function mapControlError(err: unknown, fallback: string): NextResponse {
+  if (isCatalogConflictError(err)) {
+    return jsonError(err.message, 409);
+  }
   const msg = err instanceof Error ? err.message : fallback;
   if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
   if (
@@ -159,6 +172,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     ]);
 
     const tenantSlug = getActiveTenantSlug();
+    await ensureCommercialTenantDefaults(undefined, { tenantSlug, reconcileCatalog: true });
     const itemId = (req.nextUrl.searchParams.get("itemId") || "").trim();
 
     if (itemId) {
@@ -196,7 +210,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const search = (req.nextUrl.searchParams.get("search") || "").trim().toLowerCase();
     const statusFilter = (req.nextUrl.searchParams.get("status") || "").trim().toUpperCase();
 
-    const [items, units, categories, warehouses] = await Promise.all([
+    const [items, units, categories, warehouses, publishedCards, importBatches] = await Promise.all([
       prisma.inventoryItem.findMany({
         where: {
           tenantSlug,
@@ -219,12 +233,26 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           },
           specialOffers: { orderBy: { createdAt: "desc" } },
         },
-        take: 300,
+        take: 1000,
       }),
       prisma.unitOfMeasure.findMany({ orderBy: [{ isBaseDefault: "desc" }, { nameAr: "asc" }] }),
       prisma.itemCategory.findMany({ orderBy: { nameAr: "asc" } }),
       prisma.warehouse.findMany({ where: { isActive: true }, orderBy: { code: "asc" } }),
+      prisma.portalCatalogBoardItem.findMany({
+        where: { isPublished: true, inventoryItemId: { not: null } },
+        select: { inventoryItemId: true },
+      }),
+      prisma.catalogImportBatch.findMany({
+        where: { tenantSlug, mode: "COMMIT", status: { in: ["COMMITTED", "PARTIAL_ERRORS"] } },
+        orderBy: { createdAt: "desc" },
+        take: 10,
+        select: { id: true, batchNumber: true, fileName: true, committedItems: true, createdAt: true },
+      }),
     ]);
+
+    const publishedItemIds = new Set(
+      publishedCards.map((c) => c.inventoryItemId).filter((id): id is string => Boolean(id))
+    );
 
     const filtered = search
       ? items.filter(
@@ -241,11 +269,15 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     return NextResponse.json({
       success: true,
       tenantSlug,
-      items: filtered.map(enrichControlItem),
+      items: filtered.map((it) => ({
+        ...enrichControlItem(it),
+        isPublishedOnPortal: publishedItemIds.has(it.id),
+      })),
       presets: COMMERCIAL_SECTOR_PRESETS,
       units,
       categories,
       warehouses,
+      importBatches,
     });
   } catch (err) {
     console.error("GET /api/ops/inventory/control error:", err);
@@ -410,6 +442,8 @@ async function handlePatch(req: NextRequest) {
         entityReference: `Item:${item.sku}`,
         details: `${field}: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`,
       });
+
+      await syncInventoryItemToPortalBoardTx(tx, { itemId: item.id, actor });
 
       const refreshed = await tx.inventoryItem.findUniqueOrThrow({
         where: { id: item.id },
@@ -1034,15 +1068,32 @@ async function handlePost(req: NextRequest) {
           customWarehouseName: body.customWarehouseName ? String(body.customWarehouseName) : null,
         });
 
-        const sku =
-          String(body.sku || "").trim().toUpperCase() ||
+        const rawSkuInput =
+          normalizeCatalogSku(body.sku) ||
           `COM-${Date.now().toString(36).toUpperCase()}`;
+        const rawBarcodeInput = normalizeCatalogBarcode(body.barcode);
+        const unitTiersPre = Array.isArray(body.units)
+          ? (body.units as Array<Record<string, unknown>>)
+          : [];
+        const dupPolicy =
+          String(body.duplicatePolicy || (body.id ? "UPDATE" : "REJECT")).trim().toUpperCase() === "UPDATE"
+            ? "UPDATE"
+            : "REJECT";
+
+        const conflictCheck = await validateSkuAndBarcodeConflictTx(tx, {
+          id: body.id ? String(body.id) : null,
+          sku: rawSkuInput,
+          barcode: rawBarcodeInput,
+          unitBarcodes: unitTiersPre.map((u) => (u.barcode ? String(u.barcode) : null)),
+          duplicatePolicy: dupPolicy,
+        });
+        const sku = conflictCheck.normalizedSku || rawSkuInput;
 
         const rawStatus = String(body.status || "ACTIVE").trim().toUpperCase();
         const itemData = {
           tenantSlug,
           sku,
-          barcode: body.barcode ? String(body.barcode).trim() : null,
+          barcode: conflictCheck.normalizedBarcode,
           nameAr,
           nameEn: String(body.nameEn || nameAr).trim(),
           brand: body.brand ? String(body.brand).trim() || null : null,
@@ -1192,6 +1243,19 @@ async function handlePost(req: NextRequest) {
             });
           }
         }
+
+        await ensureItemDefaultStockBucketTx(tx, {
+          tenantSlug,
+          itemId: item.id,
+          defaultWarehouseId: wh?.id ?? null,
+          purchasePrice: itemData.purchasePrice,
+        });
+        await syncInventoryItemToPortalBoardTx(tx, {
+          itemId: item.id,
+          publishToPortal:
+            body.publishToPortal !== undefined ? Boolean(body.publishToPortal) : undefined,
+          actor,
+        });
 
         const full = await tx.inventoryItem.findUniqueOrThrow({
           where: { id: item.id },
@@ -1388,7 +1452,37 @@ async function handlePost(req: NextRequest) {
         });
       }
 
+      if (bulkOp === "BULK_DELETE") {
+        const referencedPolicy =
+          String(body.referencedPolicy || "ARCHIVE").trim().toUpperCase() === "SKIP"
+            ? "SKIP"
+            : "ARCHIVE";
+        const delRes = await bulkDeleteUnifiedCatalogItems({
+          itemIds: validIds,
+          referencedPolicy,
+          tenantSlug,
+          actor,
+        });
+        return NextResponse.json(delRes);
+      }
+
       return jsonError(`العملية الجماعية غير مدعومة (${bulkOp})`, 400);
+    }
+
+    if (action === "CLEANUP_IMPORT_BATCH") {
+      const batchId = String(body.batchId || "").trim();
+      if (!batchId) return jsonError("معرف دفعة الاستيراد مطلوب للتنظيف.", 400);
+      const referencedPolicy =
+        String(body.referencedPolicy || "ARCHIVE").trim().toUpperCase() === "SKIP"
+          ? "SKIP"
+          : "ARCHIVE";
+      const cleanRes = await bulkDeleteUnifiedCatalogItems({
+        importBatchId: batchId,
+        referencedPolicy,
+        tenantSlug,
+        actor,
+      });
+      return NextResponse.json(cleanRes);
     }
 
     return jsonError(`عملية لوحة التحكم غير مدعومة (${action}).`, 400);

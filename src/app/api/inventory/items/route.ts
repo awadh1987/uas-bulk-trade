@@ -29,6 +29,15 @@ import {
   restoreMasterRecord,
   safeDeleteOrArchiveMasterRecord,
 } from "@/lib/masterLifecycle";
+import {
+  bulkDeleteUnifiedCatalogItems,
+  ensureItemDefaultStockBucketTx,
+  isCatalogConflictError,
+  normalizeCatalogBarcode,
+  normalizeCatalogSku,
+  syncInventoryItemToPortalBoardTx,
+  validateSkuAndBarcodeConflictTx,
+} from "@/lib/catalog/unifiedCatalogService";
 
 export const dynamic = "force-dynamic";
 
@@ -83,13 +92,23 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     });
 
     const itemIds = items.map((i) => i.id);
-    const openLotsRows =
+    const [openLotsRows, publishedCards] = await Promise.all([
       itemIds.length > 0
-        ? await prisma.inventoryLot.findMany({
+        ? prisma.inventoryLot.findMany({
           where: { itemId: { in: itemIds }, currentQuantity: { gt: 0 } },
           orderBy: [{ receivedDate: "asc" }, { createdAt: "asc" }],
         })
-        : [];
+        : Promise.resolve([]),
+      itemIds.length > 0
+        ? prisma.portalCatalogBoardItem.findMany({
+          where: { inventoryItemId: { in: itemIds }, isPublished: true },
+          select: { inventoryItemId: true },
+        })
+        : Promise.resolve([]),
+    ]);
+    const publishedSet = new Set(
+      publishedCards.map((c) => c.inventoryItemId).filter((id): id is string => Boolean(id))
+    );
     const lotsByItemId = new Map<string, typeof openLotsRows>();
     for (const lotRow of openLotsRows) {
       if (!lotRow.itemId) continue;
@@ -163,6 +182,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       });
       return {
         ...item,
+        isPublishedOnPortal: publishedSet.has(item.id),
         locationPath,
         openLots: fefoLots,
         expirySummary: {
@@ -210,14 +230,37 @@ async function upsertItem(req: NextRequest) {
     ]);
 
     const body = (await req.json()) as Record<string, unknown>;
+    const bodyAction = String(body.action || "").trim().toUpperCase();
     const auth = await authorizeApiAction(body, req, {
       moduleId: "inventory",
-      action: body.id ? "edit" : "create",
+      action: bodyAction === "BULK_DELETE_ITEMS" ? "delete" : body.id ? "edit" : "create",
     });
     if (!auth.ok) return auth.response;
     const actor = auth.actor;
 
-    if (String(body.action || "").toUpperCase() === "BULK_IMPORT_ITEMS") {
+    if (bodyAction === "BULK_DELETE_ITEMS") {
+      const ids = Array.isArray(body.ids)
+        ? body.ids.map((x) => String(x || "").trim()).filter(Boolean)
+        : [];
+      if (ids.length === 0) return jsonError("يرجى تحديد صنف واحد على الأقل للحذف.", 400);
+      const referencedPolicy =
+        String(body.referencedPolicy || "ARCHIVE").trim().toUpperCase() === "SKIP"
+          ? "SKIP"
+          : "ARCHIVE";
+      const delRes = await bulkDeleteUnifiedCatalogItems({
+        itemIds: ids,
+        referencedPolicy,
+        tenantSlug: getActiveTenantSlug(),
+        actor: {
+          userId: actor.userId,
+          userRole: actor.userRole,
+          userDisplay: actor.userDisplay || "مستخدم النظام",
+        },
+      });
+      return NextResponse.json(delRes);
+    }
+
+    if (bodyAction === "BULK_IMPORT_ITEMS") {
       const rawRows = Array.isArray(body.rows)
         ? (body.rows as Array<Record<string, unknown>>)
         : [];
@@ -251,9 +294,16 @@ async function upsertItem(req: NextRequest) {
             String(row.sectorType || defaultSector).trim().toUpperCase() === "HARVEST"
               ? "HARVEST"
               : "COMMERCIAL";
-          const rowSku =
-            String(row.sku || "").trim().toUpperCase() ||
+          const rowSkuRaw =
+            normalizeCatalogSku(row.sku) ||
             `BULK-${Date.now().toString(36).toUpperCase()}-${idx + 1}`;
+          const rowBarcodeRaw = normalizeCatalogBarcode(row.barcode);
+          const skuCheck = await validateSkuAndBarcodeConflictTx(tx, {
+            sku: rowSkuRaw,
+            barcode: rowBarcodeRaw,
+            duplicatePolicy: "UPDATE",
+          });
+          const rowSku = skuCheck.normalizedSku || rowSkuRaw;
 
           const unitText = String(row.unitLabel || row.baseUnitLabel || "").trim();
           let resolvedUnitId = fallbackUnit.id;
@@ -311,7 +361,7 @@ async function upsertItem(req: NextRequest) {
           const itemPayload = {
             tenantSlug: getActiveTenantSlug(),
             sku: rowSku,
-            barcode: row.barcode ? String(row.barcode).trim() || null : null,
+            barcode: skuCheck.normalizedBarcode,
             nameAr: rowName,
             nameEn: String(row.nameEn || rowName).trim(),
             brand: row.brand ? String(row.brand).trim() || null : null,
@@ -351,6 +401,16 @@ async function upsertItem(req: NextRequest) {
             where: { sku: rowSku },
             update: itemPayload,
             create: itemPayload,
+          });
+          await ensureItemDefaultStockBucketTx(tx, {
+            tenantSlug: getActiveTenantSlug(),
+            itemId: upserted.id,
+            defaultWarehouseId: fallbackWh?.id || null,
+            purchasePrice: pPrice,
+          });
+          await syncInventoryItemToPortalBoardTx(tx, {
+            itemId: upserted.id,
+            actor: { userId: actor.userId, userDisplay: actor.userDisplay },
           });
 
           const openQty = Number(row.openingQty ?? row.quantity ?? 0);
@@ -412,8 +472,8 @@ async function upsertItem(req: NextRequest) {
 
     const nameAr = String(body.nameAr || "").trim();
     const nameEn = String(body.nameEn || nameAr).trim();
-    const sku =
-      String(body.sku || "").trim().toUpperCase() ||
+    const rawSku =
+      normalizeCatalogSku(body.sku) ||
       `SKU-${Date.now().toString(36).toUpperCase()}`;
 
     if (!nameAr) {
@@ -421,6 +481,23 @@ async function upsertItem(req: NextRequest) {
     }
 
     const saved = await prisma.$transaction(async (tx) => {
+      const unitTiersPre = Array.isArray(body.units)
+        ? (body.units as Array<Record<string, unknown>>)
+        : Array.isArray(body.conversions)
+          ? (body.conversions as Array<Record<string, unknown>>)
+          : [];
+      const dupPolicy =
+        String(body.duplicatePolicy || (body.id ? "UPDATE" : "REJECT")).trim().toUpperCase() === "UPDATE"
+          ? "UPDATE"
+          : "REJECT";
+      const conflictCheck = await validateSkuAndBarcodeConflictTx(tx, {
+        id: body.id ? String(body.id) : null,
+        sku: rawSku,
+        barcode: normalizeCatalogBarcode(body.barcode),
+        unitBarcodes: unitTiersPre.map((u) => (u.barcode ? String(u.barcode) : null)),
+        duplicatePolicy: dupPolicy,
+      });
+      const sku = conflictCheck.normalizedSku || rawSku;
       // 1. Resolve or auto-create Base Unit (supports "OTHER" inline custom unit creation)
       let baseUnitId = String(body.baseUnitId || "").trim();
       const customBaseUnitName = String(body.customBaseUnitName || "").trim();
@@ -539,7 +616,7 @@ async function upsertItem(req: NextRequest) {
       const itemData = {
         tenantSlug,
         sku,
-        barcode: body.barcode ? String(body.barcode).trim() : null,
+        barcode: conflictCheck.normalizedBarcode,
         nameAr,
         nameEn,
         brand: body.brand ? String(body.brand).trim() || null : null,
@@ -746,6 +823,19 @@ async function upsertItem(req: NextRequest) {
         }
       }
 
+      await ensureItemDefaultStockBucketTx(tx, {
+        tenantSlug,
+        itemId: item.id,
+        defaultWarehouseId: defaultWarehouseId || null,
+        purchasePrice: Number(body.purchasePrice || 0),
+      });
+      await syncInventoryItemToPortalBoardTx(tx, {
+        itemId: item.id,
+        publishToPortal:
+          body.publishToPortal !== undefined ? Boolean(body.publishToPortal) : undefined,
+        actor: { userId: actor.userId, userDisplay: actor.userDisplay },
+      });
+
       await appendAuditLogTx(tx, {
         ...actor,
         actionType: body.id ? "تحديث بطاقة صنف" : "إنشاء بطاقة صنف متعددة الوحدات",
@@ -767,6 +857,9 @@ async function upsertItem(req: NextRequest) {
 
     return NextResponse.json({ success: true, item: saved }, { status: body.id ? 200 : 201 });
   } catch (error) {
+    if (isCatalogConflictError(error)) {
+      return jsonError(error.message, 409);
+    }
     const msg = error instanceof Error ? error.message : "";
     if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     console.error("POST/PUT /api/inventory/items error:", error);
@@ -797,15 +890,32 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
     });
     if (!auth.ok) return auth.response;
     const actor = auth.actor;
-    const id = searchParams.get("id") || String(body.id || "");
-    const action = String(body.action || searchParams.get("action") || "SAFE_DELETE").toUpperCase();
-    if (!id) return jsonError("معرف الصنف مطلوب / Item id is required", 400);
-
     const validActor = {
       userId: actor.userId,
       userRole: actor.userRole,
       userDisplay: actor.userDisplay || "مستخدم النظام",
     };
+
+    const batchIds = Array.isArray(body.ids)
+      ? body.ids.map((x) => String(x || "").trim()).filter(Boolean)
+      : [];
+    if (batchIds.length > 0) {
+      const referencedPolicy =
+        String(body.referencedPolicy || "ARCHIVE").trim().toUpperCase() === "SKIP"
+          ? "SKIP"
+          : "ARCHIVE";
+      const delRes = await bulkDeleteUnifiedCatalogItems({
+        itemIds: batchIds,
+        referencedPolicy,
+        tenantSlug: getActiveTenantSlug(),
+        actor: validActor,
+      });
+      return NextResponse.json(delRes);
+    }
+
+    const id = searchParams.get("id") || String(body.id || "");
+    const action = String(body.action || searchParams.get("action") || "SAFE_DELETE").toUpperCase();
+    if (!id) return jsonError("معرف الصنف مطلوب / Item id is required", 400);
 
     let result;
     if (action === "ARCHIVE") {

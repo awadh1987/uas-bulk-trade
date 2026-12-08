@@ -4,6 +4,11 @@ import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { formatIsoToDmy } from "@/lib/uiFormatters";
 import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
 import {
+  bulkDeleteUnifiedCatalogItems,
+  ensureBackingInventoryItemForBoardTx,
+  reconcileTenantUnifiedCatalog,
+} from "@/lib/catalog/unifiedCatalogService";
+import {
   resolveDefaultTradingSector,
   resolveDefaultUnitForSector,
   type TradingSectorMode,
@@ -222,7 +227,7 @@ export async function listPublishedClientCatalogBoard(): Promise<{
       notes: true,
     },
     orderBy: [{ displayOrder: "asc" }, { publishedAt: "desc" }, { titleAr: "asc" }],
-    take: 300,
+    take: 1000,
   });
 
   const items = rows.map(sanitizeClientCatalogBoardItem);
@@ -251,7 +256,7 @@ export async function listStaffCatalogBoard(): Promise<{
   const [rows, invRows] = await Promise.all([
     prisma.portalCatalogBoardItem.findMany({
       orderBy: [{ displayOrder: "asc" }, { updatedAt: "desc" }],
-      take: 300,
+      take: 1000,
     }),
     prisma.inventoryItem.findMany({
       where: { isActive: true },
@@ -268,7 +273,7 @@ export async function listStaffCatalogBoard(): Promise<{
         baseUnit: { select: { code: true, nameAr: true } },
       },
       orderBy: { nameAr: "asc" },
-      take: 150,
+      take: 1000,
     }),
   ]);
 
@@ -441,15 +446,59 @@ export async function upsertStaffCatalogBoardItem(params: {
   };
 
   const saved = await prisma.$transaction(async (tx) => {
-    const existing = params.id
-      ? await tx.portalCatalogBoardItem.findUnique({ where: { id: params.id } })
+    let targetBoardId = params.id ? String(params.id).trim() : null;
+    let resolvedInventoryItemId = payload.inventoryItemId;
+    let resolvedSku = payload.sku;
+
+    if (sectorType === "COMMERCIAL" && !payload.harvestBatchId) {
+      const backed = await ensureBackingInventoryItemForBoardTx(tx, {
+        boardId: targetBoardId,
+        inventoryItemId: payload.inventoryItemId,
+        tenantSlug: params.tenantSlug || "default",
+        sku: payload.sku,
+        titleAr: payload.titleAr,
+        titleEn: payload.titleEn,
+        gradeLabel: payload.gradeLabel,
+        categoryLabel: payload.categoryLabel,
+        sectorType,
+        saleMode,
+        unitCode,
+        unitLabel: payload.unitLabel,
+        unitPrice,
+        partialUnitPrice: payload.partialUnitPrice,
+        multiplierToBase: payload.multiplierToBase,
+        producerCompany: payload.producerCompany,
+        countryOfOrigin: payload.countryOfOrigin,
+        productionDate: payload.productionDate,
+        expiryDate: payload.expiryDate,
+        imageUrl: params.imageUrl,
+        taxRate: payload.taxRate,
+        lowStockThreshold: params.lowStockThreshold,
+        remainingQty: payload.remainingQty,
+        isPublished,
+      });
+      resolvedInventoryItemId = backed.inventoryItemId;
+      resolvedSku = backed.sku ?? payload.sku;
+      if (!targetBoardId && backed.matchedBoardId) {
+        targetBoardId = backed.matchedBoardId;
+      }
+    }
+
+    const syncedPayload = {
+      ...payload,
+      inventoryItemId: resolvedInventoryItemId,
+      sku: resolvedSku,
+    };
+
+    const existing = targetBoardId
+      ? await tx.portalCatalogBoardItem.findUnique({ where: { id: targetBoardId } })
       : null;
 
     const record = existing
       ? await tx.portalCatalogBoardItem.update({
         where: { id: existing.id },
         data: {
-          ...payload,
+          ...syncedPayload,
           ...(isPublished && !existing.isPublished
             ? {
               publishedAt: now,
@@ -463,7 +512,7 @@ export async function upsertStaffCatalogBoardItem(params: {
       })
       : await tx.portalCatalogBoardItem.create({
         data: {
-          ...payload,
+          ...syncedPayload,
           publishedAt: isPublished ? now : null,
           publishedById: isPublished ? (params.actor.userId ?? null) : null,
           publishedByName: isPublished ? params.actor.userDisplay : null,
@@ -554,108 +603,36 @@ export async function seedCatalogBoardFromInventory(params: {
   effectiveDate?: string;
   actor: { userId?: string | null; userDisplay: string; userRole: string };
 }): Promise<{ createdCount: number }> {
-  const invItems = await prisma.inventoryItem.findMany({
-    where: { isActive: true },
-    select: {
-      id: true,
-      sku: true,
-      nameAr: true,
-      nameEn: true,
-      grade: true,
-      imageUrl: true,
-      sectorType: true,
-      wholesalePrice: true,
-      retailPrice: true,
-      baseUnit: { select: { code: true, nameAr: true } },
-    },
-    orderBy: { nameAr: "asc" },
-    take: 80,
-  });
-
-  if (invItems.length === 0) return { createdCount: 0 };
-
-  const existing = await prisma.portalCatalogBoardItem.findMany({
-    select: { inventoryItemId: true, titleAr: true },
-  });
-  const existingInvIds = new Set(existing.map((e) => e.inventoryItemId).filter(Boolean));
-  const existingTitles = new Set(existing.map((e) => e.titleAr.trim()));
-
-  let createdCount = 0;
-  const effDate = params.effectiveDate?.trim()
-    ? params.effectiveDate.trim().slice(0, 10)
-    : new Date().toISOString().slice(0, 10);
-
-  await prisma.$transaction(async (tx) => {
-    for (let i = 0; i < invItems.length; i++) {
-      const it = invItems[i];
-      if (existingInvIds.has(it.id) || existingTitles.has(it.nameAr.trim())) continue;
-      const itemSector =
-        String(it.sectorType || "").toUpperCase() === "COMMERCIAL"
-          ? "COMMERCIAL"
-          : String(it.sectorType || "").toUpperCase() === "HARVEST"
-            ? "HARVEST"
-            : resolveDefaultTradingSector();
-      const itemDefUnit = resolveDefaultUnitForSector(itemSector);
-      await tx.portalCatalogBoardItem.create({
-        data: {
-          inventoryItemId: it.id,
-          sku: it.sku,
-          titleAr: it.nameAr,
-          titleEn: it.nameEn,
-          gradeLabel: it.grade || "درجة أولى",
-          imageUrl: it.imageUrl ?? null,
-          categoryLabel: "مستوردة من دليل المخزون",
-          sectorType: itemSector,
-          categoryGroup: itemSector === "COMMERCIAL" ? "GENERAL_COMMERCIAL" : "HARVEST",
-          unitCode: (it.baseUnit?.code || itemDefUnit.code).toUpperCase(),
-          unitLabel: it.baseUnit?.nameAr || itemDefUnit.labelAr,
-          unitPrice: Math.max(0, Number(it.wholesalePrice || it.retailPrice || 0)),
-          currency: "YER",
-          availabilityStatus: "AVAILABLE",
-          freshnessLabel: params.freshnessLabel?.trim() || "قائمة أسعار اليوم",
-          effectiveDate: effDate,
-          displayOrder: existing.length + createdCount + 1,
-          isPublished: false,
-          createdById: params.actor.userId ?? null,
-          createdByName: params.actor.userDisplay,
-        },
-      });
-      createdCount += 1;
-    }
-
-    if (createdCount > 0) {
+  const res = await reconcileTenantUnifiedCatalog(prisma, params.tenantSlug || "default");
+  if (res.createdBoardCards > 0) {
+    await prisma.$transaction(async (tx) => {
       await appendAuditLogTx(tx, {
         userId: params.actor.userId,
         userDisplay: params.actor.userDisplay,
         userRole: params.actor.userRole,
         actionType: "PORTAL_CATALOG_SEEDED",
-        entityReference: `COUNT:${createdCount}`,
-        details: `[tenant:${params.tenantSlug || "default"}] استيراد ${createdCount} صنفاً كمسودات فرز وتسعير في لوحة البوابة`,
+        entityReference: `COUNT:${res.createdBoardCards}`,
+        details: `[tenant:${params.tenantSlug || "default"}] مزامنة واستيراد ${res.createdBoardCards} صنفاً مع الكتالوج الموحد`,
       });
-    }
-  });
-
-  return { createdCount };
+    });
+  }
+  return { createdCount: res.createdBoardCards };
 }
 
 export async function deleteStaffCatalogBoardItem(params: {
   id: string;
   tenantSlug?: string;
+  referencedPolicy?: "ARCHIVE" | "SKIP";
   actor: { userId?: string | null; userDisplay: string; userRole: string };
 }): Promise<void> {
   const existing = await prisma.portalCatalogBoardItem.findUnique({ where: { id: params.id } });
   if (!existing) throw new Error("بطاقة الصنف غير موجودة");
 
-  await prisma.$transaction(async (tx) => {
-    await tx.portalCatalogBoardItem.delete({ where: { id: existing.id } });
-    await appendAuditLogTx(tx, {
-      userId: params.actor.userId,
-      userDisplay: params.actor.userDisplay,
-      userRole: params.actor.userRole,
-      actionType: "PORTAL_CATALOG_DELETED",
-      entityReference: existing.id,
-      details: `[tenant:${params.tenantSlug || "default"}] حذف بطاقة الصنف (${existing.titleAr}) من لوحة البوابة`,
-    });
+  await bulkDeleteUnifiedCatalogItems({
+    boardItemIds: [existing.id],
+    referencedPolicy: params.referencedPolicy || "ARCHIVE",
+    tenantSlug: params.tenantSlug || "default",
+    actor: params.actor,
   });
 }
 
@@ -691,28 +668,30 @@ export async function setCatalogBoardAvailabilityState(params: {
 
 export async function bulkDeleteCatalogBoardItems(params: {
   ids: string[];
+  referencedPolicy?: "ARCHIVE" | "SKIP";
   tenantSlug?: string;
   actor: { userId?: string | null; userDisplay: string; userRole: string };
-}): Promise<{ count: number }> {
+}) {
   const cleanIds = params.ids.map((x) => x.trim()).filter(Boolean);
-  if (cleanIds.length === 0) return { count: 0 };
-
-  const res = await prisma.$transaction(async (tx) => {
-    const deleted = await tx.portalCatalogBoardItem.deleteMany({
-      where: { id: { in: cleanIds } },
-    });
-
-    await appendAuditLogTx(tx, {
-      userId: params.actor.userId,
-      userDisplay: params.actor.userDisplay,
-      userRole: params.actor.userRole,
-      actionType: "PORTAL_CATALOG_BATCH_DELETE",
-      entityReference: cleanIds.join(","),
-      details: `[tenant:${params.tenantSlug || "default"}] حذف جماعي لعدد ${deleted.count} بطاقة صنف من لوحة البوابة`,
-    });
-
-    return deleted;
+  if (cleanIds.length === 0) {
+    return {
+      count: 0,
+      deletedCount: 0,
+      permanentlyDeletedCount: 0,
+      archivedCount: 0,
+      skippedCount: 0,
+      referencedItems: [],
+      message: "لم يتم تحديد أصناف للحذف",
+    };
+  }
+  const res = await bulkDeleteUnifiedCatalogItems({
+    boardItemIds: cleanIds,
+    referencedPolicy: params.referencedPolicy || "ARCHIVE",
+    tenantSlug: params.tenantSlug || "default",
+    actor: params.actor,
   });
-
-  return { count: res.count };
+  return {
+    ...res,
+    count: res.deletedCount + res.archivedCount,
+  };
 }

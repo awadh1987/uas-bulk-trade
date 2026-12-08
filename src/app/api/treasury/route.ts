@@ -7,6 +7,7 @@ import {
 } from "@/lib/accounting/ledgerService";
 import { appendAuditLogTx, getBootstrapState } from "@/lib/serverBootstrap";
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
+import { ensureCommercialTenantDefaults } from "@/lib/tenant/commercialBootstrapDefaults";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +15,8 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
     const auth = await authorizeApiAction({}, req, { moduleId: "treasury", action: "view" });
     if (!auth.ok) return auth.response;
+
+    await ensureCommercialTenantDefaults(undefined, { reconcileCatalog: false });
 
     const treasuries = await prisma.treasuryAccount.findMany({
       orderBy: { id: "asc" },

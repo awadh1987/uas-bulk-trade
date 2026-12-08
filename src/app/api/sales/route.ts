@@ -35,9 +35,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       if (!auth.ok) return auth.response;
       const actor = auth.actor;
 
-    const projectId = String(body.projectId || "").trim();
+    const rawProjectId = String(body.projectId || "").trim();
+    const projectId = rawProjectId || null;
     const subProjectId = body.subProjectId ? String(body.subProjectId).trim() : null;
-    const harvestName = String(body.harvest || "").trim();
+    const harvestName = String(body.harvest || "").trim() || "مبيعات تجارية مباشرة";
     const productGrade = String(body.grade || "رقم 1").trim();
     const customerName = String(body.customer || "").trim();
     const customerPhone = String(body.phone || "").trim();
@@ -49,8 +50,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       String(body.voucherNo || "").trim() || `RV-${Math.floor(100 + Math.random() * 900)}`;
     const notes = String(body.notes || "").trim();
 
-    if (!customerName || !projectId || !harvestName) {
-      return jsonError("يرجى إدخال اسم العميل والمشروع والدفعة", 400);
+    if (!customerName) {
+      return jsonError("يرجى إدخال اسم العميل", 400);
     }
 
     const { totalAmount, debitReceivable } = computeSaleTotals(bundlesCount, unitPrice, creditPaid);
@@ -93,7 +94,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         ? String(body.salesOfficerTitle).trim()
         : actor.userDisplay || "مسؤول المبيعات";
 
-      const cycle = await findHarvestCycle(tx, projectId, harvestName);
+      const cycle = projectId ? await findHarvestCycle(tx, projectId, harvestName) : null;
       const costCenterId = body.costCenterId ? String(body.costCenterId).trim() : null;
       const customer = await ensureCustomerWithAccountTx(tx, {
         name: customerName,
@@ -188,7 +189,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       }
 
       const stockGuard =
-        bundlesCount > 0
+        projectId && bundlesCount > 0
           ? await validateHarvestStockForSaleTx(tx, {
               projectId,
               subProjectId,

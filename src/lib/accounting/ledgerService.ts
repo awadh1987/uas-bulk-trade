@@ -3491,6 +3491,7 @@ export function buildHierarchicalCoaTree(
     type: string;
     isPosting: boolean;
     parentId: string | null;
+    parentCode?: string | null;
     subLedgerType?: string | null;
     defaultCostCenterId?: string | null;
   }>,
@@ -3517,9 +3518,11 @@ export function buildHierarchicalCoaTree(
   }
 
   const nodeMap = new Map<string, CoaTreeNode>();
+  const byCode = new Map<string, CoaTreeNode>();
+  const parentCodeById = new Map<string, string | null>();
   for (const acc of accounts) {
     const direct = totalsByAccount.get(acc.id) || { dr: 0, cr: 0 };
-    nodeMap.set(acc.id, {
+    const treeNode: CoaTreeNode = {
       id: acc.id,
       code: acc.code,
       nameAr: acc.nameAr,
@@ -3543,13 +3546,27 @@ export function buildHierarchicalCoaTree(
       childrenCount: 0,
       lineageChain: [],
       children: [],
-    });
+    };
+    nodeMap.set(acc.id, treeNode);
+    byCode.set(acc.code, treeNode);
+    parentCodeById.set(acc.id, acc.parentCode ?? null);
   }
 
   const roots: CoaTreeNode[] = [];
   for (const node of nodeMap.values()) {
-    if (node.parentId && nodeMap.has(node.parentId)) {
-      nodeMap.get(node.parentId)!.children.push(node);
+    let resolvedParent = node.parentId ? nodeMap.get(node.parentId) : undefined;
+    if (!resolvedParent) {
+      const pCode = parentCodeById.get(node.id);
+      if (pCode) {
+        const candidate = byCode.get(pCode);
+        if (candidate && candidate.id !== node.id) {
+          resolvedParent = candidate;
+          node.parentId = candidate.id;
+        }
+      }
+    }
+    if (resolvedParent && resolvedParent.id !== node.id) {
+      resolvedParent.children.push(node);
     } else {
       roots.push(node);
     }
@@ -5757,8 +5774,8 @@ export async function updateSaleTransactionAtomic(input: {
     const nextHarvest = input.harvestName?.trim() || existing.harvestName;
     const nextCycle = nextProjectId
       ? await tx.harvestCycle.findFirst({
-          where: { projectId: nextProjectId, name: nextHarvest },
-        })
+        where: { projectId: nextProjectId, name: nextHarvest },
+      })
       : null;
 
     const nextCustomerName = input.customer?.trim() || existing.customerName;

@@ -72,13 +72,17 @@ export async function syncPublishedCatalogStockTx(tx: TxOrClient = prisma): Prom
       select: {
         itemId: true,
         qtyOnHandBase: true,
+        onHandBaseQty: true,
+        reservedBaseQty: true,
+        outboundStagedBaseQty: true,
+        availableBaseQty: true,
       },
     }),
     invItemIds.length > 0
       ? tx.inventoryItem.findMany({
-          where: { id: { in: invItemIds } },
-          select: { id: true, imageUrl: true },
-        })
+        where: { id: { in: invItemIds } },
+        select: { id: true, imageUrl: true },
+      })
       : Promise.resolve([]),
   ]);
   const invImageByItem = new Map(invItemsMeta.map((i) => [i.id, i.imageUrl]));
@@ -116,7 +120,12 @@ export async function syncPublishedCatalogStockTx(tx: TxOrClient = prisma): Prom
 
   const inventoryAvailableByItem = new Map<string, number>();
   for (const sb of stockBalances) {
-    const avail = Math.max(0, Number(sb.qtyOnHandBase || 0));
+    const legacyOnHand = Number(sb.qtyOnHandBase || 0);
+    const phase2OnHand = Number(sb.onHandBaseQty || 0);
+    const reserved = Math.max(0, Number(sb.reservedBaseQty || 0));
+    const staged = Math.max(0, Number(sb.outboundStagedBaseQty || 0));
+    const effOnHand = phase2OnHand === 0 && legacyOnHand !== 0 ? legacyOnHand : phase2OnHand;
+    const avail = Math.max(0, effOnHand - reserved - staged);
     inventoryAvailableByItem.set(
       sb.itemId,
       (inventoryAvailableByItem.get(sb.itemId) || 0) + avail
@@ -135,9 +144,9 @@ export async function syncPublishedCatalogStockTx(tx: TxOrClient = prisma): Prom
             r.batch.id === targetBatch.id ||
             (r.batch.projectId === targetBatch.projectId &&
               normalizeReconciliationText(r.batch.harvest) ===
-                normalizeReconciliationText(targetBatch.harvestName) &&
+              normalizeReconciliationText(targetBatch.harvestName) &&
               normalizeReconciliationText(r.batch.grade) ===
-                normalizeReconciliationText(targetBatch.productGrade))
+              normalizeReconciliationText(targetBatch.productGrade))
         );
         if (matchedRow) {
           nextRemaining = Math.max(0, matchedRow.remainingBundles);
@@ -148,9 +157,9 @@ export async function syncPublishedCatalogStockTx(tx: TxOrClient = prisma): Prom
         (r) =>
           r.batch.projectId === item.projectId &&
           normalizeReconciliationText(r.batch.harvest) ===
-            normalizeReconciliationText(item.harvestName) &&
+          normalizeReconciliationText(item.harvestName) &&
           normalizeReconciliationText(r.batch.grade) ===
-            normalizeReconciliationText(item.gradeLabel)
+          normalizeReconciliationText(item.gradeLabel)
       );
       if (matchedRow) {
         nextRemaining = Math.max(0, matchedRow.remainingBundles);
@@ -327,11 +336,11 @@ export async function publishHarvestBatchesToCatalogBoard(params: {
               : {}),
             ...(params.publishImmediately
               ? {
-                  isPublished: true,
-                  publishedAt: now,
-                  publishedById: params.actor.userId ?? null,
-                  publishedByName: params.actor.userDisplay,
-                }
+                isPublished: true,
+                publishedAt: now,
+                publishedById: params.actor.userId ?? null,
+                publishedByName: params.actor.userDisplay,
+              }
               : {}),
           },
         });

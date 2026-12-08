@@ -16,6 +16,8 @@ import {
   publishHarvestBatchesToCatalogBoard,
   syncPublishedCatalogStockTx,
 } from "@/lib/clientPortal/catalogStockSync";
+import { isCatalogConflictError } from "@/lib/catalog/unifiedCatalogService";
+import { ensureCommercialTenantDefaults } from "@/lib/tenant/commercialBootstrapDefaults";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +37,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     if (!auth.ok) return auth.response;
 
     const scope = resolveRequestTenantScope(req);
+    await ensureCommercialTenantDefaults(undefined, { tenantSlug: scope.tenantSlug, reconcileCatalog: true });
     const data = await listStaffCatalogBoard();
 
     return NextResponse.json({
@@ -127,15 +130,24 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         ? body.ids.map((x) => String(x || "")).filter(Boolean)
         : [];
       if (ids.length === 0) return jsonError("يرجى تحديد صنف واحد على الأقل للحذف", 400);
+      const referencedPolicy =
+        String(body.referencedPolicy || "ARCHIVE").trim().toUpperCase() === "SKIP"
+          ? "SKIP"
+          : "ARCHIVE";
       const res = await bulkDeleteCatalogBoardItems({
         ids,
+        referencedPolicy,
         tenantSlug: scope.tenantSlug,
         actor,
       });
       return NextResponse.json({
         success: true,
         deletedCount: res.count,
-        message: `✅ تم حذف ${res.count} صنفاً من لوحة الأسعار بنجاح`,
+        permanentlyDeletedCount: res.permanentlyDeletedCount,
+        archivedCount: res.archivedCount,
+        skippedCount: res.skippedCount,
+        referencedItems: res.referencedItems,
+        message: res.message,
       });
     }
 
@@ -243,6 +255,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         : `✅ تم حفظ مسودة (${item.titleAr}) للمراجعة الداخلية`,
     });
   } catch (err: unknown) {
+    if (isCatalogConflictError(err)) {
+      return jsonError(err.message, 409);
+    }
     const msg = err instanceof Error ? err.message : "تعذر تحديث لوحة الأصناف والأسعار";
     return jsonError(msg, 400);
   }

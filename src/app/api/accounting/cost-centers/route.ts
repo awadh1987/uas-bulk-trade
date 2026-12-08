@@ -10,10 +10,10 @@ import {
 } from "@/lib/masterLifecycle";
 import {
   createCostCenter,
-  ensure6GenerationCoaHierarchy,
   listCostCenters,
   updateCostCenter,
 } from "@/lib/accountingCoreEngine";
+import { ensureCommercialTenantDefaults } from "@/lib/tenant/commercialBootstrapDefaults";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +28,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     await ensureSqliteDatabaseReady();
     const auth = await authorizeApiAction({}, req, { action: "view" });
     if (!auth.ok) return auth.response;
-    await ensure6GenerationCoaHierarchy();
+    await ensureCommercialTenantDefaults(undefined, { reconcileCatalog: false });
     const costCenters = await listCostCenters();
     return NextResponse.json({ costCenters });
   } catch (error) {

@@ -168,8 +168,8 @@ async function handleImportPost(req: NextRequest) {
     if (parsed.rawRows.length === 0) {
       return jsonError("الملف أو الصفوف فارغة ولا توجد بيانات للاستيراد.", 400);
     }
-    if (parsed.rawRows.length > 500) {
-      return jsonError("الحد الأقصى للاستيراد في الدفعة الواحدة هو 500 صف.", 400);
+    if (parsed.rawRows.length > 1000) {
+      return jsonError("الحد الأقصى للاستيراد في الدفعة الواحدة هو 1000 صف.", 400);
     }
 
     const validation = await prisma.$transaction((tx) =>

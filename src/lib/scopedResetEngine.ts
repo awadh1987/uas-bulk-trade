@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { ensure6GenerationCoaHierarchy } from "@/lib/accountingCoreEngine";
+import { invalidateCommercialTenantDefaultsCache } from "@/lib/tenant/commercialBootstrapDefaults";
 import { exportFullSchemaJsonBackup, getBackupsDirectory } from "@/lib/backupService";
 
 export type ResetScopeType = "section" | "unit" | "factory";
@@ -629,6 +630,7 @@ export async function executeScopedReset(
       console.warn("[ScopedReset] Coa template reseed warning:", err);
     }
   }
+  invalidateCommercialTenantDefaultsCache();
 
   const moduleNamesAr: Record<string, string> = {
     sales: "المبيعات والعملاء",

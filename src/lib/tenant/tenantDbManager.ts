@@ -17,6 +17,7 @@ import {
   ensureDefaultPortalSettingsRow,
 } from "@/lib/clientPortal/ensurePortalSchema";
 import { normalizeTenantId } from "./tenantContext";
+import { ensureCommercialTenantDefaults } from "./commercialBootstrapDefaults";
 import {
   ensureTenantRegistered,
   findTenantBySlug,
@@ -2173,6 +2174,18 @@ export function resolveTenantDatabaseUrl(
 
     // 9. Ensure default Client Portal form configuration row is present for new tenants
     await ensureDefaultPortalSettingsRow(client);
+
+    // 10. Ensure Zero-Custom-Data-Entry commercial defaults in runtime environments
+    // (Skipped under NODE_ENV=test so isolated tests that explicitly verify blank setup or manually call createFiscalYear keep full control)
+    if (process.env.NODE_ENV !== "test") {
+      await ensureCommercialTenantDefaults(client, {
+        tenantSlug: meta.slug || tenantId,
+        force: true,
+        reconcileCatalog: false,
+      }).catch((err) => {
+        console.warn("[TenantDbManager] ensureCommercialTenantDefaults warning:", err);
+      });
+    }
   }
 
   async function ensurePostgresDatabaseExists(

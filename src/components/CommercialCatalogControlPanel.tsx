@@ -14,12 +14,14 @@ import {
   SlidersHorizontal,
   Sparkles,
   Tag,
+  Trash2,
   Upload,
 } from "lucide-react";
 import { fmtNum } from "@/lib/formulas";
 import { formatIsoToDmyTime, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
+import { CatalogBulkDeleteModal } from "@/components/CatalogBulkDeleteModal";
 import {
   BulkRowCheckbox,
   BulkTableHeaderCheckbox,
@@ -154,6 +156,15 @@ export function CommercialCatalogControlPanel({
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
   const [selectedPreset, setSelectedPreset] = useState("FOOD_GROCERY");
   const [bulkCtrlBusy, setBulkCtrlBusy] = useState(false);
+  const [bulkDeleteModalOpen, setBulkDeleteModalOpen] = useState(false);
+  const [importBatches, setImportBatches] = useState<
+    Array<{ id: string; batchNumber: string; fileName: string; committedItems: number; createdAt: string }>
+  >([]);
+  const [cleanupBatchTarget, setCleanupBatchTarget] = useState<{
+    id: string;
+    batchNumber: string;
+    committedItems: number;
+  } | null>(null);
 
   const ctrlBulk = useBulkSelection(useMemo(() => items.map((i) => i.id), [items]));
 
@@ -167,6 +178,7 @@ export function CommercialCatalogControlPanel({
   // Quick Add Item Modal/Form (supports "OTHER" inline custom unit/category)
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [newSku, setNewSku] = useState("");
+  const [newBarcode, setNewBarcode] = useState("");
   const [newNameAr, setNewNameAr] = useState("");
   const [newBrand, setNewBrand] = useState("");
   const [newCategoryCustom, setNewCategoryCustom] = useState("");
@@ -218,10 +230,12 @@ export function CommercialCatalogControlPanel({
           items?: ControlItem[];
           presets?: PresetDef[];
           warehouses?: Array<{ id: string; nameAr: string }>;
+          importBatches?: Array<{ id: string; batchNumber: string; fileName: string; committedItems: number; createdAt: string }>;
         };
         setItems(data.items || []);
         setPresets(data.presets || []);
         setWarehouses(data.warehouses || []);
+        setImportBatches(data.importBatches || []);
         if (!bucketWhId && data.warehouses && data.warehouses.length > 0) {
           setBucketWhId(data.warehouses[0].id);
         }
@@ -332,7 +346,9 @@ export function CommercialCatalogControlPanel({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         action: "UPSERT_ITEM_FULL",
+        duplicatePolicy: "REJECT",
         sku: newSku || undefined,
+        barcode: newBarcode.trim() || undefined,
         nameAr: newNameAr,
         brand: newBrand || undefined,
         customCategoryName: newCategoryCustom || undefined,
@@ -359,6 +375,7 @@ export function CommercialCatalogControlPanel({
       return;
     }
     setNewSku("");
+    setNewBarcode("");
     setNewNameAr("");
     setNewBulkPrice("");
     setNewPartialPrice("");
@@ -508,6 +525,41 @@ export function CommercialCatalogControlPanel({
       const data = (await res.json()) as { message?: string; error?: string };
       onToast?.(res.ok ? data.message || "✅ تم التنفيذ الجماعي بنجاح" : data.error || "تعذر التنفيذ");
       if (res.ok) {
+        ctrlBulk.clearSelection();
+        await Promise.all([loadControl(false), onRefreshParent?.()]);
+      }
+    } finally {
+      setBulkCtrlBusy(false);
+    }
+  };
+
+  const handleConfirmBulkDelete = async (referencedPolicy: "ARCHIVE" | "SKIP") => {
+    if (!cleanupBatchTarget && ctrlBulk.selectedIds.length === 0) return;
+    setBulkCtrlBusy(true);
+    try {
+      const res = await fetch("/api/ops/inventory/control", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          cleanupBatchTarget
+            ? {
+                action: "CLEANUP_IMPORT_BATCH",
+                batchId: cleanupBatchTarget.id,
+                referencedPolicy,
+              }
+            : {
+                action: "BULK_CONTROL_ACTION",
+                bulkOp: "BULK_DELETE",
+                itemIds: ctrlBulk.selectedIds,
+                referencedPolicy,
+              }
+        ),
+      });
+      const data = (await res.json()) as { message?: string; error?: string };
+      onToast?.(res.ok ? data.message || "✅ تم حذف المحدد بنجاح" : data.error || "تعذر الحذف");
+      if (res.ok) {
+        setBulkDeleteModalOpen(false);
+        setCleanupBatchTarget(null);
         ctrlBulk.clearSelection();
         await Promise.all([loadControl(false), onRefreshParent?.()]);
       }
@@ -726,6 +778,40 @@ export function CommercialCatalogControlPanel({
               )}
             </div>
           )}
+
+          {importBatches.length > 0 && (
+            <div className="rounded-xl bg-slate-50/80 dark:bg-slate-900/40 p-2.5 border border-slate-200 dark:border-slate-700 space-y-1.5">
+              <div className="text-[11px] font-black text-slate-700 dark:text-slate-300">
+                دفعات الاستيراد المعتمدة الأخيرة (حذف / تنظيف الدفعة بالكامل):
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {importBatches.slice(0, 5).map((b) => (
+                  <div
+                    key={b.id}
+                    className="inline-flex items-center gap-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-[11px]"
+                  >
+                    <span className="font-mono font-bold text-indigo-700 dark:text-indigo-300">{b.batchNumber}</span>
+                    <span className="text-slate-500">({b.committedItems} صنف)</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCleanupBatchTarget({
+                          id: b.id,
+                          batchNumber: b.batchNumber,
+                          committedItems: b.committedItems,
+                        });
+                        setBulkDeleteModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1 text-rose-600 hover:text-rose-700 font-bold"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>حذف الدفعة</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -746,6 +832,12 @@ export function CommercialCatalogControlPanel({
             value={newSku}
             onChange={(e) => setNewSku(e.target.value)}
             placeholder="SKU (تلقائي إذا ترك فارغاً)"
+            className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 font-mono"
+          />
+          <input id={`${formUid}-barcode`} name="input_field_barcode" aria-label="الباركود (اختياري)"
+            value={newBarcode}
+            onChange={(e) => setNewBarcode(e.target.value)}
+            placeholder="الباركود (اختياري — يمنع التكرار)"
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 font-mono"
           />
           <input id={`${formUid}-f6`} name="input_field_6" aria-label="العلامة التجارية / المصنع"
@@ -1052,7 +1144,40 @@ export function CommercialCatalogControlPanel({
             icon: <Download className="w-3.5 h-3.5" />,
             onClick: handleBulkExportControlCsv,
           },
+          {
+            id: "ctrl-delete",
+            label: "حذف المحدد",
+            tone: "danger",
+            icon: <Trash2 className="w-3.5 h-3.5" />,
+            testId: "control-bulk-delete-btn",
+            onClick: () => {
+              setCleanupBatchTarget(null);
+              setBulkDeleteModalOpen(true);
+            },
+          },
         ]}
+      />
+
+      <CatalogBulkDeleteModal
+        open={bulkDeleteModalOpen}
+        onClose={() => {
+          setBulkDeleteModalOpen(false);
+          setCleanupBatchTarget(null);
+        }}
+        items={
+          cleanupBatchTarget
+            ? Array.from({ length: cleanupBatchTarget.committedItems }).map((_, idx) => ({
+                id: `${cleanupBatchTarget.id}-${idx}`,
+                sku: cleanupBatchTarget.batchNumber,
+                nameAr: `صنف ضمن دفعة ${cleanupBatchTarget.batchNumber}`,
+              }))
+            : items
+                .filter((i) => ctrlBulk.selectedSet.has(i.id))
+                .map((i) => ({ id: i.id, sku: i.sku, nameAr: i.nameAr }))
+        }
+        batchLabel={cleanupBatchTarget ? cleanupBatchTarget.batchNumber : null}
+        loading={bulkCtrlBusy}
+        onConfirm={handleConfirmBulkDelete}
       />
 
       {/* Per-Item Rich Control Drawer */}

@@ -6,7 +6,7 @@ import {
   recordAuditDiffTx,
 } from "@/lib/accounting/ledgerService";
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
-import { ensure6GenerationCoaHierarchy } from "@/lib/accountingCoreEngine";
+import { ensureCommercialTenantDefaults } from "@/lib/tenant/commercialBootstrapDefaults";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +20,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const fromDate = searchParams.get("fromDate") || undefined;
     const toDate = searchParams.get("toDate") || undefined;
 
-    await ensure6GenerationCoaHierarchy();
+    await ensureCommercialTenantDefaults(undefined, { reconcileCatalog: false });
     const result = await getCoaTreeWithBalances({ projectId, fromDate, toDate });
     return NextResponse.json(result);
   } catch (error) {

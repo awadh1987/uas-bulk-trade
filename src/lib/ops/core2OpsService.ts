@@ -43,6 +43,10 @@ import {
   resolveOrCreateCustomWarehouseTx,
 } from "@/lib/catalog/intensiveCatalogEngine";
 import {
+  ensureItemDefaultStockBucketTx,
+  syncInventoryItemToPortalBoardTx,
+} from "@/lib/catalog/unifiedCatalogService";
+import {
   advanceClientOrderLifecycleTx,
   deriveClientLifecycleStatus,
   serializePortalSubmission,
@@ -548,6 +552,17 @@ export async function mapOrPromoteSubmissionLine(
       resolvedTitle = createdItem.nameAr;
       resolvedMult = mult;
       resolvedUnitPrice = unitPrice > 0 ? unitPrice : dMul(wholesale, mult, 2);
+
+      await ensureItemDefaultStockBucketTx(tx, {
+        tenantSlug: actor.tenantSlug,
+        itemId: createdItem.id,
+        defaultWarehouseId: wh.id,
+        purchasePrice: purchase,
+      });
+      await syncInventoryItemToPortalBoardTx(tx, {
+        itemId: createdItem.id,
+        actor,
+      });
 
       await appendAuditLogTx(tx, {
         ...actor,

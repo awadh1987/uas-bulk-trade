@@ -33,6 +33,7 @@ import type { TenantFormConfig } from "@/lib/clientPortal/portalConfig";
 import { getSectorUnitOptions } from "@/lib/sectorTerminology";
 import { filterOutSyntheticTestRecords, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
 import { formatIsoToDmy, formatMoney, formatRefreshTimestamp } from "@/lib/uiFormatters";
+import { CatalogBulkDeleteModal } from "@/components/CatalogBulkDeleteModal";
 
 interface InventorySuggestion {
   id: string;
@@ -65,6 +66,7 @@ export function PortalCatalogBoardAdminSection({
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
   const [boardSearch, setBoardSearch] = useState("");
   const [publishFilter, setPublishFilter] = useState<"ALL" | "PUBLISHED" | "DRAFT">("ALL");
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
 
   // Batch freshness bar
   const [batchFreshness, setBatchFreshness] = useState("قائمة أسعار اليوم");
@@ -328,9 +330,9 @@ export function PortalCatalogBoardAdminSection({
     }
   }
 
-  async function handleBulkDelete(ids: string[]) {
+  async function handleConfirmBulkDelete(referencedPolicy: "ARCHIVE" | "SKIP") {
+    const ids = selectedCatalogIds;
     if (ids.length === 0) return;
-    if (!window.confirm(`هل تريد حذف ${ids.length} صنفاً محدداً من لوحة أسعار العملاء؟`)) return;
     setSaving(true);
     try {
       const res = await fetch("/api/portal-admin/catalog", {
@@ -339,11 +341,13 @@ export function PortalCatalogBoardAdminSection({
         body: JSON.stringify({
           action: "BULK_DELETE",
           ids,
+          referencedPolicy,
         }),
       });
       const data = (await res.json()) as { message?: string; error?: string };
       onToast(res.ok ? data.message || "✅ تم الحذف بنجاح" : data.error || "تعذر الحذف");
       if (res.ok) {
+        setBulkDeleteOpen(false);
         clearCatalogSelection();
         await loadBoard(false);
       }
@@ -1131,9 +1135,20 @@ export function PortalCatalogBoardAdminSection({
               label: "حذف المحدد",
               tone: "danger",
               icon: <Trash2 className="w-3.5 h-3.5" />,
-              onClick: () => handleBulkDelete(selectedCatalogIds),
+              testId: "portal-catalog-bulk-delete-btn",
+              onClick: () => setBulkDeleteOpen(true),
             },
           ]}
+        />
+
+        <CatalogBulkDeleteModal
+          open={bulkDeleteOpen}
+          onClose={() => setBulkDeleteOpen(false)}
+          items={visibleItems
+            .filter((i) => selectedCatalogIds.includes(i.id))
+            .map((i) => ({ id: i.id, sku: i.sku, nameAr: i.titleAr }))}
+          loading={saving}
+          onConfirm={handleConfirmBulkDelete}
         />
       </div>
     </div>

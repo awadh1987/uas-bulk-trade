@@ -71,7 +71,7 @@ interface QuickCustomerOption {
 }
 
 export type SalePayload = {
-  projectId: string;
+  projectId?: string;
   subProjectId?: string | null;
   harvest: string;
   batch: string;
@@ -93,7 +93,30 @@ export type SalePayload = {
   notes: string;
   costCenterId?: string | null;
   allowNegativeStock?: boolean;
+  itemId?: string | null;
+  unitId?: string | null;
+  warehouseId?: string | null;
 };
+
+interface UnifiedCatalogPickerItem {
+  id: string;
+  sku: string;
+  barcode?: string | null;
+  nameAr: string;
+  wholesalePrice: number;
+  retailPrice: number;
+  availableBaseQty?: number;
+  baseUnitId?: string;
+  defaultWarehouseId?: string | null;
+  baseUnit?: { nameAr?: string } | null;
+  conversions?: Array<{
+    unitId: string;
+    unitName?: string | null;
+    factorToBase?: number | string;
+    sellPrice?: number | string | null;
+    bulkUnitPrice?: number | string | null;
+  }>;
+}
 
 interface SalesTabProps {
   projects: UasProject[];
@@ -151,9 +174,14 @@ export function SalesTab({
   const presetGrades = COMMERCIAL_PRESET_GRADES;
   const selectableGrades = presetGrades.filter((g) => g !== "أخرى (تحديد مخصص)");
   const [projectId, setProjectId] = useState(projects[0]?.id || "");
-  const activeProj = projects.find((p) => p.id === projectId) || projects[0];
-  const [harvest, setHarvest] = useState(activeProj?.harvests[0] || "");
+  const activeProj = projects.find((p) => p.id === projectId);
+  const [harvest, setHarvest] = useState(activeProj?.harvests[0] || "مبيعات تجارية مباشرة");
   const [subProjectId, setSubProjectId] = useState<string>("");
+
+  const [catalogItems, setCatalogItems] = useState<UnifiedCatalogPickerItem[]>([]);
+  const [catalogSearch, setCatalogSearch] = useState("");
+  const [selectedCatalogItemId, setSelectedCatalogItemId] = useState("");
+  const [saleTierMode, setSaleTierMode] = useState<"BULK" | "PARTIAL">("BULK");
 
   // Concurrent Multi-Officer Sales Fields
   const [sequenceNumber, setSequenceNumber] = useState("");
@@ -293,10 +321,52 @@ export function SalesTab({
       })
       .catch(() => null);
 
+    fetch("/api/inventory/items?sectorType=COMMERCIAL", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { items?: UnifiedCatalogPickerItem[] } | null) => {
+        if (active && Array.isArray(data?.items)) setCatalogItems(data.items);
+      })
+      .catch(() => null);
+
     return () => {
       active = false;
     };
   }, [sales]);
+
+  const filteredCatalogPickerItems = useMemo(() => {
+    const q = catalogSearch.trim().toLowerCase();
+    if (!q) return catalogItems.slice(0, 120);
+    return catalogItems
+      .filter(
+        (it) =>
+          it.nameAr.toLowerCase().includes(q) ||
+          it.sku.toLowerCase().includes(q) ||
+          (it.barcode || "").toLowerCase().includes(q)
+      )
+      .slice(0, 120);
+  }, [catalogItems, catalogSearch]);
+
+  const selectedCatalogItem = useMemo(
+    () => catalogItems.find((it) => it.id === selectedCatalogItemId) || null,
+    [catalogItems, selectedCatalogItemId]
+  );
+
+  function applyCatalogPickerItem(itemId: string, tier: "BULK" | "PARTIAL") {
+    setSelectedCatalogItemId(itemId);
+    const it = catalogItems.find((x) => x.id === itemId);
+    if (!it) return;
+    setSelectedGradePreset("أخرى (تحديد مخصص)");
+    setCustomGradeText(`${it.nameAr} (${it.sku})`);
+    if (!harvest.trim() || harvest === terms.defaultCycleName) {
+      setHarvest(it.nameAr);
+    }
+    const bulkConv = it.conversions?.find((c) => Number(c.factorToBase || 1) > 1);
+    const bulkP = Number(bulkConv?.bulkUnitPrice ?? bulkConv?.sellPrice ?? it.wholesalePrice ?? it.retailPrice ?? 0);
+    const partialP = Number(it.retailPrice || it.wholesalePrice || 0);
+    const pickedPrice = tier === "PARTIAL" ? partialP : bulkP > 0 ? bulkP : partialP;
+    if (pickedPrice > 0) setPrice(String(pickedPrice));
+    if (!bundles) setBundles("1");
+  }
 
   const preview = computeSaleTotals(Number(bundles), Number(price), Number(credit));
   const matchedCustomerOption = useMemo(() => {
@@ -362,6 +432,9 @@ export function SalesTab({
 
     setSelectedGradePreset("صنف جملة ممتاز");
     setCustomGradeText("");
+    setSelectedCatalogItemId("");
+    setCatalogSearch("");
+    setSaleTierMode("BULK");
     setCustomer("");
     setPhone("");
     setBundles("");
@@ -375,7 +448,7 @@ export function SalesTab({
 
   function openEditDrawer(s: UasSaleTransaction) {
     setEditingId(s.id);
-    setProjectId(s.projectId);
+    setProjectId(s.projectId || "");
     setSubProjectId(s.subProjectId || "");
     setHarvest(s.harvest);
     setSequenceNumber(s.sequenceNumber || s.batch);
@@ -412,16 +485,18 @@ export function SalesTab({
       onToast("يرجى إدخال اسم العميل");
       return;
     }
-    const pid = activeProj?.id || projectId;
+    const pid = activeProj?.id || projectId || undefined;
     const harv =
-      activeProj?.harvests.includes(harvest) ? harvest : activeProj?.harvests[0] || terms.defaultCycleName;
+      (activeProj?.harvests.includes(harvest) ? harvest : harvest.trim()) ||
+      activeProj?.harvests[0] ||
+      "مبيعات تجارية مباشرة";
 
     // Non-blocking Duplicate Entry Warning (same party, project, and amount)
     if (!editingId) {
       const saleTotal = (Number(bundles) || 0) * (Number(price) || 0);
       const isDuplicate = sales.some(
         (s) =>
-          s.projectId === pid &&
+          (s.projectId || undefined) === pid &&
           s.customer.trim().toLowerCase() === customer.trim().toLowerCase() &&
           Math.abs(Number(s.total) - saleTotal) < 0.01
       );
@@ -461,6 +536,13 @@ export function SalesTab({
       notes: notes.trim(),
       costCenterId: costCenterId || undefined,
       allowNegativeStock: allowNegativeStock || undefined,
+      ...(selectedCatalogItem
+        ? {
+          itemId: selectedCatalogItem.id,
+          unitId: selectedCatalogItem.baseUnitId || null,
+          warehouseId: selectedCatalogItem.defaultWarehouseId || null,
+        }
+        : {}),
     };
 
     const ok =
@@ -826,8 +908,8 @@ export function SalesTab({
                   <div
                     key={d.id}
                     className={`p-3 rounded-xl border bg-white dark:bg-slate-900 space-y-2 transition ${draftBulk.isSelected(d.id)
-                        ? "border-emerald-500 ring-1 ring-emerald-500/30"
-                        : "border-slate-200 dark:border-slate-700"
+                      ? "border-emerald-500 ring-1 ring-emerald-500/30"
+                      : "border-slate-200 dark:border-slate-700"
                       }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -986,6 +1068,7 @@ export function SalesTab({
                     onChange={(e) => handleProjChange(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 bg-transparent px-2.5 py-2 font-bold"
                   >
+                    <option value="">-- بدون مشروع (بيع تجاري مباشر) --</option>
                     {projects.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name}
@@ -1009,6 +1092,61 @@ export function SalesTab({
                     {(activeProj?.subProjects || []).map((sp) => (
                       <option key={sp.id} value={sp.id}>
                         {sp.code ? `${sp.code} • ${sp.nameAr}` : sp.nameAr}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Unified Catalogue Item Picker */}
+              <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/40 dark:bg-emerald-950/20 p-2.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-black text-emerald-900 dark:text-emerald-200">
+                    اختيار صنف من الكتالوج الموحد (تعبئة تلقائية للسعر والمخزون)
+                  </span>
+                  <div className="inline-flex rounded-lg border border-emerald-300 overflow-hidden text-[11px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSaleTierMode("BULK");
+                        if (selectedCatalogItemId) applyCatalogPickerItem(selectedCatalogItemId, "BULK");
+                      }}
+                      className={`px-2 py-0.5 ${saleTierMode === "BULK" ? "bg-emerald-600 text-white" : "bg-white dark:bg-slate-900"}`}
+                    >
+                      سعر الجملة
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSaleTierMode("PARTIAL");
+                        if (selectedCatalogItemId) applyCatalogPickerItem(selectedCatalogItemId, "PARTIAL");
+                      }}
+                      className={`px-2 py-0.5 ${saleTierMode === "PARTIAL" ? "bg-emerald-600 text-white" : "bg-white dark:bg-slate-900"}`}
+                    >
+                      سعر التجزئة
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    id={`${formUid}-cat-search`}
+                    type="text"
+                    value={catalogSearch}
+                    onChange={(e) => setCatalogSearch(e.target.value)}
+                    placeholder="بحث بالاسم أو SKU أو الباركود..."
+                    className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5"
+                  />
+                  <select
+                    id={`${formUid}-cat-select`}
+                    aria-label="اختيار صنف من الكتالوج الموحد"
+                    value={selectedCatalogItemId}
+                    onChange={(e) => applyCatalogPickerItem(e.target.value, saleTierMode)}
+                    className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
+                  >
+                    <option value="">-- اختر صنفاً من الكتالوج الموحد --</option>
+                    {filteredCatalogPickerItems.map((it) => (
+                      <option key={it.id} value={it.id}>
+                        {it.nameAr} ({it.sku}) — متاح: {fmtNum(it.availableBaseQty ?? 0)}
                       </option>
                     ))}
                   </select>

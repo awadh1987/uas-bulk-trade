@@ -193,9 +193,13 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
 
   // Quick PO creation state
   const [poVendorId, setPoVendorId] = useState("");
+  const [poItemId, setPoItemId] = useState("");
   const [poDesc, setPoDesc] = useState("");
   const [poQty, setPoQty] = useState("10");
   const [poPrice, setPoPrice] = useState("1500");
+  const [catalogItems, setCatalogItems] = useState<
+    Array<{ id: string; sku: string; nameAr: string; purchasePrice?: number | string; wholesalePrice?: number | string }>
+  >([]);
 
   // Collapsible GRN receiving state (manifest, location, batch, expiry)
   const [grnTargetPoId, setGrnTargetPoId] = useState<string | null>(null);
@@ -223,13 +227,18 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
   const loadCore2 = useCallback(async (manual = false) => {
     setLoading(true);
     try {
-      const [tRes, iRes, oRes, dRes, rRes] = await Promise.all([
+      const [tRes, iRes, oRes, dRes, rRes, cRes] = await Promise.all([
         fetch("/api/ops/triage", { cache: "no-store" }),
         fetch("/api/ops/inbound", { cache: "no-store" }),
         fetch("/api/ops/outbound", { cache: "no-store" }),
         fetch("/api/ops/dispatch", { cache: "no-store" }),
         fetch("/api/ops/returns", { cache: "no-store" }),
+        fetch("/api/ops/inventory/control", { cache: "no-store" }),
       ]);
+      if (cRes.ok) {
+        const d = (await cRes.json()) as { items?: typeof catalogItems };
+        setCatalogItems(d.items || []);
+      }
       if (tRes.ok) {
         const d = (await tRes.json()) as { requests?: TriageOrderView[] };
         setTriageOrders(d.requests || []);
@@ -519,12 +528,35 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
 
       {tab === "inbound" && (
         <div className="space-y-3">
-          <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-5 gap-2 items-end">
+          <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-6 gap-2 items-end">
             <div>
               <label htmlFor={`${formUid}-f1`} className="block font-bold mb-1">المورد</label>
               <select id={`${formUid}-f1`} name="select_field_1" value={poVendorId} onChange={(e) => setPoVendorId(e.target.value)} className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5">
                 {vendors.map((v) => (
                   <option key={v.id} value={v.id}>{v.nameAr}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor={`${formUid}-cat`} className="block font-bold mb-1">الكتالوج الموحد</label>
+              <select
+                id={`${formUid}-cat`}
+                value={poItemId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setPoItemId(id);
+                  const it = catalogItems.find((c) => c.id === id);
+                  if (it) {
+                    setPoDesc(it.nameAr);
+                    const p = Number(it.purchasePrice || it.wholesalePrice || 0);
+                    if (p > 0) setPoPrice(String(p));
+                  }
+                }}
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5"
+              >
+                <option value="">-- حر / مخصص --</option>
+                {catalogItems.slice(0, 120).map((it) => (
+                  <option key={it.id} value={it.id}>{it.nameAr} ({it.sku})</option>
                 ))}
               </select>
             </div>
@@ -547,7 +579,7 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
                   action: "CREATE_PO",
                   vendorId: poVendorId,
                   sendImmediately: true,
-                  items: [{ description: poDesc || "بضاعة توريد", quantity: Number(poQty || 1), unitPrice: Number(poPrice || 0) }],
+                  items: [{ ...(poItemId ? { itemId: poItemId } : {}), description: poDesc || "بضاعة توريد", quantity: Number(poQty || 1), unitPrice: Number(poPrice || 0) }],
                 })
               }
               className="px-3 py-2 rounded-xl accent-bg font-extrabold"

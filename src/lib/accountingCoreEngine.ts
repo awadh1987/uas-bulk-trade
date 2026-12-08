@@ -15,6 +15,7 @@
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { STANDARD_COA_NODES } from "@/lib/accounting/coaCatalog";
 import { dAdd, dMul, dSub, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
 
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -124,11 +125,19 @@ const ENTITY_MODEL: Record<SubLedgerEntityType, "customer" | "vendor" | "worker"
 
 async function ensureAccountNode(
   tx: Db,
-  node: { code: string; nameAr: string; nameEn: string; level: number; type: string; isPosting: boolean; parentCode: string | null }
-) {
+  node: { code: string; nameAr: string; nameEn: string; level: number; type: string; isPosting: boolean; parentCode: string | null },
+  visited = new Set<string>()
+): Promise<Awaited<ReturnType<Db["account"]["findUnique"]>> & { id: string }> {
   const existing = await tx.account.findUnique({ where: { code: node.code } });
   if (existing) return existing;
-  const parent = node.parentCode ? await tx.account.findUnique({ where: { code: node.parentCode } }) : null;
+  let parent = node.parentCode ? await tx.account.findUnique({ where: { code: node.parentCode } }) : null;
+  if (node.parentCode && !parent && !visited.has(node.parentCode)) {
+    const parentSpec = STANDARD_COA_NODES.find((n) => n.code === node.parentCode);
+    if (parentSpec) {
+      visited.add(node.parentCode);
+      parent = await ensureAccountNode(tx, parentSpec, visited);
+    }
+  }
   if (node.parentCode && !parent) throw new Error(`PARENT_COA_MISSING:${node.parentCode}`);
   return tx.account.create({
     data: {
@@ -138,6 +147,89 @@ async function ensureAccountNode(
       subLedgerType: "NONE",
     },
   });
+}
+
+export async function ensureAccountNodeByCode(tx: Db, code: string) {
+  const cleanCode = String(code || "").trim();
+  const existing = await tx.account.findUnique({ where: { code: cleanCode } });
+  if (existing) return existing;
+  const spec = STANDARD_COA_NODES.find((n) => n.code === cleanCode);
+  if (!spec) return null;
+  return ensureAccountNode(tx, spec);
+}
+
+/**
+ * Ensures all Gen 1–6 standard COA nodes exist and repairs missing parentId/parentAccountId
+ * links without overwriting custom account names or existing balances/entries.
+ */
+export async function ensureStandardCoaBaseline(tx: Db): Promise<void> {
+  const existingRows = await tx.account.findMany({
+    select: {
+      id: true,
+      code: true,
+      level: true,
+      parentId: true,
+      parentCode: true,
+      isPosting: true,
+    },
+  });
+  const byCode = new Map(existingRows.map((a) => [a.code, a]));
+
+  for (const lvl of [1, 2, 3, 4, 5, 6] as const) {
+    const levelNodes = STANDARD_COA_NODES.filter((n) => n.level === lvl);
+    for (const node of levelNodes) {
+      const parentRec = node.parentCode ? byCode.get(node.parentCode) ?? null : null;
+      const parentId = parentRec?.id ?? null;
+      const current = byCode.get(node.code);
+      if (!current) {
+        const created = await tx.account.create({
+          data: {
+            code: node.code,
+            nameAr: node.nameAr,
+            nameEn: node.nameEn,
+            level: node.level,
+            type: node.type,
+            isPosting: node.isPosting,
+            parentCode: node.parentCode,
+            parentId,
+            generation: node.level,
+            isPostable: node.isPosting,
+            parentAccountId: parentId,
+            subLedgerType: "NONE",
+            isActive: true,
+          },
+          select: {
+            id: true,
+            code: true,
+            level: true,
+            parentId: true,
+            parentCode: true,
+            isPosting: true,
+          },
+        });
+        byCode.set(created.code, created);
+      } else if (!current.parentId && parentId) {
+        const updated = await tx.account.update({
+          where: { id: current.id },
+          data: {
+            parentId,
+            parentAccountId: parentId,
+            parentCode: current.parentCode ?? node.parentCode,
+            generation: current.level || node.level,
+          },
+          select: {
+            id: true,
+            code: true,
+            level: true,
+            parentId: true,
+            parentCode: true,
+            isPosting: true,
+          },
+        });
+        byCode.set(updated.code, updated);
+      }
+    }
+  }
 }
 
 /** Ensure Gen4 + Gen5 control chain for one sub-ledger type. Returns the Gen5 control account. */
@@ -191,6 +283,8 @@ async function ensureCostCenterGroup(tx: Db, entityType: SubLedgerEntityType) {
  */
 export async function ensure6GenerationCoaHierarchy(client?: Db) {
   const run = async (tx: Db) => {
+    await ensureStandardCoaBaseline(tx);
+
     for (let lvl = 1; lvl <= 6; lvl++) {
       await tx.account.updateMany({ where: { level: lvl, NOT: { generation: lvl } }, data: { generation: lvl } });
     }

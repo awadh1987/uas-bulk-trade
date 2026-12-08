@@ -13,6 +13,8 @@ import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { recordStockLayerInTx } from "@/lib/inventoryGlBridge";
 import { postJournalEntry } from "@/lib/accounting/ledgerService";
 import { convertToBaseQty } from "@/lib/multiUnitInventoryEngine";
+import { isCatalogConflictError } from "@/lib/catalog/unifiedCatalogService";
+import { ensureCommercialTenantDefaults } from "@/lib/tenant/commercialBootstrapDefaults";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +29,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     if (!auth.ok) return auth.response;
 
     const scope = resolveRequestTenantScope(req);
+    await ensureCommercialTenantDefaults(undefined, { tenantSlug: scope.tenantSlug, reconcileCatalog: true });
     const [catalogData, reqRows, stockRows, movementRows, warehouseRows, dispatchRows, vendorRows] =
       await Promise.all([
         listStaffCatalogBoard(),
@@ -434,6 +437,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
     return jsonError("إجراء غير معروف في عمليات القطاع التجاري", 400);
   } catch (err: unknown) {
+    if (isCatalogConflictError(err)) {
+      return jsonError(err.message, 409);
+    }
     const msg = err instanceof Error ? err.message : "تعذر تنفيذ العملية التجارية";
     if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     return jsonError(msg, 400);

@@ -14,6 +14,7 @@ import {
   parseFlexibleDateToYmd,
 } from "@/lib/multiUnitInventoryEngine";
 import { authorizeApiAction, isCommercialPeriodLockError, jsonError, periodLockedError } from "@/lib/apiHelpers";
+import { ensureDefaultCommercialProjectTx } from "@/lib/ops/core2OpsService";
 
 export const dynamic = "force-dynamic";
 
@@ -321,22 +322,26 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       }
 
       const vendorId = String(body.vendorId || "").trim();
-      const projectId = String(body.projectId || "").trim();
+      const rawProjectId = String(body.projectId || "").trim();
       const subProjectId = body.subProjectId ? String(body.subProjectId).trim() : null;
       const currency = String(body.currency || "YER").toUpperCase();
       const taxTotal = Math.max(0, Number(body.taxTotal) || 0);
       const notes = body.notes ? String(body.notes).trim() : null;
       const rawItems = Array.isArray(body.items) ? body.items : [];
 
-      if (!vendorId || !projectId || rawItems.length === 0) {
-        return jsonError("يرجى تحديد المورد والمشروع وإضافة صنف واحد على الأقل", 400);
+      if (!vendorId || rawItems.length === 0) {
+        return jsonError("يرجى تحديد المورد وإضافة صنف واحد على الأقل", 400);
       }
+
+      const projectId =
+        rawProjectId || (await ensureDefaultCommercialProjectTx(prisma)).id;
 
       const parsedItems = rawItems.map((raw) => {
         const r = raw as Record<string, unknown>;
         const qty = Math.max(0.01, Number(r.quantity) || 1);
         const price = Math.max(0, Number(r.unitPrice) || 0);
         return {
+          ...(r.itemId ? { itemId: String(r.itemId).trim() } : {}),
           description: String(r.description || "صنف مشتريات").trim(),
           unit: String(r.unit || "وحدة").trim(),
           quantity: qty,

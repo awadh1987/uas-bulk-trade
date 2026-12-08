@@ -18,6 +18,12 @@ import {
   parseFlexibleDateToYmd,
   slugifyLookupCode,
 } from "@/lib/multiUnitInventoryEngine";
+import {
+  ensureItemDefaultStockBucketTx,
+  normalizeCatalogBarcode,
+  normalizeCatalogSku,
+  syncInventoryItemToPortalBoardTx,
+} from "@/lib/catalog/unifiedCatalogService";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 
 export type CatalogImportField =
@@ -586,14 +592,25 @@ export async function validateCatalogImportRows(
   }
 ): Promise<ValidationSummary> {
   const duplicatePolicy = params.duplicatePolicy || "UPDATE";
-  const existingItems = await tx.inventoryItem.findMany({
-    where: { tenantSlug: params.tenantSlug },
-    select: { sku: true, barcode: true },
-  });
-  const dbSkus = new Set(existingItems.map((i) => i.sku.trim().toUpperCase()));
+  const [existingItems, existingConvs] = await Promise.all([
+    tx.inventoryItem.findMany({
+      where: { tenantSlug: params.tenantSlug },
+      select: { sku: true, barcode: true },
+    }),
+    tx.itemUnitConversion.findMany({
+      where: { item: { tenantSlug: params.tenantSlug }, barcode: { not: null } },
+      select: { barcode: true, item: { select: { sku: true } } },
+    }),
+  ]);
+  const dbSkus = new Set(existingItems.map((i) => normalizeCatalogSku(i.sku)));
   const dbBarcodes = new Map<string, string>();
   for (const i of existingItems) {
-    if (i.barcode) dbBarcodes.set(i.barcode.trim().toUpperCase(), i.sku.trim().toUpperCase());
+    const normB = normalizeCatalogBarcode(i.barcode);
+    if (normB) dbBarcodes.set(normB, normalizeCatalogSku(i.sku));
+  }
+  for (const c of existingConvs) {
+    const normB = normalizeCatalogBarcode(c.barcode);
+    if (normB && !dbBarcodes.has(normB)) dbBarcodes.set(normB, normalizeCatalogSku(c.item.sku));
   }
 
   const seenFileSkus = new Set<string>();
@@ -613,15 +630,14 @@ export async function validateCatalogImportRows(
     const codes: string[] = [];
     const messages: string[] = [];
 
-    const skuRaw = normalizeArabicDigits(String(m.sku ?? "")).trim().toUpperCase();
-    const sku = skuRaw || "";
+    const sku = normalizeCatalogSku(m.sku ?? "");
     const barcodeRaw =
       typeof m.barcode === "number" && Number.isFinite(m.barcode)
         ? Math.trunc(m.barcode).toString()
         : m.barcode
-          ? normalizeArabicDigits(String(m.barcode)).trim()
+          ? String(m.barcode)
           : "";
-    const barcode = barcodeRaw ? barcodeRaw.toUpperCase() : null;
+    const barcode = normalizeCatalogBarcode(barcodeRaw);
     const nameAr = String(m.nameAr ?? "").trim();
     const nameEn = String(m.nameEn ?? nameAr).trim();
 
@@ -1140,6 +1156,17 @@ export async function commitCatalogImportBatchTx(
       }
     }
 
+    await ensureItemDefaultStockBucketTx(tx, {
+      tenantSlug: params.tenantSlug,
+      itemId: item.id,
+      defaultWarehouseId: wh?.id ?? null,
+      purchasePrice: row.purchasePrice,
+    });
+    await syncInventoryItemToPortalBoardTx(tx, {
+      itemId: item.id,
+      actor: params.actor,
+    });
+
     committedItems.push({ id: item.id, sku: item.sku, nameAr: item.nameAr });
   }
 
@@ -1165,6 +1192,7 @@ export async function commitCatalogImportBatchTx(
       columnMappingJson: JSON.stringify(params.validation.detectedMapping),
       errorsJson: JSON.stringify(params.validation.invalidRows),
       summaryJson: JSON.stringify({
+        committedItemIds: committedItems.map((c) => c.id),
         committedSkus: committedItems.map((c) => c.sku),
         exampleBaseEquivCount: dMul(1, 1, 2),
       }),

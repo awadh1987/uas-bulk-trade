@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Send,
   ShoppingBag,
+  Trash2,
   Truck,
 } from "lucide-react";
 import { fmtNum } from "@/lib/formulas";
@@ -22,6 +23,7 @@ import type { ClientCatalogBoardItemView } from "@/lib/clientPortal/portalTypes"
 import { MultiUnitInventoryPanel } from "@/components/MultiUnitInventoryPanel";
 import { CommercialCatalogControlPanel } from "@/components/CommercialCatalogControlPanel";
 import { CommercialCore2OpsPanel } from "@/components/CommercialCore2OpsPanel";
+import { CatalogBulkDeleteModal } from "@/components/CatalogBulkDeleteModal";
 import {
   BulkRowCheckbox,
   BulkSelectMasterBar,
@@ -432,6 +434,33 @@ export function CommercialSectorWorkspace({
       if (res.ok) {
         catBulk.clearSelection();
         await loadCommercial(false);
+      }
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  const [catBulkDeleteOpen, setCatBulkDeleteOpen] = useState(false);
+
+  async function handleConfirmBulkCatalogDelete(referencedPolicy: "ARCHIVE" | "SKIP") {
+    if (catBulk.selectedIds.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const res = await fetch("/api/portal-admin/catalog", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "BULK_DELETE",
+          ids: catBulk.selectedIds,
+          referencedPolicy,
+        }),
+      });
+      const data = (await res.json()) as { message?: string; error?: string };
+      onToast(res.ok ? data.message || "✅ تم حذف المحدد بنجاح" : data.error || "تعذر الحذف");
+      if (res.ok) {
+        setCatBulkDeleteOpen(false);
+        catBulk.clearSelection();
+        await Promise.all([loadCommercial(false), onRefreshState?.()]);
       }
     } finally {
       setBulkBusy(false);
@@ -917,7 +946,25 @@ export function CommercialSectorWorkspace({
                 icon: <EyeOff className="w-3.5 h-3.5" />,
                 onClick: () => handleBulkCatalogPublish(false),
               },
+              {
+                id: "cat-delete",
+                label: "حذف المحدد",
+                tone: "danger",
+                icon: <Trash2 className="w-3.5 h-3.5" />,
+                testId: "commercial-catalog-bulk-delete-btn",
+                onClick: () => setCatBulkDeleteOpen(true),
+              },
             ]}
+          />
+
+          <CatalogBulkDeleteModal
+            open={catBulkDeleteOpen}
+            onClose={() => setCatBulkDeleteOpen(false)}
+            items={commercialCatalog
+              .filter((i) => catBulk.selectedSet.has(i.id))
+              .map((i) => ({ id: i.id, sku: i.sku, nameAr: i.titleAr }))}
+            loading={bulkBusy}
+            onConfirm={handleConfirmBulkCatalogDelete}
           />
         </div>
       )}

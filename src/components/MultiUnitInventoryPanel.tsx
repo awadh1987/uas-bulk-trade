@@ -16,6 +16,7 @@ import {
 } from "@/components/BulkSelectionActionBar";
 import { formatIsoToDmyTime, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { filterOutSyntheticTestRecords, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
+import { CatalogBulkDeleteModal } from "@/components/CatalogBulkDeleteModal";
 
 interface UomRecord {
   id: string;
@@ -279,6 +280,7 @@ export function MultiUnitInventoryPanel({
   const [hideTestRecords, setHideTestRecords] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
   const [bulkInvBusy, setBulkInvBusy] = useState(false);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
 
   const filteredInventoryItems = useMemo(
     () =>
@@ -317,6 +319,34 @@ export function MultiUnitInventoryPanel({
       );
       notify(res.ok ? res.data?.message || "✅ تم التنفيذ الجماعي بنجاح" : res.data?.error || "تعذر التنفيذ");
       if (res.ok) {
+        invBulk.clearSelection();
+        await Promise.all([loadAll(), onRefreshState?.()]);
+      }
+    } finally {
+      setBulkInvBusy(false);
+    }
+  };
+
+  const handleConfirmBulkDeleteInventory = async (referencedPolicy: "ARCHIVE" | "SKIP") => {
+    if (invBulk.selectedIds.length === 0) return;
+    setBulkInvBusy(true);
+    try {
+      const res = await safeFetchJson<{ success?: boolean; message?: string; error?: string }>(
+        "/api/ops/inventory/control",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "BULK_CONTROL_ACTION",
+            bulkOp: "BULK_DELETE",
+            itemIds: invBulk.selectedIds,
+            referencedPolicy,
+          }),
+        }
+      );
+      notify(res.ok ? res.data?.message || "✅ تم حذف المحدد بنجاح" : res.data?.error || "تعذر الحذف");
+      if (res.ok) {
+        setBulkDeleteOpen(false);
         invBulk.clearSelection();
         await Promise.all([loadAll(), onRefreshState?.()]);
       }
@@ -509,7 +539,7 @@ export function MultiUnitInventoryPanel({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          ...(editingItemId ? { id: editingItemId } : {}),
+          ...(editingItemId ? { id: editingItemId } : { duplicatePolicy: "REJECT" }),
           sku: sku.trim() || undefined,
           barcode: barcode.trim() || undefined,
           nameAr: nameAr.trim(),
@@ -1917,176 +1947,175 @@ export function MultiUnitInventoryPanel({
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
                 {filteredInventoryItems.map((item) => {
-                    const isArchived = item.isActive === false;
-                    const isTestItem = isSyntheticTestRecord(item);
-                    return (
-                      <tr
-                        key={item.id}
-                        className={`hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition ${isArchived
-                          ? "bg-amber-50/20 dark:bg-amber-950/10 text-slate-500"
-                          : ""
-                          } ${invBulk.isSelected(item.id) ? "bg-emerald-50/50 dark:bg-emerald-950/20" : ""}`}
-                      >
-                        <td className="p-2 no-print">
-                          <BulkRowCheckbox
-                            rowId={item.id}
-                            label={item.nameAr}
-                            checked={invBulk.isSelected(item.id)}
-                            onToggle={invBulk.toggleOne}
-                            uidPrefix={`${formUid}-inv`}
-                          />
-                        </td>
-                        <td className="p-2">
-                          <div className="flex items-center gap-2">
-                            {item.imageUrl ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={item.imageUrl}
-                                alt={item.nameAr}
-                                className="w-9 h-9 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                              />
-                            ) : (
-                              <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0 text-slate-400">
-                                <Boxes className="w-4 h-4" />
-                              </div>
-                            )}
-                            <div>
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="font-bold">{item.nameAr}</span>
-                                {isArchived && (
-                                  <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200">
-                                    مؤرشف
-                                  </span>
-                                )}
-                                {isTestItem && (
-                                  <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200">
-                                    تجريبي
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-[10px] font-mono text-slate-400">
-                                {item.sku} {item.grade ? `• ${item.grade}` : ""}{" "}
-                                {item.origin ? `• ${item.origin}` : ""}
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="p-2">
-                          <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-bold">
-                            {item.category?.nameAr || "عام"}
-                          </span>
-                          <div className="text-[10px] text-slate-400 mt-0.5">{item.itemType}</div>
-                          {item.locationPath && (
-                            <div className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 text-[10px] font-bold">
-                              <MapPin className="w-3 h-3 shrink-0" />
-                              <span>{item.locationPath}</span>
+                  const isArchived = item.isActive === false;
+                  const isTestItem = isSyntheticTestRecord(item);
+                  return (
+                    <tr
+                      key={item.id}
+                      className={`hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition ${isArchived
+                        ? "bg-amber-50/20 dark:bg-amber-950/10 text-slate-500"
+                        : ""
+                        } ${invBulk.isSelected(item.id) ? "bg-emerald-50/50 dark:bg-emerald-950/20" : ""}`}
+                    >
+                      <td className="p-2 no-print">
+                        <BulkRowCheckbox
+                          rowId={item.id}
+                          label={item.nameAr}
+                          checked={invBulk.isSelected(item.id)}
+                          onToggle={invBulk.toggleOne}
+                          uidPrefix={`${formUid}-inv`}
+                        />
+                      </td>
+                      <td className="p-2">
+                        <div className="flex items-center gap-2">
+                          {item.imageUrl ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={item.imageUrl}
+                              alt={item.nameAr}
+                              className="w-9 h-9 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                            />
+                          ) : (
+                            <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0 text-slate-400">
+                              <Boxes className="w-4 h-4" />
                             </div>
                           )}
-                        </td>
-                        <td className="p-2">
-                          <div className="font-bold text-emerald-700 dark:text-emerald-300">
-                            {item.baseUnit?.nameAr || "حبة"}
-                          </div>
-                          {item.conversions && item.conversions.length > 0 && (
-                            <div className="flex flex-wrap gap-1 mt-1">
-                              {item.conversions.map((c) => (
-                                <span
-                                  key={c.id}
-                                  className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-[10px] font-mono font-bold"
-                                >
-                                  1 {c.customUnitLabel || c.unit?.nameAr} = {c.factorToBase}
+                          <div>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-bold">{item.nameAr}</span>
+                              {isArchived && (
+                                <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+                                  مؤرشف
                                 </span>
-                              ))}
+                              )}
+                              {isTestItem && (
+                                <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200">
+                                  تجريبي
+                                </span>
+                              )}
                             </div>
-                          )}
-                        </td>
-                        <td className="p-2 font-mono font-black">
-                          <div>{fmtNum(item.totalBaseQty ?? 0)} {item.baseUnit?.nameAr || ""}</div>
-                          {item.expirySummary && item.expirySummary.status !== "NO_EXPIRY" && (
-                            <div className="mt-1 flex flex-wrap items-center gap-1 font-sans">
+                            <div className="text-[10px] font-mono text-slate-400">
+                              {item.sku} {item.grade ? `• ${item.grade}` : ""}{" "}
+                              {item.origin ? `• ${item.origin}` : ""}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="p-2">
+                        <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-bold">
+                          {item.category?.nameAr || "عام"}
+                        </span>
+                        <div className="text-[10px] text-slate-400 mt-0.5">{item.itemType}</div>
+                        {item.locationPath && (
+                          <div className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 text-[10px] font-bold">
+                            <MapPin className="w-3 h-3 shrink-0" />
+                            <span>{item.locationPath}</span>
+                          </div>
+                        )}
+                      </td>
+                      <td className="p-2">
+                        <div className="font-bold text-emerald-700 dark:text-emerald-300">
+                          {item.baseUnit?.nameAr || "حبة"}
+                        </div>
+                        {item.conversions && item.conversions.length > 0 && (
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {item.conversions.map((c) => (
                               <span
-                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                                  item.expirySummary.status === "EXPIRED"
-                                    ? "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-200"
-                                    : item.expirySummary.status === "NEAR_EXPIRY"
-                                    ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-200"
-                                    : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200"
-                                }`}
+                                key={c.id}
+                                className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-[10px] font-mono font-bold"
                               >
-                                {item.expirySummary.status === "EXPIRED"
-                                  ? `منتهي (${item.expirySummary.nearestExpiresAt})`
-                                  : item.expirySummary.status === "NEAR_EXPIRY"
+                                1 {c.customUnitLabel || c.unit?.nameAr} = {c.factorToBase}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </td>
+                      <td className="p-2 font-mono font-black">
+                        <div>{fmtNum(item.totalBaseQty ?? 0)} {item.baseUnit?.nameAr || ""}</div>
+                        {item.expirySummary && item.expirySummary.status !== "NO_EXPIRY" && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1 font-sans">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${item.expirySummary.status === "EXPIRED"
+                                ? "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-200"
+                                : item.expirySummary.status === "NEAR_EXPIRY"
+                                  ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-200"
+                                  : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200"
+                                }`}
+                            >
+                              {item.expirySummary.status === "EXPIRED"
+                                ? `منتهي (${item.expirySummary.nearestExpiresAt})`
+                                : item.expirySummary.status === "NEAR_EXPIRY"
                                   ? `قريب الانتهاء: ${item.expirySummary.nearestExpiresAt} (${item.expirySummary.daysRemaining}ي)`
                                   : `صالح حتى: ${item.expirySummary.nearestExpiresAt}`}
-                              </span>
-                            </div>
-                          )}
-                          {item.openLots && item.openLots[0]?.batchCode && (
-                            <div className="text-[10px] font-mono text-slate-400 mt-0.5">
-                              FEFO Lot: {item.openLots[0].batchCode}
-                            </div>
-                          )}
-                        </td>
-                        <td className="p-2">
-                          <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 font-extrabold">
-                            {item.compoundBreakdown || `0 ${item.baseUnit?.nameAr || ""}`}
-                          </span>
-                        </td>
-                        {!readOnly && (
-                          <td className="p-2 no-print">
-                            <ActionOverflowMenu
-                              size="xs"
-                              align="end"
-                              label={isAr ? "خيارات الصنف" : "Item Options"}
-                              items={[
-                                {
-                                  id: "edit",
-                                  label: isAr ? "تعديل بطاقة الصنف" : "Edit Item Card",
-                                  icon: <Pencil className="w-3.5 h-3.5" />,
-                                  onClick: () => openEditItemForm(item),
-                                },
-                                {
-                                  id: "archive",
-                                  label: isArchived
-                                    ? isAr
-                                      ? "استعادة الصنف"
-                                      : "Restore Item"
-                                    : isAr
-                                      ? "أرشفة الصنف"
-                                      : "Archive Item",
-                                  icon: isArchived ? (
-                                    <RotateCcw className="w-3.5 h-3.5" />
-                                  ) : (
-                                    <Archive className="w-3.5 h-3.5" />
-                                  ),
-                                  tone: isArchived ? "default" : "warning",
-                                  onClick: () =>
-                                    isArchived ? handleRestoreItem(item) : handleArchiveItem(item),
-                                },
-                                {
-                                  id: "delete",
-                                  label: isArchived
-                                    ? isAr
-                                      ? "حذف نهائي"
-                                      : "Delete Permanently"
-                                    : isAr
-                                      ? "حذف الصنف"
-                                      : "Delete Item",
-                                  icon: <Trash2 className="w-3.5 h-3.5" />,
-                                  tone: "danger",
-                                  dividerBefore: true,
-                                  confirmTitle: `حذف الصنف (${item.nameAr})`,
-                                  confirmMessage:
-                                    "في حال وجود حركات مخزنية أو فواتير مرتبطة بهذا الصنف سيتم أرشفته آلياً حفاظاً على التاريخ المالي.",
-                                  onClick: () => handleDeleteItem(item, true),
-                                },
-                              ]}
-                            />
-                          </td>
+                            </span>
+                          </div>
                         )}
-                      </tr>
-                    );
-                  })}
+                        {item.openLots && item.openLots[0]?.batchCode && (
+                          <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                            FEFO Lot: {item.openLots[0].batchCode}
+                          </div>
+                        )}
+                      </td>
+                      <td className="p-2">
+                        <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 font-extrabold">
+                          {item.compoundBreakdown || `0 ${item.baseUnit?.nameAr || ""}`}
+                        </span>
+                      </td>
+                      {!readOnly && (
+                        <td className="p-2 no-print">
+                          <ActionOverflowMenu
+                            size="xs"
+                            align="end"
+                            label={isAr ? "خيارات الصنف" : "Item Options"}
+                            items={[
+                              {
+                                id: "edit",
+                                label: isAr ? "تعديل بطاقة الصنف" : "Edit Item Card",
+                                icon: <Pencil className="w-3.5 h-3.5" />,
+                                onClick: () => openEditItemForm(item),
+                              },
+                              {
+                                id: "archive",
+                                label: isArchived
+                                  ? isAr
+                                    ? "استعادة الصنف"
+                                    : "Restore Item"
+                                  : isAr
+                                    ? "أرشفة الصنف"
+                                    : "Archive Item",
+                                icon: isArchived ? (
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Archive className="w-3.5 h-3.5" />
+                                ),
+                                tone: isArchived ? "default" : "warning",
+                                onClick: () =>
+                                  isArchived ? handleRestoreItem(item) : handleArchiveItem(item),
+                              },
+                              {
+                                id: "delete",
+                                label: isArchived
+                                  ? isAr
+                                    ? "حذف نهائي"
+                                    : "Delete Permanently"
+                                  : isAr
+                                    ? "حذف الصنف"
+                                    : "Delete Item",
+                                icon: <Trash2 className="w-3.5 h-3.5" />,
+                                tone: "danger",
+                                dividerBefore: true,
+                                confirmTitle: `حذف الصنف (${item.nameAr})`,
+                                confirmMessage:
+                                  "في حال وجود حركات مخزنية أو فواتير مرتبطة بهذا الصنف سيتم أرشفته آلياً حفاظاً على التاريخ المالي.",
+                                onClick: () => handleDeleteItem(item, true),
+                              },
+                            ]}
+                          />
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -2139,7 +2168,26 @@ export function MultiUnitInventoryPanel({
               icon: <Download className="w-3.5 h-3.5" />,
               onClick: handleBulkExportInventoryCsv,
             },
+            {
+              id: "inv-delete",
+              label: isAr ? "حذف المحدد" : "Delete Selected",
+              tone: "danger",
+              icon: <Trash2 className="w-3.5 h-3.5" />,
+              hidden: readOnly,
+              testId: "inventory-bulk-delete-btn",
+              onClick: () => setBulkDeleteOpen(true),
+            },
           ]}
+        />
+
+        <CatalogBulkDeleteModal
+          open={bulkDeleteOpen}
+          onClose={() => setBulkDeleteOpen(false)}
+          items={filteredInventoryItems
+            .filter((i) => invBulk.selectedSet.has(i.id))
+            .map((i) => ({ id: i.id, sku: i.sku, nameAr: i.nameAr }))}
+          loading={bulkInvBusy}
+          onConfirm={handleConfirmBulkDeleteInventory}
         />
       </div>
     </div>
