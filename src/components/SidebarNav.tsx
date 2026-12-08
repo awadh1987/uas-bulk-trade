@@ -5,8 +5,6 @@ import {
   BarChart3,
   Boxes,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   Landmark,
   LayoutDashboard,
   LogOut,
@@ -17,6 +15,9 @@ import {
   ShoppingBag,
   Users,
   X,
+
+  Pin,
+  PinOff,
 } from "lucide-react";
 import { SvgAvatar } from "@/components/SvgAvatar";
 import { DualLogoBadge } from "@/components/DualLogoBadge";
@@ -44,6 +45,8 @@ interface SidebarNavProps {
   customersSection?: string;
   salesViewMode?: "sales" | "customers";
   collapsed: boolean;
+  pinned?: boolean;
+  onTogglePin?: () => void;
   mobileOpen: boolean;
   mobileSimulatorActive: boolean;
   currentUser: UasUser;
@@ -81,6 +84,8 @@ export function SidebarNav({
   customersSection,
   salesViewMode,
   collapsed,
+  pinned: pinnedProp,
+  onTogglePin,
   mobileOpen,
   mobileSimulatorActive,
   currentUser,
@@ -100,6 +105,73 @@ export function SidebarNav({
   const isAr = lang === "ar";
   const roleMeta = getRoleMeta(currentUser);
   const readOnly = isReadOnly(currentUser);
+
+  const pinned = pinnedProp !== undefined ? pinnedProp : collapsed === false;
+  const handleTogglePin = onTogglePin || onToggleCollapse || (() => undefined);
+
+  const [hoverExpanded, setHoverExpanded] = React.useState(false);
+  const [focusExpanded, setFocusExpanded] = React.useState(false);
+  const [manualExpanded, setManualExpanded] = React.useState(false);
+
+  const asideRef = React.useRef<HTMLElement | null>(null);
+  const closeTimerRef = React.useRef<number | null>(null);
+  const blurTimerRef = React.useRef<number | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+      if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
+    };
+  }, []);
+
+  const clearCloseTimers = () => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    if (blurTimerRef.current !== null) {
+      window.clearTimeout(blurTimerRef.current);
+      blurTimerRef.current = null;
+    }
+  };
+
+  const handlePointerEnter = () => {
+    clearCloseTimers();
+    setHoverExpanded(true);
+  };
+
+  const handlePointerLeave = () => {
+    if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = window.setTimeout(() => {
+      setHoverExpanded(false);
+      setManualExpanded(false);
+      closeTimerRef.current = null;
+    }, 260);
+  };
+
+  const handleFocusCapture = () => {
+    clearCloseTimers();
+    setFocusExpanded(true);
+  };
+
+  const handleBlurCapture = () => {
+    if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
+    blurTimerRef.current = window.setTimeout(() => {
+      if (asideRef.current && !asideRef.current.contains(document.activeElement)) {
+        setFocusExpanded(false);
+      }
+      blurTimerRef.current = null;
+    }, 150);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.key === "Escape" && !pinned) {
+      clearCloseTimers();
+      setHoverExpanded(false);
+      setFocusExpanded(false);
+      setManualExpanded(false);
+    }
+  };
 
   const [procSubTab, setProcSubTab] = React.useState<"pos" | "bills" | "payments" | "vendors">("pos");
   const [commSubTab, setCommSubTab] = React.useState<"orders" | "catalog" | "dispatch">("orders");
@@ -457,18 +529,13 @@ export function SidebarNav({
     }
     return <div key={section.id}>{body}</div>;
   };
-  const CollapseIcon = isAr
-    ? collapsed
-      ? ChevronLeft
-      : ChevronRight
-    : collapsed
-      ? ChevronRight
-      : ChevronLeft;
 
+  const isDesktopExpanded = pinned || hoverExpanded || focusExpanded || manualExpanded;
   const sidePositionClass = isAr ? "right-0 border-l" : "left-0 border-r";
 
   const sidebarContent = (isMobileDrawer: boolean) => {
-    const isIconRail = !isMobileDrawer && collapsed;
+    const isExpanded = isMobileDrawer || isDesktopExpanded;
+    const isIconRail = !isMobileDrawer && !isExpanded;
     return (
       <div className="flex flex-col h-full select-none">
         {/* Brand Header */}
@@ -520,11 +587,39 @@ export function SidebarNav({
             !isIconRail && (
               <button
                 type="button"
-                onClick={onToggleCollapse}
-                title={isAr ? "طي القائمة الجانبية" : "Collapse sidebar"}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                data-testid="sidebar-pin-toggle"
+                aria-pressed={pinned}
+                aria-label={
+                  isAr
+                    ? pinned
+                      ? "إلغاء تثبيت القائمة الجانبية"
+                      : "تثبيت القائمة الجانبية"
+                    : pinned
+                      ? "Unpin sidebar"
+                      : "Pin sidebar"
+                }
+                title={
+                  isAr
+                    ? pinned
+                      ? "إلغاء تثبيت القائمة"
+                      : "تثبيت القائمة"
+                    : pinned
+                      ? "Unpin sidebar"
+                      : "Pin sidebar"
+                }
+                onClick={handleTogglePin}
+                className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[10px] font-extrabold transition shrink-0 ${
+                  pinned
+                    ? "gold-badge shadow-xs"
+                    : "border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
               >
-                <CollapseIcon className="w-4 h-4" />
+                {pinned ? (
+                  <PinOff className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Pin className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>{isAr ? "تثبيت" : "Pin"}</span>
               </button>
             )
           )}
@@ -690,8 +785,18 @@ export function SidebarNav({
       {/* Desktop Fixed Collapsible Sidebar (hidden in mobile simulator or < md) */}
       {!mobileSimulatorActive && (
         <aside
-          className={`hidden md:flex flex-col fixed top-0 bottom-0 ${sidePositionClass} border-slate-200 dark:border-slate-700/80 card-surface z-30 transition-all duration-200 no-print ${collapsed ? "w-[72px]" : "w-[264px]"
-            }`}
+          ref={asideRef}
+          data-testid="desktop-sidebar-nav"
+          data-pinned={pinned ? "1" : "0"}
+          data-expanded={isDesktopExpanded ? "1" : "0"}
+          onMouseEnter={handlePointerEnter}
+          onMouseLeave={handlePointerLeave}
+          onFocusCapture={handleFocusCapture}
+          onBlurCapture={handleBlurCapture}
+          onKeyDown={handleKeyDown}
+          className={`hidden md:flex flex-col fixed top-0 bottom-0 ${sidePositionClass} border-slate-200 dark:border-slate-700/80 card-surface transition-[width,box-shadow] duration-200 ease-out no-print ${
+            isDesktopExpanded ? "w-[272px]" : "w-[72px]"
+          } ${!pinned && isDesktopExpanded ? "z-40 shadow-2xl" : "z-30"}`}
         >
           {sidebarContent(false)}
         </aside>

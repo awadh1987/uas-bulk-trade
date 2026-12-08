@@ -145,7 +145,26 @@ export function UasAppShell() {
   const [customersInitialSection, setCustomersInitialSection] = useState<
     "cards" | "ledger" | "both" | "portal" | "whatsapp"
   >("cards");
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarPinned, setSidebarPinned] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        return window.localStorage.getItem("uas_sidebar_pinned_v1") === "1";
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  });
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem("uas_sidebar_pinned_v1", sidebarPinned ? "1" : "0");
+      } catch {
+        // ignore storage restriction
+      }
+    }
+  }, [sidebarPinned]);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [lang, setLang] = useState<LanguageCode>("ar");
@@ -1688,11 +1707,13 @@ export function UasAppShell() {
             activeTradingSector={activeTradingSector}
             customersSection={customersInitialSection}
             salesViewMode={salesViewMode}
-            collapsed={sidebarCollapsed}
+            collapsed={!sidebarPinned}
+            pinned={sidebarPinned}
             mobileOpen={mobileSidebarOpen}
             mobileSimulatorActive={mobileSimulatorActive}
             currentUser={currentUser}
-            onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+            onToggleCollapse={() => setSidebarPinned((p) => !p)}
+            onTogglePin={() => setSidebarPinned((p) => !p)}
             onCloseMobile={() => setMobileSidebarOpen(false)}
             onSelectGroup={(_groupId, defaultTab) => navigateToTab(defaultTab)}
             onSelectSubTab={(tab) => navigateToTab(tab)}
@@ -1725,11 +1746,7 @@ export function UasAppShell() {
           />
 
           <div
-            className={`flex-1 min-w-0 flex flex-col transition-all duration-200 ${!mobileSimulatorActive
-              ? sidebarCollapsed
-                ? "md:ps-[72px]"
-                : "md:ps-[264px]"
-              : ""
+            className={`flex-1 min-w-0 flex flex-col transition-all duration-200 ${!mobileSimulatorActive ? (sidebarPinned ? "md:ps-[272px]" : "md:ps-[72px]") : ""
               }`}
           >
             <SharedDraftsCenterDrawer
@@ -1773,7 +1790,7 @@ export function UasAppShell() {
               offlineMode={offlineMode}
               offlineQueueCount={offlineQueueCount}
               mobileSimulatorActive={mobileSimulatorActive}
-              sidebarCollapsed={sidebarCollapsed}
+              sidebarCollapsed={!sidebarPinned}
               activeTab={activeTab}
               activeTradingSector={activeTradingSector}
               projects={scopedProjects}
@@ -1783,7 +1800,7 @@ export function UasAppShell() {
               selectedHarvest={selectedHarvest}
               availableHarvests={availableHarvests}
               currentUser={currentUser}
-              onToggleSidebarCollapse={() => setSidebarCollapsed((c) => !c)}
+              onToggleSidebarCollapse={() => setSidebarPinned((p) => !p)}
               onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
               onOpenSearch={() => setSearchModalOpen(true)}
               onOpenDraftsCenter={() => setDraftsDrawerOpen(true)}
