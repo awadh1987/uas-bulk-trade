@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useCallback, useEffect, useState } from "react";
+import { useId, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Boxes,
   CheckCircle2,
@@ -14,6 +14,12 @@ import {
 import { fmtNum } from "@/lib/formulas";
 import { formatIsoToDmy, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { printUasDocument } from "@/lib/print/uasDocumentPrinter";
+import {
+  BulkRowCheckbox,
+  BulkSelectMasterBar,
+  StickyBulkActionBar,
+  useBulkSelection,
+} from "@/components/BulkSelectionActionBar";
 
 interface Core2OpsPanelProps {
   onToast: (msg: string) => void;
@@ -207,6 +213,12 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
   const [selectedOutIds, setSelectedOutIds] = useState<string[]>([]);
   const [driverName, setDriverName] = useState("");
   const [vehicleInfo, setVehicleInfo] = useState("");
+  const [bulkCore2Busy, setBulkCore2Busy] = useState(false);
+
+  const triageBulk = useBulkSelection(useMemo(() => triageOrders.map((o) => o.id), [triageOrders]));
+  const inboundBulk = useBulkSelection(useMemo(() => purchaseOrders.map((p) => p.id), [purchaseOrders]));
+  const outboundBulk = useBulkSelection(useMemo(() => outboundOrders.map((o) => o.id), [outboundOrders]));
+  const tripsBulk = useBulkSelection(useMemo(() => trips.map((t) => t.id), [trips]));
 
   const loadCore2 = useCallback(async (manual = false) => {
     setLoading(true);
@@ -274,6 +286,41 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
     onToast(res.ok ? data.message || "✅ تم التنفيذ" : data.error || "تعذر تنفيذ العملية");
     if (res.ok) {
       await Promise.all([loadCore2(false), onRefreshState?.()]);
+    }
+  };
+
+  const callOpsSilent = async (url: string, method: "POST" | "PATCH", body: Record<string, unknown>) => {
+    const res = await fetch(url, {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        "X-Idempotency-Key": nextCore2IdempotencyKey(),
+      },
+      body: JSON.stringify(body),
+    });
+    return res.ok;
+  };
+
+  const runBatchOps = async (
+    items: Array<{ url: string; method: "POST" | "PATCH"; body: Record<string, unknown> }>,
+    successLabel: string,
+    clearFn: () => void
+  ) => {
+    if (items.length === 0) {
+      onToast("لا توجد عناصر مؤهلة ضمن التحديد الحالي");
+      return;
+    }
+    setBulkCore2Busy(true);
+    try {
+      let okCount = 0;
+      for (const item of items) {
+        if (await callOpsSilent(item.url, item.method, item.body)) okCount += 1;
+      }
+      onToast(`✅ ${successLabel}: ${okCount} من ${items.length}`);
+      clearFn();
+      await Promise.all([loadCore2(false), onRefreshState?.()]);
+    } finally {
+      setBulkCore2Busy(false);
     }
   };
 
@@ -346,9 +393,8 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
             key={id}
             type="button"
             onClick={() => setTab(id)}
-            className={`px-3 py-2 rounded-xl font-extrabold inline-flex items-center gap-1.5 ${
-              tab === id ? "accent-bg shadow-sm" : "card-surface border border-slate-200 dark:border-slate-700"
-            }`}
+            className={`px-3 py-2 rounded-xl font-extrabold inline-flex items-center gap-1.5 ${tab === id ? "accent-bg shadow-sm" : "card-surface border border-slate-200 dark:border-slate-700"
+              }`}
           >
             <Icon className="w-3.5 h-3.5" />
             <span>{label}</span>
@@ -358,10 +404,35 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
 
       {tab === "triage" && (
         <div className="space-y-3">
+          {triageOrders.length > 0 && (
+            <BulkSelectMasterBar
+              visibleCount={triageOrders.length}
+              selectedCount={triageBulk.selectedCount}
+              allVisibleSelected={triageBulk.allVisibleSelected}
+              someVisibleSelected={triageBulk.someVisibleSelected}
+              onToggleAllVisible={triageBulk.toggleAllVisible}
+              onClearSelection={triageBulk.clearSelection}
+              itemLabelPlural="طلب"
+              testIdPrefix="core2-triage"
+            />
+          )}
           {triageOrders.map((o) => (
-            <div key={o.id} className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-2">
+            <div
+              key={o.id}
+              className={`card-surface rounded-2xl p-4 border space-y-2 transition ${triageBulk.isSelected(o.id)
+                ? "border-emerald-500 ring-1 ring-emerald-500/30"
+                : "border-slate-200 dark:border-slate-700"
+                }`}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
+                  <BulkRowCheckbox
+                    rowId={o.id}
+                    label={`طلب ${o.requestNumber}`}
+                    checked={triageBulk.isSelected(o.id)}
+                    onToggle={triageBulk.toggleOne}
+                    uidPrefix={`${formUid}-tri`}
+                  />
                   <span className="font-mono font-black px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">{o.requestNumber}</span>
                   <span className="font-extrabold">{o.clientAccount?.fullName || "عميل"}</span>
                   <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">
@@ -417,6 +488,32 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
               )}
             </div>
           ))}
+          <StickyBulkActionBar
+            selectedCount={triageBulk.selectedCount}
+            onClearSelection={triageBulk.clearSelection}
+            busy={bulkCore2Busy}
+            itemLabelPlural="طلب"
+            actions={[
+              {
+                id: "tri-confirm",
+                label: "اعتماد وحجز المخزون للمحدد",
+                tone: "primary",
+                icon: <CheckCircle2 className="w-3.5 h-3.5" />,
+                onClick: () =>
+                  runBatchOps(
+                    triageOrders
+                      .filter((o) => triageBulk.selectedSet.has(o.id) && ["submitted", "under_review"].includes(o.lifecycleStatus))
+                      .map((o) => ({
+                        url: "/api/ops/triage",
+                        method: "PATCH",
+                        body: { action: "CONFIRM_ORDER", requestId: o.id },
+                      })),
+                    "تم اعتماد وحجز المخزون",
+                    triageBulk.clearSelection
+                  ),
+              },
+            ]}
+          />
         </div>
       )}
 
@@ -458,10 +555,35 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
               إصدار أمر شراء
             </button>
           </div>
+          {purchaseOrders.length > 0 && (
+            <BulkSelectMasterBar
+              visibleCount={purchaseOrders.length}
+              selectedCount={inboundBulk.selectedCount}
+              allVisibleSelected={inboundBulk.allVisibleSelected}
+              someVisibleSelected={inboundBulk.someVisibleSelected}
+              onToggleAllVisible={inboundBulk.toggleAllVisible}
+              onClearSelection={inboundBulk.clearSelection}
+              itemLabelPlural="أمر شراء"
+              testIdPrefix="core2-inbound"
+            />
+          )}
           {purchaseOrders.map((po) => (
-            <div key={po.id} className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-2">
+            <div
+              key={po.id}
+              className={`card-surface rounded-2xl p-4 border space-y-2 transition ${inboundBulk.isSelected(po.id)
+                ? "border-emerald-500 ring-1 ring-emerald-500/30"
+                : "border-slate-200 dark:border-slate-700"
+                }`}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
+                <div className="flex items-center gap-2">
+                  <BulkRowCheckbox
+                    rowId={po.id}
+                    label={`أمر شراء ${po.poNumber}`}
+                    checked={inboundBulk.isSelected(po.id)}
+                    onToggle={inboundBulk.toggleOne}
+                    uidPrefix={`${formUid}-inb`}
+                  />
                   <span className="font-mono font-black ml-2">{po.poNumber}</span>
                   <span className="font-bold">{po.vendor?.nameAr || ""}</span>
                   <span className="mr-2 px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 font-bold text-[10px]">
@@ -492,23 +614,23 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
                             purchaseOrderId: po.id,
                             ...(grnTargetPoId === po.id
                               ? {
-                                  deliveryNoteRef: grnDeliveryNote.trim() || undefined,
-                                  shipmentRef: grnShipmentRef.trim() || undefined,
-                                  whZone: grnWhZone.trim() || undefined,
-                                  zoneLocation: grnZoneLoc.trim() || undefined,
-                                  zoneBin: grnZoneBin.trim() || undefined,
-                                  palletCount: grnPalletCount ? Number(grnPalletCount) : undefined,
-                                  cartonCount: grnCartonCount ? Number(grnCartonCount) : undefined,
-                                  items:
-                                    grnBatchCode.trim() || grnExpiresAt.trim()
-                                      ? [
-                                          {
-                                            batchCode: grnBatchCode.trim() || undefined,
-                                            expiresAt: grnExpiresAt.trim() || undefined,
-                                          },
-                                        ]
-                                      : undefined,
-                                }
+                                deliveryNoteRef: grnDeliveryNote.trim() || undefined,
+                                shipmentRef: grnShipmentRef.trim() || undefined,
+                                whZone: grnWhZone.trim() || undefined,
+                                zoneLocation: grnZoneLoc.trim() || undefined,
+                                zoneBin: grnZoneBin.trim() || undefined,
+                                palletCount: grnPalletCount ? Number(grnPalletCount) : undefined,
+                                cartonCount: grnCartonCount ? Number(grnCartonCount) : undefined,
+                                items:
+                                  grnBatchCode.trim() || grnExpiresAt.trim()
+                                    ? [
+                                      {
+                                        batchCode: grnBatchCode.trim() || undefined,
+                                        expiresAt: grnExpiresAt.trim() || undefined,
+                                      },
+                                    ]
+                                    : undefined,
+                              }
                               : {}),
                           })
                         }
@@ -616,11 +738,10 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
                   {po.goodsReceipts.map((g) => (
                     <span
                       key={g.id}
-                      className={`px-2 py-0.5 rounded-lg font-bold ${
-                        g.hasVariance
-                          ? "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-200"
-                          : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200"
-                      }`}
+                      className={`px-2 py-0.5 rounded-lg font-bold ${g.hasVariance
+                        ? "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-200"
+                        : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200"
+                        }`}
                     >
                       {g.grnNumber}
                       {g.hasVariance && g.qtyVariance != null ? ` (فرق: ${g.qtyVariance > 0 ? `+${g.qtyVariance}` : g.qtyVariance})` : " (مطابق)"}
@@ -632,15 +753,82 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
               )}
             </div>
           ))}
+          <StickyBulkActionBar
+            selectedCount={inboundBulk.selectedCount}
+            onClearSelection={inboundBulk.clearSelection}
+            busy={bulkCore2Busy}
+            itemLabelPlural="أمر شراء"
+            actions={[
+              {
+                id: "inb-send",
+                label: "إرسال للمورد للمحدد",
+                tone: "secondary",
+                onClick: () =>
+                  runBatchOps(
+                    purchaseOrders
+                      .filter((po) => inboundBulk.selectedSet.has(po.id) && po.workflowStatus === "po_draft")
+                      .map((po) => ({
+                        url: "/api/ops/inbound",
+                        method: "PATCH",
+                        body: { action: "SEND_PO", purchaseOrderId: po.id },
+                      })),
+                    "تم إرسال أوامر الشراء",
+                    inboundBulk.clearSelection
+                  ),
+              },
+              {
+                id: "inb-grn",
+                label: "ترحيل الاستلام (GRN) للمحدد",
+                tone: "primary",
+                onClick: () =>
+                  runBatchOps(
+                    purchaseOrders
+                      .filter((po) => inboundBulk.selectedSet.has(po.id) && ["po_sent", "grn_receiving"].includes(po.workflowStatus))
+                      .map((po) => ({
+                        url: "/api/ops/inbound",
+                        method: "POST",
+                        body: { action: "POST_GRN", purchaseOrderId: po.id },
+                      })),
+                    "تم ترحيل الاستلام (GRN)",
+                    inboundBulk.clearSelection
+                  ),
+              },
+            ]}
+          />
         </div>
       )}
 
       {tab === "outbound" && (
         <div className="space-y-3">
+          {outboundOrders.length > 0 && (
+            <BulkSelectMasterBar
+              visibleCount={outboundOrders.length}
+              selectedCount={outboundBulk.selectedCount}
+              allVisibleSelected={outboundBulk.allVisibleSelected}
+              someVisibleSelected={outboundBulk.someVisibleSelected}
+              onToggleAllVisible={outboundBulk.toggleAllVisible}
+              onClearSelection={outboundBulk.clearSelection}
+              itemLabelPlural="أمر تجهيز"
+              testIdPrefix="core2-outbound"
+            />
+          )}
           {outboundOrders.map((out) => (
-            <div key={out.id} className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-2">
+            <div
+              key={out.id}
+              className={`card-surface rounded-2xl p-4 border space-y-2 transition ${outboundBulk.isSelected(out.id)
+                ? "border-emerald-500 ring-1 ring-emerald-500/30"
+                : "border-slate-200 dark:border-slate-700"
+                }`}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
+                <div className="flex items-center gap-2">
+                  <BulkRowCheckbox
+                    rowId={out.id}
+                    label={`أمر تجهيز ${out.outboundNumber}`}
+                    checked={outboundBulk.isSelected(out.id)}
+                    onToggle={outboundBulk.toggleOne}
+                    uidPrefix={`${formUid}-out`}
+                  />
                   <span className="font-mono font-black ml-2">{out.outboundNumber}</span>
                   <span className="font-bold">{out.order?.requestNumber} — {out.order?.clientAccount?.fullName}</span>
                   <span className="mr-2 px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold text-[10px]">
@@ -674,13 +862,70 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
               )}
             </div>
           ))}
+          <StickyBulkActionBar
+            selectedCount={outboundBulk.selectedCount}
+            onClearSelection={outboundBulk.clearSelection}
+            busy={bulkCore2Busy}
+            itemLabelPlural="أمر تجهيز"
+            actions={[
+              {
+                id: "out-pick",
+                label: "بدء السحب والتجهيز للمحدد",
+                tone: "secondary",
+                onClick: () =>
+                  runBatchOps(
+                    outboundOrders
+                      .filter((out) => outboundBulk.selectedSet.has(out.id) && out.status === "pending_pick")
+                      .map((out) => ({
+                        url: "/api/ops/outbound",
+                        method: "PATCH",
+                        body: { action: "START_PICKING", outboundId: out.id },
+                      })),
+                    "تم بدء السحب والتجهيز",
+                    outboundBulk.clearSelection
+                  ),
+              },
+              {
+                id: "out-pack",
+                label: "تغليف وتجهيز للشحن للمحدد",
+                tone: "primary",
+                onClick: () =>
+                  runBatchOps(
+                    outboundOrders
+                      .filter((out) => outboundBulk.selectedSet.has(out.id) && out.status === "picking")
+                      .map((out) => ({
+                        url: "/api/ops/outbound",
+                        method: "PATCH",
+                        body: { action: "PACK_AND_STAGE", outboundId: out.id },
+                      })),
+                    "تم التغليف والتجهيز للشحن",
+                    outboundBulk.clearSelection
+                  ),
+              },
+            ]}
+          />
         </div>
       )}
 
       {tab === "dispatch" && (
         <div className="space-y-3">
           <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-2">
-            <div className="font-extrabold">تخطيط رحلة توزيع من الشحنات الجاهزة ({readyOutbounds.length})</div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-extrabold">تخطيط رحلة توزيع من الشحنات الجاهزة ({readyOutbounds.length})</div>
+              {readyOutbounds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedOutIds((prev) =>
+                      prev.length === readyOutbounds.length ? [] : readyOutbounds.map((r) => r.id)
+                    )
+                  }
+                  className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-bold hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  {selectedOutIds.length === readyOutbounds.length ? "مسح التحديد" : "تحديد الكل"}
+                </button>
+              )}
+            </div>
             <div className="flex flex-wrap gap-2">
               {readyOutbounds.map((r, __idx0) => (
                 <label key={r.id} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border cursor-pointer">
@@ -717,9 +962,34 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
             </div>
           </div>
 
+          {trips.length > 0 && (
+            <BulkSelectMasterBar
+              visibleCount={trips.length}
+              selectedCount={tripsBulk.selectedCount}
+              allVisibleSelected={tripsBulk.allVisibleSelected}
+              someVisibleSelected={tripsBulk.someVisibleSelected}
+              onToggleAllVisible={tripsBulk.toggleAllVisible}
+              onClearSelection={tripsBulk.clearSelection}
+              itemLabelPlural="رحلة"
+              testIdPrefix="core2-trips"
+            />
+          )}
           {trips.map((t) => (
-            <div key={t.id} className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
-              <div>
+            <div
+              key={t.id}
+              className={`card-surface rounded-2xl p-4 border flex flex-wrap items-center justify-between gap-2 transition ${tripsBulk.isSelected(t.id)
+                ? "border-emerald-500 ring-1 ring-emerald-500/30"
+                : "border-slate-200 dark:border-slate-700"
+                }`}
+            >
+              <div className="flex items-center gap-2">
+                <BulkRowCheckbox
+                  rowId={t.id}
+                  label={`رحلة ${t.tripNumber}`}
+                  checked={tripsBulk.isSelected(t.id)}
+                  onToggle={tripsBulk.toggleOne}
+                  uidPrefix={`${formUid}-trp`}
+                />
                 <span className="font-mono font-black ml-2">{t.tripNumber}</span>
                 <span className="font-bold">{t.driverName} — {t.vehicleInfo}</span>
                 <span className="mr-2 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold text-[10px]">
@@ -744,6 +1014,49 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
               </div>
             </div>
           ))}
+          <StickyBulkActionBar
+            selectedCount={tripsBulk.selectedCount}
+            onClearSelection={tripsBulk.clearSelection}
+            busy={bulkCore2Busy}
+            itemLabelPlural="رحلة"
+            actions={[
+              {
+                id: "trp-transit",
+                label: "انطلاق الرحلات المحددة",
+                tone: "secondary",
+                onClick: () =>
+                  runBatchOps(
+                    trips
+                      .filter((t) => tripsBulk.selectedSet.has(t.id) && t.status === "trip_planned")
+                      .map((t) => ({
+                        url: "/api/ops/dispatch",
+                        method: "PATCH",
+                        body: { action: "START_TRANSIT", tripId: t.id },
+                      })),
+                    "تم انطلاق الرحلات",
+                    tripsBulk.clearSelection
+                  ),
+              },
+              {
+                id: "trp-deliver",
+                label: "تأكيد التسليم والفوترة للمحدد",
+                tone: "primary",
+                icon: <CheckCircle2 className="w-3.5 h-3.5" />,
+                onClick: () =>
+                  runBatchOps(
+                    trips
+                      .filter((t) => tripsBulk.selectedSet.has(t.id) && t.status === "in_transit")
+                      .map((t) => ({
+                        url: "/api/ops/dispatch",
+                        method: "PATCH",
+                        body: { action: "RECORD_DELIVERY", tripId: t.id },
+                      })),
+                    "تم تأكيد التسليم والفوترة",
+                    tripsBulk.clearSelection
+                  ),
+              },
+            ]}
+          />
         </div>
       )}
 

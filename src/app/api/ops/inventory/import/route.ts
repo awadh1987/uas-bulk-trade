@@ -157,6 +157,7 @@ async function handleImportPost(req: NextRequest) {
 
     const parsed = parseCatalogImportInput({
       buffer: fileBuffer,
+      fileName,
       csvText: typeof bodyObj.csvText === "string" ? bodyObj.csvText : undefined,
       rows: Array.isArray(bodyObj.rows)
         ? (bodyObj.rows as Array<Record<string, unknown>>)

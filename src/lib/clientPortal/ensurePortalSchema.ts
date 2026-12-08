@@ -875,6 +875,8 @@ export function buildPostgresPortalDdlStatements(schemaName?: string, defaultTen
     `CREATE INDEX IF NOT EXISTS "PaymentVoucher_tenantSlug_vendorId_date_idx" ON ${q("PaymentVoucher")}("tenantSlug", "vendorId", "date");`,
     `ALTER TABLE ${q("SalesInvoice")} ADD COLUMN IF NOT EXISTS "allocationsJson" TEXT;`,
     `ALTER TABLE ${q("SalesInvoice")} ADD COLUMN IF NOT EXISTS "unappliedAmount" DECIMAL(65,30) NOT NULL DEFAULT 0;`,
+    `ALTER TABLE ${q("SalesInvoice")} ALTER COLUMN "projectId" DROP NOT NULL;`,
+    `ALTER TABLE ${q("SaleTransaction")} ALTER COLUMN "projectId" DROP NOT NULL;`,
     `ALTER TABLE ${q("ReceiptVoucher")} ADD COLUMN IF NOT EXISTS "referenceNumber" TEXT;`,
     `ALTER TABLE ${q("ReceiptVoucher")} ADD COLUMN IF NOT EXISTS "unappliedAmount" DECIMAL(65,30) NOT NULL DEFAULT 0;`,
     `CREATE INDEX IF NOT EXISTS "ReceiptVoucher_tenantSlug_referenceNumber_idx" ON ${q("ReceiptVoucher")}("tenantSlug", "referenceNumber");`,

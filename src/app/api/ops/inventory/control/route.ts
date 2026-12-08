@@ -1218,6 +1218,179 @@ async function handlePost(req: NextRequest) {
       return NextResponse.json({ success: true, item: saved }, { status: body.id ? 200 : 201 });
     }
 
+    if (action === "BULK_CONTROL_ACTION") {
+      const bulkOp = String(body.bulkOp || "").trim().toUpperCase();
+      const itemIds = Array.isArray(body.itemIds)
+        ? Array.from(new Set(body.itemIds.map((x) => String(x || "").trim()).filter(Boolean)))
+        : [];
+      if (itemIds.length === 0) {
+        return jsonError("يرجى تحديد صنف واحد على الأقل", 400);
+      }
+
+      const matchedItems = await prisma.inventoryItem.findMany({
+        where: { id: { in: itemIds }, tenantSlug },
+        include: {
+          baseUnit: true,
+          balances: { select: { availableBaseQty: true, onHandBaseQty: true, qtyOnHandBase: true } },
+        },
+      });
+      if (matchedItems.length === 0) {
+        return jsonError("لم يتم العثور على أصناف مطابقة ضمن نطاق المنشأة", 404);
+      }
+      const validIds = matchedItems.map((i) => i.id);
+
+      if (bulkOp === "SET_STATUS") {
+        const nextStatus = String(body.status || "").trim().toUpperCase();
+        if (!(CATALOG_ITEM_STATUSES as readonly string[]).includes(nextStatus)) {
+          return jsonError("حالة الصنف غير مدعومة", 400);
+        }
+        const res = await prisma.$transaction(async (tx) => {
+          const updated = await tx.inventoryItem.updateMany({
+            where: { id: { in: validIds }, tenantSlug },
+            data: {
+              status: nextStatus,
+              isActive: nextStatus !== "PAUSED" && nextStatus !== "ARCHIVED",
+            },
+          });
+          await appendAuditLogTx(tx, {
+            ...actor,
+            actionType: "تحديث حالة أصناف جماعي",
+            entityReference: `Items:${validIds.length}`,
+            details: `تعيين حالة ${updated.count} صنفاً إلى ${nextStatus}`,
+          });
+          return updated;
+        });
+        return NextResponse.json({
+          success: true,
+          updatedCount: res.count,
+          message: `✅ تم تحديث حالة ${res.count} صنفاً إلى (${nextStatus})`,
+        });
+      }
+
+      if (bulkOp === "TOGGLE_OFFER") {
+        const offerActive = Boolean(body.offerActive ?? true);
+        const res = await prisma.$transaction(async (tx) => {
+          const updated = await tx.itemSpecialOffer.updateMany({
+            where: { itemId: { in: validIds }, tenantSlug },
+            data: { isActive: offerActive },
+          });
+          await appendAuditLogTx(tx, {
+            ...actor,
+            actionType: "تحديث عروض الأصناف جماعياً",
+            entityReference: `Items:${validIds.length}`,
+            details: `${offerActive ? "تفعيل" : "إيقاف"} العروض لعدد ${updated.count} عرض`,
+          });
+          return updated;
+        });
+        return NextResponse.json({
+          success: true,
+          updatedCount: res.count,
+          message: offerActive
+            ? `✅ تم تفعيل العروض الخاصة (${res.count})`
+            : `✅ تم إيقاف العروض الخاصة (${res.count})`,
+        });
+      }
+
+      if (bulkOp === "PUBLISH_PORTAL" || bulkOp === "UNPUBLISH_PORTAL") {
+        const publish = bulkOp === "PUBLISH_PORTAL";
+        const { ensurePortalSchemaReady } = await import("@/lib/clientPortal/ensurePortalSchema");
+        await ensurePortalSchemaReady(tenantSlug);
+        const now = new Date();
+        const todayIso = now.toISOString().slice(0, 10);
+
+        const count = await prisma.$transaction(async (tx) => {
+          if (!publish) {
+            const unpub = await tx.portalCatalogBoardItem.updateMany({
+              where: { inventoryItemId: { in: validIds } },
+              data: { isPublished: false, publishedAt: null },
+            });
+            await appendAuditLogTx(tx, {
+              ...actor,
+              actionType: "PORTAL_CATALOG_BATCH_UNPUBLISH",
+              entityReference: `Items:${validIds.length}`,
+              details: `[tenant:${tenantSlug}] إيقاف نشر ${unpub.count} صنف من بوابة العملاء`,
+            });
+            return unpub.count;
+          }
+
+          let touched = 0;
+          const existingCards = await tx.portalCatalogBoardItem.findMany({
+            where: { inventoryItemId: { in: validIds } },
+            select: { id: true, inventoryItemId: true },
+          });
+          const existingByInv = new Map(existingCards.map((c) => [c.inventoryItemId, c.id]));
+
+          for (const it of matchedItems) {
+            const availQty = (it.balances || []).reduce(
+              (s, b) => s + Math.max(0, toDecimalNumber(b.availableBaseQty ?? b.onHandBaseQty ?? b.qtyOnHandBase, 0)),
+              0
+            );
+            const existingCardId = existingByInv.get(it.id);
+            if (existingCardId) {
+              await tx.portalCatalogBoardItem.update({
+                where: { id: existingCardId },
+                data: {
+                  isPublished: true,
+                  publishedAt: now,
+                  publishedById: actor.userId ?? null,
+                  publishedByName: actor.userDisplay,
+                },
+              });
+            } else {
+              await tx.portalCatalogBoardItem.create({
+                data: {
+                  inventoryItemId: it.id,
+                  sku: it.sku,
+                  titleAr: it.nameAr,
+                  titleEn: it.nameEn,
+                  gradeLabel: it.grade || "درجة أولى",
+                  imageUrl: it.imageUrl ?? null,
+                  categoryLabel: "القطاع التجاري",
+                  sectorType: it.sectorType || "COMMERCIAL",
+                  categoryGroup: "GENERAL_COMMERCIAL",
+                  saleMode: it.allowBulk && it.allowPartial ? "BOTH" : it.allowPartial ? "PARTIAL" : "BULK",
+                  unitCode: (it.baseUnit?.code || "CARTON").toUpperCase(),
+                  unitLabel: it.baseUnit?.nameAr || "كرتون",
+                  unitPrice: Math.max(0, Number(it.wholesalePrice || it.retailPrice || 0)),
+                  partialUnitPrice: Math.max(0, Number(it.retailPrice || it.wholesalePrice || 0)),
+                  publishedQty: availQty,
+                  remainingQty: availQty,
+                  currency: "YER",
+                  availabilityStatus: availQty > 0 ? "AVAILABLE" : "LIMITED",
+                  freshnessLabel: "قائمة أسعار اليوم",
+                  effectiveDate: todayIso,
+                  isPublished: true,
+                  publishedAt: now,
+                  publishedById: actor.userId ?? null,
+                  publishedByName: actor.userDisplay,
+                  createdById: actor.userId ?? null,
+                  createdByName: actor.userDisplay,
+                },
+              });
+            }
+            touched += 1;
+          }
+          await appendAuditLogTx(tx, {
+            ...actor,
+            actionType: "PORTAL_CATALOG_BATCH_PUBLISH",
+            entityReference: `Items:${validIds.length}`,
+            details: `[tenant:${tenantSlug}] نشر ${touched} صنف في بوابة العملاء من لوحة التحكم`,
+          });
+          return touched;
+        });
+
+        return NextResponse.json({
+          success: true,
+          updatedCount: count,
+          message: publish
+            ? `✅ تم نشر ${count} صنفاً للعملاء في بوابة العملاء`
+            : `✅ تم إيقاف نشر ${count} صنفاً من بوابة العملاء`,
+        });
+      }
+
+      return jsonError(`العملية الجماعية غير مدعومة (${bulkOp})`, 400);
+    }
+
     return jsonError(`عملية لوحة التحكم غير مدعومة (${action}).`, 400);
   } catch (err) {
     return mapControlError(err, "تعذر تنفيذ عملية التحكم بالصنف");

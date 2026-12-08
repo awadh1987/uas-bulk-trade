@@ -117,6 +117,78 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const actionRaw = String(body.action || "").trim().toUpperCase();
     const scope = resolveRequestTenantScope(req);
 
+    if (actionRaw === "BULK_WORKFLOW") {
+      const workflowAction = String(body.workflowAction || "").trim().toUpperCase();
+      const allowedWorkflow = new Set(["CONFIRM", "MARK_READY", "HANDOVER", "ARCHIVE", "UNARCHIVE"]);
+      if (!allowedWorkflow.has(workflowAction)) {
+        return jsonError("الإجراء الجماعي غير مدعوم", 400);
+      }
+      const auth = await authorizeApiAction(body, req, {
+        moduleId: "sales",
+        action: workflowAction === "HANDOVER" ? "create" : "edit",
+      });
+      if (!auth.ok) return auth.response;
+
+      const requestIds = Array.isArray(body.requestIds)
+        ? Array.from(new Set(body.requestIds.map((id) => String(id || "").trim()).filter(Boolean)))
+        : [];
+      if (requestIds.length === 0) {
+        return jsonError("يرجى تحديد طلب واحد على الأقل", 400);
+      }
+
+      const portalOrigin = resolveTenantCloudUrl(scope.tenantSlug);
+      const actor = {
+        userId: auth.actor.userId,
+        userDisplay: auth.actor.userDisplay || "موظف المبيعات",
+        userRole: auth.actor.userRole,
+      };
+      let processedCount = 0;
+      const errors: Array<{ requestId: string; error: string }> = [];
+
+      for (const reqId of requestIds) {
+        try {
+          if (workflowAction === "ARCHIVE" || workflowAction === "UNARCHIVE") {
+            await lifecycleClientGoodsRequest({
+              requestId: reqId,
+              actorScope: "STAFF",
+              action: workflowAction,
+              actorName: actor.userDisplay,
+              actorUserId: actor.userId,
+              actorRole: actor.userRole,
+              tenantSlug: scope.tenantSlug,
+            });
+          } else {
+            await staffProcessGoodsRequest({
+              requestId: reqId,
+              action: workflowAction as "CONFIRM" | "MARK_READY" | "HANDOVER",
+              tenantSlug: scope.tenantSlug,
+              portalUrl: `${portalOrigin}/portal`,
+              projectId: body.projectId ? String(body.projectId) : undefined,
+              treasuryId: body.treasuryId ? String(body.treasuryId) : null,
+              actor,
+            });
+          }
+          processedCount += 1;
+        } catch (err) {
+          errors.push({
+            requestId: reqId,
+            error: stripPolicyPrefix(err instanceof Error ? err.message : "تعذر المعالجة"),
+          });
+        }
+      }
+
+      return NextResponse.json({
+        success: processedCount > 0 || errors.length === 0,
+        processedCount,
+        failedCount: errors.length,
+        errors,
+        message:
+          errors.length === 0
+            ? `✅ تم تنفيذ الإجراء الجماعي على ${processedCount} طلب بنجاح`
+            : `تم تنفيذ الإجراء على ${processedCount} طلب وتعذر ${errors.length}: ${errors[0]?.error || ""}`,
+      });
+    }
+
     if (actionRaw === "BULK_HIDE" || actionRaw === "HIDE_COMPLETED") {
       const auth = await authorizeApiAction(body, req, { moduleId: "sales", action: "edit" });
       if (!auth.ok) return auth.response;

@@ -2276,7 +2276,7 @@ async function initiateOrUpdateLinkedSalesDraftTx(
       ? await tx.project.findUnique({ where: { id: params.projectId } })
       : params.freshReq.projectId
         ? await tx.project.findUnique({ where: { id: params.freshReq.projectId } })
-        : null) || (await tx.project.findFirst({ orderBy: { createdAt: "asc" } }));
+        : null) || (await tx.project.findFirst({ where: { isActive: true }, orderBy: { createdAt: "asc" } }));
 
   const effectiveLines = params.freshReq.lines.map((l) => {
     const cQty =
@@ -2542,14 +2542,12 @@ export async function staffProcessGoodsRequest(params: {
         include: { clientAccount: true, lines: { orderBy: { lineOrder: "asc" } } },
       });
 
-      const targetProjectId = params.projectId || freshReq.projectId;
+      const targetProjectId = params.projectId?.trim() || freshReq.projectId?.trim() || "";
       const targetProject =
         (targetProjectId
           ? await tx.project.findUnique({ where: { id: targetProjectId } })
-          : null) || (await tx.project.findFirst({ orderBy: { createdAt: "asc" } }));
-      if (!targetProject) {
-        throw new Error("لا يوجد مشروع فعال مرتبط بتعديل هذه الفاتورة");
-      }
+          : null) || (await tx.project.findFirst({ where: { isActive: true }, orderBy: { createdAt: "asc" } })) || null;
+      const resolvedProjectId = targetProject?.id ?? freshReq.projectId ?? null;
       const targetSubProjectId =
         params.subProjectId !== undefined ? params.subProjectId : freshReq.subProjectId;
       const targetHarvestName =
@@ -2647,7 +2645,7 @@ export async function staffProcessGoodsRequest(params: {
 
           const invTotalChanged =
             Math.abs(nextTotal - Number(inv.totalAmount || 0)) > 0.005 ||
-            targetProject.id !== inv.projectId ||
+            (resolvedProjectId ?? inv.projectId ?? null) !== inv.projectId ||
             targetSubProjectId !== inv.subProjectId ||
             postDiffs.length > 0;
 
@@ -2707,7 +2705,7 @@ export async function staffProcessGoodsRequest(params: {
                   movementType: "SALE_OUT",
                   referenceType: "INVOICE",
                   referenceId: inv.invoiceNumber,
-                  projectId: targetProject.id,
+                  projectId: resolvedProjectId,
                   costCenterId: inv.costCenterId ?? customer.costCenterId ?? null,
                   date: inv.date,
                   postGl: false,
@@ -2719,7 +2717,7 @@ export async function staffProcessGoodsRequest(params: {
                       ? { accountId: itemRec.cogsAccountId }
                       : { accountCode: controlAccounts.cogsInventoryAccount || controlAccounts.cogsAccount || "512201" }),
                     debit: consumed.totalCost,
-                    projectId: targetProject.id,
+                    projectId: resolvedProjectId,
                     subProjectId: targetSubProjectId,
                     memo: `تكلفة مبيعات ${itemRec.nameAr} (${inv.invoiceNumber}-REV-${nextRev})`,
                   });
@@ -2733,7 +2731,7 @@ export async function staffProcessGoodsRequest(params: {
                             : controlAccounts.inventoryAssetAccount || "113101",
                       }),
                     credit: consumed.totalCost,
-                    projectId: targetProject.id,
+                    projectId: resolvedProjectId,
                     subProjectId: targetSubProjectId,
                     memo: `تخفيض مخزون ${itemRec.nameAr} (${inv.invoiceNumber}-REV-${nextRev})`,
                   });
@@ -2773,7 +2771,7 @@ export async function staffProcessGoodsRequest(params: {
               narrationEn: `Amended Inventory COGS - ${inv.invoiceNumber}`,
               sourceType: "SALES_INVOICE",
               sourceId: inv.id,
-              projectId: targetProject.id,
+              projectId: resolvedProjectId,
               subProjectId: targetSubProjectId,
               createdById: params.actor.userId ?? undefined,
               status: "POSTED",
@@ -2804,7 +2802,7 @@ export async function staffProcessGoodsRequest(params: {
               });
               whtRecAccId = wAcc.id;
             }
-            const revCode = inv.revenueAccountCode || mapProjectIdToSalesRevenueCode(targetProject.id);
+            const revCode = inv.revenueAccountCode || mapProjectIdToSalesRevenueCode(resolvedProjectId);
             const invLines = !isCreditNote
               ? [
                 {
@@ -2813,7 +2811,7 @@ export async function staffProcessGoodsRequest(params: {
                   currency: invCurr,
                   exchangeRate: invRate,
                   memo: `ذمة مدينة معدلة - ${customer.nameAr}`,
-                  projectId: targetProject.id,
+                  projectId: resolvedProjectId,
                   subProjectId: targetSubProjectId,
                   harvestCycleId: inv.harvestCycleId,
                 },
@@ -2824,7 +2822,7 @@ export async function staffProcessGoodsRequest(params: {
                     currency: invCurr,
                     exchangeRate: invRate,
                     memo: `ضريبة مستقطعة معدلة - ${inv.invoiceNumber}`,
-                    projectId: targetProject.id,
+                    projectId: resolvedProjectId,
                     subProjectId: targetSubProjectId,
                     harvestCycleId: inv.harvestCycleId,
                   }]
@@ -2835,7 +2833,7 @@ export async function staffProcessGoodsRequest(params: {
                   currency: invCurr,
                   exchangeRate: invRate,
                   memo: `إيراد مبيعات معدل (${inv.invoiceNumber})`,
-                  projectId: targetProject.id,
+                  projectId: resolvedProjectId,
                   subProjectId: targetSubProjectId,
                   harvestCycleId: inv.harvestCycleId,
                 },
@@ -2846,7 +2844,7 @@ export async function staffProcessGoodsRequest(params: {
                     currency: invCurr,
                     exchangeRate: invRate,
                     memo: `ضريبة مخرجات معدلة - ${inv.invoiceNumber}`,
-                    projectId: targetProject.id,
+                    projectId: resolvedProjectId,
                     subProjectId: targetSubProjectId,
                     harvestCycleId: inv.harvestCycleId,
                   }]
@@ -2859,7 +2857,7 @@ export async function staffProcessGoodsRequest(params: {
                   currency: invCurr,
                   exchangeRate: invRate,
                   memo: `إشعار دائن معدل (${inv.invoiceNumber})`,
-                  projectId: targetProject.id,
+                  projectId: resolvedProjectId,
                   subProjectId: targetSubProjectId,
                   harvestCycleId: inv.harvestCycleId,
                 },
@@ -2870,7 +2868,7 @@ export async function staffProcessGoodsRequest(params: {
                     currency: invCurr,
                     exchangeRate: invRate,
                     memo: `عكس ضريبة مخرجات معدلة - ${inv.invoiceNumber}`,
-                    projectId: targetProject.id,
+                    projectId: resolvedProjectId,
                     subProjectId: targetSubProjectId,
                     harvestCycleId: inv.harvestCycleId,
                   }]
@@ -2882,7 +2880,7 @@ export async function staffProcessGoodsRequest(params: {
                     currency: invCurr,
                     exchangeRate: invRate,
                     memo: `عكس ضريبة مستقطعة معدلة - ${inv.invoiceNumber}`,
-                    projectId: targetProject.id,
+                    projectId: resolvedProjectId,
                     subProjectId: targetSubProjectId,
                     harvestCycleId: inv.harvestCycleId,
                   }]
@@ -2893,7 +2891,7 @@ export async function staffProcessGoodsRequest(params: {
                   currency: invCurr,
                   exchangeRate: invRate,
                   memo: `تخفيض ذمة عميل معدل - ${customer.nameAr}`,
-                  projectId: targetProject.id,
+                  projectId: resolvedProjectId,
                   subProjectId: targetSubProjectId,
                   harvestCycleId: inv.harvestCycleId,
                 },
@@ -2908,7 +2906,7 @@ export async function staffProcessGoodsRequest(params: {
               narrationEn: `Amended Sales Invoice ${inv.invoiceNumber} - ${customer.nameEn || customer.nameAr}`,
               sourceType: "SALES_INVOICE",
               sourceId: inv.id,
-              projectId: targetProject.id,
+              projectId: resolvedProjectId,
               subProjectId: targetSubProjectId,
               createdById: params.actor.userId ?? undefined,
               status: "POSTED",
@@ -2969,7 +2967,7 @@ export async function staffProcessGoodsRequest(params: {
                   voucherNumber: existingReceipt.voucherNumber,
                   notes: `تحصيل معدل لطلب ${freshReq.requestNumber}`,
                   allocations: [{ invoiceId: inv.id, amount: nextPaid }],
-                  defaultProjectId: targetProject.id,
+                  defaultProjectId: resolvedProjectId,
                   defaultSubProjectId: targetSubProjectId,
                   defaultHarvestCycleId: inv.harvestCycleId,
                 });
@@ -2983,7 +2981,7 @@ export async function staffProcessGoodsRequest(params: {
                   narrationEn: `Amended Receipt ${existingReceipt.voucherNumber}`,
                   sourceType: "CUSTOMER_RECEIPT",
                   sourceId: existingReceipt.id,
-                  projectId: targetProject.id,
+                  projectId: resolvedProjectId,
                   subProjectId: targetSubProjectId,
                   createdById: params.actor.userId ?? undefined,
                   status: "POSTED",
@@ -2995,7 +2993,7 @@ export async function staffProcessGoodsRequest(params: {
                       currency: rcpCurr,
                       exchangeRate: rcpRate,
                       memo: `توريد معدل إلى ${targetTreasury.nameAr}`,
-                      projectId: targetProject.id,
+                      projectId: resolvedProjectId,
                       subProjectId: targetSubProjectId,
                     },
                     ...(applied.fxLine ? [applied.fxLine] : []),
@@ -3056,7 +3054,7 @@ export async function staffProcessGoodsRequest(params: {
                 tx,
                 customerId: customer.id,
                 invoiceId: inv.id,
-                projectId: targetProject.id,
+                projectId: resolvedProjectId,
                 subProjectId: targetSubProjectId,
                 treasuryId: treasury.id,
                 amount: nextPaid,
@@ -3074,7 +3072,7 @@ export async function staffProcessGoodsRequest(params: {
           await tx.salesInvoice.update({
             where: { id: inv.id },
             data: {
-              projectId: targetProject.id,
+              projectId: resolvedProjectId,
               subProjectId: targetSubProjectId,
               subTotal: nextNetAmt,
               taxAmount: nextTaxAmt,
@@ -3102,7 +3100,7 @@ export async function staffProcessGoodsRequest(params: {
           await tx.saleTransaction.update({
             where: { id: existingSale.id },
             data: {
-              projectId: targetProject.id,
+              projectId: resolvedProjectId,
               subProjectId: targetSubProjectId,
               harvestName: targetHarvestName,
               productGrade: firstGrade,
@@ -3130,7 +3128,7 @@ export async function staffProcessGoodsRequest(params: {
           totalConfirmed: nextTotal,
           creditPaidPlanned: nextPaid,
           debitPlanned: nextDebit,
-          projectId: targetProject.id,
+          projectId: resolvedProjectId,
           subProjectId: targetSubProjectId,
           harvestName: targetHarvestName,
           linkedReceiptId: nextLinkedReceiptId,
@@ -3657,16 +3655,14 @@ export async function staffProcessGoodsRequest(params: {
     }
 
     const customer = await tx.customer.findUniqueOrThrow({ where: { id: customerId } });
+    const explicitProjId = params.projectId?.trim() || freshReq.projectId?.trim() || "";
     const targetProject =
-      (params.projectId
-        ? await tx.project.findUnique({ where: { id: params.projectId } })
-        : freshReq.projectId
-          ? await tx.project.findUnique({ where: { id: freshReq.projectId } })
-          : null) ||
-      (await tx.project.findFirst({ orderBy: { createdAt: "asc" } }));
-    if (!targetProject) {
-      throw new Error("لا يوجد مشروع فعال لربط فاتورة التسليم به");
-    }
+      (explicitProjId
+        ? await tx.project.findUnique({ where: { id: explicitProjId } })
+        : null) ||
+      (await tx.project.findFirst({ where: { isActive: true }, orderBy: { createdAt: "asc" } })) ||
+      null;
+    const resolvedProjectId = targetProject?.id ?? null;
 
     const invoiceItems = await Promise.all(
       updatedLinesData
@@ -3684,7 +3680,7 @@ export async function staffProcessGoodsRequest(params: {
     const postedInvoice = await postSalesInvoice({
       tx,
       customerId: customer.id,
-      projectId: targetProject.id,
+      projectId: resolvedProjectId,
       subProjectId: params.subProjectId || freshReq.subProjectId || null,
       amount: effectiveTotal,
       currency: reqCurrency,
@@ -3709,7 +3705,7 @@ export async function staffProcessGoodsRequest(params: {
         tx,
         customerId: customer.id,
         invoiceId: postedInvoice.invoice.id,
-        projectId: targetProject.id,
+        projectId: resolvedProjectId,
         subProjectId: params.subProjectId || freshReq.subProjectId || null,
         treasuryId: treasury.id,
         amount: paidImmediate,
@@ -3731,7 +3727,7 @@ export async function staffProcessGoodsRequest(params: {
         dailyBatchLabel: freshReq.requestNumber,
         salesOfficerId: params.actor.userId ?? null,
         salesOfficerTitle: params.actor.userDisplay,
-        projectId: targetProject.id,
+        projectId: resolvedProjectId,
         subProjectId: params.subProjectId || freshReq.subProjectId || null,
         harvestName: params.harvestName || freshReq.harvestName || "مبيعات بوابة العملاء",
         saleBatchLabel: freshReq.requestNumber,
@@ -3775,7 +3771,7 @@ export async function staffProcessGoodsRequest(params: {
         totalConfirmed: effectiveTotal,
         creditPaidPlanned: paidImmediate,
         debitPlanned: debitReceivable,
-        projectId: targetProject.id,
+        projectId: resolvedProjectId,
         subProjectId: params.subProjectId || freshReq.subProjectId || null,
         harvestName: params.harvestName || freshReq.harvestName || "مبيعات بوابة العملاء",
         linkedInvoiceId: postedInvoice.invoice.id,

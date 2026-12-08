@@ -1,15 +1,18 @@
 "use client";
 
-import React, { useId, useCallback, useEffect, useState } from "react";
+import React, { useId, useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Archive,
   Boxes,
   CheckCircle2,
   ClipboardCheck,
   Clock,
+  EyeOff,
   Layers,
   Package,
   Plus,
   RefreshCw,
+  Send,
   ShoppingBag,
   Truck,
 } from "lucide-react";
@@ -19,6 +22,12 @@ import type { ClientCatalogBoardItemView } from "@/lib/clientPortal/portalTypes"
 import { MultiUnitInventoryPanel } from "@/components/MultiUnitInventoryPanel";
 import { CommercialCatalogControlPanel } from "@/components/CommercialCatalogControlPanel";
 import { CommercialCore2OpsPanel } from "@/components/CommercialCore2OpsPanel";
+import {
+  BulkRowCheckbox,
+  BulkSelectMasterBar,
+  StickyBulkActionBar,
+  useBulkSelection,
+} from "@/components/BulkSelectionActionBar";
 
 interface CommercialStockBucket {
   id: string;
@@ -208,6 +217,11 @@ export function CommercialSectorWorkspace({
   const [dispDriver, setDispDriver] = useState("");
   const [dispVehicle, setDispVehicle] = useState("");
   const [podEdits, setPodEdits] = useState<Record<string, string>>({});
+  const [bulkBusy, setBulkBusy] = useState(false);
+
+  const reqBulk = useBulkSelection(useMemo(() => requests.map((r) => r.id), [requests]));
+  const catBulk = useBulkSelection(useMemo(() => commercialCatalog.map((c) => c.id), [commercialCatalog]));
+  const dispBulk = useBulkSelection(useMemo(() => dispatches.map((d) => d.id), [dispatches]));
 
   const loadCommercial = useCallback(async (manual = false) => {
     setLoading(true);
@@ -376,6 +390,80 @@ export function CommercialSectorWorkspace({
     if (res.ok) await loadCommercial(false);
   }
 
+  async function handleBulkOrdersWorkflow(workflowAction: "CONFIRM" | "HANDOVER" | "ARCHIVE") {
+    if (reqBulk.selectedIds.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const res = await fetch("/api/portal-admin/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "BULK_WORKFLOW",
+          workflowAction,
+          requestIds: reqBulk.selectedIds,
+        }),
+      });
+      const data = (await res.json()) as { message?: string; error?: string };
+      onToast(res.ok ? data.message || "✅ تم التنفيذ الجماعي" : data.error || "تعذر التنفيذ");
+      if (res.ok) {
+        reqBulk.clearSelection();
+        await Promise.all([loadCommercial(false), onRefreshState?.()]);
+      }
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function handleBulkCatalogPublish(publish: boolean) {
+    if (catBulk.selectedIds.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const res = await fetch("/api/portal-admin/catalog", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: publish ? "PUBLISH" : "UNPUBLISH",
+          ids: catBulk.selectedIds,
+          requireIds: true,
+        }),
+      });
+      const data = (await res.json()) as { message?: string; error?: string };
+      onToast(res.ok ? data.message || "✅ تم تحديث حالة النشر" : data.error || "تعذر التحديث");
+      if (res.ok) {
+        catBulk.clearSelection();
+        await loadCommercial(false);
+      }
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function handleBulkDispatchStatus(tripStatus: string) {
+    if (dispBulk.selectedIds.length === 0) return;
+    setBulkBusy(true);
+    try {
+      let okCount = 0;
+      for (const dispatchId of dispBulk.selectedIds) {
+        const res = await fetch("/api/commercial/ops", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "UPDATE_TRIP_STATUS",
+            dispatchId,
+            tripStatus,
+            podNotes: podEdits[dispatchId],
+          }),
+        });
+        if (res.ok) okCount += 1;
+      }
+      onToast(`✅ تم تحديث حالة ${okCount} رحلة إلى ${TRIP_STATUS_LABELS[tripStatus] || tripStatus}`);
+      dispBulk.clearSelection();
+      await loadCommercial(false);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
   return (
     <section data-testid="commercial-sector-workspace" className="space-y-5 text-xs">
       {/* Header Banner */}
@@ -456,6 +544,18 @@ export function CommercialSectorWorkspace({
       {/* 1. Core 1 Commercial Requests Triage & Sales Handoff */}
       {subTab === "orders" && (
         <div className="space-y-3">
+          {requests.length > 0 && (
+            <BulkSelectMasterBar
+              visibleCount={requests.length}
+              selectedCount={reqBulk.selectedCount}
+              allVisibleSelected={reqBulk.allVisibleSelected}
+              someVisibleSelected={reqBulk.someVisibleSelected}
+              onToggleAllVisible={reqBulk.toggleAllVisible}
+              onClearSelection={reqBulk.clearSelection}
+              itemLabelPlural="طلب"
+              testIdPrefix="commercial-orders"
+            />
+          )}
           {requests.length === 0 ? (
             <div className="card-surface rounded-2xl p-6 text-center text-slate-500">
               لا توجد طلبات تجارية واردة من بوابة العملاء حتى الآن. عند إرسال عميل لطلب عبر تبويب القطاع التجاري في البوابة، سيظهر هنا فوراً.
@@ -464,10 +564,20 @@ export function CommercialSectorWorkspace({
             requests.map((r) => (
               <div
                 key={r.id}
-                className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-2.5"
+                className={`card-surface rounded-2xl p-4 border space-y-2.5 transition ${reqBulk.isSelected(r.id)
+                  ? "border-emerald-500 ring-1 ring-emerald-500/30"
+                  : "border-slate-200 dark:border-slate-700"
+                  }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
+                    <BulkRowCheckbox
+                      rowId={r.id}
+                      label={`الطلب ${r.requestNumber}`}
+                      checked={reqBulk.isSelected(r.id)}
+                      onToggle={reqBulk.toggleOne}
+                      uidPrefix={`${formUid}-ord`}
+                    />
                     <span className="font-mono font-black px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
                       <bdi dir="ltr">{r.requestNumber}</bdi>
                     </span>
@@ -525,6 +635,35 @@ export function CommercialSectorWorkspace({
               </div>
             ))
           )}
+          <StickyBulkActionBar
+            selectedCount={reqBulk.selectedCount}
+            onClearSelection={reqBulk.clearSelection}
+            busy={bulkBusy}
+            itemLabelPlural="طلب"
+            actions={[
+              {
+                id: "ord-confirm",
+                label: "اعتماد المحدد",
+                tone: "secondary",
+                icon: <ClipboardCheck className="w-3.5 h-3.5" />,
+                onClick: () => handleBulkOrdersWorkflow("CONFIRM"),
+              },
+              {
+                id: "ord-handover",
+                label: "إتمام التسليم والفوترة للمحدد",
+                tone: "primary",
+                icon: <CheckCircle2 className="w-3.5 h-3.5" />,
+                onClick: () => handleBulkOrdersWorkflow("HANDOVER"),
+              },
+              {
+                id: "ord-archive",
+                label: "أرشفة المحدد",
+                tone: "warning",
+                icon: <Archive className="w-3.5 h-3.5" />,
+                onClick: () => handleBulkOrdersWorkflow("ARCHIVE"),
+              },
+            ]}
+          />
         </div>
       )}
 
@@ -532,191 +671,216 @@ export function CommercialSectorWorkspace({
       {subTab === "catalog" && (
         <div className="space-y-4">
           {!readOnly && (
-          <form
-            onSubmit={handleAddCommercialItem}
-            className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
-          >
-            <div className="sm:col-span-3">
-              <label htmlFor={`${formUid}-f1`} className="block font-bold mb-1">اسم الصنف التجاري *</label>
-              <input id={`${formUid}-f1`} name="input_field_1"
-                required
-                value={catTitle}
-                onChange={(e) => setCatTitle(e.target.value)}
-                placeholder="مثال: أرز بسمتي / ديزل / زيوت..."
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <label htmlFor={`${formUid}-f2`} className="block font-bold mb-1">الفئة التجارية</label>
-              <select id={`${formUid}-f2`} name="select_field_2"
-                value={catGroup}
-                onChange={(e) =>
-                  setCatGroup(e.target.value as "FOOD" | "NON_FOOD" | "FUEL" | "GENERAL_COMMERCIAL")
-                }
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 font-bold"
-              >
-                <option value="FOOD">مواد غذائية</option>
-                <option value="NON_FOOD">بضائع استهلاكية</option>
-                <option value="FUEL">محروقات ووقود</option>
-                <option value="GENERAL_COMMERCIAL">تجارة عامة</option>
-              </select>
-            </div>
-            <div className="sm:col-span-2">
-              <label htmlFor={`${formUid}-f3`} className="block font-bold mb-1">وحدة وسعر الجملة (Bulk)</label>
-              <div className="flex gap-1">
-                <input id={`${formUid}-f3`} name="input_field_3"
-                  value={catBulkLabel}
-                  onChange={(e) => setCatBulkLabel(e.target.value)}
-                  className="w-1/2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5"
-                />
-                <input id={`${formUid}-f14`} name="number_field_14" aria-label="السعر"
-                  type="number"
-                  min="0"
+            <form
+              onSubmit={handleAddCommercialItem}
+              className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
+            >
+              <div className="sm:col-span-3">
+                <label htmlFor={`${formUid}-f1`} className="block font-bold mb-1">اسم الصنف التجاري *</label>
+                <input id={`${formUid}-f1`} name="input_field_1"
                   required
-                  value={catBulkPrice}
-                  onChange={(e) => setCatBulkPrice(e.target.value)}
-                  placeholder="السعر"
-                  className="w-1/2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
+                  value={catTitle}
+                  onChange={(e) => setCatTitle(e.target.value)}
+                  placeholder="مثال: أرز بسمتي / ديزل / زيوت..."
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
                 />
               </div>
-            </div>
-            <div className="sm:col-span-2">
-              <label htmlFor={`${formUid}-f4`} className="block font-bold mb-1">تجزئة / جزئي (Partial)</label>
-              <div className="flex gap-1">
-                <input id={`${formUid}-f4`} name="input_field_4"
-                  value={catPartialLabel}
-                  onChange={(e) => setCatPartialLabel(e.target.value)}
-                  className="w-1/2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5"
-                />
-                <input id={`${formUid}-f15`} name="number_field_15" aria-label="السعر"
+              <div className="sm:col-span-2">
+                <label htmlFor={`${formUid}-f2`} className="block font-bold mb-1">الفئة التجارية</label>
+                <select id={`${formUid}-f2`} name="select_field_2"
+                  value={catGroup}
+                  onChange={(e) =>
+                    setCatGroup(e.target.value as "FOOD" | "NON_FOOD" | "FUEL" | "GENERAL_COMMERCIAL")
+                  }
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 font-bold"
+                >
+                  <option value="FOOD">مواد غذائية</option>
+                  <option value="NON_FOOD">بضائع استهلاكية</option>
+                  <option value="FUEL">محروقات ووقود</option>
+                  <option value="GENERAL_COMMERCIAL">تجارة عامة</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor={`${formUid}-f3`} className="block font-bold mb-1">وحدة وسعر الجملة (Bulk)</label>
+                <div className="flex gap-1">
+                  <input id={`${formUid}-f3`} name="input_field_3"
+                    value={catBulkLabel}
+                    onChange={(e) => setCatBulkLabel(e.target.value)}
+                    className="w-1/2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5"
+                  />
+                  <input id={`${formUid}-f14`} name="number_field_14" aria-label="السعر"
+                    type="number"
+                    min="0"
+                    required
+                    value={catBulkPrice}
+                    onChange={(e) => setCatBulkPrice(e.target.value)}
+                    placeholder="السعر"
+                    className="w-1/2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
+                  />
+                </div>
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor={`${formUid}-f4`} className="block font-bold mb-1">تجزئة / جزئي (Partial)</label>
+                <div className="flex gap-1">
+                  <input id={`${formUid}-f4`} name="input_field_4"
+                    value={catPartialLabel}
+                    onChange={(e) => setCatPartialLabel(e.target.value)}
+                    className="w-1/2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5"
+                  />
+                  <input id={`${formUid}-f15`} name="number_field_15" aria-label="السعر"
+                    type="number"
+                    min="0"
+                    value={catPartialPrice}
+                    onChange={(e) => setCatPartialPrice(e.target.value)}
+                    placeholder="السعر"
+                    className="w-1/2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
+                  />
+                </div>
+              </div>
+              <div className="sm:col-span-1">
+                <label htmlFor={`${formUid}-f5`} className="block font-bold mb-1">الرصيد</label>
+                <input id={`${formUid}-f5`} name="number_field_5"
                   type="number"
                   min="0"
-                  value={catPartialPrice}
-                  onChange={(e) => setCatPartialPrice(e.target.value)}
-                  placeholder="السعر"
-                  className="w-1/2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
+                  value={catQty}
+                  onChange={(e) => setCatQty(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
                 />
               </div>
-            </div>
-            <div className="sm:col-span-1">
-              <label htmlFor={`${formUid}-f5`} className="block font-bold mb-1">الرصيد</label>
-              <input id={`${formUid}-f5`} name="number_field_5"
-                type="number"
-                min="0"
-                value={catQty}
-                onChange={(e) => setCatQty(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
-              />
-            </div>
-            <div className="sm:col-span-2 flex gap-1.5">
-              <input id={`${formUid}-f16`} name="input_field_16" aria-label="استلام من:"
-                value={catPickup}
-                onChange={(e) => setCatPickup(e.target.value)}
-                placeholder="استلام من:"
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5"
-              />
-              <button
-                type="submit"
-                className="px-3 py-1.5 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1 shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>نشر</span>
-              </button>
-            </div>
-            <div className="sm:col-span-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 items-center">
-              <input id={`${formUid}-f17`} name="input_field_17" aria-label="الشركة المنتجة"
-                value={catProducer}
-                onChange={(e) => setCatProducer(e.target.value)}
-                placeholder="الشركة المنتجة"
-                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5"
-              />
-              <input id={`${formUid}-f18`} name="input_field_18" aria-label="بلد المنشأ"
-                value={catOrigin}
-                onChange={(e) => setCatOrigin(e.target.value)}
-                placeholder="بلد المنشأ"
-                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5"
-              />
-              <input id={`${formUid}-f19`} name="date_field_19" aria-label="تاريخ الإنتاج"
-                type="date"
-                title="تاريخ الإنتاج"
-                value={catProdDate}
-                onChange={(e) => setCatProdDate(e.target.value)}
-                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
-              />
-              <input id={`${formUid}-f20`} name="date_field_20" aria-label="تاريخ الانتهاء"
-                type="date"
-                title="تاريخ الانتهاء"
-                value={catExpDate}
-                onChange={(e) => setCatExpDate(e.target.value)}
-                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
-              />
-              <input id={`${formUid}-f21`} name="number_field_21" aria-label="سعر الشراء"
-                type="number"
-                step="any"
-                min="0"
-                value={catPurchasePrice}
-                onChange={(e) => setCatPurchasePrice(e.target.value)}
-                placeholder="سعر الشراء"
-                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
-              />
-              <input id={`${formUid}-f22`} name="number_field_22" aria-label="تكلفة التوصيل"
-                type="number"
-                step="any"
-                min="0"
-                value={catDispatchCost}
-                onChange={(e) => setCatDispatchCost(e.target.value)}
-                placeholder="تكلفة التوصيل"
-                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
-              />
-              <input id={`${formUid}-f23`} name="number_field_23" aria-label="الضريبة %"
-                type="number"
-                step="any"
-                min="0"
-                max="100"
-                value={catTaxRate}
-                onChange={(e) => setCatTaxRate(e.target.value)}
-                placeholder="الضريبة %"
-                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
-              />
-            </div>
-          </form>
+              <div className="sm:col-span-2 flex gap-1.5">
+                <input id={`${formUid}-f16`} name="input_field_16" aria-label="استلام من:"
+                  value={catPickup}
+                  onChange={(e) => setCatPickup(e.target.value)}
+                  placeholder="استلام من:"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5"
+                />
+                <button
+                  type="submit"
+                  className="px-3 py-1.5 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1 shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>نشر</span>
+                </button>
+              </div>
+              <div className="sm:col-span-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 items-center">
+                <input id={`${formUid}-f17`} name="input_field_17" aria-label="الشركة المنتجة"
+                  value={catProducer}
+                  onChange={(e) => setCatProducer(e.target.value)}
+                  placeholder="الشركة المنتجة"
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5"
+                />
+                <input id={`${formUid}-f18`} name="input_field_18" aria-label="بلد المنشأ"
+                  value={catOrigin}
+                  onChange={(e) => setCatOrigin(e.target.value)}
+                  placeholder="بلد المنشأ"
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5"
+                />
+                <input id={`${formUid}-f19`} name="date_field_19" aria-label="تاريخ الإنتاج"
+                  type="date"
+                  title="تاريخ الإنتاج"
+                  value={catProdDate}
+                  onChange={(e) => setCatProdDate(e.target.value)}
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
+                />
+                <input id={`${formUid}-f20`} name="date_field_20" aria-label="تاريخ الانتهاء"
+                  type="date"
+                  title="تاريخ الانتهاء"
+                  value={catExpDate}
+                  onChange={(e) => setCatExpDate(e.target.value)}
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
+                />
+                <input id={`${formUid}-f21`} name="number_field_21" aria-label="سعر الشراء"
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={catPurchasePrice}
+                  onChange={(e) => setCatPurchasePrice(e.target.value)}
+                  placeholder="سعر الشراء"
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
+                />
+                <input id={`${formUid}-f22`} name="number_field_22" aria-label="تكلفة التوصيل"
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={catDispatchCost}
+                  onChange={(e) => setCatDispatchCost(e.target.value)}
+                  placeholder="تكلفة التوصيل"
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
+                />
+                <input id={`${formUid}-f23`} name="number_field_23" aria-label="الضريبة %"
+                  type="number"
+                  step="any"
+                  min="0"
+                  max="100"
+                  value={catTaxRate}
+                  onChange={(e) => setCatTaxRate(e.target.value)}
+                  placeholder="الضريبة %"
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
+                />
+              </div>
+            </form>
           )}
+
+          <BulkSelectMasterBar
+            visibleCount={commercialCatalog.length}
+            selectedCount={catBulk.selectedCount}
+            allVisibleSelected={catBulk.allVisibleSelected}
+            someVisibleSelected={catBulk.someVisibleSelected}
+            onToggleAllVisible={catBulk.toggleAllVisible}
+            onClearSelection={catBulk.clearSelection}
+            itemLabelPlural="صنف"
+            testIdPrefix="commercial-catalog"
+          />
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {commercialCatalog.map((item) => (
               <div
                 key={item.id}
-                className="card-surface rounded-2xl p-3.5 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2"
+                className={`card-surface rounded-2xl p-3.5 border flex items-center justify-between gap-2 transition ${catBulk.isSelected(item.id)
+                  ? "border-emerald-500 ring-1 ring-emerald-500/30"
+                  : "border-slate-200 dark:border-slate-700"
+                  }`}
               >
-                <div className="space-y-1">
-                  <div className="font-black text-sm">{item.titleAr}</div>
-                  <div className="flex flex-wrap gap-1.5 text-[10px]">
-                    <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold">
-                      {CATEGORY_LABELS_AR[item.categoryGroup || "GENERAL_COMMERCIAL"] || item.categoryLabel}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 font-mono font-bold">
-                      المتبقي: {item.remainingQty ?? "مفتوح"}
-                    </span>
-                    {item.producerCompany && (
-                      <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold">
-                        {item.producerCompany}
+                <div className="flex items-start gap-2.5">
+                  <div className="pt-1">
+                    <BulkRowCheckbox
+                      rowId={item.id}
+                      label={item.titleAr}
+                      checked={catBulk.isSelected(item.id)}
+                      onToggle={catBulk.toggleOne}
+                      uidPrefix={`${formUid}-cat`}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="font-black text-sm">{item.titleAr}</div>
+                    <div className="flex flex-wrap gap-1.5 text-[10px]">
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold">
+                        {CATEGORY_LABELS_AR[item.categoryGroup || "GENERAL_COMMERCIAL"] || item.categoryLabel}
                       </span>
-                    )}
-                    {item.countryOfOrigin && (
-                      <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                        {item.countryOfOrigin}
+                      <span className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 font-mono font-bold">
+                        المتبقي: {item.remainingQty ?? "مفتوح"}
                       </span>
-                    )}
-                    {item.expiryDate && (
-                      <span className="px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300 font-mono">
-                        انتهاء: <bdi dir="ltr">{formatIsoToDmy(item.expiryDate)}</bdi>
-                      </span>
-                    )}
-                    {Number(item.taxRate || 0) > 0 && (
-                      <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-mono">
-                        ضريبة {item.taxRate}%
-                      </span>
-                    )}
+                      {item.producerCompany && (
+                        <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold">
+                          {item.producerCompany}
+                        </span>
+                      )}
+                      {item.countryOfOrigin && (
+                        <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                          {item.countryOfOrigin}
+                        </span>
+                      )}
+                      {item.expiryDate && (
+                        <span className="px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300 font-mono">
+                          انتهاء: <bdi dir="ltr">{formatIsoToDmy(item.expiryDate)}</bdi>
+                        </span>
+                      )}
+                      {Number(item.taxRate || 0) > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-mono">
+                          ضريبة {item.taxRate}%
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
                 <div className="text-left">
@@ -732,6 +896,29 @@ export function CommercialSectorWorkspace({
               </div>
             ))}
           </div>
+
+          <StickyBulkActionBar
+            selectedCount={catBulk.selectedCount}
+            onClearSelection={catBulk.clearSelection}
+            busy={bulkBusy}
+            itemLabelPlural="صنف"
+            actions={[
+              {
+                id: "cat-pub",
+                label: "نشر المحدد للعملاء",
+                tone: "primary",
+                icon: <Send className="w-3.5 h-3.5" />,
+                onClick: () => handleBulkCatalogPublish(true),
+              },
+              {
+                id: "cat-unpub",
+                label: "إيقاف النشر للمحدد",
+                tone: "warning",
+                icon: <EyeOff className="w-3.5 h-3.5" />,
+                onClick: () => handleBulkCatalogPublish(false),
+              },
+            ]}
+          />
         </div>
       )}
 
@@ -739,80 +926,80 @@ export function CommercialSectorWorkspace({
       {subTab === "warehouse" && (
         <div className="space-y-4">
           {!readOnly && (
-          <form
-            onSubmit={handleCreateGrn}
-            className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end"
-          >
-            <div>
-              <label htmlFor={`${formUid}-f6`} className="block font-bold mb-1">الصنف المخزني</label>
-              <select id={`${formUid}-f6`} name="select_field_6"
-                value={grnItemId}
-                onChange={(e) => setGrnItemId(e.target.value)}
-                className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
-              >
-                {inventorySuggestions.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.nameAr}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor={`${formUid}-f7`} className="block font-bold mb-1">المستودع</label>
-              <select id={`${formUid}-f7`} name="select_field_7"
-                value={grnWarehouseId}
-                onChange={(e) => setGrnWarehouseId(e.target.value)}
-                className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
-              >
-                {warehouses.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.nameAr}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor={`${formUid}-f8`} className="block font-bold mb-1">المورد (اختياري)</label>
-              <select id={`${formUid}-f8`} name="select_field_8"
-                value={grnVendorId}
-                onChange={(e) => setGrnVendorId(e.target.value)}
-                className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
-              >
-                <option value="">استلام مباشر</option>
-                {vendors.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.nameAr}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor={`${formUid}-f9`} className="block font-bold mb-1">كمية الاستلام (GRN)</label>
-              <input id={`${formUid}-f9`} name="number_field_9"
-                type="number"
-                min="0.01"
-                step="any"
-                value={grnQty}
-                onChange={(e) => setGrnQty(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-mono"
-              />
-            </div>
-            <div>
-              <label htmlFor={`${formUid}-f10`} className="block font-bold mb-1">التكلفة للوحدة</label>
-              <input id={`${formUid}-f10`} name="number_field_10"
-                type="number"
-                min="0"
-                step="any"
-                value={grnCost}
-                onChange={(e) => setGrnCost(e.target.value)}
-                placeholder="0"
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-mono"
-              />
-            </div>
-            <button type="submit" className="px-3.5 py-2 rounded-xl accent-bg font-extrabold">
-              + قيد استلام وارد (GRN)
-            </button>
-          </form>
+            <form
+              onSubmit={handleCreateGrn}
+              className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end"
+            >
+              <div>
+                <label htmlFor={`${formUid}-f6`} className="block font-bold mb-1">الصنف المخزني</label>
+                <select id={`${formUid}-f6`} name="select_field_6"
+                  value={grnItemId}
+                  onChange={(e) => setGrnItemId(e.target.value)}
+                  className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
+                >
+                  {inventorySuggestions.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.nameAr}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor={`${formUid}-f7`} className="block font-bold mb-1">المستودع</label>
+                <select id={`${formUid}-f7`} name="select_field_7"
+                  value={grnWarehouseId}
+                  onChange={(e) => setGrnWarehouseId(e.target.value)}
+                  className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
+                >
+                  {warehouses.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.nameAr}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor={`${formUid}-f8`} className="block font-bold mb-1">المورد (اختياري)</label>
+                <select id={`${formUid}-f8`} name="select_field_8"
+                  value={grnVendorId}
+                  onChange={(e) => setGrnVendorId(e.target.value)}
+                  className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
+                >
+                  <option value="">استلام مباشر</option>
+                  {vendors.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.nameAr}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor={`${formUid}-f9`} className="block font-bold mb-1">كمية الاستلام (GRN)</label>
+                <input id={`${formUid}-f9`} name="number_field_9"
+                  type="number"
+                  min="0.01"
+                  step="any"
+                  value={grnQty}
+                  onChange={(e) => setGrnQty(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-mono"
+                />
+              </div>
+              <div>
+                <label htmlFor={`${formUid}-f10`} className="block font-bold mb-1">التكلفة للوحدة</label>
+                <input id={`${formUid}-f10`} name="number_field_10"
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={grnCost}
+                  onChange={(e) => setGrnCost(e.target.value)}
+                  placeholder="0"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-mono"
+                />
+              </div>
+              <button type="submit" className="px-3.5 py-2 rounded-xl accent-bg font-extrabold">
+                + قيد استلام وارد (GRN)
+              </button>
+            </form>
           )}
 
           <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 overflow-x-auto">
@@ -943,58 +1130,80 @@ export function CommercialSectorWorkspace({
       {subTab === "dispatch" && (
         <div className="space-y-4">
           {!readOnly && (
-          <form
-            onSubmit={handleCreateDispatch}
-            className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end"
-          >
-            <div>
-              <label htmlFor={`${formUid}-f11`} className="block font-bold mb-1">ربط بطلب عميل تجاري</label>
-              <select id={`${formUid}-f11`} name="select_field_11"
-                value={dispReqId}
-                onChange={(e) => setDispReqId(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 font-bold"
-              >
-                <option value="">شحنة / رحلة عامة</option>
-                {requests.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.requestNumber} — {r.clientAccount?.fullName || "عميل"}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor={`${formUid}-f12`} className="block font-bold mb-1">السائق / الموزع</label>
-              <input id={`${formUid}-f12`} name="input_field_12"
-                value={dispDriver}
-                onChange={(e) => setDispDriver(e.target.value)}
-                placeholder="اسم السائق أو المسؤول"
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
-              />
-            </div>
-            <div>
-              <label htmlFor={`${formUid}-f13`} className="block font-bold mb-1">المركبة / رقم اللوحة</label>
-              <input id={`${formUid}-f13`} name="input_field_13"
-                value={dispVehicle}
-                onChange={(e) => setDispVehicle(e.target.value)}
-                placeholder="مثال: دينا 4521"
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
-              />
-            </div>
-            <button type="submit" className="px-3.5 py-2 rounded-xl accent-bg font-extrabold inline-flex items-center justify-center gap-1">
-              <Package className="w-3.5 h-3.5" />
-              <span>إنشاء أمر تجهيز وتوصيل</span>
-            </button>
-          </form>
+            <form
+              onSubmit={handleCreateDispatch}
+              className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end"
+            >
+              <div>
+                <label htmlFor={`${formUid}-f11`} className="block font-bold mb-1">ربط بطلب عميل تجاري</label>
+                <select id={`${formUid}-f11`} name="select_field_11"
+                  value={dispReqId}
+                  onChange={(e) => setDispReqId(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 font-bold"
+                >
+                  <option value="">شحنة / رحلة عامة</option>
+                  {requests.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.requestNumber} — {r.clientAccount?.fullName || "عميل"}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor={`${formUid}-f12`} className="block font-bold mb-1">السائق / الموزع</label>
+                <input id={`${formUid}-f12`} name="input_field_12"
+                  value={dispDriver}
+                  onChange={(e) => setDispDriver(e.target.value)}
+                  placeholder="اسم السائق أو المسؤول"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
+                />
+              </div>
+              <div>
+                <label htmlFor={`${formUid}-f13`} className="block font-bold mb-1">المركبة / رقم اللوحة</label>
+                <input id={`${formUid}-f13`} name="input_field_13"
+                  value={dispVehicle}
+                  onChange={(e) => setDispVehicle(e.target.value)}
+                  placeholder="مثال: دينا 4521"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
+                />
+              </div>
+              <button type="submit" className="px-3.5 py-2 rounded-xl accent-bg font-extrabold inline-flex items-center justify-center gap-1">
+                <Package className="w-3.5 h-3.5" />
+                <span>إنشاء أمر تجهيز وتوصيل</span>
+              </button>
+            </form>
           )}
 
           <div className="space-y-3">
+            {dispatches.length > 0 && (
+              <BulkSelectMasterBar
+                visibleCount={dispatches.length}
+                selectedCount={dispBulk.selectedCount}
+                allVisibleSelected={dispBulk.allVisibleSelected}
+                someVisibleSelected={dispBulk.someVisibleSelected}
+                onToggleAllVisible={dispBulk.toggleAllVisible}
+                onClearSelection={dispBulk.clearSelection}
+                itemLabelPlural="رحلة"
+                testIdPrefix="commercial-dispatch"
+              />
+            )}
             {dispatches.map((d, __idx0) => (
               <div
                 key={d.id}
-                className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-2.5"
+                className={`card-surface rounded-2xl p-4 border space-y-2.5 transition ${dispBulk.isSelected(d.id)
+                  ? "border-emerald-500 ring-1 ring-emerald-500/30"
+                  : "border-slate-200 dark:border-slate-700"
+                  }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
+                    <BulkRowCheckbox
+                      rowId={d.id}
+                      label={`رحلة ${d.dispatchNumber}`}
+                      checked={dispBulk.isSelected(d.id)}
+                      onToggle={dispBulk.toggleOne}
+                      uidPrefix={`${formUid}-disp`}
+                    />
                     <span className="font-mono font-black px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
                       <bdi dir="ltr">{d.dispatchNumber}</bdi>
                     </span>
@@ -1009,32 +1218,67 @@ export function CommercialSectorWorkspace({
                 </div>
 
                 {!readOnly && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <input id={`${formUid}-f24-${__idx0}`} name={`text_field_24_${__idx0}`} aria-label="ملاحظات إثبات التسليم (POD) أو المرتجع"
-                    type="text"
-                    value={podEdits[d.id] ?? d.podNotes ?? ""}
-                    onChange={(e) => setPodEdits((prev) => ({ ...prev, [d.id]: e.target.value }))}
-                    placeholder="ملاحظات إثبات التسليم (POD) أو المرتجع..."
-                    className="flex-1 min-w-[200px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
-                  />
-                  {["PICKING", "PACKED_STAGED", "IN_TRANSIT", "DELIVERED"].map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => void handleUpdateTripStatus(d.id, st)}
-                      className={`px-2.5 py-1.5 rounded-xl font-bold ${d.tripStatus === st
-                        ? "accent-bg"
-                        : "border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-                        }`}
-                    >
-                      {TRIP_STATUS_LABELS[st]}
-                    </button>
-                  ))}
-                </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input id={`${formUid}-f24-${__idx0}`} name={`text_field_24_${__idx0}`} aria-label="ملاحظات إثبات التسليم (POD) أو المرتجع"
+                      type="text"
+                      value={podEdits[d.id] ?? d.podNotes ?? ""}
+                      onChange={(e) => setPodEdits((prev) => ({ ...prev, [d.id]: e.target.value }))}
+                      placeholder="ملاحظات إثبات التسليم (POD) أو المرتجع..."
+                      className="flex-1 min-w-[200px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
+                    />
+                    {["PICKING", "PACKED_STAGED", "IN_TRANSIT", "DELIVERED"].map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => void handleUpdateTripStatus(d.id, st)}
+                        className={`px-2.5 py-1.5 rounded-xl font-bold ${d.tripStatus === st
+                          ? "accent-bg"
+                          : "border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                          }`}
+                      >
+                        {TRIP_STATUS_LABELS[st]}
+                      </button>
+                    ))}
+                  </div>
                 )}
               </div>
             ))}
           </div>
+          {!readOnly && (
+            <StickyBulkActionBar
+              selectedCount={dispBulk.selectedCount}
+              onClearSelection={dispBulk.clearSelection}
+              busy={bulkBusy}
+              itemLabelPlural="رحلة"
+              actions={[
+                {
+                  id: "disp-pick",
+                  label: "قيد التجهيز للمحدد",
+                  tone: "secondary",
+                  onClick: () => handleBulkDispatchStatus("PICKING"),
+                },
+                {
+                  id: "disp-pack",
+                  label: "تم التغليف للمحدد",
+                  tone: "secondary",
+                  onClick: () => handleBulkDispatchStatus("PACKED_STAGED"),
+                },
+                {
+                  id: "disp-transit",
+                  label: "في الطريق للمحدد",
+                  tone: "secondary",
+                  onClick: () => handleBulkDispatchStatus("IN_TRANSIT"),
+                },
+                {
+                  id: "disp-delivered",
+                  label: "تم التسليم للمحدد",
+                  tone: "primary",
+                  icon: <CheckCircle2 className="w-3.5 h-3.5" />,
+                  onClick: () => handleBulkDispatchStatus("DELIVERED"),
+                },
+              ]}
+            />
+          )}
         </div>
       )}
 

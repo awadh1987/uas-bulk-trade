@@ -4,9 +4,11 @@ import { authorizeApiAction, corsOptionsResponse, jsonError } from "@/lib/apiHel
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
 import { resolveRequestTenantScope } from "@/lib/clientPortal/clientAuth";
 import {
+  bulkDeleteCatalogBoardItems,
   deleteStaffCatalogBoardItem,
   listStaffCatalogBoard,
   seedCatalogBoardFromInventory,
+  setCatalogBoardAvailabilityState,
   setCatalogBoardPublishState,
   upsertStaffCatalogBoardItem,
 } from "@/lib/clientPortal/catalogBoard";
@@ -58,7 +60,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
     const auth = await authorizeApiAction(body, req, {
       moduleId: "sales",
-      action: action === "DELETE" ? "delete" : body.id ? "edit" : "create",
+      action: action === "DELETE" || action === "BULK_DELETE" ? "delete" : body.id ? "edit" : "create",
     });
     if (!auth.ok) return auth.response;
 
@@ -73,8 +75,11 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       const ids = Array.isArray(body.ids)
         ? body.ids.map((x) => String(x || "")).filter(Boolean)
         : body.id
-        ? [String(body.id)]
-        : [];
+          ? [String(body.id)]
+          : [];
+      if (body.requireIds && ids.length === 0) {
+        return jsonError("يرجى تحديد صنف واحد على الأقل", 400);
+      }
       const res = await setCatalogBoardPublishState({
         ids,
         publish: action === "PUBLISH",
@@ -92,6 +97,45 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           action === "PUBLISH"
             ? `✅ تم نشر ${res.count} صنفاً على بوابة العملاء بنجاح`
             : `✅ تم إخفاء ${res.count} صنفاً من بوابة العملاء (مسودة داخلية)`,
+      });
+    }
+
+    if (action === "BULK_SET_AVAILABILITY") {
+      const ids = Array.isArray(body.ids)
+        ? body.ids.map((x) => String(x || "")).filter(Boolean)
+        : [];
+      const availRaw = String(body.availabilityStatus || "").trim().toUpperCase();
+      if (ids.length === 0) return jsonError("يرجى تحديد صنف واحد على الأقل", 400);
+      if (availRaw !== "AVAILABLE" && availRaw !== "LIMITED" && availRaw !== "UNAVAILABLE") {
+        return jsonError("حالة التوفر غير صالحة", 400);
+      }
+      const res = await setCatalogBoardAvailabilityState({
+        ids,
+        availabilityStatus: availRaw,
+        tenantSlug: scope.tenantSlug,
+        actor,
+      });
+      return NextResponse.json({
+        success: true,
+        updatedCount: res.count,
+        message: `✅ تم تحديث حالة التوفر لعدد ${res.count} صنفاً بنجاح`,
+      });
+    }
+
+    if (action === "BULK_DELETE") {
+      const ids = Array.isArray(body.ids)
+        ? body.ids.map((x) => String(x || "")).filter(Boolean)
+        : [];
+      if (ids.length === 0) return jsonError("يرجى تحديد صنف واحد على الأقل للحذف", 400);
+      const res = await bulkDeleteCatalogBoardItems({
+        ids,
+        tenantSlug: scope.tenantSlug,
+        actor,
+      });
+      return NextResponse.json({
+        success: true,
+        deletedCount: res.count,
+        message: `✅ تم حذف ${res.count} صنفاً من لوحة الأسعار بنجاح`,
       });
     }
 

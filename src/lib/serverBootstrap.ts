@@ -485,7 +485,7 @@ function mapSales(sales: SaleTransaction[]): UasSaleTransaction[] {
     revenueAccountCode: s.revenueAccountCode ?? "411101",
     treasuryAccountId: s.treasuryAccountId ?? null,
     customerId: s.customerId,
-    projectId: s.projectId,
+    projectId: s.projectId ?? "",
     subProjectId: s.subProjectId ?? null,
     harvest: s.harvestName,
     batch: s.saleBatchLabel,

@@ -37,7 +37,10 @@ export type CatalogImportField =
   | "allowPartial"
   | "bulkUnitPrice"
   | "partialUnitPrice"
+  | "sellPrice"
   | "purchasePrice"
+  | "dispatchCost"
+  | "taxRate"
   | "minOrderQty"
   | "stepQty"
   | "minStockAlert"
@@ -58,6 +61,7 @@ export type CatalogImportField =
   | "supplierBatchCode"
   | "productionDate"
   | "shipmentRef"
+  | "countryOfOrigin"
   | "imageUrl";
 
 const OPTIONAL_EXTRA_COLUMNS: Array<{ key: CatalogImportField; headerAr: string; aliases: string[] }> = [
@@ -66,8 +70,12 @@ const OPTIONAL_EXTRA_COLUMNS: Array<{ key: CatalogImportField; headerAr: string;
   { key: "zoneBin", headerAr: "الخانة", aliases: ["zonebin", "zone_bin", "bin", "الخانة", "الصندوق"] },
   { key: "batchCode", headerAr: "رقم الدفعة", aliases: ["batchcode", "batch_code", "batchcodes", "batch_codes", "lot", "lotnumber", "رقم الدفعة", "التشغيلة", "الدفعة"] },
   { key: "supplierBatchCode", headerAr: "تشغيلة المورد", aliases: ["supplierbatchcode", "supplier_batch_code", "supplierlot", "تشغيلة المورد"] },
-  { key: "productionDate", headerAr: "تاريخ الإنتاج", aliases: ["productiondate", "production_date", "mfgdate", "manufacturedat", "تاريخ الإنتاج", "تاريخ الانتاج"] },
+  { key: "productionDate", headerAr: "تاريخ الإنتاج", aliases: ["productiondate", "production_date", "mfgdate", "manufacturedat", "تاريخ الإنتاج", "تاريخ_الإنتاج", "تاريخ الانتاج", "الإنتاج", "prod_date"] },
   { key: "shipmentRef", headerAr: "مرجع الشحنة", aliases: ["shipmentref", "shipment_ref", "manifestref", "رقم الشحنة", "مرجع الشحنة"] },
+  { key: "countryOfOrigin", headerAr: "بلد المنشأ", aliases: ["countryoforigin", "country_of_origin", "origin", "country", "madein", "made_in", "بلد المنشأ", "بلد_المنشأ", "المنشأ", "دولة المنشأ", "بلد الصنع"] },
+  { key: "sellPrice", headerAr: "سعر البيع", aliases: ["sellprice", "sell_price", "sellingprice", "selling_price", "saleprice", "sale_price", "unitprice", "unit_price", "price", "سعر البيع", "سعر_البيع", "السعر", "سعر الوحدة"] },
+  { key: "dispatchCost", headerAr: "تكلفة التوصيل", aliases: ["dispatchcost", "dispatch_cost", "shippingcost", "shipping_cost", "deliverycost", "تكلفة التوصيل", "تكلفة_التوصيل", "تكلفة الشحن", "أجور النقل"] },
+  { key: "taxRate", headerAr: "نسبة الضريبة %", aliases: ["taxrate", "tax_rate", "vat", "vatrate", "vat_rate", "الضريبة", "نسبة الضريبة", "نسبة_الضريبة", "ضريبة القيمة المضافة"] },
   { key: "imageUrl", headerAr: "رابط الصورة", aliases: ["imageurl", "image_url", "image", "photo", "thumbnail", "صورة الصنف", "رابط الصورة"] },
 ];
 
@@ -79,35 +87,35 @@ export interface CatalogTemplateColumn {
 }
 
 export const CATALOG_TEMPLATE_COLUMNS: CatalogTemplateColumn[] = [
-  { key: "sku", headerEn: "sku", headerAr: "رمز الصنف (SKU)", aliases: ["sku", "item_code", "code", "رمز الصنف", "الكود"] },
-  { key: "barcode", headerEn: "barcode", headerAr: "الباركود", aliases: ["barcode", "gtin", "ean", "الباركود"] },
-  { key: "nameAr", headerEn: "nameAr", headerAr: "اسم الصنف (عربي)", aliases: ["namear", "name_ar", "titlear", "اسم الصنف", "الاسم"] },
-  { key: "nameEn", headerEn: "nameEn", headerAr: "اسم الصنف (إنجليزي)", aliases: ["nameen", "name_en", "titleen", "الاسم الانجليزي"] },
-  { key: "brand", headerEn: "brand", headerAr: "العلامة التجارية", aliases: ["brand", "producercompany", "العلامة التجارية", "الماركة"] },
-  { key: "category", headerEn: "category", headerAr: "التصنيف الرئيسي", aliases: ["category", "categorylabel", "التصنيف", "الفئة"] },
+  { key: "sku", headerEn: "sku", headerAr: "رمز الصنف (SKU)", aliases: ["sku", "item_code", "product_code", "code", "رمز الصنف", "رمز_الصنف", "كود الصنف", "رقم الصنف", "الكود", "الرمز"] },
+  { key: "barcode", headerEn: "barcode", headerAr: "الباركود", aliases: ["barcode", "bar_code", "gtin", "ean", "upc", "الباركود", "باركود", "رمز الباركود", "رقم الباركود"] },
+  { key: "nameAr", headerEn: "nameAr", headerAr: "اسم الصنف (عربي)", aliases: ["namear", "name_ar", "titlear", "item_name", "product_name", "name", "اسم الصنف", "اسم_الصنف", "الاسم", "اسم المنتج", "اسم المادة", "الصنف", "البيان"] },
+  { key: "nameEn", headerEn: "nameEn", headerAr: "اسم الصنف (إنجليزي)", aliases: ["nameen", "name_en", "titleen", "english_name", "الاسم الانجليزي", "الاسم بالإنجليزية"] },
+  { key: "brand", headerEn: "brand", headerAr: "العلامة التجارية", aliases: ["brand", "producercompany", "producer_company", "producer", "manufacturer", "supplier", "vendor", "العلامة التجارية", "الماركة", "الشركة المنتجة", "الشركة_المنتجة", "الشركة المصنعة", "المصنع", "المنتج", "المورد"] },
+  { key: "category", headerEn: "category", headerAr: "التصنيف الرئيسي", aliases: ["category", "categorylabel", "category_name", "main_category", "group", "التصنيف", "التصنيف الرئيسي", "الفئة", "المجموعة", "القسم", "نوع البضاعة"] },
   { key: "subCategory", headerEn: "subCategory", headerAr: "التصنيف الفرعي", aliases: ["subcategory", "sub_category", "التصنيف الفرعي"] },
   { key: "tags", headerEn: "tags", headerAr: "الوسوم", aliases: ["tags", "keywords", "الوسوم"] },
-  { key: "baseUnit", headerEn: "baseUnit", headerAr: "الوحدة الأساسية", aliases: ["baseunit", "base_unit", "الوحدة الأساسية"] },
+  { key: "baseUnit", headerEn: "baseUnit", headerAr: "الوحدة الأساسية", aliases: ["baseunit", "base_unit", "uom", "unit", "unit_of_measure", "measure_unit", "الوحدة الأساسية", "وحدة القياس", "وحدة_القياس", "الوحدة", "وحدة الصنف", "وحدة الأساس"] },
   { key: "packUnitCode", headerEn: "packUnitCode", headerAr: "كود وحدة التعبئة", aliases: ["packunitcode", "unitcode", "كود الوحدة"] },
-  { key: "packUnitName", headerEn: "packUnitName", headerAr: "اسم وحدة التعبئة", aliases: ["packunitname", "unitname", "unitlabel", "وحدة التعبئة"] },
-  { key: "multiplierToBase", headerEn: "multiplierToBase", headerAr: "معامل التحويل للأساسي", aliases: ["multipliertobase", "factortobase", "multiplier", "معامل التحويل"] },
-  { key: "allowBulk", headerEn: "allowBulk", headerAr: "تفعيل الجملة", aliases: ["allowbulk", "allow_bulk", "جملة", "تفعيل الجملة"] },
-  { key: "allowPartial", headerEn: "allowPartial", headerAr: "تفعيل التجزئة", aliases: ["allowpartial", "allow_partial", "تجزئة", "تفعيل التجزئة"] },
-  { key: "bulkUnitPrice", headerEn: "bulkUnitPrice", headerAr: "سعر الجملة", aliases: ["bulkunitprice", "wholesaleprice", "سعر الجملة"] },
-  { key: "partialUnitPrice", headerEn: "partialUnitPrice", headerAr: "سعر التجزئة للوحدة الأساسية", aliases: ["partialunitprice", "retailprice", "سعر التجزئة"] },
-  { key: "purchasePrice", headerEn: "purchasePrice", headerAr: "سعر التكلفة الأساسي (داخلي)", aliases: ["purchaseprice", "cost", "التكلفة", "سعر الشراء"] },
-  { key: "minOrderQty", headerEn: "minOrderQty", headerAr: "الحد الأدنى للطلب", aliases: ["minorderqty", "min_qty", "الحد الأدنى"] },
+  { key: "packUnitName", headerEn: "packUnitName", headerAr: "اسم وحدة التعبئة", aliases: ["packunitname", "unitname", "unitlabel", "pack_unit", "bulk_unit", "وحدة التعبئة", "وحدة الجملة", "اسم وحدة التعبئة", "التعبئة"] },
+  { key: "multiplierToBase", headerEn: "multiplierToBase", headerAr: "معامل التحويل للأساسي", aliases: ["multipliertobase", "factortobase", "multiplier", "conversion_factor", "pack_size", "معامل التحويل", "المعامل", "شد التعبئة", "عدد الحبات", "سعة العبوة"] },
+  { key: "allowBulk", headerEn: "allowBulk", headerAr: "تفعيل الجملة", aliases: ["allowbulk", "allow_bulk", "جملة", "تفعيل الجملة", "بيع بالجملة"] },
+  { key: "allowPartial", headerEn: "allowPartial", headerAr: "تفعيل التجزئة", aliases: ["allowpartial", "allow_partial", "تجزئة", "تفعيل التجزئة", "بيع بالتجزئة"] },
+  { key: "bulkUnitPrice", headerEn: "bulkUnitPrice", headerAr: "سعر الجملة", aliases: ["bulkunitprice", "bulk_price", "wholesaleprice", "wholesale_price", "wholesale_unit_price", "price_wholesale", "سعر الجملة", "سعر_الجملة", "سعر البيع جملة", "سعر_البيع_جملة", "سعر البيع بالجملة", "سعر_البيع_بالجملة", "سعر وحدة الجملة", "بيع جملة"] },
+  { key: "partialUnitPrice", headerEn: "partialUnitPrice", headerAr: "سعر التجزئة للوحدة الأساسية", aliases: ["partialunitprice", "partial_price", "retailprice", "retail_price", "retail_unit_price", "price_retail", "سعر التجزئة", "سعر_التجزئة", "سعر البيع تجزئة", "سعر_البيع_تجزئة", "سعر البيع بالتجزئة", "سعر_البيع_بالتجزئة", "سعر المفرد", "سعر القطعة", "بيع تجزئة"] },
+  { key: "purchasePrice", headerEn: "purchasePrice", headerAr: "سعر التكلفة الأساسي (داخلي)", aliases: ["purchaseprice", "purchase_price", "buy_price", "cost_price", "unit_cost", "cost", "التكلفة", "سعر التكلفة", "سعر_التكلفة", "سعر الشراء", "سعر_الشراء", "تكلفة الوحدة", "تكلفة الشراء", "شراء"] },
+  { key: "minOrderQty", headerEn: "minOrderQty", headerAr: "الحد الأدنى للطلب", aliases: ["minorderqty", "min_qty", "الحد الأدنى", "الحد الأدنى للطلب"] },
   { key: "stepQty", headerEn: "stepQty", headerAr: "خطوة الطلب", aliases: ["stepqty", "step_qty", "الزيادة", "خطوة الطلب"] },
-  { key: "minStockAlert", headerEn: "minStockAlert", headerAr: "حد إعادة الطلب", aliases: ["minstockalert", "reorderpoint", "حد التنبيه"] },
-  { key: "openingQtyBase", headerEn: "openingQtyBase", headerAr: "الرصيد الافتتاحي (أساسي)", aliases: ["openingqtybase", "openingqty", "الرصيد الافتتاحي"] },
-  { key: "warehouseName", headerEn: "warehouseName", headerAr: "المستودع", aliases: ["warehousename", "warehouse", "المستودع"] },
+  { key: "minStockAlert", headerEn: "minStockAlert", headerAr: "حد إعادة الطلب", aliases: ["minstockalert", "reorderpoint", "reorder_level", "min_stock", "minimum_stock", "low_stock_threshold", "حد التنبيه", "الحد الأدنى للمخزون", "الحد_الأدنى_للمخزون", "حد المخزون الأدنى"] },
+  { key: "openingQtyBase", headerEn: "openingQtyBase", headerAr: "الرصيد الافتتاحي (أساسي)", aliases: ["openingqtybase", "openingqty", "available_qty", "stock_qty", "stock", "on_hand", "quantity", "qty", "الرصيد الافتتاحي", "الكمية المتوفرة", "الكمية_المتوفرة", "الكمية المتاحة", "الكمية الحالية", "الكمية", "الرصيد", "المخزون المتوفر", "رصيد المخزون"] },
+  { key: "warehouseName", headerEn: "warehouseName", headerAr: "المستودع", aliases: ["warehousename", "warehouse", "المستودع", "المخزن"] },
   { key: "optionGroupName", headerEn: "optionGroupName", headerAr: "مجموعة الخيارات", aliases: ["optiongroupname", "optiongroup", "مجموعة الخيارات"] },
   { key: "optionValues", headerEn: "optionValues", headerAr: "قيم الخيارات", aliases: ["optionvalues", "options", "الخيارات"] },
   { key: "offerTitle", headerEn: "offerTitle", headerAr: "عنوان العرض الخاص", aliases: ["offertitle", "offer", "العرض الخاص"] },
   { key: "offerDiscountPct", headerEn: "offerDiscountPct", headerAr: "نسبة خصم العرض %", aliases: ["offerdiscountpct", "discountpct", "نسبة الخصم"] },
   { key: "trackBatchOrLot", headerEn: "trackBatchOrLot", headerAr: "تتبع التشغيلة", aliases: ["trackbatchorlot", "tracklot", "تتبع التشغيلة"] },
   { key: "trackExpiry", headerEn: "trackExpiry", headerAr: "تتبع الصلاحية", aliases: ["trackexpiry", "تتبع الصلاحية"] },
-  { key: "expiryDate", headerEn: "expiryDate", headerAr: "تاريخ الانتهاء YYYY-MM-DD", aliases: ["expirydate", "تاريخ الانتهاء"] },
+  { key: "expiryDate", headerEn: "expiryDate", headerAr: "تاريخ الانتهاء YYYY-MM-DD", aliases: ["expirydate", "exp_date", "expires_at", "expiration_date", "تاريخ الانتهاء", "تاريخ_الانتهاء", "تاريخ الصلاحية", "انتهاء الصلاحية", "الانتهاء"] },
   { key: "status", headerEn: "status", headerAr: "الحالة", aliases: ["status", "الحالة"] },
 ];
 
@@ -230,6 +238,8 @@ export interface NormalizedImportRow {
   bulkUnitPrice: number | null;
   partialUnitPrice: number | null;
   purchasePrice: number;
+  dispatchCost?: number;
+  taxRate?: number;
   minOrderQty: number;
   stepQty: number;
   minStockAlert: number;
@@ -249,6 +259,7 @@ export interface NormalizedImportRow {
   batchCodes?: string[];
   supplierBatchCode?: string | null;
   shipmentRef?: string | null;
+  countryOfOrigin?: string | null;
   imageUrl?: string | null;
   status: string;
 }
@@ -279,13 +290,38 @@ function parseBoolInput(v: unknown, defaultVal: boolean): boolean {
 }
 
 function parseNumericCell(v: unknown): number {
-  if (typeof v === "number") return v;
-  const normalized = normalizeArabicDigits(String(v ?? ""))
-    .replace(/[\s,،\u066C]/g, "")
+  if (typeof v === "number") return Number.isFinite(v) ? v : NaN;
+  if (v === undefined || v === null) return NaN;
+  let cleaned = normalizeArabicDigits(String(v))
+    .replace(/[\uFEFF\u200B-\u200F\u202A-\u202E\u2060-\u2069]/g, "")
     .replace(/\u066B/g, ".")
+    .replace(/[\u066C،]/g, ",")
+    .replace(/(?:ريال|ر\.ي|ر\.س|yer|sar|usd|eur|[\s$€£%٪])+/gi, "")
     .trim();
-  if (!normalized) return NaN;
-  return Number(normalized);
+  if (!cleaned) return NaN;
+
+  // Handle decimal vs thousands separators consistently
+  if (cleaned.includes(",") && cleaned.includes(".")) {
+    const lastComma = cleaned.lastIndexOf(",");
+    const lastDot = cleaned.lastIndexOf(".");
+    if (lastComma > lastDot) {
+      // European style: 1.234,56 -> 1234.56
+      cleaned = cleaned.replace(/\./g, "").replace(",", ".");
+    } else {
+      // Standard style: 1,234.56 -> 1234.56
+      cleaned = cleaned.replace(/,/g, "");
+    }
+  } else if (cleaned.includes(",")) {
+    if (/^-?\d{1,3}(,\d{3})+$/.test(cleaned)) {
+      cleaned = cleaned.replace(/,/g, "");
+    } else if (/^-?\d+,\d{1,4}$/.test(cleaned)) {
+      cleaned = cleaned.replace(",", ".");
+    } else {
+      cleaned = cleaned.replace(/,/g, "");
+    }
+  }
+
+  return Number(cleaned);
 }
 
 function normalizeExpiryDateValue(v: unknown, endOfMonth = true): string | null {
@@ -298,7 +334,17 @@ function normalizeExpiryDateValue(v: unknown, endOfMonth = true): string | null 
 }
 
 function normalizeHeaderToken(header: string): string {
-  return normalizeArabicDigits(header).trim().toLowerCase().replace(/[\s_-]+/g, "");
+  return normalizeArabicDigits(String(header ?? ""))
+    .replace(/[\uFEFF\u200B-\u200F\u202A-\u202E\u2060-\u2069]/g, "")
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/ة/g, "ه")
+    .replace(/ى/g, "ي")
+    .replace(/ؤ/g, "و")
+    .replace(/ئ/g, "ي")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_\-/\\:()[\]{}.,،;؛"'`]+/g, "");
 }
 
 export function buildColumnMapping(
@@ -388,8 +434,26 @@ export function generateCatalogImportTemplate(format: "xlsx" | "csv" = "xlsx"): 
   };
 }
 
+function isBinaryExcelBuffer(buf: Buffer, fileName?: string): boolean {
+  const lower = (fileName || "").trim().toLowerCase();
+  if (lower.endsWith(".csv") || lower.endsWith(".tsv") || lower.endsWith(".txt")) {
+    return false;
+  }
+  if (buf.length >= 4) {
+    // ZIP (.xlsx / .xlsm) or OLE2 (.xls)
+    const isZip = buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04;
+    const isOle2 = buf[0] === 0xd0 && buf[1] === 0xcf && buf[2] === 0x11 && buf[3] === 0xe0;
+    if (isZip || isOle2) return true;
+  }
+  if (lower.endsWith(".xlsx") || lower.endsWith(".xls") || lower.endsWith(".xlsm")) {
+    return true;
+  }
+  return false;
+}
+
 export function parseCatalogImportInput(params: {
   buffer?: Buffer;
+  fileName?: string;
   csvText?: string;
   rows?: Array<Record<string, unknown>>;
   columnMapping?: Record<string, string>;
@@ -410,12 +474,24 @@ export function parseCatalogImportInput(params: {
     };
   }
 
-  const wb = params.buffer
-    ? XLSX.read(params.buffer, { type: "buffer" })
-    : XLSX.read((params.csvText || "").replace(/^\uFEFF/, ""), { type: "string" });
+  let detectedFormat: "XLSX" | "CSV" = "XLSX";
+  let wb: XLSX.WorkBook;
+  if (params.buffer) {
+    if (isBinaryExcelBuffer(params.buffer, params.fileName)) {
+      detectedFormat = "XLSX";
+      wb = XLSX.read(params.buffer, { type: "buffer" });
+    } else {
+      detectedFormat = "CSV";
+      const decodedCsv = params.buffer.toString("utf8").replace(/^\uFEFF/, "");
+      wb = XLSX.read(decodedCsv, { type: "string" });
+    }
+  } else {
+    detectedFormat = "CSV";
+    wb = XLSX.read((params.csvText || "").replace(/^\uFEFF/, ""), { type: "string" });
+  }
   const firstSheetName = wb.SheetNames[0];
   if (!firstSheetName) {
-    return { rawRows: [], detectedMapping: {}, fileFormat: params.buffer ? "XLSX" : "CSV" };
+    return { rawRows: [], detectedMapping: {}, fileFormat: detectedFormat };
   }
   const sheet = wb.Sheets[firstSheetName];
   const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
@@ -477,7 +553,7 @@ export function parseCatalogImportInput(params: {
   return {
     rawRows,
     detectedMapping: buildColumnMapping(headers, params.columnMapping),
-    fileFormat: params.csvText ? "CSV" : "XLSX",
+    fileFormat: detectedFormat,
   };
 }
 
@@ -525,6 +601,10 @@ export async function validateCatalogImportRows(
   const validRows: NormalizedImportRow[] = [];
   const invalidRows: RowValidationError[] = [];
 
+  const mappedFields = new Set<CatalogImportField>(Object.values(params.detectedMapping || {}));
+  const hasMappedOrDirectField = (field: CatalogImportField, raw: Record<string, unknown>) =>
+    mappedFields.has(field) || Object.prototype.hasOwnProperty.call(raw, field);
+
   for (let i = 0; i < params.rawRows.length; i++) {
     const rowNumber = i + 2; // Excel row index (header = 1)
     const raw = params.rawRows[i] || {};
@@ -535,7 +615,12 @@ export async function validateCatalogImportRows(
 
     const skuRaw = normalizeArabicDigits(String(m.sku ?? "")).trim().toUpperCase();
     const sku = skuRaw || "";
-    const barcodeRaw = m.barcode ? normalizeArabicDigits(String(m.barcode)).trim() : "";
+    const barcodeRaw =
+      typeof m.barcode === "number" && Number.isFinite(m.barcode)
+        ? Math.trunc(m.barcode).toString()
+        : m.barcode
+          ? normalizeArabicDigits(String(m.barcode)).trim()
+          : "";
     const barcode = barcodeRaw ? barcodeRaw.toUpperCase() : null;
     const nameAr = String(m.nameAr ?? "").trim();
     const nameEn = String(m.nameEn ?? nameAr).trim();
@@ -582,21 +667,57 @@ export async function validateCatalogImportRows(
       messages.push("معامل التحويل إلى الوحدة الأساسية يجب أن يكون أكبر من الصفر");
     }
 
-    const allowBulk = parseBoolInput(m.allowBulk, true);
-    const allowPartial = parseBoolInput(m.allowPartial, true);
+    const hasAllowBulkCol = hasMappedOrDirectField("allowBulk", raw);
+    const hasAllowPartialCol = hasMappedOrDirectField("allowPartial", raw);
+    const hasBulkPriceCol = hasMappedOrDirectField("bulkUnitPrice", raw);
+    const hasPartialPriceCol = hasMappedOrDirectField("partialUnitPrice", raw);
+
+    let allowBulk = parseBoolInput(m.allowBulk, true);
+    let allowPartial = parseBoolInput(m.allowPartial, true);
+
+    let bulkPriceNum =
+      m.bulkUnitPrice !== "" && m.bulkUnitPrice !== undefined && m.bulkUnitPrice !== null
+        ? parseNumericCell(m.bulkUnitPrice)
+        : null;
+    let partialPriceNum =
+      m.partialUnitPrice !== "" && m.partialUnitPrice !== undefined && m.partialUnitPrice !== null
+        ? parseNumericCell(m.partialUnitPrice)
+        : null;
+    const genericSellPriceNum =
+      m.sellPrice !== "" && m.sellPrice !== undefined && m.sellPrice !== null
+        ? parseNumericCell(m.sellPrice)
+        : null;
+
+    if (
+      bulkPriceNum === null &&
+      !hasBulkPriceCol &&
+      genericSellPriceNum !== null &&
+      Number.isFinite(genericSellPriceNum) &&
+      genericSellPriceNum > 0
+    ) {
+      bulkPriceNum = genericSellPriceNum;
+    }
+    if (
+      partialPriceNum === null &&
+      !hasPartialPriceCol &&
+      genericSellPriceNum !== null &&
+      Number.isFinite(genericSellPriceNum) &&
+      genericSellPriceNum > 0
+    ) {
+      partialPriceNum = genericSellPriceNum;
+    }
+
+    if (!hasAllowPartialCol && !hasPartialPriceCol && bulkPriceNum !== null && Number.isFinite(bulkPriceNum) && bulkPriceNum > 0 && partialPriceNum === null) {
+      allowPartial = false;
+    }
+    if (!hasAllowBulkCol && !hasBulkPriceCol && partialPriceNum !== null && Number.isFinite(partialPriceNum) && partialPriceNum > 0 && bulkPriceNum === null) {
+      allowBulk = false;
+    }
+
     if (!allowBulk && !allowPartial) {
       codes.push("NO_SALE_MODE_ENABLED");
       messages.push("يجب تفعيل البيع بالجملة أو التجزئة على الأقل");
     }
-
-    const bulkPriceNum =
-      m.bulkUnitPrice !== "" && m.bulkUnitPrice !== undefined && m.bulkUnitPrice !== null
-        ? parseNumericCell(m.bulkUnitPrice)
-        : null;
-    const partialPriceNum =
-      m.partialUnitPrice !== "" && m.partialUnitPrice !== undefined && m.partialUnitPrice !== null
-        ? parseNumericCell(m.partialUnitPrice)
-        : null;
 
     if (allowBulk && (bulkPriceNum === null || !Number.isFinite(bulkPriceNum) || bulkPriceNum <= 0)) {
       codes.push("INVALID_BULK_PRICE");
@@ -612,6 +733,8 @@ export async function validateCatalogImportRows(
     const minStockAlert = m.minStockAlert !== "" && m.minStockAlert !== undefined ? parseNumericCell(m.minStockAlert) : 0;
     const openingQtyBase = m.openingQtyBase !== "" && m.openingQtyBase !== undefined ? parseNumericCell(m.openingQtyBase) : 0;
     const purchasePrice = m.purchasePrice !== "" && m.purchasePrice !== undefined ? parseNumericCell(m.purchasePrice) : 0;
+    const dispatchCost = m.dispatchCost !== "" && m.dispatchCost !== undefined ? parseNumericCell(m.dispatchCost) : 0;
+    const taxRate = m.taxRate !== "" && m.taxRate !== undefined ? parseNumericCell(m.taxRate) : 0;
     const offerDiscountPct = m.offerDiscountPct !== "" && m.offerDiscountPct !== undefined ? parseNumericCell(m.offerDiscountPct) : 0;
 
     if (!Number.isFinite(minOrderQty) || minOrderQty <= 0) {
@@ -669,6 +792,8 @@ export async function validateCatalogImportRows(
       bulkUnitPrice: bulkPriceNum !== null ? round2Decimal(bulkPriceNum) : null,
       partialUnitPrice: partialPriceNum !== null ? round2Decimal(partialPriceNum) : null,
       purchasePrice: Math.max(0, round2Decimal(Number.isFinite(purchasePrice) ? purchasePrice : 0)),
+      dispatchCost: Math.max(0, round2Decimal(Number.isFinite(dispatchCost) ? dispatchCost : 0)),
+      taxRate: Math.min(100, Math.max(0, round2Decimal(Number.isFinite(taxRate) ? taxRate : 0))),
       minOrderQty: round4Decimal(minOrderQty),
       stepQty: round4Decimal(stepQty),
       minStockAlert: Math.max(0, round4Decimal(Number.isFinite(minStockAlert) ? minStockAlert : 0)),
@@ -688,6 +813,7 @@ export async function validateCatalogImportRows(
       batchCodes,
       supplierBatchCode: m.supplierBatchCode ? String(m.supplierBatchCode).trim() || null : null,
       shipmentRef: m.shipmentRef ? String(m.shipmentRef).trim() || null : null,
+      countryOfOrigin: m.countryOfOrigin ? String(m.countryOfOrigin).trim() || null : null,
       imageUrl: typeof m.imageUrl === "string" && m.imageUrl.trim() ? m.imageUrl.trim() : null,
       status: rawStatus || "ACTIVE",
     });
@@ -781,6 +907,8 @@ export async function commitCatalogImportBatchTx(
       sectorType: "COMMERCIAL",
       itemType: "STOCKABLE",
       producerCompany: row.brand,
+      countryOfOrigin: row.countryOfOrigin ?? null,
+      origin: row.countryOfOrigin ?? null,
       productionDate: row.productionDate ?? null,
       expiryDate: row.expiryDate,
       trackBatchOrLot: row.trackBatchOrLot,
@@ -793,6 +921,8 @@ export async function commitCatalogImportBatchTx(
       baseUnitId: baseUom.id,
       defaultWarehouseId: wh?.id ?? null,
       purchasePrice: row.purchasePrice,
+      dispatchCost: row.dispatchCost ?? 0,
+      taxRate: row.taxRate ?? 0,
       wholesalePrice: wholesaleBaseEquivalent,
       retailPrice: row.partialUnitPrice ?? wholesaleBaseEquivalent,
       minOrderQty: row.minOrderQty,
@@ -933,7 +1063,7 @@ export async function commitCatalogImportBatchTx(
           if (!(lotQty > 0)) continue;
           await tx.inventoryLot.create({
             data: {
-              lotNumber: `LOT-IMP-${Date.now().toString(36).toUpperCase()}-${bIdx + 1}`,
+              lotNumber: `LOT-IMP-${Date.now().toString(36).toUpperCase()}-${row.rowNumber}-${bIdx + 1}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`,
               itemId: item.id,
               warehouseId: wh.id,
               grade: item.grade || item.nameAr,

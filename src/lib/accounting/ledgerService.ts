@@ -186,7 +186,7 @@ export interface PostSalesInvoiceItemInput {
 
 export interface PostSalesInvoiceInput {
   customerId: string;
-  projectId: string;
+  projectId?: string | null;
   subProjectId?: string | null;
   harvestCycleId?: string | null;
   invoiceType?: "INVOICE" | "CREDIT_NOTE" | "DEBIT_NOTE";
@@ -2246,8 +2246,10 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
     const customer = await tx.customer.findUnique({ where: { id: input.customerId } });
     if (!customer) throw new Error("CUSTOMER_NOT_FOUND");
 
-    const project = await tx.project.findUnique({ where: { id: input.projectId } });
-    if (!project) throw new Error("PROJECT_NOT_FOUND");
+    const rawProjId = input.projectId ? String(input.projectId).trim() : "";
+    const project = rawProjId ? await tx.project.findUnique({ where: { id: rawProjId } }) : null;
+    if (rawProjId && !project) throw new Error("PROJECT_NOT_FOUND");
+    const resolvedProjectId = project?.id ?? null;
 
     const invoiceType = input.invoiceType || "INVOICE";
     const isCreditNote = invoiceType === "CREDIT_NOTE";
@@ -2417,7 +2419,7 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
     const invoiceNumber = await nextSequenceCode(tx, "salesInvoice", "INV", invDate);
     const defaultRevenueCode = isCreditNote
       ? controlAccounts.salesReturnsAccount || "411401"
-      : mapProjectIdToSalesRevenueCode(project.id);
+      : mapProjectIdToSalesRevenueCode(project?.id);
     const revenueAccount = await resolveOrCreatePostingAccountTx(tx, {
       accountId: isCreditNote ? null : input.revenueAccountId,
       accountCode: isCreditNote ? controlAccounts.salesReturnsAccount || "411401" : input.revenueAccountCode,
@@ -2426,7 +2428,7 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
       userId: input.createdById,
     });
 
-    const costCenterId = input.costCenterId ?? project.costCenterId ?? customer.costCenterId ?? null;
+    const costCenterId = input.costCenterId ?? project?.costCenterId ?? customer.costCenterId ?? null;
     const invLines: JournalLineInput[] = [];
 
     if (!isCreditNote) {
@@ -2436,7 +2438,7 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
         currency,
         exchangeRate: rate,
         memo: `ذمة مدينة - ${customer.nameAr}`,
-        projectId: project.id,
+        projectId: resolvedProjectId,
         subProjectId: input.subProjectId ?? null,
         harvestCycleId: input.harvestCycleId ?? null,
       });
@@ -2457,7 +2459,7 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
           currency,
           exchangeRate: rate,
           memo: `ضريبة مستقطعة لدى العميل - ${invoiceNumber}`,
-          projectId: project.id,
+          projectId: resolvedProjectId,
           subProjectId: input.subProjectId ?? null,
           harvestCycleId: input.harvestCycleId ?? null,
         });
@@ -2467,8 +2469,8 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
         credit: netAmount,
         currency,
         exchangeRate: rate,
-        memo: input.notes || `إيراد مبيعات ${project.nameAr}`,
-        projectId: project.id,
+        memo: input.notes || (project ? `إيراد مبيعات ${project.nameAr}` : `إيراد مبيعات - ${customer.nameAr}`),
+        projectId: resolvedProjectId,
         subProjectId: input.subProjectId ?? null,
         harvestCycleId: input.harvestCycleId ?? null,
       });
@@ -2480,7 +2482,7 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
             currency,
             exchangeRate: rate,
             memo: `ضريبة مخرجات مبيعات - ${invoiceNumber}`,
-            projectId: project.id,
+            projectId: resolvedProjectId,
             subProjectId: input.subProjectId ?? null,
             harvestCycleId: input.harvestCycleId ?? null,
           });
@@ -2504,7 +2506,7 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
         currency,
         exchangeRate: rate,
         memo: input.notes || `مردودات / إشعار دائن مبيعات ${invoiceNumber}`,
-        projectId: project.id,
+        projectId: resolvedProjectId,
         subProjectId: input.subProjectId ?? null,
         harvestCycleId: input.harvestCycleId ?? null,
       });
@@ -2516,7 +2518,7 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
             currency,
             exchangeRate: rate,
             memo: `عكس ضريبة مخرجات - ${invoiceNumber}`,
-            projectId: project.id,
+            projectId: resolvedProjectId,
             subProjectId: input.subProjectId ?? null,
             harvestCycleId: input.harvestCycleId ?? null,
           });
@@ -2529,7 +2531,7 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
           currency,
           exchangeRate: rate,
           memo: `عكس ضريبة مستقطعة لدى العميل - ${invoiceNumber}`,
-          projectId: project.id,
+          projectId: resolvedProjectId,
           subProjectId: input.subProjectId ?? null,
           harvestCycleId: input.harvestCycleId ?? null,
         });
@@ -2540,7 +2542,7 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
         currency,
         exchangeRate: rate,
         memo: `تخفيض ذمة عميل (إشعار دائن) - ${customer.nameAr}`,
-        projectId: project.id,
+        projectId: resolvedProjectId,
         subProjectId: input.subProjectId ?? null,
         harvestCycleId: input.harvestCycleId ?? null,
       });
@@ -2551,10 +2553,10 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
       date: invDate,
       costCenterId,
       reference: invoiceNumber,
-      narrationAr: `${isCreditNote ? "إشعار دائن مبيعات" : invoiceType === "DEBIT_NOTE" ? "إشعار مدين مبيعات" : "فاتورة مبيعات"} ${invoiceNumber} للعميل ${customer.nameAr} (${project.nameAr})`,
+      narrationAr: `${isCreditNote ? "إشعار دائن مبيعات" : invoiceType === "DEBIT_NOTE" ? "إشعار مدين مبيعات" : "فاتورة مبيعات"} ${invoiceNumber} للعميل ${customer.nameAr}${project ? ` (${project.nameAr})` : ""}`,
       narrationEn: `Sales ${invoiceType} ${invoiceNumber} - ${customer.nameEn || customer.nameAr}`,
       sourceType: "SALES_INVOICE",
-      projectId: project.id,
+      projectId: resolvedProjectId,
       subProjectId: input.subProjectId ?? null,
       createdById: input.createdById,
       status: "POSTED",
@@ -2583,7 +2585,7 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
         revenueAccountCode: revenueAccount.code,
         treasuryAccountId: input.treasuryAccountId ?? null,
         customerId: customer.id,
-        projectId: project.id,
+        projectId: resolvedProjectId,
         subProjectId: input.subProjectId ?? null,
         harvestCycleId: input.harvestCycleId ?? null,
         date: invDate,
@@ -2669,7 +2671,7 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
             movementType: "SALE_OUT",
             referenceType: "INVOICE",
             referenceId: invoiceNumber,
-            projectId: project.id,
+            projectId: resolvedProjectId,
             costCenterId,
             date: invDate,
             postGl: false,
@@ -2685,7 +2687,7 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
                 ? { accountId: itemRec.cogsAccountId }
                 : { accountCode: controlAccounts.cogsInventoryAccount || controlAccounts.cogsAccount || "512201" }),
               debit: consumed.totalCost,
-              projectId: project.id,
+              projectId: resolvedProjectId,
               subProjectId: input.subProjectId ?? null,
               memo: `تكلفة مبيعات ${itemRec.nameAr} (${invoiceNumber})`,
             });
@@ -2699,7 +2701,7 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
                       : controlAccounts.inventoryAssetAccount || "113101",
                 }),
               credit: consumed.totalCost,
-              projectId: project.id,
+              projectId: resolvedProjectId,
               subProjectId: input.subProjectId ?? null,
               memo: `تخفيض مخزون ${itemRec.nameAr} (${invoiceNumber})`,
             });
@@ -2715,7 +2717,7 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
             narrationAr: `تكلفة مبيعات المخزون - ${invoiceNumber}`,
             narrationEn: `Inventory COGS - ${invoiceNumber}`,
             sourceType: "SALES_INVOICE",
-            projectId: project.id,
+            projectId: resolvedProjectId,
             subProjectId: input.subProjectId ?? null,
             createdById: input.createdById,
             status: "POSTED",
@@ -5713,7 +5715,7 @@ export async function updateWorkerWageAtomic(input: {
 
 export async function updateSaleTransactionAtomic(input: {
   id: string;
-  projectId?: string;
+  projectId?: string | null;
   subProjectId?: string | null;
   harvestName?: string;
   batch?: string;
@@ -5742,7 +5744,10 @@ export async function updateSaleTransactionAtomic(input: {
 
     await assertCommercialPostingDateOpenTx(tx, existing.saleDate);
 
-    const nextProjectId = input.projectId?.trim() || existing.projectId;
+    const nextProjectId =
+      input.projectId !== undefined
+        ? (input.projectId ? input.projectId.trim() || null : null)
+        : existing.projectId;
     const nextSubProjectId =
       input.subProjectId !== undefined
         ? input.subProjectId
@@ -5750,9 +5755,11 @@ export async function updateSaleTransactionAtomic(input: {
           : null
         : existing.subProjectId;
     const nextHarvest = input.harvestName?.trim() || existing.harvestName;
-    const nextCycle = await tx.harvestCycle.findFirst({
-      where: { projectId: nextProjectId, name: nextHarvest },
-    });
+    const nextCycle = nextProjectId
+      ? await tx.harvestCycle.findFirst({
+          where: { projectId: nextProjectId, name: nextHarvest },
+        })
+      : null;
 
     const nextCustomerName = input.customer?.trim() || existing.customerName;
     const nextPhone = input.phone?.trim() || existing.customerPhone;
@@ -5780,7 +5787,7 @@ export async function updateSaleTransactionAtomic(input: {
     const nextRevenueCode = input.revenueAccountCode?.trim() || existing.revenueAccountCode;
     const nextTreasuryId = input.treasuryAccountId?.trim() || existing.treasuryAccountId || "t1";
 
-    if (nextBundles > 0) {
+    if (nextBundles > 0 && nextProjectId) {
       const { validateHarvestStockForSaleTx } = await import("@/lib/harvestStockGuard");
       await validateHarvestStockForSaleTx(tx, {
         projectId: nextProjectId,

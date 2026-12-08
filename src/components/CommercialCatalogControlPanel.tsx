@@ -1,14 +1,16 @@
 "use client";
 
-import React, { useId, useCallback, useEffect, useState } from "react";
+import React, { useId, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Boxes,
   Check,
   Download,
+  EyeOff,
   FileSpreadsheet,
   Layers,
   Plus,
   RefreshCw,
+  Send,
   SlidersHorizontal,
   Sparkles,
   Tag,
@@ -18,6 +20,12 @@ import { fmtNum } from "@/lib/formulas";
 import { formatIsoToDmyTime, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
+import {
+  BulkRowCheckbox,
+  BulkTableHeaderCheckbox,
+  StickyBulkActionBar,
+  useBulkSelection,
+} from "@/components/BulkSelectionActionBar";
 
 interface ControlUnitTier {
   id: string;
@@ -145,6 +153,9 @@ export function CommercialCatalogControlPanel({
   const [loading, setLoading] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
   const [selectedPreset, setSelectedPreset] = useState("FOOD_GROCERY");
+  const [bulkCtrlBusy, setBulkCtrlBusy] = useState(false);
+
+  const ctrlBulk = useBulkSelection(useMemo(() => items.map((i) => i.id), [items]));
 
   // Inline Per-Cell Edit state
   const [editingCell, setEditingCell] = useState<{
@@ -477,6 +488,66 @@ export function CommercialCatalogControlPanel({
     await Promise.all([openItemDrawer(drawerItem.id, "offers"), loadControl(false)]);
   };
 
+  const handleBulkControlAction = async (
+    bulkOp: "PUBLISH_PORTAL" | "UNPUBLISH_PORTAL" | "SET_STATUS",
+    status?: "ACTIVE" | "PAUSED"
+  ) => {
+    if (ctrlBulk.selectedIds.length === 0) return;
+    setBulkCtrlBusy(true);
+    try {
+      const res = await fetch("/api/ops/inventory/control", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "BULK_CONTROL_ACTION",
+          bulkOp,
+          status,
+          itemIds: ctrlBulk.selectedIds,
+        }),
+      });
+      const data = (await res.json()) as { message?: string; error?: string };
+      onToast?.(res.ok ? data.message || "✅ تم التنفيذ الجماعي بنجاح" : data.error || "تعذر التنفيذ");
+      if (res.ok) {
+        ctrlBulk.clearSelection();
+        await Promise.all([loadControl(false), onRefreshParent?.()]);
+      }
+    } finally {
+      setBulkCtrlBusy(false);
+    }
+  };
+
+  const handleBulkExportControlCsv = () => {
+    const selectedRows = items.filter((i) => ctrlBulk.selectedSet.has(i.id));
+    if (selectedRows.length === 0) return;
+    const headers = ["SKU", "اسم الصنف", "الفعلي", "المحجوز", "المتاح", "سعر الجملة", "سعر التجزئة", "الحالة"];
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const lines = [
+      headers.map(esc).join(","),
+      ...selectedRows.map((i) =>
+        [
+          i.sku,
+          i.nameAr,
+          i.onHandBaseQty,
+          i.reservedBaseQty,
+          i.availableBaseQty,
+          i.wholesalePrice,
+          i.retailPrice,
+          i.status || "ACTIVE",
+        ]
+          .map(esc)
+          .join(",")
+      ),
+    ];
+    const blob = new Blob([`\uFEFF${lines.join("\n")}`], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `catalog-selected-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onToast?.(`✅ تم تصدير ${selectedRows.length} صنفاً إلى CSV`);
+  };
+
   return (
     <section dir="rtl" className="space-y-4 pb-16">
       {/* Control Toolbar */}
@@ -755,6 +826,15 @@ export function CommercialCatalogControlPanel({
         <table className="w-full text-right border-collapse text-xs">
           <thead>
             <tr className="border-b bg-slate-100 dark:bg-slate-800">
+              <th className="p-2 w-8">
+                <BulkTableHeaderCheckbox
+                  visibleCount={ctrlBulk.visibleCount}
+                  allVisibleSelected={ctrlBulk.allVisibleSelected}
+                  someVisibleSelected={ctrlBulk.someVisibleSelected}
+                  onToggleAllVisible={ctrlBulk.toggleAllVisible}
+                  testId="catalog-control-select-all"
+                />
+              </th>
               <th className="p-2">الصنف / SKU</th>
               <th className="p-2">الأرصدة (الفعلي / المحجوز / المتاح)</th>
               <th className="p-2">سعر الجملة</th>
@@ -814,7 +894,20 @@ export function CommercialCatalogControlPanel({
               };
 
               return (
-                <tr key={item.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30">
+                <tr
+                  key={item.id}
+                  className={`hover:bg-slate-50/60 dark:hover:bg-slate-800/30 ${ctrlBulk.isSelected(item.id) ? "bg-emerald-50/50 dark:bg-emerald-950/20" : ""
+                    }`}
+                >
+                  <td className="p-2">
+                    <BulkRowCheckbox
+                      rowId={item.id}
+                      label={item.nameAr}
+                      checked={ctrlBulk.isSelected(item.id)}
+                      onToggle={ctrlBulk.toggleOne}
+                      uidPrefix={`${formUid}-ctrl`}
+                    />
+                  </td>
                   <td className="p-2">
                     <button
                       type="button"
@@ -910,7 +1003,7 @@ export function CommercialCatalogControlPanel({
             })}
             {items.length === 0 && (
               <tr>
-                <td colSpan={9} className="p-6 text-center text-slate-400">
+                <td colSpan={10} className="p-6 text-center text-slate-400">
                   لا توجد أصناف مطابقة بعد — استخدم استيراد Excel أو زر &quot;+ صنف تجاري شامل&quot;.
                 </td>
               </tr>
@@ -918,6 +1011,49 @@ export function CommercialCatalogControlPanel({
           </tbody>
         </table>
       </div>
+
+      <StickyBulkActionBar
+        selectedCount={ctrlBulk.selectedCount}
+        onClearSelection={ctrlBulk.clearSelection}
+        busy={bulkCtrlBusy}
+        itemLabelPlural="صنف"
+        testId="catalog-control-sticky-bulk-bar"
+        actions={[
+          {
+            id: "ctrl-pub",
+            label: "نشر المحدد للعملاء",
+            tone: "primary",
+            icon: <Send className="w-3.5 h-3.5" />,
+            onClick: () => handleBulkControlAction("PUBLISH_PORTAL"),
+          },
+          {
+            id: "ctrl-unpub",
+            label: "إيقاف النشر للمحدد",
+            tone: "warning",
+            icon: <EyeOff className="w-3.5 h-3.5" />,
+            onClick: () => handleBulkControlAction("UNPUBLISH_PORTAL"),
+          },
+          {
+            id: "ctrl-active",
+            label: "تفعيل المحدد",
+            tone: "secondary",
+            onClick: () => handleBulkControlAction("SET_STATUS", "ACTIVE"),
+          },
+          {
+            id: "ctrl-pause",
+            label: "إيقاف مؤقت للمحدد",
+            tone: "warning",
+            onClick: () => handleBulkControlAction("SET_STATUS", "PAUSED"),
+          },
+          {
+            id: "ctrl-csv",
+            label: "تصدير المحدد (CSV)",
+            tone: "secondary",
+            icon: <Download className="w-3.5 h-3.5" />,
+            onClick: handleBulkExportControlCsv,
+          },
+        ]}
+      />
 
       {/* Per-Item Rich Control Drawer */}
       <SlideOverDrawer

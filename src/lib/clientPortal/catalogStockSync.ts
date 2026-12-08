@@ -96,7 +96,7 @@ export async function syncPublishedCatalogStockTx(tx: TxOrClient = prisma): Prom
     })),
     salesRows.map((s) => ({
       id: s.id,
-      projectId: s.projectId,
+      projectId: s.projectId ?? "",
       subProjectId: s.subProjectId ?? null,
       harvest: s.harvestName,
       grade: s.productGrade,
@@ -270,7 +270,7 @@ export async function publishHarvestBatchesToCatalogBoard(params: {
     })),
     salesRows.map((s) => ({
       id: s.id,
-      projectId: s.projectId,
+      projectId: s.projectId ?? "",
       subProjectId: s.subProjectId ?? null,
       harvest: s.harvestName,
       grade: s.productGrade,

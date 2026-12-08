@@ -18,7 +18,7 @@ export function canOverrideNegativeStock(role: string | null | undefined): boole
 function mapBatches(
   rows: Array<{
     id: string;
-    projectId: string;
+    projectId: string | null;
     subProjectId: string | null;
     harvestName: string;
     productGrade: string;
@@ -29,7 +29,7 @@ function mapBatches(
 ): UasInventoryBatch[] {
   return rows.map((b) => ({
     id: b.id,
-    projectId: b.projectId,
+    projectId: b.projectId ?? "",
     subProjectId: b.subProjectId ?? null,
     harvest: b.harvestName,
     grade: b.productGrade,
@@ -42,7 +42,7 @@ function mapBatches(
 function mapSales(
   rows: Array<{
     id: string;
-    projectId: string;
+    projectId: string | null;
     subProjectId: string | null;
     harvestName: string;
     saleBatchLabel: string;
@@ -61,7 +61,7 @@ function mapSales(
 ): UasSaleTransaction[] {
   return rows.map((s) => ({
     id: s.id,
-    projectId: s.projectId,
+    projectId: s.projectId ?? "",
     subProjectId: s.subProjectId ?? null,
     harvest: s.harvestName,
     batch: s.saleBatchLabel,

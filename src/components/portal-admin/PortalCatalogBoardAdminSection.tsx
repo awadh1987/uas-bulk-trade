@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useId, useCallback, useEffect, useState } from "react";
+import React, { useId, useCallback, useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
   Download,
@@ -9,11 +9,18 @@ import {
   Layers,
   Plus,
   RefreshCw,
+  Search,
   Send,
   Sparkles,
   Trash2,
 } from "lucide-react";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
+import {
+  BulkRowCheckbox,
+  BulkSelectMasterBar,
+  StickyBulkActionBar,
+  useBulkSelection,
+} from "@/components/BulkSelectionActionBar";
 import { UasDateInput } from "@/components/UasDateInput";
 import {
   CATALOG_AVAILABILITY_LABELS,
@@ -56,6 +63,8 @@ export function PortalCatalogBoardAdminSection({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
+  const [boardSearch, setBoardSearch] = useState("");
+  const [publishFilter, setPublishFilter] = useState<"ALL" | "PUBLISHED" | "DRAFT">("ALL");
 
   // Batch freshness bar
   const [batchFreshness, setBatchFreshness] = useState("قائمة أسعار اليوم");
@@ -292,6 +301,57 @@ export function PortalCatalogBoardAdminSection({
     }
   }
 
+  async function handleBulkAvailability(
+    ids: string[],
+    nextAvailability: CatalogAvailabilityStatus
+  ) {
+    if (ids.length === 0) return;
+    setSaving(true);
+    try {
+      const res = await fetch("/api/portal-admin/catalog", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "BULK_SET_AVAILABILITY",
+          ids,
+          availabilityStatus: nextAvailability,
+        }),
+      });
+      const data = (await res.json()) as { message?: string; error?: string };
+      onToast(res.ok ? data.message || "✅ تم تحديث حالة التوفر" : data.error || "تعذر التحديث");
+      if (res.ok) {
+        clearCatalogSelection();
+        await loadBoard(false);
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleBulkDelete(ids: string[]) {
+    if (ids.length === 0) return;
+    if (!window.confirm(`هل تريد حذف ${ids.length} صنفاً محدداً من لوحة أسعار العملاء؟`)) return;
+    setSaving(true);
+    try {
+      const res = await fetch("/api/portal-admin/catalog", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "BULK_DELETE",
+          ids,
+        }),
+      });
+      const data = (await res.json()) as { message?: string; error?: string };
+      onToast(res.ok ? data.message || "✅ تم الحذف بنجاح" : data.error || "تعذر الحذف");
+      if (res.ok) {
+        clearCatalogSelection();
+        await loadBoard(false);
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function handleQuickAvailabilityChange(
     it: StaffCatalogBoardItemView,
     nextStatus: CatalogAvailabilityStatus
@@ -340,6 +400,29 @@ export function PortalCatalogBoardAdminSection({
   const { visible: visibleItems, hiddenCount } = filterOutSyntheticTestRecords(items, hideTestRecords);
   const draftCount = visibleItems.filter((x) => !x.isPublished).length;
   const publishedCount = visibleItems.filter((x) => x.isPublished).length;
+  const filteredCatalogItems = useMemo(() => {
+    const q = boardSearch.trim().toLowerCase();
+    return visibleItems.filter((it) => {
+      if (publishFilter === "PUBLISHED" && !it.isPublished) return false;
+      if (publishFilter === "DRAFT" && it.isPublished) return false;
+      if (q) {
+        const hay = `${it.titleAr} ${it.sku || ""} ${it.gradeLabel || ""} ${it.categoryLabel || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [visibleItems, publishFilter, boardSearch]);
+
+  const {
+    selectedIds: selectedCatalogIds,
+    selectedCount: selectedCatalogCount,
+    allVisibleSelected: allCatalogSelected,
+    someVisibleSelected: someCatalogSelected,
+    isSelected: isCatalogSelected,
+    toggleOne: toggleCatalogOne,
+    toggleAllVisible: toggleAllCatalogVisible,
+    clearSelection: clearCatalogSelection,
+  } = useBulkSelection(useMemo(() => filteredCatalogItems.map((x) => x.id), [filteredCatalogItems]));
 
   return (
     <div className="space-y-4" data-testid="staff-portal-catalog-admin">
@@ -787,21 +870,84 @@ export function PortalCatalogBoardAdminSection({
         </div>
       </form>
 
-      {/* Prepared & Published Board List */}
-      <div className="space-y-2">
-        {visibleItems.length === 0 ? (
+      {/* Prepared & Published Board List + Bulk Selection */}
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              id={`${formUid}-board-search`}
+              name="board_search"
+              aria-label="بحث في أصناف بوابة العملاء"
+              type="text"
+              value={boardSearch}
+              onChange={(e) => setBoardSearch(e.target.value)}
+              placeholder="بحث بالاسم أو SKU أو الفئة في لوحة البوابة..."
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pr-8 pl-3 py-1.5 text-xs"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            {[
+              { id: "ALL" as const, label: `الكل (${visibleItems.length})` },
+              { id: "PUBLISHED" as const, label: `منشور (${publishedCount})` },
+              { id: "DRAFT" as const, label: `مسودات (${draftCount})` },
+            ].map((pill) => (
+              <button
+                key={pill.id}
+                type="button"
+                onClick={() => setPublishFilter(pill.id)}
+                className={`px-2.5 py-1 rounded-xl font-bold transition ${
+                  publishFilter === pill.id
+                    ? "accent-bg shadow-sm"
+                    : "border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
+              >
+                {pill.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <BulkSelectMasterBar
+          visibleCount={filteredCatalogItems.length}
+          selectedCount={selectedCatalogCount}
+          allVisibleSelected={allCatalogSelected}
+          someVisibleSelected={someCatalogSelected}
+          onToggleAllVisible={toggleAllCatalogVisible}
+          onClearSelection={clearCatalogSelection}
+          itemLabelPlural="صنف"
+          testIdPrefix="catalog-board"
+        />
+
+        {filteredCatalogItems.length === 0 ? (
           <div className="p-6 rounded-2xl bg-slate-50 dark:bg-slate-800/40 text-center text-slate-500">
             لا توجد أصناف معدة في لوحة بوابة العملاء حالياً. استخدم النموذج أعلاه أو استورد مسودات من المخزون.
           </div>
         ) : (
-          visibleItems.map((it) => {
+          filteredCatalogItems.map((it) => {
             const isTestRow = isSyntheticTestRecord(it);
+            const checked = isCatalogSelected(it.id);
             return (
               <div
                 key={it.id}
-                className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3"
+                className={`p-3.5 rounded-2xl border bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3 transition ${
+                  checked
+                    ? "border-emerald-500 ring-1 ring-emerald-500/30 bg-emerald-50/30 dark:bg-emerald-950/20"
+                    : "border-slate-200 dark:border-slate-700"
+                }`}
               >
-                <div className="space-y-1">
+                <div className="flex items-start gap-2.5">
+                  <div className="pt-1">
+                    <BulkRowCheckbox
+                      rowId={it.id}
+                      label={it.titleAr}
+                      checked={checked}
+                      onToggle={toggleCatalogOne}
+                      uidPrefix={formUid}
+                      testId={`catalog-row-check-${it.id}`}
+                    />
+                  </div>
+                  <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-black text-sm">{it.titleAr}</span>
                     {it.sectorType === "COMMERCIAL" && (
@@ -857,6 +1003,7 @@ export function PortalCatalogBoardAdminSection({
                     )}
                     {it.pickupLocation && <span>• استلام من: {it.pickupLocation}</span>}
                     {it.validityNote && <span>• ({it.validityNote})</span>}
+                  </div>
                   </div>
                 </div>
 
@@ -931,6 +1078,63 @@ export function PortalCatalogBoardAdminSection({
             );
           })
         )}
+
+        <StickyBulkActionBar
+          selectedCount={selectedCatalogCount}
+          onClearSelection={clearCatalogSelection}
+          busy={saving}
+          itemLabelPlural="صنف"
+          testId="catalog-sticky-bulk-bar"
+          actions={[
+            {
+              id: "bulk-publish",
+              label: `نشر المحدد للعملاء (${selectedCatalogCount})`,
+              tone: "primary",
+              icon: <Send className="w-3.5 h-3.5" />,
+              testId: "catalog-bulk-publish-btn",
+              onClick: async () => {
+                await handleBatchAction("PUBLISH", selectedCatalogIds);
+                clearCatalogSelection();
+              },
+            },
+            {
+              id: "bulk-unpublish",
+              label: `إيقاف النشر للمحدد (${selectedCatalogCount})`,
+              tone: "warning",
+              icon: <EyeOff className="w-3.5 h-3.5" />,
+              testId: "catalog-bulk-unpublish-btn",
+              onClick: async () => {
+                await handleBatchAction("UNPUBLISH", selectedCatalogIds);
+                clearCatalogSelection();
+              },
+            },
+            {
+              id: "bulk-avail-ok",
+              label: "متوفر",
+              tone: "secondary",
+              onClick: () => handleBulkAvailability(selectedCatalogIds, "AVAILABLE"),
+            },
+            {
+              id: "bulk-avail-lim",
+              label: "كمية محدودة",
+              tone: "secondary",
+              onClick: () => handleBulkAvailability(selectedCatalogIds, "LIMITED"),
+            },
+            {
+              id: "bulk-avail-no",
+              label: "غير متوفر",
+              tone: "secondary",
+              onClick: () => handleBulkAvailability(selectedCatalogIds, "UNAVAILABLE"),
+            },
+            {
+              id: "bulk-delete",
+              label: "حذف المحدد",
+              tone: "danger",
+              icon: <Trash2 className="w-3.5 h-3.5" />,
+              onClick: () => handleBulkDelete(selectedCatalogIds),
+            },
+          ]}
+        />
       </div>
     </div>
   );

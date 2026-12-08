@@ -658,3 +658,61 @@ export async function deleteStaffCatalogBoardItem(params: {
     });
   });
 }
+
+export async function setCatalogBoardAvailabilityState(params: {
+  ids: string[];
+  availabilityStatus: "AVAILABLE" | "LIMITED" | "UNAVAILABLE";
+  tenantSlug?: string;
+  actor: { userId?: string | null; userDisplay: string; userRole: string };
+}): Promise<{ count: number }> {
+  const cleanIds = params.ids.map((x) => x.trim()).filter(Boolean);
+  if (cleanIds.length === 0) return { count: 0 };
+
+  const res = await prisma.$transaction(async (tx) => {
+    const updated = await tx.portalCatalogBoardItem.updateMany({
+      where: { id: { in: cleanIds } },
+      data: { availabilityStatus: params.availabilityStatus },
+    });
+
+    await appendAuditLogTx(tx, {
+      userId: params.actor.userId,
+      userDisplay: params.actor.userDisplay,
+      userRole: params.actor.userRole,
+      actionType: "PORTAL_CATALOG_BATCH_AVAILABILITY",
+      entityReference: cleanIds.join(","),
+      details: `[tenant:${params.tenantSlug || "default"}] تحديث حالة التوفر إلى (${params.availabilityStatus}) لعدد ${updated.count} صنفاً`,
+    });
+
+    return updated;
+  });
+
+  return { count: res.count };
+}
+
+export async function bulkDeleteCatalogBoardItems(params: {
+  ids: string[];
+  tenantSlug?: string;
+  actor: { userId?: string | null; userDisplay: string; userRole: string };
+}): Promise<{ count: number }> {
+  const cleanIds = params.ids.map((x) => x.trim()).filter(Boolean);
+  if (cleanIds.length === 0) return { count: 0 };
+
+  const res = await prisma.$transaction(async (tx) => {
+    const deleted = await tx.portalCatalogBoardItem.deleteMany({
+      where: { id: { in: cleanIds } },
+    });
+
+    await appendAuditLogTx(tx, {
+      userId: params.actor.userId,
+      userDisplay: params.actor.userDisplay,
+      userRole: params.actor.userRole,
+      actionType: "PORTAL_CATALOG_BATCH_DELETE",
+      entityReference: cleanIds.join(","),
+      details: `[tenant:${params.tenantSlug || "default"}] حذف جماعي لعدد ${deleted.count} بطاقة صنف من لوحة البوابة`,
+    });
+
+    return deleted;
+  });
+
+  return { count: res.count };
+}

@@ -693,8 +693,8 @@ model SalesInvoice {
   unappliedAmount   Decimal       @default(0)
   customerId        String
   customer          Customer      @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  projectId         String
-  project           Project       @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  projectId         String?
+  project           Project?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
   subProjectId      String?
   subProject        SubProject?   @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
   harvestCycleId    String?
@@ -976,8 +976,8 @@ model SaleTransaction {
   treasuryAccountId  String?
   treasuryAccount    TreasuryAccount? @relation(fields: [treasuryAccountId], references: [id], onDelete: SetNull)
 
-  projectId        String
-  project          Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  projectId        String?
+  project          Project?             @relation(fields: [projectId], references: [id], onDelete: SetNull)
   subProjectId     String?
   subProject       SubProject?          @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
   harvestCycleId   String?

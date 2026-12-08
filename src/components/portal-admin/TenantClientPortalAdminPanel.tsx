@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useCallback, useEffect, useState } from "react";
+import { useId, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Archive,
   Check,
@@ -44,6 +44,12 @@ import {
   formatRefreshTimestamp,
 } from "@/lib/uiFormatters";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
+import {
+  BulkRowCheckbox,
+  BulkSelectMasterBar,
+  StickyBulkActionBar,
+  useBulkSelection,
+} from "@/components/BulkSelectionActionBar";
 import { PhoneContactInput } from "@/components/PhoneContactInput";
 import { SvgAvatar } from "@/components/SvgAvatar";
 import { PortalCatalogBoardAdminSection } from "@/components/portal-admin/PortalCatalogBoardAdminSection";
@@ -106,6 +112,7 @@ interface StaffRequestItem {
   linkedSaleId?: string | null;
   linkedSalesRecordId?: string | null;
   linkedDraftId?: string | null;
+  projectId?: string | null;
   creditPaidPlanned?: number;
   debitPlanned?: number;
   approvedByName?: string | null;
@@ -247,7 +254,7 @@ export function TenantClientPortalAdminPanel({
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
   const [hideTestRecords, setHideTestRecords] = useState(true);
   const [showHiddenStaffRequests, setShowHiddenStaffRequests] = useState(false);
-  const [selectedStaffReqIds, setSelectedStaffReqIds] = useState<Record<string, boolean>>({});
+  const [bulkReqBusy, setBulkReqBusy] = useState(false);
   const [reqViewMode, setReqViewMode] = useState<"directories" | "flat">("directories");
   const [selectedClientDir, setSelectedClientDir] = useState<string>("ALL");
   const [selectedMonthDir, setSelectedMonthDir] = useState<string>("ALL");
@@ -559,7 +566,7 @@ export function TenantClientPortalAdminPanel({
       body: JSON.stringify({
         requestId: reqItem.id,
         action,
-        projectId: reqProjectChoice[reqItem.id] || projects[0]?.id,
+        projectId: (reqProjectChoice[reqItem.id] ?? (reqItem.projectId || projects[0]?.id || "")) || undefined,
         treasuryId: reqTreasuryChoice[reqItem.id] || treasuries[0]?.id,
         immediatePaidAmount:
           reqPaidNow[reqItem.id] !== undefined
@@ -685,28 +692,57 @@ export function TenantClientPortalAdminPanel({
   }
 
   async function handleStaffBulkHide(useSelectedOnly: boolean) {
-    const requestIds = useSelectedOnly
-      ? Object.entries(selectedStaffReqIds)
-        .filter(([, checked]) => checked)
-        .map(([id]) => id)
-      : undefined;
-    const res = await fetch("/api/portal-admin/requests", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "BULK_HIDE",
-        ...(requestIds && requestIds.length > 0 ? { requestIds } : {}),
-        includeArchived: true,
-      }),
-    });
-    const data = (await res.json()) as { message?: string; error?: string };
-    if (!res.ok) {
-      onToast(data.error || "تعذر تنفيذ الإخفاء الجماعي");
-      return;
+    const requestIds = useSelectedOnly ? selectedReqIds : undefined;
+    setBulkReqBusy(true);
+    try {
+      const res = await fetch("/api/portal-admin/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "BULK_HIDE",
+          ...(requestIds && requestIds.length > 0 ? { requestIds } : {}),
+          includeArchived: true,
+        }),
+      });
+      const data = (await res.json()) as { message?: string; error?: string };
+      if (!res.ok) {
+        onToast(data.error || "تعذر تنفيذ الإخفاء الجماعي");
+        return;
+      }
+      clearReqSelection();
+      onToast(data.message || "✅ تم الإخفاء الجماعي بنجاح");
+      await loadAll(false);
+    } finally {
+      setBulkReqBusy(false);
     }
-    setSelectedStaffReqIds({});
-    onToast(data.message || "✅ تم الإخفاء الجماعي بنجاح");
-    await loadAll(false);
+  }
+
+  async function handleStaffBulkWorkflow(
+    workflowAction: "CONFIRM" | "MARK_READY" | "HANDOVER" | "ARCHIVE"
+  ) {
+    if (selectedReqIds.length === 0) return;
+    setBulkReqBusy(true);
+    try {
+      const res = await fetch("/api/portal-admin/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "BULK_WORKFLOW",
+          workflowAction,
+          requestIds: selectedReqIds,
+          projectId: projects[0]?.id || undefined,
+          treasuryId: treasuries[0]?.id || undefined,
+        }),
+      });
+      const data = (await res.json()) as { message?: string; error?: string };
+      onToast(res.ok ? data.message || "✅ تم تنفيذ الإجراء الجماعي" : data.error || "تعذر تنفيذ الإجراء الجماعي");
+      if (res.ok) {
+        clearReqSelection();
+        await Promise.all([loadAll(false), onRefreshState?.()]);
+      }
+    } finally {
+      setBulkReqBusy(false);
+    }
   }
 
   const { visible: visibleRequests, hiddenCount: hiddenRequestsCount } =
@@ -715,6 +751,51 @@ export function TenantClientPortalAdminPanel({
     filterOutSyntheticTestRecords(clients, hideTestRecords);
   const { visible: visibleWaDrafts, hiddenCount: hiddenWaCount } =
     filterOutSyntheticTestRecords(waDrafts, hideTestRecords);
+
+  const sectorScopedRequests = useMemo(
+    () =>
+      sectorFilter === "ALL"
+        ? visibleRequests
+        : visibleRequests.filter(
+            (r) => (r.sectorType || "COMMERCIAL").toUpperCase() === sectorFilter
+          ),
+    [visibleRequests, sectorFilter]
+  );
+
+  const groupedRequestsData = useMemo(
+    () => groupRequestsByClientAndMonth(sectorScopedRequests),
+    [sectorScopedRequests]
+  );
+
+  const filteredDirectories = useMemo(
+    () =>
+      groupedRequestsData.directories
+        .filter((d) => selectedClientDir === "ALL" || d.clientKey === selectedClientDir)
+        .map((d) => ({
+          ...d,
+          months: d.months.filter(
+            (m) => selectedMonthDir === "ALL" || m.monthKey === selectedMonthDir
+          ),
+        }))
+        .filter((d) => d.months.length > 0),
+    [groupedRequestsData, selectedClientDir, selectedMonthDir]
+  );
+
+  const filteredFlatRequests = useMemo(
+    () => filteredDirectories.flatMap((d) => d.months.flatMap((m) => m.requests)),
+    [filteredDirectories]
+  );
+
+  const {
+    selectedIds: selectedReqIds,
+    selectedCount: selectedReqCount,
+    allVisibleSelected: allReqSelected,
+    someVisibleSelected: someReqSelected,
+    isSelected: isReqSelected,
+    toggleOne: toggleReqOne,
+    toggleAllVisible: toggleAllReqVisible,
+    clearSelection: clearReqSelection,
+  } = useBulkSelection(useMemo(() => filteredFlatRequests.map((r) => r.id), [filteredFlatRequests]));
 
   const pendingClientsCount = visibleClients.filter((c) => c.status === "PENDING_APPROVAL").length;
   const openRequestsCount = visibleRequests.filter((r) =>
@@ -788,7 +869,7 @@ export function TenantClientPortalAdminPanel({
                 <EyeOff className="w-3.5 h-3.5" />
                 <span>إخفاء جماعي للمكتمل/الملغى</span>
               </button>
-              {Object.values(selectedStaffReqIds).some(Boolean) && (
+              {selectedReqCount > 0 && (
                 <button
                   type="button"
                   data-testid="staff-bulk-hide-selected-btn"
@@ -796,7 +877,7 @@ export function TenantClientPortalAdminPanel({
                   className="px-2.5 py-1.5 rounded-xl bg-slate-800 text-white text-[11px] font-bold inline-flex items-center gap-1"
                 >
                   <EyeOff className="w-3.5 h-3.5" />
-                  <span>إخفاء المحدد ({Object.values(selectedStaffReqIds).filter(Boolean).length})</span>
+                  <span>إخفاء المحدد ({selectedReqCount})</span>
                 </button>
               )}
               <button
@@ -886,25 +967,7 @@ export function TenantClientPortalAdminPanel({
 
       {/* SECTION 1: INCOMING REQUESTS, CLIENT MONTHLY DIRECTORIES, AMENDMENTS, RETURN LOOP & HANDOVER */}
       {activeSection === "requests" && (() => {
-        const sectorScopedRequests =
-          sectorFilter === "ALL"
-            ? visibleRequests
-            : visibleRequests.filter(
-              (r) => (r.sectorType || "COMMERCIAL").toUpperCase() === sectorFilter
-            );
-        const grouped = groupRequestsByClientAndMonth(sectorScopedRequests);
-        const filteredDirectories = grouped.directories
-          .filter((d) => selectedClientDir === "ALL" || d.clientKey === selectedClientDir)
-          .map((d) => ({
-            ...d,
-            months: d.months.filter(
-              (m) => selectedMonthDir === "ALL" || m.monthKey === selectedMonthDir
-            ),
-          }))
-          .filter((d) => d.months.length > 0);
-        const filteredFlatRequests = filteredDirectories.flatMap((d) =>
-          d.months.flatMap((m) => m.requests)
-        );
+        const grouped = groupedRequestsData;
 
         const renderStaffRequestCard = (r: StaffRequestItem) => {
           const combinedLines = [...r.lines, ...(addedLinesByReq[r.id] || [])].filter(
@@ -961,20 +1024,14 @@ export function TenantClientPortalAdminPanel({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  {canStaffArchiveHide && (
-                    <input id={`${formUid}-req-${r.id}-f11`} name={`checkbox_field_11_${r.id}`}
-                      type="checkbox"
-                      aria-label={`تحديد الطلب ${r.requestNumber}`}
-                      checked={Boolean(selectedStaffReqIds[r.id])}
-                      onChange={(e) =>
-                        setSelectedStaffReqIds((prev) => ({
-                          ...prev,
-                          [r.id]: e.target.checked,
-                        }))
-                      }
-                      className="rounded border-slate-300"
-                    />
-                  )}
+                  <BulkRowCheckbox
+                    rowId={r.id}
+                    label={`الطلب ${r.requestNumber}`}
+                    checked={isReqSelected(r.id)}
+                    onToggle={toggleReqOne}
+                    uidPrefix={`${formUid}-req`}
+                    testId={`staff-req-check-${r.id}`}
+                  />
                   <span className="font-mono font-black px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
                     <bdi dir="ltr">{r.requestNumber}</bdi>
                   </span>
@@ -1414,12 +1471,13 @@ export function TenantClientPortalAdminPanel({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <select id={`${formUid}-req-${r.id}-f19`} name={`select_field_19_${r.id}`} aria-label="اختيار قيمة"
-                        value={reqProjectChoice[r.id] || projects[0]?.id || ""}
+                        value={reqProjectChoice[r.id] ?? (r.projectId || projects[0]?.id || "")}
                         onChange={(e) =>
                           setReqProjectChoice((prev) => ({ ...prev, [r.id]: e.target.value }))
                         }
                         className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 font-bold"
                       >
+                        <option value="">بدون مشروع (عام)</option>
                         {projects.map((p) => (
                           <option key={p.id} value={p.id}>
                             {p.nameAr}
@@ -1608,6 +1666,17 @@ export function TenantClientPortalAdminPanel({
               </div>
             </div>
 
+            <BulkSelectMasterBar
+              visibleCount={filteredFlatRequests.length}
+              selectedCount={selectedReqCount}
+              allVisibleSelected={allReqSelected}
+              someVisibleSelected={someReqSelected}
+              onToggleAllVisible={toggleAllReqVisible}
+              onClearSelection={clearReqSelection}
+              itemLabelPlural="طلب"
+              testIdPrefix="staff-requests"
+            />
+
             {filteredFlatRequests.length === 0 ? (
               <div className="p-6 rounded-2xl bg-slate-50 dark:bg-slate-800/40 text-center text-slate-500 space-y-2">
                 <div>لا توجد طلبات واردة من بوابة العملاء حالياً ضمن الفلتر النشط.</div>
@@ -1707,6 +1776,50 @@ export function TenantClientPortalAdminPanel({
                 })}
               </div>
             )}
+
+            <StickyBulkActionBar
+              selectedCount={selectedReqCount}
+              onClearSelection={clearReqSelection}
+              busy={bulkReqBusy}
+              itemLabelPlural="طلب"
+              testId="staff-requests-sticky-bulk-bar"
+              actions={[
+                {
+                  id: "bulk-confirm",
+                  label: "اعتماد المحدد",
+                  tone: "secondary",
+                  icon: <ClipboardCheck className="w-3.5 h-3.5" />,
+                  onClick: () => handleStaffBulkWorkflow("CONFIRM"),
+                },
+                {
+                  id: "bulk-ready",
+                  label: "جاهز للاستلام للمحدد",
+                  tone: "secondary",
+                  onClick: () => handleStaffBulkWorkflow("MARK_READY"),
+                },
+                {
+                  id: "bulk-handover",
+                  label: "إتمام التسليم والفوترة للمحدد",
+                  tone: "primary",
+                  icon: <CheckCircle2 className="w-3.5 h-3.5" />,
+                  onClick: () => handleStaffBulkWorkflow("HANDOVER"),
+                },
+                {
+                  id: "bulk-archive",
+                  label: "أرشفة المحدد",
+                  tone: "warning",
+                  icon: <Archive className="w-3.5 h-3.5" />,
+                  onClick: () => handleStaffBulkWorkflow("ARCHIVE"),
+                },
+                {
+                  id: "bulk-hide",
+                  label: "إخفاء المكتمل المحدد",
+                  tone: "secondary",
+                  icon: <EyeOff className="w-3.5 h-3.5" />,
+                  onClick: () => handleStaffBulkHide(true),
+                },
+              ]}
+            />
             {requestsPagination.totalPages > 1 && (
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
                 <span className="text-[11px] text-slate-500">

@@ -2,7 +2,9 @@
 
 import React, { useId, useEffect, useMemo, useState } from "react";
 import {
+  CheckCircle2,
   DollarSign,
+  Download,
   Package,
   Pencil,
   Plus,
@@ -23,6 +25,13 @@ import { CostCenterSelector } from "@/components/CostCenterSelector";
 import { SaveDraftButton } from "@/components/SaveDraftButton";
 import { SelectWithOther } from "@/components/SelectWithOther";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
+import {
+  BulkRowCheckbox,
+  BulkSelectMasterBar,
+  BulkTableHeaderCheckbox,
+  StickyBulkActionBar,
+  useBulkSelection,
+} from "@/components/BulkSelectionActionBar";
 import { TenantClientPortalAdminPanel } from "@/components/portal-admin/TenantClientPortalAdminPanel";
 import { UasDateInput } from "@/components/UasDateInput";
 import { PhoneContactInput } from "@/components/PhoneContactInput";
@@ -194,6 +203,7 @@ export function SalesTab({
   const [hideTestRecords, setHideTestRecords] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
+  const [bulkSalesBusy, setBulkSalesBusy] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -304,8 +314,8 @@ export function SalesTab({
     (matchedCustomerOption?.totalReceivable || 0) + (preview.debitReceivable || 0);
   const creditLimitExceeded = Boolean(
     matchedCustomerOption &&
-      (matchedCustomerOption.creditLimit || 0) > 0 &&
-      projectedCustomerReceivable > (matchedCustomerOption.creditLimit || 0) + 0.01
+    (matchedCustomerOption.creditLimit || 0) > 0 &&
+    projectedCustomerReceivable > (matchedCustomerOption.creditLimit || 0) + 0.01
   );
   const hasOverdueBalance = Boolean(
     matchedCustomerOption && (matchedCustomerOption.overdueBalance || 0) > 0.01
@@ -492,6 +502,105 @@ export function SalesTab({
     () => filterOutSyntheticTestRecords(filteredRawSales, hideTestRecords),
     [filteredRawSales, hideTestRecords]
   );
+
+  const draftBulk = useBulkSelection(
+    useMemo(
+      () => portalDraftOrders.filter((d) => Boolean(d.payload.portalRequestId)).map((d) => d.id),
+      [portalDraftOrders]
+    )
+  );
+  const salesBulk = useBulkSelection(useMemo(() => visibleSales.map((s) => s.id), [visibleSales]));
+
+  const handleBulkDraftHandover = async () => {
+    const selectedDrafts = portalDraftOrders.filter(
+      (d) => draftBulk.selectedSet.has(d.id) && d.payload.portalRequestId
+    );
+    const reqIds = selectedDrafts
+      .map((d) => d.payload.portalRequestId)
+      .filter((x): x is string => Boolean(x));
+    if (reqIds.length === 0) return;
+    setBulkSalesBusy(true);
+    try {
+      const res = await fetch("/api/portal-admin/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "BULK_WORKFLOW",
+          workflowAction: "HANDOVER",
+          requestIds: reqIds,
+          projectId: projectId || undefined,
+          treasuryId: treasuryAccountId || undefined,
+        }),
+      });
+      const out = (await res.json()) as { message?: string; error?: string; processedCount?: number };
+      if (!res.ok) {
+        onToast(out.error || "تعذر إتمام التسليم للمحدد");
+        return;
+      }
+      onToast(out.message || `✅ تم إتمام التسليم وترحيل ${out.processedCount ?? reqIds.length} طلب`);
+      draftBulk.clearSelection();
+      setPortalDraftOrders((prev) => prev.filter((d) => !draftBulk.selectedSet.has(d.id)));
+      await onRefreshState?.();
+    } finally {
+      setBulkSalesBusy(false);
+    }
+  };
+
+  const handleBulkExportSalesCsv = () => {
+    const selectedRows = visibleSales.filter((s) => salesBulk.selectedSet.has(s.id));
+    if (selectedRows.length === 0) return;
+    const headers = ["رقم العملية", "التاريخ", "العميل", "الهاتف", "الصنف/الدرجة", "الكمية", "السعر", "الإجمالي", "المقبوض", "المتبقي", "السند"];
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const lines = [
+      headers.map(esc).join(","),
+      ...selectedRows.map((s) =>
+        [
+          s.sequenceNumber || s.batch,
+          s.date.slice(0, 10),
+          s.customer,
+          s.phone,
+          s.grade,
+          s.bundles,
+          s.price,
+          s.total,
+          s.credit,
+          s.debit,
+          s.voucherNo,
+        ]
+          .map(esc)
+          .join(",")
+      ),
+    ];
+    const blob = new Blob([`\uFEFF${lines.join("\n")}`], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `sales-selected-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onToast(`✅ تم تصدير ${selectedRows.length} عملية بيع إلى CSV`);
+  };
+
+  const handleBulkDeleteSales = async () => {
+    if (salesBulk.selectedIds.length === 0 || readOnly) return;
+    if (
+      !window.confirm(
+        `هل أنت متأكد من حذف / عكس ${salesBulk.selectedIds.length} عملية بيع محددة؟`
+      )
+    ) {
+      return;
+    }
+    setBulkSalesBusy(true);
+    try {
+      for (const id of salesBulk.selectedIds) {
+        await onDeleteSale(id);
+      }
+      salesBulk.clearSelection();
+      await onRefreshState?.();
+    } finally {
+      setBulkSalesBusy(false);
+    }
+  };
 
   const hasActiveFilters =
     filterProject !== "ALL" ||
@@ -689,14 +798,49 @@ export function SalesTab({
                   جاهزة للتحميل في نموذج المبيعات أو إتمام التسليم والترحيل المباشر
                 </span>
               </div>
+              <BulkSelectMasterBar
+                visibleCount={draftBulk.visibleCount}
+                selectedCount={draftBulk.selectedCount}
+                allVisibleSelected={draftBulk.allVisibleSelected}
+                someVisibleSelected={draftBulk.someVisibleSelected}
+                onToggleAllVisible={draftBulk.toggleAllVisible}
+                onClearSelection={draftBulk.clearSelection}
+                itemLabelPlural="أمر"
+                testIdPrefix="sales-portal-drafts"
+                extraRight={
+                  draftBulk.selectedCount > 0 ? (
+                    <button
+                      type="button"
+                      disabled={bulkSalesBusy}
+                      onClick={() => void handleBulkDraftHandover()}
+                      className="px-3 py-1 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1 disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>إتمام التسليم والفوترة للمحدد ({draftBulk.selectedCount})</span>
+                    </button>
+                  ) : null
+                }
+              />
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {portalDraftOrders.map((d) => (
                   <div
                     key={d.id}
-                    className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 space-y-2"
+                    className={`p-3 rounded-xl border bg-white dark:bg-slate-900 space-y-2 transition ${draftBulk.isSelected(d.id)
+                        ? "border-emerald-500 ring-1 ring-emerald-500/30"
+                        : "border-slate-200 dark:border-slate-700"
+                      }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
+                        {d.payload.portalRequestId && (
+                          <BulkRowCheckbox
+                            rowId={d.id}
+                            label={d.payload.requestNumber || d.draftNumber}
+                            checked={draftBulk.isSelected(d.id)}
+                            onToggle={draftBulk.toggleOne}
+                            uidPrefix={`${formUid}-draft`}
+                          />
+                        )}
                         <span className="font-mono font-black px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
                           <bdi dir="ltr">{d.payload.requestNumber || d.draftNumber}</bdi>
                         </span>
@@ -751,7 +895,7 @@ export function SalesTab({
                                 body: JSON.stringify({
                                   requestId: d.payload.portalRequestId,
                                   action: "HANDOVER",
-                                  projectId: d.payload.projectId || projectId,
+                                  projectId: (d.payload.projectId || projectId) || undefined,
                                   treasuryId: d.payload.treasuryAccountId || treasuryAccountId,
                                   immediatePaidAmount: Number(d.payload.credit || 0),
                                 }),
@@ -1582,6 +1726,15 @@ export function SalesTab({
               <table className="w-full text-xs text-right border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800/90 text-slate-600 dark:text-slate-300">
+                    <th className="p-2.5 w-8 no-print">
+                      <BulkTableHeaderCheckbox
+                        visibleCount={salesBulk.visibleCount}
+                        allVisibleSelected={salesBulk.allVisibleSelected}
+                        someVisibleSelected={salesBulk.someVisibleSelected}
+                        onToggleAllVisible={salesBulk.toggleAllVisible}
+                        testId="sales-table-select-all"
+                      />
+                    </th>
                     <th className="p-2.5">رقم العملية / التسلسل</th>
                     <th className="p-2.5">المسؤول / الوردية</th>
                     <th className="p-2.5">اسم العميل والهاتف</th>
@@ -1601,7 +1754,20 @@ export function SalesTab({
                     const sp = proj?.subProjects?.find((x) => x.id === s.subProjectId);
                     const displaySeq = s.sequenceNumber || s.batch;
                     return (
-                      <tr key={s.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition">
+                      <tr
+                        key={s.id}
+                        className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition ${salesBulk.isSelected(s.id) ? "bg-emerald-50/50 dark:bg-emerald-950/20" : ""
+                          }`}
+                      >
+                        <td className="p-2.5 no-print">
+                          <BulkRowCheckbox
+                            rowId={s.id}
+                            label={displaySeq}
+                            checked={salesBulk.isSelected(s.id)}
+                            onToggle={salesBulk.toggleOne}
+                            uidPrefix={`${formUid}-sale`}
+                          />
+                        </td>
                         <td className="p-2.5">
                           <div className="font-mono font-black text-sky-700 dark:text-sky-300">
                             {displaySeq}
@@ -1698,7 +1864,7 @@ export function SalesTab({
                 </tbody>
                 <tfoot className="font-black bg-slate-100 dark:bg-slate-800/60 tabular-nums border-t-2 border-slate-300 dark:border-slate-700">
                   <tr>
-                    <td colSpan={4} className="p-2.5 text-slate-800 dark:text-slate-200">
+                    <td colSpan={5} className="p-2.5 text-slate-800 dark:text-slate-200">
                       الإجمالي الكلي للعمليات المعروضة ({visibleSales.length} عملية)
                     </td>
                     <td className="p-2.5 text-sky-700 dark:text-sky-300">{fmtNum(sumBundles)}</td>
@@ -1711,6 +1877,30 @@ export function SalesTab({
                 </tfoot>
               </table>
             )}
+            <StickyBulkActionBar
+              selectedCount={salesBulk.selectedCount}
+              onClearSelection={salesBulk.clearSelection}
+              busy={bulkSalesBusy}
+              itemLabelPlural="عملية"
+              testId="sales-sticky-bulk-bar"
+              actions={[
+                {
+                  id: "sales-export-csv",
+                  label: "تصدير المحدد (CSV)",
+                  tone: "primary",
+                  icon: <Download className="w-3.5 h-3.5" />,
+                  onClick: handleBulkExportSalesCsv,
+                },
+                {
+                  id: "sales-delete-selected",
+                  label: "حذف / عكس المحدد",
+                  tone: "danger",
+                  icon: <Trash2 className="w-3.5 h-3.5" />,
+                  hidden: readOnly,
+                  onClick: handleBulkDeleteSales,
+                },
+              ]}
+            />
           </div>
         </>
       )}

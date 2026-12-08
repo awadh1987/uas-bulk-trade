@@ -3,11 +3,17 @@
 import { CostCenterSelector } from "@/components/CostCenterSelector";
 import { SaveDraftButton } from "@/components/SaveDraftButton";
 
-import React, { useId, useCallback, useEffect, useState } from "react";
-import { Archive, ArrowDownUp, Boxes, ImagePlus, Layers, MapPin, Pencil, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import React, { useId, useCallback, useEffect, useMemo, useState } from "react";
+import { Archive, ArrowDownUp, Boxes, Download, EyeOff, ImagePlus, Layers, MapPin, Pencil, Plus, RefreshCw, RotateCcw, Send, Trash2 } from "lucide-react";
 import { safeFetchJson } from "@/lib/apiClient";
 import { fmtNum } from "@/lib/formulas";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
+import {
+  BulkRowCheckbox,
+  BulkTableHeaderCheckbox,
+  StickyBulkActionBar,
+  useBulkSelection,
+} from "@/components/BulkSelectionActionBar";
 import { formatIsoToDmyTime, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { filterOutSyntheticTestRecords, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
 
@@ -272,6 +278,84 @@ export function MultiUnitInventoryPanel({
   const [showArchivedItems, setShowArchivedItems] = useState(false);
   const [hideTestRecords, setHideTestRecords] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
+  const [bulkInvBusy, setBulkInvBusy] = useState(false);
+
+  const filteredInventoryItems = useMemo(
+    () =>
+      filterOutSyntheticTestRecords(items, hideTestRecords).visible.filter(
+        (i) =>
+          (showArchivedItems ? true : i.isActive !== false) &&
+          (zoneFilter === "ALL" || i.whZone === zoneFilter) &&
+          (expiryFilter === "ALL" || i.expirySummary?.status === expiryFilter)
+      ),
+    [items, hideTestRecords, showArchivedItems, zoneFilter, expiryFilter]
+  );
+
+  const invBulk = useBulkSelection(
+    useMemo(() => filteredInventoryItems.map((i) => i.id), [filteredInventoryItems])
+  );
+
+  const handleBulkInventoryAction = async (
+    bulkOp: "PUBLISH_PORTAL" | "UNPUBLISH_PORTAL" | "SET_STATUS",
+    status?: "ACTIVE" | "ARCHIVED"
+  ) => {
+    if (invBulk.selectedIds.length === 0) return;
+    setBulkInvBusy(true);
+    try {
+      const res = await safeFetchJson<{ success?: boolean; message?: string; error?: string }>(
+        "/api/ops/inventory/control",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "BULK_CONTROL_ACTION",
+            bulkOp,
+            status,
+            itemIds: invBulk.selectedIds,
+          }),
+        }
+      );
+      notify(res.ok ? res.data?.message || "✅ تم التنفيذ الجماعي بنجاح" : res.data?.error || "تعذر التنفيذ");
+      if (res.ok) {
+        invBulk.clearSelection();
+        await Promise.all([loadAll(), onRefreshState?.()]);
+      }
+    } finally {
+      setBulkInvBusy(false);
+    }
+  };
+
+  const handleBulkExportInventoryCsv = () => {
+    const selectedRows = filteredInventoryItems.filter((i) => invBulk.selectedSet.has(i.id));
+    if (selectedRows.length === 0) return;
+    const headers = ["SKU", "اسم الصنف", "التصنيف", "الوحدة الأساسية", "سعر الشراء", "سعر الجملة", "سعر التجزئة", "الرصيد"];
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const lines = [
+      headers.map(esc).join(","),
+      ...selectedRows.map((i) =>
+        [
+          i.sku,
+          i.nameAr,
+          i.category?.nameAr || "",
+          i.baseUnit?.nameAr || "",
+          i.purchasePrice ?? 0,
+          i.wholesalePrice ?? 0,
+          i.retailPrice ?? 0,
+          i.totalBaseQty ?? 0,
+        ]
+          .map(esc)
+          .join(",")
+      ),
+    ];
+    const blob = new Blob([`\uFEFF${lines.join("\n")}`], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `inventory-selected-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notify(`✅ تم تصدير ${selectedRows.length} صنفاً إلى CSV`);
+  };
 
   const handleRefresh = useCallback(async () => {
     try {
@@ -1814,6 +1898,15 @@ export function MultiUnitInventoryPanel({
             <table className="w-full text-xs text-right border-collapse">
               <thead>
                 <tr className="bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700">
+                  <th className="p-2 w-8 no-print">
+                    <BulkTableHeaderCheckbox
+                      visibleCount={invBulk.visibleCount}
+                      allVisibleSelected={invBulk.allVisibleSelected}
+                      someVisibleSelected={invBulk.someVisibleSelected}
+                      onToggleAllVisible={invBulk.toggleAllVisible}
+                      testId="inventory-table-select-all"
+                    />
+                  </th>
                   <th className="p-2">{isAr ? "الصنف / SKU" : "Item / SKU"}</th>
                   <th className="p-2">{isAr ? "التصنيف والموقع" : "Category & Location"}</th>
                   <th className="p-2">{isAr ? "الوحدة الأساسية والتحويلات" : "Base Unit & Conversions"}</th>
@@ -1823,14 +1916,7 @@ export function MultiUnitInventoryPanel({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-                {filterOutSyntheticTestRecords(items, hideTestRecords)
-                  .visible.filter(
-                    (i) =>
-                      (showArchivedItems ? true : i.isActive !== false) &&
-                      (zoneFilter === "ALL" || i.whZone === zoneFilter) &&
-                      (expiryFilter === "ALL" || i.expirySummary?.status === expiryFilter)
-                  )
-                  .map((item) => {
+                {filteredInventoryItems.map((item) => {
                     const isArchived = item.isActive === false;
                     const isTestItem = isSyntheticTestRecord(item);
                     return (
@@ -1839,8 +1925,17 @@ export function MultiUnitInventoryPanel({
                         className={`hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition ${isArchived
                           ? "bg-amber-50/20 dark:bg-amber-950/10 text-slate-500"
                           : ""
-                          }`}
+                          } ${invBulk.isSelected(item.id) ? "bg-emerald-50/50 dark:bg-emerald-950/20" : ""}`}
                       >
+                        <td className="p-2 no-print">
+                          <BulkRowCheckbox
+                            rowId={item.id}
+                            label={item.nameAr}
+                            checked={invBulk.isSelected(item.id)}
+                            onToggle={invBulk.toggleOne}
+                            uidPrefix={`${formUid}-inv`}
+                          />
+                        </td>
                         <td className="p-2">
                           <div className="flex items-center gap-2">
                             {item.imageUrl ? (
@@ -2002,6 +2097,50 @@ export function MultiUnitInventoryPanel({
               : "Click «+ Add Item Master» to create your first multi-unit inventory item."}
           </div>
         )}
+
+        <StickyBulkActionBar
+          selectedCount={invBulk.selectedCount}
+          onClearSelection={invBulk.clearSelection}
+          busy={bulkInvBusy}
+          itemLabelPlural={isAr ? "صنف" : "items"}
+          testId="inventory-sticky-bulk-bar"
+          actions={[
+            {
+              id: "inv-pub",
+              label: isAr ? "نشر المحدد للعملاء" : "Publish Selected",
+              tone: "primary",
+              icon: <Send className="w-3.5 h-3.5" />,
+              onClick: () => handleBulkInventoryAction("PUBLISH_PORTAL"),
+            },
+            {
+              id: "inv-unpub",
+              label: isAr ? "إيقاف النشر للمحدد" : "Unpublish Selected",
+              tone: "warning",
+              icon: <EyeOff className="w-3.5 h-3.5" />,
+              onClick: () => handleBulkInventoryAction("UNPUBLISH_PORTAL"),
+            },
+            {
+              id: "inv-active",
+              label: isAr ? "تفعيل المحدد" : "Activate Selected",
+              tone: "secondary",
+              onClick: () => handleBulkInventoryAction("SET_STATUS", "ACTIVE"),
+            },
+            {
+              id: "inv-archive",
+              label: isAr ? "أرشفة / إيقاف المحدد" : "Archive Selected",
+              tone: "warning",
+              hidden: readOnly,
+              onClick: () => handleBulkInventoryAction("SET_STATUS", "ARCHIVED"),
+            },
+            {
+              id: "inv-csv",
+              label: isAr ? "تصدير المحدد (CSV)" : "Export CSV",
+              tone: "secondary",
+              icon: <Download className="w-3.5 h-3.5" />,
+              onClick: handleBulkExportInventoryCsv,
+            },
+          ]}
+        />
       </div>
     </div>
   );

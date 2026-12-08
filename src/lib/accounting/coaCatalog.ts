@@ -297,7 +297,8 @@ export function mapExpenseCategoryToCoaCode(category: string): string {
   }
 }
 
-export function mapProjectIdToSalesRevenueCode(projectCodeOrId: string): string {
+export function mapProjectIdToSalesRevenueCode(projectCodeOrId?: string | null): string {
+  if (!projectCodeOrId) return "411101";
   if (projectCodeOrId === "p2" || projectCodeOrId === "PRJ-002") return "411201";
   if (projectCodeOrId === "p3" || projectCodeOrId === "PRJ-003") return "411301";
   return "411101";

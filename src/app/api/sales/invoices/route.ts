@@ -80,7 +80,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       const actor = auth.actor;
 
       const customerId = String(body.customerId || "").trim();
-      const projectId = String(body.projectId || "").trim();
+      const projectId = body.projectId ? String(body.projectId).trim() || null : null;
       const subProjectId = body.subProjectId ? String(body.subProjectId).trim() : null;
       const harvestCycleId = body.harvestCycleId ? String(body.harvestCycleId).trim() : null;
       const invTypeRaw = String(body.invoiceType || "INVOICE").toUpperCase();
@@ -108,8 +108,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       const currency = String(body.currency || "YER").toUpperCase();
       const notes = body.notes ? String(body.notes).trim() : undefined;
 
-      if (!customerId || !projectId || amount <= 0) {
-        return jsonError("يرجى تحديد العميل والمشروع وإدخال المبلغ", 400);
+      if (!customerId || amount <= 0) {
+        return jsonError("يرجى تحديد العميل وإدخال مبلغ أكبر من الصفر", 400);
       }
 
       const customAccount =
@@ -205,7 +205,12 @@ async function handleInvoiceUpdate(req: NextRequest) {
     if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
       return jsonError("قيمة الفاتورة غير صالحة", 400);
     }
-    const nextProjectId = body.projectId ? String(body.projectId).trim() : existing.projectId;
+    const nextProjectId =
+      body.projectId !== undefined
+        ? body.projectId
+          ? String(body.projectId).trim() || null
+          : null
+        : existing.projectId;
     const nextSubProjectId =
       body.subProjectId !== undefined
         ? body.subProjectId
