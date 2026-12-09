@@ -15,16 +15,24 @@ export interface ThemePresetMeta {
 }
 
 export const THEME_PRESETS: ThemePresetMeta[] = [
-  { id: "light", labelAr: "نهاري (فاتح)", labelEn: "Daylight (Light)", mode: "light", swatch: "#059669" },
-  { id: "emerald", labelAr: "زمردي مؤسسي", labelEn: "Emerald Enterprise", mode: "light", swatch: "#059669" },
+  { id: "light", labelAr: "فاتح نقي (Light Crisp)", labelEn: "Light Crisp", mode: "light", swatch: "#0ea5e9" },
+  { id: "emerald", labelAr: "زمردي تجاري (Trading Pro)", labelEn: "Emerald / Trading Pro", mode: "light", swatch: "#059669" },
+  { id: "sand", labelAr: "رملي دافئ (Warm Sand)", labelEn: "Warm Sand", mode: "light", swatch: "#b45309" },
+  { id: "dark", labelAr: "داكن صخري (Slate Dark)", labelEn: "Slate Dark", mode: "dark", swatch: "#0f172a" },
   { id: "royal", labelAr: "ملكي (أزرق)", labelEn: "Royal Indigo", mode: "light", swatch: "#4f46e5" },
-  { id: "dark", labelAr: "داكن (ليلي)", labelEn: "Enterprise Dark", mode: "dark", swatch: "#10b981" },
   { id: "system", labelAr: "تلقائي (حسب النظام)", labelEn: "System Auto", mode: "auto", swatch: "#64748b" },
 ];
 
 export function normalizeThemePreset(raw?: string | null): ThemeName {
   const s = String(raw || "").trim().toLowerCase();
-  if (s === "light" || s === "dark" || s === "royal" || s === "emerald" || s === "system") {
+  if (
+    s === "light" ||
+    s === "dark" ||
+    s === "sand" ||
+    s === "royal" ||
+    s === "emerald" ||
+    s === "system"
+  ) {
     return s;
   }
   return "emerald";
@@ -171,7 +179,7 @@ export function applyThemeToDocument(
 
   const root = document.documentElement;
   const body = document.body;
-  const classes = ["theme-dark", "theme-light", "theme-royal", "theme-emerald"];
+  const classes = ["theme-dark", "theme-light", "theme-royal", "theme-emerald", "theme-sand"];
 
   root.classList.remove(...classes);
   body?.classList.remove(...classes);
@@ -179,6 +187,8 @@ export function applyThemeToDocument(
   const effectiveClass =
     resolved === "dark"
       ? "theme-dark"
+      : normalized === "sand"
+      ? "theme-sand"
       : normalized === "royal"
       ? "theme-royal"
       : normalized === "light"
@@ -227,5 +237,5 @@ export function applyThemeToDocument(
  * across qat.world, <slug>.qat.world, and /portal.
  */
 export function buildThemeBootInlineScript(): string {
-  return `(function(){try{var p=window.location.pathname||'';var k=(p.indexOf('/portal')===0||p.indexOf('/client/portal')===0)?'${PORTAL_THEME_STORAGE_KEY}':'${THEME_STORAGE_KEY}';var s=window.localStorage.getItem(k)||window.localStorage.getItem('${THEME_STORAGE_KEY}')||'emerald';var d=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;var m=(s==='dark'||(s==='system'&&d))?'dark':'light';var c=m==='dark'?'theme-dark':(s==='royal'?'theme-royal':(s==='light'?'theme-light':'theme-emerald'));var r=document.documentElement;r.classList.remove('theme-dark','theme-light','theme-royal','theme-emerald');r.classList.add(c);r.setAttribute('data-theme-preset',s);r.setAttribute('data-theme-mode',m);}catch(e){}})();`;
+  return `(function(){try{var p=window.location.pathname||'';var k=(p.indexOf('/portal')===0||p.indexOf('/client/portal')===0)?'${PORTAL_THEME_STORAGE_KEY}':'${THEME_STORAGE_KEY}';var s=window.localStorage.getItem(k)||window.localStorage.getItem('${THEME_STORAGE_KEY}')||'emerald';var d=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;var m=(s==='dark'||(s==='system'&&d))?'dark':'light';var c=m==='dark'?'theme-dark':(s==='sand'?'theme-sand':(s==='royal'?'theme-royal':(s==='light'?'theme-light':'theme-emerald')));var r=document.documentElement;r.classList.remove('theme-dark','theme-light','theme-royal','theme-emerald','theme-sand');r.classList.add(c);r.setAttribute('data-theme-preset',s);r.setAttribute('data-theme-mode',m);}catch(e){}})();`;
 }

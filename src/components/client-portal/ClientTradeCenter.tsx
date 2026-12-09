@@ -24,6 +24,12 @@ import {
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
 import { ItemThumbnailPreview } from "@/components/client-portal/ItemThumbnailPreview";
+import { ItemMediaControl } from "@/components/ItemMediaControl";
+import {
+  PortalCatalogViewThemeBar,
+  usePortalCatalogPreferences,
+} from "@/components/client-portal/PortalCatalogViewThemeBar";
+import type { ThemeName } from "@/types/uas";
 import ThreadAttachmentsPanel, {
   MAX_CLIENT_ATTACHMENT_BYTES,
   type PortalAttachmentRef,
@@ -201,6 +207,8 @@ export interface ClientTradeCenterProps {
   clientName?: string;
   initialOrderId?: string | null;
   onConsumedInitialOrderId?: () => void;
+  portalTheme?: ThemeName;
+  onChangePortalTheme?: (next: ThemeName) => void;
 }
 
 type TradeTab = "catalog" | "registration" | "orders" | "threads" | "returns";
@@ -248,8 +256,25 @@ export function ClientTradeCenter({
   clientName,
   initialOrderId,
   onConsumedInitialOrderId,
+  portalTheme,
+  onChangePortalTheme,
 }: ClientTradeCenterProps) {
   const formUid = useId();
+  const {
+    viewMode: tradeCatalogView,
+    setViewMode: setTradeCatalogView,
+    catalogTheme: tradeCatalogTheme,
+    setCatalogTheme: setTradeCatalogTheme,
+    dir: tradeCatalogDir,
+    lang: tradeCatalogLang,
+    toggleDir: toggleTradeCatalogDir,
+    highContrast: tradeHighContrast,
+    toggleHighContrast: toggleTradeHighContrast,
+    styles: tradeStyles,
+  } = usePortalCatalogPreferences({
+    externalTheme: portalTheme,
+    onExternalThemeChange: onChangePortalTheme,
+  });
   const [tab, setTab] = useState<TradeTab>("catalog");
   const [loading, setLoading] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
@@ -1010,20 +1035,47 @@ export function ClientTradeCenter({
 
       {tab === "catalog" && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="lg:col-span-2 space-y-3">
+          <div
+            dir={tradeCatalogDir}
+            className={`lg:col-span-2 rounded-2xl p-3.5 space-y-3 transition-colors ${tradeStyles.boardShell}`}
+          >
+            <PortalCatalogViewThemeBar
+              viewMode={tradeCatalogView}
+              onChangeViewMode={setTradeCatalogView}
+              catalogTheme={tradeCatalogTheme}
+              onChangeCatalogTheme={setTradeCatalogTheme}
+              dir={tradeCatalogDir}
+              onToggleDir={toggleTradeCatalogDir}
+              highContrast={tradeHighContrast}
+              onToggleHighContrast={toggleTradeHighContrast}
+              toolbarSurfaceClass={tradeStyles.toolbarSurface}
+            />
+
             <div className="flex flex-wrap gap-2 text-xs">
-              <input id={`${formUid}-f5`} name="input_field_5" aria-label="ابحث بالاسم أو الباركود أو العلامة التجارية"
+              <input
+                id={`${formUid}-f5`}
+                name="input_field_5"
+                aria-label="ابحث بالاسم أو الباركود أو العلامة التجارية"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="ابحث بالاسم أو الباركود أو العلامة التجارية..."
-                className="flex-1 min-w-[180px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2"
+                placeholder={
+                  tradeCatalogLang === "ar"
+                    ? "ابحث بالاسم أو الباركود أو العلامة التجارية..."
+                    : "Search item, SKU, barcode, or brand..."
+                }
+                className={`flex-1 min-w-[180px] rounded-xl px-3 py-2 ${tradeStyles.input}`}
               />
-              <select id={`${formUid}-f6`} name="select_field_6" aria-label="اختيار قيمة"
+              <select
+                id={`${formUid}-f6`}
+                name="select_field_6"
+                aria-label="اختيار قيمة"
                 value={categoryFilter}
                 onChange={(e) => setCategoryFilter(e.target.value)}
-                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-2 font-bold"
+                className={`rounded-xl px-2 py-2 font-bold ${tradeStyles.input}`}
               >
-                <option value="">كل التصنيفات</option>
+                <option value="">
+                  {tradeCatalogLang === "ar" ? "كل التصنيفات" : "All Categories"}
+                </option>
                 {categories.map((c) => (
                   <option key={c} value={c}>
                     {c}
@@ -1031,69 +1083,210 @@ export function ClientTradeCenter({
                 ))}
               </select>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {catalog.map((item) => (
-                <div key={item.id} className="card-surface rounded-2xl p-3 border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <ItemThumbnailPreview imageUrl={item.imageUrl} alt={item.nameAr} sizeClass="w-12 h-12" />
-                      <div className="min-w-0">
-                        <div className="font-extrabold text-sm">{item.nameAr}</div>
-                        <div className="text-[10px] text-slate-400 font-mono">
-                          {item.sku} {item.brand ? `• ${item.brand}` : ""} {item.categoryName ? `• ${item.categoryName}` : ""}
-                        </div>
-                      </div>
-                    </div>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        item.availabilityStatus === "AVAILABLE"
-                          ? "bg-emerald-100 text-emerald-800"
-                          : item.availabilityStatus === "LIMITED"
-                          ? "bg-amber-100 text-amber-800"
-                          : "bg-rose-100 text-rose-800"
-                      }`}
-                    >
-                      {item.availabilityLabelAr}
-                    </span>
-                  </div>
-                  {item.offers.length > 0 && (
-                    <div className="flex flex-wrap gap-1">
-                      {item.offers.map((o) => (
-                        <span key={o.id} className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 text-[10px] font-bold">
-                          🎁 {o.badgeLabelAr}
-                          {o.endsAtDmy ? ` حتى ${o.endsAtDmy}` : ""}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  <div className="space-y-0.5">
-                    {item.units.map((u) => (
-                      <div key={u.unitCode} className="flex justify-between font-mono text-[11px]">
-                        <span>
-                          {u.unitName}
-                          {u.isBaseUnit ? "" : ` (×${fmtNum(u.multiplierToBase)})`}
-                        </span>
-                        <span>
-                          {u.allowBulk ? `جملة ${fmtNum(u.bulkUnitPrice)}` : ""}
-                          {u.allowBulk && u.allowPartial ? " | " : ""}
-                          {u.allowPartial ? `تجزئة ${fmtNum(u.partialUnitPrice)}` : ""}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="text-[10px] text-slate-500">المتاح: {item.availableBreakdown}</div>
-                  <button
-                    type="button"
-                    onClick={() => addToCart(item)}
-                    className="w-full inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-xl accent-bg font-extrabold"
+
+            <div
+              className={
+                tradeCatalogView === "list"
+                  ? "space-y-2"
+                  : tradeCatalogView === "small_icons"
+                    ? "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5"
+                    : tradeCatalogView === "medium_icons"
+                      ? "grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3"
+                      : tradeCatalogView === "large_icons"
+                        ? "grid grid-cols-1 gap-4"
+                        : "grid grid-cols-1 sm:grid-cols-2 gap-3"
+              }
+            >
+              {catalog.map((item) => {
+                const primaryUnit = item.units[0];
+                const primaryPriceSummary = primaryUnit
+                  ? primaryUnit.allowBulk
+                    ? `جملة: ${fmtNum(primaryUnit.bulkUnitPrice)}`
+                    : `تجزئة: ${fmtNum(primaryUnit.partialUnitPrice)}`
+                  : "";
+                const isTileMode =
+                  tradeCatalogView === "small_icons" ||
+                  tradeCatalogView === "medium_icons" ||
+                  tradeCatalogView === "large_icons";
+                const tileHeight =
+                  tradeCatalogView === "small_icons"
+                    ? "w-full h-24 rounded-xl"
+                    : tradeCatalogView === "medium_icons"
+                      ? "w-full h-36 rounded-xl"
+                      : "w-full h-56 rounded-2xl";
+
+                return (
+                  <div
+                    key={item.id}
+                    className={`rounded-2xl p-3 text-xs transition-all ${
+                      item.availabilityStatus === "UNAVAILABLE"
+                        ? tradeStyles.cardOut
+                        : tradeStyles.card
+                    } ${
+                      tradeCatalogView === "list"
+                        ? "flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        : "space-y-2.5 flex flex-col justify-between"
+                    }`}
                   >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>إضافة للسلة</span>
-                  </button>
-                </div>
-              ))}
+                    <div
+                      className={
+                        tradeCatalogView === "list"
+                          ? "flex items-center gap-3 min-w-0 flex-1"
+                          : "space-y-2"
+                      }
+                    >
+                      {isTileMode ? (
+                        <ItemMediaControl
+                          variant="tile"
+                          sizeClass={tileHeight}
+                          imageUrl={item.imageUrl}
+                          itemName={item.nameAr}
+                          sku={item.sku}
+                          categoryLabel={item.categoryName || undefined}
+                          unitLabel={primaryUnit?.unitName || item.baseUnit.nameAr}
+                          stockLabel={item.availableBreakdown}
+                          priceLabel={primaryPriceSummary}
+                          canUpload={false}
+                          lang={tradeCatalogLang}
+                          onToast={onToast}
+                        />
+                      ) : null}
+
+                      <div className="flex items-start justify-between gap-2 min-w-0 flex-1">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          {!isTileMode && (
+                            <ItemMediaControl
+                              size="md"
+                              imageUrl={item.imageUrl}
+                              itemName={item.nameAr}
+                              sku={item.sku}
+                              categoryLabel={item.categoryName || undefined}
+                              unitLabel={primaryUnit?.unitName || item.baseUnit.nameAr}
+                              stockLabel={item.availableBreakdown}
+                              priceLabel={primaryPriceSummary}
+                              canUpload={false}
+                              lang={tradeCatalogLang}
+                              onToast={onToast}
+                            />
+                          )}
+                          <div className="min-w-0 space-y-1">
+                            <div
+                              className={`font-extrabold ${
+                                tradeCatalogView === "small_icons"
+                                  ? "text-xs line-clamp-2"
+                                  : "text-sm"
+                              } ${tradeStyles.heading}`}
+                            >
+                              {item.nameAr}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                              <span className={`px-1.5 py-0.2 rounded font-mono font-bold ${tradeStyles.skuBadge}`}>
+                                <bdi dir="ltr">{item.sku}</bdi>
+                              </span>
+                              {item.brand && (
+                                <span className={`px-1.5 py-0.2 rounded font-semibold ${tradeStyles.categoryBadge}`}>
+                                  {item.brand}
+                                </span>
+                              )}
+                              {item.categoryName && tradeCatalogView !== "small_icons" && (
+                                <span className={`px-1.5 py-0.2 rounded font-semibold ${tradeStyles.packagingBadge}`}>
+                                  {item.categoryName}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                            item.availabilityStatus === "AVAILABLE"
+                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-200"
+                              : item.availabilityStatus === "LIMITED"
+                                ? "bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-200"
+                                : "bg-rose-100 text-rose-800 dark:bg-rose-950/80 dark:text-rose-200"
+                          }`}
+                        >
+                          {item.availabilityLabelAr}
+                        </span>
+                      </div>
+
+                      {item.offers.length > 0 && tradeCatalogView !== "small_icons" && (
+                        <div className="flex flex-wrap gap-1">
+                          {item.offers.map((o) => (
+                            <span
+                              key={o.id}
+                              className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 text-[10px] font-bold"
+                            >
+                              🎁 {o.badgeLabelAr}
+                              {o.endsAtDmy ? ` حتى ${o.endsAtDmy}` : ""}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {tradeCatalogView !== "small_icons" && (
+                        <div className="space-y-0.5">
+                          {item.units.map((u) => (
+                            <div
+                              key={u.unitCode}
+                              className="flex justify-between font-mono text-[11px]"
+                            >
+                              <span className={tradeStyles.muted}>
+                                {u.unitName}
+                                {u.isBaseUnit ? "" : ` (×${fmtNum(u.multiplierToBase)})`}
+                              </span>
+                              <span className={`font-bold ${tradeStyles.priceText}`}>
+                                {u.allowBulk ? `جملة ${fmtNum(u.bulkUnitPrice)}` : ""}
+                                {u.allowBulk && u.allowPartial ? " | " : ""}
+                                {u.allowPartial ? `تجزئة ${fmtNum(u.partialUnitPrice)}` : ""}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {tradeCatalogView !== "small_icons" && (
+                        <div className={`text-[10px] ${tradeStyles.muted}`}>
+                          المتاح: {item.availableBreakdown}
+                        </div>
+                      )}
+                    </div>
+
+                    <div
+                      className={
+                        tradeCatalogView === "list"
+                          ? "shrink-0 flex items-center gap-2"
+                          : "pt-1"
+                      }
+                    >
+                      {tradeCatalogView === "small_icons" && primaryUnit && (
+                        <div className={`text-xs font-black font-mono mb-1.5 ${tradeStyles.priceText}`}>
+                          {fmtNum(primaryUnit.bulkUnitPrice || primaryUnit.partialUnitPrice)}{" "}
+                          <span className={`text-[9px] ${tradeStyles.muted}`}>
+                            / {primaryUnit.unitName}
+                          </span>
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => addToCart(item)}
+                        className={`${
+                          tradeCatalogView === "list" ? "px-3.5" : "w-full px-3"
+                        } py-1.5 rounded-xl inline-flex items-center justify-center gap-1 ${tradeStyles.ctaBtn}`}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>
+                          {tradeCatalogLang === "ar" ? "إضافة للسلة" : "Add to Cart"}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
               {catalog.length === 0 && (
-                <div className="sm:col-span-2 text-center text-slate-400 p-8 text-xs">لا توجد أصناف منشورة مطابقة حالياً.</div>
+                <div className="col-span-full text-center opacity-60 p-8 text-xs">
+                  {tradeCatalogLang === "ar"
+                    ? "لا توجد أصناف منشورة مطابقة حالياً."
+                    : "No matching published items right now."}
+                </div>
               )}
             </div>
           </div>

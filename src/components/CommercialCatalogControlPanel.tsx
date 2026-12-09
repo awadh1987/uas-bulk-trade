@@ -22,6 +22,7 @@ import { formatIsoToDmyTime, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
 import { CatalogBulkDeleteModal } from "@/components/CatalogBulkDeleteModal";
+import { ItemMediaControl } from "@/components/ItemMediaControl";
 import {
   BulkRowCheckbox,
   BulkTableHeaderCheckbox,
@@ -76,6 +77,7 @@ interface ControlItem {
   nameEn: string;
   brand?: string | null;
   subCategory?: string | null;
+  imageUrl?: string | null;
   status: string;
   wholesalePrice: number | string;
   retailPrice: number | string;
@@ -198,6 +200,7 @@ export function CommercialCatalogControlPanel({
   const [newBulkPrice, setNewBulkPrice] = useState("");
   const [newPartialPrice, setNewPartialPrice] = useState("");
   const [newOpeningBaseQty, setNewOpeningBaseQty] = useState("0");
+  const [newImageUrl, setNewImageUrl] = useState("");
 
   // Excel / CSV Import Wizard
   const [showImportWizard, setShowImportWizard] = useState(false);
@@ -366,6 +369,7 @@ export function CommercialCatalogControlPanel({
         wholesalePrice: Number(newPartialPrice || 0),
         retailPrice: Number(newPartialPrice || 0),
         openingQtyBase: Number(newOpeningBaseQty || 0),
+        imageUrl: newImageUrl.trim() || undefined,
         units: [
           {
             customUnitLabel: newPackLabel || "كرتون",
@@ -389,6 +393,7 @@ export function CommercialCatalogControlPanel({
     setNewNameAr("");
     setNewBulkPrice("");
     setNewPartialPrice("");
+    setNewImageUrl("");
     setShowCreateForm(false);
     onToast?.("✅ تم إنشاء بطاقة الصنف التجارية وتجهيز وحداتها بنجاح");
     await Promise.all([loadControl(false), onRefreshParent?.()]);
@@ -937,13 +942,30 @@ export function CommercialCatalogControlPanel({
             placeholder="الرصيد الافتتاحي (أساسي)"
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 font-mono"
           />
-          <div className="sm:col-span-3 flex justify-end gap-2">
-            <button type="button" onClick={() => setShowCreateForm(false)} className="px-3 py-1.5 rounded-xl border text-xs">
-              إلغاء
-            </button>
-            <button type="submit" className="px-4 py-1.5 rounded-xl accent-bg font-extrabold text-xs">
-              حفظ وتجهيز البطاقة
-            </button>
+          <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="flex items-center gap-2">
+              <ItemMediaControl
+                size="sm"
+                scopeKey={newSku || "new_item"}
+                imageUrl={newImageUrl || null}
+                itemName={newNameAr || "صنف تجاري جديد"}
+                sku={newSku || undefined}
+                canUpload
+                onImageUpdated={(url) => setNewImageUrl(url)}
+                onToast={onToast}
+              />
+              <span className="text-[11px] font-bold text-slate-500">
+                صورة الصنف (انقر أو اسحب وأفلت صورة للرفع)
+              </span>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setShowCreateForm(false)} className="px-3 py-1.5 rounded-xl border text-xs">
+                إلغاء
+              </button>
+              <button type="submit" className="px-4 py-1.5 rounded-xl accent-bg font-extrabold text-xs">
+                حفظ وتجهيز البطاقة
+              </button>
+            </div>
           </div>
         </form>
       )}
@@ -1036,15 +1058,49 @@ export function CommercialCatalogControlPanel({
                     />
                   </td>
                   <td className="p-2">
-                    <button
-                      type="button"
-                      onClick={() => void openItemDrawer(item.id, "stock")}
-                      className="text-right font-extrabold text-emerald-700 dark:text-emerald-300 hover:underline"
-                    >
-                      {item.nameAr}
-                    </button>
-                    <div className="text-[10px] text-slate-400 font-mono">
-                      {item.sku} {item.brand ? `• ${item.brand}` : ""}
+                    <div className="flex items-center gap-2.5">
+                      <ItemMediaControl
+                        size="sm"
+                        itemId={item.id}
+                        imageUrl={item.imageUrl}
+                        itemName={item.nameAr}
+                        sku={item.sku}
+                        categoryLabel={item.category?.nameAr || undefined}
+                        unitLabel={item.baseUnit?.nameAr || undefined}
+                        stockLabel={item.compoundBreakdown}
+                        priceLabel={
+                          Number(item.wholesalePrice || 0) > 0
+                            ? `جملة: ${fmtNum(Number(item.wholesalePrice))}`
+                            : undefined
+                        }
+                        secondaryPriceLabel={
+                          Number(item.retailPrice || 0) > 0
+                            ? `تجزئة: ${fmtNum(Number(item.retailPrice))}`
+                            : undefined
+                        }
+                        canUpload
+                        onImageUpdated={(url) => {
+                          setItems((prev) =>
+                            prev.map((x) => (x.id === item.id ? { ...x, imageUrl: url } : x))
+                          );
+                          setDrawerItem((prev) =>
+                            prev && prev.id === item.id ? { ...prev, imageUrl: url } : prev
+                          );
+                        }}
+                        onToast={onToast}
+                      />
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => void openItemDrawer(item.id, "stock")}
+                          className="text-right font-extrabold text-emerald-700 dark:text-emerald-300 hover:underline"
+                        >
+                          {item.nameAr}
+                        </button>
+                        <div className="text-[10px] text-slate-400 font-mono">
+                          {item.sku} {item.brand ? `• ${item.brand}` : ""}
+                        </div>
+                      </div>
                     </div>
                   </td>
                   <td className="p-2">
@@ -1225,6 +1281,42 @@ export function CommercialCatalogControlPanel({
       >
         {drawerItem && (
           <div dir="rtl" className="space-y-4 text-xs pb-10">
+            <div className="flex items-center justify-between gap-3 p-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50">
+              <div className="flex items-center gap-3 min-w-0">
+                <ItemMediaControl
+                  size="lg"
+                  itemId={drawerItem.id}
+                  imageUrl={drawerItem.imageUrl}
+                  itemName={drawerItem.nameAr}
+                  sku={drawerItem.sku}
+                  categoryLabel={drawerItem.category?.nameAr || undefined}
+                  unitLabel={drawerItem.baseUnit?.nameAr || undefined}
+                  stockLabel={drawerItem.compoundBreakdown}
+                  priceLabel={`جملة: ${fmtNum(Number(drawerItem.wholesalePrice || 0))}`}
+                  secondaryPriceLabel={`تجزئة: ${fmtNum(Number(drawerItem.retailPrice || 0))}`}
+                  canUpload
+                  onImageUpdated={(url) => {
+                    setDrawerItem((prev) => (prev ? { ...prev, imageUrl: url } : prev));
+                    setItems((prev) =>
+                      prev.map((x) => (x.id === drawerItem.id ? { ...x, imageUrl: url } : x))
+                    );
+                  }}
+                  onToast={onToast}
+                />
+                <div className="min-w-0 space-y-0.5">
+                  <div className="font-black text-sm text-slate-900 dark:text-slate-100 truncate">
+                    {drawerItem.nameAr}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500">
+                    {drawerItem.sku} • {drawerItem.compoundBreakdown}
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    انقر على الصورة للمعاينة الكاملة أو التنزيل أو الاستبدال الفوري
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <div className="flex flex-wrap gap-1.5 border-b border-slate-200 dark:border-slate-700 pb-2">
               {[
                 { id: "stock", label: "الأرصدة والمخازن", icon: <Boxes className="w-3.5 h-3.5" /> },

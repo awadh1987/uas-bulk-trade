@@ -243,6 +243,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       countryOfOrigin: body.countryOfOrigin ? String(body.countryOfOrigin) : null,
       productionDate: body.productionDate ? String(body.productionDate) : null,
       expiryDate: body.expiryDate ? String(body.expiryDate) : null,
+      imageUrl:
+        body.imageUrl !== undefined
+          ? body.imageUrl
+            ? String(body.imageUrl)
+            : null
+          : undefined,
       taxRate: body.taxRate !== undefined && body.taxRate !== null ? Number(body.taxRate) : undefined,
       tenantSlug: scope.tenantSlug,
       actor,

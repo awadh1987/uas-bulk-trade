@@ -2524,6 +2524,9 @@ export function ClientPortalApp({
                   boardStats={boardStats}
                   draftLines={lines}
                   loading={boardLoading}
+                  portalTheme={portalTheme}
+                  onChangePortalTheme={(next) => setPortalTheme(next)}
+                  onToast={showNotice}
                   onRefresh={() => void refreshCatalogBoard()}
                   onAddToOrder={(item, qty) => {
                     handleAddCatalogItemToOrder(item, qty);
@@ -3072,6 +3075,9 @@ export function ClientPortalApp({
                   boardStats={computeClientCatalogBoardStats(displayItems)}
                   draftLines={lines}
                   loading={boardLoading}
+                  portalTheme={portalTheme}
+                  onChangePortalTheme={(next) => setPortalTheme(next)}
+                  onToast={showNotice}
                   onRefresh={() => void refreshCatalogBoard()}
                   onAddToOrder={handleAddCatalogItemToOrder}
                   onGoToOrder={() => {
@@ -5158,6 +5164,8 @@ export function ClientPortalApp({
                 clientName={account?.fullName || undefined}
                 initialOrderId={tradeInitialOrderId}
                 onConsumedInitialOrderId={() => setTradeInitialOrderId(null)}
+                portalTheme={portalTheme}
+                onChangePortalTheme={(next) => setPortalTheme(next)}
               />
             )}
           </div>

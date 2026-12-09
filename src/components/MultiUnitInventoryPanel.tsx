@@ -17,6 +17,7 @@ import {
 import { formatIsoToDmyTime, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { filterOutSyntheticTestRecords, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
 import { CatalogBulkDeleteModal } from "@/components/CatalogBulkDeleteModal";
+import { ItemMediaControl } from "@/components/ItemMediaControl";
 
 interface UomRecord {
   id: string;
@@ -129,7 +130,7 @@ interface StockMovementRecord {
   notes?: string | null;
   createdAt: string;
   createdAtDisplay?: string;
-  item?: { id: string; sku: string; nameAr: string; sectorType?: string; baseUnit?: { nameAr: string } };
+  item?: { id: string; sku: string; nameAr: string; imageUrl?: string | null; sectorType?: string; baseUnit?: { nameAr: string } };
   warehouse?: { id: string; nameAr: string };
   enteredUnit?: { id: string; nameAr: string };
 }
@@ -1275,22 +1276,33 @@ export function MultiUnitInventoryPanel({
               </div>
               <div className="space-y-1">
                 <label htmlFor={`${formUid}-item-image-file`} className="text-[11px] font-bold text-slate-500">
-                  {isAr ? "صورة الصنف (PNG/JPG/WEBP)" : "Item Picture (PNG/JPG/WEBP)"}
+                  {isAr ? "صورة الصنف (معاينة / رفع / سحب وإفلات)" : "Item Picture (Preview / Drag & Drop)"}
                 </label>
                 <div className="flex items-center gap-2">
-                  {itemImageUrl && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={itemImageUrl}
-                      alt={nameAr || "Item"}
-                      className="w-8 h-8 rounded-lg object-cover border border-slate-300 dark:border-slate-700 shrink-0"
-                    />
-                  )}
+                  <ItemMediaControl
+                    size="sm"
+                    itemId={editingItemId}
+                    scopeKey={sku || "item"}
+                    imageUrl={itemImageUrl || null}
+                    itemName={nameAr || (isAr ? "صنف مخزني" : "Inventory Item")}
+                    sku={sku || undefined}
+                    canUpload={!readOnly}
+                    lang={lang}
+                    onImageUpdated={(url) => {
+                      setItemImageUrl(url);
+                      if (editingItemId) {
+                        setItems((prev) =>
+                          prev.map((x) => (x.id === editingItemId ? { ...x, imageUrl: url } : x))
+                        );
+                      }
+                    }}
+                    onToast={notify}
+                  />
                   <input
                     id={`${formUid}-item-image-file`}
                     name="itemImageFile"
                     type="file"
-                    accept="image/png,image/jpeg,image/webp"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
                     disabled={uploadingItemImage}
                     onChange={(e) => {
                       const f = e.target.files?.[0];
@@ -1537,7 +1549,41 @@ export function MultiUnitInventoryPanel({
                           </span>
                         </td>
                         <td className="p-2 font-bold">
-                          {m.item?.nameAr || "—"}
+                          <div className="flex items-center gap-2">
+                            {m.item && (
+                              <ItemMediaControl
+                                size="xs"
+                                itemId={m.item.id}
+                                imageUrl={
+                                  m.item.imageUrl ??
+                                  items.find((it) => it.id === m.item?.id)?.imageUrl ??
+                                  null
+                                }
+                                itemName={m.item.nameAr}
+                                sku={m.item.sku}
+                                unitLabel={m.item.baseUnit?.nameAr}
+                                canUpload={!readOnly}
+                                showQuickActions={false}
+                                lang={lang}
+                                onImageUpdated={(url) => {
+                                  if (!m.item?.id) return;
+                                  const targetId = m.item.id;
+                                  setItems((prev) =>
+                                    prev.map((x) => (x.id === targetId ? { ...x, imageUrl: url } : x))
+                                  );
+                                  setMovements((prev) =>
+                                    prev.map((mv) =>
+                                      mv.item?.id === targetId
+                                        ? { ...mv, item: { ...mv.item, imageUrl: url } }
+                                        : mv
+                                    )
+                                  );
+                                }}
+                                onToast={notify}
+                              />
+                            )}
+                            <span>{m.item?.nameAr || "—"}</span>
+                          </div>
                         </td>
                         <td className="p-2 text-slate-500">
                           {m.warehouse?.nameAr || "—"}
@@ -1967,19 +2013,35 @@ export function MultiUnitInventoryPanel({
                         />
                       </td>
                       <td className="p-2">
-                        <div className="flex items-center gap-2">
-                          {item.imageUrl ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={item.imageUrl}
-                              alt={item.nameAr}
-                              className="w-9 h-9 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                            />
-                          ) : (
-                            <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0 text-slate-400">
-                              <Boxes className="w-4 h-4" />
-                            </div>
-                          )}
+                        <div className="flex items-center gap-2.5">
+                          <ItemMediaControl
+                            size="sm"
+                            itemId={item.id}
+                            imageUrl={item.imageUrl}
+                            itemName={item.nameAr}
+                            sku={item.sku}
+                            categoryLabel={item.category?.nameAr || undefined}
+                            unitLabel={item.baseUnit?.nameAr || undefined}
+                            stockLabel={item.compoundBreakdown || `${fmtNum(item.totalBaseQty ?? 0)} ${item.baseUnit?.nameAr || ""}`}
+                            priceLabel={
+                              Number(item.wholesalePrice || 0) > 0
+                                ? `جملة: ${fmtNum(item.wholesalePrice)}`
+                                : undefined
+                            }
+                            secondaryPriceLabel={
+                              Number(item.retailPrice || 0) > 0
+                                ? `تجزئة: ${fmtNum(item.retailPrice)}`
+                                : undefined
+                            }
+                            canUpload={!readOnly}
+                            lang={lang}
+                            onImageUpdated={(url) => {
+                              setItems((prev) =>
+                                prev.map((x) => (x.id === item.id ? { ...x, imageUrl: url } : x))
+                              );
+                            }}
+                            onToast={notify}
+                          />
                           <div>
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <span className="font-bold">{item.nameAr}</span>

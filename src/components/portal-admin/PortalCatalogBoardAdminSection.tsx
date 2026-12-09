@@ -34,6 +34,7 @@ import { getSectorUnitOptions } from "@/lib/sectorTerminology";
 import { filterOutSyntheticTestRecords, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
 import { formatIsoToDmy, formatMoney, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { CatalogBulkDeleteModal } from "@/components/CatalogBulkDeleteModal";
+import { ItemMediaControl } from "@/components/ItemMediaControl";
 
 interface InventorySuggestion {
   id: string;
@@ -44,6 +45,7 @@ interface InventorySuggestion {
   sellPrice: number;
   baseUnitCode: string;
   baseUnitLabel: string;
+  imageUrl?: string | null;
 }
 
 interface PortalCatalogBoardAdminSectionProps {
@@ -106,6 +108,7 @@ export function PortalCatalogBoardAdminSection({
   const [countryOfOrigin, setCountryOfOrigin] = useState("");
   const [productionDate, setProductionDate] = useState("");
   const [expiryDate, setExpiryDate] = useState("");
+  const [imageUrl, setImageUrl] = useState("");
   const [taxRate, setTaxRate] = useState("");
   const [isPublished, setIsPublished] = useState(true);
 
@@ -172,6 +175,7 @@ export function PortalCatalogBoardAdminSection({
     setCountryOfOrigin("");
     setProductionDate("");
     setExpiryDate("");
+    setImageUrl("");
     setTaxRate("");
     setIsPublished(true);
   }
@@ -215,6 +219,7 @@ export function PortalCatalogBoardAdminSection({
     setCountryOfOrigin(it.countryOfOrigin || "");
     setProductionDate(it.productionDate || "");
     setExpiryDate(it.expiryDate || "");
+    setImageUrl(it.imageUrl || "");
     setTaxRate(it.taxRate !== undefined && it.taxRate !== null ? String(it.taxRate) : "");
     setIsPublished(it.isPublished);
   }
@@ -261,6 +266,7 @@ export function PortalCatalogBoardAdminSection({
           countryOfOrigin: countryOfOrigin.trim() || null,
           productionDate: productionDate.trim() || null,
           expiryDate: expiryDate.trim() || null,
+          imageUrl: imageUrl.trim() || null,
           taxRate: taxRate !== "" ? Number(taxRate) : undefined,
           isPublished: forcePublish !== undefined ? forcePublish : isPublished,
         }),
@@ -584,6 +590,7 @@ export function PortalCatalogBoardAdminSection({
                     }
                     if (found.sellPrice > 0) setUnitPrice(String(found.sellPrice));
                     if (found.baseUnitCode) setUnitCode(found.baseUnitCode.toUpperCase());
+                    if (found.imageUrl) setImageUrl(found.imageUrl);
                   }
                 }}
                 className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
@@ -844,15 +851,47 @@ export function PortalCatalogBoardAdminSection({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-          <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
-            <input id={`${formUid}-f26`} name="checkbox_field_26"
-              type="checkbox"
-              checked={isPublished}
-              onChange={(e) => setIsPublished(e.target.checked)}
-            />
-            <span>نشر مباشرة للعملاء في بوابة العملاء (إزالة التحديد يحفظه كمسودة)</span>
-          </label>
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="flex items-center gap-2.5">
+              <ItemMediaControl
+                size="md"
+                boardItemId={editingId}
+                itemId={inventoryItemId || null}
+                scopeKey={sku || "portal_board"}
+                imageUrl={imageUrl || null}
+                itemName={titleAr || "صنف بوابة العملاء"}
+                sku={sku || undefined}
+                canUpload
+                onImageUpdated={(url) => {
+                  setImageUrl(url);
+                  if (editingId) {
+                    setItems((prev) =>
+                      prev.map((x) => (x.id === editingId ? { ...x, imageUrl: url } : x))
+                    );
+                  }
+                }}
+                onToast={onToast}
+              />
+              <div className="text-[11px]">
+                <div className="font-extrabold text-slate-700 dark:text-slate-200">
+                  صورة الصنف المنشور
+                </div>
+                <div className="text-slate-400">
+                  انقر أو اسحب وأفلت صورة (PNG/JPG/WEBP) للمعاينة أو الاستبدال
+                </div>
+              </div>
+            </div>
+
+            <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
+              <input id={`${formUid}-f26`} name="checkbox_field_26"
+                type="checkbox"
+                checked={isPublished}
+                onChange={(e) => setIsPublished(e.target.checked)}
+              />
+              <span>نشر مباشرة للعملاء في بوابة العملاء (إزالة التحديد يحفظه كمسودة)</span>
+            </label>
+          </div>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
@@ -951,6 +990,35 @@ export function PortalCatalogBoardAdminSection({
                       testId={`catalog-row-check-${it.id}`}
                     />
                   </div>
+                  <ItemMediaControl
+                    size="md"
+                    boardItemId={it.id}
+                    itemId={it.inventoryItemId}
+                    imageUrl={it.imageUrl}
+                    itemName={it.titleAr}
+                    sku={it.sku}
+                    categoryLabel={it.gradeLabel}
+                    unitLabel={it.displayUnitLabel}
+                    stockLabel={`${it.availabilityLabelAr}${it.remainingQty !== null && it.remainingQty !== undefined ? ` (${it.remainingQty})` : ""}`}
+                    priceLabel={`${formatMoney(it.unitPrice, it.currency)} / ${it.displayUnitLabel}`}
+                    secondaryPriceLabel={
+                      Number(it.partialUnitPrice || 0) > 0
+                        ? `تجزئة: ${formatMoney(Number(it.partialUnitPrice), it.currency)}`
+                        : undefined
+                    }
+                    canUpload
+                    onImageUpdated={(url) => {
+                      setItems((prev) =>
+                        prev.map((x) =>
+                          x.id === it.id ||
+                          (it.inventoryItemId && x.inventoryItemId === it.inventoryItemId)
+                            ? { ...x, imageUrl: url }
+                            : x
+                        )
+                      );
+                    }}
+                    onToast={onToast}
+                  />
                   <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-black text-sm">{it.titleAr}</span>

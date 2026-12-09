@@ -252,6 +252,7 @@ export async function listStaffCatalogBoard(options?: {
     baseUnitCode: string;
     baseUnitLabel: string;
     sectorType: "HARVEST" | "COMMERCIAL";
+    imageUrl: string | null;
   }>;
 }> {
   await syncPublishedCatalogStockTx(prisma).catch(() => null);
@@ -320,6 +321,7 @@ export async function listStaffCatalogBoard(options?: {
         baseUnitCode: it.baseUnit?.code || itDefUnit.code,
         baseUnitLabel: it.baseUnit?.nameAr || itDefUnit.labelAr,
         sectorType: itSector,
+        imageUrl: it.imageUrl ?? null,
       };
     }),
   };

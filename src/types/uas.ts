@@ -1,6 +1,6 @@
 import type { CurrencyCode } from "@/lib/formulas";
 
-export type ThemeName = "light" | "emerald" | "dark" | "royal" | "system";
+export type ThemeName = "light" | "emerald" | "dark" | "sand" | "royal" | "system";
 export type LanguageCode = "ar" | "en";
 export type TradingSectorId = "HARVEST" | "COMMERCIAL";
 

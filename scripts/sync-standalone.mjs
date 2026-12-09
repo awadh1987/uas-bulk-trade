@@ -16,11 +16,27 @@ function copyDirClean(src, dest) {
   fs.cpSync(src, dest, { recursive: true, force: true });
 }
 
+function mergeMissingFiles(src, dest) {
+  if (!fs.existsSync(src)) return;
+  fs.mkdirSync(dest, { recursive: true });
+  fs.cpSync(src, dest, { recursive: true, force: false, errorOnExist: false });
+}
+
+// Preserve any runtime-uploaded assets inside standalone/data before syncing rootDir/data -> standalone/data
+for (const persistentSubdir of ["item-images", "uploads", "portal-thread-attachments"]) {
+  mergeMissingFiles(
+    path.join(standaloneDir, "data", persistentSubdir),
+    path.join(rootDir, "data", persistentSubdir)
+  );
+  fs.mkdirSync(path.join(rootDir, "data", persistentSubdir), { recursive: true });
+}
+
 copyDirClean(path.join(nextDir, "static"), path.join(standaloneDir, ".next", "static"));
 copyDirClean(path.join(rootDir, "public"), path.join(standaloneDir, "public"));
 copyDirClean(path.join(rootDir, "data"), path.join(standaloneDir, "data"));
 fs.mkdirSync(path.join(standaloneDir, "data", "portal-thread-attachments"), { recursive: true });
 fs.mkdirSync(path.join(standaloneDir, "data", "item-images"), { recursive: true });
+fs.mkdirSync(path.join(standaloneDir, "data", "uploads"), { recursive: true });
 
 for (const fileName of [".env.production", "tenants_registry.json"]) {
   const srcFile = path.join(rootDir, fileName);

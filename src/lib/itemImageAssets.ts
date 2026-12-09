@@ -4,13 +4,14 @@ import path from "node:path";
 import { sanitizeTenantAssetKey } from "@/lib/brandingAssets";
 import { getDynamicDataDirectory } from "@/lib/tenant/tenantRegistry";
 
-export const MAX_ITEM_IMAGE_BYTES = 2 * 1024 * 1024; // 2 MB
+export const MAX_ITEM_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 
 const ALLOWED_ITEM_IMAGE_MIME: Record<string, string> = {
   "image/png": "png",
   "image/jpeg": "jpg",
   "image/jpg": "jpg",
   "image/webp": "webp",
+  "image/gif": "gif",
 };
 
 const EXT_TO_ITEM_IMAGE_MIME: Record<string, string> = {
@@ -18,13 +19,23 @@ const EXT_TO_ITEM_IMAGE_MIME: Record<string, string> = {
   jpg: "image/jpeg",
   jpeg: "image/jpeg",
   webp: "image/webp",
+  gif: "image/gif",
 };
 
 function resolveProjectRoot(): string {
   const baseDir = getDynamicDataDirectory();
   const normalized = baseDir.replace(/\\/g, "/").replace(/\/+$/, "");
+  if (normalized.endsWith("/.next/standalone/prisma")) {
+    return path.resolve(/*turbopackIgnore: true*/ baseDir, "..", "..", "..");
+  }
+  if (normalized.endsWith("/.next/standalone/data")) {
+    return path.resolve(/*turbopackIgnore: true*/ baseDir, "..", "..", "..");
+  }
   if (normalized.endsWith("/.next/standalone")) {
     return path.resolve(/*turbopackIgnore: true*/ baseDir, "..", "..");
+  }
+  if (normalized.endsWith("/prisma") || normalized.endsWith("/data")) {
+    return path.resolve(/*turbopackIgnore: true*/ baseDir, "..");
   }
   return baseDir;
 }
@@ -68,6 +79,12 @@ export function detectItemImageTypeFromBuffer(
     return { ext: "webp", contentType: "image/webp" };
   }
 
+  // GIF: GIF87a or GIF89a
+  const gifSig = buffer.subarray(0, 6).toString("ascii");
+  if (gifSig === "GIF87a" || gifSig === "GIF89a") {
+    return { ext: "gif", contentType: "image/gif" };
+  }
+
   return null;
 }
 
@@ -81,7 +98,7 @@ export function validateItemImageUpload(params: {
   if (params.buffer.length > MAX_ITEM_IMAGE_BYTES) {
     return {
       ok: false,
-      error: "حجم صورة الصنف يجب أن لا يتجاوز 2 ميجابايت / Item image must be <= 2 MB.",
+      error: "حجم صورة الصنف يجب أن لا يتجاوز 5 ميجابايت / Item image must be <= 5 MB.",
     };
   }
 
@@ -89,7 +106,7 @@ export function validateItemImageUpload(params: {
   if (cleanMime && !ALLOWED_ITEM_IMAGE_MIME[cleanMime]) {
     return {
       ok: false,
-      error: "صيغة الصورة غير مدعومة (المسموح: PNG, JPG, WEBP) / Unsupported image format (PNG, JPG, WEBP only).",
+      error: "صيغة الصورة غير مدعومة (المسموح: PNG, JPG, WEBP, GIF) / Unsupported image format.",
     };
   }
 
@@ -97,7 +114,7 @@ export function validateItemImageUpload(params: {
   if (!detected) {
     return {
       ok: false,
-      error: "محتوى الملف ليس صورة صالحة (PNG/JPG/WEBP) / Invalid or corrupted image content.",
+      error: "محتوى الملف ليس صورة صالحة (PNG/JPG/WEBP/GIF) / Invalid or corrupted image content.",
     };
   }
 
@@ -109,7 +126,7 @@ export function decodeItemImageDataUrl(
 ): { buffer: Buffer; ext: string; contentType: string } | null {
   const match = dataUrl
     .trim()
-    .match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=\r\n]+)$/i);
+    .match(/^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=\r\n]+)$/i);
   if (!match) return null;
   const buffer = Buffer.from(match[2], "base64");
   const check = validateItemImageUpload({ buffer, mimeType: match[1] });
@@ -162,16 +179,26 @@ export function readItemImageFile(
   const contentType = EXT_TO_ITEM_IMAGE_MIME[ext];
   if (!contentType) return null;
 
-  const candidate = path.join(/*turbopackIgnore: true*/ resolveItemImagesDir(safeTenant), rawFilename);
-  try {
-    if (fs.existsSync(/*turbopackIgnore: true*/ candidate)) {
-      const buffer = fs.readFileSync(/*turbopackIgnore: true*/ candidate);
-      if (buffer.length > 0) {
-        return { buffer, contentType };
+  const primaryDir = resolveItemImagesDir(safeTenant);
+  const legacyNestedDir = path.join(
+    /*turbopackIgnore: true*/ resolveProjectRoot(),
+    "data",
+    "data",
+    "item-images",
+    safeTenant
+  );
+  for (const candidateDir of [primaryDir, legacyNestedDir]) {
+    const candidate = path.join(/*turbopackIgnore: true*/ candidateDir, rawFilename);
+    try {
+      if (fs.existsSync(/*turbopackIgnore: true*/ candidate)) {
+        const buffer = fs.readFileSync(/*turbopackIgnore: true*/ candidate);
+        if (buffer.length > 0) {
+          return { buffer, contentType };
+        }
       }
+    } catch {
+      // continue to fallback
     }
-  } catch {
-    return null;
   }
   return null;
 }

@@ -1129,6 +1129,9 @@ async function handlePost(req: NextRequest) {
           countryOfOrigin: body.countryOfOrigin ? String(body.countryOfOrigin).trim() || null : null,
           productionDate: body.productionDate ? String(body.productionDate).trim().slice(0, 10) : null,
           expiryDate: body.expiryDate ? String(body.expiryDate).trim().slice(0, 10) : null,
+          ...(body.imageUrl !== undefined
+            ? { imageUrl: body.imageUrl ? String(body.imageUrl).trim() : null }
+            : {}),
           trackBatchOrLot: Boolean(body.trackBatchOrLot),
           trackExpiry: Boolean(body.trackExpiry || body.expiryDate),
           status: rawStatus,

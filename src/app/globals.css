@@ -77,6 +77,22 @@ body.theme-royal {
   --light-border: rgba(99, 102, 241, 0.35);
 }
 
+html.theme-sand,
+body.theme-sand {
+  --bg-primary: #faf5ec;
+  --bg-elevated: #f3eadb;
+  --bg-card: #fffdf9;
+  --text-primary: #271e14;
+  --text-secondary: #6b563e;
+  --accent: #b45309;
+  --accent-hover: #92400e;
+  --accent-soft: #fef3c7;
+  --accent-contrast: #ffffff;
+  --border-color: #e4d4bc;
+  --light-sheen: rgba(217, 119, 6, 0.14);
+  --light-border: rgba(217, 119, 6, 0.36);
+}
+
 html,
 body {
   max-width: 100%;

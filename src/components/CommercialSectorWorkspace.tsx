@@ -24,6 +24,7 @@ import { MultiUnitInventoryPanel } from "@/components/MultiUnitInventoryPanel";
 import { CommercialCatalogControlPanel } from "@/components/CommercialCatalogControlPanel";
 import { CommercialCore2OpsPanel } from "@/components/CommercialCore2OpsPanel";
 import { CatalogBulkDeleteModal } from "@/components/CatalogBulkDeleteModal";
+import { ItemMediaControl } from "@/components/ItemMediaControl";
 import {
   BulkRowCheckbox,
   BulkSelectMasterBar,
@@ -36,6 +37,8 @@ interface CommercialStockBucket {
   itemId: string;
   sku: string;
   itemNameAr: string;
+  imageUrl?: string | null;
+  categoryNameAr?: string | null;
   sectorType?: string;
   producerCompany?: string | null;
   countryOfOrigin?: string | null;
@@ -59,6 +62,11 @@ interface CommercialStockBucket {
 
 interface CommercialMovementRow {
   id: string;
+  itemId?: string;
+  sku?: string;
+  itemNameAr?: string;
+  imageUrl?: string | null;
+  warehouseNameAr?: string;
   movementType: string;
   direction?: "INBOUND" | "OUTBOUND";
   directionLabelAr?: string;
@@ -68,7 +76,7 @@ interface CommercialMovementRow {
   createdAt: string;
   createdAtDisplay?: string;
   notes?: string | null;
-  item?: { sku: string; nameAr: string; baseUnit?: { nameAr: string } };
+  item?: { id?: string; sku: string; nameAr: string; imageUrl?: string | null; baseUnit?: { nameAr: string } };
   warehouse?: { nameAr: string };
   enteredUnit?: { nameAr: string };
 }
@@ -206,6 +214,7 @@ export function CommercialSectorWorkspace({
   const [catTaxRate, setCatTaxRate] = useState("");
   const [catPurchasePrice, setCatPurchasePrice] = useState("");
   const [catDispatchCost, setCatDispatchCost] = useState("");
+  const [catImageUrl, setCatImageUrl] = useState("");
 
   // Quick GRN Form
   const [grnItemId, setGrnItemId] = useState("");
@@ -302,6 +311,7 @@ export function CommercialSectorWorkspace({
         taxRate: catTaxRate !== "" ? Number(catTaxRate) : 0,
         purchasePrice: catPurchasePrice !== "" ? Number(catPurchasePrice) : 0,
         dispatchCost: catDispatchCost !== "" ? Number(catDispatchCost) : 0,
+        imageUrl: catImageUrl.trim() || undefined,
         isPublished: true,
       }),
     });
@@ -318,6 +328,7 @@ export function CommercialSectorWorkspace({
       setCatTaxRate("");
       setCatPurchasePrice("");
       setCatDispatchCost("");
+      setCatImageUrl("");
       await loadCommercial(false);
     }
   }
@@ -846,6 +857,21 @@ export function CommercialSectorWorkspace({
                   placeholder="الضريبة %"
                   className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
                 />
+                <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-4 xl:col-span-7 pt-1">
+                  <ItemMediaControl
+                    size="sm"
+                    scopeKey="commercial_cat"
+                    imageUrl={catImageUrl || null}
+                    itemName={catTitle || "صنف تجاري جديد"}
+                    unitLabel={catBulkLabel}
+                    canUpload={!readOnly}
+                    onImageUpdated={(url) => setCatImageUrl(url)}
+                    onToast={onToast}
+                  />
+                  <span className="text-[11px] font-bold text-slate-500">
+                    صورة الصنف (انقر أو اسحب وأفلت صورة للرفع والمعاينة)
+                  </span>
+                </div>
               </div>
             </form>
           )}
@@ -880,6 +906,32 @@ export function CommercialSectorWorkspace({
                       uidPrefix={`${formUid}-cat`}
                     />
                   </div>
+                  <ItemMediaControl
+                    size="md"
+                    boardItemId={item.id}
+                    itemId={item.inventoryItemId}
+                    imageUrl={item.imageUrl}
+                    itemName={item.titleAr}
+                    sku={item.sku}
+                    categoryLabel={CATEGORY_LABELS_AR[item.categoryGroup || "GENERAL_COMMERCIAL"] || item.categoryLabel}
+                    unitLabel={item.displayUnitLabel}
+                    stockLabel={`المتبقي: ${item.remainingQty ?? "مفتوح"}`}
+                    priceLabel={`${formatMoney(item.unitPrice, item.currency)} / ${item.displayUnitLabel}`}
+                    canUpload={!readOnly}
+                    onImageUpdated={(url) => {
+                      setCommercialCatalog((prev) =>
+                        prev.map((c) => (c.id === item.id ? { ...c, imageUrl: url } : c))
+                      );
+                      if (item.inventoryItemId) {
+                        setStockBuckets((prev) =>
+                          prev.map((sb) =>
+                            sb.itemId === item.inventoryItemId ? { ...sb, imageUrl: url } : sb
+                          )
+                        );
+                      }
+                    }}
+                    onToast={onToast}
+                  />
                   <div className="space-y-1">
                     <div className="font-black text-sm">{item.titleAr}</div>
                     <div className="flex flex-wrap gap-1.5 text-[10px]">
@@ -1069,7 +1121,52 @@ export function CommercialSectorWorkspace({
                 {stockBuckets.map((b) => (
                   <tr key={b.id}>
                     <td className="p-2 font-bold">
-                      {b.itemNameAr} <span className="text-slate-400 font-mono">({b.sku})</span>
+                      <div className="flex items-center gap-2.5">
+                        <ItemMediaControl
+                          size="sm"
+                          itemId={b.itemId}
+                          imageUrl={b.imageUrl}
+                          itemName={b.itemNameAr}
+                          sku={b.sku}
+                          categoryLabel={b.categoryNameAr || undefined}
+                          unitLabel={b.baseUnitLabel}
+                          stockLabel={`متاح: ${fmtNum(b.availableBaseQty)} ${b.baseUnitLabel} (فعلي: ${fmtNum(b.onHandBaseQty)})`}
+                          priceLabel={
+                            Number(b.wholesalePrice || 0) > 0
+                              ? `جملة: ${fmtNum(Number(b.wholesalePrice))}`
+                              : undefined
+                          }
+                          canUpload={!readOnly}
+                          onImageUpdated={(url) => {
+                            setStockBuckets((prev) =>
+                              prev.map((row) =>
+                                row.itemId === b.itemId ? { ...row, imageUrl: url } : row
+                              )
+                            );
+                            setCommercialCatalog((prev) =>
+                              prev.map((c) =>
+                                c.inventoryItemId === b.itemId ? { ...c, imageUrl: url } : c
+                              )
+                            );
+                            setMovements((prev) =>
+                              prev.map((mv) =>
+                                (mv.itemId || mv.item?.id) === b.itemId
+                                  ? {
+                                      ...mv,
+                                      imageUrl: url,
+                                      item: mv.item ? { ...mv.item, imageUrl: url } : mv.item,
+                                    }
+                                  : mv
+                              )
+                            );
+                          }}
+                          onToast={onToast}
+                        />
+                        <div>
+                          <div>{b.itemNameAr}</div>
+                          <div className="text-[10px] text-slate-400 font-mono">{b.sku}</div>
+                        </div>
+                      </div>
                     </td>
                     <td className="p-2 text-[11px] text-slate-600 dark:text-slate-300">
                       <div>{b.producerCompany || "—"}</div>
@@ -1141,8 +1238,43 @@ export function CommercialSectorWorkspace({
                               {m.directionLabelAr || (isIn ? "وارد (+)" : "صادر (-)")} • {m.movementType}
                             </span>
                           </td>
-                          <td className="p-2 font-bold">{m.item?.nameAr || "—"}</td>
-                          <td className="p-2 text-slate-500">{m.warehouse?.nameAr || "—"}</td>
+                          <td className="p-2 font-bold">
+                            <div className="flex items-center gap-2">
+                              <ItemMediaControl
+                                size="xs"
+                                itemId={m.itemId || m.item?.id}
+                                imageUrl={m.imageUrl ?? m.item?.imageUrl ?? null}
+                                itemName={m.item?.nameAr || m.itemNameAr || "صنف"}
+                                sku={m.item?.sku || m.sku}
+                                unitLabel={m.item?.baseUnit?.nameAr}
+                                canUpload={!readOnly && Boolean(m.itemId || m.item?.id)}
+                                showQuickActions={false}
+                                onImageUpdated={(url) => {
+                                  const targetItemId = m.itemId || m.item?.id;
+                                  if (!targetItemId) return;
+                                  setStockBuckets((prev) =>
+                                    prev.map((sb) =>
+                                      sb.itemId === targetItemId ? { ...sb, imageUrl: url } : sb
+                                    )
+                                  );
+                                  setMovements((prev) =>
+                                    prev.map((mv) =>
+                                      (mv.itemId || mv.item?.id) === targetItemId
+                                        ? {
+                                            ...mv,
+                                            imageUrl: url,
+                                            item: mv.item ? { ...mv.item, imageUrl: url } : mv.item,
+                                          }
+                                        : mv
+                                    )
+                                  );
+                                }}
+                                onToast={onToast}
+                              />
+                              <span>{m.item?.nameAr || m.itemNameAr || "—"}</span>
+                            </div>
+                          </td>
+                          <td className="p-2 text-slate-500">{m.warehouse?.nameAr || m.warehouseNameAr || "—"}</td>
                           <td className="p-2 font-mono font-bold whitespace-nowrap">
                             <bdi dir="ltr">
                               {isIn ? "+" : "-"}

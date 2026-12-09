@@ -135,10 +135,16 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         itemId: sb.itemId,
         sku: sb.item.sku,
         itemNameAr: sb.item.nameAr,
+        imageUrl: sb.item.imageUrl ?? null,
+        categoryNameAr: sb.item.category?.nameAr ?? null,
         producerCompany: sb.item.producerCompany ?? null,
         countryOfOrigin: sb.item.countryOfOrigin ?? sb.item.origin ?? null,
         productionDate: sb.item.productionDate ?? null,
         expiryDate: sb.item.expiryDate ?? null,
+        purchasePrice: Number(sb.item.purchasePrice || 0),
+        dispatchCost: Number(sb.item.dispatchCost || 0),
+        wholesalePrice: Number(sb.item.wholesalePrice || 0),
+        retailPrice: Number(sb.item.retailPrice || 0),
         taxRate: Number(sb.item.taxRate || 0),
         baseUnitLabel: sb.item.baseUnit?.nameAr || "وحدة",
         warehouseId: sb.warehouseId,
@@ -157,7 +163,19 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       itemId: m.itemId,
       sku: m.item.sku,
       itemNameAr: m.item.nameAr,
+      imageUrl: m.item.imageUrl ?? null,
       warehouseNameAr: m.warehouse.nameAr,
+      item: {
+        id: m.item.id,
+        sku: m.item.sku,
+        nameAr: m.item.nameAr,
+        imageUrl: m.item.imageUrl ?? null,
+        baseUnit: m.item.baseUnit ? { nameAr: m.item.baseUnit.nameAr } : undefined,
+      },
+      warehouse: {
+        id: m.warehouse.id,
+        nameAr: m.warehouse.nameAr,
+      },
       movementType: m.movementType,
       direction: Number(m.baseQtyDelta) >= 0 ? "INBOUND" : "OUTBOUND",
       directionLabelAr: Number(m.baseQtyDelta) >= 0 ? "وارد (+)" : "صادر (-)",
@@ -246,6 +264,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         countryOfOrigin: body.countryOfOrigin ? String(body.countryOfOrigin) : null,
         productionDate: body.productionDate ? String(body.productionDate) : null,
         expiryDate: body.expiryDate ? String(body.expiryDate) : null,
+        imageUrl:
+          body.imageUrl !== undefined
+            ? body.imageUrl
+              ? String(body.imageUrl)
+              : null
+            : undefined,
         taxRate: body.taxRate !== undefined ? Number(body.taxRate) : 0,
         unitCode: String(body.unitCode || "CARTON"),
         unitLabel: String(body.unitLabel || "كرتون / طرد"),
