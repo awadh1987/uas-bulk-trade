@@ -36,6 +36,8 @@ export interface OrderOverride {
   branches?: number;
 }
 
+import { activateTenantAfterPayment } from "./trialLifecycle";
+
 export type OrderStatus =
   | "PENDING_PAYMENT"
   | "PENDING_VERIFICATION"
@@ -518,6 +520,7 @@ export async function confirmPaymentAndIssueLicense(
         o.lastError = undefined;
         o.adminPasswordEnc = undefined;
       });
+        await activateTenantAfterPayment({ tenantIdOrSlug: done.slug || done.companyName, planId: done.plan }).catch((e) => console.warn("[Trial Lifecycle]", e));
       if (Number(done.amount) > 0 && source !== "ADMIN_OVERRIDE") {
         try {
           const { recordPaidSubscriptionOrderToGl } = await import("./saasBillingGlEngine");

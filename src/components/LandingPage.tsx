@@ -118,6 +118,15 @@ interface VerifyResult {
   message?: string;
 }
 
+function shuffleItems<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
 export function LandingPage({
   state,
   lang,
@@ -237,7 +246,7 @@ export function LandingPage({
                 ? `https://${t.slug}.${displayRoot}`
                 : t.tenantUrl || `https://${t.slug}.${displayRoot}`,
           }));
-          setActiveTenants(normalizedTenants);
+          setActiveTenants(shuffleItems(normalizedTenants));
         }
         if (Array.isArray(data.clientCards)) {
           setTenantClientCards(data.clientCards);
@@ -986,6 +995,14 @@ export function LandingPage({
                 aria-label={isAr ? "بحث عن منشأة" : "Filter workspaces"}
                 className="w-full sm:w-80 px-3.5 py-2 rounded-xl text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 focus:outline-none focus:border-emerald-500"
               />
+                <button
+                  type="button"
+                  data-testid="shuffle-tenants-btn"
+                  onClick={() => setActiveTenants((prev) => shuffleItems(prev))}
+                  className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-emerald-500 transition"
+                >
+                  {isAr ? "عشوائي / إعادة ترتيب" : "Shuffle"}
+                </button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {activeTenants

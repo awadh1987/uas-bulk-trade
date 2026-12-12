@@ -455,6 +455,21 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
               <h3 className="sm:col-span-2 font-black text-sm text-slate-900 dark:text-white">
                 {isAr ? "التفعيل الفوري" : "Instant activation"}
               </h3>
+                <div
+                  data-testid="trial-30d-banner"
+                  className="sm:col-span-2 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-950 dark:text-emerald-100 space-y-1"
+                >
+                  <p className="font-black">
+                    {isAr
+                      ? "فترة تجريبية مجانية لمدة شهر واحد (30 يوماً) عند التسجيل"
+                      : "1-Month (30-Day) Free Trial Included on Registration"}
+                  </p>
+                  <p className="text-[11px] opacity-90">
+                    {isAr
+                      ? "تبدأ مساحة عملك فوراً بحالة تجريبية لمدة 30 يوماً، وفي حال عدم تأكيد السداد قبل انتهاء المدة يتم إيقاف الحساب مؤقتاً (SUSPENDED) ثم إعادة تفعيله تلقائياً فور تأكيد الدفع."
+                      : "Your workspace starts immediately on a 30-day trial; if payment is not confirmed by day 30, the workspace moves to SUSPENDED and reactivates once payment is confirmed."}
+                  </p>
+                </div>
 
               <div className="sm:col-span-2">
                 <label htmlFor={`${uid}-company`} className={labelCls}>{isAr ? "اسم المنشأة التجارية" : "Organization name"}</label>

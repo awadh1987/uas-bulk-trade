@@ -2295,6 +2295,13 @@ model TenantRegistry {
   allowedModesJson String   @default("[\"local\",\"lan\",\"cloud\"]")
   maxSeats         Int      @default(10)
   status           String   @default("ACTIVE") // ACTIVE | SUSPENDED | REVOKED | EXPIRED | ARCHIVED
+  subscriptionStatus String    @default("ACTIVE") // TRIALING | ACTIVE | SUSPENDED
+  trialStartedAt     DateTime?
+  trialEndsAt        DateTime?
+  trialUsedAt        DateTime?
+  selectedPlan       String?
+  suspendedAt        DateTime?
+  suspensionReason   String?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
