@@ -17,7 +17,7 @@ import {
 } from "@/lib/multiUnitInventoryEngine";
 import { normalizeTagsInput, parseTagsJson } from "@/lib/catalog/intensiveCatalogEngine";
 import { dAdd, dSub, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
-import { getActiveTenantSlug } from "@/lib/tenant";
+import { getActiveTenantId, getActiveTenantSlug, getTenantMetadata } from "@/lib/tenant";
 import { authorizeApiAction, isCommercialPeriodLockError, jsonError, periodLockedError } from "@/lib/apiHelpers";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
@@ -41,6 +41,24 @@ import {
 
 export const dynamic = "force-dynamic";
 
+function resolveTenantSlugWhere(): string | { in: string[] } {
+  const tenantSlug = getActiveTenantSlug();
+  const tenantId = getActiveTenantId();
+  if (!tenantId || tenantId === "default" || tenantSlug === "default") {
+    return "default";
+  }
+  const iso = getTenantMetadata(tenantId)?.isolationMode;
+  const isDedicated =
+    iso === "DEDICATED_DB" ||
+    iso === "DEDICATED_HOST_PG" ||
+    iso === "SCHEMA" ||
+    iso === "LOCAL_SQLITE";
+  const slugs = isDedicated
+    ? Array.from(new Set([tenantSlug, tenantId, "default"].filter(Boolean)))
+    : Array.from(new Set([tenantSlug, tenantId].filter(Boolean)));
+  return slugs.length <= 1 ? slugs[0] || "default" : { in: slugs };
+}
+
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
     await ensureSqliteDatabaseReady();
@@ -52,7 +70,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       ensureDefaultWarehousesSeeded(),
     ]);
 
-    const tenantSlug = getActiveTenantSlug();
+    const tenantSlugFilter = resolveTenantSlugWhere();
     const rawSector = (req.nextUrl.searchParams.get("sectorType") || "").trim().toUpperCase();
     const sectorFilter =
       rawSector === "COMMERCIAL" || rawSector === "HARVEST" ? rawSector : undefined;
@@ -62,7 +80,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 
     const items = await prisma.inventoryItem.findMany({
       where: {
-        tenantSlug,
+        tenantSlug: tenantSlugFilter,
         ...(sectorFilter ? { sectorType: sectorFilter } : {}),
         ...(rawStatus ? { status: rawStatus } : {}),
         ...(whZoneFilter ? { whZone: whZoneFilter } : {}),
@@ -470,36 +488,65 @@ async function upsertItem(req: NextRequest) {
       );
     }
 
-    const nameAr = String(body.nameAr || "").trim();
-    const nameEn = String(body.nameEn || nameAr).trim();
-    const rawSku =
-      normalizeCatalogSku(body.sku) ||
-      `SKU-${Date.now().toString(36).toUpperCase()}`;
+    const targetItemId = body.id ? String(body.id).trim() : "";
+    const providedNameAr = body.nameAr !== undefined ? String(body.nameAr || "").trim() : undefined;
 
-    if (!nameAr) {
+    if (!targetItemId && !providedNameAr) {
       return jsonError("يرجى إدخال اسم الصنف / Item name is required.", 400);
     }
 
+    const tenantSlugFilter = resolveTenantSlugWhere();
     const saved = await prisma.$transaction(async (tx) => {
+      const existingItem = targetItemId
+        ? await tx.inventoryItem.findFirst({
+            where: { id: targetItemId, tenantSlug: tenantSlugFilter },
+          })
+        : null;
+      if (targetItemId && !existingItem) {
+        throw new Error("ITEM_NOT_FOUND");
+      }
+
+      const nameAr =
+        providedNameAr !== undefined
+          ? providedNameAr || existingItem?.nameAr || ""
+          : existingItem?.nameAr || "";
+      if (!nameAr) {
+        throw new Error("ITEM_NAME_REQUIRED");
+      }
+      const nameEn =
+        body.nameEn !== undefined
+          ? String(body.nameEn || nameAr).trim()
+          : existingItem?.nameEn || nameAr;
+      const rawSku =
+        body.sku !== undefined && String(body.sku || "").trim()
+          ? normalizeCatalogSku(body.sku)
+          : existingItem?.sku || `SKU-${Date.now().toString(36).toUpperCase()}`;
+
       const unitTiersPre = Array.isArray(body.units)
         ? (body.units as Array<Record<string, unknown>>)
         : Array.isArray(body.conversions)
           ? (body.conversions as Array<Record<string, unknown>>)
           : [];
       const dupPolicy =
-        String(body.duplicatePolicy || (body.id ? "UPDATE" : "REJECT")).trim().toUpperCase() === "UPDATE"
+        String(body.duplicatePolicy || (existingItem ? "UPDATE" : "REJECT")).trim().toUpperCase() === "UPDATE"
           ? "UPDATE"
           : "REJECT";
       const conflictCheck = await validateSkuAndBarcodeConflictTx(tx, {
-        id: body.id ? String(body.id) : null,
+        id: existingItem?.id || null,
         sku: rawSku,
-        barcode: normalizeCatalogBarcode(body.barcode),
+        barcode:
+          body.barcode !== undefined
+            ? normalizeCatalogBarcode(body.barcode)
+            : existingItem?.barcode ?? null,
         unitBarcodes: unitTiersPre.map((u) => (u.barcode ? String(u.barcode) : null)),
         duplicatePolicy: dupPolicy,
       });
       const sku = conflictCheck.normalizedSku || rawSku;
       // 1. Resolve or auto-create Base Unit (supports "OTHER" inline custom unit creation)
-      let baseUnitId = String(body.baseUnitId || "").trim();
+      let baseUnitId =
+        body.baseUnitId !== undefined
+          ? String(body.baseUnitId || "").trim()
+          : existingItem?.baseUnitId || "";
       const customBaseUnitName = String(body.customBaseUnitName || "").trim();
       if (!baseUnitId || baseUnitId === "OTHER") {
         if (customBaseUnitName) {
@@ -526,7 +573,10 @@ async function upsertItem(req: NextRequest) {
       }
 
       // 2. Resolve or auto-create Category (supports "OTHER" inline custom category)
-      let categoryId: string | null = body.categoryId ? String(body.categoryId).trim() : null;
+      let categoryId: string | null =
+        body.categoryId !== undefined
+          ? (body.categoryId ? String(body.categoryId).trim() : null)
+          : (existingItem?.categoryId ?? null);
       const customCategoryName = String(body.customCategoryName || "").trim();
       if (categoryId === "OTHER" || (!categoryId && customCategoryName)) {
         if (customCategoryName) {
@@ -548,9 +598,10 @@ async function upsertItem(req: NextRequest) {
       }
 
       // 3. Resolve or auto-create Default Warehouse (supports "OTHER" inline custom warehouse)
-      let defaultWarehouseId: string | null = body.defaultWarehouseId
-        ? String(body.defaultWarehouseId).trim()
-        : null;
+      let defaultWarehouseId: string | null =
+        body.defaultWarehouseId !== undefined
+          ? (body.defaultWarehouseId ? String(body.defaultWarehouseId).trim() : null)
+          : (existingItem?.defaultWarehouseId ?? null);
       const customWarehouseName = String(body.customWarehouseName || "").trim();
       if (defaultWarehouseId === "OTHER" || (!defaultWarehouseId && customWarehouseName)) {
         if (customWarehouseName) {
@@ -575,31 +626,64 @@ async function upsertItem(req: NextRequest) {
       }
 
       // 4. Open Item Type, Grade, and Origin (supporting "OTHER" custom strings)
-      const rawType = String(body.itemType || "STOCKABLE").trim();
+      const rawType =
+        body.itemType !== undefined
+          ? String(body.itemType || "STOCKABLE").trim()
+          : existingItem?.itemType || "STOCKABLE";
       const itemType =
         rawType === "OTHER" && body.customItemType
           ? String(body.customItemType).trim()
           : rawType || "STOCKABLE";
-      const rawGrade = body.grade ? String(body.grade).trim() : "";
+      const rawGrade =
+        body.grade !== undefined
+          ? (body.grade ? String(body.grade).trim() : "")
+          : existingItem?.grade || "";
       const grade =
         rawGrade === "OTHER" && body.customGrade
           ? String(body.customGrade).trim()
           : rawGrade || null;
-      const rawOrigin = body.origin ? String(body.origin).trim() : "";
+      const rawOrigin =
+        body.origin !== undefined
+          ? (body.origin ? String(body.origin).trim() : "")
+          : existingItem?.origin || "";
       const origin =
         rawOrigin === "OTHER" && body.customOrigin
           ? String(body.customOrigin).trim()
           : rawOrigin || null;
 
-      const rawSectorType = String(body.sectorType || "COMMERCIAL").trim().toUpperCase();
+      const rawSectorType =
+        body.sectorType !== undefined
+          ? String(body.sectorType || "COMMERCIAL").trim().toUpperCase()
+          : String(existingItem?.sectorType || "COMMERCIAL").trim().toUpperCase();
       const sectorType = rawSectorType === "HARVEST" ? "HARVEST" : "COMMERCIAL";
-      const producerCompany = body.producerCompany ? String(body.producerCompany).trim() || null : null;
-      const countryOfOrigin = body.countryOfOrigin ? String(body.countryOfOrigin).trim() || null : null;
-      const productionDate = parseFlexibleDateToYmd(body.productionDate);
-      const expiryDate = parseFlexibleDateToYmd(body.expiryDate, { endOfMonthForMonthOnly: true });
-      const whZone = body.whZone ? String(body.whZone).trim() || null : null;
-      const zoneLocation = body.zoneLocation ? String(body.zoneLocation).trim() || null : null;
-      const zoneBin = body.zoneBin ? String(body.zoneBin).trim() || null : null;
+      const producerCompany =
+        body.producerCompany !== undefined
+          ? (body.producerCompany ? String(body.producerCompany).trim() || null : null)
+          : (existingItem?.producerCompany ?? null);
+      const countryOfOrigin =
+        body.countryOfOrigin !== undefined
+          ? (body.countryOfOrigin ? String(body.countryOfOrigin).trim() || null : null)
+          : (existingItem?.countryOfOrigin ?? null);
+      const productionDate =
+        body.productionDate !== undefined
+          ? parseFlexibleDateToYmd(body.productionDate)
+          : (existingItem?.productionDate ?? null);
+      const expiryDate =
+        body.expiryDate !== undefined
+          ? parseFlexibleDateToYmd(body.expiryDate, { endOfMonthForMonthOnly: true })
+          : (existingItem?.expiryDate ?? null);
+      const whZone =
+        body.whZone !== undefined
+          ? (body.whZone ? String(body.whZone).trim() || null : null)
+          : (existingItem?.whZone ?? null);
+      const zoneLocation =
+        body.zoneLocation !== undefined
+          ? (body.zoneLocation ? String(body.zoneLocation).trim() || null : null)
+          : (existingItem?.zoneLocation ?? null);
+      const zoneBin =
+        body.zoneBin !== undefined
+          ? (body.zoneBin ? String(body.zoneBin).trim() || null : null)
+          : (existingItem?.zoneBin ?? null);
       const imageUrlRaw =
         body.imageUrl !== undefined
           ? typeof body.imageUrl === "string" && body.imageUrl.trim()
@@ -607,11 +691,16 @@ async function upsertItem(req: NextRequest) {
             : null
           : undefined;
       const tenantSlug = getActiveTenantSlug();
-      const rawStatus = body.status ? String(body.status).trim().toUpperCase() : "ACTIVE";
+      const rawStatus =
+        body.status !== undefined
+          ? String(body.status || "ACTIVE").trim().toUpperCase()
+          : String(existingItem?.status || "ACTIVE").trim().toUpperCase();
       const isActive =
         body.isActive !== undefined
           ? Boolean(body.isActive)
-          : rawStatus !== "PAUSED" && rawStatus !== "ARCHIVED";
+          : body.status !== undefined
+            ? rawStatus !== "PAUSED" && rawStatus !== "ARCHIVED"
+            : (existingItem?.isActive ?? true);
 
       const itemData = {
         tenantSlug,
@@ -619,11 +708,23 @@ async function upsertItem(req: NextRequest) {
         barcode: conflictCheck.normalizedBarcode,
         nameAr,
         nameEn,
-        brand: body.brand ? String(body.brand).trim() || null : null,
+        brand:
+          body.brand !== undefined
+            ? (body.brand ? String(body.brand).trim() || null : null)
+            : (existingItem?.brand ?? null),
         categoryId,
-        subCategory: body.subCategory ? String(body.subCategory).trim() || null : null,
-        tagsJson: JSON.stringify(normalizeTagsInput(body.tags)),
-        substituteItemIdsJson: JSON.stringify(normalizeTagsInput(body.substituteItemIds)),
+        subCategory:
+          body.subCategory !== undefined
+            ? (body.subCategory ? String(body.subCategory).trim() || null : null)
+            : (existingItem?.subCategory ?? null),
+        tagsJson:
+          body.tags !== undefined
+            ? JSON.stringify(normalizeTagsInput(body.tags))
+            : (existingItem?.tagsJson ?? "[]"),
+        substituteItemIdsJson:
+          body.substituteItemIds !== undefined
+            ? JSON.stringify(normalizeTagsInput(body.substituteItemIds))
+            : (existingItem?.substituteItemIdsJson ?? "[]"),
         itemType,
         sectorType,
         grade,
@@ -632,8 +733,14 @@ async function upsertItem(req: NextRequest) {
         countryOfOrigin: countryOfOrigin || origin,
         productionDate,
         expiryDate,
-        trackBatchOrLot: Boolean(body.trackBatchOrLot),
-        trackExpiry: Boolean(body.trackExpiry || expiryDate),
+        trackBatchOrLot:
+          body.trackBatchOrLot !== undefined
+            ? Boolean(body.trackBatchOrLot)
+            : (existingItem?.trackBatchOrLot ?? false),
+        trackExpiry:
+          body.trackExpiry !== undefined
+            ? Boolean(body.trackExpiry || expiryDate)
+            : (existingItem?.trackExpiry ?? Boolean(expiryDate)),
         ...(imageUrlRaw !== undefined ? { imageUrl: imageUrlRaw } : {}),
         whZone,
         zoneLocation,
@@ -641,27 +748,51 @@ async function upsertItem(req: NextRequest) {
         status: rawStatus,
         baseUnitId,
         defaultWarehouseId,
-        purchasePrice: Number(body.purchasePrice || 0),
-        dispatchCost: Number(body.dispatchCost || 0),
-        taxRate: Number(body.taxRate || 0),
-        wholesalePrice: Number(body.wholesalePrice || 0),
-        retailPrice: Number(body.retailPrice || 0),
-        minSellPrice: Number(body.minSellPrice || 0),
-        minOrderQty: Math.max(0.0001, Number(body.minOrderQty || 1)),
-        stepQty: Math.max(0.0001, Number(body.stepQty || 1)),
-        allowBulk: body.allowBulk !== undefined ? Boolean(body.allowBulk) : true,
-        allowPartial: body.allowPartial !== undefined ? Boolean(body.allowPartial) : true,
-        minStockAlert: Number(body.minStockAlert || 0),
-        maxStockLevel: Number(body.maxStockLevel || 0),
-        inventoryAccountId: body.inventoryAccountId ? String(body.inventoryAccountId) : null,
-        cogsAccountId: body.cogsAccountId ? String(body.cogsAccountId) : null,
-        revenueAccountId: body.revenueAccountId ? String(body.revenueAccountId) : null,
+        purchasePrice:
+          body.purchasePrice !== undefined ? Number(body.purchasePrice || 0) : Number(existingItem?.purchasePrice ?? 0),
+        dispatchCost:
+          body.dispatchCost !== undefined ? Number(body.dispatchCost || 0) : Number(existingItem?.dispatchCost ?? 0),
+        taxRate:
+          body.taxRate !== undefined ? Number(body.taxRate || 0) : Number(existingItem?.taxRate ?? 0),
+        wholesalePrice:
+          body.wholesalePrice !== undefined ? Number(body.wholesalePrice || 0) : Number(existingItem?.wholesalePrice ?? 0),
+        retailPrice:
+          body.retailPrice !== undefined ? Number(body.retailPrice || 0) : Number(existingItem?.retailPrice ?? 0),
+        minSellPrice:
+          body.minSellPrice !== undefined ? Number(body.minSellPrice || 0) : Number(existingItem?.minSellPrice ?? 0),
+        minOrderQty:
+          body.minOrderQty !== undefined
+            ? Math.max(0.0001, Number(body.minOrderQty || 1))
+            : Math.max(0.0001, Number(existingItem?.minOrderQty ?? 1)),
+        stepQty:
+          body.stepQty !== undefined
+            ? Math.max(0.0001, Number(body.stepQty || 1))
+            : Math.max(0.0001, Number(existingItem?.stepQty ?? 1)),
+        allowBulk: body.allowBulk !== undefined ? Boolean(body.allowBulk) : (existingItem?.allowBulk ?? true),
+        allowPartial:
+          body.allowPartial !== undefined ? Boolean(body.allowPartial) : (existingItem?.allowPartial ?? true),
+        minStockAlert:
+          body.minStockAlert !== undefined ? Number(body.minStockAlert || 0) : Number(existingItem?.minStockAlert ?? 0),
+        maxStockLevel:
+          body.maxStockLevel !== undefined ? Number(body.maxStockLevel || 0) : Number(existingItem?.maxStockLevel ?? 0),
+        inventoryAccountId:
+          body.inventoryAccountId !== undefined
+            ? (body.inventoryAccountId ? String(body.inventoryAccountId) : null)
+            : (existingItem?.inventoryAccountId ?? null),
+        cogsAccountId:
+          body.cogsAccountId !== undefined
+            ? (body.cogsAccountId ? String(body.cogsAccountId) : null)
+            : (existingItem?.cogsAccountId ?? null),
+        revenueAccountId:
+          body.revenueAccountId !== undefined
+            ? (body.revenueAccountId ? String(body.revenueAccountId) : null)
+            : (existingItem?.revenueAccountId ?? null),
         isActive,
       };
 
-      const item = body.id
+      const item = existingItem
         ? await tx.inventoryItem.update({
-          where: { id: String(body.id) },
+          where: { id: existingItem.id },
           data: itemData,
         })
         : await tx.inventoryItem.upsert({
@@ -858,9 +989,28 @@ async function upsertItem(req: NextRequest) {
     return NextResponse.json({ success: true, item: saved }, { status: body.id ? 200 : 201 });
   } catch (error) {
     if (isCatalogConflictError(error)) {
+      if (String(error.code) === "ITEM_NOT_FOUND") {
+        return jsonError(error.message, 404);
+      }
       return jsonError(error.message, 409);
     }
+    const errCode =
+      error && typeof error === "object" && "code" in error
+        ? String((error as { code?: unknown }).code || "")
+        : "";
+    if (errCode === "P2002") {
+      return jsonError("رمز الصنف (SKU) أو الباركود مستخدم مسبقاً / Duplicate SKU or barcode", 409);
+    }
+    if (errCode === "P2025") {
+      return jsonError("الصنف غير موجود / Inventory item not found", 404);
+    }
     const msg = error instanceof Error ? error.message : "";
+    if (msg === "ITEM_NOT_FOUND") {
+      return jsonError("الصنف غير موجود / Inventory item not found.", 404);
+    }
+    if (msg === "ITEM_NAME_REQUIRED") {
+      return jsonError("يرجى إدخال اسم الصنف / Item name is required.", 400);
+    }
     if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     console.error("POST/PUT /api/inventory/items error:", error);
     return jsonError("تعذر حفظ بطاقة الصنف / Failed to save inventory item", 500);
@@ -872,6 +1022,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 });
 
 export const PUT = withTenantRoute(async function PUT(req: NextRequest) {
+  return upsertItem(req);
+});
+
+export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {
   return upsertItem(req);
 });
 

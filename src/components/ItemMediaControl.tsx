@@ -20,6 +20,31 @@ import {
   buildCleanItemDownloadFilename,
   buildItemImageDownloadHref,
 } from "@/lib/itemMediaFilename";
+import {
+  getStoredSessionToken,
+  getStoredTenantId,
+  getStoredTenantSlug,
+  isNativeAndroid,
+} from "@/lib/apiClient";
+import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
+
+function buildMediaAuthHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const token = getStoredSessionToken();
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+    headers["x-uas-session-token"] = token;
+  }
+  const hostSub =
+    !isNativeAndroid() && typeof window !== "undefined"
+      ? extractSubdomainSlugFromHost(window.location.host)
+      : null;
+  const tid = hostSub || getStoredTenantSlug() || getStoredTenantId();
+  if (tid && tid !== "default") {
+    headers["x-uas-tenant-id"] = tid;
+  }
+  return headers;
+}
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
 const ALLOWED_MIMES = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"]);
@@ -344,6 +369,8 @@ export function ItemMediaControl({
 
         const res = await fetch(uploadEndpoint, {
           method: "POST",
+          headers: buildMediaAuthHeaders(),
+          credentials: "include",
           body: fd,
         });
         const data = (await res.json().catch(() => ({}))) as {

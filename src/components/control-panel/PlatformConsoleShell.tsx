@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useState, useSyncExternalStore } from "react";
 import {
   Banknote,
   Building2,
@@ -65,6 +65,12 @@ function fmt(n: number, c: "YER" | "USD" | "SAR"): string {
   return new Intl.NumberFormat("en-US", { minimumFractionDigits: c === "YER" ? 0 : 2, maximumFractionDigits: c === "YER" ? 0 : 2 }).format(n);
 }
 
+const consoleNoopSubscribe = () => () => {};
+const getHydratedClientSnapshot = () => true;
+const getHydratedServerSnapshot = () => false;
+const getClientConsoleThemeSnapshot = (): ThemeName => readStoredThemePreset();
+const getServerConsoleThemeSnapshot = (): ThemeName => "emerald";
+
 /** Platform super-admin console: collapsible sidebar, top bar, KPI cards and dedicated sections. */
 export function PlatformConsoleShell({
   lang,
@@ -84,9 +90,25 @@ export function PlatformConsoleShell({
   const [section, setSection] = useState<ConsoleSection>("overview");
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [theme, setTheme] = useState<ThemeName>(() => readStoredThemePreset());
+  const isHydrated = useSyncExternalStore(
+    consoleNoopSubscribe,
+    getHydratedClientSnapshot,
+    getHydratedServerSnapshot
+  );
+  const storedTheme = useSyncExternalStore(
+    consoleNoopSubscribe,
+    getClientConsoleThemeSnapshot,
+    getServerConsoleThemeSnapshot
+  );
+  const [themeOverride, setTheme] = useState<ThemeName | null>(null);
+  const theme: ThemeName = themeOverride ?? storedTheme;
   const [tenants, setTenants] = useState<TenantKpi[] | null>(null);
   const [billing, setBilling] = useState<BillingKpi | null>(null);
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    applyThemeToDocument(theme, null, THEME_STORAGE_KEY);
+  }, [isHydrated, theme]);
 
   useEffect(() => {
     let cancelled = false;
@@ -154,11 +176,10 @@ export function PlatformConsoleShell({
                 aria-label={label}
                 title={label}
                 data-testid={`console-nav-${item.id}`}
-                className={`w-full min-h-10 rounded-xl px-3 py-2 text-xs font-bold flex items-center gap-2.5 text-start ${
-                  active
+                className={`w-full min-h-10 rounded-xl px-3 py-2 text-xs font-bold flex items-center gap-2.5 text-start ${active
                     ? "bg-emerald-700 text-white"
                     : "text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
-                }`}
+                  }`}
               >
                 {item.icon}
                 {!collapsed && <span className="flex-1 truncate">{label}</span>}

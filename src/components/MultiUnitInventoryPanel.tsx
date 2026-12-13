@@ -5,7 +5,14 @@ import { SaveDraftButton } from "@/components/SaveDraftButton";
 
 import React, { useId, useCallback, useEffect, useMemo, useState } from "react";
 import { Archive, ArrowDownUp, Boxes, Download, EyeOff, ImagePlus, Layers, MapPin, Pencil, Plus, RefreshCw, RotateCcw, Send, Trash2 } from "lucide-react";
-import { safeFetchJson } from "@/lib/apiClient";
+import {
+  getStoredSessionToken,
+  getStoredTenantId,
+  getStoredTenantSlug,
+  isNativeAndroid,
+  safeFetchJson,
+} from "@/lib/apiClient";
+import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 import { fmtNum } from "@/lib/formulas";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
 import {
@@ -401,14 +408,13 @@ export function MultiUnitInventoryPanel({
   const handleArchiveItem = useCallback(
     async (item: InventoryItemRecord) => {
       try {
-        const res = await fetch("/api/system/lifecycle", {
+        const res = await safeFetchJson<{ message?: string; error?: string }>("/api/system/lifecycle", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ entityType: "InventoryItem", id: item.id, action: "ARCHIVE" }),
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.message || data.error);
-        notify(data.message || "تمت أرشفة الصنف بنجاح");
+        if (!res.ok) throw new Error(res.data?.message || res.data?.error || res.error);
+        notify(res.data?.message || "تمت أرشفة الصنف بنجاح");
         await loadAll();
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "تعذر أرشفة الصنف";
@@ -421,14 +427,13 @@ export function MultiUnitInventoryPanel({
   const handleRestoreItem = useCallback(
     async (item: InventoryItemRecord) => {
       try {
-        const res = await fetch("/api/system/lifecycle", {
+        const res = await safeFetchJson<{ message?: string; error?: string }>("/api/system/lifecycle", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ entityType: "InventoryItem", id: item.id, action: "RESTORE" }),
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.message || data.error);
-        notify(data.message || "تمت استعادة الصنف بنجاح");
+        if (!res.ok) throw new Error(res.data?.message || res.data?.error || res.error);
+        notify(res.data?.message || "تمت استعادة الصنف بنجاح");
         await loadAll();
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "تعذر استعادة الصنف";
@@ -448,14 +453,13 @@ export function MultiUnitInventoryPanel({
       )
         return;
       try {
-        const res = await fetch("/api/system/lifecycle", {
+        const res = await safeFetchJson<{ message?: string; error?: string }>("/api/system/lifecycle", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ entityType: "InventoryItem", id: item.id, action: "SAFE_DELETE" }),
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.message || data.error);
-        notify(data.message || "تمت العملية بنجاح");
+        if (!res.ok) throw new Error(res.data?.message || res.data?.error || res.error);
+        notify(res.data?.message || "تمت العملية بنجاح");
         await loadAll();
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "تعذر حذف الصنف";
@@ -565,7 +569,7 @@ export function MultiUnitInventoryPanel({
           whZone: whZone.trim() || undefined,
           zoneLocation: zoneLocation.trim() || undefined,
           zoneBin: zoneBin.trim() || undefined,
-          imageUrl: itemImageUrl.trim() || undefined,
+          imageUrl: editingItemId ? (itemImageUrl.trim() || null) : (itemImageUrl.trim() || undefined),
           openingQty: Number(openingQty) || 0,
           purchasePrice: Number(purchasePrice) || 0,
           dispatchCost: Number(dispatchCost) || 0,
@@ -703,7 +707,26 @@ export function MultiUnitInventoryPanel({
       fd.append("file", file);
       if (target === "item" && editingItemId) fd.append("itemId", editingItemId);
       if (target === "movement" && movItemId) fd.append("itemId", movItemId);
-      const res = await fetch("/api/inventory/item-image", { method: "POST", body: fd });
+      const uploadHeaders: Record<string, string> = {};
+      const token = getStoredSessionToken();
+      if (token) {
+        uploadHeaders["Authorization"] = `Bearer ${token}`;
+        uploadHeaders["x-uas-session-token"] = token;
+      }
+      const hostSub =
+        !isNativeAndroid() && typeof window !== "undefined"
+          ? extractSubdomainSlugFromHost(window.location.host)
+          : null;
+      const tid = hostSub || getStoredTenantSlug() || getStoredTenantId();
+      if (tid && tid !== "default") {
+        uploadHeaders["x-uas-tenant-id"] = tid;
+      }
+      const res = await fetch("/api/inventory/item-image", {
+        method: "POST",
+        headers: uploadHeaders,
+        credentials: "include",
+        body: fd,
+      });
       const data = (await res.json()) as { success?: boolean; imageUrl?: string; error?: string };
       if (!res.ok || !data.success || !data.imageUrl) {
         notify(data.error || (isAr ? "تعذر رفع الصورة (PNG/JPG/WEBP <= 2MB)" : "Image upload failed"));
@@ -1165,7 +1188,7 @@ export function MultiUnitInventoryPanel({
                 >
                   <option value="درجة أولى">درجة أولى (Grade 1)</option>
                   <option value="درجة ثانية">درجة ثانية (Grade 2)</option>
-                  <option value="روس">روس (Premium)</option>
+                  <option value="ممتاز">ممتاز (Premium)</option>
                   <option value="OTHER">{isAr ? "➕ أخرى / مخصص (Other)" : "➕ Other / Custom"}</option>
                 </select>
                 {grade === "OTHER" && (

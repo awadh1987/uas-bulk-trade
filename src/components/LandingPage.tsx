@@ -51,18 +51,18 @@ import type {
 } from "@/types/uas";
 
 function resolveDisplayRootDomain(): string {
-  if (typeof window !== "undefined") {
-    const host = window.location.hostname.toLowerCase();
-    if (host === "trading-ye.online" || host.endsWith(".trading-ye.online")) {
-      return "trading-ye.online";
-    }
-  }
-  const configured = (process.env.NEXT_PUBLIC_APP_DOMAIN || "")
+  const configured = (
+    process.env.NEXT_PUBLIC_APP_DOMAIN ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    ""
+  )
     .trim()
     .toLowerCase()
     .replace(/^https?:\/\//, "")
-    .replace(/\/.*$/, "");
-  return configured || "qat.world";
+    .replace(/\/.*$/, "")
+    .replace(/^www\./, "");
+  if (configured) return configured;
+  return "trading-ye.online";
 }
 
 export type ClientPortalEntrySection =
@@ -103,6 +103,11 @@ interface PublicSummary {
 const noopSubscribe = () => () => { };
 const getClientInstalledSnapshot = () => isInstalledClientApp();
 const getServerInstalledSnapshot = () => false;
+const getClientYearSnapshot = () => new Date().getFullYear();
+const getServerYearSnapshot = () => 2026;
+const getClientHostSlugSnapshot = () =>
+  typeof window !== "undefined" ? extractSubdomainSlugFromHost(window.location.host) : null;
+const getServerHostSlugSnapshot = (): string | null => null;
 
 interface VerifyResult {
   verified: boolean;
@@ -151,6 +156,12 @@ export function LandingPage({
     () => true,
     () => false
   );
+  const footerYear = useSyncExternalStore(noopSubscribe, getClientYearSnapshot, getServerYearSnapshot);
+  const hydratedHostSlug = useSyncExternalStore(
+    noopSubscribe,
+    getClientHostSlugSnapshot,
+    getServerHostSlugSnapshot
+  );
   const [query, setQuery] = useState("");
   const [verifying, setVerifying] = useState(false);
   const [verifyResult, setVerifyResult] = useState<VerifyResult | null>(null);
@@ -174,7 +185,7 @@ export function LandingPage({
       loginUrl: string;
     }>
   >([]);
-  const [tenantPortalInfo, setTenantPortalInfo] = useState<{
+  const [fetchedTenantPortalInfo, setFetchedTenantPortalInfo] = useState<{
     isTenantWorkspace: boolean;
     tenantSlug: string | null;
     tenantUrl: string;
@@ -184,6 +195,16 @@ export function LandingPage({
     welcomeNoticeEn?: string;
     supportEmail?: string;
   } | null>(null);
+  const displayRootForRender = resolveDisplayRootDomain();
+  const tenantPortalInfo =
+    fetchedTenantPortalInfo ??
+    (hydratedHostSlug
+      ? {
+          isTenantWorkspace: true,
+          tenantSlug: hydratedHostSlug,
+          tenantUrl: `https://${hydratedHostSlug}.${displayRootForRender}`,
+        }
+      : null);
 
   useEffect(() => {
     let active = true;
@@ -196,19 +217,6 @@ export function LandingPage({
         : "";
     const publicSlugSuffix = !hostSlug && querySlug ? `?slug=${encodeURIComponent(querySlug)}` : "";
     const displayRoot = resolveDisplayRootDomain();
-
-    if (hostSlug) {
-      void Promise.resolve().then(() => {
-        if (!active) return;
-        setTenantPortalInfo((prev) =>
-          prev ?? {
-            isTenantWorkspace: true,
-            tenantSlug: hostSlug,
-            tenantUrl: `https://${hostSlug}.${displayRoot}`,
-          }
-        );
-      });
-    }
 
     fetch(`/api/public/tenant-branding`)
       .then((r) => (r.ok ? r.json() : null))
@@ -252,7 +260,7 @@ export function LandingPage({
           setTenantClientCards(data.clientCards);
         }
         if (data.isTenantWorkspace) {
-          setTenantPortalInfo({
+          setFetchedTenantPortalInfo({
             isTenantWorkspace: Boolean(data.isTenantWorkspace),
             tenantSlug: data.tenantSlug || hostSlug,
             tenantUrl:
@@ -1175,7 +1183,7 @@ export function LandingPage({
         <p>
           {footerCopyright ||
             (isWhiteLabel
-              ? `© ${new Date().getFullYear()} ${legalName}`
+              ? `© ${footerYear} ${legalName}`
               : `${legalName} — Unified Accounting System (UAS Enterprise ERP)`)}
           {(profile?.contactAddress || profile?.address) ? ` • ${profile?.contactAddress || profile?.address}` : ""}
           {profile?.email ? ` • ${profile.email}` : ""}

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
-import { getActiveTenantId } from "@/lib/tenant/tenantContext";
+import { getActiveTenantId, getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
 import { signConfirmationCard, verifyConfirmationCard } from "@/lib/authSession";
 import { getBootstrapState } from "@/lib/serverBootstrap";
@@ -34,25 +34,33 @@ import { learnFromCopilotTurn } from "@/lib/ai/copilotLearner";
 export const dynamic = "force-dynamic";
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
-  const auth = await authorizeApiAction({}, req, { moduleId: "dashboard", action: "view" });
-  if (!auth.ok) return auth.response;
+  try {
+    const auth = await authorizeApiAction({}, req, { moduleId: "dashboard", action: "view" });
+    if (!auth.ok) return auth.response;
 
-  const geminiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
-  const commercialTools = getAgentToolSchemasForSector("COMMERCIAL");
-  return NextResponse.json({
-    success: true,
-    agent: "Commercial Trading & Accounting AI Copilot",
-    geminiEnabled: geminiConfigured,
-    models: {
-      fast: process.env.UAS_GEMINI_FAST_MODEL || DEFAULT_GEMINI_FAST_MODEL,
-      reasoning: process.env.UAS_GEMINI_REASONING_MODEL || DEFAULT_GEMINI_REASONING_MODEL,
-    },
-    tiers: geminiConfigured
-      ? ["gemini_4_argon", "gemini_3_8_flash", "tier2_local_ollama", "tier3_offline_deterministic"]
-      : ["tier2_local_ollama", "tier3_offline_deterministic"],
-    confirmationGate: "MANDATORY_FOR_ALL_FINANCIAL_WRITES",
-    tools: commercialTools,
-  });
+    const geminiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
+    const commercialTools = getAgentToolSchemasForSector("COMMERCIAL");
+    return NextResponse.json({
+      success: true,
+      agent: "Commercial Trading & Accounting AI Copilot",
+      geminiEnabled: geminiConfigured,
+      models: {
+        fast: process.env.UAS_GEMINI_FAST_MODEL || DEFAULT_GEMINI_FAST_MODEL,
+        reasoning: process.env.UAS_GEMINI_REASONING_MODEL || DEFAULT_GEMINI_REASONING_MODEL,
+      },
+      tiers: geminiConfigured
+        ? ["gemini_4_argon", "gemini_3_8_flash", "tier2_local_ollama", "tier3_offline_deterministic"]
+        : ["tier2_local_ollama", "tier3_offline_deterministic"],
+      confirmationGate: "MANDATORY_FOR_ALL_FINANCIAL_WRITES",
+      tools: commercialTools,
+    });
+  } catch (err: unknown) {
+    console.error("GET /api/ai/agent error:", err);
+    return NextResponse.json(
+      { success: false, error: "تعذر تحميل بيانات المساعد الذكي / Failed to load AI agent metadata" },
+      { status: 500 }
+    );
+  }
 });
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
@@ -63,11 +71,19 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const actor = auth.actor;
     const lang = body.lang === "en" || body.lang === "ar" ? body.lang : undefined;
 
+    const serverTenantSlug = normalizeMemoryTenantSlug(
+      getActiveTenantSlug() || getActiveTenantId() || "default"
+    );
+
     // 1. Handle explicit user confirmation click ("تأكيد وترحيل / Confirm & Execute")
     if (body.confirmAction && typeof body.confirmAction === "object") {
       const card = body.confirmAction as ConfirmationPreviewCard;
       const activeTenant = getActiveTenantId();
       if (
+        !verifyConfirmationCard(card as unknown as Record<string, unknown>, {
+          tenantSlug: serverTenantSlug,
+          userId: actor.userId,
+        }) &&
         !verifyConfirmationCard(card as unknown as Record<string, unknown>, {
           tenantSlug: activeTenant,
           userId: actor.userId,
@@ -81,7 +97,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       const execRes = await executeConfirmedAiAction({
         confirmationCard: card,
         actor,
-        tenantSlug: activeTenant,
+        tenantSlug: serverTenantSlug,
       });
 
       const state = execRes.ok ? await getBootstrapState() : undefined;
@@ -130,9 +146,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         }
         : undefined;
 
-    const tenantSlug = normalizeMemoryTenantSlug(
-      getActiveTenantId() || workspaceContext?.tenantSlug
-    );
+    const tenantSlug = serverTenantSlug;
     const dialect: "yemeni" | "msa" =
       body.dialect === "msa" || workspaceContext?.dialect === "msa" ? "msa" : "yemeni";
     const dialectLearningEnabled =
@@ -160,6 +174,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       ...serverCtx,
       workspaceContext: {
         ...workspaceContext,
+        tenantSlug,
         dialect,
         activeTradingSector: "COMMERCIAL",
       },
@@ -200,7 +215,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           ...agentResponse,
           confirmationCard: signConfirmationCard(
             agentResponse.confirmationCard as unknown as Record<string, unknown>,
-            { tenantSlug: getActiveTenantId(), userId: actor.userId }
+            { tenantSlug, userId: actor.userId }
           ),
         }
         : agentResponse;

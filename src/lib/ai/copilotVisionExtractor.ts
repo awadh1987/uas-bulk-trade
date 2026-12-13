@@ -371,14 +371,44 @@ export async function extractDocumentFromVisionImage(input: {
   try {
     let activeModel = fastModel;
     let escalated = false;
-    let parsed = await runVisionModelPass({
-      ai,
-      model: fastModel,
-      cleanBase64: validated.cleanBase64,
-      mimeType: validated.mimeType,
-      userPrompt: input.prompt || "",
-      systemInstruction,
-    });
+    let parsed: RawGeminiVisionJson;
+    try {
+      parsed = await runVisionModelPass({
+        ai,
+        model: fastModel,
+        cleanBase64: validated.cleanBase64,
+        mimeType: validated.mimeType,
+        userPrompt: input.prompt || "",
+        systemInstruction,
+      });
+    } catch (primaryErr: unknown) {
+      if (input.clientFactory) throw primaryErr;
+      const envFallback =
+        (typeof process !== "undefined" && process.env?.UAS_GEMINI_FALLBACK_MODEL?.trim()) || "";
+      const fallbackModels = Array.from(
+        new Set([envFallback, "gemini-2.5-flash"].filter((m) => m && m !== fastModel))
+      );
+      let recovered: RawGeminiVisionJson | null = null;
+      let lastFallbackErr: unknown = primaryErr;
+      for (const fbModel of fallbackModels) {
+        try {
+          recovered = await runVisionModelPass({
+            ai,
+            model: fbModel,
+            cleanBase64: validated.cleanBase64,
+            mimeType: validated.mimeType,
+            userPrompt: input.prompt || "",
+            systemInstruction,
+          });
+          activeModel = fbModel;
+          break;
+        } catch (fbErr: unknown) {
+          lastFallbackErr = fbErr;
+        }
+      }
+      if (!recovered) throw lastFallbackErr;
+      parsed = recovered;
+    }
 
     let check = evaluateArithmeticDiscrepancy(parsed);
     const initialConfidence = Math.max(
@@ -547,6 +577,21 @@ export async function extractDocumentFromVisionImage(input: {
     };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
+    const isQuota = /429|RESOURCE_EXHAUSTED|quota|rate[_\s-]?limit/i.test(msg);
+    const isUnavailable = /404|NOT_FOUND|model.*not\s+found|UNAVAILABLE|503/i.test(msg);
+    if (isQuota || isUnavailable) {
+      return {
+        ok: false,
+        code: isQuota ? "GEMINI_QUOTA_EXCEEDED" : "GEMINI_MODEL_UNAVAILABLE",
+        status: 503,
+        errorAr: isQuota
+          ? "تم بلوغ الحد المؤقت لخدمة قراءة الصور عبر Gemini. يمكنك المحاولة بعد قليل أو إدخال القيد يدوياً من المساعد."
+          : "نموذج قراءة الصور غير متاح حالياً. يمكنك المحاولة لاحقاً أو إدخال المسودة يدوياً.",
+        errorEn: isQuota
+          ? "Gemini Vision quota temporarily reached. Please retry shortly or enter the draft manually."
+          : "Gemini Vision model is temporarily unavailable. Please retry or enter the draft manually.",
+      };
+    }
     return {
       ok: false,
       code: "VISION_EXTRACTION_FAILED",

@@ -464,6 +464,95 @@ export async function extractDocumentDraft(input: {
     }
   }
 
+  const geminiKey =
+    typeof window === "undefined" && typeof process !== "undefined"
+      ? (process.env.GEMINI_API_KEY || "").trim()
+      : "";
+  const isPdf = input.mimeType === "application/pdf";
+  const hasGeminiPayload =
+    Boolean(geminiKey) &&
+    process.env.NODE_ENV !== "test" &&
+    ((Boolean(input.base64Content) && (isImage || isPdf) && (input.base64Content?.length || 0) <= 8_000_000) ||
+      Boolean((input.textContent || "").trim().length >= 12));
+
+  if (hasGeminiPayload) {
+    try {
+      const { GoogleGenAI } = await import("@google/genai");
+      const ai = new GoogleGenAI({ apiKey: geminiKey });
+      const models = Array.from(
+        new Set(
+          [
+            process.env.UAS_GEMINI_FAST_MODEL?.trim(),
+            process.env.UAS_GEMINI_FALLBACK_MODEL?.trim(),
+            "gemini-2.5-flash",
+          ].filter((m): m is string => Boolean(m))
+        )
+      );
+      const parts: Array<Record<string, unknown>> = [];
+      if (input.base64Content && (isImage || isPdf)) {
+        parts.push({
+          inlineData: {
+            data: input.base64Content,
+            mimeType: input.mimeType,
+          },
+        });
+      }
+      parts.push({
+        text:
+          "Extract accounting document fields strictly as JSON: { documentType: 'PURCHASE_BILL'|'SALES_INVOICE'|'EXPENSE_SLIP'|'RECEIPT'|'DELIVERY_NOTE', partyName, date (YYYY-MM-DD), reference, currency ('YER'|'SAR'|'USD'), paymentMethod ('CASH'|'BANK'|'WALLET'|'CREDIT'), subtotal, taxTotal, totalAmount, narrationAr, narrationEn }." +
+          (input.textContent ? `\n\nDocument text:\n${input.textContent.slice(0, 6000)}` : `\n\nFilename: ${input.fileName}`),
+      });
+
+      for (const model of models) {
+        try {
+          const response = await ai.models.generateContent({
+            model,
+            contents: [{ role: "user", parts: parts as never }],
+            config: {
+              responseMimeType: "application/json",
+              temperature: 0,
+            },
+          });
+          const raw = (response.text || "").trim();
+          if (!raw) continue;
+          const parsed = JSON.parse(raw) as Record<string, unknown>;
+          const syntheticText = [
+            `type: ${parsed.documentType || ""}`,
+            `vendor: ${parsed.partyName || ""}`,
+            `date: ${parsed.date || ""}`,
+            `ref: ${parsed.reference || ""}`,
+            `currency: ${parsed.currency || input.defaultCurrency || "YER"}`,
+            `payment: ${parsed.paymentMethod || "CASH"}`,
+            `subtotal: ${parsed.subtotal || 0}`,
+            `tax: ${parsed.taxTotal || 0}`,
+            `total: ${parsed.totalAmount || 0}`,
+          ].join("\n");
+          const draft = parseDocumentTextDeterministically({
+            fileName: input.fileName,
+            mimeType: input.mimeType,
+            textContent: syntheticText,
+            defaultCurrency: input.defaultCurrency,
+            validationContext: input.validationContext,
+          });
+          draft.extractionProvider = "cloud_llm";
+          draft.confidence = 0.91;
+          if (typeof parsed.narrationAr === "string" && parsed.narrationAr) {
+            draft.narrationAr = parsed.narrationAr;
+          }
+          if (typeof parsed.narrationEn === "string" && parsed.narrationEn) {
+            draft.narrationEn = parsed.narrationEn;
+          }
+          draft.warnings = validateExtractedDraft(draft, input.validationContext);
+          return draft;
+        } catch {
+          // Try next model or fall back to deterministic parser
+        }
+      }
+    } catch {
+      // Fall back safely to local deterministic extractor
+    }
+  }
+
   return parseDocumentTextDeterministically({
     fileName: input.fileName,
     mimeType: input.mimeType,

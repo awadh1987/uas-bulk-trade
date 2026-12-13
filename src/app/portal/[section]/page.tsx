@@ -21,6 +21,7 @@ export default async function ClientPortalSectionPage({
     <ClientPortalApp
       initialPortalSection={routeSpec.tab}
       initialSector={routeSpec.sector}
+      initialStmtTab={routeSpec.stmtTab}
     />
   );
 }

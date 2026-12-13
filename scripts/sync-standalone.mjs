@@ -23,7 +23,14 @@ function mergeMissingFiles(src, dest) {
 }
 
 // Preserve any runtime-uploaded assets inside standalone/data before syncing rootDir/data -> standalone/data
-for (const persistentSubdir of ["item-images", "uploads", "portal-thread-attachments"]) {
+for (const persistentSubdir of [
+  "item-images",
+  "uploads",
+  "vision-archive",
+  "copilot-memory",
+  "thread-attachments",
+  "portal-thread-attachments",
+]) {
   mergeMissingFiles(
     path.join(standaloneDir, "data", persistentSubdir),
     path.join(rootDir, "data", persistentSubdir)
@@ -34,9 +41,16 @@ for (const persistentSubdir of ["item-images", "uploads", "portal-thread-attachm
 copyDirClean(path.join(nextDir, "static"), path.join(standaloneDir, ".next", "static"));
 copyDirClean(path.join(rootDir, "public"), path.join(standaloneDir, "public"));
 copyDirClean(path.join(rootDir, "data"), path.join(standaloneDir, "data"));
-fs.mkdirSync(path.join(standaloneDir, "data", "portal-thread-attachments"), { recursive: true });
-fs.mkdirSync(path.join(standaloneDir, "data", "item-images"), { recursive: true });
-fs.mkdirSync(path.join(standaloneDir, "data", "uploads"), { recursive: true });
+for (const persistentSubdir of [
+  "item-images",
+  "uploads",
+  "vision-archive",
+  "copilot-memory",
+  "thread-attachments",
+  "portal-thread-attachments",
+]) {
+  fs.mkdirSync(path.join(standaloneDir, "data", persistentSubdir), { recursive: true });
+}
 
 for (const fileName of [".env.production", "tenants_registry.json"]) {
   const srcFile = path.join(rootDir, fileName);

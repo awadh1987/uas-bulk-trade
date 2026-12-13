@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useId, useEffect, useState } from "react";
+import React, { useId, useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -67,6 +67,20 @@ interface LoginViewProps {
 
 const REMEMBER_KEY = "uas_remembered_identifier";
 
+const loginNoopSubscribe = () => () => {};
+const getClientInstalledSnapshot = () => isInstalledClientApp();
+const getServerInstalledSnapshot = () => true;
+const getClientSavedIdentifierSnapshot = () => {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.localStorage.getItem(REMEMBER_KEY) || "";
+  } catch {
+    return "";
+  }
+};
+const getClientApiBaseSnapshot = () => getApiBaseUrl();
+const getServerEmptyStringSnapshot = () => "";
+
 export function LoginView({
   users,
   logoText,
@@ -83,7 +97,11 @@ export function LoginView({
 }: LoginViewProps) {
   const formUid = useId();
   const isAr = lang === "ar";
-  const [isInstalledApp, setIsInstalledApp] = useState(true);
+  const isInstalledApp = useSyncExternalStore(
+    loginNoopSubscribe,
+    getClientInstalledSnapshot,
+    getServerInstalledSnapshot
+  );
   const [downloadsAvail, setDownloadsAvail] = useState<{ windows: boolean; android: boolean }>({
     windows: false,
     android: false,
@@ -92,9 +110,6 @@ export function LoginView({
 
   useEffect(() => {
     let active = true;
-    Promise.resolve().then(() => {
-      if (active) setIsInstalledApp(isInstalledClientApp());
-    });
     fetch("/api/public/downloads")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
@@ -111,13 +126,13 @@ export function LoginView({
     };
   }, []);
 
-  const [identifier, setIdentifier] = useState(() => {
-    if (typeof window !== "undefined") {
-      const saved = window.localStorage.getItem(REMEMBER_KEY);
-      if (saved) return saved;
-    }
-    return "";
-  });
+  const savedIdentifier = useSyncExternalStore(
+    loginNoopSubscribe,
+    getClientSavedIdentifierSnapshot,
+    getServerEmptyStringSnapshot
+  );
+  const [identifierOverride, setIdentifier] = useState<string | null>(null);
+  const identifier = identifierOverride ?? savedIdentifier;
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [rememberDevice, setRememberDevice] = useState(true);
@@ -126,7 +141,13 @@ export function LoginView({
 
   // Server Connection Switcher (LAN / Cloud)
   const [serverDrawerOpen, setServerDrawerOpen] = useState(false);
-  const [customServerUrl, setCustomServerUrl] = useState(() => getApiBaseUrl());
+  const initialServerUrl = useSyncExternalStore(
+    loginNoopSubscribe,
+    getClientApiBaseSnapshot,
+    getServerEmptyStringSnapshot
+  );
+  const [customServerUrlOverride, setCustomServerUrl] = useState<string | null>(null);
+  const customServerUrl = customServerUrlOverride ?? initialServerUrl;
   const [testingConnection, setTestingConnection] = useState(false);
   const [connectionStatus, setConnectionStatus] = useState<"idle" | "ok" | "fail">("idle");
 

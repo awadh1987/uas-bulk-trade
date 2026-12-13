@@ -97,6 +97,19 @@ function readUnverifiedSessionTenantFromCookie(cookieValue?: string | null): str
 
 export function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
+  if (!pathname.startsWith("/api/") && (request.headers.has("next-action") || request.method === "POST")) {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: "STALE_SERVER_ACTION",
+        error: "جلسة الصفحة قديمة، يرجى تحديث الصفحة / Page bundle updated; please reload.",
+      },
+      {
+        status: 400,
+        headers: { "Cache-Control": "no-store, must-revalidate" },
+      }
+    );
+  }
   if (request.method === "GET" || request.method === "HEAD") {
     const iconEntry = loadStaticRootIcon(pathname);
     if (iconEntry) {
@@ -290,5 +303,6 @@ export const config = {
     "/workers",
     "/system",
     "/audit",
+    "/((?!api|_next/static|_next/image|favicon.ico).*)",
   ],
 };

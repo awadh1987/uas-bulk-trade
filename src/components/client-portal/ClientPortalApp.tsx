@@ -1175,6 +1175,7 @@ export function ClientPortalApp({
         portalTab,
         activeSector,
         stmtTab,
+        currentPath: window.location.pathname,
       });
       const currentClean = window.location.pathname.replace(/\/+$/, "") || "/";
       const targetClean = targetPath.replace(/\/+$/, "") || "/";

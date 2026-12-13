@@ -363,13 +363,22 @@ async function generateWithModelCascade(params: {
   contents: Content[];
   baseConfig: Record<string, unknown>;
   includeThinking: boolean;
+  allowStableFallback?: boolean;
 }): Promise<{
   response: GenerateContentResponse;
   activeModel: string;
   retriedWithFast: boolean;
   fallbackReasons: string[];
 }> {
-  const { ai, primaryModel, fastModel, contents, baseConfig, includeThinking } = params;
+  const {
+    ai,
+    primaryModel,
+    fastModel,
+    contents,
+    baseConfig,
+    includeThinking,
+    allowStableFallback = true,
+  } = params;
   const attempts: Array<{ model: string; thinking: boolean; isFastFallback: boolean }> = [
     { model: primaryModel, thinking: includeThinking, isFastFallback: false },
   ];
@@ -379,12 +388,15 @@ async function generateWithModelCascade(params: {
   if (fastModel && fastModel !== primaryModel) {
     attempts.push({ model: fastModel, thinking: false, isFastFallback: true });
   }
-  // Last-resort stable model so an unavailable/renamed preview model id never forces the offline engine.
-  const stableFallback =
-    (typeof process !== "undefined" && process.env?.UAS_GEMINI_FALLBACK_MODEL?.trim()) ||
-    "gemini-2.5-flash";
-  if (!attempts.some((a) => a.model === stableFallback)) {
-    attempts.push({ model: stableFallback, thinking: false, isFastFallback: true });
+  if (allowStableFallback) {
+    // Last-resort stable models so an unavailable/renamed preview model id never forces the offline engine.
+    const envFallback =
+      (typeof process !== "undefined" && process.env?.UAS_GEMINI_FALLBACK_MODEL?.trim()) || "";
+    for (const fallbackModel of [envFallback, "gemini-2.5-flash"]) {
+      if (fallbackModel && !attempts.some((a) => a.model === fallbackModel)) {
+        attempts.push({ model: fallbackModel, thinking: false, isFastFallback: true });
+      }
+    }
   }
 
   const fallbackReasons: string[] = [];
@@ -645,6 +657,7 @@ export async function runGeminiCopilotAgent(
         includeThinking:
           selection.complexity === "deep_reasoning" &&
           (turn === 0 ? selection.model : activeModelUsed) === selection.reasoningModel,
+        allowStableFallback: !opts.clientFactory,
       });
 
       const response = cascadeRes.response;
@@ -907,6 +920,7 @@ export async function runGeminiSupportSynthesis(params: {
         temperature: 0.3,
       },
       includeThinking: false,
+      allowStableFallback: !params.clientFactory,
     });
     const text = sanitizeCopilotVisibleReply((cascadeRes.response.text || "").trim());
     if (!text) return null;
@@ -972,6 +986,7 @@ export async function runGeminiBriefingSynthesis(params: {
         temperature: 0.25,
       },
       includeThinking: false,
+      allowStableFallback: !params.clientFactory,
     });
 
     const text = sanitizeCopilotVisibleReply((cascadeRes.response.text || "").trim());

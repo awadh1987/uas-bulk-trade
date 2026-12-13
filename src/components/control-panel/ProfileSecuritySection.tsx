@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { Loader2, Upload } from "lucide-react";
 import { safeFetchJson } from "@/lib/apiClient";
 import { consoleBtnGhost, consoleBtnPrimary, consoleCard, consoleInput, consoleLabel } from "./consoleUi";
@@ -30,6 +30,11 @@ function readFlag(key: string): boolean {
   }
 }
 
+const profileNoopSubscribe = () => () => {};
+const getClientCopilotHiddenSnapshot = () => readFlag(COPILOT_HIDDEN_KEY);
+const getClientCopilotMinimizedSnapshot = () => readFlag(COPILOT_MINIMIZED_KEY);
+const getServerFalseSnapshot = () => false;
+
 /** Platform admin "My Profile & Security": profile, avatar, language, password self-reset, Copilot launcher. */
 export function ProfileSecuritySection({
   isAr,
@@ -58,8 +63,20 @@ export function ProfileSecuritySection({
   const [pwBusy, setPwBusy] = useState(false);
   const [pwMsg, setPwMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const [copilotHidden, setCopilotHidden] = useState(() => readFlag(COPILOT_HIDDEN_KEY));
-  const [copilotMinimized, setCopilotMinimized] = useState(() => readFlag(COPILOT_MINIMIZED_KEY));
+  const storedCopilotHidden = useSyncExternalStore(
+    profileNoopSubscribe,
+    getClientCopilotHiddenSnapshot,
+    getServerFalseSnapshot
+  );
+  const storedCopilotMinimized = useSyncExternalStore(
+    profileNoopSubscribe,
+    getClientCopilotMinimizedSnapshot,
+    getServerFalseSnapshot
+  );
+  const [copilotHiddenOverride, setCopilotHidden] = useState<boolean | null>(null);
+  const [copilotMinimizedOverride, setCopilotMinimized] = useState<boolean | null>(null);
+  const copilotHidden = copilotHiddenOverride ?? storedCopilotHidden;
+  const copilotMinimized = copilotMinimizedOverride ?? storedCopilotMinimized;
 
   useEffect(() => {
     let cancelled = false;

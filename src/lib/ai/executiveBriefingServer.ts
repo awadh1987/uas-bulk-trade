@@ -6,7 +6,7 @@
  * (bypassed when `refresh: true`).
  */
 import { prisma } from "@/lib/prisma";
-import { getActiveTenantId } from "@/lib/tenant/tenantContext";
+import { getActiveTenantId, getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import { getBootstrapState } from "@/lib/serverBootstrap";
 import { normalizeMemoryTenantSlug } from "./copilotMemoryTypes";
 import { retrieveServerCopilotMemories } from "./copilotMemoryStore";
@@ -32,7 +32,7 @@ export async function collectServerBriefingInputs(
   explicitTenantSlug?: string | null
 ): Promise<ServerBriefingInputs> {
   const tenantSlug = normalizeMemoryTenantSlug(
-    explicitTenantSlug || getActiveTenantId()
+    explicitTenantSlug || getActiveTenantSlug() || getActiveTenantId() || "default"
   );
 
   const [rawItems, rawInvoices, pendingConflictsCount] = await Promise.all([
@@ -113,7 +113,7 @@ export async function buildServerExecutiveBriefing(params: {
   refresh?: boolean;
 }): Promise<ExecutiveBriefingReport> {
   const tenantSlug = normalizeMemoryTenantSlug(
-    params.tenantSlug || getActiveTenantId()
+    params.tenantSlug || getActiveTenantSlug() || getActiveTenantId() || "default"
   );
   const lang: "ar" | "en" = params.lang === "en" ? "en" : "ar";
   const dialect: CopilotDialectMode = params.dialect === "msa" ? "msa" : "yemeni";

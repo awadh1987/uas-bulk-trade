@@ -8,7 +8,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
 import { authorizeApiAction } from "@/lib/apiHelpers";
-import { getActiveTenantId } from "@/lib/tenant/tenantContext";
+import { getActiveTenantId, getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import { normalizeMemoryTenantSlug } from "@/lib/ai/copilotMemoryTypes";
 import { buildServerExecutiveBriefing } from "@/lib/ai/executiveBriefingServer";
 import { runGeminiBriefingSynthesis } from "@/lib/ai/geminiCopilotEngine";
@@ -32,7 +32,9 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       focusRaw === "low_stock" || focusRaw === "overdue_receivables"
         ? focusRaw
         : "all";
-    const tenantSlug = normalizeMemoryTenantSlug(getActiveTenantId());
+    const tenantSlug = normalizeMemoryTenantSlug(
+      getActiveTenantSlug() || getActiveTenantId() || "default"
+    );
 
     const report = await buildServerExecutiveBriefing({
       tenantSlug,
@@ -86,7 +88,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       body.focus === "low_stock" || body.focus === "overdue_receivables"
         ? body.focus
         : "all";
-    const tenantSlug = normalizeMemoryTenantSlug(getActiveTenantId());
+    const tenantSlug = normalizeMemoryTenantSlug(
+      getActiveTenantSlug() || getActiveTenantId() || "default"
+    );
 
     const report = await buildServerExecutiveBriefing({
       tenantSlug,

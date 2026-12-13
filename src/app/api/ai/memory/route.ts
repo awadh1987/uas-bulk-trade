@@ -8,7 +8,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
-import { getActiveTenantId } from "@/lib/tenant/tenantContext";
+import { getActiveTenantId, getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import { isReadOnly } from "@/lib/permissions";
 import {
   countLearnedDialectEntries,
@@ -31,7 +31,9 @@ import {
 export const dynamic = "force-dynamic";
 
 function resolveRequestTenantSlug(): string {
-  return normalizeMemoryTenantSlug(getActiveTenantId());
+  return normalizeMemoryTenantSlug(
+    getActiveTenantSlug() || getActiveTenantId() || "default"
+  );
 }
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {

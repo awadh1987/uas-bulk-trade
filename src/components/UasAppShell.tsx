@@ -119,6 +119,17 @@ import type {
 } from "@/types/uas";
 
 const shellNoopSubscribe = () => () => { };
+const getClientShellThemeSnapshot = (): ThemeName => readStoredThemePreset(THEME_STORAGE_KEY, "emerald");
+const getServerShellThemeSnapshot = (): ThemeName => "emerald";
+const getClientSidebarPinnedSnapshot = (): boolean => {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem("uas_sidebar_pinned_v1") === "1";
+  } catch {
+    return false;
+  }
+};
+const getServerFalseSnapshot = () => false;
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -145,18 +156,36 @@ export function UasAppShell() {
   const [customersInitialSection, setCustomersInitialSection] = useState<
     "cards" | "ledger" | "both" | "portal" | "whatsapp"
   >("cards");
-  const [sidebarPinned, setSidebarPinned] = useState<boolean>(() => {
-    if (typeof window !== "undefined") {
-      try {
-        return window.localStorage.getItem("uas_sidebar_pinned_v1") === "1";
-      } catch {
-        return false;
-      }
-    }
-    return false;
-  });
+  const storedSidebarPinned = useSyncExternalStore(
+    shellNoopSubscribe,
+    getClientSidebarPinnedSnapshot,
+    getServerFalseSnapshot
+  );
+  const [sidebarPinnedOverride, setSidebarPinnedOverride] = useState<boolean | null>(null);
+  const sidebarPinned: boolean = sidebarPinnedOverride ?? storedSidebarPinned;
+  const setSidebarPinned = useCallback((next: React.SetStateAction<boolean>) => {
+    setSidebarPinnedOverride((prev) => {
+      const base = prev ?? getClientSidebarPinnedSnapshot();
+      return typeof next === "function" ? (next as (p: boolean) => boolean)(base) : next;
+    });
+  }, []);
+
+  const storedTheme = useSyncExternalStore(
+    shellNoopSubscribe,
+    getClientShellThemeSnapshot,
+    getServerShellThemeSnapshot
+  );
+  const [themeOverride, setThemeOverride] = useState<ThemeName | null>(null);
+  const theme: ThemeName = themeOverride ?? storedTheme;
+  const setTheme = useCallback((next: React.SetStateAction<ThemeName>) => {
+    setThemeOverride((prev) => {
+      const base = prev ?? getClientShellThemeSnapshot();
+      return typeof next === "function" ? (next as (p: ThemeName) => ThemeName)(base) : next;
+    });
+  }, []);
 
   useEffect(() => {
+    if (!isHydrated) return;
     if (typeof window !== "undefined") {
       try {
         window.localStorage.setItem("uas_sidebar_pinned_v1", sidebarPinned ? "1" : "0");
@@ -164,11 +193,10 @@ export function UasAppShell() {
         // ignore storage restriction
       }
     }
-  }, [sidebarPinned]);
+  }, [sidebarPinned, isHydrated]);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [lang, setLang] = useState<LanguageCode>("ar");
-  const [theme, setTheme] = useState<ThemeName>("emerald");
   const [currency, setCurrency] = useState<CurrencyCode>("YER");
   const [offlineMode, setOfflineMode] = useState(false);
   const [offlineQueueCount, setOfflineQueueCount] = useState(0);
@@ -410,9 +438,6 @@ export function UasAppShell() {
       await Promise.resolve();
       if (!active) return;
 
-      const storedTheme = readStoredThemePreset(THEME_STORAGE_KEY, "emerald");
-      setTheme(storedTheme);
-
       let isClientPortalQuery = false;
       if (typeof window !== "undefined") {
         try {
@@ -470,6 +495,7 @@ export function UasAppShell() {
       let targetTab: TabId | null = null;
       let targetSubTab: string | null = null;
       let targetSalesView: "sales" | "customers" = "sales";
+      let hasPathRoute = false;
 
       if (typeof window !== "undefined") {
         savedUserId = window.localStorage.getItem("uas_user");
@@ -503,6 +529,7 @@ export function UasAppShell() {
         }
         const pathRoute = resolveWorkspaceRouteSection(window.location.pathname, window.location.search);
         if (pathRoute) {
+          hasPathRoute = true;
           targetTab = pathRoute.tab;
           if (pathRoute.customersSection) {
             setCustomersInitialSection(pathRoute.customersSection);
@@ -546,7 +573,7 @@ export function UasAppShell() {
 
         const finalViewMode = isClientPortalQuery
           ? "client_portal"
-          : savedViewMode === "landing" || savedViewMode === "login"
+          : !hasPathRoute && (savedViewMode === "landing" || savedViewMode === "login")
             ? savedViewMode
             : "erp";
         setViewMode(finalViewMode);
@@ -636,7 +663,7 @@ export function UasAppShell() {
     return () => {
       active = false;
     };
-  }, [checkLicensingStatus]);
+  }, [checkLicensingStatus, setTheme]);
 
   // Sync viewMode to localStorage after initial hydration
   useEffect(() => {
@@ -950,6 +977,7 @@ export function UasAppShell() {
   }, [state.enterpriseProfile, lang, viewMode, currentUser]);
 
   useEffect(() => {
+    if (!isHydrated) return;
     const brandColor = state.enterpriseProfile?.primaryColor || state.enterpriseProfile?.brandColor;
     const accentColor = state.enterpriseProfile?.accentColor || brandColor;
     applyThemeToDocument(theme, brandColor, THEME_STORAGE_KEY, accentColor);
@@ -960,7 +988,7 @@ export function UasAppShell() {
     const onChange = () => applyThemeToDocument("system", brandColor, THEME_STORAGE_KEY, accentColor);
     mq.addEventListener?.("change", onChange);
     return () => mq.removeEventListener?.("change", onChange);
-  }, [theme, state.enterpriseProfile?.brandColor, state.enterpriseProfile?.primaryColor, state.enterpriseProfile?.accentColor]);
+  }, [isHydrated, theme, state.enterpriseProfile?.brandColor, state.enterpriseProfile?.primaryColor, state.enterpriseProfile?.accentColor]);
 
   useEffect(() => {
     document.body.classList.toggle("mobile-simulator-active", mobileSimulatorActive);
@@ -1454,23 +1482,48 @@ export function UasAppShell() {
       setSelectedProjectId("ALL");
       setSelectedHarvest("ALL");
     }
-    if (!pendingProjectId && !u.defaultModule) {
-      const defaultSec = resolveDefaultTradingSector();
-      if (
-        defaultSec === "COMMERCIAL" &&
-        canAccessModule(u, "commercial") &&
-        (typeof window === "undefined" || !window.sessionStorage.getItem("uas_active_tab"))
-      ) {
+    const loginPathRoute =
+      typeof window !== "undefined"
+        ? resolveWorkspaceRouteSection(window.location.pathname, window.location.search)
+        : null;
+    if (loginPathRoute) {
+      const resolvedPathTab = resolveEffectiveTab(loginPathRoute.tab, u);
+      if (canAccessModule(u, resolvedPathTab)) {
+        if (loginPathRoute.customersSection) {
+          setCustomersInitialSection(loginPathRoute.customersSection);
+        }
+        if (loginPathRoute.salesViewMode === "customers" || resolvedPathTab === "customers") {
+          setSalesViewMode("customers");
+        } else if (loginPathRoute.salesViewMode === "sales" || resolvedPathTab === "sales") {
+          setSalesViewMode("sales");
+        }
+        setActiveTradingSector("COMMERCIAL");
         if (typeof window !== "undefined") {
           window.sessionStorage.setItem("uas_trading_sector", "COMMERCIAL");
         }
-        setActiveTradingSector("COMMERCIAL");
-        setActiveTab("commercial");
+        setActiveTab(resolvedPathTab);
+      } else {
+        setActiveTab(getAccessibleTabs(u)[0] || "dashboard");
       }
-    }
-    if (!canAccessModule(u, activeTab)) {
-      const fallback = getAccessibleTabs(u)[0] || "dashboard";
-      setActiveTab(fallback);
+    } else {
+      if (!pendingProjectId && !u.defaultModule) {
+        const defaultSec = resolveDefaultTradingSector();
+        if (
+          defaultSec === "COMMERCIAL" &&
+          canAccessModule(u, "commercial") &&
+          (typeof window === "undefined" || !window.sessionStorage.getItem("uas_active_tab"))
+        ) {
+          if (typeof window !== "undefined") {
+            window.sessionStorage.setItem("uas_trading_sector", "COMMERCIAL");
+          }
+          setActiveTradingSector("COMMERCIAL");
+          setActiveTab("commercial");
+        }
+      }
+      if (!canAccessModule(u, activeTab)) {
+        const fallback = getAccessibleTabs(u)[0] || "dashboard";
+        setActiveTab(fallback);
+      }
     }
     setViewMode("erp");
     const uRoleMeta = getRoleMeta(u);

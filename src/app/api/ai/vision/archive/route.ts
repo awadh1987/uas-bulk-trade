@@ -8,7 +8,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
 import { authorizeApiAction } from "@/lib/apiHelpers";
-import { getActiveTenantId } from "@/lib/tenant/tenantContext";
+import { getActiveTenantId, getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import { normalizeMemoryTenantSlug } from "@/lib/ai/copilotMemoryTypes";
 import { searchTenantVisionArchive } from "@/lib/ai/visionAttachmentArchive";
 
@@ -19,7 +19,9 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const auth = await authorizeApiAction({}, req, {});
     if (!auth.ok) return auth.response;
 
-    const tenantSlug = normalizeMemoryTenantSlug(getActiveTenantId());
+    const tenantSlug = normalizeMemoryTenantSlug(
+      getActiveTenantSlug() || getActiveTenantId() || "default"
+    );
     const sp = req.nextUrl?.searchParams;
     const documentType = sp?.get("documentType") || "all";
     const dateFrom = sp?.get("dateFrom") || undefined;

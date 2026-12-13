@@ -27,7 +27,18 @@ function resolveMemoryDir(): string {
   if (explicitDataDir) {
     return path.join(explicitDataDir, "copilot-memory");
   }
-  return path.join(/*turbopackIgnore: true*/ process.cwd(), "data", "copilot-memory");
+  const cwd = process.cwd();
+  const normalized = cwd.replace(/\\/g, "/").replace(/\/+$/, "");
+  const root = normalized.endsWith("/.next/standalone")
+    ? path.resolve(/*turbopackIgnore: true*/ cwd, "..", "..")
+    : cwd;
+  return path.join(/*turbopackIgnore: true*/ root, "data", "copilot-memory");
+}
+
+function getLegacyAlternateSlug(safeSlug: string): string | null {
+  if (safeSlug.includes("-")) return safeSlug.replace(/-/g, "_");
+  if (safeSlug.includes("_")) return safeSlug.replace(/_/g, "-");
+  return null;
 }
 
 function resolveTenantMemoryFilePath(tenantSlug: string): string {
@@ -37,25 +48,50 @@ function resolveTenantMemoryFilePath(tenantSlug: string): string {
 
 function readTenantMemoryFile(tenantSlug: string): CopilotMemoryEntry[] {
   const safeSlug = normalizeMemoryTenantSlug(tenantSlug);
-  const filePath = resolveTenantMemoryFilePath(safeSlug);
-  try {
-    if (!fs.existsSync(/*turbopackIgnore: true*/ filePath)) {
-      return [];
-    }
-    const raw = fs.readFileSync(/*turbopackIgnore: true*/ filePath, "utf8");
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is CopilotMemoryEntry =>
-        Boolean(
-          item &&
-            typeof item.id === "string" &&
-            normalizeMemoryTenantSlug(item.tenantSlug) === safeSlug
+  const altSlug = getLegacyAlternateSlug(safeSlug);
+  const memDir = resolveMemoryDir();
+  const projectRoot = path.resolve(memDir, "..", "..");
+  const candidateFiles = [
+    path.join(/*turbopackIgnore: true*/ memDir, `${safeSlug}.json`),
+    ...(altSlug ? [path.join(/*turbopackIgnore: true*/ memDir, `${altSlug}.json`)] : []),
+    ...(!(process.env.UAS_DATA_DIR || "").trim()
+      ? [
+          path.join(/*turbopackIgnore: true*/ projectRoot, ".next", "standalone", "data", "copilot-memory", `${safeSlug}.json`),
+          ...(altSlug
+            ? [path.join(/*turbopackIgnore: true*/ projectRoot, ".next", "standalone", "data", "copilot-memory", `${altSlug}.json`)]
+            : []),
+        ]
+      : []),
+  ];
+  for (const filePath of candidateFiles) {
+    try {
+      if (!fs.existsSync(/*turbopackIgnore: true*/ filePath)) continue;
+      const raw = fs.readFileSync(/*turbopackIgnore: true*/ filePath, "utf8");
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) continue;
+      const matched = parsed
+        .filter(
+          (item): item is CopilotMemoryEntry =>
+            Boolean(
+              item &&
+                typeof item.id === "string" &&
+                (normalizeMemoryTenantSlug(item.tenantSlug) === safeSlug ||
+                  (altSlug && normalizeMemoryTenantSlug(item.tenantSlug) === altSlug))
+            )
         )
-    );
-  } catch {
-    return [];
+        .map((item) =>
+          normalizeMemoryTenantSlug(item.tenantSlug) === safeSlug
+            ? item
+            : { ...item, tenantSlug: safeSlug }
+        );
+      if (matched.length > 0 || filePath === candidateFiles[0]) {
+        return matched;
+      }
+    } catch {
+      // try next candidate
+    }
   }
+  return [];
 }
 
 function writeTenantMemoryFile(tenantSlug: string, entries: CopilotMemoryEntry[]): void {

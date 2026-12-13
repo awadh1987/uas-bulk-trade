@@ -11,7 +11,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
 import { authorizeApiAction } from "@/lib/apiHelpers";
 import { signConfirmationCard } from "@/lib/authSession";
-import { getActiveTenantId } from "@/lib/tenant/tenantContext";
+import { getActiveTenantId, getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import { normalizeMemoryTenantSlug } from "@/lib/ai/copilotMemoryTypes";
 import { retrieveServerCopilotMemories } from "@/lib/ai/copilotMemoryStore";
 import { buildServerAgentContext } from "@/lib/ai/agentServerExecutor";
@@ -26,16 +26,26 @@ import type { CopilotDialectMode } from "@/lib/ai/yemeniLocalization";
 export const dynamic = "force-dynamic";
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
-  const auth = await authorizeApiAction({}, req, {});
-  if (!auth.ok) return auth.response;
-  const tenantSlug = normalizeMemoryTenantSlug(getActiveTenantId());
-  const recordId = req.nextUrl?.searchParams.get("recordId") || undefined;
-  const attachments = listTenantVisionAttachments({ tenantSlug, recordId });
-  return NextResponse.json({
-    success: true,
-    tenantSlug,
-    attachments,
-  });
+  try {
+    const auth = await authorizeApiAction({}, req, {});
+    if (!auth.ok) return auth.response;
+    const tenantSlug = normalizeMemoryTenantSlug(
+      getActiveTenantSlug() || getActiveTenantId() || "default"
+    );
+    const recordId = req.nextUrl?.searchParams.get("recordId") || undefined;
+    const attachments = listTenantVisionAttachments({ tenantSlug, recordId });
+    return NextResponse.json({
+      success: true,
+      tenantSlug,
+      attachments,
+    });
+  } catch (err: unknown) {
+    console.error("GET /api/ai/vision error:", err);
+    return NextResponse.json(
+      { success: false, error: "تعذر تحميل مرفقات الرؤية / Failed to load vision attachments" },
+      { status: 500 }
+    );
+  }
 });
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
@@ -44,10 +54,13 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     let bodyObj: Record<string, unknown> = {};
     let imageBase64 = "";
     let mimeType = "";
-
-    let fileName = typeof bodyObj.fileName === "string" ? bodyObj.fileName : undefined;
+    let fileName: string | undefined;
+    let authResult: Awaited<ReturnType<typeof authorizeApiAction>>;
 
     if (contentType.includes("multipart/form-data")) {
+      authResult = await authorizeApiAction({}, req, {});
+      if (!authResult.ok) return authResult.response;
+
       const formData = await req.formData();
       const file = formData.get("file");
       if (file instanceof File) {
@@ -63,13 +76,15 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       };
     } else {
       bodyObj = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+      authResult = await authorizeApiAction(bodyObj, req, {});
+      if (!authResult.ok) return authResult.response;
+
       imageBase64 = String(bodyObj.imageBase64 ?? bodyObj.image ?? "");
       mimeType = String(bodyObj.mimeType ?? "");
+      fileName = typeof bodyObj.fileName === "string" ? bodyObj.fileName : undefined;
     }
 
-    const auth = await authorizeApiAction(bodyObj, req, {});
-    if (!auth.ok) return auth.response;
-    const actor = auth.actor;
+    const actor = authResult.actor;
 
     const lang: "ar" | "en" = bodyObj.lang === "en" ? "en" : "ar";
     const dialect: CopilotDialectMode = bodyObj.dialect === "msa" ? "msa" : "yemeni";
@@ -80,7 +95,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         : undefined;
 
     const tenantSlug = normalizeMemoryTenantSlug(
-      getActiveTenantId() || workspaceContext?.tenantSlug
+      getActiveTenantSlug() || getActiveTenantId() || "default"
     );
     const [serverCtx, activeMemories] = await Promise.all([
       buildServerAgentContext(actor, lang),
@@ -115,6 +130,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         {
           success: false,
           code: visionRes.code,
+          fallback: visionRes.status === 503,
           error: lang === "en" ? visionRes.errorEn : visionRes.errorAr,
           errorAr: visionRes.errorAr,
           errorEn: visionRes.errorEn,
@@ -155,7 +171,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const signedConfirmationCard = toolResult.confirmationCard
       ? signConfirmationCard(
         toolResult.confirmationCard as unknown as Record<string, unknown>,
-        { tenantSlug: getActiveTenantId(), userId: actor.userId }
+        { tenantSlug, userId: actor.userId }
       )
       : undefined;
 

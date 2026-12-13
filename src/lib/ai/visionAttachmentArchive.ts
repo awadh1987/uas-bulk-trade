@@ -115,11 +115,24 @@ function resolveTenantArchiveJsonPath(tenantSlug: string): string {
   return path.join(/*turbopackIgnore: true*/ resolveArchiveJsonDir(), `${safeSlug}.json`);
 }
 
+function getLegacyAlternateSlug(safeSlug: string): string | null {
+  if (safeSlug.includes("-")) return safeSlug.replace(/-/g, "_");
+  if (safeSlug.includes("_")) return safeSlug.replace(/_/g, "-");
+  return null;
+}
+
 function readTenantIndex(tenantSlug: string): VisionSourceAttachment[] {
   const safeSlug = normalizeMemoryTenantSlug(tenantSlug);
+  const altSlug = getLegacyAlternateSlug(safeSlug);
   const candidates = [
     resolveTenantArchiveJsonPath(safeSlug),
     path.join(/*turbopackIgnore: true*/ resolveTenantUploadsDir(safeSlug), "index.json"),
+    ...(altSlug
+      ? [
+          resolveTenantArchiveJsonPath(altSlug),
+          path.join(/*turbopackIgnore: true*/ resolveTenantUploadsDir(altSlug), "index.json"),
+        ]
+      : []),
   ];
   for (const indexPath of candidates) {
     try {
@@ -127,14 +140,24 @@ function readTenantIndex(tenantSlug: string): VisionSourceAttachment[] {
       const raw = fs.readFileSync(/*turbopackIgnore: true*/ indexPath, "utf8");
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) continue;
-      return parsed.filter(
-        (item): item is VisionSourceAttachment =>
-          Boolean(
-            item &&
-              typeof item.attachmentId === "string" &&
-              normalizeMemoryTenantSlug(item.tenantSlug) === safeSlug
-          )
-      );
+      const matched = parsed
+        .filter(
+          (item): item is VisionSourceAttachment =>
+            Boolean(
+              item &&
+                typeof item.attachmentId === "string" &&
+                (normalizeMemoryTenantSlug(item.tenantSlug) === safeSlug ||
+                  (altSlug && normalizeMemoryTenantSlug(item.tenantSlug) === altSlug))
+            )
+        )
+        .map((item) =>
+          normalizeMemoryTenantSlug(item.tenantSlug) === safeSlug
+            ? item
+            : { ...item, tenantSlug: safeSlug }
+        );
+      if (matched.length > 0 || indexPath === candidates[0]) {
+        return matched;
+      }
     } catch {
       // try next candidate
     }
@@ -266,7 +289,10 @@ export function readVisionAttachmentFile(
   tenantKey: string,
   rawFileName: string
 ): { buffer: Buffer; contentType: SupportedVisionMimeType } | null {
-  const safeTenant = sanitizeTenantAssetKey(normalizeMemoryTenantSlug(tenantKey));
+  const safeSlug = normalizeMemoryTenantSlug(tenantKey);
+  const safeTenant = sanitizeTenantAssetKey(safeSlug);
+  const altRaw = getLegacyAlternateSlug(safeSlug);
+  const altTenant = altRaw ? sanitizeTenantAssetKey(altRaw) : null;
   const safeFile = path.basename(String(rawFileName || "")).replace(/[^a-zA-Z0-9._-]/g, "");
   if (!safeFile || safeFile === "index.json") return null;
   const ext = safeFile.split(".").pop()?.toLowerCase() || "";
@@ -279,6 +305,13 @@ export function readVisionAttachmentFile(
   const mirrorDir = resolveStandaloneTenantUploadsDir(safeTenant);
   if (mirrorDir) {
     candidates.push(path.join(/*turbopackIgnore: true*/ mirrorDir, safeFile));
+  }
+  if (altTenant && altTenant !== safeTenant) {
+    candidates.push(path.join(/*turbopackIgnore: true*/ resolveTenantUploadsDir(altTenant), safeFile));
+    const altMirrorDir = resolveStandaloneTenantUploadsDir(altTenant);
+    if (altMirrorDir) {
+      candidates.push(path.join(/*turbopackIgnore: true*/ altMirrorDir, safeFile));
+    }
   }
 
   for (const filePath of candidates) {

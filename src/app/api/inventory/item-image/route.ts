@@ -3,7 +3,7 @@ import { prisma, withTenantRoute } from "@/lib/prisma";
 import { authorizeApiAction, corsOptionsResponse, jsonError } from "@/lib/apiHelpers";
 import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
-import { getActiveTenantSlug } from "@/lib/tenant";
+import { getActiveTenantId, getActiveTenantSlug, getTenantMetadata } from "@/lib/tenant";
 import {
   decodeItemImageDataUrl,
   saveItemImageFile,
@@ -54,6 +54,24 @@ async function authorizeItemMediaMutation(
   return invCreateAuth;
 }
 
+function resolveTenantSlugWhere(): string | { in: string[] } {
+  const tenantSlug = getActiveTenantSlug();
+  const tenantId = getActiveTenantId();
+  if (!tenantId || tenantId === "default" || tenantSlug === "default") {
+    return "default";
+  }
+  const iso = getTenantMetadata(tenantId)?.isolationMode;
+  const isDedicated =
+    iso === "DEDICATED_DB" ||
+    iso === "DEDICATED_HOST_PG" ||
+    iso === "SCHEMA" ||
+    iso === "LOCAL_SQLITE";
+  const slugs = isDedicated
+    ? Array.from(new Set([tenantSlug, tenantId, "default"].filter(Boolean)))
+    : Array.from(new Set([tenantSlug, tenantId].filter(Boolean)));
+  return slugs.length <= 1 ? slugs[0] || "default" : { in: slugs };
+}
+
 async function syncItemImageEverywhere(params: {
   tenantSlug: string;
   itemId?: string;
@@ -85,7 +103,7 @@ async function syncItemImageEverywhere(params: {
 
   if (resolvedItemId) {
     await prisma.inventoryItem.updateMany({
-      where: { id: resolvedItemId, tenantSlug: params.tenantSlug },
+      where: { id: resolvedItemId, tenantSlug: resolveTenantSlugWhere() },
       data: { imageUrl: params.imageUrl },
     });
     await prisma.portalCatalogBoardItem

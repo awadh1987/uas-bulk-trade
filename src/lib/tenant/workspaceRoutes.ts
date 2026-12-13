@@ -14,11 +14,12 @@ export interface WorkspaceRouteSection {
  */
 export const WORKSPACE_ROUTE_SECTIONS: Record<string, WorkspaceRouteSection> = {
   commercial: { tab: "commercial", sector: "COMMERCIAL" },
-  "inbound-outbound": { tab: "inventory" },
+  "inbound-outbound": { tab: "inventory", sector: "COMMERCIAL" },
   payments: { tab: "treasury" },
   dashboard: { tab: "dashboard" },
   sales: { tab: "sales", salesViewMode: "sales" },
-  inventory: { tab: "inventory" },
+  inventory: { tab: "inventory", sector: "COMMERCIAL" },
+  harvest: { tab: "dashboard", sector: "COMMERCIAL" },
   customers: { tab: "customers", customersSection: "cards" },
   accounting: { tab: "coa" },
   coa: { tab: "coa" },
@@ -43,21 +44,28 @@ export function resolveWorkspaceRouteSection(
   search = ""
 ): WorkspaceRouteSection | null {
   const clean = String(pathname || "").toLowerCase().replace(/^\/+|\/+$/g, "");
-  if (!clean) return null;
-  if (clean.startsWith("sales/")) {
-    const sub = clean.slice("sales/".length);
-    if (!sub || sub.includes("/")) return null;
-    return WORKSPACE_SALES_SUBSECTIONS[sub] || null;
+  let matched: WorkspaceRouteSection | null = null;
+  if (clean) {
+    if (clean.startsWith("sales/")) {
+      const sub = clean.slice("sales/".length);
+      if (sub && !sub.includes("/")) {
+        matched = WORKSPACE_SALES_SUBSECTIONS[sub] || null;
+      }
+    } else if (!clean.includes("/")) {
+      matched = WORKSPACE_ROUTE_SECTIONS[clean] || null;
+    }
   }
-  if (clean.includes("/")) return null;
-  const matched = WORKSPACE_ROUTE_SECTIONS[clean];
-  if (!matched) return null;
-  if (clean === "inbound-outbound" && search) {
+  if (search) {
     try {
       const sp = new URLSearchParams(search);
       const sec = (sp.get("sector") || sp.get("sectorType") || "").trim().toUpperCase();
-      if (sec === "COMMERCIAL") {
-        return { tab: "commercial", sector: "COMMERCIAL" };
+      if (sec === "COMMERCIAL" || sec === "HARVEST") {
+        if (matched) {
+          return { ...matched, sector: sec };
+        }
+        return sec === "COMMERCIAL"
+          ? { tab: "commercial", sector: "COMMERCIAL" }
+          : { tab: "projects", sector: "HARVEST" };
       }
     } catch {
       // ignore invalid search string

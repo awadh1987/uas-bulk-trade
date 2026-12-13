@@ -129,9 +129,12 @@ import {
   executeMutation,
   getStoredSessionToken,
   getStoredTenantId,
+  getStoredTenantSlug,
   isAndroidLocalIsolatedMode,
+  isNativeAndroid,
   safeFetchJson,
 } from "@/lib/apiClient";
+import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 import { resolveDefaultCloudUrl } from "@/lib/serverConnection";
 import {
   checkMicrophoneDiagnostics,
@@ -236,7 +239,73 @@ export interface UasAiCopilotProps {
   onToast: (msg: string) => void;
 }
 
-const copilotNoopSubscribe = () => () => {};
+const copilotNoopSubscribe = () => () => { };
+
+function subscribeDocumentRtl(onStoreChange: () => void): () => void {
+  if (typeof document === "undefined" || typeof MutationObserver === "undefined") {
+    return () => {};
+  }
+  const observer = new MutationObserver(onStoreChange);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["dir", "lang"] });
+  return () => observer.disconnect();
+}
+
+function getClientDocumentRtlSnapshot(): boolean {
+  if (typeof document === "undefined") return true;
+  return document.documentElement.dir === "rtl" || document.documentElement.lang === "ar";
+}
+
+function getServerDocumentRtlSnapshot(): boolean {
+  return true;
+}
+
+function getClientStoredTenantSlugSnapshot(): string | null {
+  if (typeof window === "undefined") return null;
+  if (!isNativeAndroid()) {
+    const hostSub = extractSubdomainSlugFromHost(window.location.host);
+    if (hostSub) return hostSub;
+  }
+  const storedSlug = getStoredTenantSlug();
+  if (storedSlug && storedSlug !== "default") return storedSlug;
+  const storedId = getStoredTenantId();
+  if (storedId && storedId !== "default") return storedId;
+  return storedSlug || storedId || "default";
+}
+
+function getServerNullStringSnapshot(): string | null {
+  return null;
+}
+
+function getClientCopilotMinimizedSnapshot(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem("uas_copilot_minimized") === "true";
+  } catch {
+    return false;
+  }
+}
+
+function getServerFalseSnapshot(): boolean {
+  return false;
+}
+
+function getServerTrueSnapshot(): boolean {
+  return true;
+}
+
+function getClientCopilotDialectSnapshot(): CopilotDialectMode {
+  if (typeof window === "undefined") return "yemeni";
+  try {
+    const saved = window.localStorage.getItem("uas_copilot_dialect");
+    return saved === "msa" || saved === "yemeni" ? saved : "yemeni";
+  } catch {
+    return "yemeni";
+  }
+}
+
+function getServerCopilotDialectSnapshot(): CopilotDialectMode {
+  return "yemeni";
+}
 
 export function UasAiCopilot({
   lang,
@@ -253,23 +322,16 @@ export function UasAiCopilot({
 }: UasAiCopilotProps) {
   const formUid = useId();
   const isHydrated = useSyncExternalStore(copilotNoopSubscribe, () => true, () => false);
-  const [docRtl, setDocRtl] = useState<boolean>(() => {
-    if (typeof document !== "undefined") {
-      return document.documentElement.dir === "rtl" || document.documentElement.lang === "ar";
-    }
-    return true;
-  });
-
-  useEffect(() => {
-    if (typeof document === "undefined") return;
-    const checkRtl = () => {
-      setDocRtl(document.documentElement.dir === "rtl" || document.documentElement.lang === "ar");
-    };
-    checkRtl();
-    const observer = new MutationObserver(checkRtl);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["dir", "lang"] });
-    return () => observer.disconnect();
-  }, []);
+  const storedTenantSlug = useSyncExternalStore(
+    copilotNoopSubscribe,
+    getClientStoredTenantSlugSnapshot,
+    getServerNullStringSnapshot
+  );
+  const docRtl = useSyncExternalStore(
+    subscribeDocumentRtl,
+    getClientDocumentRtlSnapshot,
+    getServerDocumentRtlSnapshot
+  );
 
   const isAr = lang === "ar" || (lang !== "en" && docRtl);
   const [open, setOpen] = useState(false);
@@ -309,21 +371,9 @@ export function UasAiCopilot({
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
 
-  // Conversation Threads & Archive State
-  const [allThreads, setAllThreads] = useState<CopilotThread[]>(() => {
-    if (typeof window !== "undefined") {
-      return loadAllThreads(currentUser?.id);
-    }
-    return [];
-  });
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(() => {
-    if (typeof window !== "undefined") {
-      const loaded = loadAllThreads(currentUser?.id);
-      const activeOnes = loaded.filter((t) => !t.isArchived);
-      return activeOnes.length > 0 ? activeOnes[0].id : null;
-    }
-    return null;
-  });
+  // Conversation Threads & Archive State (hydrated after mount to match SSR)
+  const [allThreads, setAllThreads] = useState<CopilotThread[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [threadSearch, setThreadSearch] = useState<string>("");
   const [threadTab, setThreadTab] = useState<"active" | "archived">("active");
 
@@ -355,13 +405,20 @@ export function UasAiCopilot({
   const [manualSearch, setManualSearch] = useState("");
   const [selectedChapterNum, setSelectedChapterNum] = useState<number>(1);
 
-  // Collapsible / Hideable Copilot State
-  const [isMinimized, setIsMinimized] = useState<boolean>(() => {
-    if (typeof window !== "undefined") {
-      return window.localStorage.getItem("uas_copilot_minimized") === "true";
-    }
-    return false;
-  });
+  // Collapsible / Hideable Copilot State (hydrated after mount to match SSR)
+  const storedIsMinimized = useSyncExternalStore(
+    copilotNoopSubscribe,
+    getClientCopilotMinimizedSnapshot,
+    getServerFalseSnapshot
+  );
+  const [isMinimizedOverride, setIsMinimizedOverride] = useState<boolean | null>(null);
+  const isMinimized: boolean = isMinimizedOverride ?? storedIsMinimized;
+  const setIsMinimized = useCallback((next: React.SetStateAction<boolean>) => {
+    setIsMinimizedOverride((prev) => {
+      const base = prev ?? getClientCopilotMinimizedSnapshot();
+      return typeof next === "function" ? (next as (p: boolean) => boolean)(base) : next;
+    });
+  }, []);
 
   const handleToggleMinimize = (min?: boolean) => {
     setIsMinimized((prev) => {
@@ -388,18 +445,24 @@ export function UasAiCopilot({
       window.removeEventListener("uas:toggle-copilot", handleToggle);
       window.removeEventListener("uas:open-copilot", handleOpen);
     };
-  }, []);
+  }, [setIsMinimized]);
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   const [isExpandedWidth, setIsExpandedWidth] = useState(false);
-  const [dialect, setDialect] = useState<CopilotDialectMode>(() => {
-    if (typeof window !== "undefined") {
-      const saved = window.localStorage.getItem("uas_copilot_dialect");
-      if (saved === "msa" || saved === "yemeni") return saved;
-    }
-    return "yemeni";
-  });
+  const storedDialect = useSyncExternalStore(
+    copilotNoopSubscribe,
+    getClientCopilotDialectSnapshot,
+    getServerCopilotDialectSnapshot
+  );
+  const [dialectOverride, setDialectOverride] = useState<CopilotDialectMode | null>(null);
+  const dialect: CopilotDialectMode = dialectOverride ?? storedDialect;
+  const setDialect = useCallback((next: React.SetStateAction<CopilotDialectMode>) => {
+    setDialectOverride((prev) => {
+      const base = prev ?? getClientCopilotDialectSnapshot();
+      return typeof next === "function" ? (next as (p: CopilotDialectMode) => CopilotDialectMode)(base) : next;
+    });
+  }, []);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const [speakingProgress, setSpeakingProgress] = useState<{ current: number; total: number } | null>(null);
   const [audioLoadingMsgId, setAudioLoadingMsgId] = useState<string | null>(null);
@@ -430,32 +493,43 @@ export function UasAiCopilot({
       normalizeMemoryTenantSlug(
         workspaceContext?.tenantSlug ||
         state.enterpriseProfile?.tenantSlug ||
-        getStoredTenantId() ||
+        storedTenantSlug ||
         "default"
       ),
-    [workspaceContext?.tenantSlug, state.enterpriseProfile?.tenantSlug]
+    [workspaceContext?.tenantSlug, state.enterpriseProfile?.tenantSlug, storedTenantSlug]
   );
 
   const dialectLearningStorageKey = `uas_copilot_dialect_learning_${activeTenantSlug}_${currentUser?.id || "guest"}`;
-  const [dialectLearningEnabled, setDialectLearningEnabled] = useState<boolean>(() => {
-    if (typeof window !== "undefined") {
+  const getClientDialectLearningSnapshot = useCallback(() => {
+    if (typeof window === "undefined") return true;
+    try {
       const saved = window.localStorage.getItem(dialectLearningStorageKey);
-      if (saved === "false" || saved === "0") return false;
-      if (saved === "true" || saved === "1") return true;
+      return !(saved === "false" || saved === "0");
+    } catch {
+      return true;
     }
-    return true;
-  });
+  }, [dialectLearningStorageKey]);
+  const storedDialectLearningEnabled = useSyncExternalStore(
+    copilotNoopSubscribe,
+    getClientDialectLearningSnapshot,
+    getServerTrueSnapshot
+  );
+  const [dialectLearningOverride, setDialectLearningOverride] = useState<{
+    key: string;
+    value: boolean;
+  } | null>(null);
+  const dialectLearningEnabled =
+    dialectLearningOverride && dialectLearningOverride.key === dialectLearningStorageKey
+      ? dialectLearningOverride.value
+      : storedDialectLearningEnabled;
+  const setDialectLearningEnabled = useCallback(
+    (nextEnabled: boolean) => {
+      setDialectLearningOverride({ key: dialectLearningStorageKey, value: nextEnabled });
+    },
+    [dialectLearningStorageKey]
+  );
 
-  const [memories, setMemories] = useState<CopilotMemoryEntry[]>(() => {
-    if (typeof window !== "undefined") {
-      return loadLocalCopilotMemories(
-        normalizeMemoryTenantSlug(
-          workspaceContext?.tenantSlug || state.enterpriseProfile?.tenantSlug || getStoredTenantId() || "default"
-        )
-      ).filter((m) => !isDialectLearningConfigEntry(m));
-    }
-    return [];
-  });
+  const [memories, setMemories] = useState<CopilotMemoryEntry[]>([]);
   const learnedDialectCount = useMemo(
     () => memories.filter((m) => isDialectTermMemoryEntry(m)).length,
     [memories]
@@ -464,28 +538,23 @@ export function UasAiCopilot({
   const [newMemoryContent, setNewMemoryContent] = useState("");
   const [newMemoryCategory, setNewMemoryCategory] = useState<CopilotMemoryCategory>("domain_fact");
   const [memoryBusy, setMemoryBusy] = useState(false);
-  const [briefing, setBriefing] = useState<ExecutiveBriefingReport | null>(() => {
-    if (typeof window !== "undefined") {
-      return loadCachedExecutiveBriefing(
-        normalizeMemoryTenantSlug(
-          workspaceContext?.tenantSlug || state.enterpriseProfile?.tenantSlug || getStoredTenantId() || "default"
-        )
-      );
-    }
-    return null;
-  });
+  const [briefing, setBriefing] = useState<ExecutiveBriefingReport | null>(null);
   const [briefingExpanded, setBriefingExpanded] = useState(false);
   const [briefingBusy, setBriefingBusy] = useState(false);
-  const [archiveScans, setArchiveScans] = useState<VisionSourceAttachment[]>(() => {
-    if (typeof window !== "undefined") {
-      return loadLocalVisionArchive(
-        normalizeMemoryTenantSlug(
-          workspaceContext?.tenantSlug || state.enterpriseProfile?.tenantSlug || getStoredTenantId() || "default"
-        )
+  const [archiveScans, setArchiveScans] = useState<VisionSourceAttachment[]>([]);
+
+  const tenantHydrationKey = isHydrated ? activeTenantSlug : null;
+  const [prevTenantHydrationKey, setPrevTenantHydrationKey] = useState<string | null>(null);
+  if (prevTenantHydrationKey !== tenantHydrationKey) {
+    setPrevTenantHydrationKey(tenantHydrationKey);
+    if (tenantHydrationKey) {
+      setMemories(
+        loadLocalCopilotMemories(tenantHydrationKey).filter((m) => !isDialectLearningConfigEntry(m))
       );
+      setBriefing(loadCachedExecutiveBriefing(tenantHydrationKey));
+      setArchiveScans(loadLocalVisionArchive(tenantHydrationKey));
     }
-    return [];
-  });
+  }
   const [archiveDocType, setArchiveDocType] = useState<"all" | VisionDocumentType>("all");
   const [archiveDateFrom, setArchiveDateFrom] = useState("");
   const [archiveDateTo, setArchiveDateTo] = useState("");
@@ -530,13 +599,14 @@ export function UasAiCopilot({
       isOffline:
         workspaceContext?.isOffline ??
         (offlineMode ||
-          isAndroidLocalIsolatedMode() ||
-          (typeof navigator !== "undefined" && !navigator.onLine)),
+          (isHydrated &&
+            (isAndroidLocalIsolatedMode() ||
+              (typeof navigator !== "undefined" && !navigator.onLine)))),
       currency: workspaceContext?.currency || state.settings.defaultCurrency,
       dialect: isAr ? dialect : undefined,
       activeTradingSector: "COMMERCIAL",
     }),
-    [workspaceContext, activeTenantSlug, offlineMode, state.settings.defaultCurrency, isAr, dialect]
+    [workspaceContext, activeTenantSlug, offlineMode, isHydrated, state.settings.defaultCurrency, isAr, dialect]
   );
 
   const clientDiagnostics: Partial<SupportSystemDiagnostics> = useMemo(
@@ -619,42 +689,32 @@ export function UasAiCopilot({
     ]
   );
 
-  const [messages, setMessages] = useState<CopilotChatMessage[]>(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const saved = window.localStorage.getItem(historyStorageKey);
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-        }
-      } catch {
-        // storage fallback
-      }
-    }
-    return [welcomeMessage];
-  });
+  const [messages, setMessages] = useState<CopilotChatMessage[]>([welcomeMessage]);
 
-  // Adjust history if user account changes (derived during render, eliminates cascading render in useEffect)
-  const [prevHistoryKey, setPrevHistoryKey] = useState(historyStorageKey);
-  if (prevHistoryKey !== historyStorageKey) {
-    setPrevHistoryKey(historyStorageKey);
-    let loaded: CopilotChatMessage[] | null = null;
-    if (typeof window !== "undefined") {
+  // Adjust history on hydration or when user/tenant account changes (derived during render, eliminates cascading render in useEffect)
+  const hydrationHistoryKey = isHydrated ? `${historyStorageKey}::${currentUser?.id || ""}` : null;
+  const [prevHistoryKey, setPrevHistoryKey] = useState<string | null>(null);
+  if (prevHistoryKey !== hydrationHistoryKey) {
+    setPrevHistoryKey(hydrationHistoryKey);
+    if (hydrationHistoryKey && typeof window !== "undefined") {
+      let loaded: CopilotChatMessage[] | null = null;
       try {
         const saved = window.localStorage.getItem(historyStorageKey);
         if (saved) {
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed) && parsed.length > 0) loaded = parsed;
         }
-      } catch { }
-    }
-    setMessages(loaded || [welcomeMessage]);
+      } catch {
+        // storage fallback
+      }
+      setMessages(loaded || [welcomeMessage]);
 
-    // Adjust threads when user account changes
-    const loadedThreads = typeof window !== "undefined" ? loadAllThreads(currentUser?.id) : [];
-    setAllThreads(loadedThreads);
-    const activeOnes = loadedThreads.filter((t) => !t.isArchived);
-    setActiveThreadId(activeOnes.length > 0 ? activeOnes[0].id : null);
+      // Adjust threads when user account changes
+      const loadedThreads = loadAllThreads(currentUser?.id);
+      setAllThreads(loadedThreads);
+      const activeOnes = loadedThreads.filter((t) => !t.isArchived);
+      setActiveThreadId(activeOnes.length > 0 ? activeOnes[0].id : null);
+    }
   }
 
   // Adjust voice language when isAr changes during render (eliminates cascading render in useEffect)
@@ -942,7 +1002,7 @@ export function UasAiCopilot({
       if (speechSessionRef.current !== sessionId) {
         try {
           URL.revokeObjectURL(prepared.objectUrl);
-        } catch {}
+        } catch { }
         preloadedUrlsRef.current.delete(prepared.objectUrl);
         preloadedAudiosRef.current.delete(prepared.audio);
         resolve(false);
@@ -1283,6 +1343,8 @@ export function UasAiCopilot({
 
       const res = await fetch("/api/ai/extract-document", {
         method: "POST",
+        headers: buildCopilotRequestHeaders(false),
+        credentials: "include",
         body: formData,
       });
       if (res.ok) {
@@ -1387,11 +1449,8 @@ export function UasAiCopilot({
         error?: string;
       }>("/api/ai/extract-document/post", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(currentUser?.id ? { "x-uas-user-id": currentUser.id } : {}),
-          ...(currentUser?.role ? { "x-uas-role": String(currentUser.role) } : {}),
-        },
+        headers: buildCopilotRequestHeaders(true),
+        credentials: "include",
         body: JSON.stringify({
           confirmed: true,
           draft: pendingDocDraft,
@@ -1582,14 +1641,20 @@ export function UasAiCopilot({
     );
   }
 
-  function buildCopilotRequestHeaders(): Record<string, string> {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
+  function buildCopilotRequestHeaders(includeJsonContentType = true): Record<string, string> {
+    const headers: Record<string, string> = includeJsonContentType
+      ? { "Content-Type": "application/json" }
+      : {};
     const token = getStoredSessionToken();
     if (token) {
       headers["Authorization"] = `Bearer ${token}`;
       headers["x-uas-session-token"] = token;
     }
-    const tenantId = getStoredTenantId();
+    const hostSub =
+      !isNativeAndroid() && typeof window !== "undefined"
+        ? extractSubdomainSlugFromHost(window.location.host)
+        : null;
+    const tenantId = hostSub || getStoredTenantSlug() || getStoredTenantId();
     if (tenantId && tenantId !== "default") {
       headers["x-uas-tenant-id"] = tenantId;
     }
@@ -2805,18 +2870,16 @@ export function UasAiCopilot({
                     >
                       <span className="inline-flex items-center gap-2">
                         <Sparkles
-                          className={`w-4 h-4 ${
-                            dialectLearningEnabled ? "text-amber-300" : "text-slate-400"
-                          }`}
+                          className={`w-4 h-4 ${dialectLearningEnabled ? "text-amber-300" : "text-slate-400"
+                            }`}
                         />
                         <span>
                           {isAr ? "تعلم اللهجة تلقائياً" : "Dialect Learning"}
                         </span>
                       </span>
                       <span
-                        className={`text-[10px] font-mono ${
-                          dialectLearningEnabled ? "text-emerald-300" : "text-slate-400"
-                        }`}
+                        className={`text-[10px] font-mono ${dialectLearningEnabled ? "text-emerald-300" : "text-slate-400"
+                          }`}
                       >
                         {dialectLearningEnabled ? "ON" : "OFF"}
                       </span>
@@ -3171,8 +3234,8 @@ export function UasAiCopilot({
                   >
                     <div
                       className={`relative max-w-[94%] rounded-2xl p-3 text-xs space-y-2 ${msg.role === "user"
-                          ? "bg-emerald-600 text-white rounded-br-none"
-                          : "bg-slate-100 dark:bg-slate-800/90 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-bl-none"
+                        ? "bg-emerald-600 text-white rounded-br-none"
+                        : "bg-slate-100 dark:bg-slate-800/90 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-bl-none"
                         }`}
                     >
                       {/* Bubble Action Bar: Edit (user) & Delete */}
@@ -3254,8 +3317,8 @@ export function UasAiCopilot({
                                 data-testid={`msg-speak-btn-${msg.id}`}
                                 onClick={() => void speakText(msg.text, msg.id, true)}
                                 className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-sans text-[10px] font-bold transition ${speakingMsgId === msg.id
-                                    ? "bg-rose-500/15 text-rose-600 dark:text-rose-300"
-                                    : "bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+                                  ? "bg-rose-500/15 text-rose-600 dark:text-rose-300"
+                                  : "bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
                                   }`}
                                 title={
                                   speakingMsgId === msg.id
@@ -3501,10 +3564,10 @@ export function UasAiCopilot({
                                   <span
                                     key={chk.key}
                                     className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border ${chk.status === "blocked"
-                                        ? "bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300"
-                                        : chk.status === "warning"
-                                          ? "bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-300"
-                                          : "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300"
+                                      ? "bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300"
+                                      : chk.status === "warning"
+                                        ? "bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-300"
+                                        : "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300"
                                       }`}
                                   >
                                     {isAr ? chk.labelAr : chk.labelEn}
@@ -4015,8 +4078,8 @@ export function UasAiCopilot({
                         <div
                           key={idx}
                           className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1.5 ${w.severity === "error"
-                              ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
-                              : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                            ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                            : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
                             }`}
                         >
                           <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
@@ -4396,8 +4459,8 @@ export function UasAiCopilot({
                     data-testid="copilot-voice-mic-btn"
                     onClick={toggleVoiceListening}
                     className={`min-h-[42px] p-2.5 rounded-xl border transition shrink-0 ${listening
-                        ? "bg-rose-600 text-white border-rose-500 animate-pulse"
-                        : "bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-emerald-500"
+                      ? "bg-rose-600 text-white border-rose-500 animate-pulse"
+                      : "bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-emerald-500"
                       }`}
                     title={isAr ? "إدخال صوتي (عربي / إنجليزي)" : "Voice Input (AR / EN)"}
                   >
@@ -4453,8 +4516,8 @@ export function UasAiCopilot({
                     data-testid="copilot-threads-tab-active"
                     onClick={() => setThreadTab("active")}
                     className={`px-3 py-1 rounded-lg transition ${threadTab === "active"
-                        ? "bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-sm"
-                        : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                      ? "bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-sm"
+                      : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
                       }`}
                   >
                     {isAr ? `النشطة (${allThreads.filter((t) => !t.isArchived).length})` : `Active (${allThreads.filter((t) => !t.isArchived).length})`}
@@ -4464,8 +4527,8 @@ export function UasAiCopilot({
                     data-testid="copilot-threads-tab-archived"
                     onClick={() => setThreadTab("archived")}
                     className={`px-3 py-1 rounded-lg transition ${threadTab === "archived"
-                        ? "bg-white dark:bg-slate-900 text-amber-600 dark:text-amber-400 shadow-sm"
-                        : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                      ? "bg-white dark:bg-slate-900 text-amber-600 dark:text-amber-400 shadow-sm"
+                      : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
                       }`}
                   >
                     {isAr ? `المؤرشفة (${allThreads.filter((t) => t.isArchived).length})` : `Archived (${allThreads.filter((t) => t.isArchived).length})`}
@@ -4516,8 +4579,8 @@ export function UasAiCopilot({
                           key={th.id}
                           data-testid={`thread-card-${th.id}`}
                           className={`p-3 rounded-2xl border transition space-y-2 ${isActive
-                              ? "border-emerald-500/50 bg-emerald-50/40 dark:bg-emerald-950/20"
-                              : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-700"
+                            ? "border-emerald-500/50 bg-emerald-50/40 dark:bg-emerald-950/20"
+                            : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-700"
                             }`}
                         >
                           <div className="flex items-start justify-between gap-2">
@@ -4621,8 +4684,8 @@ export function UasAiCopilot({
             <div className="flex-1 min-h-0 p-4 space-y-3.5 overflow-y-auto overflow-x-hidden text-xs">
               <div
                 className={`p-3.5 rounded-2xl border ${liveDiagnosticReport.healthy
-                    ? "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200"
-                    : "bg-rose-50 dark:bg-rose-950/30 border-rose-300 dark:border-rose-800 text-rose-900 dark:text-rose-200"
+                  ? "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200"
+                  : "bg-rose-50 dark:bg-rose-950/30 border-rose-300 dark:border-rose-800 text-rose-900 dark:text-rose-200"
                   }`}
               >
                 <div className="flex items-center justify-between gap-2 font-black text-sm">
@@ -4866,8 +4929,8 @@ export function UasAiCopilot({
                       <div
                         key={mem.id}
                         className={`p-3 rounded-2xl border space-y-1.5 ${mem.active
-                            ? "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
-                            : "border-slate-200/60 dark:border-slate-800/50 bg-slate-100/60 dark:bg-slate-900/40 opacity-65"
+                          ? "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+                          : "border-slate-200/60 dark:border-slate-800/50 bg-slate-100/60 dark:bg-slate-900/40 opacity-65"
                           }`}
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -4890,8 +4953,8 @@ export function UasAiCopilot({
                               disabled={memoryBusy}
                               onClick={() => void handleMutateMemory(mem, "pin")}
                               className={`p-1 rounded-lg transition ${mem.pinned
-                                  ? "text-amber-600 bg-amber-500/10"
-                                  : "text-slate-400 hover:text-amber-600"
+                                ? "text-amber-600 bg-amber-500/10"
+                                : "text-slate-400 hover:text-amber-600"
                                 }`}
                               title={isAr ? "تثبيت / إلغاء التثبيت" : "Pin / Unpin"}
                             >
