@@ -33,42 +33,65 @@ export async function POST(req: NextRequest) {
     }
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const str = (v: unknown) => (typeof v === "string" ? v : "");
+    const rawAmount = body.payment_amount ?? body.amount;
+    const paymentAmount =
+      typeof rawAmount === "number" && Number.isFinite(rawAmount) && rawAmount > 0 ? rawAmount : undefined;
     const result = await createSubscriptionOrder({
       idempotencyKey: req.headers.get("idempotency-key") || str(body.idempotencyKey),
-      plan: str(body.plan),
-      method: str(body.method),
-      currency: str(body.currency) || undefined,
-      billingCycle: str(body.billingCycle) || undefined,
-      companyName: str(body.companyName),
-      nameAr: str(body.nameAr),
-      nameEn: str(body.nameEn),
-      preferredSlug: str(body.preferredSlug),
-      contactEmail: str(body.contactEmail),
-      contactPhone: str(body.contactPhone),
-      adminEmail: str(body.adminEmail),
-      adminName: str(body.adminName),
-      adminPassword: str(body.adminPassword),
+      registrationMode: str(body.registration_mode) || str(body.registrationMode) || undefined,
+      plan: str(body.plan_tier) || str(body.plan),
+      method: str(body.payment_method) || str(body.method),
+      currency: str(body.default_currency) || str(body.currency) || undefined,
+      billingCycle: str(body.billing_cycle) || str(body.billingCycle) || undefined,
+      companyName: str(body.companyName) || str(body.brand_name_ar) || str(body.brand_name_en),
+      nameAr: str(body.nameAr) || str(body.brand_name_ar),
+      nameEn: str(body.nameEn) || str(body.brand_name_en),
+      preferredSlug: str(body.preferredSlug) || str(body.slug),
+      contactEmail: str(body.contactEmail) || str(body.email),
+      contactPhone: str(body.contactPhone) || str(body.phone),
+      adminEmail: str(body.adminEmail) || str(body.email),
+      adminName: str(body.adminName) || str(body.owner_name),
+      adminPassword: str(body.adminPassword) || str(body.password),
+      paymentAmount,
     });
     let current = result.order;
-    const transferReference = str(body.transferReference).trim();
-    if (result.created && transferReference && current.method !== "CARD_GATEWAY") {
+    const transferReference = (
+      str(body.payment_reference) ||
+      str(body.transfer_reference) ||
+      str(body.transferReference)
+    ).trim();
+    if (
+      result.created &&
+      transferReference &&
+      current.method !== "CARD_GATEWAY" &&
+      current.method !== "FREE_TRIAL" &&
+      current.method !== "ADMIN_OVERRIDE"
+    ) {
       // A rejected duplicate reference must not discard the freshly created order.
       current = await submitTransferProof(current.id, {
         reference: transferReference,
-        payerName: str(body.adminName),
+        payerName: str(body.adminName) || str(body.owner_name),
       }).catch(() => current);
     }
     const { getPaymentEngine } = await import("@/lib/billing/paymentEngines");
-    const engine = getPaymentEngine(result.order.method);
+    const engine = current.method === "FREE_TRIAL" ? null : getPaymentEngine(current.method);
     const init = engine?.init({
-      id: result.order.id,
-      amount: result.order.amount,
-      currency: result.order.currency,
+      id: current.id,
+      amount: current.amount,
+      currency: current.currency,
     });
     return billingJson(
       {
         success: true,
         created: result.created,
+        registration_mode: current.registrationMode || (current.method === "FREE_TRIAL" ? "trial_30d" : "paid_permanent"),
+        plan_tier: current.plan,
+        billing_cycle: (current.billingCycle || "ANNUAL") === "MONTHLY" ? "monthly" : "yearly",
+        billing_status: current.billingStatus || (current.proof ? "paid_pending_verification" : "active"),
+        trial_ends_at: current.trialEndsAt ?? null,
+        payment_method: current.paymentMethodRaw || String(current.method || "none").toLowerCase(),
+        payment_reference: current.paymentReference ?? current.proof?.reference ?? null,
+        default_currency: current.currency,
         order: toPublicOrder(current),
         accessToken: result.accessToken,
         instructionsAr: init?.instructionsAr,

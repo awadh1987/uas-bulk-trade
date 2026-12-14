@@ -14,8 +14,10 @@ import {
   normalizeBillingCycle,
   normalizeCurrency,
   planPriceFor,
+  resolvePaymentMethodAlias,
   type BillingCycle,
   type BillingCurrency,
+  type RegistrationMode,
   type SubscriptionPlanDef,
   type SubscriptionPlanId,
 } from "./subscriptionPlans";
@@ -36,7 +38,12 @@ export interface OrderOverride {
   branches?: number;
 }
 
-import { activateTenantAfterPayment } from "./trialLifecycle";
+import {
+  activateTenantAfterPayment,
+  registerPaidPermanentTenant,
+  startThirtyDayTrial,
+  TRIAL_DURATION_MS,
+} from "./trialLifecycle";
 
 export type OrderStatus =
   | "PENDING_PAYMENT"
@@ -51,7 +58,13 @@ export interface SubscriptionOrder {
   idempotencyKey: string;
   status: OrderStatus;
   plan: SubscriptionPlanId;
-  method: PaymentMethodId | "ADMIN_OVERRIDE";
+  method: PaymentMethodId | "ADMIN_OVERRIDE" | "FREE_TRIAL";
+  registrationMode?: RegistrationMode;
+  billingStatus?: "trial" | "active" | "paid_pending_verification";
+  paymentMethodRaw?: string;
+  paymentReference?: string | null;
+  trialStartedAt?: string | null;
+  trialEndsAt?: string | null;
   amount: number;
   currency: string;
   /** MONTHLY (30 days) or ANNUAL (365 days). */
@@ -252,8 +265,9 @@ export function verifyOrderAccessToken(orderId: string, token: unknown): boolean
 // ---------------------------------------------------------------------------
 export interface CreateOrderInput {
   idempotencyKey: string;
-  plan: string;
-  method: string;
+  registrationMode?: string;
+  plan?: string;
+  method?: string;
   currency?: string;
   billingCycle?: string;
   companyName: string;
@@ -266,6 +280,8 @@ export interface CreateOrderInput {
   adminName?: string;
   /** Optional customer-chosen initial password (8-64 chars). Omit to auto-generate. */
   adminPassword?: string;
+  paymentReference?: string;
+  paymentAmount?: number;
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -280,6 +296,12 @@ export function toPublicOrder(order: SubscriptionOrder) {
     status: order.status,
     plan: order.plan,
     method: order.method,
+    registrationMode: order.registrationMode || (order.method === "FREE_TRIAL" ? "trial_30d" : "paid_permanent"),
+    billingStatus: order.billingStatus || (order.proof ? "paid_pending_verification" : "active"),
+    paymentMethodRaw: order.paymentMethodRaw || String(order.method || "none").toLowerCase(),
+    paymentReference: order.paymentReference ?? order.proof?.reference ?? null,
+    trialStartedAt: order.trialStartedAt ?? null,
+    trialEndsAt: order.trialEndsAt ?? null,
     amount: order.amount,
     currency: order.currency,
     billingCycle: order.billingCycle || "ANNUAL",
@@ -306,26 +328,52 @@ export async function createSubscriptionOrder(
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(key)) {
     throw new SubscriptionError("Idempotency key must be 8-64 chars [A-Za-z0-9_-]", "INVALID_IDEMPOTENCY_KEY");
   }
-  const plan = findPlan(input.plan, { activeOnly: !internal });
+  const rawMode = String(input.registrationMode || "").trim().toLowerCase();
+  const rawMethodInput = String(input.method || "").trim().toLowerCase();
+  let registrationMode: RegistrationMode;
+  if (rawMode) {
+    if (rawMode !== "trial_30d" && rawMode !== "paid_permanent") {
+      throw new SubscriptionError(
+        "Invalid registration_mode; expected 'trial_30d' or 'paid_permanent'",
+        "INVALID_REGISTRATION_MODE"
+      );
+    }
+    registrationMode = rawMode;
+  } else {
+    registrationMode =
+      !rawMethodInput || rawMethodInput === "none" || rawMethodInput === "free_trial"
+        ? "trial_30d"
+        : "paid_permanent";
+  }
+
+  const requestedPlan = String(input.plan || "").trim() || (registrationMode === "trial_30d" ? "starter" : "pro");
+  const plan = findPlan(requestedPlan, { activeOnly: !internal });
   if (!plan) throw new SubscriptionError("Invalid plan", "INVALID_PLAN");
   const currency = normalizeCurrency(input.currency, "USD");
   if (input.currency && String(input.currency).toUpperCase() !== currency) {
     throw new SubscriptionError("Unsupported currency (YER, USD, SAR)", "INVALID_CURRENCY");
   }
   const rawCycle = String(input.billingCycle || "").trim().toUpperCase();
-  if (rawCycle && rawCycle !== "MONTHLY" && rawCycle !== "ANNUAL") {
+  if (rawCycle && rawCycle !== "MONTHLY" && rawCycle !== "ANNUAL" && rawCycle !== "YEARLY") {
     throw new SubscriptionError("billingCycle must be MONTHLY or ANNUAL", "INVALID_CYCLE");
   }
-  const billingCycle = normalizeBillingCycle(rawCycle, "ANNUAL");
-  const engine = internal ? null : getPaymentEngine(input.method);
-  if (!internal) {
-    if (!engine) throw new SubscriptionError("Invalid payment method", "INVALID_METHOD");
+  const billingCycle = normalizeBillingCycle(rawCycle, registrationMode === "trial_30d" ? "MONTHLY" : "ANNUAL");
+
+  let engine: ReturnType<typeof getPaymentEngine> = null;
+  let paymentMethodRaw = "none";
+  if (!internal && registrationMode === "paid_permanent") {
+    const alias = resolvePaymentMethodAlias(input.method || "kuraimi");
+    engine = alias ? getPaymentEngine(alias.engineId) : null;
+    if (!engine || !alias) throw new SubscriptionError("Invalid payment method", "INVALID_METHOD");
     if (!engine.isAvailable()) {
       throw new SubscriptionError("Payment method is not available", "METHOD_UNAVAILABLE", 503);
     }
     if (!engine.supportsCurrency(currency)) {
       throw new SubscriptionError(`Payment method does not accept ${currency}`, "CURRENCY_NOT_SUPPORTED");
     }
+    paymentMethodRaw = alias.rawMethod;
+  } else if (internal) {
+    paymentMethodRaw = "admin_override";
   }
   const companyName = cleanText(input.companyName, 150);
   if (companyName.length < 2) throw new SubscriptionError("Company name is required", "INVALID_COMPANY_NAME");
@@ -373,22 +421,39 @@ export async function createSubscriptionOrder(
       if (!slug) throw new SubscriptionError("Could not allocate workspace address", "SLUG_TAKEN", 409);
     }
 
-    const now = new Date().toISOString();
-    const id = `ORD-${Date.now().toString(36).toUpperCase()}${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+    const id = `ORD-${nowMs.toString(36).toUpperCase()}${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     const rates = getPricingConfig().rates;
     const cyclePrice = planPriceFor(plan, billingCycle, currency);
-    const amount = internal ? 0 : cyclePrice.amount;
+    const isTrial = !internal && registrationMode === "trial_30d";
+    const amount = internal
+      ? 0
+      : isTrial
+        ? 0
+        : typeof input.paymentAmount === "number" && Number.isFinite(input.paymentAmount) && input.paymentAmount > 0
+          ? input.paymentAmount
+          : cyclePrice.amount;
+    const validityDays = isTrial ? 30 : cyclePrice.validityDays;
+    const trialStartedAt = isTrial ? now : null;
+    const trialEndsAt = isTrial ? new Date(nowMs + TRIAL_DURATION_MS).toISOString() : null;
     const init = engine ? engine.init({ id, amount, currency }) : null;
     const order: SubscriptionOrder = {
       id,
       idempotencyKey: key,
       status: "PENDING_PAYMENT",
       plan: plan.id,
-      method: engine ? engine.id : "ADMIN_OVERRIDE",
+      method: internal ? "ADMIN_OVERRIDE" : isTrial ? "FREE_TRIAL" : engine!.id,
+      registrationMode: internal ? "paid_permanent" : registrationMode,
+      billingStatus: isTrial ? "trial" : "active",
+      paymentMethodRaw,
+      paymentReference: null,
+      trialStartedAt,
+      trialEndsAt,
       amount,
       currency,
       billingCycle,
-      validityDays: cyclePrice.validityDays,
+      validityDays,
       rateSnapshot: { ...rates },
       usdEquivalent: convertAmount(amount, currency, "USD", rates),
       ...(internal ? { override: internal.override } : {}),
@@ -408,6 +473,65 @@ export async function createSubscriptionOrder(
     };
     orders.push(order);
     writeOrders(orders);
+
+    if (isTrial) {
+      try {
+        const issued = await deps.issueLicense({
+          slug,
+          companyName,
+          nameAr: order.nameAr,
+          nameEn: order.nameEn,
+          plan: plan.id,
+          validityDays: 30,
+          maxUsers: plan.users,
+          maxBranches: plan.branches,
+          adminEmail,
+          adminUsername: "admin",
+          adminName: order.adminName,
+          adminPassword: rawPassword || randomAdminPassword(),
+          provisionTenant: true,
+        });
+        order.status = "LICENSE_ISSUED";
+        order.licenseId = issued.licenseId;
+        order.licenseIssuedAt = new Date().toISOString();
+        order.adminPasswordEnc = undefined;
+        order.updatedAt = new Date().toISOString();
+        const latest = readOrders();
+        const idx = latest.findIndex((o) => o.id === id);
+        if (idx >= 0) {
+          latest[idx] = order;
+          writeOrders(latest);
+        }
+        await startThirtyDayTrial({
+          tenantId: slug,
+          slug,
+          companyName,
+          nameAr: order.nameAr,
+          nameEn: order.nameEn,
+          plan: plan.id,
+        }).catch((e) => console.warn("[Trial Lifecycle]", e));
+      } catch (err) {
+        order.lastError = (err instanceof Error ? err.message : "Trial provisioning failed").slice(0, 300);
+        order.updatedAt = new Date().toISOString();
+        const latest = readOrders();
+        const idx = latest.findIndex((o) => o.id === id);
+        if (idx >= 0) {
+          latest[idx] = order;
+          writeOrders(latest);
+        }
+        throw err;
+      }
+    } else if (!internal) {
+      await registerPaidPermanentTenant({
+        tenantId: slug,
+        slug,
+        companyName,
+        nameAr: order.nameAr,
+        nameEn: order.nameEn,
+        plan: plan.id,
+      }).catch((e) => console.warn("[Paid Permanent Registry]", e));
+    }
+
     return { order, accessToken: computeOrderAccessToken(id), created: true };
   });
 }
@@ -450,6 +574,8 @@ export async function submitTransferProof(
       note: cleanText(input.note, 400),
       submittedAt: new Date().toISOString(),
     };
+    order.paymentReference = reference;
+    order.billingStatus = "paid_pending_verification";
     order.status = "PENDING_VERIFICATION";
     order.updatedAt = new Date().toISOString();
     writeOrders(orders);
@@ -515,6 +641,7 @@ export async function confirmPaymentAndIssueLicense(
       });
       const done = await updateOrder(orderId, (o) => {
         o.status = "LICENSE_ISSUED";
+        o.billingStatus = "active";
         o.licenseId = issued.licenseId;
         o.licenseIssuedAt = new Date().toISOString();
         o.lastError = undefined;

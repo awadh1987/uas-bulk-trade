@@ -1,5 +1,6 @@
 import type { SuperadminLicensePlan } from "@/lib/licensing/superadminLicenseService";
 
+export type RegistrationMode = "trial_30d" | "paid_permanent";
 export type SubscriptionPlanId = "starter" | "pro" | "enterprise";
 export type BillingCurrency = "YER" | "USD" | "SAR";
 export const BILLING_CURRENCIES: readonly BillingCurrency[] = ["YER", "USD", "SAR"];
@@ -13,7 +14,9 @@ export const ANNUAL_VALIDITY_DAYS = 365;
 
 export function normalizeBillingCycle(v: unknown, fallback: BillingCycle = "ANNUAL"): BillingCycle {
   const up = String(v || "").trim().toUpperCase();
-  return up === "MONTHLY" || up === "ANNUAL" ? (up as BillingCycle) : fallback;
+  if (up === "MONTHLY") return "MONTHLY";
+  if (up === "ANNUAL" || up === "YEARLY") return "ANNUAL";
+  return fallback;
 }
 
 export interface SubscriptionPlanDef {
@@ -37,6 +40,29 @@ export interface SubscriptionPlanDef {
 export type RatesPerUsd = Record<BillingCurrency, number>;
 
 export type PaymentMethodKey = "CARD_GATEWAY" | "BANK_TRANSFER" | "WALLET_TRANSFER";
+
+export function resolvePaymentMethodAlias(
+  raw: unknown
+): { engineId: PaymentMethodKey; rawMethod: string } | null {
+  const cleaned = String(raw || "").trim().toLowerCase();
+  if (!cleaned) return null;
+  if (cleaned === "card_gateway" || cleaned === "card") {
+    return { engineId: "CARD_GATEWAY", rawMethod: "card_gateway" };
+  }
+  if (cleaned === "bank_transfer") {
+    return { engineId: "BANK_TRANSFER", rawMethod: "bank_transfer" };
+  }
+  if (cleaned === "wallet_transfer") {
+    return { engineId: "WALLET_TRANSFER", rawMethod: "wallet_transfer" };
+  }
+  if (cleaned === "kuraimi") {
+    return { engineId: "WALLET_TRANSFER", rawMethod: "kuraimi" };
+  }
+  if (cleaned === "cash") {
+    return { engineId: "BANK_TRANSFER", rawMethod: "cash" };
+  }
+  return null;
+}
 
 export interface PaymentMethodConfig {
   id: PaymentMethodKey;

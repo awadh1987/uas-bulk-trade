@@ -18,7 +18,9 @@ import {
 
 type PlanId = "starter" | "pro" | "enterprise";
 type MethodId = "CARD_GATEWAY" | "BANK_TRANSFER" | "WALLET_TRANSFER";
+type DirectMethodId = "kuraimi" | "bank_transfer" | "cash" | "CARD_GATEWAY";
 type BillingCycle = "MONTHLY" | "ANNUAL";
+type RegistrationMode = "trial_30d" | "paid_permanent";
 
 interface PlanInfo {
   id: PlanId;
@@ -50,6 +52,11 @@ interface OrderView {
   amount: number;
   currency: string;
   slug: string;
+  registrationMode?: RegistrationMode;
+  billingStatus?: string;
+  paymentMethodRaw?: string;
+  paymentReference?: string | null;
+  trialEndsAt?: string | null;
   checkoutUrl?: string;
   receiptNo?: string;
   licenseId?: string;
@@ -92,8 +99,10 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
   const uid = useId();
   const [plans, setPlans] = useState<PlanInfo[]>([]);
   const [methods, setMethods] = useState<MethodInfo[]>([]);
+  const [registrationMode, setRegistrationMode] = useState<RegistrationMode>("trial_30d");
   const [plan, setPlan] = useState<PlanId>("pro");
   const [method, setMethod] = useState<MethodId>("BANK_TRANSFER");
+  const [directMethod, setDirectMethod] = useState<DirectMethodId>("kuraimi");
   const [currency, setCurrency] = useState<CurrencyCode>("USD");
   const [cycle, setCycle] = useState<BillingCycle>("ANNUAL");
   const [companyName, setCompanyName] = useState("");
@@ -185,7 +194,14 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
   const isManual = selectedMethod?.kind === "manual";
   const priceOf = (p: PlanInfo) => (cycle === "MONTHLY" ? p.monthlyPrices[currency] : p.prices[currency]);
   const daysOf = (p: PlanInfo) => (cycle === "MONTHLY" ? p.monthlyValidityDays : p.validityDays);
-  const amountDue = selectedPlan ? priceOf(selectedPlan) : 0;
+  const amountDue = registrationMode === "trial_30d" ? 0 : selectedPlan ? priceOf(selectedPlan) : 0;
+
+  const selectDirectMethod = (next: DirectMethodId) => {
+    setDirectMethod(next);
+    if (next === "kuraimi") setMethod("WALLET_TRANSFER");
+    else if (next === "bank_transfer" || next === "cash") setMethod("BANK_TRANSFER");
+    else setMethod("CARD_GATEWAY");
+  };
 
   const settlementAccounts = useMemo(() => {
     const manual = methods.filter((m) => m.kind === "manual" && m.currencies.includes(currency));
@@ -201,14 +217,20 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
     }
     setBusy(true);
     setError(null);
-    const endOverlay = processing.begin({ ar: "جارٍ إنشاء الطلب وتفعيل الاشتراك…", en: "Creating your order & activating…" });
+    const endOverlay = processing.begin({
+      ar: registrationMode === "trial_30d" ? "جارٍ تفعيل التجربة المجانية 30 يوماً…" : "جارٍ إنشاء الطلب وتفعيل الاشتراك…",
+      en: registrationMode === "trial_30d" ? "Activating 30-day free trial…" : "Creating your order & activating…",
+    });
     try {
+      const isPaid = registrationMode === "paid_permanent";
       const res = await fetch(api("/api/public/subscriptions"), {
         method: "POST",
         headers: { "Content-Type": "application/json", "Idempotency-Key": idemKey },
         body: JSON.stringify({
+          registration_mode: registrationMode,
           plan,
-          method,
+          method: isPaid ? directMethod : "none",
+          payment_method: isPaid ? directMethod : "none",
           currency,
           billingCycle: cycle,
           companyName,
@@ -218,7 +240,8 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
           contactEmail,
           contactPhone,
           adminPassword: passwordMode === "custom" ? adminPassword : undefined,
-          transferReference: isManual ? transferReference : undefined,
+          transferReference: isPaid && isManual ? transferReference : undefined,
+          payment_reference: isPaid && isManual ? transferReference : undefined,
         }),
       });
       const data = (await res.json()) as {
@@ -237,6 +260,16 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
       setAdminPassword("");
       setInstructions((isAr ? data.instructionsAr : data.instructionsEn) || "");
       sessionStorage.setItem(ORDER_STORAGE_KEY, JSON.stringify({ id: data.order.id, token: data.accessToken }));
+      if (data.order.status === "LICENSE_ISSUED") {
+        const del = await fetch(
+          api(`/api/public/subscriptions/${data.order.id}/delivery?token=${data.accessToken}&type=key`),
+          { cache: "no-store" }
+        ).catch(() => null);
+        if (del?.ok) {
+          const dj = (await del.json()) as { uaskey?: string };
+          if (dj.uaskey) setUaskey(dj.uaskey);
+        }
+      }
       if (data.order.checkoutUrl) window.location.assign(data.order.checkoutUrl);
     } catch {
       setError(isAr ? "تعذر الاتصال بالخادم" : "Network error");
@@ -321,12 +354,12 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1">
           <h2 id={`${uid}-title`} className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">
-            {isAr ? "اشترك وفعّل منشأتك التجارية فوراً" : "Subscribe & activate your trading workspace"}
+            {isAr ? "سجّل وفعّل منشأتك التجارية (تجربة 30 يوماً أو اشتراك دائم)" : "Register & activate your trading workspace (30-Day Trial or Permanent)"}
           </h2>
           <p className="text-sm text-slate-600 dark:text-slate-300">
             {isAr
-              ? "اختر الباقة والعملة وطريقة الدفع، ويصدر ترخيصك الموقّع تلقائياً بعد تأكيد الدفع."
-              : "Choose a plan, currency and payment method. Your signed license is issued automatically once payment is confirmed."}
+              ? "ابدأ فوراً بتجربة مجانية 30 يوماً بدون دفع مسبق، أو اختر التسجيل الدائم والدفع المباشر لإصدار ترخيصك الدائم."
+              : "Start immediately with a 30-day free trial at zero upfront fee, or choose permanent registration & direct payment."}
           </p>
         </div>
 
@@ -453,23 +486,163 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
               className="card-surface rounded-3xl p-5 sm:p-6 grid grid-cols-1 sm:grid-cols-2 gap-4 border border-slate-300 dark:border-slate-700"
             >
               <h3 className="sm:col-span-2 font-black text-sm text-slate-900 dark:text-white">
-                {isAr ? "التفعيل الفوري" : "Instant activation"}
+                {isAr ? "التفعيل الفوري — اختر مسار التسجيل" : "Instant activation — choose registration mode"}
               </h3>
-                <div
-                  data-testid="trial-30d-banner"
-                  className="sm:col-span-2 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-950 dark:text-emerald-100 space-y-1"
+
+              <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  data-testid="reg-mode-trial-30d"
+                  onClick={() => setRegistrationMode("trial_30d")}
+                  className={`text-start rounded-2xl border-2 p-3.5 transition ${
+                    registrationMode === "trial_30d"
+                      ? "border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/35"
+                      : "border-slate-300 dark:border-slate-700 hover:border-emerald-500"
+                  }`}
                 >
-                  <p className="font-black">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-black text-xs sm:text-sm text-slate-900 dark:text-white">
+                      {isAr ? "تجربة مجانية 30 يوماً" : "30-Day Free Trial"}
+                    </span>
+                    <span className="rounded-full bg-emerald-600/15 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 text-[10px] font-black tabular-nums">
+                      {isAr ? "0 رسوم الآن" : "0 Upfront"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-1">
                     {isAr
+                      ? "تفعيل فوري لمساحة العمل لمدة 30 يوماً بدون دفع مسبق."
+                      : "Immediate workspace activation for 30 days with no upfront fee."}
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="reg-mode-paid-permanent"
+                  onClick={() => setRegistrationMode("paid_permanent")}
+                  className={`text-start rounded-2xl border-2 p-3.5 transition ${
+                    registrationMode === "paid_permanent"
+                      ? "border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/35"
+                      : "border-slate-300 dark:border-slate-700 hover:border-emerald-500"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-black text-xs sm:text-sm text-slate-900 dark:text-white">
+                      {isAr ? "اشتراك دائم ودفع مباشر" : "Permanent Registration & Direct Payment"}
+                    </span>
+                    <span className="rounded-full bg-indigo-600/15 text-indigo-800 dark:text-indigo-300 px-2 py-0.5 text-[10px] font-black">
+                      {isAr ? "دائم" : "Permanent"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-1">
+                    {isAr
+                      ? "اختر الباقة ودورة الفوترة والعملة ووسيلة الدفع وسجل المرجع."
+                      : "Select plan tier, billing cycle, currency, payment method & transfer reference."}
+                  </p>
+                </button>
+              </div>
+
+              <div
+                data-testid="trial-30d-banner"
+                className="sm:col-span-2 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-950 dark:text-emerald-100 space-y-1"
+              >
+                <p className="font-black">
+                  {registrationMode === "trial_30d"
+                    ? isAr
                       ? "فترة تجريبية مجانية لمدة شهر واحد (30 يوماً) عند التسجيل"
-                      : "1-Month (30-Day) Free Trial Included on Registration"}
-                  </p>
-                  <p className="text-[11px] opacity-90">
-                    {isAr
+                      : "1-Month (30-Day) Free Trial Included on Registration"
+                    : isAr
+                      ? "اشتراك دائم ودفع مباشر — بدون انتهاء تجريبي"
+                      : "Permanent Direct Registration & Payment — No Trial Expiry"}
+                </p>
+                <p className="text-[11px] opacity-90">
+                  {registrationMode === "trial_30d"
+                    ? isAr
                       ? "تبدأ مساحة عملك فوراً بحالة تجريبية لمدة 30 يوماً، وفي حال عدم تأكيد السداد قبل انتهاء المدة يتم إيقاف الحساب مؤقتاً (SUSPENDED) ثم إعادة تفعيله تلقائياً فور تأكيد الدفع."
-                      : "Your workspace starts immediately on a 30-day trial; if payment is not confirmed by day 30, the workspace moves to SUSPENDED and reactivates once payment is confirmed."}
-                  </p>
+                      : "Your workspace starts immediately on a 30-day trial; if payment is not confirmed by day 30, the workspace moves to SUSPENDED and reactivates once payment is confirmed."
+                    : isAr
+                      ? "يتم حساب الرسوم مباشرة حسب الباقة والعملة ودورة الفوترة المختارة، مع إمكانية إدخال مرجع الحوالة للتحقق."
+                      : "Fee is calculated live from your selected tier, billing cycle, and currency, with optional transfer reference for verification."}
+                </p>
+              </div>
+
+              {registrationMode === "paid_permanent" && (
+                <div
+                  data-testid="paid-permanent-config"
+                  className="sm:col-span-2 rounded-2xl border border-emerald-500/35 bg-emerald-50/40 dark:bg-slate-900/70 p-4 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-700">
+                    <span className="text-xs font-black text-slate-900 dark:text-white">
+                      {isAr ? "تفاصيل الباقة والدفع المباشر" : "Plan & Direct Payment Details"}
+                    </span>
+                    <span
+                      data-testid="calculated-plan-fee"
+                      className="font-mono text-sm font-black text-emerald-700 dark:text-emerald-400 tabular-nums"
+                    >
+                      <Bdi>{formatMoney(amountDue, currency)} {currency}</Bdi>
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div>
+                      <label htmlFor={`${uid}-direct-plan`} className={labelCls}>
+                        {isAr ? "الباقة" : "Plan tier"}
+                      </label>
+                      <select
+                        id={`${uid}-direct-plan`}
+                        value={plan}
+                        onChange={(e) => setPlan(e.target.value as PlanId)}
+                        className={inputCls}
+                      >
+                        {(plans.length > 0
+                          ? plans
+                          : ([
+                              { id: "starter", nameAr: "الأساسية", nameEn: "Starter" },
+                              { id: "pro", nameAr: "الاحترافية", nameEn: "Professional" },
+                              { id: "enterprise", nameAr: "المؤسسية", nameEn: "Enterprise" },
+                            ] as Array<{ id: PlanId; nameAr: string; nameEn: string }>)
+                        ).map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {isAr ? p.nameAr : p.nameEn}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label htmlFor={`${uid}-direct-cycle`} className={labelCls}>
+                        {isAr ? "دورة الفوترة" : "Billing cycle"}
+                      </label>
+                      <select
+                        id={`${uid}-direct-cycle`}
+                        value={cycle}
+                        onChange={(e) => setCycle(e.target.value as BillingCycle)}
+                        className={inputCls}
+                      >
+                        <option value="MONTHLY">{isAr ? "شهري (30 يوماً)" : "Monthly (30 days)"}</option>
+                        <option value="ANNUAL">{isAr ? "سنوي (365 يوماً)" : "Annual (365 days)"}</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label htmlFor={`${uid}-direct-currency`} className={labelCls}>
+                        {isAr ? "العملة" : "Currency"}
+                      </label>
+                      <select
+                        id={`${uid}-direct-currency`}
+                        value={currency}
+                        onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
+                        className={inputCls}
+                      >
+                        {CURRENCIES.map((c) => (
+                          <option key={c} value={c}>
+                            {c} — {isAr ? CURRENCY_LABEL[c].ar : CURRENCY_LABEL[c].en}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
                 </div>
+              )}
 
               <div className="sm:col-span-2">
                 <label htmlFor={`${uid}-company`} className={labelCls}>{isAr ? "اسم المنشأة التجارية" : "Organization name"}</label>
@@ -516,31 +689,83 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
                 )}
               </fieldset>
 
-              <fieldset className="sm:col-span-2 space-y-2">
-                <legend className={labelCls}>{isAr ? "طريقة الدفع" : "Payment method"}</legend>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  {methods.map((m) => {
-                    const enabled = m.available && m.currencies.includes(currency);
-                    return (
-                      <label
-                        key={m.id}
-                        htmlFor={`${uid}-method-${m.id}`}
-                        className={`flex items-center gap-2 rounded-xl border p-2.5 text-xs font-bold min-h-11 text-slate-900 dark:text-slate-50 ${enabled ? "cursor-pointer" : "opacity-50 cursor-not-allowed"} ${method === m.id ? "border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40" : "border-slate-300 dark:border-slate-600"}`}
-                      >
-                        <input id={`${uid}-method-${m.id}`} type="radio" name="method" value={m.id} disabled={!enabled} checked={method === m.id} onChange={() => setMethod(m.id)} />
-                        {METHOD_ICON[m.id]}
-                        <span>{isAr ? m.labelAr : m.labelEn}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </fieldset>
+              {registrationMode === "paid_permanent" && (
+                <>
+                  <fieldset className="sm:col-span-2 space-y-2">
+                    <legend className={labelCls}>{isAr ? "طريقة الدفع المباشر" : "Direct payment method"}</legend>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {(
+                        [
+                          { id: "kuraimi" as const, engine: "WALLET_TRANSFER" as const, ar: "بنك الكريمي (Kuraimi)", en: "Kuraimi" },
+                          { id: "bank_transfer" as const, engine: "BANK_TRANSFER" as const, ar: "تحويل بنكي", en: "Bank Transfer" },
+                          { id: "cash" as const, engine: "BANK_TRANSFER" as const, ar: "نقدي مباشر", en: "Cash" },
+                        ] as const
+                      ).map((opt) => {
+                        const eng = methods.find((m) => m.id === opt.engine);
+                        const enabled = !eng || (eng.available && eng.currencies.includes(currency));
+                        return (
+                          <label
+                            key={opt.id}
+                            htmlFor={`${uid}-method-${opt.id}`}
+                            className={`flex items-center gap-2 rounded-xl border p-2.5 text-xs font-bold min-h-11 text-slate-900 dark:text-slate-50 ${enabled ? "cursor-pointer" : "opacity-50 cursor-not-allowed"} ${directMethod === opt.id ? "border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40" : "border-slate-300 dark:border-slate-600"}`}
+                          >
+                            <input
+                              id={`${uid}-method-${opt.id}`}
+                              type="radio"
+                              name="method"
+                              value={opt.id}
+                              disabled={!enabled}
+                              checked={directMethod === opt.id}
+                              onChange={() => selectDirectMethod(opt.id)}
+                            />
+                            {METHOD_ICON[opt.engine]}
+                            <span>{isAr ? opt.ar : opt.en}</span>
+                          </label>
+                        );
+                      })}
+                      {methods
+                        .filter((m) => m.id === "CARD_GATEWAY" && m.available)
+                        .map((m) => {
+                          const enabled = m.currencies.includes(currency);
+                          return (
+                            <label
+                              key={m.id}
+                              htmlFor={`${uid}-method-${m.id}`}
+                              className={`flex items-center gap-2 rounded-xl border p-2.5 text-xs font-bold min-h-11 text-slate-900 dark:text-slate-50 ${enabled ? "cursor-pointer" : "opacity-50 cursor-not-allowed"} ${directMethod === m.id ? "border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40" : "border-slate-300 dark:border-slate-600"}`}
+                            >
+                              <input
+                                id={`${uid}-method-${m.id}`}
+                                type="radio"
+                                name="method"
+                                value={m.id}
+                                disabled={!enabled}
+                                checked={directMethod === m.id}
+                                onChange={() => selectDirectMethod("CARD_GATEWAY")}
+                              />
+                              {METHOD_ICON[m.id]}
+                              <span>{isAr ? m.labelAr : m.labelEn}</span>
+                            </label>
+                          );
+                        })}
+                    </div>
+                  </fieldset>
 
-              {isManual && (
-                <div className="sm:col-span-2">
-                  <label htmlFor={`${uid}-tref`} className={labelCls}>{isAr ? "رقم مرجع التحويل (إن وُجد)" : "Transfer reference (if available)"}</label>
-                  <input id={`${uid}-tref`} name="transferReference" dir="ltr" className={inputCls} maxLength={80} value={transferReference} onChange={(e) => setTransferReference(e.target.value)} />
-                </div>
+                  {isManual && (
+                    <div className="sm:col-span-2">
+                      <label htmlFor={`${uid}-tref`} className={labelCls}>{isAr ? "رقم مرجع التحويل (اختياري)" : "Transfer reference (optional)"}</label>
+                      <input
+                        id={`${uid}-tref`}
+                        name="transferReference"
+                        data-testid="payment-reference-input"
+                        dir="ltr"
+                        className={inputCls}
+                        maxLength={80}
+                        value={transferReference}
+                        onChange={(e) => setTransferReference(e.target.value)}
+                      />
+                    </div>
+                  )}
+                </>
               )}
 
               {error && (
@@ -549,16 +774,37 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
               <div className="sm:col-span-2 flex flex-wrap items-center gap-4">
                 <button
                   type="submit"
-                  disabled={busy || !methodOk || !selectedPlan}
-                  aria-label={isAr ? "إنشاء طلب الاشتراك" : "Create subscription order"}
+                  disabled={busy || !selectedPlan || (registrationMode === "paid_permanent" && !methodOk)}
+                  aria-label={
+                    registrationMode === "trial_30d"
+                      ? isAr
+                        ? "بدء التجربة المجانية 30 يوماً"
+                        : "Start 30-day free trial"
+                      : isAr
+                        ? "إنشاء طلب الاشتراك الدائم"
+                        : "Create permanent subscription order"
+                  }
                   className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-black px-6 py-3 min-h-11"
                 >
                   {busy && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
-                  {isAr ? "متابعة وتفعيل" : "Continue & activate"}
+                  {registrationMode === "trial_30d"
+                    ? isAr
+                      ? "تفعيل التجربة المجانية 30 يوماً الآن"
+                      : "Start 30-Day Free Trial Now"
+                    : isAr
+                      ? "متابعة وتفعيل الاشتراك الدائم"
+                      : "Continue & Activate Permanent Store"}
                 </button>
                 {selectedPlan && (
-                  <span className="text-sm font-black text-slate-900 dark:text-white">
-                    {isAr ? "الإجمالي:" : "Total:"} <Bdi>{formatMoney(amountDue, currency)} {currency}</Bdi>
+                  <span className="text-sm font-black text-slate-900 dark:text-white tabular-nums">
+                    {isAr ? "الإجمالي:" : "Total:"}{" "}
+                    <Bdi>
+                      {registrationMode === "trial_30d"
+                        ? isAr
+                          ? "0 (مجاناً لمدة 30 يوماً)"
+                          : "0 (Free for 30 days)"
+                        : `${formatMoney(amountDue, currency)} ${currency}`}
+                    </Bdi>
                   </span>
                 )}
               </div>
@@ -615,11 +861,20 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
             <span className="font-black">{isAr ? "رقم الطلب" : "Order"}:</span>
             <Bdi mono>{order.id}</Bdi>
             <span className="rounded-full bg-slate-200 dark:bg-slate-700 px-3 py-1 text-xs font-bold">{order.status}</span>
-            <Bdi mono>{formatMoney(order.amount, order.currency as CurrencyCode)} {order.currency}</Bdi>
-            {order.billingCycle && (
-              <span className="text-xs font-bold">
-                {order.billingCycle === "MONTHLY" ? (isAr ? "شهري" : "Monthly") : isAr ? "سنوي" : "Annual"}
+            <Bdi mono className="tabular-nums">{formatMoney(order.amount, order.currency as CurrencyCode)} {order.currency}</Bdi>
+            {order.registrationMode === "trial_30d" ? (
+              <span className="rounded-full bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 px-2.5 py-0.5 text-xs font-bold">
+                {isAr
+                  ? `تجربة 30 يوماً${order.trialEndsAt ? ` · حتى ${order.trialEndsAt.slice(0, 10)}` : ""}`
+                  : `30-Day Trial${order.trialEndsAt ? ` · Ends ${order.trialEndsAt.slice(0, 10)}` : ""}`}
               </span>
+            ) : (
+              order.billingCycle && (
+                <span className="text-xs font-bold">
+                  {order.billingCycle === "MONTHLY" ? (isAr ? "شهري" : "Monthly") : isAr ? "سنوي" : "Annual"}
+                  {order.paymentReference ? ` · Ref: ${order.paymentReference}` : ""}
+                </span>
+              )
             )}
           </div>
 
@@ -674,7 +929,13 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
             <div className="space-y-3" data-testid="subscription-license-delivery">
               <p className="flex items-center gap-2 font-black text-emerald-800 dark:text-emerald-300">
                 <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
-                {isAr ? "تم الدفع وإصدار الترخيص" : "Payment confirmed — license issued"}
+                {order.registrationMode === "trial_30d"
+                  ? isAr
+                    ? "تم تفعيل التجربة المجانية 30 يوماً وإصدار الترخيص"
+                    : "30-Day Free Trial Activated — License Issued"
+                  : isAr
+                    ? "تم الدفع وإصدار الترخيص"
+                    : "Payment confirmed — license issued"}
               </p>
               <div className="text-sm">
                 {isAr ? "الإيصال" : "Receipt"}: <Bdi mono>{order.receiptNo}</Bdi>
