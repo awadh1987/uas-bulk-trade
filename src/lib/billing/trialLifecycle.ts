@@ -96,6 +96,7 @@ export async function startThirtyDayTrial(params: {
       slug: existing?.slug || normSlug,
       companyName: existing?.companyName || params.companyName,
       selectedPlan: params.plan ?? existing?.selectedPlan ?? null,
+      status: "ACTIVE",
       subscriptionStatus: "TRIALING",
       trialStartedAt: now,
       trialEndsAt,

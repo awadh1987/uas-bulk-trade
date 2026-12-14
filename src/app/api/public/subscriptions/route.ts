@@ -2,7 +2,12 @@ import { NextRequest } from "next/server";
 import { corsOptionsResponse } from "@/lib/apiHelpers";
 import { listPaymentMethods } from "@/lib/billing/paymentEngines";
 import { billingError, billingJson, clientIp, rateLimited } from "@/lib/billing/routeSupport";
-import { createSubscriptionOrder, submitTransferProof, toPublicOrder } from "@/lib/billing/subscriptionService";
+import {
+  createSubscriptionOrder,
+  submitTransferProof,
+  SubscriptionError,
+  toPublicOrder,
+} from "@/lib/billing/subscriptionService";
 import { getPricingConfig } from "@/lib/billing/pricingStore";
 
 export const dynamic = "force-dynamic";
@@ -60,6 +65,8 @@ export async function POST(req: NextRequest) {
       str(body.transfer_reference) ||
       str(body.transferReference)
     ).trim();
+    let proofWarning: string | undefined;
+    let proofWarningCode: string | undefined;
     if (
       result.created &&
       transferReference &&
@@ -67,11 +74,17 @@ export async function POST(req: NextRequest) {
       current.method !== "FREE_TRIAL" &&
       current.method !== "ADMIN_OVERRIDE"
     ) {
-      // A rejected duplicate reference must not discard the freshly created order.
-      current = await submitTransferProof(current.id, {
-        reference: transferReference,
-        payerName: str(body.adminName) || str(body.owner_name),
-      }).catch(() => current);
+      // A rejected duplicate or invalid reference must not discard the freshly created order.
+      try {
+        current = await submitTransferProof(current.id, {
+          reference: transferReference,
+          payerName: str(body.adminName) || str(body.owner_name),
+        });
+      } catch (proofErr) {
+        proofWarning =
+          proofErr instanceof Error ? proofErr.message : "Transfer reference could not be attached";
+        proofWarningCode = proofErr instanceof SubscriptionError ? proofErr.code : "PROOF_REJECTED";
+      }
     }
     const { getPaymentEngine } = await import("@/lib/billing/paymentEngines");
     const engine = current.method === "FREE_TRIAL" ? null : getPaymentEngine(current.method);
@@ -96,6 +109,7 @@ export async function POST(req: NextRequest) {
         accessToken: result.accessToken,
         instructionsAr: init?.instructionsAr,
         instructionsEn: init?.instructionsEn,
+        ...(proofWarning ? { proofWarning, proofWarningCode } : {}),
       },
       result.created ? 201 : 200
     );

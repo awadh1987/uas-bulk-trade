@@ -49,6 +49,7 @@ interface MethodInfo {
 interface OrderView {
   id: string;
   status: string;
+  method?: string;
   amount: number;
   currency: string;
   slug: string;
@@ -62,6 +63,51 @@ interface OrderView {
   licenseId?: string;
   proofSubmitted?: boolean;
   billingCycle?: string;
+}
+
+const ORDER_STATUS_META: Record<string, { ar: string; en: string; cls: string }> = {
+  PENDING_PAYMENT: {
+    ar: "بانتظار الدفع",
+    en: "Awaiting payment",
+    cls: "bg-slate-200 text-slate-900 dark:bg-slate-700 dark:text-slate-100",
+  },
+  PENDING_VERIFICATION: {
+    ar: "قيد مراجعة الدفع",
+    en: "Pending verification",
+    cls: "bg-amber-500/20 text-amber-900 dark:text-amber-200",
+  },
+  PAID: {
+    ar: "مدفوع — جارٍ إصدار الترخيص",
+    en: "Paid — issuing license",
+    cls: "bg-sky-500/20 text-sky-900 dark:text-sky-200",
+  },
+  LICENSE_ISSUED: {
+    ar: "تم التفعيل وإصدار الترخيص",
+    en: "License issued",
+    cls: "bg-emerald-500/20 text-emerald-900 dark:text-emerald-200",
+  },
+  REJECTED: {
+    ar: "مرفوض",
+    en: "Rejected",
+    cls: "bg-rose-500/20 text-rose-900 dark:text-rose-200",
+  },
+  FAILED: {
+    ar: "فشل الدفع",
+    en: "Payment failed",
+    cls: "bg-rose-500/20 text-rose-900 dark:text-rose-200",
+  },
+};
+
+function engineForDirectMethod(next: DirectMethodId): MethodId {
+  if (next === "kuraimi") return "WALLET_TRANSFER";
+  if (next === "bank_transfer" || next === "cash") return "BANK_TRANSFER";
+  return "CARD_GATEWAY";
+}
+
+function defaultDirectMethodForEngine(engine: MethodId): DirectMethodId {
+  if (engine === "WALLET_TRANSFER") return "kuraimi";
+  if (engine === "BANK_TRANSFER") return "bank_transfer";
+  return "CARD_GATEWAY";
 }
 
 const ORDER_STORAGE_KEY = "trading-ye:subscription-order";
@@ -101,7 +147,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
   const [methods, setMethods] = useState<MethodInfo[]>([]);
   const [registrationMode, setRegistrationMode] = useState<RegistrationMode>("trial_30d");
   const [plan, setPlan] = useState<PlanId>("pro");
-  const [method, setMethod] = useState<MethodId>("BANK_TRANSFER");
+  const [method, setMethod] = useState<MethodId>("WALLET_TRANSFER");
   const [directMethod, setDirectMethod] = useState<DirectMethodId>("kuraimi");
   const [currency, setCurrency] = useState<CurrencyCode>("USD");
   const [cycle, setCycle] = useState<BillingCycle>("ANNUAL");
@@ -114,11 +160,13 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
   const [adminPassword, setAdminPassword] = useState("");
   const [transferReference, setTransferReference] = useState("");
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [proofWarning, setProofWarning] = useState<string | null>(null);
   const [order, setOrder] = useState<OrderView | null>(null);
   const [token, setToken] = useState("");
   const [instructions, setInstructions] = useState("");
-  const [idemKey] = useState(() => newIdempotencyKey());
+  const [idemKey, setIdemKey] = useState(() => newIdempotencyKey());
   const [proofRef, setProofRef] = useState("");
   const [proofPayer, setProofPayer] = useState("");
   const [uaskey, setUaskey] = useState("");
@@ -140,28 +188,49 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
 
   const refresh = useCallback(
     async (id: string, tk: string) => {
-      const res = await fetch(api(`/api/public/subscriptions/${id}?token=${tk}`), { cache: "no-store" });
-      const data = (await res.json()) as { order?: OrderView };
-      if (!data.order) return;
-      setToken(tk);
-      setOrder(data.order);
-      if (data.order.status === "LICENSE_ISSUED") {
-        const del = await fetch(api(`/api/public/subscriptions/${id}/delivery?token=${tk}&type=key`), { cache: "no-store" });
-        const dj = (await del.json()) as { uaskey?: string };
-        if (dj.uaskey) setUaskey(dj.uaskey);
+      setRefreshing(true);
+      try {
+        const res = await fetch(api(`/api/public/subscriptions/${id}?token=${tk}`), { cache: "no-store" });
+        const data = (await res.json()) as { order?: OrderView; error?: string };
+        if (!res.ok || !data.order) {
+          setError(data.error || (isAr ? "تعذر تحديث حالة الطلب" : "Unable to refresh order status"));
+          return;
+        }
+        setError(null);
+        setToken(tk);
+        setOrder(data.order);
+        if (data.order.status === "LICENSE_ISSUED") {
+          const del = await fetch(api(`/api/public/subscriptions/${id}/delivery?token=${tk}&type=key`), { cache: "no-store" });
+          const dj = (await del.json()) as { uaskey?: string };
+          if (dj.uaskey) setUaskey(dj.uaskey);
+        }
+      } catch {
+        setError(isAr ? "تعذر الاتصال بالخادم" : "Network error");
+      } finally {
+        setRefreshing(false);
       }
     },
-    [api]
+    [api, isAr]
   );
 
   useEffect(() => {
     fetch(api("/api/public/subscriptions"), { cache: "no-store" })
       .then((r) => r.json())
       .then((d: { plans?: PlanInfo[]; methods?: MethodInfo[] }) => {
+        const loadedMethods = d.methods || [];
         setPlans(d.plans || []);
-        setMethods(d.methods || []);
-        const first = (d.methods || []).find((m) => m.available);
-        if (first) setMethod(first.id);
+        setMethods(loadedMethods);
+        const walletOk = loadedMethods.some((m) => m.id === "WALLET_TRANSFER" && m.available);
+        if (walletOk) {
+          setMethod("WALLET_TRANSFER");
+          setDirectMethod("kuraimi");
+        } else {
+          const first = loadedMethods.find((m) => m.available);
+          if (first) {
+            setMethod(first.id);
+            setDirectMethod(defaultDirectMethodForEngine(first.id));
+          }
+        }
       })
       .catch(() => setError(isAr ? "تعذر تحميل الباقات" : "Unable to load plans"));
     try {
@@ -198,9 +267,37 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
 
   const selectDirectMethod = (next: DirectMethodId) => {
     setDirectMethod(next);
-    if (next === "kuraimi") setMethod("WALLET_TRANSFER");
-    else if (next === "bank_transfer" || next === "cash") setMethod("BANK_TRANSFER");
-    else setMethod("CARD_GATEWAY");
+    setMethod(engineForDirectMethod(next));
+  };
+
+  const handleCurrencyChange = (nextCurrency: CurrencyCode) => {
+    setCurrency(nextCurrency);
+    const cur = methods.find((m) => m.id === method);
+    if (cur && !cur.currencies.includes(nextCurrency)) {
+      const alt = methods.find((m) => m.available && m.currencies.includes(nextCurrency));
+      if (alt) {
+        setMethod(alt.id);
+        setDirectMethod(defaultDirectMethodForEngine(alt.id));
+      }
+    }
+  };
+
+  const handleResetOrder = () => {
+    try {
+      sessionStorage.removeItem(ORDER_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    setOrder(null);
+    setToken("");
+    setUaskey("");
+    setInstructions("");
+    setError(null);
+    setProofWarning(null);
+    setProofRef("");
+    setProofPayer("");
+    setTransferReference("");
+    setIdemKey(newIdempotencyKey());
   };
 
   const settlementAccounts = useMemo(() => {
@@ -215,8 +312,22 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
       setError(isAr ? "كلمة المرور 8 أحرف على الأقل" : "Password must be at least 8 characters");
       return;
     }
+    if (
+      registrationMode === "paid_permanent" &&
+      isManual &&
+      transferReference.trim().length > 0 &&
+      transferReference.trim().length < 4
+    ) {
+      setError(
+        isAr
+          ? "رقم مرجع التحويل يجب أن يكون 4 أحرف على الأقل"
+          : "Transfer reference must be at least 4 characters"
+      );
+      return;
+    }
     setBusy(true);
     setError(null);
+    setProofWarning(null);
     const endOverlay = processing.begin({
       ar: registrationMode === "trial_30d" ? "جارٍ تفعيل التجربة المجانية 30 يوماً…" : "جارٍ إنشاء الطلب وتفعيل الاشتراك…",
       en: registrationMode === "trial_30d" ? "Activating 30-day free trial…" : "Creating your order & activating…",
@@ -250,6 +361,8 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
         accessToken?: string;
         instructionsAr?: string;
         instructionsEn?: string;
+        proofWarning?: string;
+        proofWarningCode?: string;
       };
       if (!res.ok || !data.order || !data.accessToken) {
         setError(data.error || (isAr ? "تعذر إنشاء الطلب" : "Could not create the order"));
@@ -259,6 +372,19 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
       setToken(data.accessToken);
       setAdminPassword("");
       setInstructions((isAr ? data.instructionsAr : data.instructionsEn) || "");
+      if (data.proofWarning) {
+        const warningMsg =
+          data.proofWarningCode === "DUPLICATE_REFERENCE"
+            ? isAr
+              ? "تم إنشاء الطلب ولكن رقم مرجع التحويل مستخدم مسبقاً. يرجى إدخال مرجع مختلف أدناه."
+              : "Order created, but that transfer reference was already used. Please submit a different reference below."
+            : data.proofWarningCode === "INVALID_REFERENCE"
+              ? isAr
+                ? "تم إنشاء الطلب ولكن رقم مرجع التحويل غير صالح (4 أحرف على الأقل). يرجى إعادة إدخاله أدناه."
+                : "Order created, but the transfer reference is invalid (min 4 characters). Please submit it below."
+              : data.proofWarning;
+        setProofWarning(warningMsg);
+      }
       sessionStorage.setItem(ORDER_STORAGE_KEY, JSON.stringify({ id: data.order.id, token: data.accessToken }));
       if (data.order.status === "LICENSE_ISSUED") {
         const del = await fetch(
@@ -316,6 +442,14 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
   async function submitProof(e: React.FormEvent) {
     e.preventDefault();
     if (!order) return;
+    if (proofRef.trim().length < 4) {
+      setError(
+        isAr
+          ? "رقم مرجع التحويل يجب أن يكون 4 أحرف على الأقل"
+          : "Transfer reference must be at least 4 characters"
+      );
+      return;
+    }
     setBusy(true);
     setError(null);
     const endOverlay = processing.begin({ ar: "جارٍ إرسال إثبات الدفع…", en: "Submitting payment proof…" });
@@ -330,7 +464,10 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
         setError(data.error || (isAr ? "تعذر إرسال الإثبات" : "Could not submit proof"));
         return;
       }
+      setProofWarning(null);
       setOrder(data.order);
+    } catch {
+      setError(isAr ? "تعذر الاتصال بالخادم" : "Network error");
     } finally {
       endOverlay();
       setBusy(false);
@@ -393,14 +530,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
                 className="sr-only"
                 value={c}
                 checked={currency === c}
-                onChange={() => {
-                  setCurrency(c);
-                  const cur = methods.find((m) => m.id === method);
-                  if (cur && !cur.currencies.includes(c)) {
-                    const alt = methods.find((m) => m.available && m.currencies.includes(c));
-                    if (alt) setMethod(alt.id);
-                  }
-                }}
+                onChange={() => handleCurrencyChange(c)}
               />
               <Bdi>{c}</Bdi>
             </label>
@@ -443,7 +573,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
                       {active && <CheckCircle2 className="w-5 h-5 text-emerald-600" aria-hidden="true" />}
                     </div>
                     <div>
-                      <span className="text-2xl font-black text-emerald-700 dark:text-emerald-400">
+                      <span className="text-2xl font-black text-emerald-700 dark:text-emerald-400 tabular-nums">
                         <Bdi>{formatMoney(priceOf(p), currency)}</Bdi>
                       </span>{" "}
                       <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
@@ -453,15 +583,15 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
                     <dl className="grid grid-cols-3 gap-2 text-center text-[11px] border-y border-slate-200 dark:border-slate-700 py-2">
                       <div>
                         <dt className="text-slate-500 dark:text-slate-400">{isAr ? "مستخدمون" : "Users"}</dt>
-                        <dd className="font-black text-sm"><Bdi>{p.users}</Bdi></dd>
+                        <dd className="font-black text-sm tabular-nums"><Bdi>{p.users}</Bdi></dd>
                       </div>
                       <div>
                         <dt className="text-slate-500 dark:text-slate-400">{isAr ? "فروع" : "Branches"}</dt>
-                        <dd className="font-black text-sm"><Bdi>{p.branches}</Bdi></dd>
+                        <dd className="font-black text-sm tabular-nums"><Bdi>{p.branches}</Bdi></dd>
                       </div>
                       <div>
                         <dt className="text-slate-500 dark:text-slate-400">{isAr ? "مدة (يوم)" : "Days"}</dt>
-                        <dd className="font-black text-sm"><Bdi>{daysOf(p)}</Bdi></dd>
+                        <dd className="font-black text-sm tabular-nums"><Bdi>{daysOf(p)}</Bdi></dd>
                       </div>
                     </dl>
                     <ul className="space-y-1.5 text-xs text-slate-700 dark:text-slate-200">
@@ -630,7 +760,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
                       <select
                         id={`${uid}-direct-currency`}
                         value={currency}
-                        onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
+                        onChange={(e) => handleCurrencyChange(e.target.value as CurrencyCode)}
                         className={inputCls}
                       >
                         {CURRENCIES.map((c) => (
@@ -821,8 +951,16 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
               {selectedPlan && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-100 dark:bg-slate-800 p-3 text-sm">
                   <span className="text-slate-700 dark:text-slate-200">{isAr ? "المبلغ المطلوب" : "Amount due"}</span>
-                  <span className="font-black text-slate-900 dark:text-white"><Bdi>{formatMoney(amountDue, currency)} {currency}</Bdi></span>
-                  <CopyButton value={String(amountDue)} label={copyLabel} copiedLabel={copiedLabel} />
+                  <span className="font-black text-slate-900 dark:text-white tabular-nums">
+                    <Bdi>
+                      {registrationMode === "trial_30d"
+                        ? isAr
+                          ? "0 (مجاناً لمدة 30 يوماً)"
+                          : "0 (Free for 30 days)"
+                        : `${formatMoney(amountDue, currency)} ${currency}`}
+                    </Bdi>
+                  </span>
+                  {amountDue > 0 && <CopyButton value={String(amountDue)} label={copyLabel} copiedLabel={copiedLabel} />}
                 </div>
               )}
               {settlementAccounts.length > 0 ? (
@@ -855,12 +993,23 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
         </>
       )}
 
-      {order && (
+      {order && (() => {
+        const statusMeta = ORDER_STATUS_META[order.status] ?? {
+          ar: order.status,
+          en: order.status,
+          cls: "bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-slate-100",
+        };
+        const orderIsManual = order.method
+          ? order.method === "BANK_TRANSFER" || order.method === "WALLET_TRANSFER"
+          : isManual;
+        return (
         <div data-testid="subscription-order-card" className="card-surface rounded-3xl p-5 sm:p-7 space-y-4 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-50" aria-live="polite">
           <div className="flex flex-wrap items-center gap-3 text-sm">
             <span className="font-black">{isAr ? "رقم الطلب" : "Order"}:</span>
             <Bdi mono>{order.id}</Bdi>
-            <span className="rounded-full bg-slate-200 dark:bg-slate-700 px-3 py-1 text-xs font-bold">{order.status}</span>
+            <span data-status={order.status} className={`rounded-full px-3 py-1 text-xs font-bold ${statusMeta.cls}`}>
+              {isAr ? statusMeta.ar : statusMeta.en}
+            </span>
             <Bdi mono className="tabular-nums">{formatMoney(order.amount, order.currency as CurrencyCode)} {order.currency}</Bdi>
             {order.registrationMode === "trial_30d" ? (
               <span className="rounded-full bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 px-2.5 py-0.5 text-xs font-bold">
@@ -878,11 +1027,17 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
             )}
           </div>
 
+          {proofWarning && (
+            <p role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs font-bold text-amber-900 dark:text-amber-200">
+              {proofWarning}
+            </p>
+          )}
+
           {order.status === "PENDING_PAYMENT" && instructions && (
             <p className="text-sm whitespace-pre-line">{instructions}</p>
           )}
 
-          {order.status === "PENDING_PAYMENT" && isManual && !order.checkoutUrl && (
+          {order.status === "PENDING_PAYMENT" && orderIsManual && !order.checkoutUrl && (
             <form onSubmit={submitProof} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label htmlFor={`${uid}-ref`} className={labelCls}>{isAr ? "رقم مرجع التحويل" : "Transfer reference"}</label>
@@ -919,7 +1074,14 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
               <p className="text-sm font-bold text-amber-800 dark:text-amber-300">
                 {isAr ? "تم استلام الإثبات وهو قيد المراجعة. سيصدر الترخيص تلقائياً عند الاعتماد." : "Proof received and under review. Your license will be issued automatically once approved."}
               </p>
-              <button type="button" onClick={() => void refresh(order.id, token)} aria-label={isAr ? "تحديث حالة الطلب" : "Refresh order status"} className="rounded-xl border border-slate-400 dark:border-slate-600 px-4 py-2 text-sm font-bold min-h-11">
+              <button
+                type="button"
+                disabled={refreshing}
+                onClick={() => void refresh(order.id, token)}
+                aria-label={isAr ? "تحديث حالة الطلب" : "Refresh order status"}
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-400 dark:border-slate-600 px-4 py-2 text-sm font-bold min-h-11 disabled:opacity-60"
+              >
+                {refreshing && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
                 {isAr ? "تحديث الحالة" : "Refresh status"}
               </button>
             </div>
@@ -938,8 +1100,12 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
                     : "Payment confirmed — license issued"}
               </p>
               <div className="text-sm">
-                {isAr ? "الإيصال" : "Receipt"}: <Bdi mono>{order.receiptNo}</Bdi>
-                {" • "}
+                {order.receiptNo && (
+                  <>
+                    {isAr ? "الإيصال" : "Receipt"}: <Bdi mono>{order.receiptNo}</Bdi>
+                    {" • "}
+                  </>
+                )}
                 <a className="underline font-bold" href={`https://${order.slug}.${ROOT_DOMAIN}`}>
                   <Bdi mono>{order.slug}.{ROOT_DOMAIN}</Bdi>
                 </a>
@@ -966,8 +1132,18 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
             </p>
           )}
           {error && <p role="alert" className="text-sm font-bold text-rose-700 dark:text-rose-400">{error}</p>}
+          <div className="pt-2 border-t border-slate-200 dark:border-slate-700">
+            <button
+              type="button"
+              onClick={handleResetOrder}
+              className="rounded-xl border border-slate-300 dark:border-slate-600 px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 min-h-10"
+            >
+              {isAr ? "تسجيل منشأة أخرى" : "Register another organization"}
+            </button>
+          </div>
         </div>
-      )}
+        );
+      })()}
     </section>
   );
 }
