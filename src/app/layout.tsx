@@ -4,6 +4,7 @@ import { Cairo, Inter } from "next/font/google";
 import "./globals.css";
 import { PointerLightController } from "@/components/PointerLightController";
 import { ProcessingOverlayProvider } from "@/components/processing/ProcessingOverlayProvider";
+import { SlideMotionProvider } from "@/components/SlideMotion";
 import { buildThemeBootInlineScript } from "@/lib/themeEngine";
 import { prisma } from "@/lib/prisma";
 import {
@@ -124,7 +125,9 @@ export default function RootLayout({
       </head>
       <body suppressHydrationWarning className="min-h-screen flex flex-col antialiased">
         <PointerLightController />
-        <ProcessingOverlayProvider>{children}</ProcessingOverlayProvider>
+        <SlideMotionProvider className="min-h-screen flex flex-col">
+          <ProcessingOverlayProvider>{children}</ProcessingOverlayProvider>
+        </SlideMotionProvider>
       </body>
     </html>
   );

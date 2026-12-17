@@ -311,7 +311,7 @@ export function CommandSearchModal({
       aria-modal="true"
     >
       <div
-        className="relative z-[80] card-surface rounded-3xl max-w-2xl w-full shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-700"
+        className="relative z-[80] card-surface sm-modal-pop rounded-3xl max-w-2xl w-full shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-700"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Search Input */}

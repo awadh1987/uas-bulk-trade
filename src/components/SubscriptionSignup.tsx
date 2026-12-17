@@ -15,6 +15,7 @@ import {
   formatMoney,
   type CurrencyCode,
 } from "@/components/landing/landingUi";
+import { SlideIn, Tilt3DCard, type SlideDirection } from "@/components/SlideMotion";
 
 type PlanId = "starter" | "pro" | "enterprise";
 type MethodId = "CARD_GATEWAY" | "BANK_TRANSFER" | "WALLET_TRANSFER";
@@ -489,7 +490,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
       className="max-w-7xl mx-auto px-4 sm:px-8 py-10 space-y-6"
     >
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="space-y-1">
+        <SlideIn direction="curtain-up" className="space-y-1">
           <h2 id={`${uid}-title`} className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">
             {isAr ? "سجّل وفعّل منشأتك التجارية (تجربة 30 يوماً أو اشتراك دائم)" : "Register & activate your trading workspace (30-Day Trial or Permanent)"}
           </h2>
@@ -498,9 +499,9 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
               ? "ابدأ فوراً بتجربة مجانية 30 يوماً بدون دفع مسبق، أو اختر التسجيل الدائم والدفع المباشر لإصدار ترخيصك الدائم."
               : "Start immediately with a 30-day free trial at zero upfront fee, or choose permanent registration & direct payment."}
           </p>
-        </div>
+        </SlideIn>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <SlideIn direction="from-top-right" delayMs={90} className="flex flex-wrap items-center gap-3">
         <fieldset data-testid="subscription-cycle-switch" className="flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-600 p-1 bg-white dark:bg-slate-900">
           <legend className="sr-only">{isAr ? "دورة الفوترة" : "Billing cycle"}</legend>
           {(["MONTHLY", "ANNUAL"] as BillingCycle[]).map((c) => (
@@ -536,7 +537,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
             </label>
           ))}
         </fieldset>
-        </div>
+        </SlideIn>
       </div>
 
       {!order && (
@@ -544,16 +545,23 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
           <fieldset className="space-y-2">
             <legend className="sr-only">{isAr ? "الباقة" : "Plan"}</legend>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4" data-testid="subscription-tier-cards">
-              {plans.map((p) => {
+              {plans.map((p, idx) => {
                 const active = plan === p.id;
                 const bullets = TIER_FEATURES[p.id][isAr ? "ar" : "en"];
+                const tierDirs: SlideDirection[] = ["from-bottom-left", "zoom-in", "from-bottom-right"];
                 return (
-                  <label
+                  <SlideIn
                     key={p.id}
-                    htmlFor={`${uid}-plan-${p.id}`}
-                    data-testid={`tier-card-${p.id}`}
-                    className={`relative cursor-pointer rounded-2xl border-2 p-5 flex flex-col gap-3 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-50 transition ${active ? "border-emerald-600 shadow-lg" : "border-slate-300 dark:border-slate-700 hover:border-emerald-500"}`}
+                    direction={tierDirs[idx % tierDirs.length]}
+                    delayMs={idx * 90}
+                    className="h-full"
                   >
+                    <Tilt3DCard maxTiltDeg={5} className="h-full">
+                      <label
+                        htmlFor={`${uid}-plan-${p.id}`}
+                        data-testid={`tier-card-${p.id}`}
+                        className={`relative cursor-pointer rounded-2xl border-2 p-5 flex flex-col gap-3 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-50 transition h-full ${active ? "border-emerald-600 shadow-lg" : "border-slate-300 dark:border-slate-700 hover:border-emerald-500"}`}
+                      >
                     <input
                       id={`${uid}-plan-${p.id}`}
                       type="radio"
@@ -602,13 +610,16 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
                         </li>
                       ))}
                     </ul>
-                  </label>
+                      </label>
+                    </Tilt3DCard>
+                  </SlideIn>
                 );
               })}
             </div>
           </fieldset>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+            <SlideIn direction="perspective-rise" delayMs={60}>
             <form
               onSubmit={submitOrder}
               data-testid="subscription-activation-form"
@@ -939,7 +950,9 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
                 )}
               </div>
             </form>
+            </SlideIn>
 
+            <SlideIn direction="swivel-3d" delayMs={140}>
             <aside
               data-testid="subscription-settlement-accounts"
               aria-label={isAr ? "حسابات التسوية الرسمية" : "Official settlement accounts"}
@@ -989,6 +1002,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
                   : "After transferring, enter the reference; your license is issued automatically once payment is approved."}
               </p>
             </aside>
+            </SlideIn>
           </div>
         </>
       )}

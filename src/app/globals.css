@@ -368,3 +368,213 @@ body.mobile-simulator-active #erpAppFrame {
     transition: none !important;
   }
 }
+
+/* ============================================================================
+ * Upgraded PowerPoint Slide Motion System & 3D Perspective / Tilt Reveals
+ * 18 motion types · Bidirectional scroll-repeat · GPU-composited
+ * Respects Calm Mode (immediately settled) & prefers-reduced-motion
+ * ========================================================================== */
+.sm-slide-observer {
+  position: relative;
+}
+
+.sm-slide {
+  will-change: transform, opacity;
+  transition-property: transform, opacity, clip-path, filter;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Hidden pose snaps silently while 100% offscreen so reverse-scroll re-entry is crisp */
+.sm-slide-hidden {
+  opacity: 0;
+  transition-duration: 0ms;
+  transition-delay: 0ms;
+}
+
+/* 1. Directional & Corner Fly-Ins (8) */
+.sm-slide-hidden[data-slide="from-top-left"] {
+  transform: translate3d(-34px, -28px, 0) scale(0.96);
+}
+.sm-slide-hidden[data-slide="from-top-right"] {
+  transform: translate3d(34px, -28px, 0) scale(0.96);
+}
+.sm-slide-hidden[data-slide="from-bottom-left"] {
+  transform: translate3d(-34px, 32px, 0) scale(0.96);
+}
+.sm-slide-hidden[data-slide="from-bottom-right"] {
+  transform: translate3d(34px, 32px, 0) scale(0.96);
+}
+.sm-slide-hidden[data-slide="from-left"] {
+  transform: translate3d(-44px, 0, 0);
+}
+.sm-slide-hidden[data-slide="from-right"] {
+  transform: translate3d(44px, 0, 0);
+}
+.sm-slide-hidden[data-slide="from-top"] {
+  transform: translate3d(0, -32px, 0);
+}
+.sm-slide-hidden[data-slide="from-bottom"] {
+  transform: translate3d(0, 32px, 0);
+}
+
+/* 2. Depth, Zoom & Scale (3) */
+.sm-slide-hidden[data-slide="zoom-in"] {
+  transform: scale3d(0.91, 0.91, 1);
+}
+.sm-slide-hidden[data-slide="zoom-out-settle"] {
+  transform: scale3d(1.08, 1.08, 1);
+}
+.sm-slide-hidden[data-slide="blur-rise"] {
+  transform: translate3d(0, 26px, 0) scale3d(0.97, 0.97, 1);
+  filter: blur(8px);
+}
+
+/* 3. 3D & Perspective (4) */
+.sm-slide-hidden[data-slide="perspective-rise"] {
+  transform: perspective(1100px) translate3d(0, 34px, -28px) rotateX(11deg) scale(0.97);
+  transform-origin: 50% 100%;
+}
+.sm-slide-hidden[data-slide="flip-3d-y"] {
+  transform: perspective(1100px) translate3d(0, 18px, -20px) rotateY(-12deg) scale(0.97);
+  transform-origin: 50% 50%;
+}
+.sm-slide-hidden[data-slide="flip-3d-x"] {
+  transform: perspective(1100px) translate3d(0, 22px, -22px) rotateX(-13deg) scale(0.96);
+  transform-origin: 50% 50%;
+}
+.sm-slide-hidden[data-slide="swivel-3d"] {
+  transform: perspective(1100px) translate3d(0, 24px, -26px) rotateX(9deg) rotateY(-10deg) scale(0.95);
+  transform-origin: 50% 60%;
+}
+
+/* 4. Presentation Accents (3) */
+.sm-slide-hidden[data-slide="curtain-up"] {
+  transform: translate3d(0, 20px, 0);
+  clip-path: inset(100% 0 0 0);
+}
+.sm-slide-hidden[data-slide="curtain-side"] {
+  transform: translate3d(-18px, 0, 0);
+  clip-path: inset(0 100% 0 0);
+}
+[dir="rtl"] .sm-slide-hidden[data-slide="curtain-side"] {
+  transform: translate3d(18px, 0, 0);
+  clip-path: inset(0 0 0 100%);
+}
+.sm-slide-hidden[data-slide="drop-bounce"] {
+  transform: translate3d(0, -28px, 0) scale(0.94);
+}
+
+/* Bidirectional scroll-up re-entry: elements re-entering from above glide naturally downward */
+.sm-slide-hidden[data-scroll-origin="top"][data-slide="from-bottom"] {
+  transform: translate3d(0, -30px, 0);
+}
+.sm-slide-hidden[data-scroll-origin="top"][data-slide="from-bottom-left"] {
+  transform: translate3d(-34px, -26px, 0) scale(0.96);
+}
+.sm-slide-hidden[data-scroll-origin="top"][data-slide="from-bottom-right"] {
+  transform: translate3d(34px, -26px, 0) scale(0.96);
+}
+.sm-slide-hidden[data-scroll-origin="top"][data-slide="blur-rise"] {
+  transform: translate3d(0, -24px, 0) scale3d(0.97, 0.97, 1);
+  filter: blur(8px);
+}
+.sm-slide-hidden[data-scroll-origin="top"][data-slide="perspective-rise"] {
+  transform: perspective(1100px) translate3d(0, -30px, -24px) rotateX(-10deg) scale(0.97);
+  transform-origin: 50% 0%;
+}
+.sm-slide-hidden[data-scroll-origin="top"][data-slide="flip-3d-y"] {
+  transform: perspective(1100px) translate3d(0, -18px, -20px) rotateY(12deg) scale(0.97);
+  transform-origin: 50% 50%;
+}
+.sm-slide-hidden[data-scroll-origin="top"][data-slide="flip-3d-x"] {
+  transform: perspective(1100px) translate3d(0, -20px, -22px) rotateX(13deg) scale(0.96);
+  transform-origin: 50% 50%;
+}
+.sm-slide-hidden[data-scroll-origin="top"][data-slide="swivel-3d"] {
+  transform: perspective(1100px) translate3d(0, -22px, -24px) rotateX(-9deg) rotateY(10deg) scale(0.95);
+  transform-origin: 50% 40%;
+}
+.sm-slide-hidden[data-scroll-origin="top"][data-slide="curtain-up"] {
+  transform: translate3d(0, -18px, 0);
+  clip-path: inset(0 0 100% 0);
+}
+
+/* Visible settled pose */
+.sm-slide-visible {
+  opacity: 1;
+  transform: none;
+  transition-duration: var(--sm-slide-duration, 640ms);
+  transition-delay: var(--sm-slide-delay, 0ms);
+}
+.sm-slide-visible[data-slide="blur-rise"] {
+  filter: blur(0px);
+}
+.sm-slide-visible[data-slide="curtain-up"],
+.sm-slide-visible[data-slide="curtain-side"] {
+  clip-path: inset(0 0 0 0);
+}
+.sm-slide-visible[data-slide="drop-bounce"] {
+  transition-timing-function: cubic-bezier(0.34, 1.48, 0.64, 1);
+}
+
+/* Calm Motion Mode: immediately settled, zero repeated slide motion, zero 3D rotation */
+[data-motion-mode="calm"] .sm-slide,
+[data-motion-mode="calm"] .sm-slide-hidden,
+[data-motion-mode="calm"] .sm-slide-hidden[data-slide] {
+  opacity: 1 !important;
+  transform: none !important;
+  clip-path: none !important;
+  filter: none !important;
+  transition: none !important;
+  will-change: auto;
+}
+
+/* Interactive Desktop 3D Pointer Tilt (Mouse fine pointer only) */
+.sm-tilt-3d {
+  transform-style: preserve-3d;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform: perspective(1000px) rotateX(var(--sm-tilt-x, 0deg)) rotateY(var(--sm-tilt-y, 0deg)) translateZ(0);
+}
+
+[data-motion-mode="calm"] .sm-tilt-3d {
+  transform: none !important;
+}
+
+/* 3D Perspective Pop Reveal for Interactive Modals */
+@keyframes sm-modal-3d-pop {
+  0% {
+    opacity: 0;
+    transform: perspective(1000px) translate3d(0, 22px, -24px) rotateX(7deg) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1000px) translate3d(0, 0, 0) rotateX(0deg) scale(1);
+  }
+}
+
+.sm-modal-pop {
+  animation: sm-modal-3d-pop 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+[data-motion-mode="calm"] .sm-modal-pop {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sm-slide,
+  .sm-slide-hidden,
+  .sm-slide-hidden[data-slide] {
+    opacity: 1 !important;
+    transform: none !important;
+    clip-path: none !important;
+    filter: none !important;
+    transition: none !important;
+  }
+  .sm-tilt-3d {
+    transform: none !important;
+    transition: none !important;
+  }
+  .sm-modal-pop {
+    animation: none !important;
+  }
+}
