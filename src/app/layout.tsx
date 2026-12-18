@@ -5,6 +5,7 @@ import "./globals.css";
 import { PointerLightController } from "@/components/PointerLightController";
 import { ProcessingOverlayProvider } from "@/components/processing/ProcessingOverlayProvider";
 import { SlideMotionProvider } from "@/components/SlideMotion";
+import { TradingAiConciergeWidget } from "@/components/TradingAiConciergeWidget";
 import { buildThemeBootInlineScript } from "@/lib/themeEngine";
 import { prisma } from "@/lib/prisma";
 import {
@@ -128,6 +129,7 @@ export default function RootLayout({
         <SlideMotionProvider className="min-h-screen flex flex-col">
           <ProcessingOverlayProvider>{children}</ProcessingOverlayProvider>
         </SlideMotionProvider>
+        <TradingAiConciergeWidget />
       </body>
     </html>
   );
