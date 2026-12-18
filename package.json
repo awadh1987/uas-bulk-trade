@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "build:cloud": "UAS_BUILD_TARGET=cloud NEXT_PUBLIC_UAS_BUILD_TARGET=cloud next build && node scripts/sync-standalone.mjs",
+    "build:cloud": "UAS_BUILD_TARGET=cloud NEXT_PUBLIC_UAS_BUILD_TARGET=cloud NODE_OPTIONS='--max-old-space-size=2048' next build --webpack && node scripts/sync-standalone.mjs",
     "deploy:sync": "node scripts/sync-standalone.mjs",
     "start": "next start",
     "lint": "eslint .",
