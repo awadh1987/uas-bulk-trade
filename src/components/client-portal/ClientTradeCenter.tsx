@@ -25,6 +25,7 @@ import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
 import { ItemThumbnailPreview } from "@/components/client-portal/ItemThumbnailPreview";
 import { ItemMediaControl } from "@/components/ItemMediaControl";
+import type { ItemMediaEntry } from "@/lib/itemMediaTypes";
 import {
   PortalCatalogViewThemeBar,
   usePortalCatalogPreferences,
@@ -77,6 +78,10 @@ interface CatalogItemView {
   availabilityLabelAr: string;
   availableBreakdown: string;
   imageUrl?: string | null;
+  mediaGallery?: ItemMediaEntry[];
+  shortVideoUrl?: string | null;
+  videoPosterUrl?: string | null;
+  videoDurationSec?: number | null;
 }
 
 interface CartLine {
@@ -1140,6 +1145,11 @@ export function ClientTradeCenter({
                           variant="tile"
                           sizeClass={tileHeight}
                           imageUrl={item.imageUrl}
+                          mediaGallery={item.mediaGallery}
+                          shortVideoUrl={item.shortVideoUrl}
+                          videoPosterUrl={item.videoPosterUrl}
+                          videoDurationSec={item.videoDurationSec}
+                          publicOnly
                           itemName={item.nameAr}
                           sku={item.sku}
                           categoryLabel={item.categoryName || undefined}
@@ -1158,6 +1168,11 @@ export function ClientTradeCenter({
                             <ItemMediaControl
                               size="md"
                               imageUrl={item.imageUrl}
+                              mediaGallery={item.mediaGallery}
+                              shortVideoUrl={item.shortVideoUrl}
+                              videoPosterUrl={item.videoPosterUrl}
+                              videoDurationSec={item.videoDurationSec}
+                              publicOnly
                               itemName={item.nameAr}
                               sku={item.sku}
                               categoryLabel={item.categoryName || undefined}

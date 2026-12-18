@@ -1,16 +1,21 @@
 "use client";
 
-import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import {
   AlertCircle,
   Camera,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Expand,
+  Film,
+  Image as ImageIcon,
   ImagePlus,
   Loader2,
   Package,
+  Play,
   Upload,
   X,
   ZoomIn,
@@ -20,6 +25,12 @@ import {
   buildCleanItemDownloadFilename,
   buildItemImageDownloadHref,
 } from "@/lib/itemMediaFilename";
+import {
+  filterPublicItemMedia,
+  formatDurationBadge,
+  normalizeItemMedia,
+  type ItemMediaEntry,
+} from "@/lib/itemMediaTypes";
 import {
   getStoredSessionToken,
   getStoredTenantId,
@@ -46,6 +57,24 @@ function buildMediaAuthHeaders(): Record<string, string> {
   return headers;
 }
 
+const emptySubscribe = () => () => {};
+
+function subscribeDesktopHover(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return () => {};
+  }
+  const mq = window.matchMedia("(hover: hover) and (pointer: fine)");
+  mq.addEventListener?.("change", onStoreChange);
+  return () => mq.removeEventListener?.("change", onStoreChange);
+}
+
+function getDesktopHoverSnapshot(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+}
+
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
 const ALLOWED_MIMES = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"]);
 
@@ -53,6 +82,12 @@ export type ItemMediaSize = "xs" | "sm" | "md" | "lg" | "xl";
 
 export interface ItemMediaControlProps {
   imageUrl?: string | null;
+  mediaGallery?: ItemMediaEntry[] | null;
+  shortVideoUrl?: string | null;
+  videoPosterUrl?: string | null;
+  videoDurationSec?: number | null;
+  /** When true (client portal / public views), hides gallery/video entries marked internal (isPublic === false) */
+  publicOnly?: boolean;
   itemName: string;
   sku?: string | null;
   unitLabel?: string | null;
@@ -107,6 +142,11 @@ interface HoverPopoverState {
 
 export function ItemMediaControl({
   imageUrl,
+  mediaGallery,
+  shortVideoUrl,
+  videoPosterUrl,
+  videoDurationSec,
+  publicOnly = false,
   itemName,
   sku,
   unitLabel,
@@ -138,6 +178,8 @@ export function ItemMediaControl({
   const [previewObjectUrl, setPreviewObjectUrl] = useState<string | null>(null);
   const [imgLoadFailed, setImgLoadFailed] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [lightboxTab, setLightboxTab] = useState<"photos" | "video">("photos");
+  const [activeImageIdx, setActiveImageIdx] = useState(0);
   const [lightboxZoomed, setLightboxZoomed] = useState(false);
   const [lightboxPan, setLightboxPan] = useState({ x: 50, y: 50 });
   const [uploading, setUploading] = useState(false);
@@ -145,8 +187,22 @@ export function ItemMediaControl({
   const [dragOver, setDragOver] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
-  const [mounted, setMounted] = useState(false);
-  const [canDesktopHover, setCanDesktopHover] = useState(false);
+  const mounted = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
+  const canDesktopHover = useSyncExternalStore(
+    subscribeDesktopHover,
+    getDesktopHoverSnapshot,
+    () => false
+  );
+  const [prevImageUrl, setPrevImageUrl] = useState(imageUrl);
+  if (prevImageUrl !== imageUrl) {
+    setPrevImageUrl(imageUrl);
+    setLocalImageUrl(imageUrl ?? null);
+    setImgLoadFailed(false);
+  }
 
   const [hoverState, setHoverState] = useState<HoverPopoverState>({
     visible: false,
@@ -158,23 +214,6 @@ export function ItemMediaControl({
   });
 
   useEffect(() => {
-    setMounted(true);
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-      return undefined;
-    }
-    const mq = window.matchMedia("(hover: hover) and (pointer: fine)");
-    const update = () => setCanDesktopHover(mq.matches);
-    update();
-    mq.addEventListener?.("change", update);
-    return () => mq.removeEventListener?.("change", update);
-  }, []);
-
-  useEffect(() => {
-    setLocalImageUrl(imageUrl ?? null);
-    setImgLoadFailed(false);
-  }, [imageUrl]);
-
-  useEffect(() => {
     return () => {
       if (previewObjectUrl) {
         URL.revokeObjectURL(previewObjectUrl);
@@ -182,19 +221,65 @@ export function ItemMediaControl({
     };
   }, [previewObjectUrl]);
 
+  const resolvedMedia = React.useMemo(() => {
+    const input = {
+      imageUrl: localImageUrl,
+      mediaGallery: mediaGallery ?? undefined,
+      shortVideoUrl: shortVideoUrl ?? null,
+      videoPosterUrl: videoPosterUrl ?? null,
+      videoDurationSec: videoDurationSec ?? null,
+    };
+    return publicOnly ? filterPublicItemMedia(input) : normalizeItemMedia(input);
+  }, [localImageUrl, mediaGallery, shortVideoUrl, videoPosterUrl, videoDurationSec, publicOnly]);
+
+  const galleryImages = React.useMemo(() => {
+    const imgs = resolvedMedia.mediaGallery.filter((m) => m.type === "image");
+    if (imgs.length > 0) return imgs;
+    if (resolvedMedia.imageUrl) {
+      return [
+        {
+          id: "legacy-primary",
+          url: resolvedMedia.imageUrl,
+          type: "image" as const,
+          isPrimary: true,
+          sortOrder: 0,
+          isPublic: true,
+        },
+      ];
+    }
+    return [];
+  }, [resolvedMedia]);
+
+  const effectiveVideoUrl = resolvedMedia.shortVideoUrl;
+  const effectiveVideoDuration = resolvedMedia.videoDurationSec;
+  const effectivePosterUrl = resolvedMedia.videoPosterUrl || galleryImages[0]?.url || undefined;
+  const extraImageCount = Math.max(0, galleryImages.length - 1);
+  const primaryImageUrl = galleryImages[0]?.url || resolvedMedia.imageUrl || null;
+  const effectiveUrl = previewObjectUrl || (!imgLoadFailed ? primaryImageUrl : null);
+  const hasAnyMedia = Boolean(effectiveUrl || effectiveVideoUrl);
+  const activeModalImageUrl =
+    galleryImages[Math.min(activeImageIdx, Math.max(0, galleryImages.length - 1))]?.url ||
+    effectiveUrl;
+
   useEffect(() => {
     if (!lightboxOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setLightboxOpen(false);
         setLightboxZoomed(false);
+      } else if (lightboxTab === "photos" && galleryImages.length > 1) {
+        if (e.key === "ArrowRight") {
+          setLightboxZoomed(false);
+          setActiveImageIdx((idx) => (idx + 1) % galleryImages.length);
+        } else if (e.key === "ArrowLeft") {
+          setLightboxZoomed(false);
+          setActiveImageIdx((idx) => (idx - 1 + galleryImages.length) % galleryImages.length);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [lightboxOpen]);
-
-  const effectiveUrl = previewObjectUrl || (!imgLoadFailed ? localImageUrl : null);
+  }, [lightboxOpen, lightboxTab, galleryImages.length]);
 
   const computePopoverPlacement = useCallback((clientX: number, clientY: number) => {
     if (typeof window === "undefined" || !triggerRef.current) return;
@@ -256,11 +341,17 @@ export function ItemMediaControl({
   const handleDownload = useCallback(
     async (e?: React.MouseEvent) => {
       e?.stopPropagation();
-      if (!effectiveUrl || downloading) return;
+      const targetUrl =
+        lightboxOpen && lightboxTab === "video" && effectiveVideoUrl
+          ? effectiveVideoUrl
+          : lightboxOpen && activeModalImageUrl
+            ? activeModalImageUrl
+            : effectiveUrl;
+      if (!targetUrl || downloading) return;
       setDownloading(true);
       try {
         const info = buildItemImageDownloadHref({
-          imageUrl: effectiveUrl,
+          imageUrl: targetUrl,
           sku,
           itemName,
         });
@@ -273,14 +364,14 @@ export function ItemMediaControl({
           a.remove();
           onToast?.(
             isAr
-              ? `⬇️ جاري تنزيل صورة (${itemName})`
-              : `⬇️ Downloading image (${info.downloadFilename})`
+              ? `⬇️ جاري تنزيل (${itemName})`
+              : `⬇️ Downloading (${info.downloadFilename})`
           );
           return;
         }
 
-        // External image fallback: fetch blob for clean filename download
-        const resp = await fetch(effectiveUrl, { mode: "cors" });
+        // External media fallback: fetch blob for clean filename download
+        const resp = await fetch(targetUrl, { mode: "cors" });
         if (!resp.ok) throw new Error("FETCH_FAILED");
         const blob = await resp.blob();
         const ext =
@@ -290,7 +381,11 @@ export function ItemMediaControl({
               ? "webp"
               : blob.type === "image/gif"
                 ? "gif"
-                : "jpg";
+                : blob.type === "video/mp4"
+                  ? "mp4"
+                  : blob.type === "video/webm"
+                    ? "webm"
+                    : "jpg";
         const { filenameUtf8 } = buildCleanItemDownloadFilename({
           sku,
           itemName,
@@ -310,10 +405,10 @@ export function ItemMediaControl({
         const { filenameUtf8 } = buildCleanItemDownloadFilename({
           sku,
           itemName,
-          imageUrl: effectiveUrl,
+          imageUrl: targetUrl,
         });
         const a = document.createElement("a");
-        a.href = effectiveUrl;
+        a.href = targetUrl;
         a.download = filenameUtf8;
         a.target = "_blank";
         a.rel = "noopener noreferrer";
@@ -324,7 +419,18 @@ export function ItemMediaControl({
         setDownloading(false);
       }
     },
-    [effectiveUrl, downloading, sku, itemName, isAr, onToast]
+    [
+      lightboxOpen,
+      lightboxTab,
+      effectiveVideoUrl,
+      activeModalImageUrl,
+      effectiveUrl,
+      downloading,
+      sku,
+      itemName,
+      isAr,
+      onToast,
+    ]
   );
 
   const processUploadFile = useCallback(
@@ -497,19 +603,23 @@ export function ItemMediaControl({
         onDrop={canUpload ? handleDrop : undefined}
         onClick={(e) => {
           e.stopPropagation();
-          if (effectiveUrl || canUpload) {
+          if (hasAnyMedia || canUpload) {
             setHoverState((p) => ({ ...p, visible: false }));
             setUploadError(null);
             setUploadSuccess(null);
+            setActiveImageIdx(0);
+            setLightboxTab(!effectiveUrl && effectiveVideoUrl ? "video" : "photos");
             setLightboxOpen(true);
           }
         }}
-        role={effectiveUrl || canUpload ? "button" : undefined}
-        tabIndex={effectiveUrl || canUpload ? 0 : undefined}
+        role={hasAnyMedia || canUpload ? "button" : undefined}
+        tabIndex={hasAnyMedia || canUpload ? 0 : undefined}
         onKeyDown={(e) => {
-          if ((e.key === "Enter" || e.key === " ") && (effectiveUrl || canUpload)) {
+          if ((e.key === "Enter" || e.key === " ") && (hasAnyMedia || canUpload)) {
             e.preventDefault();
             e.stopPropagation();
+            setActiveImageIdx(0);
+            setLightboxTab(!effectiveUrl && effectiveVideoUrl ? "video" : "photos");
             setLightboxOpen(true);
           }
         }}
@@ -546,6 +656,32 @@ export function ItemMediaControl({
               onError={() => setImgLoadFailed(true)}
               className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
             />
+
+            {/* Tiny non-intrusive media badges (+N photos, ▶ 0:15 video) */}
+            {(extraImageCount > 0 || effectiveVideoUrl) && (
+              <div
+                dir="ltr"
+                className="pointer-events-none absolute top-1 start-1 flex items-center gap-1 z-10"
+              >
+                {extraImageCount > 0 && (
+                  <span
+                    data-testid="item-media-photo-badge"
+                    className="px-1.5 py-0.5 rounded-md bg-slate-950/75 text-white text-[9px] leading-none font-extrabold backdrop-blur-xs shadow-sm"
+                  >
+                    +{extraImageCount}
+                  </span>
+                )}
+                {effectiveVideoUrl && (
+                  <span
+                    data-testid="item-media-video-badge"
+                    className="px-1.5 py-0.5 rounded-md bg-emerald-600/90 text-white text-[9px] leading-none font-extrabold inline-flex items-center gap-0.5 backdrop-blur-xs shadow-sm"
+                  >
+                    <Play className="w-2.5 h-2.5 fill-current" />
+                    {!isCompactThumb && <span>{formatDurationBadge(effectiveVideoDuration)}</span>}
+                  </span>
+                )}
+              </div>
+            )}
 
             {/* Subtle hover action overlay on non-tiny thumbnails/tiles */}
             {showQuickActions && !isCompactThumb && (
@@ -585,7 +721,16 @@ export function ItemMediaControl({
           </>
         ) : (
           <div className="w-full h-full flex flex-col items-center justify-center gap-1 text-slate-400 dark:text-slate-500 p-1 text-center">
-            {canUpload ? (
+            {effectiveVideoUrl ? (
+              <>
+                <Play className={variant === "tile" ? "w-7 h-7 text-emerald-600 fill-emerald-600/20" : "w-4 h-4 text-emerald-600"} />
+                {variant === "tile" && (
+                  <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                    ▶ {formatDurationBadge(effectiveVideoDuration)}
+                  </span>
+                )}
+              </>
+            ) : canUpload ? (
               <>
                 <ImagePlus className={variant === "tile" ? "w-6 h-6 text-emerald-600/80" : "w-4 h-4 group-hover:text-emerald-600 transition-colors"} />
                 {variant === "tile" && (
@@ -772,59 +917,197 @@ export function ItemMediaControl({
                 </button>
               </div>
 
-              {/* Image Viewport */}
-              <div
-                onClick={() => {
-                  if (effectiveUrl) setLightboxZoomed((z) => !z);
-                }}
-                onMouseMove={(e) => {
-                  if (!lightboxZoomed) return;
-                  const r = e.currentTarget.getBoundingClientRect();
-                  const x = Math.max(0, Math.min(100, ((e.clientX - r.left) / r.width) * 100));
-                  const y = Math.max(0, Math.min(100, ((e.clientY - r.top) / r.height) * 100));
-                  setLightboxPan({ x, y });
-                }}
-                className={`relative flex-1 min-h-[240px] max-h-[62vh] bg-slate-100/90 dark:bg-slate-950 flex items-center justify-center overflow-hidden ${
-                  effectiveUrl
-                    ? lightboxZoomed
-                      ? "cursor-zoom-out"
-                      : "cursor-zoom-in"
-                    : ""
-                }`}
-              >
-                {effectiveUrl ? (
-                  /* eslint-disable-next-line @next/next/no-img-element */
-                  <img
-                    src={effectiveUrl}
-                    alt={itemName}
-                    style={
-                      lightboxZoomed
-                        ? {
-                            transformOrigin: `${lightboxPan.x}% ${lightboxPan.y}%`,
-                            transform: "scale(2.2)",
-                          }
-                        : undefined
-                    }
-                    className="max-h-[60vh] w-auto max-w-full object-contain transition-transform duration-150 select-none"
-                  />
-                ) : (
-                  <div className="p-8 text-center space-y-2 text-slate-400">
-                    <Package className="w-12 h-12 mx-auto opacity-50" />
-                    <div className="text-xs font-bold">
-                      {isAr ? "لا توجد صورة مرفقة لهذا الصنف حالياً" : "No image uploaded for this item yet"}
-                    </div>
-                  </div>
-                )}
+              {/* Media Tabs (Photos vs 15s Video) when video exists */}
+              {effectiveVideoUrl && (
+                <div className="px-4 py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLightboxTab("photos");
+                      setLightboxZoomed(false);
+                    }}
+                    className={`px-3 py-1.5 rounded-xl font-bold inline-flex items-center gap-1.5 transition ${
+                      lightboxTab === "photos"
+                        ? "bg-slate-900 text-white dark:bg-emerald-600 dark:text-white shadow-xs"
+                        : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                    }`}
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    <span>
+                      {isAr ? `الصور (${galleryImages.length})` : `Photos (${galleryImages.length})`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="item-media-video-tab"
+                    onClick={() => {
+                      setLightboxTab("video");
+                      setLightboxZoomed(false);
+                    }}
+                    className={`px-3 py-1.5 rounded-xl font-bold inline-flex items-center gap-1.5 transition ${
+                      lightboxTab === "video"
+                        ? "bg-emerald-600 text-white shadow-xs"
+                        : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                    }`}
+                  >
+                    <Film className="w-3.5 h-3.5" />
+                    <span>
+                      {isAr
+                        ? `فيديو قصير (${formatDurationBadge(effectiveVideoDuration)})`
+                        : `15s Video (${formatDurationBadge(effectiveVideoDuration)})`}
+                    </span>
+                  </button>
+                </div>
+              )}
 
-                {uploading && (
-                  <div className="absolute inset-0 bg-slate-950/60 flex flex-col items-center justify-center gap-2 text-white">
-                    <Loader2 className="w-7 h-7 animate-spin text-emerald-400" />
-                    <span className="text-xs font-bold">
-                      {isAr ? "جاري رفع وحفظ الصورة بجودة عالية..." : "Uploading picture..."}
+              {/* Image Carousel or Video Viewport */}
+              {lightboxTab === "video" && effectiveVideoUrl ? (
+                <div className="relative flex-1 min-h-[260px] max-h-[62vh] bg-slate-950 flex flex-col items-center justify-center p-3">
+                  <video
+                    key={effectiveVideoUrl}
+                    src={effectiveVideoUrl}
+                    poster={effectivePosterUrl}
+                    controls
+                    playsInline
+                    muted
+                    preload="metadata"
+                    className="max-h-[56vh] w-full rounded-xl bg-black object-contain"
+                  />
+                  <div className="mt-2 text-[11px] text-slate-300 flex items-center gap-2">
+                    <Film className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>
+                      {isAr
+                        ? `فيديو تعريفي قصير (≤ 15 ثانية • ${formatDurationBadge(effectiveVideoDuration)})`
+                        : `Short product clip (<= 15s • ${formatDurationBadge(effectiveVideoDuration)})`}
                     </span>
                   </div>
-                )}
-              </div>
+                </div>
+              ) : (
+                <>
+                  <div
+                    onClick={() => {
+                      if (activeModalImageUrl) setLightboxZoomed((z) => !z);
+                    }}
+                    onMouseMove={(e) => {
+                      if (!lightboxZoomed) return;
+                      const r = e.currentTarget.getBoundingClientRect();
+                      const x = Math.max(0, Math.min(100, ((e.clientX - r.left) / r.width) * 100));
+                      const y = Math.max(0, Math.min(100, ((e.clientY - r.top) / r.height) * 100));
+                      setLightboxPan({ x, y });
+                    }}
+                    className={`relative flex-1 min-h-[240px] max-h-[56vh] bg-slate-100/90 dark:bg-slate-950 flex items-center justify-center overflow-hidden ${
+                      activeModalImageUrl
+                        ? lightboxZoomed
+                          ? "cursor-zoom-out"
+                          : "cursor-zoom-in"
+                        : ""
+                    }`}
+                  >
+                    {activeModalImageUrl ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={activeModalImageUrl}
+                        alt={itemName}
+                        style={
+                          lightboxZoomed
+                            ? {
+                                transformOrigin: `${lightboxPan.x}% ${lightboxPan.y}%`,
+                                transform: "scale(2.2)",
+                              }
+                            : undefined
+                        }
+                        className="max-h-[54vh] w-auto max-w-full object-contain transition-transform duration-150 select-none"
+                      />
+                    ) : (
+                      <div className="p-8 text-center space-y-2 text-slate-400">
+                        <Package className="w-12 h-12 mx-auto opacity-50" />
+                        <div className="text-xs font-bold">
+                          {isAr ? "لا توجد صورة مرفقة لهذا الصنف حالياً" : "No image uploaded for this item yet"}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Carousel Prev/Next controls */}
+                    {galleryImages.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          aria-label={isAr ? "الصورة السابقة" : "Previous image"}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setLightboxZoomed(false);
+                            setActiveImageIdx(
+                              (idx) => (idx - 1 + galleryImages.length) % galleryImages.length
+                            );
+                          }}
+                          className="absolute start-2.5 top-1/2 -translate-y-1/2 p-2 rounded-full bg-slate-950/65 hover:bg-slate-950/85 text-white shadow-lg transition"
+                        >
+                          {isAr ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={isAr ? "الصورة التالية" : "Next image"}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setLightboxZoomed(false);
+                            setActiveImageIdx((idx) => (idx + 1) % galleryImages.length);
+                          }}
+                          className="absolute end-2.5 top-1/2 -translate-y-1/2 p-2 rounded-full bg-slate-950/65 hover:bg-slate-950/85 text-white shadow-lg transition"
+                        >
+                          {isAr ? <ChevronLeft className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                        </button>
+                        <div
+                          dir="ltr"
+                          className="absolute bottom-2.5 end-2.5 px-2.5 py-0.5 rounded-full bg-slate-950/70 text-white text-[11px] font-bold"
+                        >
+                          {activeImageIdx + 1} / {galleryImages.length}
+                        </div>
+                      </>
+                    )}
+
+                    {uploading && (
+                      <div className="absolute inset-0 bg-slate-950/60 flex flex-col items-center justify-center gap-2 text-white">
+                        <Loader2 className="w-7 h-7 animate-spin text-emerald-400" />
+                        <span className="text-xs font-bold">
+                          {isAr ? "جاري رفع وحفظ الصورة بجودة عالية..." : "Uploading picture..."}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Thumbnail Strip when multiple images exist */}
+                  {galleryImages.length > 1 && (
+                    <div
+                      dir="auto"
+                      className="px-4 py-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/90 flex items-center gap-2 overflow-x-auto"
+                    >
+                      {galleryImages.map((img, idx) => (
+                        <button
+                          key={img.id || img.url}
+                          type="button"
+                          onClick={() => {
+                            setLightboxZoomed(false);
+                            setActiveImageIdx(idx);
+                          }}
+                          className={`relative w-12 h-12 rounded-lg overflow-hidden shrink-0 border-2 transition ${
+                            idx === activeImageIdx
+                              ? "border-emerald-500 ring-2 ring-emerald-500/30"
+                              : "border-slate-200 dark:border-slate-700 opacity-75 hover:opacity-100"
+                          }`}
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={img.url}
+                            alt={`${itemName} ${idx + 1}`}
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
 
               {/* Status Alerts */}
               {(uploadError || uploadSuccess) && (
@@ -844,40 +1127,48 @@ export function ItemMediaControl({
                 </div>
               )}
 
-              {/* Footer Toolbar: Zoom, Download, Staff Drag-and-Drop / Upload */}
+              {/* Footer Toolbar: Zoom (images only), Download (Photo or Video), Staff Upload */}
               <div className="p-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/80 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex flex-wrap items-center gap-2">
-                  {effectiveUrl && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setLightboxZoomed((z) => !z)}
-                        className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold inline-flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-700 transition"
-                      >
-                        {lightboxZoomed ? (
-                          <>
-                            <ZoomOut className="w-3.5 h-3.5" />
-                            <span>{isAr ? "تصغير (1×)" : "Reset Zoom"}</span>
-                          </>
-                        ) : (
-                          <>
-                            <ZoomIn className="w-3.5 h-3.5" />
-                            <span>{isAr ? "تكبير دقيق (2.2×)" : "Zoom 2.2×"}</span>
-                          </>
-                        )}
-                      </button>
+                  {lightboxTab !== "video" && activeModalImageUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setLightboxZoomed((z) => !z)}
+                      className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold inline-flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+                    >
+                      {lightboxZoomed ? (
+                        <>
+                          <ZoomOut className="w-3.5 h-3.5" />
+                          <span>{isAr ? "تصغير (1×)" : "Reset Zoom"}</span>
+                        </>
+                      ) : (
+                        <>
+                          <ZoomIn className="w-3.5 h-3.5" />
+                          <span>{isAr ? "تكبير دقيق (2.2×)" : "Zoom 2.2×"}</span>
+                        </>
+                      )}
+                    </button>
+                  )}
 
-                      <button
-                        type="button"
-                        disabled={downloading}
-                        data-testid="item-media-download-btn"
-                        onClick={(e) => void handleDownload(e)}
-                        className="px-3.5 py-1.5 rounded-xl border border-emerald-500/70 text-emerald-700 dark:text-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/30 font-extrabold inline-flex items-center gap-1.5 hover:bg-emerald-100/70 dark:hover:bg-emerald-950/60 transition disabled:opacity-50"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        <span>{isAr ? "تنزيل الصورة" : "Download"}</span>
-                      </button>
-                    </>
+                  {(lightboxTab === "video" ? Boolean(effectiveVideoUrl) : Boolean(activeModalImageUrl)) && (
+                    <button
+                      type="button"
+                      disabled={downloading}
+                      data-testid="item-media-download-btn"
+                      onClick={(e) => void handleDownload(e)}
+                      className="px-3.5 py-1.5 rounded-xl border border-emerald-500/70 text-emerald-700 dark:text-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/30 font-extrabold inline-flex items-center gap-1.5 hover:bg-emerald-100/70 dark:hover:bg-emerald-950/60 transition disabled:opacity-50"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>
+                        {lightboxTab === "video"
+                          ? isAr
+                            ? "تنزيل الفيديو"
+                            : "Download Video"
+                          : isAr
+                            ? "تنزيل الصورة"
+                            : "Download Photo"}
+                      </span>
+                    </button>
                   )}
                 </div>
 

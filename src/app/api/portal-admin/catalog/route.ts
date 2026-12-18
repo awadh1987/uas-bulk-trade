@@ -249,6 +249,27 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             ? String(body.imageUrl)
             : null
           : undefined,
+      mediaGallery: Array.isArray(body.mediaGallery) ? body.mediaGallery : undefined,
+      mediaGalleryJson:
+        typeof body.mediaGalleryJson === "string" ? body.mediaGalleryJson : undefined,
+      shortVideoUrl:
+        body.shortVideoUrl !== undefined
+          ? body.shortVideoUrl
+            ? String(body.shortVideoUrl)
+            : null
+          : undefined,
+      videoPosterUrl:
+        body.videoPosterUrl !== undefined
+          ? body.videoPosterUrl
+            ? String(body.videoPosterUrl)
+            : null
+          : undefined,
+      videoDurationSec:
+        body.videoDurationSec !== undefined
+          ? body.videoDurationSec === null
+            ? null
+            : Number(body.videoDurationSec)
+          : undefined,
       taxRate: body.taxRate !== undefined && body.taxRate !== null ? Number(body.taxRate) : undefined,
       tenantSlug: scope.tenantSlug,
       actor,

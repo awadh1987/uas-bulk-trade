@@ -10,7 +10,16 @@ export function detectImageExtensionFromUrl(imageUrl?: string | null, fallback =
   if (!match) return fallback;
   const ext = match[1].toLowerCase();
   if (ext === "jpeg") return "jpg";
-  if (ext === "png" || ext === "jpg" || ext === "webp" || ext === "gif") return ext;
+  if (
+    ext === "png" ||
+    ext === "jpg" ||
+    ext === "webp" ||
+    ext === "gif" ||
+    ext === "mp4" ||
+    ext === "webm"
+  ) {
+    return ext;
+  }
   return fallback;
 }
 
@@ -43,7 +52,15 @@ export function buildCleanItemDownloadFilename(params: {
   const ext = (params.ext || detectImageExtensionFromUrl(params.imageUrl, "jpg"))
     .replace(/^\./, "")
     .toLowerCase();
-  const safeExt = ext === "png" || ext === "jpg" || ext === "webp" || ext === "gif" ? ext : "jpg";
+  const safeExt =
+    ext === "png" ||
+    ext === "jpg" ||
+    ext === "webp" ||
+    ext === "gif" ||
+    ext === "mp4" ||
+    ext === "webm"
+      ? ext
+      : "jpg";
 
   const skuPartUtf8 = cleanSegment(params.sku, true);
   const namePartUtf8 = cleanSegment(params.itemName, true);

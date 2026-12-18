@@ -16,6 +16,13 @@ import {
   sortLotsForFefoPick,
 } from "@/lib/multiUnitInventoryEngine";
 import { normalizeTagsInput, parseTagsJson } from "@/lib/catalog/intensiveCatalogEngine";
+import {
+  isSafeItemMediaUrl,
+  normalizeItemMedia,
+  normalizeMediaGallery,
+  parseGalleryUrlsInput,
+  serializeMediaGallery,
+} from "@/lib/itemMediaTypes";
 import { dAdd, dSub, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
 import { getActiveTenantId, getActiveTenantSlug, getTenantMetadata } from "@/lib/tenant";
 import { authorizeApiAction, isCommercialPeriodLockError, jsonError, periodLockedError } from "@/lib/apiHelpers";
@@ -198,8 +205,20 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         zoneLocation: item.zoneLocation || primaryBal?.zoneLocation,
         zoneBin: item.zoneBin || primaryBal?.zoneBin,
       });
+      const normalizedMedia = normalizeItemMedia({
+        imageUrl: item.imageUrl ?? null,
+        mediaGalleryJson: item.mediaGalleryJson ?? "[]",
+        shortVideoUrl: item.shortVideoUrl ?? null,
+        videoPosterUrl: item.videoPosterUrl ?? null,
+        videoDurationSec: item.videoDurationSec ?? null,
+      });
       return {
         ...item,
+        imageUrl: normalizedMedia.imageUrl,
+        mediaGallery: normalizedMedia.mediaGallery,
+        shortVideoUrl: normalizedMedia.shortVideoUrl,
+        videoPosterUrl: normalizedMedia.videoPosterUrl,
+        videoDurationSec: normalizedMedia.videoDurationSec,
         isPublishedOnPortal: publishedSet.has(item.id),
         locationPath,
         openLots: fefoLots,
@@ -375,6 +394,14 @@ async function upsertItem(req: NextRequest) {
           const rowZoneLocation = row.zoneLocation ? String(row.zoneLocation).trim() || null : null;
           const rowZoneBin = row.zoneBin ? String(row.zoneBin).trim() || null : null;
           const rowImageUrl = typeof row.imageUrl === "string" && row.imageUrl.trim() ? row.imageUrl.trim() : null;
+          const rowGalleryEntries = parseGalleryUrlsInput(
+            row.mediaGallery ?? row.gallery_urls ?? row.galleryUrls ?? row.mediaGalleryJson
+          );
+          const rowShortVideoUrl = isSafeItemMediaUrl(
+            row.short_video_url ?? row.shortVideoUrl ?? row.videoUrl
+          );
+          const rowEffectiveImageUrl =
+            rowImageUrl || rowGalleryEntries.find((g) => g.type === "image")?.url || null;
 
           const itemPayload = {
             tenantSlug: getActiveTenantSlug(),
@@ -396,7 +423,11 @@ async function upsertItem(req: NextRequest) {
             expiryDate: expDate,
             trackBatchOrLot: Boolean(row.trackBatchOrLot),
             trackExpiry: Boolean(row.trackExpiry || expDate),
-            ...(rowImageUrl ? { imageUrl: rowImageUrl } : {}),
+            ...(rowEffectiveImageUrl ? { imageUrl: rowEffectiveImageUrl } : {}),
+            ...(rowGalleryEntries.length > 0
+              ? { mediaGalleryJson: serializeMediaGallery(rowGalleryEntries) }
+              : {}),
+            ...(rowShortVideoUrl ? { shortVideoUrl: rowShortVideoUrl } : {}),
             whZone: rowWhZone,
             zoneLocation: rowZoneLocation,
             zoneBin: rowZoneBin,
@@ -690,6 +721,28 @@ async function upsertItem(req: NextRequest) {
             ? body.imageUrl.trim()
             : null
           : undefined;
+      const mediaGalleryRaw =
+        body.mediaGallery !== undefined || body.mediaGalleryJson !== undefined
+          ? serializeMediaGallery(
+              normalizeMediaGallery(
+                body.mediaGallery !== undefined ? body.mediaGallery : body.mediaGalleryJson
+              )
+            )
+          : undefined;
+      const shortVideoUrlRaw =
+        body.shortVideoUrl !== undefined
+          ? isSafeItemMediaUrl(body.shortVideoUrl)
+          : undefined;
+      const videoPosterUrlRaw =
+        body.videoPosterUrl !== undefined
+          ? isSafeItemMediaUrl(body.videoPosterUrl)
+          : undefined;
+      const videoDurationSecRaw =
+        body.videoDurationSec !== undefined
+          ? body.videoDurationSec === null || body.videoDurationSec === ""
+            ? null
+            : Math.min(15, Math.max(0, Number(body.videoDurationSec) || 0))
+          : undefined;
       const tenantSlug = getActiveTenantSlug();
       const rawStatus =
         body.status !== undefined
@@ -742,6 +795,10 @@ async function upsertItem(req: NextRequest) {
             ? Boolean(body.trackExpiry || expiryDate)
             : (existingItem?.trackExpiry ?? Boolean(expiryDate)),
         ...(imageUrlRaw !== undefined ? { imageUrl: imageUrlRaw } : {}),
+        ...(mediaGalleryRaw !== undefined ? { mediaGalleryJson: mediaGalleryRaw } : {}),
+        ...(shortVideoUrlRaw !== undefined ? { shortVideoUrl: shortVideoUrlRaw } : {}),
+        ...(videoPosterUrlRaw !== undefined ? { videoPosterUrl: videoPosterUrlRaw } : {}),
+        ...(videoDurationSecRaw !== undefined ? { videoDurationSec: videoDurationSecRaw } : {}),
         whZone,
         zoneLocation,
         zoneBin,
@@ -801,10 +858,22 @@ async function upsertItem(req: NextRequest) {
           create: itemData,
         });
 
-      if (imageUrlRaw !== undefined) {
+      if (
+        imageUrlRaw !== undefined ||
+        mediaGalleryRaw !== undefined ||
+        shortVideoUrlRaw !== undefined ||
+        videoPosterUrlRaw !== undefined ||
+        videoDurationSecRaw !== undefined
+      ) {
         await tx.portalCatalogBoardItem.updateMany({
           where: { inventoryItemId: item.id },
-          data: { imageUrl: imageUrlRaw },
+          data: {
+            ...(imageUrlRaw !== undefined ? { imageUrl: imageUrlRaw } : {}),
+            ...(mediaGalleryRaw !== undefined ? { mediaGalleryJson: mediaGalleryRaw } : {}),
+            ...(shortVideoUrlRaw !== undefined ? { shortVideoUrl: shortVideoUrlRaw } : {}),
+            ...(videoPosterUrlRaw !== undefined ? { videoPosterUrl: videoPosterUrlRaw } : {}),
+            ...(videoDurationSecRaw !== undefined ? { videoDurationSec: videoDurationSecRaw } : {}),
+          },
         });
       }
 

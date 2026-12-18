@@ -3,8 +3,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { sanitizeTenantAssetKey } from "@/lib/brandingAssets";
 import { getDynamicDataDirectory } from "@/lib/tenant/tenantRegistry";
+import {
+  extractVideoDurationSeconds,
+  MAX_ITEM_RAW_VIDEO_UPLOAD_BYTES,
+  MAX_ITEM_VIDEO_DURATION_SEC,
+  MAX_ITEM_VIDEO_DURATION_TOLERANCE_SEC,
+  MAX_ITEM_VIDEO_SIZE_BYTES,
+} from "@/lib/itemMediaTypes";
 
 export const MAX_ITEM_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_ITEM_VIDEO_BYTES = MAX_ITEM_VIDEO_SIZE_BYTES; // 5 MB hard stored cap
 
 const ALLOWED_ITEM_IMAGE_MIME: Record<string, string> = {
   "image/png": "png",
@@ -14,12 +22,19 @@ const ALLOWED_ITEM_IMAGE_MIME: Record<string, string> = {
   "image/gif": "gif",
 };
 
+const ALLOWED_ITEM_VIDEO_MIME: Record<string, string> = {
+  "video/mp4": "mp4",
+  "video/webm": "webm",
+};
+
 const EXT_TO_ITEM_IMAGE_MIME: Record<string, string> = {
   png: "image/png",
   jpg: "image/jpeg",
   jpeg: "image/jpeg",
   webp: "image/webp",
   gif: "image/gif",
+  mp4: "video/mp4",
+  webm: "video/webm",
 };
 
 function resolveProjectRoot(): string {
@@ -121,6 +136,127 @@ export function validateItemImageUpload(params: {
   return { ok: true, ext: detected.ext, contentType: detected.contentType };
 }
 
+/**
+ * Validates raw MP4 (`ftyp`) or WebM (EBML 1A 45 DF A3) magic bytes.
+ */
+export function detectItemVideoTypeFromBuffer(
+  buffer: Buffer,
+  maxBytes: number = MAX_ITEM_VIDEO_BYTES
+): { ext: "mp4" | "webm"; contentType: "video/mp4" | "video/webm" } | null {
+  if (buffer.length < 16 || buffer.length > maxBytes) return null;
+
+  // MP4 / ISO BMFF: box type 'ftyp' at offset 4..8
+  const ftyp = buffer.subarray(4, 8).toString("ascii");
+  if (ftyp === "ftyp") {
+    return { ext: "mp4", contentType: "video/mp4" };
+  }
+
+  // WebM / Matroska EBML header: 1A 45 DF A3
+  if (
+    buffer[0] === 0x1a &&
+    buffer[1] === 0x45 &&
+    buffer[2] === 0xdf &&
+    buffer[3] === 0xa3
+  ) {
+    return { ext: "webm", contentType: "video/webm" };
+  }
+
+  return null;
+}
+
+export function validateItemVideoUpload(params: {
+  buffer: Buffer;
+  mimeType?: string | null;
+  clientDurationSec?: number | null;
+  allowRawPreCompress?: boolean;
+}):
+  | { ok: true; ext: "mp4" | "webm"; contentType: "video/mp4" | "video/webm"; durationSec: number | null }
+  | { ok: false; error: string } {
+  if (params.buffer.length === 0) {
+    return { ok: false, error: "ملف الفيديو فارغ / Video file is empty." };
+  }
+  const sizeCap = params.allowRawPreCompress
+    ? MAX_ITEM_RAW_VIDEO_UPLOAD_BYTES
+    : MAX_ITEM_VIDEO_BYTES;
+  if (params.buffer.length > sizeCap) {
+    return {
+      ok: false,
+      error: params.allowRawPreCompress
+        ? "حجم الفيديو الأصلي يتجاوز الحد الأقصى للمعالجة (35 ميجابايت) / Raw video exceeds 35 MB pre-compression limit."
+        : "حجم الفيديو يجب أن لا يتجاوز 5 ميجابايت (يمكنك تفعيل ضغط الفيديو HD-First) / Short video must be <= 5 MB (enable HD-First compression).",
+    };
+  }
+
+  const cleanMime = String(params.mimeType || "").trim().toLowerCase().split(";")[0];
+  if (cleanMime && !ALLOWED_ITEM_VIDEO_MIME[cleanMime]) {
+    return {
+      ok: false,
+      error: "صيغة الفيديو غير مدعومة (المسموح: MP4, WEBM) / Unsupported video format (MP4, WEBM only).",
+    };
+  }
+
+  const detected = detectItemVideoTypeFromBuffer(params.buffer, sizeCap);
+  if (!detected) {
+    return {
+      ok: false,
+      error: "محتوى الملف ليس فيديو صالح (MP4/WEBM) / Invalid or corrupted video file.",
+    };
+  }
+
+  const parsedDuration = extractVideoDurationSeconds(params.buffer, detected.contentType);
+  const clientDur =
+    typeof params.clientDurationSec === "number" &&
+      Number.isFinite(params.clientDurationSec) &&
+      params.clientDurationSec > 0
+      ? params.clientDurationSec
+      : null;
+
+  const effectiveDuration = parsedDuration ?? clientDur;
+  if (effectiveDuration !== null && effectiveDuration > MAX_ITEM_VIDEO_DURATION_TOLERANCE_SEC) {
+    return {
+      ok: false,
+      error: `الفيديو يتجاوز الحد الأقصى للمدة (${MAX_ITEM_VIDEO_DURATION_SEC} ثانية) / Video exceeds maximum ${MAX_ITEM_VIDEO_DURATION_SEC}-second limit (${Math.ceil(effectiveDuration)}s).`,
+    };
+  }
+  if (clientDur !== null && clientDur > MAX_ITEM_VIDEO_DURATION_TOLERANCE_SEC) {
+    return {
+      ok: false,
+      error: `الفيديو يتجاوز الحد الأقصى للمدة (${MAX_ITEM_VIDEO_DURATION_SEC} ثانية) / Video exceeds maximum ${MAX_ITEM_VIDEO_DURATION_SEC}-second limit.`,
+    };
+  }
+
+  const roundedDuration =
+    effectiveDuration !== null
+      ? Math.min(MAX_ITEM_VIDEO_DURATION_SEC, Math.round(effectiveDuration * 10) / 10)
+      : null;
+
+  return {
+    ok: true,
+    ext: detected.ext,
+    contentType: detected.contentType,
+    durationSec: roundedDuration,
+  };
+}
+
+export function saveItemVideoFile(params: {
+  tenantKey: string;
+  scopeKey?: string;
+  buffer: Buffer;
+  ext: "mp4" | "webm";
+}): { filename: string; videoUrl: string; filePath: string } {
+  const saved = saveItemImageFile({
+    tenantKey: params.tenantKey,
+    scopeKey: `${params.scopeKey || "item"}-vid`,
+    buffer: params.buffer,
+    ext: params.ext,
+  });
+  return {
+    filename: saved.filename,
+    videoUrl: saved.imageUrl,
+    filePath: saved.filePath,
+  };
+}
+
 export function decodeItemImageDataUrl(
   dataUrl: string
 ): { buffer: Buffer; ext: string; contentType: string } | null {
@@ -160,10 +296,10 @@ export function saveItemImageFile(params: {
   };
 }
 
-export function readItemImageFile(
+export function resolveItemMediaFileLocation(
   rawTenantKey: string,
   rawFilename: string
-): { buffer: Buffer; contentType: string } | null {
+): { filePath: string; sizeBytes: number; contentType: string; ext: string } | null {
   if (
     !rawTenantKey ||
     !rawFilename ||
@@ -191,14 +327,31 @@ export function readItemImageFile(
     const candidate = path.join(/*turbopackIgnore: true*/ candidateDir, rawFilename);
     try {
       if (fs.existsSync(/*turbopackIgnore: true*/ candidate)) {
-        const buffer = fs.readFileSync(/*turbopackIgnore: true*/ candidate);
-        if (buffer.length > 0) {
-          return { buffer, contentType };
+        const stat = fs.statSync(/*turbopackIgnore: true*/ candidate);
+        if (stat.isFile() && stat.size > 0) {
+          return { filePath: candidate, sizeBytes: stat.size, contentType, ext };
         }
       }
     } catch {
       // continue to fallback
     }
+  }
+  return null;
+}
+
+export function readItemImageFile(
+  rawTenantKey: string,
+  rawFilename: string
+): { buffer: Buffer; contentType: string } | null {
+  const loc = resolveItemMediaFileLocation(rawTenantKey, rawFilename);
+  if (!loc) return null;
+  try {
+    const buffer = fs.readFileSync(/*turbopackIgnore: true*/ loc.filePath);
+    if (buffer.length > 0) {
+      return { buffer, contentType: loc.contentType };
+    }
+  } catch {
+    return null;
   }
   return null;
 }
@@ -211,4 +364,25 @@ export function isValidSafeItemImageUrl(raw: unknown): string | null {
     return trimmed.slice(0, 500);
   }
   return null;
+}
+
+export function parseLocalItemMediaUrl(
+  rawUrl?: string | null
+): { tenantKey: string; filename: string } | null {
+  if (!rawUrl || typeof rawUrl !== "string") return null;
+  const clean = rawUrl.trim().split("?")[0];
+  const match = clean.match(/^\/api\/public\/item-image\/([^/]+)\/([^/]+)$/);
+  if (!match) return null;
+  try {
+    return {
+      tenantKey: decodeURIComponent(match[1]),
+      filename: decodeURIComponent(match[2]),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function isValidSafeItemVideoUrl(raw: unknown): string | null {
+  return isValidSafeItemImageUrl(raw);
 }

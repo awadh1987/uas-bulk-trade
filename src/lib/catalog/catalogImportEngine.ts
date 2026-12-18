@@ -25,6 +25,12 @@ import {
   syncInventoryItemToPortalBoardTx,
 } from "@/lib/catalog/unifiedCatalogService";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
+import {
+  isSafeItemMediaUrl,
+  parseGalleryUrlsInput,
+  serializeMediaGallery,
+  type ItemMediaEntry,
+} from "@/lib/itemMediaTypes";
 
 export type CatalogImportField =
   | "sku"
@@ -68,7 +74,9 @@ export type CatalogImportField =
   | "productionDate"
   | "shipmentRef"
   | "countryOfOrigin"
-  | "imageUrl";
+  | "imageUrl"
+  | "galleryUrls"
+  | "shortVideoUrl";
 
 const OPTIONAL_EXTRA_COLUMNS: Array<{ key: CatalogImportField; headerAr: string; aliases: string[] }> = [
   { key: "whZone", headerAr: "المنطقة المخزنية", aliases: ["whzone", "wh_zone", "zone", "المنطقة", "النطاق"] },
@@ -83,6 +91,8 @@ const OPTIONAL_EXTRA_COLUMNS: Array<{ key: CatalogImportField; headerAr: string;
   { key: "dispatchCost", headerAr: "تكلفة التوصيل", aliases: ["dispatchcost", "dispatch_cost", "shippingcost", "shipping_cost", "deliverycost", "تكلفة التوصيل", "تكلفة_التوصيل", "تكلفة الشحن", "أجور النقل"] },
   { key: "taxRate", headerAr: "نسبة الضريبة %", aliases: ["taxrate", "tax_rate", "vat", "vatrate", "vat_rate", "الضريبة", "نسبة الضريبة", "نسبة_الضريبة", "ضريبة القيمة المضافة"] },
   { key: "imageUrl", headerAr: "رابط الصورة", aliases: ["imageurl", "image_url", "image", "photo", "thumbnail", "صورة الصنف", "رابط الصورة"] },
+  { key: "galleryUrls", headerAr: "روابط معرض الصور (gallery_urls)", aliases: ["gallery_urls", "galleryurls", "gallery", "images", "image_urls", "media_gallery", "صور الصنف", "معرض الصور", "روابط الصور"] },
+  { key: "shortVideoUrl", headerAr: "رابط فيديو قصير ≤15ث (short_video_url)", aliases: ["short_video_url", "shortvideourl", "video_url", "videourl", "video", "فيديو الصنف", "رابط الفيديو", "فيديو قصير"] },
 ];
 
 export interface CatalogTemplateColumn {
@@ -267,6 +277,8 @@ export interface NormalizedImportRow {
   shipmentRef?: string | null;
   countryOfOrigin?: string | null;
   imageUrl?: string | null;
+  galleryEntries?: ItemMediaEntry[];
+  shortVideoUrl?: string | null;
   status: string;
 }
 
@@ -921,6 +933,8 @@ export async function validateCatalogImportRows(
       shipmentRef: m.shipmentRef ? String(m.shipmentRef).trim() || null : null,
       countryOfOrigin: m.countryOfOrigin ? String(m.countryOfOrigin).trim() || null : null,
       imageUrl: typeof m.imageUrl === "string" && m.imageUrl.trim() ? m.imageUrl.trim() : null,
+      galleryEntries: parseGalleryUrlsInput(m.galleryUrls),
+      shortVideoUrl: isSafeItemMediaUrl(m.shortVideoUrl),
       status: rawStatus || "ACTIVE",
     });
   }
@@ -1019,7 +1033,13 @@ export async function commitCatalogImportBatchTx(
       expiryDate: row.expiryDate,
       trackBatchOrLot: row.trackBatchOrLot,
       trackExpiry: row.trackExpiry,
-      ...(row.imageUrl ? { imageUrl: row.imageUrl } : {}),
+      ...(row.imageUrl || (row.galleryEntries && row.galleryEntries.length > 0)
+        ? { imageUrl: row.imageUrl || row.galleryEntries?.[0]?.url || null }
+        : {}),
+      ...(row.galleryEntries && row.galleryEntries.length > 0
+        ? { mediaGalleryJson: serializeMediaGallery(row.galleryEntries) }
+        : {}),
+      ...(row.shortVideoUrl ? { shortVideoUrl: row.shortVideoUrl } : {}),
       whZone: row.whZone ?? null,
       zoneLocation: row.zoneLocation ?? null,
       zoneBin: row.zoneBin ?? null,

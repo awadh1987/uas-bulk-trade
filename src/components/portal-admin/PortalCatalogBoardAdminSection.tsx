@@ -35,6 +35,8 @@ import { filterOutSyntheticTestRecords, isSyntheticTestRecord } from "@/lib/test
 import { formatIsoToDmy, formatMoney, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { CatalogBulkDeleteModal } from "@/components/CatalogBulkDeleteModal";
 import { ItemMediaControl } from "@/components/ItemMediaControl";
+import { ItemMediaManager } from "@/components/ItemMediaManager";
+import type { ItemMediaEntry } from "@/lib/itemMediaTypes";
 
 interface InventorySuggestion {
   id: string;
@@ -109,6 +111,10 @@ export function PortalCatalogBoardAdminSection({
   const [productionDate, setProductionDate] = useState("");
   const [expiryDate, setExpiryDate] = useState("");
   const [imageUrl, setImageUrl] = useState("");
+  const [mediaGallery, setMediaGallery] = useState<ItemMediaEntry[]>([]);
+  const [shortVideoUrl, setShortVideoUrl] = useState<string | null>(null);
+  const [videoPosterUrl, setVideoPosterUrl] = useState<string | null>(null);
+  const [videoDurationSec, setVideoDurationSec] = useState<number | null>(null);
   const [taxRate, setTaxRate] = useState("");
   const [isPublished, setIsPublished] = useState(true);
 
@@ -176,6 +182,10 @@ export function PortalCatalogBoardAdminSection({
     setProductionDate("");
     setExpiryDate("");
     setImageUrl("");
+    setMediaGallery([]);
+    setShortVideoUrl(null);
+    setVideoPosterUrl(null);
+    setVideoDurationSec(null);
     setTaxRate("");
     setIsPublished(true);
   }
@@ -220,6 +230,10 @@ export function PortalCatalogBoardAdminSection({
     setProductionDate(it.productionDate || "");
     setExpiryDate(it.expiryDate || "");
     setImageUrl(it.imageUrl || "");
+    setMediaGallery(it.mediaGallery || []);
+    setShortVideoUrl(it.shortVideoUrl || null);
+    setVideoPosterUrl(it.videoPosterUrl || null);
+    setVideoDurationSec(it.videoDurationSec ?? null);
     setTaxRate(it.taxRate !== undefined && it.taxRate !== null ? String(it.taxRate) : "");
     setIsPublished(it.isPublished);
   }
@@ -267,6 +281,10 @@ export function PortalCatalogBoardAdminSection({
           productionDate: productionDate.trim() || null,
           expiryDate: expiryDate.trim() || null,
           imageUrl: imageUrl.trim() || null,
+          mediaGallery,
+          shortVideoUrl,
+          videoPosterUrl,
+          videoDurationSec,
           taxRate: taxRate !== "" ? Number(taxRate) : undefined,
           isPublished: forcePublish !== undefined ? forcePublish : isPublished,
         }),
@@ -883,6 +901,43 @@ export function PortalCatalogBoardAdminSection({
               </div>
             </div>
 
+            <div className="w-full">
+              <ItemMediaManager
+                boardItemId={editingId}
+                itemId={inventoryItemId || null}
+                scopeKey={sku || "portal_board"}
+                imageUrl={imageUrl || null}
+                mediaGallery={mediaGallery}
+                shortVideoUrl={shortVideoUrl}
+                videoPosterUrl={videoPosterUrl}
+                videoDurationSec={videoDurationSec}
+                onChange={(next) => {
+                  setImageUrl(next.imageUrl || "");
+                  setMediaGallery(next.mediaGallery);
+                  setShortVideoUrl(next.shortVideoUrl);
+                  setVideoPosterUrl(next.videoPosterUrl);
+                  setVideoDurationSec(next.videoDurationSec);
+                  if (editingId) {
+                    setItems((prev) =>
+                      prev.map((x) =>
+                        x.id === editingId
+                          ? {
+                              ...x,
+                              imageUrl: next.imageUrl,
+                              mediaGallery: next.mediaGallery,
+                              shortVideoUrl: next.shortVideoUrl,
+                              videoPosterUrl: next.videoPosterUrl,
+                              videoDurationSec: next.videoDurationSec,
+                            }
+                          : x
+                      )
+                    );
+                  }
+                }}
+                onToast={onToast}
+              />
+            </div>
+
             <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
               <input id={`${formUid}-f26`} name="checkbox_field_26"
                 type="checkbox"
@@ -995,6 +1050,10 @@ export function PortalCatalogBoardAdminSection({
                     boardItemId={it.id}
                     itemId={it.inventoryItemId}
                     imageUrl={it.imageUrl}
+                    mediaGallery={it.mediaGallery}
+                    shortVideoUrl={it.shortVideoUrl}
+                    videoPosterUrl={it.videoPosterUrl}
+                    videoDurationSec={it.videoDurationSec}
                     itemName={it.titleAr}
                     sku={it.sku}
                     categoryLabel={it.gradeLabel}

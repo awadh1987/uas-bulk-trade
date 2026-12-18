@@ -432,6 +432,10 @@ export async function ensureBackingInventoryItemForBoardTx(
     productionDate?: string | null;
     expiryDate?: string | null;
     imageUrl?: string | null;
+    mediaGalleryJson?: string | null;
+    shortVideoUrl?: string | null;
+    videoPosterUrl?: string | null;
+    videoDurationSec?: number | null;
     taxRate?: number;
     lowStockThreshold?: number;
     remainingQty?: number | null;
@@ -524,6 +528,14 @@ export async function ensureBackingInventoryItemForBoardTx(
             allowBulk: params.saleMode !== "PARTIAL",
             allowPartial: params.saleMode !== "BULK",
             ...(params.imageUrl !== undefined ? { imageUrl: params.imageUrl } : {}),
+            ...(params.mediaGalleryJson !== undefined && params.mediaGalleryJson !== null
+              ? { mediaGalleryJson: params.mediaGalleryJson }
+              : {}),
+            ...(params.shortVideoUrl !== undefined ? { shortVideoUrl: params.shortVideoUrl } : {}),
+            ...(params.videoPosterUrl !== undefined ? { videoPosterUrl: params.videoPosterUrl } : {}),
+            ...(params.videoDurationSec !== undefined
+              ? { videoDurationSec: params.videoDurationSec }
+              : {}),
           },
         });
         await ensureItemDefaultStockBucketTx(tx, {
@@ -630,6 +642,10 @@ export async function ensureBackingInventoryItemForBoardTx(
       productionDate: params.productionDate || null,
       expiryDate: params.expiryDate || null,
       imageUrl: params.imageUrl || null,
+      mediaGalleryJson: params.mediaGalleryJson || "[]",
+      shortVideoUrl: params.shortVideoUrl || null,
+      videoPosterUrl: params.videoPosterUrl || null,
+      videoDurationSec: params.videoDurationSec ?? null,
       taxRate: Math.max(0, Number(params.taxRate || 0)),
       baseUnitId: baseUom.id,
       defaultWarehouseId: defaultWh?.id ?? null,

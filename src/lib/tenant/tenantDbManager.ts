@@ -1006,6 +1006,10 @@ export function resolveTenantDatabaseUrl(
       `ALTER TABLE "${schemaName}"."InventoryLot" ADD COLUMN IF NOT EXISTS "shipmentRef" TEXT;`,
       `CREATE INDEX IF NOT EXISTS "${lotIdxName}" ON "${schemaName}"."InventoryLot"("itemId", "warehouseId", "expiresAt");`,
       `ALTER TABLE "${schemaName}"."InventoryItem" ADD COLUMN IF NOT EXISTS "imageUrl" TEXT;`,
+      `ALTER TABLE "${schemaName}"."InventoryItem" ADD COLUMN IF NOT EXISTS "mediaGalleryJson" TEXT NOT NULL DEFAULT '[]';`,
+      `ALTER TABLE "${schemaName}"."InventoryItem" ADD COLUMN IF NOT EXISTS "shortVideoUrl" TEXT;`,
+      `ALTER TABLE "${schemaName}"."InventoryItem" ADD COLUMN IF NOT EXISTS "videoPosterUrl" TEXT;`,
+      `ALTER TABLE "${schemaName}"."InventoryItem" ADD COLUMN IF NOT EXISTS "videoDurationSec" DOUBLE PRECISION;`,
       `ALTER TABLE "${schemaName}"."InventoryItem" ADD COLUMN IF NOT EXISTS "whZone" TEXT;`,
       `ALTER TABLE "${schemaName}"."InventoryItem" ADD COLUMN IF NOT EXISTS "zoneLocation" TEXT;`,
       `ALTER TABLE "${schemaName}"."InventoryItem" ADD COLUMN IF NOT EXISTS "zoneBin" TEXT;`,
@@ -1024,6 +1028,10 @@ export function resolveTenantDatabaseUrl(
       `ALTER TABLE "${schemaName}"."StockMovement" ADD COLUMN IF NOT EXISTS "qtyVariance" NUMERIC(65,30);`,
       `ALTER TABLE "${schemaName}"."ClientGoodsRequestLine" ADD COLUMN IF NOT EXISTS "referenceImageUrl" TEXT;`,
       `ALTER TABLE "${schemaName}"."PortalCatalogBoardItem" ADD COLUMN IF NOT EXISTS "imageUrl" TEXT;`,
+      `ALTER TABLE "${schemaName}"."PortalCatalogBoardItem" ADD COLUMN IF NOT EXISTS "mediaGalleryJson" TEXT NOT NULL DEFAULT '[]';`,
+      `ALTER TABLE "${schemaName}"."PortalCatalogBoardItem" ADD COLUMN IF NOT EXISTS "shortVideoUrl" TEXT;`,
+      `ALTER TABLE "${schemaName}"."PortalCatalogBoardItem" ADD COLUMN IF NOT EXISTS "videoPosterUrl" TEXT;`,
+      `ALTER TABLE "${schemaName}"."PortalCatalogBoardItem" ADD COLUMN IF NOT EXISTS "videoDurationSec" DOUBLE PRECISION;`,
     ];
     for (const stmt of statements) {
       try {

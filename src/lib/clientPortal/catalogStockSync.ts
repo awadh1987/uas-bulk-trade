@@ -81,11 +81,18 @@ export async function syncPublishedCatalogStockTx(tx: TxOrClient = prisma): Prom
     invItemIds.length > 0
       ? tx.inventoryItem.findMany({
         where: { id: { in: invItemIds } },
-        select: { id: true, imageUrl: true },
+        select: {
+          id: true,
+          imageUrl: true,
+          mediaGalleryJson: true,
+          shortVideoUrl: true,
+          videoPosterUrl: true,
+          videoDurationSec: true,
+        },
       })
       : Promise.resolve([]),
   ]);
-  const invImageByItem = new Map(invItemsMeta.map((i) => [i.id, i.imageUrl]));
+  const invMediaByItem = new Map(invItemsMeta.map((i) => [i.id, i]));
 
   const harvestRecon = reconcileHarvestInventory(
     harvestBatches.map((b) => ({
@@ -177,20 +184,34 @@ export async function syncPublishedCatalogStockTx(tx: TxOrClient = prisma): Prom
         item.remainingQty !== null && item.remainingQty !== undefined
           ? Number(item.remainingQty)
           : null;
-      const linkedImg = item.inventoryItemId ? invImageByItem.get(item.inventoryItemId) : undefined;
-      const shouldSyncImage = linkedImg !== undefined && linkedImg !== item.imageUrl;
+      const linkedMedia = item.inventoryItemId ? invMediaByItem.get(item.inventoryItemId) : undefined;
+      const shouldSyncMedia =
+        linkedMedia !== undefined &&
+        (linkedMedia.imageUrl !== item.imageUrl ||
+          linkedMedia.mediaGalleryJson !== item.mediaGalleryJson ||
+          linkedMedia.shortVideoUrl !== item.shortVideoUrl ||
+          linkedMedia.videoPosterUrl !== item.videoPosterUrl ||
+          linkedMedia.videoDurationSec !== item.videoDurationSec);
       if (
         prevRemaining === null ||
         Math.abs(prevRemaining - nextRemaining) > 0.0001 ||
         item.availabilityStatus !== nextStatus ||
-        shouldSyncImage
+        shouldSyncMedia
       ) {
         await tx.portalCatalogBoardItem.update({
           where: { id: item.id },
           data: {
             remainingQty: nextRemaining,
             availabilityStatus: nextStatus,
-            ...(shouldSyncImage ? { imageUrl: linkedImg ?? null } : {}),
+            ...(shouldSyncMedia && linkedMedia
+              ? {
+                  imageUrl: linkedMedia.imageUrl ?? null,
+                  mediaGalleryJson: linkedMedia.mediaGalleryJson ?? "[]",
+                  shortVideoUrl: linkedMedia.shortVideoUrl ?? null,
+                  videoPosterUrl: linkedMedia.videoPosterUrl ?? null,
+                  videoDurationSec: linkedMedia.videoDurationSec ?? null,
+                }
+              : {}),
           },
         });
         updatedCount += 1;

@@ -23,6 +23,8 @@ import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
 import { CatalogBulkDeleteModal } from "@/components/CatalogBulkDeleteModal";
 import { ItemMediaControl } from "@/components/ItemMediaControl";
+import { ItemMediaManager, SkuMediaBatchMatcher } from "@/components/ItemMediaManager";
+import type { ItemMediaEntry } from "@/lib/itemMediaTypes";
 import {
   BulkRowCheckbox,
   BulkTableHeaderCheckbox,
@@ -78,6 +80,10 @@ interface ControlItem {
   brand?: string | null;
   subCategory?: string | null;
   imageUrl?: string | null;
+  mediaGallery?: ItemMediaEntry[];
+  shortVideoUrl?: string | null;
+  videoPosterUrl?: string | null;
+  videoDurationSec?: number | null;
   status: string;
   wholesalePrice: number | string;
   retailPrice: number | string;
@@ -201,6 +207,10 @@ export function CommercialCatalogControlPanel({
   const [newPartialPrice, setNewPartialPrice] = useState("");
   const [newOpeningBaseQty, setNewOpeningBaseQty] = useState("0");
   const [newImageUrl, setNewImageUrl] = useState("");
+  const [newMediaGallery, setNewMediaGallery] = useState<ItemMediaEntry[]>([]);
+  const [newShortVideoUrl, setNewShortVideoUrl] = useState<string | null>(null);
+  const [newVideoPosterUrl, setNewVideoPosterUrl] = useState<string | null>(null);
+  const [newVideoDurationSec, setNewVideoDurationSec] = useState<number | null>(null);
 
   // Excel / CSV Import Wizard
   const [showImportWizard, setShowImportWizard] = useState(false);
@@ -370,6 +380,10 @@ export function CommercialCatalogControlPanel({
         retailPrice: Number(newPartialPrice || 0),
         openingQtyBase: Number(newOpeningBaseQty || 0),
         imageUrl: newImageUrl.trim() || undefined,
+        mediaGallery: newMediaGallery,
+        shortVideoUrl: newShortVideoUrl,
+        videoPosterUrl: newVideoPosterUrl,
+        videoDurationSec: newVideoDurationSec,
         units: [
           {
             customUnitLabel: newPackLabel || "كرتون",
@@ -785,6 +799,17 @@ export function CommercialCatalogControlPanel({
             </button>
           </div>
 
+          <div className="rounded-xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-800/60 px-3 py-2 text-[11px] text-indigo-900 dark:text-indigo-200">
+            <strong>أعمدة الوسائط الاختيارية في ملف الاستيراد:</strong>{" "}
+            <code className="font-mono">gallery_urls</code> (روابط صور مفصولة بفاصلة <code>,</code> أو <code>|</code> بحد أقصى 8 صور) و{" "}
+            <code className="font-mono">short_video_url</code> (رابط فيديو قصير ≤ 15 ثانية). الأعمدة الحالية تعمل كما هي دون تغيير.
+          </div>
+
+          <SkuMediaBatchMatcher
+            items={items.map((it) => ({ id: it.id, sku: it.sku, nameAr: it.nameAr }))}
+            onUploaded={() => void loadControl(false)}
+          />
+
           {importPreview && (
             <div className="rounded-xl bg-slate-50 dark:bg-slate-900/50 p-3 space-y-2 border border-slate-200 dark:border-slate-700">
               <div className="flex flex-wrap gap-4 font-bold">
@@ -958,6 +983,24 @@ export function CommercialCatalogControlPanel({
                 صورة الصنف (انقر أو اسحب وأفلت صورة للرفع)
               </span>
             </div>
+            <div className="w-full">
+              <ItemMediaManager
+                scopeKey={newSku || "new_item"}
+                imageUrl={newImageUrl || null}
+                mediaGallery={newMediaGallery}
+                shortVideoUrl={newShortVideoUrl}
+                videoPosterUrl={newVideoPosterUrl}
+                videoDurationSec={newVideoDurationSec}
+                onChange={(next) => {
+                  setNewImageUrl(next.imageUrl || "");
+                  setNewMediaGallery(next.mediaGallery);
+                  setNewShortVideoUrl(next.shortVideoUrl);
+                  setNewVideoPosterUrl(next.videoPosterUrl);
+                  setNewVideoDurationSec(next.videoDurationSec);
+                }}
+                onToast={onToast}
+              />
+            </div>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setShowCreateForm(false)} className="px-3 py-1.5 rounded-xl border text-xs">
                 إلغاء
@@ -1063,6 +1106,10 @@ export function CommercialCatalogControlPanel({
                         size="sm"
                         itemId={item.id}
                         imageUrl={item.imageUrl}
+                        mediaGallery={item.mediaGallery}
+                        shortVideoUrl={item.shortVideoUrl}
+                        videoPosterUrl={item.videoPosterUrl}
+                        videoDurationSec={item.videoDurationSec}
                         itemName={item.nameAr}
                         sku={item.sku}
                         categoryLabel={item.category?.nameAr || undefined}
@@ -1287,6 +1334,10 @@ export function CommercialCatalogControlPanel({
                   size="lg"
                   itemId={drawerItem.id}
                   imageUrl={drawerItem.imageUrl}
+                  mediaGallery={drawerItem.mediaGallery}
+                  shortVideoUrl={drawerItem.shortVideoUrl}
+                  videoPosterUrl={drawerItem.videoPosterUrl}
+                  videoDurationSec={drawerItem.videoDurationSec}
                   itemName={drawerItem.nameAr}
                   sku={drawerItem.sku}
                   categoryLabel={drawerItem.category?.nameAr || undefined}
@@ -1316,6 +1367,45 @@ export function CommercialCatalogControlPanel({
                 </div>
               </div>
             </div>
+
+            <ItemMediaManager
+              itemId={drawerItem.id}
+              scopeKey={drawerItem.sku}
+              imageUrl={drawerItem.imageUrl}
+              mediaGallery={drawerItem.mediaGallery || []}
+              shortVideoUrl={drawerItem.shortVideoUrl}
+              videoPosterUrl={drawerItem.videoPosterUrl}
+              videoDurationSec={drawerItem.videoDurationSec}
+              onChange={(next) => {
+                setDrawerItem((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        imageUrl: next.imageUrl,
+                        mediaGallery: next.mediaGallery,
+                        shortVideoUrl: next.shortVideoUrl,
+                        videoPosterUrl: next.videoPosterUrl,
+                        videoDurationSec: next.videoDurationSec,
+                      }
+                    : prev
+                );
+                setItems((prev) =>
+                  prev.map((x) =>
+                    x.id === drawerItem.id
+                      ? {
+                          ...x,
+                          imageUrl: next.imageUrl,
+                          mediaGallery: next.mediaGallery,
+                          shortVideoUrl: next.shortVideoUrl,
+                          videoPosterUrl: next.videoPosterUrl,
+                          videoDurationSec: next.videoDurationSec,
+                        }
+                      : x
+                  )
+                );
+              }}
+              onToast={onToast}
+            />
 
             <div className="flex flex-wrap gap-1.5 border-b border-slate-200 dark:border-slate-700 pb-2">
               {[

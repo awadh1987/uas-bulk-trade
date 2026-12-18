@@ -25,6 +25,8 @@ import { formatIsoToDmyTime, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { filterOutSyntheticTestRecords, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
 import { CatalogBulkDeleteModal } from "@/components/CatalogBulkDeleteModal";
 import { ItemMediaControl } from "@/components/ItemMediaControl";
+import { ItemMediaManager, SkuMediaBatchMatcher } from "@/components/ItemMediaManager";
+import type { ItemMediaEntry } from "@/lib/itemMediaTypes";
 
 interface UomRecord {
   id: string;
@@ -79,6 +81,10 @@ interface InventoryItemRecord {
   productionDate?: string | null;
   expiryDate?: string | null;
   imageUrl?: string | null;
+  mediaGallery?: ItemMediaEntry[];
+  shortVideoUrl?: string | null;
+  videoPosterUrl?: string | null;
+  videoDurationSec?: number | null;
   whZone?: string | null;
   zoneLocation?: string | null;
   zoneBin?: string | null;
@@ -198,6 +204,10 @@ export function MultiUnitInventoryPanel({
   const [zoneLocation, setZoneLocation] = useState("");
   const [zoneBin, setZoneBin] = useState("");
   const [itemImageUrl, setItemImageUrl] = useState("");
+  const [itemMediaGallery, setItemMediaGallery] = useState<ItemMediaEntry[]>([]);
+  const [itemShortVideoUrl, setItemShortVideoUrl] = useState<string | null>(null);
+  const [itemVideoPosterUrl, setItemVideoPosterUrl] = useState<string | null>(null);
+  const [itemVideoDurationSec, setItemVideoDurationSec] = useState<number | null>(null);
   const [uploadingItemImage, setUploadingItemImage] = useState(false);
   const [openingQty, setOpeningQty] = useState("");
   const [purchasePrice, setPurchasePrice] = useState("");
@@ -515,6 +525,10 @@ export function MultiUnitInventoryPanel({
     setZoneLocation(item.zoneLocation || "");
     setZoneBin(item.zoneBin || "");
     setItemImageUrl(item.imageUrl || "");
+    setItemMediaGallery(item.mediaGallery || []);
+    setItemShortVideoUrl(item.shortVideoUrl || null);
+    setItemVideoPosterUrl(item.videoPosterUrl || null);
+    setItemVideoDurationSec(item.videoDurationSec ?? null);
     setOpeningQty("");
     setPurchasePrice(item.purchasePrice ? String(item.purchasePrice) : "");
     setDispatchCost(item.dispatchCost ? String(item.dispatchCost) : "");
@@ -570,6 +584,10 @@ export function MultiUnitInventoryPanel({
           zoneLocation: zoneLocation.trim() || undefined,
           zoneBin: zoneBin.trim() || undefined,
           imageUrl: editingItemId ? (itemImageUrl.trim() || null) : (itemImageUrl.trim() || undefined),
+          mediaGallery: itemMediaGallery,
+          shortVideoUrl: itemShortVideoUrl,
+          videoPosterUrl: itemVideoPosterUrl,
+          videoDurationSec: itemVideoDurationSec,
           openingQty: Number(openingQty) || 0,
           purchasePrice: Number(purchasePrice) || 0,
           dispatchCost: Number(dispatchCost) || 0,
@@ -603,6 +621,10 @@ export function MultiUnitInventoryPanel({
       setZoneLocation("");
       setZoneBin("");
       setItemImageUrl("");
+      setItemMediaGallery([]);
+      setItemShortVideoUrl(null);
+      setItemVideoPosterUrl(null);
+      setItemVideoDurationSec(null);
       setCustomItemType("");
       setCustomGrade("");
       setCustomOrigin("");
@@ -653,6 +675,8 @@ export function MultiUnitInventoryPanel({
           taxRate: Number(parts[11] || 0),
           wholesalePrice: Number(parts[12] || 0),
           retailPrice: Number(parts[13] || parts[12] || 0),
+          gallery_urls: parts[14] || undefined,
+          short_video_url: parts[15] || undefined,
         };
       })
       .filter((r): r is NonNullable<typeof r> => r !== null);
@@ -919,8 +943,8 @@ export function MultiUnitInventoryPanel({
               </div>
               <span className="text-[11px] text-slate-500">
                 {isAr
-                  ? "الصيغة: الاسم، SKU، الشركة المنتجة، بلد المنشأ، تاريخ الإنتاج، تاريخ الانتهاء، الوحدة، التصنيف، الكمية، سعر الشراء، تكلفة التوصيل، الضريبة %، سعر الجملة، سعر التجزئة"
-                  : "Format: Name, SKU, Producer, Country, ProdDate, ExpDate, Unit, Category, Qty, PurchasePrice, DispatchCost, Tax%, Wholesale, Retail"}
+                  ? "الصيغة: الاسم، SKU، الشركة المنتجة، بلد المنشأ، تاريخ الإنتاج، تاريخ الانتهاء، الوحدة، التصنيف، الكمية، سعر الشراء، تكلفة التوصيل، الضريبة %، سعر الجملة، سعر التجزئة • اختياري: gallery_urls، short_video_url"
+                  : "Format: Name, SKU, Producer, Country, ProdDate, ExpDate, Unit, Category, Qty, PurchasePrice, DispatchCost, Tax%, Wholesale, Retail • Optional: gallery_urls, short_video_url"}
               </span>
             </div>
             <textarea id={`${formUid}-f18`} name="textarea_field_18" aria-label="إدخال نص"
@@ -957,6 +981,11 @@ export function MultiUnitInventoryPanel({
                     : "Run Bulk Import"}
               </button>
             </div>
+            <SkuMediaBatchMatcher
+              items={items.map((it) => ({ id: it.id, sku: it.sku, nameAr: it.nameAr }))}
+              lang={lang}
+              onUploaded={() => void loadAll()}
+            />
           </form>
         )}
 
@@ -1335,6 +1364,44 @@ export function MultiUnitInventoryPanel({
                   />
                 </div>
               </div>
+              {!readOnly && (
+                <div className="sm:col-span-2 lg:col-span-4">
+                  <ItemMediaManager
+                    itemId={editingItemId}
+                    scopeKey={sku || "item"}
+                    imageUrl={itemImageUrl || null}
+                    mediaGallery={itemMediaGallery}
+                    shortVideoUrl={itemShortVideoUrl}
+                    videoPosterUrl={itemVideoPosterUrl}
+                    videoDurationSec={itemVideoDurationSec}
+                    lang={lang}
+                    onChange={(next) => {
+                      setItemImageUrl(next.imageUrl || "");
+                      setItemMediaGallery(next.mediaGallery);
+                      setItemShortVideoUrl(next.shortVideoUrl);
+                      setItemVideoPosterUrl(next.videoPosterUrl);
+                      setItemVideoDurationSec(next.videoDurationSec);
+                      if (editingItemId) {
+                        setItems((prev) =>
+                          prev.map((x) =>
+                            x.id === editingItemId
+                              ? {
+                                  ...x,
+                                  imageUrl: next.imageUrl,
+                                  mediaGallery: next.mediaGallery,
+                                  shortVideoUrl: next.shortVideoUrl,
+                                  videoPosterUrl: next.videoPosterUrl,
+                                  videoDurationSec: next.videoDurationSec,
+                                }
+                              : x
+                          )
+                        );
+                      }
+                    }}
+                    onToast={notify}
+                  />
+                </div>
+              )}
             </div>
 
             {/* Pricing Tiers */}
@@ -2041,6 +2108,10 @@ export function MultiUnitInventoryPanel({
                             size="sm"
                             itemId={item.id}
                             imageUrl={item.imageUrl}
+                            mediaGallery={item.mediaGallery}
+                            shortVideoUrl={item.shortVideoUrl}
+                            videoPosterUrl={item.videoPosterUrl}
+                            videoDurationSec={item.videoDurationSec}
                             itemName={item.nameAr}
                             sku={item.sku}
                             categoryLabel={item.category?.nameAr || undefined}

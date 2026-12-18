@@ -542,6 +542,11 @@ export function ClientCatalogPricingBoard({
                     <ItemMediaControl
                       size="md"
                       imageUrl={it.imageUrl}
+                      mediaGallery={it.mediaGallery}
+                      shortVideoUrl={it.shortVideoUrl}
+                      videoPosterUrl={it.videoPosterUrl}
+                      videoDurationSec={it.videoDurationSec}
+                      publicOnly
                       itemName={getDisplayTitle(it)}
                       sku={it.sku}
                       categoryLabel={it.gradeLabel}
@@ -687,6 +692,11 @@ export function ClientCatalogPricingBoard({
                         variant="tile"
                         sizeClass="w-full h-28 rounded-xl"
                         imageUrl={it.imageUrl}
+                        mediaGallery={it.mediaGallery}
+                        shortVideoUrl={it.shortVideoUrl}
+                        videoPosterUrl={it.videoPosterUrl}
+                        videoDurationSec={it.videoDurationSec}
+                        publicOnly
                         itemName={getDisplayTitle(it)}
                         sku={it.sku}
                         categoryLabel={it.gradeLabel}
@@ -781,6 +791,11 @@ export function ClientCatalogPricingBoard({
                         variant="tile"
                         sizeClass="w-full h-40 rounded-xl"
                         imageUrl={it.imageUrl}
+                        mediaGallery={it.mediaGallery}
+                        shortVideoUrl={it.shortVideoUrl}
+                        videoPosterUrl={it.videoPosterUrl}
+                        videoDurationSec={it.videoDurationSec}
+                        publicOnly
                         itemName={getDisplayTitle(it)}
                         sku={it.sku}
                         categoryLabel={it.gradeLabel}
@@ -911,6 +926,11 @@ export function ClientCatalogPricingBoard({
                         variant="tile"
                         sizeClass="w-full h-60 sm:h-64 rounded-2xl"
                         imageUrl={it.imageUrl}
+                        mediaGallery={it.mediaGallery}
+                        shortVideoUrl={it.shortVideoUrl}
+                        videoPosterUrl={it.videoPosterUrl}
+                        videoDurationSec={it.videoDurationSec}
+                        publicOnly
                         itemName={getDisplayTitle(it)}
                         sku={it.sku}
                         categoryLabel={it.gradeLabel}
@@ -1096,6 +1116,11 @@ export function ClientCatalogPricingBoard({
                       <ItemMediaControl
                         size="lg"
                         imageUrl={it.imageUrl}
+                        mediaGallery={it.mediaGallery}
+                        shortVideoUrl={it.shortVideoUrl}
+                        videoPosterUrl={it.videoPosterUrl}
+                        videoDurationSec={it.videoDurationSec}
+                        publicOnly
                         itemName={getDisplayTitle(it)}
                         sku={it.sku}
                         categoryLabel={it.gradeLabel}

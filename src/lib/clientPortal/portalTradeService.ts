@@ -24,6 +24,7 @@ import {
 } from "@/lib/catalog/intensiveCatalogEngine";
 import { formatCompoundStockBreakdown } from "@/lib/multiUnitInventoryEngine";
 import { isValidSafeItemImageUrl } from "@/lib/itemImageAssets";
+import { filterPublicItemMedia } from "@/lib/itemMediaTypes";
 import { dAdd, dDiv, dMul, dSub, round2Decimal, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
 import {
   assertSectorAllowed,
@@ -529,6 +530,13 @@ export function serializePortalCatalogItem(item: PortalCatalogItemRow, clientTie
     tiers.filter((t) => !t.isBaseUnit).map((t) => ({ label: t.unitName, factorToBase: t.multiplierToBase }))
   );
   const offers = offersVisibleToClient(item, clientTier);
+  const publicMedia = filterPublicItemMedia({
+    imageUrl: item.imageUrl ?? null,
+    mediaGalleryJson: item.mediaGalleryJson ?? "[]",
+    shortVideoUrl: item.shortVideoUrl ?? null,
+    videoPosterUrl: item.videoPosterUrl ?? null,
+    videoDurationSec: item.videoDurationSec ?? null,
+  });
 
   const view = {
     id: item.id,
@@ -545,7 +553,11 @@ export function serializePortalCatalogItem(item: PortalCatalogItemRow, clientTie
     trackExpiry: item.trackExpiry,
     expiryDate: item.expiryDate,
     expiryDateDmy: item.expiryDate ? formatIsoToDmy(item.expiryDate) : null,
-    imageUrl: item.imageUrl ?? null,
+    imageUrl: publicMedia.imageUrl,
+    mediaGallery: publicMedia.mediaGallery,
+    shortVideoUrl: publicMedia.shortVideoUrl,
+    videoPosterUrl: publicMedia.videoPosterUrl,
+    videoDurationSec: publicMedia.videoDurationSec,
     taxRate: toDecimalNumber(item.taxRate, 0),
     baseUnit: { code: item.baseUnit.code, nameAr: item.baseUnit.nameAr },
     allowBulk: item.allowBulk,

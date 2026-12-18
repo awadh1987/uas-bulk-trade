@@ -2,6 +2,12 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { formatIsoToDmy } from "@/lib/uiFormatters";
+import {
+  filterPublicItemMedia,
+  normalizeItemMedia,
+  serializeMediaGallery,
+  type ItemMediaEntry,
+} from "@/lib/itemMediaTypes";
 import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
 import {
   bulkDeleteUnifiedCatalogItems,
@@ -78,6 +84,10 @@ export function sanitizeClientCatalogBoardItem(row: {
   productionDate?: string | null;
   expiryDate?: string | null;
   imageUrl?: string | null;
+  mediaGalleryJson?: string | null;
+  shortVideoUrl?: string | null;
+  videoPosterUrl?: string | null;
+  videoDurationSec?: number | null;
   taxRate?: Prisma.Decimal | number | string | null;
   unitCode: string;
   unitLabel: string;
@@ -116,6 +126,13 @@ export function sanitizeClientCatalogBoardItem(row: {
         ? "COMMERCIAL"
         : resolveDefaultTradingSector();
   const rowDefUnit = resolveDefaultUnitForSector(rowSector);
+  const publicMedia = filterPublicItemMedia({
+    imageUrl: row.imageUrl ?? null,
+    mediaGalleryJson: row.mediaGalleryJson ?? "[]",
+    shortVideoUrl: row.shortVideoUrl ?? null,
+    videoPosterUrl: row.videoPosterUrl ?? null,
+    videoDurationSec: row.videoDurationSec ?? null,
+  });
 
   return {
     id: row.id,
@@ -135,7 +152,11 @@ export function sanitizeClientCatalogBoardItem(row: {
     countryOfOrigin: row.countryOfOrigin ?? null,
     productionDate: row.productionDate ? String(row.productionDate).slice(0, 10) : null,
     expiryDate: row.expiryDate ? String(row.expiryDate).slice(0, 10) : null,
-    imageUrl: row.imageUrl ?? null,
+    imageUrl: publicMedia.imageUrl,
+    mediaGallery: publicMedia.mediaGallery,
+    shortVideoUrl: publicMedia.shortVideoUrl,
+    videoPosterUrl: publicMedia.videoPosterUrl,
+    videoDurationSec: publicMedia.videoDurationSec,
     taxRate: Math.max(0, Number(row.taxRate || 0)),
     unitCode: row.unitCode || rowDefUnit.code,
     unitLabel: row.unitLabel || rowDefUnit.labelAr,
@@ -204,6 +225,10 @@ export async function listPublishedClientCatalogBoard(): Promise<{
       productionDate: true,
       expiryDate: true,
       imageUrl: true,
+      mediaGalleryJson: true,
+      shortVideoUrl: true,
+      videoPosterUrl: true,
+      videoDurationSec: true,
       taxRate: true,
       unitCode: true,
       unitLabel: true,
@@ -253,6 +278,10 @@ export async function listStaffCatalogBoard(options?: {
     baseUnitLabel: string;
     sectorType: "HARVEST" | "COMMERCIAL";
     imageUrl: string | null;
+    mediaGallery?: ItemMediaEntry[];
+    shortVideoUrl?: string | null;
+    videoPosterUrl?: string | null;
+    videoDurationSec?: number | null;
   }>;
 }> {
   await syncPublishedCatalogStockTx(prisma).catch(() => null);
@@ -270,6 +299,10 @@ export async function listStaffCatalogBoard(options?: {
         nameEn: true,
         grade: true,
         imageUrl: true,
+        mediaGalleryJson: true,
+        shortVideoUrl: true,
+        videoPosterUrl: true,
+        videoDurationSec: true,
         sectorType: true,
         wholesalePrice: true,
         retailPrice: true,
@@ -291,13 +324,27 @@ export async function listStaffCatalogBoard(options?: {
     ? rows
     : rows.filter((row) => !row.inventoryItemId || !archivedInvSet.has(row.inventoryItemId));
 
-  const items: StaffCatalogBoardItemView[] = visibleRows.map((row) => ({
-    ...sanitizeClientCatalogBoardItem(row),
-    isPublished: Boolean(row.isPublished),
-    publishedByName: row.publishedByName ?? null,
-    createdByName: row.createdByName ?? null,
-    updatedAt: row.updatedAt.toISOString(),
-  }));
+  const items: StaffCatalogBoardItemView[] = visibleRows.map((row) => {
+    const staffMedia = normalizeItemMedia({
+      imageUrl: row.imageUrl ?? null,
+      mediaGalleryJson: row.mediaGalleryJson ?? "[]",
+      shortVideoUrl: row.shortVideoUrl ?? null,
+      videoPosterUrl: row.videoPosterUrl ?? null,
+      videoDurationSec: row.videoDurationSec ?? null,
+    });
+    return {
+      ...sanitizeClientCatalogBoardItem(row),
+      imageUrl: staffMedia.imageUrl,
+      mediaGallery: staffMedia.mediaGallery,
+      shortVideoUrl: staffMedia.shortVideoUrl,
+      videoPosterUrl: staffMedia.videoPosterUrl,
+      videoDurationSec: staffMedia.videoDurationSec,
+      isPublished: Boolean(row.isPublished),
+      publishedByName: row.publishedByName ?? null,
+      createdByName: row.createdByName ?? null,
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  });
 
   const publishedOnly = items.filter((i) => i.isPublished);
   return {
@@ -311,6 +358,13 @@ export async function listStaffCatalogBoard(options?: {
             ? "HARVEST"
             : resolveDefaultTradingSector();
       const itDefUnit = resolveDefaultUnitForSector(itSector);
+      const sugMedia = normalizeItemMedia({
+        imageUrl: it.imageUrl ?? null,
+        mediaGalleryJson: it.mediaGalleryJson ?? "[]",
+        shortVideoUrl: it.shortVideoUrl ?? null,
+        videoPosterUrl: it.videoPosterUrl ?? null,
+        videoDurationSec: it.videoDurationSec ?? null,
+      });
       return {
         id: it.id,
         sku: it.sku,
@@ -321,7 +375,11 @@ export async function listStaffCatalogBoard(options?: {
         baseUnitCode: it.baseUnit?.code || itDefUnit.code,
         baseUnitLabel: it.baseUnit?.nameAr || itDefUnit.labelAr,
         sectorType: itSector,
-        imageUrl: it.imageUrl ?? null,
+        imageUrl: sugMedia.imageUrl,
+        mediaGallery: sugMedia.mediaGallery,
+        shortVideoUrl: sugMedia.shortVideoUrl,
+        videoPosterUrl: sugMedia.videoPosterUrl,
+        videoDurationSec: sugMedia.videoDurationSec,
       };
     }),
   };
@@ -346,6 +404,11 @@ export async function upsertStaffCatalogBoardItem(params: {
   productionDate?: string | null;
   expiryDate?: string | null;
   imageUrl?: string | null;
+  mediaGallery?: ItemMediaEntry[];
+  mediaGalleryJson?: string | null;
+  shortVideoUrl?: string | null;
+  videoPosterUrl?: string | null;
+  videoDurationSec?: number | null;
   taxRate?: number;
   unitCode?: string;
   unitLabel?: string;
@@ -432,6 +495,21 @@ export async function upsertStaffCatalogBoardItem(params: {
     productionDate: params.productionDate?.trim() ? params.productionDate.trim().slice(0, 10) : null,
     expiryDate: params.expiryDate?.trim() ? params.expiryDate.trim().slice(0, 10) : null,
     ...(params.imageUrl !== undefined ? { imageUrl: params.imageUrl?.trim() || null } : {}),
+    ...(params.mediaGallery !== undefined
+      ? { mediaGalleryJson: serializeMediaGallery(params.mediaGallery) }
+      : params.mediaGalleryJson !== undefined && params.mediaGalleryJson !== null
+        ? { mediaGalleryJson: serializeMediaGallery(normalizeItemMedia({ mediaGalleryJson: params.mediaGalleryJson }).mediaGallery) }
+        : {}),
+    ...(params.shortVideoUrl !== undefined ? { shortVideoUrl: params.shortVideoUrl?.trim() || null } : {}),
+    ...(params.videoPosterUrl !== undefined ? { videoPosterUrl: params.videoPosterUrl?.trim() || null } : {}),
+    ...(params.videoDurationSec !== undefined
+      ? {
+          videoDurationSec:
+            params.videoDurationSec === null
+              ? null
+              : Math.min(15, Math.max(0, Number(params.videoDurationSec) || 0)),
+        }
+      : {}),
     taxRate: Math.max(0, Number(params.taxRate) || 0),
     unitCode,
     unitLabel:
@@ -487,6 +565,13 @@ export async function upsertStaffCatalogBoardItem(params: {
         productionDate: payload.productionDate,
         expiryDate: payload.expiryDate,
         imageUrl: params.imageUrl,
+        mediaGalleryJson:
+          params.mediaGallery !== undefined
+            ? serializeMediaGallery(params.mediaGallery)
+            : params.mediaGalleryJson,
+        shortVideoUrl: params.shortVideoUrl,
+        videoPosterUrl: params.videoPosterUrl,
+        videoDurationSec: params.videoDurationSec,
         taxRate: payload.taxRate,
         lowStockThreshold: params.lowStockThreshold,
         remainingQty: payload.remainingQty,

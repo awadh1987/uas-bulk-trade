@@ -1257,6 +1257,10 @@ model InventoryItem {
   trackBatchOrLot       Boolean               @default(false)
   trackExpiry           Boolean               @default(false)
   imageUrl              String?
+  mediaGalleryJson      String                @default("[]")
+  shortVideoUrl         String?
+  videoPosterUrl        String?
+  videoDurationSec      Float?
   whZone                String?
   zoneLocation          String?
   zoneBin               String?
@@ -2215,6 +2219,10 @@ model PortalCatalogBoardItem {
   productionDate     String?
   expiryDate         String?
   imageUrl           String?
+  mediaGalleryJson   String    @default("[]")
+  shortVideoUrl      String?
+  videoPosterUrl     String?
+  videoDurationSec   Float?
   taxRate            Decimal   @default(0)
   unitCode           String    @default("CARTON")
   unitLabel          String    @default("كرتون")

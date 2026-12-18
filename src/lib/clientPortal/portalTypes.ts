@@ -1,4 +1,5 @@
 import { formatIsoToDmy } from "@/lib/uiFormatters";
+import type { ItemMediaEntry } from "@/lib/itemMediaTypes";
 
 export type CatalogAvailabilityStatus = "AVAILABLE" | "LIMITED" | "UNAVAILABLE";
 
@@ -35,6 +36,10 @@ export interface ClientCatalogBoardItemView {
   productionDate?: string | null;
   expiryDate?: string | null;
   imageUrl?: string | null;
+  mediaGallery?: ItemMediaEntry[];
+  shortVideoUrl?: string | null;
+  videoPosterUrl?: string | null;
+  videoDurationSec?: number | null;
   taxRate?: number;
   unitCode: string;
   unitLabel: string;

@@ -25,6 +25,7 @@ import { CommercialCatalogControlPanel } from "@/components/CommercialCatalogCon
 import { CommercialCore2OpsPanel } from "@/components/CommercialCore2OpsPanel";
 import { CatalogBulkDeleteModal } from "@/components/CatalogBulkDeleteModal";
 import { ItemMediaControl } from "@/components/ItemMediaControl";
+import type { ItemMediaEntry } from "@/lib/itemMediaTypes";
 import {
   BulkRowCheckbox,
   BulkSelectMasterBar,
@@ -38,6 +39,10 @@ interface CommercialStockBucket {
   sku: string;
   itemNameAr: string;
   imageUrl?: string | null;
+  mediaGallery?: ItemMediaEntry[];
+  shortVideoUrl?: string | null;
+  videoPosterUrl?: string | null;
+  videoDurationSec?: number | null;
   categoryNameAr?: string | null;
   sectorType?: string;
   producerCompany?: string | null;
@@ -911,6 +916,10 @@ export function CommercialSectorWorkspace({
                     boardItemId={item.id}
                     itemId={item.inventoryItemId}
                     imageUrl={item.imageUrl}
+                    mediaGallery={item.mediaGallery}
+                    shortVideoUrl={item.shortVideoUrl}
+                    videoPosterUrl={item.videoPosterUrl}
+                    videoDurationSec={item.videoDurationSec}
                     itemName={item.titleAr}
                     sku={item.sku}
                     categoryLabel={CATEGORY_LABELS_AR[item.categoryGroup || "GENERAL_COMMERCIAL"] || item.categoryLabel}
@@ -1126,6 +1135,10 @@ export function CommercialSectorWorkspace({
                           size="sm"
                           itemId={b.itemId}
                           imageUrl={b.imageUrl}
+                          mediaGallery={b.mediaGallery}
+                          shortVideoUrl={b.shortVideoUrl}
+                          videoPosterUrl={b.videoPosterUrl}
+                          videoDurationSec={b.videoDurationSec}
                           itemName={b.itemNameAr}
                           sku={b.sku}
                           categoryLabel={b.categoryNameAr || undefined}

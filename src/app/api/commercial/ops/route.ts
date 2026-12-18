@@ -15,6 +15,7 @@ import { postJournalEntry } from "@/lib/accounting/ledgerService";
 import { convertToBaseQty } from "@/lib/multiUnitInventoryEngine";
 import { isCatalogConflictError } from "@/lib/catalog/unifiedCatalogService";
 import { ensureCommercialTenantDefaults } from "@/lib/tenant/commercialBootstrapDefaults";
+import { normalizeItemMedia } from "@/lib/itemMediaTypes";
 
 export const dynamic = "force-dynamic";
 
@@ -130,12 +131,23 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       const outboundStagedBaseQty = persistedStaged > 0 ? persistedStaged : stagedByItem.get(sb.itemId) || 0;
       const computedAvail = onHandBaseQty - reservedBaseQty - outboundStagedBaseQty;
       const availableBaseQty = Math.max(0, Number(sb.availableBaseQty || computedAvail));
+      const media = normalizeItemMedia({
+        imageUrl: sb.item.imageUrl ?? null,
+        mediaGalleryJson: sb.item.mediaGalleryJson ?? "[]",
+        shortVideoUrl: sb.item.shortVideoUrl ?? null,
+        videoPosterUrl: sb.item.videoPosterUrl ?? null,
+        videoDurationSec: sb.item.videoDurationSec ?? null,
+      });
       return {
         id: sb.id,
         itemId: sb.itemId,
         sku: sb.item.sku,
         itemNameAr: sb.item.nameAr,
-        imageUrl: sb.item.imageUrl ?? null,
+        imageUrl: media.imageUrl,
+        mediaGallery: media.mediaGallery,
+        shortVideoUrl: media.shortVideoUrl,
+        videoPosterUrl: media.videoPosterUrl,
+        videoDurationSec: media.videoDurationSec,
         categoryNameAr: sb.item.category?.nameAr ?? null,
         producerCompany: sb.item.producerCompany ?? null,
         countryOfOrigin: sb.item.countryOfOrigin ?? sb.item.origin ?? null,
@@ -269,6 +281,27 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             ? body.imageUrl
               ? String(body.imageUrl)
               : null
+            : undefined,
+        mediaGallery: Array.isArray(body.mediaGallery) ? body.mediaGallery : undefined,
+        mediaGalleryJson:
+          typeof body.mediaGalleryJson === "string" ? body.mediaGalleryJson : undefined,
+        shortVideoUrl:
+          body.shortVideoUrl !== undefined
+            ? body.shortVideoUrl
+              ? String(body.shortVideoUrl)
+              : null
+            : undefined,
+        videoPosterUrl:
+          body.videoPosterUrl !== undefined
+            ? body.videoPosterUrl
+              ? String(body.videoPosterUrl)
+              : null
+            : undefined,
+        videoDurationSec:
+          body.videoDurationSec !== undefined
+            ? body.videoDurationSec === null
+              ? null
+              : Number(body.videoDurationSec)
             : undefined,
         taxRate: body.taxRate !== undefined ? Number(body.taxRate) : 0,
         unitCode: String(body.unitCode || "CARTON"),

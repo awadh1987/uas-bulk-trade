@@ -25,6 +25,12 @@ import {
   resolveOrCreateCustomWarehouseTx,
 } from "@/lib/catalog/intensiveCatalogEngine";
 import {
+  isSafeItemMediaUrl,
+  normalizeItemMedia,
+  normalizeMediaGallery,
+  serializeMediaGallery,
+} from "@/lib/itemMediaTypes";
+import {
   formatCompoundStockBreakdown,
   slugifyLookupCode,
 } from "@/lib/multiUnitInventoryEngine";
@@ -145,8 +151,21 @@ function enrichControlItem<T extends EnrichableControlItem>(item: T) {
     }))
   );
 
+  const normMedia = normalizeItemMedia({
+    imageUrl: typeof item.imageUrl === "string" ? item.imageUrl : null,
+    mediaGalleryJson: typeof item.mediaGalleryJson === "string" ? item.mediaGalleryJson : "[]",
+    shortVideoUrl: typeof item.shortVideoUrl === "string" ? item.shortVideoUrl : null,
+    videoPosterUrl: typeof item.videoPosterUrl === "string" ? item.videoPosterUrl : null,
+    videoDurationSec: typeof item.videoDurationSec === "number" ? item.videoDurationSec : null,
+  });
+
   return {
     ...item,
+    imageUrl: normMedia.imageUrl,
+    mediaGallery: normMedia.mediaGallery,
+    shortVideoUrl: normMedia.shortVideoUrl,
+    videoPosterUrl: normMedia.videoPosterUrl,
+    videoDurationSec: normMedia.videoDurationSec,
     tags: parseTagsJson(item.tagsJson),
     substituteItemIds: parseTagsJson(item.substituteItemIdsJson),
     onHandBaseQty: round4Decimal(onHandBaseQty),
@@ -1132,6 +1151,29 @@ async function handlePost(req: NextRequest) {
           ...(body.imageUrl !== undefined
             ? { imageUrl: body.imageUrl ? String(body.imageUrl).trim() : null }
             : {}),
+          ...(body.mediaGallery !== undefined || body.mediaGalleryJson !== undefined
+            ? {
+                mediaGalleryJson: serializeMediaGallery(
+                  normalizeMediaGallery(
+                    body.mediaGallery !== undefined ? body.mediaGallery : body.mediaGalleryJson
+                  )
+                ),
+              }
+            : {}),
+          ...(body.shortVideoUrl !== undefined
+            ? { shortVideoUrl: isSafeItemMediaUrl(body.shortVideoUrl) }
+            : {}),
+          ...(body.videoPosterUrl !== undefined
+            ? { videoPosterUrl: isSafeItemMediaUrl(body.videoPosterUrl) }
+            : {}),
+          ...(body.videoDurationSec !== undefined
+            ? {
+                videoDurationSec:
+                  body.videoDurationSec === null || body.videoDurationSec === ""
+                    ? null
+                    : Math.min(15, Math.max(0, Number(body.videoDurationSec) || 0)),
+              }
+            : {}),
           trackBatchOrLot: Boolean(body.trackBatchOrLot),
           trackExpiry: Boolean(body.trackExpiry || body.expiryDate),
           status: rawStatus,
@@ -1434,6 +1476,10 @@ async function handlePost(req: NextRequest) {
                   titleEn: it.nameEn,
                   gradeLabel: it.grade || "درجة أولى",
                   imageUrl: it.imageUrl ?? null,
+                  mediaGalleryJson: it.mediaGalleryJson ?? "[]",
+                  shortVideoUrl: it.shortVideoUrl ?? null,
+                  videoPosterUrl: it.videoPosterUrl ?? null,
+                  videoDurationSec: it.videoDurationSec ?? null,
                   categoryLabel: "القطاع التجاري",
                   sectorType: it.sectorType || "COMMERCIAL",
                   categoryGroup: "GENERAL_COMMERCIAL",
