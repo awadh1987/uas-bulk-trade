@@ -19,6 +19,12 @@ import type {
 import type { AgentReasoningStep, ReasoningTier } from "./offlineAgentEngine";
 import type { MemoryMutationEvent } from "./copilotMemoryTypes";
 import type { VisionExtractionMetadata, VisionSourceAttachment } from "./copilotVisionTypes";
+import type {
+  TradingSubagentId,
+  UnifiedActionChip,
+  UnifiedExecutionTrace,
+  UnifiedFollowUpChip,
+} from "./unifiedTypes";
 import type { TabId, UasEnterpriseProfile, UasUser } from "@/types/uas";
 import {
   resolveLetterheadFromProfile,
@@ -54,6 +60,12 @@ export interface CopilotChatMessage {
   imagePreviewUrl?: string;
   imageFileName?: string;
   visionExtraction?: VisionExtractionMetadata;
+  subagent?: TradingSubagentId;
+  subagentLabelAr?: string;
+  subagentLabelEn?: string;
+  followUpChips?: UnifiedFollowUpChip[];
+  actionChips?: UnifiedActionChip[];
+  executionTrace?: UnifiedExecutionTrace;
 }
 
 export interface CopilotThread {

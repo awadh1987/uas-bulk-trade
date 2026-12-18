@@ -32,6 +32,7 @@ import {
 } from "@/lib/branding";
 import type { TenantBrandAssetKind } from "@/lib/brandingAssets";
 import { PhoneContactInput } from "@/components/PhoneContactInput";
+import { WorkspaceWebhooksPanel } from "@/components/WorkspaceWebhooksPanel";
 import type { TenantWhatsAppSettingsPublic } from "@/lib/whatsapp/outboxService";
 import type { UasTenantAdminConfig, UasUser } from "@/types/uas";
 
@@ -690,6 +691,16 @@ export function TenantAdminConfigPanel({
 
   async function handleDeleteDomain(id: string, domainName: string) {
     if (readOnly) return;
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(
+        isAr
+          ? `هل أنت متأكد من فك ربط النطاق المخصص "${domainName}" والعودة إلى النطاق الفرعي الافتراضي؟`
+          : `Are you sure you want to unlink custom domain "${domainName}" and fall back to your default subdomain?`
+      )
+    ) {
+      return;
+    }
     setDomainBusyId(id);
     try {
       const res = await safeFetchJson<{ success?: boolean; error?: string }>(
@@ -2128,7 +2139,7 @@ export function TenantAdminConfigPanel({
                             className="px-2.5 py-1 rounded-lg border border-rose-300 dark:border-rose-800 text-rose-600 font-bold inline-flex items-center gap-1 disabled:opacity-50"
                           >
                             <Trash2 className="w-3 h-3" />
-                            <span>{isAr ? "حذف" : "Delete"}</span>
+                            <span>{isAr ? "فك الربط" : "Unlink"}</span>
                           </button>
                         </div>
                       )}
@@ -2192,6 +2203,9 @@ export function TenantAdminConfigPanel({
         </>
       )}
     </div>
+
+    {/* Workspace Admin Webhooks Control Panel (HMAC-SHA256 + SSRF + Delivery Retry) */}
+    <WorkspaceWebhooksPanel lang={lang} readOnly={readOnly} onToast={onToast} />
 
     {/* Custom Server DB & Local DB Host Panel (Phase C) */}
     <div

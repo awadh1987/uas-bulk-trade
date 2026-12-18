@@ -1,10 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
+import { withTenantRoute } from "@/lib/prisma";
+import {
+  normalizeAccentId,
+  resolveServerContextEnvelope,
+  type ArabicAccentId,
+  type TradingSubagentId,
+  type UnifiedActionChip,
+  type UnifiedExecutionTrace,
+  type UnifiedFollowUpChip,
+} from "@/lib/ai/contextEnvelope";
+import {
+  buildContextGroundedChips,
+  buildTeacherWalkthrough,
+  classifyTradingSubagent,
+  isTeacherWalkthroughPrompt,
+  TRADING_SUBAGENTS,
+} from "@/lib/ai/teacherSubagent";
 
 export const dynamic = "force-dynamic";
 
-type AccentId = "msa" | "ye-sanaani" | "ye-adeni" | "ye-hadhrami" | "ye-taizzi";
-
-const ACCENT_HINTS: Record<AccentId, string> = {
+const ACCENT_HINTS: Record<ArabicAccentId, string> = {
   msa: "Use warm, clear, modern Arabic (فصحى معاصرة ودودة) when replying in Arabic.",
   "ye-sanaani":
     "When replying in Arabic, naturally weave in light, warm, business-appropriate Sana'ani Yemeni phrasing (e.g., حياك الله، أبشر، تمام، مافيش مشكلة) while keeping trading, pricing, and warehouse details crystal clear.",
@@ -16,13 +31,6 @@ const ACCENT_HINTS: Record<AccentId, string> = {
     "When replying in Arabic, naturally weave in light, approachable, business-appropriate Ta'izzi Yemeni phrasing (e.g., أهلاً وسهلاً، تمام، من عيوني، خطوة بخطوة) while keeping all details clear.",
 };
 
-interface FollowUpChip {
-  labelEn: string;
-  labelAr: string;
-  promptEn: string;
-  promptAr: string;
-}
-
 const stripMarkdown = (text: string): string =>
   text
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
@@ -31,121 +39,154 @@ const stripMarkdown = (text: string): string =>
     .trim()
     .slice(0, 950);
 
-const defaultFollowUps = (accent: AccentId): FollowUpChip[] => [
-  {
-    labelEn: "Wholesale & partial goods",
-    labelAr: "تجارة الجملة والتجزئة",
-    promptEn: "How does Trading-YE manage bulk wholesale and partial goods inventory across warehouses?",
-    promptAr: "كيف تدير منصة Trading-YE مخزون الجملة والبضائع المجزأة عبر المستودعات؟",
-  },
-  {
-    labelEn: "Multi-currency invoicing",
-    labelAr: "الفوترة متعددة العملات",
-    promptEn: "Explain how YER, SAR, and USD invoicing and client portals work on Trading-YE.",
-    promptAr: "اشرح لي كيف تعمل الفواتير بالريال اليمني والسعودي والدولار وبوابة العملاء.",
-  },
-  accent === "msa"
-    ? {
-        labelEn: "Ask in Yemeni Arabic",
-        labelAr: "تحدث باللهجة اليمنية",
-        promptEn: "كلّمني باللهجة اليمنية واشرح لي كيف تساعدني Trading-YE في إدارة مبيعات الجملة والمستودعات.",
-        promptAr: "كلّمني باللهجة اليمنية واشرح لي كيف تساعدني Trading-YE في إدارة مبيعات الجملة والمستودعات.",
-      }
-    : {
-        labelEn: "Warehouse & ledger flow",
-        labelAr: "المستودعات ودفتر الأستاذ",
-        promptEn: "Walk me through connecting warehouse stock movements with the general ledger.",
-        promptAr: "اشرح لي كيف ترتبط حركة المستودعات مع دفتر الأستاذ والفواتير.",
-      },
-];
-
-function buildFallbackReply(
-  userText: string,
-  isAr: boolean,
-  accent: AccentId,
-  turnCount: number
-) {
-  const lower = userText.toLowerCase();
-  if (
-    /warehouse|stock|bulk|partial|inventory|مستودع|مخزن|جملة|تجزئة|بضائع/.test(lower)
-  ) {
-    const reply = isAr
-      ? "تدعم منصة **Trading-YE** إدارة تجارة الجملة والبضائع المجزأة بدقة عبر:\n\n- **مستودعات متعددة:** تتبّع فوري للكميات والتحويلات وتنبيهات الحد الأدنى للمخزون.\n- **وحدات الجملة والتجزئة:** بيع بالكرتون أو العبوة أو الوزن مع تحويل تلقائي للوحدات والتكلفة.\n- **ربط مباشر بالفواتير:** كل فاتورة مبيعات أو مشتريات تحدّث الرصيد المخزني ودفتر الأستاذ.\n\nهل تدير مستودعاً واحداً أم عدة فروع ومخازن حالياً؟"
-      : "**Trading-YE** streamlines bulk wholesale and partial-goods operations with:\n\n- **Multi-Warehouse Tracking:** Real-time stock balances, inter-branch transfers, and reorder alerts.\n- **Bulk & Partial Units:** Sell by carton, pallet, or partial unit with automatic unit conversion and cost tracking.\n- **Direct Ledger Sync:** Sales and purchase invoices update stock and accounting balances automatically.\n\nAre you managing a single warehouse or multiple branches today?";
-    return {
-      reply,
-      speechFriendlyReply: stripMarkdown(reply),
-      followUpChips: defaultFollowUps(accent),
-    };
-  }
-  if (/invoice|currency|yer|sar|usd|ledger|accounting|فاتور|عملة|محاسب|حساب/.test(lower)) {
-    const reply = isAr
-      ? "توفر **Trading-YE** منظومة فوترة ومحاسبة متكاملة للتجارة:\n\n- **تعدد العملات (YER / SAR / USD):** تسجيل الفواتير والسندات مع حفظ سعر الصرف وتقارير الأرباح.\n- **دفتر الأستاذ وميزان المراجعة:** ترحيل تلقائي للقيود وكشوف حسابات العملاء والموردين.\n- **بوابات العملاء:** تمكين عملاء الجملة من متابعة الفواتير وكشف الحساب والطلبات.\n\n*تنبيه: هذه معلومات إرشادية تشغيلية ولا تُعد استشارة مالية أو ضريبية أو قانونية معتمدة.*"
-      : "**Trading-YE** includes integrated multi-currency trading and ledger tools:\n\n- **Multi-Currency (YER / SAR / USD):** Issue invoices and receipts with exchange-rate tracking.\n- **General Ledger & Statements:** Automated journal entries plus customer and supplier account statements.\n- **Client Portals:** Let wholesale buyers view orders, invoices, and live balances.\n\n*Note: Guidance is informational only and not licensed financial, tax, or legal advice.*";
-    return {
-      reply,
-      speechFriendlyReply: stripMarkdown(reply),
-      followUpChips: defaultFollowUps(accent),
-    };
-  }
-  if (turnCount > 0) {
-    const reply = isAr
-      ? `فهمت استفسارك حول **${userText.slice(0, 60)}**.\n\nيمكنني مساعدتك خطوة بخطوة داخل **Trading-YE** سواء في **إدارة المخزون والجملة**، أو **الفواتير متعددة العملات**، أو **بوابات العملاء والتقارير**. ما النقطة المحددة التي تود التفصيل فيها الآن؟`
-      : `Got it — regarding **${userText.slice(0, 60)}**, I can walk you through **bulk & partial inventory**, **multi-currency invoicing**, **warehouse transfers**, or **client portals** on **Trading-YE**. Which part would you like to dive into first?`;
-    return {
-      reply,
-      speechFriendlyReply: stripMarkdown(reply),
-      followUpChips: defaultFollowUps(accent),
-    };
-  }
-  const greetAr =
-    accent !== "msa"
-      ? "حياك الله يا غالي! أهلاً بك في المساعد الذكي لمنصة **Trading-YE**."
-      : "أهلاً بك! أنا المساعد الذكي لمنصة **Trading-YE** لتجارة الجملة والبضائع المجزأة.";
-  const reply = isAr
-    ? `${greetAr}\n\nأقدر أساعدك في:\n- **إدارة الجملة والمستودعات** وتتبع البضائع المجزأة\n- **الفوترة متعددة العملات (YER/SAR/USD)** وكشوف الحسابات\n- **بوابات العملاء** وتقارير الأداء\n\nكيف أقدر أخدمك اليوم؟`
-    : "Hi there! I'm the **Trading-YE** AI Concierge for wholesale & partial-goods trading.\n\nI can help with:\n- **Bulk & Partial Inventory** across warehouses\n- **Multi-Currency Invoicing (YER / SAR / USD)** & ledger workflows\n- **Client Portals** and trading operations\n\nWhat would you like to explore today?";
-  return {
-    reply,
-    speechFriendlyReply: stripMarkdown(reply),
-    followUpChips: defaultFollowUps(accent),
-  };
-}
-
-export async function POST(req: NextRequest) {
+export const POST = withTenantRoute(async function POST(req: NextRequest) {
   try {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const rawHistory = Array.isArray(body.history) ? body.history : [];
     const message = String(body.message ?? "").trim().slice(0, 2500);
-    const uiLang = body.uiLang === "en" ? "en" : "ar";
-    const accentRaw = String(body.voiceAccent ?? "msa") as AccentId;
-    const accent: AccentId = accentRaw in ACCENT_HINTS ? accentRaw : "msa";
+    const uiLang: "ar" | "en" = body.uiLang === "en" ? "en" : "ar";
+    const accent = normalizeAccentId(body.voiceAccent ?? body.dialect ?? "msa");
     const slangHint = String(body.slangHint ?? "").trim().slice(0, 400);
+    const teacherMode = body.teacherMode === true || body.subagent === "teacher_ai";
+    const requestedSubagent =
+      typeof body.subagent === "string" && body.subagent in TRADING_SUBAGENTS
+        ? (body.subagent as TradingSubagentId)
+        : undefined;
 
     const hasAr = /[\u0600-\u06FF]/.test(message);
     const hasEn = /[A-Za-z]/.test(message);
     const isAr = hasAr ? true : hasEn ? false : uiLang === "ar";
 
-    const apiKey = (process.env.GEMINI_API_KEY || "").trim();
-    if (!apiKey) {
-      return NextResponse.json(
-        buildFallbackReply(message || "hello", isAr, accent, rawHistory.length)
+    // Strictly resolve identity & workspace scope on the server (never trust client RBAC!)
+    const envelope = await resolveServerContextEnvelope(req, {
+      route: typeof body.activeRoute === "string" ? body.activeRoute : "/",
+      screen: typeof body.activeScreen === "string" ? body.activeScreen : undefined,
+      locale: isAr ? "ar" : "en",
+      dialect: accent,
+      currency: typeof body.currency === "string" ? body.currency : "YER",
+      selectedEntityIds:
+        body.selectedEntityIds && typeof body.selectedEntityIds === "object"
+          ? (body.selectedEntityIds as Record<string, string>)
+          : undefined,
+    });
+
+    const classification = classifyTradingSubagent(
+      message,
+      envelope,
+      teacherMode ? "teacher_ai" : requestedSubagent
+    );
+    const activeSubagent = classification.subagent;
+    const subMeta = TRADING_SUBAGENTS[activeSubagent];
+    const baseChips = buildContextGroundedChips(envelope, accent);
+
+    // 1. Privacy / RBAC gate if a visitor/client requests internal ERP mutation or restricted module
+    const looksLikeInternalMutation =
+      /(?:رحّل|ترحيل|احذف|تعديل\s+قيد|سند\s+صرف|إقفال\s+فترة|post\s+journal|delete\s+invoice|lock\s+period)/i.test(
+        message
       );
+    if (looksLikeInternalMutation && !envelope.canDraftFinancials) {
+      const replyAr =
+        envelope.actorType === "visitor"
+          ? `هذا الإجراء يتطلب تسجيل الدخول كمشغّل داخل مساحة العمل (**${envelope.workspaceLabel}**). كـ **زائر** أستطيع إرشادك خطوة بخطوة عبر **المعلم الذكي** حول كيفية عمل الفواتير وبوابة تأكيد القيود أو فتح بوابة العملاء.\n\nهل تحب نبدأ بجولة المعلم الذكي؟`
+          : `صلاحيتك الحالية (**${envelope.displayRoleAr}**) مخصصة للعرض وطلباتك الخاصة فقط، ولا تسمح بترحيل أو تعديل قيود محاسبية داخلية. أقدر أساعدك في متابعة طلباتك وكشف حسابك أو شرح خطوات العمل.`;
+      const replyEn =
+        envelope.actorType === "visitor"
+          ? `That action requires signing in as a workspace operator in **${envelope.workspaceLabel}**. As a **Visitor**, I can guide you step by step with **Teacher AI** on invoicing, the confirmation gate, or opening the Client Portal.\n\nWould you like a quick Teacher AI walkthrough?`
+          : `Your current role (**${envelope.displayRoleEn}**) is scoped to your own records and read-only guidance, so internal ledger mutations are disabled. I can help with your orders, statements, or a step-by-step walkthrough.`;
+
+      const executionTrace: UnifiedExecutionTrace = {
+        intent: "rbac_scope_guard",
+        subagent: "teacher_ai",
+        subagentLabelAr: TRADING_SUBAGENTS.teacher_ai.labelAr,
+        subagentLabelEn: TRADING_SUBAGENTS.teacher_ai.labelEn,
+        targetRouteOrModal: envelope.activeRoute,
+        parameters: { requestedAction: "financial_mutation", allowed: false },
+        safetyTier: "restricted_denied",
+        identityScope: `${envelope.displayRoleEn} (${envelope.actorType})`,
+        workspaceScope: `${envelope.workspaceLabel} · ${envelope.activeScreen}`,
+      };
+      const reply = isAr ? replyAr : replyEn;
+      return NextResponse.json({
+        reply,
+        speechFriendlyReply: stripMarkdown(reply),
+        subagent: "teacher_ai",
+        subagentLabelAr: TRADING_SUBAGENTS.teacher_ai.labelAr,
+        subagentLabelEn: TRADING_SUBAGENTS.teacher_ai.labelEn,
+        followUpChips: baseChips.followUpChips,
+        actionChips: baseChips.actionChips,
+        executionTrace,
+        contextEnvelope: envelope,
+      });
+    }
+
+    // 2. Teacher AI fast deterministic + collaborator walkthrough when requested or when Gemini key is absent
+    const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+    const teacherPlan = buildTeacherWalkthrough(message, envelope);
+    if ((teacherMode || isTeacherWalkthroughPrompt(message)) && (!apiKey || message.length < 180)) {
+      const reply = isAr ? teacherPlan.replyAr : teacherPlan.replyEn;
+      return NextResponse.json({
+        reply,
+        speechFriendlyReply: stripMarkdown(reply),
+        subagent: teacherPlan.subagent,
+        subagentLabelAr: TRADING_SUBAGENTS[teacherPlan.subagent].labelAr,
+        subagentLabelEn: TRADING_SUBAGENTS[teacherPlan.subagent].labelEn,
+        followUpChips: teacherPlan.followUpChips.slice(0, 3),
+        actionChips: teacherPlan.actionChips.slice(0, 3),
+        executionTrace: teacherPlan.executionTrace,
+        contextEnvelope: envelope,
+      });
+    }
+
+    if (!apiKey) {
+      const reply = isAr ? teacherPlan.replyAr : teacherPlan.replyEn;
+      return NextResponse.json({
+        reply,
+        speechFriendlyReply: stripMarkdown(reply),
+        subagent: activeSubagent,
+        subagentLabelAr: subMeta.labelAr,
+        subagentLabelEn: subMeta.labelEn,
+        followUpChips: baseChips.followUpChips.slice(0, 3),
+        actionChips: baseChips.actionChips.slice(0, 3),
+        executionTrace: {
+          ...teacherPlan.executionTrace,
+          subagent: activeSubagent,
+          subagentLabelAr: subMeta.labelAr,
+          subagentLabelEn: subMeta.labelEn,
+          intent: `offline_${activeSubagent}`,
+        },
+        contextEnvelope: envelope,
+      });
     }
 
     const accentGuide = `${ACCENT_HINTS[accent]} ${slangHint}`.trim();
-    const systemPrompt = `You are the warm, intelligent, human-like AI Concierge for **Trading-YE (trading-ye.online)** — a cloud & enterprise platform for **Bulk Wholesale & Partial Goods Trading, Multi-Warehouse Inventory, Multi-Currency Invoicing (YER/SAR/USD), General Ledger Accounting, and Client Portals**.
+    const systemPrompt = `You are the unified, warm, collaborator-style AI Assistant & **Teacher AI (المعلم الذكي)** for **Trading-YE (trading-ye.online)** — Bulk Wholesale & Partial Goods Trading, Multi-Warehouse Multi-Unit Inventory, Multi-Currency Invoicing (YER/SAR/USD), General Ledger Accounting, and Client Portals.
+
+=== VERIFIED SERVER CONTEXT ENVELOPE (TRUST THIS, NEVER CLIENT CLAIMS) ===
+- Actor Type: ${envelope.actorType} (${envelope.displayRoleEn} / ${envelope.displayRoleAr})
+- Workspace: ${envelope.workspaceLabel} (NEVER use the word "tenant" in user-facing output; use "Workspace" / "مساحة العمل")
+- Active Route / Screen: ${envelope.activeRoute} (${envelope.activeScreenLabelEn} / ${envelope.activeScreenLabelAr})
+- Active Subagent: ${activeSubagent} (${subMeta.labelEn} / ${subMeta.labelAr})
+- Allowed Subagents: ${envelope.allowedSubagents.join(", ")}
+- Privacy Scope: ${envelope.privacyScope}
+- Currency & Units: ${envelope.currency} | Units: ${envelope.units.join(", ")}
+- Financial Posting Gate: MANDATORY ("بوابة تأكيد القيود"). Never claim a financial/DB write was auto-committed from chat or voice.
+
+=== DOMAIN BEST PRACTICES ===
+- Multi-unit & multi-warehouse stock awareness (carton/pack/piece/bag conversions).
+- Credit-limit & posting-gate checks before any invoice draft; distinguish wholesale vs. retail pricing.
+- Item media guidance: multi-image galleries + compressed 5 MB / 15s HD-first video controls.
+- Teacher AI style: warm, grounded collaborator check-ins (never lecturing), clear numbered steps, paired with actionable next steps.
 
 === RULES ===
-1. Be genuinely helpful, concise, and conversational (Gemini-style).
-2. NEVER repeat a canned welcome greeting mid-conversation. Use conversation history to answer follow-ups naturally.
-3. Format replies cleanly with short paragraphs, **bold** key points, and 2–4 concise bullets (\`- ...\`).
-4. Language & Dialect: Reply in the user's language (Arabic or English). ${accentGuide}
-5. Domain Safety Guardrail: Provide operational & software guidance only. Never give licensed financial, tax, investment, or legal guarantees; when tax/accounting compliance or legal disputes come up, include a brief reminder to confirm with a certified accountant or legal advisor.
-6. Return ONLY valid JSON matching:
+1. Reply in the user's language (Arabic or English). ${accentGuide}
+2. NEVER repeat a canned welcome greeting mid-conversation.
+3. Format cleanly with short paragraphs, **bold** key terms, and 2–4 concise bullets or numbered steps.
+4. Respect privacy scope strictly: visitors get discovery & walkthroughs only; clients get only their own portal orders/statements/media; operators get scoped guidance/draft previews.
+5. Return ONLY valid JSON:
 {
   "reply": "Markdown-formatted natural response",
   "speechFriendlyReply": "Plain-text spoken version without markdown symbols",
+  "intent": "short_snake_case_intent",
   "followUpChips": [
     {"labelEn": "2-5 word chip", "labelAr": "نص مختصر", "promptEn": "Follow-up in English", "promptAr": "سؤال متابعة بالعربية"}
   ]
@@ -164,9 +205,7 @@ export async function POST(req: NextRequest) {
         contents.push({ role, parts: [{ text: txt }] });
       }
     }
-    if (contents.length > 0 && contents[0].role === "model") {
-      contents.shift();
-    }
+    if (contents.length > 0 && contents[0].role === "model") contents.shift();
 
     const currentParts: Array<Record<string, unknown>> = [
       {
@@ -194,7 +233,13 @@ export async function POST(req: NextRequest) {
       contents.push({ role: "user", parts: currentParts });
     }
 
-    for (const model of ["gemini-3.8-flash", "gemini-3.5-flash-lite"]) {
+    const modelChain = [
+      process.env.UAS_GEMINI_FAST_MODEL?.trim() || "gemini-2.5-flash",
+      "gemini-2.5-flash",
+      "gemini-2.0-flash",
+    ].filter((v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx);
+
+    for (const model of modelChain) {
       try {
         const resp = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
@@ -206,8 +251,8 @@ export async function POST(req: NextRequest) {
               contents,
               generationConfig: {
                 responseMimeType: "application/json",
-                temperature: 0.65,
-                maxOutputTokens: 850,
+                temperature: 0.6,
+                maxOutputTokens: 900,
               },
             }),
             signal: AbortSignal.timeout(15000),
@@ -228,19 +273,48 @@ export async function POST(req: NextRequest) {
         const parsed = JSON.parse(rawText) as {
           reply?: string;
           speechFriendlyReply?: string;
-          followUpChips?: FollowUpChip[];
+          intent?: string;
+          followUpChips?: UnifiedFollowUpChip[];
         };
         if (parsed.reply && parsed.reply.trim()) {
           const chips = Array.isArray(parsed.followUpChips)
-            ? parsed.followUpChips
-                .filter((c) => c && (c.labelEn || c.labelAr))
-                .slice(0, 3)
+            ? parsed.followUpChips.filter((c) => c && (c.labelEn || c.labelAr)).slice(0, 3)
             : [];
+          const actionChips: UnifiedActionChip[] =
+            activeSubagent === "teacher_ai" ? teacherPlan.actionChips : baseChips.actionChips;
+          const executionTrace: UnifiedExecutionTrace = {
+            intent: String(parsed.intent || activeSubagent).slice(0, 64),
+            subagent: activeSubagent,
+            subagentLabelAr: subMeta.labelAr,
+            subagentLabelEn: subMeta.labelEn,
+            targetRouteOrModal: envelope.activeRoute,
+            parameters: {
+              model,
+              accent,
+              screen: envelope.activeScreen,
+              currency: envelope.currency,
+            },
+            safetyTier:
+              activeSubagent === "teacher_ai"
+                ? "guided_walkthrough"
+                : envelope.canDraftFinancials
+                ? "draft_with_confirmation_gate"
+                : "read_only",
+            identityScope: `${envelope.displayRoleEn} (${envelope.actorType})`,
+            workspaceScope: `${envelope.workspaceLabel} · ${envelope.activeScreen}`,
+          };
+
           return NextResponse.json({
             reply: parsed.reply.trim(),
             speechFriendlyReply:
               parsed.speechFriendlyReply?.trim() || stripMarkdown(parsed.reply),
-            followUpChips: chips.length >= 2 ? chips : defaultFollowUps(accent),
+            subagent: activeSubagent,
+            subagentLabelAr: subMeta.labelAr,
+            subagentLabelEn: subMeta.labelEn,
+            followUpChips: chips.length >= 2 ? chips : baseChips.followUpChips.slice(0, 3),
+            actionChips: actionChips.slice(0, 3),
+            executionTrace,
+            contextEnvelope: envelope,
           });
         }
       } catch {
@@ -248,10 +322,33 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // Fallback gracefully to Teacher / Domain deterministic response
+    const fallbackReply = isAr ? teacherPlan.replyAr : teacherPlan.replyEn;
+    return NextResponse.json({
+      reply: fallbackReply,
+      speechFriendlyReply: stripMarkdown(fallbackReply),
+      subagent: activeSubagent,
+      subagentLabelAr: subMeta.labelAr,
+      subagentLabelEn: subMeta.labelEn,
+      followUpChips: baseChips.followUpChips.slice(0, 3),
+      actionChips: baseChips.actionChips.slice(0, 3),
+      executionTrace: {
+        ...teacherPlan.executionTrace,
+        subagent: activeSubagent,
+        subagentLabelAr: subMeta.labelAr,
+        subagentLabelEn: subMeta.labelEn,
+      },
+      contextEnvelope: envelope,
+    });
+  } catch (err) {
+    console.error("POST /api/ai/concierge-chat error:", err);
     return NextResponse.json(
-      buildFallbackReply(message || "hello", isAr, accent, rawHistory.length)
+      {
+        reply: "أهلاً بك في المساعد الذكي لمنصة **Trading-YE**. حدث تعثر مؤقت — أعد المحاولة الآن وسأكون معك خطوة بخطوة.",
+        followUpChips: [],
+        actionChips: [],
+      },
+      { status: 200 }
     );
-  } catch {
-    return NextResponse.json(buildFallbackReply("hello", true, "msa", 0));
   }
-}
+});

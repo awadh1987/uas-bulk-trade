@@ -1,20 +1,35 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import {
+  ChevronDown,
+  ChevronUp,
+  Compass,
+  Cpu,
   FileText,
+  GraduationCap,
+  Headphones,
   Loader2,
   MessageSquare,
   Paperclip,
   Send,
+  ShieldCheck,
   Sparkles,
   Square,
   Volume2,
   VolumeX,
   X,
 } from "lucide-react";
+import type {
+  ArabicAccentId,
+  TradingSubagentId,
+  UnifiedActionChip,
+  UnifiedContextEnvelope,
+  UnifiedExecutionTrace,
+  UnifiedFollowUpChip,
+} from "@/lib/ai/unifiedTypes";
 
-type ArabicAccentId = "msa" | "ye-sanaani" | "ye-adeni" | "ye-hadhrami" | "ye-taizzi";
 type SpeechLang = "ar" | "en";
 
 interface AccentProfile {
@@ -26,14 +41,6 @@ interface AccentProfile {
   rate: number;
   pitch: number;
   slangHint?: string;
-}
-
-interface FollowUpChip {
-  labelEn: string;
-  labelAr: string;
-  promptEn: string;
-  promptAr: string;
-  accentSwitch?: ArabicAccentId;
 }
 
 interface ChatAttachment {
@@ -48,9 +55,20 @@ interface ChatMessage {
   role: "user" | "assistant";
   text: string;
   attachments?: Array<{ name: string; mimeType: string; dataUrl: string }>;
-  followUpChips?: FollowUpChip[];
+  subagent?: TradingSubagentId;
+  subagentLabelAr?: string;
+  subagentLabelEn?: string;
+  followUpChips?: UnifiedFollowUpChip[];
+  actionChips?: UnifiedActionChip[];
+  executionTrace?: UnifiedExecutionTrace;
   voiceAudioDataUrl?: string;
   voiceAudioAccent?: ArabicAccentId;
+}
+
+declare global {
+  interface Window {
+    __UAS_COPILOT_MOUNTED__?: boolean;
+  }
 }
 
 let clientIdSeq = 0;
@@ -124,24 +142,25 @@ const ACCENT_PROFILES: Record<ArabicAccentId, AccentProfile> = {
   },
 };
 
-const STARTER_CHIPS: FollowUpChip[] = [
+const STARTER_CHIPS: UnifiedFollowUpChip[] = [
   {
-    labelEn: "Bulk & partial inventory",
-    labelAr: "مخزون الجملة والتجزئة",
-    promptEn: "How does Trading-YE handle bulk wholesale and partial-goods inventory?",
-    promptAr: "كيف تدير Trading-YE مخزون الجملة والبضائع المجزأة؟",
+    labelEn: "Teacher AI walkthrough",
+    labelAr: "جولة المعلم الذكي خطوة بخطوة",
+    promptEn: "Walk me step by step through starting on Trading-YE and managing my workspace.",
+    promptAr: "علّمني خطوة بخطوة كيف أبدأ العمل على منصة Trading-YE وأدير مساحة العمل.",
+    subagent: "teacher_ai",
   },
   {
-    labelEn: "Multi-currency invoices",
-    labelAr: "فواتير متعددة العملات",
-    promptEn: "Explain multi-currency invoicing (YER, SAR, USD) and client portals.",
-    promptAr: "اشرح لي الفوترة بالريال اليمني والسعودي والدولار وبوابة العملاء.",
+    labelEn: "Multi-unit wholesale stock",
+    labelAr: "مخزون الجملة والوحدات المتعددة",
+    promptEn: "How does Trading-YE handle bulk wholesale and partial-goods inventory?",
+    promptAr: "كيف تدير Trading-YE مخزون الجملة والبضائع المجزأة عبر المستودعات؟",
   },
   {
     labelEn: "Ask in Yemeni Arabic",
-    labelAr: "تحدث باللهجة اليمنية",
-    promptEn: "كلّمني باللهجة اليمنية واشرح لي أبرز مزايا منصة Trading-YE.",
-    promptAr: "كلّمني باللهجة اليمنية واشرح لي أبرز مزايا منصة Trading-YE.",
+    labelAr: "تحدث باللهجة الصنعانية",
+    promptEn: "كلّمني باللهجة اليمنية الصنعانية واشرح لي أبرز مزايا منصة Trading-YE.",
+    promptAr: "كلّمني باللهجة اليمنية الصنعانية واشرح لي أبرز مزايا منصة Trading-YE.",
     accentSwitch: "ye-sanaani",
   },
 ];
@@ -152,14 +171,14 @@ const isSpeechSupported = () =>
   typeof SpeechSynthesisUtterance !== "undefined";
 
 const readStoredAccent = (): ArabicAccentId => {
-  if (typeof window === "undefined") return "msa";
+  if (typeof window === "undefined") return "ye-sanaani";
   try {
     const raw = window.localStorage.getItem(ACCENT_STORAGE_KEY);
     if (raw && raw in ACCENT_PROFILES) return raw as ArabicAccentId;
   } catch {
     // ignore
   }
-  return "msa";
+  return "ye-sanaani";
 };
 
 const sanitizeForSpeech = (raw: string) =>
@@ -307,7 +326,13 @@ const renderFormatted = (text: string): React.ReactNode => {
 };
 
 export function TradingAiConciergeWidget() {
+  const pathname = usePathname() || "/";
+  const router = useRouter();
+  const [primaryCopilotActive, setPrimaryCopilotActive] = useState(false);
   const [open, setOpen] = useState(false);
+  const [teacherMode, setTeacherMode] = useState(false);
+  const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>({});
+  const [contextEnvelope, setContextEnvelope] = useState<UnifiedContextEnvelope | null>(null);
   const [uiLang, setUiLang] = useState<"ar" | "en">(() =>
     typeof document !== "undefined" && document.documentElement.lang?.toLowerCase().startsWith("en")
       ? "en"
@@ -319,7 +344,10 @@ export function TradingAiConciergeWidget() {
     {
       id: "welcome_trading",
       role: "assistant",
-      text: "أهلاً بك في **المساعد الذكي لمنصة Trading-YE** لتجارة الجملة والبضائع المجزأة والمستودعات والفوترة متعددة العملات. كيف يمكنني مساعدتك اليوم؟",
+      text: "أهلاً بك في **المساعد الذكي والمعلم التفاعلي لمنصة Trading-YE** لتجارة الجملة والمستودعات والفوترة متعددة العملات. كيف نبدأ معاً اليوم؟",
+      subagent: "teacher_ai",
+      subagentLabelAr: "المعلم الذكي",
+      subagentLabelEn: "Teacher AI",
       followUpChips: STARTER_CHIPS,
     },
   ]);
@@ -336,6 +364,84 @@ export function TradingAiConciergeWidget() {
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
   const backendTtsUnavailableRef = useRef(false);
   const sessionRef = useRef(0);
+
+  // Deduplication guarantee: whenever UasAiCopilot is mounted on an ERP screen,
+  // yield completely so ONLY ONE unified AI widget ever renders on screen.
+  useEffect(() => {
+    const syncPresence = () => {
+      const mounted =
+        Boolean(window.__UAS_COPILOT_MOUNTED__) ||
+        document.documentElement.dataset.uasPrimaryCopilot === "1" ||
+        Boolean(document.querySelector('[data-uas-primary-copilot="1"]'));
+      setPrimaryCopilotActive(mounted);
+      if (mounted) setOpen(false);
+    };
+    syncPresence();
+    const onPresence = () => syncPresence();
+    window.addEventListener("uas:copilot-presence", onPresence);
+    const observer = new MutationObserver(syncPresence);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-uas-primary-copilot"],
+      childList: true,
+      subtree: true,
+    });
+    return () => {
+      window.removeEventListener("uas:copilot-presence", onPresence);
+      observer.disconnect();
+    };
+  }, [pathname]);
+
+  // Fetch authoritative server-verified Context Envelope & re-ground chips on route/lang change
+  useEffect(() => {
+    if (primaryCopilotActive) return;
+    let cancelled = false;
+    const controller = new AbortController();
+    async function syncContextEnvelope() {
+      try {
+        const params = new URLSearchParams({
+          route: pathname,
+          lang: uiLang,
+          accent: selectedAccent,
+        });
+        const res = await fetch(`/api/ai/context?${params.toString()}`, {
+          cache: "no-store",
+          credentials: "include",
+          signal: controller.signal,
+        });
+        if (cancelled || !res.ok) return;
+        const data = (await res.json()) as {
+          contextEnvelope?: UnifiedContextEnvelope;
+          followUpChips?: UnifiedFollowUpChip[];
+          actionChips?: UnifiedActionChip[];
+        };
+        if (cancelled || !data.contextEnvelope) return;
+        setContextEnvelope(data.contextEnvelope);
+        if (Array.isArray(data.followUpChips) && data.followUpChips.length > 0) {
+          setMessages((prev) => {
+            if (prev.length === 0) return prev;
+            const last = prev[prev.length - 1];
+            if (last.role !== "assistant") return prev;
+            return [
+              ...prev.slice(0, -1),
+              {
+                ...last,
+                followUpChips: data.followUpChips!.slice(0, 3),
+                actionChips: data.actionChips?.slice(0, 3) ?? last.actionChips,
+              },
+            ];
+          });
+        }
+      } catch {
+        // keep fallback envelope (or aborted on unmount/re-run)
+      }
+    }
+    void syncContextEnvelope();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [pathname, uiLang, selectedAccent, primaryCopilotActive]);
 
   useEffect(() => {
     try {
@@ -367,6 +473,8 @@ export function TradingAiConciergeWidget() {
       if (isSpeechSupported()) window.speechSynthesis.cancel();
     };
   }, []);
+
+  if (primaryCopilotActive) return null;
 
   const stopSpeech = () => {
     sessionRef.current += 1;
@@ -535,7 +643,25 @@ export function TradingAiConciergeWidget() {
       });
   };
 
-  const handleSend = async (overrideText?: string, accentOverride?: ArabicAccentId) => {
+  const handleActionChip = (chip: UnifiedActionChip) => {
+    if (chip.kind === "open_screen" && chip.targetRoute) {
+      router.push(chip.targetRoute);
+      setNotice(
+        isAr
+          ? `تم الانتقال إلى: ${chip.labelAr}`
+          : `Navigated to: ${chip.labelEn}`
+      );
+      return;
+    }
+    const prompt = isAr ? chip.promptAr || chip.labelAr : chip.promptEn || chip.labelEn;
+    void handleSend(prompt, undefined, chip.kind === "next_step" ? "teacher_ai" : undefined);
+  };
+
+  const handleSend = async (
+    overrideText?: string,
+    accentOverride?: ArabicAccentId,
+    subagentOverride?: TradingSubagentId
+  ) => {
     const query = (overrideText ?? input).trim();
     const pendingAtts = [...attachments];
     if (!query && pendingAtts.length === 0) return;
@@ -564,10 +690,14 @@ export function TradingAiConciergeWidget() {
       const res = await fetch("/api/ai/concierge-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
           message: query,
           uiLang,
           voiceAccent: effectiveAccent,
+          activeRoute: pathname,
+          teacherMode: teacherMode || subagentOverride === "teacher_ai",
+          subagent: subagentOverride,
           ...(profile.isYemeni ? { accentLocale: profile.locale, slangHint: profile.slangHint } : {}),
           history: historyPayload,
           attachments: pendingAtts.map((a) => ({ name: a.name, mimeType: a.mimeType, dataUrl: a.dataUrl })),
@@ -575,8 +705,17 @@ export function TradingAiConciergeWidget() {
       });
       const data = (await res.json().catch(() => ({}))) as {
         reply?: string;
-        followUpChips?: FollowUpChip[];
+        subagent?: TradingSubagentId;
+        subagentLabelAr?: string;
+        subagentLabelEn?: string;
+        followUpChips?: UnifiedFollowUpChip[];
+        actionChips?: UnifiedActionChip[];
+        executionTrace?: UnifiedExecutionTrace;
+        contextEnvelope?: UnifiedContextEnvelope;
       };
+      if (data.contextEnvelope) {
+        setContextEnvelope(data.contextEnvelope);
+      }
       const assistantMsg: ChatMessage = {
         id: nextClientId("a"),
         role: "assistant",
@@ -585,10 +724,15 @@ export function TradingAiConciergeWidget() {
           (isAr
             ? "عذراً، لم أتمكن من صياغة الرد الآن. حاول مجدداً."
             : "Sorry, I couldn't generate a reply right now. Please try again."),
+        subagent: data.subagent,
+        subagentLabelAr: data.subagentLabelAr,
+        subagentLabelEn: data.subagentLabelEn,
         followUpChips:
           Array.isArray(data.followUpChips) && data.followUpChips.length > 0
             ? data.followUpChips.slice(0, 3)
             : STARTER_CHIPS,
+        actionChips: Array.isArray(data.actionChips) ? data.actionChips.slice(0, 3) : undefined,
+        executionTrace: data.executionTrace,
       };
       setMessages((prev) => [...prev, assistantMsg]);
     } catch {
@@ -602,63 +746,129 @@ export function TradingAiConciergeWidget() {
     }
   };
 
+  const liveBadgeText = contextEnvelope
+    ? isAr
+      ? contextEnvelope.badgeAr
+      : contextEnvelope.badgeEn
+    : isAr
+    ? "زائر · Trading-YE · الرئيسية"
+    : "Visitor · Trading-YE · Home";
+
   return (
-    <div className="print:hidden fixed bottom-5 start-5 z-[60]" dir={isAr ? "rtl" : "ltr"}>
+    <div
+      data-testid="trading-unified-ai-widget"
+      className="print:hidden fixed bottom-5 start-5 z-[60]"
+      dir={isAr ? "rtl" : "ltr"}
+    >
       {!open ? (
         <button
           type="button"
+          data-testid="trading-unified-ai-launcher"
           onClick={() => setOpen(true)}
-          aria-label={isAr ? "فتح المساعد الذكي لـ Trading-YE" : "Open Trading-YE AI Concierge"}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-xl border border-emerald-500/40 transition-all"
+          aria-label={isAr ? "فتح المساعد الذكي والمعلم لـ Trading-YE" : "Open Trading-YE Unified AI & Teacher"}
+          className="group flex items-center gap-2.5 rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-emerald-500/40 shadow-xl hover:border-emerald-400/80 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer text-slate-900 dark:text-slate-100"
         >
-          <Sparkles className="w-4 h-4" />
-          <span>{isAr ? "المساعد الذكي · Trading-YE" : "Trading-YE AI Concierge"}</span>
+          <span className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-md shrink-0">
+            <Sparkles className="w-4 h-4" />
+            <span className="absolute -top-1 -end-1 flex h-3 w-3">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500 border border-white dark:border-slate-950" />
+            </span>
+          </span>
+          <div className="hidden sm:flex flex-col items-start text-start leading-tight">
+            <span className="text-xs font-extrabold tracking-tight">
+              {isAr ? "المساعد الذكي والصوتي" : "AI & Voice Concierge"}
+            </span>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              {isAr ? "المعلم الذكي · دعم 24/7" : "Teacher AI · 24/7 Care"}
+            </span>
+          </div>
+          <Headphones className="w-4 h-4 text-emerald-600 dark:text-emerald-400 hidden sm:block opacity-80 group-hover:opacity-100 transition-opacity" />
         </button>
       ) : (
-        <div className="w-[min(92vw,390px)] h-[min(78vh,580px)] rounded-2xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden text-slate-900 dark:text-slate-100">
+        <div
+          data-testid="trading-unified-ai-drawer"
+          className="w-[min(92vw,410px)] h-[min(80vh,610px)] rounded-2xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden text-slate-900 dark:text-slate-100"
+        >
           {/* Header */}
-          <div className="px-3.5 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 flex items-center justify-between gap-2 shrink-0">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <MessageSquare className="w-4 h-4 text-emerald-600 shrink-0" />
-                <h2 className="text-xs font-bold truncate">
-                  {isAr ? "المساعد الذكي · Trading-YE" : "Trading-YE AI Concierge"}
-                </h2>
+          <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 space-y-2 shrink-0">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <MessageSquare className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <h2 className="text-xs font-bold truncate">
+                    {isAr ? "المساعد الذكي · Trading-YE" : "Trading-YE Unified AI"}
+                  </h2>
+                </div>
               </div>
-              <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                {isAr ? "جملة وتجزئة · مستودعات · صوت يمني" : "Wholesale · Warehouses · Yemeni Voice"}
-              </p>
+              <div className="flex items-center gap-1 shrink-0">
+                <select
+                  value={selectedAccent}
+                  onChange={(e) => setSelectedAccent(e.target.value as ArabicAccentId)}
+                  aria-label={isAr ? "اللهجة الصوتية" : "Voice accent"}
+                  className="max-w-[106px] truncate px-1.5 py-1 text-[10px] font-medium bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md"
+                >
+                  {ACCENT_ORDER.map((id) => (
+                    <option key={id} value={id}>
+                      {isAr ? ACCENT_PROFILES[id].shortAr : ACCENT_PROFILES[id].shortEn}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setUiLang((l) => (l === "ar" ? "en" : "ar"))}
+                  className="px-2 py-1 text-[10px] font-semibold rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100"
+                >
+                  {isAr ? "EN" : "عربي"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopSpeech();
+                    setOpen(false);
+                  }}
+                  aria-label={isAr ? "إغلاق" : "Close"}
+                  className="p-1 rounded-md text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-1 shrink-0">
-              <select
-                value={selectedAccent}
-                onChange={(e) => setSelectedAccent(e.target.value as ArabicAccentId)}
-                aria-label={isAr ? "اللهجة الصوتية" : "Voice accent"}
-                className="max-w-[106px] truncate px-1.5 py-1 text-[10px] font-medium bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md"
+
+            {/* Live Context Badge + Teacher AI Pill */}
+            <div className="flex items-center justify-between gap-2">
+              <span
+                data-testid="trading-ai-context-badge"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[10px] font-semibold text-emerald-800 dark:text-emerald-200 truncate"
+                title={liveBadgeText}
               >
-                {ACCENT_ORDER.map((id) => (
-                  <option key={id} value={id}>
-                    {isAr ? ACCENT_PROFILES[id].shortAr : ACCENT_PROFILES[id].shortEn}
-                  </option>
-                ))}
-              </select>
+                <ShieldCheck className="w-3 h-3 shrink-0" />
+                <span className="truncate">{liveBadgeText}</span>
+              </span>
               <button
                 type="button"
-                onClick={() => setUiLang((l) => (l === "ar" ? "en" : "ar"))}
-                className="px-2 py-1 text-[10px] font-semibold rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100"
-              >
-                {isAr ? "EN" : "عربي"}
-              </button>
-              <button
-                type="button"
+                data-testid="trading-ai-teacher-toggle"
                 onClick={() => {
-                  stopSpeech();
-                  setOpen(false);
+                  const next = !teacherMode;
+                  setTeacherMode(next);
+                  if (next) {
+                    void handleSend(
+                      isAr
+                        ? "علّمني خطوة بخطوة كيف أستخدم هذه الشاشة في Trading-YE."
+                        : "Teach me step by step how to use this screen in Trading-YE.",
+                      undefined,
+                      "teacher_ai"
+                    );
+                  }
                 }}
-                aria-label={isAr ? "إغلاق" : "Close"}
-                className="p-1 rounded-md text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 transition-colors ${
+                  teacherMode
+                    ? "bg-amber-500 text-slate-950 border-amber-500"
+                    : "bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-700 hover:bg-amber-100"
+                }`}
               >
-                <X className="w-4 h-4" />
+                <GraduationCap className="w-3 h-3" />
+                <span>{isAr ? "المعلم الذكي" : "Teacher AI"}</span>
               </button>
             </div>
           </div>
@@ -671,7 +881,7 @@ export function TradingAiConciergeWidget() {
               return (
                 <div key={msg.id} className={`flex flex-col ${isUser ? "items-end" : "items-start"}`}>
                   <div
-                    className={`max-w-[90%] rounded-xl px-3.5 py-2.5 ${
+                    className={`max-w-[92%] rounded-xl px-3.5 py-2.5 ${
                       isUser
                         ? "bg-emerald-700 text-white"
                         : "bg-slate-100 dark:bg-slate-800/80 text-slate-900 dark:text-slate-100 border border-slate-200/80 dark:border-slate-700/80"
@@ -679,8 +889,13 @@ export function TradingAiConciergeWidget() {
                   >
                     {!isUser && (
                       <div className="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-slate-200/70 dark:border-slate-700/70 text-[10px] text-slate-500 dark:text-slate-400">
-                        <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                          Trading-YE AI
+                        <span className="font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1">
+                          {msg.subagent === "teacher_ai" && <GraduationCap className="w-3 h-3 text-amber-600" />}
+                          <span>
+                            {isAr
+                              ? msg.subagentLabelAr || "المساعد الذكي"
+                              : msg.subagentLabelEn || "Trading-YE AI"}
+                          </span>
                         </span>
                         <button
                           type="button"
@@ -729,15 +944,69 @@ export function TradingAiConciergeWidget() {
                     <div dir="auto" style={{ unicodeBidi: "plaintext" }}>
                       {renderFormatted(msg.text)}
                     </div>
+
+                    {/* Collapsible Reasoning / Execution Trace */}
+                    {!isUser && msg.executionTrace && (
+                      <div className="mt-2 pt-1.5 border-t border-slate-200/70 dark:border-slate-700/70">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedTraces((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))
+                          }
+                          className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
+                        >
+                          {expandedTraces[msg.id] ? (
+                            <ChevronUp className="w-3 h-3" />
+                          ) : (
+                            <ChevronDown className="w-3 h-3" />
+                          )}
+                          <Cpu className="w-3 h-3" />
+                          <span>{isAr ? "تتبع الاستدلال والتنفيذ" : "Reasoning / Execution Trace"}</span>
+                        </button>
+                        {expandedTraces[msg.id] && (
+                          <div className="mt-1.5 p-2 rounded-lg bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 text-[10px] font-mono space-y-0.5 text-slate-600 dark:text-slate-300">
+                            <div>Intent: {msg.executionTrace.intent}</div>
+                            <div>Subagent: {isAr ? msg.executionTrace.subagentLabelAr : msg.executionTrace.subagentLabelEn}</div>
+                            <div>Target: {msg.executionTrace.targetRouteOrModal}</div>
+                            <div>Safety: {msg.executionTrace.safetyTier}</div>
+                            <div>Identity: {msg.executionTrace.identityScope}</div>
+                            <div>Workspace: {msg.executionTrace.workspaceScope}</div>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
+
+                  {/* Clickable Action Chips */}
+                  {!isUser && !isSending && isLatest && msg.actionChips && msg.actionChips.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1.5 max-w-[94%]">
+                      {msg.actionChips.slice(0, 3).map((ac) => (
+                        <button
+                          key={ac.id}
+                          type="button"
+                          onClick={() => handleActionChip(ac)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold bg-slate-900 dark:bg-emerald-600 text-white hover:bg-emerald-800 transition-colors"
+                        >
+                          <Compass className="w-3 h-3" />
+                          <span>{isAr ? ac.labelAr : ac.labelEn}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Dynamic Follow-Up Chips */}
                   {!isUser && !isSending && isLatest && msg.followUpChips && msg.followUpChips.length > 0 && (
-                    <div className="mt-1.5 flex flex-wrap gap-1.5 max-w-[92%]">
+                    <div className="mt-1.5 flex flex-wrap gap-1.5 max-w-[94%]">
                       {msg.followUpChips.slice(0, 3).map((ch, idx) => (
                         <button
                           key={idx}
                           type="button"
                           onClick={() =>
-                            void handleSend(isAr ? ch.promptAr : ch.promptEn, ch.accentSwitch)
+                            void handleSend(
+                              isAr ? ch.promptAr : ch.promptEn,
+                              ch.accentSwitch,
+                              ch.subagent
+                            )
                           }
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-medium bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 transition-colors"
                         >
@@ -801,29 +1070,24 @@ export function TradingAiConciergeWidget() {
               ref={fileInputRef}
               type="file"
               accept="image/jpeg,image/png,image/webp,application/pdf"
+              multiple
               className="hidden"
               onChange={(e) => {
                 handleAttach(e.target.files);
                 e.target.value = "";
               }}
             />
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleSend();
-              }}
-              className="flex items-end gap-1.5"
-            >
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                title={isAr ? "إرفاق صورة أو PDF (حتى 5 ميجا)" : "Attach image or PDF (max 5MB)"}
-                className="p-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-600 dark:text-slate-300 shrink-0"
+                aria-label={isAr ? "إرفاق ملف" : "Attach file"}
+                className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
               >
                 <Paperclip className="w-4 h-4" />
               </button>
-              <textarea
-                rows={1}
+              <input
+                type="text"
                 dir="auto"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
@@ -833,21 +1097,27 @@ export function TradingAiConciergeWidget() {
                     void handleSend();
                   }
                 }}
-                placeholder={isAr ? "اسأل عن الجملة، المستودعات، الفواتير..." : "Ask about wholesale, stock, invoices..."}
-                className="flex-1 resize-none px-3 py-2 text-xs rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-600/40"
+                placeholder={
+                  isAr
+                    ? "اسأل المساعد الذكي أو المعلم التفاعلي..."
+                    : "Ask Trading-YE AI or Teacher..."
+                }
+                className="flex-1 min-w-0 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
               <button
-                type="submit"
+                type="button"
                 disabled={isSending || (!input.trim() && attachments.length === 0)}
-                className="p-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white shrink-0"
+                onClick={() => void handleSend()}
+                aria-label={isAr ? "إرسال" : "Send"}
+                className="p-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white"
               >
                 <Send className="w-4 h-4" />
               </button>
-            </form>
-            <p className="text-[10px] text-slate-400 dark:text-slate-500 text-center leading-tight">
+            </div>
+            <p className="text-[9.5px] text-center text-slate-400">
               {isAr
-                ? "إرشاد تشغيلي فقط — لا يُعد استشارة مالية أو ضريبية أو قانونية معتمدة."
-                : "Operational guidance only — not licensed financial, tax, or legal advice."}
+                ? "إرشاد تشغيلي وتعليمي · الترحيل المالي محمي ببوابة تأكيد القيود"
+                : "Operational & Teacher guidance · Financial commits require confirmation gate"}
             </p>
           </div>
         </div>
