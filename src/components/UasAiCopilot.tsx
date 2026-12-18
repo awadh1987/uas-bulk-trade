@@ -33,6 +33,7 @@ import {
   MicOff,
   MoreVertical,
   Package,
+  Palette,
   Paperclip,
   Phone,
   Pin,
@@ -63,6 +64,7 @@ import {
   type CopilotMemoryEntry,
   type MemoryMutationEvent,
 } from "@/lib/ai/copilotMemoryTypes";
+import { ThemeGlassCustomizer, useUiAppearance } from "@/components/ThemeGlassCustomizer";
 import {
   generateExecutiveBriefing,
   loadCachedExecutiveBriefing,
@@ -337,7 +339,7 @@ const copilotNoopSubscribe = () => () => { };
 
 function subscribeDocumentRtl(onStoreChange: () => void): () => void {
   if (typeof document === "undefined" || typeof MutationObserver === "undefined") {
-    return () => {};
+    return () => { };
   }
   const observer = new MutationObserver(onStoreChange);
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ["dir", "lang"] });
@@ -556,6 +558,8 @@ export function UasAiCopilot({
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   const [isExpandedWidth, setIsExpandedWidth] = useState(false);
+  const [showThemePanel, setShowThemePanel] = useState(false);
+  const { prefs: uiAppearance, setPrefs: setUiAppearance } = useUiAppearance();
   const storedDialect = useSyncExternalStore(
     copilotNoopSubscribe,
     getClientCopilotDialectSnapshot,
@@ -574,8 +578,8 @@ export function UasAiCopilot({
     try {
       return normalizeAccentId(
         window.localStorage.getItem(ACCENT_STORAGE_KEY) ||
-          window.localStorage.getItem("uas_copilot_dialect") ||
-          "ye-sanaani"
+        window.localStorage.getItem("uas_copilot_dialect") ||
+        "ye-sanaani"
       );
     } catch {
       return "ye-sanaani";
@@ -2892,63 +2896,35 @@ export function UasAiCopilot({
       ? contextEnvelope.badgeAr
       : contextEnvelope.badgeEn
     : isAr
-    ? `${currentUser?.role || "زائر"} · ${workspaceDisplayName} · ${screenInfo.ar}`
-    : `${currentUser?.role || "Visitor"} · ${workspaceDisplayName} · ${screenInfo.en}`;
+      ? `${currentUser?.role || "زائر"} · ${workspaceDisplayName} · ${screenInfo.ar}`
+      : `${currentUser?.role || "Visitor"} · ${workspaceDisplayName} · ${screenInfo.en}`;
 
   return (
     <div data-uas-primary-copilot="1">
-      {/* Floating Copilot Trigger Pill or Minimized Handle */}
-      {effectiveIsMinimized ? (
+      {/* Single Clean Glassmorphic Floating Copilot Launcher (controlled via Profile / Settings toggle) */}
+      {uiAppearance.showFloatingAiLauncher && !open && (
         <div
           className={
             isAr
-              ? "fixed bottom-24 md:bottom-24 left-3 sm:left-6 z-40 flex items-center gap-1.5"
-              : "fixed bottom-24 md:bottom-24 right-3 sm:right-6 z-40 flex items-center gap-1.5"
-          }
-        >
-          <button
-            type="button"
-            data-testid="uas-ai-copilot-minimized-btn"
-            onClick={() => {
-              handleToggleMinimize(false);
-              setOpen(true);
-            }}
-            className="p-3 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-xl shadow-emerald-900/30 border border-emerald-400/30 hover:scale-105 transition-all flex items-center gap-2"
-            title={
-              isAr
-                ? "إظهار المساعد المحاسبي الذكي (UAS AI Copilot)"
-                : "Restore UAS AI ERP Copilot"
-            }
-          >
-            <div className="relative flex items-center justify-center">
-              <Bot className="w-5 h-5" />
-              <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-400" />
-            </div>
-            <span className="text-xs font-black hidden sm:inline">
-              {isAr ? "المساعد الذكي" : "AI Copilot"}
-            </span>
-          </button>
-        </div>
-      ) : (
-        <div
-          className={
-            isAr
-              ? "fixed bottom-24 md:bottom-24 left-3 sm:left-6 z-40 flex items-center gap-1.5"
-              : "fixed bottom-24 md:bottom-24 right-3 sm:right-6 z-40 flex items-center gap-1.5"
+              ? "fixed bottom-24 md:bottom-24 left-3 sm:left-6 z-40"
+              : "fixed bottom-24 md:bottom-24 right-3 sm:right-6 z-40"
           }
         >
           <button
             type="button"
             data-testid="uas-ai-copilot-fab"
-            onClick={() => setOpen((v) => !v)}
-            className="group flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-xl shadow-emerald-900/30 border border-emerald-400/30 transition-all"
+            onClick={() => {
+              if (effectiveIsMinimized) handleToggleMinimize(false);
+              setOpen((v) => !v);
+            }}
+            className="group glass-ai-launcher flex items-center gap-2.5 px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-2xl text-white hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer"
             title={
               isAr
                 ? "المساعد المحاسبي الذكي ودليل المستخدم (صوت + نص)"
                 : "UAS AI ERP Copilot & User Manual (Voice + Text)"
             }
           >
-            <div className="relative flex items-center justify-center">
+            <div className="relative flex h-9 w-9 items-center justify-center rounded-xl glass-ai-tile text-white shadow-md ring-1 ring-white/25 shrink-0">
               <Bot className="w-5 h-5" />
               {effectiveBriefingAlertsCount > 0 ? (
                 <span
@@ -2965,32 +2941,14 @@ export function UasAiCopilot({
               )}
             </div>
             <div className="text-start hidden sm:block">
-              <div className="text-xs font-black leading-tight flex items-center gap-1">
+              <div className="text-xs font-black leading-tight flex items-center gap-1 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]">
                 <span>{isAr ? "المساعد الذكي & دليل المستخدم" : "AI Copilot & User Guide"}</span>
                 <Sparkles className="w-3 h-3 text-amber-300" />
               </div>
-              <div className="text-[10px] text-emerald-100 opacity-90">
+              <div className="text-[10px] text-white/85 drop-shadow-[0_1px_1px_rgba(0,0,0,0.35)]">
                 {isAr ? "أوامر صوتية • قيود • دعم دون إنترنت" : "Voice + Text • Offline Ready"}
               </div>
             </div>
-          </button>
-
-          {/* Minimize / Hide Button on Floating Pill */}
-          <button
-            type="button"
-            data-testid="uas-ai-copilot-hide-pill-btn"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleToggleMinimize(true);
-            }}
-            className="p-2 sm:p-2.5 rounded-2xl bg-slate-900/85 hover:bg-red-950/80 text-slate-300 hover:text-red-300 border border-slate-700/60 hover:border-red-500/40 shadow-xl transition-all text-xs flex items-center gap-1.5"
-            title={isAr ? "إخفاء المساعد (تصغير إلى الزاوية) ✕" : "Hide Copilot ✕"}
-            aria-label={isAr ? "إخفاء المساعد" : "Hide Copilot"}
-          >
-            <X className="w-4 h-4 text-red-400 shrink-0" />
-            <span className="text-[11px] font-black text-slate-200">
-              {isAr ? "إخفاء" : "Hide"}
-            </span>
           </button>
         </div>
       )}
@@ -3002,7 +2960,7 @@ export function UasAiCopilot({
           data-testid="uas-ai-copilot-drawer"
           className={`inset-x-2 sm:inset-x-auto ${isAr ? "sm:left-5" : "sm:right-5"
             } fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:bottom-6 z-50 w-auto ${isExpandedWidth ? "sm:w-[640px]" : "sm:w-[470px]"
-            } max-h-[82dvh] min-w-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl flex flex-col overflow-hidden overflow-x-hidden text-slate-900 dark:text-slate-100 transition-all`}
+            } max-h-[82dvh] min-w-0 glass-drawer bg-white/90 dark:bg-emerald-950/85 backdrop-blur-xl backdrop-saturate-150 border border-emerald-500/30 dark:border-emerald-400/25 ring-1 ring-inset ring-white/20 dark:ring-white/10 rounded-3xl shadow-2xl flex flex-col overflow-hidden overflow-x-hidden text-slate-900 dark:text-slate-100 transition-all`}
         >
           {/* Compact Mobile-Responsive Header with Consolidated Actions Dropdown */}
           <div className="px-3.5 py-3 bg-gradient-to-r from-slate-900 via-emerald-950 to-slate-900 text-white flex items-center justify-between gap-2 min-w-0">
@@ -3067,15 +3025,27 @@ export function UasAiCopilot({
                     );
                   }
                 }}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-xl border text-[10px] font-black transition min-h-[32px] ${
-                  teacherMode
-                    ? "bg-amber-400 text-slate-950 border-amber-300"
-                    : "bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border-amber-400/40"
-                }`}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-xl border text-[10px] font-black transition min-h-[32px] ${teacherMode
+                  ? "bg-amber-400 text-slate-950 border-amber-300"
+                  : "bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border-amber-400/40"
+                  }`}
                 title={isAr ? "تفعيل وضع المعلم الذكي خطوة بخطوة" : "Toggle Teacher AI Guided Co-Pilot"}
               >
                 <GraduationCap className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">{isAr ? "المعلم الذكي" : "Teacher AI"}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="uas-ai-theme-customizer-btn"
+                onClick={() => setShowThemePanel((v) => !v)}
+                className={`p-1.5 rounded-xl border transition min-h-[32px] ${showThemePanel
+                  ? "bg-white/20 border-white/40 text-white"
+                  : "bg-white/10 hover:bg-white/20 border-white/20 text-white/85"
+                  }`}
+                title={isAr ? "ألوان الواجهة والزجاج الشفاف" : "Palette & Glass Theme"}
+                aria-label={isAr ? "تخصيص الألوان والزجاج" : "Customize palette & glass"}
+              >
+                <Palette className="w-3.5 h-3.5" />
               </button>
               <select
                 data-testid="uas-ai-accent-select"
@@ -3258,12 +3228,13 @@ export function UasAiCopilot({
                       onClick={() => {
                         setHeaderActionsOpen(false);
                         setOpen(false);
+                        setUiAppearance({ showFloatingAiLauncher: false });
                         handleToggleMinimize(true);
                       }}
                       className="w-full min-h-[40px] px-3 py-2 rounded-xl hover:bg-white/10 flex items-center gap-2 font-bold transition text-start"
                     >
                       <ChevronDown className="w-4 h-4 text-slate-300" />
-                      <span>{isAr ? "تصغير لأيقونة عائمة" : "Minimize Pill"}</span>
+                      <span>{isAr ? "إخفاء الأيقونة العائمة" : "Hide Floating Launcher"}</span>
                     </button>
 
                     <div className="border-t border-slate-800 my-1" />
@@ -3295,6 +3266,12 @@ export function UasAiCopilot({
               </button>
             </div>
           </div>
+
+          {showThemePanel && (
+            <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95">
+              <ThemeGlassCustomizer lang={isAr ? "ar" : "en"} compact showLauncherToggle />
+            </div>
+          )}
 
           {/* Accessible Compact View Dropdown Switcher */}
           <div className="px-3.5 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-between gap-2">
@@ -4341,76 +4318,76 @@ export function UasAiCopilot({
                               ? msg.actionChips
                               : contextActionChips
                             ).length > 0 && (
-                              <div className="flex flex-wrap gap-1.5">
-                                {((msg.actionChips && msg.actionChips.length > 0)
-                                  ? msg.actionChips
-                                  : contextActionChips
-                                )
-                                  .slice(0, 3)
-                                  .map((ac) => (
-                                    <button
-                                      key={ac.id}
-                                      type="button"
-                                      onClick={() => {
-                                        if (ac.kind === "open_screen" && ac.targetTab) {
-                                          onNavigateTab(ac.targetTab);
-                                          onToast(
-                                            isAr
-                                              ? `تم فتح شاشة: ${ac.labelAr}`
-                                              : `Opened screen: ${ac.labelEn}`
+                                <div className="flex flex-wrap gap-1.5">
+                                  {((msg.actionChips && msg.actionChips.length > 0)
+                                    ? msg.actionChips
+                                    : contextActionChips
+                                  )
+                                    .slice(0, 3)
+                                    .map((ac) => (
+                                      <button
+                                        key={ac.id}
+                                        type="button"
+                                        onClick={() => {
+                                          if (ac.kind === "open_screen" && ac.targetTab) {
+                                            onNavigateTab(ac.targetTab);
+                                            onToast(
+                                              isAr
+                                                ? `تم فتح شاشة: ${ac.labelAr}`
+                                                : `Opened screen: ${ac.labelEn}`
+                                            );
+                                            return;
+                                          }
+                                          const promptText = isAr
+                                            ? ac.promptAr || ac.labelAr
+                                            : ac.promptEn || ac.labelEn;
+                                          void handleSendPrompt(
+                                            promptText,
+                                            undefined,
+                                            undefined,
+                                            ac.kind === "next_step" ? "teacher_ai" : undefined
                                           );
-                                          return;
-                                        }
-                                        const promptText = isAr
-                                          ? ac.promptAr || ac.labelAr
-                                          : ac.promptEn || ac.labelEn;
-                                        void handleSendPrompt(
-                                          promptText,
-                                          undefined,
-                                          undefined,
-                                          ac.kind === "next_step" ? "teacher_ai" : undefined
-                                        );
-                                      }}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black bg-slate-900 dark:bg-emerald-600 text-white hover:bg-emerald-700 transition"
-                                    >
-                                      <Compass className="w-3 h-3" />
-                                      <span>{isAr ? ac.labelAr : ac.labelEn}</span>
-                                    </button>
-                                  ))}
-                              </div>
-                            )}
+                                        }}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black bg-slate-900 dark:bg-emerald-600 text-white hover:bg-emerald-700 transition"
+                                      >
+                                        <Compass className="w-3 h-3" />
+                                        <span>{isAr ? ac.labelAr : ac.labelEn}</span>
+                                      </button>
+                                    ))}
+                                </div>
+                              )}
 
                             {((msg.followUpChips && msg.followUpChips.length > 0)
                               ? msg.followUpChips
                               : contextFollowUpChips
                             ).length > 0 && (
-                              <div className="flex flex-wrap gap-1.5">
-                                {((msg.followUpChips && msg.followUpChips.length > 0)
-                                  ? msg.followUpChips
-                                  : contextFollowUpChips
-                                )
-                                  .slice(0, 3)
-                                  .map((chip, chipIdx) => (
-                                    <button
-                                      key={chipIdx}
-                                      type="button"
-                                      onClick={() => {
-                                        if (chip.accentSwitch) handleSelectAccent(chip.accentSwitch);
-                                        void handleSendPrompt(
-                                          isAr ? chip.promptAr : chip.promptEn,
-                                          undefined,
-                                          undefined,
-                                          chip.subagent
-                                        );
-                                      }}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 transition"
-                                    >
-                                      <Sparkles className="w-2.5 h-2.5 opacity-80" />
-                                      <span>{isAr ? chip.labelAr : chip.labelEn}</span>
-                                    </button>
-                                  ))}
-                              </div>
-                            )}
+                                <div className="flex flex-wrap gap-1.5">
+                                  {((msg.followUpChips && msg.followUpChips.length > 0)
+                                    ? msg.followUpChips
+                                    : contextFollowUpChips
+                                  )
+                                    .slice(0, 3)
+                                    .map((chip, chipIdx) => (
+                                      <button
+                                        key={chipIdx}
+                                        type="button"
+                                        onClick={() => {
+                                          if (chip.accentSwitch) handleSelectAccent(chip.accentSwitch);
+                                          void handleSendPrompt(
+                                            isAr ? chip.promptAr : chip.promptEn,
+                                            undefined,
+                                            undefined,
+                                            chip.subagent
+                                          );
+                                        }}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 transition"
+                                      >
+                                        <Sparkles className="w-2.5 h-2.5 opacity-80" />
+                                        <span>{isAr ? chip.labelAr : chip.labelEn}</span>
+                                      </button>
+                                    ))}
+                                </div>
+                              )}
                           </div>
                         )}
                     </div>

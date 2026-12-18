@@ -448,7 +448,7 @@ export function LandingPage({
         </div>
       )}
       {/* Top Corporate Navigation Bar */}
-      <header className="card-surface sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-8 py-3.5 shadow-sm backdrop-blur-md bg-white/90 dark:bg-slate-900/90">
+      <header className="card-surface glass-nav sticky top-0 z-30 border-b border-emerald-500/20 dark:border-emerald-400/20 px-4 sm:px-8 py-3.5 shadow-sm backdrop-blur-xl backdrop-saturate-150 bg-white/75 dark:bg-emerald-950/45 ring-1 ring-inset ring-white/25 dark:ring-white/10">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-2.5">
           <div className="flex items-start sm:items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
             <div className="shrink-0"><DualLogoBadge
@@ -908,7 +908,7 @@ export function LandingPage({
                             key={c.id}
                             href={c.loginUrl || buildPortalHref()}
                             data-testid={`tenant-client-card-${c.id}`}
-                            className="p-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-emerald-500 transition flex items-center justify-between gap-2.5 group uas-light-card"
+                            className="p-3 rounded-2xl border border-emerald-500/25 dark:border-emerald-400/20 bg-white/75 dark:bg-emerald-950/45 backdrop-blur-lg hover:border-emerald-400/60 transition flex items-center justify-between gap-2.5 group uas-light-card shadow-sm"
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
                               <span

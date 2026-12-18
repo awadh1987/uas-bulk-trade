@@ -26,6 +26,7 @@ import {
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { SvgAvatar } from "@/components/SvgAvatar";
 import { PhoneContactInput } from "@/components/PhoneContactInput";
+import { ThemeGlassCustomizer } from "@/components/ThemeGlassCustomizer";
 import { isAndroidLocalIsolatedMode } from "@/lib/apiClient";
 import {
   canApprove,
@@ -845,6 +846,9 @@ function UserProfileDrawerContent({
                 </select>
               </div>
             </div>
+
+            {/* Optional Glass Theme, Multi-Color Palettes & Floating AI Launcher Toggle */}
+            <ThemeGlassCustomizer lang={lang} showLauncherToggle />
 
             <div className="flex justify-end pt-2">
               <button

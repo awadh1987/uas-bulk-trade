@@ -15,6 +15,7 @@ import {
   Headphones,
   Loader2,
   MessageSquare,
+  Palette,
   Paperclip,
   Send,
   ShieldCheck,
@@ -32,6 +33,7 @@ import type {
   UnifiedExecutionTrace,
   UnifiedFollowUpChip,
 } from "@/lib/ai/unifiedTypes";
+import { ThemeGlassCustomizer, useUiAppearance } from "@/components/ThemeGlassCustomizer";
 
 type SpeechLang = "ar" | "en";
 
@@ -348,6 +350,8 @@ export function TradingAiConciergeWidget() {
   const router = useRouter();
   const [primaryCopilotActive, setPrimaryCopilotActive] = useState(false);
   const [open, setOpen] = useState(false);
+  const [showThemePanel, setShowThemePanel] = useState(false);
+  const { prefs: uiAppearance } = useUiAppearance();
   const [teacherMode, setTeacherMode] = useState(false);
   const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>({});
   const [contextEnvelope, setContextEnvelope] = useState<UnifiedContextEnvelope | null>(null);
@@ -777,10 +781,14 @@ export function TradingAiConciergeWidget() {
     ? "زائر · Trading-YE · الرئيسية"
     : "Visitor · Trading-YE · Home";
 
+  if (!open && !uiAppearance.showFloatingAiLauncher) {
+    return null;
+  }
+
   return (
     <div
       data-testid="trading-unified-ai-widget"
-      className="print:hidden fixed bottom-5 start-5 z-[60]"
+      className="print:hidden fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] start-4 sm:start-5 z-[60]"
       dir={isAr ? "rtl" : "ltr"}
     >
       {!open ? (
@@ -789,42 +797,56 @@ export function TradingAiConciergeWidget() {
           data-testid="trading-unified-ai-launcher"
           onClick={() => setOpen(true)}
           aria-label={isAr ? "فتح المساعد الذكي والمعلم لـ Trading-YE" : "Open Trading-YE Unified AI & Teacher"}
-          className="group flex items-center gap-2.5 rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-emerald-500/40 shadow-xl hover:border-emerald-400/80 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer text-slate-900 dark:text-slate-100"
+          className="group glass-ai-launcher flex items-center gap-2.5 rounded-2xl px-3 py-2.5 sm:px-4 sm:py-3 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer text-white"
         >
-          <span className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-md shrink-0">
+          <span className="relative flex h-9 w-9 items-center justify-center rounded-xl glass-ai-tile text-white shadow-md ring-1 ring-white/25 shrink-0">
             <Sparkles className="w-4 h-4" />
             <span className="absolute -top-1 -end-1 flex h-3 w-3">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500 border border-white dark:border-slate-950" />
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white/75 opacity-75" />
+              <span className="relative inline-flex rounded-full h-3 w-3 bg-white border border-slate-900/50" />
             </span>
           </span>
           <div className="hidden sm:flex flex-col items-start text-start leading-tight">
-            <span className="text-xs font-extrabold tracking-tight">
+            <span className="text-xs font-extrabold tracking-tight text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]">
               {isAr ? "المساعد الذكي والصوتي" : "AI & Voice Concierge"}
             </span>
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            <span className="text-[11px] text-white/85 drop-shadow-[0_1px_1px_rgba(0,0,0,0.35)]">
               {isAr ? "المعلم الذكي · دعم 24/7" : "Teacher AI · 24/7 Care"}
             </span>
           </div>
-          <Headphones className="w-4 h-4 text-emerald-600 dark:text-emerald-400 hidden sm:block opacity-80 group-hover:opacity-100 transition-opacity" />
+          <Headphones className="w-4 h-4 text-white/80 hidden sm:block group-hover:text-white group-hover:opacity-100 transition-all" />
         </button>
       ) : (
         <div
           data-testid="trading-unified-ai-drawer"
-          className="w-[min(92vw,410px)] h-[min(80vh,610px)] rounded-2xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden text-slate-900 dark:text-slate-100"
+          className="w-[min(92vw,410px)] h-[min(80vh,610px)] rounded-2xl glass-drawer flex flex-col overflow-hidden text-slate-900 dark:text-slate-100"
         >
           {/* Header */}
-          <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 space-y-2 shrink-0">
+          <div className="px-3.5 py-2.5 border-b border-slate-200/70 dark:border-slate-700/70 bg-white/60 dark:bg-slate-900/60 backdrop-blur-md space-y-2 shrink-0">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <MessageSquare className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <MessageSquare className="w-4 h-4 accent-text shrink-0" />
                   <h2 className="text-xs font-bold truncate">
                     {isAr ? "المساعد الذكي · Trading-YE" : "Trading-YE Unified AI"}
                   </h2>
                 </div>
               </div>
               <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  data-testid="trading-ai-theme-btn"
+                  onClick={() => setShowThemePanel((v) => !v)}
+                  aria-label={isAr ? "ألوان الواجهة والزجاج" : "Theme & glass settings"}
+                  title={isAr ? "ألوان الواجهة والزجاج الشفاف" : "Palette & Glass Theme"}
+                  className={`p-1 rounded-md border transition-colors ${
+                    showThemePanel
+                      ? "accent-bg border-transparent"
+                      : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100"
+                  }`}
+                >
+                  <Palette className="w-3.5 h-3.5" />
+                </button>
                 <select
                   value={selectedAccent}
                   onChange={(e) => setSelectedAccent(e.target.value as ArabicAccentId)}
@@ -894,6 +916,11 @@ export function TradingAiConciergeWidget() {
                 <span>{isAr ? "المعلم الذكي" : "Teacher AI"}</span>
               </button>
             </div>
+            {showThemePanel && (
+              <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
+                <ThemeGlassCustomizer lang={isAr ? "ar" : "en"} compact showLauncherToggle={false} />
+              </div>
+            )}
           </div>
 
           {/* Messages */}

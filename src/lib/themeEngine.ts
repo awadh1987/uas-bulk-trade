@@ -5,6 +5,158 @@ export type ResolvedThemeMode = "light" | "dark";
 export const THEME_STORAGE_KEY = "uas_theme_preset_v1";
 export const PORTAL_THEME_STORAGE_KEY = "uas_portal_theme_preset_v1";
 export const TENANT_BRAND_CACHE_KEY = "uas_tenant_brand_color_v1";
+export const UI_APPEARANCE_STORAGE_KEY = "uas_ui_appearance_v1";
+export const UI_APPEARANCE_EVENT = "uas:ui-appearance-change";
+
+export type GlassIntensity = "subtle" | "frosted" | "solid";
+export type AccentPaletteId = "emerald" | "ocean" | "royal" | "amber" | "rose" | "slate";
+
+export interface UiAppearancePrefs {
+  glassEnabled: boolean;
+  glassIntensity: GlassIntensity;
+  accentPalette: AccentPaletteId;
+  showFloatingAiLauncher: boolean;
+}
+
+export interface AccentPaletteMeta {
+  id: AccentPaletteId;
+  labelAr: string;
+  labelEn: string;
+  swatch: string;
+  swatchAlt: string;
+}
+
+export const ACCENT_PALETTES: AccentPaletteMeta[] = [
+  { id: "emerald", labelAr: "زمردي", labelEn: "Emerald", swatch: "#10b981", swatchAlt: "#14b8a6" },
+  { id: "ocean", labelAr: "محيطي", labelEn: "Ocean", swatch: "#0ea5e9", swatchAlt: "#06b6d4" },
+  { id: "royal", labelAr: "ملكي", labelEn: "Royal", swatch: "#6366f1", swatchAlt: "#8b5cf6" },
+  { id: "amber", labelAr: "كهرماني", labelEn: "Amber", swatch: "#f59e0b", swatchAlt: "#ea580c" },
+  { id: "rose", labelAr: "وردي", labelEn: "Rose", swatch: "#f43f5e", swatchAlt: "#ec4899" },
+  { id: "slate", labelAr: "صخري", labelEn: "Slate", swatch: "#64748b", swatchAlt: "#475569" },
+];
+
+export const DEFAULT_UI_APPEARANCE: UiAppearancePrefs = {
+  glassEnabled: true,
+  glassIntensity: "frosted",
+  accentPalette: "emerald",
+  showFloatingAiLauncher: true,
+};
+
+export function normalizeGlassIntensity(raw?: unknown): GlassIntensity {
+  const s = String(raw || "").trim().toLowerCase();
+  if (s === "subtle" || s === "frosted" || s === "solid") return s;
+  return "frosted";
+}
+
+export function normalizeAccentPalette(raw?: unknown): AccentPaletteId {
+  const s = String(raw || "").trim().toLowerCase();
+  if (
+    s === "emerald" ||
+    s === "ocean" ||
+    s === "royal" ||
+    s === "amber" ||
+    s === "rose" ||
+    s === "slate"
+  ) {
+    return s;
+  }
+  return "emerald";
+}
+
+export function normalizeUiAppearance(raw?: Partial<UiAppearancePrefs> | null): UiAppearancePrefs {
+  const glassEnabled =
+    typeof raw?.glassEnabled === "boolean" ? raw.glassEnabled : DEFAULT_UI_APPEARANCE.glassEnabled;
+  const glassIntensity = normalizeGlassIntensity(raw?.glassIntensity);
+  const accentPalette = normalizeAccentPalette(raw?.accentPalette);
+  const showFloatingAiLauncher =
+    typeof raw?.showFloatingAiLauncher === "boolean"
+      ? raw.showFloatingAiLauncher
+      : DEFAULT_UI_APPEARANCE.showFloatingAiLauncher;
+  return {
+    glassEnabled,
+    glassIntensity: glassEnabled ? glassIntensity : "solid",
+    accentPalette,
+    showFloatingAiLauncher,
+  };
+}
+
+let cachedAppearanceRaw: string | null = null;
+let cachedAppearanceObj: UiAppearancePrefs = DEFAULT_UI_APPEARANCE;
+
+export function readStoredUiAppearance(): UiAppearancePrefs {
+  if (typeof window === "undefined") return DEFAULT_UI_APPEARANCE;
+  try {
+    const raw = window.localStorage.getItem(UI_APPEARANCE_STORAGE_KEY);
+    if (raw === cachedAppearanceRaw) return cachedAppearanceObj;
+    cachedAppearanceRaw = raw;
+    if (!raw) {
+      cachedAppearanceObj = DEFAULT_UI_APPEARANCE;
+      return cachedAppearanceObj;
+    }
+    const parsed = JSON.parse(raw) as Partial<UiAppearancePrefs>;
+    cachedAppearanceObj = normalizeUiAppearance(parsed);
+    return cachedAppearanceObj;
+  } catch {
+    return DEFAULT_UI_APPEARANCE;
+  }
+}
+
+export function applyUiAppearanceToDocument(prefs: UiAppearancePrefs): void {
+  if (typeof document === "undefined") return;
+  const normalized = normalizeUiAppearance(prefs);
+  const root = document.documentElement;
+  root.setAttribute("data-glass-enabled", normalized.glassEnabled ? "true" : "false");
+  root.setAttribute("data-glass-intensity", normalized.glassEnabled ? normalized.glassIntensity : "solid");
+  root.setAttribute("data-accent-palette", normalized.accentPalette);
+  root.setAttribute("data-ai-launcher-visible", normalized.showFloatingAiLauncher ? "true" : "false");
+}
+
+export function updateUiAppearance(partial: Partial<UiAppearancePrefs>): UiAppearancePrefs {
+  const current = readStoredUiAppearance();
+  const mergedInput: Partial<UiAppearancePrefs> = { ...current, ...partial };
+  if (partial.glassIntensity === "solid" && partial.glassEnabled === undefined) {
+    mergedInput.glassEnabled = false;
+  } else if (
+    (partial.glassIntensity === "subtle" || partial.glassIntensity === "frosted") &&
+    partial.glassEnabled === undefined
+  ) {
+    mergedInput.glassEnabled = true;
+  } else if (partial.glassEnabled === true && current.glassIntensity === "solid" && !partial.glassIntensity) {
+    mergedInput.glassIntensity = "frosted";
+  }
+  const next = normalizeUiAppearance(mergedInput);
+  if (typeof window !== "undefined") {
+    try {
+      const serialized = JSON.stringify(next);
+      window.localStorage.setItem(UI_APPEARANCE_STORAGE_KEY, serialized);
+      cachedAppearanceRaw = serialized;
+      cachedAppearanceObj = next;
+      window.localStorage.setItem("uas_copilot_minimized", next.showFloatingAiLauncher ? "false" : "true");
+    } catch {
+      // ignore storage restriction
+    }
+    applyUiAppearanceToDocument(next);
+    window.dispatchEvent(new CustomEvent(UI_APPEARANCE_EVENT, { detail: next }));
+  }
+  return next;
+}
+
+export function subscribeUiAppearance(listener: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const onCustom = () => listener();
+  const onStorage = (e: StorageEvent) => {
+    if (!e.key || e.key === UI_APPEARANCE_STORAGE_KEY) {
+      applyUiAppearanceToDocument(readStoredUiAppearance());
+      listener();
+    }
+  };
+  window.addEventListener(UI_APPEARANCE_EVENT, onCustom);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(UI_APPEARANCE_EVENT, onCustom);
+    window.removeEventListener("storage", onStorage);
+  };
+}
 
 export interface ThemePresetMeta {
   id: ThemeName;
@@ -237,5 +389,5 @@ export function applyThemeToDocument(
  * across qat.world, <slug>.qat.world, and /portal.
  */
 export function buildThemeBootInlineScript(): string {
-  return `(function(){try{var p=window.location.pathname||'';var k=(p.indexOf('/portal')===0||p.indexOf('/client/portal')===0)?'${PORTAL_THEME_STORAGE_KEY}':'${THEME_STORAGE_KEY}';var s=window.localStorage.getItem(k)||window.localStorage.getItem('${THEME_STORAGE_KEY}')||'emerald';var d=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;var m=(s==='dark'||(s==='system'&&d))?'dark':'light';var c=m==='dark'?'theme-dark':(s==='sand'?'theme-sand':(s==='royal'?'theme-royal':(s==='light'?'theme-light':'theme-emerald')));var r=document.documentElement;r.classList.remove('theme-dark','theme-light','theme-royal','theme-emerald','theme-sand');r.classList.add(c);r.setAttribute('data-theme-preset',s);r.setAttribute('data-theme-mode',m);}catch(e){}})();`;
+  return `(function(){try{var p=window.location.pathname||'';var k=(p.indexOf('/portal')===0||p.indexOf('/client/portal')===0)?'${PORTAL_THEME_STORAGE_KEY}':'${THEME_STORAGE_KEY}';var s=window.localStorage.getItem(k)||window.localStorage.getItem('${THEME_STORAGE_KEY}')||'emerald';var d=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;var m=(s==='dark'||(s==='system'&&d))?'dark':'light';var c=m==='dark'?'theme-dark':(s==='sand'?'theme-sand':(s==='royal'?'theme-royal':(s==='light'?'theme-light':'theme-emerald')));var r=document.documentElement;r.classList.remove('theme-dark','theme-light','theme-royal','theme-emerald','theme-sand');r.classList.add(c);r.setAttribute('data-theme-preset',s);r.setAttribute('data-theme-mode',m);var raw=window.localStorage.getItem('${UI_APPEARANCE_STORAGE_KEY}');var a=raw?JSON.parse(raw):null;var ge=a&&typeof a.glassEnabled==='boolean'?a.glassEnabled:true;var gi=ge?(a&&/^(subtle|frosted|solid)$/.test(String(a.glassIntensity||''))?a.glassIntensity:'frosted'):'solid';var ap=a&&/^(emerald|ocean|royal|amber|rose|slate)$/.test(String(a.accentPalette||''))?a.accentPalette:'emerald';var sv=a&&typeof a.showFloatingAiLauncher==='boolean'?a.showFloatingAiLauncher:true;r.setAttribute('data-glass-enabled',ge?'true':'false');r.setAttribute('data-glass-intensity',gi);r.setAttribute('data-accent-palette',ap);r.setAttribute('data-ai-launcher-visible',sv?'true':'false');}catch(e){}})();`;
 }

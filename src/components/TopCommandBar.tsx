@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { SvgAvatar } from "@/components/SvgAvatar";
 import { DualLogoBadge } from "@/components/DualLogoBadge";
+import { ThemeGlassCustomizer } from "@/components/ThemeGlassCustomizer";
 import { resolveBrandDisplayName } from "@/lib/branding";
 import { getBreadcrumb, resolveGroupForTab } from "@/lib/erpNavigation";
 import type { CurrencyCode } from "@/lib/formulas";
@@ -203,7 +204,7 @@ export function TopCommandBar({
   return (
     <header
       data-testid="top-command-bar"
-      className="card-surface sticky top-0 z-20 h-[60px] px-3 sm:px-4 lg:px-5 border-b border-slate-200 dark:border-slate-700/80 flex items-center justify-between gap-2 sm:gap-3 no-print"
+      className="card-surface glass-nav sticky top-0 z-20 h-[60px] px-3 sm:px-4 lg:px-5 border-b border-emerald-500/20 dark:border-emerald-400/20 flex items-center justify-between gap-2 sm:gap-3 no-print"
     >
       {/* Leading: Sidebar Collapse + Mobile Drawer + Dynamic Breadcrumb */}
       <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -415,7 +416,7 @@ export function TopCommandBar({
               data-testid="topbar-utilities-popover"
               role="menu"
               className={`absolute ${isAr ? "left-0" : "right-0"
-                } mt-2 w-80 max-w-[92vw] rounded-2xl card-surface shadow-2xl border border-slate-200 dark:border-slate-700 p-3 z-50 space-y-3`}
+                } mt-2 w-80 max-w-[92vw] rounded-2xl glass-drawer shadow-2xl border border-emerald-500/25 dark:border-emerald-400/25 p-3 z-50 space-y-3`}
             >
               {/* Status & Sync Section */}
               <div className="space-y-1.5">
@@ -583,6 +584,10 @@ export function TopCommandBar({
                     <span>{mobileSimulatorActive ? (isAr ? "سطح المكتب" : "Desktop") : isAr ? "عرض الجوال" : "Mobile View"}</span>
                   </button>
                 </div>
+
+                <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <ThemeGlassCustomizer lang={lang} compact showLauncherToggle />
+                </div>
               </div>
             </div>
           )}
@@ -623,7 +628,7 @@ export function TopCommandBar({
             <div
               role="menu"
               className={`absolute ${isAr ? "left-0" : "right-0"
-                } mt-2 w-64 rounded-2xl card-surface shadow-2xl border border-slate-200 dark:border-slate-700 p-2 z-50 space-y-1`}
+                } mt-2 w-64 rounded-2xl glass-drawer shadow-2xl border border-emerald-500/25 dark:border-emerald-400/25 p-2 z-50 space-y-1`}
             >
               <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800 space-y-1">
                 <div className="text-xs font-black truncate">
