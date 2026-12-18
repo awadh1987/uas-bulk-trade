@@ -361,8 +361,8 @@ export function TenantDevicesPanel({
             <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
             <span className="break-words">
               {isAr
-                ? "لوحة التحكم بأجهزة المنشأة وحوكمة المزامنة (Tenant Devices & Approval Queue)"
-                : "Tenant Devices Control Plane & 2nd+ Device Approval Queue"}
+                ? "لوحة التحكم بأجهزة المنشأة وحوكمة المزامنة (Workspace Devices & Approval Queue)"
+                : "Workspace Devices Control Plane & 2nd+ Device Approval Queue"}
             </span>
           </h3>
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
@@ -439,13 +439,12 @@ export function TenantDevicesPanel({
                       {req.platform}
                     </span>
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                        req.status === "PENDING_APPROVAL"
-                          ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
-                          : req.status === "APPROVED"
-                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                            : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
-                      }`}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-black ${req.status === "PENDING_APPROVAL"
+                        ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                        : req.status === "APPROVED"
+                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                          : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                        }`}
                     >
                       {req.status === "PENDING_APPROVAL"
                         ? isAr
@@ -686,7 +685,7 @@ export function TenantDevicesPanel({
               : "Loading devices..."
             : isAr
               ? "لا توجد أجهزة مسجلة لهذه المنشأة بعد — سيتم تسجيل الأجهزة تلقائياً عند الاتصال أو المزامنة."
-              : "No devices registered for this tenant yet."}
+              : "No devices registered for this workspace yet."}
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3">
@@ -761,7 +760,7 @@ export function TenantDevicesPanel({
                               {dev.tenantMismatch
                                 ? isAr
                                   ? "عدم تطابق المنشأة"
-                                  : "Tenant Mismatch"
+                                  : "Workspace Mismatch"
                                 : isAr
                                   ? "مفتاح ترخيص غير مطابق"
                                   : "License Key Mismatch"}
@@ -837,11 +836,10 @@ export function TenantDevicesPanel({
                             void runGovernanceAction(dev, "SET_SYNC_POLICY", { syncMode: nextMode });
                           }
                         }}
-                        className={`px-2.5 py-1 rounded-lg font-bold text-[11px] border cursor-pointer bg-white dark:bg-slate-900 ${
-                          effectiveSyncPolicy === "AUTO"
-                            ? "border-emerald-400 text-emerald-700 dark:text-emerald-300"
-                            : "border-amber-400 text-amber-700 dark:text-amber-300"
-                        }`}
+                        className={`px-2.5 py-1 rounded-lg font-bold text-[11px] border cursor-pointer bg-white dark:bg-slate-900 ${effectiveSyncPolicy === "AUTO"
+                          ? "border-emerald-400 text-emerald-700 dark:text-emerald-300"
+                          : "border-amber-400 text-amber-700 dark:text-amber-300"
+                          }`}
                       >
                         <option value="AUTO">
                           {isAr ? "🔄 تلقائي (AUTO)" : "🔄 AUTO"}

@@ -73,7 +73,7 @@ export const defaultImageTranscriber: ImageTranscriber = async ({ base64, mime }
   if (!apiKey) return "";
   const { GoogleGenAI } = await import("@google/genai");
   const ai = new GoogleGenAI({ apiKey });
-  const model = (process.env.UAS_GEMINI_FAST_MODEL || "").trim() || "gemini-3.8-flash";
+  const model = (process.env.UAS_GEMINI_FAST_MODEL || "").trim() || "gemini-2.5-flash";
   const response = await ai.models.generateContent({
     model,
     contents: [{ role: "user", parts: [{ inlineData: { mimeType: mime, data: base64 } }, { text: TRANSCRIBE_PROMPT }] }],

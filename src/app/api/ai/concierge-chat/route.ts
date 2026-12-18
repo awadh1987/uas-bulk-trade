@@ -31,6 +31,79 @@ const ACCENT_HINTS: Record<ArabicAccentId, string> = {
     "When replying in Arabic, naturally weave in light, approachable, business-appropriate Ta'izzi Yemeni phrasing (e.g., أهلاً وسهلاً، تمام، من عيوني، خطوة بخطوة) while keeping all details clear.",
 };
 
+interface TradingConfirmationGate {
+  required: boolean;
+  intent: string;
+  titleAr: string;
+  titleEn: string;
+  summaryAr: string;
+  summaryEn: string;
+  targetRoute: string;
+  safetyTier: "confirmation_required";
+  fields: Array<{ labelAr: string; labelEn: string; value: string }>;
+}
+
+const WRITE_GATE_RULES: Array<{
+  intent: string;
+  pattern: RegExp;
+  titleAr: string;
+  titleEn: string;
+  targetRoute: string;
+}> = [
+    {
+      intent: "financial_journal_or_invoice",
+      pattern:
+        /(?:رحّل|ترحيل|أصدر|اصدر|أنشئ|انشئ|احذف|سجّل|سجل|إقفال|اقفال)\s+(?:قيد|فاتور[ةه]|سند|دفع[ةه]|فتر[ةه]|طلب)|(?:post|create|issue|delete|void|approve)\s+(?:a\s+|an\s+)?(?:journal|invoice|voucher|payment|bill|return|order)|lock\s+period/i,
+      titleAr: "بوابة تأكيد القيود والفواتير المالية",
+      titleEn: "Financial Ledger & Invoice Confirmation Gate",
+      targetRoute: "/?tab=invoices",
+    },
+    {
+      intent: "workspace_webhook_mutation",
+      pattern:
+        /(?:أنشئ|انشئ|احذف|دوّر|دور|حدّث|حدث)\s+(?:ويب\s*هوك|مفتاح\s*الويب|webhook)|(?:create|delete|rotate|disable|update)\s+(?:a\s+|the\s+)?webhook/i,
+      titleAr: "بوابة تأكيد إعدادات الويب هوك (HMAC)",
+      titleEn: "Workspace Webhook (HMAC) Confirmation Gate",
+      targetRoute: "/?tab=settings",
+    },
+    {
+      intent: "custom_domain_mutation",
+      pattern:
+        /(?:اربط|فك\s*ربط|احذف|فعّل|فعل)\s+(?:نطاق|دومين)|(?:link|unlink|remove|activate|verify)\s+(?:a\s+|the\s+)?(?:custom\s+)?domain/i,
+      titleAr: "بوابة تأكيد ربط أو فك ربط النطاق المخصص",
+      titleEn: "Custom Domain Link / Unlink Confirmation Gate",
+      targetRoute: "/?tab=settings",
+    },
+  ];
+
+function detectTradingConfirmationGate(
+  message: string,
+  envelope: Awaited<ReturnType<typeof resolveServerContextEnvelope>>
+): TradingConfirmationGate | null {
+  const cleaned = message.trim();
+  if (!cleaned) return null;
+  for (const rule of WRITE_GATE_RULES) {
+    if (rule.pattern.test(cleaned)) {
+      return {
+        required: true,
+        intent: rule.intent,
+        titleAr: rule.titleAr,
+        titleEn: rule.titleEn,
+        summaryAr: `تم رصد أمر تشغيل/تعديل داخل (${envelope.workspaceLabel}): «${cleaned.slice(0, 140)}». لن يتم ترحيل أي قيد مالي أو تعديل نطاق/ويب هوك تلقائياً قبل تأكيدك الصريح.`,
+        summaryEn: `Detected write/operational command in (${envelope.workspaceLabel}): "${cleaned.slice(0, 140)}". No financial entry, invoice, webhook, or domain change will be committed without your explicit confirmation.`,
+        targetRoute: rule.targetRoute,
+        safetyTier: "confirmation_required",
+        fields: [
+          { labelAr: "الأمر المستخرج", labelEn: "Extracted Intent", value: rule.intent },
+          { labelAr: "مساحة العمل", labelEn: "Workspace", value: envelope.workspaceLabel },
+          { labelAr: "الدور", labelEn: "Role", value: envelope.displayRoleEn },
+        ],
+      };
+    }
+  }
+  return null;
+}
+
 const stripMarkdown = (text: string): string =>
   text
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
@@ -78,6 +151,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const activeSubagent = classification.subagent;
     const subMeta = TRADING_SUBAGENTS[activeSubagent];
     const baseChips = buildContextGroundedChips(envelope, accent);
+    const confirmationGate = detectTradingConfirmationGate(message, envelope);
 
     // 1. Privacy / RBAC gate if a visitor/client requests internal ERP mutation or restricted module
     const looksLikeInternalMutation =
@@ -116,6 +190,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         actionChips: baseChips.actionChips,
         executionTrace,
         contextEnvelope: envelope,
+        ...(confirmationGate ? { confirmationGate } : {}),
       });
     }
 
@@ -132,8 +207,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         subagentLabelEn: TRADING_SUBAGENTS[teacherPlan.subagent].labelEn,
         followUpChips: teacherPlan.followUpChips.slice(0, 3),
         actionChips: teacherPlan.actionChips.slice(0, 3),
-        executionTrace: teacherPlan.executionTrace,
+        executionTrace: {
+          ...teacherPlan.executionTrace,
+          ...(confirmationGate ? { intent: confirmationGate.intent, safetyTier: "confirmation_required" } : {}),
+        },
         contextEnvelope: envelope,
+        ...(confirmationGate ? { confirmationGate } : {}),
       });
     }
 
@@ -152,9 +231,11 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           subagent: activeSubagent,
           subagentLabelAr: subMeta.labelAr,
           subagentLabelEn: subMeta.labelEn,
-          intent: `offline_${activeSubagent}`,
+          intent: confirmationGate ? confirmationGate.intent : `offline_${activeSubagent}`,
+          ...(confirmationGate ? { safetyTier: "confirmation_required" } : {}),
         },
         contextEnvelope: envelope,
+        ...(confirmationGate ? { confirmationGate } : {}),
       });
     }
 
@@ -236,7 +317,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const modelChain = [
       process.env.UAS_GEMINI_FAST_MODEL?.trim() || "gemini-2.5-flash",
       "gemini-2.5-flash",
-      "gemini-2.0-flash",
+      "gemini-2.5-pro",
     ].filter((v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx);
 
     for (const model of modelChain) {
@@ -283,23 +364,27 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           const actionChips: UnifiedActionChip[] =
             activeSubagent === "teacher_ai" ? teacherPlan.actionChips : baseChips.actionChips;
           const executionTrace: UnifiedExecutionTrace = {
-            intent: String(parsed.intent || activeSubagent).slice(0, 64),
+            intent: confirmationGate
+              ? confirmationGate.intent
+              : String(parsed.intent || activeSubagent).slice(0, 64),
             subagent: activeSubagent,
             subagentLabelAr: subMeta.labelAr,
             subagentLabelEn: subMeta.labelEn,
-            targetRouteOrModal: envelope.activeRoute,
+            targetRouteOrModal: confirmationGate ? confirmationGate.targetRoute : envelope.activeRoute,
             parameters: {
               model,
               accent,
               screen: envelope.activeScreen,
               currency: envelope.currency,
+              confirmationRequired: Boolean(confirmationGate),
             },
-            safetyTier:
-              activeSubagent === "teacher_ai"
+            safetyTier: confirmationGate
+              ? "draft_with_confirmation_gate"
+              : activeSubagent === "teacher_ai"
                 ? "guided_walkthrough"
                 : envelope.canDraftFinancials
-                ? "draft_with_confirmation_gate"
-                : "read_only",
+                  ? "draft_with_confirmation_gate"
+                  : "read_only",
             identityScope: `${envelope.displayRoleEn} (${envelope.actorType})`,
             workspaceScope: `${envelope.workspaceLabel} · ${envelope.activeScreen}`,
           };
@@ -315,6 +400,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             actionChips: actionChips.slice(0, 3),
             executionTrace,
             contextEnvelope: envelope,
+            ...(confirmationGate ? { confirmationGate } : {}),
           });
         }
       } catch {
@@ -337,8 +423,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         subagent: activeSubagent,
         subagentLabelAr: subMeta.labelAr,
         subagentLabelEn: subMeta.labelEn,
+        ...(confirmationGate ? { intent: confirmationGate.intent, safetyTier: "confirmation_required" } : {}),
       },
       contextEnvelope: envelope,
+      ...(confirmationGate ? { confirmationGate } : {}),
     });
   } catch (err) {
     console.error("POST /api/ai/concierge-chat error:", err);

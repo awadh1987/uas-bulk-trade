@@ -991,7 +991,7 @@ export function LandingPage({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-xl font-black">
-                  {isAr ? "بوابات المنشآت النشطة (تسجيل الدخول)" : "Active UAS Tenant Workspaces"}
+                  {isAr ? "بوابات المنشآت النشطة (تسجيل الدخول)" : "Active UAS Company Workspaces"}
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   {isAr

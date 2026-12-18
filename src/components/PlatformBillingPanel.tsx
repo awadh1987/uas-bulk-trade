@@ -195,7 +195,7 @@ export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: P
     e.preventDefault();
     setBusy(true);
     setMsg(null);
-    const endOverlay = processing.begin({ ar: "جارٍ التسجيل وإصدار الترخيص بدون دفع…", en: "Registering tenant & issuing license…" });
+    const endOverlay = processing.begin({ ar: "جارٍ التسجيل وإصدار الترخيص بدون دفع…", en: "Registering company workspace & issuing license…" });
     const num = (v: string) => (v.trim() ? Number(v) : undefined);
     const res = await safeFetchJson<{ error?: string }>("/api/control-panel/payments/override", {
       method: "POST",
@@ -215,7 +215,7 @@ export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: P
     endOverlay();
     setBusy(false);
     if (res.ok) {
-      setMsg({ kind: "ok", text: isAr ? "تم التسجيل وإصدار الترخيص بدون دفع" : "Tenant registered and license issued without payment" });
+      setMsg({ kind: "ok", text: isAr ? "تم التسجيل وإصدار الترخيص بدون دفع" : "Company workspace registered and license issued without payment" });
       setOvrKey(newKey());
       setOvr({ ...ovr, companyName: "", adminEmail: "", preferredSlug: "", reason: "" });
       await load();
@@ -249,272 +249,272 @@ export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: P
       )}
 
       {show.pricing && (
-      <section aria-labelledby={`${uid}-pricing`} className="card-surface rounded-2xl p-4 space-y-4 border border-slate-200 dark:border-slate-800">
-        <h3 id={`${uid}-pricing`} className="font-black text-sm">{isAr ? "الباقات والأسعار وأسعار الصرف" : "Plans, prices & exchange rates"}</h3>
+        <section aria-labelledby={`${uid}-pricing`} className="card-surface rounded-2xl p-4 space-y-4 border border-slate-200 dark:border-slate-800">
+          <h3 id={`${uid}-pricing`} className="font-black text-sm">{isAr ? "الباقات والأسعار وأسعار الصرف" : "Plans, prices & exchange rates"}</h3>
 
-        <div className="grid grid-cols-3 gap-3 max-w-xl">
-          {CURS.map((c) => (
-            <div key={c}>
-              <label htmlFor={`${uid}-rate-${c}`} className={labelCls}>
-                {isAr ? `${c} لكل 1 USD` : `${c} per 1 USD`}
-              </label>
-              <input
-                id={`${uid}-rate-${c}`}
-                name={`rate-${c}`}
-                dir="ltr"
-                type="number"
-                min="0"
-                step="any"
-                disabled={c === "USD"}
-                className={inputCls}
-                value={config.rates[c]}
-                onChange={(e) => setConfig({ ...config, rates: { ...config.rates, [c]: Number(e.target.value) } })}
-              />
-            </div>
-          ))}
-        </div>
-
-        {config.plans.map((p) => (
-          <fieldset key={p.id} className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-3 border-t border-slate-200 dark:border-slate-800 pt-3">
-            <legend className="text-xs font-black px-1">{p.id}</legend>
-            {CURS.map((c) => (
-              <div key={`m-${c}`}>
-                <label htmlFor={`${uid}-${p.id}-m-${c}`} className={labelCls}>{isAr ? `${c} شهري` : `${c} monthly`}</label>
-                <input
-                  id={`${uid}-${p.id}-m-${c}`}
-                  name={`${p.id}-monthly-price-${c}`}
-                  dir="ltr"
-                  type="number"
-                  min="0"
-                  step="any"
-                  className={inputCls}
-                  value={p.monthlyPrices?.[c] ?? 0}
-                  onChange={(e) => patchPlan(p.id, { monthlyPrices: { ...p.monthlyPrices, [c]: Number(e.target.value) } })}
-                />
-              </div>
-            ))}
-            <div>
-              <label htmlFor={`${uid}-${p.id}-mdays`} className={labelCls}>{isAr ? "صلاحية الشهري (يوم)" : "Monthly validity (days)"}</label>
-              <input id={`${uid}-${p.id}-mdays`} name={`${p.id}-monthly-days`} dir="ltr" type="number" min="1" className={inputCls} value={p.monthlyValidityDays ?? 30} onChange={(e) => patchPlan(p.id, { monthlyValidityDays: Number(e.target.value) })} />
-            </div>
+          <div className="grid grid-cols-3 gap-3 max-w-xl">
             {CURS.map((c) => (
               <div key={c}>
-                <label htmlFor={`${uid}-${p.id}-${c}`} className={labelCls}>{isAr ? `${c} سنوي` : `${c} annual`}</label>
+                <label htmlFor={`${uid}-rate-${c}`} className={labelCls}>
+                  {isAr ? `${c} لكل 1 USD` : `${c} per 1 USD`}
+                </label>
                 <input
-                  id={`${uid}-${p.id}-${c}`}
-                  name={`${p.id}-price-${c}`}
+                  id={`${uid}-rate-${c}`}
+                  name={`rate-${c}`}
                   dir="ltr"
                   type="number"
                   min="0"
                   step="any"
+                  disabled={c === "USD"}
                   className={inputCls}
-                  value={p.prices[c]}
-                  onChange={(e) => patchPlan(p.id, { prices: { ...p.prices, [c]: Number(e.target.value) } })}
+                  value={config.rates[c]}
+                  onChange={(e) => setConfig({ ...config, rates: { ...config.rates, [c]: Number(e.target.value) } })}
                 />
               </div>
             ))}
-            <div>
-              <label htmlFor={`${uid}-${p.id}-days`} className={labelCls}>{isAr ? "صلاحية السنوي (يوم)" : "Annual validity (days)"}</label>
-              <input id={`${uid}-${p.id}-days`} name={`${p.id}-days`} dir="ltr" type="number" min="1" className={inputCls} value={p.validityDays} onChange={(e) => patchPlan(p.id, { validityDays: Number(e.target.value) })} />
-            </div>
-            <div>
-              <label htmlFor={`${uid}-${p.id}-users`} className={labelCls}>{isAr ? "المستخدمون" : "Users"}</label>
-              <input id={`${uid}-${p.id}-users`} name={`${p.id}-users`} dir="ltr" type="number" min="1" className={inputCls} value={p.users} onChange={(e) => patchPlan(p.id, { users: Number(e.target.value) })} />
-            </div>
-            <div>
-              <label htmlFor={`${uid}-${p.id}-br`} className={labelCls}>{isAr ? "الفروع" : "Branches"}</label>
-              <input id={`${uid}-${p.id}-br`} name={`${p.id}-branches`} dir="ltr" type="number" min="1" className={inputCls} value={p.branches} onChange={(e) => patchPlan(p.id, { branches: Number(e.target.value) })} />
-            </div>
-            <div className="flex items-end">
-              <label htmlFor={`${uid}-${p.id}-active`} className="flex items-center gap-2 text-xs font-bold min-h-10">
-                <input id={`${uid}-${p.id}-active`} name={`${p.id}-active`} type="checkbox" checked={p.active} onChange={(e) => patchPlan(p.id, { active: e.target.checked })} />
-                {isAr ? "مفعّلة" : "Active"}
-              </label>
-            </div>
-          </fieldset>
-        ))}
+          </div>
 
-        <h4 className="font-black text-xs pt-2">{isAr ? "طرق الدفع (محافظ / بنوك / بطاقات)" : "Payment methods (wallets / banks / cards)"}</h4>
-        {config.methods.map((m) => (
-          <fieldset key={m.id} className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-3">
-            <legend className="text-xs font-black px-1">{isAr ? m.labelAr : m.labelEn}</legend>
-            <div className="flex flex-wrap gap-4 items-center">
-              <label htmlFor={`${uid}-${m.id}-en`} className="flex items-center gap-2 text-xs font-bold min-h-10">
-                <input id={`${uid}-${m.id}-en`} name={`${m.id}-enabled`} type="checkbox" checked={m.enabled} onChange={(e) => patchMethod(m.id, { enabled: e.target.checked })} />
-                {isAr ? "مفعّلة" : "Enabled"}
-              </label>
+          {config.plans.map((p) => (
+            <fieldset key={p.id} className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-3 border-t border-slate-200 dark:border-slate-800 pt-3">
+              <legend className="text-xs font-black px-1">{p.id}</legend>
               {CURS.map((c) => (
-                <label key={c} htmlFor={`${uid}-${m.id}-cur-${c}`} className="flex items-center gap-1.5 text-xs min-h-10">
+                <div key={`m-${c}`}>
+                  <label htmlFor={`${uid}-${p.id}-m-${c}`} className={labelCls}>{isAr ? `${c} شهري` : `${c} monthly`}</label>
                   <input
-                    id={`${uid}-${m.id}-cur-${c}`}
-                    name={`${m.id}-currency-${c}`}
-                    type="checkbox"
-                    checked={m.currencies.includes(c)}
-                    onChange={(e) =>
-                      patchMethod(m.id, {
-                        currencies: e.target.checked ? Array.from(new Set([...m.currencies, c])) : m.currencies.filter((x) => x !== c),
-                      })
-                    }
+                    id={`${uid}-${p.id}-m-${c}`}
+                    name={`${p.id}-monthly-price-${c}`}
+                    dir="ltr"
+                    type="number"
+                    min="0"
+                    step="any"
+                    className={inputCls}
+                    value={p.monthlyPrices?.[c] ?? 0}
+                    onChange={(e) => patchPlan(p.id, { monthlyPrices: { ...p.monthlyPrices, [c]: Number(e.target.value) } })}
                   />
-                  {c}
-                </label>
+                </div>
               ))}
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
-                <label htmlFor={`${uid}-${m.id}-ar`} className={labelCls}>{isAr ? "التعليمات (عربي)" : "Instructions (Arabic)"}</label>
-                <textarea id={`${uid}-${m.id}-ar`} name={`${m.id}-instructions-ar`} dir="rtl" rows={2} className={inputCls} value={m.instructionsAr} onChange={(e) => patchMethod(m.id, { instructionsAr: e.target.value })} />
+                <label htmlFor={`${uid}-${p.id}-mdays`} className={labelCls}>{isAr ? "صلاحية الشهري (يوم)" : "Monthly validity (days)"}</label>
+                <input id={`${uid}-${p.id}-mdays`} name={`${p.id}-monthly-days`} dir="ltr" type="number" min="1" className={inputCls} value={p.monthlyValidityDays ?? 30} onChange={(e) => patchPlan(p.id, { monthlyValidityDays: Number(e.target.value) })} />
+              </div>
+              {CURS.map((c) => (
+                <div key={c}>
+                  <label htmlFor={`${uid}-${p.id}-${c}`} className={labelCls}>{isAr ? `${c} سنوي` : `${c} annual`}</label>
+                  <input
+                    id={`${uid}-${p.id}-${c}`}
+                    name={`${p.id}-price-${c}`}
+                    dir="ltr"
+                    type="number"
+                    min="0"
+                    step="any"
+                    className={inputCls}
+                    value={p.prices[c]}
+                    onChange={(e) => patchPlan(p.id, { prices: { ...p.prices, [c]: Number(e.target.value) } })}
+                  />
+                </div>
+              ))}
+              <div>
+                <label htmlFor={`${uid}-${p.id}-days`} className={labelCls}>{isAr ? "صلاحية السنوي (يوم)" : "Annual validity (days)"}</label>
+                <input id={`${uid}-${p.id}-days`} name={`${p.id}-days`} dir="ltr" type="number" min="1" className={inputCls} value={p.validityDays} onChange={(e) => patchPlan(p.id, { validityDays: Number(e.target.value) })} />
               </div>
               <div>
-                <label htmlFor={`${uid}-${m.id}-enx`} className={labelCls}>{isAr ? "التعليمات (إنجليزي)" : "Instructions (English)"}</label>
-                <textarea id={`${uid}-${m.id}-enx`} name={`${m.id}-instructions-en`} dir="ltr" rows={2} className={inputCls} value={m.instructionsEn} onChange={(e) => patchMethod(m.id, { instructionsEn: e.target.value })} />
+                <label htmlFor={`${uid}-${p.id}-users`} className={labelCls}>{isAr ? "المستخدمون" : "Users"}</label>
+                <input id={`${uid}-${p.id}-users`} name={`${p.id}-users`} dir="ltr" type="number" min="1" className={inputCls} value={p.users} onChange={(e) => patchPlan(p.id, { users: Number(e.target.value) })} />
               </div>
-            </div>
-            {m.kind === "manual" && (
-              <div className="space-y-2">
-                {m.accounts.map((a, i) => (
-                  <div key={i} className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                    <div>
-                      <label htmlFor={`${uid}-${m.id}-al-${i}`} className={labelCls}>{isAr ? "اسم الحساب / المحفظة" : "Account / wallet name"}</label>
-                      <input id={`${uid}-${m.id}-al-${i}`} name={`${m.id}-account-label-${i}`} className={inputCls} value={a.label} onChange={(e) => patchMethod(m.id, { accounts: m.accounts.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)) })} />
-                    </div>
-                    <div className="md:col-span-2">
-                      <label htmlFor={`${uid}-${m.id}-ad-${i}`} className={labelCls}>{isAr ? "التفاصيل" : "Details"}</label>
-                      <input id={`${uid}-${m.id}-ad-${i}`} name={`${m.id}-account-details-${i}`} dir="ltr" className={inputCls} value={a.details} onChange={(e) => patchMethod(m.id, { accounts: m.accounts.map((x, j) => (j === i ? { ...x, details: e.target.value } : x)) })} />
-                    </div>
-                  </div>
-                ))}
-                <button type="button" aria-label={isAr ? "إضافة حساب" : "Add account"} className="text-xs font-bold underline min-h-10" onClick={() => patchMethod(m.id, { accounts: [...m.accounts, { label: "", details: "" }] })}>
-                  {isAr ? "+ إضافة حساب" : "+ Add account"}
-                </button>
+              <div>
+                <label htmlFor={`${uid}-${p.id}-br`} className={labelCls}>{isAr ? "الفروع" : "Branches"}</label>
+                <input id={`${uid}-${p.id}-br`} name={`${p.id}-branches`} dir="ltr" type="number" min="1" className={inputCls} value={p.branches} onChange={(e) => patchPlan(p.id, { branches: Number(e.target.value) })} />
               </div>
-            )}
-          </fieldset>
-        ))}
+              <div className="flex items-end">
+                <label htmlFor={`${uid}-${p.id}-active`} className="flex items-center gap-2 text-xs font-bold min-h-10">
+                  <input id={`${uid}-${p.id}-active`} name={`${p.id}-active`} type="checkbox" checked={p.active} onChange={(e) => patchPlan(p.id, { active: e.target.checked })} />
+                  {isAr ? "مفعّلة" : "Active"}
+                </label>
+              </div>
+            </fieldset>
+          ))}
 
-        <button type="button" disabled={busy} onClick={() => void savePricing()} aria-label={isAr ? "حفظ الأسعار" : "Save pricing"} className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 text-white font-black px-5 py-2.5 text-xs min-h-10 disabled:opacity-60">
-          {busy ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Save className="w-4 h-4" aria-hidden="true" />}
-          {isAr ? "حفظ الأسعار" : "Save pricing"}
-        </button>
-      </section>
+          <h4 className="font-black text-xs pt-2">{isAr ? "طرق الدفع (محافظ / بنوك / بطاقات)" : "Payment methods (wallets / banks / cards)"}</h4>
+          {config.methods.map((m) => (
+            <fieldset key={m.id} className="space-y-2 border-t border-slate-200 dark:border-slate-800 pt-3">
+              <legend className="text-xs font-black px-1">{isAr ? m.labelAr : m.labelEn}</legend>
+              <div className="flex flex-wrap gap-4 items-center">
+                <label htmlFor={`${uid}-${m.id}-en`} className="flex items-center gap-2 text-xs font-bold min-h-10">
+                  <input id={`${uid}-${m.id}-en`} name={`${m.id}-enabled`} type="checkbox" checked={m.enabled} onChange={(e) => patchMethod(m.id, { enabled: e.target.checked })} />
+                  {isAr ? "مفعّلة" : "Enabled"}
+                </label>
+                {CURS.map((c) => (
+                  <label key={c} htmlFor={`${uid}-${m.id}-cur-${c}`} className="flex items-center gap-1.5 text-xs min-h-10">
+                    <input
+                      id={`${uid}-${m.id}-cur-${c}`}
+                      name={`${m.id}-currency-${c}`}
+                      type="checkbox"
+                      checked={m.currencies.includes(c)}
+                      onChange={(e) =>
+                        patchMethod(m.id, {
+                          currencies: e.target.checked ? Array.from(new Set([...m.currencies, c])) : m.currencies.filter((x) => x !== c),
+                        })
+                      }
+                    />
+                    {c}
+                  </label>
+                ))}
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor={`${uid}-${m.id}-ar`} className={labelCls}>{isAr ? "التعليمات (عربي)" : "Instructions (Arabic)"}</label>
+                  <textarea id={`${uid}-${m.id}-ar`} name={`${m.id}-instructions-ar`} dir="rtl" rows={2} className={inputCls} value={m.instructionsAr} onChange={(e) => patchMethod(m.id, { instructionsAr: e.target.value })} />
+                </div>
+                <div>
+                  <label htmlFor={`${uid}-${m.id}-enx`} className={labelCls}>{isAr ? "التعليمات (إنجليزي)" : "Instructions (English)"}</label>
+                  <textarea id={`${uid}-${m.id}-enx`} name={`${m.id}-instructions-en`} dir="ltr" rows={2} className={inputCls} value={m.instructionsEn} onChange={(e) => patchMethod(m.id, { instructionsEn: e.target.value })} />
+                </div>
+              </div>
+              {m.kind === "manual" && (
+                <div className="space-y-2">
+                  {m.accounts.map((a, i) => (
+                    <div key={i} className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                      <div>
+                        <label htmlFor={`${uid}-${m.id}-al-${i}`} className={labelCls}>{isAr ? "اسم الحساب / المحفظة" : "Account / wallet name"}</label>
+                        <input id={`${uid}-${m.id}-al-${i}`} name={`${m.id}-account-label-${i}`} className={inputCls} value={a.label} onChange={(e) => patchMethod(m.id, { accounts: m.accounts.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)) })} />
+                      </div>
+                      <div className="md:col-span-2">
+                        <label htmlFor={`${uid}-${m.id}-ad-${i}`} className={labelCls}>{isAr ? "التفاصيل" : "Details"}</label>
+                        <input id={`${uid}-${m.id}-ad-${i}`} name={`${m.id}-account-details-${i}`} dir="ltr" className={inputCls} value={a.details} onChange={(e) => patchMethod(m.id, { accounts: m.accounts.map((x, j) => (j === i ? { ...x, details: e.target.value } : x)) })} />
+                      </div>
+                    </div>
+                  ))}
+                  <button type="button" aria-label={isAr ? "إضافة حساب" : "Add account"} className="text-xs font-bold underline min-h-10" onClick={() => patchMethod(m.id, { accounts: [...m.accounts, { label: "", details: "" }] })}>
+                    {isAr ? "+ إضافة حساب" : "+ Add account"}
+                  </button>
+                </div>
+              )}
+            </fieldset>
+          ))}
+
+          <button type="button" disabled={busy} onClick={() => void savePricing()} aria-label={isAr ? "حفظ الأسعار" : "Save pricing"} className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 text-white font-black px-5 py-2.5 text-xs min-h-10 disabled:opacity-60">
+            {busy ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Save className="w-4 h-4" aria-hidden="true" />}
+            {isAr ? "حفظ الأسعار" : "Save pricing"}
+          </button>
+        </section>
       )}
 
       {show.override && (
-      <section aria-labelledby={`${uid}-ovr`} className="card-surface rounded-2xl p-4 space-y-3 border border-slate-200 dark:border-slate-800">
-        <h3 id={`${uid}-ovr`} className="font-black text-sm">{isAr ? "تسجيل منشأة بدون دفع (تجاوز إداري)" : "Register tenant without payment (admin override)"}</h3>
-        <form onSubmit={submitOverride} className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div>
-            <label htmlFor={`${uid}-o-plan`} className={labelCls}>{isAr ? "الباقة" : "Plan"}</label>
-            <select id={`${uid}-o-plan`} name="plan" className={inputCls} value={ovr.plan} onChange={(e) => setOvr({ ...ovr, plan: e.target.value })}>
-              {config.plans.map((p) => (<option key={p.id} value={p.id}>{p.id}</option>))}
-            </select>
-          </div>
-          <div>
-            <label htmlFor={`${uid}-o-co`} className={labelCls}>{isAr ? "اسم المنشأة" : "Company name"}</label>
-            <input id={`${uid}-o-co`} name="companyName" required minLength={2} className={inputCls} value={ovr.companyName} onChange={(e) => setOvr({ ...ovr, companyName: e.target.value })} />
-          </div>
-          <div>
-            <label htmlFor={`${uid}-o-em`} className={labelCls}>{isAr ? "بريد المدير" : "Admin email"}</label>
-            <input id={`${uid}-o-em`} name="adminEmail" dir="ltr" type="email" required className={inputCls} value={ovr.adminEmail} onChange={(e) => setOvr({ ...ovr, adminEmail: e.target.value })} />
-          </div>
-          <div>
-            <label htmlFor={`${uid}-o-slug`} className={labelCls}>{isAr ? "عنوان مساحة العمل (اختياري)" : "Workspace slug (optional)"}</label>
-            <input id={`${uid}-o-slug`} name="preferredSlug" dir="ltr" pattern="[a-z0-9-]{3,32}" className={inputCls} value={ovr.preferredSlug} onChange={(e) => setOvr({ ...ovr, preferredSlug: e.target.value.toLowerCase() })} />
-          </div>
-          <div>
-            <label htmlFor={`${uid}-o-days`} className={labelCls}>{isAr ? "صلاحية مخصصة (يوم)" : "Validity override (days)"}</label>
-            <input id={`${uid}-o-days`} name="validityDays" dir="ltr" type="number" min="1" className={inputCls} value={ovr.validityDays} onChange={(e) => setOvr({ ...ovr, validityDays: e.target.value })} />
-          </div>
-          <div className="grid grid-cols-2 gap-2">
+        <section aria-labelledby={`${uid}-ovr`} className="card-surface rounded-2xl p-4 space-y-3 border border-slate-200 dark:border-slate-800">
+          <h3 id={`${uid}-ovr`} className="font-black text-sm">{isAr ? "تسجيل منشأة بدون دفع (تجاوز إداري)" : "Register company workspace without payment (admin override)"}</h3>
+          <form onSubmit={submitOverride} className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div>
-              <label htmlFor={`${uid}-o-users`} className={labelCls}>{isAr ? "المستخدمون" : "Users"}</label>
-              <input id={`${uid}-o-users`} name="users" dir="ltr" type="number" min="1" className={inputCls} value={ovr.users} onChange={(e) => setOvr({ ...ovr, users: e.target.value })} />
+              <label htmlFor={`${uid}-o-plan`} className={labelCls}>{isAr ? "الباقة" : "Plan"}</label>
+              <select id={`${uid}-o-plan`} name="plan" className={inputCls} value={ovr.plan} onChange={(e) => setOvr({ ...ovr, plan: e.target.value })}>
+                {config.plans.map((p) => (<option key={p.id} value={p.id}>{p.id}</option>))}
+              </select>
             </div>
             <div>
-              <label htmlFor={`${uid}-o-br`} className={labelCls}>{isAr ? "الفروع" : "Branches"}</label>
-              <input id={`${uid}-o-br`} name="branches" dir="ltr" type="number" min="1" className={inputCls} value={ovr.branches} onChange={(e) => setOvr({ ...ovr, branches: e.target.value })} />
+              <label htmlFor={`${uid}-o-co`} className={labelCls}>{isAr ? "اسم المنشأة" : "Company name"}</label>
+              <input id={`${uid}-o-co`} name="companyName" required minLength={2} className={inputCls} value={ovr.companyName} onChange={(e) => setOvr({ ...ovr, companyName: e.target.value })} />
             </div>
-          </div>
-          <div className="md:col-span-3">
-            <label htmlFor={`${uid}-o-reason`} className={labelCls}>{isAr ? "سبب التجاوز (إلزامي للتدقيق)" : "Override reason (required for audit)"}</label>
-            <textarea id={`${uid}-o-reason`} name="reason" required minLength={10} maxLength={500} rows={2} className={inputCls} value={ovr.reason} onChange={(e) => setOvr({ ...ovr, reason: e.target.value })} />
-          </div>
-          <div className="md:col-span-3">
-            <button type="submit" disabled={busy} aria-label={isAr ? "تسجيل بدون دفع" : "Register without payment"} className="rounded-xl bg-indigo-600 text-white font-black px-5 py-2.5 text-xs min-h-10 disabled:opacity-60">
-              {isAr ? "تسجيل وإصدار الترخيص" : "Register & issue license"}
-            </button>
-          </div>
-        </form>
-      </section>
+            <div>
+              <label htmlFor={`${uid}-o-em`} className={labelCls}>{isAr ? "بريد المدير" : "Admin email"}</label>
+              <input id={`${uid}-o-em`} name="adminEmail" dir="ltr" type="email" required className={inputCls} value={ovr.adminEmail} onChange={(e) => setOvr({ ...ovr, adminEmail: e.target.value })} />
+            </div>
+            <div>
+              <label htmlFor={`${uid}-o-slug`} className={labelCls}>{isAr ? "عنوان مساحة العمل (اختياري)" : "Workspace slug (optional)"}</label>
+              <input id={`${uid}-o-slug`} name="preferredSlug" dir="ltr" pattern="[a-z0-9-]{3,32}" className={inputCls} value={ovr.preferredSlug} onChange={(e) => setOvr({ ...ovr, preferredSlug: e.target.value.toLowerCase() })} />
+            </div>
+            <div>
+              <label htmlFor={`${uid}-o-days`} className={labelCls}>{isAr ? "صلاحية مخصصة (يوم)" : "Validity override (days)"}</label>
+              <input id={`${uid}-o-days`} name="validityDays" dir="ltr" type="number" min="1" className={inputCls} value={ovr.validityDays} onChange={(e) => setOvr({ ...ovr, validityDays: e.target.value })} />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label htmlFor={`${uid}-o-users`} className={labelCls}>{isAr ? "المستخدمون" : "Users"}</label>
+                <input id={`${uid}-o-users`} name="users" dir="ltr" type="number" min="1" className={inputCls} value={ovr.users} onChange={(e) => setOvr({ ...ovr, users: e.target.value })} />
+              </div>
+              <div>
+                <label htmlFor={`${uid}-o-br`} className={labelCls}>{isAr ? "الفروع" : "Branches"}</label>
+                <input id={`${uid}-o-br`} name="branches" dir="ltr" type="number" min="1" className={inputCls} value={ovr.branches} onChange={(e) => setOvr({ ...ovr, branches: e.target.value })} />
+              </div>
+            </div>
+            <div className="md:col-span-3">
+              <label htmlFor={`${uid}-o-reason`} className={labelCls}>{isAr ? "سبب التجاوز (إلزامي للتدقيق)" : "Override reason (required for audit)"}</label>
+              <textarea id={`${uid}-o-reason`} name="reason" required minLength={10} maxLength={500} rows={2} className={inputCls} value={ovr.reason} onChange={(e) => setOvr({ ...ovr, reason: e.target.value })} />
+            </div>
+            <div className="md:col-span-3">
+              <button type="submit" disabled={busy} aria-label={isAr ? "تسجيل بدون دفع" : "Register without payment"} className="rounded-xl bg-indigo-600 text-white font-black px-5 py-2.5 text-xs min-h-10 disabled:opacity-60">
+                {isAr ? "تسجيل وإصدار الترخيص" : "Register & issue license"}
+              </button>
+            </div>
+          </form>
+        </section>
       )}
 
       {show.orders && (
-      <section aria-labelledby={`${uid}-orders`} className="card-surface rounded-2xl p-4 space-y-3 border border-slate-200 dark:border-slate-800">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 id={`${uid}-orders`} className="font-black text-sm">{isAr ? "طلبات الاشتراك والمدفوعات" : "Subscription orders & payments"}</h3>
-          <div>
-            <label htmlFor={`${uid}-ofilter`} className={labelCls}>{isAr ? "عرض" : "Show"}</label>
-            <select id={`${uid}-ofilter`} name="orderFilter" className={inputCls} value={orderFilter} onChange={(e) => setOrderFilter(e.target.value === "pending" ? "pending" : "all")}>
-              <option value="pending">{isAr ? "بانتظار الاعتماد" : "Awaiting approval"}</option>
-              <option value="all">{isAr ? "كل الطلبات" : "All orders"}</option>
-            </select>
+        <section aria-labelledby={`${uid}-orders`} className="card-surface rounded-2xl p-4 space-y-3 border border-slate-200 dark:border-slate-800">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 id={`${uid}-orders`} className="font-black text-sm">{isAr ? "طلبات الاشتراك والمدفوعات" : "Subscription orders & payments"}</h3>
+            <div>
+              <label htmlFor={`${uid}-ofilter`} className={labelCls}>{isAr ? "عرض" : "Show"}</label>
+              <select id={`${uid}-ofilter`} name="orderFilter" className={inputCls} value={orderFilter} onChange={(e) => setOrderFilter(e.target.value === "pending" ? "pending" : "all")}>
+                <option value="pending">{isAr ? "بانتظار الاعتماد" : "Awaiting approval"}</option>
+                <option value="all">{isAr ? "كل الطلبات" : "All orders"}</option>
+              </select>
+            </div>
           </div>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="text-start text-slate-500">
-                <th className="p-2 text-start">{isAr ? "الطلب" : "Order"}</th>
-                <th className="p-2 text-start">{isAr ? "المنشأة" : "Company"}</th>
-                <th className="p-2 text-start">{isAr ? "المبلغ" : "Amount"}</th>
-                <th className="p-2 text-start">{isAr ? "الطريقة" : "Method"}</th>
-                <th className="p-2 text-start">{isAr ? "الحالة" : "Status"}</th>
-                <th className="p-2 text-start">{isAr ? "إجراء" : "Action"}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {orders.filter((o) => orderFilter === "all" || o.status === "PENDING_VERIFICATION" || (o.status === "PAID" && o.lastError)).map((o) => (
-                <React.Fragment key={o.id}>
-                <tr className="border-t border-slate-200 dark:border-slate-800">
-                  <td className="p-2"><bdi dir="ltr" className="font-mono">{o.id}</bdi></td>
-                  <td className="p-2">{o.companyName} <bdi dir="ltr" className="text-slate-400">({o.slug})</bdi></td>
-                  <td className="p-2 tabular-nums"><bdi dir="ltr">{o.amount} {o.currency}</bdi> {o.billingCycle === "MONTHLY" ? (isAr ? "(شهري)" : "(monthly)") : ""}</td>
-                  <td className="p-2">{o.method}{o.override ? ` — ${o.override.reason}` : o.proof ? ` — ${o.proof.reference}` : ""}
-                    {o.attachments?.map((a) => (
-                      <button key={a.id} type="button" aria-expanded={previewKey === `${o.id}:${a.id}`} aria-label={`${isAr ? "معاينة المرفق" : "Preview attachment"} ${a.fileName}`} className="ms-2 underline font-bold" onClick={() => setPreviewKey(previewKey === `${o.id}:${a.id}` ? null : `${o.id}:${a.id}`)}>
-                        <bdi dir="ltr">{a.fileName}</bdi>
-                      </button>
-                    ))}
-                  </td>
-                  <td className="p-2 font-bold">{o.status}</td>
-                  <td className="p-2">
-                    {o.status === "PENDING_VERIFICATION" && (
-                      <span className="inline-flex gap-2">
-                        <button type="button" disabled={busy} aria-label={`${isAr ? "اعتماد" : "Approve"} ${o.id}`} className="rounded-lg bg-emerald-600 text-white px-3 py-1.5 min-h-9 font-bold" onClick={() => void decide(o.id, "approve")}>{isAr ? "اعتماد" : "Approve"}</button>
-                        <button type="button" disabled={busy} aria-label={`${isAr ? "رفض" : "Reject"} ${o.id}`} className="rounded-lg bg-rose-600 text-white px-3 py-1.5 min-h-9 font-bold" onClick={() => void decide(o.id, "reject")}>{isAr ? "رفض" : "Reject"}</button>
-                      </span>
-                    )}
-                    {o.status === "PAID" && o.lastError && (
-                      <button type="button" disabled={busy} aria-label={`${isAr ? "إعادة الإصدار" : "Retry issuance"} ${o.id}`} className="rounded-lg border px-3 py-1.5 min-h-9 font-bold" onClick={() => void decide(o.id, "approve")}>{isAr ? "إعادة الإصدار" : "Retry issuance"}</button>
-                    )}
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-start text-slate-500">
+                  <th className="p-2 text-start">{isAr ? "الطلب" : "Order"}</th>
+                  <th className="p-2 text-start">{isAr ? "المنشأة" : "Company"}</th>
+                  <th className="p-2 text-start">{isAr ? "المبلغ" : "Amount"}</th>
+                  <th className="p-2 text-start">{isAr ? "الطريقة" : "Method"}</th>
+                  <th className="p-2 text-start">{isAr ? "الحالة" : "Status"}</th>
+                  <th className="p-2 text-start">{isAr ? "إجراء" : "Action"}</th>
                 </tr>
-                {o.attachments?.filter((a) => previewKey === `${o.id}:${a.id}`).map((a) => (
-                  <tr key={`prev-${a.id}`} className="border-t border-slate-200 dark:border-slate-800">
-                    <td colSpan={6} className="p-3 bg-slate-50 dark:bg-slate-950">
-                      <ProofPreview orderId={o.id} att={a} isAr={isAr} />
-                    </td>
-                  </tr>
+              </thead>
+              <tbody>
+                {orders.filter((o) => orderFilter === "all" || o.status === "PENDING_VERIFICATION" || (o.status === "PAID" && o.lastError)).map((o) => (
+                  <React.Fragment key={o.id}>
+                    <tr className="border-t border-slate-200 dark:border-slate-800">
+                      <td className="p-2"><bdi dir="ltr" className="font-mono">{o.id}</bdi></td>
+                      <td className="p-2">{o.companyName} <bdi dir="ltr" className="text-slate-400">({o.slug})</bdi></td>
+                      <td className="p-2 tabular-nums"><bdi dir="ltr">{o.amount} {o.currency}</bdi> {o.billingCycle === "MONTHLY" ? (isAr ? "(شهري)" : "(monthly)") : ""}</td>
+                      <td className="p-2">{o.method}{o.override ? ` — ${o.override.reason}` : o.proof ? ` — ${o.proof.reference}` : ""}
+                        {o.attachments?.map((a) => (
+                          <button key={a.id} type="button" aria-expanded={previewKey === `${o.id}:${a.id}`} aria-label={`${isAr ? "معاينة المرفق" : "Preview attachment"} ${a.fileName}`} className="ms-2 underline font-bold" onClick={() => setPreviewKey(previewKey === `${o.id}:${a.id}` ? null : `${o.id}:${a.id}`)}>
+                            <bdi dir="ltr">{a.fileName}</bdi>
+                          </button>
+                        ))}
+                      </td>
+                      <td className="p-2 font-bold">{o.status}</td>
+                      <td className="p-2">
+                        {o.status === "PENDING_VERIFICATION" && (
+                          <span className="inline-flex gap-2">
+                            <button type="button" disabled={busy} aria-label={`${isAr ? "اعتماد" : "Approve"} ${o.id}`} className="rounded-lg bg-emerald-600 text-white px-3 py-1.5 min-h-9 font-bold" onClick={() => void decide(o.id, "approve")}>{isAr ? "اعتماد" : "Approve"}</button>
+                            <button type="button" disabled={busy} aria-label={`${isAr ? "رفض" : "Reject"} ${o.id}`} className="rounded-lg bg-rose-600 text-white px-3 py-1.5 min-h-9 font-bold" onClick={() => void decide(o.id, "reject")}>{isAr ? "رفض" : "Reject"}</button>
+                          </span>
+                        )}
+                        {o.status === "PAID" && o.lastError && (
+                          <button type="button" disabled={busy} aria-label={`${isAr ? "إعادة الإصدار" : "Retry issuance"} ${o.id}`} className="rounded-lg border px-3 py-1.5 min-h-9 font-bold" onClick={() => void decide(o.id, "approve")}>{isAr ? "إعادة الإصدار" : "Retry issuance"}</button>
+                        )}
+                      </td>
+                    </tr>
+                    {o.attachments?.filter((a) => previewKey === `${o.id}:${a.id}`).map((a) => (
+                      <tr key={`prev-${a.id}`} className="border-t border-slate-200 dark:border-slate-800">
+                        <td colSpan={6} className="p-3 bg-slate-50 dark:bg-slate-950">
+                          <ProofPreview orderId={o.id} att={a} isAr={isAr} />
+                        </td>
+                      </tr>
+                    ))}
+                  </React.Fragment>
                 ))}
-                </React.Fragment>
-              ))}
-              {orders.length === 0 && (
-                <tr><td colSpan={6} className="p-3 text-slate-400">{isAr ? "لا توجد طلبات" : "No orders yet"}</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
+                {orders.length === 0 && (
+                  <tr><td colSpan={6} className="p-3 text-slate-400">{isAr ? "لا توجد طلبات" : "No orders yet"}</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
 
       {show.orders && (

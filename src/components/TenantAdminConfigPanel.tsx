@@ -448,7 +448,7 @@ export function TenantAdminConfigPanel({
       if (!res.ok || !res.data?.success) {
         onToast(
           res.data?.error ||
-            (isAr ? "تعذر حفظ إعدادات مساحة المنشأة" : "Failed to save tenant configuration")
+            (isAr ? "تعذر حفظ إعدادات مساحة المنشأة" : "Failed to save workspace configuration")
         );
         return;
       }
@@ -456,7 +456,7 @@ export function TenantAdminConfigPanel({
       onToast(
         isAr
           ? "✅ تم حفظ إعدادات مساحة المنشأة والهوية المخصصة بنجاح"
-          : "✅ Tenant workspace configuration saved successfully"
+          : "✅ Company workspace configuration saved successfully"
       );
       await onRefreshState?.();
     } finally {
@@ -510,10 +510,10 @@ export function TenantAdminConfigPanel({
         return { ...prev, logoUrl: data.assetUrl || "/uas-logo.png" };
       });
       const okLabels: Record<TenantBrandAssetKind, string> = {
-        logo: isAr ? "✅ تم تحديث شعار المنشأة بنجاح" : "✅ Tenant logo updated",
+        logo: isAr ? "✅ تم تحديث شعار المنشأة بنجاح" : "✅ Workspace logo updated",
         "logo-light": isAr ? "✅ تم تحديث الشعار النهاري بنجاح" : "✅ Light logo updated",
         "logo-dark": isAr ? "✅ تم تحديث الشعار الليلي بنجاح" : "✅ Dark logo updated",
-        favicon: isAr ? "✅ تم تحديث أيقونة تبويب المتصفح بنجاح" : "✅ Tenant favicon updated",
+        favicon: isAr ? "✅ تم تحديث أيقونة تبويب المتصفح بنجاح" : "✅ Workspace favicon updated",
         "login-banner": isAr ? "✅ تم تحديث بانر صفحة الدخول بنجاح" : "✅ Login banner updated",
       };
       onToast(okLabels[kind]);
@@ -868,7 +868,7 @@ export function TenantAdminConfigPanel({
   if (loading && !config) {
     return (
       <div className="card-surface rounded-2xl p-6 text-xs text-slate-500">
-        {isAr ? "جاري تحميل إعدادات إدارة المنشأة..." : "Loading tenant workspace configuration..."}
+        {isAr ? "جاري تحميل إعدادات إدارة المنشأة..." : "Loading workspace configuration..."}
       </div>
     );
   }
@@ -876,7 +876,7 @@ export function TenantAdminConfigPanel({
   if (!config) {
     return (
       <div className="card-surface rounded-2xl p-6 text-xs text-rose-600">
-        {isAr ? "تعذر تحميل إعدادات المنشأة." : "Unable to load tenant configuration."}
+        {isAr ? "تعذر تحميل إعدادات المنشأة." : "Unable to load workspace configuration."}
       </div>
     );
   }
@@ -903,13 +903,13 @@ export function TenantAdminConfigPanel({
             <span>
               {isAr
                 ? "إعدادات مساحة المنشأة والهوية المستقلة"
-                : "Tenant Workspace & Brand Configuration"}
+                : "Company Workspace & Brand Configuration"}
             </span>
           </div>
           <p className="text-[11px] text-slate-600 dark:text-slate-300">
             {isAr
               ? "كافة الإعدادات أدناه معزولة تماماً ومقتصرة على نطاق هذه المنشأة دون أي تأثير على المنشآت الأخرى."
-              : "All branding, localization, approval, and sync rules below are strictly scoped to this tenant workspace."}
+              : "All branding, localization, approval, and sync rules below are strictly scoped to this company workspace."}
           </p>
         </div>
 
@@ -935,7 +935,7 @@ export function TenantAdminConfigPanel({
               setTimeout(() => setCopiedUrl(false), 1800);
             }}
             className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500"
-            title={isAr ? "نسخ رابط المنشأة" : "Copy Tenant URL"}
+            title={isAr ? "نسخ رابط المنشأة" : "Copy Workspace URL"}
           >
             {copiedUrl ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
           </button>
@@ -950,7 +950,7 @@ export function TenantAdminConfigPanel({
             <span>
               {isAr
                 ? "بوابة الدخول والترحيب المخصصة للمنشأة"
-                : "Branded Tenant Landing & Portal Notice"}
+                : "Branded Workspace Landing & Portal Notice"}
             </span>
           </div>
 
@@ -1025,7 +1025,7 @@ export function TenantAdminConfigPanel({
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={brandPreview.effectiveLogoUrl}
-                      alt="Tenant Logo"
+                      alt="Workspace Logo"
                       className="w-7 h-7 rounded-lg object-contain bg-white border border-slate-200 p-0.5"
                     />
                     {/* eslint-disable-next-line @next/next/no-img-element */}

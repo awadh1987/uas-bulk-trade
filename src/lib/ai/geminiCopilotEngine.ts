@@ -49,8 +49,8 @@ import {
   type UasAiAgentResponse,
 } from "./offlineAgentEngine";
 
-export const DEFAULT_GEMINI_FAST_MODEL = "gemini-3.8-flash";
-export const DEFAULT_GEMINI_REASONING_MODEL = "gemini-4-argon";
+export const DEFAULT_GEMINI_FAST_MODEL = "gemini-2.5-flash";
+export const DEFAULT_GEMINI_REASONING_MODEL = "gemini-2.5-pro";
 
 export type GeminiTaskComplexity = "operational" | "deep_reasoning";
 
