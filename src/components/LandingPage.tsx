@@ -448,24 +448,34 @@ export function LandingPage({
         </div>
       )}
       {/* Top Corporate Navigation Bar */}
-      <header className="card-surface glass-nav sticky top-0 z-30 border-b border-emerald-500/20 dark:border-emerald-400/20 px-4 sm:px-8 py-3.5 shadow-sm backdrop-blur-xl backdrop-saturate-150 bg-white/75 dark:bg-emerald-950/45 ring-1 ring-inset ring-white/25 dark:ring-white/10">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-2.5">
-          <div className="flex items-start sm:items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
-            <div className="shrink-0"><DualLogoBadge
-              profile={effectiveProfile}
-              logoText={state.settings.logoText}
-              size="md"
-              onDark={theme === "dark"}
-            /></div>
-            <div className="min-w-0 flex-1">
-              <h1 className="font-black text-[13px] sm:text-base leading-snug break-words">
+      <header className="card-surface glass-nav sticky top-0 z-30 border-b border-emerald-500/20 dark:border-emerald-400/20 px-3 sm:px-8 py-3 shadow-sm backdrop-blur-xl backdrop-saturate-150 bg-white/75 dark:bg-emerald-950/45 ring-1 ring-inset ring-white/25 dark:ring-white/10 overflow-x-clip">
+        <div className="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 lg:gap-4 min-w-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 w-full lg:w-auto overflow-hidden">
+            <div className="shrink-0">
+              <DualLogoBadge
+                profile={effectiveProfile}
+                logoText={state.settings.logoText}
+                size="md"
+                onDark={theme === "dark"}
+              />
+            </div>
+            <div className="min-w-0 flex-1 overflow-hidden">
+              <h1
+                dir="auto"
+                style={{ writingMode: "horizontal-tb" }}
+                className="font-black text-[13px] sm:text-base leading-snug break-keep line-clamp-2 sm:whitespace-nowrap sm:truncate"
+              >
                 {legalName}
               </h1>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-2">
+              <p
+                dir="auto"
+                style={{ writingMode: "horizontal-tb" }}
+                className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-full"
+              >
                 <span>{tagline}</span>
                 {profile?.commercialReg && (
                   <>
-                    <span>•</span>
+                    <span className="mx-1.5">•</span>
                     <span>
                       {isAr ? `سجل تجاري: ${profile.commercialReg}` : `CR: ${profile.commercialReg}`}
                     </span>
@@ -473,7 +483,7 @@ export function LandingPage({
                 )}
                 {profile?.taxNumber && (
                   <>
-                    <span>•</span>
+                    <span className="mx-1.5">•</span>
                     <span>
                       {isAr ? `الرقم الضريبي: ${profile.taxNumber}` : `Tax ID: ${profile.taxNumber}`}
                     </span>
@@ -484,17 +494,17 @@ export function LandingPage({
           </div>
 
           {/* Top Actions: Downloads (when binary artifacts exist) + Language Switcher + Sign In Button */}
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0 max-w-full">
+          <div className="flex flex-nowrap sm:flex-wrap items-center gap-2 w-full lg:w-auto lg:justify-end overflow-x-auto sm:overflow-visible pb-0.5 sm:pb-0 shrink-0 max-w-full">
             {!isInstalledApp && !isTenantBranded && (downloadsAvail.windows || downloadsAvail.android) && (
               <>
                 {downloadsAvail.windows && (
                   <a
                     href="/downloads/UAS-Setup-Win64.exe"
                     download="UAS-Setup-Win64.exe"
-                    className="shrink-0 px-2.5 sm:px-3 py-2 rounded-xl border border-indigo-500/40 hover:border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/30 text-xs font-bold flex items-center gap-1.5 text-indigo-700 dark:text-indigo-300 transition"
+                    className="shrink-0 whitespace-nowrap px-2.5 sm:px-3 py-2 rounded-xl border border-indigo-500/40 hover:border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/30 text-xs font-bold flex items-center gap-1.5 text-indigo-700 dark:text-indigo-300 transition"
                     title={isAr ? "تحميل نسخة ويندوز المكتبية والشبكية (UAS-Setup-Win64.exe)" : "Download Windows Desktop / LAN Edition"}
                   >
-                    <Monitor className="w-3.5 h-3.5 text-indigo-600" />
+                    <Monitor className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
                     <span className="hidden sm:inline">{isAr ? "ويندوز (Desktop / LAN)" : "Windows"}</span>
                     <span className="sm:hidden">.EXE</span>
                   </a>
@@ -504,10 +514,10 @@ export function LandingPage({
                   <a
                     href="/downloads/UAS-Mobile-Release-trading-ye.apk"
                     download="UAS-Mobile-Release-trading-ye.apk"
-                    className="shrink-0 px-2.5 sm:px-3 py-2 rounded-xl border border-emerald-500/40 hover:border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/30 text-xs font-bold flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 transition"
+                    className="shrink-0 whitespace-nowrap px-2.5 sm:px-3 py-2 rounded-xl border border-emerald-500/40 hover:border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/30 text-xs font-bold flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 transition"
                     title={isAr ? "تحميل تطبيق Android APK الميداني" : "Download Android APK"}
                   >
-                    <Download className="w-3.5 h-3.5 text-emerald-600" />
+                    <Download className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                     <span className="hidden sm:inline">{isAr ? "تطبيق أندرويد" : "Android"}</span>
                     <span className="sm:hidden">APK</span>
                   </a>
@@ -516,13 +526,15 @@ export function LandingPage({
             )}
 
             {onChangeTheme && (
-              <ThemeSwitcherControl
-                theme={theme}
-                lang={lang}
-                compact
-                testId="landing-theme-switcher"
-                onChangeTheme={onChangeTheme}
-              />
+              <div className="shrink-0">
+                <ThemeSwitcherControl
+                  theme={theme}
+                  lang={lang}
+                  compact
+                  testId="landing-theme-switcher"
+                  onChangeTheme={onChangeTheme}
+                />
+              </div>
             )}
 
             {!isTenantBranded && (
@@ -531,31 +543,33 @@ export function LandingPage({
                   <button
                     type="button"
                     onClick={() => onOpenClientPortal("login", "new_request")}
-                    className="shrink-0 px-2.5 sm:px-3.5 py-2 rounded-xl border border-emerald-500/50 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-xs font-extrabold flex items-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 transition"
+                    className="shrink-0 whitespace-nowrap px-2.5 sm:px-3.5 py-2 rounded-xl border border-emerald-500/50 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-xs font-extrabold flex items-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 transition"
                   >
-                    <Users className="w-3.5 h-3.5" />
+                    <Users className="w-3.5 h-3.5 shrink-0" />
                     <span>{isAr ? "بوابة العملاء" : "Client Portal"}</span>
                   </button>
                 ) : (
                   <Link
                     href="/client/portal/"
-                    className="shrink-0 px-2.5 sm:px-3.5 py-2 rounded-xl border border-emerald-500/50 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-xs font-extrabold flex items-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 transition"
+                    className="shrink-0 whitespace-nowrap px-2.5 sm:px-3.5 py-2 rounded-xl border border-emerald-500/50 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-xs font-extrabold flex items-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 transition"
                   >
-                    <Users className="w-3.5 h-3.5" />
+                    <Users className="w-3.5 h-3.5 shrink-0" />
                     <span>{isAr ? "بوابة العملاء" : "Client Portal"}</span>
                   </Link>
                 )}
               </>
             )}
 
-            <MotionModeToggle lang={lang} />
+            <div className="shrink-0">
+              <MotionModeToggle lang={lang} />
+            </div>
 
             <button
               type="button"
               onClick={onToggleLang}
-              className="shrink-0 px-2.5 sm:px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 transition text-slate-700 dark:text-slate-300 uas-light-btn"
+              className="shrink-0 whitespace-nowrap px-2.5 sm:px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 transition text-slate-700 dark:text-slate-300 uas-light-btn"
             >
-              <Globe2 className="w-3.5 h-3.5" />
+              <Globe2 className="w-3.5 h-3.5 shrink-0" />
               <span>{isAr ? "English" : "العربية"}</span>
             </button>
 
@@ -563,16 +577,16 @@ export function LandingPage({
               type="button"
               data-testid="root-login-cta"
               onClick={currentUser ? () => onEnterErp("dashboard") : onOpenLogin}
-              className="shrink-0 px-3 sm:px-4 py-2 rounded-xl accent-bg text-xs font-extrabold shadow-sm flex items-center gap-2 hover:opacity-95 transition uas-light-btn"
+              className="shrink-0 whitespace-nowrap px-3 sm:px-4 py-2 rounded-xl accent-bg text-xs font-extrabold shadow-sm flex items-center gap-2 hover:opacity-95 transition uas-light-btn"
             >
-              <Lock className="w-3.5 h-3.5" />
+              <Lock className="w-3.5 h-3.5 shrink-0" />
               <span>{isAr ? "دخول" : "Sign In"}</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="flex-1">
+      <main className="flex-1 pb-24 sm:pb-8">
         {/* Focused Hero Section */}
         <section className="max-w-7xl mx-auto px-4 sm:px-8 py-10 sm:py-14 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
           <div className={`${effectiveProfile?.showPublicVerify !== false ? "lg:col-span-7" : "lg:col-span-12 max-w-4xl"} space-y-6`}>
@@ -985,31 +999,32 @@ export function LandingPage({
         {!isTenantBranded && activeTenants.length > 0 && (
           <section
             data-testid="root-active-tenants-section"
-            className="max-w-7xl mx-auto px-4 sm:px-8 pb-10 space-y-5"
+            className="max-w-7xl mx-auto px-4 sm:px-8 pb-24 sm:pb-10 space-y-5"
           >
             <SlideIn direction="curtain-side" durationMs={600}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-xl font-black">
+              <div className="min-w-0">
+                <h3 dir="auto" className="text-xl font-black">
                   {isAr ? "بوابات المنشآت النشطة (تسجيل الدخول)" : "Active UAS Company Workspaces"}
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                <p dir="auto" className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   {isAr
                     ? "اختر منشأتك للدخول المباشر إلى مساحة العمل المستقلة وبوابة العملاء الخاصة بها"
                     : "Select a registered organization workspace to sign in directly"}
                 </p>
               </div>
-              <span className="px-3 py-1 rounded-full accent-badge text-[11px] font-black">
+              <span className="shrink-0 px-3 py-1 rounded-full accent-badge text-[11px] font-black">
                 {activeTenants.length} {isAr ? "منشأة نشطة" : "Active Workspaces"}
               </span>
             </div>
             </SlideIn>
 
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3">
               <input
                 id={`${formUid}-tenant-search`}
                 name="tenant_search"
                 type="search"
+                dir="auto"
                 value={tenantSearchQuery}
                 onChange={(e) => setTenantSearchQuery(e.target.value)}
                 placeholder={
@@ -1024,12 +1039,12 @@ export function LandingPage({
                   type="button"
                   data-testid="shuffle-tenants-btn"
                   onClick={() => setActiveTenants((prev) => shuffleItems(prev))}
-                  className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-emerald-500 transition"
+                  className="shrink-0 whitespace-nowrap self-start sm:self-auto px-3.5 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-emerald-500 transition"
                 >
                   {isAr ? "عشوائي / إعادة ترتيب" : "Shuffle"}
                 </button>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 min-w-0">
               {activeTenants
                 .filter((t) => {
                   const q = tenantSearchQuery.trim().toLowerCase();
@@ -1055,21 +1070,21 @@ export function LandingPage({
                   key={tenant.slug}
                   direction={tenantDirs[idx % tenantDirs.length]}
                   delayMs={Math.min(320, (idx % 6) * 55)}
-                  className="h-full"
+                  className="h-full min-w-0"
                 >
-                  <Tilt3DCard maxTiltDeg={4.5} className="h-full">
+                  <Tilt3DCard maxTiltDeg={4.5} className="h-full min-w-0">
                     <a
                       href={tenant.tenantUrl}
                       data-testid={`root-tenant-card-${tenant.slug}`}
-                      className="card-surface rounded-2xl p-5 border border-slate-200 dark:border-slate-800 hover:border-emerald-500/70 hover:shadow-lg transition flex flex-col justify-between gap-4 group uas-light-card h-full"
+                      className="card-surface rounded-2xl p-5 border border-slate-200 dark:border-slate-800 hover:border-emerald-500/70 hover:shadow-lg transition flex flex-col justify-between gap-4 group uas-light-card h-full min-w-0"
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="flex items-start justify-between gap-2 min-w-0">
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
                           <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
                             <Building2 className="w-5 h-5" />
                           </div>
-                          <div className="min-w-0">
-                            <h4 className="font-black text-sm truncate group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition">
+                          <div className="min-w-0 flex-1">
+                            <h4 dir="auto" className="font-black text-sm truncate group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition">
                               {isAr ? tenant.nameAr : tenant.nameEn}
                             </h4>
                             <div className="text-[11px] font-mono text-slate-500 truncate">
@@ -1078,12 +1093,12 @@ export function LandingPage({
                           </div>
                         </div>
                       </div>
-                      <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
-                        <span className="font-mono font-bold text-slate-400">
+                      <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs min-w-0">
+                        <span className="font-mono font-bold text-slate-400 min-w-0 truncate">
                           <bdi dir="ltr">{tenant.slug}.{displayRootDomain}</bdi>
                         </span>
-                        <span className="px-3 py-1.5 rounded-xl accent-bg font-black inline-flex items-center gap-1.5">
-                          <Lock className="w-3 h-3" />
+                        <span className="shrink-0 whitespace-nowrap px-3 py-1.5 rounded-xl accent-bg font-black inline-flex items-center gap-1.5">
+                          <Lock className="w-3 h-3 shrink-0" />
                           <span>{isAr ? "دخول" : "Sign In"}</span>
                         </span>
                       </div>
@@ -1232,7 +1247,7 @@ export function LandingPage({
       </main>
 
       {/* Corporate Footer */}
-      <footer className="border-t border-slate-200 dark:border-slate-800 py-6 px-4 text-center text-xs text-slate-500 dark:text-slate-400 space-y-1">
+      <footer className="border-t border-slate-200 dark:border-slate-800 pt-6 pb-24 sm:pb-6 px-4 text-center text-xs text-slate-500 dark:text-slate-400 space-y-1">
         <p>
           {footerCopyright ||
             (isWhiteLabel
