@@ -1,15 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const PROTECTED_PROD_DB_NAMES = new Set([
-  "trading_ye_prod",
-  "trading_ye_alnsyry",
-  "trading_ye_kamel",
-  "trading_ye_kaml",
-  "eventledger_prod",
-  "postgres",
-  "uas_qat_prod",
-]);
+const ALLOWED_TEST_EXACT_DB_NAMES = new Set(["uas_unit_test_nodb"]);
+const ALLOWED_TEST_DB_PREFIXES = ["ephem_ty_test_"];
+
+export function isAllowedTestDatabaseName(dbName: string): boolean {
+  const lowerDb = String(dbName || "").trim().toLowerCase();
+  if (!lowerDb) return false;
+  if (ALLOWED_TEST_EXACT_DB_NAMES.has(lowerDb)) return true;
+  return ALLOWED_TEST_DB_PREFIXES.some((prefix) => lowerDb.startsWith(prefix));
+}
 
 export function isTestExecutionRuntime(): boolean {
   if (Boolean(process.env.NODE_TEST_CONTEXT)) return true;
@@ -66,15 +66,8 @@ export function assertNotProdDatabaseInTest(explicitUrl?: string | null): void {
   const dbName = extractPostgresDbName(effectiveUrl);
   if (!dbName) return;
 
-  const lowerDb = dbName.toLowerCase();
-  if (lowerDb.startsWith("ephem_ty_test_") || lowerDb === "uas_unit_test_nodb") return;
-  if (
-    PROTECTED_PROD_DB_NAMES.has(lowerDb) ||
-    lowerDb.endsWith("_prod") ||
-    lowerDb.startsWith("uas_")
-  ) {
-    throw new Error(
-      `PROD_DB_GUARD_VIOLATION: Refusing to connect Prisma in test mode to protected database "${dbName}". Use an isolated ephemeral ephem_ty_test_* database.`
-    );
-  }
+  if (isAllowedTestDatabaseName(dbName)) return;
+  throw new Error(
+    `PROD_DB_GUARD_VIOLATION: Refusing to connect Prisma in test mode to non-allowlisted database "${dbName}". Only isolated ephemeral ephem_ty_test_* or uas_unit_test_nodb databases are permitted.`
+  );
 }

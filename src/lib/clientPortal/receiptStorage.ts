@@ -1,8 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { sanitizeTenantAssetKey } from "@/lib/brandingAssets";
-import { getDynamicDataDirectory } from "@/lib/tenant/tenantRegistry";
+import { resolveDataRootDirectory, sanitizeTenantAssetKey } from "@/lib/brandingAssets";
 
 export const MAX_RECEIPT_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
 
@@ -22,18 +21,14 @@ const EXT_TO_RECEIPT_MIME: Record<string, string> = {
   pdf: "application/pdf",
 };
 
-function resolveDataRootDir(): string {
-  const baseDir = getDynamicDataDirectory();
-  const normalized = baseDir.replace(/\\/g, "/").replace(/\/+$/, "");
-  if (normalized.endsWith("/.next/standalone")) {
-    return path.resolve(/*turbopackIgnore: true*/ baseDir, "..", "..");
-  }
-  return baseDir;
-}
-
 export function resolveTenantReceiptsDir(tenantSlug: string): string {
   const safeTenant = sanitizeTenantAssetKey(tenantSlug);
-  return path.join(/*turbopackIgnore: true*/ resolveDataRootDir(), "data", "uploads", safeTenant, "receipts");
+  return path.join(/*turbopackIgnore: true*/ resolveDataRootDirectory(), "uploads", safeTenant, "receipts");
+}
+
+function resolveLegacyNestedReceiptsDir(tenantSlug: string): string {
+  const safeTenant = sanitizeTenantAssetKey(tenantSlug);
+  return path.join(/*turbopackIgnore: true*/ resolveDataRootDirectory(), "data", "uploads", safeTenant, "receipts");
 }
 
 /**
@@ -177,13 +172,19 @@ export function readClientPaymentReceiptFile(
   const contentType = EXT_TO_RECEIPT_MIME[ext];
   if (!contentType) return null;
 
-  const fullPath = path.join(/*turbopackIgnore: true*/ resolveTenantReceiptsDir(safeTenant), fileName);
-  try {
-    if (!fs.existsSync(/*turbopackIgnore: true*/ fullPath)) return null;
-    const buffer = fs.readFileSync(/*turbopackIgnore: true*/ fullPath);
-    if (buffer.length === 0) return null;
-    return { buffer, contentType, fileName };
-  } catch {
-    return null;
+  const candidates = [
+    path.join(/*turbopackIgnore: true*/ resolveTenantReceiptsDir(safeTenant), fileName),
+    path.join(/*turbopackIgnore: true*/ resolveLegacyNestedReceiptsDir(safeTenant), fileName),
+  ];
+  for (const fullPath of candidates) {
+    try {
+      if (!fs.existsSync(/*turbopackIgnore: true*/ fullPath)) continue;
+      const buffer = fs.readFileSync(/*turbopackIgnore: true*/ fullPath);
+      if (buffer.length === 0) continue;
+      return { buffer, contentType, fileName };
+    } catch {
+      // Try fallback location
+    }
   }
+  return null;
 }

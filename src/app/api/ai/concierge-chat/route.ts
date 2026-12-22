@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
+import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import {
   normalizeAccentId,
   resolveServerContextEnvelope,
@@ -104,6 +105,31 @@ function detectTradingConfirmationGate(
   return null;
 }
 
+const CHAT_RATE_WINDOW_MS = 10 * 60_000;
+const VISITOR_CHAT_MAX_REQUESTS = 12;
+const AUTH_CHAT_MAX_REQUESTS = 60;
+const MAX_AUTH_ATTACHMENT_B64_CHARS = 3_500_000;
+const chatRateBuckets = new Map<string, number[]>();
+
+function checkChatRateLimit(key: string, maxRequests: number): boolean {
+  const now = Date.now();
+  if (chatRateBuckets.size > 1000) {
+    for (const [k, hits] of chatRateBuckets.entries()) {
+      const fresh = hits.filter((t) => now - t < CHAT_RATE_WINDOW_MS);
+      if (fresh.length === 0) chatRateBuckets.delete(k);
+      else chatRateBuckets.set(k, fresh);
+    }
+  }
+  const recent = (chatRateBuckets.get(key) || []).filter((t) => now - t < CHAT_RATE_WINDOW_MS);
+  if (recent.length >= maxRequests) {
+    chatRateBuckets.set(key, recent);
+    return false;
+  }
+  recent.push(now);
+  chatRateBuckets.set(key, recent);
+  return true;
+}
+
 const stripMarkdown = (text: string): string =>
   text
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
@@ -142,6 +168,38 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           ? (body.selectedEntityIds as Record<string, string>)
           : undefined,
     });
+
+    const clientIp =
+      req.headers.get("x-real-ip")?.trim() ||
+      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+      "unknown";
+    const rateLimitMax =
+      envelope.actorType === "visitor" ? VISITOR_CHAT_MAX_REQUESTS : AUTH_CHAT_MAX_REQUESTS;
+    const rateKey = `${getActiveTenantSlug()}:${envelope.actorType}:${clientIp}`;
+    if (!checkChatRateLimit(rateKey, rateLimitMax)) {
+      return NextResponse.json(
+        {
+          error: isAr
+            ? "تم تجاوز الحد المسموح للرسائل مؤقتاً. يرجى المحاولة بعد دقائق."
+            : "Rate limit exceeded. Please try again in a few minutes.",
+          code: "RATE_LIMITED",
+        },
+        { status: 429 }
+      );
+    }
+
+    const rawAttachments = Array.isArray(body.attachments) ? body.attachments : [];
+    if (envelope.actorType === "visitor" && rawAttachments.length > 0) {
+      return NextResponse.json(
+        {
+          error: isAr
+            ? "يرجى تسجيل الدخول لرفع الصور أو المستندات للمساعد الذكي."
+            : "Please sign in to upload image or PDF attachments.",
+          code: "AUTH_REQUIRED_FOR_ATTACHMENTS",
+        },
+        { status: 401 }
+      );
+    }
 
     const classification = classifyTradingSubagent(
       message,
@@ -298,12 +356,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       },
     ];
 
-    const attachments = Array.isArray(body.attachments) ? body.attachments.slice(0, 2) : [];
+    const attachments = envelope.actorType === "visitor" ? [] : rawAttachments.slice(0, 2);
     for (const att of attachments) {
       if (!att || typeof att !== "object") continue;
       const dataUrl = String((att as Record<string, unknown>).dataUrl ?? "");
       const m = dataUrl.match(/^data:(image\/(?:jpeg|png|webp)|application\/pdf);base64,(.+)$/);
-      if (m && m[2].length < 7_000_000) {
+      if (m && m[2].length < MAX_AUTH_ATTACHMENT_B64_CHARS) {
         currentParts.push({ inlineData: { mimeType: m[1], data: m[2] } });
       }
     }

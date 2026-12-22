@@ -162,21 +162,34 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
         const po = await prisma.purchaseOrder.findUnique({
           where: { id: purchaseOrderId },
-          include: { items: true },
+          include: { items: true, goodsReceipts: true },
         });
         if (!po) return jsonError("أمر الشراء غير موجود", 404);
 
         const grnItemsInput = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : [];
         const orderedTotalQty = po.items.reduce((s, it) => s + Number(it.quantity), 0);
+        const priorReceivedQty = po.goodsReceipts
+          .filter((g) => g.status !== "cancelled")
+          .reduce((s, g) => s + Number(g.receivedTotalQty || 0), 0);
         const receivedTotalQty =
           grnItemsInput.length > 0
             ? grnItemsInput.reduce((s, it) => s + Math.max(0, Number(it.quantity) || 0), 0)
             : body.receivedTotalQty !== undefined
               ? Number(body.receivedTotalQty)
-              : orderedTotalQty;
+              : Math.max(0, orderedTotalQty - priorReceivedQty);
+        if (
+          !body.allowOverReceipt &&
+          orderedTotalQty > 0 &&
+          priorReceivedQty + receivedTotalQty > orderedTotalQty + 0.0001
+        ) {
+          return jsonError(
+            `GRN_OVER_RECEIPT: الكمية المستلمة التراكمية (${priorReceivedQty + receivedTotalQty}) تتجاوز الكمية المطلوبة في أمر الشراء (${orderedTotalQty}).`,
+            422
+          );
+        }
         const qtySummary = computeGrnVarianceSummary({
           orderedTotalQty,
-          receivedTotalQty,
+          receivedTotalQty: priorReceivedQty + receivedTotalQty,
         });
 
         const receivedTotal = body.receivedTotal !== undefined ? Number(body.receivedTotal) : Number(po.grandTotal);
@@ -303,6 +316,15 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
                 postJeFn: postJournalEntry,
               });
               if (resLayer.journalEntry) grnJournalEntryId = resLayer.journalEntry.id;
+              const matchedPoItem = po.items.find((it) => it.itemId === itemId);
+              if (matchedPoItem) {
+                await tx.purchaseOrderItem.update({
+                  where: { id: matchedPoItem.id },
+                  data: {
+                    receivedBaseQty: Number(matchedPoItem.receivedBaseQty || 0) + qtyBase,
+                  },
+                });
+              }
             }
             if (grnJournalEntryId) {
               await tx.goodsReceipt.update({
@@ -312,9 +334,15 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             }
           }
 
-          if (po.status === "DRAFT" || po.status === "PENDING_APPROVAL") {
-            await tx.purchaseOrder.update({ where: { id: po.id }, data: { status: "APPROVED" } });
-          }
+          const cumulativeReceivedAfter = priorReceivedQty + receivedTotalQty;
+          const isFullyReceived = orderedTotalQty <= 0 || cumulativeReceivedAfter >= orderedTotalQty - 0.0001;
+          await tx.purchaseOrder.update({
+            where: { id: po.id },
+            data: {
+              ...(po.status === "DRAFT" || po.status === "PENDING_APPROVAL" ? { status: "APPROVED" } : {}),
+              workflowStatus: isFullyReceived ? "grn_posted" : "grn_receiving",
+            },
+          });
           return grnJournalEntryId ? { ...created, journalEntryId: grnJournalEntryId } : created;
         });
 

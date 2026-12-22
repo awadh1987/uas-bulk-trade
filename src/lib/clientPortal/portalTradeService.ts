@@ -1925,7 +1925,22 @@ export async function advanceClientOrderLifecycleTx(
   });
   if (!row) throw new PortalTradeError("NOT_FOUND", "الطلب غير موجود ضمن نطاق المنشأة", 404);
   const current = deriveClientLifecycleStatus(row);
-  if (!canTransitionLifecycle(current, params.to)) {
+  if (current === params.to) {
+    // Idempotent replay when already in target lifecycle state (e.g. client confirmed POD before staff RECORD_DELIVERY)
+    if ((params.to === "delivered" || params.to === "partially_delivered") && !row.deliveredAt) {
+      return tx.clientGoodsRequest.update({
+        where: { id: row.id },
+        data: { deliveredAt: new Date() },
+      });
+    }
+    return row;
+  }
+  const allowPreAccountingPodReconcile =
+    !row.linkedInvoiceId &&
+    Boolean(row.podConfirmedAt) &&
+    current === "delivered" &&
+    params.to === "partially_delivered";
+  if (!canTransitionLifecycle(current, params.to) && !allowPreAccountingPodReconcile) {
     throw new PortalTradeError(
       "INVALID_LIFECYCLE_TRANSITION",
       `لا يمكن الانتقال من (${CLIENT_LIFECYCLE_LABELS_AR[current]}) إلى (${CLIENT_LIFECYCLE_LABELS_AR[params.to]})`,

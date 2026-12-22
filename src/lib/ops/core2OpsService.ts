@@ -1363,14 +1363,27 @@ export async function postGoodsReceipt(
     }> =
       Array.isArray(input.items) && input.items.length > 0
         ? input.items
-        : po.items.map((it) => ({
-          poItemId: it.id,
-          itemId: it.itemId,
-          variantId: it.variantId,
-          quantity: toDecimalNumber(it.quantity, 0),
-          unitCost: toDecimalNumber(it.unitPrice, 0),
-          multiplierToBase: toDecimalNumber(it.multiplierToBase, 1),
-        }));
+        : po.items
+            .map((it) => {
+              const mult = Math.max(0.0001, toDecimalNumber(it.multiplierToBase, 1));
+              const orderedQty = toDecimalNumber(it.quantity, 0);
+              const alreadyRecQty = dDiv(toDecimalNumber(it.receivedBaseQty, 0), mult, 4);
+              const remainingQty = Math.max(0, round4Decimal(dSub(orderedQty, alreadyRecQty, 4)));
+              return {
+                poItemId: it.id,
+                itemId: it.itemId,
+                variantId: it.variantId,
+                quantity: remainingQty,
+                unitCost: toDecimalNumber(it.unitPrice, 0),
+                multiplierToBase: mult,
+              };
+            })
+            .filter((x) => x.quantity > 0);
+
+    const cumulativeReceivedByPoItem = new Map<string, number>(
+      po.items.map((it) => [it.id, toDecimalNumber(it.receivedBaseQty, 0)])
+    );
+    const allowOverReceipt = Boolean((input as { allowOverReceipt?: boolean }).allowOverReceipt);
 
     let receivedTotal = 0;
     let receivedTotalBase = 0;
@@ -1390,6 +1403,20 @@ export async function postGoodsReceipt(
       const unitCost = round2Decimal(Number(line.unitCost ?? poItem?.unitPrice ?? 0));
       const mult = Math.max(0.0001, round4Decimal(Number(line.multiplierToBase ?? poItem?.multiplierToBase ?? 1)));
       if (!(qty > 0)) continue;
+
+      if (poItem && !allowOverReceipt) {
+        const poItemMult = Math.max(0.0001, toDecimalNumber(poItem.multiplierToBase, mult));
+        const orderedBase = dMul(toDecimalNumber(poItem.quantity, 0), poItemMult, 4);
+        const alreadyReceivedBase = cumulativeReceivedByPoItem.get(poItem.id) ?? 0;
+        const incomingBase = dMul(qty, mult, 4);
+        if (orderedBase > 0 && dAdd(alreadyReceivedBase, incomingBase, 4) > orderedBase + 0.0001) {
+          throw new Core2OpsError(
+            "GRN_OVER_RECEIPT",
+            `الكمية المستلمة التراكمية (${dAdd(alreadyReceivedBase, incomingBase, 4)}) تتجاوز الكمية المطلوبة في أمر الشراء (${orderedBase})`,
+            422
+          );
+        }
+      }
 
       receivedTotalQty = dAdd(receivedTotalQty, qty, 4);
       const lineOrderedQty = poItem ? toDecimalNumber(poItem.quantity, 0) : null;
@@ -1475,9 +1502,11 @@ export async function postGoodsReceipt(
         }
 
         if (poItem) {
+          const nextPoItemReceivedBase = dAdd(cumulativeReceivedByPoItem.get(poItem.id) ?? toDecimalNumber(poItem.receivedBaseQty, 0), qtyBase, 4);
+          cumulativeReceivedByPoItem.set(poItem.id, nextPoItemReceivedBase);
           await tx.purchaseOrderItem.update({
             where: { id: poItem.id },
-            data: { receivedBaseQty: dAdd(toDecimalNumber(poItem.receivedBaseQty, 0), qtyBase, 4) },
+            data: { receivedBaseQty: nextPoItemReceivedBase },
           });
         }
 
@@ -1624,9 +1653,26 @@ export async function postGoodsReceipt(
         },
       });
 
+    const allPoItemsReceived =
+      po.items.length === 0 ||
+      po.items.every((it) => {
+        const orderedBase = dMul(
+          toDecimalNumber(it.quantity, 0),
+          Math.max(0.0001, toDecimalNumber(it.multiplierToBase, 1)),
+          4
+        );
+        if (orderedBase <= 0) return true;
+        const recBase = cumulativeReceivedByPoItem.get(it.id) ?? toDecimalNumber(it.receivedBaseQty, 0);
+        return recBase >= orderedBase - 0.0001;
+      });
+
     await tx.purchaseOrder.update({
       where: { id: po.id },
-      data: { workflowStatus: "grn_posted", status: "APPROVED", warehouseId: warehouse.id },
+      data: {
+        workflowStatus: allPoItemsReceived ? "grn_posted" : "grn_receiving",
+        status: "APPROVED",
+        warehouseId: warehouse.id,
+      },
     });
 
     let billResult: Awaited<ReturnType<typeof postVendorBill>> | null = null;
@@ -2703,6 +2749,8 @@ interface ReturnLineStored {
   returnBaseQty: number;
   unitPriceBase: number;
   amount: number;
+  qcRestockBaseQty?: number;
+  qcScrapBaseQty?: number;
 }
 
 type StaffReturnRow = Prisma.ClientReturnRequestGetPayload<Record<string, never>>;
@@ -2859,6 +2907,7 @@ export async function triageOrInspectReturnRequest(
     let totalRestock = 0;
     let totalScrap = 0;
 
+    const updatedLines: ReturnLineStored[] = [];
     for (const rl of returnLines) {
       const qc = qcMap.get(rl.requestLineId);
       const restock = qc ? round4Decimal(Number(qc.restockBaseQty)) : rl.returnBaseQty;
@@ -2872,6 +2921,11 @@ export async function triageOrInspectReturnRequest(
       }
       totalRestock = dAdd(totalRestock, restock, 4);
       totalScrap = dAdd(totalScrap, scrap, 4);
+      updatedLines.push({
+        ...rl,
+        qcRestockBaseQty: restock,
+        qcScrapBaseQty: scrap,
+      });
     }
 
     const qcStatus = totalScrap === 0 ? "PASSED_RESTOCK" : totalRestock === 0 ? "DAMAGED_SCRAP" : "MIXED";
@@ -2883,6 +2937,7 @@ export async function triageOrInspectReturnRequest(
         qcStatus,
         restockBaseQty: totalRestock,
         scrapBaseQty: totalScrap,
+        linesJson: JSON.stringify(updatedLines),
         qcNotes: input.qcNotes || null,
         inspectedByName: actor.userDisplay,
         inspectedAt: new Date(),
@@ -3039,22 +3094,30 @@ export async function approveAndSettleReturnRequest(
         if (!item) throw new Core2OpsError("NOT_FOUND", "صنف المرتجع غير موجود", 404);
 
         const qc = qcMap.get(rl.requestLineId);
+        const hasPersistedLineQc =
+          typeof rl.qcRestockBaseQty === "number" && typeof rl.qcScrapBaseQty === "number";
         const restockQty = qc
           ? round4Decimal(Number(qc.restockBaseQty))
           : input.qcLines
             ? rl.returnBaseQty
-            : row.qcStatus === "DAMAGED_SCRAP"
-              ? 0
-              : row.qcStatus === "MIXED" && toDecimalNumber(row.restockBaseQty, 0) + toDecimalNumber(row.scrapBaseQty, 0) > 0
-                ? toDecimalNumber(row.restockBaseQty, 0)
-                : rl.returnBaseQty;
+            : hasPersistedLineQc
+              ? round4Decimal(Number(rl.qcRestockBaseQty))
+              : row.qcStatus === "DAMAGED_SCRAP"
+                ? 0
+                : row.qcStatus === "MIXED" &&
+                    storedLines.length === 1 &&
+                    toDecimalNumber(row.restockBaseQty, 0) + toDecimalNumber(row.scrapBaseQty, 0) > 0
+                  ? toDecimalNumber(row.restockBaseQty, 0)
+                  : rl.returnBaseQty;
         const scrapQty = qc
           ? round4Decimal(Number(qc.scrapBaseQty))
           : input.qcLines
             ? 0
-            : row.qcStatus === "DAMAGED_SCRAP"
-              ? rl.returnBaseQty
-              : Math.max(0, dSub(rl.returnBaseQty, restockQty, 4));
+            : hasPersistedLineQc
+              ? round4Decimal(Number(rl.qcScrapBaseQty))
+              : row.qcStatus === "DAMAGED_SCRAP"
+                ? rl.returnBaseQty
+                : Math.max(0, dSub(rl.returnBaseQty, restockQty, 4));
 
         if (restockQty < 0 || scrapQty < 0 || Math.abs(dSub(dAdd(restockQty, scrapQty, 4), rl.returnBaseQty, 4)) > 1e-4) {
           throw new Core2OpsError(

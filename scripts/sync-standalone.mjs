@@ -22,15 +22,22 @@ function mergeMissingFiles(src, dest) {
   fs.cpSync(src, dest, { recursive: true, force: false, errorOnExist: false });
 }
 
-// Preserve any runtime-uploaded assets inside standalone/data before syncing rootDir/data -> standalone/data
-for (const persistentSubdir of [
+// Preserve any runtime-uploaded assets and runtime governance/billing/license state inside standalone/data before syncing rootDir/data -> standalone/data
+const PERSISTENT_DATA_SUBDIRS = [
   "item-images",
   "uploads",
   "vision-archive",
   "copilot-memory",
   "thread-attachments",
   "portal-thread-attachments",
-]) {
+  "billing",
+  "licenses",
+  "control-panel",
+  "backups",
+  "tenants",
+];
+
+for (const persistentSubdir of PERSISTENT_DATA_SUBDIRS) {
   mergeMissingFiles(
     path.join(standaloneDir, "data", persistentSubdir),
     path.join(rootDir, "data", persistentSubdir)
@@ -41,14 +48,7 @@ for (const persistentSubdir of [
 copyDirClean(path.join(nextDir, "static"), path.join(standaloneDir, ".next", "static"));
 copyDirClean(path.join(rootDir, "public"), path.join(standaloneDir, "public"));
 copyDirClean(path.join(rootDir, "data"), path.join(standaloneDir, "data"));
-for (const persistentSubdir of [
-  "item-images",
-  "uploads",
-  "vision-archive",
-  "copilot-memory",
-  "thread-attachments",
-  "portal-thread-attachments",
-]) {
+for (const persistentSubdir of PERSISTENT_DATA_SUBDIRS) {
   fs.mkdirSync(path.join(standaloneDir, "data", persistentSubdir), { recursive: true });
 }
 

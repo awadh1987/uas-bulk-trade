@@ -174,7 +174,7 @@ export function SidebarNav({
   };
 
   const [procSubTab, setProcSubTab] = React.useState<"pos" | "bills" | "payments" | "vendors">("pos");
-  const [commSubTab, setCommSubTab] = React.useState<"orders" | "catalog" | "dispatch">("orders");
+  const [commSubTab, setCommSubTab] = React.useState<"orders" | "catalog" | "dispatch" | "core2">("orders");
   const [sysSubTab, setSysSubTab] = React.useState<"default" | "superadmin-licenses" | "control-panel">("default");
   const currentContext = `${activeTab}:${activeTradingSector}`;
   const [sectionToggles, setSectionToggles] = React.useState<
@@ -246,7 +246,7 @@ export function SidebarNav({
       case "proc_vendors":
         return activeTab === "procurement" && procSubTab === "vendors";
       case "commercial_dispatch":
-        return activeTab === "commercial" && commSubTab === "dispatch";
+        return activeTab === "commercial" && (commSubTab === "core2" || commSubTab === "dispatch");
       case "coa":
         return activeTab === "coa" || activeTab === "accounting";
       case "superadmin_licenses":
@@ -299,8 +299,9 @@ export function SidebarNav({
         break;
       }
       case "commercial_dispatch":
-        setCommSubTab("dispatch");
-        dispatchSubTabEvent("uas_commercial_subtab", "uas:commercial-subtab", "dispatch");
+        setCommSubTab("core2");
+        dispatchSubTabEvent("uas_core2_subtab", "uas:core2-subtab", "dispatch");
+        dispatchSubTabEvent("uas_commercial_subtab", "uas:commercial-subtab", "core2");
         onSelectSector("COMMERCIAL");
         break;
       case "superadmin_licenses":

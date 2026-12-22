@@ -84,6 +84,7 @@ export interface PostJournalEntryInput {
   autoReverseNextPeriod?: boolean;
   autoReverseDate?: Date | string | null;
   recurringScheduleId?: string | null;
+  preserveExactLineCostCenters?: boolean;
   tx?: Prisma.TransactionClient;
 }
 
@@ -879,11 +880,13 @@ export async function postJournalEntry(input: PostJournalEntryInput) {
             ? line.subProjectId
             : input.subProjectId ?? null,
         harvestCycleId: line.harvestCycleId ?? null,
-        costCenterId: resolveLineCostCenter({
-          line: line.costCenterId,
-          entry: input.costCenterId,
-          accountDefault: account.defaultCostCenterId,
-        }),
+        costCenterId: input.preserveExactLineCostCenters
+          ? line.costCenterId ?? null
+          : resolveLineCostCenter({
+              line: line.costCenterId,
+              entry: input.costCenterId,
+              accountDefault: account.defaultCostCenterId,
+            }),
       });
     }
 
@@ -1211,9 +1214,6 @@ export async function reverseJournalEntry(input: {
       throw new Error("JOURNAL_ALREADY_REVERSED_OR_NOT_POSTED");
     }
 
-    const headerCostCenterId =
-      original.lines.find((l) => l.costCenterId)?.costCenterId ?? null;
-
     const reversal = await postJournalEntry({
       tx,
       date: reversalDate,
@@ -1224,7 +1224,8 @@ export async function reverseJournalEntry(input: {
       sourceId: original.id,
       projectId: original.projectId,
       subProjectId: original.subProjectId,
-      costCenterId: headerCostCenterId,
+      costCenterId: null,
+      preserveExactLineCostCenters: true,
       createdById: input.createdById,
       status: "POSTED",
       allowLockedAdjustment: Boolean(input.allowLockedAdjustment),
@@ -1243,7 +1244,7 @@ export async function reverseJournalEntry(input: {
         projectId: l.projectId,
         subProjectId: l.subProjectId,
         harvestCycleId: l.harvestCycleId,
-        costCenterId: l.costCenterId,
+        costCenterId: l.costCenterId ?? null,
       })),
     });
 
@@ -1538,18 +1539,45 @@ export async function postVendorBill(input: PostVendorBillInput) {
       }
     }
 
-    // Check if linked PO already posted GRN/IR inventory accrual
+    // Check if linked PO already posted GRN/IR inventory accrual and compute remaining unbilled accrual for PPV clearing
     let hasPostedGrnAccrual = false;
+    let remainingGrnAccrual = 0;
+    let ppvAllowedTolerance = 0;
     if (input.purchaseOrderId && input.isInventory) {
-      const grnAccrued = await tx.goodsReceipt.count({
-        where: { purchaseOrderId: input.purchaseOrderId, journalEntryId: { not: null } },
-      });
-      hasPostedGrnAccrual = grnAccrued > 0;
+      const [accruedGrns, priorPoBills, ppvSettingsRow] = await Promise.all([
+        tx.goodsReceipt.findMany({
+          where: { purchaseOrderId: input.purchaseOrderId, journalEntryId: { not: null } },
+          select: { receivedTotal: true },
+        }),
+        tx.vendorBill.findMany({
+          where: {
+            purchaseOrderId: input.purchaseOrderId,
+            status: { not: "VOIDED" },
+            documentStatus: { not: "VOIDED" },
+            billType: "BILL",
+          },
+          select: { subTotal: true, totalAmount: true },
+        }),
+        tx.systemSettings.findUnique({ where: { id: "default" } }),
+      ]);
+      hasPostedGrnAccrual = accruedGrns.length > 0;
+      if (hasPostedGrnAccrual) {
+        const postedGrnTotal = accruedGrns.reduce((s, g) => dAdd(s, toNum(g.receivedTotal), 4), 0);
+        const priorBilled = priorPoBills.reduce((s, b) => dAdd(s, toNum(b.subTotal) || toNum(b.totalAmount), 4), 0);
+        remainingGrnAccrual = Math.max(0, round4(dSub(postedGrnTotal, priorBilled, 4)));
+        const ppvSettings = parseAccountingSettings(ppvSettingsRow);
+        ppvAllowedTolerance = Math.max(
+          ppvSettings.threeWayToleranceAmount,
+          (postedGrnTotal * ppvSettings.threeWayTolerancePct) / 100,
+          0.01
+        );
+      }
     }
 
+    const grnClearingCode = controlAccounts.grnClearingAccount || "215101";
     const defaultDebitCode = input.isInventory
       ? hasPostedGrnAccrual
-        ? controlAccounts.grnClearingAccount || "215101"
+        ? grnClearingCode
         : controlAccounts.inventoryInputsAccount || controlAccounts.inventoryAssetAccount || "113201"
       : controlAccounts.operatingExpenseAccount || "524101";
     const debitAccount = await resolveOrCreatePostingAccountTx(tx, {
@@ -1575,15 +1603,52 @@ export async function postVendorBill(input: PostVendorBillInput) {
 
     const jeLines: JournalLineInput[] = [];
     if (!isCreditNote) {
-      jeLines.push({
-        accountId: debitAccount.id,
-        debit: netAmount,
-        currency,
-        exchangeRate: rate,
-        memo: input.notes || `مشتريات (${billType}) من ${vendor.nameAr}`,
-        projectId: project.id,
-        subProjectId: input.subProjectId ?? null,
-      });
+      const ppvDiff =
+        hasPostedGrnAccrual &&
+        debitAccount.code === grnClearingCode &&
+        remainingGrnAccrual > 0.005
+          ? round4(dSub(netAmount, remainingGrnAccrual, 4))
+          : 0;
+      const shouldPostPpv =
+        Math.abs(ppvDiff) > 0.005 &&
+        (Math.abs(ppvDiff) <= ppvAllowedTolerance ||
+          Boolean(input.overrideThreeWayMatch) ||
+          netAmount > remainingGrnAccrual);
+
+      if (shouldPostPpv) {
+        jeLines.push({
+          accountId: debitAccount.id,
+          debit: remainingGrnAccrual,
+          currency,
+          exchangeRate: rate,
+          memo: input.notes || `إقفال وسيط استلام البضائع (${billType}) من ${vendor.nameAr}`,
+          projectId: project.id,
+          subProjectId: input.subProjectId ?? null,
+        });
+        const ppvAccountCode = controlAccounts.cogsInventoryAccount || "512201";
+        jeLines.push({
+          accountCode: ppvAccountCode,
+          ...(ppvDiff > 0 ? { debit: ppvDiff } : { credit: Math.abs(ppvDiff) }),
+          currency,
+          exchangeRate: rate,
+          memo:
+            ppvDiff > 0
+              ? `فرق سعر مشتريات (PPV) - ${billNumber}`
+              : `وفر/فرق سعر مشتريات (PPV) - ${billNumber}`,
+          projectId: project.id,
+          subProjectId: input.subProjectId ?? null,
+        });
+      } else {
+        jeLines.push({
+          accountId: debitAccount.id,
+          debit: netAmount,
+          currency,
+          exchangeRate: rate,
+          memo: input.notes || `مشتريات (${billType}) من ${vendor.nameAr}`,
+          projectId: project.id,
+          subProjectId: input.subProjectId ?? null,
+        });
+      }
       for (const [vatCode, amt] of purchaseTaxByAccount.entries()) {
         if (amt > 0.005) {
           jeLines.push({

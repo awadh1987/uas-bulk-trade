@@ -3,11 +3,13 @@ import { withTenantRoute } from "@/lib/prisma";
 import { transferBetweenTreasuries } from "@/lib/accounting/ledgerService";
 import { getBootstrapState } from "@/lib/serverBootstrap";
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
+import { withIdempotency } from "@/lib/idempotencyGuard";
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
-  try {
-    const body = (await req.json()) as Record<string, unknown>;
-    const auth = await authorizeApiAction(body, req, {
+  return withIdempotency(req, async (idemReq) => {
+    try {
+      const body = (await idemReq.json()) as Record<string, unknown>;
+      const auth = await authorizeApiAction(body, idemReq, {
       moduleId: "treasury",
       action: "treasury",
       dateChanged: Boolean(body.date),
@@ -38,9 +40,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
     const state = await getBootstrapState();
     return NextResponse.json({ ...result, state }, { status: 201 });
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : "تعذر تنفيذ التحويل المالي";
-    return jsonError(msg, msg.includes("NOT_FOUND") ? 404 : 400);
-  }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "تعذر تنفيذ التحويل المالي";
+      return jsonError(msg, msg.includes("NOT_FOUND") ? 404 : 400);
+    }
+  });
 });
 

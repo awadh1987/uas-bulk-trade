@@ -12,6 +12,8 @@ import {
 } from "@/lib/licensing/verifier";
 import { appendAuditLogTx, hashPassword } from "@/lib/serverBootstrap";
 import { jsonError } from "@/lib/apiHelpers";
+import { getActiveTenantId } from "@/lib/tenant/tenantContext";
+import { recordUserSessionRevocation } from "@/lib/controlPanel/governanceStore";
 
 export const dynamic = "force-dynamic";
 
@@ -174,19 +176,27 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       );
     }
 
-    // 4. Confirm License Matches Installed License
+    // 4. Confirm License Matches Installed License (fail closed if no license is installed)
     const installed = loadInstalledLicense();
-    if (installed.license) {
-      if (installed.license.license_id !== licenseObj.license_id) {
-        recordFailedAttempt(clientIp);
-        return NextResponse.json(
-          {
-            error: `ملف الترخيص المقدم (${licenseObj.license_id}) لا يطابق الترخيص المثبت حالياً على النظام (${installed.license.license_id}).`,
-            code: "LICENSE_ID_MISMATCH",
-          },
-          { status: 403 }
-        );
-      }
+    if (!installed.license) {
+      recordFailedAttempt(clientIp);
+      return NextResponse.json(
+        {
+          error: "لا يوجد ترخيص رقمي مثبت ومعتمد لهذه المنشأة — لا يمكن إتمام استعادة كلمة المرور.",
+          code: "INSTALLED_LICENSE_REQUIRED",
+        },
+        { status: 403 }
+      );
+    }
+    if (installed.license.license_id !== licenseObj.license_id) {
+      recordFailedAttempt(clientIp);
+      return NextResponse.json(
+        {
+          error: "ملف الترخيص المقدم لا يطابق الترخيص المثبت حالياً على النظام.",
+          code: "LICENSE_ID_MISMATCH",
+        },
+        { status: 403 }
+      );
     }
 
     // 5. Confirm Company Name Matches License
@@ -195,7 +205,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       recordFailedAttempt(clientIp);
       return NextResponse.json(
         {
-          error: `اسم المنشأة المدخل (${companyName}) لا يطابق اسم المنشأة المعتمد في الترخيص الرقمي (${licenseCompany}).`,
+          error: "اسم المنشأة المدخل لا يطابق اسم المنشأة المعتمد في الترخيص الرقمي.",
           code: "COMPANY_NAME_MISMATCH",
         },
         { status: 403 }
@@ -241,14 +251,24 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       });
     });
 
-    // 8. Clear Failed Rate Limit on Success
+    // 8. Revoke all active sessions for the recovered admin account
+    try {
+      recordUserSessionRevocation(getActiveTenantId(), adminUser.id, {
+        revokedBeforeMs: now.getTime() - 1,
+        blockSignIn: false,
+        reason: "ADMIN_PASSWORD_RECOVERED_VIA_LICENSE",
+        updatedBy: "recover-admin",
+      });
+    } catch (revErr) {
+      console.warn("[RecoverAdmin] Non-fatal notice recording session revocation:", revErr);
+    }
+
+    // 9. Clear Failed Rate Limit on Success
     clearRateLimit(clientIp);
 
     return NextResponse.json({
       ok: true,
-      message: "تمت استعادة كلمة مرور مدير النظام بنجاح! يمكنك الآن تسجيل الدخول بكلمة المرور الجديدة.",
-      username: adminUser.username,
-      email: adminUser.email,
+      message: "تمت استعادة كلمة مرور مدير النظام بنجاح! تم إنهاء الجلسات السابقة ويمكنك الآن تسجيل الدخول بكلمة المرور الجديدة.",
     });
   } catch (error) {
     console.error("POST /api/auth/recover-admin error:", error);

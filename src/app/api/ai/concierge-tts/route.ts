@@ -1,6 +1,32 @@
 import { NextRequest, NextResponse } from "next/server";
+import { withTenantRoute } from "@/lib/prisma";
+import { resolveServerContextEnvelope } from "@/lib/ai/contextEnvelope";
+import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 
 export const dynamic = "force-dynamic";
+
+const TTS_RATE_WINDOW_MS = 60_000;
+const TTS_RATE_MAX_REQUESTS = 20;
+const ttsRateBuckets = new Map<string, number[]>();
+
+function checkTtsRateLimit(key: string): boolean {
+  const now = Date.now();
+  if (ttsRateBuckets.size > 500) {
+    for (const [k, hits] of ttsRateBuckets.entries()) {
+      const fresh = hits.filter((t) => now - t < TTS_RATE_WINDOW_MS);
+      if (fresh.length === 0) ttsRateBuckets.delete(k);
+      else ttsRateBuckets.set(k, fresh);
+    }
+  }
+  const recent = (ttsRateBuckets.get(key) || []).filter((t) => now - t < TTS_RATE_WINDOW_MS);
+  if (recent.length >= TTS_RATE_MAX_REQUESTS) {
+    ttsRateBuckets.set(key, recent);
+    return false;
+  }
+  recent.push(now);
+  ttsRateBuckets.set(key, recent);
+  return true;
+}
 
 const ACCENT_TTS_STYLES: Record<string, string> = {
   msa: "Speak the following text in a warm, natural, clear Modern Standard Arabic concierge voice:",
@@ -34,7 +60,27 @@ function pcmToWavBuffer(pcm: Buffer, sampleRate = 24000, channels = 1, bitsPerSa
   return Buffer.concat([header, pcm]);
 }
 
-export async function POST(req: NextRequest) {
+export const POST = withTenantRoute(async function POST(req: NextRequest) {
+  const envelope = await resolveServerContextEnvelope(req, { route: "/api/ai/concierge-tts" });
+  if (envelope.actorType === "visitor") {
+    return NextResponse.json(
+      { error: "Authentication required for Neural TTS.", code: "AUTH_REQUIRED" },
+      { status: 401 }
+    );
+  }
+
+  const clientIp =
+    req.headers.get("x-real-ip")?.trim() ||
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    "unknown";
+  const rateKey = `${getActiveTenantSlug()}:${envelope.actorType}:${envelope.displayRoleEn}:${clientIp}`;
+  if (!checkTtsRateLimit(rateKey)) {
+    return NextResponse.json(
+      { error: "Too many Neural TTS requests. Please wait a moment.", code: "RATE_LIMITED" },
+      { status: 429 }
+    );
+  }
+
   const apiKey = (process.env.GEMINI_API_KEY || "").trim();
   if (!apiKey) {
     return NextResponse.json(
@@ -128,4 +174,4 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json({ error: "Neural TTS temporarily unavailable." }, { status: 502 });
   }
-}
+});

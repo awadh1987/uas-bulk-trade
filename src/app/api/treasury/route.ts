@@ -8,6 +8,7 @@ import {
 import { appendAuditLogTx, getBootstrapState } from "@/lib/serverBootstrap";
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
 import { ensureCommercialTenantDefaults } from "@/lib/tenant/commercialBootstrapDefaults";
+import { withIdempotency } from "@/lib/idempotencyGuard";
 
 export const dynamic = "force-dynamic";
 
@@ -39,9 +40,10 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 });
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
-  try {
-    const body = (await req.json()) as Record<string, unknown>;
-    const auth = await authorizeApiAction(body, req, {
+  return withIdempotency(req, async (idemReq) => {
+    try {
+      const body = (await idemReq.json()) as Record<string, unknown>;
+      const auth = await authorizeApiAction(body, idemReq, {
       moduleId: "treasury",
       action: "treasury",
       dateChanged: Boolean(body.openingDate),
@@ -101,10 +103,11 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       { treasury: result.treasury, journalEntry: result.journalEntry, state },
       { status: 201 }
     );
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : "تعذر إنشاء حساب الخزينة";
-    return jsonError(msg, 400);
-  }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "تعذر إنشاء حساب الخزينة";
+      return jsonError(msg, 400);
+    }
+  });
 });
 
 async function handleUpdate(req: NextRequest) {
@@ -161,10 +164,10 @@ async function handleUpdate(req: NextRequest) {
 }
 
 export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {
-  return handleUpdate(req);
+  return withIdempotency(req, handleUpdate);
 });
 
 export const PUT = withTenantRoute(async function PUT(req: NextRequest) {
-  return handleUpdate(req);
+  return withIdempotency(req, handleUpdate);
 });
 

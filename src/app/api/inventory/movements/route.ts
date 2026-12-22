@@ -151,8 +151,14 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           if (!Number.isFinite(factorToBase) || factorToBase <= 0) factorToBase = 1;
           await tx.itemUnitConversion.upsert({
             where: { itemId_unitId: { itemId: item.id, unitId: enteredUnitId } },
-            update: { factorToBase, customUnitLabel: customLabel },
-            create: { itemId: item.id, unitId: enteredUnitId, factorToBase, customUnitLabel: customLabel },
+            update: { factorToBase, multiplierToBase: factorToBase, customUnitLabel: customLabel },
+            create: {
+              itemId: item.id,
+              unitId: enteredUnitId,
+              factorToBase,
+              multiplierToBase: factorToBase,
+              customUnitLabel: customLabel,
+            },
           });
         } else if (!Number.isFinite(factorToBase) || factorToBase <= 0) {
           if (enteredUnitId === item.baseUnitId) {

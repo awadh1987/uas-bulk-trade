@@ -1,8 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { sanitizeTenantAssetKey } from "@/lib/brandingAssets";
-import { getDynamicDataDirectory } from "@/lib/tenant/tenantRegistry";
+import { resolveDataRootDirectory, sanitizeTenantAssetKey } from "@/lib/brandingAssets";
 
 export const MAX_THREAD_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 MB
 
@@ -45,18 +44,14 @@ const MIME_TO_EXT: Record<string, string> = {
   "application/vnd.ms-excel": "csv",
 };
 
-function resolveProjectRoot(): string {
-  const baseDir = getDynamicDataDirectory();
-  const normalized = baseDir.replace(/\\/g, "/").replace(/\/+$/, "");
-  if (normalized.endsWith("/.next/standalone")) {
-    return path.resolve(/*turbopackIgnore: true*/ baseDir, "..", "..");
-  }
-  return baseDir;
-}
-
 export function resolveThreadAttachmentsDir(tenantKey: string): string {
   const safeTenant = sanitizeTenantAssetKey(tenantKey);
-  return path.join(/*turbopackIgnore: true*/ resolveProjectRoot(), "data", "portal-thread-attachments", safeTenant);
+  return path.join(/*turbopackIgnore: true*/ resolveDataRootDirectory(), "portal-thread-attachments", safeTenant);
+}
+
+function resolveLegacyNestedThreadAttachmentsDir(tenantKey: string): string {
+  const safeTenant = sanitizeTenantAssetKey(tenantKey);
+  return path.join(/*turbopackIgnore: true*/ resolveDataRootDirectory(), "data", "portal-thread-attachments", safeTenant);
 }
 
 function cleanDisplayFilename(rawName: string, fallbackExt: string): string {
@@ -277,16 +272,21 @@ export function readThreadAttachmentFile(
   const spec = ALLOWED_EXTENSIONS[ext];
   if (!spec) return null;
 
-  const candidate = path.join(/*turbopackIgnore: true*/ resolveThreadAttachmentsDir(safeTenant), rawFilename);
-  try {
-    if (fs.existsSync(/*turbopackIgnore: true*/ candidate)) {
-      const buffer = fs.readFileSync(/*turbopackIgnore: true*/ candidate);
-      if (buffer.length > 0 && buffer.length <= MAX_THREAD_ATTACHMENT_BYTES) {
-        return { buffer, contentType: spec.contentType, kind: spec.kind, ext };
+  const candidates = [
+    path.join(/*turbopackIgnore: true*/ resolveThreadAttachmentsDir(safeTenant), rawFilename),
+    path.join(/*turbopackIgnore: true*/ resolveLegacyNestedThreadAttachmentsDir(safeTenant), rawFilename),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(/*turbopackIgnore: true*/ candidate)) {
+        const buffer = fs.readFileSync(/*turbopackIgnore: true*/ candidate);
+        if (buffer.length > 0 && buffer.length <= MAX_THREAD_ATTACHMENT_BYTES) {
+          return { buffer, contentType: spec.contentType, kind: spec.kind, ext };
+        }
       }
+    } catch {
+      // Try next fallback location
     }
-  } catch {
-    return null;
   }
   return null;
 }

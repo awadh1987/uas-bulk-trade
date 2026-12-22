@@ -903,6 +903,17 @@ export async function decideApprovalRequest(
         if (req.targetType === "PaymentVoucher") {
           const pv = await tx.paymentVoucher.findUnique({ where: { id: req.targetId } });
           if (pv) {
+            const { getExchangeRateToYER, syncTreasuryBalancesFromGlTx } = await import(
+              "@/lib/accounting/ledgerService"
+            );
+            const pvCurr = (pv.currency || "YER").toUpperCase();
+            const pvDate = pv.date || new Date();
+            const pvRate =
+              Number(pv.exchangeRate) > 0 && pvCurr !== "YER"
+                ? Number(pv.exchangeRate)
+                : pvCurr === "YER"
+                  ? 1
+                  : await getExchangeRateToYER(tx, pvCurr, pvDate);
             const allocList = pv.allocationsJson
               ? safeJsonParse<Array<{ billId: string; amount: number }>>(pv.allocationsJson)
               : pv.billId
@@ -912,8 +923,21 @@ export async function decideApprovalRequest(
               for (const alloc of allocList) {
                 const bill = await tx.vendorBill.findUnique({ where: { id: alloc.billId } });
                 if (bill && bill.status !== "VOIDED") {
-                  const nextPaid = Math.round((Number(bill.paidAmount) + Number(alloc.amount)) * 10000) / 10000;
-                  const nextDue = Math.max(0, Math.round((Number(bill.totalAmount) - nextPaid) * 10000) / 10000);
+                  const bCurr = (bill.currency || "YER").toUpperCase();
+                  const billRate =
+                    bCurr === "YER" ? 1 : await getExchangeRateToYER(tx, bCurr, pvDate);
+                  const amountInBillCurr =
+                    pvCurr === bCurr
+                      ? Number(alloc.amount)
+                      : billRate > 0
+                        ? (Number(alloc.amount) * pvRate) / billRate
+                        : Number(alloc.amount);
+                  const nextPaid =
+                    Math.round((Number(bill.paidAmount) + amountInBillCurr) * 10000) / 10000;
+                  const nextDue = Math.max(
+                    0,
+                    Math.round((Number(bill.totalAmount) - nextPaid) * 10000) / 10000
+                  );
                   await tx.vendorBill.update({
                     where: { id: bill.id },
                     data: {
@@ -925,7 +949,6 @@ export async function decideApprovalRequest(
                 }
               }
             }
-            const { syncTreasuryBalancesFromGlTx } = await import("@/lib/accounting/ledgerService");
             await syncTreasuryBalancesFromGlTx(tx);
           }
         }
@@ -933,6 +956,17 @@ export async function decideApprovalRequest(
         if (req.targetType === "ReceiptVoucher") {
           const rv = await tx.receiptVoucher.findUnique({ where: { id: req.targetId } });
           if (rv) {
+            const { getExchangeRateToYER, syncTreasuryBalancesFromGlTx } = await import(
+              "@/lib/accounting/ledgerService"
+            );
+            const rvCurr = (rv.currency || "YER").toUpperCase();
+            const rvDate = rv.date || new Date();
+            const rvRate =
+              Number(rv.exchangeRate) > 0 && rvCurr !== "YER"
+                ? Number(rv.exchangeRate)
+                : rvCurr === "YER"
+                  ? 1
+                  : await getExchangeRateToYER(tx, rvCurr, rvDate);
             const allocList = rv.allocationsJson
               ? safeJsonParse<Array<{ invoiceId: string; amount: number }>>(rv.allocationsJson)
               : rv.invoiceId
@@ -942,8 +976,21 @@ export async function decideApprovalRequest(
               for (const alloc of allocList) {
                 const inv = await tx.salesInvoice.findUnique({ where: { id: alloc.invoiceId } });
                 if (inv && inv.status !== "VOIDED") {
-                  const nextPaid = Math.round((Number(inv.paidAmount) + Number(alloc.amount)) * 10000) / 10000;
-                  const nextDue = Math.max(0, Math.round((Number(inv.totalAmount) - nextPaid) * 10000) / 10000);
+                  const iCurr = (inv.currency || "YER").toUpperCase();
+                  const invRate =
+                    iCurr === "YER" ? 1 : await getExchangeRateToYER(tx, iCurr, rvDate);
+                  const amountInInvCurr =
+                    rvCurr === iCurr
+                      ? Number(alloc.amount)
+                      : invRate > 0
+                        ? (Number(alloc.amount) * rvRate) / invRate
+                        : Number(alloc.amount);
+                  const nextPaid =
+                    Math.round((Number(inv.paidAmount) + amountInInvCurr) * 10000) / 10000;
+                  const nextDue = Math.max(
+                    0,
+                    Math.round((Number(inv.totalAmount) - nextPaid) * 10000) / 10000
+                  );
                   await tx.salesInvoice.update({
                     where: { id: inv.id },
                     data: {
@@ -955,7 +1002,6 @@ export async function decideApprovalRequest(
                 }
               }
             }
-            const { syncTreasuryBalancesFromGlTx } = await import("@/lib/accounting/ledgerService");
             await syncTreasuryBalancesFromGlTx(tx);
           }
         }

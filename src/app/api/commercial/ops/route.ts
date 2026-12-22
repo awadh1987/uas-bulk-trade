@@ -16,6 +16,7 @@ import { convertToBaseQty } from "@/lib/multiUnitInventoryEngine";
 import { isCatalogConflictError } from "@/lib/catalog/unifiedCatalogService";
 import { ensureCommercialTenantDefaults } from "@/lib/tenant/commercialBootstrapDefaults";
 import { normalizeItemMedia } from "@/lib/itemMediaTypes";
+import { withIdempotency } from "@/lib/idempotencyGuard";
 
 export const dynamic = "force-dynamic";
 
@@ -242,12 +243,13 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 });
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
-  try {
-    await ensurePortalSchemaReady();
-    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
-    const action = String(body.action || "").trim().toUpperCase();
+  return withIdempotency(req, async (idemReq) => {
+    try {
+      await ensurePortalSchemaReady();
+      const body = (await idemReq.json().catch(() => ({}))) as Record<string, unknown>;
+      const action = String(body.action || "").trim().toUpperCase();
 
-    const auth = await authorizeApiAction(body, req, {
+      const auth = await authorizeApiAction(body, idemReq, {
       moduleId: "sales",
       action: action.includes("CREATE") || action === "UPSERT_ITEM" ? "create" : "edit",
     });
@@ -493,12 +495,13 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     }
 
     return jsonError("إجراء غير معروف في عمليات القطاع التجاري", 400);
-  } catch (err: unknown) {
-    if (isCatalogConflictError(err)) {
-      return jsonError(err.message, 409);
+    } catch (err: unknown) {
+      if (isCatalogConflictError(err)) {
+        return jsonError(err.message, 409);
+      }
+      const msg = err instanceof Error ? err.message : "تعذر تنفيذ العملية التجارية";
+      if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
+      return jsonError(msg, 400);
     }
-    const msg = err instanceof Error ? err.message : "تعذر تنفيذ العملية التجارية";
-    if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
-    return jsonError(msg, 400);
-  }
+  });
 });

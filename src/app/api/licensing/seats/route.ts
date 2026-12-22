@@ -54,15 +54,22 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     if (seatActor.tenantMismatch || seatActor.spoofAttempt) {
       return forbiddenError("⛔ رفض أمني: الرمز غير مصرح لهذه المنشأة / Cross-tenant session denied");
     }
+    if (!seatActor.authenticated) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: "AUTH_REQUIRED",
+          error: "يجب تسجيل الدخول لعرض بيانات المقاعد / Authentication required.",
+        },
+        { status: 401 }
+      );
+    }
 
     const policy = seatPolicyFromLicense(license);
     const usage = await getSeatUsage(createPrismaSeatStore(), license.license_id, policy);
     const canManage = seatActor.isTenantAdmin;
 
-    const queryEmail = normalizeUserEmail(req.nextUrl.searchParams.get("userEmail") || "");
-    const selfEmail = seatActor.authenticated
-      ? normalizeUserEmail(seatActor.actor?.email || "")
-      : normalizeUserEmail(seatActor.actor?.email || queryEmail);
+    const selfEmail = normalizeUserEmail(seatActor.actor?.email || "");
     const myRequests =
       !canManage && selfEmail
         ? (usage.deviceRequests ?? []).filter((r) => r.userEmail === selfEmail)

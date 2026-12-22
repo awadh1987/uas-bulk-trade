@@ -17,11 +17,13 @@ import {
   jsonError,
   periodLockedError,
 } from "@/lib/apiHelpers";
+import { withIdempotency } from "@/lib/idempotencyGuard";
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
-  try {
-    const body = (await req.json()) as Record<string, unknown>;
-    const auth = await authorizeApiAction(body, req, {
+  return withIdempotency(req, async (idemReq) => {
+    try {
+      const body = (await idemReq.json()) as Record<string, unknown>;
+      const auth = await authorizeApiAction(body, idemReq, {
       moduleId: "expenses",
       action: "create",
       dateChanged: Boolean(body.date),
@@ -110,12 +112,13 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
     const state = await getBootstrapState();
     return NextResponse.json({ createdId: result.expense.id, state }, { status: 201 });
-  } catch (error) {
-    console.error("POST /api/expenses error:", error);
-    const msg = error instanceof Error ? error.message : "تعذر حفظ المصروف التشغيلي";
-    if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
-    return jsonError("تعذر حفظ المصروف التشغيلي", 500);
-  }
+    } catch (error) {
+      console.error("POST /api/expenses error:", error);
+      const msg = error instanceof Error ? error.message : "تعذر حفظ المصروف التشغيلي";
+      if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
+      return jsonError("تعذر حفظ المصروف التشغيلي", 500);
+    }
+  });
 });
 
 async function handleExpensePatch(req: NextRequest) {
@@ -169,9 +172,9 @@ async function handleExpensePatch(req: NextRequest) {
 }
 
 export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {
-  return handleExpensePatch(req);
+  return withIdempotency(req, handleExpensePatch);
 });
 
 export const PUT = withTenantRoute(async function PUT(req: NextRequest) {
-  return handleExpensePatch(req);
+  return withIdempotency(req, handleExpensePatch);
 });

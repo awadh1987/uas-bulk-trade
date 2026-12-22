@@ -11,6 +11,7 @@ import {
 import { dAdd, dDiv, dMul, dSub, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { recordAuditDiffTx } from "@/lib/accounting/ledgerService";
+import { isPostgresRuntime } from "@/lib/tenant/tenantDbManager";
 
 export interface StockBucketActor {
   userId?: string | null;
@@ -42,7 +43,29 @@ export function computeAvailableBaseQty(
 }
 
 /**
- * Ensures an item's StockBalance row has consistent `onHandBaseQty`, `qtyOnHandBase`, and `availableBaseQty`.
+ * Acquires a PostgreSQL row-level `FOR UPDATE` lock on the `(itemId, warehouseId)` StockBalance row
+ * to prevent concurrent lost updates / overselling under READ COMMITTED isolation.
+ */
+async function lockStockBalanceRowTx(
+  tx: Prisma.TransactionClient,
+  itemId: string,
+  warehouseId: string
+): Promise<void> {
+  if (!isPostgresRuntime()) return;
+  try {
+    await tx.$queryRaw`
+      SELECT id FROM "StockBalance"
+      WHERE "itemId" = ${itemId} AND "warehouseId" = ${warehouseId}
+      FOR UPDATE
+    `;
+  } catch {
+    // Non-PostgreSQL or mock transaction clients may not support raw FOR UPDATE
+  }
+}
+
+/**
+ * Ensures an item's StockBalance row exists, is row-locked (FOR UPDATE on PostgreSQL),
+ * and has consistent `onHandBaseQty`, `qtyOnHandBase`, and `availableBaseQty`.
  */
 async function ensureStockBalanceTx(
   tx: Prisma.TransactionClient,
@@ -50,45 +73,48 @@ async function ensureStockBalanceTx(
   itemId: string,
   warehouseId: string
 ) {
-  const existing = await tx.stockBalance.findUnique({
+  await lockStockBalanceRowTx(tx, itemId, warehouseId);
+  let existing = await tx.stockBalance.findUnique({
     where: { itemId_warehouseId: { itemId, warehouseId } },
   });
-  if (existing) {
-    const legacyOnHand = toDecimalNumber(existing.qtyOnHandBase, 0);
-    const phase2OnHand = toDecimalNumber(existing.onHandBaseQty, 0);
-    const syncedOnHand = phase2OnHand === 0 && legacyOnHand !== 0 ? legacyOnHand : phase2OnHand;
-    const reserved = Math.max(0, toDecimalNumber(existing.reservedBaseQty, 0));
-    const staged = Math.max(0, toDecimalNumber(existing.outboundStagedBaseQty, 0));
-    const available = computeAvailableBaseQty(syncedOnHand, reserved, staged);
-    return {
-      row: existing,
-      onHand: round4Decimal(syncedOnHand),
-      reserved: round4Decimal(reserved),
-      staged: round4Decimal(staged),
-      available,
-      avgCost: Math.max(0, toDecimalNumber(existing.avgUnitCostBase, 0)),
-    };
+  if (!existing) {
+    try {
+      existing = await tx.stockBalance.create({
+        data: {
+          tenantSlug,
+          itemId,
+          warehouseId,
+          qtyOnHandBase: 0,
+          onHandBaseQty: 0,
+          reservedBaseQty: 0,
+          outboundStagedBaseQty: 0,
+          availableBaseQty: 0,
+          avgUnitCostBase: 0,
+        },
+      });
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code;
+      if (code !== "P2002") throw err;
+    }
+    await lockStockBalanceRowTx(tx, itemId, warehouseId);
+    existing = await tx.stockBalance.findUniqueOrThrow({
+      where: { itemId_warehouseId: { itemId, warehouseId } },
+    });
   }
-  const created = await tx.stockBalance.create({
-    data: {
-      tenantSlug,
-      itemId,
-      warehouseId,
-      qtyOnHandBase: 0,
-      onHandBaseQty: 0,
-      reservedBaseQty: 0,
-      outboundStagedBaseQty: 0,
-      availableBaseQty: 0,
-      avgUnitCostBase: 0,
-    },
-  });
+
+  const legacyOnHand = toDecimalNumber(existing.qtyOnHandBase, 0);
+  const phase2OnHand = toDecimalNumber(existing.onHandBaseQty, 0);
+  const syncedOnHand = phase2OnHand === 0 && legacyOnHand !== 0 ? legacyOnHand : phase2OnHand;
+  const reserved = Math.max(0, toDecimalNumber(existing.reservedBaseQty, 0));
+  const staged = Math.max(0, toDecimalNumber(existing.outboundStagedBaseQty, 0));
+  const available = computeAvailableBaseQty(syncedOnHand, reserved, staged);
   return {
-    row: created,
-    onHand: 0,
-    reserved: 0,
-    staged: 0,
-    available: 0,
-    avgCost: 0,
+    row: existing,
+    onHand: round4Decimal(syncedOnHand),
+    reserved: round4Decimal(reserved),
+    staged: round4Decimal(staged),
+    available,
+    avgCost: Math.max(0, toDecimalNumber(existing.avgUnitCostBase, 0)),
   };
 }
 
@@ -464,13 +490,22 @@ export async function reserveStockBucketTx(
   const nextReserved = dAdd(bal.reserved, qtyBase, 4);
   const nextAvailable = computeAvailableBaseQty(bal.onHand, nextReserved, bal.staged);
 
-  const updated = await tx.stockBalance.update({
-    where: { id: bal.row.id },
+  const reserveGuard = await tx.stockBalance.updateMany({
+    where: {
+      id: bal.row.id,
+      onHandBaseQty: bal.row.onHandBaseQty,
+      reservedBaseQty: bal.row.reservedBaseQty,
+      outboundStagedBaseQty: bal.row.outboundStagedBaseQty,
+    },
     data: {
       reservedBaseQty: nextReserved,
       availableBaseQty: nextAvailable,
     },
   });
+  if (reserveGuard.count !== 1) {
+    throw new Error("STOCK_CONCURRENCY_CONFLICT: تغيّر رصيد المخزون بالتزامن أثناء الحجز — يرجى إعادة المحاولة.");
+  }
+  const updated = await tx.stockBalance.findUniqueOrThrow({ where: { id: bal.row.id } });
 
   await applyVariantDeltaTx(tx, {
     tenantSlug: params.tenantSlug,
@@ -616,14 +651,23 @@ export async function stageOutboundBucketTx(
   const nextStaged = dAdd(bal.staged, qtyBase, 4);
   const nextAvailable = computeAvailableBaseQty(bal.onHand, nextReserved, nextStaged);
 
-  const updated = await tx.stockBalance.update({
-    where: { id: bal.row.id },
+  const stageGuard = await tx.stockBalance.updateMany({
+    where: {
+      id: bal.row.id,
+      onHandBaseQty: bal.row.onHandBaseQty,
+      reservedBaseQty: bal.row.reservedBaseQty,
+      outboundStagedBaseQty: bal.row.outboundStagedBaseQty,
+    },
     data: {
       reservedBaseQty: nextReserved,
       outboundStagedBaseQty: nextStaged,
       availableBaseQty: nextAvailable,
     },
   });
+  if (stageGuard.count !== 1) {
+    throw new Error("STOCK_CONCURRENCY_CONFLICT: تغيّر رصيد المخزون بالتزامن أثناء التجهيز — يرجى إعادة المحاولة.");
+  }
+  const updated = await tx.stockBalance.findUniqueOrThrow({ where: { id: bal.row.id } });
 
   await applyVariantDeltaTx(tx, {
     tenantSlug: params.tenantSlug,
@@ -696,8 +740,13 @@ export async function commitOutboundDispatchBucketTx(
   const nextOnHand = dSub(bal.onHand, qtyBase, 4);
   const nextAvailable = computeAvailableBaseQty(nextOnHand, bal.reserved, nextStaged);
 
-  const updated = await tx.stockBalance.update({
-    where: { id: bal.row.id },
+  const commitGuard = await tx.stockBalance.updateMany({
+    where: {
+      id: bal.row.id,
+      onHandBaseQty: bal.row.onHandBaseQty,
+      reservedBaseQty: bal.row.reservedBaseQty,
+      outboundStagedBaseQty: bal.row.outboundStagedBaseQty,
+    },
     data: {
       qtyOnHandBase: nextOnHand,
       onHandBaseQty: nextOnHand,
@@ -705,6 +754,10 @@ export async function commitOutboundDispatchBucketTx(
       availableBaseQty: nextAvailable,
     },
   });
+  if (commitGuard.count !== 1) {
+    throw new Error("STOCK_CONCURRENCY_CONFLICT: تغيّر رصيد المخزون بالتزامن أثناء الصرف — يرجى إعادة المحاولة.");
+  }
+  const updated = await tx.stockBalance.findUniqueOrThrow({ where: { id: bal.row.id } });
 
   await applyVariantDeltaTx(tx, {
     tenantSlug: params.tenantSlug,

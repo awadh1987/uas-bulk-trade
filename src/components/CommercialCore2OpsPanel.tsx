@@ -179,7 +179,39 @@ const PO_STATUS_AR: Record<string, string> = {
 
 export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPanelProps) {
   const formUid = useId();
-  const [tab, setTab] = useState<Core2SubTab>("triage");
+  const [tab, setTab] = useState<Core2SubTab>(() => {
+    if (typeof window !== "undefined") {
+      const stored = window.sessionStorage.getItem("uas_core2_subtab");
+      if (
+        stored === "triage" ||
+        stored === "inbound" ||
+        stored === "outbound" ||
+        stored === "dispatch" ||
+        stored === "returns"
+      ) {
+        return stored;
+      }
+    }
+    return "triage";
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      if (
+        detail === "triage" ||
+        detail === "inbound" ||
+        detail === "outbound" ||
+        detail === "dispatch" ||
+        detail === "returns"
+      ) {
+        setTab(detail);
+      }
+    };
+    window.addEventListener("uas:core2-subtab", handler);
+    return () => window.removeEventListener("uas:core2-subtab", handler);
+  }, []);
   const [loading, setLoading] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
 

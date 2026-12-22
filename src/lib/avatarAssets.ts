@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { sanitizeTenantAssetKey } from "@/lib/brandingAssets";
+import { resolveDataRootDirectory, sanitizeTenantAssetKey } from "@/lib/brandingAssets";
 import { getDynamicDataDirectory } from "@/lib/tenant/tenantRegistry";
 
 export const MAX_AVATAR_BYTES = 2 * 1024 * 1024; // 2 MB
@@ -24,8 +24,14 @@ const EXT_TO_AVATAR_MIME: Record<string, string> = {
 function resolveProjectRoot(): string {
   const baseDir = getDynamicDataDirectory();
   const normalized = baseDir.replace(/\\/g, "/").replace(/\/+$/, "");
+  if (normalized.endsWith("/.next/standalone/data")) {
+    return path.resolve(/*turbopackIgnore: true*/ baseDir, "..", "..", "..");
+  }
   if (normalized.endsWith("/.next/standalone")) {
     return path.resolve(/*turbopackIgnore: true*/ baseDir, "..", "..");
+  }
+  if (normalized.endsWith("/data") || normalized.endsWith("/prisma")) {
+    return path.resolve(/*turbopackIgnore: true*/ baseDir, "..");
   }
   return baseDir;
 }
@@ -228,11 +234,20 @@ export function readUserAvatarFile(
   const contentType = EXT_TO_AVATAR_MIME[ext];
   if (!contentType) return null;
 
+  const legacyNestedPath = path.join(
+    /*turbopackIgnore: true*/ resolveDataRootDirectory(),
+    "public",
+    "uploads",
+    "avatars",
+    safeTenant,
+    rawFilename
+  );
   const candidates = [
     path.join(/*turbopackIgnore: true*/ resolvePublicAvatarsDir(safeTenant), rawFilename),
     ...(resolveStandalonePublicAvatarsDir(safeTenant)
       ? [path.join(/*turbopackIgnore: true*/ resolveStandalonePublicAvatarsDir(safeTenant)!, rawFilename)]
       : []),
+    legacyNestedPath,
   ];
 
   for (const candidate of candidates) {

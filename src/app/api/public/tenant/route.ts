@@ -12,7 +12,7 @@ import {
 import { resolvePublicTenantFromRequest } from "@/lib/publicTenantResolver";
 import { resolveEffectiveBrandInfo } from "@/lib/branding";
 import { normalizeCommercialLandingCopy } from "@/lib/commercialLandingCopy";
-import { isSyntheticPublicTenant, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
+import { isSyntheticPublicTenant } from "@/lib/testRecordHygiene";
 import {
   extractCloudRootDomainFromOriginOrHost,
   LEGACY_CLOUD_DOMAIN,
@@ -148,26 +148,12 @@ export async function GET(req: NextRequest) {
     const resolutionSource = lookup.resolutionSource;
 
     const meta = getTenantMetadata(targetTenantId);
-    const { profile, settings, rawClientCards } = await runWithTenant(targetTenantId, async () => {
-      const [p, s, c] = await Promise.all([
+    const { profile, settings } = await runWithTenant(targetTenantId, async () => {
+      const [p, s] = await Promise.all([
         prisma.enterpriseProfile.findUnique({ where: { id: "default" } }),
         prisma.systemSettings.findUnique({ where: { id: "default" } }),
-        prisma.clientPortalAccount
-          .findMany({
-            where: { status: "ACTIVE" },
-            select: {
-              id: true,
-              fullName: true,
-              tradeName: true,
-              avatarColor: true,
-              clientType: true,
-            },
-            orderBy: { createdAt: "asc" },
-            take: 24,
-          })
-          .catch(() => []),
       ]);
-      return { profile: p, settings: s, rawClientCards: c };
+      return { profile: p, settings: s };
     });
 
     const effectiveSlug =
@@ -211,22 +197,8 @@ export async function GET(req: NextRequest) {
         })
       : [];
 
-    const clientCards = isTenantWorkspace
-      ? rawClientCards
-        .filter((c) => !isSyntheticTestRecord({ name: c.tradeName || c.fullName }))
-        .map((c) => ({
-          id: c.id,
-          displayName: (c.tradeName || c.fullName || "").trim(),
-          avatarChar: (c.tradeName || c.fullName || "ع").trim().charAt(0) || "ع",
-          avatarColor: c.avatarColor || "#059669",
-          clientType: c.clientType || "DIRECT_CLIENT",
-          loginUrl:
-            resolutionSource === "subdomain" || !effectiveSlug
-              ? "/client/portal/"
-              : `/client/portal/?slug=${encodeURIComponent(effectiveSlug)}`,
-        }))
-        .filter((c) => c.displayName.length > 0)
-      : [];
+    // Security: never expose active customer directory cards to unauthenticated public callers
+    const clientCards: Array<never> = [];
 
     const resolvedTenantUrl = (() => {
       if (!effectiveSlug) return defaultRootUrl;

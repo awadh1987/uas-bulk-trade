@@ -84,12 +84,16 @@ describe("Warehouse Location, FEFO Batch/Expiry, GRN Variance, Resilient Import 
     assert.equal(evaluateExpiryStatus("2026-12-31", { referenceDate: ref }).status, "FRESH");
     assert.equal(evaluateExpiryStatus(null, { referenceDate: ref }).status, "NO_EXPIRY");
 
-    const sorted = sortLotsForFefoPick([
-      { id: "no-exp-old", expiresAt: null, receivedDate: new Date("2026-01-01") },
-      { id: "exp-later", expiresAt: "2026-11-01", receivedDate: new Date("2026-02-01") },
-      { id: "exp-soonest", expiresAt: "2026-07-01", receivedDate: new Date("2026-04-01") },
-      { id: "no-exp-newer", expiresAt: null, receivedDate: new Date("2026-03-01") },
-    ]);
+    const sorted = sortLotsForFefoPick(
+      [
+        { id: "already-expired", expiresAt: "2026-05-15", receivedDate: new Date("2026-01-01") },
+        { id: "no-exp-old", expiresAt: null, receivedDate: new Date("2026-01-01") },
+        { id: "exp-later", expiresAt: "2026-11-01", receivedDate: new Date("2026-02-01") },
+        { id: "exp-soonest", expiresAt: "2026-07-01", receivedDate: new Date("2026-04-01") },
+        { id: "no-exp-newer", expiresAt: null, receivedDate: new Date("2026-03-01") },
+      ],
+      { referenceDate: ref }
+    );
     assert.deepEqual(
       sorted.map((x) => x.id),
       ["exp-soonest", "exp-later", "no-exp-old", "no-exp-newer"]

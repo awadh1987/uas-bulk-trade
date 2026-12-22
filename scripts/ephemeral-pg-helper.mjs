@@ -40,6 +40,7 @@ export function resolveBasePostgresUrl() {
 
 export function buildPrismaDbUrl(baseUrl, dbName, schema = "public") {
   const u = new URL(baseUrl);
+  if (u.port === "6432") u.port = "5432";
   u.pathname = `/${dbName}`;
   u.searchParams.delete("pgbouncer");
   u.searchParams.set("schema", schema);
@@ -48,6 +49,7 @@ export function buildPrismaDbUrl(baseUrl, dbName, schema = "public") {
 
 export function buildPsqlLibpqUri(baseUrl, dbName) {
   const u = new URL(baseUrl);
+  if (u.port === "6432") u.port = "5432";
   u.pathname = `/${dbName}`;
   u.search = "";
   return u.toString();
@@ -91,24 +93,23 @@ export function dropEphemeralDb(dbName, baseUrl = resolveBasePostgresUrl()) {
   }
 }
 
+export function isAllowedTestDatabaseName(dbName) {
+  const clean = String(dbName || "").trim();
+  const lower = clean.toLowerCase();
+  if (!clean) return false;
+  if (lower === "uas_unit_test_nodb") return true;
+  return /^ephem_ty_test_[a-zA-Z0-9_]+$/.test(clean) && clean.length <= 62;
+}
+
 export function dropNewlyLeakedDb(dbName, beforeSet, baseUrl = resolveBasePostgresUrl()) {
   const clean = String(dbName || "").trim();
   if (!clean || beforeSet.has(clean)) {
     throw new Error(`REFUSING_TO_DROP_PREEXISTING_DB: "${clean}"`);
   }
-  const protectedFixed = new Set([
-    "postgres",
-    "template0",
-    "template1",
-    "trading_ye_prod",
-    "trading_ye_alnsyry",
-    "trading_ye_kamel",
-    "trading_ye_kaml",
-    "eventledger_prod",
-    "uas_qat_prod",
-  ]);
-  if (protectedFixed.has(clean.toLowerCase())) {
-    throw new Error(`REFUSING_TO_DROP_PROTECTED_DB: "${clean}"`);
+  if (!isAllowedTestDatabaseName(clean)) {
+    throw new Error(
+      `REFUSING_TO_DROP_NON_ALLOWLISTED_DB: "${clean}" (only ephem_ty_test_* or uas_unit_test_nodb may be dropped)`
+    );
   }
   try {
     runPsql(baseUrl, "postgres", {

@@ -235,9 +235,22 @@ export interface PickableLotLike {
 /**
  * Orders inventory lots for outbound picking using FEFO (earliest `expiresAt` first)
  * whenever expiry dates are present, falling back cleanly to FIFO (`receivedDate` ascending).
+ * Excludes already-EXPIRED lots by default so expired inventory is never auto-picked.
  */
-export function sortLotsForFefoPick<T extends PickableLotLike>(lots: T[]): T[] {
-  return [...lots].sort((a, b) => {
+export function sortLotsForFefoPick<T extends PickableLotLike>(
+  lots: T[],
+  options?: { excludeExpired?: boolean; referenceDate?: Date }
+): T[] {
+  const excludeExpired = options?.excludeExpired !== false;
+  const filtered = excludeExpired
+    ? lots.filter(
+        (lot) =>
+          evaluateExpiryStatus(lot.expiresAt, { referenceDate: options?.referenceDate }).status !==
+          "EXPIRED"
+      )
+    : [...lots];
+
+  return [...filtered].sort((a, b) => {
     const expA = parseFlexibleDateToYmd(a.expiresAt, { endOfMonthForMonthOnly: true });
     const expB = parseFlexibleDateToYmd(b.expiresAt, { endOfMonthForMonthOnly: true });
 

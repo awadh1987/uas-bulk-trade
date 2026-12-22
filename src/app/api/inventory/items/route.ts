@@ -171,7 +171,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           factorToBase: toDecimalNumber(c.multiplierToBase || c.factorToBase, 1),
         }))
       );
-      const fefoLots = sortLotsForFefoPick(lotsByItemId.get(item.id) ?? []).map((lot) => {
+      const fefoLots = sortLotsForFefoPick(lotsByItemId.get(item.id) ?? [], { excludeExpired: false }).map((lot) => {
         const expInfo = evaluateExpiryStatus(lot.expiresAt || item.expiryDate);
         return {
           id: lot.id,
@@ -451,23 +451,16 @@ async function upsertItem(req: NextRequest) {
             update: itemPayload,
             create: itemPayload,
           });
-          await ensureItemDefaultStockBucketTx(tx, {
-            tenantSlug: getActiveTenantSlug(),
-            itemId: upserted.id,
-            defaultWarehouseId: fallbackWh?.id || null,
-            purchasePrice: pPrice,
-          });
-          await syncInventoryItemToPortalBoardTx(tx, {
-            itemId: upserted.id,
-            actor: { userId: actor.userId, userDisplay: actor.userDisplay },
-          });
 
           const openQty = Number(row.openingQty ?? row.quantity ?? 0);
           if (fallbackWh?.id && Number.isFinite(openQty) && openQty > 0) {
             const existingBal = await tx.stockBalance.findUnique({
               where: { itemId_warehouseId: { itemId: upserted.id, warehouseId: fallbackWh.id } },
             });
-            if (!existingBal) {
+            const hasExistingStock =
+              Boolean(existingBal) &&
+              (Number(existingBal?.onHandBaseQty || 0) > 0 || Number(existingBal?.qtyOnHandBase || 0) > 0);
+            if (!hasExistingStock) {
               await assertCommercialPostingDateOpenTx(tx, new Date());
               const unitCostBase = pPrice + dCost;
               await recordStockLayerInTx(tx, {
@@ -496,6 +489,16 @@ async function upsertItem(req: NextRequest) {
               });
             }
           }
+          await ensureItemDefaultStockBucketTx(tx, {
+            tenantSlug: getActiveTenantSlug(),
+            itemId: upserted.id,
+            defaultWarehouseId: fallbackWh?.id || null,
+            purchasePrice: pPrice,
+          });
+          await syncInventoryItemToPortalBoardTx(tx, {
+            itemId: upserted.id,
+            actor: { userId: actor.userId, userDisplay: actor.userDisplay },
+          });
           results.push({ id: upserted.id, sku: upserted.sku, nameAr: upserted.nameAr });
         }
 
