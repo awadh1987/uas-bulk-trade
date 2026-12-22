@@ -161,7 +161,7 @@ export function TopCommandBar({
           d.warehouses.filter((w) => w.isActive !== false).map((w) => ({ id: w.id, code: w.code, nameAr: w.nameAr }))
         );
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       active = false;
     };

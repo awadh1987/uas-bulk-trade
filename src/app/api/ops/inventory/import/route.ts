@@ -32,6 +32,7 @@ import {
   validateCatalogImportRows,
   type ImportDiffSummary,
   type RowValidationError,
+  type RowValidationWarning,
   type ValidationSummary,
 } from "@/lib/catalog/catalogImportEngine";
 
@@ -149,12 +150,23 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       });
       if (!batch) return jsonError("دفعة الاستيراد غير موجودة ضمن هذا النطاق.", 404);
       let errors: RowValidationError[] = [];
+      let warnings: RowValidationWarning[] = [];
       try {
         errors = JSON.parse(batch.errorsJson || "[]") as RowValidationError[];
       } catch {
         errors = [];
       }
-      const errSheet = generateImportErrorSheet(errors, format);
+      try {
+        const parsedSummary = JSON.parse(batch.summaryJson || "{}") as {
+          rowWarnings?: RowValidationWarning[];
+        };
+        if (Array.isArray(parsedSummary.rowWarnings)) {
+          warnings = parsedSummary.rowWarnings;
+        }
+      } catch {
+        warnings = [];
+      }
+      const errSheet = generateImportErrorSheet(errors, format, warnings);
       return new NextResponse(new Uint8Array(errSheet.buffer), {
         status: 200,
         headers: {
@@ -385,6 +397,7 @@ async function handleImportPost(req: NextRequest) {
           summaryJson: JSON.stringify({
             previewCount: validation.validRows.length,
             warningCount: validation.warnings.length,
+            rowWarnings: validation.warnings,
             zeroSpreadCount: validation.validRows.filter((r) => r.pricingFlags?.includes("ZERO_SPREAD")).length,
             proposedUomCount: validation.validRows.filter((r) => Boolean(r.proposedUnitConversion)).length,
             referenceSource: referenceSourceLabel,
@@ -393,6 +406,7 @@ async function handleImportPost(req: NextRequest) {
             recommendedChunkSize: chunkSize,
             estimatedChunks,
             duplicatePolicy,
+            barcodePolicy,
             audit: {
               actorId: actor.userId ?? null,
               actorName: actor.userDisplay,
@@ -706,8 +720,8 @@ async function handleImportPost(req: NextRequest) {
       }
 
       const errCsv =
-        validation.invalidRows.length > 0
-          ? generateImportErrorSheet(validation.invalidRows, "csv").buffer.toString("base64")
+        validation.invalidRows.length > 0 || validation.warnings.length > 0
+          ? generateImportErrorSheet(validation.invalidRows, "csv", validation.warnings).buffer.toString("base64")
           : null;
 
       return NextResponse.json(
@@ -715,6 +729,8 @@ async function handleImportPost(req: NextRequest) {
           success: true,
           mode: "COMMIT",
           chunked: true,
+          chunkMode: chunkConfig.mode,
+          barcodePolicy,
           completed: true,
           batchId: activeBatchId,
           batchNumber: activeBatchNumber,
@@ -726,9 +742,11 @@ async function handleImportPost(req: NextRequest) {
           createdCount: lastDiffSummary.createCount,
           updatedCount: lastDiffSummary.updateCount,
           invalidCount: validation.invalidRows.length,
+          warningCount: validation.warnings.length,
           diffSummary: lastDiffSummary,
           items: allCommittedItems,
           errors: validation.invalidRows,
+          rowWarnings: validation.warnings,
           errorReportCsvBase64: errCsv,
         },
         { status: 201 }

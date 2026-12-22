@@ -909,6 +909,7 @@ export function CommercialCatalogControlPanel({
             totalFileRows: totalRows,
             rowOffset: start,
             priorSeenSkus: Array.from(accumulatedSkus),
+            priorSeenBarcodes: Object.keys(accumulatedBarcodeOwners),
             priorSeenBarcodeOwners: accumulatedBarcodeOwners,
             rows: slice,
           }),
@@ -1577,6 +1578,23 @@ export function CommercialCatalogControlPanel({
                     تحذيرات (تسعير/وحدات/باركود فرعي): {importPreview.warningCount}
                   </span>
                 )}
+                {(importPreview.warningCount ?? 0) > 0 &&
+                  (!importPreview.errors || importPreview.errors.length === 0) &&
+                  importPreview.batchId && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void downloadFromApi(
+                          `/api/ops/inventory/import?batchId=${encodeURIComponent(importPreview.batchId!)}&download=errors&format=csv`,
+                          "uas-catalog-import-warnings.csv"
+                        )
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-200/80 dark:bg-amber-900/60 text-amber-900 dark:text-amber-100 font-bold"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>تقرير التحذيرات (CSV)</span>
+                    </button>
+                  )}
               </div>
 
               {importPreview.previewValidRows && importPreview.previewValidRows.length > 0 && (
@@ -1593,8 +1611,12 @@ export function CommercialCatalogControlPanel({
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {importPreview.previewValidRows.slice(0, 12).map((row) => (
                         <tr key={`${row.rowNumber}-${row.sku}`}>
-                          <td className="px-2 py-1 font-mono text-slate-400">{row.rowNumber}</td>
-                          <td className="px-2 py-1 font-mono font-bold">{row.sku}</td>
+                          <td className="px-2 py-1 font-mono text-slate-400">
+                            <bdi dir="ltr">{row.rowNumber}</bdi>
+                          </td>
+                          <td className="px-2 py-1 font-mono font-bold">
+                            <bdi dir="ltr">{row.sku}</bdi>
+                          </td>
                           <td className="px-2 py-1 truncate max-w-[180px]">{row.nameAr}</td>
                           <td className="px-2 py-1">
                             {row.diffAction === "UPDATE" ? (

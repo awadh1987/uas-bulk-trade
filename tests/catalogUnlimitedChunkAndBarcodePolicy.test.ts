@@ -12,9 +12,12 @@ import {
   validateCatalogImportRows,
 } from "@/lib/catalog/catalogImportEngine";
 import { bulkDeleteUnifiedCatalogItems } from "@/lib/catalog/unifiedCatalogService";
-import { POST as importPOST } from "@/app/api/ops/inventory/import/route";
+import { GET as importGET, POST as importPOST } from "@/app/api/ops/inventory/import/route";
 import { issueSessionToken, SESSION_COOKIE_NAME } from "@/lib/authSession";
 import { assertNotProdDatabaseInTest, assertPostgresUrlInTest } from "@/lib/testDbGuard";
+import { sanitizeSpeechText } from "@/lib/speechSanitizer";
+import { sanitizeCopilotVisibleReply } from "@/lib/ai/yemeniLocalization";
+import * as XLSX from "xlsx";
 
 test("Unlimited Auto-Chunked Import, Barcode Variant Policy & Immutable Rollback", async (t) => {
   assertNotProdDatabaseInTest();
@@ -198,5 +201,73 @@ test("Unlimited Auto-Chunked Import, Barcode Variant Policy & Immutable Rollback
       where: { sourceType: "REVERSAL", sourceId: openJe.id },
     });
     assert.ok(revJe, "Balanced REVERSAL JE must exist");
+  });
+
+  await t.test("4. Dry-Run honors barcodePolicy, exports full error+warning CSV & XLSX, and TTS strips prompt prefixes", async () => {
+    const dryReq = new NextRequest("http://localhost:3010/api/ops/inventory/import", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie: `${SESSION_COOKIE_NAME}=${token}`,
+      },
+      body: JSON.stringify({
+        mode: "DRY_RUN",
+        fileName: "alnsyry_dryrun.xlsx",
+        fileFormat: "XLSX",
+        chunkSize: "UNLIMITED",
+        barcodePolicy: "WARN_ON_VARIANT_BARCODE",
+        rows: [
+          { sku: "1010001", barcode: "6291010001777", nameAr: "صنف رئيسي", purchasePrice: 100, bulkUnitPrice: 130 },
+          { sku: "1010001-v2", barcode: "6291010001777", nameAr: "صنف فرعي 2", purchasePrice: 190, bulkUnitPrice: 240 },
+          { sku: "9090099", barcode: "6291010001777", nameAr: "صنف مكرر غير مرتبط", purchasePrice: 80, bulkUnitPrice: 100 },
+        ],
+      }),
+    });
+
+    const dryRes = await importPOST(dryReq);
+    assert.equal(dryRes.status, 200);
+    const dryJson = (await dryRes.json()) as {
+      batchId: string;
+      barcodePolicy: string;
+      validCount: number;
+      invalidCount: number;
+      warningCount: number;
+    };
+    assert.equal(dryJson.barcodePolicy, "WARN_ON_VARIANT_BARCODE");
+    assert.equal(dryJson.validCount, 2);
+    assert.equal(dryJson.invalidCount, 1);
+    assert.ok(dryJson.warningCount >= 1);
+
+    // Download CSV & XLSX via GET ?batchId=...&download=errors and verify BOTH error + warning rows exist
+    const csvRes = await importGET(
+      new NextRequest(
+        `http://localhost:3010/api/ops/inventory/import?batchId=${encodeURIComponent(dryJson.batchId)}&download=errors&format=csv`,
+        { headers: { cookie: `${SESSION_COOKIE_NAME}=${token}` } }
+      )
+    );
+    assert.equal(csvRes.status, 200);
+    const csvText = await csvRes.text();
+    assert.match(csvText, /9090099/);
+    assert.match(csvText, /1010001-V2/);
+    assert.match(csvText, /SHARED_VARIANT_BARCODE/);
+    assert.match(csvText, /DUPLICATE_BARCODE_IN_FILE/);
+
+    const xlsxRes = await importGET(
+      new NextRequest(
+        `http://localhost:3010/api/ops/inventory/import?batchId=${encodeURIComponent(dryJson.batchId)}&download=errors&format=xlsx`,
+        { headers: { cookie: `${SESSION_COOKIE_NAME}=${token}` } }
+      )
+    );
+    assert.equal(xlsxRes.status, 200);
+    const wb = XLSX.read(Buffer.from(await xlsxRes.arrayBuffer()), { type: "buffer" });
+    const rowsOut = XLSX.utils.sheet_to_json<Record<string, unknown>>(wb.Sheets[wb.SheetNames[0]]);
+    assert.equal(rowsOut.length, 2, "XLSX export must include full error + warning row set");
+
+    // Verify Voice/TTS sanitizer strips prompt/instruction prefixes while preserving spoken reply
+    const noisy =
+      "<think>internal plan</think>\nSYSTEM INSTRUCTION: be concise\nاقرأ النص التالي بصوت دافئ وهادئ: تم اعتماد الفاتورة رقم 105 بنجاح.";
+    const spoken = sanitizeSpeechText(sanitizeCopilotVisibleReply(noisy), { lang: "ar" });
+    assert.doesNotMatch(spoken, /اقرأ النص|SYSTEM INSTRUCTION|internal plan|be concise/i);
+    assert.match(spoken, /105/);
   });
 });
