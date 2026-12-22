@@ -41,11 +41,6 @@ import { fileURLToPath } from "node:url";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const projectRoot = path.resolve(__dirname, "../..");
-const explicitDataDir = (process.env.UAS_DATA_DIR || "").trim();
-const dataRootDir = explicitDataDir ? path.resolve(explicitDataDir) : path.join(projectRoot, "data");
-const registryFilePath = explicitDataDir
-  ? path.join(dataRootDir, "tenants_registry.json")
-  : path.join(projectRoot, "tenants_registry.json");
 
 function loadEnvFromDisk() {
   for (const filename of [".env", ".env.production"]) {
@@ -74,7 +69,13 @@ function loadEnvFromDisk() {
   }
 }
 
+// Load .env / .env.production BEFORE resolving UAS_DATA_DIR and registryFilePath
 loadEnvFromDisk();
+
+const explicitDataDir = (process.env.UAS_DATA_DIR || "").trim();
+const dataRootDir = explicitDataDir ? path.resolve(explicitDataDir) : path.join(projectRoot, "data");
+const isProjectDataDir = path.resolve(dataRootDir) === path.resolve(projectRoot, "data");
+const registryFilePath = path.join(dataRootDir, "tenants_registry.json");
 
 function sanitizeRootDomain(raw) {
   return String(raw || "")
@@ -544,32 +545,50 @@ async function provisionIsolatedPostgresDb({
     runPsql(basePgUrl, `CREATE DATABASE "${tenantPgDbName}";`);
   }
 
+  if (targetUrlObj.port === "6432") targetUrlObj.port = "5432";
   targetUrlObj.pathname = `/${tenantPgDbName}`;
+  targetUrlObj.searchParams.delete("pgbouncer");
   targetUrlObj.searchParams.set("schema", "public");
   const tenantPgUrl = targetUrlObj.toString();
 
-  // 2. Apply full Prisma schema to isolated PostgreSQL database via temporary PostgreSQL schema copy
+  // 2. Apply Prisma migrations to isolated PostgreSQL database (preferred over db push so _prisma_migrations stays in parity)
   const prismaCli = path.join(projectRoot, "node_modules", "prisma", "build", "index.js");
   if (!fs.existsSync(prismaCli)) {
     fail(`Local Prisma CLI not found at ${prismaCli}`);
   }
 
-  const schemaSrc = fs.readFileSync(path.join(projectRoot, "prisma", "schema.prisma"), "utf8");
-  const pgSchemaSrc = schemaSrc.replace(/provider\s*=\s*"(sqlite|postgresql)"/, 'provider = "postgresql"');
-  const tmpSchemaPath = path.join(os.tmpdir(), `uas-pg-schema-${process.pid}-${Date.now()}.prisma`);
-  fs.writeFileSync(tmpSchemaPath, pgSchemaSrc, "utf8");
-  try {
+  const schemaPath = path.join(projectRoot, "prisma", "schema.prisma");
+  const migrationsDir = path.join(projectRoot, "prisma", "migrations");
+  const schemaSrc = fs.readFileSync(schemaPath, "utf8");
+  const isPgSchema = /provider\s*=\s*"postgresql"/.test(schemaSrc);
+
+  if (isPgSchema && fs.existsSync(migrationsDir)) {
     execFileSync(
       process.execPath,
-      [prismaCli, "db", "push", "--schema", tmpSchemaPath, "--skip-generate", "--accept-data-loss"],
+      [prismaCli, "migrate", "deploy", "--schema", schemaPath],
       {
         cwd: projectRoot,
         env: { ...process.env, DATABASE_URL: tenantPgUrl },
         stdio: "pipe",
       }
     );
-  } finally {
-    if (fs.existsSync(tmpSchemaPath)) fs.unlinkSync(tmpSchemaPath);
+  } else {
+    const pgSchemaSrc = schemaSrc.replace(/provider\s*=\s*"(sqlite|postgresql)"/, 'provider = "postgresql"');
+    const tmpSchemaPath = path.join(os.tmpdir(), `uas-pg-schema-${process.pid}-${Date.now()}.prisma`);
+    fs.writeFileSync(tmpSchemaPath, pgSchemaSrc, "utf8");
+    try {
+      execFileSync(
+        process.execPath,
+        [prismaCli, "db", "push", "--schema", tmpSchemaPath, "--skip-generate", "--accept-data-loss"],
+        {
+          cwd: projectRoot,
+          env: { ...process.env, DATABASE_URL: tenantPgUrl },
+          stdio: "pipe",
+        }
+      );
+    } finally {
+      if (fs.existsSync(tmpSchemaPath)) fs.unlinkSync(tmpSchemaPath);
+    }
   }
 
   // 3. Seed EnterpriseProfile, SystemSettings, LicenseState, COA, Treasury, and initial Admin user
@@ -834,7 +853,7 @@ async function provisionIsolatedSqliteDb({
 
   const standaloneDir = path.join(projectRoot, ".next", "standalone");
   let standaloneSqlitePath = null;
-  if (!explicitDataDir && fs.existsSync(standaloneDir)) {
+  if (isProjectDataDir && fs.existsSync(standaloneDir)) {
     standaloneSqlitePath = path.join(standaloneDir, relPath);
     fs.mkdirSync(path.dirname(standaloneSqlitePath), { recursive: true });
     fs.copyFileSync(sqlitePath, standaloneSqlitePath);
@@ -1229,7 +1248,7 @@ if (shouldProvision && provisionCreds) {
 
   const standaloneDir = path.join(projectRoot, ".next", "standalone");
   const standaloneTenantLicDir = path.join(standaloneDir, "data", "licenses", tenantSlug);
-  if (!explicitDataDir && fs.existsSync(standaloneDir)) {
+  if (isProjectDataDir && fs.existsSync(standaloneDir)) {
     fs.mkdirSync(standaloneTenantLicDir, { recursive: true });
     fs.writeFileSync(path.join(standaloneTenantLicDir, "license.uas"), JSON.stringify(signedLicense, null, 2), "utf8");
     fs.writeFileSync(path.join(standaloneTenantLicDir, `${tenantSlug}.uas`), JSON.stringify(signedLicense, null, 2), "utf8");
@@ -1275,19 +1294,30 @@ if (shouldProvision && provisionCreds) {
   const registryJson = JSON.stringify(list, null, 2);
   fs.mkdirSync(path.dirname(regPath), { recursive: true });
   fs.writeFileSync(regPath, registryJson, "utf8");
+  const rootRegPath = path.join(projectRoot, "tenants_registry.json");
   const standaloneRegPath = path.join(standaloneDir, "tenants_registry.json");
-  if (!explicitDataDir && fs.existsSync(standaloneDir)) {
-    fs.writeFileSync(standaloneRegPath, registryJson, "utf8");
+  const standaloneDataRegPath = path.join(standaloneDir, "data", "tenants_registry.json");
+  if (isProjectDataDir) {
+    if (path.resolve(rootRegPath) !== path.resolve(regPath)) {
+      fs.writeFileSync(rootRegPath, registryJson, "utf8");
+    }
+    if (fs.existsSync(standaloneDir)) {
+      fs.writeFileSync(standaloneRegPath, registryJson, "utf8");
+      fs.mkdirSync(path.dirname(standaloneDataRegPath), { recursive: true });
+      fs.writeFileSync(standaloneDataRegPath, registryJson, "utf8");
+    }
   }
 
   chownForProjectOwnerIfRoot([
     outDir,
     tenantLicDir,
-    !explicitDataDir ? standaloneTenantLicDir : null,
+    isProjectDataDir ? standaloneTenantLicDir : null,
     path.join(dataRootDir, "tenants"),
-    !explicitDataDir ? path.join(standaloneDir, "data", "tenants") : null,
+    isProjectDataDir ? path.join(standaloneDir, "data", "tenants") : null,
     regPath,
-    !explicitDataDir ? standaloneRegPath : null,
+    isProjectDataDir ? rootRegPath : null,
+    isProjectDataDir ? standaloneRegPath : null,
+    isProjectDataDir ? standaloneDataRegPath : null,
   ]);
 
   provisionSummary = {

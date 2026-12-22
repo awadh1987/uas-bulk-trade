@@ -425,6 +425,7 @@ export async function syncTenantRegistryWithDb(force = false): Promise<void> {
     const rows = await defaultPrisma.tenantRegistry.findMany();
     const dbByTenantId = new Map<string, TenantMetadata>();
     const staleDbEntriesToUpsert: TenantMetadata[] = [];
+    let diskNeedsSave = false;
     for (const r of rows) {
       if (isBlockedInfraTenantEntry(r)) continue;
       const mapped = mapDbRowToTenantMetadata(r);
@@ -441,6 +442,9 @@ export async function syncTenantRegistryWithDb(force = false): Promise<void> {
             : mapped;
         dbByTenantId.set(mapped.tenantId, merged);
         indexTenantMetadata(merged);
+        if (!existingMem || !Number.isFinite(memUpdatedMs) || dbUpdatedMs > memUpdatedMs) {
+          diskNeedsSave = true;
+        }
       }
     }
 
@@ -454,6 +458,9 @@ export async function syncTenantRegistryWithDb(force = false): Promise<void> {
       if (!dbByTenantId.has(meta.tenantId)) {
         await upsertTenantInCentralDb(meta);
       }
+    }
+    if (diskNeedsSave) {
+      saveRegistryToDisk();
     }
     centralDbSyncedOnce = true;
     cacheLoadedAtMs = Date.now();

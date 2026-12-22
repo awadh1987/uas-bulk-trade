@@ -158,7 +158,27 @@ export async function ensureCommercialTenantDefaults(
 
   const runWork = async (): Promise<{ executed: boolean; tenantSlug: string }> => {
 
-  // 1. Self-healing 6-Gen COA + Cost Centers
+  // 1. Seed Standard UOMs, Categories & Warehouses (WH-MAIN + WH-DIST) BEFORE 6-Gen COA hierarchy
+  // so ensure6GenerationCoaHierarchy immediately provisions glAccountId & costCenterId on both warehouses.
+  await ensureDefaultUomsSeeded(db);
+  await ensureDefaultCategoriesSeeded(db);
+  await ensureDefaultWarehousesSeeded(db);
+  const existingWhDist = await db.warehouse.findUnique({ where: { code: "WH-DIST" } });
+  if (!existingWhDist) {
+    await db.warehouse.create({
+      data: {
+        code: "WH-DIST",
+        nameAr: "مستودع التوزيع والتجزئة",
+        nameEn: "Distribution & Retail Warehouse",
+        location: "مركز التوزيع التجاري",
+        isDefault: false,
+        isCustom: false,
+        isActive: true,
+      },
+    });
+  }
+
+  // 2. Self-healing 6-Gen COA + Cost Centers (also links WH-MAIN & WH-DIST to GL + CostCenter)
   await ensure6GenerationCoaHierarchy(db);
 
   // 2. Open current FiscalYear + 12 OPEN AccountingPeriods if missing
@@ -276,24 +296,7 @@ export async function ensureCommercialTenantDefaults(
     }
   }
 
-  // 5. Standard UOMs, Categories & Warehouses (WH-MAIN + WH-DIST)
-  await ensureDefaultUomsSeeded(db);
-  await ensureDefaultCategoriesSeeded(db);
-  await ensureDefaultWarehousesSeeded(db);
-  const existingWhDist = await db.warehouse.findUnique({ where: { code: "WH-DIST" } });
-  if (!existingWhDist) {
-    await db.warehouse.create({
-      data: {
-        code: "WH-DIST",
-        nameAr: "مستودع التوزيع والتجزئة",
-        nameEn: "Distribution & Retail Warehouse",
-        location: "مركز التوزيع التجاري",
-        isDefault: false,
-        isCustom: false,
-        isActive: true,
-      },
-    });
-  }
+  // 5. Warehouses, UOMs & Categories already ensured & linked to COA/CostCenters in step 1-2 above.
 
   // 6. Sensible SystemSettings (Control Accounts, Document Sequences, Price Tiers) + Portal Settings
   const sysRow = await db.systemSettings.findUnique({ where: { id: "default" } });

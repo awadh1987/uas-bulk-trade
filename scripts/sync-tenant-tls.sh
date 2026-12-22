@@ -5,7 +5,10 @@ set -euo pipefail
 # the apex domain, www, and every active registered tenant subdomain.
 # Must be run as root after registering a new tenant whose DNS points to this server.
 
-REGISTRY_PATH="/var/www/trading-ye/tenants_registry.json"
+REGISTRY_PATH="/var/www/trading-ye/data/tenants_registry.json"
+if [[ ! -f "$REGISTRY_PATH" ]]; then
+  REGISTRY_PATH="/var/www/trading-ye/tenants_registry.json"
+fi
 if [[ ! -f "$REGISTRY_PATH" ]]; then
   echo "Missing registry: $REGISTRY_PATH" >&2
   exit 1
