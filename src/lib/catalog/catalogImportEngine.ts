@@ -26,11 +26,25 @@ import {
 } from "@/lib/catalog/unifiedCatalogService";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import {
+  buildGalleryFromUrls,
   isSafeItemMediaUrl,
-  parseGalleryUrlsInput,
+  MAX_ITEM_GALLERY_IMAGES,
+  normalizeMediaGallery,
   serializeMediaGallery,
   type ItemMediaEntry,
 } from "@/lib/itemMediaTypes";
+
+export const DEFAULT_IMPORT_CHUNK_SIZE = 250;
+export const MIN_IMPORT_CHUNK_SIZE = 25;
+export const MAX_IMPORT_CHUNK_SIZE = 1000;
+export const DEFAULT_DRY_RUN_PREVIEW_WARNING_THRESHOLD = 1000;
+export const MAX_TOTAL_IMPORT_ROWS = 25000;
+
+export function normalizeImportChunkSize(raw: unknown): number {
+  const n = typeof raw === "number" ? raw : Number(String(raw ?? "").trim());
+  if (!Number.isFinite(n) || n <= 0) return DEFAULT_IMPORT_CHUNK_SIZE;
+  return Math.max(MIN_IMPORT_CHUNK_SIZE, Math.min(MAX_IMPORT_CHUNK_SIZE, Math.floor(n)));
+}
 
 export type CatalogImportField =
   | "sku"
@@ -252,9 +266,63 @@ export const SAMPLE_TEMPLATE_ROWS: Array<Partial<Record<CatalogImportField, stri
   },
 ];
 
+export interface ImportFieldDiff {
+  field: string;
+  before: unknown;
+  after: unknown;
+}
+
+export interface ImportUpdatedItemSnapshot {
+  nameAr: string;
+  nameEn: string;
+  brand: string | null;
+  barcode: string | null;
+  wholesalePrice: number;
+  retailPrice: number;
+  purchasePrice: number;
+  minOrderQty: number;
+  minStockAlert: number;
+  status: string;
+  isActive: boolean;
+  archivedAt: string | null;
+  imageUrl: string | null;
+  mediaGalleryJson: string;
+  shortVideoUrl: string | null;
+}
+
+export interface ImportDiffSummary {
+  createCount: number;
+  updateCount: number;
+  conflictCount: number;
+  duplicateSkuInFileCount: number;
+  duplicateSkuDbCount: number;
+  duplicateBarcodeCount: number;
+  mediaValidationErrorCount: number;
+  otherInvalidCount: number;
+  reactivateCount: number;
+  unchangedUpdateCount: number;
+}
+
+export interface ImportChunkProgress {
+  chunked: boolean;
+  chunkSize: number;
+  totalChunks: number;
+  completedChunks: number[];
+  completedChunksCount: number;
+  processedRows: number;
+  totalFileRows: number;
+  nextChunkIndex: number | null;
+  failedChunkIndex?: number | null;
+  lastError?: string | null;
+}
+
 export interface NormalizedImportRow {
   rowNumber: number;
   raw: Record<string, unknown>;
+  diffAction: "CREATE" | "UPDATE";
+  existingItemId?: string | null;
+  changedFields?: ImportFieldDiff[];
+  willReactivate?: boolean;
   sku: string;
   barcode: string | null;
   nameAr: string;
@@ -334,6 +402,7 @@ export interface ValidationSummary {
   seenSkus: string[];
   seenBarcodes: string[];
   detectedMapping: Record<string, CatalogImportField>;
+  diffSummary: ImportDiffSummary;
 }
 
 /**
@@ -656,11 +725,18 @@ export function generateCatalogImportTemplate(
   });
   XLSX.utils.book_append_sheet(wb, ws, "Catalog_Template");
 
-  const guideRows = CATALOG_TEMPLATE_COLUMNS.map((c) => ({
-    Column_Key: c.headerEn,
-    Arabic_Label: c.headerAr,
-    Accepted_Aliases: c.aliases.slice(0, 6).join(" | "),
-  }));
+  const guideRows = [
+    ...CATALOG_TEMPLATE_COLUMNS.map((c) => ({
+      Column_Key: c.headerEn,
+      Arabic_Label: c.headerAr,
+      Accepted_Aliases: c.aliases.slice(0, 6).join(" | "),
+    })),
+    ...OPTIONAL_EXTRA_COLUMNS.map((c) => ({
+      Column_Key: c.key,
+      Arabic_Label: c.headerAr,
+      Accepted_Aliases: c.aliases.slice(0, 6).join(" | "),
+    })),
+  ];
   const guideWs = XLSX.utils.json_to_sheet(guideRows);
   XLSX.utils.book_append_sheet(wb, guideWs, "Field_Guide_AR");
 
@@ -829,6 +905,307 @@ function mapRawRow(
   return mapped;
 }
 
+const DISALLOWED_IMAGE_EXTENSIONS = new Set([
+  "mp4",
+  "webm",
+  "mov",
+  "avi",
+  "mkv",
+  "exe",
+  "bat",
+  "sh",
+  "html",
+  "htm",
+  "svg",
+  "js",
+  "mjs",
+  "pdf",
+  "zip",
+  "rar",
+]);
+
+const ALLOWED_VIDEO_EXTENSIONS = new Set(["mp4", "webm"]);
+
+function extractUrlExtension(urlStr: string): string | null {
+  const clean = urlStr.split("?")[0].split("#")[0];
+  const lastSegment = clean.split("/").pop() || "";
+  const match = /\.([a-zA-Z0-9]{1,8})$/.exec(lastSegment);
+  return match ? match[1].toLowerCase() : null;
+}
+
+function validateSafeMediaUrlSyntax(rawUrl: string): {
+  ok: true;
+  url: string;
+} | {
+  ok: false;
+  reason: "TOO_LONG" | "UNSAFE_OR_MALFORMED";
+} {
+  const trimmed = rawUrl.trim();
+  if (trimmed.length > 600) {
+    return { ok: false, reason: "TOO_LONG" };
+  }
+  const safe = isSafeItemMediaUrl(trimmed);
+  if (!safe) {
+    return { ok: false, reason: "UNSAFE_OR_MALFORMED" };
+  }
+  if (/^https?:\/\//i.test(safe)) {
+    try {
+      const parsed = new URL(safe);
+      if (!parsed.hostname || (!parsed.hostname.includes(".") && parsed.hostname !== "localhost")) {
+        return { ok: false, reason: "UNSAFE_OR_MALFORMED" };
+      }
+    } catch {
+      return { ok: false, reason: "UNSAFE_OR_MALFORMED" };
+    }
+  }
+  return { ok: true, url: safe };
+}
+
+function validateImageUrlCell(raw: unknown): {
+  url: string | null;
+  codes: string[];
+  messages: string[];
+} {
+  if (raw === undefined || raw === null) return { url: null, codes: [], messages: [] };
+  const trimmed = String(raw).trim();
+  if (!trimmed) return { url: null, codes: [], messages: [] };
+
+  const checked = validateSafeMediaUrlSyntax(trimmed);
+  if (!checked.ok) {
+    return {
+      url: null,
+      codes: ["INVALID_IMAGE_URL"],
+      messages: [
+        checked.reason === "TOO_LONG"
+          ? "رابط الصورة الرئيسية يتجاوز الحد الأقصى المسموح (600 حرف)"
+          : "رابط الصورة الرئيسية (imageUrl) غير صالح — يُسمح فقط بروابط http/https أو مسارات النظام الآمنة",
+      ],
+    };
+  }
+  const ext = extractUrlExtension(checked.url);
+  if (ext && DISALLOWED_IMAGE_EXTENSIONS.has(ext)) {
+    return {
+      url: null,
+      codes: ["INVALID_IMAGE_URL"],
+      messages: [`امتداد رابط الصورة الرئيسية (.${ext}) غير مدعوم — يُسمح بصور PNG/JPG/WEBP/GIF فقط`],
+    };
+  }
+  return { url: checked.url, codes: [], messages: [] };
+}
+
+function validateGalleryUrlsCell(
+  raw: unknown,
+  primaryImageUrl: string | null
+): {
+  entries: ItemMediaEntry[];
+  codes: string[];
+  messages: string[];
+} {
+  if (raw === undefined || raw === null) return { entries: [], codes: [], messages: [] };
+
+  const rawTokens: string[] = [];
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === "string" && item.trim()) {
+        rawTokens.push(item.trim());
+      } else if (item && typeof item === "object" && typeof (item as Record<string, unknown>).url === "string") {
+        const u = String((item as Record<string, unknown>).url).trim();
+        if (u) rawTokens.push(u);
+      } else if (item !== null && item !== undefined && String(item).trim()) {
+        rawTokens.push(String(item).trim());
+      }
+    }
+  } else {
+    const str = String(raw).trim();
+    if (!str) return { entries: [], codes: [], messages: [] };
+    if (str.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(str);
+        if (!Array.isArray(parsed)) {
+          return {
+            entries: [],
+            codes: ["INVALID_GALLERY_URLS_SYNTAX"],
+            messages: ["صيغة gallery_urls غير صالحة (المتوقع مصفوفة JSON أو روابط مفصولة بفاصلة أو |)"],
+          };
+        }
+        for (const item of parsed) {
+          if (typeof item === "string" && item.trim()) {
+            rawTokens.push(item.trim());
+          } else if (item && typeof item === "object" && typeof (item as Record<string, unknown>).url === "string") {
+            const u = String((item as Record<string, unknown>).url).trim();
+            if (u) rawTokens.push(u);
+          } else {
+            return {
+              entries: [],
+              codes: ["INVALID_GALLERY_URLS_SYNTAX"],
+              messages: ["أحد عناصر JSON داخل gallery_urls لا يحتوي على رابط صالح"],
+            };
+          }
+        }
+      } catch {
+        return {
+          entries: [],
+          codes: ["INVALID_GALLERY_URLS_SYNTAX"],
+          messages: ["صيغة JSON في عمود gallery_urls غير صحيحة"],
+        };
+      }
+    } else {
+      for (const tok of str.split(/[|,\n;]+/)) {
+        const clean = tok.trim();
+        if (clean) rawTokens.push(clean);
+      }
+    }
+  }
+
+  if (rawTokens.length === 0) return { entries: [], codes: [], messages: [] };
+
+  const codes: string[] = [];
+  const messages: string[] = [];
+  const validUniqueUrls: string[] = [];
+  const seen = new Set<string>();
+  const invalidExamples: string[] = [];
+
+  for (const token of rawTokens) {
+    const checked = validateSafeMediaUrlSyntax(token);
+    if (!checked.ok) {
+      invalidExamples.push(token.slice(0, 60));
+      continue;
+    }
+    const ext = extractUrlExtension(checked.url);
+    if (ext && DISALLOWED_IMAGE_EXTENSIONS.has(ext)) {
+      invalidExamples.push(token.slice(0, 60));
+      continue;
+    }
+    if (!seen.has(checked.url)) {
+      seen.add(checked.url);
+      validUniqueUrls.push(checked.url);
+    }
+  }
+
+  if (invalidExamples.length > 0) {
+    codes.push("INVALID_GALLERY_URL");
+    messages.push(
+      `يوجد ${invalidExamples.length} رابط صورة غير صالح في gallery_urls (مثال: ${invalidExamples[0]})`
+    );
+  }
+
+  const combinedCount =
+    primaryImageUrl && !seen.has(primaryImageUrl)
+      ? validUniqueUrls.length + 1
+      : validUniqueUrls.length;
+  if (validUniqueUrls.length > MAX_ITEM_GALLERY_IMAGES || combinedCount > MAX_ITEM_GALLERY_IMAGES) {
+    codes.push("GALLERY_URL_LIMIT_EXCEEDED");
+    messages.push(
+      `تجاوز الحد الأقصى لصور المعرض في gallery_urls (الحد الأقصى ${MAX_ITEM_GALLERY_IMAGES} صور لكل صنف، الموجود ${Math.max(validUniqueUrls.length, combinedCount)})`
+    );
+  }
+
+  return {
+    entries: buildGalleryFromUrls(validUniqueUrls),
+    codes,
+    messages,
+  };
+}
+
+function validateShortVideoUrlCell(raw: unknown): {
+  url: string | null;
+  codes: string[];
+  messages: string[];
+} {
+  if (raw === undefined || raw === null) return { url: null, codes: [], messages: [] };
+  const str = String(raw).trim();
+  if (!str) return { url: null, codes: [], messages: [] };
+
+  const tokens = str
+    .split(/[|,\n;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (tokens.length > 1) {
+    return {
+      url: null,
+      codes: ["SHORT_VIDEO_LIMIT_EXCEEDED"],
+      messages: [`يُسمح برابط فيديو قصير واحد فقط لكل صنف في short_video_url (الموجود ${tokens.length})`],
+    };
+  }
+
+  const token = tokens[0];
+  const checked = validateSafeMediaUrlSyntax(token);
+  if (!checked.ok) {
+    return {
+      url: null,
+      codes: ["INVALID_SHORT_VIDEO_URL"],
+      messages: [
+        checked.reason === "TOO_LONG"
+          ? "رابط short_video_url يتجاوز الحد الأقصى المسموح (600 حرف)"
+          : "رابط الفيديو القصير (short_video_url) غير صالح — يُسمح فقط بروابط http/https أو مسارات النظام الآمنة",
+      ],
+    };
+  }
+
+  // Opaque system media endpoints (/api/v1/media/...) are allowed without a file extension
+  if (!checked.url.startsWith("/api/v1/media/")) {
+    const ext = extractUrlExtension(checked.url);
+    if (!ext || !ALLOWED_VIDEO_EXTENSIONS.has(ext)) {
+      return {
+        url: null,
+        codes: ["UNSUPPORTED_SHORT_VIDEO_FORMAT"],
+        messages: [
+          "رابط short_video_url يجب أن يشير إلى ملف فيديو بصيغة MP4 أو WebM فقط (≤ 15 ثانية)",
+        ],
+      };
+    }
+  }
+
+  return { url: checked.url, codes: [], messages: [] };
+}
+
+export function createEmptyDiffSummary(): ImportDiffSummary {
+  return {
+    createCount: 0,
+    updateCount: 0,
+    conflictCount: 0,
+    duplicateSkuInFileCount: 0,
+    duplicateSkuDbCount: 0,
+    duplicateBarcodeCount: 0,
+    mediaValidationErrorCount: 0,
+    otherInvalidCount: 0,
+    reactivateCount: 0,
+    unchangedUpdateCount: 0,
+  };
+}
+
+export function mergeDiffSummaries(a: Partial<ImportDiffSummary>, b: Partial<ImportDiffSummary>): ImportDiffSummary {
+  return {
+    createCount: (a.createCount || 0) + (b.createCount || 0),
+    updateCount: (a.updateCount || 0) + (b.updateCount || 0),
+    conflictCount: (a.conflictCount || 0) + (b.conflictCount || 0),
+    duplicateSkuInFileCount: (a.duplicateSkuInFileCount || 0) + (b.duplicateSkuInFileCount || 0),
+    duplicateSkuDbCount: (a.duplicateSkuDbCount || 0) + (b.duplicateSkuDbCount || 0),
+    duplicateBarcodeCount: (a.duplicateBarcodeCount || 0) + (b.duplicateBarcodeCount || 0),
+    mediaValidationErrorCount: (a.mediaValidationErrorCount || 0) + (b.mediaValidationErrorCount || 0),
+    otherInvalidCount: (a.otherInvalidCount || 0) + (b.otherInvalidCount || 0),
+    reactivateCount: (a.reactivateCount || 0) + (b.reactivateCount || 0),
+    unchangedUpdateCount: (a.unchangedUpdateCount || 0) + (b.unchangedUpdateCount || 0),
+  };
+}
+
+const CONFLICT_ERROR_CODES = new Set([
+  "DUPLICATE_SKU_IN_FILE",
+  "DUPLICATE_SKU_DB",
+  "DUPLICATE_BARCODE_IN_FILE",
+  "DUPLICATE_BARCODE_DB",
+]);
+
+const MEDIA_ERROR_CODES = new Set([
+  "INVALID_IMAGE_URL",
+  "INVALID_GALLERY_URL",
+  "INVALID_GALLERY_URLS_SYNTAX",
+  "GALLERY_URL_LIMIT_EXCEEDED",
+  "INVALID_SHORT_VIDEO_URL",
+  "SHORT_VIDEO_LIMIT_EXCEEDED",
+  "UNSUPPORTED_SHORT_VIDEO_FORMAT",
+]);
+
 export async function validateCatalogImportRows(
   tx: Prisma.TransactionClient,
   params: {
@@ -842,22 +1219,45 @@ export async function validateCatalogImportRows(
   }
 ): Promise<ValidationSummary> {
   const duplicatePolicy = params.duplicatePolicy || "UPDATE";
-  const rowOffset = Math.max(0, Math.trunc(params.rowOffset ?? 0));
+  const rowOffset = Math.max(0, Math.floor(params.rowOffset || 0));
   const [existingItems, existingConvs] = await Promise.all([
     tx.inventoryItem.findMany({
       where: { tenantSlug: params.tenantSlug },
-      select: { sku: true, barcode: true },
+      select: {
+        id: true,
+        sku: true,
+        barcode: true,
+        nameAr: true,
+        nameEn: true,
+        brand: true,
+        wholesalePrice: true,
+        retailPrice: true,
+        purchasePrice: true,
+        minOrderQty: true,
+        minStockAlert: true,
+        status: true,
+        isActive: true,
+        archivedAt: true,
+        imageUrl: true,
+        mediaGalleryJson: true,
+        shortVideoUrl: true,
+      },
     }),
-    tx.itemUnitConversion.findMany({
-      where: { item: { tenantSlug: params.tenantSlug }, barcode: { not: null } },
-      select: { barcode: true, item: { select: { sku: true } } },
-    }),
+    tx.itemUnitConversion?.findMany
+      ? tx.itemUnitConversion.findMany({
+          where: { item: { tenantSlug: params.tenantSlug }, barcode: { not: null } },
+          select: { barcode: true, item: { select: { sku: true } } },
+        })
+      : Promise.resolve([]),
   ]);
-  const dbSkus = new Set(existingItems.map((i) => normalizeCatalogSku(i.sku)));
+
+  const existingBySku = new Map<string, (typeof existingItems)[number]>();
   const dbBarcodes = new Map<string, string>();
   for (const i of existingItems) {
+    const normSku = normalizeCatalogSku(i.sku);
+    if (normSku) existingBySku.set(normSku, i);
     const normB = normalizeCatalogBarcode(i.barcode);
-    if (normB) dbBarcodes.set(normB, normalizeCatalogSku(i.sku));
+    if (normB) dbBarcodes.set(normB, normSku);
   }
   for (const c of existingConvs) {
     const normB = normalizeCatalogBarcode(c.barcode);
@@ -884,6 +1284,7 @@ export async function validateCatalogImportRows(
   const validRows: NormalizedImportRow[] = [];
   const invalidRows: RowValidationError[] = [];
   const warnings: RowValidationWarning[] = [];
+  const diffSummary = createEmptyDiffSummary();
 
   const mappedFields = new Set<CatalogImportField>(Object.values(params.detectedMapping || {}));
   const hasMappedOrDirectField = (field: CatalogImportField, raw: Record<string, unknown>) =>
@@ -920,7 +1321,7 @@ export async function validateCatalogImportRows(
       } else if (seenFileSkus.has(sku)) {
         codes.push("DUPLICATE_SKU_IN_FILE");
         messages.push(`تكرار رمز الصنف داخل الملف (${sku})`);
-      } else if (duplicatePolicy === "REJECT" && dbSkus.has(sku)) {
+      } else if (duplicatePolicy === "REJECT" && existingBySku.has(sku)) {
         codes.push("DUPLICATE_SKU_DB");
         messages.push(`رمز الصنف موجود مسبقاً في قاعدة البيانات (${sku})`);
       }
@@ -1091,7 +1492,31 @@ export async function validateCatalogImportRows(
     const productionDate = productionDateRaw && /^\d{4}-\d{2}-\d{2}$/.test(productionDateRaw) ? productionDateRaw : null;
     const batchCodes = parseBatchCodesList(m.batchCode ? String(m.batchCode) : null);
 
+    // Media URL syntax & limit validation (imageUrl, gallery_urls <= 8, short_video_url <= 1 & mp4/webm)
+    const imageCheck = validateImageUrlCell(m.imageUrl);
+    codes.push(...imageCheck.codes);
+    messages.push(...imageCheck.messages);
+
+    const galleryCheck = validateGalleryUrlsCell(m.galleryUrls, imageCheck.url);
+    codes.push(...galleryCheck.codes);
+    messages.push(...galleryCheck.messages);
+
+    const videoCheck = validateShortVideoUrlCell(m.shortVideoUrl);
+    codes.push(...videoCheck.codes);
+    messages.push(...videoCheck.messages);
+
     if (codes.length > 0) {
+      if (codes.some((c) => CONFLICT_ERROR_CODES.has(c))) diffSummary.conflictCount += 1;
+      if (codes.includes("DUPLICATE_SKU_IN_FILE")) diffSummary.duplicateSkuInFileCount += 1;
+      if (codes.includes("DUPLICATE_SKU_DB")) diffSummary.duplicateSkuDbCount += 1;
+      if (codes.includes("DUPLICATE_BARCODE_IN_FILE") || codes.includes("DUPLICATE_BARCODE_DB")) {
+        diffSummary.duplicateBarcodeCount += 1;
+      }
+      if (codes.some((c) => MEDIA_ERROR_CODES.has(c))) diffSummary.mediaValidationErrorCount += 1;
+      if (!codes.some((c) => CONFLICT_ERROR_CODES.has(c) || MEDIA_ERROR_CODES.has(c))) {
+        diffSummary.otherInvalidCount += 1;
+      }
+
       invalidRows.push({
         rowNumber,
         sku,
@@ -1146,14 +1571,76 @@ export async function validateCatalogImportRows(
     }
 
     const rawStatus = m.status ? String(m.status).trim().toUpperCase() : "ACTIVE";
+    const resolvedStatus = rawStatus || "ACTIVE";
+    const normMult = round4Decimal(multRaw);
+    const normBulkPrice = bulkPriceNum !== null ? round2Decimal(bulkPriceNum) : null;
+    const normPartialPrice = partialPriceNum !== null ? round2Decimal(partialPriceNum) : null;
+    const normPurchasePrice = Math.max(0, round2Decimal(Number.isFinite(purchasePrice) ? purchasePrice : 0));
+    const normMinOrderQty = round4Decimal(minOrderQty);
+    const normMinStockAlert = Math.max(0, round4Decimal(Number.isFinite(minStockAlert) ? minStockAlert : 0));
+    const normBrand = m.brand ? String(m.brand).trim() || null : null;
+
+    const existing = existingBySku.get(sku) || null;
+    let diffAction: "CREATE" | "UPDATE" = "CREATE";
+    const changedFields: ImportFieldDiff[] = [];
+    let willReactivate = false;
+
+    if (existing) {
+      diffAction = "UPDATE";
+      diffSummary.updateCount += 1;
+      willReactivate =
+        (existing.status === "ARCHIVED" || !existing.isActive) &&
+        resolvedStatus !== "PAUSED" &&
+        resolvedStatus !== "ARCHIVED";
+      if (willReactivate) diffSummary.reactivateCount += 1;
+
+      const nextWholesaleEquiv =
+        normBulkPrice !== null && normMult > 0
+          ? round2Decimal(normBulkPrice / normMult)
+          : normPartialPrice ?? 0;
+      const nextRetailEquiv = normPartialPrice ?? nextWholesaleEquiv;
+
+      const pushDiff = (field: string, before: unknown, after: unknown) => {
+        if (before !== after) changedFields.push({ field, before, after });
+      };
+      pushDiff("nameAr", existing.nameAr, nameAr);
+      pushDiff("nameEn", existing.nameEn, nameEn);
+      if (barcode !== null) pushDiff("barcode", existing.barcode ?? null, barcode);
+      if (normBrand !== null) pushDiff("brand", existing.brand ?? null, normBrand);
+      pushDiff("wholesalePrice", round2Decimal(toDecimalNumber(existing.wholesalePrice, 0)), nextWholesaleEquiv);
+      pushDiff("retailPrice", round2Decimal(toDecimalNumber(existing.retailPrice, 0)), nextRetailEquiv);
+      pushDiff("purchasePrice", round2Decimal(toDecimalNumber(existing.purchasePrice, 0)), normPurchasePrice);
+      pushDiff("minOrderQty", round4Decimal(toDecimalNumber(existing.minOrderQty, 1)), normMinOrderQty);
+      pushDiff("minStockAlert", round4Decimal(toDecimalNumber(existing.minStockAlert, 0)), normMinStockAlert);
+      pushDiff("status", existing.status, resolvedStatus);
+      if (imageCheck.url) pushDiff("imageUrl", existing.imageUrl ?? null, imageCheck.url);
+      if (videoCheck.url) pushDiff("shortVideoUrl", existing.shortVideoUrl ?? null, videoCheck.url);
+      if (galleryCheck.entries.length > 0) {
+        const prevGalleryCount = normalizeMediaGallery(existing.mediaGalleryJson).filter(
+          (e) => e.type === "image"
+        ).length;
+        pushDiff("galleryCount", prevGalleryCount, galleryCheck.entries.length);
+      }
+      if (changedFields.length === 0 && !willReactivate) {
+        diffSummary.unchangedUpdateCount += 1;
+      }
+    } else {
+      diffAction = "CREATE";
+      diffSummary.createCount += 1;
+    }
+
     validRows.push({
       rowNumber,
       raw,
+      diffAction,
+      existingItemId: existing?.id ?? null,
+      changedFields,
+      willReactivate,
       sku,
       barcode,
       nameAr,
       nameEn,
-      brand: m.brand ? String(m.brand).trim() || null : null,
+      brand: normBrand,
       category: m.category ? String(m.category).trim() || null : null,
       subCategory: m.subCategory ? String(m.subCategory).trim() || null : null,
       tags: normalizeTagsInput(m.tags),
@@ -1162,17 +1649,17 @@ export async function validateCatalogImportRows(
       packUnitName:
         (m.packUnitName ? String(m.packUnitName).trim() : "") ||
         (proposedUnitConversion?.multiplierToBase ? proposedUnitConversion.packUnitName : null),
-      multiplierToBase: round4Decimal(multRaw),
+      multiplierToBase: normMult,
       allowBulk,
       allowPartial,
-      bulkUnitPrice: cleanBulk,
-      partialUnitPrice: cleanPartial,
-      purchasePrice: cleanPurchase,
+      bulkUnitPrice: normBulkPrice,
+      partialUnitPrice: normPartialPrice,
+      purchasePrice: normPurchasePrice,
       dispatchCost: Math.max(0, round2Decimal(Number.isFinite(dispatchCost) ? dispatchCost : 0)),
       taxRate: Math.min(100, Math.max(0, round2Decimal(Number.isFinite(taxRate) ? taxRate : 0))),
-      minOrderQty: round4Decimal(minOrderQty),
+      minOrderQty: normMinOrderQty,
       stepQty: round4Decimal(stepQty),
-      minStockAlert: Math.max(0, round4Decimal(Number.isFinite(minStockAlert) ? minStockAlert : 0)),
+      minStockAlert: normMinStockAlert,
       openingQtyBase: round4Decimal(openingQtyBase),
       warehouseName: m.warehouseName ? String(m.warehouseName).trim() || null : null,
       optionGroupName: m.optionGroupName ? String(m.optionGroupName).trim() || null : null,
@@ -1190,12 +1677,12 @@ export async function validateCatalogImportRows(
       supplierBatchCode: m.supplierBatchCode ? String(m.supplierBatchCode).trim() || null : null,
       shipmentRef: m.shipmentRef ? String(m.shipmentRef).trim() || null : null,
       countryOfOrigin: m.countryOfOrigin ? String(m.countryOfOrigin).trim() || null : null,
-      imageUrl: typeof m.imageUrl === "string" && m.imageUrl.trim() ? m.imageUrl.trim() : null,
-      galleryEntries: parseGalleryUrlsInput(m.galleryUrls),
-      shortVideoUrl: isSafeItemMediaUrl(m.shortVideoUrl),
+      imageUrl: imageCheck.url,
+      galleryEntries: galleryCheck.entries,
+      shortVideoUrl: videoCheck.url,
       proposedUnitConversion,
       pricingFlags,
-      status: rawStatus || "ACTIVE",
+      status: resolvedStatus,
     });
   }
 
@@ -1207,6 +1694,7 @@ export async function validateCatalogImportRows(
     seenSkus: Array.from(seenFileSkus),
     seenBarcodes: Array.from(seenFileBarcodes),
     detectedMapping: params.detectedMapping,
+    diffSummary,
   };
 }
 
@@ -1256,25 +1744,64 @@ export function generateImportErrorSheet(
   };
 }
 
-export async function commitCatalogImportBatchTx(
+async function applyImportedCatalogRowsTx(
   tx: Prisma.TransactionClient,
   params: {
     tenantSlug: string;
     fileName: string;
-    fileFormat: "XLSX" | "CSV" | "JSON";
-    validation: ValidationSummary;
-    commitValidOnly?: boolean;
-    idempotencyKey?: string | null;
+    validRows: NormalizedImportRow[];
     actor: { userId?: string | null; userRole: string; userDisplay: string };
   }
-) {
-  const hasOpeningQty = params.validation.validRows.some((r) => r.openingQtyBase > 0);
+): Promise<{
+  committedItems: Array<{ id: string; sku: string; nameAr: string; diffAction: "CREATE" | "UPDATE" }>;
+  createdItemIds: string[];
+  createdSkus: string[];
+  updatedItemIds: string[];
+  updatedSkus: string[];
+  updatedBeforeSnapshots: Record<string, ImportUpdatedItemSnapshot>;
+}> {
+  const hasOpeningQty = params.validRows.some((r) => r.openingQtyBase > 0);
   if (hasOpeningQty) {
     await assertCommercialPostingDateOpenTx(tx, new Date());
   }
 
-  const committedItems: Array<{ id: string; sku: string; nameAr: string }> = [];
-  for (const row of params.validation.validRows) {
+  const skusInBatch = Array.from(new Set(params.validRows.map((r) => r.sku).filter(Boolean)));
+  const existingBeforeList =
+    skusInBatch.length > 0
+      ? await tx.inventoryItem.findMany({
+          where: { tenantSlug: params.tenantSlug, sku: { in: skusInBatch } },
+          select: {
+            id: true,
+            sku: true,
+            barcode: true,
+            nameAr: true,
+            nameEn: true,
+            brand: true,
+            wholesalePrice: true,
+            retailPrice: true,
+            purchasePrice: true,
+            minOrderQty: true,
+            minStockAlert: true,
+            status: true,
+            isActive: true,
+            archivedAt: true,
+            imageUrl: true,
+            mediaGalleryJson: true,
+            shortVideoUrl: true,
+          },
+        })
+      : [];
+  const existingBeforeBySku = new Map(existingBeforeList.map((it) => [normalizeCatalogSku(it.sku), it]));
+
+  const committedItems: Array<{ id: string; sku: string; nameAr: string; diffAction: "CREATE" | "UPDATE" }> = [];
+  const createdItemIds: string[] = [];
+  const createdSkus: string[] = [];
+  const updatedItemIds: string[] = [];
+  const updatedSkus: string[] = [];
+  const updatedBeforeSnapshots: Record<string, ImportUpdatedItemSnapshot> = {};
+
+  for (const row of params.validRows) {
+    const preExisting = existingBeforeBySku.get(row.sku) || null;
     const baseUom = await resolveOrCreateCustomUomTx(tx, {
       customUnitLabel: row.baseUnit,
     });
@@ -1289,6 +1816,14 @@ export async function commitCatalogImportBatchTx(
       row.bulkUnitPrice !== null && row.multiplierToBase > 0
         ? round2Decimal(row.bulkUnitPrice / row.multiplierToBase)
         : row.partialUnitPrice ?? 0;
+
+    const mergedGalleryEntries =
+      row.imageUrl && row.galleryEntries && row.galleryEntries.length > 0
+        ? buildGalleryFromUrls([
+            row.imageUrl,
+            ...row.galleryEntries.map((g) => g.url).filter((u) => u !== row.imageUrl),
+          ])
+        : row.galleryEntries || [];
 
     const itemData = {
       tenantSlug: params.tenantSlug,
@@ -1309,11 +1844,11 @@ export async function commitCatalogImportBatchTx(
       expiryDate: row.expiryDate,
       trackBatchOrLot: row.trackBatchOrLot,
       trackExpiry: row.trackExpiry,
-      ...(row.imageUrl || (row.galleryEntries && row.galleryEntries.length > 0)
-        ? { imageUrl: row.imageUrl || row.galleryEntries?.[0]?.url || null }
+      ...(row.imageUrl || mergedGalleryEntries.length > 0
+        ? { imageUrl: row.imageUrl || mergedGalleryEntries[0]?.url || null }
         : {}),
-      ...(row.galleryEntries && row.galleryEntries.length > 0
-        ? { mediaGalleryJson: serializeMediaGallery(row.galleryEntries) }
+      ...(mergedGalleryEntries.length > 0
+        ? { mediaGalleryJson: serializeMediaGallery(mergedGalleryEntries) }
         : {}),
       ...(row.shortVideoUrl ? { shortVideoUrl: row.shortVideoUrl } : {}),
       whZone: row.whZone ?? null,
@@ -1341,6 +1876,33 @@ export async function commitCatalogImportBatchTx(
       update: itemData,
       create: itemData,
     });
+
+    if (preExisting) {
+      updatedItemIds.push(item.id);
+      updatedSkus.push(item.sku);
+      if (!updatedBeforeSnapshots[item.id]) {
+        updatedBeforeSnapshots[item.id] = {
+          nameAr: preExisting.nameAr,
+          nameEn: preExisting.nameEn,
+          brand: preExisting.brand ?? null,
+          barcode: preExisting.barcode ?? null,
+          wholesalePrice: round2Decimal(toDecimalNumber(preExisting.wholesalePrice, 0)),
+          retailPrice: round2Decimal(toDecimalNumber(preExisting.retailPrice, 0)),
+          purchasePrice: round2Decimal(toDecimalNumber(preExisting.purchasePrice, 0)),
+          minOrderQty: round4Decimal(toDecimalNumber(preExisting.minOrderQty, 1)),
+          minStockAlert: round4Decimal(toDecimalNumber(preExisting.minStockAlert, 0)),
+          status: preExisting.status,
+          isActive: preExisting.isActive,
+          archivedAt: preExisting.archivedAt ? preExisting.archivedAt.toISOString() : null,
+          imageUrl: preExisting.imageUrl ?? null,
+          mediaGalleryJson: preExisting.mediaGalleryJson ?? "[]",
+          shortVideoUrl: preExisting.shortVideoUrl ?? null,
+        };
+      }
+    } else {
+      createdItemIds.push(item.id);
+      createdSkus.push(item.sku);
+    }
 
     // Save packaging conversion tier if pack unit differs or multiplier > 1
     if (row.packUnitName || row.packUnitCode || row.multiplierToBase > 1) {
@@ -1580,14 +2142,67 @@ export async function commitCatalogImportBatchTx(
       actor: params.actor,
     });
 
-    committedItems.push({ id: item.id, sku: item.sku, nameAr: item.nameAr });
+    committedItems.push({
+      id: item.id,
+      sku: item.sku,
+      nameAr: item.nameAr,
+      diffAction: preExisting ? "UPDATE" : "CREATE",
+    });
   }
 
+  return {
+    committedItems,
+    createdItemIds,
+    createdSkus,
+    updatedItemIds,
+    updatedSkus,
+    updatedBeforeSnapshots,
+  };
+}
+
+export async function commitCatalogImportBatchTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    tenantSlug: string;
+    fileName: string;
+    fileFormat: "XLSX" | "CSV" | "JSON";
+    validation: ValidationSummary;
+    commitValidOnly?: boolean;
+    duplicatePolicy?: "UPDATE" | "REJECT";
+    idempotencyKey?: string | null;
+    actor: { userId?: string | null; userRole: string; userDisplay: string };
+  }
+) {
+  const applied = await applyImportedCatalogRowsTx(tx, {
+    tenantSlug: params.tenantSlug,
+    fileName: params.fileName,
+    validRows: params.validation.validRows,
+    actor: params.actor,
+  });
+
+  const nowIso = new Date().toISOString();
   const batchNumber = `IMP-${Date.now().toString(36).toUpperCase()}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
   const status =
     params.validation.invalidRows.length > 0 && params.commitValidOnly
       ? "PARTIAL_ERRORS"
       : "COMMITTED";
+
+  const diffSummary: ImportDiffSummary = params.validation.diffSummary || {
+    ...createEmptyDiffSummary(),
+    createCount: applied.createdItemIds.length,
+    updateCount: applied.updatedItemIds.length,
+  };
+
+  const chunkProgress: ImportChunkProgress = {
+    chunked: false,
+    chunkSize: Math.max(1, params.validation.totalRows),
+    totalChunks: 1,
+    completedChunks: [0],
+    completedChunksCount: 1,
+    processedRows: params.validation.totalRows,
+    totalFileRows: params.validation.totalRows,
+    nextChunkIndex: null,
+  };
 
   const batch = await tx.catalogImportBatch.create({
     data: {
@@ -1601,12 +2216,28 @@ export async function commitCatalogImportBatchTx(
       totalRows: params.validation.totalRows,
       validRows: params.validation.validRows.length,
       invalidRows: params.validation.invalidRows.length,
-      committedItems: committedItems.length,
+      committedItems: applied.committedItems.length,
       columnMappingJson: JSON.stringify(params.validation.detectedMapping),
       errorsJson: JSON.stringify(params.validation.invalidRows),
       summaryJson: JSON.stringify({
-        committedItemIds: committedItems.map((c) => c.id),
-        committedSkus: committedItems.map((c) => c.sku),
+        committedItemIds: applied.committedItems.map((c) => c.id),
+        committedSkus: applied.committedItems.map((c) => c.sku),
+        createdItemIds: applied.createdItemIds,
+        createdSkus: applied.createdSkus,
+        updatedItemIds: applied.updatedItemIds,
+        updatedSkus: applied.updatedSkus,
+        updatedBeforeSnapshots: applied.updatedBeforeSnapshots,
+        diffSummary,
+        chunkProgress,
+        duplicatePolicy: params.duplicatePolicy || "UPDATE",
+        commitValidOnly: Boolean(params.commitValidOnly),
+        audit: {
+          actorId: params.actor.userId ?? null,
+          actorName: params.actor.userDisplay,
+          actorRole: params.actor.userRole,
+          startedAt: nowIso,
+          completedAt: nowIso,
+        },
         exampleBaseEquivCount: dMul(1, 1, 2),
       }),
       createdById: params.actor.userId ?? null,
@@ -1618,10 +2249,289 @@ export async function commitCatalogImportBatchTx(
     ...params.actor,
     actionType: "استيراد كتالوج أصناف من ملف",
     entityReference: `ImportBatch:${batchNumber}`,
-    details: `تم اعتماد ${committedItems.length} صنفاً (${params.validation.invalidRows.length} صف مرفوض) من ${params.fileName}`,
+    details: `[tenant:${params.tenantSlug}] اعتماد ${applied.committedItems.length} صنفاً (إنشاء: ${applied.createdItemIds.length}، تحديث: ${applied.updatedItemIds.length}، مرفوض: ${params.validation.invalidRows.length}) من ${params.fileName}`,
   });
 
-  return { batch, committedItems };
+  return {
+    batch,
+    committedItems: applied.committedItems,
+    createdCount: applied.createdItemIds.length,
+    updatedCount: applied.updatedItemIds.length,
+    diffSummary,
+    chunkProgress,
+  };
+}
+
+export async function commitCatalogImportChunkTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    tenantSlug: string;
+    existingBatchId?: string | null;
+    fileName: string;
+    fileFormat: "XLSX" | "CSV" | "JSON";
+    validation: ValidationSummary;
+    chunkIndex: number;
+    totalChunks: number;
+    chunkSize: number;
+    totalFileRows: number;
+    commitValidOnly?: boolean;
+    duplicatePolicy?: "UPDATE" | "REJECT";
+    idempotencyKey?: string | null;
+    actor: { userId?: string | null; userRole: string; userDisplay: string };
+  }
+) {
+  const nowIso = new Date().toISOString();
+  const safeTotalChunks = Math.max(1, Math.floor(params.totalChunks));
+  const safeChunkIndex = Math.max(0, Math.min(safeTotalChunks - 1, Math.floor(params.chunkIndex)));
+  const safeChunkSize = normalizeImportChunkSize(params.chunkSize);
+
+  let existingBatch: {
+    id: string;
+    tenantSlug: string;
+    batchNumber: string;
+    totalRows: number;
+    validRows: number;
+    invalidRows: number;
+    committedItems: number;
+    errorsJson: string;
+    summaryJson: string;
+    status: string;
+  } | null = null;
+
+  if (params.existingBatchId) {
+    const found = await tx.catalogImportBatch.findUnique({
+      where: { id: params.existingBatchId },
+      select: {
+        id: true,
+        tenantSlug: true,
+        batchNumber: true,
+        totalRows: true,
+        validRows: true,
+        invalidRows: true,
+        committedItems: true,
+        errorsJson: true,
+        summaryJson: true,
+        status: true,
+      },
+    });
+    if (!found) {
+      throw new Error("BATCH_NOT_FOUND: دفعة الاستيراد غير موجودة.");
+    }
+    if (found.tenantSlug !== params.tenantSlug) {
+      throw new Error("TENANT_SCOPE_MISMATCH: لا يمكن استكمال دفعة استيراد تابعة لمنشأة أخرى.");
+    }
+    existingBatch = found;
+  }
+
+  let prevSummary: Record<string, unknown> = {};
+  let prevErrors: RowValidationError[] = [];
+  if (existingBatch) {
+    try {
+      prevSummary = JSON.parse(existingBatch.summaryJson || "{}") as Record<string, unknown>;
+    } catch {
+      prevSummary = {};
+    }
+    try {
+      prevErrors = JSON.parse(existingBatch.errorsJson || "[]") as RowValidationError[];
+    } catch {
+      prevErrors = [];
+    }
+  }
+
+  const prevChunkProgress = (prevSummary.chunkProgress as Partial<ImportChunkProgress> | undefined) || {};
+  const prevCompletedChunks = Array.isArray(prevChunkProgress.completedChunks)
+    ? prevChunkProgress.completedChunks.filter((x): x is number => typeof x === "number")
+    : [];
+
+  // Idempotent replay of an already-committed chunk index
+  if (existingBatch && prevCompletedChunks.includes(safeChunkIndex)) {
+    const prevDiff = (prevSummary.diffSummary as ImportDiffSummary | undefined) || createEmptyDiffSummary();
+    return {
+      batch: existingBatch,
+      committedItems: [] as Array<{ id: string; sku: string; nameAr: string; diffAction: "CREATE" | "UPDATE" }>,
+      chunkAlreadyCommitted: true,
+      createdCount: 0,
+      updatedCount: 0,
+      diffSummary: prevDiff,
+      chunkProgress: {
+        chunked: true,
+        chunkSize: safeChunkSize,
+        totalChunks: safeTotalChunks,
+        completedChunks: prevCompletedChunks,
+        completedChunksCount: prevCompletedChunks.length,
+        processedRows: Number(prevChunkProgress.processedRows || existingBatch.validRows + existingBatch.invalidRows),
+        totalFileRows: Math.max(params.totalFileRows, existingBatch.totalRows),
+        nextChunkIndex: prevChunkProgress.nextChunkIndex ?? null,
+      } as ImportChunkProgress,
+    };
+  }
+
+  const applied = await applyImportedCatalogRowsTx(tx, {
+    tenantSlug: params.tenantSlug,
+    fileName: params.fileName,
+    validRows: params.validation.validRows,
+    actor: params.actor,
+  });
+
+  const mergedCommittedIds = Array.from(
+    new Set([
+      ...((prevSummary.committedItemIds as string[] | undefined) || []),
+      ...applied.committedItems.map((c) => c.id),
+    ])
+  );
+  const mergedCommittedSkus = Array.from(
+    new Set([
+      ...((prevSummary.committedSkus as string[] | undefined) || []),
+      ...applied.committedItems.map((c) => c.sku),
+    ])
+  );
+  const mergedCreatedIds = Array.from(
+    new Set([
+      ...((prevSummary.createdItemIds as string[] | undefined) || []),
+      ...applied.createdItemIds,
+    ])
+  );
+  const mergedCreatedSkus = Array.from(
+    new Set([
+      ...((prevSummary.createdSkus as string[] | undefined) || []),
+      ...applied.createdSkus,
+    ])
+  );
+  const mergedUpdatedIds = Array.from(
+    new Set([
+      ...((prevSummary.updatedItemIds as string[] | undefined) || []),
+      ...applied.updatedItemIds,
+    ])
+  );
+  const mergedUpdatedSkus = Array.from(
+    new Set([
+      ...((prevSummary.updatedSkus as string[] | undefined) || []),
+      ...applied.updatedSkus,
+    ])
+  );
+  const prevSnapshots =
+    (prevSummary.updatedBeforeSnapshots as Record<string, ImportUpdatedItemSnapshot> | undefined) || {};
+  const mergedSnapshots: Record<string, ImportUpdatedItemSnapshot> = {
+    ...applied.updatedBeforeSnapshots,
+    ...prevSnapshots, // Preserve earliest pre-import snapshot across chunks
+  };
+
+  const mergedErrors = [...prevErrors, ...params.validation.invalidRows];
+  const mergedDiffSummary = mergeDiffSummaries(
+    (prevSummary.diffSummary as Partial<ImportDiffSummary> | undefined) || {},
+    params.validation.diffSummary
+  );
+
+  const completedChunks = Array.from(new Set([...prevCompletedChunks, safeChunkIndex])).sort((a, b) => a - b);
+  let nextChunkIndex: number | null = null;
+  for (let idx = 0; idx < safeTotalChunks; idx++) {
+    if (!completedChunks.includes(idx)) {
+      nextChunkIndex = idx;
+      break;
+    }
+  }
+  const isComplete = completedChunks.length >= safeTotalChunks;
+  const totalProcessedRows =
+    Number(prevChunkProgress.processedRows || 0) + params.validation.totalRows;
+  const totalFileRows = Math.max(params.totalFileRows, totalProcessedRows, existingBatch?.totalRows || 0);
+
+  const chunkProgress: ImportChunkProgress = {
+    chunked: true,
+    chunkSize: safeChunkSize,
+    totalChunks: safeTotalChunks,
+    completedChunks,
+    completedChunksCount: completedChunks.length,
+    processedRows: totalProcessedRows,
+    totalFileRows,
+    nextChunkIndex,
+    failedChunkIndex: null,
+    lastError: null,
+  };
+
+  const totalValidAccum = (existingBatch?.validRows || 0) + params.validation.validRows.length;
+  const totalInvalidAccum = (existingBatch?.invalidRows || 0) + params.validation.invalidRows.length;
+  const status = !isComplete
+    ? "PARTIAL_COMMITTED"
+    : totalInvalidAccum > 0 && params.commitValidOnly
+      ? "PARTIAL_ERRORS"
+      : "COMMITTED";
+
+  const prevAudit = (prevSummary.audit as Record<string, unknown> | undefined) || {};
+  const nextSummaryObj = {
+    ...prevSummary,
+    committedItemIds: mergedCommittedIds,
+    committedSkus: mergedCommittedSkus,
+    createdItemIds: mergedCreatedIds,
+    createdSkus: mergedCreatedSkus,
+    updatedItemIds: mergedUpdatedIds,
+    updatedSkus: mergedUpdatedSkus,
+    updatedBeforeSnapshots: mergedSnapshots,
+    diffSummary: mergedDiffSummary,
+    chunkProgress,
+    duplicatePolicy: params.duplicatePolicy || "UPDATE",
+    commitValidOnly: Boolean(params.commitValidOnly),
+    audit: {
+      actorId: params.actor.userId ?? null,
+      actorName: params.actor.userDisplay,
+      actorRole: params.actor.userRole,
+      startedAt: (prevAudit.startedAt as string | undefined) || nowIso,
+      completedAt: isComplete ? nowIso : null,
+      lastChunkAt: nowIso,
+    },
+  };
+
+  const batch = existingBatch
+    ? await tx.catalogImportBatch.update({
+        where: { id: existingBatch.id },
+        data: {
+          status,
+          totalRows: totalFileRows,
+          validRows: totalValidAccum,
+          invalidRows: totalInvalidAccum,
+          committedItems: mergedCommittedIds.length,
+          errorsJson: JSON.stringify(mergedErrors),
+          summaryJson: JSON.stringify(nextSummaryObj),
+        },
+      })
+    : await tx.catalogImportBatch.create({
+        data: {
+          tenantSlug: params.tenantSlug,
+          batchNumber: `IMP-${Date.now().toString(36).toUpperCase()}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`,
+          idempotencyKey: params.idempotencyKey || null,
+          fileName: params.fileName,
+          fileFormat: params.fileFormat,
+          mode: "COMMIT",
+          status,
+          totalRows: totalFileRows,
+          validRows: totalValidAccum,
+          invalidRows: totalInvalidAccum,
+          committedItems: mergedCommittedIds.length,
+          columnMappingJson: JSON.stringify(params.validation.detectedMapping),
+          errorsJson: JSON.stringify(mergedErrors),
+          summaryJson: JSON.stringify(nextSummaryObj),
+          createdById: params.actor.userId ?? null,
+          createdByName: params.actor.userDisplay,
+        },
+      });
+
+  if (isComplete) {
+    await appendAuditLogTx(tx, {
+      ...params.actor,
+      actionType: "استيراد كتالوج أصناف مجزأ (دفعات ذرية)",
+      entityReference: `ImportBatch:${batch.batchNumber}`,
+      details: `[tenant:${params.tenantSlug}] اكتمال ${safeTotalChunks} دفعة فرعية (حجم ${safeChunkSize}) — اعتماد ${mergedCommittedIds.length} صنفاً (إنشاء: ${mergedCreatedIds.length}، تحديث: ${mergedUpdatedIds.length}، أخطاء: ${totalInvalidAccum}) من ${params.fileName}`,
+    });
+  }
+
+  return {
+    batch,
+    committedItems: applied.committedItems,
+    chunkAlreadyCommitted: false,
+    createdCount: applied.createdItemIds.length,
+    updatedCount: applied.updatedItemIds.length,
+    diffSummary: mergedDiffSummary,
+    chunkProgress,
+  };
 }
 
 export function serializeImportBatch(row: {
@@ -1653,5 +2563,39 @@ export function serializeImportBatch(row: {
   } catch {
     summary = {};
   }
-  return { ...row, errors, summary };
+
+  const diffSummary = (summary.diffSummary as ImportDiffSummary | undefined) || null;
+  const chunkProgress = (summary.chunkProgress as ImportChunkProgress | undefined) || null;
+  const audit = (summary.audit as Record<string, unknown> | undefined) || {};
+  const cleanedUpAt = typeof summary.cleanedUpAt === "string" ? summary.cleanedUpAt : null;
+  const cleanupSkippedCount = Number(summary.cleanupSkippedCount ?? 0);
+  const canRollback =
+    row.mode === "COMMIT" &&
+    row.committedItems > 0 &&
+    row.status !== "CLEANED_UP" &&
+    row.status !== "ROLLED_BACK" &&
+    !(cleanedUpAt && cleanupSkippedCount === 0);
+
+  return {
+    ...row,
+    errors,
+    summary,
+    diffSummary,
+    chunkProgress,
+    audit: {
+      ...audit,
+      cleanedUpAt,
+      cleanedUpByName: typeof summary.cleanedUpByName === "string" ? summary.cleanedUpByName : null,
+      cleanupDeletedCount:
+        summary.cleanupDeletedCount !== undefined ? Number(summary.cleanupDeletedCount) : undefined,
+      cleanupRestoredCount:
+        summary.cleanupRestoredCount !== undefined ? Number(summary.cleanupRestoredCount) : undefined,
+      cleanupArchivedCount:
+        summary.cleanupArchivedCount !== undefined ? Number(summary.cleanupArchivedCount) : undefined,
+      cleanupSkippedCount:
+        summary.cleanupSkippedCount !== undefined ? Number(summary.cleanupSkippedCount) : undefined,
+    },
+    hasErrors: row.invalidRows > 0 || errors.length > 0,
+    canRollback,
+  };
 }

@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Eye,
   EyeOff,
+  FileArchive,
   Film,
   Image as ImageIcon,
   ImagePlus,
@@ -17,7 +18,12 @@ import {
   Star,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
+import {
+  extractZipMediaEntries,
+  matchMediaPathToSku,
+} from "@/lib/zipMediaExtractor";
 import {
   formatCompressionSummary,
   formatDurationBadge,
@@ -1288,9 +1294,14 @@ export interface SkuMediaMatchTarget {
 
 interface PendingMatchedFile {
   file: File;
+  displayPath: string;
+  source: "file" | "zip";
+  matchedVia: "filename" | "folder" | "none";
   kind: "image" | "video";
   extractedSku: string;
   matchedItem: SkuMediaMatchTarget | null;
+  isPrimaryHint?: boolean;
+  sortOrderHint?: number;
   durationSec?: number;
   willCompress?: boolean;
   error?: string;
@@ -1300,17 +1311,21 @@ export function SkuMediaBatchMatcher({
   items,
   uploadEndpoint = "/api/inventory/item-image",
   lang = "ar",
-  onUploaded,
+  onUploadedAction,
 }: {
   items: SkuMediaMatchTarget[];
   uploadEndpoint?: string;
   lang?: "ar" | "en";
-  onUploaded?: (summary: { uploaded: number; failed: number }) => void;
+  onUploadedAction?: (summary: { uploaded: number; failed: number }) => void;
 }) {
   const isAr = lang === "ar";
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const zipInputRef = useRef<HTMLInputElement | null>(null);
   const [matches, setMatches] = useState<PendingMatchedFile[]>([]);
+  const [extractingZip, setExtractingZip] = useState(false);
+  const [zipSummary, setZipSummary] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number } | null>(null);
   const [resultMsg, setResultMsg] = useState<string | null>(null);
 
   const skuLookup = useMemo(() => {
@@ -1323,115 +1338,279 @@ export function SkuMediaBatchMatcher({
     return map;
   }, [items]);
 
+  const validateSingleCandidate = async (params: {
+    file: File;
+    displayPath: string;
+    parentFolder?: string | null;
+    source: "file" | "zip";
+  }): Promise<PendingMatchedFile> => {
+    const { file, displayPath, parentFolder, source } = params;
+    const matchRes = matchMediaPathToSku(file.name, skuLookup, parentFolder);
+
+    const isVideo =
+      ALLOWED_VIDEO_TYPES.has(file.type.toLowerCase()) ||
+      /\.(mp4|webm)$/i.test(file.name);
+    const isImage =
+      ALLOWED_IMAGE_TYPES.has(file.type.toLowerCase()) ||
+      /\.(jpe?g|png|webp|gif)$/i.test(file.name);
+
+    if (!isVideo && !isImage) {
+      return {
+        file,
+        displayPath,
+        source,
+        matchedVia: matchRes.matchedVia,
+        kind: "image",
+        extractedSku: matchRes.extractedSku,
+        matchedItem: matchRes.matchedItem,
+        isPrimaryHint: matchRes.isPrimaryHint,
+        sortOrderHint: matchRes.sortOrderHint,
+        error: isAr ? "صيغة ملف غير مدعومة" : "Unsupported file type",
+      };
+    }
+
+    if (isVideo) {
+      if (file.size > MAX_ITEM_RAW_VIDEO_UPLOAD_BYTES) {
+        return {
+          file,
+          displayPath,
+          source,
+          matchedVia: matchRes.matchedVia,
+          kind: "video",
+          extractedSku: matchRes.extractedSku,
+          matchedItem: matchRes.matchedItem,
+          isPrimaryHint: false,
+          sortOrderHint: matchRes.sortOrderHint,
+          error: isAr ? "الفيديو أكبر من 35MB" : "Video > 35 MB",
+        };
+      }
+      try {
+        const dur = await probeVideoDurationSeconds(file);
+        if (dur > MAX_ITEM_VIDEO_DURATION_TOLERANCE_SEC) {
+          return {
+            file,
+            displayPath,
+            source,
+            matchedVia: matchRes.matchedVia,
+            kind: "video",
+            extractedSku: matchRes.extractedSku,
+            matchedItem: matchRes.matchedItem,
+            isPrimaryHint: false,
+            sortOrderHint: matchRes.sortOrderHint,
+            durationSec: dur,
+            error: isAr
+              ? `المدة ${Math.ceil(dur)}ث تتجاوز 15ث`
+              : `Duration ${Math.ceil(dur)}s exceeds 15s`,
+          };
+        }
+        return {
+          file,
+          displayPath,
+          source,
+          matchedVia: matchRes.matchedVia,
+          kind: "video",
+          extractedSku: matchRes.extractedSku,
+          matchedItem: matchRes.matchedItem,
+          isPrimaryHint: false,
+          sortOrderHint: matchRes.sortOrderHint,
+          durationSec: Math.round(dur * 10) / 10,
+          willCompress: file.size > MAX_ITEM_VIDEO_SIZE_BYTES,
+        };
+      } catch {
+        return {
+          file,
+          displayPath,
+          source,
+          matchedVia: matchRes.matchedVia,
+          kind: "video",
+          extractedSku: matchRes.extractedSku,
+          matchedItem: matchRes.matchedItem,
+          isPrimaryHint: false,
+          sortOrderHint: matchRes.sortOrderHint,
+          error: isAr ? "ملف فيديو غير صالح" : "Invalid video metadata",
+        };
+      }
+    }
+
+    if (file.size > MAX_ITEM_IMAGE_SIZE_BYTES) {
+      return {
+        file,
+        displayPath,
+        source,
+        matchedVia: matchRes.matchedVia,
+        kind: "image",
+        extractedSku: matchRes.extractedSku,
+        matchedItem: matchRes.matchedItem,
+        isPrimaryHint: matchRes.isPrimaryHint,
+        sortOrderHint: matchRes.sortOrderHint,
+        error: isAr ? "الصورة أكبر من 5MB" : "Image > 5 MB",
+      };
+    }
+
+    return {
+      file,
+      displayPath,
+      source,
+      matchedVia: matchRes.matchedVia,
+      kind: "image",
+      extractedSku: matchRes.extractedSku,
+      matchedItem: matchRes.matchedItem,
+      isPrimaryHint: matchRes.isPrimaryHint,
+      sortOrderHint: matchRes.sortOrderHint,
+    };
+  };
+
+  const applyPerSkuLimitsAndSort = (list: PendingMatchedFile[]): PendingMatchedFile[] => {
+    const sorted = [...list].sort((a, b) => {
+      const skuCmp = (a.matchedItem?.sku || a.extractedSku).localeCompare(
+        b.matchedItem?.sku || b.extractedSku
+      );
+      if (skuCmp !== 0) return skuCmp;
+      if (a.kind !== b.kind) return a.kind === "image" ? -1 : 1;
+      if (Boolean(a.isPrimaryHint) !== Boolean(b.isPrimaryHint)) {
+        return a.isPrimaryHint ? -1 : 1;
+      }
+      const orderDiff = (a.sortOrderHint ?? 9999) - (b.sortOrderHint ?? 9999);
+      if (orderDiff !== 0) return orderDiff;
+      return a.file.name.localeCompare(b.file.name);
+    });
+
+    const imageCounts = new Map<string, number>();
+    const videoCounts = new Map<string, number>();
+
+    return sorted.map((entry) => {
+      if (!entry.matchedItem || entry.error) return entry;
+      const key = entry.matchedItem.id;
+      if (entry.kind === "image") {
+        const nextCount = (imageCounts.get(key) || 0) + 1;
+        imageCounts.set(key, nextCount);
+        if (nextCount > MAX_ITEM_GALLERY_IMAGES) {
+          return {
+            ...entry,
+            error: isAr
+              ? `تجاوز حد ${MAX_ITEM_GALLERY_IMAGES} صور للصنف`
+              : `Exceeds ${MAX_ITEM_GALLERY_IMAGES} images/item limit`,
+          };
+        }
+      } else {
+        const nextVids = (videoCounts.get(key) || 0) + 1;
+        videoCounts.set(key, nextVids);
+        if (nextVids > 1) {
+          return {
+            ...entry,
+            error: isAr ? "فيديو قصير واحد فقط لكل صنف" : "Max 1 short video per item",
+          };
+        }
+      }
+      return entry;
+    });
+  };
+
   const handleSelectFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     setResultMsg(null);
+    setZipSummary(null);
     const next: PendingMatchedFile[] = [];
+    let zipFilesProcessed = 0;
+    let zipExtractedCount = 0;
+    let zipSkippedCount = 0;
 
-    for (const file of Array.from(fileList)) {
-      const base = file.name.replace(/\.[^.]+$/, "");
-      const stripped = base.replace(/(?:[_-](?:video|vid|clip|\d+))$/i, "").trim();
-      const candidateKey = stripped.toUpperCase();
-      const matched = skuLookup.get(candidateKey) || skuLookup.get(base.trim().toUpperCase()) || null;
+    try {
+      for (const file of Array.from(fileList)) {
+        const isZip =
+          /\.zip$/i.test(file.name) ||
+          file.type === "application/zip" ||
+          file.type === "application/x-zip-compressed";
 
-      const isVideo =
-        ALLOWED_VIDEO_TYPES.has(file.type.toLowerCase()) ||
-        /\.(mp4|webm)$/i.test(file.name);
-      const isImage =
-        ALLOWED_IMAGE_TYPES.has(file.type.toLowerCase()) ||
-        /\.(jpe?g|png|webp)$/i.test(file.name);
-
-      if (!isVideo && !isImage) {
-        next.push({
-          file,
-          kind: "image",
-          extractedSku: candidateKey,
-          matchedItem: matched,
-          error: isAr ? "صيغة ملف غير مدعومة" : "Unsupported file type",
-        });
-        continue;
-      }
-
-      if (isVideo) {
-        if (file.size > MAX_ITEM_RAW_VIDEO_UPLOAD_BYTES) {
-          next.push({
-            file,
-            kind: "video",
-            extractedSku: candidateKey,
-            matchedItem: matched,
-            error: isAr ? "الفيديو أكبر من 35MB" : "Video > 35 MB",
-          });
-          continue;
-        }
-        try {
-          const dur = await probeVideoDurationSeconds(file);
-          if (dur > MAX_ITEM_VIDEO_DURATION_TOLERANCE_SEC) {
+        if (isZip) {
+          setExtractingZip(true);
+          zipFilesProcessed += 1;
+          try {
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            const extracted = await extractZipMediaEntries(bytes);
+            zipExtractedCount += extracted.entries.length;
+            zipSkippedCount += extracted.skipped.length;
+            for (const entry of extracted.entries) {
+              const entryBuffer = new Uint8Array(entry.bytes.byteLength);
+              entryBuffer.set(entry.bytes);
+              const virtualFile = new File([entryBuffer], entry.fileName, {
+                type: entry.mimeType,
+              });
+              next.push(
+                await validateSingleCandidate({
+                  file: virtualFile,
+                  displayPath: `${file.name} :: ${entry.path}`,
+                  parentFolder: entry.parentFolder,
+                  source: "zip",
+                })
+              );
+            }
+          } catch (zipErr) {
+            const msg = zipErr instanceof Error ? zipErr.message : "تعذر فك أرشيف ZIP";
             next.push({
               file,
-              kind: "video",
-              extractedSku: candidateKey,
-              matchedItem: matched,
-              durationSec: dur,
-              error: isAr
-                ? `المدة ${Math.ceil(dur)}ث تتجاوز 15ث`
-                : `Duration ${Math.ceil(dur)}s exceeds 15s`,
+              displayPath: file.name,
+              source: "zip",
+              matchedVia: "none",
+              kind: "image",
+              extractedSku: file.name,
+              matchedItem: null,
+              error: msg,
             });
-            continue;
+          } finally {
+            setExtractingZip(false);
           }
-          next.push({
-            file,
-            kind: "video",
-            extractedSku: candidateKey,
-            matchedItem: matched,
-            durationSec: Math.round(dur * 10) / 10,
-            willCompress: file.size > MAX_ITEM_VIDEO_SIZE_BYTES,
-          });
-        } catch {
-          next.push({
-            file,
-            kind: "video",
-            extractedSku: candidateKey,
-            matchedItem: matched,
-            error: isAr ? "ملف فيديو غير صالح" : "Invalid video metadata",
-          });
+          continue;
         }
-      } else {
-        if (file.size > MAX_ITEM_IMAGE_SIZE_BYTES) {
-          next.push({
+
+        next.push(
+          await validateSingleCandidate({
             file,
-            kind: "image",
-            extractedSku: candidateKey,
-            matchedItem: matched,
-            error: isAr ? "الصورة أكبر من 5MB" : "Image > 5 MB",
-          });
-        } else {
-          next.push({
-            file,
-            kind: "image",
-            extractedSku: candidateKey,
-            matchedItem: matched,
-          });
-        }
+            displayPath: file.name,
+            source: "file",
+          })
+        );
       }
+
+      if (zipFilesProcessed > 0) {
+        setZipSummary(
+          isAr
+            ? `تم فك ${zipFilesProcessed} أرشيف ZIP: استخراج ${zipExtractedCount} ملف وسائط${zipSkippedCount > 0 ? ` (تخطي ${zipSkippedCount} ملف غير مدعوم)` : ""}`
+            : `Extracted ${zipExtractedCount} media file(s) from ${zipFilesProcessed} ZIP archive(s)${zipSkippedCount > 0 ? ` (${zipSkippedCount} skipped)` : ""}`
+        );
+      }
+
+      setMatches(applyPerSkuLimitsAndSort(next));
+    } finally {
+      setExtractingZip(false);
+      if (inputRef.current) inputRef.current.value = "";
+      if (zipInputRef.current) zipInputRef.current.value = "";
     }
-    setMatches(next);
-    if (inputRef.current) inputRef.current.value = "";
   };
 
   const validMatched = matches.filter((m) => m.matchedItem && !m.error);
+  const unmatchedCount = matches.filter((m) => !m.matchedItem && !m.error).length;
+  const errorCount = matches.filter((m) => Boolean(m.error)).length;
 
   const handleCommitUploads = async () => {
     if (validMatched.length === 0) return;
     setUploading(true);
+    setUploadProgress({ done: 0, total: validMatched.length });
     let uploaded = 0;
     let failed = 0;
+    const primarySentForItem = new Set<string>();
     try {
-      for (const m of validMatched) {
+      for (let i = 0; i < validMatched.length; i += 1) {
+        const m = validMatched[i];
         const fd = new FormData();
         fd.append("file", m.file);
         fd.append("itemId", m.matchedItem!.id);
         fd.append("mediaKind", m.kind === "video" ? "short_video" : "gallery_image");
         fd.append("isPublic", "true");
+        if (m.kind === "image" && m.isPrimaryHint && !primarySentForItem.has(m.matchedItem!.id)) {
+          fd.append("setPrimary", "true");
+          primarySentForItem.add(m.matchedItem!.id);
+        }
         if (m.kind === "video") {
           if (m.durationSec !== undefined) fd.append("durationSec", String(m.durationSec));
           if (m.willCompress) fd.append("compress", "true");
@@ -1447,6 +1626,7 @@ export function SkuMediaBatchMatcher({
         } else {
           failed += 1;
         }
+        setUploadProgress({ done: i + 1, total: validMatched.length });
       }
       setResultMsg(
         isAr
@@ -1454,9 +1634,11 @@ export function SkuMediaBatchMatcher({
           : `Saved ${uploaded} file(s)${failed > 0 ? ` (${failed} failed)` : ""}`
       );
       setMatches([]);
-      onUploaded?.({ uploaded, failed });
+      setZipSummary(null);
+      onUploadedAction?.({ uploaded, failed });
     } finally {
       setUploading(false);
+      setUploadProgress(null);
     }
   };
 
@@ -1469,35 +1651,63 @@ export function SkuMediaBatchMatcher({
         <div>
           <div className="text-xs font-extrabold text-indigo-900 dark:text-indigo-200">
             {isAr
-              ? "مطابقة ورفع ملفات الوسائط برمز الصنف (اختياري)"
-              : "SKU/Code Multi-File Media Matcher (Optional)"}
+              ? "مطابقة ورفع ملفات الوسائط برمز الصنف — ملفات متعددة أو أرشيف ZIP (اختياري)"
+              : "SKU/Code Media Matcher — Multi-File or .ZIP Archive (Optional)"}
           </div>
           <div className="text-[11px] text-slate-600 dark:text-slate-400">
             {isAr
-              ? "اختر صوراً أو فيديوهات بأسماء مثل CODE_1.jpg ، CODE_2.jpg ، CODE_video.mp4 (يُضغط الفيديو > 5MB تلقائياً بجودة HD-First)."
-              : "Pick files named CODE_1.jpg, CODE_2.jpg, CODE_video.mp4 (videos > 5 MB auto-compress HD-First)."}
+              ? "يدعم أسماء الملفات (CODE_1.jpg، CODE_video.mp4) أو مجلدات داخل ZIP (CODE/1.jpg) بحد أقصى 8 صور وفيديو واحد ≤ 15ث لكل صنف."
+              : "Supports filenames (CODE_1.jpg, CODE_video.mp4) or ZIP folders (CODE/1.jpg); max 8 photos & 1 video ≤15s per SKU."}
           </div>
         </div>
-        <div>
+        <div className="flex flex-wrap items-center gap-1.5">
           <input
             ref={inputRef}
             type="file"
             multiple
-            accept="image/jpeg,image/png,image/webp,video/mp4,video/webm"
+            accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,.zip,application/zip"
+            className="hidden"
+            onChange={(e) => void handleSelectFiles(e.target.files)}
+          />
+          <input
+            ref={zipInputRef}
+            type="file"
+            multiple
+            accept=".zip,application/zip,application/x-zip-compressed"
             className="hidden"
             onChange={(e) => void handleSelectFiles(e.target.files)}
           />
           <button
             type="button"
-            disabled={uploading}
+            disabled={uploading || extractingZip}
             onClick={() => inputRef.current?.click()}
-            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold inline-flex items-center gap-1.5"
+            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center gap-1.5"
           >
             <Upload className="w-3.5 h-3.5" />
-            <span>{isAr ? "اختيار ملفات للمطابقة" : "Select Files to Match"}</span>
+            <span>{isAr ? "اختيار ملفات" : "Select Files"}</span>
+          </button>
+          <button
+            type="button"
+            disabled={uploading || extractingZip}
+            onClick={() => zipInputRef.current?.click()}
+            className="px-3 py-1.5 rounded-lg border border-indigo-400 bg-white dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 disabled:opacity-50 text-indigo-700 dark:text-indigo-200 text-[11px] font-bold inline-flex items-center gap-1.5"
+          >
+            {extractingZip ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <FileArchive className="w-3.5 h-3.5" />
+            )}
+            <span>{isAr ? "رفع أرشيف .ZIP" : "Upload .ZIP"}</span>
           </button>
         </div>
       </div>
+
+      {zipSummary && (
+        <div className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
+          <FileArchive className="w-3.5 h-3.5 shrink-0" />
+          <span>{zipSummary}</span>
+        </div>
+      )}
 
       {resultMsg && (
         <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
@@ -1508,25 +1718,46 @@ export function SkuMediaBatchMatcher({
 
       {matches.length > 0 && (
         <div className="space-y-2">
-          <div className="max-h-40 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-[11px]">
+          <div className="flex flex-wrap gap-3 text-[11px] font-bold">
+            <span className="text-emerald-700 dark:text-emerald-300">
+              {isAr ? `مطابق وجاهز: ${validMatched.length}` : `Matched: ${validMatched.length}`}
+            </span>
+            {unmatchedCount > 0 && (
+              <span className="text-amber-600 dark:text-amber-400">
+                {isAr ? `غير مطابق: ${unmatchedCount}` : `Unmatched: ${unmatchedCount}`}
+              </span>
+            )}
+            {errorCount > 0 && (
+              <span className="text-rose-600 dark:text-rose-400">
+                {isAr ? `مرفوض/أخطاء: ${errorCount}` : `Errors: ${errorCount}`}
+              </span>
+            )}
+          </div>
+          <div className="max-h-48 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-[11px]">
             {matches.map((m, idx) => (
-              <div key={`${m.file.name}-${idx}`} className="px-2.5 py-1.5 flex items-center justify-between gap-2">
-                <div className="min-w-0 truncate">
-                  <span className="font-mono font-bold text-slate-800 dark:text-slate-100">
-                    {m.file.name}
+              <div key={`${m.displayPath}-${idx}`} className="px-2.5 py-1.5 flex items-center justify-between gap-2">
+                <div className="min-w-0 truncate flex items-center gap-1.5">
+                  {m.source === "zip" && (
+                    <span className="px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[9px] font-mono text-slate-600 dark:text-slate-300 shrink-0">
+                      ZIP
+                    </span>
+                  )}
+                  <span className="font-mono font-bold text-slate-800 dark:text-slate-100 truncate">
+                    {m.displayPath}
                   </span>
-                  <span className="mx-1.5 text-slate-400">→</span>
+                  <span className="text-slate-400 shrink-0">→</span>
                   {m.matchedItem ? (
-                    <span className="text-emerald-700 dark:text-emerald-300 font-bold">
+                    <span className="text-emerald-700 dark:text-emerald-300 font-bold truncate">
                       {m.matchedItem.sku} ({m.matchedItem.nameAr})
+                      {m.matchedVia === "folder" ? (isAr ? " [مجلد]" : " [folder]") : ""}
                     </span>
                   ) : (
-                    <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                    <span className="text-amber-600 dark:text-amber-400 font-semibold truncate">
                       {isAr ? `لم يُعثر على رمز ${m.extractedSku}` : `No match for ${m.extractedSku}`}
                     </span>
                   )}
                 </div>
-                <div className="shrink-0">
+                <div className="shrink-0 flex items-center gap-1.5">
                   {m.error ? (
                     <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-bold">
                       {m.error}
@@ -1538,24 +1769,43 @@ export function SkuMediaBatchMatcher({
                     </span>
                   ) : (
                     <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-bold">
-                      {isAr ? "صورة" : "Photo"}
+                      {isAr ? (m.isPrimaryHint ? "صورة رئيسية" : "صورة") : m.isPrimaryHint ? "Primary" : "Photo"}
                     </span>
                   )}
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={() =>
+                      setMatches((prev) => applyPerSkuLimitsAndSort(prev.filter((_, i) => i !== idx)))
+                    }
+                    className="p-0.5 rounded text-slate-400 hover:text-rose-600"
+                    aria-label={isAr ? "إزالة من القائمة" : "Remove"}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
                 </div>
               </div>
             ))}
           </div>
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
-              {isAr
-                ? `ملفات جاهزة للرفع: ${validMatched.length} من ${matches.length}`
-                : `Ready to upload: ${validMatched.length} of ${matches.length}`}
+              {uploadProgress
+                ? isAr
+                  ? `جاري الرفع: ${uploadProgress.done} من ${uploadProgress.total}...`
+                  : `Uploading: ${uploadProgress.done} / ${uploadProgress.total}...`
+                : isAr
+                  ? `ملفات جاهزة للرفع: ${validMatched.length} من ${matches.length}`
+                  : `Ready to upload: ${validMatched.length} of ${matches.length}`}
             </span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setMatches([])}
-                className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-bold"
+                disabled={uploading}
+                onClick={() => {
+                  setMatches([]);
+                  setZipSummary(null);
+                }}
+                className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-bold disabled:opacity-50"
               >
                 {isAr ? "مسح" : "Clear"}
               </button>

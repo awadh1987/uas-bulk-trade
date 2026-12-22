@@ -1,15 +1,20 @@
 "use client";
 
-import React, { useId, useCallback, useEffect, useMemo, useState } from "react";
+import React, { useId, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import * as XLSX from "xlsx";
 import {
+  AlertTriangle,
   Boxes,
   Check,
   Download,
   EyeOff,
   FileSpreadsheet,
   Layers,
+  Pause,
+  Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Send,
   SlidersHorizontal,
   Sparkles,
@@ -129,13 +134,205 @@ interface PresetDef {
   nameEn: string;
 }
 
+interface ImportDiffSummaryView {
+  createCount: number;
+  updateCount: number;
+  conflictCount: number;
+  duplicateSkuInFileCount: number;
+  duplicateSkuDbCount: number;
+  duplicateBarcodeCount: number;
+  mediaValidationErrorCount: number;
+  otherInvalidCount: number;
+  reactivateCount: number;
+  unchangedUpdateCount: number;
+}
+
+interface ImportChunkProgressView {
+  chunked: boolean;
+  chunkSize: number;
+  totalChunks: number;
+  completedChunks: number[];
+  completedChunksCount: number;
+  processedRows: number;
+  totalFileRows: number;
+  nextChunkIndex: number | null;
+  failedChunkIndex?: number | null;
+  lastError?: string | null;
+}
+
+interface ImportBatchRecord {
+  id: string;
+  batchNumber: string;
+  fileName: string;
+  fileFormat?: string;
+  mode?: string;
+  status?: string;
+  totalRows?: number;
+  validRows?: number;
+  invalidRows?: number;
+  committedItems: number;
+  createdByName?: string | null;
+  createdAt: string;
+  diffSummary?: ImportDiffSummaryView | null;
+  chunkProgress?: ImportChunkProgressView | null;
+  audit?: {
+    actorName?: string | null;
+    actorRole?: string | null;
+    startedAt?: string | null;
+    completedAt?: string | null;
+    cleanedUpAt?: string | null;
+    cleanedUpByName?: string | null;
+    cleanupDeletedCount?: number;
+    cleanupRestoredCount?: number;
+    cleanupArchivedCount?: number;
+    cleanupSkippedCount?: number;
+  };
+  hasErrors?: boolean;
+  canRollback?: boolean;
+}
+
+interface ImportPreviewRowView {
+  rowNumber: number;
+  sku: string;
+  nameAr: string;
+  diffAction?: "CREATE" | "UPDATE";
+  willReactivate?: boolean;
+  changedFields?: Array<{ field: string; before: unknown; after: unknown }>;
+  bulkUnitPrice?: number | null;
+  partialUnitPrice?: number | null;
+}
+
 interface ImportPreview {
   totalRows: number;
   validCount: number;
   invalidCount: number;
   batchId?: string;
-  errors: Array<{ rowNumber: number; sku: string; nameAr: string; messages: string[] }>;
+  batchNumber?: string;
+  diffSummary?: ImportDiffSummaryView | null;
+  largeFileWarning?: boolean;
+  warnings?: string[];
+  recommendedChunkSize?: number;
+  estimatedChunks?: number;
+  previewValidRows?: ImportPreviewRowView[];
+  errors: Array<{ rowNumber: number; sku: string; nameAr: string; codes?: string[]; messages: string[] }>;
   errorReportCsvBase64?: string | null;
+}
+
+interface ChunkedImportSessionState {
+  fileFingerprint: string;
+  fileName: string;
+  fileFormat: "XLSX" | "CSV";
+  batchId: string | null;
+  batchNumber: string | null;
+  chunkSize: number;
+  duplicatePolicy: "UPDATE" | "REJECT";
+  commitValidOnly: boolean;
+  totalRows: number;
+  totalChunks: number;
+  nextChunkIndex: number;
+  completedChunks: number[];
+  committedCount: number;
+  createdCount: number;
+  updatedCount: number;
+  invalidCount: number;
+  paused: boolean;
+  completed: boolean;
+  lastError: string | null;
+}
+
+const IMPORT_RESUME_STORAGE_KEY = "uas_commercial_catalog_import_resume_v1";
+
+const BATCH_STATUS_AR: Record<string, { label: string; cls: string }> = {
+  COMMITTED: { label: "معتمد", cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300" },
+  PARTIAL_COMMITTED: { label: "معتمد جزئياً", cls: "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300" },
+  PARTIAL_ERRORS: { label: "مكتمل مع أخطاء", cls: "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300" },
+  CLEANED_UP: { label: "تم التنظيف", cls: "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300" },
+  ROLLED_BACK: { label: "تم التراجع", cls: "bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300" },
+  FAILED: { label: "فشل", cls: "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300" },
+};
+
+async function parseImportFileInBrowser(file: File): Promise<{
+  rawRows: Array<Record<string, unknown>>;
+  fileFormat: "XLSX" | "CSV";
+}> {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  const lower = file.name.trim().toLowerCase();
+  const isBinaryExcel =
+    !(lower.endsWith(".csv") || lower.endsWith(".tsv") || lower.endsWith(".txt")) &&
+    ((buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04) ||
+      (buf.length >= 4 && buf[0] === 0xd0 && buf[1] === 0xcf && buf[2] === 0x11 && buf[3] === 0xe0) ||
+      lower.endsWith(".xlsx") ||
+      lower.endsWith(".xls") ||
+      lower.endsWith(".xlsm"));
+
+  let wb: XLSX.WorkBook;
+  if (isBinaryExcel) {
+    wb = XLSX.read(buf, { type: "array" });
+  } else {
+    let text = "";
+    if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+      text = new TextDecoder("utf-16le").decode(buf);
+    } else if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+      text = new TextDecoder("utf-16be").decode(buf);
+    } else {
+      text = new TextDecoder("utf-8").decode(buf);
+      if (text.includes("\uFFFD")) {
+        try {
+          text = new TextDecoder("windows-1256").decode(buf);
+        } catch {
+          // keep utf-8 decoded text if windows-1256 not available
+        }
+      }
+    }
+    wb = XLSX.read(text.replace(/^\uFEFF/, ""), { type: "string", raw: true });
+  }
+
+  const firstSheet = wb.SheetNames[0];
+  if (!firstSheet) {
+    return { rawRows: [], fileFormat: isBinaryExcel ? "XLSX" : "CSV" };
+  }
+  const sheet = wb.Sheets[firstSheet];
+  const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+    header: 1,
+    defval: "",
+    raw: true,
+  });
+
+  // Locate header row (first non-empty row with >=2 filled cells in top 15 rows)
+  let headerRowIdx = 0;
+  const maxScan = Math.min(matrix.length, 15);
+  for (let r = 0; r < maxScan; r += 1) {
+    const rowCells = Array.isArray(matrix[r]) ? matrix[r] : [];
+    const filled = rowCells.filter((c) => String(c ?? "").trim() !== "");
+    if (filled.length >= 2) {
+      headerRowIdx = r;
+      break;
+    }
+  }
+
+  const headerCells = Array.isArray(matrix[headerRowIdx]) ? matrix[headerRowIdx] : [];
+  const activeCols: Array<{ colIndex: number; key: string }> = [];
+  for (let c = 0; c < headerCells.length; c += 1) {
+    const k = String(headerCells[c] ?? "").trim();
+    if (k) activeCols.push({ colIndex: c, key: k });
+  }
+
+  const rawRows: Array<Record<string, unknown>> = [];
+  for (let r = headerRowIdx + 1; r < matrix.length; r += 1) {
+    const rowCells = Array.isArray(matrix[r]) ? matrix[r] : [];
+    const obj: Record<string, unknown> = {};
+    let hasValue = false;
+    for (const col of activeCols) {
+      const val = col.colIndex < rowCells.length ? rowCells[col.colIndex] : "";
+      obj[col.key] = val;
+      if (val !== undefined && val !== null && String(val).trim() !== "") {
+        hasValue = true;
+      }
+    }
+    if (hasValue) rawRows.push(obj);
+  }
+
+  return { rawRows, fileFormat: isBinaryExcel ? "XLSX" : "CSV" };
 }
 
 interface CommercialCatalogControlPanelProps {
@@ -166,13 +363,13 @@ export function CommercialCatalogControlPanel({
   const [selectedPreset, setSelectedPreset] = useState("FOOD_GROCERY");
   const [bulkCtrlBusy, setBulkCtrlBusy] = useState(false);
   const [bulkDeleteModalOpen, setBulkDeleteModalOpen] = useState(false);
-  const [importBatches, setImportBatches] = useState<
-    Array<{ id: string; batchNumber: string; fileName: string; committedItems: number; createdAt: string }>
-  >([]);
+  const [importBatches, setImportBatches] = useState<ImportBatchRecord[]>([]);
+  const [recentBatchHistory, setRecentBatchHistory] = useState<ImportBatchRecord[]>([]);
   const [cleanupBatchTarget, setCleanupBatchTarget] = useState<{
     id: string;
     batchNumber: string;
     committedItems: number;
+    diffSummary?: { createCount?: number; updateCount?: number } | null;
   } | null>(null);
 
   const archivedCount = useMemo(
@@ -212,11 +409,16 @@ export function CommercialCatalogControlPanel({
   const [newVideoPosterUrl, setNewVideoPosterUrl] = useState<string | null>(null);
   const [newVideoDurationSec, setNewVideoDurationSec] = useState<number | null>(null);
 
-  // Excel / CSV Import Wizard
+  // Excel / CSV Import Wizard (chunked atomic + dry-run diff + pause/resume)
   const [showImportWizard, setShowImportWizard] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
   const [importing, setImporting] = useState(false);
+  const [importChunkSize, setImportChunkSize] = useState<number>(250);
+  const [importDuplicatePolicy, setImportDuplicatePolicy] = useState<"UPDATE" | "REJECT">("UPDATE");
+  const [importCommitValidOnly, setImportCommitValidOnly] = useState<boolean>(false);
+  const [chunkSession, setChunkSession] = useState<ChunkedImportSessionState | null>(null);
+  const importPauseRef = useRef<boolean>(false);
 
   // Per-Item Rich Control Drawer
   const [drawerItem, setDrawerItem] = useState<ControlItem | null>(null);
@@ -253,12 +455,14 @@ export function CommercialCatalogControlPanel({
           items?: ControlItem[];
           presets?: PresetDef[];
           warehouses?: Array<{ id: string; nameAr: string }>;
-          importBatches?: Array<{ id: string; batchNumber: string; fileName: string; committedItems: number; createdAt: string }>;
+          importBatches?: ImportBatchRecord[];
+          recentImportBatchHistory?: ImportBatchRecord[];
         };
         setItems(data.items || []);
         setPresets(data.presets || []);
         setWarehouses(data.warehouses || []);
         setImportBatches(data.importBatches || []);
+        setRecentBatchHistory(data.recentImportBatchHistory || data.importBatches || []);
         if (!bucketWhId && data.warehouses && data.warehouses.length > 0) {
           setBucketWhId(data.warehouses[0].id);
         }
@@ -413,39 +617,306 @@ export function CommercialCatalogControlPanel({
     await Promise.all([loadControl(false), onRefreshParent?.()]);
   };
 
-  const runExcelImport = async (mode: "DRY_RUN" | "COMMIT", commitValidOnly = false) => {
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      try {
+        const raw = window.localStorage.getItem(IMPORT_RESUME_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as ChunkedImportSessionState;
+          if (parsed && parsed.batchId && !parsed.completed) {
+            setChunkSession(parsed);
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const persistResumeSession = useCallback((next: ChunkedImportSessionState | null) => {
+    setChunkSession(next);
+    try {
+      if (!next || next.completed) {
+        window.localStorage.removeItem(IMPORT_RESUME_STORAGE_KEY);
+      } else {
+        window.localStorage.setItem(IMPORT_RESUME_STORAGE_KEY, JSON.stringify(next));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const downloadBase64Csv = (base64: string, fileName: string) => {
+    try {
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      const blob = new Blob([bytes], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      onToast?.("تعذر تنزيل ملف الأخطاء CSV");
+    }
+  };
+
+  const runDryRunPreview = async (): Promise<ImportPreview | null> => {
     if (!importFile) {
       onToast?.("يرجى اختيار ملف Excel أو CSV أولاً");
-      return;
+      return null;
     }
     setImporting(true);
     try {
       const form = new FormData();
       form.append("file", importFile);
-      form.append("mode", mode);
-      form.append("commitValidOnly", String(commitValidOnly));
+      form.append("mode", "DRY_RUN");
+      form.append("duplicatePolicy", importDuplicatePolicy);
+      form.append("chunkSize", String(importChunkSize));
       const res = await fetch("/api/ops/inventory/import", {
         method: "POST",
-        headers: {
-          ...(mode === "COMMIT"
-            ? { "X-Idempotency-Key": `imp-${importFile.name}-${importFile.size}-${Date.now()}` }
-            : {}),
-        },
         body: form,
       });
-      const data = (await res.json()) as ImportPreview & {
-        committedCount?: number;
-        error?: string;
-      };
-      setImportPreview(data);
-      if (res.ok && mode === "COMMIT") {
-        onToast?.(`✅ تم اعتماد واستيراد ${data.committedCount || 0} صنفاً بنجاح`);
-        await Promise.all([loadControl(false), onRefreshParent?.()]);
-      } else if (!res.ok) {
-        onToast?.(data.error || "توجد صفوف تحتاج مراجعة قبل الاعتماد");
+      const data = (await res.json()) as ImportPreview & { error?: string };
+      if (!res.ok) {
+        onToast?.(data.error || "تعذر فحص ملف الاستيراد");
+        return null;
       }
+      setImportPreview(data);
+      if (data.largeFileWarning) {
+        onToast?.(
+          `⚠️ ملف كبير (${data.totalRows} صف): جاهز للاعتماد عبر ${data.estimatedChunks || Math.ceil(data.totalRows / importChunkSize)} دفعات ذرية`
+        );
+      } else {
+        onToast?.(
+          `✅ اكتمل الفحص: إنشاء ${data.diffSummary?.createCount ?? data.validCount} • تحديث ${data.diffSummary?.updateCount ?? 0} • أخطاء ${data.invalidCount}`
+        );
+      }
+      return data;
     } catch {
       onToast?.("تعذر قراءة أو رفع ملف الاستيراد");
+      return null;
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const runChunkedCommit = async (resume = false) => {
+    if (!importFile) {
+      onToast?.(
+        resume
+          ? "يرجى إعادة اختيار نفس الملف لاستكمال الاعتماد من نقطة التوقف"
+          : "يرجى اختيار ملف Excel أو CSV أولاً"
+      );
+      return;
+    }
+
+    const fingerprint = `${importFile.name}:${importFile.size}:${importFile.lastModified}`;
+    const canResume =
+      resume &&
+      chunkSession &&
+      !chunkSession.completed &&
+      chunkSession.batchId &&
+      chunkSession.fileName === importFile.name;
+
+    importPauseRef.current = false;
+    setImporting(true);
+
+    try {
+      // For strict atomic commit (!commitValidOnly) starting fresh, pre-validate entire file before committing chunk 0
+      if (!canResume && !importCommitValidOnly) {
+        const dryForm = new FormData();
+        dryForm.append("file", importFile);
+        dryForm.append("mode", "DRY_RUN");
+        dryForm.append("duplicatePolicy", importDuplicatePolicy);
+        dryForm.append("chunkSize", String(importChunkSize));
+        const dryRes = await fetch("/api/ops/inventory/import", {
+          method: "POST",
+          body: dryForm,
+        });
+        const dryData = (await dryRes.json()) as ImportPreview & { error?: string };
+        setImportPreview(dryData);
+        if (!dryRes.ok) {
+          onToast?.(dryData.error || "فشل فحص الملف قبل الاعتماد");
+          return;
+        }
+        if (dryData.invalidCount > 0) {
+          onToast?.(
+            `يوجد ${dryData.invalidCount} صفوف غير صالحة — لم يتم حفظ أي دفعة. حمّل تقرير الأخطاء CSV أو فعّل خيار اعتماد الصفوف الصالحة فقط.`
+          );
+          return;
+        }
+      }
+
+      const parsedClient = await parseImportFileInBrowser(importFile);
+      const totalRows = parsedClient.rawRows.length;
+      if (totalRows === 0) {
+        onToast?.("الملف فارغ ولا توجد صفوف بيانات للاعتماد");
+        return;
+      }
+
+      const effectiveChunkSize = canResume ? chunkSession.chunkSize : importChunkSize;
+      const effectiveDupPolicy = canResume ? chunkSession.duplicatePolicy : importDuplicatePolicy;
+      const effectiveValidOnly = canResume ? chunkSession.commitValidOnly : importCommitValidOnly;
+      const totalChunks = Math.max(1, Math.ceil(totalRows / effectiveChunkSize));
+
+      let session: ChunkedImportSessionState = canResume
+        ? { ...chunkSession, paused: false, lastError: null, totalRows, totalChunks }
+        : {
+            fileFingerprint: fingerprint,
+            fileName: importFile.name,
+            fileFormat: parsedClient.fileFormat,
+            batchId: null,
+            batchNumber: null,
+            chunkSize: effectiveChunkSize,
+            duplicatePolicy: effectiveDupPolicy,
+            commitValidOnly: effectiveValidOnly,
+            totalRows,
+            totalChunks,
+            nextChunkIndex: 0,
+            completedChunks: [],
+            committedCount: 0,
+            createdCount: 0,
+            updatedCount: 0,
+            invalidCount: 0,
+            paused: false,
+            completed: false,
+            lastError: null,
+          };
+
+      persistResumeSession(session);
+
+      const startChunk = session.nextChunkIndex;
+      for (let chunkIdx = startChunk; chunkIdx < totalChunks; chunkIdx += 1) {
+        if (importPauseRef.current) {
+          session = { ...session, paused: true, nextChunkIndex: chunkIdx };
+          persistResumeSession(session);
+          onToast?.(`⏸ تم إيقاف الاستيراد مؤقتاً عند الدفعة ${chunkIdx}/${totalChunks} — يمكنك الاستئناف في أي وقت.`);
+          await loadControl(false);
+          return;
+        }
+
+        const start = chunkIdx * effectiveChunkSize;
+        const slice = parsedClient.rawRows.slice(start, start + effectiveChunkSize);
+
+        const res = await fetch("/api/ops/inventory/import", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Idempotency-Key": `imp-chunk-${session.batchId || fingerprint}-${chunkIdx}-${Date.now()}`,
+          },
+          body: JSON.stringify({
+            mode: "COMMIT",
+            fileName: importFile.name,
+            fileFormat: parsedClient.fileFormat,
+            duplicatePolicy: effectiveDupPolicy,
+            commitValidOnly: effectiveValidOnly,
+            chunkSize: effectiveChunkSize,
+            batchId: session.batchId || undefined,
+            chunkIndex: chunkIdx,
+            totalChunks,
+            totalFileRows: totalRows,
+            rowOffset: start,
+            rows: slice,
+          }),
+        });
+
+        const data = (await res.json()) as {
+          success?: boolean;
+          error?: string;
+          batchId?: string;
+          batchNumber?: string;
+          completed?: boolean;
+          committedCount?: number;
+          createdCount?: number;
+          updatedCount?: number;
+          invalidCount?: number;
+          diffSummary?: ImportDiffSummaryView;
+          chunkProgress?: ImportChunkProgressView;
+          errors?: ImportPreview["errors"];
+          errorReportCsvBase64?: string | null;
+        };
+
+        if (!res.ok) {
+          session = {
+            ...session,
+            batchId: data.batchId || session.batchId,
+            batchNumber: data.batchNumber || session.batchNumber,
+            paused: true,
+            nextChunkIndex: chunkIdx,
+            lastError: data.error || `تعذر اعتماد الدفعة ${chunkIdx + 1}/${totalChunks}`,
+          };
+          persistResumeSession(session);
+          if (data.errors && data.errors.length > 0) {
+            setImportPreview((prev) => ({
+              totalRows: prev?.totalRows ?? totalRows,
+              validCount: data.committedCount ?? prev?.validCount ?? 0,
+              invalidCount: data.invalidCount ?? data.errors?.length ?? 0,
+              batchId: data.batchId || session.batchId || prev?.batchId,
+              batchNumber: data.batchNumber || session.batchNumber || prev?.batchNumber,
+              diffSummary: data.diffSummary || prev?.diffSummary,
+              errors: data.errors || [],
+              errorReportCsvBase64: data.errorReportCsvBase64 ?? prev?.errorReportCsvBase64,
+            }));
+          }
+          onToast?.(session.lastError || "توقف الاستيراد مع وجود أخطاء");
+          await loadControl(false);
+          return;
+        }
+
+        const nextIdx =
+          data.chunkProgress?.nextChunkIndex !== undefined && data.chunkProgress.nextChunkIndex !== null
+            ? data.chunkProgress.nextChunkIndex
+            : chunkIdx + 1;
+        const done = Boolean(data.completed) || chunkIdx + 1 >= totalChunks;
+
+        session = {
+          ...session,
+          batchId: data.batchId || session.batchId,
+          batchNumber: data.batchNumber || session.batchNumber,
+          completedChunks: data.chunkProgress?.completedChunks || [
+            ...session.completedChunks,
+            chunkIdx,
+          ],
+          nextChunkIndex: done ? totalChunks : nextIdx,
+          committedCount: data.committedCount ?? session.committedCount,
+          createdCount: data.createdCount ?? data.diffSummary?.createCount ?? session.createdCount,
+          updatedCount: data.updatedCount ?? data.diffSummary?.updateCount ?? session.updatedCount,
+          invalidCount: data.invalidCount ?? session.invalidCount,
+          paused: false,
+          completed: done,
+          lastError: null,
+        };
+        persistResumeSession(session);
+
+        if (done) {
+          setImportPreview((prev) => ({
+            totalRows,
+            validCount: session.committedCount,
+            invalidCount: session.invalidCount,
+            batchId: session.batchId || prev?.batchId,
+            batchNumber: session.batchNumber || prev?.batchNumber,
+            diffSummary: data.diffSummary || prev?.diffSummary,
+            errors: data.errors || prev?.errors || [],
+            errorReportCsvBase64: data.errorReportCsvBase64 ?? prev?.errorReportCsvBase64,
+          }));
+          onToast?.(
+            `✅ اكتمل الاستيراد (${session.batchNumber || "IMP"}): اعتماد ${session.committedCount} صنفاً (إنشاء ${session.createdCount} • تحديث ${session.updatedCount})`
+          );
+          await Promise.all([loadControl(false), onRefreshParent?.()]);
+        }
+      }
+    } catch {
+      onToast?.("تعذر استكمال عملية الاستيراد المجزأ — يمكنك الاستئناف من آخر دفعة مكتملة.");
     } finally {
       setImporting(false);
     }
@@ -781,99 +1252,395 @@ export function CommercialCatalogControlPanel({
               }}
               className="text-xs"
             />
+            <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+              <span>حجم الدفعة:</span>
+              <select
+                aria-label="حجم الدفعة الفرعية"
+                value={importChunkSize}
+                disabled={importing}
+                onChange={(e) => setImportChunkSize(Number(e.target.value) || 250)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] font-mono"
+              >
+                <option value={100}>100 صف</option>
+                <option value={250}>250 صف (افتراضي)</option>
+                <option value={500}>500 صف</option>
+                <option value={1000}>1000 صف</option>
+              </select>
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+              <span>عند تكرار SKU:</span>
+              <select
+                aria-label="سياسة تكرار رمز الصنف"
+                value={importDuplicatePolicy}
+                disabled={importing}
+                onChange={(e) => setImportDuplicatePolicy(e.target.value as "UPDATE" | "REJECT")}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px]"
+              >
+                <option value="UPDATE">تحديث الصنف الموجود</option>
+                <option value="REJECT">رفض المكرر كتعارض</option>
+              </select>
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={importCommitValidOnly}
+                disabled={importing}
+                onChange={(e) => setImportCommitValidOnly(e.target.checked)}
+                className="rounded accent-indigo-600"
+              />
+              <span>اعتماد الصالح فقط وتصدير الأخطاء</span>
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={importing || !importFile}
-              onClick={() => void runExcelImport("DRY_RUN")}
-              className="px-3 py-1.5 rounded-xl border border-indigo-400 font-bold"
+              onClick={() => void runDryRunPreview()}
+              className="px-3 py-1.5 rounded-xl border border-indigo-400 font-bold disabled:opacity-50"
             >
-              معاينة وفحص الصفوف (Dry-Run)
+              معاينة وفحص الفروقات (Dry-Run)
             </button>
             <button
               type="button"
               disabled={importing || !importFile}
-              onClick={() => void runExcelImport("COMMIT", false)}
-              className="px-3 py-1.5 rounded-xl accent-bg font-extrabold"
+              onClick={() => void runChunkedCommit(false)}
+              className="px-3 py-1.5 rounded-xl accent-bg font-extrabold disabled:opacity-50"
             >
-              اعتماد وحفظ الكل ذرياً
+              {importing ? "جاري الاعتماد الذري المجزأ..." : "اعتماد وحفظ ذرياً (مجزأ)"}
             </button>
+            {importing && (
+              <button
+                type="button"
+                onClick={() => {
+                  importPauseRef.current = true;
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-amber-400 text-amber-700 dark:text-amber-300 font-bold"
+              >
+                <Pause className="w-3.5 h-3.5" />
+                <span>إيقاف مؤقت</span>
+              </button>
+            )}
+            {!importing && chunkSession && !chunkSession.completed && chunkSession.batchId && (
+              <button
+                type="button"
+                onClick={() => void runChunkedCommit(true)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>
+                  استئناف الدفعة {chunkSession.batchNumber || ""} ({chunkSession.completedChunks.length}/{chunkSession.totalChunks})
+                </span>
+              </button>
+            )}
           </div>
 
-          <div className="rounded-xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-800/60 px-3 py-2 text-[11px] text-indigo-900 dark:text-indigo-200">
-            <strong>أعمدة الوسائط الاختيارية في ملف الاستيراد:</strong>{" "}
-            <code className="font-mono">gallery_urls</code> (روابط صور مفصولة بفاصلة <code>,</code> أو <code>|</code> بحد أقصى 8 صور) و{" "}
-            <code className="font-mono">short_video_url</code> (رابط فيديو قصير ≤ 15 ثانية). الأعمدة الحالية تعمل كما هي دون تغيير.
-          </div>
-
-          <SkuMediaBatchMatcher
-            items={items.map((it) => ({ id: it.id, sku: it.sku, nameAr: it.nameAr }))}
-            onUploaded={() => void loadControl(false)}
-          />
-
-          {importPreview && (
-            <div className="rounded-xl bg-slate-50 dark:bg-slate-900/50 p-3 space-y-2 border border-slate-200 dark:border-slate-700">
-              <div className="flex flex-wrap gap-4 font-bold">
-                <span>الإجمالي: {importPreview.totalRows}</span>
-                <span className="text-emerald-600">صالح: {importPreview.validCount}</span>
-                <span className="text-rose-600">به أخطاء: {importPreview.invalidCount}</span>
-              </div>
-              {importPreview.errors && importPreview.errors.length > 0 && (
-                <div className="space-y-1 max-h-40 overflow-y-auto text-[11px] text-rose-700 dark:text-rose-300">
-                  {importPreview.errors.slice(0, 10).map((er) => (
-                    <div key={`${er.rowNumber}-${er.sku}`}>
-                      صف {er.rowNumber} ({er.sku || "بدون SKU"}): {er.messages.join(" — ")}
-                    </div>
-                  ))}
-                  {importPreview.batchId && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void downloadFromApi(
-                          `/api/ops/inventory/import?batchId=${encodeURIComponent(importPreview.batchId!)}&download=errors&format=xlsx`,
-                          "uas-catalog-import-errors.xlsx"
-                        )
-                      }
-                      className="inline-flex items-center gap-1 underline font-bold"
-                    >
-                      <Download className="w-3 h-3" />
-                      <span>تحميل تقرير الصفوف الخاطئة (.xlsx)</span>
-                    </button>
+          {chunkSession && (
+            <div className="rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-indigo-800 dark:text-indigo-200">
+                    {chunkSession.batchNumber || "جاري إنشاء الدفعة..."}
+                  </span>
+                  {chunkSession.batchId && (
+                    <span className="text-[10px] font-mono text-slate-500">ID: {chunkSession.batchId}</span>
                   )}
+                  <span className="text-slate-600 dark:text-slate-300">
+                    الدفعات: {chunkSession.completedChunks.length} / {chunkSession.totalChunks} (حجم {chunkSession.chunkSize})
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-emerald-700 dark:text-emerald-300">معتمد: {chunkSession.committedCount}</span>
+                  <span className="text-sky-700 dark:text-sky-300">إنشاء: {chunkSession.createdCount}</span>
+                  <span className="text-indigo-700 dark:text-indigo-300">تحديث: {chunkSession.updatedCount}</span>
+                  {chunkSession.invalidCount > 0 && (
+                    <span className="text-rose-600">أخطاء: {chunkSession.invalidCount}</span>
+                  )}
+                </div>
+              </div>
+              <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full transition-all ${chunkSession.completed ? "bg-emerald-600" : chunkSession.paused ? "bg-amber-500" : "bg-indigo-600"}`}
+                  style={{
+                    width: `${Math.min(100, Math.round((chunkSession.completedChunks.length / Math.max(1, chunkSession.totalChunks)) * 100))}%`,
+                  }}
+                />
+              </div>
+              {chunkSession.lastError && (
+                <div className="text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                  ⚠️ {chunkSession.lastError}
+                </div>
+              )}
+              {!importing && !chunkSession.completed && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="text-slate-600 dark:text-slate-400">
+                    {importFile?.name === chunkSession.fileName
+                      ? "جاهز للاستئناف من الدفعة التالية دون تكرار الدفعات المكتملة."
+                      : `للاستئناف، أعد اختيار الملف "${chunkSession.fileName}" ثم اضغط استئناف.`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => persistResumeSession(null)}
+                    className="text-slate-500 hover:text-rose-600 font-bold underline"
+                  >
+                    إلغاء حالة الاستئناف
+                  </button>
                 </div>
               )}
             </div>
           )}
 
-          {importBatches.length > 0 && (
-            <div className="rounded-xl bg-slate-50/80 dark:bg-slate-900/40 p-2.5 border border-slate-200 dark:border-slate-700 space-y-1.5">
-              <div className="text-[11px] font-black text-slate-700 dark:text-slate-300">
-                دفعات الاستيراد المعتمدة الأخيرة (حذف / تنظيف الدفعة بالكامل):
+          <div className="rounded-xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-800/60 px-3 py-2 text-[11px] text-indigo-900 dark:text-indigo-200">
+            <strong>أعمدة الوسائط الاختيارية في ملف الاستيراد:</strong>{" "}
+            <code className="font-mono">gallery_urls</code> (روابط صور http/https أو مسارات النظام مفصولة بفاصلة <code>,</code> أو <code>|</code> بحد أقصى 8 صور) و{" "}
+            <code className="font-mono">short_video_url</code> (رابط فيديو واحد MP4/WebM ≤ 15 ثانية). يتم التحقق تلقائياً من الصيغة والحدود أثناء الفحص.
+          </div>
+
+          <SkuMediaBatchMatcher
+            items={items.map((it) => ({ id: it.id, sku: it.sku, nameAr: it.nameAr }))}
+            onUploadedAction={() => void loadControl(false)}
+          />
+
+          {importPreview && (
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-900/50 p-3 space-y-2.5 border border-slate-200 dark:border-slate-700">
+              {importPreview.largeFileWarning && importPreview.warnings && importPreview.warnings.length > 0 && (
+                <div className="rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
+                  <div>{importPreview.warnings.join(" ")}</div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                <span className="px-2 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-800">
+                  الإجمالي: {importPreview.totalRows}
+                </span>
+                <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                  + إنشاء جديد: {importPreview.diffSummary?.createCount ?? importPreview.validCount}
+                </span>
+                <span className="px-2 py-0.5 rounded-md bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300">
+                  ~ تحديث موجود: {importPreview.diffSummary?.updateCount ?? 0}
+                  {(importPreview.diffSummary?.reactivateCount ?? 0) > 0
+                    ? ` (إعادة تفعيل ${importPreview.diffSummary?.reactivateCount})`
+                    : ""}
+                </span>
+                {(importPreview.diffSummary?.conflictCount ?? 0) > 0 && (
+                  <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                    ! تعارض / تكرار SKU أو باركود: {importPreview.diffSummary?.conflictCount}
+                  </span>
+                )}
+                {(importPreview.diffSummary?.mediaValidationErrorCount ?? 0) > 0 && (
+                  <span className="px-2 py-0.5 rounded-md bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300">
+                    أخطاء وسائط: {importPreview.diffSummary?.mediaValidationErrorCount}
+                  </span>
+                )}
+                <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
+                  صفوف بها أخطاء: {importPreview.invalidCount}
+                </span>
               </div>
-              <div className="flex flex-wrap gap-2">
-                {importBatches.slice(0, 5).map((b) => (
-                  <div
-                    key={b.id}
-                    className="inline-flex items-center gap-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-[11px]"
-                  >
-                    <span className="font-mono font-bold text-indigo-700 dark:text-indigo-300">{b.batchNumber}</span>
-                    <span className="text-slate-500">({b.committedItems} صنف)</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCleanupBatchTarget({
-                          id: b.id,
-                          batchNumber: b.batchNumber,
-                          committedItems: b.committedItems,
-                        });
-                        setBulkDeleteModalOpen(true);
-                      }}
-                      className="inline-flex items-center gap-1 text-rose-600 hover:text-rose-700 font-bold"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      <span>حذف الدفعة</span>
-                    </button>
+
+              {importPreview.previewValidRows && importPreview.previewValidRows.length > 0 && (
+                <div className="max-h-40 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                  <table className="w-full text-right text-[11px] border-collapse">
+                    <thead>
+                      <tr className="bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700">
+                        <th className="px-2 py-1">صف</th>
+                        <th className="px-2 py-1">SKU</th>
+                        <th className="px-2 py-1">الصنف</th>
+                        <th className="px-2 py-1">التغيير (Diff)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {importPreview.previewValidRows.slice(0, 12).map((row) => (
+                        <tr key={`${row.rowNumber}-${row.sku}`}>
+                          <td className="px-2 py-1 font-mono text-slate-400">{row.rowNumber}</td>
+                          <td className="px-2 py-1 font-mono font-bold">{row.sku}</td>
+                          <td className="px-2 py-1 truncate max-w-[180px]">{row.nameAr}</td>
+                          <td className="px-2 py-1">
+                            {row.diffAction === "UPDATE" ? (
+                              <span className="text-sky-700 dark:text-sky-300 font-bold">
+                                تحديث
+                                {row.willReactivate ? " (إعادة تفعيل)" : ""}
+                                {row.changedFields && row.changedFields.length > 0
+                                  ? `: ${row.changedFields.slice(0, 3).map((c) => c.field).join("، ")}${row.changedFields.length > 3 ? "..." : ""}`
+                                  : " (بدون تغيير حقول)"}
+                              </span>
+                            ) : (
+                              <span className="text-emerald-700 dark:text-emerald-300 font-bold">إنشاء جديد</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {importPreview.errors && importPreview.errors.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="space-y-1 max-h-40 overflow-y-auto text-[11px] text-rose-700 dark:text-rose-300">
+                    {importPreview.errors.slice(0, 12).map((er) => (
+                      <div key={`${er.rowNumber}-${er.sku}`}>
+                        صف {er.rowNumber} ({er.sku || "بدون SKU"}): {er.messages.join(" — ")}
+                      </div>
+                    ))}
                   </div>
-                ))}
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    {importPreview.batchId ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void downloadFromApi(
+                              `/api/ops/inventory/import?batchId=${encodeURIComponent(importPreview.batchId!)}&download=errors&format=csv`,
+                              "uas-catalog-import-errors.csv"
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 font-bold"
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>تحميل تقرير الأخطاء (CSV)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void downloadFromApi(
+                              `/api/ops/inventory/import?batchId=${encodeURIComponent(importPreview.batchId!)}&download=errors&format=xlsx`,
+                              "uas-catalog-import-errors.xlsx"
+                            )
+                          }
+                          className="inline-flex items-center gap-1 underline font-bold text-rose-700 dark:text-rose-300"
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>تحميل تقرير الأخطاء (.xlsx)</span>
+                        </button>
+                      </>
+                    ) : importPreview.errorReportCsvBase64 ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          downloadBase64Csv(
+                            importPreview.errorReportCsvBase64!,
+                            "uas-catalog-import-errors.csv"
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 font-bold"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>تحميل تقرير الأخطاء (CSV)</span>
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {(recentBatchHistory.length > 0 || importBatches.length > 0) && (
+            <div className="rounded-xl bg-slate-50/80 dark:bg-slate-900/40 p-3 border border-slate-200 dark:border-slate-700 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[11px] font-black text-slate-700 dark:text-slate-300">
+                  سجل دفعات الاستيراد الأخيرة (بيانات الفروقات والتدقيق والتراجع الآمن):
+                </div>
+                <span className="text-[10px] text-slate-400">
+                  {importBatches.length} دفعة نشطة
+                </span>
+              </div>
+              <div className="space-y-1.5 max-h-64 overflow-y-auto">
+                {(recentBatchHistory.length > 0 ? recentBatchHistory : importBatches)
+                  .slice(0, 8)
+                  .map((b) => {
+                    const statusMeta =
+                      BATCH_STATUS_AR[b.status || "COMMITTED"] || BATCH_STATUS_AR.COMMITTED;
+                    return (
+                      <div
+                        key={b.id}
+                        className="rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                      >
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono font-black text-indigo-700 dark:text-indigo-300">
+                              {b.batchNumber}
+                            </span>
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${statusMeta.cls}`}>
+                              {statusMeta.label}
+                            </span>
+                            <span className="text-slate-600 dark:text-slate-300 font-bold truncate max-w-[180px]">
+                              {b.fileName}
+                            </span>
+                            {b.chunkProgress?.chunked && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-[10px] font-mono">
+                                {b.chunkProgress.completedChunksCount}/{b.chunkProgress.totalChunks} دفعات × {b.chunkProgress.chunkSize}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500">
+                            <span>معتمد: {b.committedItems}</span>
+                            {b.diffSummary && (
+                              <>
+                                <span className="text-emerald-600">+إنشاء: {b.diffSummary.createCount}</span>
+                                <span className="text-sky-600">~تحديث: {b.diffSummary.updateCount}</span>
+                              </>
+                            )}
+                            {(b.invalidRows ?? 0) > 0 && (
+                              <span className="text-rose-600">أخطاء: {b.invalidRows}</span>
+                            )}
+                            {b.createdByName && <span>بواسطة: {b.createdByName}</span>}
+                            <span className="font-mono">{formatIsoToDmyTime(b.createdAt)}</span>
+                          </div>
+                          {b.audit?.cleanedUpAt && (
+                            <div className="text-[10px] text-slate-500">
+                              سجل التراجع ({formatIsoToDmyTime(b.audit.cleanedUpAt)}
+                              {b.audit.cleanedUpByName ? ` • ${b.audit.cleanedUpByName}` : ""}): حذف{" "}
+                              {b.audit.cleanupDeletedCount ?? 0} • استعادة {b.audit.cleanupRestoredCount ?? 0} • أرشفة{" "}
+                              {b.audit.cleanupArchivedCount ?? 0}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {b.hasErrors && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void downloadFromApi(
+                                  `/api/ops/inventory/import?batchId=${encodeURIComponent(b.id)}&download=errors&format=csv`,
+                                  `${b.batchNumber}-errors.csv`
+                                )
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-rose-300 text-rose-700 dark:text-rose-300 font-bold text-[10px]"
+                            >
+                              <Download className="w-3 h-3" />
+                              <span>أخطاء CSV</span>
+                            </button>
+                          )}
+                          {b.canRollback !== false &&
+                            b.status !== "CLEANED_UP" &&
+                            b.status !== "ROLLED_BACK" && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCleanupBatchTarget({
+                                    id: b.id,
+                                    batchNumber: b.batchNumber,
+                                    committedItems: b.committedItems,
+                                    diffSummary: b.diffSummary
+                                      ? {
+                                          createCount: b.diffSummary.createCount,
+                                          updateCount: b.diffSummary.updateCount,
+                                        }
+                                      : null,
+                                  });
+                                  setBulkDeleteModalOpen(true);
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-rose-300 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100 font-bold text-[10px]"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>تراجع / حذف الدفعة</span>
+                              </button>
+                            )}
+                        </div>
+                      </div>
+                    );
+                  })}
               </div>
             </div>
           )}
@@ -1314,6 +2081,7 @@ export function CommercialCatalogControlPanel({
               .map((i) => ({ id: i.id, sku: i.sku, nameAr: i.nameAr }))
         }
         batchLabel={cleanupBatchTarget ? cleanupBatchTarget.batchNumber : null}
+        batchDiffSummary={cleanupBatchTarget ? cleanupBatchTarget.diffSummary : null}
         loading={bulkCtrlBusy}
         onConfirm={handleConfirmBulkDelete}
       />

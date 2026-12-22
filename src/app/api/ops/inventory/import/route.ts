@@ -15,17 +15,106 @@ import {
 } from "@/lib/apiHelpers";
 import { withIdempotency, extractIdempotencyKey } from "@/lib/idempotencyGuard";
 import { getActiveTenantSlug } from "@/lib/tenant";
+import { appendAuditLogTx } from "@/lib/serverBootstrap";
+import { bulkDeleteUnifiedCatalogItems } from "@/lib/catalog/unifiedCatalogService";
 import {
   commitCatalogImportBatchTx,
+  commitCatalogImportChunkTx,
+  createEmptyDiffSummary,
+  DEFAULT_DRY_RUN_PREVIEW_WARNING_THRESHOLD,
   generateCatalogImportTemplate,
   generateImportErrorSheet,
+  MAX_TOTAL_IMPORT_ROWS,
+  normalizeImportChunkSize,
   parseCatalogImportInput,
   serializeImportBatch,
   validateCatalogImportRows,
+  type ImportDiffSummary,
   type RowValidationError,
+  type ValidationSummary,
 } from "@/lib/catalog/catalogImportEngine";
 
 export const dynamic = "force-dynamic";
+
+function mapImportRouteError(err: unknown, fallback: string): NextResponse {
+  const msg = err instanceof Error ? err.message : fallback;
+  if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
+  if (msg.includes("TENANT_SCOPE_MISMATCH")) return jsonError(msg, 403);
+  if (msg.includes("BATCH_NOT_FOUND")) return jsonError(msg, 404);
+  if (msg.includes("BATCH_ALREADY_CLEANED_UP")) return jsonError(msg, 409);
+  return jsonError(msg || fallback, 500);
+}
+
+function buildChunkValidationSlice(
+  fullValidation: ValidationSummary,
+  startIdx: number,
+  endIdx: number
+): ValidationSummary {
+  const minRowNumber = startIdx + 2;
+  const maxRowNumber = endIdx + 1;
+  const validRows = fullValidation.validRows.filter(
+    (r) => r.rowNumber >= minRowNumber && r.rowNumber <= maxRowNumber
+  );
+  const invalidRows = fullValidation.invalidRows.filter(
+    (r) => r.rowNumber >= minRowNumber && r.rowNumber <= maxRowNumber
+  );
+  const warnings = (fullValidation.warnings || []).filter(
+    (w) => w.rowNumber >= minRowNumber && w.rowNumber <= maxRowNumber
+  );
+  const seenSkus = validRows.map((r) => r.sku).filter(Boolean);
+  const seenBarcodes = validRows.map((r) => r.barcode).filter((b): b is string => Boolean(b));
+  const diffSummary: ImportDiffSummary = createEmptyDiffSummary();
+  for (const r of validRows) {
+    if (r.diffAction === "UPDATE") {
+      diffSummary.updateCount += 1;
+      if (r.willReactivate) diffSummary.reactivateCount += 1;
+      if ((r.changedFields?.length || 0) === 0 && !r.willReactivate) {
+        diffSummary.unchangedUpdateCount += 1;
+      }
+    } else {
+      diffSummary.createCount += 1;
+    }
+  }
+  for (const er of invalidRows) {
+    if (
+      er.codes.some((c) =>
+        ["DUPLICATE_SKU_IN_FILE", "DUPLICATE_SKU_DB", "DUPLICATE_BARCODE_IN_FILE", "DUPLICATE_BARCODE_DB"].includes(c)
+      )
+    ) {
+      diffSummary.conflictCount += 1;
+    }
+    if (er.codes.includes("DUPLICATE_SKU_IN_FILE")) diffSummary.duplicateSkuInFileCount += 1;
+    if (er.codes.includes("DUPLICATE_SKU_DB")) diffSummary.duplicateSkuDbCount += 1;
+    if (er.codes.includes("DUPLICATE_BARCODE_IN_FILE") || er.codes.includes("DUPLICATE_BARCODE_DB")) {
+      diffSummary.duplicateBarcodeCount += 1;
+    }
+    if (
+      er.codes.some((c) =>
+        [
+          "INVALID_IMAGE_URL",
+          "INVALID_GALLERY_URL",
+          "INVALID_GALLERY_URLS_SYNTAX",
+          "GALLERY_URL_LIMIT_EXCEEDED",
+          "INVALID_SHORT_VIDEO_URL",
+          "SHORT_VIDEO_LIMIT_EXCEEDED",
+          "UNSUPPORTED_SHORT_VIDEO_FORMAT",
+        ].includes(c)
+      )
+    ) {
+      diffSummary.mediaValidationErrorCount += 1;
+    }
+  }
+  return {
+    totalRows: Math.max(0, endIdx - startIdx),
+    validRows,
+    invalidRows,
+    warnings,
+    seenSkus,
+    seenBarcodes,
+    detectedMapping: fullValidation.detectedMapping,
+    diffSummary,
+  };
+}
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
@@ -74,8 +163,23 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       });
     }
 
+    if (batchId) {
+      const batch = await prisma.catalogImportBatch.findFirst({
+        where: { id: batchId, tenantSlug },
+      });
+      if (!batch) return jsonError("دفعة الاستيراد غير موجودة ضمن هذا النطاق.", 404);
+      return NextResponse.json({
+        success: true,
+        batch: serializeImportBatch(batch),
+      });
+    }
+
+    const modeFilter = (req.nextUrl.searchParams.get("mode") || "").trim().toUpperCase();
     const batches = await prisma.catalogImportBatch.findMany({
-      where: { tenantSlug },
+      where: {
+        tenantSlug,
+        ...(modeFilter === "COMMIT" || modeFilter === "DRY_RUN" ? { mode: modeFilter } : {}),
+      },
       orderBy: { createdAt: "desc" },
       take: 30,
     });
@@ -124,6 +228,13 @@ async function handleImportPost(req: NextRequest) {
         mode: form.get("mode") || "DRY_RUN",
         duplicatePolicy: form.get("duplicatePolicy") || "UPDATE",
         commitValidOnly: form.get("commitValidOnly") === "true",
+        chunkSize: form.get("chunkSize") ?? undefined,
+        chunked: form.get("chunked") === "true",
+        batchId: form.get("batchId") || undefined,
+        chunkIndex: form.get("chunkIndex") ?? undefined,
+        totalChunks: form.get("totalChunks") ?? undefined,
+        totalFileRows: form.get("totalFileRows") ?? undefined,
+        rowOffset: form.get("rowOffset") ?? undefined,
         columnMapping: parsedMapping,
       };
     } else {
@@ -160,12 +271,31 @@ async function handleImportPost(req: NextRequest) {
     const priorSeenBarcodes = Array.isArray(bodyObj.priorSeenBarcodes)
       ? bodyObj.priorSeenBarcodes.map((s) => String(s ?? ""))
       : undefined;
-    const rowOffset = Number.isFinite(Number(bodyObj.rowOffset)) ? Math.max(0, Math.trunc(Number(bodyObj.rowOffset))) : 0;
     const duplicatePolicy =
       String(bodyObj.duplicatePolicy || "UPDATE").trim().toUpperCase() === "REJECT"
         ? "REJECT"
         : "UPDATE";
     const commitValidOnly = Boolean(bodyObj.commitValidOnly);
+    const chunkSize = normalizeImportChunkSize(bodyObj.chunkSize);
+    const explicitChunked = Boolean(bodyObj.chunked);
+    const existingBatchId =
+      typeof bodyObj.batchId === "string" && bodyObj.batchId.trim() ? bodyObj.batchId.trim() : null;
+    const rawChunkIndex =
+      bodyObj.chunkIndex !== undefined && bodyObj.chunkIndex !== null && String(bodyObj.chunkIndex).trim() !== ""
+        ? Number(bodyObj.chunkIndex)
+        : undefined;
+    const rawTotalChunks =
+      bodyObj.totalChunks !== undefined && bodyObj.totalChunks !== null && String(bodyObj.totalChunks).trim() !== ""
+        ? Number(bodyObj.totalChunks)
+        : undefined;
+    const rawTotalFileRows =
+      bodyObj.totalFileRows !== undefined && bodyObj.totalFileRows !== null && String(bodyObj.totalFileRows).trim() !== ""
+        ? Number(bodyObj.totalFileRows)
+        : undefined;
+    const rowOffset =
+      bodyObj.rowOffset !== undefined && bodyObj.rowOffset !== null && Number.isFinite(Number(bodyObj.rowOffset))
+        ? Math.max(0, Math.floor(Number(bodyObj.rowOffset)))
+        : 0;
     const columnMapping =
       bodyObj.columnMapping && typeof bodyObj.columnMapping === "object"
         ? (bodyObj.columnMapping as Record<string, string>)
@@ -181,11 +311,19 @@ async function handleImportPost(req: NextRequest) {
       columnMapping,
     });
 
+    const resolvedFileFormat: "XLSX" | "CSV" | "JSON" =
+      bodyObj.fileFormat === "XLSX" || bodyObj.fileFormat === "CSV" || bodyObj.fileFormat === "JSON"
+        ? bodyObj.fileFormat
+        : parsed.fileFormat;
+
     if (parsed.rawRows.length === 0) {
       return jsonError("الملف أو الصفوف فارغة ولا توجد بيانات للاستيراد.", 400);
     }
-    if (parsed.rawRows.length > 1000) {
-      return jsonError("الحد الأقصى للاستيراد في الدفعة الواحدة هو 1000 صف.", 400);
+    if (parsed.rawRows.length > MAX_TOTAL_IMPORT_ROWS) {
+      return jsonError(
+        `الحد الأقصى الإجمالي لملف الاستيراد هو ${MAX_TOTAL_IMPORT_ROWS.toLocaleString("en-US")} صف؛ يرجى تقسيم الملف.`,
+        400
+      );
     }
 
     const validation = await prisma.$transaction((tx) =>
@@ -203,12 +341,22 @@ async function handleImportPost(req: NextRequest) {
     if (mode === "DRY_RUN" || mode === "STAGED_PREVIEW") {
       const prefix = mode === "STAGED_PREVIEW" ? "STG" : "DRY";
       const batchNumber = `${prefix}-${Date.now().toString(36).toUpperCase()}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
+      const largeFileWarning = validation.totalRows > DEFAULT_DRY_RUN_PREVIEW_WARNING_THRESHOLD;
+      const estimatedChunks = Math.max(1, Math.ceil(validation.totalRows / chunkSize));
+      const bannerWarnings: string[] = [];
+      if (largeFileWarning) {
+        bannerWarnings.push(
+          `الملف يحتوي على ${validation.totalRows} صف (يتجاوز عتبة المعاينة الافتراضية ${DEFAULT_DRY_RUN_PREVIEW_WARNING_THRESHOLD} صف) — سيتم الاعتماد تلقائياً بنظام الدفعات الذرية المجزأة (${estimatedChunks} دفعات × ${chunkSize} صف) مع إمكانية الإيقاف المؤقت والاستئناف.`
+        );
+      }
+
+      const nowIso = new Date().toISOString();
       const batch = await prisma.catalogImportBatch.create({
         data: {
           tenantSlug,
           batchNumber,
           fileName,
-          fileFormat: parsed.fileFormat,
+          fileFormat: resolvedFileFormat,
           mode,
           status:
             mode === "STAGED_PREVIEW"
@@ -228,6 +376,18 @@ async function handleImportPost(req: NextRequest) {
             zeroSpreadCount: validation.validRows.filter((r) => r.pricingFlags?.includes("ZERO_SPREAD")).length,
             proposedUomCount: validation.validRows.filter((r) => Boolean(r.proposedUnitConversion)).length,
             referenceSource: referenceSourceLabel,
+            diffSummary: validation.diffSummary,
+            largeFileWarning,
+            recommendedChunkSize: chunkSize,
+            estimatedChunks,
+            duplicatePolicy,
+            audit: {
+              actorId: actor.userId ?? null,
+              actorName: actor.userDisplay,
+              actorRole: actor.userRole,
+              startedAt: nowIso,
+              completedAt: nowIso,
+            },
           }),
           createdById: actor.userId ?? null,
           createdByName: actor.userDisplay,
@@ -249,10 +409,15 @@ async function handleImportPost(req: NextRequest) {
         warningCount: validation.warnings.length,
         seenSkus: validation.seenSkus,
         seenBarcodes: validation.seenBarcodes,
+        diffSummary: validation.diffSummary,
+        largeFileWarning,
+        warnings: bannerWarnings,
+        rowWarnings: validation.warnings,
+        recommendedChunkSize: chunkSize,
+        estimatedChunks,
         detectedMapping: validation.detectedMapping,
         previewValidRows: validation.validRows.slice(0, 50),
         errors: validation.invalidRows,
-        warnings: validation.warnings,
         errorReportCsvBase64: errCsv,
       });
     }
@@ -261,33 +426,87 @@ async function handleImportPost(req: NextRequest) {
     if (validation.invalidRows.length > 0 && !commitValidOnly) {
       const errCsv = generateImportErrorSheet(validation.invalidRows, "csv", validation.warnings).buffer.toString("base64");
       const errXlsx = generateImportErrorSheet(validation.invalidRows, "xlsx", validation.warnings).buffer.toString("base64");
-      const failedBatch = await prisma.catalogImportBatch.create({
-        data: {
-          tenantSlug,
-          batchNumber: `ERR-${Date.now().toString(36).toUpperCase()}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`,
-          fileName,
-          fileFormat: parsed.fileFormat,
-          mode: "COMMIT",
-          status: "FAILED",
-          totalRows: validation.totalRows,
-          validRows: validation.validRows.length,
-          invalidRows: validation.invalidRows.length,
-          committedItems: 0,
-          columnMappingJson: JSON.stringify(validation.detectedMapping),
-          errorsJson: JSON.stringify(validation.invalidRows),
-          createdById: actor.userId ?? null,
-          createdByName: actor.userDisplay,
-        },
-      });
+      const nowIso = new Date().toISOString();
+
+      let errorBatchId = existingBatchId;
+      if (existingBatchId) {
+        const existing = await prisma.catalogImportBatch.findFirst({
+          where: { id: existingBatchId, tenantSlug },
+          select: { id: true, errorsJson: true, summaryJson: true },
+        });
+        if (existing) {
+          let prevErrors: RowValidationError[] = [];
+          let prevSummary: Record<string, unknown> = {};
+          try {
+            prevErrors = JSON.parse(existing.errorsJson || "[]") as RowValidationError[];
+          } catch {
+            prevErrors = [];
+          }
+          try {
+            prevSummary = JSON.parse(existing.summaryJson || "{}") as Record<string, unknown>;
+          } catch {
+            prevSummary = {};
+          }
+          const prevChunk = (prevSummary.chunkProgress as Record<string, unknown> | undefined) || {};
+          await prisma.catalogImportBatch.update({
+            where: { id: existing.id },
+            data: {
+              invalidRows: prevErrors.length + validation.invalidRows.length,
+              errorsJson: JSON.stringify([...prevErrors, ...validation.invalidRows]),
+              summaryJson: JSON.stringify({
+                ...prevSummary,
+                chunkProgress: {
+                  ...prevChunk,
+                  failedChunkIndex: Number.isFinite(rawChunkIndex) ? rawChunkIndex : null,
+                  lastError: `فشل التحقق في الدفعة الفرعية (${validation.invalidRows.length} صفوف غير صالحة)`,
+                },
+              }),
+            },
+          });
+        }
+      } else {
+        const failedBatch = await prisma.catalogImportBatch.create({
+          data: {
+            tenantSlug,
+            batchNumber: `ERR-${Date.now().toString(36).toUpperCase()}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`,
+            fileName,
+            fileFormat: resolvedFileFormat,
+            mode: "COMMIT",
+            status: "FAILED",
+            totalRows: validation.totalRows,
+            validRows: validation.validRows.length,
+            invalidRows: validation.invalidRows.length,
+            committedItems: 0,
+            columnMappingJson: JSON.stringify(validation.detectedMapping),
+            errorsJson: JSON.stringify(validation.invalidRows),
+            summaryJson: JSON.stringify({
+              diffSummary: validation.diffSummary,
+              duplicatePolicy,
+              commitValidOnly: false,
+              audit: {
+                actorId: actor.userId ?? null,
+                actorName: actor.userDisplay,
+                actorRole: actor.userRole,
+                startedAt: nowIso,
+                completedAt: nowIso,
+              },
+            }),
+            createdById: actor.userId ?? null,
+            createdByName: actor.userDisplay,
+          },
+        });
+        errorBatchId = failedBatch.id;
+      }
       return NextResponse.json(
         {
           success: false,
           code: "IMPORT_VALIDATION_FAILED",
           error: `يوجد ${validation.invalidRows.length} صفوف غير صالحة؛ لم يتم حفظ أي صنف للحفاظ على سلامة الدفعة الذرية.`,
-          batchId: failedBatch.id,
+          batchId: errorBatchId,
           totalRows: validation.totalRows,
           validCount: validation.validRows.length,
           invalidCount: validation.invalidRows.length,
+          diffSummary: validation.diffSummary,
           errors: validation.invalidRows,
           errorReportCsvBase64: errCsv,
           errorReportXlsxBase64: errXlsx,
@@ -296,19 +515,214 @@ async function handleImportPost(req: NextRequest) {
       );
     }
 
-    if (validation.validRows.length === 0) {
+    const isExplicitChunkRequest =
+      Number.isFinite(rawChunkIndex) || existingBatchId !== null;
+
+    if (validation.validRows.length === 0 && !isExplicitChunkRequest) {
       return jsonError("لا توجد صفوف صالحة للاعتماد في هذا الملف.", 422);
     }
 
     const idemKey = extractIdempotencyKey(req);
+
+    // Path A: Explicit resumable client-driven chunk commit (supports pause/resume + progress UI)
+    if (isExplicitChunkRequest) {
+      const safeChunkIdx = Number.isFinite(rawChunkIndex) ? Math.max(0, Math.floor(rawChunkIndex!)) : 0;
+      const safeTotalChunks = Number.isFinite(rawTotalChunks)
+        ? Math.max(1, Math.floor(rawTotalChunks!))
+        : Math.max(1, safeChunkIdx + 1);
+      const safeTotalFileRows = Number.isFinite(rawTotalFileRows)
+        ? Math.max(validation.totalRows, Math.floor(rawTotalFileRows!))
+        : validation.totalRows;
+
+      const chunkCommitted = await prisma.$transaction(
+        (tx) =>
+          commitCatalogImportChunkTx(tx, {
+            tenantSlug,
+            existingBatchId,
+            fileName,
+            fileFormat: resolvedFileFormat,
+            validation,
+            chunkIndex: safeChunkIdx,
+            totalChunks: safeTotalChunks,
+            chunkSize,
+            totalFileRows: safeTotalFileRows,
+            commitValidOnly,
+            duplicatePolicy,
+            idempotencyKey: !existingBatchId && idemKey ? `${tenantSlug}:${idemKey}` : null,
+            actor,
+          }),
+        { maxWait: 10000, timeout: 60000 }
+      );
+
+      const completed = chunkCommitted.chunkProgress.nextChunkIndex === null;
+      const errCsv =
+        validation.invalidRows.length > 0
+          ? generateImportErrorSheet(validation.invalidRows, "csv").buffer.toString("base64")
+          : null;
+
+      return NextResponse.json(
+        {
+          success: true,
+          mode: "COMMIT",
+          chunked: true,
+          completed,
+          chunkAlreadyCommitted: chunkCommitted.chunkAlreadyCommitted,
+          batchId: chunkCommitted.batch.id,
+          batchNumber: chunkCommitted.batch.batchNumber,
+          status: chunkCommitted.batch.status,
+          chunkIndex: safeChunkIdx,
+          totalChunks: safeTotalChunks,
+          chunkSize,
+          chunkProgress: chunkCommitted.chunkProgress,
+          committedCount: chunkCommitted.batch.committedItems,
+          chunkCommittedCount: chunkCommitted.committedItems.length,
+          createdCount: chunkCommitted.diffSummary.createCount,
+          updatedCount: chunkCommitted.diffSummary.updateCount,
+          invalidCount: chunkCommitted.batch.invalidRows,
+          diffSummary: chunkCommitted.diffSummary,
+          items: chunkCommitted.committedItems,
+          errors: validation.invalidRows,
+          errorReportCsvBase64: errCsv,
+        },
+        { status: completed ? 201 : 200 }
+      );
+    }
+
+    // Path B: Automatic server-side chunked atomic commit for >1,000 rows (or explicit chunked=true)
+    const shouldAutoChunk =
+      parsed.rawRows.length > DEFAULT_DRY_RUN_PREVIEW_WARNING_THRESHOLD ||
+      (explicitChunked && parsed.rawRows.length > chunkSize);
+
+    if (shouldAutoChunk) {
+      const totalFileRows = parsed.rawRows.length;
+      const totalChunks = Math.ceil(totalFileRows / chunkSize);
+      let activeBatchId: string | null = null;
+      let activeBatchNumber = "";
+      let activeStatus = "PARTIAL_COMMITTED";
+      let lastChunkProgress = null;
+      let lastDiffSummary = validation.diffSummary;
+      const allCommittedItems: Array<{ id: string; sku: string; nameAr: string; diffAction: "CREATE" | "UPDATE" }> = [];
+
+      for (let chunkIdx = 0; chunkIdx < totalChunks; chunkIdx += 1) {
+        const start = chunkIdx * chunkSize;
+        const end = Math.min(totalFileRows, start + chunkSize);
+        const sliceValidation = buildChunkValidationSlice(validation, start, end);
+
+        try {
+          const chunkRes = await prisma.$transaction(
+            (tx) =>
+              commitCatalogImportChunkTx(tx, {
+                tenantSlug,
+                existingBatchId: activeBatchId,
+                fileName,
+                fileFormat: resolvedFileFormat,
+                validation: sliceValidation,
+                chunkIndex: chunkIdx,
+                totalChunks,
+                chunkSize,
+                totalFileRows,
+                commitValidOnly,
+                duplicatePolicy,
+                idempotencyKey: chunkIdx === 0 && idemKey ? `${tenantSlug}:${idemKey}` : null,
+                actor,
+              }),
+            { maxWait: 10000, timeout: 60000 }
+          );
+          activeBatchId = chunkRes.batch.id;
+          activeBatchNumber = chunkRes.batch.batchNumber;
+          activeStatus = chunkRes.batch.status;
+          lastChunkProgress = chunkRes.chunkProgress;
+          lastDiffSummary = chunkRes.diffSummary;
+          allCommittedItems.push(...chunkRes.committedItems);
+        } catch (chunkErr) {
+          const chunkErrMsg = chunkErr instanceof Error ? chunkErr.message : "فشل اعتماد دفعة فرعية";
+          if (activeBatchId) {
+            const partial = await prisma.catalogImportBatch.findFirst({
+              where: { id: activeBatchId, tenantSlug },
+              select: { id: true, summaryJson: true },
+            });
+            if (partial) {
+              let prevSum: Record<string, unknown> = {};
+              try {
+                prevSum = JSON.parse(partial.summaryJson || "{}") as Record<string, unknown>;
+              } catch {
+                prevSum = {};
+              }
+              const prevProg = (prevSum.chunkProgress as Record<string, unknown> | undefined) || {};
+              await prisma.catalogImportBatch.update({
+                where: { id: partial.id },
+                data: {
+                  status: "PARTIAL_COMMITTED",
+                  summaryJson: JSON.stringify({
+                    ...prevSum,
+                    chunkProgress: {
+                      ...prevProg,
+                      failedChunkIndex: chunkIdx,
+                      nextChunkIndex: chunkIdx,
+                      lastError: chunkErrMsg,
+                    },
+                  }),
+                },
+              });
+            }
+          }
+          if (isCommercialPeriodLockError(chunkErrMsg)) return periodLockedError(chunkErrMsg);
+          return NextResponse.json(
+            {
+              success: false,
+              code: "IMPORT_CHUNK_FAILED",
+              error: `تعذر اعتماد الدفعة الفرعية ${chunkIdx + 1}/${totalChunks}: ${chunkErrMsg}`,
+              batchId: activeBatchId,
+              batchNumber: activeBatchNumber || undefined,
+              failedChunkIndex: chunkIdx,
+              chunkProgress: lastChunkProgress,
+              committedCount: allCommittedItems.length,
+            },
+            { status: 500 }
+          );
+        }
+      }
+
+      const errCsv =
+        validation.invalidRows.length > 0
+          ? generateImportErrorSheet(validation.invalidRows, "csv").buffer.toString("base64")
+          : null;
+
+      return NextResponse.json(
+        {
+          success: true,
+          mode: "COMMIT",
+          chunked: true,
+          completed: true,
+          batchId: activeBatchId,
+          batchNumber: activeBatchNumber,
+          status: activeStatus,
+          chunkSize,
+          totalChunks,
+          chunkProgress: lastChunkProgress,
+          committedCount: allCommittedItems.length,
+          createdCount: lastDiffSummary.createCount,
+          updatedCount: lastDiffSummary.updateCount,
+          invalidCount: validation.invalidRows.length,
+          diffSummary: lastDiffSummary,
+          items: allCommittedItems,
+          errors: validation.invalidRows,
+          errorReportCsvBase64: errCsv,
+        },
+        { status: 201 }
+      );
+    }
+
+    // Path C: Standard single-transaction commit (<= 1,000 rows)
     const committed = await prisma.$transaction(
       (tx) =>
         commitCatalogImportBatchTx(tx, {
           tenantSlug,
           fileName,
-          fileFormat: parsed.fileFormat,
+          fileFormat: resolvedFileFormat,
           validation,
           commitValidOnly,
+          duplicatePolicy,
           idempotencyKey: idemKey ? `${tenantSlug}:${idemKey}` : null,
           actor,
         }),
@@ -324,28 +738,115 @@ async function handleImportPost(req: NextRequest) {
       {
         success: true,
         mode: "COMMIT",
+        chunked: false,
+        completed: true,
         batchId: committed.batch.id,
         batchNumber: committed.batch.batchNumber,
+        status: committed.batch.status,
         committedCount: committed.committedItems.length,
+        createdCount: committed.createdCount,
+        updatedCount: committed.updatedCount,
         invalidCount: validation.invalidRows.length,
         warningCount: validation.warnings.length,
         seenSkus: validation.seenSkus,
         seenBarcodes: validation.seenBarcodes,
+        diffSummary: committed.diffSummary,
+        chunkProgress: committed.chunkProgress,
         items: committed.committedItems,
         errors: validation.invalidRows,
-        warnings: validation.warnings,
+        rowWarnings: validation.warnings,
         errorReportCsvBase64: diagCsv,
       },
       { status: 201 }
     );
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "تعذر استيراد ملف الأصناف";
-    if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     console.error("POST /api/ops/inventory/import error:", err);
-    return jsonError(msg, 500);
+    return mapImportRouteError(err, "تعذر استيراد ملف الأصناف");
   }
 }
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
   return withIdempotency(req, (r) => handleImportPost(r));
+});
+
+export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
+  try {
+    await ensureSqliteDatabaseReady();
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const auth = await authorizeApiAction(body, req, {
+      moduleId: "inventory",
+      action: "delete",
+    });
+    if (!auth.ok) return auth.response;
+
+    const tenantSlug = getActiveTenantSlug();
+    const batchId = String(
+      req.nextUrl.searchParams.get("batchId") || body.batchId || ""
+    ).trim();
+    if (!batchId) {
+      return jsonError("معرف دفعة الاستيراد (batchId) مطلوب للتراجع أو الحذف.", 400);
+    }
+
+    const referencedPolicy =
+      String(
+        req.nextUrl.searchParams.get("referencedPolicy") || body.referencedPolicy || "ARCHIVE"
+      )
+        .trim()
+        .toUpperCase() === "SKIP"
+        ? "SKIP"
+        : "ARCHIVE";
+
+    const actor = {
+      userId: auth.actor.userId,
+      userRole: auth.actor.userRole,
+      userDisplay: auth.actor.userDisplay || "مسؤول المخزون",
+    };
+
+    const existing = await prisma.catalogImportBatch.findUnique({
+      where: { id: batchId },
+      select: { id: true, tenantSlug: true, batchNumber: true, mode: true, committedItems: true },
+    });
+    if (!existing) {
+      return jsonError("BATCH_NOT_FOUND: دفعة الاستيراد غير موجودة.", 404);
+    }
+    if (existing.tenantSlug !== tenantSlug) {
+      return jsonError("TENANT_SCOPE_MISMATCH: لا يمكن حذف أو استرجاع دفعة تابعة لمنشأة أخرى.", 403);
+    }
+
+    // Dry-run / failed zero-commit batch records can be deleted cleanly inside a tenant-scoped transaction
+    if (existing.mode !== "COMMIT" || existing.committedItems === 0) {
+      await prisma.$transaction(async (tx) => {
+        const deleted = await tx.catalogImportBatch.deleteMany({
+          where: { id: existing.id, tenantSlug },
+        });
+        if (deleted.count === 0) {
+          throw new Error("TENANT_SCOPE_MISMATCH: تعذر حذف سجل الدفعة ضمن نطاق المنشأة.");
+        }
+        await appendAuditLogTx(tx, {
+          ...actor,
+          actionType: "DELETE_IMPORT_BATCH_RECORD",
+          entityReference: `ImportBatch:${existing.batchNumber}`,
+          details: `[tenant:${tenantSlug}] حذف سجل دفعة فحص/استيراد فارغة (${existing.mode})`,
+        });
+      });
+      return NextResponse.json({
+        success: true,
+        deletedRecord: true,
+        batchId: existing.id,
+        batchNumber: existing.batchNumber,
+        message: `✅ تم حذف سجل الدفعة ${existing.batchNumber}`,
+      });
+    }
+
+    const rollbackRes = await bulkDeleteUnifiedCatalogItems({
+      importBatchId: existing.id,
+      referencedPolicy,
+      tenantSlug,
+      actor,
+    });
+    return NextResponse.json(rollbackRes);
+  } catch (err) {
+    console.error("DELETE /api/ops/inventory/import error:", err);
+    return mapImportRouteError(err, "تعذر التراجع عن دفعة الاستيراد");
+  }
 });

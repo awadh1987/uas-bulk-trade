@@ -14,6 +14,7 @@ export interface CatalogBulkDeleteModalProps {
   onClose: () => void;
   items: BulkDeletePreviewItem[];
   batchLabel?: string | null;
+  batchDiffSummary?: { createCount?: number; updateCount?: number } | null;
   loading?: boolean;
   onConfirm: (referencedPolicy: "ARCHIVE" | "SKIP") => Promise<void> | void;
 }
@@ -23,6 +24,7 @@ export function CatalogBulkDeleteModal({
   onClose,
   items,
   batchLabel,
+  batchDiffSummary,
   loading = false,
   onConfirm,
 }: CatalogBulkDeleteModalProps) {
@@ -72,6 +74,20 @@ export function CatalogBulkDeleteModal({
                 : `عدد الأصناف المحددة:`}{" "}
               <span className="text-rose-700">{items.length}</span>
             </div>
+            {batchLabel && batchDiffSummary && (
+              <div className="mb-2 flex flex-wrap gap-2 text-[11px] font-bold">
+                {(batchDiffSummary.createCount ?? 0) > 0 && (
+                  <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800">
+                    إنشاء جديد (سيُحذف/يُؤرشف): {batchDiffSummary.createCount}
+                  </span>
+                )}
+                {(batchDiffSummary.updateCount ?? 0) > 0 && (
+                  <span className="px-2 py-0.5 rounded-md bg-sky-100 text-sky-800">
+                    أصناف محدثة (ستُستعاد لحالتها السابقة): {batchDiffSummary.updateCount}
+                  </span>
+                )}
+              </div>
+            )}
             {preview.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 {preview.map((it) => (

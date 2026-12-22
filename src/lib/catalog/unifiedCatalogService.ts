@@ -13,7 +13,7 @@ import {
 import { countLinkedRecordsTx } from "@/lib/masterLifecycle";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
-import { reverseJournalEntry } from "@/lib/accounting/ledgerService";
+import { recordAuditDiffTx, reverseJournalEntry } from "@/lib/accounting/ledgerService";
 import { round2Decimal, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
 
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -899,35 +899,60 @@ export interface BulkDeleteUnifiedCatalogResult {
   success: true;
   deletedCount: number;
   permanentlyDeletedCount: number;
+  restoredCount: number;
   archivedCount: number;
   skippedCount: number;
   totalProcessed: number;
+  batchStatus?: string;
   referencedItems: Array<{
     id: string;
     sku: string | null;
     nameAr: string;
     linkedCount: number;
     details: Record<string, number>;
-    resolution: "ARCHIVED" | "SKIPPED";
+    resolution: "ARCHIVED" | "SKIPPED" | "RESTORED";
   }>;
   message: string;
 }
 
-async function permanentlyDeleteInventoryItemTx(tx: Prisma.TransactionClient, itemId: string): Promise<void> {
+interface BatchUpdatedSnapshot {
+  nameAr?: string;
+  nameEn?: string;
+  brand?: string | null;
+  barcode?: string | null;
+  wholesalePrice?: number;
+  retailPrice?: number;
+  purchasePrice?: number;
+  minOrderQty?: number;
+  minStockAlert?: number;
+  status?: string;
+  isActive?: boolean;
+  archivedAt?: string | null;
+  imageUrl?: string | null;
+  mediaGalleryJson?: string;
+  shortVideoUrl?: string | null;
+}
+
+async function permanentlyDeleteInventoryItemTx(
+  tx: Prisma.TransactionClient,
+  itemId: string,
+  tenantSlug: string
+): Promise<void> {
   await tx.portalCatalogBoardItem.deleteMany({ where: { inventoryItemId: itemId } });
-  await tx.itemSpecialOffer.deleteMany({ where: { itemId } });
-  await tx.variantStockBalance.deleteMany({ where: { itemId } });
-  await tx.itemVariant.deleteMany({ where: { itemId } });
-  await tx.itemOptionGroup.deleteMany({ where: { itemId } });
+  await tx.itemSpecialOffer.deleteMany({ where: { itemId, tenantSlug } });
+  await tx.variantStockBalance.deleteMany({ where: { itemId, tenantSlug } });
+  await tx.itemVariant.deleteMany({ where: { itemId, tenantSlug } });
+  await tx.itemOptionGroup.deleteMany({ where: { itemId, tenantSlug } });
   await tx.itemUnitConversion.deleteMany({ where: { itemId } });
-  await tx.stockBalance.deleteMany({ where: { itemId } });
-  await tx.inventoryItem.delete({ where: { id: itemId } });
+  await tx.stockBalance.deleteMany({ where: { itemId, tenantSlug } });
+  await tx.inventoryItem.deleteMany({ where: { id: itemId, tenantSlug } });
 }
 
 async function rollbackUntouchedCatalogImportItemTx(
   tx: Prisma.TransactionClient,
   item: { id: string; sku: string },
   details: Record<string, number>,
+  tenantSlug: string,
   actorUserId?: string | null
 ): Promise<boolean> {
   if (
@@ -949,6 +974,7 @@ async function rollbackUntouchedCatalogImportItemTx(
     tx.stockBalance.count({
       where: {
         itemId: item.id,
+        tenantSlug,
         OR: [{ reservedBaseQty: { not: 0 } }, { outboundStagedBaseQty: { not: 0 } }],
       },
     }),
@@ -1017,7 +1043,7 @@ async function rollbackUntouchedCatalogImportItemTx(
 
   await tx.inventoryLot.deleteMany({ where: { itemId: item.id } });
   await tx.stockMovement.deleteMany({ where: { itemId: item.id } });
-  await permanentlyDeleteInventoryItemTx(tx, item.id);
+  await permanentlyDeleteInventoryItemTx(tx, item.id, tenantSlug);
   return true;
 }
 
@@ -1041,35 +1067,98 @@ export async function bulkDeleteUnifiedCatalogItems(params: {
   );
 
   return prisma.$transaction(async (tx) => {
-    // 1. Resolve importBatchId into InventoryItem IDs if provided
-    let importBatchRecord: { id: string; batchNumber: string; status: string; summaryJson: string } | null = null;
+    // 1. Resolve importBatchId into created vs updated InventoryItem IDs with strict tenant isolation
+    let importBatchRecord: {
+      id: string;
+      tenantSlug: string;
+      batchNumber: string;
+      mode: string;
+      status: string;
+      summaryJson: string;
+    } | null = null;
+    const restoreUpdatedIds = new Set<string>();
+    let updatedSnapshots: Record<string, BatchUpdatedSnapshot> = {};
+
     if (params.importBatchId) {
-      const batch = await tx.catalogImportBatch.findFirst({
-        where: { id: params.importBatchId, tenantSlug },
-        select: { id: true, batchNumber: true, status: true, summaryJson: true },
+      const batch = await tx.catalogImportBatch.findUnique({
+        where: { id: params.importBatchId },
+        select: {
+          id: true,
+          tenantSlug: true,
+          batchNumber: true,
+          mode: true,
+          status: true,
+          summaryJson: true,
+        },
       });
-      if (batch) {
-        importBatchRecord = batch;
-        try {
-          const parsed = JSON.parse(batch.summaryJson || "{}") as {
-            committedItemIds?: string[];
-            committedSkus?: string[];
-          };
-          for (const id of parsed.committedItemIds || []) {
-            if (id) targetItemIds.add(String(id));
+      if (!batch) {
+        throw new Error("BATCH_NOT_FOUND: دفعة الاستيراد غير موجودة.");
+      }
+      if (batch.tenantSlug !== tenantSlug) {
+        throw new Error("TENANT_SCOPE_MISMATCH: لا يمكن حذف أو استرجاع دفعة استيراد تابعة لمنشأة أخرى.");
+      }
+      let parsedSummary: {
+        committedItemIds?: string[];
+        committedSkus?: string[];
+        createdItemIds?: string[];
+        createdSkus?: string[];
+        updatedItemIds?: string[];
+        updatedBeforeSnapshots?: Record<string, BatchUpdatedSnapshot>;
+        cleanedUpAt?: string;
+        cleanupSkippedCount?: number;
+      } = {};
+      try {
+        parsedSummary = JSON.parse(batch.summaryJson || "{}") as typeof parsedSummary;
+      } catch {
+        parsedSummary = {};
+      }
+      if (
+        (batch.status === "CLEANED_UP" || batch.status === "ROLLED_BACK") &&
+        Number(parsedSummary.cleanupSkippedCount ?? 0) === 0
+      ) {
+        throw new Error("BATCH_ALREADY_CLEANED_UP: تم تنظيف أو التراجع عن هذه الدفعة مسبقاً.");
+      }
+
+      importBatchRecord = batch;
+      updatedSnapshots = parsedSummary.updatedBeforeSnapshots || {};
+
+      const hasSplitMetadata =
+        Array.isArray(parsedSummary.createdItemIds) || Array.isArray(parsedSummary.updatedItemIds);
+
+      if (hasSplitMetadata) {
+        for (const id of parsedSummary.createdItemIds || []) {
+          if (id) targetItemIds.add(String(id));
+        }
+        if ((parsedSummary.createdSkus || []).length > 0) {
+          const byCreatedSku = await tx.inventoryItem.findMany({
+            where: {
+              tenantSlug,
+              sku: { in: (parsedSummary.createdSkus || []).map((s) => String(s)) },
+            },
+            select: { id: true },
+          });
+          for (const row of byCreatedSku) targetItemIds.add(row.id);
+        }
+        for (const id of parsedSummary.updatedItemIds || []) {
+          const cleanId = String(id || "").trim();
+          if (cleanId && !targetItemIds.has(cleanId)) {
+            restoreUpdatedIds.add(cleanId);
           }
-          if ((parsed.committedSkus || []).length > 0) {
-            const bySku = await tx.inventoryItem.findMany({
-              where: {
-                tenantSlug,
-                sku: { in: (parsed.committedSkus || []).map((s) => String(s)) },
-              },
-              select: { id: true },
-            });
-            for (const row of bySku) targetItemIds.add(row.id);
-          }
-        } catch {
-          // ignore invalid JSON
+        }
+      } else {
+        // Legacy batches without created/updated split
+        for (const id of parsedSummary.committedItemIds || []) {
+          if (id) targetItemIds.add(String(id));
+        }
+        if ((parsedSummary.committedSkus || []).length > 0) {
+          const bySku = await tx.inventoryItem.findMany({
+            where: {
+              tenantSlug,
+              sku: { in: (parsedSummary.committedSkus || []).map((s) => String(s)) },
+            },
+            select: { id: true },
+          });
+          for (const row of bySku) targetItemIds.add(row.id);
         }
       }
     }
@@ -1091,11 +1180,96 @@ export async function bulkDeleteUnifiedCatalogItems(params: {
     }
 
     let deletedCount = 0;
+    let restoredCount = 0;
     let archivedCount = 0;
     let skippedCount = 0;
     const referencedItems: BulkDeleteUnifiedCatalogResult["referencedItems"] = [];
 
-    // 3. Process unified InventoryItem targets
+    // 3a. Safely restore pre-existing items that were UPDATED by this import batch
+    if (importBatchRecord && restoreUpdatedIds.size > 0) {
+      const updatedItems = await tx.inventoryItem.findMany({
+        where: { id: { in: Array.from(restoreUpdatedIds) }, tenantSlug },
+        select: {
+          id: true,
+          sku: true,
+          nameAr: true,
+          nameEn: true,
+          wholesalePrice: true,
+          retailPrice: true,
+          purchasePrice: true,
+          status: true,
+          isActive: true,
+        },
+      });
+      for (const it of updatedItems) {
+        const snap = updatedSnapshots[it.id];
+        if (!snap) {
+          skippedCount += 1;
+          referencedItems.push({
+            id: it.id,
+            sku: it.sku,
+            nameAr: it.nameAr,
+            linkedCount: 0,
+            details: {},
+            resolution: "SKIPPED",
+          });
+          continue;
+        }
+        const beforeState = {
+          nameAr: it.nameAr,
+          wholesalePrice: toDecimalNumber(it.wholesalePrice, 0),
+          retailPrice: toDecimalNumber(it.retailPrice, 0),
+          purchasePrice: toDecimalNumber(it.purchasePrice, 0),
+          status: it.status,
+          isActive: it.isActive,
+        };
+        const restoreData = {
+          ...(snap.nameAr !== undefined ? { nameAr: snap.nameAr } : {}),
+          ...(snap.nameEn !== undefined ? { nameEn: snap.nameEn } : {}),
+          ...(snap.brand !== undefined ? { brand: snap.brand, producerCompany: snap.brand } : {}),
+          ...(snap.barcode !== undefined ? { barcode: snap.barcode } : {}),
+          ...(snap.wholesalePrice !== undefined ? { wholesalePrice: snap.wholesalePrice } : {}),
+          ...(snap.retailPrice !== undefined ? { retailPrice: snap.retailPrice } : {}),
+          ...(snap.purchasePrice !== undefined ? { purchasePrice: snap.purchasePrice } : {}),
+          ...(snap.minOrderQty !== undefined ? { minOrderQty: snap.minOrderQty } : {}),
+          ...(snap.minStockAlert !== undefined ? { minStockAlert: snap.minStockAlert } : {}),
+          ...(snap.status !== undefined ? { status: snap.status } : {}),
+          ...(snap.isActive !== undefined ? { isActive: snap.isActive } : {}),
+          ...(snap.archivedAt !== undefined
+            ? { archivedAt: snap.archivedAt ? new Date(snap.archivedAt) : null }
+            : {}),
+          ...(snap.imageUrl !== undefined ? { imageUrl: snap.imageUrl } : {}),
+          ...(snap.mediaGalleryJson !== undefined ? { mediaGalleryJson: snap.mediaGalleryJson } : {}),
+          ...(snap.shortVideoUrl !== undefined ? { shortVideoUrl: snap.shortVideoUrl } : {}),
+        };
+
+        await tx.inventoryItem.updateMany({
+          where: { id: it.id, tenantSlug },
+          data: restoreData,
+        });
+        await syncInventoryItemToPortalBoardTx(tx, { itemId: it.id, actor: params.actor });
+        await recordAuditDiffTx(tx, {
+          userId: params.actor.userId,
+          action: "UPDATE",
+          entity: "InventoryItemBatchRollback",
+          entityId: it.id,
+          before: beforeState,
+          after: restoreData,
+          note: `استعادة حالة الصنف ${it.sku} قبل دفعة الاستيراد ${importBatchRecord.batchNumber}`,
+        });
+        restoredCount += 1;
+        referencedItems.push({
+          id: it.id,
+          sku: it.sku,
+          nameAr: it.nameAr,
+          linkedCount: 0,
+          details: {},
+          resolution: "RESTORED",
+        });
+      }
+    }
+
+    // 3b. Process unified InventoryItem targets (created items or direct bulk-delete selection)
     const itemIdList = Array.from(targetItemIds);
     if (itemIdList.length > 0) {
       const items = await tx.inventoryItem.findMany({
@@ -1106,11 +1280,11 @@ export async function bulkDeleteUnifiedCatalogItems(params: {
       for (const it of items) {
         const { count: linkedCount, details } = await countLinkedRecordsTx(tx, "InventoryItem", it.id);
         if (linkedCount === 0) {
-          await permanentlyDeleteInventoryItemTx(tx, it.id);
+          await permanentlyDeleteInventoryItemTx(tx, it.id, tenantSlug);
           deletedCount += 1;
         } else if (
           importBatchRecord &&
-          (await rollbackUntouchedCatalogImportItemTx(tx, it, details, params.actor.userId))
+          (await rollbackUntouchedCatalogImportItemTx(tx, it, details, tenantSlug, params.actor.userId))
         ) {
           deletedCount += 1;
         } else {
@@ -1125,8 +1299,8 @@ export async function bulkDeleteUnifiedCatalogItems(params: {
               resolution: "SKIPPED",
             });
           } else {
-            await tx.inventoryItem.update({
-              where: { id: it.id },
+            await tx.inventoryItem.updateMany({
+              where: { id: it.id, tenantSlug },
               data: { isActive: false, status: "ARCHIVED", archivedAt: now },
             });
             await tx.portalCatalogBoardItem.updateMany({
@@ -1188,7 +1362,8 @@ export async function bulkDeleteUnifiedCatalogItems(params: {
       }
     }
 
-    // 5. Annotate import batch if cleaned up via batch action
+    // 5. Annotate import batch with tenant-scoped rollback/cleanup audit metadata
+    let nextBatchStatus: string | undefined = importBatchRecord?.status;
     if (importBatchRecord) {
       let currentSummary: Record<string, unknown> = {};
       try {
@@ -1196,14 +1371,25 @@ export async function bulkDeleteUnifiedCatalogItems(params: {
       } catch {
         currentSummary = {};
       }
-      await tx.catalogImportBatch.update({
-        where: { id: importBatchRecord.id },
+      nextBatchStatus =
+        skippedCount === 0
+          ? restoredCount > 0 && deletedCount === 0 && archivedCount === 0
+            ? "ROLLED_BACK"
+            : "CLEANED_UP"
+          : importBatchRecord.status;
+
+      await tx.catalogImportBatch.updateMany({
+        where: { id: importBatchRecord.id, tenantSlug },
         data: {
-          ...(skippedCount === 0 ? { status: "CLEANED_UP" } : {}),
+          ...(skippedCount === 0 ? { status: nextBatchStatus } : {}),
           summaryJson: JSON.stringify({
             ...currentSummary,
             cleanedUpAt: now.toISOString(),
+            cleanedUpById: params.actor.userId ?? null,
+            cleanedUpByName: params.actor.userDisplay,
+            cleanupPolicy: referencedPolicy,
             cleanupDeletedCount: deletedCount,
+            cleanupRestoredCount: restoredCount,
             cleanupArchivedCount: archivedCount,
             cleanupSkippedCount: skippedCount,
           }),
@@ -1211,7 +1397,7 @@ export async function bulkDeleteUnifiedCatalogItems(params: {
       });
     }
 
-    const totalProcessed = deletedCount + archivedCount + skippedCount;
+    const totalProcessed = deletedCount + restoredCount + archivedCount + skippedCount;
     await appendAuditLogTx(tx, {
       userId: params.actor.userId ?? null,
       userDisplay: params.actor.userDisplay,
@@ -1220,22 +1406,25 @@ export async function bulkDeleteUnifiedCatalogItems(params: {
       entityReference: importBatchRecord
         ? `ImportBatch:${importBatchRecord.batchNumber}`
         : `Items:${totalProcessed}`,
-      details: `[tenant:${tenantSlug}] حذف نهائي: ${deletedCount}، أرشفة/إلغاء نشر للمرتبط: ${archivedCount}، تخطي: ${skippedCount}`,
+      details: `[tenant:${tenantSlug}] حذف نهائي: ${deletedCount}، استعادة محدث: ${restoredCount}، أرشفة/إلغاء نشر للمرتبط: ${archivedCount}، تخطي: ${skippedCount}`,
     });
 
     const parts: string[] = [];
     if (deletedCount > 0) parts.push(`تم حذف ${deletedCount} صنفاً نهائياً`);
+    if (restoredCount > 0) parts.push(`تمت استعادة ${restoredCount} صنفاً محدثاً لحالته السابقة`);
     if (archivedCount > 0) parts.push(`تم أرشفة وإخفاء ${archivedCount} صنفاً لوجود حركات/فواتير مرتبطة`);
     if (skippedCount > 0) parts.push(`تم تخطي ${skippedCount} صنفاً مرتبطاً`);
-    const message = parts.length > 0 ? `✅ ${parts.join(" • ")}` : "لم يتم حذف أي أصناف";
+    const message = parts.length > 0 ? `✅ ${parts.join(" • ")}` : "لم يتم تعديل أو حذف أي أصناف";
 
     return {
       success: true,
       deletedCount,
       permanentlyDeletedCount: deletedCount,
+      restoredCount,
       archivedCount,
       skippedCount,
       totalProcessed,
+      ...(nextBatchStatus ? { batchStatus: nextBatchStatus } : {}),
       referencedItems,
       message,
     };

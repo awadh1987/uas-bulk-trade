@@ -984,7 +984,7 @@ export function MultiUnitInventoryPanel({
             <SkuMediaBatchMatcher
               items={items.map((it) => ({ id: it.id, sku: it.sku, nameAr: it.nameAr }))}
               lang={lang}
-              onUploaded={() => void loadAll()}
+              onUploadedAction={() => void loadAll()}
             />
           </form>
         )}

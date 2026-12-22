@@ -59,6 +59,9 @@ import {
   syncInventoryItemToPortalBoardTx,
   validateSkuAndBarcodeConflictTx,
 } from "@/lib/catalog/unifiedCatalogService";
+import {
+  serializeImportBatch,
+} from "@/lib/catalog/catalogImportEngine";
 import { ensureCommercialTenantDefaults } from "@/lib/tenant/commercialBootstrapDefaults";
 
 export const dynamic = "force-dynamic";
@@ -80,6 +83,12 @@ function mapControlError(err: unknown, fallback: string): NextResponse {
   }
   if (msg.includes("TENANT_SCOPE_MISMATCH")) {
     return jsonError(msg, 403);
+  }
+  if (msg.includes("BATCH_NOT_FOUND")) {
+    return jsonError(msg, 404);
+  }
+  if (msg.includes("BATCH_ALREADY_CLEANED_UP")) {
+    return jsonError(msg, 409);
   }
   if (
     msg.includes("INVALID_") ||
@@ -252,7 +261,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           },
           specialOffers: { orderBy: { createdAt: "desc" } },
         },
-        take: 1000,
+        take: 2500,
       }),
       prisma.unitOfMeasure.findMany({ orderBy: [{ isBaseDefault: "desc" }, { nameAr: "asc" }] }),
       prisma.itemCategory.findMany({ orderBy: { nameAr: "asc" } }),
@@ -262,10 +271,13 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         select: { inventoryItemId: true },
       }),
       prisma.catalogImportBatch.findMany({
-        where: { tenantSlug, mode: "COMMIT", status: { in: ["COMMITTED", "PARTIAL_ERRORS"] } },
+        where: {
+          tenantSlug,
+          mode: "COMMIT",
+          status: { in: ["COMMITTED", "PARTIAL_ERRORS", "PARTIAL_COMMITTED", "CLEANED_UP", "ROLLED_BACK"] },
+        },
         orderBy: { createdAt: "desc" },
         take: 25,
-        select: { id: true, batchNumber: true, fileName: true, committedItems: true, summaryJson: true, createdAt: true },
       }),
     ]);
 
@@ -285,24 +297,32 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       )
       : items;
 
-    const activeImportBatches = importBatches
-      .filter((b) => {
-        try {
-          const parsed = JSON.parse(b.summaryJson || "{}") as { cleanedUpAt?: string; cleanupSkippedCount?: number };
-          if (parsed.cleanedUpAt && Number(parsed.cleanupSkippedCount ?? 0) === 0) return false;
-        } catch {
-          // keep batch if summary JSON cannot be parsed
-        }
-        return true;
-      })
-      .slice(0, 10)
-      .map((b) => ({
-        id: b.id,
-        batchNumber: b.batchNumber,
-        fileName: b.fileName,
-        committedItems: b.committedItems,
-        createdAt: b.createdAt,
-      }));
+    const serializedBatches = importBatches.map((b) => {
+      const s = serializeImportBatch(b);
+      return {
+        id: s.id,
+        batchNumber: s.batchNumber,
+        fileName: s.fileName,
+        fileFormat: s.fileFormat,
+        mode: s.mode,
+        status: s.status,
+        totalRows: s.totalRows,
+        validRows: s.validRows,
+        invalidRows: s.invalidRows,
+        committedItems: s.committedItems,
+        createdByName: s.createdByName,
+        createdAt: s.createdAt,
+        diffSummary: s.diffSummary,
+        chunkProgress: s.chunkProgress,
+        audit: s.audit,
+        hasErrors: s.hasErrors,
+        canRollback: s.canRollback,
+      };
+    });
+
+    const activeImportBatches = serializedBatches
+      .filter((b) => b.canRollback)
+      .slice(0, 12);
 
     return NextResponse.json({
       success: true,
@@ -316,6 +336,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       categories,
       warehouses,
       importBatches: activeImportBatches,
+      recentImportBatchHistory: serializedBatches.slice(0, 15),
     });
   } catch (err) {
     console.error("GET /api/ops/inventory/control error:", err);
@@ -525,7 +546,12 @@ async function handlePost(req: NextRequest) {
     const action = String(body.action || "").trim().toUpperCase();
     const auth = await authorizeApiAction(body, req, {
       moduleId: "inventory",
-      action: action === "DELETE_SPECIAL_OFFER" ? "delete" : action === "UPSERT_ITEM_FULL" && !body.id ? "create" : "edit",
+      action:
+        action === "DELETE_SPECIAL_OFFER" || action === "CLEANUP_IMPORT_BATCH"
+          ? "delete"
+          : action === "UPSERT_ITEM_FULL" && !body.id
+            ? "create"
+            : "edit",
     });
     if (!auth.ok) return auth.response;
 
