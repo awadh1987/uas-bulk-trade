@@ -16,6 +16,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { STANDARD_COA_NODES } from "@/lib/accounting/coaCatalog";
+import { normalizeCommercialCoaLabelsTx } from "@/lib/commercialHygieneCheck";
 import { dAdd, dMul, dSub, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
 
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -284,6 +285,7 @@ async function ensureCostCenterGroup(tx: Db, entityType: SubLedgerEntityType) {
 export async function ensure6GenerationCoaHierarchy(client?: Db) {
   const run = async (tx: Db) => {
     await ensureStandardCoaBaseline(tx);
+    await normalizeCommercialCoaLabelsTx(tx);
 
     for (let lvl = 1; lvl <= 6; lvl++) {
       await tx.account.updateMany({ where: { level: lvl, NOT: { generation: lvl } }, data: { generation: lvl } });

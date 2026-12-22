@@ -53,6 +53,26 @@ export function extractPostgresDbName(urlStr: string): string | null {
   }
 }
 
+export function assertPostgresUrlInTest(explicitUrl?: string | null): void {
+  if (!isTestExecutionRuntime()) return;
+  const effectiveUrl =
+    (explicitUrl && explicitUrl.trim()) ||
+    (process.env.DATABASE_URL && process.env.DATABASE_URL.trim()) ||
+    readDotEnvDatabaseUrl();
+
+  if (!effectiveUrl) {
+    throw new Error(
+      "TEST_DB_URL_MISSING: DATABASE_URL must be configured as a postgresql:// URL pointing to an isolated ephem_ty_test_* database."
+    );
+  }
+  const lower = effectiveUrl.toLowerCase();
+  if (!lower.startsWith("postgresql://") && !lower.startsWith("postgres://")) {
+    throw new Error(
+      `TEST_DB_URL_PROTOCOL_INVALID: Expected postgresql:// DATABASE_URL in test mode (received non-PostgreSQL scheme).`
+    );
+  }
+}
+
 /**
  * Hard safety guard preventing automated tests from ever connecting to live production databases.
  */
@@ -64,7 +84,10 @@ export function assertNotProdDatabaseInTest(explicitUrl?: string | null): void {
     readDotEnvDatabaseUrl();
 
   const dbName = extractPostgresDbName(effectiveUrl);
-  if (!dbName) return;
+  if (!dbName) {
+    assertPostgresUrlInTest(effectiveUrl);
+    return;
+  }
 
   if (isAllowedTestDatabaseName(dbName)) return;
   throw new Error(

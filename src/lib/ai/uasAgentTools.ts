@@ -3177,16 +3177,16 @@ export async function executeUasAgentTool(
           toolName,
           requiresConfirmation: false,
           clarificationPrompt: {
-            questionAr: `كم عدد العلاقيات المقطوفة لتسجيلها في (${project.name} - ${harvest})؟`,
-            questionEn: `How many harvested bundles should be recorded for (${project.name} - ${harvest})?`,
+            questionAr: `كم عدد الوحدات الواردة لتسجيلها في (${project.name} - ${harvest})؟`,
+            questionEn: `How many inbound units should be recorded for (${project.name} - ${harvest})?`,
             missingFields: ["harvestedBundles"],
             quickOptions: [
-              { labelAr: "50 علاقي رقم 1", labelEn: "50 bundles Grade 1", promptFill: `سجل دفعة حصاد 50 علاقي رقم 1 في ${harvest}` },
-              { labelAr: "100 علاقي رقم 1", labelEn: "100 bundles Grade 1", promptFill: `سجل دفعة حصاد 100 علاقي رقم 1 في ${harvest}` },
+              { labelAr: "50 وحدة درجة أولى", labelEn: "50 units Grade 1", promptFill: `سجل دفعة مخزون 50 وحدة درجة أولى في ${harvest}` },
+              { labelAr: "100 وحدة درجة أولى", labelEn: "100 units Grade 1", promptFill: `سجل دفعة مخزون 100 وحدة درجة أولى في ${harvest}` },
             ],
           },
-          summaryAr: "❓ يرجى تحديد كمية العلاقيات المقطوفة لتسجيل الدفعة.",
-          summaryEn: "❓ Please specify the harvested bundle count to record the batch.",
+          summaryAr: "❓ يرجى تحديد كمية الوحدات الواردة لتسجيل الدفعة.",
+          summaryEn: "❓ Please specify the inbound unit count to record the batch.",
         }, ctx);
       }
 
@@ -3195,10 +3195,10 @@ export async function executeUasAgentTool(
         actionId: `ai-invlot-${Date.now()}`,
         toolName: "draft_harvest_batch",
         operationType: "RECORD_HARVEST_BATCH",
-        titleAr: `معاينة تسجيل دفعة حصاد (${harvest} - ${grade})`,
-        titleEn: `Harvest Batch Preview (${harvest} - ${grade})`,
-        narrationAr: `إضافة ${harvestedBundles} علاقي (${grade})${shrinkageBundles > 0 ? ` • تالف ${shrinkageBundles}` : ""} لمشروع ${project.name}`,
-        narrationEn: `Record ${harvestedBundles} bundles (${grade})${shrinkageBundles > 0 ? ` • shrinkage ${shrinkageBundles}` : ""} for ${project.name}`,
+        titleAr: `معاينة تسجيل دفعة مخزون (${harvest} - ${grade})`,
+        titleEn: `Stock Batch Preview (${harvest} - ${grade})`,
+        narrationAr: `إضافة ${harvestedBundles} وحدة (${grade})${shrinkageBundles > 0 ? ` • تالف ${shrinkageBundles}` : ""} (${project.name})`,
+        narrationEn: `Record ${harvestedBundles} units (${grade})${shrinkageBundles > 0 ? ` • shrinkage ${shrinkageBundles}` : ""} for ${project.name}`,
         date: todayIso,
         currency: "YER",
         projectId: project.id,
@@ -3227,8 +3227,8 @@ export async function executeUasAgentTool(
         },
       };
       const msg = appendWarningsText(
-        `🛡️ **بوابة التأكيد:** جاهز لتسجيل دفعة حصاد (**${harvestedBundles}** علاقي ${grade}) في مشروع **${project.name}** (${harvest}).`,
-        `🛡️ **Confirmation Gate:** Ready to record harvest batch (**${harvestedBundles}** bundles ${grade}) on **${project.name}** (${harvest}).`,
+        `🛡️ **بوابة التأكيد:** جاهز لتسجيل دفعة مخزون (**${harvestedBundles}** وحدة ${grade}) في **${project.name}** (${harvest}).`,
+        `🛡️ **Confirmation Gate:** Ready to record stock batch (**${harvestedBundles}** units ${grade}) on **${project.name}** (${harvest}).`,
         preFlight.warningsAr,
         preFlight.warningsEn
       );
@@ -3805,15 +3805,15 @@ export async function executeUasAgentTool(
           toolName,
           requiresConfirmation: false,
           clarificationPrompt: {
-            questionAr: "ما هو اسم القطفة أو المرشة الجديدة المراد إضافتها للمشروع؟",
-            questionEn: "What is the name of the new harvest cycle to add?",
+            questionAr: "ما هو اسم الدورة التشغيلية الجديدة المراد إضافتها؟",
+            questionEn: "What is the name of the new operational cycle to add?",
             missingFields: ["name"],
             quickOptions: [
-              { labelAr: "القطفة الثالثة", labelEn: "Harvest 3", promptFill: "أضف قطفة جديدة باسم القطفة الثالثة" },
+              { labelAr: "الدورة الثالثة", labelEn: "Cycle 3", promptFill: "أضف دورة جديدة باسم الدورة الثالثة" },
             ],
           },
-          summaryAr: "❓ يرجى تحديد اسم القطفة الجديدة لإضافتها للمشروع.",
-          summaryEn: "❓ Please specify the new harvest cycle name.",
+          summaryAr: "❓ يرجى تحديد اسم الدورة الجديدة لإضافتها.",
+          summaryEn: "❓ Please specify the new operational cycle name.",
         }, ctx);
       }
 
@@ -3821,10 +3821,10 @@ export async function executeUasAgentTool(
         actionId: `ai-cyc-${Date.now()}`,
         toolName: "add_harvest_cycle",
         operationType: "ADD_HARVEST_CYCLE",
-        titleAr: `إضافة دورة حصاد جديدة (${name})`,
-        titleEn: `Add New Harvest Cycle (${name})`,
-        narrationAr: `إضافة "${name}" إلى مشروع ${project.name}`,
-        narrationEn: `Add harvest cycle "${name}" to ${project.name}`,
+        titleAr: `إضافة دورة تشغيلية جديدة (${name})`,
+        titleEn: `Add New Operational Cycle (${name})`,
+        narrationAr: `إضافة "${name}" إلى ${project.name}`,
+        narrationEn: `Add operational cycle "${name}" to ${project.name}`,
         date: todayIso,
         currency: "YER",
         projectId: project.id,
@@ -3834,9 +3834,9 @@ export async function executeUasAgentTool(
         lines: [],
         endpoint: "/api/projects/harvests",
         httpMethod: "POST",
-        confirmButtonLabelAr: "تأكيد وإضافة القطفة",
-        confirmButtonLabelEn: "Confirm & Add Harvest",
-        confirmButtonLabel: "تأكيد وإضافة القطفة / Confirm & Add Harvest",
+        confirmButtonLabelAr: "تأكيد وإضافة الدورة",
+        confirmButtonLabelEn: "Confirm & Add Cycle",
+        confirmButtonLabel: "تأكيد وإضافة الدورة / Confirm & Add Cycle",
         executionPayload: {
           operationType: "ADD_HARVEST_CYCLE",
           projectId: project.id,
@@ -3850,8 +3850,8 @@ export async function executeUasAgentTool(
         requiresConfirmation: true,
         confirmationCard: card,
         data: { preview: card },
-        summaryAr: `🛡️ **بوابة التأكيد:** جاهز لإضافة القطفة الجديدة **(${name})** إلى مشروع **${project.name}**.`,
-        summaryEn: `🛡️ **Confirmation Gate:** Ready to add harvest cycle **(${name})** to project **${project.name}**.`,
+        summaryAr: `🛡️ **بوابة التأكيد:** جاهز لإضافة الدورة التشغيلية الجديدة **(${name})** إلى **${project.name}**.`,
+        summaryEn: `🛡️ **Confirmation Gate:** Ready to add operational cycle **(${name})** to **${project.name}**.`,
       });
     }
 

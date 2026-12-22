@@ -604,7 +604,7 @@ export async function executeConfirmedAiAction(input: {
         ...actor,
         actionType: "إضافة دفعة مخزون عبر المساعد الذكي [executed_by_ai: true]",
         entityReference: batch.id,
-        details: `${harvestName} (${productGrade}) — ${harvestedBundles} علاقية${sourceAttachment ? ` • [source_doc:${sourceAttachment.attachmentId} | ${sourceAttachment.attachmentUrl}]` : ""}`,
+        details: `${harvestName} (${productGrade}) — ${harvestedBundles} وحدة${sourceAttachment ? ` • [source_doc:${sourceAttachment.attachmentId} | ${sourceAttachment.attachmentUrl}]` : ""}`,
       });
       return { locked: false as const, batch };
     });
@@ -1046,7 +1046,7 @@ export async function executeConfirmedAiAction(input: {
         await tx.project.update({ where: { id: projectId }, data: { plannedHarvestCount: project.harvestCycles.length + 1 } });
         await appendAuditLogTx(tx, {
           ...actor,
-          actionType: "إضافة قطفة عبر المساعد الذكي [executed_by_ai: true]",
+          actionType: "إضافة دورة تشغيلية عبر المساعد الذكي [executed_by_ai: true]",
           entityReference: projectId,
           details: `إضافة "${harvestName}" إلى ${project.name}`,
         });
@@ -1057,7 +1057,7 @@ export async function executeConfirmedAiAction(input: {
       status: 201,
       executed_by_ai: true,
       entryNumber: harvestName,
-      summaryAr: `✅ **تمت إضافة القطفة (${harvestName}) للمشروع بنجاح!** [executed_by_ai: true]`,
+      summaryAr: `✅ **تمت إضافة الدورة التشغيلية (${harvestName}) بنجاح!** [executed_by_ai: true]`,
       summaryEn: `✅ **Harvest cycle "${harvestName}" added to project!** [executed_by_ai: true]`,
     };
   }

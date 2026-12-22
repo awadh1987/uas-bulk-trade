@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useId, useMemo, useState } from "react";
+import Link from "next/link";
 import { AlertTriangle, Pencil, Plus, RefreshCw } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
@@ -192,15 +193,38 @@ export function InventoryTab({
         onToast={onToast}
       />
 
-      <SlideOverDrawer
-        open={drawerOpen && !readOnly}
-        onClose={() => {
-          setEditingId(null);
-          setDrawerOpen(false);
-        }}
-        title={editingId ? "تعديل دفعة مخزون تجاري" : "تسجيل دفعة مخزون تجاري"}
-        subtitle="تسجيل الكميات الواردة والفاقد والتوزيع لكل صنف ودفعة"
-      >
+      {!isHarvest && (
+        <div
+          data-testid="inventory-core2-inbound-banner"
+          className="card-surface rounded-2xl p-4 border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/50 dark:bg-emerald-950/20 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="space-y-0.5">
+            <h3 className="text-xs font-extrabold text-emerald-900 dark:text-emerald-200">
+              استلام البضائع والتسويات المخزنية مرتبط بمحرك التشغيل التجاري الموحد (Core 2 GRN &amp; Stock Buckets)
+            </h3>
+            <p className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80">
+              تم إحالة نموذج الدفعات اليدوية القديم للتقاعد في الوضع التجاري؛ جميع استلامات الوارد (GRN) وتسويات الفاقد والتالف تُرحّل آلياً بأرصدة متوازنة وقيود محاسبية مزدوجة.
+            </p>
+          </div>
+          <Link
+            href="/inbound-outbound"
+            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm shrink-0"
+          >
+            فتح محرك الوارد والصادر (GRN)
+          </Link>
+        </div>
+      )}
+
+      {isHarvest && (
+        <SlideOverDrawer
+          open={drawerOpen && !readOnly}
+          onClose={() => {
+            setEditingId(null);
+            setDrawerOpen(false);
+          }}
+          title={editingId ? "تعديل دفعة مخزون" : "تسجيل دفعة مخزون"}
+          subtitle="تسجيل الكميات الواردة والفاقد والتوزيع لكل صنف ودفعة"
+        >
         <form onSubmit={handleSubmit} className="space-y-3 text-xs">
           <div>
             <label htmlFor={`${formUid}-f1`} className="block font-semibold mb-1">المشروع</label>
@@ -301,7 +325,9 @@ export function InventoryTab({
           </button>
         </form>
       </SlideOverDrawer>
+      )}
 
+      {(isHarvest || inventoryBatches.length > 0) && (
       <div className="card-surface rounded-2xl p-5 space-y-4 overflow-x-auto">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -341,14 +367,16 @@ export function InventoryTab({
                   <RefreshCw className={`w-3.5 h-3.5 ${syncingCatalog ? "animate-spin" : ""}`} />
                   <span>{syncingCatalog ? "جاري النشر..." : "نشر ومزامنة مع قائمة أسعار العملاء"}</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={openCreateDrawer}
-                  className="px-3.5 py-1.5 rounded-xl accent-bg text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>تسجيل دفعة مخزون</span>
-                </button>
+                {isHarvest && (
+                  <button
+                    type="button"
+                    onClick={openCreateDrawer}
+                    className="px-3.5 py-1.5 rounded-xl accent-bg text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>تسجيل دفعة مخزون</span>
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -406,8 +434,8 @@ export function InventoryTab({
           <EmptyState
             title="لا توجد دفعات مخزون مسجلة حالياً"
             description="أضف دفعة مخزون جديدة لبدء مطابقة الوارد مع المبيعات والفاقد لكل دفعة وصنف."
-            actionLabel={!readOnly ? "تسجيل دفعة مخزون الآن" : undefined}
-            onAction={!readOnly ? openCreateDrawer : undefined}
+            actionLabel={isHarvest && !readOnly ? "تسجيل دفعة مخزون الآن" : undefined}
+            onAction={isHarvest && !readOnly ? openCreateDrawer : undefined}
           />
         ) : (
           <>
@@ -540,6 +568,7 @@ export function InventoryTab({
           </>
         )}
       </div>
+      )}
     </section>
   );
 }

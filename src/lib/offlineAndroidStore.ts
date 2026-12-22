@@ -2217,8 +2217,8 @@ async function handleOfflineAndroidApiRequestCore(
     const state = loadOfflineAndroidState(s);
     const name = String(body.name || "").trim();
     const count = Math.max(1, Number(body.plannedHarvests) || 1);
-    const ordinals = ["القطفة الأولى", "القطفة الثانية", "القطفة الثالثة", "القطفة الرابعة", "القطفة الخامسة"];
-    const harvests = Array.from({ length: count }, (_, i) => ordinals[i] || `القطفة ${i + 1}`);
+    const ordinals = ["الدورة الأولى", "الدورة الثانية", "الدورة الثالثة", "الدورة الرابعة", "الدورة الخامسة"];
+    const harvests = Array.from({ length: count }, (_, i) => ordinals[i] || `الدورة ${i + 1}`);
     const id = `p-${Date.now()}`;
     state.projects.push({
       id,
@@ -2272,7 +2272,7 @@ async function handleOfflineAndroidApiRequestCore(
     const projectId = String(body.projectId || "");
     const harvest = String(body.harvest || "");
     if (state.lockedPeriods[`${projectId}::${harvest}`]) {
-      return jsonResponse({ error: "🔒 هذه القطفة مغلقة محاسبياً!" }, 423);
+      return jsonResponse({ error: "🔒 هذه الفترة مغلقة محاسبياً!" }, 423);
     }
     const qty = Number(body.qty) || 1;
     const unitPrice = Number(body.unitPrice) || 0;
@@ -2303,7 +2303,7 @@ async function handleOfflineAndroidApiRequestCore(
     if (idx >= 0) {
       const existing = state.expenses[idx];
       if (state.lockedPeriods[`${existing.projectId}::${existing.harvest}`]) {
-        return jsonResponse({ error: "🔒 هذه القطفة مغلقة محاسبياً!" }, 423);
+        return jsonResponse({ error: "🔒 هذه الفترة مغلقة محاسبياً!" }, 423);
       }
       if (method === "PATCH" || method === "PUT") {
         if (body.category !== undefined) existing.category = String(body.category);
@@ -2333,7 +2333,7 @@ async function handleOfflineAndroidApiRequestCore(
     const projectId = String(body.projectId || "");
     const harvest = String(body.harvest || "");
     if (state.lockedPeriods[`${projectId}::${harvest}`]) {
-      return jsonResponse({ error: "🔒 هذه القطفة مغلقة محاسبياً!" }, 423);
+      return jsonResponse({ error: "🔒 هذه الفترة مغلقة محاسبياً!" }, 423);
     }
     const dailyWage = Number(body.dailyWage) || 0;
     const days = Number(body.days) || 1;
@@ -2369,7 +2369,7 @@ async function handleOfflineAndroidApiRequestCore(
     if (idx >= 0) {
       const existing = state.workers[idx];
       if (state.lockedPeriods[`${existing.projectId}::${existing.harvest}`]) {
-        return jsonResponse({ error: "🔒 هذه القطفة مغلقة محاسبياً!" }, 423);
+        return jsonResponse({ error: "🔒 هذه الفترة مغلقة محاسبياً!" }, 423);
       }
       if (method === "PATCH" || method === "PUT") {
         if (body.name !== undefined) existing.name = String(body.name);
@@ -2401,7 +2401,7 @@ async function handleOfflineAndroidApiRequestCore(
     const projectId = String(body.projectId || "");
     const harvest = String(body.harvest || "");
     if (state.lockedPeriods[`${projectId}::${harvest}`]) {
-      return jsonResponse({ error: "🔒 هذه القطفة مغلقة محاسبياً!" }, 423);
+      return jsonResponse({ error: "🔒 هذه الفترة مغلقة محاسبياً!" }, 423);
     }
     const bundles = Number(body.bundles) || 0;
     const price = Number(body.price) || 0;
@@ -2424,7 +2424,7 @@ async function handleOfflineAndroidApiRequestCore(
       if (stockCheck.hasTrackedBatches && !stockCheck.withinStock && !canOverride) {
         return jsonResponse(
           {
-            error: `الكمية المطلوبة (${bundles}) تتجاوز الرصيد المتاح في مخزون الحصاد (${Math.max(0, stockCheck.availableBundles)}) بعجز ${stockCheck.shortageBundles} علاقية.`,
+            error: `الكمية المطلوبة (${bundles}) تتجاوز الرصيد المتاح في المخزون (${Math.max(0, stockCheck.availableBundles)}) بعجز ${stockCheck.shortageBundles} وحدة.`,
             code: "NEGATIVE_STOCK_BLOCKED",
           },
           400
@@ -2472,7 +2472,7 @@ async function handleOfflineAndroidApiRequestCore(
     if (idx >= 0) {
       const existing = state.sales[idx];
       if (state.lockedPeriods[`${existing.projectId}::${existing.harvest}`]) {
-        return jsonResponse({ error: "🔒 هذه القطفة مغلقة محاسبياً!" }, 423);
+        return jsonResponse({ error: "🔒 هذه الفترة مغلقة محاسبياً!" }, 423);
       }
       if (method === "PATCH" || method === "PUT") {
         if (body.projectId !== undefined) existing.projectId = String(body.projectId);
@@ -2530,7 +2530,7 @@ async function handleOfflineAndroidApiRequestCore(
       const sale = state.sales.find((x) => x.id === targetId);
       if (!sale) return jsonResponse({ error: "الفاتورة غير موجودة" }, 404);
       if (state.lockedPeriods[`${sale.projectId}::${sale.harvest}`]) {
-        return jsonResponse({ error: "🔒 القطفة مغلقة محاسبياً!" }, 423);
+        return jsonResponse({ error: "🔒 الفترة مغلقة محاسبياً!" }, 423);
       }
       sale.credit += amount;
       sale.debit = sale.total - sale.credit;
@@ -2541,7 +2541,7 @@ async function handleOfflineAndroidApiRequestCore(
       const worker = state.workers.find((x) => x.id === targetId);
       if (!worker) return jsonResponse({ error: "سجل العامل غير موجود" }, 404);
       if (state.lockedPeriods[`${worker.projectId}::${worker.harvest}`]) {
-        return jsonResponse({ error: "🔒 القطفة مغلقة محاسبياً!" }, 423);
+        return jsonResponse({ error: "🔒 الفترة مغلقة محاسبياً!" }, 423);
       }
       worker.credit += amount;
       worker.debit = worker.total - worker.credit;
@@ -2571,7 +2571,7 @@ async function handleOfflineAndroidApiRequestCore(
     const key = String(body.key || "");
     const nextLocked = !state.lockedPeriods[key];
     state.lockedPeriods[key] = nextLocked;
-    addLocalAudit(state, actor.userDisplay, nextLocked ? "إغلاق فترة قطفة 🔒" : "إعادة فتح فترة قطفة 🔓", key);
+    addLocalAudit(state, actor.userDisplay, nextLocked ? "إغلاق فترة تشغيلية 🔒" : "إعادة فتح فترة تشغيلية 🔓", key);
     saveOfflineAndroidState(state, s);
     appendOfflineSyncQueue(pathname, method, body, s);
     return jsonResponse({ success: true, locked: nextLocked, state, offline: true }, 200);
@@ -3179,7 +3179,7 @@ async function handleOfflineAndroidApiRequestCore(
       const projectId = String(body.projectId || "");
       const harvest = String(body.harvest || "");
       if (state.lockedPeriods[`${projectId}::${harvest}`]) {
-        return jsonResponse({ error: "🔒 هذه القطفة مغلقة محاسبياً!" }, 423);
+        return jsonResponse({ error: "🔒 هذه الفترة مغلقة محاسبياً!" }, 423);
       }
       const batch = {
         id: String(body.id || `inv-${Date.now()}`),
@@ -3192,7 +3192,7 @@ async function handleOfflineAndroidApiRequestCore(
         notes: String(body.notes || ""),
       };
       state.inventoryBatches.push(batch);
-      addLocalAudit(state, actor.userDisplay, "إضافة دفعة مخزون علاقيات (محلي)", `${harvest} (${batch.grade}) — ${batch.harvestedBundles} علاقية`);
+      addLocalAudit(state, actor.userDisplay, "إضافة دفعة مخزون تجاري (محلي)", `${harvest} (${batch.grade}) — ${batch.harvestedBundles} وحدة`);
       saveOfflineAndroidState(state, s);
       appendOfflineSyncQueue(pathname, method, body, s);
       return jsonResponse({ success: true, createdId: batch.id, batch, inventoryBatches: state.inventoryBatches, items, state, offline: true }, 201);
@@ -3205,7 +3205,7 @@ async function handleOfflineAndroidApiRequestCore(
         return jsonResponse({ error: "دفعة المخزون غير موجودة" }, 404);
       }
       if (state.lockedPeriods[`${rec.projectId}::${rec.harvest}`]) {
-        return jsonResponse({ error: "🔒 هذه القطفة مغلقة محاسبياً!" }, 423);
+        return jsonResponse({ error: "🔒 هذه الفترة مغلقة محاسبياً!" }, 423);
       }
       if (body.projectId !== undefined) rec.projectId = String(body.projectId);
       if (body.subProjectId !== undefined) {
@@ -3220,7 +3220,7 @@ async function handleOfflineAndroidApiRequestCore(
         rec.shrinkageBundles = Math.max(0, Math.round(Number(body.shrinkageBundles) || 0));
       }
       if (body.notes !== undefined) rec.notes = String(body.notes);
-      addLocalAudit(state, actor.userDisplay, "تعديل دفعة مخزون (محلي)", `${rec.harvest} (${rec.grade}) — ${rec.harvestedBundles} علاقية`);
+      addLocalAudit(state, actor.userDisplay, "تعديل دفعة مخزون (محلي)", `${rec.harvest} (${rec.grade}) — ${rec.harvestedBundles} وحدة`);
       saveOfflineAndroidState(state, s);
       appendOfflineSyncQueue(pathname, method, body, s);
       return jsonResponse({ success: true, batch: rec, inventoryBatches: state.inventoryBatches, items, state, offline: true }, 200);
@@ -3232,7 +3232,7 @@ async function handleOfflineAndroidApiRequestCore(
       if (idx >= 0) {
         const existing = state.inventoryBatches[idx];
         if (state.lockedPeriods[`${existing.projectId}::${existing.harvest}`]) {
-          return jsonResponse({ error: "🔒 هذه القطفة مغلقة محاسبياً!" }, 423);
+          return jsonResponse({ error: "🔒 هذه الفترة مغلقة محاسبياً!" }, 423);
         }
         state.inventoryBatches.splice(idx, 1);
         addLocalAudit(state, actor.userDisplay, "حذف دفعة مخزون (محلي)", `${existing.harvest} (${existing.grade})`);
@@ -3284,7 +3284,7 @@ async function handleOfflineAndroidApiRequestCore(
       { code: "1120", nameAr: "الذمم المدينة (العملاء)", nameEn: "Accounts Receivable", type: "ASSET", debit: totalReceivables, credit: 0 },
       { code: "4100", nameAr: "إيرادات المبيعات", nameEn: "Sales Revenue", type: "REVENUE", debit: 0, credit: totalRevenue },
       { code: "5100", nameAr: "المصروفات التشغيلية", nameEn: "Operating Expenses", type: "EXPENSE", debit: totalExpenses, credit: 0 },
-      { code: "5200", nameAr: "أجور العمال والحصاد", nameEn: "Labor & Harvest Wages", type: "EXPENSE", debit: totalWages, credit: 0 },
+      { code: "5200", nameAr: "أجور العمالة والتشغيل", nameEn: "Operational & Handling Wages", type: "EXPENSE", debit: totalWages, credit: 0 },
     ].filter((r) => r.debit > 0 || r.credit > 0);
     const totals = rows.reduce(
       (acc, r) => ({
@@ -3334,9 +3334,9 @@ async function handleOfflineAndroidApiRequestCore(
         code: "VISION_OFFLINE_OR_UNCONFIGURED",
         offline: true,
         errorAr:
-          "استخراج الصور بالذكاء الاصطناعي (Vision OCR) يتطلب اتصالاً بالإنترنت مع خادم qat.world. يمكنك إدخال السند أو كشف القطفة عبر الدردشة الأوفلاين مباشرة.",
+          "استخراج الصور بالذكاء الاصطناعي (Vision OCR) يتطلب اتصالاً بالإنترنت مع خادم trading-ye.online. يمكنك إدخال السند أو حركة المخزون عبر الدردشة الأوفلاين مباشرة.",
         errorEn:
-          "Multimodal Vision OCR requires an online connection to qat.world. You can still type the expense or harvest batch directly in offline chat.",
+          "Multimodal Vision OCR requires an online connection to trading-ye.online. You can still type the expense or stock movement directly in offline chat.",
       },
       503
     );
