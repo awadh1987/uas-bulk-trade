@@ -411,15 +411,31 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
             </div>
           )}
         </div>
-        <button
-          type="button"
-          disabled={loading}
-          onClick={() => void loadCore2(true)}
-          className="px-3.5 py-2 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1.5"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-          <span>تحديث</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="core2-open-catalog-pricing-btn"
+            onClick={() => {
+              if (typeof window !== "undefined") {
+                window.sessionStorage.setItem("uas_commercial_subtab", "warehouse");
+                window.dispatchEvent(new CustomEvent("uas:commercial-subtab", { detail: "warehouse" }));
+              }
+            }}
+            className="px-3 py-2 rounded-xl border border-emerald-400 text-emerald-700 dark:text-emerald-300 font-bold inline-flex items-center gap-1.5 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
+          >
+            <Boxes className="w-3.5 h-3.5" />
+            <span>الكتالوج والتسعير الموحد</span>
+          </button>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void loadCore2(true)}
+            className="px-3.5 py-2 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1.5"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+            <span>تحديث</span>
+          </button>
+        </div>
       </div>
 
       <div className="flex flex-wrap gap-1.5">

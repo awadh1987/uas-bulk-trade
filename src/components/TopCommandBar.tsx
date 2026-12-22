@@ -144,8 +144,28 @@ export function TopCommandBar({
   const readOnly = isReadOnly(currentUser);
   const [profileOpen, setProfileOpen] = useState(false);
   const [utilitiesOpen, setUtilitiesOpen] = useState(false);
+  const [activeWarehouses, setActiveWarehouses] = useState<Array<{ id: string; code: string; nameAr: string }>>([]);
+  const [selectedBranchWh, setSelectedBranchWh] = useState("ALL");
+  const isCommercialMode = activeTradingSector !== "HARVEST";
   const dropdownRef = useRef<HTMLDivElement | null>(null);
   const utilitiesRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isCommercialMode) return;
+    let active = true;
+    fetch("/api/inventory/warehouses", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { warehouses?: Array<{ id: string; code: string; nameAr: string; isActive?: boolean }> } | null) => {
+        if (!active || !d?.warehouses) return;
+        setActiveWarehouses(
+          d.warehouses.filter((w) => w.isActive !== false).map((w) => ({ id: w.id, code: w.code, nameAr: w.nameAr }))
+        );
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isCommercialMode]);
 
   const localizedModuleBadge = useMemo(() => {
     const map: Record<string, { ar: string; en: string }> = {
@@ -278,8 +298,35 @@ export function TopCommandBar({
 
       {/* Trailing: Primary Controls + Workspace Utilities Popover + User Session Menu */}
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-        {/* Global Project Filter Pill (Desktop >= xl) */}
-        {!mobileSimulatorActive && (
+        {/* Global Branch/Warehouse Filter (COMMERCIAL when multi-warehouse) or Legacy Project Filter (HARVEST) */}
+        {!mobileSimulatorActive && isCommercialMode && activeWarehouses.length > 1 && (
+          <div className="hidden xl:flex items-center shrink-0">
+            <select
+              id={`${formUid}-wh-scope`}
+              name="select_branch_warehouse_scope"
+              data-testid="topbar-warehouse-scope"
+              aria-label={isAr ? "نطاق الفرع / المستودع" : "Branch / Warehouse Scope"}
+              value={selectedBranchWh}
+              onChange={(e) => {
+                const next = e.target.value;
+                setSelectedBranchWh(next);
+                if (typeof window !== "undefined") {
+                  window.sessionStorage.setItem("uas_active_warehouse_scope", next);
+                  window.dispatchEvent(new CustomEvent("uas:warehouse-scope", { detail: next }));
+                }
+              }}
+              className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 px-2.5 py-1.5 text-[11px] font-bold focus:outline-none max-w-[155px] 2xl:max-w-[185px] truncate"
+            >
+              <option value="ALL">{isAr ? "كافة المستودعات والفروع" : "All Branches & Warehouses"}</option>
+              {activeWarehouses.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.nameAr} ({w.code})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        {!mobileSimulatorActive && !isCommercialMode && (
           <div className="hidden xl:flex items-center shrink-0">
             <select id={`${formUid}-f1`} name="select_field_1"
               aria-label={dict.activeProjectLbl}
@@ -672,46 +719,74 @@ export function TopCommandBar({
                 </div>
               </button>
 
-              {/* Project Filter inside dropdown for narrow viewports (< xl) */}
-              <div className="xl:hidden px-2 py-1.5 space-y-1.5 border-y border-slate-100 dark:border-slate-800">
-                <select id={`${formUid}-f4`} name="select_field_4" aria-label="اختيار قيمة"
-                  value={selectedProjectId}
-                  onChange={(e) => onProjectChange(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent px-2 py-1 text-[11px] font-bold"
-                >
-                  <option value="ALL">{dict.allProjects}</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-                <select id={`${formUid}-f5`} name="select_field_5"
-                  aria-label={isAr ? "القطاع الفرعي" : "Sub-Project"}
-                  value={selectedSubProjectId}
-                  onChange={(e) => onSubProjectChange?.(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent px-2 py-1 text-[11px] font-bold"
-                >
-                  <option value="ALL">{isAr ? "كل القطاعات الفرعية" : "All Sub-Projects"}</option>
-                  {availableSubProjects.map((sp) => (
-                    <option key={sp.id} value={sp.id}>
-                      {sp.code ? `${sp.code} - ${sp.nameAr}` : sp.nameAr}
-                    </option>
-                  ))}
-                </select>
-                <select id={`${formUid}-f6`} name="select_field_6" aria-label="اختيار قيمة"
-                  value={selectedHarvest}
-                  onChange={(e) => onHarvestChange(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent px-2 py-1 text-[11px] font-bold"
-                >
-                  <option value="ALL">{dict.allHarvests}</option>
-                  {availableHarvests.map((h) => (
-                    <option key={h} value={h}>
-                      {h}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {/* Branch/Warehouse Scope (COMMERCIAL multi-branch) or Legacy Project Filters (HARVEST) for narrow viewports (< xl) */}
+              {isCommercialMode && activeWarehouses.length > 1 && (
+                <div className="xl:hidden px-2 py-1.5 space-y-1.5 border-y border-slate-100 dark:border-slate-800">
+                  <select
+                    id={`${formUid}-wh-scope-mobile`}
+                    name="select_branch_warehouse_scope_mobile"
+                    aria-label={isAr ? "نطاق الفرع / المستودع" : "Branch / Warehouse Scope"}
+                    value={selectedBranchWh}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setSelectedBranchWh(next);
+                      if (typeof window !== "undefined") {
+                        window.sessionStorage.setItem("uas_active_warehouse_scope", next);
+                        window.dispatchEvent(new CustomEvent("uas:warehouse-scope", { detail: next }));
+                      }
+                    }}
+                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent px-2 py-1 text-[11px] font-bold"
+                  >
+                    <option value="ALL">{isAr ? "كافة المستودعات والفروع" : "All Branches & Warehouses"}</option>
+                    {activeWarehouses.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.nameAr} ({w.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {!isCommercialMode && (
+                <div className="xl:hidden px-2 py-1.5 space-y-1.5 border-y border-slate-100 dark:border-slate-800">
+                  <select id={`${formUid}-f4`} name="select_field_4" aria-label="اختيار قيمة"
+                    value={selectedProjectId}
+                    onChange={(e) => onProjectChange(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent px-2 py-1 text-[11px] font-bold"
+                  >
+                    <option value="ALL">{dict.allProjects}</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select id={`${formUid}-f5`} name="select_field_5"
+                    aria-label={isAr ? "القطاع الفرعي" : "Sub-Project"}
+                    value={selectedSubProjectId}
+                    onChange={(e) => onSubProjectChange?.(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent px-2 py-1 text-[11px] font-bold"
+                  >
+                    <option value="ALL">{isAr ? "كل القطاعات الفرعية" : "All Sub-Projects"}</option>
+                    {availableSubProjects.map((sp) => (
+                      <option key={sp.id} value={sp.id}>
+                        {sp.code ? `${sp.code} - ${sp.nameAr}` : sp.nameAr}
+                      </option>
+                    ))}
+                  </select>
+                  <select id={`${formUid}-f6`} name="select_field_6" aria-label="اختيار قيمة"
+                    value={selectedHarvest}
+                    onChange={(e) => onHarvestChange(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent px-2 py-1 text-[11px] font-bold"
+                  >
+                    <option value="ALL">{dict.allHarvests}</option>
+                    {availableHarvests.map((h) => (
+                      <option key={h} value={h}>
+                        {h}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <button
                 type="button"

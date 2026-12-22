@@ -171,6 +171,7 @@ export function SalesTab({
 }: SalesTabProps) {
   const formUid = useId();
   const terms = getSectorTerms(sector, "ar");
+  const isHarvestMode = sector === "HARVEST";
   const presetGrades = COMMERCIAL_PRESET_GRADES;
   const selectableGrades = presetGrades.filter((g) => g !== "أخرى (تحديد مخصص)");
   const [projectId, setProjectId] = useState(projects[0]?.id || "");
@@ -1059,44 +1060,46 @@ export function SalesTab({
                 </div>
               </div>
 
-              {/* Project & Sub-Project */}
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label htmlFor={`${formUid}-f3`} className="block font-semibold mb-1">المشروع / الفرع</label>
-                  <select id={`${formUid}-f3`} name="select_field_3"
-                    value={activeProj?.id || ""}
-                    onChange={(e) => handleProjChange(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 bg-transparent px-2.5 py-2 font-bold"
-                  >
-                    <option value="">-- بدون مشروع (بيع تجاري مباشر) --</option>
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label htmlFor={`${formUid}-f4`} className="block font-semibold">
-                      <bdi dir="auto">القطاع الفرعي (Sub-Project)</bdi>
-                    </label>
-                    <span className="text-[10px] text-slate-400">مركز تكلفة</span>
+              {/* Project & Sub-Project (Legacy HARVEST mode only — hidden in COMMERCIAL mode; Warehouse & CostCenter remain active) */}
+              {isHarvestMode && (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label htmlFor={`${formUid}-f3`} className="block font-semibold mb-1">المشروع / الفرع</label>
+                    <select id={`${formUid}-f3`} name="select_field_3"
+                      value={activeProj?.id || ""}
+                      onChange={(e) => handleProjChange(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-transparent px-2.5 py-2 font-bold"
+                    >
+                      <option value="">-- بدون مشروع (بيع تجاري مباشر) --</option>
+                      {projects.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
                   </div>
-                  <select id={`${formUid}-f4`} name="select_field_4"
-                    value={subProjectId}
-                    onChange={(e) => setSubProjectId(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 bg-transparent px-2.5 py-2"
-                  >
-                    <option value="">-- بدون قطاع (المشروع العام) --</option>
-                    {(activeProj?.subProjects || []).map((sp) => (
-                      <option key={sp.id} value={sp.id}>
-                        {sp.code ? `${sp.code} • ${sp.nameAr}` : sp.nameAr}
-                      </option>
-                    ))}
-                  </select>
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label htmlFor={`${formUid}-f4`} className="block font-semibold">
+                        <bdi dir="auto">القطاع الفرعي (Sub-Project)</bdi>
+                      </label>
+                      <span className="text-[10px] text-slate-400">مركز تكلفة</span>
+                    </div>
+                    <select id={`${formUid}-f4`} name="select_field_4"
+                      value={subProjectId}
+                      onChange={(e) => setSubProjectId(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-transparent px-2.5 py-2"
+                    >
+                      <option value="">-- بدون قطاع (المشروع العام) --</option>
+                      {(activeProj?.subProjects || []).map((sp) => (
+                        <option key={sp.id} value={sp.id}>
+                          {sp.code ? `${sp.code} • ${sp.nameAr}` : sp.nameAr}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* Unified Catalogue Item Picker */}
               <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/40 dark:bg-emerald-950/20 p-2.5 space-y-2">
@@ -1767,39 +1770,42 @@ export function SalesTab({
             </div>
 
             {/* Dynamic Multi-Filter Bar */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs no-print border-t border-b border-slate-200 dark:border-slate-800 py-3 items-center">
-              {/* Project Filter */}
-              <select id={`${formUid}-f22`} name="select_field_22" aria-label="اختيار قيمة"
-                value={filterProject}
-                onChange={(e) => {
-                  setFilterProject(e.target.value);
-                  setFilterSubProject("ALL");
-                }}
-                className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-bold"
-              >
-                <option value="ALL">كافة المشاريع</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
+            <div className={`grid grid-cols-1 sm:grid-cols-2 ${isHarvestMode ? "lg:grid-cols-5" : "lg:grid-cols-3"} gap-2.5 text-xs no-print border-t border-b border-slate-200 dark:border-slate-800 py-3 items-center`}>
+              {/* Project & Sub-Project Filters (Legacy HARVEST mode only) */}
+              {isHarvestMode && (
+                <>
+                  <select id={`${formUid}-f22`} name="select_field_22" aria-label="اختيار قيمة"
+                    value={filterProject}
+                    onChange={(e) => {
+                      setFilterProject(e.target.value);
+                      setFilterSubProject("ALL");
+                    }}
+                    className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-bold"
+                  >
+                    <option value="ALL">كافة المشاريع</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
 
-              {/* Sub-Project Filter */}
-              <select id={`${formUid}-f23`} name="select_field_23" aria-label="اختيار قيمة"
-                value={filterSubProject}
-                onChange={(e) => setFilterSubProject(e.target.value)}
-                className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-semibold"
-              >
-                <option value="ALL">كافة القطاعات الفرعية</option>
-                {projects
-                  .flatMap((p) => (filterProject === "ALL" || p.id === filterProject ? p.subProjects || [] : []))
-                  .map((sp) => (
-                    <option key={sp.id} value={sp.id}>
-                      {sp.code ? `${sp.code} • ${sp.nameAr}` : sp.nameAr}
-                    </option>
-                  ))}
-              </select>
+                  <select id={`${formUid}-f23`} name="select_field_23" aria-label="اختيار قيمة"
+                    value={filterSubProject}
+                    onChange={(e) => setFilterSubProject(e.target.value)}
+                    className="w-full min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-semibold"
+                  >
+                    <option value="ALL">كافة القطاعات الفرعية</option>
+                    {projects
+                      .flatMap((p) => (filterProject === "ALL" || p.id === filterProject ? p.subProjects || [] : []))
+                      .map((sp) => (
+                        <option key={sp.id} value={sp.id}>
+                          {sp.code ? `${sp.code} • ${sp.nameAr}` : sp.nameAr}
+                        </option>
+                      ))}
+                  </select>
+                </>
+              )}
 
               {/* Sales Officer Filter */}
               <select id={`${formUid}-f24`} name="select_field_24" aria-label="اختيار قيمة"

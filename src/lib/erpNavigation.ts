@@ -241,9 +241,9 @@ export interface SidebarSectionDef {
 }
 
 export function getSidebarSectionsForSector(
-  _sector: TradingSectorMode = "COMMERCIAL"
+  sector: TradingSectorMode = "COMMERCIAL"
 ): SidebarSectionDef[] {
-  void _sector;
+  const isHarvest = sector === "HARVEST";
   return [
     {
       id: "overview_sectors",
@@ -353,12 +353,16 @@ export function getSidebarSectionsForSector(
           labelEn: "Inbound, Outbound & Dispatch (Core 2)",
           requiredModule: "commercial",
         },
-        {
-          id: "projects",
-          labelAr: "المشاريع والفروع والدورات",
-          labelEn: "Projects, Branches & Cycles",
-          requiredModule: "projects",
-        },
+        ...(isHarvest
+          ? [
+              {
+                id: "projects" as const,
+                labelAr: "المشاريع والفروع والدورات",
+                labelEn: "Projects, Branches & Cycles",
+                requiredModule: "projects" as const,
+              },
+            ]
+          : []),
         {
           id: "expenses",
           labelAr: "المصروفات التشغيلية",

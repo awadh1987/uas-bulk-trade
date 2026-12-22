@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useId, useCallback, useEffect, useMemo, useState } from "react";
+import { useId, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Archive,
   Boxes,
@@ -124,24 +124,6 @@ export function CommercialSectorWorkspace({
   const [stockBucketCount, setStockBucketCount] = useState(0);
   const [dispatchCount, setDispatchCount] = useState(0);
 
-  // Quick Catalog Item Form
-  const [catTitle, setCatTitle] = useState("");
-  const [catGroup, setCatGroup] = useState<"FOOD" | "NON_FOOD" | "FUEL" | "GENERAL_COMMERCIAL">("FOOD");
-  const [catBulkLabel, setCatBulkLabel] = useState("كرتون جملة");
-  const [catBulkPrice, setCatBulkPrice] = useState("");
-  const [catPartialLabel, setCatPartialLabel] = useState("حبة / تجزئة");
-  const [catPartialPrice, setCatPartialPrice] = useState("");
-  const [catQty, setCatQty] = useState("50");
-  const [catPickup, setCatPickup] = useState("المستودع الرئيسي");
-  const [catProducer, setCatProducer] = useState("");
-  const [catOrigin, setCatOrigin] = useState("");
-  const [catProdDate, setCatProdDate] = useState("");
-  const [catExpDate, setCatExpDate] = useState("");
-  const [catTaxRate, setCatTaxRate] = useState("");
-  const [catPurchasePrice, setCatPurchasePrice] = useState("");
-  const [catDispatchCost, setCatDispatchCost] = useState("");
-  const [catImageUrl, setCatImageUrl] = useState("");
-
   const [bulkBusy, setBulkBusy] = useState(false);
 
   const reqBulk = useBulkSelection(useMemo(() => requests.map((r) => r.id), [requests]));
@@ -178,57 +160,6 @@ export function CommercialSectorWorkspace({
       active = false;
     };
   }, [loadCommercial]);
-
-  async function handleAddCommercialItem(e: React.FormEvent) {
-    e.preventDefault();
-    const res = await fetch("/api/commercial/ops", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "UPSERT_ITEM",
-        titleAr: catTitle,
-        categoryGroup: catGroup,
-        categoryLabel: CATEGORY_LABELS_AR[catGroup] || "تجارة عامة",
-        gradeLabel: "جملة وتجزئة",
-        saleMode: "BOTH",
-        unitCode: "OTHER",
-        unitLabel: catBulkLabel,
-        customUnitLabel: catBulkLabel,
-        unitPrice: Number(catBulkPrice || 0),
-        bulkUnitLabel: catBulkLabel,
-        partialUnitLabel: catPartialLabel,
-        partialUnitPrice: Number(catPartialPrice || 0),
-        publishedQty: Number(catQty || 0),
-        remainingQty: Number(catQty || 0),
-        pickupLocation: catPickup,
-        producerCompany: catProducer.trim() || null,
-        countryOfOrigin: catOrigin.trim() || null,
-        productionDate: catProdDate.trim() || null,
-        expiryDate: catExpDate.trim() || null,
-        taxRate: catTaxRate !== "" ? Number(catTaxRate) : 0,
-        purchasePrice: catPurchasePrice !== "" ? Number(catPurchasePrice) : 0,
-        dispatchCost: catDispatchCost !== "" ? Number(catDispatchCost) : 0,
-        imageUrl: catImageUrl.trim() || undefined,
-        isPublished: true,
-      }),
-    });
-    const data = (await res.json()) as { message?: string; error?: string };
-    onToast(res.ok ? data.message || "✅ تم نشر الصنف التجاري" : data.error || "تعذر الحفظ");
-    if (res.ok) {
-      setCatTitle("");
-      setCatBulkPrice("");
-      setCatPartialPrice("");
-      setCatProducer("");
-      setCatOrigin("");
-      setCatProdDate("");
-      setCatExpDate("");
-      setCatTaxRate("");
-      setCatPurchasePrice("");
-      setCatDispatchCost("");
-      setCatImageUrl("");
-      await loadCommercial(false);
-    }
-  }
 
   async function handleHandoffRequest(requestId: string, action: "CONFIRM" | "HANDOVER") {
     const res = await fetch("/api/portal-admin/requests", {
@@ -362,8 +293,9 @@ export function CommercialSectorWorkspace({
           <div className="text-lg font-black mt-1 text-emerald-600 tabular-nums">{requests.length}</div>
         </div>
         <div className="card-surface rounded-2xl p-3.5 border border-slate-200 dark:border-slate-800">
-          <div className="text-slate-500 font-bold">مواقع/أرصدة المستودعات</div>
+          <div className="text-slate-500 font-bold">أرصدة المخزون بالمستودعات</div>
           <div className="text-lg font-black mt-1 text-indigo-600 tabular-nums">{stockBucketCount}</div>
+          <div className="text-[10px] text-slate-400 mt-0.5">سجلات أرصدة (Stock Balances — ليست أصنافاً مكررة)</div>
         </div>
         <div className="card-surface rounded-2xl p-3.5 border border-slate-200 dark:border-slate-800">
           <div className="text-slate-500 font-bold">رحلات التجهيز والتوصيل</div>
@@ -520,174 +452,33 @@ export function CommercialSectorWorkspace({
         </div>
       )}
 
-      {/* 2. Commercial Catalog Setup (Bulk & Partial, Multi-Sector Categories) */}
+      {/* 2. Published Portal Catalog View (Single Source of Truth -> CommercialCatalogControlPanel / ItemUnitConversion) */}
       {subTab === "catalog" && (
         <div className="space-y-4">
-          {!readOnly && (
-            <form
-              onSubmit={handleAddCommercialItem}
-              className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
-            >
-              <div className="sm:col-span-3">
-                <label htmlFor={`${formUid}-f1`} className="block font-bold mb-1">اسم الصنف التجاري *</label>
-                <input id={`${formUid}-f1`} name="input_field_1"
-                  required
-                  value={catTitle}
-                  onChange={(e) => setCatTitle(e.target.value)}
-                  placeholder="مثال: أرز بسمتي / ديزل / زيوت..."
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
-                />
+          <div
+            data-testid="catalog-single-source-banner"
+            className="card-surface rounded-2xl p-4 border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/40 dark:bg-emerald-950/20 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="space-y-0.5">
+              <div className="font-black text-xs text-emerald-900 dark:text-emerald-200">
+                مصدر الحقيقة الوحيد للكتالوج والتسعير (جملة / تجزئة عبر ItemUnitConversion)
               </div>
-              <div className="sm:col-span-2">
-                <label htmlFor={`${formUid}-f2`} className="block font-bold mb-1">الفئة التجارية</label>
-                <select id={`${formUid}-f2`} name="select_field_2"
-                  value={catGroup}
-                  onChange={(e) =>
-                    setCatGroup(e.target.value as "FOOD" | "NON_FOOD" | "FUEL" | "GENERAL_COMMERCIAL")
-                  }
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 font-bold"
-                >
-                  <option value="FOOD">مواد غذائية</option>
-                  <option value="NON_FOOD">بضائع استهلاكية</option>
-                  <option value="FUEL">محروقات ووقود</option>
-                  <option value="GENERAL_COMMERCIAL">تجارة عامة</option>
-                </select>
-              </div>
-              <div className="sm:col-span-2">
-                <label htmlFor={`${formUid}-f3`} className="block font-bold mb-1">وحدة وسعر الجملة (Bulk)</label>
-                <div className="flex gap-1">
-                  <input id={`${formUid}-f3`} name="input_field_3"
-                    value={catBulkLabel}
-                    onChange={(e) => setCatBulkLabel(e.target.value)}
-                    className="w-1/2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5"
-                  />
-                  <input id={`${formUid}-f14`} name="number_field_14" aria-label="السعر"
-                    type="number"
-                    min="0"
-                    required
-                    value={catBulkPrice}
-                    onChange={(e) => setCatBulkPrice(e.target.value)}
-                    placeholder="السعر"
-                    className="w-1/2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
-                  />
-                </div>
-              </div>
-              <div className="sm:col-span-2">
-                <label htmlFor={`${formUid}-f4`} className="block font-bold mb-1">تجزئة / جزئي (Partial)</label>
-                <div className="flex gap-1">
-                  <input id={`${formUid}-f4`} name="input_field_4"
-                    value={catPartialLabel}
-                    onChange={(e) => setCatPartialLabel(e.target.value)}
-                    className="w-1/2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5"
-                  />
-                  <input id={`${formUid}-f15`} name="number_field_15" aria-label="السعر"
-                    type="number"
-                    min="0"
-                    value={catPartialPrice}
-                    onChange={(e) => setCatPartialPrice(e.target.value)}
-                    placeholder="السعر"
-                    className="w-1/2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
-                  />
-                </div>
-              </div>
-              <div className="sm:col-span-1">
-                <label htmlFor={`${formUid}-f5`} className="block font-bold mb-1">الرصيد</label>
-                <input id={`${formUid}-f5`} name="number_field_5"
-                  type="number"
-                  min="0"
-                  value={catQty}
-                  onChange={(e) => setCatQty(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
-                />
-              </div>
-              <div className="sm:col-span-2 flex gap-1.5">
-                <input id={`${formUid}-f16`} name="input_field_16" aria-label="استلام من:"
-                  value={catPickup}
-                  onChange={(e) => setCatPickup(e.target.value)}
-                  placeholder="استلام من:"
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5"
-                />
-                <button
-                  type="submit"
-                  className="px-3 py-1.5 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1 shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>نشر</span>
-                </button>
-              </div>
-              <div className="sm:col-span-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 items-center">
-                <input id={`${formUid}-f17`} name="input_field_17" aria-label="الشركة المنتجة"
-                  value={catProducer}
-                  onChange={(e) => setCatProducer(e.target.value)}
-                  placeholder="الشركة المنتجة"
-                  className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5"
-                />
-                <input id={`${formUid}-f18`} name="input_field_18" aria-label="بلد المنشأ"
-                  value={catOrigin}
-                  onChange={(e) => setCatOrigin(e.target.value)}
-                  placeholder="بلد المنشأ"
-                  className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5"
-                />
-                <input id={`${formUid}-f19`} name="date_field_19" aria-label="تاريخ الإنتاج"
-                  type="date"
-                  title="تاريخ الإنتاج"
-                  value={catProdDate}
-                  onChange={(e) => setCatProdDate(e.target.value)}
-                  className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
-                />
-                <input id={`${formUid}-f20`} name="date_field_20" aria-label="تاريخ الانتهاء"
-                  type="date"
-                  title="تاريخ الانتهاء"
-                  value={catExpDate}
-                  onChange={(e) => setCatExpDate(e.target.value)}
-                  className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
-                />
-                <input id={`${formUid}-f21`} name="number_field_21" aria-label="سعر الشراء"
-                  type="number"
-                  step="any"
-                  min="0"
-                  value={catPurchasePrice}
-                  onChange={(e) => setCatPurchasePrice(e.target.value)}
-                  placeholder="سعر الشراء"
-                  className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
-                />
-                <input id={`${formUid}-f22`} name="number_field_22" aria-label="تكلفة التوصيل"
-                  type="number"
-                  step="any"
-                  min="0"
-                  value={catDispatchCost}
-                  onChange={(e) => setCatDispatchCost(e.target.value)}
-                  placeholder="تكلفة التوصيل"
-                  className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
-                />
-                <input id={`${formUid}-f23`} name="number_field_23" aria-label="الضريبة %"
-                  type="number"
-                  step="any"
-                  min="0"
-                  max="100"
-                  value={catTaxRate}
-                  onChange={(e) => setCatTaxRate(e.target.value)}
-                  placeholder="الضريبة %"
-                  className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1.5 font-mono"
-                />
-                <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-4 xl:col-span-7 pt-1">
-                  <ItemMediaControl
-                    size="sm"
-                    scopeKey="commercial_cat"
-                    imageUrl={catImageUrl || null}
-                    itemName={catTitle || "صنف تجاري جديد"}
-                    unitLabel={catBulkLabel}
-                    canUpload={!readOnly}
-                    onImageUpdated={(url) => setCatImageUrl(url)}
-                    onToast={onToast}
-                  />
-                  <span className="text-[11px] font-bold text-slate-500">
-                    صورة الصنف (انقر أو اسحب وأفلت صورة للرفع والمعاينة)
-                  </span>
-                </div>
-              </div>
-            </form>
-          )}
+              <p className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80">
+                تم توحيد إضافة الأصناف وتعديل أسعار الجملة والتجزئة ومعاملات الوحدات والاستيراد الجماعي داخل لوحة إدارة الأصناف والمستودعات؛ تعكس البطاقات أدناه ما هو منشور حالياً لبوابة العملاء.
+              </p>
+            </div>
+            {!readOnly && (
+              <button
+                type="button"
+                data-testid="catalog-open-canonical-editor-btn"
+                onClick={() => setSubTab("warehouse")}
+                className="px-3.5 py-2 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1.5 shadow-sm shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>إضافة / تعديل الأصناف والتسعير الموحد</span>
+              </button>
+            )}
+          </div>
 
           <BulkSelectMasterBar
             visibleCount={commercialCatalog.length}
@@ -774,7 +565,7 @@ export function CommercialSectorWorkspace({
                     </div>
                   </div>
                 </div>
-                <div className="text-left">
+                <div className="text-left space-y-1">
                   <div className="font-black text-emerald-700 dark:text-emerald-300">
                     {formatMoney(item.unitPrice, item.currency)} / {item.displayUnitLabel}
                   </div>
@@ -782,6 +573,15 @@ export function CommercialSectorWorkspace({
                     <div className="text-[10px] text-indigo-600 dark:text-indigo-300 font-bold">
                       تجزئة: {formatMoney(Number(item.partialUnitPrice), item.currency)} / {item.partialUnitLabel || "قطعة"}
                     </div>
+                  )}
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      onClick={() => setSubTab("warehouse")}
+                      className="text-[10px] font-bold text-slate-500 hover:text-emerald-600 underline"
+                    >
+                      تعديل التسعير والوحدات ←
+                    </button>
                   )}
                 </div>
               </div>
