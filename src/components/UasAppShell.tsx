@@ -2143,6 +2143,7 @@ export function UasAppShell() {
                           showToast("تم تصدير ملف Excel بنجاح");
                         }}
                         onSwitchTab={navigateToTab}
+                        onOpenNotifications={() => setNotificationsDrawerOpen(true)}
                         onRefreshState={refreshFromServer}
                         onToast={showToast}
                       />
