@@ -15,6 +15,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  ScanBarcode,
   Send,
   SlidersHorizontal,
   Sparkles,
@@ -29,6 +30,7 @@ import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
 import { CatalogBulkDeleteModal } from "@/components/CatalogBulkDeleteModal";
 import { ItemMediaControl } from "@/components/ItemMediaControl";
 import { ItemMediaManager, SkuMediaBatchMatcher } from "@/components/ItemMediaManager";
+import { BarcodeControlPanel } from "@/components/barcode/BarcodeControlPanel";
 import type { ItemMediaEntry } from "@/lib/itemMediaTypes";
 import {
   BulkRowCheckbox,
@@ -209,7 +211,7 @@ interface ImportPreview {
   warningCount?: number;
   batchId?: string;
   batchNumber?: string;
-  barcodePolicy?: "STRICT_UNIQUE" | "WARN_ON_VARIANT_BARCODE" | "ALLOW_PACK_VARIANT_BARCODE";
+  barcodePolicy?: "STRICT_UNIQUE" | "WARN_ON_VARIANT_BARCODE" | "ALLOW_PACK_VARIANT_BARCODE" | "AUTO_RECODE_DUPLICATES";
   chunkMode?: "UNLIMITED_AUTO" | "FIXED";
   diffSummary?: ImportDiffSummaryView | null;
   largeFileWarning?: boolean;
@@ -247,7 +249,7 @@ interface ChunkedImportSessionState {
   chunkSize: number;
   chunkMode?: "UNLIMITED_AUTO" | "FIXED";
   duplicatePolicy: "UPDATE" | "REJECT";
-  barcodePolicy?: "STRICT_UNIQUE" | "WARN_ON_VARIANT_BARCODE" | "ALLOW_PACK_VARIANT_BARCODE";
+  barcodePolicy?: "STRICT_UNIQUE" | "WARN_ON_VARIANT_BARCODE" | "ALLOW_PACK_VARIANT_BARCODE" | "AUTO_RECODE_DUPLICATES";
   commitValidOnly: boolean;
   totalRows: number;
   totalChunks: number;
@@ -435,6 +437,7 @@ export function CommercialCatalogControlPanel({
 
   // Excel / CSV Import Wizard (chunked atomic + dry-run diff + pause/resume)
   const [showImportWizard, setShowImportWizard] = useState(false);
+  const [showBarcodeHub, setShowBarcodeHub] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
   const [importing, setImporting] = useState(false);
@@ -442,7 +445,7 @@ export function CommercialCatalogControlPanel({
   const [customChunkSize, setCustomChunkSize] = useState<number>(500);
   const [importDuplicatePolicy, setImportDuplicatePolicy] = useState<"UPDATE" | "REJECT">("UPDATE");
   const [importBarcodePolicy, setImportBarcodePolicy] = useState<
-    "STRICT_UNIQUE" | "WARN_ON_VARIANT_BARCODE" | "ALLOW_PACK_VARIANT_BARCODE"
+    "STRICT_UNIQUE" | "WARN_ON_VARIANT_BARCODE" | "ALLOW_PACK_VARIANT_BARCODE" | "AUTO_RECODE_DUPLICATES"
   >("STRICT_UNIQUE");
   const [importCommitValidOnly, setImportCommitValidOnly] = useState<boolean>(false);
   const [chunkSession, setChunkSession] = useState<ChunkedImportSessionState | null>(null);
@@ -1227,6 +1230,18 @@ export function CommercialCatalogControlPanel({
             </button>
             <button
               type="button"
+              onClick={() => setShowBarcodeHub((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold ${
+                showBarcodeHub
+                  ? "border-emerald-500 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                  : "border-emerald-300 text-emerald-700 dark:text-emerald-300"
+              }`}
+            >
+              <ScanBarcode className="w-3.5 h-3.5" />
+              <span>مركز الباركود والملصقات</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setShowImportWizard((v) => !v)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-indigo-300 text-indigo-700 dark:text-indigo-300 text-xs font-bold"
             >
@@ -1286,6 +1301,16 @@ export function CommercialCatalogControlPanel({
           </div>
         </div>
       </div>
+
+      {/* Universal Barcode & Label Printing Hub */}
+      {showBarcodeHub && (
+        <BarcodeControlPanel
+          onToast={onToast}
+          onRefreshParent={async () => {
+            await Promise.all([loadControl(false), onRefreshParent?.()]);
+          }}
+        />
+      )}
 
       {/* Optional Excel / CSV Import Wizard */}
       {showImportWizard && (
@@ -1408,6 +1433,7 @@ export function CommercialCatalogControlPanel({
                       | "STRICT_UNIQUE"
                       | "WARN_ON_VARIANT_BARCODE"
                       | "ALLOW_PACK_VARIANT_BARCODE"
+                      | "AUTO_RECODE_DUPLICATES"
                   )
                 }
                 className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px]"
@@ -1415,6 +1441,7 @@ export function CommercialCatalogControlPanel({
                 <option value="STRICT_UNIQUE">صارم (باركود فريد لكل صنف)</option>
                 <option value="WARN_ON_VARIANT_BARCODE">تحذير للأصناف الفرعية (-v2)</option>
                 <option value="ALLOW_PACK_VARIANT_BARCODE">سماح بمشاركة الباركود للعبوات/الفئات</option>
+                <option value="AUTO_RECODE_DUPLICATES">إعادة ترميز تلقائية للباركود المكرر (مع حفظ البديل)</option>
               </select>
             </label>
             <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer">

@@ -9,8 +9,10 @@ import {
   Printer,
   RefreshCw,
   RotateCcw,
+  ScanBarcode,
   Truck,
 } from "lucide-react";
+import { BarcodeScannerControl } from "@/components/barcode/BarcodeScannerControl";
 import { fmtNum } from "@/lib/formulas";
 import { formatIsoToDmy, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { printUasDocument } from "@/lib/print/uasDocumentPrinter";
@@ -179,6 +181,7 @@ const PO_STATUS_AR: Record<string, string> = {
 
 export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPanelProps) {
   const formUid = useId();
+  const [showScanner, setShowScanner] = useState(false);
   const [tab, setTab] = useState<Core2SubTab>(() => {
     if (typeof window !== "undefined") {
       const stored = window.sessionStorage.getItem("uas_core2_subtab");
@@ -414,6 +417,18 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => setShowScanner((v) => !v)}
+            className={`px-3 py-2 rounded-xl border font-bold inline-flex items-center gap-1.5 ${
+              showScanner
+                ? "border-indigo-500 bg-indigo-50 text-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-200"
+                : "border-indigo-300 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/30"
+            }`}
+          >
+            <ScanBarcode className="w-3.5 h-3.5" />
+            <span>ماسح الباركود (GRN / Pick / POD)</span>
+          </button>
+          <button
+            type="button"
             data-testid="core2-open-catalog-pricing-btn"
             onClick={() => {
               if (typeof window !== "undefined") {
@@ -458,6 +473,26 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
           </button>
         ))}
       </div>
+
+      {showScanner && (
+        <BarcodeScannerControl
+          defaultMode={
+            tab === "inbound"
+              ? "GRN_RECEIVE"
+              : tab === "outbound"
+                ? "PICK_PACK"
+                : tab === "dispatch"
+                  ? "DISPATCH_POD"
+                  : tab === "returns"
+                    ? "RETURN_QC"
+                    : "LOOKUP_ONLY"
+          }
+          onOperationCompleted={async () => {
+            await Promise.all([loadCore2(false), onRefreshState?.()]);
+          }}
+          onToast={onToast}
+        />
+      )}
 
       {tab === "triage" && (
         <div className="space-y-3">

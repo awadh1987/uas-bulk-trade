@@ -38,6 +38,8 @@
     "@capacitor/core": "^8.0.0",
     "@google/genai": "^3.6.1",
     "@prisma/client": "6.19.3",
+    "@zxing/browser": "^0.2.1",
+    "@zxing/library": "^0.23.0",
     "chart.js": "^4.6.1",
     "dexie": "^4.4.7",
     "lucide-react": "^1.71.0",

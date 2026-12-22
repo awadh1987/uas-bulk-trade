@@ -1293,6 +1293,7 @@ model InventoryItem {
   variants              ItemVariant[]
   specialOffers         ItemSpecialOffer[]
   variantBalances       VariantStockBalance[]
+  barcodeAliases        BarcodeAlias[]
   createdAt             DateTime              @default(now())
   updatedAt             DateTime              @updatedAt
 
@@ -1303,31 +1304,56 @@ model InventoryItem {
 }
 
 model ItemUnitConversion {
-  id                    String        @id @default(cuid())
+  id                    String         @id @default(cuid())
   itemId                String
-  item                  InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  item                  InventoryItem  @relation(fields: [itemId], references: [id], onDelete: Cascade)
   unitId                String
-  unit                  UnitOfMeasure @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  unit                  UnitOfMeasure  @relation(fields: [unitId], references: [id], onDelete: Restrict)
   unitCode              String?
   unitName              String?
   customUnitLabel       String?
   factorToBase          Decimal // Must be > 0, e.g. 1 bundle = 10 pieces, 1 carton = 240 pieces
-  multiplierToBase      Decimal       @default(1)
+  multiplierToBase      Decimal        @default(1)
   barcode               String?
   purchasePrice         Decimal?
   sellPrice             Decimal?
-  allowBulk             Boolean       @default(true)
-  allowPartial          Boolean       @default(false)
+  allowBulk             Boolean        @default(true)
+  allowPartial          Boolean        @default(false)
   bulkUnitPrice         Decimal?
   partialUnitPrice      Decimal?
-  minOrderQty           Decimal       @default(1)
-  stepQty               Decimal       @default(1)
-  sortOrder             Int           @default(0)
-  isActive              Boolean       @default(true)
-  isDefaultSalesUnit    Boolean       @default(false)
-  isDefaultPurchaseUnit Boolean       @default(false)
+  minOrderQty           Decimal        @default(1)
+  stepQty               Decimal        @default(1)
+  sortOrder             Int            @default(0)
+  isActive              Boolean        @default(true)
+  isDefaultSalesUnit    Boolean        @default(false)
+  isDefaultPurchaseUnit Boolean        @default(false)
+  barcodeAliases        BarcodeAlias[]
 
   @@unique([itemId, unitId])
+  @@index([barcode])
+}
+
+model BarcodeAlias {
+  id            String              @id @default(cuid())
+  tenantSlug    String              @default("default")
+  itemId        String
+  item          InventoryItem       @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  conversionId  String?
+  conversion    ItemUnitConversion? @relation(fields: [conversionId], references: [id], onDelete: SetNull)
+  variantId     String?
+  barcode       String
+  symbology     String              @default("CODE128") // CODE128 | EAN13 | EAN8 | UPCA | ITF14 | GS1-128 | QR
+  aliasType     String              @default("LEGACY") // SUPPLIER | LEGACY | PACK | RECODED
+  note          String?
+  isActive      Boolean             @default(true)
+  createdById   String?
+  createdByName String?
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  @@index([tenantSlug, barcode])
+  @@index([tenantSlug, itemId, isActive])
+  @@index([conversionId])
 }
 
 model StockBalance {

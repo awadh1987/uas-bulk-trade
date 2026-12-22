@@ -25,6 +25,7 @@ import {
   syncInventoryItemToPortalBoardTx,
 } from "@/lib/catalog/unifiedCatalogService";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
+import { detectBarcodeSymbology, generateBarcodeValue } from "@/lib/barcode/barcodeEngine";
 import {
   buildGalleryFromUrls,
   isSafeItemMediaUrl,
@@ -44,12 +45,14 @@ export const MAX_TOTAL_IMPORT_ROWS = 25000;
 export type BarcodeDuplicatePolicy =
   | "STRICT_UNIQUE"
   | "WARN_ON_VARIANT_BARCODE"
-  | "ALLOW_PACK_VARIANT_BARCODE";
+  | "ALLOW_PACK_VARIANT_BARCODE"
+  | "AUTO_RECODE_DUPLICATES";
 
 export function normalizeBarcodeDuplicatePolicy(raw: unknown): BarcodeDuplicatePolicy {
   const s = String(raw ?? "").trim().toUpperCase();
   if (s === "WARN_ON_VARIANT_BARCODE") return "WARN_ON_VARIANT_BARCODE";
   if (s === "ALLOW_PACK_VARIANT_BARCODE") return "ALLOW_PACK_VARIANT_BARCODE";
+  if (s === "AUTO_RECODE_DUPLICATES") return "AUTO_RECODE_DUPLICATES";
   return "STRICT_UNIQUE";
 }
 
@@ -422,6 +425,7 @@ export interface NormalizedImportRow {
   } | null;
   pricingFlags?: Array<"ZERO_SPREAD" | "NEGATIVE_MARGIN">;
   sharedBarcodeOwnerSku?: string | null;
+  originalBarcodeBeforeRecode?: string | null;
   status: string;
 }
 
@@ -1373,7 +1377,8 @@ export async function validateCatalogImportRows(
         : m.barcode
           ? String(m.barcode)
           : "";
-    const barcode = normalizeCatalogBarcode(barcodeRaw);
+    let barcode = normalizeCatalogBarcode(barcodeRaw);
+    let originalBarcodeBeforeRecode: string | null = null;
     const nameAr = String(m.nameAr ?? "").trim();
     const nameEn = String(m.nameEn ?? nameAr).trim();
 
@@ -1416,7 +1421,39 @@ export async function validateCatalogImportRows(
 
       if (collisionSource) {
         const variantMatch = Boolean(ownerSku && isVariantSkuOf(sku, ownerSku));
-        if (barcodePolicy === "ALLOW_PACK_VARIANT_BARCODE") {
+        if (barcodePolicy === "AUTO_RECODE_DUPLICATES") {
+          const origCode = barcode;
+          let recoded: string | null = null;
+          for (let attempt = 0; attempt < 32; attempt++) {
+            const candidate = generateBarcodeValue({
+              symbology: "EAN13",
+              prefix: "290",
+              tenantSlug: params.tenantSlug,
+              sku: sku || `ROW-${rowNumber}`,
+              seed: `${params.tenantSlug}|${sku}|${origCode}|${rowNumber}|${attempt}`,
+            });
+            if (
+              !dbBarcodes.has(candidate) &&
+              !priorBarcodes.has(candidate) &&
+              !seenFileBarcodes.has(candidate)
+            ) {
+              recoded = candidate;
+              break;
+            }
+          }
+          if (recoded) {
+            originalBarcodeBeforeRecode = origCode;
+            sharedBarcodeOwnerSku = ownerSku;
+            barcode = recoded;
+            warnCodes.push("AUTO_RECODED_DUPLICATE_BARCODE");
+            warnMessages.push(
+              `إعادة ترميز تلقائية: الباركود المكرر (${origCode}${ownerSku ? ` — الأصل: ${ownerSku}` : ""}) استُبدل بباركود فريد (${recoded}) وحُفظ القديم كباركود بديل (RECODED)`
+            );
+          } else {
+            codes.push("DUPLICATE_BARCODE_IN_FILE");
+            messages.push(`تعذر توليد باركود بديل فريد للباركود المكرر (${origCode})`);
+          }
+        } else if (barcodePolicy === "ALLOW_PACK_VARIANT_BARCODE") {
           sharedBarcodeOwnerSku = ownerSku;
           warnCodes.push("SHARED_PACK_BARCODE");
           warnMessages.push(
@@ -1783,6 +1820,7 @@ export async function validateCatalogImportRows(
       proposedUnitConversion,
       pricingFlags,
       sharedBarcodeOwnerSku,
+      originalBarcodeBeforeRecode,
       status: resolvedStatus,
     });
   }
@@ -1978,6 +2016,38 @@ async function applyImportedCatalogRowsTx(
       update: itemData,
       create: itemData,
     });
+
+    if (row.originalBarcodeBeforeRecode && row.barcode && tx.barcodeAlias?.create) {
+      const existingRecodeAlias = await tx.barcodeAlias.findFirst({
+        where: {
+          tenantSlug: params.tenantSlug,
+          itemId: item.id,
+          barcode: row.originalBarcodeBeforeRecode,
+        },
+        select: { id: true },
+      });
+      if (!existingRecodeAlias) {
+        await tx.barcodeAlias.create({
+          data: {
+            tenantSlug: params.tenantSlug,
+            itemId: item.id,
+            barcode: row.originalBarcodeBeforeRecode,
+            symbology: detectBarcodeSymbology(row.originalBarcodeBeforeRecode),
+            aliasType: "RECODED",
+            note: `باركود مكرر في ملف الاستيراد (${params.fileName}) — أُعيد ترميزه تلقائياً إلى ${row.barcode}`,
+            isActive: true,
+            createdById: params.actor.userId ?? null,
+            createdByName: params.actor.userDisplay,
+          },
+        });
+      }
+      await appendAuditLogTx(tx, {
+        ...params.actor,
+        actionType: "BARCODE_AUTO_RECODE",
+        entityReference: `Item:${item.sku}`,
+        details: `[tenant:${params.tenantSlug}] ${row.originalBarcodeBeforeRecode} -> ${row.barcode} (AUTO_RECODE_DUPLICATES | file:${params.fileName})`,
+      });
+    }
 
     if (preExisting) {
       updatedItemIds.push(item.id);

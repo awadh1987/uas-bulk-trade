@@ -946,6 +946,28 @@ export function buildPostgresPortalDdlStatements(schemaName?: string, defaultTen
     );`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "FixedAssetDepreciation_assetId_periodCode_key" ON ${q("FixedAssetDepreciation")}("assetId", "periodCode");`,
     `CREATE INDEX IF NOT EXISTS "FixedAssetDepreciation_tenantSlug_periodCode_idx" ON ${q("FixedAssetDepreciation")}("tenantSlug", "periodCode");`,
+    `CREATE INDEX IF NOT EXISTS "ItemUnitConversion_barcode_idx" ON ${q("ItemUnitConversion")}("barcode");`,
+    `CREATE TABLE IF NOT EXISTS ${q("BarcodeAlias")} (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "tenantSlug" TEXT NOT NULL DEFAULT '${safeSlugLit}',
+      "itemId" TEXT NOT NULL,
+      "conversionId" TEXT,
+      "variantId" TEXT,
+      "barcode" TEXT NOT NULL,
+      "symbology" TEXT NOT NULL DEFAULT 'CODE128',
+      "aliasType" TEXT NOT NULL DEFAULT 'LEGACY',
+      "note" TEXT,
+      "isActive" BOOLEAN NOT NULL DEFAULT true,
+      "createdById" TEXT,
+      "createdByName" TEXT,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "BarcodeAlias_itemId_fkey" FOREIGN KEY ("itemId") REFERENCES ${q("InventoryItem")} ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT "BarcodeAlias_conversionId_fkey" FOREIGN KEY ("conversionId") REFERENCES ${q("ItemUnitConversion")} ("id") ON DELETE SET NULL ON UPDATE CASCADE
+    );`,
+    `CREATE INDEX IF NOT EXISTS "BarcodeAlias_tenantSlug_barcode_idx" ON ${q("BarcodeAlias")}("tenantSlug", "barcode");`,
+    `CREATE INDEX IF NOT EXISTS "BarcodeAlias_tenantSlug_itemId_isActive_idx" ON ${q("BarcodeAlias")}("tenantSlug", "itemId", "isActive");`,
+    `CREATE INDEX IF NOT EXISTS "BarcodeAlias_conversionId_idx" ON ${q("BarcodeAlias")}("conversionId");`,
   ];
 }
 

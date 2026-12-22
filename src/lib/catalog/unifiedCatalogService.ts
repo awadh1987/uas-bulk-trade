@@ -939,6 +939,7 @@ async function permanentlyDeleteInventoryItemTx(
   tenantSlug: string
 ): Promise<void> {
   await tx.portalCatalogBoardItem.deleteMany({ where: { inventoryItemId: itemId } });
+  await tx.barcodeAlias.deleteMany({ where: { itemId, tenantSlug } });
   await tx.itemSpecialOffer.deleteMany({ where: { itemId, tenantSlug } });
   await tx.variantStockBalance.deleteMany({ where: { itemId, tenantSlug } });
   await tx.itemVariant.deleteMany({ where: { itemId, tenantSlug } });

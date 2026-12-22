@@ -2,11 +2,12 @@
 
 import React, { useId, useMemo, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, Pencil, Plus, RefreshCw } from "lucide-react";
+import { AlertTriangle, Pencil, Plus, RefreshCw, ScanBarcode } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { SelectWithOther } from "@/components/SelectWithOther";
 import { MultiUnitInventoryPanel } from "@/components/MultiUnitInventoryPanel";
+import { BarcodeControlPanel } from "@/components/barcode/BarcodeControlPanel";
 import { fmtNum } from "@/lib/formulas";
 import { reconcileHarvestInventory, type ReconciliationStatus } from "@/lib/harvestReconciliation";
 import { getSectorTerms, isHarvestSector, type TradingSectorMode } from "@/lib/sectorTerminology";
@@ -60,6 +61,7 @@ export function InventoryTab({
   const [shrinkageBundles, setShrinkageBundles] = useState("5");
   const [notes, setNotes] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [showBarcodePanel, setShowBarcodePanel] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [syncingCatalog, setSyncingCatalog] = useState(false);
@@ -206,13 +208,31 @@ export function InventoryTab({
               تم إحالة نموذج الدفعات اليدوية القديم للتقاعد في الوضع التجاري؛ جميع استلامات الوارد (GRN) وتسويات الفاقد والتالف تُرحّل آلياً بأرصدة متوازنة وقيود محاسبية مزدوجة.
             </p>
           </div>
-          <Link
-            href="/inbound-outbound"
-            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm shrink-0"
-          >
-            فتح محرك الوارد والصادر (GRN)
-          </Link>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowBarcodePanel((v) => !v)}
+              className="px-3.5 py-2 rounded-xl border border-emerald-500 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/60 dark:hover:bg-emerald-950/40 text-xs font-extrabold inline-flex items-center gap-1.5"
+            >
+              <ScanBarcode className="w-4 h-4" />
+              <span>{showBarcodePanel ? "إخفاء مركز الباركود" : "مركز الباركود والملصقات"}</span>
+            </button>
+            <Link
+              href="/inbound-outbound"
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm shrink-0"
+            >
+              فتح محرك الوارد والصادر (GRN)
+            </Link>
+          </div>
         </div>
+      )}
+
+      {!isHarvest && showBarcodePanel && (
+        <BarcodeControlPanel
+          readOnly={readOnly}
+          onRefreshParent={onRefreshState}
+          onToast={onToast}
+        />
       )}
 
       {isHarvest && (

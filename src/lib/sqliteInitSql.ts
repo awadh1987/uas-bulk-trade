@@ -2720,4 +2720,29 @@ CREATE INDEX IF NOT EXISTS "TeamChatAttachment_tenantSlug_channelId_createdAt_id
 CREATE INDEX IF NOT EXISTS "TeamChatAttachment_messageId_idx" ON "TeamChatAttachment"("messageId");
 CREATE INDEX IF NOT EXISTS "TeamChatAttachment_uploadedById_createdAt_idx" ON "TeamChatAttachment"("uploadedById", "createdAt");
 
+CREATE INDEX IF NOT EXISTS "ItemUnitConversion_barcode_idx" ON "ItemUnitConversion"("barcode");
+
+CREATE TABLE IF NOT EXISTS "BarcodeAlias" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+  "itemId" TEXT NOT NULL,
+  "conversionId" TEXT,
+  "variantId" TEXT,
+  "barcode" TEXT NOT NULL,
+  "symbology" TEXT NOT NULL DEFAULT 'CODE128',
+  "aliasType" TEXT NOT NULL DEFAULT 'LEGACY',
+  "note" TEXT,
+  "isActive" BOOLEAN NOT NULL DEFAULT 1,
+  "createdById" TEXT,
+  "createdByName" TEXT,
+  "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT "BarcodeAlias_itemId_fkey" FOREIGN KEY ("itemId") REFERENCES "InventoryItem"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT "BarcodeAlias_conversionId_fkey" FOREIGN KEY ("conversionId") REFERENCES "ItemUnitConversion"("id") ON DELETE SET NULL ON UPDATE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS "BarcodeAlias_tenantSlug_barcode_idx" ON "BarcodeAlias"("tenantSlug", "barcode");
+CREATE INDEX IF NOT EXISTS "BarcodeAlias_tenantSlug_itemId_isActive_idx" ON "BarcodeAlias"("tenantSlug", "itemId", "isActive");
+CREATE INDEX IF NOT EXISTS "BarcodeAlias_conversionId_idx" ON "BarcodeAlias"("conversionId");
+
 `;

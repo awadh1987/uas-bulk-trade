@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
+import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
 import {
   ensureDefaultCategoriesSeeded,
   ensureDefaultUomsSeeded,
@@ -216,6 +217,7 @@ async function handleImportPost(req: NextRequest) {
     ]);
 
     const tenantSlug = getActiveTenantSlug();
+    await ensurePortalSchemaReady(tenantSlug);
     const contentType = req.headers.get("content-type") || "";
     let bodyObj: Record<string, unknown> = {};
     let fileBuffer: Buffer | undefined;
