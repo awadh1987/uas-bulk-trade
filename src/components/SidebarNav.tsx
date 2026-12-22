@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { useRouter } from "next/navigation";
 import {
   BarChart3,
   Boxes,
@@ -173,6 +174,7 @@ export function SidebarNav({
     }
   };
 
+  const router = useRouter();
   const [procSubTab, setProcSubTab] = React.useState<"pos" | "bills" | "payments" | "vendors">("pos");
   const [commSubTab, setCommSubTab] = React.useState<"orders" | "catalog" | "dispatch" | "core2">("orders");
   const [sysSubTab, setSysSubTab] = React.useState<"default" | "superadmin-licenses" | "control-panel">("default");
@@ -305,19 +307,10 @@ export function SidebarNav({
         onSelectSector("COMMERCIAL");
         break;
       case "superadmin_licenses":
-        setSysSubTab("superadmin-licenses");
-        dispatchSubTabEvent("uas_system_subtab", "uas:system-subtab", "superadmin-licenses");
-        onSelectSubTab("system");
+        router.push("/superadmin/licenses");
         break;
       case "control_panel":
-        setSysSubTab("control-panel");
-        dispatchSubTabEvent("uas_system_subtab", "uas:system-subtab", "control-panel");
-        onSelectSubTab("system");
-        break;
-      case "voice_console":
-        if (typeof window !== "undefined") {
-          window.open("/voice-console.html", "_self");
-        }
+        router.push("/control-panel");
         break;
       case "system":
         setSysSubTab("default");

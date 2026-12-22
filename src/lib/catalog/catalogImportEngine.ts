@@ -69,6 +69,7 @@ export type CatalogImportField =
   | "whZone"
   | "zoneLocation"
   | "zoneBin"
+  | "storageAddress"
   | "batchCode"
   | "supplierBatchCode"
   | "productionDate"
@@ -82,6 +83,23 @@ const OPTIONAL_EXTRA_COLUMNS: Array<{ key: CatalogImportField; headerAr: string;
   { key: "whZone", headerAr: "المنطقة المخزنية", aliases: ["whzone", "wh_zone", "zone", "المنطقة", "النطاق"] },
   { key: "zoneLocation", headerAr: "الموقع", aliases: ["zonelocation", "zone_location", "location", "rack", "shelf", "الموقع", "الرف", "الممر"] },
   { key: "zoneBin", headerAr: "الخانة", aliases: ["zonebin", "zone_bin", "bin", "الخانة", "الصندوق"] },
+  {
+    key: "storageAddress",
+    headerAr: "عنوان التخزين",
+    aliases: [
+      "storageaddress",
+      "storage_address",
+      "storage_location",
+      "bin_location",
+      "warehouse_location",
+      "عنوان التخزين",
+      "عنوان_التخزين",
+      "موقع التخزين",
+      "موقع_التخزين",
+      "مكان التخزين",
+      "العنوان المخزني",
+    ],
+  },
   { key: "batchCode", headerAr: "رقم الدفعة", aliases: ["batchcode", "batch_code", "batchcodes", "batch_codes", "lot", "lotnumber", "رقم الدفعة", "التشغيلة", "الدفعة"] },
   { key: "supplierBatchCode", headerAr: "تشغيلة المورد", aliases: ["supplierbatchcode", "supplier_batch_code", "supplierlot", "تشغيلة المورد"] },
   { key: "productionDate", headerAr: "تاريخ الإنتاج", aliases: ["productiondate", "production_date", "mfgdate", "manufacturedat", "تاريخ الإنتاج", "تاريخ_الإنتاج", "تاريخ الانتاج", "الإنتاج", "prod_date"] },
@@ -279,6 +297,13 @@ export interface NormalizedImportRow {
   imageUrl?: string | null;
   galleryEntries?: ItemMediaEntry[];
   shortVideoUrl?: string | null;
+  proposedUnitConversion?: {
+    packUnitName: string;
+    multiplierToBase: number | null;
+    sourceHint: string;
+    requiresConfirmation: boolean;
+  } | null;
+  pricingFlags?: Array<"ZERO_SPREAD" | "NEGATIVE_MARGIN">;
   status: string;
 }
 
@@ -291,11 +316,131 @@ export interface RowValidationError {
   raw: Record<string, unknown>;
 }
 
+export interface RowValidationWarning {
+  rowNumber: number;
+  sku: string;
+  nameAr: string;
+  codes: string[];
+  messages: string[];
+  proposedMultiplier?: number | null;
+  raw?: Record<string, unknown>;
+}
+
 export interface ValidationSummary {
   totalRows: number;
   validRows: NormalizedImportRow[];
   invalidRows: RowValidationError[];
+  warnings: RowValidationWarning[];
+  seenSkus: string[];
+  seenBarcodes: string[];
   detectedMapping: Record<string, CatalogImportField>;
+}
+
+/**
+ * Splits a combined storage address hint (e.g., "عنوان التخزين": "A / R2 / B04" or "منطقة أ - رف 3 - خانة 12")
+ * into structured `whZone`, `zoneLocation`, and `zoneBin` segments.
+ */
+export function parseStorageAddressHint(raw: unknown): {
+  whZone: string | null;
+  zoneLocation: string | null;
+  zoneBin: string | null;
+} {
+  const text = normalizeArabicDigits(String(raw ?? "")).trim();
+  if (!text) return { whZone: null, zoneLocation: null, zoneBin: null };
+
+  const parts = text
+    .split(/\s*(?:→|->|\/|>|\||،|,|;|\s-\s)\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return { whZone: null, zoneLocation: null, zoneBin: null };
+
+  return {
+    whZone: parts[0] || null,
+    zoneLocation: parts[1] || null,
+    zoneBin: parts.length > 2 ? parts.slice(2).join("-") : null,
+  };
+}
+
+/**
+ * Detects compound quantity or pack-size hints (e.g. "2 كرتون + 6 حبة", "كرتون 24 حبة", "شد 12",
+ * or fractional opening quantities) to propose an `ItemUnitConversion` multiplier without silently defaulting to 1.
+ */
+export function detectCompoundUnitHint(params: {
+  rawOpeningQty?: unknown;
+  packUnitName?: unknown;
+  baseUnit?: unknown;
+  nameAr?: unknown;
+  explicitMultiplierProvided: boolean;
+}): {
+  proposedMultiplier: number | null;
+  proposedPackUnitName: string | null;
+  hasCompoundText: boolean;
+  hasFractionalQty: boolean;
+  sourceHint: string | null;
+  parsedCompoundPrimaryQty: number | null;
+  parsedCompoundRemainderQty: number | null;
+} {
+  const openingStr = normalizeArabicDigits(String(params.rawOpeningQty ?? "")).trim();
+  const packStr = normalizeArabicDigits(String(params.packUnitName ?? "")).trim();
+  const nameStr = normalizeArabicDigits(String(params.nameAr ?? "")).trim();
+
+  // Pattern 1: explicit compound quantity like "2 كرتون + 6 حبة" or "3 كراتين و 4 حبات"
+  const compoundMatch = openingStr.match(
+    /^(\d+(?:\.\d+)?)\s*([^\d+]+?)\s*(?:\+|\s+و\s+)\s*(\d+(?:\.\d+)?)\s*([^\d]+)?$/
+  );
+  let hasCompoundText = false;
+  let parsedCompoundPrimaryQty: number | null = null;
+  let parsedCompoundRemainderQty: number | null = null;
+  let inferredPackFromCompound: string | null = null;
+  if (compoundMatch) {
+    hasCompoundText = true;
+    parsedCompoundPrimaryQty = Number(compoundMatch[1]);
+    inferredPackFromCompound = compoundMatch[2].trim() || null;
+    parsedCompoundRemainderQty = Number(compoundMatch[3]);
+  }
+
+  // Pattern 2: pack-size multiplier embedded in packUnitName or nameAr (e.g. "كرتون 24 حبة", "شد 12", "24x500ml", "6×12")
+  const combinedLabel = `${packStr} ${nameStr}`.trim();
+  let proposedMultiplier: number | null = null;
+  let sourceHint: string | null = null;
+
+  const packCountMatch =
+    packStr.match(/(?:كرتون|صندوق|شوال|شد|درزن|باكت|عبوة|كيس|carton|box|pack|case)\s*[×xX*]?\s*(\d{1,4})/i) ||
+    packStr.match(/(\d{1,4})\s*(?:حبة|قطعة|عبوة|كيس|علبة|قارورة|pcs|pc|units?)/i) ||
+    nameStr.match(/(?:كرتون|صندوق|شد|باكت|درزن|carton|pack|box)\s*[×xX*]?\s*(\d{1,4})(?:\s*(?:حبة|قطعة|عبوة|علبة|pcs))?/i) ||
+    combinedLabel.match(/\b(\d{1,3})\s*[×xX]\s*\d{1,4}\s*(?:مل|جم|غرام|كجم|لتر|ml|g|gr|kg|l)\b/i);
+
+  if (packCountMatch) {
+    const candidate = Number(packCountMatch[1]);
+    if (Number.isFinite(candidate) && candidate > 1 && candidate <= 10000) {
+      proposedMultiplier = candidate;
+      sourceHint = packCountMatch[0].trim();
+    }
+  } else if (/درزن|dozen/i.test(packStr)) {
+    proposedMultiplier = 12;
+    sourceHint = packStr;
+  }
+
+  const numericOpening = !hasCompoundText && openingStr ? parseNumericCell(openingStr) : NaN;
+  const hasFractionalQty =
+    Number.isFinite(numericOpening) && numericOpening > 0 && Math.abs(numericOpening - Math.trunc(numericOpening)) > 1e-4;
+
+  const proposedPackUnitName = packStr || inferredPackFromCompound || (hasFractionalQty ? "كرتون / عبوة" : null);
+  if (!sourceHint && hasCompoundText) {
+    sourceHint = openingStr;
+  } else if (!sourceHint && hasFractionalQty && !params.explicitMultiplierProvided) {
+    sourceHint = `كمية كسرية (${openingStr})`;
+  }
+
+  return {
+    proposedMultiplier,
+    proposedPackUnitName,
+    hasCompoundText,
+    hasFractionalQty,
+    sourceHint,
+    parsedCompoundPrimaryQty,
+    parsedCompoundRemainderQty,
+  };
 }
 
 function parseBoolInput(v: unknown, defaultVal: boolean): boolean {
@@ -691,9 +836,13 @@ export async function validateCatalogImportRows(
     rawRows: Array<Record<string, unknown>>;
     detectedMapping: Record<string, CatalogImportField>;
     duplicatePolicy?: "UPDATE" | "REJECT";
+    priorSeenSkus?: Iterable<string>;
+    priorSeenBarcodes?: Iterable<string>;
+    rowOffset?: number;
   }
 ): Promise<ValidationSummary> {
   const duplicatePolicy = params.duplicatePolicy || "UPDATE";
+  const rowOffset = Math.max(0, Math.trunc(params.rowOffset ?? 0));
   const [existingItems, existingConvs] = await Promise.all([
     tx.inventoryItem.findMany({
       where: { tenantSlug: params.tenantSlug },
@@ -715,22 +864,40 @@ export async function validateCatalogImportRows(
     if (normB && !dbBarcodes.has(normB)) dbBarcodes.set(normB, normalizeCatalogSku(c.item.sku));
   }
 
+  const priorSkus = new Set<string>();
+  if (params.priorSeenSkus) {
+    for (const s of params.priorSeenSkus) {
+      const n = normalizeCatalogSku(s);
+      if (n) priorSkus.add(n);
+    }
+  }
+  const priorBarcodes = new Set<string>();
+  if (params.priorSeenBarcodes) {
+    for (const b of params.priorSeenBarcodes) {
+      const n = normalizeCatalogBarcode(b);
+      if (n) priorBarcodes.add(n);
+    }
+  }
+
   const seenFileSkus = new Set<string>();
   const seenFileBarcodes = new Set<string>();
   const validRows: NormalizedImportRow[] = [];
   const invalidRows: RowValidationError[] = [];
+  const warnings: RowValidationWarning[] = [];
 
   const mappedFields = new Set<CatalogImportField>(Object.values(params.detectedMapping || {}));
   const hasMappedOrDirectField = (field: CatalogImportField, raw: Record<string, unknown>) =>
     mappedFields.has(field) || Object.prototype.hasOwnProperty.call(raw, field);
 
   for (let i = 0; i < params.rawRows.length; i++) {
-    const rowNumber = i + 2; // Excel row index (header = 1)
+    const rowNumber = rowOffset + i + 2; // Excel row index (header = 1)
     const raw = params.rawRows[i] || {};
     const m = mapRawRow(raw, params.detectedMapping);
 
     const codes: string[] = [];
     const messages: string[] = [];
+    const warnCodes: string[] = [];
+    const warnMessages: string[] = [];
 
     const sku = normalizeCatalogSku(m.sku ?? "");
     const barcodeRaw =
@@ -747,7 +914,10 @@ export async function validateCatalogImportRows(
       codes.push("MISSING_SKU");
       messages.push("رمز الصنف (SKU) مطلوب");
     } else {
-      if (seenFileSkus.has(sku)) {
+      if (priorSkus.has(sku)) {
+        codes.push("DUPLICATE_SKU_ACROSS_CHUNKS");
+        messages.push(`تكرار رمز الصنف عبر دفعات الملف (${sku})`);
+      } else if (seenFileSkus.has(sku)) {
         codes.push("DUPLICATE_SKU_IN_FILE");
         messages.push(`تكرار رمز الصنف داخل الملف (${sku})`);
       } else if (duplicatePolicy === "REJECT" && dbSkus.has(sku)) {
@@ -758,7 +928,10 @@ export async function validateCatalogImportRows(
     }
 
     if (barcode) {
-      if (seenFileBarcodes.has(barcode)) {
+      if (priorBarcodes.has(barcode)) {
+        codes.push("DUPLICATE_BARCODE_ACROSS_CHUNKS");
+        messages.push(`تكرار الباركود عبر دفعات الملف (${barcode})`);
+      } else if (seenFileBarcodes.has(barcode)) {
         codes.push("DUPLICATE_BARCODE_IN_FILE");
         messages.push(`تكرار الباركود داخل الملف (${barcode})`);
       } else {
@@ -776,10 +949,44 @@ export async function validateCatalogImportRows(
       messages.push("اسم الصنف بالعربية مطلوب");
     }
 
-    const multRaw =
-      m.multiplierToBase === "" || m.multiplierToBase === undefined || m.multiplierToBase === null
-        ? 1
-        : parseNumericCell(m.multiplierToBase);
+    const explicitMultiplierProvided =
+      m.multiplierToBase !== "" && m.multiplierToBase !== undefined && m.multiplierToBase !== null;
+    const compoundHint = detectCompoundUnitHint({
+      rawOpeningQty: m.openingQtyBase,
+      packUnitName: m.packUnitName,
+      baseUnit: m.baseUnit,
+      nameAr,
+      explicitMultiplierProvided,
+    });
+
+    let multRaw = explicitMultiplierProvided ? parseNumericCell(m.multiplierToBase) : 1;
+    let proposedUnitConversion: NormalizedImportRow["proposedUnitConversion"] = null;
+    if (!explicitMultiplierProvided) {
+      if (compoundHint.proposedMultiplier && compoundHint.proposedMultiplier > 1) {
+        multRaw = compoundHint.proposedMultiplier;
+        proposedUnitConversion = {
+          packUnitName: compoundHint.proposedPackUnitName || "كرتون",
+          multiplierToBase: compoundHint.proposedMultiplier,
+          sourceHint: compoundHint.sourceHint || "",
+          requiresConfirmation: true,
+        };
+        warnCodes.push("PROPOSED_UOM_MULTIPLIER");
+        warnMessages.push(
+          `تم استنتاج معامل تحويل مقترح (${compoundHint.proposedMultiplier}) من "${compoundHint.sourceHint}" بدلاً من الافتراضي 1`
+        );
+      } else if (compoundHint.hasCompoundText || compoundHint.hasFractionalQty) {
+        proposedUnitConversion = {
+          packUnitName: compoundHint.proposedPackUnitName || "كرتون",
+          multiplierToBase: null,
+          sourceHint: compoundHint.sourceHint || "",
+          requiresConfirmation: true,
+        };
+        warnCodes.push("COMPOUND_QTY_MULTIPLIER_REQUIRED");
+        warnMessages.push(
+          `رُصدت كمية مركبة/كسرية (${compoundHint.sourceHint}) بدون معامل تحويل صريح (multiplierToBase) — يرجى تحديد شد التعبئة قبل الاعتماد النهائي`
+        );
+      }
+    }
     if (!Number.isFinite(multRaw) || multRaw <= 0) {
       codes.push("INVALID_MULTIPLIER");
       messages.push("معامل التحويل إلى الوحدة الأساسية يجب أن يكون أكبر من الصفر");
@@ -849,7 +1056,14 @@ export async function validateCatalogImportRows(
     const minOrderQty = m.minOrderQty !== "" && m.minOrderQty !== undefined ? parseNumericCell(m.minOrderQty) : 1;
     const stepQty = m.stepQty !== "" && m.stepQty !== undefined ? parseNumericCell(m.stepQty) : 1;
     const minStockAlert = m.minStockAlert !== "" && m.minStockAlert !== undefined ? parseNumericCell(m.minStockAlert) : 0;
-    const openingQtyBase = m.openingQtyBase !== "" && m.openingQtyBase !== undefined ? parseNumericCell(m.openingQtyBase) : 0;
+    const openingQtyBase = compoundHint.hasCompoundText
+      ? round4Decimal(
+          (compoundHint.parsedCompoundPrimaryQty ?? 0) * (Number.isFinite(multRaw) && multRaw > 0 ? multRaw : 1) +
+            (compoundHint.parsedCompoundRemainderQty ?? 0)
+        )
+      : m.openingQtyBase !== "" && m.openingQtyBase !== undefined
+        ? parseNumericCell(m.openingQtyBase)
+        : 0;
     const purchasePrice = m.purchasePrice !== "" && m.purchasePrice !== undefined ? parseNumericCell(m.purchasePrice) : 0;
     const dispatchCost = m.dispatchCost !== "" && m.dispatchCost !== undefined ? parseNumericCell(m.dispatchCost) : 0;
     const taxRate = m.taxRate !== "" && m.taxRate !== undefined ? parseNumericCell(m.taxRate) : 0;
@@ -889,6 +1103,48 @@ export async function validateCatalogImportRows(
       continue;
     }
 
+    const storageParsed = parseStorageAddressHint(m.storageAddress);
+    const resolvedWhZone = (m.whZone ? String(m.whZone).trim() : "") || storageParsed.whZone;
+    const resolvedZoneLocation = (m.zoneLocation ? String(m.zoneLocation).trim() : "") || storageParsed.zoneLocation;
+    const resolvedZoneBin = (m.zoneBin ? String(m.zoneBin).trim() : "") || storageParsed.zoneBin;
+
+    const cleanPurchase = Math.max(0, round2Decimal(Number.isFinite(purchasePrice) ? purchasePrice : 0));
+    const cleanBulk = bulkPriceNum !== null ? round2Decimal(bulkPriceNum) : null;
+    const cleanPartial = partialPriceNum !== null ? round2Decimal(partialPriceNum) : null;
+    const wholesaleBaseEq =
+      cleanBulk !== null && multRaw > 0 ? round2Decimal(cleanBulk / multRaw) : cleanPartial;
+
+    const pricingFlags: Array<"ZERO_SPREAD" | "NEGATIVE_MARGIN"> = [];
+    if (cleanPurchase > 0) {
+      const compareTargets = [
+        ...(allowBulk && wholesaleBaseEq !== null ? [{ label: "الجملة", price: wholesaleBaseEq }] : []),
+        ...(allowPartial && cleanPartial !== null ? [{ label: "التجزئة", price: cleanPartial }] : []),
+      ];
+      for (const t of compareTargets) {
+        if (Math.abs(t.price - cleanPurchase) <= 0.005) {
+          if (!pricingFlags.includes("ZERO_SPREAD")) pricingFlags.push("ZERO_SPREAD");
+          warnCodes.push("ZERO_SPREAD_PRICING");
+          warnMessages.push(`هامش ربح صفري (${t.label} = التكلفة ${cleanPurchase}) للصنف ${sku}`);
+        } else if (t.price < cleanPurchase - 0.005) {
+          if (!pricingFlags.includes("NEGATIVE_MARGIN")) pricingFlags.push("NEGATIVE_MARGIN");
+          warnCodes.push("NEGATIVE_MARGIN_PRICING");
+          warnMessages.push(`سعر ${t.label} (${t.price}) أقل من التكلفة (${cleanPurchase}) للصنف ${sku}`);
+        }
+      }
+    }
+
+    if (warnCodes.length > 0) {
+      warnings.push({
+        rowNumber,
+        sku,
+        nameAr,
+        codes: Array.from(new Set(warnCodes)),
+        messages: warnMessages,
+        proposedMultiplier: proposedUnitConversion?.multiplierToBase ?? null,
+        raw,
+      });
+    }
+
     const rawStatus = m.status ? String(m.status).trim().toUpperCase() : "ACTIVE";
     validRows.push({
       rowNumber,
@@ -903,13 +1159,15 @@ export async function validateCatalogImportRows(
       tags: normalizeTagsInput(m.tags),
       baseUnit: String(m.baseUnit || "حبة").trim() || "حبة",
       packUnitCode: m.packUnitCode ? String(m.packUnitCode).trim().toUpperCase() || null : null,
-      packUnitName: m.packUnitName ? String(m.packUnitName).trim() || null : null,
+      packUnitName:
+        (m.packUnitName ? String(m.packUnitName).trim() : "") ||
+        (proposedUnitConversion?.multiplierToBase ? proposedUnitConversion.packUnitName : null),
       multiplierToBase: round4Decimal(multRaw),
       allowBulk,
       allowPartial,
-      bulkUnitPrice: bulkPriceNum !== null ? round2Decimal(bulkPriceNum) : null,
-      partialUnitPrice: partialPriceNum !== null ? round2Decimal(partialPriceNum) : null,
-      purchasePrice: Math.max(0, round2Decimal(Number.isFinite(purchasePrice) ? purchasePrice : 0)),
+      bulkUnitPrice: cleanBulk,
+      partialUnitPrice: cleanPartial,
+      purchasePrice: cleanPurchase,
       dispatchCost: Math.max(0, round2Decimal(Number.isFinite(dispatchCost) ? dispatchCost : 0)),
       taxRate: Math.min(100, Math.max(0, round2Decimal(Number.isFinite(taxRate) ? taxRate : 0))),
       minOrderQty: round4Decimal(minOrderQty),
@@ -925,9 +1183,9 @@ export async function validateCatalogImportRows(
       trackExpiry: parseBoolInput(m.trackExpiry, Boolean(expiryDate)),
       expiryDate,
       productionDate,
-      whZone: m.whZone ? String(m.whZone).trim() || null : null,
-      zoneLocation: m.zoneLocation ? String(m.zoneLocation).trim() || null : null,
-      zoneBin: m.zoneBin ? String(m.zoneBin).trim() || null : null,
+      whZone: resolvedWhZone,
+      zoneLocation: resolvedZoneLocation,
+      zoneBin: resolvedZoneBin,
       batchCodes,
       supplierBatchCode: m.supplierBatchCode ? String(m.supplierBatchCode).trim() || null : null,
       shipmentRef: m.shipmentRef ? String(m.shipmentRef).trim() || null : null,
@@ -935,6 +1193,8 @@ export async function validateCatalogImportRows(
       imageUrl: typeof m.imageUrl === "string" && m.imageUrl.trim() ? m.imageUrl.trim() : null,
       galleryEntries: parseGalleryUrlsInput(m.galleryUrls),
       shortVideoUrl: isSafeItemMediaUrl(m.shortVideoUrl),
+      proposedUnitConversion,
+      pricingFlags,
       status: rawStatus || "ACTIVE",
     });
   }
@@ -943,22 +1203,38 @@ export async function validateCatalogImportRows(
     totalRows: params.rawRows.length,
     validRows,
     invalidRows,
+    warnings,
+    seenSkus: Array.from(seenFileSkus),
+    seenBarcodes: Array.from(seenFileBarcodes),
     detectedMapping: params.detectedMapping,
   };
 }
 
 export function generateImportErrorSheet(
   errors: RowValidationError[],
-  format: "xlsx" | "csv" = "xlsx"
+  format: "xlsx" | "csv" = "xlsx",
+  warnings: RowValidationWarning[] = []
 ): { buffer: Buffer; contentType: string; fileName: string } {
-  const flatRows = errors.map((e) => ({
-    Row_Number: e.rowNumber,
-    SKU: e.sku,
-    Name_Ar: e.nameAr,
-    Error_Codes: e.codes.join(" | "),
-    Error_Details: e.messages.join(" ؛ "),
-    ...e.raw,
-  }));
+  const flatRows = [
+    ...errors.map((e) => ({
+      Severity: "ERROR",
+      Row_Number: e.rowNumber,
+      SKU: e.sku,
+      Name_Ar: e.nameAr,
+      Error_Codes: e.codes.join(" | "),
+      Error_Details: e.messages.join(" ؛ "),
+      ...e.raw,
+    })),
+    ...warnings.map((w) => ({
+      Severity: "WARNING",
+      Row_Number: w.rowNumber,
+      SKU: w.sku,
+      Name_Ar: w.nameAr,
+      Error_Codes: w.codes.join(" | "),
+      Error_Details: w.messages.join(" ؛ "),
+      ...(w.raw || {}),
+    })),
+  ];
 
   if (format === "csv") {
     const ws = XLSX.utils.json_to_sheet(flatRows);

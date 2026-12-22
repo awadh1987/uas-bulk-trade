@@ -146,7 +146,21 @@ async function handleImportPost(req: NextRequest) {
       userDisplay: auth.actor.userDisplay || "مسؤول المخزون",
     };
 
-    const mode = String(bodyObj.mode || "DRY_RUN").trim().toUpperCase() === "COMMIT" ? "COMMIT" : "DRY_RUN";
+    const rawMode = String(bodyObj.mode || "DRY_RUN").trim().toUpperCase();
+    const mode: "DRY_RUN" | "STAGED_PREVIEW" | "COMMIT" =
+      rawMode === "COMMIT"
+        ? "COMMIT"
+        : rawMode === "STAGED_PREVIEW"
+          ? "STAGED_PREVIEW"
+          : "DRY_RUN";
+    const referenceSourceLabel = String(bodyObj.referenceSource || "").trim().slice(0, 80) || null;
+    const priorSeenSkus = Array.isArray(bodyObj.priorSeenSkus)
+      ? bodyObj.priorSeenSkus.map((s) => String(s ?? ""))
+      : undefined;
+    const priorSeenBarcodes = Array.isArray(bodyObj.priorSeenBarcodes)
+      ? bodyObj.priorSeenBarcodes.map((s) => String(s ?? ""))
+      : undefined;
+    const rowOffset = Number.isFinite(Number(bodyObj.rowOffset)) ? Math.max(0, Math.trunc(Number(bodyObj.rowOffset))) : 0;
     const duplicatePolicy =
       String(bodyObj.duplicatePolicy || "UPDATE").trim().toUpperCase() === "REJECT"
         ? "REJECT"
@@ -180,53 +194,73 @@ async function handleImportPost(req: NextRequest) {
         rawRows: parsed.rawRows,
         detectedMapping: parsed.detectedMapping,
         duplicatePolicy,
+        priorSeenSkus,
+        priorSeenBarcodes,
+        rowOffset,
       })
     );
 
-    if (mode === "DRY_RUN") {
-      const batchNumber = `DRY-${Date.now().toString(36).toUpperCase()}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
+    if (mode === "DRY_RUN" || mode === "STAGED_PREVIEW") {
+      const prefix = mode === "STAGED_PREVIEW" ? "STG" : "DRY";
+      const batchNumber = `${prefix}-${Date.now().toString(36).toUpperCase()}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
       const batch = await prisma.catalogImportBatch.create({
         data: {
           tenantSlug,
           batchNumber,
           fileName,
           fileFormat: parsed.fileFormat,
-          mode: "DRY_RUN",
-          status: validation.invalidRows.length > 0 ? "PARTIAL_ERRORS" : "VALIDATED",
+          mode,
+          status:
+            mode === "STAGED_PREVIEW"
+              ? "STAGED_PREVIEW"
+              : validation.invalidRows.length > 0
+                ? "PARTIAL_ERRORS"
+                : "VALIDATED",
           totalRows: validation.totalRows,
           validRows: validation.validRows.length,
           invalidRows: validation.invalidRows.length,
           committedItems: 0,
           columnMappingJson: JSON.stringify(validation.detectedMapping),
           errorsJson: JSON.stringify(validation.invalidRows),
-          summaryJson: JSON.stringify({ previewCount: validation.validRows.length }),
+          summaryJson: JSON.stringify({
+            previewCount: validation.validRows.length,
+            warningCount: validation.warnings.length,
+            zeroSpreadCount: validation.validRows.filter((r) => r.pricingFlags?.includes("ZERO_SPREAD")).length,
+            proposedUomCount: validation.validRows.filter((r) => Boolean(r.proposedUnitConversion)).length,
+            referenceSource: referenceSourceLabel,
+          }),
           createdById: actor.userId ?? null,
           createdByName: actor.userDisplay,
         },
       });
       const errCsv =
-        validation.invalidRows.length > 0
-          ? generateImportErrorSheet(validation.invalidRows, "csv").buffer.toString("base64")
+        validation.invalidRows.length > 0 || validation.warnings.length > 0
+          ? generateImportErrorSheet(validation.invalidRows, "csv", validation.warnings).buffer.toString("base64")
           : null;
       return NextResponse.json({
         success: true,
-        mode: "DRY_RUN",
+        mode,
+        referenceSource: referenceSourceLabel,
         batchId: batch.id,
         batchNumber: batch.batchNumber,
         totalRows: validation.totalRows,
         validCount: validation.validRows.length,
         invalidCount: validation.invalidRows.length,
+        warningCount: validation.warnings.length,
+        seenSkus: validation.seenSkus,
+        seenBarcodes: validation.seenBarcodes,
         detectedMapping: validation.detectedMapping,
         previewValidRows: validation.validRows.slice(0, 50),
         errors: validation.invalidRows,
+        warnings: validation.warnings,
         errorReportCsvBase64: errCsv,
       });
     }
 
     // Strict atomic commit fails cleanly with 422 if any invalid rows exist and commitValidOnly is false
     if (validation.invalidRows.length > 0 && !commitValidOnly) {
-      const errCsv = generateImportErrorSheet(validation.invalidRows, "csv").buffer.toString("base64");
-      const errXlsx = generateImportErrorSheet(validation.invalidRows, "xlsx").buffer.toString("base64");
+      const errCsv = generateImportErrorSheet(validation.invalidRows, "csv", validation.warnings).buffer.toString("base64");
+      const errXlsx = generateImportErrorSheet(validation.invalidRows, "xlsx", validation.warnings).buffer.toString("base64");
       const failedBatch = await prisma.catalogImportBatch.create({
         data: {
           tenantSlug,
@@ -281,6 +315,11 @@ async function handleImportPost(req: NextRequest) {
       { maxWait: 10000, timeout: 60000 }
     );
 
+    const diagCsv =
+      validation.invalidRows.length > 0 || validation.warnings.length > 0
+        ? generateImportErrorSheet(validation.invalidRows, "csv", validation.warnings).buffer.toString("base64")
+        : null;
+
     return NextResponse.json(
       {
         success: true,
@@ -289,8 +328,13 @@ async function handleImportPost(req: NextRequest) {
         batchNumber: committed.batch.batchNumber,
         committedCount: committed.committedItems.length,
         invalidCount: validation.invalidRows.length,
+        warningCount: validation.warnings.length,
+        seenSkus: validation.seenSkus,
+        seenBarcodes: validation.seenBarcodes,
         items: committed.committedItems,
         errors: validation.invalidRows,
+        warnings: validation.warnings,
+        errorReportCsvBase64: diagCsv,
       },
       { status: 201 }
     );

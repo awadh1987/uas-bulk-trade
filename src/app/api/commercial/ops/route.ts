@@ -97,7 +97,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       ]);
 
     const commercialCatalog = catalogData.items.filter(
-      (i) => (i.sectorType || "HARVEST").toUpperCase() === "COMMERCIAL"
+      (i) => (i.sectorType || "COMMERCIAL").toUpperCase() === "COMMERCIAL"
     );
 
     const stagedByItem = new Map<string, number>();
@@ -227,7 +227,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       tenantSlug: scope.tenantSlug,
       commercialCatalog,
       allInventorySuggestions: catalogData.inventorySuggestions.filter(
-        (s) => (s.sectorType || "HARVEST").toUpperCase() === "COMMERCIAL"
+        (s) => (s.sectorType || "COMMERCIAL").toUpperCase() === "COMMERCIAL"
       ),
       requests: reqRows.map(serializeRequest),
       stockBuckets,

@@ -9,98 +9,25 @@ import {
   Clock,
   EyeOff,
   Layers,
-  Package,
   Plus,
   RefreshCw,
   Send,
   ShoppingBag,
   Trash2,
-  Truck,
 } from "lucide-react";
 import { fmtNum } from "@/lib/formulas";
 import { formatIsoToDmy, formatIsoToDmyTime, formatMoney, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import type { ClientCatalogBoardItemView } from "@/lib/clientPortal/portalTypes";
-import { MultiUnitInventoryPanel } from "@/components/MultiUnitInventoryPanel";
 import { CommercialCatalogControlPanel } from "@/components/CommercialCatalogControlPanel";
 import { CommercialCore2OpsPanel } from "@/components/CommercialCore2OpsPanel";
 import { CatalogBulkDeleteModal } from "@/components/CatalogBulkDeleteModal";
 import { ItemMediaControl } from "@/components/ItemMediaControl";
-import type { ItemMediaEntry } from "@/lib/itemMediaTypes";
 import {
   BulkRowCheckbox,
   BulkSelectMasterBar,
   StickyBulkActionBar,
   useBulkSelection,
 } from "@/components/BulkSelectionActionBar";
-
-interface CommercialStockBucket {
-  id: string;
-  itemId: string;
-  sku: string;
-  itemNameAr: string;
-  imageUrl?: string | null;
-  mediaGallery?: ItemMediaEntry[];
-  shortVideoUrl?: string | null;
-  videoPosterUrl?: string | null;
-  videoDurationSec?: number | null;
-  categoryNameAr?: string | null;
-  sectorType?: string;
-  producerCompany?: string | null;
-  countryOfOrigin?: string | null;
-  productionDate?: string | null;
-  expiryDate?: string | null;
-  taxRate?: number;
-  purchasePrice?: number;
-  dispatchCost?: number;
-  wholesalePrice?: number;
-  retailPrice?: number;
-  baseUnitLabel: string;
-  warehouseId: string;
-  warehouseNameAr: string;
-  onHandBaseQty: number;
-  reservedBaseQty: number;
-  outboundStagedBaseQty: number;
-  availableBaseQty: number;
-  avgUnitCostBase: number;
-  updatedAtDisplay: string;
-}
-
-interface CommercialMovementRow {
-  id: string;
-  itemId?: string;
-  sku?: string;
-  itemNameAr?: string;
-  imageUrl?: string | null;
-  warehouseNameAr?: string;
-  movementType: string;
-  direction?: "INBOUND" | "OUTBOUND";
-  directionLabelAr?: string;
-  enteredQty: number;
-  baseQtyDelta: number;
-  unitCostBase: number;
-  createdAt: string;
-  createdAtDisplay?: string;
-  notes?: string | null;
-  item?: { id?: string; sku: string; nameAr: string; imageUrl?: string | null; baseUnit?: { nameAr: string } };
-  warehouse?: { nameAr: string };
-  enteredUnit?: { nameAr: string };
-}
-
-interface CommercialDispatchView {
-  id: string;
-  dispatchNumber: string;
-  requestId: string | null;
-  driverName: string | null;
-  vehicleInfo: string | null;
-  tripStatus: string;
-  podNotes: string | null;
-  createdAt: string;
-  createdAtDisplay: string;
-  pickedAtDisplay: string | null;
-  packedAtDisplay: string | null;
-  dispatchedAtDisplay: string | null;
-  deliveredAtDisplay: string | null;
-}
 
 interface CommercialRequestView {
   id: string;
@@ -142,29 +69,24 @@ const CATEGORY_LABELS_AR: Record<string, string> = {
   GENERAL_COMMERCIAL: "تجارة عامة (جملة وتجزئة)",
 };
 
-const TRIP_STATUS_LABELS: Record<string, string> = {
-  PENDING_PICK: "بانتظار السحب",
-  PICKING: "قيد التجهيز والتعبئة",
-  PACKED_STAGED: "مغلف وجاهز للشحن",
-  IN_TRANSIT: "في الطريق للتسليم",
-  DELIVERED: "تم التسليم (POD)",
-  PARTIAL_RETURN: "تسليم جزئي / مرتجع",
-};
-
 export function CommercialSectorWorkspace({
   readOnly = false,
   onRefreshState,
   onToast,
 }: CommercialSectorWorkspaceProps) {
   const formUid = useId();
-  const [subTab, setSubTab] = useState<"orders" | "catalog" | "warehouse" | "dispatch" | "core2">(() => {
+  const [subTab, setSubTab] = useState<"orders" | "catalog" | "warehouse" | "core2">(() => {
     if (typeof window !== "undefined") {
       const stored = window.sessionStorage.getItem("uas_commercial_subtab");
+      if (stored === "dispatch") {
+        window.sessionStorage.setItem("uas_core2_subtab", "dispatch");
+        window.sessionStorage.setItem("uas_commercial_subtab", "core2");
+        return "core2";
+      }
       if (
         stored === "orders" ||
         stored === "catalog" ||
         stored === "warehouse" ||
-        stored === "dispatch" ||
         stored === "core2"
       ) {
         return stored;
@@ -177,11 +99,16 @@ export function CommercialSectorWorkspace({
     if (typeof window === "undefined") return;
     const handler = (event: Event) => {
       const detail = (event as CustomEvent<string>).detail;
+      if (detail === "dispatch") {
+        window.sessionStorage.setItem("uas_core2_subtab", "dispatch");
+        window.dispatchEvent(new CustomEvent("uas:core2-subtab", { detail: "dispatch" }));
+        setSubTab("core2");
+        return;
+      }
       if (
         detail === "orders" ||
         detail === "catalog" ||
         detail === "warehouse" ||
-        detail === "dispatch" ||
         detail === "core2"
       ) {
         setSubTab(detail);
@@ -194,14 +121,8 @@ export function CommercialSectorWorkspace({
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
   const [commercialCatalog, setCommercialCatalog] = useState<ClientCatalogBoardItemView[]>([]);
   const [requests, setRequests] = useState<CommercialRequestView[]>([]);
-  const [stockBuckets, setStockBuckets] = useState<CommercialStockBucket[]>([]);
-  const [movements, setMovements] = useState<CommercialMovementRow[]>([]);
-  const [warehouses, setWarehouses] = useState<Array<{ id: string; code: string; nameAr: string }>>([]);
-  const [vendors, setVendors] = useState<Array<{ id: string; code: string; nameAr: string }>>([]);
-  const [dispatches, setDispatches] = useState<CommercialDispatchView[]>([]);
-  const [inventorySuggestions, setInventorySuggestions] = useState<
-    Array<{ id: string; sku: string; nameAr: string; sellPrice: number; baseUnitLabel: string }>
-  >([]);
+  const [stockBucketCount, setStockBucketCount] = useState(0);
+  const [dispatchCount, setDispatchCount] = useState(0);
 
   // Quick Catalog Item Form
   const [catTitle, setCatTitle] = useState("");
@@ -221,23 +142,10 @@ export function CommercialSectorWorkspace({
   const [catDispatchCost, setCatDispatchCost] = useState("");
   const [catImageUrl, setCatImageUrl] = useState("");
 
-  // Quick GRN Form
-  const [grnItemId, setGrnItemId] = useState("");
-  const [grnWarehouseId, setGrnWarehouseId] = useState("");
-  const [grnVendorId, setGrnVendorId] = useState("");
-  const [grnQty, setGrnQty] = useState("10");
-  const [grnCost, setGrnCost] = useState("");
-
-  // Quick Dispatch Form
-  const [dispReqId, setDispReqId] = useState("");
-  const [dispDriver, setDispDriver] = useState("");
-  const [dispVehicle, setDispVehicle] = useState("");
-  const [podEdits, setPodEdits] = useState<Record<string, string>>({});
   const [bulkBusy, setBulkBusy] = useState(false);
 
   const reqBulk = useBulkSelection(useMemo(() => requests.map((r) => r.id), [requests]));
   const catBulk = useBulkSelection(useMemo(() => commercialCatalog.map((c) => c.id), [commercialCatalog]));
-  const dispBulk = useBulkSelection(useMemo(() => dispatches.map((d) => d.id), [dispatches]));
 
   const loadCommercial = useCallback(async (manual = false) => {
     setLoading(true);
@@ -247,35 +155,19 @@ export function CommercialSectorWorkspace({
       const data = (await res.json()) as {
         commercialCatalog?: ClientCatalogBoardItemView[];
         requests?: CommercialRequestView[];
-        stockBuckets?: CommercialStockBucket[];
-        movements?: CommercialMovementRow[];
-        warehouses?: Array<{ id: string; code: string; nameAr: string }>;
-        vendors?: Array<{ id: string; code: string; nameAr: string }>;
-        dispatches?: CommercialDispatchView[];
-        allInventorySuggestions?: Array<{
-          id: string;
-          sku: string;
-          nameAr: string;
-          sellPrice: number;
-          baseUnitLabel: string;
-        }>;
+        stockBuckets?: unknown[];
+        dispatches?: unknown[];
       };
       setCommercialCatalog(data.commercialCatalog || []);
       setRequests(data.requests || []);
-      setStockBuckets(data.stockBuckets || []);
-      setMovements(data.movements || []);
-      setWarehouses(data.warehouses || []);
-      setVendors(data.vendors || []);
-      setDispatches(data.dispatches || []);
-      setInventorySuggestions(data.allInventorySuggestions || []);
-      if (!grnWarehouseId && data.warehouses?.[0]) setGrnWarehouseId(data.warehouses[0].id);
-      if (!grnItemId && data.allInventorySuggestions?.[0]) setGrnItemId(data.allInventorySuggestions[0].id);
+      setStockBucketCount(Array.isArray(data.stockBuckets) ? data.stockBuckets.length : 0);
+      setDispatchCount(Array.isArray(data.dispatches) ? data.dispatches.length : 0);
       setLastRefreshedAt(new Date().toISOString());
       if (manual) onToast("✅ تم تحديث عمليات القطاع التجاري والجملة والتجزئة");
     } finally {
       setLoading(false);
     }
-  }, [grnWarehouseId, grnItemId, onToast]);
+  }, [onToast]);
 
   useEffect(() => {
     let active = true;
@@ -349,63 +241,6 @@ export function CommercialSectorWorkspace({
     if (res.ok) {
       await Promise.all([loadCommercial(false), onRefreshState?.()]);
     }
-  }
-
-  async function handleCreateGrn(e: React.FormEvent) {
-    e.preventDefault();
-    const res = await fetch("/api/commercial/ops", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "CREATE_INBOUND_GRN",
-        itemId: grnItemId,
-        warehouseId: grnWarehouseId,
-        vendorId: grnVendorId || undefined,
-        enteredQty: Number(grnQty || 0),
-        unitCost: Number(grnCost || 0),
-      }),
-    });
-    const data = (await res.json()) as { message?: string; error?: string };
-    onToast(res.ok ? data.message || "✅ تم تسجيل الاستلام المخزني" : data.error || "تعذر القيد");
-    if (res.ok) await loadCommercial(false);
-  }
-
-  async function handleCreateDispatch(e: React.FormEvent) {
-    e.preventDefault();
-    const res = await fetch("/api/commercial/ops", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "CREATE_DISPATCH_TRIP",
-        requestId: dispReqId || null,
-        warehouseId: warehouses[0]?.id || null,
-        driverName: dispDriver || "سائق التوزيع",
-        vehicleInfo: dispVehicle || "شاحنة توزيع",
-      }),
-    });
-    const data = (await res.json()) as { message?: string; error?: string };
-    onToast(res.ok ? data.message || "✅ تم إنشاء أمر التجهيز والتوصيل" : data.error || "تعذر الإنشاء");
-    if (res.ok) {
-      setDispDriver("");
-      setDispVehicle("");
-      await loadCommercial(false);
-    }
-  }
-
-  async function handleUpdateTripStatus(dispatchId: string, tripStatus: string) {
-    const res = await fetch("/api/commercial/ops", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "UPDATE_TRIP_STATUS",
-        dispatchId,
-        tripStatus,
-        podNotes: podEdits[dispatchId],
-      }),
-    });
-    const data = (await res.json()) as { message?: string; error?: string };
-    onToast(res.ok ? data.message || "✅ تم تحديث حالة الرحلة" : data.error || "تعذر التحديث");
-    if (res.ok) await loadCommercial(false);
   }
 
   async function handleBulkOrdersWorkflow(workflowAction: "CONFIRM" | "HANDOVER" | "ARCHIVE") {
@@ -483,32 +318,6 @@ export function CommercialSectorWorkspace({
     }
   }
 
-  async function handleBulkDispatchStatus(tripStatus: string) {
-    if (dispBulk.selectedIds.length === 0) return;
-    setBulkBusy(true);
-    try {
-      let okCount = 0;
-      for (const dispatchId of dispBulk.selectedIds) {
-        const res = await fetch("/api/commercial/ops", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "UPDATE_TRIP_STATUS",
-            dispatchId,
-            tripStatus,
-            podNotes: podEdits[dispatchId],
-          }),
-        });
-        if (res.ok) okCount += 1;
-      }
-      onToast(`✅ تم تحديث حالة ${okCount} رحلة إلى ${TRIP_STATUS_LABELS[tripStatus] || tripStatus}`);
-      dispBulk.clearSelection();
-      await loadCommercial(false);
-    } finally {
-      setBulkBusy(false);
-    }
-  }
-
   return (
     <section data-testid="commercial-sector-workspace" className="space-y-5 text-xs">
       {/* Header Banner */}
@@ -554,22 +363,21 @@ export function CommercialSectorWorkspace({
         </div>
         <div className="card-surface rounded-2xl p-3.5 border border-slate-200 dark:border-slate-800">
           <div className="text-slate-500 font-bold">مواقع/أرصدة المستودعات</div>
-          <div className="text-lg font-black mt-1 text-indigo-600 tabular-nums">{stockBuckets.length}</div>
+          <div className="text-lg font-black mt-1 text-indigo-600 tabular-nums">{stockBucketCount}</div>
         </div>
         <div className="card-surface rounded-2xl p-3.5 border border-slate-200 dark:border-slate-800">
           <div className="text-slate-500 font-bold">رحلات التجهيز والتوصيل</div>
-          <div className="text-lg font-black mt-1 text-amber-600 tabular-nums">{dispatches.length}</div>
+          <div className="text-lg font-black mt-1 text-amber-600 tabular-nums">{dispatchCount}</div>
         </div>
       </div>
 
-      {/* Section 2 Workflow Tabs */}
+      {/* Section 2 Workflow Tabs (Consolidated — legacy disconnected dispatch & 5-panel stack retired) */}
       <div className="flex flex-wrap gap-1.5">
         {[
           { id: "orders" as const, label: `طلبات القطاع التجاري (${requests.length})`, Icon: ClipboardCheck },
           { id: "catalog" as const, label: `الكتالوج متعدد الفئات (${commercialCatalog.length})`, Icon: Layers },
-          { id: "warehouse" as const, label: `المستودعات والوارد (GRN / Buckets)`, Icon: Boxes },
-          { id: "dispatch" as const, label: `التجهيز والرحلات وإثبات التسليم (${dispatches.length})`, Icon: Truck },
-          { id: "core2" as const, label: "محرك الإمداد والتجهيز والمرتجعات (Core 2)", Icon: Boxes },
+          { id: "warehouse" as const, label: `إدارة الأصناف والمستودعات والاستيراد`, Icon: Boxes },
+          { id: "core2" as const, label: "الوارد والصادر والتجهيز والإرساليات والمرتجعات (Core 2)", Icon: Boxes },
         ].map(({ id, label, Icon }) => (
           <button
             key={id}
@@ -931,13 +739,6 @@ export function CommercialSectorWorkspace({
                       setCommercialCatalog((prev) =>
                         prev.map((c) => (c.id === item.id ? { ...c, imageUrl: url } : c))
                       );
-                      if (item.inventoryItemId) {
-                        setStockBuckets((prev) =>
-                          prev.map((sb) =>
-                            sb.itemId === item.inventoryItemId ? { ...sb, imageUrl: url } : sb
-                          )
-                        );
-                      }
                     }}
                     onToast={onToast}
                   />
@@ -1030,447 +831,13 @@ export function CommercialSectorWorkspace({
         </div>
       )}
 
-      {/* 3. Warehouse Multi-Unit Stock Buckets & Inbound GRN */}
+      {/* 3. Unified Catalog & Multi-Unit Warehouse Control Plane */}
       {subTab === "warehouse" && (
         <div className="space-y-4">
-          {!readOnly && (
-            <form
-              onSubmit={handleCreateGrn}
-              className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end"
-            >
-              <div>
-                <label htmlFor={`${formUid}-f6`} className="block font-bold mb-1">الصنف المخزني</label>
-                <select id={`${formUid}-f6`} name="select_field_6"
-                  value={grnItemId}
-                  onChange={(e) => setGrnItemId(e.target.value)}
-                  className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
-                >
-                  {inventorySuggestions.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.nameAr}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor={`${formUid}-f7`} className="block font-bold mb-1">المستودع</label>
-                <select id={`${formUid}-f7`} name="select_field_7"
-                  value={grnWarehouseId}
-                  onChange={(e) => setGrnWarehouseId(e.target.value)}
-                  className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
-                >
-                  {warehouses.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.nameAr}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor={`${formUid}-f8`} className="block font-bold mb-1">المورد (اختياري)</label>
-                <select id={`${formUid}-f8`} name="select_field_8"
-                  value={grnVendorId}
-                  onChange={(e) => setGrnVendorId(e.target.value)}
-                  className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
-                >
-                  <option value="">استلام مباشر</option>
-                  {vendors.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.nameAr}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor={`${formUid}-f9`} className="block font-bold mb-1">كمية الاستلام (GRN)</label>
-                <input id={`${formUid}-f9`} name="number_field_9"
-                  type="number"
-                  min="0.01"
-                  step="any"
-                  value={grnQty}
-                  onChange={(e) => setGrnQty(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-mono"
-                />
-              </div>
-              <div>
-                <label htmlFor={`${formUid}-f10`} className="block font-bold mb-1">التكلفة للوحدة</label>
-                <input id={`${formUid}-f10`} name="number_field_10"
-                  type="number"
-                  min="0"
-                  step="any"
-                  value={grnCost}
-                  onChange={(e) => setGrnCost(e.target.value)}
-                  placeholder="0"
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-mono"
-                />
-              </div>
-              <button type="submit" className="px-3.5 py-2 rounded-xl accent-bg font-extrabold">
-                + قيد استلام وارد (GRN)
-              </button>
-            </form>
-          )}
-
-          <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 overflow-x-auto">
-            <table className="w-full text-right border-collapse">
-              <thead>
-                <tr className="border-b bg-slate-100 dark:bg-slate-800">
-                  <th className="p-2">الصنف / SKU</th>
-                  <th className="p-2">المنتج والمنشأ</th>
-                  <th className="p-2">الإنتاج والانتهاء</th>
-                  <th className="p-2">التكلفة / الضريبة / البيع</th>
-                  <th className="p-2">المستودع</th>
-                  <th className="p-2">الرصيد الفعلي (onHand)</th>
-                  <th className="p-2">المحجوز (Reserved)</th>
-                  <th className="p-2">قيد التجهيز (Staged)</th>
-                  <th className="p-2">المتاح للبيع (Available)</th>
-                  <th className="p-2">آخر تحديث</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-                {stockBuckets.map((b) => (
-                  <tr key={b.id}>
-                    <td className="p-2 font-bold">
-                      <div className="flex items-center gap-2.5">
-                        <ItemMediaControl
-                          size="sm"
-                          itemId={b.itemId}
-                          imageUrl={b.imageUrl}
-                          mediaGallery={b.mediaGallery}
-                          shortVideoUrl={b.shortVideoUrl}
-                          videoPosterUrl={b.videoPosterUrl}
-                          videoDurationSec={b.videoDurationSec}
-                          itemName={b.itemNameAr}
-                          sku={b.sku}
-                          categoryLabel={b.categoryNameAr || undefined}
-                          unitLabel={b.baseUnitLabel}
-                          stockLabel={`متاح: ${fmtNum(b.availableBaseQty)} ${b.baseUnitLabel} (فعلي: ${fmtNum(b.onHandBaseQty)})`}
-                          priceLabel={
-                            Number(b.wholesalePrice || 0) > 0
-                              ? `جملة: ${fmtNum(Number(b.wholesalePrice))}`
-                              : undefined
-                          }
-                          canUpload={!readOnly}
-                          onImageUpdated={(url) => {
-                            setStockBuckets((prev) =>
-                              prev.map((row) =>
-                                row.itemId === b.itemId ? { ...row, imageUrl: url } : row
-                              )
-                            );
-                            setCommercialCatalog((prev) =>
-                              prev.map((c) =>
-                                c.inventoryItemId === b.itemId ? { ...c, imageUrl: url } : c
-                              )
-                            );
-                            setMovements((prev) =>
-                              prev.map((mv) =>
-                                (mv.itemId || mv.item?.id) === b.itemId
-                                  ? {
-                                      ...mv,
-                                      imageUrl: url,
-                                      item: mv.item ? { ...mv.item, imageUrl: url } : mv.item,
-                                    }
-                                  : mv
-                              )
-                            );
-                          }}
-                          onToast={onToast}
-                        />
-                        <div>
-                          <div>{b.itemNameAr}</div>
-                          <div className="text-[10px] text-slate-400 font-mono">{b.sku}</div>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="p-2 text-[11px] text-slate-600 dark:text-slate-300">
-                      <div>{b.producerCompany || "—"}</div>
-                      <div className="text-slate-400">{b.countryOfOrigin || "—"}</div>
-                    </td>
-                    <td className="p-2 font-mono text-[10px]">
-                      <div>إنتاج: <bdi dir="ltr">{b.productionDate ? formatIsoToDmy(b.productionDate) : "—"}</bdi></div>
-                      <div className="text-rose-600 dark:text-rose-400">
-                        انتهاء: <bdi dir="ltr">{b.expiryDate ? formatIsoToDmy(b.expiryDate) : "—"}</bdi>
-                      </div>
-                    </td>
-                    <td className="p-2 font-mono text-[10px]">
-                      <div>شراء: {fmtNum(Number(b.purchasePrice || 0))} | توصيل: {fmtNum(Number(b.dispatchCost || 0))}</div>
-                      <div className="text-emerald-700 dark:text-emerald-300 font-bold">
-                        جملة: {fmtNum(Number(b.wholesalePrice || 0))} | ضريبة: {fmtNum(Number(b.taxRate || 0))}%
-                      </div>
-                    </td>
-                    <td className="p-2">{b.warehouseNameAr}</td>
-                    <td className="p-2 font-mono">{fmtNum(b.onHandBaseQty)} {b.baseUnitLabel}</td>
-                    <td className="p-2 font-mono text-amber-600">{fmtNum(b.reservedBaseQty)}</td>
-                    <td className="p-2 font-mono text-indigo-600">{fmtNum(b.outboundStagedBaseQty)}</td>
-                    <td className="p-2 font-mono font-black text-emerald-700 dark:text-emerald-300">
-                      {fmtNum(b.availableBaseQty)} {b.baseUnitLabel}
-                    </td>
-                    <td className="p-2 font-mono text-slate-400"><bdi dir="ltr">{b.updatedAtDisplay}</bdi></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Commercial Inbound & Outbound Movements Ledger (الوارد والصادر) */}
-          <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="font-black text-slate-800 dark:text-slate-100">
-                سجل حركات الوارد والصادر للقطاع التجاري ({movements.length})
-              </div>
-              <span className="text-[11px] text-slate-500">توثيق زمني: يوم / شهر / سنة — س:د</span>
-            </div>
-            {movements.length === 0 ? (
-              <div className="text-center py-4 text-slate-500">لا توجد حركات وارد أو صادر في القطاع التجاري حتى الآن.</div>
-            ) : (
-              <div className="overflow-x-auto max-h-64">
-                <table className="w-full text-right border-collapse text-[11px]">
-                  <thead>
-                    <tr className="bg-slate-100 dark:bg-slate-800">
-                      <th className="p-2">التاريخ والوقت</th>
-                      <th className="p-2">نوع الحركة</th>
-                      <th className="p-2">الصنف</th>
-                      <th className="p-2">المستودع</th>
-                      <th className="p-2">الكمية</th>
-                      <th className="p-2">ملاحظات</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-                    {movements.map((m) => {
-                      const isIn = m.direction === "INBOUND" || Number(m.baseQtyDelta) >= 0;
-                      const ts = m.createdAtDisplay || formatIsoToDmyTime(m.createdAt);
-                      return (
-                        <tr key={m.id}>
-                          <td className="p-2 font-mono whitespace-nowrap"><bdi dir="ltr">{ts}</bdi></td>
-                          <td className="p-2 whitespace-nowrap">
-                            <span
-                              className={`px-2 py-0.5 rounded-full font-extrabold text-[10px] ${isIn
-                                ? "bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300"
-                                : "bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300"
-                                }`}
-                            >
-                              {m.directionLabelAr || (isIn ? "وارد (+)" : "صادر (-)")} • {m.movementType}
-                            </span>
-                          </td>
-                          <td className="p-2 font-bold">
-                            <div className="flex items-center gap-2">
-                              <ItemMediaControl
-                                size="xs"
-                                itemId={m.itemId || m.item?.id}
-                                imageUrl={m.imageUrl ?? m.item?.imageUrl ?? null}
-                                itemName={m.item?.nameAr || m.itemNameAr || "صنف"}
-                                sku={m.item?.sku || m.sku}
-                                unitLabel={m.item?.baseUnit?.nameAr}
-                                canUpload={!readOnly && Boolean(m.itemId || m.item?.id)}
-                                showQuickActions={false}
-                                onImageUpdated={(url) => {
-                                  const targetItemId = m.itemId || m.item?.id;
-                                  if (!targetItemId) return;
-                                  setStockBuckets((prev) =>
-                                    prev.map((sb) =>
-                                      sb.itemId === targetItemId ? { ...sb, imageUrl: url } : sb
-                                    )
-                                  );
-                                  setMovements((prev) =>
-                                    prev.map((mv) =>
-                                      (mv.itemId || mv.item?.id) === targetItemId
-                                        ? {
-                                            ...mv,
-                                            imageUrl: url,
-                                            item: mv.item ? { ...mv.item, imageUrl: url } : mv.item,
-                                          }
-                                        : mv
-                                    )
-                                  );
-                                }}
-                                onToast={onToast}
-                              />
-                              <span>{m.item?.nameAr || m.itemNameAr || "—"}</span>
-                            </div>
-                          </td>
-                          <td className="p-2 text-slate-500">{m.warehouse?.nameAr || m.warehouseNameAr || "—"}</td>
-                          <td className="p-2 font-mono font-bold whitespace-nowrap">
-                            <bdi dir="ltr">
-                              {isIn ? "+" : "-"}
-                              {fmtNum(Math.abs(Number(m.baseQtyDelta || m.enteredQty)))} {m.item?.baseUnit?.nameAr || ""}
-                            </bdi>
-                          </td>
-                          <td className="p-2 text-slate-500">{m.notes || "—"}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-
-          <MultiUnitInventoryPanel
-            sectorFilter="COMMERCIAL"
-            readOnly={readOnly}
-            onRefreshState={() => loadCommercial(false)}
-            onToast={onToast}
-          />
-
           <CommercialCatalogControlPanel
             onRefreshParent={() => loadCommercial(false)}
             onToast={onToast}
           />
-        </div>
-      )}
-
-      {/* 4. Outbound Picking, Packing & Dispatch POD */}
-      {subTab === "dispatch" && (
-        <div className="space-y-4">
-          {!readOnly && (
-            <form
-              onSubmit={handleCreateDispatch}
-              className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end"
-            >
-              <div>
-                <label htmlFor={`${formUid}-f11`} className="block font-bold mb-1">ربط بطلب عميل تجاري</label>
-                <select id={`${formUid}-f11`} name="select_field_11"
-                  value={dispReqId}
-                  onChange={(e) => setDispReqId(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 font-bold"
-                >
-                  <option value="">شحنة / رحلة عامة</option>
-                  {requests.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.requestNumber} — {r.clientAccount?.fullName || "عميل"}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor={`${formUid}-f12`} className="block font-bold mb-1">السائق / الموزع</label>
-                <input id={`${formUid}-f12`} name="input_field_12"
-                  value={dispDriver}
-                  onChange={(e) => setDispDriver(e.target.value)}
-                  placeholder="اسم السائق أو المسؤول"
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
-                />
-              </div>
-              <div>
-                <label htmlFor={`${formUid}-f13`} className="block font-bold mb-1">المركبة / رقم اللوحة</label>
-                <input id={`${formUid}-f13`} name="input_field_13"
-                  value={dispVehicle}
-                  onChange={(e) => setDispVehicle(e.target.value)}
-                  placeholder="مثال: دينا 4521"
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
-                />
-              </div>
-              <button type="submit" className="px-3.5 py-2 rounded-xl accent-bg font-extrabold inline-flex items-center justify-center gap-1">
-                <Package className="w-3.5 h-3.5" />
-                <span>إنشاء أمر تجهيز وتوصيل</span>
-              </button>
-            </form>
-          )}
-
-          <div className="space-y-3">
-            {dispatches.length > 0 && (
-              <BulkSelectMasterBar
-                visibleCount={dispatches.length}
-                selectedCount={dispBulk.selectedCount}
-                allVisibleSelected={dispBulk.allVisibleSelected}
-                someVisibleSelected={dispBulk.someVisibleSelected}
-                onToggleAllVisible={dispBulk.toggleAllVisible}
-                onClearSelection={dispBulk.clearSelection}
-                itemLabelPlural="رحلة"
-                testIdPrefix="commercial-dispatch"
-              />
-            )}
-            {dispatches.map((d, __idx0) => (
-              <div
-                key={d.id}
-                className={`card-surface rounded-2xl p-4 border space-y-2.5 transition ${dispBulk.isSelected(d.id)
-                  ? "border-emerald-500 ring-1 ring-emerald-500/30"
-                  : "border-slate-200 dark:border-slate-700"
-                  }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <BulkRowCheckbox
-                      rowId={d.id}
-                      label={`رحلة ${d.dispatchNumber}`}
-                      checked={dispBulk.isSelected(d.id)}
-                      onToggle={dispBulk.toggleOne}
-                      uidPrefix={`${formUid}-disp`}
-                    />
-                    <span className="font-mono font-black px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
-                      <bdi dir="ltr">{d.dispatchNumber}</bdi>
-                    </span>
-                    <span className="px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-extrabold text-[10px]">
-                      {TRIP_STATUS_LABELS[d.tripStatus] || d.tripStatus}
-                    </span>
-                    <span className="font-bold">{d.driverName} — {d.vehicleInfo}</span>
-                  </div>
-                  <span className="font-mono text-slate-400">
-                    <bdi dir="ltr">{d.createdAtDisplay}</bdi>
-                  </span>
-                </div>
-
-                {!readOnly && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input id={`${formUid}-f24-${__idx0}`} name={`text_field_24_${__idx0}`} aria-label="ملاحظات إثبات التسليم (POD) أو المرتجع"
-                      type="text"
-                      value={podEdits[d.id] ?? d.podNotes ?? ""}
-                      onChange={(e) => setPodEdits((prev) => ({ ...prev, [d.id]: e.target.value }))}
-                      placeholder="ملاحظات إثبات التسليم (POD) أو المرتجع..."
-                      className="flex-1 min-w-[200px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
-                    />
-                    {["PICKING", "PACKED_STAGED", "IN_TRANSIT", "DELIVERED"].map((st) => (
-                      <button
-                        key={st}
-                        type="button"
-                        onClick={() => void handleUpdateTripStatus(d.id, st)}
-                        className={`px-2.5 py-1.5 rounded-xl font-bold ${d.tripStatus === st
-                          ? "accent-bg"
-                          : "border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-                          }`}
-                      >
-                        {TRIP_STATUS_LABELS[st]}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-          {!readOnly && (
-            <StickyBulkActionBar
-              selectedCount={dispBulk.selectedCount}
-              onClearSelection={dispBulk.clearSelection}
-              busy={bulkBusy}
-              itemLabelPlural="رحلة"
-              actions={[
-                {
-                  id: "disp-pick",
-                  label: "قيد التجهيز للمحدد",
-                  tone: "secondary",
-                  onClick: () => handleBulkDispatchStatus("PICKING"),
-                },
-                {
-                  id: "disp-pack",
-                  label: "تم التغليف للمحدد",
-                  tone: "secondary",
-                  onClick: () => handleBulkDispatchStatus("PACKED_STAGED"),
-                },
-                {
-                  id: "disp-transit",
-                  label: "في الطريق للمحدد",
-                  tone: "secondary",
-                  onClick: () => handleBulkDispatchStatus("IN_TRANSIT"),
-                },
-                {
-                  id: "disp-delivered",
-                  label: "تم التسليم للمحدد",
-                  tone: "primary",
-                  icon: <CheckCircle2 className="w-3.5 h-3.5" />,
-                  onClick: () => handleBulkDispatchStatus("DELIVERED"),
-                },
-              ]}
-            />
-          )}
         </div>
       )}
 

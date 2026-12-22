@@ -1960,7 +1960,7 @@ model ClientGoodsRequest {
   clientResponseStatus      String?
   clientResponseNote        String?
   clientRespondedAt         DateTime?
-  sectorType                String              @default("HARVEST") // HARVEST | COMMERCIAL
+  sectorType                String              @default("COMMERCIAL") // COMMERCIAL | HARVEST
   submissionType            String              @default("catalog_order") // catalog_order | client_goods_registration
   fulfillmentPreference     String              @default("branch_pickup") // delivery | branch_pickup
   requestedDeliveryDate     String? // YYYY-MM-DD

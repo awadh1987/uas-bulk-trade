@@ -209,9 +209,19 @@ export type SidebarSectionItemId =
   | "system"
   | "superadmin_licenses"
   | "control_panel"
-  | "voice_console"
   | "mobile"
   | "prompt";
+
+/** Canonical mapping aligning each sidebar section to its parent ERP group(s) so breadcrumbs and sidebar share one IA. */
+export const SIDEBAR_SECTION_ERP_GROUP_MAP: Record<SidebarSectionId, ErpGroupId[]> = {
+  overview_sectors: ["public"],
+  sales_portal: ["commercial"],
+  procurement_vendors: ["commercial"],
+  inventory_operations: ["inventory", "projects", "operations"],
+  finance_accounting: ["finance"],
+  reports_audit: ["intelligence"],
+  system_admin: ["admin"],
+};
 
 export interface SidebarSectionItemDef {
   id: SidebarSectionItemId;
@@ -286,8 +296,8 @@ export function getSidebarSectionsForSector(
         },
         {
           id: "commercial_orders",
-          labelAr: "طلبات العملاء والتسعير",
-          labelEn: "Client Orders & Catalog",
+          labelAr: "الكتالوج والتسعير",
+          labelEn: "Catalog & Pricing",
           requiredModule: "commercial",
         },
       ],
@@ -339,8 +349,8 @@ export function getSidebarSectionsForSector(
         },
         {
           id: "commercial_dispatch",
-          labelAr: "الوارد والصادر والإرساليات",
-          labelEn: "Inbound, Outbound & Dispatch",
+          labelAr: "الوارد والصادر والإرساليات (Core 2)",
+          labelEn: "Inbound, Outbound & Dispatch (Core 2)",
           requiredModule: "commercial",
         },
         {

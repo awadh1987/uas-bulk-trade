@@ -1,4 +1,4 @@
-export const DEFAULT_ROOT_DOMAIN = "qat.world";
+export const DEFAULT_ROOT_DOMAIN = "trading-ye.online";
 
 export const TENANT_SLUG_REGEX = /^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])$/;
 
@@ -504,6 +504,7 @@ function resolveSupportedRootDomains(explicitRootDomain?: string): string[] {
   addRoot(process.env.NEXT_PUBLIC_APP_DOMAIN);
   addRoot("trading-ye.online");
   addRoot(DEFAULT_ROOT_DOMAIN);
+  addRoot("qat.world");
   return Array.from(roots);
 }
 

@@ -4,6 +4,7 @@ import { corsOptionsResponse, jsonError } from "@/lib/apiHelpers";
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
 import { resolveRequestTenantScope } from "@/lib/clientPortal/clientAuth";
 import { listPublishedClientCatalogBoard } from "@/lib/clientPortal/catalogBoard";
+import { computeClientCatalogBoardStats } from "@/lib/clientPortal/portalTypes";
 import { resolveAuthenticatedClient } from "@/lib/clientPortal/clientAuth";
 import { isSectorAllowed } from "@/lib/clientPortal/portalPolicy";
 import { resolveClientSectorAccess } from "@/lib/clientPortal/portalService";
@@ -35,14 +36,16 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       if (wanted && !isSectorAllowed(access.sectorMode, wanted)) {
         return jsonError("⛔ هذا القطاع غير متاح لحسابك", 403);
       }
-      items = allItems.filter((it) => isSectorAllowed(access.sectorMode, it.sectorType || "HARVEST"));
+      items = allItems.filter((it) => isSectorAllowed(access.sectorMode, it.sectorType || "COMMERCIAL"));
     }
+
+    const filteredStats = items === allItems ? stats : computeClientCatalogBoardStats(items);
 
     return NextResponse.json({
       success: true,
       tenantSlug: scope.tenantSlug,
       items,
-      stats,
+      stats: filteredStats,
     });
   } catch (err) {
     console.error("GET /api/client-portal/catalog error:", err);

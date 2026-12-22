@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useId, useEffect, useState } from "react";
-import dynamic from "next/dynamic";
+import Link from "next/link";
 import { createPortal } from "react-dom";
 import { SvgAvatar } from "@/components/SvgAvatar";
 import {
@@ -84,28 +84,6 @@ import { isPlatformAdminSurfaceEnabled } from "@/lib/buildTarget";
 import { isPlatformOwnerIdentity } from "@/lib/licensing/platformOwnerAuth";
 import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 import { type TradingSectorMode } from "@/lib/sectorTerminology";
-
-const SuperadminLicenseGeneratorPanel =
-  process.env.NEXT_PUBLIC_ENABLE_PLATFORM_ADMIN === "0"
-    ? null
-    : dynamic(
-      () =>
-        import("@/components/SuperadminLicenseGeneratorPanel").then(
-          (m) => m.SuperadminLicenseGeneratorPanel
-        ),
-      { ssr: false }
-    );
-
-const PlatformControlPanel =
-  process.env.NEXT_PUBLIC_ENABLE_PLATFORM_ADMIN === "0"
-    ? null
-    : dynamic(
-      () =>
-        import("@/components/PlatformControlPanel").then(
-          (m) => m.PlatformControlPanel
-        ),
-      { ssr: false }
-    );
 import {
   ALL_USER_ROLES,
   ROLE_DEFAULT_PERMISSIONS,
@@ -414,8 +392,6 @@ export function SystemTab({
     | "client-portal"
     | "devices"
     | "security"
-    | "superadmin-licenses"
-    | "control-panel"
   >("branding");
 
   React.useEffect(() => {
@@ -432,16 +408,13 @@ export function SystemTab({
       | "accounting"
       | "client-portal"
       | "devices"
-      | "security"
-      | "superadmin-licenses"
-      | "control-panel" =>
+      | "security" =>
       s === "branding" ||
       s === "users" ||
       s === "accounting" ||
       s === "client-portal" ||
       s === "devices" ||
-      s === "security" ||
-      ((s === "superadmin-licenses" || s === "control-panel") && isPlatformSuperadmin);
+      s === "security";
 
     const readInitialSubTab = () => {
       const rawHash = window.location.hash.replace(/^#\/?/, "");
@@ -497,8 +470,6 @@ export function SystemTab({
       | "client-portal"
       | "devices"
       | "security"
-      | "superadmin-licenses"
-      | "control-panel"
   ) {
     setActiveSubTab(subTab);
     if (typeof window !== "undefined") {
@@ -1693,16 +1664,6 @@ export function SystemTab({
             <option value="security">
               {isAr ? "إعدادات النظام والأمان والربط" : "System Settings & Connectivity"}
             </option>
-            {isPlatformSuperadmin && (
-              <>
-                <option value="superadmin-licenses">
-                  {isAr ? "إدارة التراخيص والمنشآت" : "License & Workspace Provisioning"}
-                </option>
-                <option value="control-panel">
-                  {isAr ? "لوحة حوكمة المنصة" : "Platform Governance Console"}
-                </option>
-              </>
-            )}
           </select>
         </div>
 
@@ -1777,56 +1738,32 @@ export function SystemTab({
           </button>
           {isPlatformSuperadmin && (
             <>
-              <button
-                type="button"
-                onClick={() => handleSelectSubTab("superadmin-licenses")}
-                className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 transition ${activeSubTab === "superadmin-licenses"
-                  ? "accent-bg shadow-sm"
-                  : "card-surface hover:bg-slate-100 dark:hover:bg-slate-800 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30"
-                  }`}
+              <Link
+                href="/superadmin/licenses"
+                className="px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 transition card-surface hover:bg-slate-100 dark:hover:bg-slate-800 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30"
               >
                 <KeyRound className="w-4 h-4" />
                 <span>
                   {isAr
-                    ? "إدارة التراخيص والمنشآت"
-                    : "License & Workspace Provisioning"}
+                    ? "إدارة التراخيص والمنشآت ↗"
+                    : "License & Workspace Provisioning ↗"}
                 </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectSubTab("control-panel")}
-                className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 transition ${activeSubTab === "control-panel"
-                  ? "accent-bg shadow-sm"
-                  : "card-surface hover:bg-slate-100 dark:hover:bg-slate-800 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30"
-                  }`}
+              </Link>
+              <Link
+                href="/control-panel"
+                className="px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 transition card-surface hover:bg-slate-100 dark:hover:bg-slate-800 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30"
               >
                 <ShieldCheck className="w-4 h-4" />
                 <span>
                   {isAr
-                    ? "لوحة حوكمة المنصة"
-                    : "Platform Governance Console"}
+                    ? "لوحة حوكمة المنصة ↗"
+                    : "Platform Governance Console ↗"}
                 </span>
-              </button>
+              </Link>
             </>
           )}
         </div>
       </div>
-
-      {isPlatformSuperadmin && activeSubTab === "superadmin-licenses" && SuperadminLicenseGeneratorPanel && (
-        <SuperadminLicenseGeneratorPanel
-          lang={lang}
-          onToast={onToast}
-          showStandaloneLink
-        />
-      )}
-
-      {isPlatformSuperadmin && activeSubTab === "control-panel" && PlatformControlPanel && (
-        <PlatformControlPanel
-          lang={lang}
-          onToast={onToast}
-          showStandaloneLinks
-        />
-      )}
 
       {activeSubTab === "client-portal" && (
         <TenantClientPortalAdminPanel

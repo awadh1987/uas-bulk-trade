@@ -443,17 +443,17 @@ export const UAS_SUPPORT_CHAPTERS: SupportChapter[] = [
   },
 
   // =========================================================================
-  // CHAPTER 3: Operating Modes (Local Standalone, Office LAN, Cloud qat.world)
+  // CHAPTER 3: Operating Modes (Local Standalone, Office LAN, Cloud trading-ye.online)
   // =========================================================================
   {
     chapterNumber: 3,
     id: "ch3-operating-modes",
-    titleAr: "3. أوضاع التشغيل (محلي Standalone، خادم شبكة LAN، وسحابي qat.world)",
-    titleEn: "3. Operating Modes (Local Standalone, Office LAN 0.0.0.0:3000, Cloud qat.world)",
+    titleAr: "3. أوضاع التشغيل (محلي Standalone، خادم شبكة LAN، وسحابي trading-ye.online)",
+    titleEn: "3. Operating Modes (Local Standalone, Office LAN 0.0.0.0:3010, Cloud trading-ye.online)",
     descriptionAr:
-      "التبديل بين التشغيل المحلي على جهاز واحد، خادم الشبكة المكتبية 0.0.0.0:3000، والخادم السحابي https://qat.world مع مزامنة عدم الاتصال.",
+      "التبديل بين التشغيل المحلي على جهاز واحد، خادم الشبكة المكتبية، والخادم السحابي https://trading-ye.online مع مزامنة عدم الاتصال.",
     descriptionEn:
-      "Configuring Local Standalone (127.0.0.1:3000), Office LAN Server (0.0.0.0:3000), and Cloud Server (https://qat.world) with offline queue sync.",
+      "Configuring Local Standalone, Office LAN Server, and Cloud Server (https://trading-ye.online) with offline queue sync.",
     icon: "Network",
     targetTab: "system",
     sections: [
@@ -462,23 +462,23 @@ export const UAS_SUPPORT_CHAPTERS: SupportChapter[] = [
         chapterNumber: 3,
         chapterId: "ch3-operating-modes",
         titleAr: "الفرق بين الوضع المحلي (Local) وخادم الشبكة (Office LAN) والسحابي (Cloud)",
-        titleEn: "Local Standalone vs. Office LAN Server (0.0.0.0:3000) vs. Cloud (qat.world)",
+        titleEn: "Local Standalone vs. Office LAN Server vs. Cloud (trading-ye.online)",
         summaryAr:
           "يدعم النظام ثلاثة أوضاع تشغيل مرنة مع حفظ الإعدادات في uas.runtime.json وفتح جدار حماية ويندوز تلقائياً لوضع LAN.",
         summaryEn:
-          "UAS supports Local (127.0.0.1:3000), Office LAN (0.0.0.0:3000 with automatic Windows Firewall rule), and Cloud (https://qat.world) modes.",
+          "UAS supports Local, Office LAN (with automatic Windows Firewall rule), and Cloud (https://trading-ye.online) modes.",
         contentAr:
-          "تتضمن منظومة UAS ثلاثة أوضاع تشغيل:\n1. الوضع المحلي (Local Standalone - 127.0.0.1:3000): يعمل بالكامل على جهاز كمبيوتر واحد دون الحاجة لاتصال بالشبكة أو الإنترنت، وتُحفظ البيانات في C:\\UAS-Data.\n2. خادم الشبكة المحلية (Office LAN Server - 0.0.0.0:3000): يحوّل الكمبيوتر الرئيسي إلى خادم محلي داخل المكتب أو الشركة؛ يقوم النظام تلقائياً بإنشاء قاعدة جدار حماية ويندوز (UAS Accounting LAN على المنفذ 3000) ويعرض رابط الشبكة (مثل http://192.168.1.10:3000) لتتصل به بقية أجهزة الكمبيوتر وهواتف أندرويد عبر الواي فاي المحلي.\n3. الوضع السحابي (Cloud Server - https://qat.world): يربط التطبيق بالبوابة السحابية المشفرة https://qat.world للعمل عن بُعد ومزامنة الفروع والمحصلين الميدانيين.",
+          "تتضمن منظومة UAS ثلاثة أوضاع تشغيل:\n1. الوضع المحلي (Local Standalone): يعمل بالكامل على جهاز كمبيوتر واحد دون الحاجة لاتصال بالشبكة أو الإنترنت، وتُحفظ البيانات في C:\\UAS-Data.\n2. خادم الشبكة المحلية (Office LAN Server): يحوّل الكمبيوتر الرئيسي إلى خادم محلي داخل المكتب أو الشركة؛ يقوم النظام تلقائياً بإنشاء قاعدة جدار حماية ويندوز ويعرض رابط الشبكة لتتصل به بقية أجهزة الكمبيوتر وهواتف أندرويد عبر الواي فاي المحلي.\n3. الوضع السحابي (Cloud Server - https://trading-ye.online): يربط التطبيق بالبوابة السحابية المشفرة https://trading-ye.online للعمل عن بُعد ومزامنة الفروع والمحصلين الميدانيين.",
         contentEn:
-          "UAS provides three operating modes stored in uas.runtime.json:\n1. Local Standalone (127.0.0.1:3000): Runs 100% offline on a single Windows PC with local SQLite storage in C:\\UAS-Data.\n2. Office LAN Server (0.0.0.0:3000): Binds the desktop server to 0.0.0.0:3000, automatically provisions the 'UAS Accounting LAN' Windows Firewall inbound TCP rule on port 3000, and exposes your LAN URL (e.g. http://192.168.1.x:3000) for office PCs and Android phones.\n3. Cloud Hosted (https://qat.world): Connects to https://qat.world for multi-branch cloud operation and remote mobile synchronization.",
+          "UAS provides three operating modes stored in uas.runtime.json:\n1. Local Standalone: Runs 100% offline on a single Windows PC with local SQLite storage in C:\\UAS-Data.\n2. Office LAN Server: Binds the desktop server for local network access, provisions the Windows Firewall inbound TCP rule, and exposes your LAN URL for office PCs and Android phones.\n3. Cloud Hosted (https://trading-ye.online): Connects to https://trading-ye.online for multi-branch cloud operation and remote mobile synchronization.",
         stepsAr: [
           "للتبديل بين الأوضاع، افتح نافذة الترخيص > تبويب (وضع التشغيل LAN / Cloud).",
           "اختر الوضع المطلوب (Local أو Office LAN أو Cloud) بشرط أن يكون مدرجاً ضمن الأوضاع المصرح بها في الترخيص (allowed_modes).",
-          "في وضع LAN، انسخ رابط الشبكة المحلية الظاهر (مثل http://192.168.1.x:3000) وأدخله في إعدادات اتصال الخادم على هواتف أندرويد أو أجهزة المكتب الأخرى.",
+          "في وضع LAN، انسخ رابط الشبكة المحلية الظاهر وأدخله في إعدادات اتصال الخادم على هواتف أندرويد أو أجهزة المكتب الأخرى.",
         ],
         stepsEn: [
           "Open the License Modal and switch to the 'Runtime Mode' tab.",
-          "Select Local Single PC (127.0.0.1:3000), Office LAN Server (0.0.0.0:3000), or Cloud Server (https://qat.world).",
+          "Select Local Single PC, Office LAN Server, or Cloud Server (https://trading-ye.online).",
           "In Office LAN mode, copy the displayed Office LAN URL and configure it in the Server Connection switcher on client workstations or Android phones.",
         ],
         keywordsAr: [
@@ -491,8 +491,8 @@ export const UAS_SUPPORT_CHAPTERS: SupportChapter[] = [
           "جدار الحماية",
           "ربط الهاتف بالكمبيوتر",
           "0.0.0.0",
-          "3000",
-          "qat.world",
+          "3010",
+          "trading-ye.online",
         ],
         keywordsEn: [
           "operating mode",
@@ -501,9 +501,8 @@ export const UAS_SUPPORT_CHAPTERS: SupportChapter[] = [
           "standalone",
           "lan",
           "office lan",
-          "0.0.0.0:3000",
           "cloud",
-          "qat.world",
+          "trading-ye.online",
           "firewall",
           "offline sync",
         ],

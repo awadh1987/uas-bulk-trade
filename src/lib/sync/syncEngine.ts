@@ -291,7 +291,7 @@ async function detectConflictForMutation(
     if (cycle?.isLocked) {
       return {
         conflict: true,
-        reason: `🔒 القطفة (${harvestName}) مغلقة محاسبياً على الخادم / Harvest cycle (${harvestName}) is locked on server.`,
+        reason: `🔒 الدورة التشغيلية (${harvestName}) مغلقة محاسبياً على الخادم / Operational cycle (${harvestName}) is locked on server.`,
         serverSnapshot: {
           projectId,
           harvestName,
@@ -652,7 +652,7 @@ async function applySafeEntityMutation(
           ...(providedId ? { id: providedId } : {}),
           projectId,
           subProjectId: payload.subProjectId ? String(payload.subProjectId) : null,
-          harvestName: String(payload.harvest || payload.harvestName || "القطفة الأولى"),
+          harvestName: String(payload.harvest || payload.harvestName || "الدورة التشغيلية الأولى"),
           category: String(payload.category || "وقود/محروقات"),
           subType: String(payload.subType || payload.category || "أخرى"),
           quantity: qty,
@@ -681,7 +681,7 @@ async function applySafeEntityMutation(
           workerName: String(payload.workerName || payload.name || "عامل"),
           projectId,
           subProjectId: payload.subProjectId ? String(payload.subProjectId) : null,
-          harvestName: String(payload.harvest || payload.harvestName || "القطفة الأولى"),
+          harvestName: String(payload.harvest || payload.harvestName || "الدورة التشغيلية الأولى"),
           dailyWage,
           daysWorked,
           totalWage,
@@ -710,7 +710,7 @@ async function applySafeEntityMutation(
           customerId,
           customerName: String(payload.customerName || payload.customer || "عميل"),
           customerPhone: String(payload.customerPhone || payload.phone || ""),
-          harvestName: String(payload.harvest || payload.harvestName || "القطفة الأولى"),
+          harvestName: String(payload.harvest || payload.harvestName || "الدورة التشغيلية الأولى"),
           saleBatchLabel: String(payload.saleBatchLabel || payload.batch || "دفعة ميدانية"),
           productGrade: String(payload.productGrade || payload.grade || "صنف 1"),
           bundlesCount,

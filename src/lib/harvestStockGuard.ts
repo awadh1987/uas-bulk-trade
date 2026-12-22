@@ -143,7 +143,7 @@ export async function validateHarvestStockForSaleTx(
   }
 
   throw new Error(
-    `NEGATIVE_STOCK_BLOCKED: الكمية المطلوبة (${check.requestedBundles}) تتجاوز الرصيد المتاح في مخزون الحصاد (${Math.max(0, check.availableBundles)}) بعجز ${check.shortageBundles} علاقية. يرجى مراجعة كميات الحصاد أو استخدام اعتماد التجاوز المحاسبي / Requested (${check.requestedBundles}) exceeds available harvest stock (${Math.max(0, check.availableBundles)}) by ${check.shortageBundles}.`
+    `NEGATIVE_STOCK_BLOCKED: الكمية المطلوبة (${check.requestedBundles}) تتجاوز الرصيد المتاح في المخزون (${Math.max(0, check.availableBundles)}) بعجز ${check.shortageBundles} وحدة. يرجى مراجعة كميات المخزون أو استخدام اعتماد التجاوز المحاسبي / Requested (${check.requestedBundles}) exceeds available stock (${Math.max(0, check.availableBundles)}) by ${check.shortageBundles}.`
   );
 }
 
@@ -203,6 +203,6 @@ export async function validateHarvestStockAfterBatchUpdateTx(
   }
 
   throw new Error(
-    `NEGATIVE_STOCK_BLOCKED: لا يمكن خفض الصافي المتاح عن الكمية المباعة بالفعل (${row.soldBundles} علاقية) — العجز الناتج: ${deficit} علاقية.`
+    `NEGATIVE_STOCK_BLOCKED: لا يمكن خفض الصافي المتاح عن الكمية المباعة بالفعل (${row.soldBundles} وحدة) — العجز الناتج: ${deficit} وحدة.`
   );
 }
