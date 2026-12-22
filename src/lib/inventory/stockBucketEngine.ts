@@ -8,9 +8,9 @@ import {
   parseFlexibleDateToYmd,
   sortLotsForFefoPick,
 } from "@/lib/multiUnitInventoryEngine";
-import { dAdd, dDiv, dMul, dSub, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
+import { dAdd, dDiv, dMul, dSub, round2Decimal, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
-import { recordAuditDiffTx } from "@/lib/accounting/ledgerService";
+import { postJournalEntry, recordAuditDiffTx } from "@/lib/accounting/ledgerService";
 import { isPostgresRuntime } from "@/lib/tenant/tenantDbManager";
 
 export interface StockBucketActor {
@@ -1011,7 +1011,11 @@ export async function transferWarehouseStockBucketTx(
     postingDate?: Date | string;
     actor: StockBucketActor;
   }
-): Promise<{ source: StockBucketState; target: StockBucketState }> {
+): Promise<{
+  reclassificationJournalEntryId: string | null;
+  source: StockBucketState;
+  target: StockBucketState;
+}> {
   if (params.fromWarehouseId === params.toWarehouseId) {
     throw new Error("SAME_WAREHOUSE_TRANSFER: لا يمكن التحويل إلى نفس المستودع.");
   }
@@ -1127,7 +1131,7 @@ export async function transferWarehouseStockBucketTx(
     });
   }
 
-  await tx.stockMovement.create({
+  const transferOutMv = await tx.stockMovement.create({
     data: {
       itemId: item.id,
       warehouseId: params.fromWarehouseId,
@@ -1159,14 +1163,95 @@ export async function transferWarehouseStockBucketTx(
     },
   });
 
+  // Wave 4 Inter-Warehouse GL Reclassification: when source and destination warehouses
+  // map to distinct inventory GL accounts or distinct cost centers, post a balanced
+  // reclassification journal entry so Warehouse subledger & Cost Center reporting stay in sync.
+  let reclassificationJournalEntryId: string | null = null;
+  const transferValue = round2Decimal(dMul(qtyBase, srcBal.avgCost, 4));
+  if (transferValue > 0.005) {
+    const [fromWh, toWh] = await Promise.all([
+      tx.warehouse.findUnique({
+        where: { id: params.fromWarehouseId },
+        select: {
+          id: true,
+          code: true,
+          nameAr: true,
+          glAccountId: true,
+          costCenterId: true,
+          costCenter: { select: { id: true, isActive: true, archivedAt: true } },
+        },
+      }),
+      tx.warehouse.findUnique({
+        where: { id: params.toWarehouseId },
+        select: {
+          id: true,
+          code: true,
+          nameAr: true,
+          glAccountId: true,
+          costCenterId: true,
+          costCenter: { select: { id: true, isActive: true, archivedAt: true } },
+        },
+      }),
+    ]);
+
+    const srcGlId = fromWh?.glAccountId ?? item.inventoryAccountId ?? null;
+    const dstGlId = toWh?.glAccountId ?? item.inventoryAccountId ?? null;
+    const srcCcId =
+      fromWh?.costCenter && fromWh.costCenter.isActive && fromWh.costCenter.archivedAt === null
+        ? fromWh.costCenter.id
+        : null;
+    const dstCcId =
+      toWh?.costCenter && toWh.costCenter.isActive && toWh.costCenter.archivedAt === null
+        ? toWh.costCenter.id
+        : null;
+
+    const glDiffers = srcGlId !== dstGlId;
+    const ccDiffers = srcCcId !== dstCcId;
+
+    if (glDiffers || ccDiffers) {
+      const settingsRow = await tx.systemSettings.findUnique({ where: { id: "default" } });
+      const fallbackInvCode = parseAccountingSettings(settingsRow).controlAccounts.inventoryAssetAccount || "113101";
+      const srcLineSpec = srcGlId ? { accountId: srcGlId } : { accountCode: fallbackInvCode };
+      const dstLineSpec = dstGlId ? { accountId: dstGlId } : { accountCode: fallbackInvCode };
+      const je = await postJournalEntry({
+        tx,
+        date: params.postingDate ? new Date(params.postingDate) : new Date(),
+        reference: `WH-TRF-${item.sku}`,
+        narrationAr: `إعادة تصنيف مخزني بين المستودعات: ${item.nameAr} (${fromWh?.nameAr || params.fromWarehouseId} → ${toWh?.nameAr || params.toWarehouseId})`,
+        narrationEn: `Inter-warehouse inventory reclassification (${item.sku}: ${fromWh?.code || params.fromWarehouseId} -> ${toWh?.code || params.toWarehouseId})`,
+        sourceType: "INVENTORY_MOVEMENT",
+        sourceId: transferOutMv.id,
+        createdById: params.actor.userId ?? undefined,
+        status: "POSTED",
+        skipApprovalCheck: true,
+        lines: [
+          {
+            ...dstLineSpec,
+            debit: transferValue,
+            costCenterId: dstCcId,
+            memo: `تحويل مخزون وارد إلى ${toWh?.nameAr || params.toWarehouseId} (${item.sku} × ${qtyBase})`,
+          },
+          {
+            ...srcLineSpec,
+            credit: transferValue,
+            costCenterId: srcCcId,
+            memo: `تحويل مخزون صادر من ${fromWh?.nameAr || params.fromWarehouseId} (${item.sku} × ${qtyBase})`,
+          },
+        ],
+      });
+      reclassificationJournalEntryId = je.id;
+    }
+  }
+
   await appendAuditLogTx(tx, {
     ...params.actor,
     actionType: "تحويل مخزني بين المستودعات",
     entityReference: `Item:${item.sku}`,
-    details: `تحويل ${qtyBase} من ${params.fromWarehouseId} إلى ${params.toWarehouseId}`,
+    details: `تحويل ${qtyBase} من ${params.fromWarehouseId} إلى ${params.toWarehouseId}${reclassificationJournalEntryId ? ` | قيد إعادة التصنيف: ${reclassificationJournalEntryId}` : ""}`,
   });
 
   return {
+    reclassificationJournalEntryId,
     source: {
       tenantSlug: params.tenantSlug,
       itemId: item.id,

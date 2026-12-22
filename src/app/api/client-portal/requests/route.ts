@@ -11,6 +11,7 @@ import {
   serializeRequest,
 } from "@/lib/clientPortal/portalService";
 import { resolveDefaultTradingSector, resolveDefaultUnitForSector } from "@/lib/sectorTerminology";
+import { emitWorkspaceWebhookEventBackground } from "@/lib/workspaceWebhooks";
 
 export const dynamic = "force-dynamic";
 
@@ -138,6 +139,18 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         saleMode: l.saleMode ? String(l.saleMode) : undefined,
         notes: l.notes ? String(l.notes) : null,
       })),
+    });
+
+    emitWorkspaceWebhookEventBackground({
+      workspaceSlug: auth.scope.tenantSlug,
+      eventType: "order.created",
+      data: {
+        requestId: request.id,
+        requestNumber: request.requestNumber,
+        clientAccountId: auth.account.id,
+        status: request.status,
+        lineCount: Array.isArray(request.lines) ? request.lines.length : 0,
+      },
     });
 
     return NextResponse.json(

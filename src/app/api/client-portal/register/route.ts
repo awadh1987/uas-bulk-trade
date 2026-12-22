@@ -9,6 +9,7 @@ import {
 } from "@/lib/clientPortal/clientAuth";
 import { registerClientPortalAccount } from "@/lib/clientPortal/portalService";
 import { resolveTenantCloudUrl } from "@/lib/serverConnection";
+import { emitWorkspaceWebhookEventBackground } from "@/lib/workspaceWebhooks";
 
 export const dynamic = "force-dynamic";
 
@@ -42,6 +43,19 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       portalUrl,
       tenantSlug: scope.tenantSlug,
       tenantId: scope.tenantId,
+    });
+
+    emitWorkspaceWebhookEventBackground({
+      workspaceSlug: scope.tenantSlug,
+      eventType: "client.registered",
+      data: {
+        clientAccountId: account.id,
+        customerId: account.customerId,
+        fullName: account.fullName,
+        tradeName: account.tradeName,
+        phone: account.phone,
+        status: account.status,
+      },
     });
 
     const token = issueClientPortalToken({

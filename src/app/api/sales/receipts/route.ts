@@ -30,6 +30,7 @@ import {
 import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import { dMul, round4Decimal } from "@/lib/decimalMath";
 import { withIdempotency } from "@/lib/idempotencyGuard";
+import { emitWorkspaceWebhookEventBackground } from "@/lib/workspaceWebhooks";
 
 export const dynamic = "force-dynamic";
 
@@ -170,6 +171,18 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       } catch {
         // Non-fatal: accounting receipt already posted
       }
+
+      emitWorkspaceWebhookEventBackground({
+        workspaceSlug: getActiveTenantSlug(),
+        eventType: "payment.received",
+        data: {
+          receiptId: result.receipt.id,
+          voucherNumber: result.receipt.voucherNumber,
+          customerId: result.receipt.customerId,
+          amount: Number(result.receipt.amount),
+          currency: result.receipt.currency,
+        },
+      });
 
       return NextResponse.json(result, { status: 201 });
     } catch (error) {

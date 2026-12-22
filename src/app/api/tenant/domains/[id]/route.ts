@@ -7,6 +7,7 @@ import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { ensureCentralPostgresRegistryReady } from "@/lib/clientPortal/ensurePortalSchema";
 import { ensureSqliteDatabaseReady, isSqliteRuntime } from "@/lib/sqliteBootstrap";
 import { deleteCustomDomainById, getActiveTenantSlug } from "@/lib/tenant";
+import { emitWorkspaceWebhookEventBackground } from "@/lib/workspaceWebhooks";
 
 export const dynamic = "force-dynamic";
 
@@ -66,6 +67,15 @@ export const DELETE = withTenantRoute(async function DELETE(
             entityReference: `TenantCustomDomain:${res.deleted.id}`,
             details: `تم حذف النطاق المخصص (${res.deleted.domain}) وفصله عن مساحة المنشأة (${tenantSlug})`,
           });
+        });
+
+        emitWorkspaceWebhookEventBackground({
+          workspaceSlug: tenantSlug,
+          eventType: "domain.unlinked",
+          data: {
+            domainId: res.deleted.id,
+            domain: res.deleted.domain,
+          },
         });
 
         return NextResponse.json({

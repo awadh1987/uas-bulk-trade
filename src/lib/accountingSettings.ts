@@ -46,6 +46,59 @@ export interface ControlAccountsMap {
   saasRevenueAccount?: string;
 }
 
+export type ExpectedControlAccountType = "ASSET" | "LIABILITY" | "EQUITY" | "REVENUE" | "EXPENSE";
+
+export const CONTROL_ACCOUNT_EXPECTED_TYPES: Record<
+  keyof ControlAccountsMap,
+  readonly ExpectedControlAccountType[]
+> = {
+  cashAccount: ["ASSET"],
+  arAccount: ["ASSET"],
+  apAccount: ["LIABILITY"],
+  salesAccount: ["REVENUE"],
+  salesReturnsAccount: ["REVENUE"],
+  cogsAccount: ["EXPENSE"],
+  directLaborAccount: ["EXPENSE"],
+  operatingExpenseAccount: ["EXPENSE"],
+  bankFeeAccount: ["EXPENSE"],
+  capitalAccount: ["EQUITY"],
+  inventoryAssetAccount: ["ASSET"],
+  inventoryInputsAccount: ["ASSET"],
+  inventoryShrinkageAccount: ["EXPENSE"],
+  cogsInventoryAccount: ["EXPENSE"],
+  grnClearingAccount: ["LIABILITY", "ASSET"],
+  realizedFxGainAccount: ["REVENUE"],
+  realizedFxLossAccount: ["EXPENSE"],
+  unrealizedFxGainAccount: ["REVENUE"],
+  unrealizedFxLossAccount: ["EXPENSE"],
+  fxRoundingAccount: ["EXPENSE", "REVENUE"],
+  taxPayableAccount: ["LIABILITY"],
+  taxReceivableAccount: ["ASSET"],
+  whtPayableAccount: ["LIABILITY"],
+  whtReceivableAccount: ["ASSET"],
+  retainedEarningsAccount: ["EQUITY"],
+  accumulatedDepreciationAccount: ["ASSET"],
+  depreciationExpenseAccount: ["EXPENSE"],
+  assetDisposalGainAccount: ["REVENUE"],
+  assetDisposalLossAccount: ["EXPENSE"],
+  customerDepositsAccount: ["LIABILITY"],
+  vendorAdvancesAccount: ["ASSET"],
+  pdcReceivableAccount: ["ASSET"],
+  pdcPayableAccount: ["LIABILITY"],
+  pettyCashAccount: ["ASSET"],
+  eclAllowanceAccount: ["ASSET"],
+  badDebtExpenseAccount: ["EXPENSE"],
+  badDebtRecoveryAccount: ["REVENUE"],
+  nrvAllowanceAccount: ["ASSET"],
+  nrvExpenseAccount: ["EXPENSE"],
+  landedCostClearingAccount: ["LIABILITY", "ASSET"],
+  bankInterestAccount: ["REVENUE"],
+  cashOverAccount: ["REVENUE"],
+  cashShortAccount: ["EXPENSE"],
+  deferredSaasRevenueAccount: ["LIABILITY"],
+  saasRevenueAccount: ["REVENUE"],
+};
+
 export interface DocumentSequenceConfig {
   prefix: string;
   nextNumber: number;

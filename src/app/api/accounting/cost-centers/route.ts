@@ -13,13 +13,20 @@ import {
   listCostCenters,
   updateCostCenter,
 } from "@/lib/accountingCoreEngine";
+import {
+  listOverheadAllocationRules,
+  runOverheadAllocation,
+  saveOverheadAllocationRules,
+  type OverheadAllocationRule,
+} from "@/lib/accounting/overheadAllocationEngine";
 import { ensureCommercialTenantDefaults } from "@/lib/tenant/commercialBootstrapDefaults";
 
 export const dynamic = "force-dynamic";
 
 function fail(error: unknown, fallback: string) {
   const msg = error instanceof Error ? error.message : fallback;
-  const known = /^(COST_CENTER|INVALID_CENTER|DUPLICATE_COST|PARENT_COST)/.test(msg);
+  const known =
+    /^(COST_CENTER|INVALID_CENTER|DUPLICATE_COST|PARENT_COST|OVERHEAD_|INVALID_OVERHEAD_)/.test(msg);
   return jsonError(known ? msg : fallback, known ? 400 : 500);
 }
 
@@ -29,8 +36,11 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const auth = await authorizeApiAction({}, req, { action: "view" });
     if (!auth.ok) return auth.response;
     await ensureCommercialTenantDefaults(undefined, { reconcileCatalog: false });
-    const costCenters = await listCostCenters();
-    return NextResponse.json({ costCenters });
+    const [costCenters, overheadRules] = await Promise.all([
+      listCostCenters(),
+      listOverheadAllocationRules(),
+    ]);
+    return NextResponse.json({ costCenters, overheadRules });
   } catch (error) {
     console.error("GET /api/accounting/cost-centers error:", error);
     return fail(error, "Failed to load cost centers / تعذر تحميل مراكز التكلفة");
@@ -44,6 +54,32 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       const body = (await r.json()) as Record<string, unknown>;
       const auth = await authorizeApiAction(body, r, { moduleId: "coa", action: "post" });
       if (!auth.ok) return auth.response;
+
+      const action = String(body.action || "").trim().toUpperCase();
+      if (action === "SAVE_OVERHEAD_RULES") {
+        const rulesInput = Array.isArray(body.rules) ? body.rules : [];
+        const overheadRules = await saveOverheadAllocationRules(rulesInput);
+        return NextResponse.json({ success: true, overheadRules });
+      }
+      if (action === "RUN_OVERHEAD_ALLOCATION") {
+        const result = await runOverheadAllocation({
+          ruleId: body.ruleId ? String(body.ruleId) : undefined,
+          rule:
+            body.rule && typeof body.rule === "object"
+              ? (body.rule as Omit<OverheadAllocationRule, "id"> & { id?: string })
+              : undefined,
+          fromDate: body.fromDate ? String(body.fromDate) : undefined,
+          toDate: body.toDate ? String(body.toDate) : undefined,
+          postingDate: body.postingDate ? String(body.postingDate) : undefined,
+          explicitPoolAmountBase:
+            body.explicitPoolAmountBase !== undefined
+              ? Number(body.explicitPoolAmountBase)
+              : undefined,
+          createdById: auth.actor.userId ?? undefined,
+        });
+        return NextResponse.json({ success: true, allocation: result });
+      }
+
       const costCenter = await createCostCenter({
         code: body.code ? String(body.code) : undefined,
         nameAr: String(body.nameAr || ""),

@@ -13,6 +13,7 @@ import {
 import { countLinkedRecordsTx } from "@/lib/masterLifecycle";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
+import { reverseJournalEntry } from "@/lib/accounting/ledgerService";
 import { round2Decimal, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
 
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -926,7 +927,8 @@ async function permanentlyDeleteInventoryItemTx(tx: Prisma.TransactionClient, it
 async function rollbackUntouchedCatalogImportItemTx(
   tx: Prisma.TransactionClient,
   item: { id: string; sku: string },
-  details: Record<string, number>
+  details: Record<string, number>,
+  actorUserId?: string | null
 ): Promise<boolean> {
   if (
     (details.salesInvoiceLines || 0) > 0 ||
@@ -979,7 +981,7 @@ async function rollbackUntouchedCatalogImportItemTx(
         { reference: `IMP-OPEN-${item.sku}` },
       ],
     },
-    select: { id: true, date: true },
+    select: { id: true, date: true, status: true, isReversed: true },
   });
 
   if (openingJes.length > 0) {
@@ -997,8 +999,20 @@ async function rollbackUntouchedCatalogImportItemTx(
       }
     }
 
-    await tx.journalEntryLine.deleteMany({ where: { journalEntryId: { in: jeIds } } });
-    await tx.journalEntry.deleteMany({ where: { id: { in: jeIds } } });
+    // Wave 4 GL Immutability: never hard-delete posted IMP-OPEN-* journal entries;
+    // post balanced reversing entries instead to preserve full audit trail.
+    for (const je of openingJes) {
+      if (je.status === "POSTED" && !je.isReversed) {
+        await reverseJournalEntry({
+          tx,
+          journalEntryId: je.id,
+          createdById: actorUserId ?? undefined,
+          reason: `عكس قيد رصيد افتتاحي عند التراجع عن دفعة استيراد الكتالوج (${item.sku}) / Catalog import rollback reversal`,
+          date: new Date(),
+          allowSubledgerReversal: true,
+        });
+      }
+    }
   }
 
   await tx.inventoryLot.deleteMany({ where: { itemId: item.id } });
@@ -1094,7 +1108,10 @@ export async function bulkDeleteUnifiedCatalogItems(params: {
         if (linkedCount === 0) {
           await permanentlyDeleteInventoryItemTx(tx, it.id);
           deletedCount += 1;
-        } else if (importBatchRecord && (await rollbackUntouchedCatalogImportItemTx(tx, it, details))) {
+        } else if (
+          importBatchRecord &&
+          (await rollbackUntouchedCatalogImportItemTx(tx, it, details, params.actor.userId))
+        ) {
           deletedCount += 1;
         } else {
           if (referencedPolicy === "SKIP") {

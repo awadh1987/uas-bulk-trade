@@ -11,6 +11,7 @@ import {
   startOrderReview,
 } from "@/lib/ops/core2OpsService";
 import { postStaffThreadMessage } from "@/lib/clientPortal/portalTradeService";
+import { emitWorkspaceWebhookEventBackground } from "@/lib/workspaceWebhooks";
 
 export const dynamic = "force-dynamic";
 
@@ -123,6 +124,15 @@ async function handleMutation(req: NextRequest) {
               ...(l.warehouseId !== undefined ? { warehouseId: String(l.warehouseId) } : {}),
             }))
           : undefined,
+      });
+      emitWorkspaceWebhookEventBackground({
+        workspaceSlug: auth.tenantSlug,
+        eventType: "order.approved",
+        data: {
+          requestId,
+          outboundOrderId: (res as Record<string, unknown>).outboundOrderId ?? null,
+          status: "CONFIRMED",
+        },
       });
       return NextResponse.json({ success: true, message: "✅ تم اعتماد الطلب وحجز المخزون وإنشاء أمر التجهيز", ...res });
     }

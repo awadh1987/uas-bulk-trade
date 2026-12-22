@@ -27,6 +27,7 @@ import {
 } from "@/lib/apiHelpers";
 import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import { withIdempotency } from "@/lib/idempotencyGuard";
+import { emitWorkspaceWebhookEventBackground } from "@/lib/workspaceWebhooks";
 
 export const dynamic = "force-dynamic";
 
@@ -156,6 +157,18 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         costCenterId: body.costCenterId ? String(body.costCenterId) : null,
         createdById: actor.userId ?? undefined,
         tenantSlug: getActiveTenantSlug(),
+      });
+      emitWorkspaceWebhookEventBackground({
+        workspaceSlug: getActiveTenantSlug(),
+        eventType: "invoice.posted",
+        data: {
+          invoiceId: result.invoice.id,
+          invoiceNumber: result.invoice.invoiceNumber,
+          customerId: result.invoice.customerId,
+          totalAmount: Number(result.invoice.totalAmount),
+          currency: result.invoice.currency,
+          status: result.invoice.status,
+        },
       });
       return NextResponse.json(result, { status: 201 });
     } catch (error) {

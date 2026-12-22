@@ -785,6 +785,11 @@ export async function evaluateAndPostInventoryNrv(input: {
 
     let jeId: string | null = null;
     if (Math.abs(delta) > 0.005) {
+      const whRow = await tx.warehouse.findUnique({
+        where: { id: input.warehouseId },
+        select: { costCenterId: true },
+      });
+      const nrvCcId = whRow?.costCenterId ?? null;
       const desc =
         input.notes?.trim() ||
         (delta > 0
@@ -794,12 +799,12 @@ export async function evaluateAndPostInventoryNrv(input: {
       const lines: JournalLineInput[] =
         delta > 0
           ? [
-              { accountId: nrvExpAcc.id, debit: delta, memo: desc },
-              { accountId: nrvAllowAcc.id, credit: delta, memo: desc },
+              { accountId: nrvExpAcc.id, debit: delta, costCenterId: nrvCcId, memo: desc },
+              { accountId: nrvAllowAcc.id, credit: delta, costCenterId: nrvCcId, memo: desc },
             ]
           : [
-              { accountId: nrvAllowAcc.id, debit: Math.abs(delta), memo: desc },
-              { accountId: nrvExpAcc.id, credit: Math.abs(delta), memo: desc },
+              { accountId: nrvAllowAcc.id, debit: Math.abs(delta), costCenterId: nrvCcId, memo: desc },
+              { accountId: nrvExpAcc.id, credit: Math.abs(delta), costCenterId: nrvCcId, memo: desc },
             ];
 
       const je = await postJournalEntry({
@@ -810,6 +815,7 @@ export async function evaluateAndPostInventoryNrv(input: {
         narrationEn: `IAS 2 NRV Valuation (${sb.item.sku})`,
         sourceType: "INVENTORY_NRV_ADJUSTMENT",
         sourceId: valNumber,
+        costCenterId: nrvCcId,
         createdById: input.createdById || undefined,
         skipApprovalCheck: true,
         lines,

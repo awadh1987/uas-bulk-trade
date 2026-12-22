@@ -16,6 +16,7 @@ import {
   normalizeAndValidateCustomDomain,
   serializeCustomDomainForApi,
 } from "@/lib/tenant";
+import { emitWorkspaceWebhookEventBackground } from "@/lib/workspaceWebhooks";
 
 export const dynamic = "force-dynamic";
 
@@ -166,6 +167,17 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             entityReference: `TenantCustomDomain:${created.id}`,
             details: `تسجيل النطاق المخصص (${created.domain}) لمساحة المنشأة (${tenantSlug}) بانتظار التحقق من DNS`,
           });
+        });
+
+        emitWorkspaceWebhookEventBackground({
+          workspaceSlug: tenantSlug,
+          eventType: "domain.linked",
+          data: {
+            domainId: created.id,
+            domain: created.domain,
+            status: created.status,
+            isPrimary: created.isPrimary,
+          },
         });
 
         return NextResponse.json(

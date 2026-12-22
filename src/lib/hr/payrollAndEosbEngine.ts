@@ -411,12 +411,16 @@ export async function executeMonthlyPayrollRun(input: {
 
     let payoutJe: { id: string; entryNumber: string } | null = null;
     if (input.payNowTreasuryId && totalNetPayBase > 0.0001) {
-      const treasury = await tx.treasuryAccount.findUnique({ where: { id: input.payNowTreasuryId } });
+      const treasury = await tx.treasuryAccount.findUnique({
+        where: { id: input.payNowTreasuryId },
+        include: { account: { select: { defaultCostCenterId: true } } },
+      });
       if (!treasury) throw new Error("TREASURY_NOT_FOUND");
       if (toNum(treasury.balance) < totalNetPayBase) {
         throw new Error("INSUFFICIENT_TREASURY_BALANCE");
       }
       const accruedSal = await ensureStandardCoaAccountTx(tx, "212201");
+      const payoutCcId = treasury.account?.defaultCostCenterId ?? null;
       payoutJe = await postJournalEntry({
         tx,
         date: payDate,
@@ -425,11 +429,22 @@ export async function executeMonthlyPayrollRun(input: {
         narrationEn: `Payroll Disbursement ${periodCode}`,
         sourceType: "PAYROLL_RUN",
         sourceId: `${run.id}-PAY`,
+        costCenterId: payoutCcId,
         createdById: input.createdById || undefined,
         status: "POSTED",
         lines: [
-          { accountId: accruedSal.id, debit: round4(totalNetPayBase), memo: `سداد رواتب مستحقة ${periodCode}` },
-          { accountId: treasury.accountId, credit: round4(totalNetPayBase), memo: `صرف رواتب من ${treasury.nameAr}` },
+          {
+            accountId: accruedSal.id,
+            debit: round4(totalNetPayBase),
+            costCenterId: payoutCcId,
+            memo: `سداد رواتب مستحقة ${periodCode}`,
+          },
+          {
+            accountId: treasury.accountId,
+            credit: round4(totalNetPayBase),
+            costCenterId: payoutCcId,
+            memo: `صرف رواتب من ${treasury.nameAr}`,
+          },
         ],
       });
       await syncTreasuryBalancesFromGlTx(tx);

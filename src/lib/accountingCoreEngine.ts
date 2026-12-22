@@ -692,13 +692,36 @@ export async function costCenterProfitAndLoss(
   const includedDirectKeys = new Set<string>();
   const appendedIds = new Set<string>();
 
+  const activityCache = new Map<string, boolean>();
+  const hasDescendantOrDirectActivity = (ccId: string, visited = new Set<string>()): boolean => {
+    if (activityCache.has(ccId)) return activityCache.get(ccId)!;
+    if (visited.has(ccId)) return false;
+    const nextVisited = new Set(visited);
+    nextVisited.add(ccId);
+    let active =
+      Math.abs(directRevMap.get(ccId) ?? 0) > 0 || Math.abs(directExpMap.get(ccId) ?? 0) > 0;
+    if (!active) {
+      for (const child of childrenByParent.get(ccId) ?? []) {
+        if (hasDescendantOrDirectActivity(child.id, nextVisited)) {
+          active = true;
+          break;
+        }
+      }
+    }
+    activityCache.set(ccId, active);
+    return active;
+  };
+
   const visitTree = (cc: (typeof centers)[number], level: number) => {
     if (appendedIds.has(cc.id)) return;
     appendedIds.add(cc.id);
 
     const children = childrenByParent.get(cc.id) ?? [];
     const rollup = computeRollup(cc.id);
-    const hasActivity = Math.abs(rollup.totalRevenue) > 0 || Math.abs(rollup.totalExpenses) > 0;
+    const hasActivity =
+      hasDescendantOrDirectActivity(cc.id) ||
+      Math.abs(rollup.totalRevenue) > 0 ||
+      Math.abs(rollup.totalExpenses) > 0;
     const withinFilter = !allowedCcIds || allowedCcIds.has(cc.id);
 
     if (withinFilter && hasActivity) {

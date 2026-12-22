@@ -20,6 +20,8 @@ import { emitNotification } from "@/lib/notifications/notificationService";
 import { withIdempotency } from "@/lib/idempotencyGuard";
 import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
 import { formatIsoToDmyTime } from "@/lib/uiFormatters";
+import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
+import { emitWorkspaceWebhookEventBackground } from "@/lib/workspaceWebhooks";
 
 export const dynamic = "force-dynamic";
 
@@ -337,6 +339,19 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       if ("error" in result) {
         return jsonError(result.error || "خطأ في الحركة المخزنية", result.status);
       }
+
+      emitWorkspaceWebhookEventBackground({
+        workspaceSlug: getActiveTenantSlug(),
+        eventType: "stock.adjusted",
+        data: {
+          movementId: result.movement.id,
+          itemId: result.movement.itemId,
+          warehouseId: result.movement.warehouseId,
+          movementType: result.movement.movementType,
+          baseQtyDelta: Number(result.movement.baseQtyDelta),
+          qtyOnHandBase: Number(result.balance.qtyOnHandBase),
+        },
+      });
 
       return NextResponse.json({ success: true, ...result }, { status: 201 });
     } catch (error) {

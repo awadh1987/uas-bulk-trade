@@ -5,6 +5,8 @@ import { appendAuditLogTx, getBootstrapState } from "@/lib/serverBootstrap";
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
 import {
   clampDiskAlertThresholdPercent,
+  CONTROL_ACCOUNT_EXPECTED_TYPES,
+  type ControlAccountsMap,
   DEFAULT_CONTROL_ACCOUNTS,
   DEFAULT_DOCUMENT_SEQUENCES,
   parseAccountingSettings,
@@ -96,10 +98,74 @@ export const dynamic = "force-dynamic";
           ? body.printLayout.trim().toUpperCase()
           : undefined;
 
-      const mergedControlAccounts =
-        body.controlAccounts && typeof body.controlAccounts === "object"
-          ? { ...DEFAULT_CONTROL_ACCOUNTS, ...current.controlAccounts, ...(body.controlAccounts as Record<string, string>) }
-          : current.controlAccounts;
+      let mergedControlAccounts = current.controlAccounts;
+      if (body.controlAccounts && typeof body.controlAccounts === "object" && !Array.isArray(body.controlAccounts)) {
+        const incomingCtrl = body.controlAccounts as Record<string, unknown>;
+        const knownKeys = new Set<string>(Object.keys(DEFAULT_CONTROL_ACCOUNTS));
+        const normalizedPatch: Record<string, string> = {};
+        const codesToVerify = new Set<string>();
+
+        for (const [k, rawVal] of Object.entries(incomingCtrl)) {
+          if (!knownKeys.has(k)) {
+            return jsonError(
+              `INVALID_CONTROL_ACCOUNT: مفتاح حساب رقابي غير معروف (${k}) / Unknown control account key (${k})`,
+              400
+            );
+          }
+          const code = String(rawVal ?? "").trim();
+          if (!code) {
+            return jsonError(
+              `INVALID_CONTROL_ACCOUNT: كود الحساب الرقابي (${k}) مطلوب / Control account code for ${k} cannot be empty`,
+              400
+            );
+          }
+          normalizedPatch[k] = code;
+          codesToVerify.add(code);
+        }
+
+        if (codesToVerify.size > 0) {
+          const foundAccounts = await prisma.account.findMany({
+            where: { code: { in: Array.from(codesToVerify) } },
+            select: { code: true, type: true, isPosting: true, isActive: true, archivedAt: true },
+          });
+          const byCode = new Map(foundAccounts.map((a) => [a.code, a]));
+
+          for (const [k, code] of Object.entries(normalizedPatch)) {
+            const acc = byCode.get(code);
+            if (!acc) {
+              return jsonError(
+                `INVALID_CONTROL_ACCOUNT: الحساب (${code}) المخصص لـ ${k} غير موجود في دليل الحسابات / Control account code ${code} for ${k} does not exist`,
+                400
+              );
+            }
+            if (!acc.isActive || acc.archivedAt !== null) {
+              return jsonError(
+                `INVALID_CONTROL_ACCOUNT: الحساب (${code}) المخصص لـ ${k} غير نشط أو مؤرشف / Control account ${code} for ${k} is inactive or archived`,
+                400
+              );
+            }
+            if (!acc.isPosting) {
+              return jsonError(
+                `INVALID_CONTROL_ACCOUNT: الحساب (${code}) المخصص لـ ${k} حساب تجميعي وليس حساب ترحيل / Control account ${code} for ${k} must be a posting account`,
+                400
+              );
+            }
+            const allowedTypes = CONTROL_ACCOUNT_EXPECTED_TYPES[k as keyof ControlAccountsMap];
+            if (allowedTypes && !allowedTypes.includes(acc.type as never)) {
+              return jsonError(
+                `INVALID_CONTROL_ACCOUNT: نوع الحساب (${code}: ${acc.type}) لا يطابق النوع المتوقع لـ ${k} (${allowedTypes.join("/")}) / Account type mismatch for ${k}`,
+                400
+              );
+            }
+          }
+        }
+
+        mergedControlAccounts = {
+          ...DEFAULT_CONTROL_ACCOUNTS,
+          ...current.controlAccounts,
+          ...normalizedPatch,
+        };
+      }
 
       const mergedSequences =
         body.documentSequences && typeof body.documentSequences === "object"

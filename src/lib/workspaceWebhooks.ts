@@ -19,6 +19,8 @@ export const WORKSPACE_WEBHOOK_EVENTS = [
   "webhook.test",
 ] as const;
 
+export type WorkspaceWebhookEvent = (typeof WORKSPACE_WEBHOOK_EVENTS)[number];
+
 export interface WorkspaceWebhookPublic {
   id: string;
   workspaceSlug: string;
@@ -294,6 +296,201 @@ export async function dispatchSignedWebhook(params: {
   } finally {
     clearTimeout(timer);
   }
+}
+
+export const WORKSPACE_WEBHOOK_MAX_ATTEMPTS = 3;
+export const WORKSPACE_WEBHOOK_BACKOFF_MS = [150, 500, 1500] as const;
+
+export interface WorkspaceWebhookEmitSummary {
+  workspaceSlug: string;
+  eventType: WorkspaceWebhookEvent;
+  matched: number;
+  delivered: number;
+  deadLettered: number;
+  deliveries: Array<{
+    webhookId: string;
+    deliveryId: string;
+    status: "delivered" | "failed" | "dead_letter";
+    attemptCount: number;
+    statusCode: number | null;
+    errorMessage: string;
+  }>;
+}
+
+function sleepMs(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Emits a declared workspace business event to all enabled webhooks subscribed to `eventType`
+ * for the given workspace, signing every attempt with HMAC-SHA256 and applying bounded
+ * exponential-backoff retries before marking exhausted deliveries as `dead_letter`.
+ */
+export async function emitWorkspaceWebhookEvent(params: {
+  workspaceSlug: string;
+  eventType: WorkspaceWebhookEvent;
+  data: Record<string, unknown>;
+  maxAttempts?: number;
+  backoffMs?: readonly number[];
+  dispatcher?: typeof dispatchSignedWebhook;
+}): Promise<WorkspaceWebhookEmitSummary> {
+  const workspaceSlug = String(params.workspaceSlug || "default").trim().toLowerCase() || "default";
+  const maxAttempts = Math.max(1, Math.min(5, Math.floor(params.maxAttempts ?? WORKSPACE_WEBHOOK_MAX_ATTEMPTS)));
+  const backoffMs = params.backoffMs ?? WORKSPACE_WEBHOOK_BACKOFF_MS;
+  const dispatchFn = params.dispatcher ?? dispatchSignedWebhook;
+
+  await ensureWorkspaceWebhookTables();
+
+  const rows = (await prisma.$queryRawUnsafe(
+    `SELECT * FROM workspace_webhooks WHERE workspace_slug = $1 AND is_enabled = 1`,
+    workspaceSlug
+  )) as Array<Record<string, unknown>>;
+
+  const matching = rows.filter((row) => {
+    try {
+      const parsed = JSON.parse(String(row.events_json || "[]"));
+      return Array.isArray(parsed) && parsed.map((e) => String(e)).includes(params.eventType);
+    } catch {
+      return false;
+    }
+  });
+
+  if (matching.length === 0) {
+    return {
+      workspaceSlug,
+      eventType: params.eventType,
+      matched: 0,
+      delivered: 0,
+      deadLettered: 0,
+      deliveries: [],
+    };
+  }
+
+  let delivered = 0;
+  let deadLettered = 0;
+  const deliveries: WorkspaceWebhookEmitSummary["deliveries"] = [];
+
+  for (const wh of matching) {
+    const webhookId = String(wh.id || "");
+    const targetUrl = String(wh.target_url || "");
+    const signingSecret = String(wh.signing_secret || "");
+    const deliveryId = `dlv_${crypto.randomBytes(8).toString("hex")}`;
+    const rowId = `whd_${crypto.randomBytes(8).toString("hex")}`;
+    const createdAt = new Date().toISOString();
+
+    const envelope: Record<string, unknown> = {
+      event: params.eventType,
+      workspaceSlug,
+      deliveryId,
+      timestamp: createdAt,
+      data: params.data,
+    };
+
+    let attemptCount = 0;
+    let lastRes: { ok: boolean; statusCode: number | null; latencyMs: number; errorMessage: string } = {
+      ok: false,
+      statusCode: null,
+      latencyMs: 0,
+      errorMessage: "Not attempted",
+    };
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      attemptCount = attempt;
+      lastRes = await dispatchFn({
+        url: targetUrl,
+        secret: signingSecret,
+        eventType: params.eventType,
+        payload: envelope,
+        deliveryId,
+      });
+      if (lastRes.ok) break;
+      if (attempt < maxAttempts) {
+        const delay = backoffMs[Math.min(attempt - 1, backoffMs.length - 1)] ?? 0;
+        await sleepMs(delay);
+      }
+    }
+
+    const finalStatus: "delivered" | "failed" | "dead_letter" = lastRes.ok
+      ? "delivered"
+      : attemptCount >= maxAttempts && maxAttempts > 1
+        ? "dead_letter"
+        : "failed";
+    const finalError =
+      finalStatus === "dead_letter"
+        ? `[DEAD_LETTER after ${attemptCount} attempts] ${lastRes.errorMessage}`.slice(0, 300)
+        : lastRes.errorMessage.slice(0, 300);
+
+    if (finalStatus === "delivered") delivered += 1;
+    if (finalStatus === "dead_letter") deadLettered += 1;
+
+    const payloadJson = JSON.stringify(envelope);
+    const updatedAt = new Date().toISOString();
+
+    await prisma.$executeRawUnsafe(
+      `INSERT INTO workspace_webhook_deliveries (
+        id, delivery_id, webhook_id, workspace_slug, event_type,
+        payload_json, response_status, latency_ms, error_message,
+        attempt_count, status, created_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      rowId,
+      deliveryId,
+      webhookId,
+      workspaceSlug,
+      params.eventType,
+      payloadJson,
+      lastRes.statusCode,
+      lastRes.latencyMs,
+      finalError,
+      attemptCount,
+      finalStatus,
+      createdAt
+    );
+
+    await prisma.$executeRawUnsafe(
+      `UPDATE workspace_webhooks
+       SET last_status_code = $1, last_latency_ms = $2, last_error = $3,
+           last_triggered_at = $4, updated_at = $5
+       WHERE id = $6`,
+      lastRes.statusCode,
+      lastRes.latencyMs,
+      finalError,
+      updatedAt,
+      updatedAt,
+      webhookId
+    );
+
+    deliveries.push({
+      webhookId,
+      deliveryId,
+      status: finalStatus,
+      attemptCount,
+      statusCode: lastRes.statusCode,
+      errorMessage: finalError,
+    });
+  }
+
+  return {
+    workspaceSlug,
+    eventType: params.eventType,
+    matched: matching.length,
+    delivered,
+    deadLettered,
+    deliveries,
+  };
+}
+
+/**
+ * Non-blocking post-commit webhook emitter: never throws into business routes.
+ */
+export function emitWorkspaceWebhookEventBackground(params: {
+  workspaceSlug: string;
+  eventType: WorkspaceWebhookEvent;
+  data: Record<string, unknown>;
+}): void {
+  void emitWorkspaceWebhookEvent(params).catch(() => {
+    // Non-fatal: delivery errors are recorded in workspace_webhook_deliveries
+  });
 }
 
 export async function recordWebhookAudit(

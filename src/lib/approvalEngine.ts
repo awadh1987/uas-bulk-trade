@@ -1088,7 +1088,14 @@ export async function decideApprovalRequest(
             });
             const writeOffVal = Math.round(Math.abs(w.deltaBaseQty) * (w.unitCostBase || adjRes.avgUnitCostBase || 0) * 100) / 100;
             if (writeOffVal > 0.005) {
-              const defProj = await tx.project.findFirst({ orderBy: { createdAt: "asc" }, select: { id: true } });
+              const [defProj, whInfo] = await Promise.all([
+                tx.project.findFirst({ orderBy: { createdAt: "asc" }, select: { id: true } }),
+                tx.warehouse.findUnique({
+                  where: { id: w.warehouseId },
+                  select: { costCenterId: true, glAccountId: true },
+                }),
+              ]);
+              const writeOffCcId = whInfo?.costCenterId ?? null;
               await postJournalEntry({
                 tx,
                 date: w.postingDate ? new Date(w.postingDate) : new Date(),
@@ -1098,12 +1105,23 @@ export async function decideApprovalRequest(
                 sourceType: "INVENTORY_MOVEMENT",
                 sourceId: req.targetId,
                 projectId: defProj?.id ?? null,
+                costCenterId: writeOffCcId,
                 createdById: input.reviewer.userId,
                 status: "POSTED",
                 skipApprovalCheck: true,
                 lines: [
-                  { accountCode: "512301", debit: writeOffVal, memo: `فروق تسوية وتلف مخزني - ${req.documentNumber}` },
-                  { accountCode: "113101", credit: writeOffVal, memo: `تخفيض المخزون بالشطب - ${req.documentNumber}` },
+                  {
+                    accountCode: "512301",
+                    debit: writeOffVal,
+                    costCenterId: writeOffCcId,
+                    memo: `فروق تسوية وتلف مخزني - ${req.documentNumber}`,
+                  },
+                  {
+                    ...(whInfo?.glAccountId ? { accountId: whInfo.glAccountId } : { accountCode: "113101" }),
+                    credit: writeOffVal,
+                    costCenterId: writeOffCcId,
+                    memo: `تخفيض المخزون بالشطب - ${req.documentNumber}`,
+                  },
                 ],
               });
             }
@@ -1290,4 +1308,132 @@ export async function decideApprovalRequest(
       createdDraftId,
     };
   });
+}
+
+export interface BaselineApprovalRuleTemplate {
+  module: string;
+  actionType: string;
+  titleAr: string;
+  titleEn: string;
+  recommendedMinAmountBase: number;
+  currencyCode: string;
+  requiredRole: string;
+  allowSelfApproval: boolean;
+  defaultActive: false;
+}
+
+/**
+ * Recommended governance approval templates (default disabled so existing manual workflows
+ * remain 100% unblocked until an administrator explicitly enables rules for their organization).
+ */
+export const BASELINE_APPROVAL_RULE_TEMPLATES: readonly BaselineApprovalRuleTemplate[] = [
+  {
+    module: "ACCOUNTING",
+    actionType: "GL_POSTING",
+    titleAr: "اعتماد القيود اليومية اليدوية عالية القيمة",
+    titleEn: "High-value Manual GL Posting Approval",
+    recommendedMinAmountBase: 500000,
+    currencyCode: "YER",
+    requiredRole: "CHIEF_ACCOUNTANT",
+    allowSelfApproval: false,
+    defaultActive: false,
+  },
+  {
+    module: "SALES",
+    actionType: "RETURN_SETTLEMENT",
+    titleAr: "اعتماد تسويات المرتجعات وإشعارات الدائن",
+    titleEn: "Sales Return Settlement / Credit Note Approval",
+    recommendedMinAmountBase: 100000,
+    currencyCode: "YER",
+    requiredRole: "CHIEF_ACCOUNTANT",
+    allowSelfApproval: false,
+    defaultActive: false,
+  },
+  {
+    module: "INVENTORY",
+    actionType: "STOCK_WRITE_OFF",
+    titleAr: "اعتماد شطب العجز والتالف المخزني",
+    titleEn: "Inventory Write-Off Approval",
+    recommendedMinAmountBase: 50000,
+    currencyCode: "YER",
+    requiredRole: "CHIEF_ACCOUNTANT",
+    allowSelfApproval: false,
+    defaultActive: false,
+  },
+  {
+    module: "TREASURY",
+    actionType: "HIGH_VALUE_TRANSACTION",
+    titleAr: "اعتماد سندات الصرف والتحويلات عالية القيمة",
+    titleEn: "High-value Treasury Transaction Approval",
+    recommendedMinAmountBase: 500000,
+    currencyCode: "YER",
+    requiredRole: "SUPER_ADMIN",
+    allowSelfApproval: false,
+    defaultActive: false,
+  },
+  {
+    module: "PURCHASING",
+    actionType: "CREATE_AND_POST",
+    titleAr: "اعتماد فواتير وأوامر الشراء عالية القيمة",
+    titleEn: "High-value Purchasing Approval",
+    recommendedMinAmountBase: 1000000,
+    currencyCode: "YER",
+    requiredRole: "SUPER_ADMIN",
+    allowSelfApproval: false,
+    defaultActive: false,
+  },
+];
+
+export async function getApprovalReadinessSummary(client: Db = prisma) {
+  const rules = await listApprovalRules(client);
+  const activeRules = rules.filter((r) => r.isActive);
+  const configuredKeys = new Set(rules.map((r) => `${r.module}:${r.actionType}`));
+  const activeKeys = new Set(activeRules.map((r) => `${r.module}:${r.actionType}`));
+
+  return {
+    totalRules: rules.length,
+    activeRules: activeRules.length,
+    manualFlowUnblocked: activeRules.length === 0,
+    baselineTemplatesCount: BASELINE_APPROVAL_RULE_TEMPLATES.length,
+    templates: BASELINE_APPROVAL_RULE_TEMPLATES.map((t) => {
+      const key = `${t.module}:${t.actionType}`;
+      return {
+        ...t,
+        configured: configuredKeys.has(key),
+        active: activeKeys.has(key),
+      };
+    }),
+  };
+}
+
+/**
+ * Seeds missing baseline approval templates in `isActive: false` mode by default
+ * so administrators can review and toggle them on without breaking manual workflows.
+ */
+export async function seedBaselineApprovalRules(
+  opts: { activate?: boolean } = {},
+  client: Db = prisma
+) {
+  const existing = await listApprovalRules(client);
+  const existingKeys = new Set(existing.map((r) => `${r.module}:${r.actionType}`));
+  const created = [];
+  for (const tpl of BASELINE_APPROVAL_RULE_TEMPLATES) {
+    const key = `${tpl.module}:${tpl.actionType}`;
+    if (existingKeys.has(key)) continue;
+    const rule = await createApprovalRule(
+      {
+        module: tpl.module,
+        actionType: tpl.actionType,
+        minAmountBase: tpl.recommendedMinAmountBase,
+        currencyCode: tpl.currencyCode,
+        requiredRole: tpl.requiredRole,
+        approverUserIds: [],
+        allowSelfApproval: tpl.allowSelfApproval,
+        isActive: Boolean(opts.activate),
+      },
+      client
+    );
+    created.push(rule);
+  }
+  return { created, totalAfter: existing.length + created.length };
 }

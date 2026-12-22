@@ -5,7 +5,9 @@ import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
 import {
   createApprovalRule,
   deleteApprovalRule,
+  getApprovalReadinessSummary,
   listApprovalRules,
+  seedBaselineApprovalRules,
   updateApprovalRule,
 } from "@/lib/approvalEngine";
 
@@ -17,8 +19,11 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const auth = await authorizeApiAction({}, req, { moduleId: "system" });
     if (!auth.ok) return auth.response;
 
-    const rules = await listApprovalRules();
-    return NextResponse.json({ rules });
+    const [rules, readiness] = await Promise.all([
+      listApprovalRules(),
+      getApprovalReadinessSummary(),
+    ]);
+    return NextResponse.json({ rules, readiness });
   } catch (error) {
     console.error("GET /api/approvals/rules error:", error);
     return jsonError("تعذر تحميل سياسات الاعتماد", 500);
@@ -35,6 +40,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const { hasGranularPermission } = await import("@/lib/permissions");
       if (!hasGranularPermission(auth.actor.user ?? auth.actor.userRole, "approvals.configure")) {
         return jsonError("غير مصرح: ليس لديك صلاحية ضبط قواعد الاعتماد", 403);
+      }
+
+      if (String(body.action || "").trim().toUpperCase() === "SEED_BASELINE") {
+        const seeded = await seedBaselineApprovalRules({ activate: Boolean(body.activate) });
+        const readiness = await getApprovalReadinessSummary();
+        return NextResponse.json({ success: true, ...seeded, readiness }, { status: 201 });
       }
 
       const allowSelfApproval = Boolean(body.allowSelfApproval);

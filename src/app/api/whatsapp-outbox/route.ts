@@ -12,6 +12,7 @@ import {
   listWhatsAppOutboxDrafts,
   normalizeDispatchPolicy,
   normalizeWhatsAppProvider,
+  processRetryableWhatsAppOutbox,
   retryWhatsAppOutboxMessage,
   saveTenantWhatsAppSettings,
   sendQuickWhatsAppMessage,
@@ -61,6 +62,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       DELIVERED: 0,
       READ: 0,
       FAILED: 0,
+      DEAD_LETTER: 0,
       SKIPPED: 0,
       RECEIVED: 0,
       INBOUND: 0,
@@ -196,6 +198,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         tenantSlug: scope.tenantSlug,
         editedMessageText:
           body.editedMessageText !== undefined ? String(body.editedMessageText) : undefined,
+        forceRetryDeadLetter: Boolean(body.forceRetryDeadLetter),
         actor,
       });
 
@@ -204,9 +207,24 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         messageRecord: res.message,
         whatsappUrl: res.whatsappUrl,
         message:
-          res.message.status === "FAILED"
-            ? `⚠️ فشلت إعادة المحاولة: ${res.message.lastError || "خطأ غير معروف"}`
-            : "✅ تم إعادة إرسال الرسالة بنجاح وتحديث سجل التدقيق",
+          res.message.status === "DEAD_LETTER"
+            ? `⛔ تم نقل الرسالة إلى قائمة الرسائل المتعثرة (DEAD_LETTER) بعد استنفاد المحاولات: ${res.message.lastError || ""}`
+            : res.message.status === "FAILED"
+              ? `⚠️ فشلت إعادة المحاولة: ${res.message.lastError || "خطأ غير معروف"}`
+              : "✅ تم إعادة إرسال الرسالة بنجاح وتحديث سجل التدقيق",
+      });
+    }
+
+    if (action === "PROCESS_RETRIES") {
+      const summary = await processRetryableWhatsAppOutbox({
+        tenantSlug: scope.tenantSlug,
+        maxBatch: body.maxBatch !== undefined ? Number(body.maxBatch) : undefined,
+        actor,
+      });
+      return NextResponse.json({
+        success: true,
+        summary,
+        message: `تمت معالجة ${summary.processed} رسالة (أُرسل: ${summary.sent}، فشل: ${summary.failed}، متعثر نهائياً: ${summary.deadLettered}، مؤجل: ${summary.deferred})`,
       });
     }
 

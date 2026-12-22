@@ -11,6 +11,7 @@ import {
   serializeCustomDomainForApi,
   verifyCustomDomainById,
 } from "@/lib/tenant";
+import { emitWorkspaceWebhookEventBackground } from "@/lib/workspaceWebhooks";
 
 export const dynamic = "force-dynamic";
 
@@ -75,6 +76,19 @@ export const POST = withTenantRoute(async function POST(
             details: `${res.domain.domain}: ${res.report.reasonAr}`,
           });
         });
+
+        if (res.report.verified) {
+          emitWorkspaceWebhookEventBackground({
+            workspaceSlug: tenantSlug,
+            eventType: "domain.verified",
+            data: {
+              domainId: res.domain.id,
+              domain: res.domain.domain,
+              status: res.domain.status,
+              verifiedAt: res.domain.verifiedAt?.toISOString() ?? null,
+            },
+          });
+        }
 
         const payload = {
           success: res.report.verified,

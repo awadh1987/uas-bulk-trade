@@ -948,6 +948,42 @@ export async function postJournalEntry(input: PostJournalEntryInput) {
       );
     }
 
+    // Wave 4 Cost Center Integrity: reject explicitly supplied inactive/archived CostCenters,
+    // and strip any inactive/archived account.defaultCostCenterId fallback (while allowing
+    // preserveExactLineCostCenters reversals of historical entries).
+    if (!input.preserveExactLineCostCenters) {
+      const explicitCcIds = new Set<string>();
+      if (input.costCenterId) explicitCcIds.add(input.costCenterId);
+      for (const rawLine of input.lines) {
+        if (rawLine.costCenterId) explicitCcIds.add(rawLine.costCenterId);
+      }
+      const allResolvedCcIds = new Set<string>(explicitCcIds);
+      for (const pl of preparedLines) {
+        if (pl.costCenterId) allResolvedCcIds.add(pl.costCenterId);
+      }
+      if (allResolvedCcIds.size > 0) {
+        const ccRows = await tx.costCenter.findMany({
+          where: { id: { in: Array.from(allResolvedCcIds) } },
+          select: { id: true, code: true, isActive: true, archivedAt: true },
+        });
+        const ccById = new Map(ccRows.map((c) => [c.id, c]));
+        for (const ccId of explicitCcIds) {
+          const row = ccById.get(ccId);
+          if (!row || !row.isActive || row.archivedAt !== null) {
+            throw new Error(`COST_CENTER_INACTIVE_OR_NOT_FOUND:${ccId}`);
+          }
+        }
+        for (const pl of preparedLines) {
+          if (pl.costCenterId) {
+            const row = ccById.get(pl.costCenterId);
+            if (!row || !row.isActive || row.archivedAt !== null) {
+              pl.costCenterId = null;
+            }
+          }
+        }
+      }
+    }
+
     const autoReverseNextPeriod = Boolean(input.autoReverseNextPeriod);
     let resolvedAutoReverseDate: Date | null = null;
     if (autoReverseNextPeriod) {
@@ -1037,6 +1073,7 @@ export async function postJournalEntry(input: PostJournalEntryInput) {
       "EOSB_ACCRUAL",
       "EOSB_SETTLEMENT",
       "INTERCOMPANY",
+      "OVERHEAD_ALLOCATION",
       "YEAR_END_CLOSING",
       "OPENING",
     ]);
@@ -4557,6 +4594,7 @@ export async function createTreasuryAccount(input: CreateTreasuryAccountInput) {
         narrationEn: `Opening Balance for Treasury Account: ${nameEn}`,
         sourceType: "TREASURY_OPENING",
         sourceId: created.id,
+        costCenterId: input.costCenterId ?? prov.account.defaultCostCenterId ?? null,
         createdById: input.createdById,
         status: "POSTED",
         lines: [
@@ -4840,6 +4878,7 @@ export interface TreasuryTransferInput {
   date?: Date | string;
   reference?: string;
   notes?: string;
+  costCenterId?: string | null;
   createdById?: string;
   tx?: Prisma.TransactionClient;
 }
@@ -4849,8 +4888,14 @@ export async function transferBetweenTreasuries(input: TreasuryTransferInput) {
     if (input.fromTreasuryId === input.toTreasuryId) {
       throw new Error("SAME_TREASURY_TRANSFER");
     }
-    const from = await tx.treasuryAccount.findUnique({ where: { id: input.fromTreasuryId } });
-    const to = await tx.treasuryAccount.findUnique({ where: { id: input.toTreasuryId } });
+    const from = await tx.treasuryAccount.findUnique({
+      where: { id: input.fromTreasuryId },
+      include: { account: { select: { defaultCostCenterId: true } } },
+    });
+    const to = await tx.treasuryAccount.findUnique({
+      where: { id: input.toTreasuryId },
+      include: { account: { select: { defaultCostCenterId: true } } },
+    });
     if (!from || !to) throw new Error("TREASURY_NOT_FOUND");
 
     const amount = round4(Number(input.amount) || 0);
@@ -4880,12 +4925,15 @@ export async function transferBetweenTreasuries(input: TreasuryTransferInput) {
     const toEffectiveRate = creditedToAmount > 0 ? transferYER / creditedToAmount : toRate;
 
     const controlAccounts = await getControlAccountsTx(tx);
+    const toCcId = input.costCenterId ?? to.account?.defaultCostCenterId ?? null;
+    const fromCcId = input.costCenterId ?? from.account?.defaultCostCenterId ?? null;
     const lines: JournalLineInput[] = [
       {
         accountId: to.accountId,
         debit: creditedToAmount,
         currency: to.currency,
         exchangeRate: toEffectiveRate,
+        costCenterId: toCcId,
         memo: `تحويل وارد من ${from.nameAr}`,
       },
       ...(feeInFromCurr > 0
@@ -4895,6 +4943,7 @@ export async function transferBetweenTreasuries(input: TreasuryTransferInput) {
             debit: feeInFromCurr,
             currency: from.currency,
             exchangeRate: fromRate,
+            costCenterId: fromCcId,
             memo: `رسوم تحويل بين الخزائن (${from.nameAr} -> ${to.nameAr})`,
           },
         ]
@@ -4904,6 +4953,7 @@ export async function transferBetweenTreasuries(input: TreasuryTransferInput) {
         credit: totalOutFrom,
         currency: from.currency,
         exchangeRate: fromRate,
+        costCenterId: fromCcId,
         memo: input.notes || `تحويل صادر إلى ${to.nameAr}`,
       },
     ];
@@ -4916,6 +4966,7 @@ export async function transferBetweenTreasuries(input: TreasuryTransferInput) {
       narrationEn: `Treasury Transfer: ${from.nameEn} -> ${to.nameEn}`,
       sourceType: "TREASURY_TRANSFER",
       sourceId: `${from.id}->${to.id}`,
+      costCenterId: input.costCenterId ?? null,
       createdById: input.createdById,
       status: "POSTED",
       lines,
@@ -6221,6 +6272,7 @@ export async function applyCustomerDepositToInvoices(input: {
         memo: `تسوية دفعة مقدمة ${receipt.voucherNumber} على فاتورة ${inv.invoiceNumber}`,
         projectId: inv.projectId,
         subProjectId: inv.subProjectId,
+        costCenterId: inv.costCenterId ?? receipt.customer.costCenterId ?? null,
       });
       lines.push({
         accountId: receipt.customer.accountId,
@@ -6231,6 +6283,7 @@ export async function applyCustomerDepositToInvoices(input: {
         memo: `تخفيض ذمة العميل ${receipt.customer.nameAr} من دفعة مقدمة ${receipt.voucherNumber}`,
         projectId: inv.projectId,
         subProjectId: inv.subProjectId,
+        costCenterId: inv.costCenterId ?? receipt.customer.costCenterId ?? null,
       });
 
       const nextPaid = round4(dAdd(toNum(inv.paidAmount), amountInInvCurr, 4));
@@ -6383,6 +6436,7 @@ export async function applyVendorAdvanceToBills(input: {
         memo: `تسوية ذمة المورد ${payment.vendor.nameAr} من دفعة مقدمة ${payment.voucherNumber} (${bill.billNumber})`,
         projectId: bill.projectId,
         subProjectId: bill.subProjectId,
+        costCenterId: bill.costCenterId ?? payment.vendor.costCenterId ?? null,
       });
       lines.push({
         accountId: sourceAccount.id,
@@ -6393,6 +6447,7 @@ export async function applyVendorAdvanceToBills(input: {
         memo: `إقفال سلفة مورد ${payment.voucherNumber} مقابل ${bill.billNumber}`,
         projectId: bill.projectId,
         subProjectId: bill.subProjectId,
+        costCenterId: bill.costCenterId ?? payment.vendor.costCenterId ?? null,
       });
 
       const nextPaid = round4(dAdd(toNum(bill.paidAmount), amountInBillCurr, 4));

@@ -814,18 +814,84 @@ async function callExternalGatewayForRecord(params: {
   }
 }
 
+export const WHATSAPP_OUTBOX_MAX_RETRIES = 3;
+export const WHATSAPP_OUTBOX_BACKOFF_SECONDS = [60, 300, 900] as const;
+
+export interface WhatsAppRetryPolicyMeta {
+  attempt: number;
+  maxRetries: number;
+  nextRetryAt: string | null;
+  deadLetteredAt: string | null;
+}
+
+export function computeWhatsAppRetryPolicyMeta(
+  attemptCount: number,
+  now: Date = new Date(),
+  maxRetries: number = WHATSAPP_OUTBOX_MAX_RETRIES,
+  backoffSeconds: readonly number[] = WHATSAPP_OUTBOX_BACKOFF_SECONDS
+): { status: "FAILED" | "DEAD_LETTER"; retryPolicy: WhatsAppRetryPolicyMeta } {
+  if (attemptCount >= maxRetries) {
+    return {
+      status: "DEAD_LETTER",
+      retryPolicy: {
+        attempt: attemptCount,
+        maxRetries,
+        nextRetryAt: null,
+        deadLetteredAt: now.toISOString(),
+      },
+    };
+  }
+  const delaySec =
+    backoffSeconds[Math.min(Math.max(0, attemptCount - 1), backoffSeconds.length - 1)] ?? 60;
+  return {
+    status: "FAILED",
+    retryPolicy: {
+      attempt: attemptCount,
+      maxRetries,
+      nextRetryAt: new Date(now.getTime() + delaySec * 1000).toISOString(),
+      deadLetteredAt: null,
+    },
+  };
+}
+
+export function parseWhatsAppRetryPolicyMeta(
+  providerResponseJson: string | null | undefined
+): WhatsAppRetryPolicyMeta | null {
+  if (!providerResponseJson) return null;
+  try {
+    const parsed = JSON.parse(providerResponseJson) as Record<string, unknown>;
+    const rp = parsed.retryPolicy;
+    if (!rp || typeof rp !== "object") return null;
+    const rec = rp as Record<string, unknown>;
+    return {
+      attempt: Number(rec.attempt) || 0,
+      maxRetries: Number(rec.maxRetries) || WHATSAPP_OUTBOX_MAX_RETRIES,
+      nextRetryAt: typeof rec.nextRetryAt === "string" ? rec.nextRetryAt : null,
+      deadLetteredAt: typeof rec.deadLetteredAt === "string" ? rec.deadLetteredAt : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function dispatchWhatsAppOutboxRecord(params: {
   id: string;
   tenantSlug: string;
   editedMessageText?: string;
   recipientPhone?: string;
   forceWebLink?: boolean;
+  forceRetryDeadLetter?: boolean;
+  maxRetries?: number;
+  backoffSeconds?: readonly number[];
   mode: "APPROVE_SEND" | "AUTO_DISPATCH" | "RETRY";
   actor: { userId?: string | null; userDisplay: string; userRole: string };
 }) {
   const existing = await prisma.whatsAppOutboxMessage.findUnique({ where: { id: params.id } });
   if (!existing) throw new Error("WHATSAPP_DRAFT_NOT_FOUND");
   if (existing.status === "SKIPPED") throw new Error("DRAFT_ALREADY_SKIPPED");
+  if (existing.status === "DEAD_LETTER" && !params.forceRetryDeadLetter) {
+    throw new Error("WHATSAPP_MESSAGE_DEAD_LETTERED");
+  }
 
   const finalMessage =
     typeof params.editedMessageText === "string" && params.editedMessageText.trim().length > 0
@@ -850,11 +916,14 @@ export async function dispatchWhatsAppOutboxRecord(params: {
     isApiGatewayProvider(secrets.provider) &&
     Boolean(secrets.resolvedEndpointUrl);
 
-  let nextStatus: "APPROVED_SENT" | "DISPATCHED_LINK" | "SENT" | "FAILED" = "DISPATCHED_LINK";
+  let nextStatus: "APPROVED_SENT" | "DISPATCHED_LINK" | "SENT" | "FAILED" | "DEAD_LETTER" =
+    "DISPATCHED_LINK";
   let dispatchChannel: "WHATSAPP_LINK" | "GATEWAY_API" = "WHATSAPP_LINK";
   let providerResponseJson: string | null = existing.providerResponseJson;
   let externalMessageId: string | null = existing.externalMessageId;
   let lastError: string | null = null;
+  let nextRetryCount = existing.retryCount;
+  const now = new Date();
 
   if (canCallGateway) {
     dispatchChannel = "GATEWAY_API";
@@ -870,14 +939,44 @@ export async function dispatchWhatsAppOutboxRecord(params: {
     lastError = gwRes.lastError;
     if (gwRes.ok) {
       nextStatus = params.mode === "APPROVE_SEND" ? "APPROVED_SENT" : "SENT";
+      if (params.mode === "RETRY") {
+        nextRetryCount = existing.retryCount + 1;
+      }
     } else {
-      nextStatus = "FAILED";
+      nextRetryCount = existing.retryCount + 1;
+      const retryEval = computeWhatsAppRetryPolicyMeta(
+        nextRetryCount,
+        now,
+        params.maxRetries ?? WHATSAPP_OUTBOX_MAX_RETRIES,
+        params.backoffSeconds ?? WHATSAPP_OUTBOX_BACKOFF_SECONDS
+      );
+      nextStatus = retryEval.status;
+      if (nextStatus === "DEAD_LETTER") {
+        lastError = `[DEAD_LETTER after ${nextRetryCount} attempts] ${lastError || "Gateway failure"}`.slice(
+          0,
+          400
+        );
+      }
+      try {
+        const parsedResp = providerResponseJson
+          ? (JSON.parse(providerResponseJson) as Record<string, unknown>)
+          : {};
+        providerResponseJson = JSON.stringify({
+          ...parsedResp,
+          retryPolicy: retryEval.retryPolicy,
+        });
+      } catch {
+        providerResponseJson = JSON.stringify({
+          ok: false,
+          error: lastError,
+          retryPolicy: retryEval.retryPolicy,
+        });
+      }
     }
   } else if (params.mode === "RETRY") {
     throw new Error("WHATSAPP_GATEWAY_NOT_ACTIVE");
   }
 
-  const now = new Date();
   const updated = await prisma.$transaction(async (tx) => {
     const rec = await tx.whatsAppOutboxMessage.update({
       where: { id: existing.id },
@@ -889,7 +988,7 @@ export async function dispatchWhatsAppOutboxRecord(params: {
         dispatchChannel,
         externalMessageId,
         lastError,
-        retryCount: params.mode === "RETRY" ? { increment: 1 } : existing.retryCount,
+        retryCount: nextRetryCount,
         approvedByUserId:
           params.mode === "AUTO_DISPATCH" ? existing.approvedByUserId : params.actor.userId ?? null,
         approvedByName:
@@ -897,7 +996,7 @@ export async function dispatchWhatsAppOutboxRecord(params: {
             ? existing.approvedByName || "AUTO_EVENT_RULES"
             : params.actor.userDisplay,
         approvedAt: existing.approvedAt ?? now,
-        sentAt: nextStatus !== "FAILED" ? now : null,
+        sentAt: nextStatus !== "FAILED" && nextStatus !== "DEAD_LETTER" ? now : null,
         providerResponseJson,
       },
     });
@@ -938,15 +1037,94 @@ export async function retryWhatsAppOutboxMessage(params: {
   id: string;
   tenantSlug: string;
   editedMessageText?: string;
+  forceRetryDeadLetter?: boolean;
   actor: { userId?: string | null; userDisplay: string; userRole: string };
 }) {
   return dispatchWhatsAppOutboxRecord({
     id: params.id,
     tenantSlug: params.tenantSlug,
     editedMessageText: params.editedMessageText,
+    forceRetryDeadLetter: params.forceRetryDeadLetter,
     mode: "RETRY",
     actor: params.actor,
   });
+}
+
+/**
+ * Processes due `FAILED` WhatsApp outbox messages whose backoff window (`nextRetryAt`) has elapsed,
+ * advancing exhausted messages to `DEAD_LETTER`.
+ */
+export async function processRetryableWhatsAppOutbox(params: {
+  tenantSlug: string;
+  maxBatch?: number;
+  now?: Date;
+  maxRetries?: number;
+  backoffSeconds?: readonly number[];
+  actor?: { userId?: string | null; userDisplay: string; userRole: string };
+}): Promise<{
+  processed: number;
+  sent: number;
+  failed: number;
+  deadLettered: number;
+  deferred: number;
+}> {
+  const now = params.now ?? new Date();
+  const maxBatch = Math.max(1, Math.min(100, params.maxBatch ?? 20));
+  const maxRetries = params.maxRetries ?? WHATSAPP_OUTBOX_MAX_RETRIES;
+  const actor = params.actor ?? {
+    userDisplay: "نظام إعادة إرسال الواتساب",
+    userRole: "SYSTEM",
+  };
+
+  const candidates = await prisma.whatsAppOutboxMessage.findMany({
+    where: {
+      tenantSlug: { in: buildTenantSlugVariants(params.tenantSlug) },
+      status: "FAILED",
+      dispatchChannel: "GATEWAY_API",
+      retryCount: { lt: maxRetries },
+    },
+    orderBy: { updatedAt: "asc" },
+    take: maxBatch,
+  });
+
+  let processed = 0;
+  let sent = 0;
+  let failed = 0;
+  let deadLettered = 0;
+  let deferred = 0;
+
+  for (const row of candidates) {
+    const meta = parseWhatsAppRetryPolicyMeta(row.providerResponseJson);
+    if (meta?.nextRetryAt) {
+      const dueAt = new Date(meta.nextRetryAt);
+      if (Number.isFinite(dueAt.getTime()) && dueAt.getTime() > now.getTime()) {
+        deferred += 1;
+        continue;
+      }
+    }
+    try {
+      const res = await dispatchWhatsAppOutboxRecord({
+        id: row.id,
+        tenantSlug: params.tenantSlug,
+        maxRetries,
+        backoffSeconds: params.backoffSeconds,
+        mode: "RETRY",
+        actor,
+      });
+      processed += 1;
+      if (res.message.status === "SENT" || res.message.status === "APPROVED_SENT") {
+        sent += 1;
+      } else if (res.message.status === "DEAD_LETTER") {
+        deadLettered += 1;
+      } else {
+        failed += 1;
+      }
+    } catch {
+      deferred += 1;
+    }
+  }
+
+  return { processed, sent, failed, deadLettered, deferred };
 }
 
 /**
