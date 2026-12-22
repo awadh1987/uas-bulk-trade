@@ -1828,6 +1828,350 @@ export async function staffReviewClientRegistration(params: {
   return sanitizeClientAccount(updated.acc, updated.creditLimit);
 }
 
+function mapPricingTierToClientType(pricingTier: string | null | undefined, override?: string): string {
+  const raw = String(override || pricingTier || "WHOLESALE").trim().toUpperCase();
+  if (raw === "BULK_WHOLESALE" || raw === "WHOLESALE") return "WHOLESALE";
+  if (raw === "PARTIAL_RETAIL" || raw === "RETAIL") return "RETAIL";
+  if (raw === "VIP_DISTRIBUTOR" || raw === "DISTRIBUTOR") return "DISTRIBUTOR";
+  if (raw === "DIRECT_CLIENT") return "DIRECT_CLIENT";
+  return "WHOLESALE";
+}
+
+/**
+ * Directly provisions (or activates/links) a ClientPortalAccount for an existing ERP Customer
+ * WITHOUT creating any duplicate Customer or GL Account (reuses existing COA 112190xxx, phone, creditLimit).
+ */
+export async function staffProvisionPortalAccountForCustomer(params: {
+  customerId: string;
+  tenantSlug?: string;
+  tenantId?: string;
+  email?: string;
+  phone?: string;
+  temporaryPassword?: string;
+  preferredPickup?: string;
+  clientType?: string;
+  portalUrl?: string;
+  actor: { userId?: string | null; userDisplay: string; userRole: string };
+}) {
+  const customerId = String(params.customerId || "").trim();
+  if (!customerId) {
+    throw new Error("يرجى تحديد بطاقة العميل المطلوب تفعيل حساب البوابة لها");
+  }
+
+  const effectiveSlug = (params.tenantSlug || getActiveTenantSlug() || "default").trim().toLowerCase();
+  const effectiveTenantId = params.tenantId || getActiveTenantId() || "default";
+
+  const customer = await prisma.customer.findUnique({
+    where: { id: customerId },
+    include: { account: { select: { id: true, code: true, nameAr: true } } },
+  });
+  if (!customer) {
+    throw new Error("بطاقة العميل غير موجودة");
+  }
+  if (
+    effectiveSlug !== "default" &&
+    customer.tenantSlug &&
+    customer.tenantSlug.trim().toLowerCase() !== effectiveSlug
+  ) {
+    throw new Error("بطاقة العميل لا تتبع هذه المنشأة");
+  }
+  if (customer.isActive === false || customer.archivedAt) {
+    throw new Error("لا يمكن تفعيل حساب بوابة لعميل مؤرشف — يرجى استعادة العميل أولاً");
+  }
+
+  const creditLimit = Number(customer.creditLimit || 0);
+  const linkedAccountCode = customer.account?.code || null;
+  const resolvedPortalUrl =
+    params.portalUrl || `${resolveTenantCloudUrl(effectiveSlug)}/portal`;
+
+  // 1) Already linked to this exact Customer
+  const existingByCustomer = await prisma.clientPortalAccount.findFirst({
+    where: {
+      tenantSlug: effectiveSlug,
+      customerId: customer.id,
+    },
+  });
+  if (existingByCustomer) {
+    if (existingByCustomer.status === "ACTIVE") {
+      return {
+        client: sanitizeClientAccount(existingByCustomer, creditLimit),
+        temporaryPassword: null as string | null,
+        linkedExisting: true,
+        alreadyLinked: true,
+        linkedCustomerCode: customer.code,
+        linkedAccountCode,
+      };
+    }
+
+    const now = new Date();
+    const reactivated = await prisma.$transaction(async (tx) => {
+      const acc = await tx.clientPortalAccount.update({
+        where: { id: existingByCustomer.id },
+        data: {
+          status: "ACTIVE",
+          approvedById: params.actor.userId ?? null,
+          approvedByName: params.actor.userDisplay,
+          approvedAt: now,
+          rejectedReason: null,
+          suspendedAt: null,
+          archivedAt: null,
+        },
+      });
+      await appendAuditLogTx(tx, {
+        userId: params.actor.userId,
+        userDisplay: params.actor.userDisplay,
+        userRole: params.actor.userRole,
+        actionType: "PORTAL_ACCOUNT_PROVISIONED_FROM_CUSTOMER",
+        entityReference: acc.id,
+        details: `[tenant:${effectiveSlug}] إعادة تفعيل وربط حساب البوابة القائم للعميل ${customer.nameAr} (${customer.code} / COA ${linkedAccountCode || "—"})`,
+      });
+      return acc;
+    });
+
+    await syncGlobalClientMembershipStatus({
+      globalClientId: reactivated.globalClientId,
+      tenantSlug: effectiveSlug,
+      tenantId: effectiveTenantId,
+      clientAccountId: reactivated.id,
+      customerId: customer.id,
+      normalizedPhone: reactivated.normalizedPhone || reactivated.phone,
+      normalizedEmail: reactivated.normalizedEmail || reactivated.email,
+      status: reactivated.status,
+      creditLimit,
+    }).catch(() => null);
+
+    return {
+      client: sanitizeClientAccount(reactivated, creditLimit),
+      temporaryPassword: null as string | null,
+      linkedExisting: true,
+      alreadyLinked: false,
+      linkedCustomerCode: customer.code,
+      linkedAccountCode,
+    };
+  }
+
+  // 2) Validate phone & email
+  const rawPhone = String(params.phone || customer.phone || "").trim();
+  const phoneCheck = normalizeClientPhone(rawPhone);
+  if (!phoneCheck.valid) {
+    throw new Error(
+      phoneCheck.error || "يرجى إدخال رقم جوال صحيح للعميل قبل تفعيل حساب البوابة"
+    );
+  }
+
+  const rawEmail = String(params.email || "").trim();
+  let resolvedEmail: string;
+  if (rawEmail) {
+    const emailCheck = normalizeClientEmail(rawEmail);
+    if (!emailCheck.valid) {
+      throw new Error(emailCheck.error || "البريد الإلكتروني غير صحيح");
+    }
+    resolvedEmail = emailCheck.normalized;
+  } else {
+    const safeSlug = effectiveSlug.replace(/[^a-z0-9-]/g, "") || "tenant";
+    const safeDigits =
+      phoneCheck.normalized.replace(/[^0-9]/g, "") ||
+      customer.code.toLowerCase().replace(/[^a-z0-9]/g, "");
+    resolvedEmail = `client.${safeDigits}@${safeSlug}.trading-ye.local`;
+  }
+
+  // 3) Check for existing portal account by phone or email in this tenant
+  const [existingPhone, existingEmail] = await Promise.all([
+    prisma.clientPortalAccount.findFirst({
+      where: {
+        tenantSlug: effectiveSlug,
+        OR: [{ normalizedPhone: phoneCheck.normalized }, { phone: phoneCheck.normalized }],
+      },
+    }),
+    prisma.clientPortalAccount.findFirst({
+      where: {
+        tenantSlug: effectiveSlug,
+        OR: [{ normalizedEmail: resolvedEmail }, { email: resolvedEmail }],
+      },
+    }),
+  ]);
+
+  const conflictAcc = existingPhone || existingEmail;
+  if (conflictAcc) {
+    if (existingPhone && existingEmail && existingPhone.id !== existingEmail.id) {
+      throw new Error("رقم الجوال والبريد الإلكتروني مسجلان لحسابين مختلفين في البوابة");
+    }
+    if (conflictAcc.customerId && conflictAcc.customerId !== customer.id) {
+      throw new Error("رقم الجوال أو البريد الإلكتروني مرتبط بحساب بوابة لعميل آخر في هذه المنشأة");
+    }
+
+    const now = new Date();
+    const linked = await prisma.$transaction(async (tx) => {
+      const acc = await tx.clientPortalAccount.update({
+        where: { id: conflictAcc.id },
+        data: {
+          customerId: customer.id,
+          status: "ACTIVE",
+          approvedById: params.actor.userId ?? null,
+          approvedByName: params.actor.userDisplay,
+          approvedAt: now,
+          rejectedReason: null,
+          suspendedAt: null,
+          archivedAt: null,
+        },
+      });
+      const profile = await tx.enterpriseProfile.findUnique({ where: { id: "default" } }).catch(() => null);
+      await createWhatsAppDraftTx(tx, {
+        eventType: "CLIENT_APPROVED",
+        clientAccountId: acc.id,
+        customerId: customer.id,
+        recipientName: acc.fullName,
+        recipientPhone: acc.phone,
+        variables: {
+          companyName: profile?.legalNameAr || "المنشأة",
+          portalUrl: resolvedPortalUrl,
+        },
+      });
+      await appendAuditLogTx(tx, {
+        userId: params.actor.userId,
+        userDisplay: params.actor.userDisplay,
+        userRole: params.actor.userRole,
+        actionType: "PORTAL_ACCOUNT_LINKED_TO_CUSTOMER",
+        entityReference: acc.id,
+        details: `[tenant:${effectiveSlug}] ربط حساب البوابة القائم (${acc.id}) ببطاقة العميل ${customer.nameAr} (${customer.code} / COA ${linkedAccountCode || "—"}) دون إنشاء حساب أستاذ مكرر`,
+      });
+      return acc;
+    });
+
+    await syncGlobalClientMembershipStatus({
+      globalClientId: linked.globalClientId,
+      tenantSlug: effectiveSlug,
+      tenantId: effectiveTenantId,
+      clientAccountId: linked.id,
+      customerId: customer.id,
+      normalizedPhone: linked.normalizedPhone || linked.phone,
+      normalizedEmail: linked.normalizedEmail || linked.email,
+      status: linked.status,
+      creditLimit,
+    }).catch(() => null);
+
+    return {
+      client: sanitizeClientAccount(linked, creditLimit),
+      temporaryPassword: null as string | null,
+      linkedExisting: true,
+      alreadyLinked: false,
+      linkedCustomerCode: customer.code,
+      linkedAccountCode,
+    };
+  }
+
+  // 4) Provision a new ACTIVE ClientPortalAccount linked to this existing Customer (no duplicate Customer/COA!)
+  const customTemp = String(params.temporaryPassword || "").trim();
+  if (customTemp && customTemp.length < 4) {
+    throw new Error("كلمة المرور المؤقتة يجب أن تكون 4 أحرف/أرقام على الأقل");
+  }
+  const temporaryPassword = customTemp || generateReadableTemporaryPassword();
+  const passwordHash = hashPassword(temporaryPassword);
+  const preAccountId = crypto.randomUUID();
+  const clientType = mapPricingTierToClientType(customer.pricingTier, params.clientType);
+  const preferredPickup =
+    String(params.preferredPickup || "").trim() || "المستودع / المعرض";
+  const now = new Date();
+
+  const globalRes = await ensureGlobalClientIdentityAndMembership({
+    normalizedPhone: phoneCheck.normalized,
+    normalizedEmail: resolvedEmail,
+    fullName: customer.nameAr || customer.name,
+    tradeName: customer.nameEn || null,
+    rawPassword: temporaryPassword,
+    passwordHash,
+    tenantSlug: effectiveSlug,
+    tenantId: effectiveTenantId,
+    clientAccountId: preAccountId,
+    customerId: customer.id,
+    status: "ACTIVE",
+    creditLimit,
+    skipPasswordVerification: true,
+  }).catch(() => ({ globalClientId: null as string | null, reusedExistingIdentity: false }));
+
+  const created = await prisma.$transaction(async (tx) => {
+    // Update phone on Customer only if it was missing previously; never create a second Customer or Account
+    if (!customer.phone || !customer.phone.trim()) {
+      await tx.customer.update({
+        where: { id: customer.id },
+        data: { phone: phoneCheck.normalized },
+      });
+    }
+
+    const acc = await tx.clientPortalAccount.create({
+      data: {
+        id: preAccountId,
+        tenantSlug: effectiveSlug,
+        globalClientId: globalRes.globalClientId,
+        customerId: customer.id,
+        fullName: customer.nameAr || customer.name,
+        tradeName: customer.nameEn || null,
+        phone: phoneCheck.normalized,
+        normalizedPhone: phoneCheck.normalized,
+        email: resolvedEmail,
+        normalizedEmail: resolvedEmail,
+        passwordHash,
+        mustChangePassword: true,
+        passwordUpdatedAt: now,
+        clientType,
+        preferredPickup,
+        customFieldsJson: "{}",
+        status: "ACTIVE",
+        sectorMode: "COMMERCIAL_ONLY",
+        approvedById: params.actor.userId ?? null,
+        approvedByName: params.actor.userDisplay,
+        approvedAt: now,
+      },
+    });
+
+    const profile = await tx.enterpriseProfile.findUnique({ where: { id: "default" } }).catch(() => null);
+    await syncPublishedCatalogStockTx(tx).catch(() => null);
+    await createWhatsAppDraftTx(tx, {
+      eventType: "CLIENT_APPROVED",
+      clientAccountId: acc.id,
+      customerId: customer.id,
+      recipientName: acc.fullName,
+      recipientPhone: acc.phone,
+      variables: {
+        companyName: profile?.legalNameAr || "المنشأة",
+        portalUrl: resolvedPortalUrl,
+      },
+    });
+
+    await appendAuditLogTx(tx, {
+      userId: params.actor.userId,
+      userDisplay: params.actor.userDisplay,
+      userRole: params.actor.userRole,
+      actionType: "PORTAL_ACCOUNT_PROVISIONED_FROM_CUSTOMER",
+      entityReference: acc.id,
+      details: `[tenant:${effectiveSlug}] تفعيل حساب بوابة العملاء مباشرة للعميل القائم ${customer.nameAr} (${customer.code} / COA ${linkedAccountCode || "—"}) بحد ائتماني ${creditLimit} دون إنشاء حساب أستاذ مكرر`,
+    });
+
+    return acc;
+  });
+
+  await syncGlobalClientMembershipStatus({
+    globalClientId: created.globalClientId,
+    tenantSlug: effectiveSlug,
+    tenantId: effectiveTenantId,
+    clientAccountId: created.id,
+    customerId: customer.id,
+    normalizedPhone: created.normalizedPhone || created.phone,
+    normalizedEmail: created.normalizedEmail || created.email,
+    status: created.status,
+    creditLimit,
+  }).catch(() => null);
+
+  return {
+    client: sanitizeClientAccount(created, creditLimit),
+    temporaryPassword,
+    linkedExisting: false,
+    alreadyLinked: false,
+    linkedCustomerCode: customer.code,
+    linkedAccountCode,
+  };
+}
+
 async function nextSalesDraftNumberTx(tx: Prisma.TransactionClient): Promise<string> {
   const year = new Date().getUTCFullYear();
   const prefix = `DRF-${year}-`;

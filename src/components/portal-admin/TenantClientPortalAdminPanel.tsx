@@ -287,8 +287,28 @@ export function TenantClientPortalAdminPanel({
   // Registrations & Client Password Reset
   const [clients, setClients] = useState<StaffClientAccount[]>([]);
   const [availableCustomers, setAvailableCustomers] = useState<
-    Array<{ id: string; code: string; nameAr: string; phone: string }>
+    Array<{
+      id: string;
+      code: string;
+      nameAr: string;
+      phone: string;
+      creditLimit?: number;
+      accountCode?: string | null;
+      hasPortalAccount?: boolean;
+    }>
   >([]);
+  const [unlinkedCustomers, setUnlinkedCustomers] = useState<
+    Array<{
+      id: string;
+      code: string;
+      nameAr: string;
+      phone: string;
+      creditLimit: number;
+      accountCode: string | null;
+    }>
+  >([]);
+  const [provisionEmailByCust, setProvisionEmailByCust] = useState<Record<string, string>>({});
+  const [provisionBusyCustId, setProvisionBusyCustId] = useState<string | null>(null);
   const [creditEdits, setCreditEdits] = useState<Record<string, string>>({});
   const [linkCustEdits, setLinkCustEdits] = useState<Record<string, string>>({});
   const [resetBusyClientId, setResetBusyClientId] = useState<string | null>(null);
@@ -379,11 +399,28 @@ export function TenantClientPortalAdminPanel({
         const cData = (await cRes.json()) as {
           clients?: StaffClientAccount[];
           pagination?: PaymentPaginationMeta;
-          availableCustomers?: Array<{ id: string; code: string; nameAr: string; phone: string }>;
+          availableCustomers?: Array<{
+            id: string;
+            code: string;
+            nameAr: string;
+            phone: string;
+            creditLimit?: number;
+            accountCode?: string | null;
+            hasPortalAccount?: boolean;
+          }>;
+          unlinkedCustomers?: Array<{
+            id: string;
+            code: string;
+            nameAr: string;
+            phone: string;
+            creditLimit: number;
+            accountCode: string | null;
+          }>;
         };
         setClients(cData.clients || []);
         if (cData.pagination) setClientsPagination(cData.pagination);
         setAvailableCustomers(cData.availableCustomers || []);
+        setUnlinkedCustomers(cData.unlinkedCustomers || []);
       }
       if (rRes.ok) {
         const rData = (await rRes.json()) as {
@@ -450,6 +487,51 @@ export function TenantClientPortalAdminPanel({
     }
     onToast(data.message || "✅ تم تحديث حالة العميل");
     await Promise.all([loadAll(false), onRefreshState?.()]);
+  }
+
+  async function handleProvisionFromCustomer(cust: {
+    id: string;
+    code: string;
+    nameAr: string;
+    phone: string;
+    accountCode: string | null;
+  }) {
+    setProvisionBusyCustId(cust.id);
+    try {
+      const emailOverride = (provisionEmailByCust[cust.id] || "").trim();
+      const res = await fetch("/api/portal-admin/clients", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "PROVISION_FROM_CUSTOMER",
+          customerId: cust.id,
+          email: emailOverride || undefined,
+        }),
+      });
+      const data = (await res.json()) as {
+        temporaryPassword?: string | null;
+        message?: string;
+        error?: string;
+        client?: { fullName?: string; phone?: string };
+      };
+      if (!res.ok) {
+        onToast(data.error || "تعذر تفعيل حساب بوابة العملاء");
+        return;
+      }
+      if (data.temporaryPassword) {
+        setResetResultBanner({
+          clientName: data.client?.fullName || cust.nameAr,
+          phone: data.client?.phone || cust.phone,
+          temporaryPassword: data.temporaryPassword,
+          resetCode: "",
+        });
+        setCopiedResetFlag(false);
+      }
+      onToast(data.message || "✅ تم تفعيل وربط حساب بوابة العملاء بنجاح");
+      await Promise.all([loadAll(false), onRefreshState?.()]);
+    } finally {
+      setProvisionBusyCustId(null);
+    }
   }
 
   async function handleStaffResetClientPassword(client: StaffClientAccount) {
@@ -1866,9 +1948,98 @@ export function TenantClientPortalAdminPanel({
               />
             </div>
             <span className="text-[11px] font-bold text-slate-500">
-              إجمالي المسجلين: {clientsPagination.total} (صفحة {clientsPagination.page} من {clientsPagination.totalPages})
+              إجمالي المسجلين في البوابة: {clientsPagination.total}
+              {unlinkedCustomers.length > 0 && (
+                <span className="mr-2 text-amber-700 dark:text-amber-300">
+                  • عملاء غير مربوطين: {unlinkedCustomers.length}
+                </span>
+              )}{" "}
+              (صفحة {clientsPagination.page} من {clientsPagination.totalPages})
             </span>
           </div>
+
+          {unlinkedCustomers.length > 0 && (
+            <div
+              data-testid="unlinked-customers-portal-callout"
+              className="p-4 rounded-2xl border border-amber-300/80 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/25 space-y-2.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-black text-amber-900 dark:text-amber-200 text-xs">
+                    عملاء في دليل الحسابات غير مربوطين ببوابة العملاء ({unlinkedCustomers.length})
+                  </div>
+                  <p className="text-[11px] text-amber-800/85 dark:text-amber-300/85 mt-0.5">
+                    هؤلاء العملاء مسجلون في دليل العملاء (<bdi dir="ltr">COA 112190xxx</bdi>) بدون حساب دخول للبوابة بعد. يمكنك تفعيل وربط حساب البوابة مباشرة بنفس حساب الأستاذ والحد الائتماني دون إنشاء حساب مكرر.
+                  </p>
+                </div>
+              </div>
+              <div className="space-y-2">
+                {unlinkedCustomers.map((uc) => (
+                  <div
+                    key={uc.id}
+                    data-testid={`unlinked-customer-row-${uc.code}`}
+                    className="p-3 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2.5"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-black text-xs text-slate-900 dark:text-slate-100">
+                          {uc.nameAr}
+                        </span>
+                        <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                          {uc.code}
+                        </span>
+                        {uc.accountCode && (
+                          <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300">
+                            COA {uc.accountCode}
+                          </span>
+                        )}
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+                          غير مربوط بالبوابة
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 flex flex-wrap gap-3">
+                        <span>
+                          هاتف: <bdi dir="ltr" className="font-mono font-bold">{uc.phone || "—"}</bdi>
+                        </span>
+                        <span>الحد الائتماني: {formatMoney(uc.creditLimit)}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="email"
+                        dir="ltr"
+                        aria-label={`البريد الإلكتروني للعميل ${uc.nameAr}`}
+                        placeholder="بريد إلكتروني (اختياري)"
+                        value={provisionEmailByCust[uc.id] || ""}
+                        onChange={(e) =>
+                          setProvisionEmailByCust((prev) => ({
+                            ...prev,
+                            [uc.id]: e.target.value,
+                          }))
+                        }
+                        className="w-48 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 text-[11px]"
+                      />
+                      <button
+                        type="button"
+                        data-testid={`portal-admin-provision-${uc.code}`}
+                        disabled={provisionBusyCustId === uc.id}
+                        onClick={() => void handleProvisionFromCustomer(uc)}
+                        className="px-3 py-1.5 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1 disabled:opacity-50"
+                      >
+                        <UserCheck className="w-3.5 h-3.5" />
+                        <span>
+                          {provisionBusyCustId === uc.id
+                            ? "جاري التفعيل..."
+                            : "تفعيل/ربط حساب بوابة العملاء"}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {resetResultBanner && (
             <div

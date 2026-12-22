@@ -9,9 +9,11 @@ import {
   sanitizeClientAccount,
   staffBulkSetClientSectorMode,
   staffManageClientAccount,
+  staffProvisionPortalAccountForCustomer,
   staffResetClientPassword,
   staffReviewClientRegistration,
 } from "@/lib/clientPortal/portalService";
+import { getActiveTenantId } from "@/lib/tenant/tenantContext";
 import { resolveTenantCloudUrl } from "@/lib/serverConnection";
 
 export const dynamic = "force-dynamic";
@@ -50,7 +52,15 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         : {}),
     };
 
-    const [total, accounts, customers] = await Promise.all([
+    const tenantCustomerWhere = {
+      isActive: true,
+      ...(scope.tenantSlug && scope.tenantSlug !== "default" ? { tenantSlug: scope.tenantSlug } : {}),
+    };
+    const tenantPortalWhere = {
+      ...(scope.tenantSlug && scope.tenantSlug !== "default" ? { tenantSlug: scope.tenantSlug } : {}),
+    };
+
+    const [total, accounts, allLinkedPortalRefs, customers] = await Promise.all([
       prisma.clientPortalAccount.count({ where: whereClause }),
       prisma.clientPortalAccount.findMany({
         where: whereClause,
@@ -58,23 +68,49 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         skip: (page - 1) * pageSize,
         take: pageSize,
       }),
+      prisma.clientPortalAccount.findMany({
+        where: tenantPortalWhere,
+        select: { id: true, customerId: true, status: true },
+      }),
       prisma.customer.findMany({
-        where: { isActive: true },
+        where: tenantCustomerWhere,
         select: {
           id: true,
           code: true,
           nameAr: true,
           phone: true,
           creditLimit: true,
+          pricingTier: true,
           account: { select: { code: true } },
         },
-        orderBy: { nameAr: "asc" },
-        take: 250,
+        orderBy: { code: "asc" },
       }),
     ]);
 
     const custMap = new Map(customers.map((c) => [c.id, c]));
+    const portalByCustomerId = new Map<string, { id: string; status: string }>();
+    for (const ref of allLinkedPortalRefs) {
+      if (ref.customerId && !portalByCustomerId.has(ref.customerId)) {
+        portalByCustomerId.set(ref.customerId, { id: ref.id, status: ref.status });
+      }
+    }
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const availableCustomers = customers.map((c) => {
+      const linkedPortal = portalByCustomerId.get(c.id) || null;
+      return {
+        id: c.id,
+        code: c.code,
+        nameAr: c.nameAr,
+        phone: c.phone,
+        creditLimit: Number(c.creditLimit || 0),
+        pricingTier: c.pricingTier || "WHOLESALE",
+        accountCode: c.account?.code || null,
+        hasPortalAccount: Boolean(linkedPortal),
+        portalAccountId: linkedPortal?.id || null,
+        portalStatus: linkedPortal?.status || null,
+      };
+    });
+    const unlinkedCustomers = availableCustomers.filter((c) => !c.hasPortalAccount);
 
     return NextResponse.json({
       success: true,
@@ -93,14 +129,8 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           linkedAccountCode: linkedCust?.account?.code || null,
         };
       }),
-      availableCustomers: customers.map((c) => ({
-        id: c.id,
-        code: c.code,
-        nameAr: c.nameAr,
-        phone: c.phone,
-        creditLimit: Number(c.creditLimit || 0),
-        accountCode: c.account?.code || null,
-      })),
+      availableCustomers,
+      unlinkedCustomers,
     });
   } catch (err) {
     console.error("GET /api/portal-admin/clients error:", err);
@@ -119,6 +149,39 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     if (!auth.ok) return auth.response;
 
     const rawAction = String(body.action || "").trim().toUpperCase();
+    if (rawAction === "PROVISION_FROM_CUSTOMER") {
+      if (!canApprovePortalClients(auth.actor.user || auth.actor.userRole)) {
+        return forbiddenError("⛔ ليس لديك صلاحية تفعيل أو ربط حسابات بوابة العملاء");
+      }
+      const scope = resolveRequestTenantScope(req);
+      const portalUrl = `${resolveTenantCloudUrl(scope.tenantSlug)}/portal`;
+      const provisioned = await staffProvisionPortalAccountForCustomer({
+        customerId: String(body.customerId || "").trim(),
+        tenantSlug: scope.tenantSlug,
+        tenantId: getActiveTenantId(),
+        email: body.email ? String(body.email) : undefined,
+        phone: body.phone ? String(body.phone) : undefined,
+        temporaryPassword: body.temporaryPassword ? String(body.temporaryPassword) : undefined,
+        preferredPickup: body.preferredPickup ? String(body.preferredPickup) : undefined,
+        clientType: body.clientType ? String(body.clientType) : undefined,
+        portalUrl,
+        actor: {
+          userId: auth.actor.userId,
+          userDisplay: auth.actor.userDisplay || "مسؤول النظام",
+          userRole: auth.actor.userRole,
+        },
+      });
+      return NextResponse.json({
+        success: true,
+        ...provisioned,
+        message: provisioned.alreadyLinked
+          ? "✅ حساب بوابة العملاء مفعل ومربوط مسبقاً بهذه البطاقة"
+          : provisioned.linkedExisting
+            ? "✅ تم ربط وتفعيل حساب بوابة العملاء القائم ببطاقة العميل دون تكرار حساب الأستاذ"
+            : "✅ تم تفعيل حساب بوابة العملاء وربطه مباشرة بنفس حساب الأستاذ العام (COA)",
+      });
+    }
+
     const MANAGE_ACTIONS = [
       "SUSPEND",
       "ARCHIVE",

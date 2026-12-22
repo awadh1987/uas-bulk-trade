@@ -19,6 +19,15 @@ interface ManagedClient {
   createdAt?: string | null;
 }
 
+interface UnlinkedErpCustomer {
+  id: string;
+  code: string;
+  nameAr: string;
+  phone: string;
+  creditLimit: number;
+  accountCode: string | null;
+}
+
 interface Props {
   onToast: (msg: string) => void;
   /** Staff `Username` + `Title` signature appended to shared/copied client messages. */
@@ -40,6 +49,7 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
   const formUid = useId();
   const [defaultMode, setDefaultMode] = useState<SectorMode>("COMMERCIAL_ONLY");
   const [clients, setClients] = useState<ManagedClient[]>([]);
+  const [unlinkedCustomers, setUnlinkedCustomers] = useState<UnlinkedErpCustomer[]>([]);
   const [status, setStatus] = useState<(typeof STATUS_FILTERS)[number]>("ALL");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Record<string, boolean>>({});
@@ -59,8 +69,12 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
       setDefaultMode("COMMERCIAL_ONLY");
     }
     if (listRes?.ok) {
-      const d = (await listRes.json()) as { clients?: ManagedClient[] };
+      const d = (await listRes.json()) as {
+        clients?: ManagedClient[];
+        unlinkedCustomers?: UnlinkedErpCustomer[];
+      };
       setClients(d.clients || []);
+      setUnlinkedCustomers(d.unlinkedCustomers || []);
     }
   }, [status, search]);
 
@@ -114,6 +128,19 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
       | null;
     if (data?.temporaryPassword) {
       setResetBanner({ name: c.fullName, phone: c.phone, password: data.temporaryPassword });
+    }
+  }
+
+  async function provisionCustomer(c: UnlinkedErpCustomer) {
+    const data = (await post({ customerId: c.id, action: "PROVISION_FROM_CUSTOMER" })) as
+      | { temporaryPassword?: string | null; client?: { phone?: string; fullName?: string } }
+      | null;
+    if (data?.temporaryPassword) {
+      setResetBanner({
+        name: data.client?.fullName || c.nameAr,
+        phone: data.client?.phone || c.phone,
+        password: data.temporaryPassword,
+      });
     }
   }
 
@@ -261,6 +288,45 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
             <button type="button" onClick={() => setResetBanner(null)} className="px-3 py-1 mr-2 rounded-lg border border-slate-300 font-bold">
               إغلاق
             </button>
+          </div>
+        )}
+
+        {unlinkedCustomers.length > 0 && (
+          <div className="p-3 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/25 space-y-2">
+            <div className="font-black text-amber-900 dark:text-amber-200">
+              عملاء في دليل الحسابات غير مربوطين بالبوابة ({unlinkedCustomers.length})
+            </div>
+            <div className="space-y-1.5">
+              {unlinkedCustomers.map((uc) => (
+                <div
+                  key={uc.id}
+                  className="p-2.5 rounded-lg border border-amber-200 dark:border-amber-800/70 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold">{uc.nameAr}</span>
+                    <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
+                      {uc.code}
+                    </span>
+                    {uc.accountCode && (
+                      <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300">
+                        COA {uc.accountCode}
+                      </span>
+                    )}
+                    <span className="font-mono text-[10px] text-slate-500" dir="ltr">
+                      {uc.phone || "—"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void provisionCustomer(uc)}
+                    className="px-3 py-1 rounded-lg accent-bg font-extrabold disabled:opacity-50"
+                  >
+                    تفعيل/ربط حساب بوابة العملاء
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 

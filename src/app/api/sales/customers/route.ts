@@ -71,6 +71,36 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       }),
     ]);
 
+    const customerIds = customers.map((c) => c.id);
+    const portalAccounts =
+      customerIds.length > 0
+        ? await prisma.clientPortalAccount
+            .findMany({
+              where: {
+                customerId: { in: customerIds },
+                ...(tenantSlug && tenantSlug !== "default" ? { tenantSlug } : {}),
+              },
+              select: {
+                id: true,
+                customerId: true,
+                status: true,
+                email: true,
+                phone: true,
+                fullName: true,
+                mustChangePassword: true,
+                lastLoginAt: true,
+              },
+              orderBy: { createdAt: "desc" },
+            })
+            .catch(() => [])
+        : [];
+    const portalByCustomerId = new Map<string, (typeof portalAccounts)[number]>();
+    for (const acc of portalAccounts) {
+      if (acc.customerId && !portalByCustomerId.has(acc.customerId)) {
+        portalByCustomerId.set(acc.customerId, acc);
+      }
+    }
+
     const totalPages = hasPaging ? Math.max(1, Math.ceil(total / pageSize)) : 1;
 
     return NextResponse.json({
@@ -99,6 +129,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
             overdueInvoiceCount += 1;
           }
         }
+        const portal = portalByCustomerId.get(c.id) || null;
         return {
           id: c.id,
           code: c.code,
@@ -120,6 +151,17 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           totalReceivable,
           isActive: c.isActive ?? true,
           archivedAt: c.archivedAt ? c.archivedAt.toISOString() : null,
+          portalAccount: portal
+            ? {
+                id: portal.id,
+                status: portal.status,
+                email: portal.email,
+                phone: portal.phone,
+                fullName: portal.fullName,
+                mustChangePassword: Boolean(portal.mustChangePassword),
+                lastLoginAt: portal.lastLoginAt ? portal.lastLoginAt.toISOString() : null,
+              }
+            : null,
         };
       }),
     });

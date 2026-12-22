@@ -3,8 +3,13 @@
 import React, { useId, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Archive,
+  Check,
+  Copy,
   Edit3,
   FileSpreadsheet,
+  Globe,
+  KeyRound,
+  Link2,
   Phone,
   Plus,
   Printer,
@@ -32,7 +37,7 @@ import { SaveDraftButton } from "@/components/SaveDraftButton";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { PhoneContactInput } from "@/components/PhoneContactInput";
 import { TenantClientPortalAdminPanel } from "@/components/portal-admin/TenantClientPortalAdminPanel";
-import { canEdit } from "@/lib/permissions";
+import { canApprovePortalClients, canEdit } from "@/lib/permissions";
 import { getSectorTerms, type TradingSectorMode } from "@/lib/sectorTerminology";
 import type { UasEnterpriseProfile, UasProject, UasSaleTransaction, UasUser } from "@/types/uas";
 
@@ -55,6 +60,15 @@ interface CustomerMasterItem {
   totalReceivable: number;
   isActive?: boolean;
   archivedAt?: string | null;
+  portalAccount?: {
+    id: string;
+    status: string;
+    email: string;
+    phone: string;
+    fullName: string;
+    mustChangePassword?: boolean;
+    lastLoginAt?: string | null;
+  } | null;
 }
 
 interface CustomersTabProps {
@@ -247,11 +261,30 @@ export function CustomersTab({
     currentUser?.role === "SUPER_ADMIN" ||
     currentUser?.role === "CHIEF_ACCOUNTANT"
   );
+  const canProvisionPortal = Boolean(
+    !readOnly &&
+      canEditRecords &&
+      (canApprovePortalClients(currentUser) || canOpenSystemPortalAdmin)
+  );
   const [selectedCustomer, setSelectedCustomer] = useState("ALL");
   const [customers, setCustomers] = useState<CustomerMasterItem[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [hideTestRecords, setHideTestRecords] = useState(false);
+  const [portalLinkCustomer, setPortalLinkCustomer] = useState<CustomerMasterItem | null>(null);
+  const [portalLinkPhone, setPortalLinkPhone] = useState("");
+  const [portalLinkEmail, setPortalLinkEmail] = useState("");
+  const [portalLinkTempPass, setPortalLinkTempPass] = useState("");
+  const [provisioningPortal, setProvisioningPortal] = useState(false);
+  const [portalProvisionBanner, setPortalProvisionBanner] = useState<{
+    customerName: string;
+    phone: string;
+    email: string;
+    accountCode: string | null;
+    temporaryPassword: string | null;
+    linkedExisting: boolean;
+  } | null>(null);
+  const [copiedPortalCreds, setCopiedPortalCreds] = useState(false);
   const [viewSection, setViewSection] = useState<
     "cards" | "ledger" | "both" | "portal" | "whatsapp"
   >(initialSection);
@@ -543,6 +576,128 @@ export function CustomersTab({
         </form>
       </SlideOverDrawer>
 
+      <SlideOverDrawer
+        open={Boolean(portalLinkCustomer)}
+        title="تفعيل / ربط حساب بوابة العملاء"
+        subtitle={
+          portalLinkCustomer
+            ? `${portalLinkCustomer.nameAr} • ${portalLinkCustomer.code} • COA ${portalLinkCustomer.account?.code || "112190xxx"}`
+            : ""
+        }
+        onClose={() => setPortalLinkCustomer(null)}
+      >
+        {portalLinkCustomer && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setProvisioningPortal(true);
+              try {
+                const res = await fetch("/api/portal-admin/clients", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    action: "PROVISION_FROM_CUSTOMER",
+                    customerId: portalLinkCustomer.id,
+                    phone: portalLinkPhone.trim() || undefined,
+                    email: portalLinkEmail.trim() || undefined,
+                    temporaryPassword: portalLinkTempPass.trim() || undefined,
+                  }),
+                });
+                const data = (await res.json()) as {
+                  error?: string;
+                  message?: string;
+                  temporaryPassword?: string | null;
+                  linkedExisting?: boolean;
+                  linkedAccountCode?: string | null;
+                  client?: { phone?: string; email?: string; fullName?: string };
+                };
+                if (!res.ok) {
+                  onToast?.(data.error || "تعذر تفعيل حساب بوابة العملاء");
+                  return;
+                }
+                setPortalProvisionBanner({
+                  customerName: data.client?.fullName || portalLinkCustomer.nameAr,
+                  phone: data.client?.phone || portalLinkPhone || portalLinkCustomer.phone,
+                  email: data.client?.email || portalLinkEmail,
+                  accountCode: data.linkedAccountCode || portalLinkCustomer.account?.code || null,
+                  temporaryPassword: data.temporaryPassword || null,
+                  linkedExisting: Boolean(data.linkedExisting),
+                });
+                setCopiedPortalCreds(false);
+                setPortalLinkCustomer(null);
+                onToast?.(data.message || "✅ تم تفعيل وربط حساب بوابة العملاء بنجاح");
+                await Promise.all([loadCustomers(), onRefreshState?.()]);
+              } finally {
+                setProvisioningPortal(false);
+              }
+            }}
+            className="space-y-3 text-xs"
+          >
+            <div className="p-3 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 space-y-1 text-emerald-900 dark:text-emerald-200">
+              <div className="font-extrabold">ربط مباشر بحساب الأستاذ القائم دون تكرار</div>
+              <div className="text-[11px] leading-relaxed">
+                سيتم تفعيل حساب بوابة العملاء مرتبطاً مباشرة ببطاقة العميل{" "}
+                <strong className="font-mono">{portalLinkCustomer.code}</strong> وحساب الأستاذ العام{" "}
+                <strong className="font-mono">COA {portalLinkCustomer.account?.code || "112190xxx"}</strong>{" "}
+                والحد الائتماني الحالي ({formatMoney(portalLinkCustomer.creditLimit, "YER")}).
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor={`${formUid}-portal-phone`} className="block font-bold mb-1">
+                رقم الجوال للدخول في البوابة *
+              </label>
+              <PhoneContactInput
+                id={`${formUid}-portal-phone`}
+                name="portal_link_phone"
+                required
+                value={portalLinkPhone}
+                onChange={setPortalLinkPhone}
+                placeholder="777000000"
+                inputClassName="flex-1 min-w-0 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 font-mono text-right"
+              />
+            </div>
+
+            <div>
+              <label className="block font-bold mb-1">البريد الإلكتروني (اختياري)</label>
+              <input
+                type="email"
+                dir="ltr"
+                value={portalLinkEmail}
+                onChange={(e) => setPortalLinkEmail(e.target.value)}
+                placeholder="اتركه فارغاً لتوليد بريد افتراضي تلقائياً"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2"
+              />
+            </div>
+
+            <div>
+              <label className="block font-bold mb-1">كلمة مرور مؤقتة (اختياري)</label>
+              <input
+                type="text"
+                dir="ltr"
+                value={portalLinkTempPass}
+                onChange={(e) => setPortalLinkTempPass(e.target.value)}
+                placeholder="اتركه فارغاً لتوليد كلمة مرور مؤقتة تلقائياً"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 font-mono"
+              />
+              <p className="text-[10px] text-slate-500 mt-1">
+                سيُطلب من العميل تغيير كلمة المرور عند أول تسجيل دخول، وتُجهّز مسودة إشعار واتساب تلقائياً.
+              </p>
+            </div>
+
+            <button
+              type="submit"
+              disabled={provisioningPortal}
+              data-testid="confirm-provision-portal-btn"
+              className="w-full py-2.5 rounded-xl accent-bg font-extrabold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+            >
+              <Globe className="w-4 h-4" />
+              <span>{provisioningPortal ? "جاري التفعيل والربط..." : "تفعيل/ربط حساب بوابة العملاء"}</span>
+            </button>
+          </form>
+        )}
+      </SlideOverDrawer>
+
       <div className="card-surface rounded-2xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -689,6 +844,75 @@ export function CustomersTab({
         {/* Single Unified Customer Cards Grid */}
         {(viewSection === "cards" || viewSection === "both") && (
           <div className="space-y-2.5">
+            {portalProvisionBanner && (
+              <div
+                data-testid="customer-portal-provision-banner"
+                className="p-3.5 rounded-2xl border border-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 space-y-2 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-black text-emerald-800 dark:text-emerald-200 flex items-center gap-1.5">
+                    <KeyRound className="w-4 h-4" />
+                    <span>
+                      {portalProvisionBanner.linkedExisting
+                        ? `تم ربط وتفعيل حساب البوابة للعميل: ${portalProvisionBanner.customerName}`
+                        : `تم تفعيل حساب بوابة العملاء للعميل: ${portalProvisionBanner.customerName}`}
+                    </span>
+                    {portalProvisionBanner.accountCode && (
+                      <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-white/80 dark:bg-slate-900">
+                        COA {portalProvisionBanner.accountCode}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {portalProvisionBanner.temporaryPassword && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const msg = `بيانات دخول بوابة العملاء — ${portalProvisionBanner.customerName}\nالجوال: ${portalProvisionBanner.phone}\nكلمة المرور المؤقتة: ${portalProvisionBanner.temporaryPassword}`;
+                          void navigator.clipboard?.writeText(msg);
+                          setCopiedPortalCreds(true);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 font-bold inline-flex items-center gap-1"
+                      >
+                        {copiedPortalCreds ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        <span>{copiedPortalCreds ? "تم النسخ" : "نسخ بيانات الدخول"}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setPortalProvisionBanner(null)}
+                      className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 font-bold"
+                    >
+                      إغلاق
+                    </button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-4 text-[11px]">
+                  <span>
+                    الجوال:{" "}
+                    <code dir="ltr" className="font-mono font-bold">
+                      {portalProvisionBanner.phone}
+                    </code>
+                  </span>
+                  {portalProvisionBanner.temporaryPassword && (
+                    <span>
+                      كلمة المرور المؤقتة:{" "}
+                      <code
+                        dir="ltr"
+                        className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 font-mono font-black text-emerald-700 dark:text-emerald-300"
+                      >
+                        {portalProvisionBanner.temporaryPassword}
+                      </code>
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
             <div className="text-xs font-extrabold text-slate-500 flex items-center justify-between">
               <span className="flex items-center gap-1.5">
                 <Users className="w-3.5 h-3.5 text-emerald-600" />
@@ -747,6 +971,41 @@ export function CustomersTab({
                             مؤرشف
                           </span>
                         )}
+                        {master && !isArchived && (
+                          master.portalAccount?.status === "ACTIVE" ? (
+                            <span
+                              data-testid={`customer-portal-status-${master.code}`}
+                              className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-300/60 text-[10px] font-extrabold inline-flex items-center gap-1"
+                            >
+                              <Globe className="w-3 h-3" />
+                              <span>مفعل في البوابة</span>
+                            </span>
+                          ) : master.portalAccount?.status === "PENDING_APPROVAL" ? (
+                            <span
+                              data-testid={`customer-portal-status-${master.code}`}
+                              className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300/60 text-[10px] font-extrabold inline-flex items-center gap-1"
+                            >
+                              <Globe className="w-3 h-3" />
+                              <span>بانتظار اعتماد البوابة</span>
+                            </span>
+                          ) : master.portalAccount ? (
+                            <span
+                              data-testid={`customer-portal-status-${master.code}`}
+                              className="px-2 py-0.5 rounded-md bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border border-rose-300/60 text-[10px] font-extrabold inline-flex items-center gap-1"
+                            >
+                              <Globe className="w-3 h-3" />
+                              <span>موقوف في البوابة</span>
+                            </span>
+                          ) : (
+                            <span
+                              data-testid={`customer-portal-status-${master.code}`}
+                              className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-300/70 dark:border-slate-700 text-[10px] font-bold inline-flex items-center gap-1"
+                            >
+                              <Link2 className="w-3 h-3" />
+                              <span>غير مربوط بالبوابة</span>
+                            </span>
+                          )
+                        )}
                         {isTestCustomer && (
                           <span className="px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200 text-[10px] font-bold">
                             تجريبي
@@ -765,6 +1024,23 @@ export function CustomersTab({
                             onClick: () => {
                               setSelectedCustomer(cName);
                               setViewSection("ledger");
+                            },
+                          },
+                          {
+                            id: "provision-portal",
+                            label: "تفعيل/ربط حساب بوابة العملاء",
+                            icon: <Globe className="w-3.5 h-3.5" />,
+                            hidden:
+                              !canProvisionPortal ||
+                              !master ||
+                              isArchived ||
+                              master.portalAccount?.status === "ACTIVE",
+                            onClick: () => {
+                              if (!master) return;
+                              setPortalLinkCustomer(master);
+                              setPortalLinkPhone(master.phone || "");
+                              setPortalLinkEmail(master.portalAccount?.email || "");
+                              setPortalLinkTempPass("");
                             },
                           },
                           {
@@ -851,6 +1127,28 @@ export function CustomersTab({
                         </div>
                       </div>
                     </div>
+
+                    {canProvisionPortal &&
+                      master &&
+                      !isArchived &&
+                      master.portalAccount?.status !== "ACTIVE" && (
+                        <div className="pt-2 border-t border-slate-100 dark:border-slate-800 no-print">
+                          <button
+                            type="button"
+                            data-testid={`provision-portal-btn-${master.code}`}
+                            onClick={() => {
+                              setPortalLinkCustomer(master);
+                              setPortalLinkPhone(master.phone || "");
+                              setPortalLinkEmail(master.portalAccount?.email || "");
+                              setPortalLinkTempPass("");
+                            }}
+                            className="w-full py-1.5 px-3 rounded-xl border border-emerald-400/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 font-extrabold text-[11px] inline-flex items-center justify-center gap-1.5 transition"
+                          >
+                            <Globe className="w-3.5 h-3.5" />
+                            <span>تفعيل/ربط حساب بوابة العملاء</span>
+                          </button>
+                        </div>
+                      )}
                   </div>
                 );
               })}
