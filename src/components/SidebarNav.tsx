@@ -28,6 +28,9 @@ import { isPlatformOwnerIdentity } from "@/lib/licensing/platformOwnerAuth";
 import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 import {
   getSidebarSectionsForSector,
+  resolveCommercialSubTabFromHash,
+  resolveSidebarCommercialItemForSubTab,
+  type CommercialWorkspaceSubTab,
   type SidebarSectionDef,
   type SidebarSectionId,
   type SidebarSectionItemDef,
@@ -43,6 +46,7 @@ interface SidebarNavProps {
   lang: LanguageCode;
   activeTab: TabId;
   activeTradingSector: "HARVEST" | "COMMERCIAL";
+  activeCommercialSubTab?: CommercialWorkspaceSubTab;
   customersSection?: string;
   salesViewMode?: "sales" | "customers";
   collapsed: boolean;
@@ -59,6 +63,7 @@ interface SidebarNavProps {
   onSelectClientLedgers: () => void;
   onSelectSalesInvoices: () => void;
   onSelectSector: (sector: "HARVEST" | "COMMERCIAL") => void;
+  onSelectCommercialSubTab?: (subTab: CommercialWorkspaceSubTab) => void;
   onOpenLogin: () => void;
   onLogout?: () => void;
   onOpenTeamChat?: () => void;
@@ -82,6 +87,7 @@ export function SidebarNav({
   lang,
   activeTab,
   activeTradingSector,
+  activeCommercialSubTab,
   customersSection,
   salesViewMode,
   collapsed,
@@ -97,6 +103,7 @@ export function SidebarNav({
   onSelectClientLedgers,
   onSelectSalesInvoices,
   onSelectSector,
+  onSelectCommercialSubTab,
   onOpenLogin,
   onLogout,
   onOpenTeamChat,
@@ -176,9 +183,21 @@ export function SidebarNav({
 
   const router = useRouter();
   const [procSubTab, setProcSubTab] = React.useState<"pos" | "bills" | "payments" | "vendors">("pos");
-  const [commSubTab, setCommSubTab] = React.useState<"orders" | "catalog" | "dispatch" | "core2">("orders");
+  const [commSubTab, setCommSubTab] = React.useState<CommercialWorkspaceSubTab>("orders");
   const [sysSubTab, setSysSubTab] = React.useState<"default" | "superadmin-licenses" | "control-panel">("default");
-  const currentContext = `${activeTab}:${activeTradingSector}`;
+  const effectiveCommSubTab = activeCommercialSubTab ?? commSubTab;
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleCommercialSubTab = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      setCommSubTab(resolveCommercialSubTabFromHash(detail));
+    };
+    window.addEventListener("uas:commercial-subtab", handleCommercialSubTab);
+    return () => window.removeEventListener("uas:commercial-subtab", handleCommercialSubTab);
+  }, []);
+
+  const currentContext = `${activeTab}:${activeTradingSector}:${effectiveCommSubTab}`;
   const [sectionToggles, setSectionToggles] = React.useState<
     Partial<Record<SidebarSectionId, { open: boolean; atContext: string }>>
   >({});
@@ -228,7 +247,10 @@ export function SidebarNav({
   const isItemActive = (itemId: SidebarSectionItemId): boolean => {
     switch (itemId) {
       case "sector_commercial":
-        return activeTab === "commercial" && commSubTab === "orders";
+        return (
+          activeTab === "commercial" &&
+          resolveSidebarCommercialItemForSubTab(effectiveCommSubTab) === "sector_commercial"
+        );
       case "dashboard":
         return activeTab === "dashboard";
       case "sales_invoices":
@@ -238,7 +260,10 @@ export function SidebarNav({
       case "client_portal":
         return activeTab === "customers" && customersSection === "portal";
       case "commercial_orders":
-        return activeTab === "commercial" && commSubTab === "catalog";
+        return (
+          activeTab === "commercial" &&
+          resolveSidebarCommercialItemForSubTab(effectiveCommSubTab) === "commercial_orders"
+        );
       case "proc_pos":
         return activeTab === "procurement" && procSubTab === "pos";
       case "proc_bills":
@@ -248,7 +273,10 @@ export function SidebarNav({
       case "proc_vendors":
         return activeTab === "procurement" && procSubTab === "vendors";
       case "commercial_dispatch":
-        return activeTab === "commercial" && (commSubTab === "core2" || commSubTab === "dispatch");
+        return (
+          activeTab === "commercial" &&
+          resolveSidebarCommercialItemForSubTab(effectiveCommSubTab) === "commercial_dispatch"
+        );
       case "coa":
         return activeTab === "coa" || activeTab === "accounting";
       case "superadmin_licenses":
@@ -271,7 +299,11 @@ export function SidebarNav({
       case "sector_commercial":
         setCommSubTab("orders");
         dispatchSubTabEvent("uas_commercial_subtab", "uas:commercial-subtab", "orders");
-        onSelectSector("COMMERCIAL");
+        if (onSelectCommercialSubTab) {
+          onSelectCommercialSubTab("orders");
+        } else {
+          onSelectSector("COMMERCIAL");
+        }
         break;
       case "dashboard":
         onSelectSubTab("dashboard");
@@ -286,9 +318,13 @@ export function SidebarNav({
         onSelectClientPortal();
         break;
       case "commercial_orders":
-        setCommSubTab("catalog");
-        dispatchSubTabEvent("uas_commercial_subtab", "uas:commercial-subtab", "catalog");
-        onSelectSector("COMMERCIAL");
+        setCommSubTab("warehouse");
+        dispatchSubTabEvent("uas_commercial_subtab", "uas:commercial-subtab", "warehouse");
+        if (onSelectCommercialSubTab) {
+          onSelectCommercialSubTab("warehouse");
+        } else {
+          onSelectSector("COMMERCIAL");
+        }
         break;
       case "proc_pos":
       case "proc_bills":
@@ -302,9 +338,13 @@ export function SidebarNav({
       }
       case "commercial_dispatch":
         setCommSubTab("core2");
-        dispatchSubTabEvent("uas_core2_subtab", "uas:core2-subtab", "dispatch");
+        dispatchSubTabEvent("uas_core2_subtab", "uas:core2-subtab", "inbound");
         dispatchSubTabEvent("uas_commercial_subtab", "uas:commercial-subtab", "core2");
-        onSelectSector("COMMERCIAL");
+        if (onSelectCommercialSubTab) {
+          onSelectCommercialSubTab("core2");
+        } else {
+          onSelectSector("COMMERCIAL");
+        }
         break;
       case "superadmin_licenses":
         router.push("/superadmin/licenses");

@@ -60,7 +60,13 @@ import {
   setStoredTenantId,
   setStoredTenantSlug,
 } from "@/lib/apiClient";
-import { resolveEffectiveTab, resolveGroupForTab } from "@/lib/erpNavigation";
+import {
+  resolveCommercialHashForSubTab,
+  resolveCommercialSubTabFromHash,
+  resolveEffectiveTab,
+  resolveGroupForTab,
+  type CommercialWorkspaceSubTab,
+} from "@/lib/erpNavigation";
 import { exportFullWorkbookToExcel } from "@/lib/excelExport";
 import { fmtNum, type CurrencyCode } from "@/lib/formulas";
 import { getDict } from "@/lib/i18n";
@@ -224,6 +230,7 @@ export function UasAppShell() {
   const [seatPendingNotice, setSeatPendingNotice] = useState<string | null>(null);
   const [quickSheetOpen, setQuickSheetOpen] = useState(false);
   const [activeTradingSector, setActiveTradingSector] = useState<"HARVEST" | "COMMERCIAL">("COMMERCIAL");
+  const [commercialSubTab, setCommercialSubTab] = useState<CommercialWorkspaceSubTab>("orders");
   const [voucherModal, setVoucherModal] = useState<VoucherModalPayload | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [deferredInstallPrompt, setDeferredInstallPrompt] =
@@ -628,6 +635,27 @@ export function UasAppShell() {
             window.sessionStorage.setItem("uas_system_subtab", targetSubTab);
           }
         }
+        if (
+          targetTab === "commercial" ||
+          (!targetTab &&
+            canAccessModule(matchedUser, "commercial") &&
+            (!matchedUser.defaultModule || matchedUser.defaultModule === "commercial"))
+        ) {
+          const rawStored =
+            typeof window !== "undefined"
+              ? window.sessionStorage.getItem("uas_commercial_subtab")
+              : null;
+          const resolvedCommercialSub = targetSubTab
+            ? resolveCommercialSubTabFromHash(targetSubTab)
+            : resolveCommercialSubTabFromHash(rawStored);
+          setCommercialSubTab(resolvedCommercialSub);
+          if (typeof window !== "undefined") {
+            window.sessionStorage.setItem("uas_commercial_subtab", resolvedCommercialSub);
+            if (targetSubTab?.toLowerCase() === "dispatch") {
+              window.sessionStorage.setItem("uas_core2_subtab", "dispatch");
+            }
+          }
+        }
       } else {
         setCurrentUser(null);
         const rawHash = typeof window !== "undefined" ? window.location.hash.replace(/^#\/?/, "") : "";
@@ -695,7 +723,7 @@ export function UasAppShell() {
             ? "#/requests"
             : "#/customers";
       } else if (activeTab === "commercial") {
-        expectedHash = "#/commercial";
+        expectedHash = resolveCommercialHashForSubTab(commercialSubTab);
       }
       if (canSyncCleanPath && typeof window.history.replaceState === "function") {
         const currentClean = window.location.pathname.replace(/\/+$/, "") || "/";
@@ -754,11 +782,28 @@ export function UasAppShell() {
   }, [
     activeTab,
     activeTradingSector,
+    commercialSubTab,
     customersInitialSection,
     salesViewMode,
     viewMode,
     clientPortalInitialSection,
   ]);
+
+  // Keep shell commercialSubTab & URL hash synced when child views dispatch uas:commercial-subtab
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleCommercialSubTabEvent = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      const resolved = resolveCommercialSubTabFromHash(detail);
+      if (detail === "dispatch") {
+        window.sessionStorage.setItem("uas_core2_subtab", "dispatch");
+      }
+      window.sessionStorage.setItem("uas_commercial_subtab", resolved);
+      setCommercialSubTab(resolved);
+    };
+    window.addEventListener("uas:commercial-subtab", handleCommercialSubTabEvent);
+    return () => window.removeEventListener("uas:commercial-subtab", handleCommercialSubTabEvent);
+  }, []);
 
   // Listen to browser hash navigation
   useEffect(() => {
@@ -793,7 +838,14 @@ export function UasAppShell() {
       }
       if (hTab === "commercial") {
         if (canAccessModule(currentUser, "commercial")) {
+          const resolvedSub = resolveCommercialSubTabFromHash(hSub);
           window.sessionStorage.setItem("uas_trading_sector", "COMMERCIAL");
+          window.sessionStorage.setItem("uas_commercial_subtab", resolvedSub);
+          if (hSub?.toLowerCase() === "dispatch") {
+            window.sessionStorage.setItem("uas_core2_subtab", "dispatch");
+            window.dispatchEvent(new CustomEvent("uas:core2-subtab", { detail: "dispatch" }));
+          }
+          setCommercialSubTab(resolvedSub);
           setActiveTradingSector("COMMERCIAL");
           setActiveTab("commercial");
         }
@@ -1758,6 +1810,7 @@ export function UasAppShell() {
             lang={lang}
             activeTab={activeTab}
             activeTradingSector={activeTradingSector}
+            activeCommercialSubTab={commercialSubTab}
             customersSection={customersInitialSection}
             salesViewMode={salesViewMode}
             collapsed={!sidebarPinned}
@@ -1788,6 +1841,15 @@ export function UasAppShell() {
               if (typeof window !== "undefined") {
                 window.sessionStorage.setItem("uas_trading_sector", "COMMERCIAL");
               }
+              setActiveTradingSector("COMMERCIAL");
+              navigateToTab("commercial");
+            }}
+            onSelectCommercialSubTab={(sub) => {
+              if (typeof window !== "undefined") {
+                window.sessionStorage.setItem("uas_trading_sector", "COMMERCIAL");
+                window.sessionStorage.setItem("uas_commercial_subtab", sub);
+              }
+              setCommercialSubTab(sub);
               setActiveTradingSector("COMMERCIAL");
               navigateToTab("commercial");
             }}
@@ -1966,6 +2028,13 @@ export function UasAppShell() {
 
               {activeTab === "commercial" ? (
                 <CommercialSectorWorkspace
+                  activeSubTab={commercialSubTab}
+                  onSubTabChange={(sub) => {
+                    if (typeof window !== "undefined") {
+                      window.sessionStorage.setItem("uas_commercial_subtab", sub);
+                    }
+                    setCommercialSubTab(sub);
+                  }}
                   readOnly={userReadOnly || !canEdit(currentUser, "inventory")}
                   onRefreshState={refreshFromServer}
                   onToast={showToast}

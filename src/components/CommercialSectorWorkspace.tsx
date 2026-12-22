@@ -16,6 +16,10 @@ import {
   Trash2,
 } from "lucide-react";
 import { fmtNum } from "@/lib/formulas";
+import {
+  resolveCommercialSubTabFromHash,
+  type CommercialWorkspaceSubTab,
+} from "@/lib/erpNavigation";
 import { formatIsoToDmy, formatIsoToDmyTime, formatMoney, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import type { ClientCatalogBoardItemView } from "@/lib/clientPortal/portalTypes";
 import { CommercialCatalogControlPanel } from "@/components/CommercialCatalogControlPanel";
@@ -57,6 +61,8 @@ interface CommercialRequestView {
 }
 
 interface CommercialSectorWorkspaceProps {
+  activeSubTab?: CommercialWorkspaceSubTab;
+  onSubTabChange?: (subTab: CommercialWorkspaceSubTab) => void;
   readOnly?: boolean;
   onRefreshState?: () => Promise<void>;
   onToast: (msg: string) => void;
@@ -70,12 +76,14 @@ const CATEGORY_LABELS_AR: Record<string, string> = {
 };
 
 export function CommercialSectorWorkspace({
+  activeSubTab,
+  onSubTabChange,
   readOnly = false,
   onRefreshState,
   onToast,
 }: CommercialSectorWorkspaceProps) {
   const formUid = useId();
-  const [subTab, setSubTab] = useState<"orders" | "catalog" | "warehouse" | "core2">(() => {
+  const [internalSubTab, setInternalSubTab] = useState<CommercialWorkspaceSubTab>(() => {
     if (typeof window !== "undefined") {
       const stored = window.sessionStorage.getItem("uas_commercial_subtab");
       if (stored === "dispatch") {
@@ -83,17 +91,28 @@ export function CommercialSectorWorkspace({
         window.sessionStorage.setItem("uas_commercial_subtab", "core2");
         return "core2";
       }
-      if (
-        stored === "orders" ||
-        stored === "catalog" ||
-        stored === "warehouse" ||
-        stored === "core2"
-      ) {
-        return stored;
-      }
+      return resolveCommercialSubTabFromHash(stored);
     }
     return "orders";
   });
+
+  const subTab = activeSubTab ?? internalSubTab;
+
+  const selectSubTab = useCallback(
+    (next: CommercialWorkspaceSubTab) => {
+      setInternalSubTab(next);
+      if (typeof window !== "undefined") {
+        try {
+          window.sessionStorage.setItem("uas_commercial_subtab", next);
+        } catch {
+          // ignore storage restrictions
+        }
+        window.dispatchEvent(new CustomEvent("uas:commercial-subtab", { detail: next }));
+      }
+      onSubTabChange?.(next);
+    },
+    [onSubTabChange]
+  );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -102,17 +121,10 @@ export function CommercialSectorWorkspace({
       if (detail === "dispatch") {
         window.sessionStorage.setItem("uas_core2_subtab", "dispatch");
         window.dispatchEvent(new CustomEvent("uas:core2-subtab", { detail: "dispatch" }));
-        setSubTab("core2");
+        setInternalSubTab("core2");
         return;
       }
-      if (
-        detail === "orders" ||
-        detail === "catalog" ||
-        detail === "warehouse" ||
-        detail === "core2"
-      ) {
-        setSubTab(detail);
-      }
+      setInternalSubTab(resolveCommercialSubTabFromHash(detail));
     };
     window.addEventListener("uas:commercial-subtab", handler);
     return () => window.removeEventListener("uas:commercial-subtab", handler);
@@ -152,6 +164,7 @@ export function CommercialSectorWorkspace({
   }, [onToast]);
 
   useEffect(() => {
+    if (subTab !== "orders" && subTab !== "catalog") return;
     let active = true;
     Promise.resolve().then(() => {
       if (active) void loadCommercial(false);
@@ -159,7 +172,7 @@ export function CommercialSectorWorkspace({
     return () => {
       active = false;
     };
-  }, [loadCommercial]);
+  }, [loadCommercial, subTab]);
 
   async function handleHandoffRequest(requestId: string, action: "CONFIRM" | "HANDOVER") {
     const res = await fetch("/api/portal-admin/requests", {
@@ -249,19 +262,108 @@ export function CommercialSectorWorkspace({
     }
   }
 
+  if (subTab === "warehouse") {
+    return (
+      <section
+        data-testid="commercial-screen-catalog-pricing"
+        className="space-y-4 text-xs"
+      >
+        <div className="card-surface rounded-2xl p-4 border border-emerald-300/70 dark:border-emerald-800/60 bg-gradient-to-l from-emerald-50/70 via-white to-sky-50/40 dark:from-emerald-950/30 dark:via-slate-900 dark:to-slate-900 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Layers className="w-5 h-5 text-emerald-600" />
+              <h2 className="text-base font-black text-slate-900 dark:text-white">
+                الكتالوج والتسعير الموحد
+              </h2>
+              <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200 font-bold text-[10px]">
+                <bdi dir="ltr">ItemUnitConversion</bdi>
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-600 dark:text-slate-300">
+              شاشة مستقلة لإدارة الأصناف، أسعار الجملة والتجزئة والوحدات، الاستيراد الجماعي غير المحدود، وربط الوسائط وأرصدة المستودعات.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => selectSubTab("orders")}
+              className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              القطاع التجاري والطلبات
+            </button>
+            <button
+              type="button"
+              onClick={() => selectSubTab("core2")}
+              className="px-3 py-1.5 rounded-xl border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 font-bold hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
+            >
+              الوارد والصادر (Core 2)
+            </button>
+          </div>
+        </div>
+        <CommercialCatalogControlPanel
+          onRefreshParent={() => loadCommercial(false)}
+          onToast={onToast}
+        />
+      </section>
+    );
+  }
+
+  if (subTab === "core2") {
+    return (
+      <section
+        data-testid="commercial-screen-core2"
+        className="space-y-4 text-xs"
+      >
+        <div className="card-surface rounded-2xl p-4 border border-indigo-300/70 dark:border-indigo-800/60 bg-gradient-to-l from-indigo-50/70 via-white to-amber-50/40 dark:from-indigo-950/30 dark:via-slate-900 dark:to-slate-900 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Boxes className="w-5 h-5 text-indigo-600" />
+              <h2 className="text-base font-black text-slate-900 dark:text-white">
+                الوارد والصادر والإرساليات والمرتجعات (Core 2)
+              </h2>
+            </div>
+            <p className="text-[11px] text-slate-600 dark:text-slate-300">
+              شاشة العمليات التشغيلية المستقلة: فرز الطلبات، أوامر الشراء واستلام المستودع (<bdi dir="ltr">PO / GRN</bdi>)، التجهيز والصرف، رحلات التوصيل وإثبات التسليم (<bdi dir="ltr">POD</bdi>)، والمرتجعات.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => selectSubTab("orders")}
+              className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              القطاع التجاري والطلبات
+            </button>
+            <button
+              type="button"
+              onClick={() => selectSubTab("warehouse")}
+              className="px-3 py-1.5 rounded-xl border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 font-bold hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+            >
+              الكتالوج والتسعير
+            </button>
+          </div>
+        </div>
+        <CommercialCore2OpsPanel onToast={onToast} onRefreshState={onRefreshState} />
+      </section>
+    );
+  }
+
   return (
     <section data-testid="commercial-sector-workspace" className="space-y-5 text-xs">
-      {/* Header Banner */}
-      <div className="card-surface rounded-2xl p-4 border border-amber-300/70 dark:border-amber-800/60 bg-gradient-to-l from-amber-50/70 via-white to-emerald-50/40 dark:from-amber-950/30 dark:via-slate-900 dark:to-slate-900 flex flex-wrap items-center justify-between gap-3">
+      {/* Header Banner — Commercial Overview & Orders */}
+      <div
+        data-testid="commercial-screen-overview"
+        className="card-surface rounded-2xl p-4 border border-amber-300/70 dark:border-amber-800/60 bg-gradient-to-l from-amber-50/70 via-white to-emerald-50/40 dark:from-amber-950/30 dark:via-slate-900 dark:to-slate-900 flex flex-wrap items-center justify-between gap-3"
+      >
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <ShoppingBag className="w-5 h-5 text-amber-600" />
             <h2 className="text-base font-black text-slate-900 dark:text-white">
-              القطاع التجاري
+              القطاع التجاري — النظرة العامة والطلبات
             </h2>
           </div>
           <p className="text-[11px] text-slate-600 dark:text-slate-300">
-            إدارة موحدة للبضائع الكاملة والجزئية (<bdi dir="ltr">P × Q</bdi>)، معالجة طلبات الشراء والربط المرجعي مع المبيعات (<bdi dir="ltr">linkedSalesRecordId</bdi>)، أرصدة المستودعات متعددة الوحدات، والتجهيز وإثبات التسليم (<bdi dir="ltr">POD</bdi>).
+            متابعة طلبات العملاء التجارية والكتالوج المنشور في البوابة مع الربط المرجعي للمبيعات (<bdi dir="ltr">linkedSalesRecordId</bdi>)، والوصول السريع إلى شاشتي الكتالوج والتسعير والوارد والصادر (<bdi dir="ltr">Core 2</bdi>).
           </p>
           {lastRefreshedAt && (
             <div className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold">
@@ -269,7 +371,21 @@ export function CommercialSectorWorkspace({
             </div>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => selectSubTab("warehouse")}
+            className="px-3 py-1.5 rounded-xl border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 font-bold hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+          >
+            فتح الكتالوج والتسعير
+          </button>
+          <button
+            type="button"
+            onClick={() => selectSubTab("core2")}
+            className="px-3 py-1.5 rounded-xl border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 font-bold hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
+          >
+            فتح الوارد والصادر (Core 2)
+          </button>
           <button
             type="button"
             disabled={loading}
@@ -303,18 +419,16 @@ export function CommercialSectorWorkspace({
         </div>
       </div>
 
-      {/* Section 2 Workflow Tabs (Consolidated — legacy disconnected dispatch & 5-panel stack retired) */}
+      {/* Commercial Overview Sub-Tabs (Orders vs Published Client Catalog Board) */}
       <div className="flex flex-wrap gap-1.5">
         {[
           { id: "orders" as const, label: `طلبات القطاع التجاري (${requests.length})`, Icon: ClipboardCheck },
-          { id: "catalog" as const, label: `الكتالوج متعدد الفئات (${commercialCatalog.length})`, Icon: Layers },
-          { id: "warehouse" as const, label: `إدارة الأصناف والمستودعات والاستيراد`, Icon: Boxes },
-          { id: "core2" as const, label: "الوارد والصادر والتجهيز والإرساليات والمرتجعات (Core 2)", Icon: Boxes },
+          { id: "catalog" as const, label: `الكتالوج المنشور للعملاء (${commercialCatalog.length})`, Icon: Layers },
         ].map(({ id, label, Icon }) => (
           <button
             key={id}
             type="button"
-            onClick={() => setSubTab(id)}
+            onClick={() => selectSubTab(id)}
             className={`px-3.5 py-2 rounded-xl font-extrabold inline-flex items-center gap-1.5 transition ${subTab === id
               ? "accent-bg shadow-sm"
               : "card-surface border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -471,7 +585,7 @@ export function CommercialSectorWorkspace({
               <button
                 type="button"
                 data-testid="catalog-open-canonical-editor-btn"
-                onClick={() => setSubTab("warehouse")}
+                onClick={() => selectSubTab("warehouse")}
                 className="px-3.5 py-2 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1.5 shadow-sm shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -577,7 +691,7 @@ export function CommercialSectorWorkspace({
                   {!readOnly && (
                     <button
                       type="button"
-                      onClick={() => setSubTab("warehouse")}
+                      onClick={() => selectSubTab("warehouse")}
                       className="text-[10px] font-bold text-slate-500 hover:text-emerald-600 underline"
                     >
                       تعديل التسعير والوحدات ←
@@ -629,20 +743,6 @@ export function CommercialSectorWorkspace({
             onConfirm={handleConfirmBulkCatalogDelete}
           />
         </div>
-      )}
-
-      {/* 3. Unified Catalog & Multi-Unit Warehouse Control Plane */}
-      {subTab === "warehouse" && (
-        <div className="space-y-4">
-          <CommercialCatalogControlPanel
-            onRefreshParent={() => loadCommercial(false)}
-            onToast={onToast}
-          />
-        </div>
-      )}
-
-      {subTab === "core2" && (
-        <CommercialCore2OpsPanel onToast={onToast} onRefreshState={onRefreshState} />
       )}
     </section>
   );

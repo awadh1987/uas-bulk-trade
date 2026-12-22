@@ -176,6 +176,76 @@ export function getBreadcrumb(
   };
 }
 
+export type CommercialWorkspaceSubTab = "orders" | "catalog" | "warehouse" | "core2";
+
+/**
+ * Resolves a commercial URL hash segment or stored sub-tab token into a canonical
+ * CommercialWorkspaceSubTab while preserving backward compatibility for `/commercial`,
+ * `#/commercial`, `#/commercial/warehouse`, and `#/commercial/dispatch`.
+ */
+export function resolveCommercialSubTabFromHash(
+  rawHashOrSub?: string | null
+): CommercialWorkspaceSubTab {
+  if (!rawHashOrSub) return "orders";
+  let token = rawHashOrSub.trim().toLowerCase();
+  if (token.startsWith("#")) token = token.replace(/^#\/?/, "");
+  if (token.startsWith("commercial/")) token = token.slice("commercial/".length);
+  if (token === "commercial" || token === "") return "orders";
+
+  const segment = token.split("/")[0] || "";
+  switch (segment) {
+    case "catalog-pricing":
+    case "catalog_pricing":
+    case "pricing":
+    case "warehouse":
+      return "warehouse";
+    case "core2":
+    case "dispatch":
+    case "inbound":
+    case "outbound":
+    case "returns":
+      return "core2";
+    case "catalog":
+    case "board":
+      return "catalog";
+    case "orders":
+    case "overview":
+    default:
+      return "orders";
+  }
+}
+
+export function resolveCommercialHashForSubTab(
+  subTab: CommercialWorkspaceSubTab
+): string {
+  switch (subTab) {
+    case "warehouse":
+      return "#/commercial/catalog-pricing";
+    case "core2":
+      return "#/commercial/core2";
+    case "catalog":
+      return "#/commercial/catalog";
+    case "orders":
+    default:
+      return "#/commercial/orders";
+  }
+}
+
+export function resolveSidebarCommercialItemForSubTab(
+  subTab: CommercialWorkspaceSubTab
+): "sector_commercial" | "commercial_orders" | "commercial_dispatch" {
+  switch (subTab) {
+    case "warehouse":
+      return "commercial_orders";
+    case "core2":
+      return "commercial_dispatch";
+    case "orders":
+    case "catalog":
+    default:
+      return "sector_commercial";
+  }
+}
+
 export type SidebarSectionId =
   | "overview_sectors"
   | "sales_portal"
