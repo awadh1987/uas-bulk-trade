@@ -2906,8 +2906,8 @@ export function UasAiCopilot({
         <div
           className={
             isAr
-              ? "fixed bottom-24 md:bottom-24 left-3 sm:left-6 z-40"
-              : "fixed bottom-24 md:bottom-24 right-3 sm:right-6 z-40"
+              ? "fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] sm:bottom-6 left-2.5 sm:left-6 z-30"
+              : "fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] sm:bottom-6 right-2.5 sm:right-6 z-30"
           }
         >
           <button
@@ -2917,7 +2917,7 @@ export function UasAiCopilot({
               if (effectiveIsMinimized) handleToggleMinimize(false);
               setOpen((v) => !v);
             }}
-            className="group glass-ai-launcher flex items-center gap-2.5 px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-2xl text-white hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer"
+            className="group glass-ai-launcher flex items-center justify-center gap-2.5 p-2 sm:px-4 sm:py-3 rounded-2xl text-white hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer"
             title={
               isAr
                 ? "المساعد المحاسبي الذكي ودليل المستخدم (صوت + نص)"

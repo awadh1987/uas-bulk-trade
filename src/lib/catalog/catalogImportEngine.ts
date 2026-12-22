@@ -35,15 +35,64 @@ import {
 } from "@/lib/itemMediaTypes";
 
 export const DEFAULT_IMPORT_CHUNK_SIZE = 250;
+export const AUTO_UNLIMITED_CHUNK_SIZE = 500;
 export const MIN_IMPORT_CHUNK_SIZE = 25;
 export const MAX_IMPORT_CHUNK_SIZE = 1000;
 export const DEFAULT_DRY_RUN_PREVIEW_WARNING_THRESHOLD = 1000;
 export const MAX_TOTAL_IMPORT_ROWS = 25000;
 
+export type BarcodeDuplicatePolicy =
+  | "STRICT_UNIQUE"
+  | "WARN_ON_VARIANT_BARCODE"
+  | "ALLOW_PACK_VARIANT_BARCODE";
+
+export function normalizeBarcodeDuplicatePolicy(raw: unknown): BarcodeDuplicatePolicy {
+  const s = String(raw ?? "").trim().toUpperCase();
+  if (s === "WARN_ON_VARIANT_BARCODE") return "WARN_ON_VARIANT_BARCODE";
+  if (s === "ALLOW_PACK_VARIANT_BARCODE") return "ALLOW_PACK_VARIANT_BARCODE";
+  return "STRICT_UNIQUE";
+}
+
+export function resolveImportChunkConfig(raw: unknown): {
+  mode: "UNLIMITED_AUTO" | "FIXED";
+  chunkSize: number;
+} {
+  const s = String(raw ?? "").trim().toUpperCase();
+  if (s === "UNLIMITED" || s === "ALL" || s === "AUTO" || s === "0") {
+    return { mode: "UNLIMITED_AUTO", chunkSize: AUTO_UNLIMITED_CHUNK_SIZE };
+  }
+  const n = typeof raw === "number" ? raw : Number(s);
+  if (!Number.isFinite(n) || n <= 0) {
+    return { mode: "FIXED", chunkSize: DEFAULT_IMPORT_CHUNK_SIZE };
+  }
+  return {
+    mode: "FIXED",
+    chunkSize: Math.max(MIN_IMPORT_CHUNK_SIZE, Math.min(MAX_IMPORT_CHUNK_SIZE, Math.floor(n))),
+  };
+}
+
 export function normalizeImportChunkSize(raw: unknown): number {
-  const n = typeof raw === "number" ? raw : Number(String(raw ?? "").trim());
-  if (!Number.isFinite(n) || n <= 0) return DEFAULT_IMPORT_CHUNK_SIZE;
-  return Math.max(MIN_IMPORT_CHUNK_SIZE, Math.min(MAX_IMPORT_CHUNK_SIZE, Math.floor(n)));
+  return resolveImportChunkConfig(raw).chunkSize;
+}
+
+function stripVariantSkuSuffix(sku: string): string {
+  return sku.replace(/[-_](?:V|VAR|VER|PK|PACK|CTN|CARTON|BOX|UNIT|PCS|U|P)\d*$/i, "");
+}
+
+/**
+ * Returns true when two distinct SKUs belong to the same parent/variant family
+ * (e.g. `1010001-V2` -> `1010001`, `1010001-V1` <-> `1010001-V2`, `1010001_PK` -> `1010001`).
+ */
+export function isVariantSkuOf(sku: string, ownerSku: string): boolean {
+  const a = normalizeCatalogSku(sku);
+  const b = normalizeCatalogSku(ownerSku);
+  if (!a || !b || a === b) return false;
+  if (a.startsWith(`${b}-`) || a.startsWith(`${b}_`) || b.startsWith(`${a}-`) || b.startsWith(`${a}_`)) {
+    return true;
+  }
+  const stemA = stripVariantSkuSuffix(a);
+  const stemB = stripVariantSkuSuffix(b);
+  return stemA.length >= 3 && stemA === stemB;
 }
 
 export type CatalogImportField =
@@ -372,6 +421,7 @@ export interface NormalizedImportRow {
     requiresConfirmation: boolean;
   } | null;
   pricingFlags?: Array<"ZERO_SPREAD" | "NEGATIVE_MARGIN">;
+  sharedBarcodeOwnerSku?: string | null;
   status: string;
 }
 
@@ -401,6 +451,7 @@ export interface ValidationSummary {
   warnings: RowValidationWarning[];
   seenSkus: string[];
   seenBarcodes: string[];
+  seenBarcodeOwners?: Record<string, string>;
   detectedMapping: Record<string, CatalogImportField>;
   diffSummary: ImportDiffSummary;
 }
@@ -1213,12 +1264,15 @@ export async function validateCatalogImportRows(
     rawRows: Array<Record<string, unknown>>;
     detectedMapping: Record<string, CatalogImportField>;
     duplicatePolicy?: "UPDATE" | "REJECT";
+    barcodePolicy?: BarcodeDuplicatePolicy;
     priorSeenSkus?: Iterable<string>;
     priorSeenBarcodes?: Iterable<string>;
+    priorSeenBarcodeOwners?: Record<string, string>;
     rowOffset?: number;
   }
 ): Promise<ValidationSummary> {
   const duplicatePolicy = params.duplicatePolicy || "UPDATE";
+  const barcodePolicy = normalizeBarcodeDuplicatePolicy(params.barcodePolicy);
   const rowOffset = Math.max(0, Math.floor(params.rowOffset || 0));
   const [existingItems, existingConvs] = await Promise.all([
     tx.inventoryItem.findMany({
@@ -1272,15 +1326,27 @@ export async function validateCatalogImportRows(
     }
   }
   const priorBarcodes = new Set<string>();
+  const priorBarcodeOwners = new Map<string, string>();
   if (params.priorSeenBarcodes) {
     for (const b of params.priorSeenBarcodes) {
       const n = normalizeCatalogBarcode(b);
       if (n) priorBarcodes.add(n);
     }
   }
+  if (params.priorSeenBarcodeOwners) {
+    for (const [b, owner] of Object.entries(params.priorSeenBarcodeOwners)) {
+      const nb = normalizeCatalogBarcode(b);
+      const no = normalizeCatalogSku(owner);
+      if (nb) {
+        priorBarcodes.add(nb);
+        if (no) priorBarcodeOwners.set(nb, no);
+      }
+    }
+  }
 
   const seenFileSkus = new Set<string>();
   const seenFileBarcodes = new Set<string>();
+  const seenFileBarcodeOwners = new Map<string, string>();
   const validRows: NormalizedImportRow[] = [];
   const invalidRows: RowValidationError[] = [];
   const warnings: RowValidationWarning[] = [];
@@ -1328,21 +1394,55 @@ export async function validateCatalogImportRows(
       seenFileSkus.add(sku);
     }
 
+    let sharedBarcodeOwnerSku: string | null = null;
     if (barcode) {
+      const priorOwner = priorBarcodeOwners.get(barcode) || null;
+      const fileOwner = seenFileBarcodeOwners.get(barcode) || null;
+      const dbOwner = dbBarcodes.get(barcode) || null;
+
+      let collisionSource: "ACROSS_CHUNKS" | "IN_FILE" | "DB" | null = null;
+      let ownerSku: string | null = null;
+
       if (priorBarcodes.has(barcode)) {
-        codes.push("DUPLICATE_BARCODE_ACROSS_CHUNKS");
-        messages.push(`تكرار الباركود عبر دفعات الملف (${barcode})`);
+        collisionSource = "ACROSS_CHUNKS";
+        ownerSku = priorOwner;
       } else if (seenFileBarcodes.has(barcode)) {
-        codes.push("DUPLICATE_BARCODE_IN_FILE");
-        messages.push(`تكرار الباركود داخل الملف (${barcode})`);
-      } else {
-        const ownerSku = dbBarcodes.get(barcode);
-        if (ownerSku && ownerSku !== sku) {
+        collisionSource = "IN_FILE";
+        ownerSku = fileOwner;
+      } else if (dbOwner && dbOwner !== sku) {
+        collisionSource = "DB";
+        ownerSku = dbOwner;
+      }
+
+      if (collisionSource) {
+        const variantMatch = Boolean(ownerSku && isVariantSkuOf(sku, ownerSku));
+        if (barcodePolicy === "ALLOW_PACK_VARIANT_BARCODE") {
+          sharedBarcodeOwnerSku = ownerSku;
+          warnCodes.push("SHARED_PACK_BARCODE");
+          warnMessages.push(
+            `مشاركة الباركود (${barcode}) بين وحدات/عبوات متعددة${ownerSku ? ` (الأصل: ${ownerSku})` : ""} — مسموح حسب السياسة`
+          );
+        } else if (barcodePolicy === "WARN_ON_VARIANT_BARCODE" && variantMatch) {
+          sharedBarcodeOwnerSku = ownerSku;
+          warnCodes.push("SHARED_VARIANT_BARCODE");
+          warnMessages.push(
+            `تحذير: الصنف الفرعي (${sku}) يشارك باركود الصنف الأساسي (${ownerSku}: ${barcode})`
+          );
+        } else if (collisionSource === "ACROSS_CHUNKS") {
+          codes.push("DUPLICATE_BARCODE_ACROSS_CHUNKS");
+          messages.push(`تكرار الباركود عبر دفعات الملف (${barcode})`);
+        } else if (collisionSource === "IN_FILE") {
+          codes.push("DUPLICATE_BARCODE_IN_FILE");
+          messages.push(`تكرار الباركود داخل الملف (${barcode})`);
+        } else {
           codes.push("DUPLICATE_BARCODE_DB");
           messages.push(`الباركود مرتبط مسبقاً بصنف آخر (${ownerSku})`);
         }
       }
       seenFileBarcodes.add(barcode);
+      if (sku && !seenFileBarcodeOwners.has(barcode)) {
+        seenFileBarcodeOwners.set(barcode, sku);
+      }
     }
 
     if (!nameAr) {
@@ -1682,6 +1782,7 @@ export async function validateCatalogImportRows(
       shortVideoUrl: videoCheck.url,
       proposedUnitConversion,
       pricingFlags,
+      sharedBarcodeOwnerSku,
       status: resolvedStatus,
     });
   }
@@ -1693,6 +1794,7 @@ export async function validateCatalogImportRows(
     warnings,
     seenSkus: Array.from(seenFileSkus),
     seenBarcodes: Array.from(seenFileBarcodes),
+    seenBarcodeOwners: Object.fromEntries(seenFileBarcodeOwners.entries()),
     detectedMapping: params.detectedMapping,
     diffSummary,
   };

@@ -25,8 +25,9 @@ import {
   generateCatalogImportTemplate,
   generateImportErrorSheet,
   MAX_TOTAL_IMPORT_ROWS,
-  normalizeImportChunkSize,
+  normalizeBarcodeDuplicatePolicy,
   parseCatalogImportInput,
+  resolveImportChunkConfig,
   serializeImportBatch,
   validateCatalogImportRows,
   type ImportDiffSummary,
@@ -227,6 +228,7 @@ async function handleImportPost(req: NextRequest) {
       bodyObj = {
         mode: form.get("mode") || "DRY_RUN",
         duplicatePolicy: form.get("duplicatePolicy") || "UPDATE",
+        barcodePolicy: form.get("barcodePolicy") || "STRICT_UNIQUE",
         commitValidOnly: form.get("commitValidOnly") === "true",
         chunkSize: form.get("chunkSize") ?? undefined,
         chunked: form.get("chunked") === "true",
@@ -271,13 +273,21 @@ async function handleImportPost(req: NextRequest) {
     const priorSeenBarcodes = Array.isArray(bodyObj.priorSeenBarcodes)
       ? bodyObj.priorSeenBarcodes.map((s) => String(s ?? ""))
       : undefined;
+    const priorSeenBarcodeOwners =
+      bodyObj.priorSeenBarcodeOwners &&
+      typeof bodyObj.priorSeenBarcodeOwners === "object" &&
+      !Array.isArray(bodyObj.priorSeenBarcodeOwners)
+        ? (bodyObj.priorSeenBarcodeOwners as Record<string, string>)
+        : undefined;
     const duplicatePolicy =
       String(bodyObj.duplicatePolicy || "UPDATE").trim().toUpperCase() === "REJECT"
         ? "REJECT"
         : "UPDATE";
+    const barcodePolicy = normalizeBarcodeDuplicatePolicy(bodyObj.barcodePolicy);
     const commitValidOnly = Boolean(bodyObj.commitValidOnly);
-    const chunkSize = normalizeImportChunkSize(bodyObj.chunkSize);
-    const explicitChunked = Boolean(bodyObj.chunked);
+    const chunkConfig = resolveImportChunkConfig(bodyObj.chunkSize);
+    const chunkSize = chunkConfig.chunkSize;
+    const explicitChunked = Boolean(bodyObj.chunked) || chunkConfig.mode === "UNLIMITED_AUTO";
     const existingBatchId =
       typeof bodyObj.batchId === "string" && bodyObj.batchId.trim() ? bodyObj.batchId.trim() : null;
     const rawChunkIndex =
@@ -332,8 +342,10 @@ async function handleImportPost(req: NextRequest) {
         rawRows: parsed.rawRows,
         detectedMapping: parsed.detectedMapping,
         duplicatePolicy,
+        barcodePolicy,
         priorSeenSkus,
         priorSeenBarcodes,
+        priorSeenBarcodeOwners,
         rowOffset,
       })
     );
@@ -409,6 +421,9 @@ async function handleImportPost(req: NextRequest) {
         warningCount: validation.warnings.length,
         seenSkus: validation.seenSkus,
         seenBarcodes: validation.seenBarcodes,
+        seenBarcodeOwners: validation.seenBarcodeOwners || {},
+        barcodePolicy,
+        chunkMode: chunkConfig.mode,
         diffSummary: validation.diffSummary,
         largeFileWarning,
         warnings: bannerWarnings,
@@ -556,8 +571,8 @@ async function handleImportPost(req: NextRequest) {
 
       const completed = chunkCommitted.chunkProgress.nextChunkIndex === null;
       const errCsv =
-        validation.invalidRows.length > 0
-          ? generateImportErrorSheet(validation.invalidRows, "csv").buffer.toString("base64")
+        validation.invalidRows.length > 0 || validation.warnings.length > 0
+          ? generateImportErrorSheet(validation.invalidRows, "csv", validation.warnings).buffer.toString("base64")
           : null;
 
       return NextResponse.json(
@@ -565,6 +580,8 @@ async function handleImportPost(req: NextRequest) {
           success: true,
           mode: "COMMIT",
           chunked: true,
+          chunkMode: chunkConfig.mode,
+          barcodePolicy,
           completed,
           chunkAlreadyCommitted: chunkCommitted.chunkAlreadyCommitted,
           batchId: chunkCommitted.batch.id,
@@ -579,9 +596,14 @@ async function handleImportPost(req: NextRequest) {
           createdCount: chunkCommitted.diffSummary.createCount,
           updatedCount: chunkCommitted.diffSummary.updateCount,
           invalidCount: chunkCommitted.batch.invalidRows,
+          warningCount: validation.warnings.length,
+          seenSkus: validation.seenSkus,
+          seenBarcodes: validation.seenBarcodes,
+          seenBarcodeOwners: validation.seenBarcodeOwners || {},
           diffSummary: chunkCommitted.diffSummary,
           items: chunkCommitted.committedItems,
           errors: validation.invalidRows,
+          rowWarnings: validation.warnings,
           errorReportCsvBase64: errCsv,
         },
         { status: completed ? 201 : 200 }

@@ -206,17 +206,37 @@ interface ImportPreview {
   totalRows: number;
   validCount: number;
   invalidCount: number;
+  warningCount?: number;
   batchId?: string;
   batchNumber?: string;
+  barcodePolicy?: "STRICT_UNIQUE" | "WARN_ON_VARIANT_BARCODE" | "ALLOW_PACK_VARIANT_BARCODE";
+  chunkMode?: "UNLIMITED_AUTO" | "FIXED";
   diffSummary?: ImportDiffSummaryView | null;
   largeFileWarning?: boolean;
   warnings?: string[];
+  rowWarnings?: Array<{ rowNumber: number; sku: string; nameAr: string; codes: string[]; messages: string[] }>;
   recommendedChunkSize?: number;
   estimatedChunks?: number;
   previewValidRows?: ImportPreviewRowView[];
   errors: Array<{ rowNumber: number; sku: string; nameAr: string; codes?: string[]; messages: string[] }>;
   errorReportCsvBase64?: string | null;
 }
+
+const ERROR_CODE_LABEL_AR: Record<string, string> = {
+  DUPLICATE_BARCODE_IN_FILE: "تكرار الباركود داخل الملف",
+  DUPLICATE_BARCODE_DB: "تكرار الباركود مع صنف مسجّل مسبقاً",
+  DUPLICATE_BARCODE_ACROSS_CHUNKS: "تكرار الباركود عبر دفعات الملف",
+  DUPLICATE_SKU_IN_FILE: "تكرار رمز الصنف (SKU) داخل الملف",
+  DUPLICATE_SKU_DB: "رمز الصنف (SKU) مسجل مسبقاً",
+  DUPLICATE_SKU_ACROSS_CHUNKS: "تكرار رمز الصنف عبر دفعات الملف",
+  MISSING_SKU: "رمز الصنف (SKU) مفقود",
+  MISSING_NAME_AR: "اسم الصنف بالعربية مفقود",
+  INVALID_IMAGE_URL: "رابط صورة رئيسية غير صالح",
+  INVALID_GALLERY_URL: "رابط معرض صور غير صالح",
+  INVALID_SHORT_VIDEO_URL: "رابط فيديو غير صالح",
+  GALLERY_URL_LIMIT_EXCEEDED: "تجاوز الحد الأقصى لصور المعرض (8)",
+  UNSUPPORTED_SHORT_VIDEO_FORMAT: "صيغة فيديو غير مدعومة",
+};
 
 interface ChunkedImportSessionState {
   fileFingerprint: string;
@@ -225,7 +245,9 @@ interface ChunkedImportSessionState {
   batchId: string | null;
   batchNumber: string | null;
   chunkSize: number;
+  chunkMode?: "UNLIMITED_AUTO" | "FIXED";
   duplicatePolicy: "UPDATE" | "REJECT";
+  barcodePolicy?: "STRICT_UNIQUE" | "WARN_ON_VARIANT_BARCODE" | "ALLOW_PACK_VARIANT_BARCODE";
   commitValidOnly: boolean;
   totalRows: number;
   totalChunks: number;
@@ -235,6 +257,8 @@ interface ChunkedImportSessionState {
   createdCount: number;
   updatedCount: number;
   invalidCount: number;
+  seenSkus?: string[];
+  seenBarcodeOwners?: Record<string, string>;
   paused: boolean;
   completed: boolean;
   lastError: string | null;
@@ -414,11 +438,43 @@ export function CommercialCatalogControlPanel({
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
   const [importing, setImporting] = useState(false);
-  const [importChunkSize, setImportChunkSize] = useState<number>(250);
+  const [importChunkPreset, setImportChunkPreset] = useState<"UNLIMITED" | "250" | "500" | "1000" | "CUSTOM">("UNLIMITED");
+  const [customChunkSize, setCustomChunkSize] = useState<number>(500);
   const [importDuplicatePolicy, setImportDuplicatePolicy] = useState<"UPDATE" | "REJECT">("UPDATE");
+  const [importBarcodePolicy, setImportBarcodePolicy] = useState<
+    "STRICT_UNIQUE" | "WARN_ON_VARIANT_BARCODE" | "ALLOW_PACK_VARIANT_BARCODE"
+  >("STRICT_UNIQUE");
   const [importCommitValidOnly, setImportCommitValidOnly] = useState<boolean>(false);
   const [chunkSession, setChunkSession] = useState<ChunkedImportSessionState | null>(null);
   const importPauseRef = useRef<boolean>(false);
+
+  const resolvedClientChunkSize = useMemo(() => {
+    if (importChunkPreset === "UNLIMITED") return 500;
+    if (importChunkPreset === "CUSTOM") {
+      return Math.max(25, Math.min(1000, Math.floor(Number(customChunkSize) || 500)));
+    }
+    return Number(importChunkPreset) || 500;
+  }, [importChunkPreset, customChunkSize]);
+
+  const groupedErrorSummary = useMemo(() => {
+    const errs = importPreview?.errors || [];
+    const groups = new Map<string, { code: string; label: string; count: number; sampleRows: number[] }>();
+    for (const er of errs) {
+      const codes = er.codes && er.codes.length > 0 ? er.codes : ["VALIDATION_ERROR"];
+      for (const c of codes) {
+        const cur = groups.get(c) || {
+          code: c,
+          label: ERROR_CODE_LABEL_AR[c] || c,
+          count: 0,
+          sampleRows: [],
+        };
+        cur.count += 1;
+        if (cur.sampleRows.length < 5) cur.sampleRows.push(er.rowNumber);
+        groups.set(c, cur);
+      }
+    }
+    return Array.from(groups.values()).sort((a, b) => b.count - a.count);
+  }, [importPreview]);
 
   // Per-Item Rich Control Drawer
   const [drawerItem, setDrawerItem] = useState<ControlItem | null>(null);
@@ -670,7 +726,9 @@ export function CommercialCatalogControlPanel({
     }
   };
 
-  const runDryRunPreview = async (): Promise<ImportPreview | null> => {
+  const runDryRunPreview = async (
+    previewMode: "DRY_RUN" | "STAGED_PREVIEW" = "DRY_RUN"
+  ): Promise<ImportPreview | null> => {
     if (!importFile) {
       onToast?.("يرجى اختيار ملف Excel أو CSV أولاً");
       return null;
@@ -679,9 +737,10 @@ export function CommercialCatalogControlPanel({
     try {
       const form = new FormData();
       form.append("file", importFile);
-      form.append("mode", "DRY_RUN");
+      form.append("mode", previewMode);
       form.append("duplicatePolicy", importDuplicatePolicy);
-      form.append("chunkSize", String(importChunkSize));
+      form.append("barcodePolicy", importBarcodePolicy);
+      form.append("chunkSize", importChunkPreset === "UNLIMITED" ? "UNLIMITED" : String(resolvedClientChunkSize));
       const res = await fetch("/api/ops/inventory/import", {
         method: "POST",
         body: form,
@@ -694,11 +753,11 @@ export function CommercialCatalogControlPanel({
       setImportPreview(data);
       if (data.largeFileWarning) {
         onToast?.(
-          `⚠️ ملف كبير (${data.totalRows} صف): جاهز للاعتماد عبر ${data.estimatedChunks || Math.ceil(data.totalRows / importChunkSize)} دفعات ذرية`
+          `⚠️ ملف كبير (${data.totalRows} صف): جاهز للاعتماد التلقائي عبر ${data.estimatedChunks || Math.ceil(data.totalRows / resolvedClientChunkSize)} دفعات ذرية`
         );
       } else {
         onToast?.(
-          `✅ اكتمل الفحص: إنشاء ${data.diffSummary?.createCount ?? data.validCount} • تحديث ${data.diffSummary?.updateCount ?? 0} • أخطاء ${data.invalidCount}`
+          `✅ اكتمل الفحص: إنشاء ${data.diffSummary?.createCount ?? data.validCount} • تحديث ${data.diffSummary?.updateCount ?? 0} • تحذيرات ${data.warningCount ?? 0} • أخطاء ${data.invalidCount}`
         );
       }
       return data;
@@ -738,7 +797,8 @@ export function CommercialCatalogControlPanel({
         dryForm.append("file", importFile);
         dryForm.append("mode", "DRY_RUN");
         dryForm.append("duplicatePolicy", importDuplicatePolicy);
-        dryForm.append("chunkSize", String(importChunkSize));
+        dryForm.append("barcodePolicy", importBarcodePolicy);
+        dryForm.append("chunkSize", importChunkPreset === "UNLIMITED" ? "UNLIMITED" : String(resolvedClientChunkSize));
         const dryRes = await fetch("/api/ops/inventory/import", {
           method: "POST",
           body: dryForm,
@@ -751,7 +811,7 @@ export function CommercialCatalogControlPanel({
         }
         if (dryData.invalidCount > 0) {
           onToast?.(
-            `يوجد ${dryData.invalidCount} صفوف غير صالحة — لم يتم حفظ أي دفعة. حمّل تقرير الأخطاء CSV أو فعّل خيار اعتماد الصفوف الصالحة فقط.`
+            `يوجد ${dryData.invalidCount} صفوف غير صالحة — لم يتم حفظ أي دفعة. حمّل تقرير الأخطاء CSV أو عدّل سياسة الباركود أو فعّل اعتماد الصفوف الصالحة فقط.`
           );
           return;
         }
@@ -764,8 +824,16 @@ export function CommercialCatalogControlPanel({
         return;
       }
 
-      const effectiveChunkSize = canResume ? chunkSession.chunkSize : importChunkSize;
+      const effectiveChunkSize = canResume ? chunkSession.chunkSize : resolvedClientChunkSize;
+      const effectiveChunkMode = canResume
+        ? chunkSession.chunkMode || "FIXED"
+        : importChunkPreset === "UNLIMITED"
+          ? "UNLIMITED_AUTO"
+          : "FIXED";
       const effectiveDupPolicy = canResume ? chunkSession.duplicatePolicy : importDuplicatePolicy;
+      const effectiveBarcodePolicy = canResume
+        ? chunkSession.barcodePolicy || "STRICT_UNIQUE"
+        : importBarcodePolicy;
       const effectiveValidOnly = canResume ? chunkSession.commitValidOnly : importCommitValidOnly;
       const totalChunks = Math.max(1, Math.ceil(totalRows / effectiveChunkSize));
 
@@ -778,7 +846,9 @@ export function CommercialCatalogControlPanel({
             batchId: null,
             batchNumber: null,
             chunkSize: effectiveChunkSize,
+            chunkMode: effectiveChunkMode,
             duplicatePolicy: effectiveDupPolicy,
+            barcodePolicy: effectiveBarcodePolicy,
             commitValidOnly: effectiveValidOnly,
             totalRows,
             totalChunks,
@@ -788,6 +858,8 @@ export function CommercialCatalogControlPanel({
             createdCount: 0,
             updatedCount: 0,
             invalidCount: 0,
+            seenSkus: [],
+            seenBarcodeOwners: {},
             paused: false,
             completed: false,
             lastError: null,
@@ -795,10 +867,19 @@ export function CommercialCatalogControlPanel({
 
       persistResumeSession(session);
 
+      const accumulatedSkus = new Set<string>(session.seenSkus || []);
+      const accumulatedBarcodeOwners: Record<string, string> = { ...(session.seenBarcodeOwners || {}) };
+
       const startChunk = session.nextChunkIndex;
       for (let chunkIdx = startChunk; chunkIdx < totalChunks; chunkIdx += 1) {
         if (importPauseRef.current) {
-          session = { ...session, paused: true, nextChunkIndex: chunkIdx };
+          session = {
+            ...session,
+            paused: true,
+            nextChunkIndex: chunkIdx,
+            seenSkus: Array.from(accumulatedSkus),
+            seenBarcodeOwners: accumulatedBarcodeOwners,
+          };
           persistResumeSession(session);
           onToast?.(`⏸ تم إيقاف الاستيراد مؤقتاً عند الدفعة ${chunkIdx}/${totalChunks} — يمكنك الاستئناف في أي وقت.`);
           await loadControl(false);
@@ -819,13 +900,16 @@ export function CommercialCatalogControlPanel({
             fileName: importFile.name,
             fileFormat: parsedClient.fileFormat,
             duplicatePolicy: effectiveDupPolicy,
+            barcodePolicy: effectiveBarcodePolicy,
             commitValidOnly: effectiveValidOnly,
-            chunkSize: effectiveChunkSize,
+            chunkSize: effectiveChunkMode === "UNLIMITED_AUTO" ? "UNLIMITED" : effectiveChunkSize,
             batchId: session.batchId || undefined,
             chunkIndex: chunkIdx,
             totalChunks,
             totalFileRows: totalRows,
             rowOffset: start,
+            priorSeenSkus: Array.from(accumulatedSkus),
+            priorSeenBarcodeOwners: accumulatedBarcodeOwners,
             rows: slice,
           }),
         });
@@ -840,11 +924,22 @@ export function CommercialCatalogControlPanel({
           createdCount?: number;
           updatedCount?: number;
           invalidCount?: number;
+          warningCount?: number;
+          seenSkus?: string[];
+          seenBarcodeOwners?: Record<string, string>;
           diffSummary?: ImportDiffSummaryView;
           chunkProgress?: ImportChunkProgressView;
           errors?: ImportPreview["errors"];
+          rowWarnings?: ImportPreview["rowWarnings"];
           errorReportCsvBase64?: string | null;
         };
+
+        if (Array.isArray(data.seenSkus)) {
+          for (const s of data.seenSkus) accumulatedSkus.add(s);
+        }
+        if (data.seenBarcodeOwners && typeof data.seenBarcodeOwners === "object") {
+          Object.assign(accumulatedBarcodeOwners, data.seenBarcodeOwners);
+        }
 
         if (!res.ok) {
           session = {
@@ -1101,7 +1196,7 @@ export function CommercialCatalogControlPanel({
   };
 
   return (
-    <section dir="rtl" className="space-y-4 pb-16">
+    <section dir="rtl" className="space-y-4 pb-24 sm:pb-10">
       {/* Control Toolbar */}
       <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1256,17 +1351,36 @@ export function CommercialCatalogControlPanel({
               <span>حجم الدفعة:</span>
               <select
                 aria-label="حجم الدفعة الفرعية"
-                value={importChunkSize}
+                data-testid="catalog-import-chunk-size"
+                value={importChunkPreset}
                 disabled={importing}
-                onChange={(e) => setImportChunkSize(Number(e.target.value) || 250)}
+                onChange={(e) =>
+                  setImportChunkPreset(
+                    e.target.value as "UNLIMITED" | "250" | "500" | "1000" | "CUSTOM"
+                  )
+                }
                 className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] font-mono"
               >
-                <option value={100}>100 صف</option>
-                <option value={250}>250 صف (افتراضي)</option>
-                <option value={500}>500 صف</option>
-                <option value={1000}>1000 صف</option>
+                <option value="UNLIMITED">غير محدود — كافة الصفوف (تقسيم تلقائي × 500)</option>
+                <option value="250">250 صف / دفعة</option>
+                <option value="500">500 صف / دفعة</option>
+                <option value="1000">1000 صف / دفعة</option>
+                <option value="CUSTOM">حجم مخصص...</option>
               </select>
             </label>
+            {importChunkPreset === "CUSTOM" && (
+              <input
+                type="number"
+                min={25}
+                max={1000}
+                step={25}
+                aria-label="عدد الصفوف المخصص لكل دفعة"
+                value={customChunkSize}
+                disabled={importing}
+                onChange={(e) => setCustomChunkSize(Number(e.target.value) || 500)}
+                className="w-20 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] font-mono"
+              />
+            )}
             <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300">
               <span>عند تكرار SKU:</span>
               <select
@@ -1278,6 +1392,28 @@ export function CommercialCatalogControlPanel({
               >
                 <option value="UPDATE">تحديث الصنف الموجود</option>
                 <option value="REJECT">رفض المكرر كتعارض</option>
+              </select>
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+              <span>سياسة الباركود:</span>
+              <select
+                aria-label="سياسة تكرار الباركود"
+                data-testid="catalog-import-barcode-policy"
+                value={importBarcodePolicy}
+                disabled={importing}
+                onChange={(e) =>
+                  setImportBarcodePolicy(
+                    e.target.value as
+                      | "STRICT_UNIQUE"
+                      | "WARN_ON_VARIANT_BARCODE"
+                      | "ALLOW_PACK_VARIANT_BARCODE"
+                  )
+                }
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px]"
+              >
+                <option value="STRICT_UNIQUE">صارم (باركود فريد لكل صنف)</option>
+                <option value="WARN_ON_VARIANT_BARCODE">تحذير للأصناف الفرعية (-v2)</option>
+                <option value="ALLOW_PACK_VARIANT_BARCODE">سماح بمشاركة الباركود للعبوات/الفئات</option>
               </select>
             </label>
             <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer">
@@ -1436,6 +1572,11 @@ export function CommercialCatalogControlPanel({
                 <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
                   صفوف بها أخطاء: {importPreview.invalidCount}
                 </span>
+                {(importPreview.warningCount ?? 0) > 0 && (
+                  <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                    تحذيرات (تسعير/وحدات/باركود فرعي): {importPreview.warningCount}
+                  </span>
+                )}
               </div>
 
               {importPreview.previewValidRows && importPreview.previewValidRows.length > 0 && (
@@ -1476,14 +1617,44 @@ export function CommercialCatalogControlPanel({
               )}
 
               {importPreview.errors && importPreview.errors.length > 0 && (
-                <div className="space-y-1.5">
-                  <div className="space-y-1 max-h-40 overflow-y-auto text-[11px] text-rose-700 dark:text-rose-300">
-                    {importPreview.errors.slice(0, 12).map((er) => (
-                      <div key={`${er.rowNumber}-${er.sku}`}>
-                        صف {er.rowNumber} ({er.sku || "بدون SKU"}): {er.messages.join(" — ")}
+                <div className="space-y-2">
+                  {groupedErrorSummary.length > 0 && (
+                    <div
+                      data-testid="catalog-import-error-groups"
+                      className="rounded-lg bg-rose-50/80 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/70 p-2.5 space-y-1.5"
+                    >
+                      <div className="text-[11px] font-extrabold text-rose-900 dark:text-rose-200">
+                        ملخص الأخطاء حسب السبب ({importPreview.errors.length} صف):
                       </div>
-                    ))}
-                  </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {groupedErrorSummary.map((g) => (
+                          <span
+                            key={g.code}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-800 text-[11px] font-bold text-rose-800 dark:text-rose-200"
+                          >
+                            <span>{g.label}</span>
+                            <bdi dir="ltr" className="font-mono text-rose-600 dark:text-rose-300">
+                              ({g.count})
+                            </bdi>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <details className="rounded-lg border border-rose-200/70 dark:border-rose-900/60 bg-white/70 dark:bg-slate-950/40 p-2">
+                    <summary className="cursor-pointer text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                      عرض عينة من الصفوف المتأثرة ({Math.min(12, importPreview.errors.length)} من {importPreview.errors.length})
+                    </summary>
+                    <div className="mt-1.5 space-y-1 max-h-40 overflow-y-auto text-[11px] text-rose-700 dark:text-rose-300">
+                      {importPreview.errors.slice(0, 12).map((er) => (
+                        <div key={`${er.rowNumber}-${er.sku}`}>
+                          صف <bdi dir="ltr" className="font-mono">{er.rowNumber}</bdi> (
+                          <bdi dir="ltr" className="font-mono">{er.sku || "بدون SKU"}</bdi>):{" "}
+                          {er.messages.join(" — ")}
+                        </div>
+                      ))}
+                    </div>
+                  </details>
                   <div className="flex flex-wrap items-center gap-3 pt-1">
                     {importPreview.batchId ? (
                       <>
