@@ -1,6 +1,6 @@
 [package]
 name = "uas-trading-ye"
-version = "1.2.0"
+version = "1.2.1"
 description = "UAS Trading-YE Desktop Portal & ERP Client (trading-ye.online)"
 authors = ["UAS Trading-YE"]
 edition = "2021"
