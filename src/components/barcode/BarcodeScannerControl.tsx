@@ -533,7 +533,17 @@ export function BarcodeScannerControl({
       </div>
 
       <div className="text-[11px] text-slate-500 flex flex-wrap items-center justify-between gap-2">
-        <span>{transportStatus}</span>
+        <span className="inline-flex flex-wrap items-center gap-1.5">
+          <span>{transportStatus}</span>
+          {caps && !caps.nativeBarcodeDetector && caps.zxingFallback && (
+            <span
+              dir="ltr"
+              className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-mono font-bold text-slate-600 dark:text-slate-300"
+            >
+              @zxing/browser Fallback
+            </span>
+          )}
+        </span>
         {!compact && (
           <input
             type="text"

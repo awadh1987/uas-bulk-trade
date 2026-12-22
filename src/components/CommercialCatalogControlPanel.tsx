@@ -388,6 +388,8 @@ export function CommercialCatalogControlPanel({
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
   const [selectedPreset, setSelectedPreset] = useState("FOOD_GROCERY");
   const [bulkCtrlBusy, setBulkCtrlBusy] = useState(false);
+  const [tablePage, setTablePage] = useState(1);
+  const TABLE_PAGE_SIZE = 100;
   const [bulkDeleteModalOpen, setBulkDeleteModalOpen] = useState(false);
   const [importBatches, setImportBatches] = useState<ImportBatchRecord[]>([]);
   const [recentBatchHistory, setRecentBatchHistory] = useState<ImportBatchRecord[]>([]);
@@ -406,6 +408,12 @@ export function CommercialCatalogControlPanel({
     () => (showArchived ? items : items.filter((i) => i.status !== "ARCHIVED")),
     [items, showArchived]
   );
+  const totalTablePages = Math.max(1, Math.ceil(visibleItems.length / TABLE_PAGE_SIZE));
+  const safeTablePage = Math.min(tablePage, totalTablePages);
+  const pagedVisibleItems = useMemo(() => {
+    const start = (safeTablePage - 1) * TABLE_PAGE_SIZE;
+    return visibleItems.slice(start, start + TABLE_PAGE_SIZE);
+  }, [visibleItems, safeTablePage]);
 
   const ctrlBulk = useBulkSelection(useMemo(() => visibleItems.map((i) => i.id), [visibleItems]));
 
@@ -507,26 +515,56 @@ export function CommercialCatalogControlPanel({
     async (manual = false) => {
       setLoading(true);
       try {
-        const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : "";
-        const res = await fetch(`/api/ops/inventory/control${qs}`, { cache: "no-store" });
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          items?: ControlItem[];
-          presets?: PresetDef[];
-          warehouses?: Array<{ id: string; nameAr: string }>;
-          importBatches?: ImportBatchRecord[];
-          recentImportBatchHistory?: ImportBatchRecord[];
-        };
-        setItems(data.items || []);
-        setPresets(data.presets || []);
-        setWarehouses(data.warehouses || []);
-        setImportBatches(data.importBatches || []);
-        setRecentBatchHistory(data.recentImportBatchHistory || data.importBatches || []);
-        if (!bucketWhId && data.warehouses && data.warehouses.length > 0) {
-          setBucketWhId(data.warehouses[0].id);
+        const baseParams = new URLSearchParams();
+        if (search.trim()) baseParams.set("search", search.trim());
+        baseParams.set("pageSize", "500");
+
+        const collected: ControlItem[] = [];
+        let cursor: string | null = null;
+        let isFirst = true;
+
+        while (true) {
+          const params = new URLSearchParams(baseParams);
+          if (cursor) {
+            params.set("cursor", cursor);
+            params.set("skipMeta", "true");
+          }
+          const res = await fetch(`/api/ops/inventory/control?${params.toString()}`, { cache: "no-store" });
+          if (!res.ok) break;
+          const data = (await res.json()) as {
+            items?: ControlItem[];
+            presets?: PresetDef[];
+            warehouses?: Array<{ id: string; nameAr: string }>;
+            importBatches?: ImportBatchRecord[];
+            recentImportBatchHistory?: ImportBatchRecord[];
+            nextCursor?: string | null;
+            hasMore?: boolean;
+          };
+
+          if (isFirst) {
+            setPresets(data.presets || []);
+            setWarehouses(data.warehouses || []);
+            setImportBatches(data.importBatches || []);
+            setRecentBatchHistory(data.recentImportBatchHistory || data.importBatches || []);
+            if (!bucketWhId && data.warehouses && data.warehouses.length > 0) {
+              setBucketWhId(data.warehouses[0].id);
+            }
+            isFirst = false;
+          }
+
+          if (Array.isArray(data.items) && data.items.length > 0) {
+            collected.push(...data.items);
+            setItems([...collected]);
+          } else if (collected.length === 0) {
+            setItems([]);
+          }
+
+          if (!data.hasMore || !data.nextCursor) break;
+          cursor = data.nextCursor;
         }
+
         setLastRefreshedAt(new Date().toISOString());
-        if (manual) onToast?.("✅ تم تحديث لوحة الأصناف والمخزون الذكية");
+        if (manual) onToast?.(`✅ تم تحديث لوحة الأصناف والمخزون الذكية (${collected.length} صنف)`);
       } catch {
         if (manual) onToast?.("تعذر تحديث لوحة التحكم بالأصناف");
       } finally {
@@ -1111,22 +1149,40 @@ export function CommercialCatalogControlPanel({
     if (ctrlBulk.selectedIds.length === 0) return;
     setBulkCtrlBusy(true);
     try {
-      const res = await fetch("/api/ops/inventory/control", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "BULK_CONTROL_ACTION",
-          bulkOp,
-          status,
-          itemIds: ctrlBulk.selectedIds,
-        }),
-      });
-      const data = (await res.json()) as { message?: string; error?: string };
-      onToast?.(res.ok ? data.message || "✅ تم التنفيذ الجماعي بنجاح" : data.error || "تعذر التنفيذ");
-      if (res.ok) {
-        ctrlBulk.clearSelection();
-        await Promise.all([loadControl(false), onRefreshParent?.()]);
+      const CHUNK = 500;
+      const allIds = ctrlBulk.selectedIds;
+      let totalUpdated = 0;
+      let lastMessage = "";
+      for (let i = 0; i < allIds.length; i += CHUNK) {
+        const slice = allIds.slice(i, i + CHUNK);
+        const res = await fetch("/api/ops/inventory/control", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Idempotency-Key": `ctrl-bulk-${bulkOp}-${i}-${Date.now()}`,
+          },
+          body: JSON.stringify({
+            action: "BULK_CONTROL_ACTION",
+            bulkOp,
+            status,
+            itemIds: slice,
+          }),
+        });
+        const data = (await res.json()) as { message?: string; error?: string; updatedCount?: number };
+        if (!res.ok) {
+          onToast?.(data.error || "تعذر التنفيذ الجماعي");
+          return;
+        }
+        totalUpdated += Number(data.updatedCount ?? slice.length);
+        if (data.message) lastMessage = data.message;
       }
+      onToast?.(
+        allIds.length > CHUNK
+          ? `✅ تم التنفيذ الجماعي على ${totalUpdated} صنفاً عبر دفعات متتالية`
+          : lastMessage || "✅ تم التنفيذ الجماعي بنجاح"
+      );
+      ctrlBulk.clearSelection();
+      await Promise.all([loadControl(false), onRefreshParent?.()]);
     } finally {
       setBulkCtrlBusy(false);
     }
@@ -1136,32 +1192,67 @@ export function CommercialCatalogControlPanel({
     if (!cleanupBatchTarget && ctrlBulk.selectedIds.length === 0) return;
     setBulkCtrlBusy(true);
     try {
-      const res = await fetch("/api/ops/inventory/control", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          cleanupBatchTarget
-            ? {
-              action: "CLEANUP_IMPORT_BATCH",
-              batchId: cleanupBatchTarget.id,
-              referencedPolicy,
-            }
-            : {
+      if (cleanupBatchTarget) {
+        const res = await fetch("/api/ops/inventory/control", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "CLEANUP_IMPORT_BATCH",
+            batchId: cleanupBatchTarget.id,
+            referencedPolicy,
+          }),
+        });
+        const data = (await res.json()) as { message?: string; error?: string };
+        onToast?.(res.ok ? data.message || "✅ تم الحذف بنجاح" : data.error || "تعذر الحذف");
+        if (!res.ok) return;
+      } else {
+        const CHUNK = 500;
+        const allIds = ctrlBulk.selectedIds;
+        let deletedTotal = 0;
+        let archivedTotal = 0;
+        let skippedTotal = 0;
+        let lastMsg = "";
+        for (let i = 0; i < allIds.length; i += CHUNK) {
+          const slice = allIds.slice(i, i + CHUNK);
+          const res = await fetch("/api/ops/inventory/control", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Idempotency-Key": `ctrl-del-${i}-${Date.now()}`,
+            },
+            body: JSON.stringify({
               action: "BULK_CONTROL_ACTION",
               bulkOp: "BULK_DELETE",
-              itemIds: ctrlBulk.selectedIds,
+              itemIds: slice,
               referencedPolicy,
-            }
-        ),
-      });
-      const data = (await res.json()) as { message?: string; error?: string };
-      onToast?.(res.ok ? data.message || "✅ تم حذف المحدد بنجاح" : data.error || "تعذر الحذف");
-      if (res.ok) {
-        setBulkDeleteModalOpen(false);
-        setCleanupBatchTarget(null);
-        ctrlBulk.clearSelection();
-        await Promise.all([loadControl(false), onRefreshParent?.()]);
+            }),
+          });
+          const data = (await res.json()) as {
+            message?: string;
+            error?: string;
+            deletedCount?: number;
+            archivedCount?: number;
+            skippedCount?: number;
+          };
+          if (!res.ok) {
+            onToast?.(data.error || "تعذر الحذف");
+            return;
+          }
+          deletedTotal += Number(data.deletedCount ?? 0);
+          archivedTotal += Number(data.archivedCount ?? 0);
+          skippedTotal += Number(data.skippedCount ?? 0);
+          if (data.message) lastMsg = data.message;
+        }
+        onToast?.(
+          allIds.length > CHUNK
+            ? `✅ حذف نهائي: ${deletedTotal} • أرشفة: ${archivedTotal} • تخطي: ${skippedTotal}`
+            : lastMsg || "✅ تم حذف المحدد بنجاح"
+        );
       }
+      setBulkDeleteModalOpen(false);
+      setCleanupBatchTarget(null);
+      ctrlBulk.clearSelection();
+      await Promise.all([loadControl(false), onRefreshParent?.()]);
     } finally {
       setBulkCtrlBusy(false);
     }
@@ -2026,7 +2117,7 @@ export function CommercialCatalogControlPanel({
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-            {visibleItems.map((item, __idx0) => {
+            {pagedVisibleItems.map((item, __idx0) => {
               const renderEditableNum = (
                 field: "wholesalePrice" | "retailPrice" | "minOrderQty" | "minStockAlert",
                 currentVal: number
@@ -2227,6 +2318,34 @@ export function CommercialCatalogControlPanel({
             )}
           </tbody>
         </table>
+        {totalTablePages > 1 && (
+          <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-slate-500 font-bold">
+              عرض {(safeTablePage - 1) * TABLE_PAGE_SIZE + 1}–{Math.min(safeTablePage * TABLE_PAGE_SIZE, visibleItems.length)} من إجمالي {visibleItems.length.toLocaleString("en-US")} صنف (تحديد الكل يشمل كافة الصفحات)
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safeTablePage <= 1}
+                onClick={() => setTablePage(Math.max(1, safeTablePage - 1))}
+                className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 font-bold disabled:opacity-40"
+              >
+                السابق
+              </button>
+              <span className="px-2 font-mono font-bold">
+                {safeTablePage} / {totalTablePages}
+              </span>
+              <button
+                type="button"
+                disabled={safeTablePage >= totalTablePages}
+                onClick={() => setTablePage(Math.min(totalTablePages, safeTablePage + 1))}
+                className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 font-bold disabled:opacity-40"
+              >
+                التالي
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       <StickyBulkActionBar

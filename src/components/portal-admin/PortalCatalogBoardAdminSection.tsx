@@ -70,6 +70,8 @@ export function PortalCatalogBoardAdminSection({
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
   const [boardSearch, setBoardSearch] = useState("");
   const [publishFilter, setPublishFilter] = useState<"ALL" | "PUBLISHED" | "DRAFT">("ALL");
+  const [boardPage, setBoardPage] = useState(1);
+  const BOARD_PAGE_SIZE = 100;
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
 
   // Batch freshness bar
@@ -122,21 +124,48 @@ export function PortalCatalogBoardAdminSection({
     async (manual = false) => {
       setLoading(true);
       try {
-        const res = await fetch("/api/portal-admin/catalog", { cache: "no-store" });
-        if (!res.ok) {
-          if (manual) onToast("تعذر تحميل لوحة الأصناف والأسعار");
-          return;
+        const collected: StaffCatalogBoardItemView[] = [];
+        let cursor: string | null = null;
+        let isFirst = true;
+
+        while (true) {
+          const qs = new URLSearchParams({ pageSize: "500" });
+          if (cursor) {
+            qs.set("cursor", cursor);
+            qs.set("skipSuggestions", "true");
+          }
+          const res = await fetch(`/api/portal-admin/catalog?${qs.toString()}`, { cache: "no-store" });
+          if (!res.ok) {
+            if (manual && isFirst) onToast("تعذر تحميل لوحة الأصناف والأسعار");
+            break;
+          }
+          const data = (await res.json()) as {
+            items?: StaffCatalogBoardItemView[];
+            stats?: ClientCatalogBoardStats;
+            inventorySuggestions?: InventorySuggestion[];
+            nextCursor?: string | null;
+            hasMore?: boolean;
+          };
+
+          if (isFirst) {
+            setStats(data.stats || null);
+            setSuggestions(data.inventorySuggestions || []);
+            isFirst = false;
+          }
+
+          if (Array.isArray(data.items) && data.items.length > 0) {
+            collected.push(...data.items);
+            setItems([...collected]);
+          } else if (collected.length === 0) {
+            setItems([]);
+          }
+
+          if (!data.hasMore || !data.nextCursor) break;
+          cursor = data.nextCursor;
         }
-        const data = (await res.json()) as {
-          items?: StaffCatalogBoardItemView[];
-          stats?: ClientCatalogBoardStats;
-          inventorySuggestions?: InventorySuggestion[];
-        };
-        setItems(data.items || []);
-        setStats(data.stats || null);
-        setSuggestions(data.inventorySuggestions || []);
+
         setLastRefreshedAt(new Date().toISOString());
-        if (manual) onToast("✅ تم تحديث لوحة الأصناف والأسعار");
+        if (manual) onToast(`✅ تم تحديث لوحة الأصناف والأسعار (${collected.length} صنف)`);
       } finally {
         setLoading(false);
       }
@@ -308,6 +337,38 @@ export function PortalCatalogBoardAdminSection({
   ) {
     setSaving(true);
     try {
+      const CHUNK = 500;
+      if ((action === "PUBLISH" || action === "UNPUBLISH") && ids.length > CHUNK) {
+        let totalUpdated = 0;
+        for (let i = 0; i < ids.length; i += CHUNK) {
+          const slice = ids.slice(i, i + CHUNK);
+          const res = await fetch("/api/portal-admin/catalog", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action,
+              ids: slice,
+              freshnessLabel: batchFreshness,
+              effectiveDate: batchEffectiveDate,
+              validityNote: batchValidityNote,
+            }),
+          });
+          const data = (await res.json()) as { updatedCount?: number; error?: string };
+          if (!res.ok) {
+            onToast(data.error || "تعذر التنفيذ");
+            return;
+          }
+          totalUpdated += Number(data.updatedCount ?? slice.length);
+        }
+        onToast(
+          action === "PUBLISH"
+            ? `✅ تم نشر ${totalUpdated} صنفاً على بوابة العملاء بنجاح`
+            : `✅ تم إخفاء ${totalUpdated} صنفاً من بوابة العملاء`
+        );
+        await loadBoard(false);
+        return;
+      }
+
       const res = await fetch("/api/portal-admin/catalog", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -334,21 +395,35 @@ export function PortalCatalogBoardAdminSection({
     if (ids.length === 0) return;
     setSaving(true);
     try {
-      const res = await fetch("/api/portal-admin/catalog", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "BULK_SET_AVAILABILITY",
-          ids,
-          availabilityStatus: nextAvailability,
-        }),
-      });
-      const data = (await res.json()) as { message?: string; error?: string };
-      onToast(res.ok ? data.message || "✅ تم تحديث حالة التوفر" : data.error || "تعذر التحديث");
-      if (res.ok) {
-        clearCatalogSelection();
-        await loadBoard(false);
+      const CHUNK = 500;
+      let totalUpdated = 0;
+      let lastMsg = "";
+      for (let i = 0; i < ids.length; i += CHUNK) {
+        const slice = ids.slice(i, i + CHUNK);
+        const res = await fetch("/api/portal-admin/catalog", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "BULK_SET_AVAILABILITY",
+            ids: slice,
+            availabilityStatus: nextAvailability,
+          }),
+        });
+        const data = (await res.json()) as { message?: string; error?: string; updatedCount?: number };
+        if (!res.ok) {
+          onToast(data.error || "تعذر التحديث");
+          return;
+        }
+        totalUpdated += Number(data.updatedCount ?? slice.length);
+        if (data.message) lastMsg = data.message;
       }
+      onToast(
+        ids.length > CHUNK
+          ? `✅ تم تحديث حالة التوفر لعدد ${totalUpdated} صنفاً بنجاح`
+          : lastMsg || "✅ تم تحديث حالة التوفر"
+      );
+      clearCatalogSelection();
+      await loadBoard(false);
     } finally {
       setSaving(false);
     }
@@ -359,22 +434,46 @@ export function PortalCatalogBoardAdminSection({
     if (ids.length === 0) return;
     setSaving(true);
     try {
-      const res = await fetch("/api/portal-admin/catalog", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "BULK_DELETE",
-          ids,
-          referencedPolicy,
-        }),
-      });
-      const data = (await res.json()) as { message?: string; error?: string };
-      onToast(res.ok ? data.message || "✅ تم الحذف بنجاح" : data.error || "تعذر الحذف");
-      if (res.ok) {
-        setBulkDeleteOpen(false);
-        clearCatalogSelection();
-        await loadBoard(false);
+      const CHUNK = 500;
+      let deletedTotal = 0;
+      let archivedTotal = 0;
+      let skippedTotal = 0;
+      let lastMsg = "";
+      for (let i = 0; i < ids.length; i += CHUNK) {
+        const slice = ids.slice(i, i + CHUNK);
+        const res = await fetch("/api/portal-admin/catalog", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "BULK_DELETE",
+            ids: slice,
+            referencedPolicy,
+          }),
+        });
+        const data = (await res.json()) as {
+          message?: string;
+          error?: string;
+          permanentlyDeletedCount?: number;
+          archivedCount?: number;
+          skippedCount?: number;
+        };
+        if (!res.ok) {
+          onToast(data.error || "تعذر الحذف");
+          return;
+        }
+        deletedTotal += Number(data.permanentlyDeletedCount ?? 0);
+        archivedTotal += Number(data.archivedCount ?? 0);
+        skippedTotal += Number(data.skippedCount ?? 0);
+        if (data.message) lastMsg = data.message;
       }
+      onToast(
+        ids.length > CHUNK
+          ? `✅ حذف نهائي: ${deletedTotal} • أرشفة: ${archivedTotal} • تخطي: ${skippedTotal}`
+          : lastMsg || "✅ تم الحذف بنجاح"
+      );
+      setBulkDeleteOpen(false);
+      clearCatalogSelection();
+      await loadBoard(false);
     } finally {
       setSaving(false);
     }
@@ -440,6 +539,13 @@ export function PortalCatalogBoardAdminSection({
       return true;
     });
   }, [visibleItems, publishFilter, boardSearch]);
+
+  const totalBoardPages = Math.max(1, Math.ceil(filteredCatalogItems.length / BOARD_PAGE_SIZE));
+  const safeBoardPage = Math.min(boardPage, totalBoardPages);
+  const pagedCatalogItems = useMemo(() => {
+    const start = (safeBoardPage - 1) * BOARD_PAGE_SIZE;
+    return filteredCatalogItems.slice(start, start + BOARD_PAGE_SIZE);
+  }, [filteredCatalogItems, safeBoardPage]);
 
   const {
     selectedIds: selectedCatalogIds,
@@ -1022,7 +1128,7 @@ export function PortalCatalogBoardAdminSection({
             لا توجد أصناف معدة في لوحة بوابة العملاء حالياً. استخدم النموذج أعلاه أو استورد مسودات من المخزون.
           </div>
         ) : (
-          filteredCatalogItems.map((it) => {
+          pagedCatalogItems.map((it) => {
             const isTestRow = isSyntheticTestRecord(it);
             const checked = isCatalogSelected(it.id);
             return (
@@ -1208,6 +1314,35 @@ export function PortalCatalogBoardAdminSection({
               </div>
             );
           })
+        )}
+
+        {totalBoardPages > 1 && (
+          <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-slate-500 font-bold">
+              عرض {(safeBoardPage - 1) * BOARD_PAGE_SIZE + 1}–{Math.min(safeBoardPage * BOARD_PAGE_SIZE, filteredCatalogItems.length)} من إجمالي {filteredCatalogItems.length.toLocaleString("en-US")} صنف (تحديد الكل يشمل كافة الصفحات)
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safeBoardPage <= 1}
+                onClick={() => setBoardPage(Math.max(1, safeBoardPage - 1))}
+                className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 font-bold disabled:opacity-40"
+              >
+                السابق
+              </button>
+              <span className="px-2 font-mono font-bold">
+                {safeBoardPage} / {totalBoardPages}
+              </span>
+              <button
+                type="button"
+                disabled={safeBoardPage >= totalBoardPages}
+                onClick={() => setBoardPage(Math.min(totalBoardPages, safeBoardPage + 1))}
+                className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 font-bold disabled:opacity-40"
+              >
+                التالي
+              </button>
+            </div>
+          </div>
         )}
 
         <StickyBulkActionBar

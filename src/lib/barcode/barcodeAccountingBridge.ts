@@ -1290,7 +1290,6 @@ export async function getBarcodeControlOverviewTx(
         barcodeAliases: { orderBy: { createdAt: "desc" } },
       },
       orderBy: { updatedAt: "desc" },
-      take: 300,
     }),
     tx.warehouse.findMany({
       where: { isActive: true },
@@ -1307,7 +1306,6 @@ export async function getBarcodeControlOverviewTx(
         ...(params.warehouseId ? { warehouseId: params.warehouseId } : {}),
       },
       orderBy: [{ expiresAt: "asc" }, { receivedDate: "asc" }],
-      take: 500,
     }),
     tx.immutableAuditLog.findMany({
       where: {

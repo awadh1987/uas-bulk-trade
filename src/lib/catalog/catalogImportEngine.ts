@@ -40,7 +40,7 @@ export const AUTO_UNLIMITED_CHUNK_SIZE = 500;
 export const MIN_IMPORT_CHUNK_SIZE = 25;
 export const MAX_IMPORT_CHUNK_SIZE = 1000;
 export const DEFAULT_DRY_RUN_PREVIEW_WARNING_THRESHOLD = 1000;
-export const MAX_TOTAL_IMPORT_ROWS = 25000;
+export const MAX_TOTAL_IMPORT_ROWS = 100000;
 
 export type BarcodeDuplicatePolicy =
   | "STRICT_UNIQUE"

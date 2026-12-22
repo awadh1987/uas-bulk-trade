@@ -1007,7 +1007,9 @@ export function BarcodeControlPanel({
                     key={String(label)}
                     className="p-2 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2"
                   >
-                    <span className="font-bold">{String(label)}</span>
+                    <span dir="ltr" className="font-bold">
+                      {String(label)}
+                    </span>
                     <span
                       className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
                         ok

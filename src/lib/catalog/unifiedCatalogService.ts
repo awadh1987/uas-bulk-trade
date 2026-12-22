@@ -1067,6 +1067,66 @@ export async function bulkDeleteUnifiedCatalogItems(params: {
     new Set((params.boardItemIds || []).map((x) => String(x || "").trim()).filter(Boolean))
   );
 
+  // Chunk very large non-batch selections (e.g. 3,000–50,000 items) into safe 250-item transactions
+  // so PostgreSQL bind-parameter limits and transaction timeouts are never hit.
+  const BULK_DELETE_CHUNK_SIZE = 250;
+  if (
+    !params.importBatchId &&
+    (targetItemIds.size > BULK_DELETE_CHUNK_SIZE || inputBoardIds.length > BULK_DELETE_CHUNK_SIZE)
+  ) {
+    const itemArr = Array.from(targetItemIds);
+    let deletedCount = 0;
+    let restoredCount = 0;
+    let archivedCount = 0;
+    let skippedCount = 0;
+    const referencedItems: BulkDeleteUnifiedCatalogResult["referencedItems"] = [];
+
+    for (let i = 0; i < itemArr.length; i += BULK_DELETE_CHUNK_SIZE) {
+      const part = await bulkDeleteUnifiedCatalogItems({
+        itemIds: itemArr.slice(i, i + BULK_DELETE_CHUNK_SIZE),
+        referencedPolicy,
+        tenantSlug,
+        actor: params.actor,
+      });
+      deletedCount += part.deletedCount;
+      restoredCount += part.restoredCount;
+      archivedCount += part.archivedCount;
+      skippedCount += part.skippedCount;
+      referencedItems.push(...part.referencedItems);
+    }
+    for (let i = 0; i < inputBoardIds.length; i += BULK_DELETE_CHUNK_SIZE) {
+      const part = await bulkDeleteUnifiedCatalogItems({
+        boardItemIds: inputBoardIds.slice(i, i + BULK_DELETE_CHUNK_SIZE),
+        referencedPolicy,
+        tenantSlug,
+        actor: params.actor,
+      });
+      deletedCount += part.deletedCount;
+      restoredCount += part.restoredCount;
+      archivedCount += part.archivedCount;
+      skippedCount += part.skippedCount;
+      referencedItems.push(...part.referencedItems);
+    }
+
+    const totalProcessed = deletedCount + restoredCount + archivedCount + skippedCount;
+    const parts: string[] = [];
+    if (deletedCount > 0) parts.push(`تم حذف ${deletedCount} صنفاً نهائياً`);
+    if (restoredCount > 0) parts.push(`تمت استعادة ${restoredCount} صنفاً محدثاً لحالته السابقة`);
+    if (archivedCount > 0) parts.push(`تم أرشفة وإخفاء ${archivedCount} صنفاً لوجود حركات/فواتير مرتبطة`);
+    if (skippedCount > 0) parts.push(`تم تخطي ${skippedCount} صنفاً مرتبطاً`);
+    return {
+      success: true,
+      deletedCount,
+      permanentlyDeletedCount: deletedCount,
+      restoredCount,
+      archivedCount,
+      skippedCount,
+      totalProcessed,
+      referencedItems,
+      message: parts.length > 0 ? `✅ ${parts.join(" • ")}` : "لم يتم تعديل أو حذف أي أصناف",
+    };
+  }
+
   return prisma.$transaction(async (tx) => {
     // 1. Resolve importBatchId into created vs updated InventoryItem IDs with strict tenant isolation
     let importBatchRecord: {

@@ -252,7 +252,6 @@ export async function listPublishedClientCatalogBoard(): Promise<{
       notes: true,
     },
     orderBy: [{ displayOrder: "asc" }, { publishedAt: "desc" }, { titleAr: "asc" }],
-    take: 1000,
   });
 
   const items = rows.map(sanitizeClientCatalogBoardItem);
@@ -264,9 +263,17 @@ export async function listPublishedClientCatalogBoard(): Promise<{
 
 export async function listStaffCatalogBoard(options?: {
   includeArchived?: boolean;
+  cursor?: string | null;
+  pageSize?: number | null;
+  skipSuggestions?: boolean;
 }): Promise<{
   items: StaffCatalogBoardItemView[];
   stats: ClientCatalogBoardStats;
+  totalCount: number;
+  publishedCount: number;
+  draftCount: number;
+  nextCursor: string | null;
+  hasMore: boolean;
   inventorySuggestions: Array<{
     id: string;
     sku: string;
@@ -284,47 +291,71 @@ export async function listStaffCatalogBoard(options?: {
     videoDurationSec?: number | null;
   }>;
 }> {
-  await syncPublishedCatalogStockTx(prisma).catch(() => null);
-  const [rows, invRows, archivedInvRows] = await Promise.all([
+  if (!options?.cursor) {
+    await syncPublishedCatalogStockTx(prisma).catch(() => null);
+  }
+  const archivedInvRows = options?.includeArchived
+    ? ([] as Array<{ id: string }>)
+    : await prisma.inventoryItem.findMany({
+        where: { OR: [{ status: "ARCHIVED" }, { archivedAt: { not: null } }] },
+        select: { id: true },
+      });
+  const archivedIds = archivedInvRows.map((a) => a.id);
+  const visibilityWhere =
+    archivedIds.length > 0
+      ? {
+          OR: [
+            { inventoryItemId: null },
+            { inventoryItemId: { notIn: archivedIds } },
+          ],
+        }
+      : {};
+
+  const safePageSize =
+    options?.pageSize && Number.isFinite(options.pageSize) && options.pageSize > 0
+      ? Math.min(2000, Math.max(50, Math.floor(options.pageSize)))
+      : null;
+
+  const [rows, totalCount, publishedCount, invRows] = await Promise.all([
     prisma.portalCatalogBoardItem.findMany({
-      orderBy: [{ displayOrder: "asc" }, { updatedAt: "desc" }],
-      take: 1000,
+      where: visibilityWhere,
+      orderBy: [{ displayOrder: "asc" }, { updatedAt: "desc" }, { id: "asc" }],
+      ...(options?.cursor ? { cursor: { id: options.cursor }, skip: 1 } : {}),
+      ...(safePageSize ? { take: safePageSize + 1 } : {}),
     }),
-    prisma.inventoryItem.findMany({
-      where: { isActive: true },
-      select: {
-        id: true,
-        sku: true,
-        nameAr: true,
-        nameEn: true,
-        grade: true,
-        imageUrl: true,
-        mediaGalleryJson: true,
-        shortVideoUrl: true,
-        videoPosterUrl: true,
-        videoDurationSec: true,
-        sectorType: true,
-        wholesalePrice: true,
-        retailPrice: true,
-        baseUnit: { select: { code: true, nameAr: true } },
-      },
-      orderBy: { nameAr: "asc" },
-      take: 1000,
+    prisma.portalCatalogBoardItem.count({ where: visibilityWhere }),
+    prisma.portalCatalogBoardItem.count({
+      where: { ...visibilityWhere, isPublished: true },
     }),
-    options?.includeArchived
-      ? Promise.resolve([] as Array<{ id: string }>)
+    options?.skipSuggestions
+      ? Promise.resolve([])
       : prisma.inventoryItem.findMany({
-          where: { OR: [{ status: "ARCHIVED" }, { archivedAt: { not: null } }] },
-          select: { id: true },
+          where: { isActive: true },
+          select: {
+            id: true,
+            sku: true,
+            nameAr: true,
+            nameEn: true,
+            grade: true,
+            imageUrl: true,
+            mediaGalleryJson: true,
+            shortVideoUrl: true,
+            videoPosterUrl: true,
+            videoDurationSec: true,
+            sectorType: true,
+            wholesalePrice: true,
+            retailPrice: true,
+            baseUnit: { select: { code: true, nameAr: true } },
+          },
+          orderBy: { nameAr: "asc" },
         }),
   ]);
 
-  const archivedInvSet = new Set(archivedInvRows.map((a) => a.id));
-  const visibleRows = options?.includeArchived
-    ? rows
-    : rows.filter((row) => !row.inventoryItemId || !archivedInvSet.has(row.inventoryItemId));
+  const hasMore = Boolean(safePageSize && rows.length > safePageSize);
+  const pageRows = hasMore && safePageSize ? rows.slice(0, safePageSize) : rows;
+  const nextCursor = hasMore && pageRows.length > 0 ? pageRows[pageRows.length - 1].id : null;
 
-  const items: StaffCatalogBoardItemView[] = visibleRows.map((row) => {
+  const items: StaffCatalogBoardItemView[] = pageRows.map((row) => {
     const staffMedia = normalizeItemMedia({
       imageUrl: row.imageUrl ?? null,
       mediaGalleryJson: row.mediaGalleryJson ?? "[]",
@@ -347,9 +378,15 @@ export async function listStaffCatalogBoard(options?: {
   });
 
   const publishedOnly = items.filter((i) => i.isPublished);
+  const draftCount = Math.max(0, totalCount - publishedCount);
   return {
     items,
     stats: computeClientCatalogBoardStats(publishedOnly),
+    totalCount,
+    publishedCount,
+    draftCount,
+    nextCursor,
+    hasMore,
     inventorySuggestions: invRows.map((it) => {
       const itSector =
         String(it.sectorType || "").toUpperCase() === "COMMERCIAL"
@@ -653,48 +690,66 @@ export async function setCatalogBoardPublishState(params: {
   tenantSlug?: string;
   actor: { userId?: string | null; userDisplay: string; userRole: string };
 }): Promise<{ count: number }> {
-  const cleanIds = params.ids.map((x) => x.trim()).filter(Boolean);
+  const cleanIds = Array.from(new Set(params.ids.map((x) => x.trim()).filter(Boolean)));
   const now = new Date();
-  const where = cleanIds.length > 0 ? { id: { in: cleanIds } } : {};
+  const updateData = {
+    isPublished: params.publish,
+    publishedAt: params.publish ? now : null,
+    ...(params.publish
+      ? {
+        publishedById: params.actor.userId ?? null,
+        publishedByName: params.actor.userDisplay,
+      }
+      : {}),
+    ...(params.freshnessLabel?.trim()
+      ? { freshnessLabel: params.freshnessLabel.trim() }
+      : {}),
+    ...(params.effectiveDate?.trim()
+      ? { effectiveDate: params.effectiveDate.trim().slice(0, 10) }
+      : {}),
+    ...(params.validityNote !== undefined
+      ? { validityNote: params.validityNote.trim() || null }
+      : {}),
+  };
 
-  const res = await prisma.$transaction(async (tx) => {
-    const updated = await tx.portalCatalogBoardItem.updateMany({
-      where,
-      data: {
-        isPublished: params.publish,
-        publishedAt: params.publish ? now : null,
-        ...(params.publish
-          ? {
-            publishedById: params.actor.userId ?? null,
-            publishedByName: params.actor.userDisplay,
-          }
-          : {}),
-        ...(params.freshnessLabel?.trim()
-          ? { freshnessLabel: params.freshnessLabel.trim() }
-          : {}),
-        ...(params.effectiveDate?.trim()
-          ? { effectiveDate: params.effectiveDate.trim().slice(0, 10) }
-          : {}),
-        ...(params.validityNote !== undefined
-          ? { validityNote: params.validityNote.trim() || null }
-          : {}),
-      },
+  let totalUpdated = 0;
+  if (cleanIds.length === 0) {
+    const res = await prisma.$transaction(async (tx) => {
+      const updated = await tx.portalCatalogBoardItem.updateMany({ where: {}, data: updateData });
+      await appendAuditLogTx(tx, {
+        userId: params.actor.userId,
+        userDisplay: params.actor.userDisplay,
+        userRole: params.actor.userRole,
+        actionType: params.publish ? "PORTAL_CATALOG_BATCH_PUBLISH" : "PORTAL_CATALOG_BATCH_UNPUBLISH",
+        entityReference: "ALL",
+        details: `[tenant:${params.tenantSlug || "default"}] ${params.publish ? "نشر للعملاء" : "إيقاف نشر"} عدد ${updated.count} صنفاً (${params.freshnessLabel || "قائمة أسعار اليوم"})`,
+      });
+      return updated.count;
     });
-
-    await appendAuditLogTx(tx, {
-      userId: params.actor.userId,
-      userDisplay: params.actor.userDisplay,
-      userRole: params.actor.userRole,
-      actionType: params.publish ? "PORTAL_CATALOG_BATCH_PUBLISH" : "PORTAL_CATALOG_BATCH_UNPUBLISH",
-      entityReference: cleanIds.join(",") || "ALL",
-      details: `[tenant:${params.tenantSlug || "default"}] ${params.publish ? "نشر للعملاء" : "إيقاف نشر"
-        } عدد ${updated.count} صنفاً (${params.freshnessLabel || "قائمة أسعار اليوم"})`,
+    totalUpdated = res;
+  } else {
+    const CHUNK = 500;
+    for (let i = 0; i < cleanIds.length; i += CHUNK) {
+      const slice = cleanIds.slice(i, i + CHUNK);
+      const res = await prisma.portalCatalogBoardItem.updateMany({
+        where: { id: { in: slice } },
+        data: updateData,
+      });
+      totalUpdated += res.count;
+    }
+    await prisma.$transaction(async (tx) => {
+      await appendAuditLogTx(tx, {
+        userId: params.actor.userId,
+        userDisplay: params.actor.userDisplay,
+        userRole: params.actor.userRole,
+        actionType: params.publish ? "PORTAL_CATALOG_BATCH_PUBLISH" : "PORTAL_CATALOG_BATCH_UNPUBLISH",
+        entityReference: cleanIds.length <= 20 ? cleanIds.join(",") : `COUNT:${cleanIds.length}`,
+        details: `[tenant:${params.tenantSlug || "default"}] ${params.publish ? "نشر للعملاء" : "إيقاف نشر"} عدد ${totalUpdated} صنفاً (${params.freshnessLabel || "قائمة أسعار اليوم"})`,
+      });
     });
+  }
 
-    return updated;
-  });
-
-  return { count: res.count };
+  return { count: totalUpdated };
 }
 
 export async function seedCatalogBoardFromInventory(params: {
@@ -742,28 +797,32 @@ export async function setCatalogBoardAvailabilityState(params: {
   tenantSlug?: string;
   actor: { userId?: string | null; userDisplay: string; userRole: string };
 }): Promise<{ count: number }> {
-  const cleanIds = params.ids.map((x) => x.trim()).filter(Boolean);
+  const cleanIds = Array.from(new Set(params.ids.map((x) => x.trim()).filter(Boolean)));
   if (cleanIds.length === 0) return { count: 0 };
 
-  const res = await prisma.$transaction(async (tx) => {
-    const updated = await tx.portalCatalogBoardItem.updateMany({
-      where: { id: { in: cleanIds } },
+  let totalUpdated = 0;
+  const CHUNK = 500;
+  for (let i = 0; i < cleanIds.length; i += CHUNK) {
+    const slice = cleanIds.slice(i, i + CHUNK);
+    const updated = await prisma.portalCatalogBoardItem.updateMany({
+      where: { id: { in: slice } },
       data: { availabilityStatus: params.availabilityStatus },
     });
+    totalUpdated += updated.count;
+  }
 
+  await prisma.$transaction(async (tx) => {
     await appendAuditLogTx(tx, {
       userId: params.actor.userId,
       userDisplay: params.actor.userDisplay,
       userRole: params.actor.userRole,
       actionType: "PORTAL_CATALOG_BATCH_AVAILABILITY",
-      entityReference: cleanIds.join(","),
-      details: `[tenant:${params.tenantSlug || "default"}] تحديث حالة التوفر إلى (${params.availabilityStatus}) لعدد ${updated.count} صنفاً`,
+      entityReference: cleanIds.length <= 20 ? cleanIds.join(",") : `COUNT:${cleanIds.length}`,
+      details: `[tenant:${params.tenantSlug || "default"}] تحديث حالة التوفر إلى (${params.availabilityStatus}) لعدد ${totalUpdated} صنفاً`,
     });
-
-    return updated;
   });
 
-  return { count: res.count };
+  return { count: totalUpdated };
 }
 
 export async function bulkDeleteCatalogBoardItems(params: {

@@ -37,9 +37,24 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     if (!auth.ok) return auth.response;
 
     const scope = resolveRequestTenantScope(req);
-    await ensureCommercialTenantDefaults(undefined, { tenantSlug: scope.tenantSlug, reconcileCatalog: true });
+    const cursor = (req.nextUrl.searchParams.get("cursor") || "").trim() || null;
+    const rawPageSize = req.nextUrl.searchParams.get("pageSize");
+    const pageSize =
+      rawPageSize && Number.isFinite(Number(rawPageSize)) && Number(rawPageSize) > 0
+        ? Math.floor(Number(rawPageSize))
+        : null;
+    const skipSuggestions =
+      req.nextUrl.searchParams.get("skipSuggestions") === "true" || Boolean(cursor);
+    if (!cursor) {
+      await ensureCommercialTenantDefaults(undefined, { tenantSlug: scope.tenantSlug, reconcileCatalog: true });
+    }
     const includeArchived = req.nextUrl.searchParams.get("includeArchived") === "true";
-    const data = await listStaffCatalogBoard({ includeArchived });
+    const data = await listStaffCatalogBoard({
+      includeArchived,
+      cursor,
+      pageSize,
+      skipSuggestions,
+    });
 
     return NextResponse.json({
       success: true,

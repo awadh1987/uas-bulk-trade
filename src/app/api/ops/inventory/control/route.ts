@@ -235,16 +235,40 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       });
     }
 
-    const search = (req.nextUrl.searchParams.get("search") || "").trim().toLowerCase();
+    const search = (req.nextUrl.searchParams.get("search") || "").trim();
     const statusFilter = (req.nextUrl.searchParams.get("status") || "").trim().toUpperCase();
+    const cursor = (req.nextUrl.searchParams.get("cursor") || "").trim() || null;
+    const rawPageSize = req.nextUrl.searchParams.get("pageSize");
+    const pageSize =
+      rawPageSize && Number.isFinite(Number(rawPageSize)) && Number(rawPageSize) > 0
+        ? Math.min(2000, Math.max(50, Math.floor(Number(rawPageSize))))
+        : null;
+    const skipMeta = req.nextUrl.searchParams.get("skipMeta") === "true" || Boolean(cursor);
 
-    const [items, units, categories, warehouses, publishedCards, importBatches] = await Promise.all([
+    const searchWhere = search
+      ? {
+          OR: [
+            { sku: { contains: search, mode: "insensitive" as const } },
+            { barcode: { contains: search, mode: "insensitive" as const } },
+            { nameAr: { contains: search, mode: "insensitive" as const } },
+            { nameEn: { contains: search, mode: "insensitive" as const } },
+            { brand: { contains: search, mode: "insensitive" as const } },
+            { tagsJson: { contains: search, mode: "insensitive" as const } },
+          ],
+        }
+      : {};
+    const itemsWhere = {
+      tenantSlug,
+      ...(statusFilter ? { status: statusFilter } : {}),
+      ...searchWhere,
+    };
+
+    const [items, totalCount, archivedCount, units, categories, warehouses, publishedCards, importBatches] = await Promise.all([
       prisma.inventoryItem.findMany({
-        where: {
-          tenantSlug,
-          ...(statusFilter ? { status: statusFilter } : {}),
-        },
-        orderBy: { updatedAt: "desc" },
+        where: itemsWhere,
+        orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        ...(pageSize ? { take: pageSize + 1 } : {}),
         include: {
           category: true,
           baseUnit: true,
@@ -261,41 +285,42 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           },
           specialOffers: { orderBy: { createdAt: "desc" } },
         },
-        take: 2500,
       }),
-      prisma.unitOfMeasure.findMany({ orderBy: [{ isBaseDefault: "desc" }, { nameAr: "asc" }] }),
-      prisma.itemCategory.findMany({ orderBy: { nameAr: "asc" } }),
-      prisma.warehouse.findMany({ where: { isActive: true }, orderBy: { code: "asc" } }),
+      prisma.inventoryItem.count({ where: itemsWhere }),
+      prisma.inventoryItem.count({ where: { ...itemsWhere, status: "ARCHIVED" } }),
+      skipMeta
+        ? Promise.resolve([])
+        : prisma.unitOfMeasure.findMany({ orderBy: [{ isBaseDefault: "desc" }, { nameAr: "asc" }] }),
+      skipMeta
+        ? Promise.resolve([])
+        : prisma.itemCategory.findMany({ orderBy: { nameAr: "asc" } }),
+      skipMeta
+        ? Promise.resolve([])
+        : prisma.warehouse.findMany({ where: { isActive: true }, orderBy: { code: "asc" } }),
       prisma.portalCatalogBoardItem.findMany({
         where: { isPublished: true, inventoryItemId: { not: null } },
         select: { inventoryItemId: true },
       }),
-      prisma.catalogImportBatch.findMany({
-        where: {
-          tenantSlug,
-          mode: "COMMIT",
-          status: { in: ["COMMITTED", "PARTIAL_ERRORS", "PARTIAL_COMMITTED", "CLEANED_UP", "ROLLED_BACK"] },
-        },
-        orderBy: { createdAt: "desc" },
-        take: 25,
-      }),
+      skipMeta
+        ? Promise.resolve([])
+        : prisma.catalogImportBatch.findMany({
+            where: {
+              tenantSlug,
+              mode: "COMMIT",
+              status: { in: ["COMMITTED", "PARTIAL_ERRORS", "PARTIAL_COMMITTED", "CLEANED_UP", "ROLLED_BACK"] },
+            },
+            orderBy: { createdAt: "desc" },
+            take: 25,
+          }),
     ]);
+
+    const hasMore = Boolean(pageSize && items.length > pageSize);
+    const pageItems = hasMore && pageSize ? items.slice(0, pageSize) : items;
+    const nextCursor = hasMore && pageItems.length > 0 ? pageItems[pageItems.length - 1].id : null;
 
     const publishedItemIds = new Set(
       publishedCards.map((c) => c.inventoryItemId).filter((id): id is string => Boolean(id))
     );
-
-    const filtered = search
-      ? items.filter(
-        (i) =>
-          i.sku.toLowerCase().includes(search) ||
-          (i.barcode || "").toLowerCase().includes(search) ||
-          i.nameAr.toLowerCase().includes(search) ||
-          i.nameEn.toLowerCase().includes(search) ||
-          (i.brand || "").toLowerCase().includes(search) ||
-          (i.tagsJson || "").toLowerCase().includes(search)
-      )
-      : items;
 
     const serializedBatches = importBatches.map((b) => {
       const s = serializeImportBatch(b);
@@ -327,7 +352,12 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     return NextResponse.json({
       success: true,
       tenantSlug,
-      items: filtered.map((it) => ({
+      totalCount,
+      activeCount: Math.max(0, totalCount - archivedCount),
+      archivedCount,
+      nextCursor,
+      hasMore,
+      items: pageItems.map((it) => ({
         ...enrichControlItem(it),
         isPublishedOnPortal: publishedItemIds.has(it.id),
       })),
@@ -1383,68 +1413,79 @@ async function handlePost(req: NextRequest) {
         return jsonError("يرجى تحديد صنف واحد على الأقل", 400);
       }
 
-      const matchedItems = await prisma.inventoryItem.findMany({
-        where: { id: { in: itemIds }, tenantSlug },
-        include: {
-          baseUnit: true,
-          balances: { select: { availableBaseQty: true, onHandBaseQty: true, qtyOnHandBase: true } },
-        },
-      });
-      if (matchedItems.length === 0) {
+      const ID_CHUNK = 500;
+      const validIds: string[] = [];
+      for (let i = 0; i < itemIds.length; i += ID_CHUNK) {
+        const slice = itemIds.slice(i, i + ID_CHUNK);
+        const found = await prisma.inventoryItem.findMany({
+          where: { id: { in: slice }, tenantSlug },
+          select: { id: true },
+        });
+        for (const f of found) validIds.push(f.id);
+      }
+      if (validIds.length === 0) {
         return jsonError("لم يتم العثور على أصناف مطابقة ضمن نطاق المنشأة", 404);
       }
-      const validIds = matchedItems.map((i) => i.id);
 
       if (bulkOp === "SET_STATUS") {
         const nextStatus = String(body.status || "").trim().toUpperCase();
         if (!(CATALOG_ITEM_STATUSES as readonly string[]).includes(nextStatus)) {
           return jsonError("حالة الصنف غير مدعومة", 400);
         }
-        const res = await prisma.$transaction(async (tx) => {
-          const updated = await tx.inventoryItem.updateMany({
-            where: { id: { in: validIds }, tenantSlug },
+        let totalUpdated = 0;
+        const archivedAtVal = nextStatus === "ARCHIVED" ? new Date() : null;
+        for (let i = 0; i < validIds.length; i += ID_CHUNK) {
+          const slice = validIds.slice(i, i + ID_CHUNK);
+          const updated = await prisma.inventoryItem.updateMany({
+            where: { id: { in: slice }, tenantSlug },
             data: {
               status: nextStatus,
               isActive: nextStatus !== "PAUSED" && nextStatus !== "ARCHIVED",
-              archivedAt: nextStatus === "ARCHIVED" ? new Date() : null,
+              archivedAt: archivedAtVal,
             },
           });
+          totalUpdated += updated.count;
+        }
+        await prisma.$transaction(async (tx) => {
           await appendAuditLogTx(tx, {
             ...actor,
             actionType: "تحديث حالة أصناف جماعي",
             entityReference: `Items:${validIds.length}`,
-            details: `تعيين حالة ${updated.count} صنفاً إلى ${nextStatus}`,
+            details: `تعيين حالة ${totalUpdated} صنفاً إلى ${nextStatus}`,
           });
-          return updated;
         });
         return NextResponse.json({
           success: true,
-          updatedCount: res.count,
-          message: `✅ تم تحديث حالة ${res.count} صنفاً إلى (${nextStatus})`,
+          updatedCount: totalUpdated,
+          message: `✅ تم تحديث حالة ${totalUpdated} صنفاً إلى (${nextStatus})`,
         });
       }
 
       if (bulkOp === "TOGGLE_OFFER") {
         const offerActive = Boolean(body.offerActive ?? true);
-        const res = await prisma.$transaction(async (tx) => {
-          const updated = await tx.itemSpecialOffer.updateMany({
-            where: { itemId: { in: validIds }, tenantSlug },
+        let totalUpdated = 0;
+        for (let i = 0; i < validIds.length; i += ID_CHUNK) {
+          const slice = validIds.slice(i, i + ID_CHUNK);
+          const updated = await prisma.itemSpecialOffer.updateMany({
+            where: { itemId: { in: slice }, tenantSlug },
             data: { isActive: offerActive },
           });
+          totalUpdated += updated.count;
+        }
+        await prisma.$transaction(async (tx) => {
           await appendAuditLogTx(tx, {
             ...actor,
             actionType: "تحديث عروض الأصناف جماعياً",
             entityReference: `Items:${validIds.length}`,
-            details: `${offerActive ? "تفعيل" : "إيقاف"} العروض لعدد ${updated.count} عرض`,
+            details: `${offerActive ? "تفعيل" : "إيقاف"} العروض لعدد ${totalUpdated} عرض`,
           });
-          return updated;
         });
         return NextResponse.json({
           success: true,
-          updatedCount: res.count,
+          updatedCount: totalUpdated,
           message: offerActive
-            ? `✅ تم تفعيل العروض الخاصة (${res.count})`
-            : `✅ تم إيقاف العروض الخاصة (${res.count})`,
+            ? `✅ تم تفعيل العروض الخاصة (${totalUpdated})`
+            : `✅ تم إيقاف العروض الخاصة (${totalUpdated})`,
         });
       }
 
@@ -1455,97 +1496,116 @@ async function handlePost(req: NextRequest) {
         const now = new Date();
         const todayIso = now.toISOString().slice(0, 10);
 
-        const count = await prisma.$transaction(async (tx) => {
-          if (!publish) {
-            const unpub = await tx.portalCatalogBoardItem.updateMany({
-              where: { inventoryItemId: { in: validIds } },
+        let totalTouched = 0;
+        if (!publish) {
+          for (let i = 0; i < validIds.length; i += ID_CHUNK) {
+            const slice = validIds.slice(i, i + ID_CHUNK);
+            const unpub = await prisma.portalCatalogBoardItem.updateMany({
+              where: { inventoryItemId: { in: slice } },
               data: { isPublished: false, publishedAt: null },
             });
+            totalTouched += unpub.count;
+          }
+          await prisma.$transaction(async (tx) => {
             await appendAuditLogTx(tx, {
               ...actor,
               actionType: "PORTAL_CATALOG_BATCH_UNPUBLISH",
               entityReference: `Items:${validIds.length}`,
-              details: `[tenant:${tenantSlug}] إيقاف نشر ${unpub.count} صنف من بوابة العملاء`,
+              details: `[tenant:${tenantSlug}] إيقاف نشر ${totalTouched} صنف من بوابة العملاء`,
             });
-            return unpub.count;
-          }
-
-          let touched = 0;
-          const existingCards = await tx.portalCatalogBoardItem.findMany({
-            where: { inventoryItemId: { in: validIds } },
-            select: { id: true, inventoryItemId: true },
           });
-          const existingByInv = new Map(existingCards.map((c) => [c.inventoryItemId, c.id]));
-
-          for (const it of matchedItems) {
-            const availQty = (it.balances || []).reduce(
-              (s, b) => s + Math.max(0, toDecimalNumber(b.availableBaseQty ?? b.onHandBaseQty ?? b.qtyOnHandBase, 0)),
-              0
-            );
-            const existingCardId = existingByInv.get(it.id);
-            if (existingCardId) {
-              await tx.portalCatalogBoardItem.update({
-                where: { id: existingCardId },
-                data: {
-                  isPublished: true,
-                  publishedAt: now,
-                  publishedById: actor.userId ?? null,
-                  publishedByName: actor.userDisplay,
-                },
+        } else {
+          for (let i = 0; i < validIds.length; i += ID_CHUNK) {
+            const slice = validIds.slice(i, i + ID_CHUNK);
+            const chunkItems = await prisma.inventoryItem.findMany({
+              where: { id: { in: slice }, tenantSlug },
+              include: {
+                baseUnit: true,
+                balances: { select: { availableBaseQty: true, onHandBaseQty: true, qtyOnHandBase: true } },
+              },
+            });
+            const chunkTouched = await prisma.$transaction(async (tx) => {
+              const existingCards = await tx.portalCatalogBoardItem.findMany({
+                where: { inventoryItemId: { in: slice } },
+                select: { id: true, inventoryItemId: true },
               });
-            } else {
-              await tx.portalCatalogBoardItem.create({
-                data: {
-                  inventoryItemId: it.id,
-                  sku: it.sku,
-                  titleAr: it.nameAr,
-                  titleEn: it.nameEn,
-                  gradeLabel: it.grade || "درجة أولى",
-                  imageUrl: it.imageUrl ?? null,
-                  mediaGalleryJson: it.mediaGalleryJson ?? "[]",
-                  shortVideoUrl: it.shortVideoUrl ?? null,
-                  videoPosterUrl: it.videoPosterUrl ?? null,
-                  videoDurationSec: it.videoDurationSec ?? null,
-                  categoryLabel: "القطاع التجاري",
-                  sectorType: it.sectorType || "COMMERCIAL",
-                  categoryGroup: "GENERAL_COMMERCIAL",
-                  saleMode: it.allowBulk && it.allowPartial ? "BOTH" : it.allowPartial ? "PARTIAL" : "BULK",
-                  unitCode: (it.baseUnit?.code || "CARTON").toUpperCase(),
-                  unitLabel: it.baseUnit?.nameAr || "كرتون",
-                  unitPrice: Math.max(0, Number(it.wholesalePrice || it.retailPrice || 0)),
-                  partialUnitPrice: Math.max(0, Number(it.retailPrice || it.wholesalePrice || 0)),
-                  publishedQty: availQty,
-                  remainingQty: availQty,
-                  currency: "YER",
-                  availabilityStatus: availQty > 0 ? "AVAILABLE" : "LIMITED",
-                  freshnessLabel: "قائمة أسعار اليوم",
-                  effectiveDate: todayIso,
-                  isPublished: true,
-                  publishedAt: now,
-                  publishedById: actor.userId ?? null,
-                  publishedByName: actor.userDisplay,
-                  createdById: actor.userId ?? null,
-                  createdByName: actor.userDisplay,
-                },
-              });
-            }
-            touched += 1;
+              const existingByInv = new Map(existingCards.map((c) => [c.inventoryItemId, c.id]));
+              const existingCardIds = existingCards.map((c) => c.id);
+              if (existingCardIds.length > 0) {
+                await tx.portalCatalogBoardItem.updateMany({
+                  where: { id: { in: existingCardIds } },
+                  data: {
+                    isPublished: true,
+                    publishedAt: now,
+                    publishedById: actor.userId ?? null,
+                    publishedByName: actor.userDisplay,
+                  },
+                });
+              }
+              const toCreate = chunkItems
+                .filter((it) => !existingByInv.has(it.id))
+                .map((it) => {
+                  const availQty = (it.balances || []).reduce(
+                    (s, b) =>
+                      s + Math.max(0, toDecimalNumber(b.availableBaseQty ?? b.onHandBaseQty ?? b.qtyOnHandBase, 0)),
+                    0
+                  );
+                  return {
+                    inventoryItemId: it.id,
+                    sku: it.sku,
+                    titleAr: it.nameAr,
+                    titleEn: it.nameEn,
+                    gradeLabel: it.grade || "درجة أولى",
+                    imageUrl: it.imageUrl ?? null,
+                    mediaGalleryJson: it.mediaGalleryJson ?? "[]",
+                    shortVideoUrl: it.shortVideoUrl ?? null,
+                    videoPosterUrl: it.videoPosterUrl ?? null,
+                    videoDurationSec: it.videoDurationSec ?? null,
+                    categoryLabel: "القطاع التجاري",
+                    sectorType: it.sectorType || "COMMERCIAL",
+                    categoryGroup: "GENERAL_COMMERCIAL",
+                    saleMode: it.allowBulk && it.allowPartial ? "BOTH" : it.allowPartial ? "PARTIAL" : "BULK",
+                    unitCode: (it.baseUnit?.code || "CARTON").toUpperCase(),
+                    unitLabel: it.baseUnit?.nameAr || "كرتون",
+                    unitPrice: Math.max(0, Number(it.wholesalePrice || it.retailPrice || 0)),
+                    partialUnitPrice: Math.max(0, Number(it.retailPrice || it.wholesalePrice || 0)),
+                    publishedQty: availQty,
+                    remainingQty: availQty,
+                    currency: "YER",
+                    availabilityStatus: availQty > 0 ? "AVAILABLE" : "LIMITED",
+                    freshnessLabel: "قائمة أسعار اليوم",
+                    effectiveDate: todayIso,
+                    isPublished: true,
+                    publishedAt: now,
+                    publishedById: actor.userId ?? null,
+                    publishedByName: actor.userDisplay,
+                    createdById: actor.userId ?? null,
+                    createdByName: actor.userDisplay,
+                  };
+                });
+              if (toCreate.length > 0) {
+                await tx.portalCatalogBoardItem.createMany({ data: toCreate });
+              }
+              return chunkItems.length;
+            }, { maxWait: 10000, timeout: 60000 });
+            totalTouched += chunkTouched;
           }
-          await appendAuditLogTx(tx, {
-            ...actor,
-            actionType: "PORTAL_CATALOG_BATCH_PUBLISH",
-            entityReference: `Items:${validIds.length}`,
-            details: `[tenant:${tenantSlug}] نشر ${touched} صنف في بوابة العملاء من لوحة التحكم`,
+          await prisma.$transaction(async (tx) => {
+            await appendAuditLogTx(tx, {
+              ...actor,
+              actionType: "PORTAL_CATALOG_BATCH_PUBLISH",
+              entityReference: `Items:${validIds.length}`,
+              details: `[tenant:${tenantSlug}] نشر ${totalTouched} صنف في بوابة العملاء من لوحة التحكم`,
+            });
           });
-          return touched;
-        });
+        }
 
         return NextResponse.json({
           success: true,
-          updatedCount: count,
+          updatedCount: totalTouched,
           message: publish
-            ? `✅ تم نشر ${count} صنفاً للعملاء في بوابة العملاء`
-            : `✅ تم إيقاف نشر ${count} صنفاً من بوابة العملاء`,
+            ? `✅ تم نشر ${totalTouched} صنفاً للعملاء في بوابة العملاء`
+            : `✅ تم إيقاف نشر ${totalTouched} صنفاً من بوابة العملاء`,
         });
       }
 
