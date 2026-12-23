@@ -806,6 +806,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
                         : undefined,
                     frameWidth: vm.frameWidth !== undefined ? Number(vm.frameWidth) : undefined,
                     frameHeight: vm.frameHeight !== undefined ? Number(vm.frameHeight) : undefined,
+                    clientFrameSeq:
+                      vm.clientFrameSeq !== undefined ? Number(vm.clientFrameSeq) : undefined,
                     piiMasked: typeof vm.piiMasked === "boolean" ? vm.piiMasked : undefined,
                     webrtcSessionId:
                       vm.webrtcSessionId !== undefined && vm.webrtcSessionId !== null

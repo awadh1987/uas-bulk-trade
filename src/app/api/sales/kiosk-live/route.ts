@@ -10,6 +10,7 @@ import {
   applyKioskTakeoverPatch,
   cloneLiveKioskToDirectSalesDraft,
   closeKioskShadow,
+  getNextTenantStreamSeq,
   heartbeatKioskTakeoverLease,
   listTenantLiveKioskTiles,
   openOrHeartbeatKioskShadow,
@@ -34,50 +35,109 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const sp = req.nextUrl.searchParams;
 
     // Optional Server-Sent Events (SSE) live stream scoped strictly to this tenantSlug
+    // Serialized single-flight snapshot loop + explicit retry + Last-Event-ID resync + X-Accel-Buffering: no
     if (sp.get("stream") === "1") {
       const encoder = new TextEncoder();
+      const rawLastEventId =
+        req.headers.get("last-event-id") || sp.get("lastEventId") || "";
+      const isReconnectResync = Boolean(rawLastEventId.trim());
       let unsubscribe: (() => void) | null = null;
       let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
       let closed = false;
+      let pushing = false;
+      let queuedEventType: string | null = null;
 
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
-          const pushSnapshot = async (eventType: string) => {
+          const enqueueEvent = async (eventType: string) => {
             if (closed) return;
             try {
               const tiles = await listTenantLiveKioskTiles({ tenantSlug, viewerUserId });
+              if (closed) return;
+              const streamSeq = getNextTenantStreamSeq(tenantSlug);
               const payload = JSON.stringify({
                 type: eventType,
+                streamSeq,
+                resynced: eventType === "resync",
                 tenantSlug,
                 tiles,
                 canTakeOver,
                 at: new Date().toISOString(),
               });
-              controller.enqueue(encoder.encode(`event: kiosk_live\ndata: ${payload}\n\n`));
+              controller.enqueue(
+                encoder.encode(`id: ${streamSeq}\nevent: kiosk_live\ndata: ${payload}\n\n`)
+              );
             } catch {
               // Stream may have been closed concurrently
             }
           };
 
-          await pushSnapshot("initial");
+          const schedulePush = (eventType: string) => {
+            if (closed) return;
+            if (pushing) {
+              // Coalesce bursts into latest pending snapshot so frames never race out-of-order
+              queuedEventType = eventType;
+              return;
+            }
+            pushing = true;
+            void (async () => {
+              let nextType: string | null = eventType;
+              while (nextType && !closed) {
+                const cur = nextType;
+                nextType = null;
+                await enqueueEvent(cur);
+                if (queuedEventType && !closed) {
+                  nextType = queuedEventType;
+                  queuedEventType = null;
+                }
+              }
+              pushing = false;
+            })();
+          };
+
+          const cleanupStream = () => {
+            closed = true;
+            if (keepAliveTimer) {
+              clearInterval(keepAliveTimer);
+              keepAliveTimer = null;
+            }
+            unsubscribe?.();
+            unsubscribe = null;
+          };
+
+          // Tell browser EventSource reconnect retry interval (2.5s) and immediately send initial/resync snapshot
+          try {
+            controller.enqueue(encoder.encode(`retry: 2500\n\n`));
+          } catch {
+            cleanupStream();
+            return;
+          }
+
+          await enqueueEvent(isReconnectResync ? "resync" : "initial");
+          if (closed || req.signal.aborted) {
+            cleanupStream();
+            return;
+          }
 
           unsubscribe = subscribeTenantKioskLive(tenantSlug, (evt) => {
-            void pushSnapshot(evt.type);
+            schedulePush(evt.type);
           });
 
           keepAliveTimer = setInterval(() => {
-            if (closed) return;
+            if (closed || req.signal.aborted) {
+              cleanupStream();
+              return;
+            }
             try {
               controller.enqueue(encoder.encode(`: keep-alive ${Date.now()}\n\n`));
             } catch {
-              // ignore
+              cleanupStream();
             }
           }, 15_000);
+          keepAliveTimer.unref?.();
 
           req.signal.addEventListener("abort", () => {
-            closed = true;
-            if (keepAliveTimer) clearInterval(keepAliveTimer);
-            unsubscribe?.();
+            cleanupStream();
             try {
               controller.close();
             } catch {
@@ -87,8 +147,12 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         },
         cancel() {
           closed = true;
-          if (keepAliveTimer) clearInterval(keepAliveTimer);
+          if (keepAliveTimer) {
+            clearInterval(keepAliveTimer);
+            keepAliveTimer = null;
+          }
           unsubscribe?.();
+          unsubscribe = null;
         },
       });
 
@@ -152,7 +216,19 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
   try {
     await ensurePortalSchemaReady();
-    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    // Parse both application/json and text/plain JSON payloads (supports navigator.sendBeacon on tab close)
+    const rawText = await req.text().catch(() => "");
+    let body: Record<string, unknown> = {};
+    if (rawText.trim()) {
+      try {
+        const parsed = JSON.parse(rawText);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          body = parsed as Record<string, unknown>;
+        }
+      } catch {
+        body = {};
+      }
+    }
     const action = String(body.action || "").trim().toUpperCase();
 
     const isReadOnlyShadowAction =
@@ -218,6 +294,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         deviceId,
         sessionLeaseId,
         pointer: {
+          pointerSeq:
+            ptrRaw.pointerSeq !== undefined ? Number(ptrRaw.pointerSeq) : undefined,
           xRatio: Number(ptrRaw.xRatio ?? 0.5),
           yRatio: Number(ptrRaw.yRatio ?? 0.5),
           scrollYRatio:

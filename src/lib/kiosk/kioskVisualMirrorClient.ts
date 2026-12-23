@@ -1,5 +1,3 @@
-"use client";
-
 import type { KioskWebRtcIceCandidate } from "@/lib/kiosk/kioskLiveSessionEngine";
 
 export interface KioskCanvasSnapshotInput {
@@ -361,19 +359,21 @@ export function renderMaskedKioskSnapshotFrame(
 export interface KioskWebRtcSenderHandlers {
   readonly onOfferReady: (sessionId: string, offerSdp: string) => void;
   readonly onIceCandidate: (sessionId: string, candidate: KioskWebRtcIceCandidate) => void;
-  readonly onEnded: () => void;
+  readonly onEnded: (reason?: string) => void;
 }
 
 export interface ActiveKioskWebRtcSender {
   readonly sessionId: string;
   readonly pc: RTCPeerConnection;
   readonly stream: MediaStream;
+  readonly isDisposed: () => boolean;
   readonly stop: () => void;
 }
 
 /**
  * Starts an opt-in low-bandwidth WebRTC screen/tab capture stream from the kiosk.
  * Returns null gracefully if the browser/device does not support getDisplayMedia or permission is denied.
+ * Guarantees idempotent disposal on track-ended, ICE/connection failure, or explicit stop() with zero leaked senders.
  */
 export async function startKioskWebRtcScreenSender(
   params: KioskWebRtcSenderHandlers
@@ -405,20 +405,52 @@ export async function startKioskWebRtcScreenSender(
     iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
   });
 
-  const videoTrack = stream.getVideoTracks()[0];
-  if (videoTrack) {
-    videoTrack.onended = () => {
-      try {
-        pc.close();
-      } catch {
-        // ignore
+  let disposed = false;
+  const dispose = (notifyEnded: boolean, reason?: string) => {
+    if (disposed) return;
+    disposed = true;
+    try {
+      pc.onicecandidate = null;
+      pc.onconnectionstatechange = null;
+      pc.oniceconnectionstatechange = null;
+      for (const sender of pc.getSenders()) {
+        try {
+          sender.track?.stop();
+          pc.removeTrack(sender);
+        } catch {
+          // ignore
+        }
       }
-      params.onEnded();
-    };
-    pc.addTrack(videoTrack, stream);
+      pc.close();
+    } catch {
+      // ignore
+    }
+    try {
+      for (const track of stream.getTracks()) {
+        track.onended = null;
+        track.stop();
+      }
+    } catch {
+      // ignore
+    }
+    if (notifyEnded) {
+      params.onEnded(reason);
+    }
+  };
+
+  const videoTrack = stream.getVideoTracks()[0];
+  if (!videoTrack) {
+    dispose(false);
+    return null;
   }
 
+  videoTrack.onended = () => {
+    dispose(true, "track_ended");
+  };
+  pc.addTrack(videoTrack, stream);
+
   pc.onicecandidate = (evt) => {
+    if (disposed) return;
     if (evt.candidate?.candidate) {
       params.onIceCandidate(sessionId, {
         candidate: evt.candidate.candidate,
@@ -428,15 +460,29 @@ export async function startKioskWebRtcScreenSender(
     }
   };
 
+  pc.oniceconnectionstatechange = () => {
+    if (disposed) return;
+    if (pc.iceConnectionState === "failed" || pc.iceConnectionState === "closed") {
+      dispose(true, `ice_${pc.iceConnectionState}`);
+    }
+  };
+
+  pc.onconnectionstatechange = () => {
+    if (disposed) return;
+    if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+      dispose(true, `pc_${pc.connectionState}`);
+    }
+  };
+
   try {
     const offer = await pc.createOffer();
+    if (disposed) return null;
     await pc.setLocalDescription(offer);
-    if (offer.sdp) {
+    if (!disposed && offer.sdp) {
       params.onOfferReady(sessionId, offer.sdp);
     }
   } catch {
-    stream.getTracks().forEach((t) => t.stop());
-    pc.close();
+    dispose(false);
     return null;
   }
 
@@ -444,17 +490,7 @@ export async function startKioskWebRtcScreenSender(
     sessionId,
     pc,
     stream,
-    stop: () => {
-      try {
-        stream.getTracks().forEach((t) => t.stop());
-      } catch {
-        // ignore
-      }
-      try {
-        pc.close();
-      } catch {
-        // ignore
-      }
-    },
+    isDisposed: () => disposed,
+    stop: () => dispose(false, "manual_stop"),
   };
 }

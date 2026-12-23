@@ -87,6 +87,34 @@ function nextTakeoverLineKey(): string {
   return `tk-${takeoverLineKeySeq}-${Date.now().toString(36)}`;
 }
 
+type StreamHealthMode = "live" | "reconnecting" | "snapshot-only" | "degraded";
+
+const STREAM_HEALTH_META: Record<StreamHealthMode, { labelAr: string; badgeCls: string }> = {
+  live: {
+    labelAr: "بث مباشر · Live",
+    badgeCls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200",
+  },
+  reconnecting: {
+    labelAr: "إعادة الاتصال · Reconnecting",
+    badgeCls: "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200",
+  },
+  "snapshot-only": {
+    labelAr: "لقطات دورية · Snapshot-Only",
+    badgeCls: "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200",
+  },
+  degraded: {
+    labelAr: "وضع احتياطي · Degraded",
+    badgeCls: "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-200",
+  },
+};
+
+interface TileMonotonicWatermark {
+  serverSessionToken: string;
+  revision: number;
+  leaseEpoch: number;
+  frameSeq: number;
+}
+
 export function LiveKioskShadowWall({
   readOnly = false,
   softHoldOnClone = true,
@@ -96,7 +124,7 @@ export function LiveKioskShadowWall({
 }: LiveKioskShadowWallProps) {
   const [tiles, setTiles] = useState<PublicKioskLiveTileView[]>([]);
   const [canTakeOver, setCanTakeOver] = useState(false);
-  const [sseConnected, setSseConnected] = useState(false);
+  const [streamHealth, setStreamHealth] = useState<StreamHealthMode>("snapshot-only");
   const [loading, setLoading] = useState(false);
 
   // Selected tile for camera-like Live Shadow Panel
@@ -133,10 +161,16 @@ export function LiveKioskShadowWall({
     deviceId: null,
     leaseId: null,
   });
+  const tileWatermarksRef = useRef<Map<string, TileMonotonicWatermark>>(new Map());
+  const lastStreamSeqRef = useRef<number>(0);
+  const pollFailCountRef = useRef<number>(0);
   const lastSyncedTileRevRef = useRef<number>(-1);
+  const lastSyncedTokenRef = useRef<string>("");
   const pendingPatchCountRef = useRef<number>(0);
   const localCartEditedRef = useRef<boolean>(false);
   const lastPointerSentMsRef = useRef<number>(0);
+  const lastStaffScrollDragMsRef = useRef<number>(0);
+  const staffPointerSeqRef = useRef<number>(0);
   const staffClickSeqRef = useRef<number>(0);
   const visualEnabledRef = useRef<boolean>(true);
   const webrtcVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -156,8 +190,13 @@ export function LiveKioskShadowWall({
 
   const teardownWebRtcReceiver = useCallback(() => {
     if (webrtcReceiverRef.current) {
+      const { pc } = webrtcReceiverRef.current;
       try {
-        webrtcReceiverRef.current.pc.close();
+        pc.ontrack = null;
+        pc.onicecandidate = null;
+        pc.onconnectionstatechange = null;
+        pc.oniceconnectionstatechange = null;
+        pc.close();
       } catch {
         // ignore
       }
@@ -169,17 +208,21 @@ export function LiveKioskShadowWall({
     setWebrtcConnected(false);
   }, []);
 
-  // Sync live mirror into local editor state cleanly without overwriting in-flight staff edits
+  // Sync live mirror into local editor state monotonically without overwriting in-flight staff edits
   const hydrateEditorFromTile = useCallback((tile: PublicKioskLiveTileView, force = false) => {
     if (!force && pendingPatchCountRef.current > 0) return;
-    if (!force && tile.revision <= lastSyncedTileRevRef.current) return;
+    const tokenChanged =
+      Boolean(tile.serverSessionToken) && tile.serverSessionToken !== lastSyncedTokenRef.current;
+    if (!force && !tokenChanged && tile.revision <= lastSyncedTileRevRef.current) return;
     lastSyncedTileRevRef.current = tile.revision;
+    if (tile.serverSessionToken) lastSyncedTokenRef.current = tile.serverSessionToken;
     setEditLines(tile.cartLines);
     setEditCustomerName(tile.customerName);
     setEditCustomerPhone(tile.customerPhone);
     setEditNotes(tile.notes);
     setEditStagingHint(tile.stagingHint);
-    if (tile.kioskPointer) {
+    // Avoid scroll feedback loop while staff recently dragged the mirror scroll slider
+    if (tile.kioskPointer && Date.now() - lastStaffScrollDragMsRef.current > 1500) {
       setMirrorScrollRatio(tile.kioskPointer.scrollYRatio);
     }
   }, []);
@@ -220,8 +263,17 @@ export function LiveKioskShadowWall({
             setWebrtcConnected(true);
           }
         };
+        pc.oniceconnectionstatechange = () => {
+          if (pc.iceConnectionState === "failed" || pc.iceConnectionState === "closed") {
+            teardownWebRtcReceiver();
+          } else if (pc.iceConnectionState === "disconnected") {
+            setWebrtcConnected(false);
+          }
+        };
         pc.onconnectionstatechange = () => {
-          if (pc.connectionState === "failed" || pc.connectionState === "closed" || pc.connectionState === "disconnected") {
+          if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+            teardownWebRtcReceiver();
+          } else if (pc.connectionState === "disconnected") {
             setWebrtcConnected(false);
           }
         };
@@ -287,16 +339,50 @@ export function LiveKioskShadowWall({
     [teardownWebRtcReceiver]
   );
 
+  // Merge incoming tiles monotonically per device so delayed poll/SSE responses NEVER overwrite newer state
   const applyIncomingTiles = useCallback(
     (incomingTiles: PublicKioskLiveTileView[]) => {
-      setTiles(incomingTiles);
+      let mergedSelected: PublicKioskLiveTileView | null = null;
       const curDevId = activeLeaseRef.current.deviceId;
-      if (!curDevId) return;
-      const matched = incomingTiles.find((t) => t.deviceId === curDevId);
-      if (!matched) return;
-      // Continuously mirror exact live cart items, counts, totals, and step (zero 0-item/0-total drift!)
-      hydrateEditorFromTile(matched, false);
-      void syncWebRtcFromTile(matched);
+
+      setTiles((prevTiles) => {
+        const prevById = new Map(prevTiles.map((t) => [t.deviceId, t]));
+        const nextList = incomingTiles.map((inc) => {
+          const prev = prevById.get(inc.deviceId);
+          const wm = tileWatermarksRef.current.get(inc.deviceId);
+          const sameToken = Boolean(wm && wm.serverSessionToken === inc.serverSessionToken);
+          const isStaleOrder = Boolean(
+            prev &&
+              sameToken &&
+              (inc.leaseEpoch < wm!.leaseEpoch ||
+                (inc.leaseEpoch === wm!.leaseEpoch &&
+                  inc.revision < wm!.revision) ||
+                (inc.leaseEpoch === wm!.leaseEpoch &&
+                  inc.revision === wm!.revision &&
+                  inc.visualFeed.frameSeq < wm!.frameSeq))
+          );
+          if (isStaleOrder && prev) {
+            if (inc.deviceId === curDevId) mergedSelected = prev;
+            return prev;
+          }
+          tileWatermarksRef.current.set(inc.deviceId, {
+            serverSessionToken: inc.serverSessionToken || "",
+            revision: inc.revision,
+            leaseEpoch: inc.leaseEpoch || 0,
+            frameSeq: inc.visualFeed.frameSeq || 0,
+          });
+          if (inc.deviceId === curDevId) mergedSelected = inc;
+          return inc;
+        });
+        return nextList;
+      });
+
+      const target = mergedSelected || incomingTiles.find((t) => t.deviceId === curDevId) || null;
+      if (target) {
+        // Continuously mirror exact live cart items, counts, totals, and step (zero 0-item/0-total drift!)
+        hydrateEditorFromTile(target, false);
+        void syncWebRtcFromTile(target);
+      }
     },
     [hydrateEditorFromTile, syncWebRtcFromTile]
   );
@@ -305,67 +391,144 @@ export function LiveKioskShadowWall({
     setLoading(true);
     try {
       const res = await fetch("/api/sales/kiosk-live", { cache: "no-store" }).catch(() => null);
-      if (!res?.ok) return;
+      if (!res?.ok) {
+        pollFailCountRef.current += 1;
+        if (pollFailCountRef.current >= 2) {
+          setStreamHealth("degraded");
+        }
+        return;
+      }
+      pollFailCountRef.current = 0;
       const d = (await res.json().catch(() => null)) as {
         tiles?: PublicKioskLiveTileView[];
         canTakeOver?: boolean;
       } | null;
       if (Array.isArray(d?.tiles)) applyIncomingTiles(d.tiles);
       if (typeof d?.canTakeOver === "boolean") setCanTakeOver(d.canTakeOver);
+      setStreamHealth((prev) => (prev === "degraded" ? "snapshot-only" : prev));
     } finally {
       setLoading(false);
     }
   }, [applyIncomingTiles]);
 
-  // Connect to tenant-scoped SSE live stream with automatic polling fallback
+  // Connect to tenant-scoped SSE live stream with explicit exponential backoff reconnect + Last-Event-ID resync
   useEffect(() => {
     let active = true;
+    let es: EventSource | null = null;
+    let reconnectTimer: number | null = null;
+    let backoffMs = 1500;
+
     Promise.resolve().then(() => {
       if (active) void fetchTilesSnapshot();
     });
 
-    let es: EventSource | null = null;
-    if (typeof window !== "undefined" && typeof window.EventSource !== "undefined") {
+    const connectSse = () => {
+      if (!active || typeof window === "undefined") return;
+      if (typeof window.EventSource === "undefined") {
+        setStreamHealth("snapshot-only");
+        return;
+      }
       try {
-        es = new EventSource("/api/sales/kiosk-live?stream=1");
+        es?.close();
+        const qs =
+          lastStreamSeqRef.current > 0
+            ? `?stream=1&lastEventId=${lastStreamSeqRef.current}`
+            : "?stream=1";
+        es = new EventSource(`/api/sales/kiosk-live${qs}`);
         es.onopen = () => {
-          if (active) setSseConnected(true);
+          if (!active) return;
+          backoffMs = 1500;
+          pollFailCountRef.current = 0;
+          setStreamHealth("live");
         };
         es.addEventListener("kiosk_live", (evt) => {
           if (!active) return;
           try {
-            const parsed = JSON.parse((evt as MessageEvent).data) as {
+            const msgEvt = evt as MessageEvent;
+            const parsed = JSON.parse(msgEvt.data) as {
+              streamSeq?: number;
               tiles?: PublicKioskLiveTileView[];
               canTakeOver?: boolean;
             };
+            if (typeof parsed.streamSeq === "number" && parsed.streamSeq > lastStreamSeqRef.current) {
+              lastStreamSeqRef.current = parsed.streamSeq;
+            }
             if (Array.isArray(parsed.tiles)) applyIncomingTiles(parsed.tiles);
             if (typeof parsed.canTakeOver === "boolean") setCanTakeOver(parsed.canTakeOver);
+            setStreamHealth("live");
           } catch {
             // ignore malformed event
           }
         });
         es.onerror = () => {
-          if (active) setSseConnected(false);
+          if (!active) return;
+          es?.close();
+          es = null;
+          setStreamHealth(pollFailCountRef.current >= 2 ? "degraded" : "reconnecting");
+          if (reconnectTimer === null) {
+            const waitMs = backoffMs;
+            backoffMs = Math.min(10_000, Math.round(backoffMs * 1.8));
+            reconnectTimer = window.setTimeout(() => {
+              reconnectTimer = null;
+              if (!active) return;
+              void fetchTilesSnapshot();
+              connectSse();
+            }, waitMs);
+          }
         };
       } catch {
-        // Fallback polling continues cleanly when EventSource is unavailable
+        setStreamHealth("snapshot-only");
       }
-    }
+    };
 
-    // Light safety polling fallback when SSE disconnects or for fresh secondsSinceLastTouch
+    connectSse();
+
+    // Light safety polling fallback when SSE reconnects or for fresh secondsSinceLastTouch
     const pollId = window.setInterval(() => {
       if (active) void fetchTilesSnapshot();
     }, 5000);
 
     return () => {
       active = false;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       es?.close();
       window.clearInterval(pollId);
     };
   }, [fetchTilesSnapshot, applyIncomingTiles]);
 
+  // Auto-release active takeover lease & shadow presence cleanly on tab close / disconnect
   useEffect(() => {
+    const releaseOnUnload = () => {
+      const { deviceId, leaseId } = activeLeaseRef.current;
+      if (!deviceId) return;
+      const sendBeaconJson = (payload: Record<string, unknown>) => {
+        const body = JSON.stringify(payload);
+        if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+          navigator.sendBeacon("/api/sales/kiosk-live", body);
+        } else {
+          void fetch("/api/sales/kiosk-live", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body,
+            keepalive: true,
+          }).catch(() => null);
+        }
+      };
+      if (leaseId) {
+        sendBeaconJson({
+          action: "TAKEOVER_RELEASE",
+          deviceId,
+          sessionLeaseId: leaseId,
+          reason: "انقطاع اتصال أو إغلاق تبويب الموظف",
+        });
+      }
+      sendBeaconJson({ action: "SHADOW_CLOSE", deviceId });
+    };
+    window.addEventListener("pagehide", releaseOnUnload);
+    window.addEventListener("beforeunload", releaseOnUnload);
     return () => {
+      window.removeEventListener("pagehide", releaseOnUnload);
+      window.removeEventListener("beforeunload", releaseOnUnload);
       teardownWebRtcReceiver();
     };
   }, [teardownWebRtcReceiver]);
@@ -474,7 +637,7 @@ export function LiveKioskShadowWall({
     }
   }, [selectedDeviceId, visualMirrorEnabled, teardownWebRtcReceiver]);
 
-  // Keep shadow viewer presence & active takeover lease alive with 15s heartbeats
+  // Keep shadow viewer presence & active takeover lease alive with jitter-tolerant 12s heartbeats (against 60s TTL)
   useEffect(() => {
     if (!selectedDeviceId) return;
     const id = window.setInterval(() => {
@@ -499,13 +662,21 @@ export function LiveKioskShadowWall({
             sessionLeaseId: curLease,
           }),
         })
-          .then((r) => (r.ok ? r.json() : null))
+          .then(async (r) => {
+            if (r.status === 409) {
+              setActiveLeaseId(null);
+              setLeaseExpiresAt(null);
+              setLeaseConflictMsg("انتهت مهلة جلسة التحكم أو استحوذ عليها موظف آخر (409 LEASE_HELD).");
+              return null;
+            }
+            return r.ok ? r.json() : null;
+          })
           .then((d: { expiresAt?: string } | null) => {
             if (d?.expiresAt) setLeaseExpiresAt(d.expiresAt);
           })
           .catch(() => null);
       }
-    }, 15_000);
+    }, 12_000);
     return () => window.clearInterval(id);
   }, [selectedDeviceId]);
 
@@ -632,6 +803,7 @@ export function LiveKioskShadowWall({
         }, 850);
       }
 
+      staffPointerSeqRef.current += 1;
       const res = await fetch("/api/sales/kiosk-live", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -640,6 +812,7 @@ export function LiveKioskShadowWall({
           deviceId: devId,
           sessionLeaseId: leaseId,
           pointer: {
+            pointerSeq: staffPointerSeqRef.current,
             xRatio: opts.xRatio,
             yRatio: opts.yRatio,
             scrollYRatio: opts.scrollYRatio ?? mirrorScrollRatio,
@@ -869,10 +1042,22 @@ export function LiveKioskShadowWall({
         <div className="flex flex-wrap items-center gap-2 font-black text-xs sm:text-sm">
           <Radio
             className={`w-4 h-4 ${
-              sseConnected ? "text-emerald-600 animate-pulse" : "text-slate-400"
+              streamHealth === "live"
+                ? "text-emerald-600 animate-pulse"
+                : streamHealth === "reconnecting"
+                  ? "text-amber-500 animate-spin"
+                  : streamHealth === "degraded"
+                    ? "text-rose-500"
+                    : "text-sky-500"
             }`}
           />
           <span>شاشات الكشك المباشرة ({tiles.length})</span>
+          <span
+            data-testid="kiosk-stream-health-badge"
+            className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${STREAM_HEALTH_META[streamHealth].badgeCls}`}
+          >
+            {STREAM_HEALTH_META[streamHealth].labelAr}
+          </span>
           <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200 text-[10px] font-bold">
             نشط: {counts.online}
           </span>
@@ -1263,6 +1448,7 @@ export function LiveKioskShadowWall({
                     value={Math.round(mirrorScrollRatio * 100)}
                     onChange={(e) => {
                       const nextRatio = Math.max(0, Math.min(1, Number(e.target.value) / 100));
+                      lastStaffScrollDragMsRef.current = Date.now();
                       setMirrorScrollRatio(nextRatio);
                       void sendStaffPointer({
                         xRatio: localStaffCursor.xRatio,

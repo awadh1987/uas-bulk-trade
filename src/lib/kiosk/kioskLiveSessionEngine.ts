@@ -24,14 +24,14 @@ export type KioskLiveStatus = "online" | "idle" | "stalled" | "in_takeover";
 export type KioskLiveStep = "catalog" | "cart" | "checkout" | "receipt";
 export type KioskVisualFeedMode = "OFF" | "CANVAS_SNAPSHOT" | "WEBRTC";
 
-export const DEFAULT_TAKEOVER_LEASE_TTL_SEC = 45;
+export const DEFAULT_TAKEOVER_LEASE_TTL_SEC = 60;
 export const MIN_TAKEOVER_LEASE_TTL_SEC = 2;
 export const MAX_TAKEOVER_LEASE_TTL_SEC = 180;
 export const MAX_VISUAL_FRAME_DATA_URL_LEN = 140_000;
 export const MAX_WEBRTC_SDP_LEN = 32_000;
-const SHADOW_VIEWER_TTL_MS = 25_000;
-const VISUAL_FRAME_TTL_MS = 18_000;
-const POINTER_TTL_MS = 12_000;
+const SHADOW_VIEWER_TTL_MS = 35_000;
+const VISUAL_FRAME_TTL_MS = 20_000;
+const POINTER_TTL_MS = 14_000;
 const WEBRTC_SIGNAL_TTL_MS = 45_000;
 const STALLED_THRESHOLD_SEC = 45;
 const ONLINE_HEARTBEAT_WINDOW_SEC = 45;
@@ -44,6 +44,7 @@ export interface KioskClickRipple {
 }
 
 export interface KioskPointerState {
+  pointerSeq: number;
   xRatio: number;
   yRatio: number;
   scrollYRatio: number;
@@ -57,6 +58,7 @@ export interface KioskPointerState {
 }
 
 export interface PublicKioskPointerView {
+  pointerSeq: number;
   xRatio: number;
   yRatio: number;
   scrollYRatio: number;
@@ -82,6 +84,7 @@ interface StoredVisualFeedState {
   frameWidth: number;
   frameHeight: number;
   frameSeq: number;
+  lastClientFrameSeq: number;
   capturedAt: string | null;
   capturedAtMs: number;
   piiMasked: boolean;
@@ -189,6 +192,7 @@ interface StoredLiveKioskSession {
   lastHeartbeatAt: string;
   lastHeartbeatMs: number;
   revision: number;
+  leaseEpoch: number;
   remotePatchRevision: number;
   lastAcceptedClientSeq: number;
   remoteSubmittedTicket: {
@@ -205,6 +209,7 @@ interface StoredLiveKioskSession {
 }
 
 export interface PublicKioskLiveTileView {
+  serverSessionToken: string;
   tenantSlug: string;
   deviceId: string;
   deviceLabel: string;
@@ -232,6 +237,8 @@ export interface PublicKioskLiveTileView {
   lastHeartbeatAt: string;
   secondsSinceLastTouch: number;
   revision: number;
+  leaseEpoch: number;
+  clientStateSeq: number;
   shadowViewersCount: number;
   kioskPointer: PublicKioskPointerView | null;
   staffPointer: PublicKioskPointerView | null;
@@ -249,6 +256,8 @@ export interface PublicKioskLiveTileView {
 
 export interface KioskDeviceMirrorResponse {
   serverSessionToken: string;
+  leaseEpoch: number;
+  clientStateSeq: number;
   shadowViewing: boolean;
   shadowViewersCount: number;
   takeoverActive: boolean;
@@ -312,6 +321,7 @@ type LiveSubscriber = (event: {
 interface GlobalKioskLiveStore {
   sessions: Map<string, StoredLiveKioskSession>;
   subscribersByTenant: Map<string, Set<LiveSubscriber>>;
+  streamSeqByTenant: Map<string, number>;
 }
 
 const globalForKioskLive = globalThis as unknown as {
@@ -323,9 +333,21 @@ function getStore(): GlobalKioskLiveStore {
     globalForKioskLive.__uasKioskLiveStore = {
       sessions: new Map(),
       subscribersByTenant: new Map(),
+      streamSeqByTenant: new Map(),
     };
   }
+  if (!globalForKioskLive.__uasKioskLiveStore.streamSeqByTenant) {
+    globalForKioskLive.__uasKioskLiveStore.streamSeqByTenant = new Map();
+  }
   return globalForKioskLive.__uasKioskLiveStore;
+}
+
+export function getNextTenantStreamSeq(tenantSlug: string): number {
+  const slug = tenantSlug.trim().toLowerCase() || "default";
+  const store = getStore();
+  const next = (store.streamSeqByTenant.get(slug) || 0) + 1;
+  store.streamSeqByTenant.set(slug, next);
+  return next;
 }
 
 function sessionKey(tenantSlug: string, deviceId: string): string {
@@ -497,6 +519,7 @@ function createEmptyVisualFeed(): StoredVisualFeedState {
     frameWidth: 0,
     frameHeight: 0,
     frameSeq: 0,
+    lastClientFrameSeq: 0,
     capturedAt: null,
     capturedAtMs: 0,
     piiMasked: true,
@@ -535,18 +558,34 @@ function sanitizePointerInput(
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
   const nowMs = now.getTime();
+  // Drop stale out-of-order pointer packets when client supplies monotonic pointerSeq
+  const rawPointerSeq =
+    obj.pointerSeq !== undefined && obj.pointerSeq !== null && Number.isFinite(Number(obj.pointerSeq))
+      ? Math.max(0, Math.floor(Number(obj.pointerSeq)))
+      : 0;
+  if (rawPointerSeq > 0 && prev && rawPointerSeq < prev.pointerSeq) {
+    return null;
+  }
+  const nextPointerSeq = Math.max(rawPointerSeq, (prev?.pointerSeq || 0) + 1);
+
   let clickRipple = prev?.clickRipple ?? null;
   if (obj.clickRipple && typeof obj.clickRipple === "object") {
     const cr = obj.clickRipple as Record<string, unknown>;
-    const seq = Math.max(1, Math.floor(Number(cr.seq) || (prev?.clickRipple?.seq || 0) + 1));
-    clickRipple = {
-      seq,
-      xRatio: clampRatio(cr.xRatio, clampRatio(obj.xRatio, 0.5)),
-      yRatio: clampRatio(cr.yRatio, clampRatio(obj.yRatio, 0.5)),
-      at: now.toISOString(),
-    };
+    const incomingRippleSeq = Math.max(
+      1,
+      Math.floor(Number(cr.seq) || (prev?.clickRipple?.seq || 0) + 1)
+    );
+    if (!prev?.clickRipple || incomingRippleSeq >= prev.clickRipple.seq) {
+      clickRipple = {
+        seq: incomingRippleSeq,
+        xRatio: clampRatio(cr.xRatio, clampRatio(obj.xRatio, 0.5)),
+        yRatio: clampRatio(cr.yRatio, clampRatio(obj.yRatio, 0.5)),
+        at: now.toISOString(),
+      };
+    }
   }
   return {
+    pointerSeq: nextPointerSeq,
     xRatio: clampRatio(obj.xRatio, prev?.xRatio ?? 0.5),
     yRatio: clampRatio(obj.yRatio, prev?.yRatio ?? 0.5),
     scrollYRatio: clampRatio(obj.scrollYRatio, prev?.scrollYRatio ?? 0),
@@ -576,6 +615,7 @@ function serializePointerView(
 ): PublicKioskPointerView | null {
   if (!ptr || nowMs - ptr.updatedAtMs > POINTER_TTL_MS) return null;
   return {
+    pointerSeq: ptr.pointerSeq,
     xRatio: ptr.xRatio,
     yRatio: ptr.yRatio,
     scrollYRatio: ptr.scrollYRatio,
@@ -601,6 +641,8 @@ function pruneExpiredState(rec: StoredLiveKioskSession, nowMs: number) {
   if (rec.takeover && rec.takeover.expiresAtMs <= nowMs) {
     rec.takeover = null;
     rec.staffPointer = null;
+    rec.leaseEpoch += 1;
+    rec.revision += 1;
   }
   for (const [uid, viewer] of rec.shadowViewers.entries()) {
     if (viewer.expiresAtMs <= nowMs) {
@@ -694,6 +736,7 @@ function ensureSessionRecord(params: {
       lastHeartbeatAt: now.toISOString(),
       lastHeartbeatMs: now.getTime(),
       revision: 1,
+      leaseEpoch: 0,
       remotePatchRevision: 0,
       lastAcceptedClientSeq: 0,
       remoteSubmittedTicket: null,
@@ -751,6 +794,7 @@ function serializeLiveTileForStaff(
       : null;
 
   return {
+    serverSessionToken: rec.serverSessionToken,
     tenantSlug: rec.tenantSlug,
     deviceId: rec.deviceId,
     deviceLabel: rec.deviceLabel,
@@ -782,6 +826,8 @@ function serializeLiveTileForStaff(
     lastHeartbeatAt: rec.lastHeartbeatAt,
     secondsSinceLastTouch,
     revision: rec.revision,
+    leaseEpoch: rec.leaseEpoch,
+    clientStateSeq: rec.lastAcceptedClientSeq,
     shadowViewersCount: rec.shadowViewers.size,
     kioskPointer: serializePointerView(rec.kioskPointer, nowMs),
     staffPointer: serializePointerView(rec.staffPointer, nowMs),
@@ -856,6 +902,7 @@ export function ingestKioskTelemetryHeartbeat(params: {
     frameDataUrl?: string | null;
     frameWidth?: number | null;
     frameHeight?: number | null;
+    clientFrameSeq?: number | null;
     piiMasked?: boolean;
     webrtcSessionId?: string | null;
     webrtcOfferSdp?: string | null;
@@ -891,22 +938,31 @@ export function ingestKioskTelemetryHeartbeat(params: {
   }
 
   const rawClientAppliedRev = Math.max(0, Math.floor(Number(params.clientAppliedPatchRevision) || 0));
+  const sameServerSession =
+    !params.serverSessionToken || params.serverSessionToken === rec.serverSessionToken;
   // Guard against stale revisions across server restarts using serverSessionToken
-  const effectiveClientAppliedRev =
-    !params.serverSessionToken || params.serverSessionToken === rec.serverSessionToken
-      ? rawClientAppliedRev
-      : 0;
+  const effectiveClientAppliedRev = sameServerSession ? rawClientAppliedRev : 0;
   const incomingClientSeq = Math.max(0, Math.floor(Number(params.clientStateSeq) || 0));
   const hasPendingRemotePatch = rec.remotePatchRevision > effectiveClientAppliedRev;
 
+  // Monotonic clientStateSeq guard: drop out-of-order delayed heartbeats from the same session
+  // instead of letting a slow older request overwrite a newer live cart/total!
+  const isStaleOutOfOrderClientSeq = Boolean(
+    sameServerSession &&
+      incomingClientSeq > 0 &&
+      rec.lastAcceptedClientSeq > 0 &&
+      incomingClientSeq < rec.lastAcceptedClientSeq
+  );
+
   // Co-browsing & race-free cart sync:
-  // Accept kiosk state when NO takeover is held, OR when the kiosk has already applied all staff patches
-  // and either has a newer customer mutation (co-browsing) or hydrates a pre-takeover cart before staff edits.
+  // Accept kiosk state when NO takeover is held (and seq is not stale), OR when the kiosk has already
+  // applied all staff patches and either has a newer customer mutation (co-browsing) or hydrates a pre-takeover cart.
   const incomingSanitizedCart =
     params.cartLines !== undefined ? sanitizeCartLines(params.cartLines) : null;
   const shouldHydrateDuringTakeover = Boolean(
     rec.takeover &&
       !hasPendingRemotePatch &&
+      !isStaleOutOfOrderClientSeq &&
       (incomingClientSeq > rec.lastAcceptedClientSeq ||
         (!rec.takeover.hasStaffCartPatch &&
           rec.cartLines.length === 0 &&
@@ -916,7 +972,7 @@ export function ingestKioskTelemetryHeartbeat(params: {
 
   let stateMutated = false;
 
-  if (!rec.takeover || shouldHydrateDuringTakeover) {
+  if ((!rec.takeover && !isStaleOutOfOrderClientSeq) || shouldHydrateDuringTakeover) {
     if (incomingClientSeq > rec.lastAcceptedClientSeq) {
       rec.lastAcceptedClientSeq = incomingClientSeq;
     }
@@ -1020,7 +1076,17 @@ export function ingestKioskTelemetryHeartbeat(params: {
         rec.visualFeed.mode = modeRaw;
       }
       const cleanFrame = sanitizeVisualFrameDataUrl(vm.frameDataUrl);
-      if (cleanFrame) {
+      const incomingFrameSeq = Math.max(0, Math.floor(Number(vm.clientFrameSeq) || 0));
+      const isStaleFrame = Boolean(
+        sameServerSession &&
+          incomingFrameSeq > 0 &&
+          rec.visualFeed.lastClientFrameSeq > 0 &&
+          incomingFrameSeq < rec.visualFeed.lastClientFrameSeq
+      );
+      if (cleanFrame && !isStaleFrame) {
+        if (incomingFrameSeq > rec.visualFeed.lastClientFrameSeq) {
+          rec.visualFeed.lastClientFrameSeq = incomingFrameSeq;
+        }
         rec.visualFeed.frameDataUrl = cleanFrame;
         rec.visualFeed.frameWidth = Math.max(
           160,
@@ -1101,6 +1167,8 @@ export function ingestKioskTelemetryHeartbeat(params: {
 
   return {
     serverSessionToken: rec.serverSessionToken,
+    leaseEpoch: rec.leaseEpoch,
+    clientStateSeq: rec.lastAcceptedClientSeq,
     shadowViewing: rec.shadowViewers.size > 0,
     shadowViewersCount: rec.shadowViewers.size,
     takeoverActive: Boolean(rec.takeover),
@@ -1186,6 +1254,7 @@ export async function listTenantLiveKioskTiles(params: {
         lastHeartbeatAt: d.lastSeenAt,
         lastHeartbeatMs: safeSeenMs,
         revision: 0,
+        leaseEpoch: 0,
         remotePatchRevision: 0,
         lastAcceptedClientSeq: 0,
         remoteSubmittedTicket: null,
@@ -1289,7 +1358,12 @@ export async function acquireKioskTakeoverLease(params: {
   deviceId: string;
   ttlSec?: number;
   actor: WalkInActor;
-}): Promise<{ sessionLeaseId: string; expiresAt: string; tile: PublicKioskLiveTileView }> {
+}): Promise<{
+  sessionLeaseId: string;
+  leaseEpoch: number;
+  expiresAt: string;
+  tile: PublicKioskLiveTileView;
+}> {
   if (!params.actor.userId) {
     throw new Error("STAFF_AUTH_REQUIRED: يتطلب التحكم بجلسة الكشك مستخدماً مصادقاً عليه.");
   }
@@ -1324,6 +1398,10 @@ export async function acquireKioskTakeoverLease(params: {
   const sessionLeaseId = isRenewal
     ? rec.takeover!.sessionLeaseId
     : `klease_${crypto.randomBytes(12).toString("hex")}`;
+  if (!isRenewal) {
+    rec.leaseEpoch += 1;
+    rec.revision += 1;
+  }
 
   rec.takeover = {
     sessionLeaseId,
@@ -1360,6 +1438,7 @@ export async function acquireKioskTakeoverLease(params: {
   notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "lease_changed");
   return {
     sessionLeaseId,
+    leaseEpoch: rec.leaseEpoch,
     expiresAt,
     tile: serializeLiveTileForStaff(rec, params.actor.userId),
   };
@@ -1397,7 +1476,12 @@ export async function heartbeatKioskTakeoverLease(params: {
   sessionLeaseId: string;
   ttlSec?: number;
   actor: WalkInActor;
-}): Promise<{ sessionLeaseId: string; expiresAt: string; tile: PublicKioskLiveTileView }> {
+}): Promise<{
+  sessionLeaseId: string;
+  leaseEpoch: number;
+  expiresAt: string;
+  tile: PublicKioskLiveTileView;
+}> {
   if (!params.actor.userId) {
     throw new Error("STAFF_AUTH_REQUIRED");
   }
@@ -1417,9 +1501,18 @@ export async function heartbeatKioskTakeoverLease(params: {
   const nowMs = Date.now();
   rec.takeover!.expiresAtMs = nowMs + ttlSec * 1000;
   rec.takeover!.expiresAt = new Date(rec.takeover!.expiresAtMs).toISOString();
+  // Keep shadow viewer entry alive alongside takeover heartbeat
+  const existingViewer = rec.shadowViewers.get(params.actor.userId);
+  rec.shadowViewers.set(params.actor.userId, {
+    userId: params.actor.userId,
+    userDisplay: params.actor.userDisplay,
+    expiresAtMs: nowMs + SHADOW_VIEWER_TTL_MS,
+    visualRequested: existingViewer?.visualRequested ?? true,
+  });
 
   return {
     sessionLeaseId: rec.takeover!.sessionLeaseId,
+    leaseEpoch: rec.leaseEpoch,
     expiresAt: rec.takeover!.expiresAt,
     tile: serializeLiveTileForStaff(rec, params.actor.userId),
   };
@@ -1560,6 +1653,8 @@ export async function releaseKioskTakeoverLease(params: {
   const endedLeaseId = rec.takeover.sessionLeaseId;
   rec.takeover = null;
   rec.staffPointer = null;
+  rec.leaseEpoch += 1;
+  rec.revision += 1;
   pruneExpiredState(rec, nowMs);
 
   await prisma.$transaction((tx) =>
@@ -1584,6 +1679,7 @@ export async function updateKioskTakeoverPointer(params: {
   deviceId: string;
   sessionLeaseId: string;
   pointer: {
+    pointerSeq?: number;
     xRatio: number;
     yRatio: number;
     scrollYRatio?: number;
@@ -1610,12 +1706,19 @@ export async function updateKioskTakeoverPointer(params: {
 
   const now = new Date();
   const nowMs = now.getTime();
-  // Keep lease alive while actively guiding with pointer
+  // Keep lease and viewer presence alive while actively guiding with pointer
   rec.takeover!.expiresAtMs = Math.max(
     rec.takeover!.expiresAtMs,
     nowMs + DEFAULT_TAKEOVER_LEASE_TTL_SEC * 1000
   );
   rec.takeover!.expiresAt = new Date(rec.takeover!.expiresAtMs).toISOString();
+  const existingViewer = rec.shadowViewers.get(params.actor.userId);
+  rec.shadowViewers.set(params.actor.userId, {
+    userId: params.actor.userId,
+    userDisplay: params.actor.userDisplay,
+    expiresAtMs: nowMs + SHADOW_VIEWER_TTL_MS,
+    visualRequested: existingViewer?.visualRequested ?? true,
+  });
 
   const sanitized = sanitizePointerInput(params.pointer, now, rec.staffPointer);
   if (sanitized) {
@@ -1790,6 +1893,7 @@ export async function submitKioskTakeoverOrder(params: {
   };
   rec.takeover = null;
   rec.staffPointer = null;
+  rec.leaseEpoch += 1;
 
   await prisma.$transaction(async (tx) => {
     await appendAuditLogTx(tx, {

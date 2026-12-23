@@ -498,13 +498,19 @@ export function CustomerSelfServiceKioskApp() {
   const lastInteractionIsoRef = useRef<string>(new Date().toISOString());
   const appliedRemotePatchRevRef = useRef<number>(0);
   const serverSessionTokenRef = useRef<string>("");
+  const lastLeaseEpochRef = useRef<number>(0);
   const clientStateSeqRef = useRef<number>(0);
+  const clientFrameSeqRef = useRef<number>(0);
+  const kioskPointerSeqRef = useRef<number>(0);
+  const lastStaffPointerSeqRef = useRef<number>(0);
+  const suppressScrollEchoUntilMsRef = useRef<number>(0);
   const applyingRemotePatchRef = useRef<boolean>(false);
   const telemetryInFlightRef = useRef<boolean>(false);
   const lastFrameSentMsRef = useRef<number>(0);
   const lastStaffRippleSeqRef = useRef<number>(0);
   const lastStaffScrollRatioRef = useRef<number>(-1);
   const kioskPointerRef = useRef<{
+    pointerSeq: number;
     xRatio: number;
     yRatio: number;
     scrollYRatio: number;
@@ -514,6 +520,7 @@ export function CustomerSelfServiceKioskApp() {
     visible: boolean;
     clickRipple: { seq: number; xRatio: number; yRatio: number } | null;
   }>({
+    pointerSeq: 0,
     xRatio: 0.5,
     yRatio: 0.5,
     scrollYRatio: 0,
@@ -940,11 +947,15 @@ export function CustomerSelfServiceKioskApp() {
       lastInteractionIsoRef.current = new Date().toISOString();
     };
     const updateScroll = () => {
+      // Suppress scroll echo while applying a remote staff scroll command to avoid feedback loops
+      if (Date.now() < suppressScrollEchoUntilMsRef.current) return;
       const vw = Math.max(100, window.innerWidth || 1024);
       const vh = Math.max(100, window.innerHeight || 640);
       const docEl = document.documentElement;
       const maxScroll = Math.max(1, docEl.scrollHeight - vh);
       const st = Math.max(0, window.scrollY || docEl.scrollTop || 0);
+      kioskPointerSeqRef.current += 1;
+      kioskPointerRef.current.pointerSeq = kioskPointerSeqRef.current;
       kioskPointerRef.current.scrollTopPx = Math.round(st);
       kioskPointerRef.current.scrollYRatio = Math.max(0, Math.min(1, st / maxScroll));
       kioskPointerRef.current.viewportWidth = vw;
@@ -953,6 +964,8 @@ export function CustomerSelfServiceKioskApp() {
     const onPointerMove = (e: PointerEvent) => {
       const vw = Math.max(100, window.innerWidth || 1024);
       const vh = Math.max(100, window.innerHeight || 640);
+      kioskPointerSeqRef.current += 1;
+      kioskPointerRef.current.pointerSeq = kioskPointerSeqRef.current;
       kioskPointerRef.current.xRatio = Math.max(0, Math.min(1, e.clientX / vw));
       kioskPointerRef.current.yRatio = Math.max(0, Math.min(1, e.clientY / vh));
       kioskPointerRef.current.viewportWidth = vw;
@@ -1012,7 +1025,7 @@ export function CustomerSelfServiceKioskApp() {
       };
 
       if (wantVisual) {
-        if (webrtcSenderRef.current) {
+        if (webrtcSenderRef.current && !webrtcSenderRef.current.isDisposed()) {
           const offer = pendingWebrtcOfferRef.current;
           const iceBatch = pendingWebrtcIceRef.current.splice(0, 15);
           visualMirrorPayload = {
@@ -1056,12 +1069,14 @@ export function CustomerSelfServiceKioskApp() {
           });
           if (snap) {
             lastFrameSentMsRef.current = nowMs;
+            clientFrameSeqRef.current += 1;
             visualMirrorPayload = {
               optIn: true,
               mode: "CANVAS_SNAPSHOT",
               frameDataUrl: snap.dataUrl,
               frameWidth: snap.width,
               frameHeight: snap.height,
+              clientFrameSeq: clientFrameSeqRef.current,
               piiMasked: shadowMirror.requirePiiMask,
             };
           }
@@ -1159,23 +1174,35 @@ export function CustomerSelfServiceKioskApp() {
       const mirror = data?.mirror;
       if (!mirror) return;
 
-      // Handle server restart cleanly by resetting appliedRemotePatchRevRef when serverSessionToken changes
+      // Handle server restart cleanly by resetting monotonic watermarks when serverSessionToken changes
       if (mirror.serverSessionToken && mirror.serverSessionToken !== serverSessionTokenRef.current) {
         serverSessionTokenRef.current = mirror.serverSessionToken;
         appliedRemotePatchRevRef.current = 0;
+        lastLeaseEpochRef.current = 0;
+        lastStaffPointerSeqRef.current = 0;
+        lastStaffRippleSeqRef.current = 0;
+      }
+      if (typeof mirror.leaseEpoch === "number" && mirror.leaseEpoch > lastLeaseEpochRef.current) {
+        lastLeaseEpochRef.current = mirror.leaseEpoch;
+        lastStaffPointerSeqRef.current = 0;
       }
 
-      // Auto-pause WebRTC screen capture immediately if no authorized staff member is viewing
-      if (!mirror.visualStreamRequested && webrtcSenderRef.current) {
+      // Auto-pause & dispose WebRTC screen capture immediately if no authorized staff member is viewing
+      if (
+        (!mirror.visualStreamRequested || webrtcSenderRef.current?.isDisposed()) &&
+        webrtcSenderRef.current
+      ) {
         webrtcSenderRef.current.stop();
         webrtcSenderRef.current = null;
         pendingWebrtcOfferRef.current = null;
         pendingWebrtcIceRef.current = [];
+        appliedStaffAnswerRef.current = "";
+        appliedStaffIceSetRef.current.clear();
         setWebrtcActive(false);
       }
 
       // Apply incoming WebRTC Answer + ICE candidates from staff shadow panel
-      if (mirror.webrtcSignal && webrtcSenderRef.current) {
+      if (mirror.webrtcSignal && webrtcSenderRef.current && !webrtcSenderRef.current.isDisposed()) {
         const pc = webrtcSenderRef.current.pc;
         if (
           mirror.webrtcSignal.staffAnswerSdp &&
@@ -1195,7 +1222,7 @@ export function CustomerSelfServiceKioskApp() {
         }
       }
 
-      // Handle staff click ripple + scroll cue during active takeover
+      // Handle staff click ripple + scroll cue monotonically without feedback loops
       if (mirror.takeoverActive && mirror.staffPointer) {
         const sp = mirror.staffPointer;
         if (sp.clickRipple && sp.clickRipple.seq > lastStaffRippleSeqRef.current) {
@@ -1209,16 +1236,22 @@ export function CustomerSelfServiceKioskApp() {
             setActiveClickRipple((cur) => (cur?.seq === sp.clickRipple?.seq ? null : cur));
           }, 900);
         }
+        const incomingPtrSeq = sp.pointerSeq || 0;
         if (
+          incomingPtrSeq > lastStaffPointerSeqRef.current &&
           typeof sp.scrollYRatio === "number" &&
           Math.abs(sp.scrollYRatio - lastStaffScrollRatioRef.current) >= 0.03
         ) {
+          lastStaffPointerSeqRef.current = incomingPtrSeq;
           lastStaffScrollRatioRef.current = sp.scrollYRatio;
           const docEl = document.documentElement;
           const maxScroll = Math.max(0, docEl.scrollHeight - window.innerHeight);
           if (maxScroll > 20) {
+            suppressScrollEchoUntilMsRef.current = Date.now() + 650;
             window.scrollTo({ top: Math.round(sp.scrollYRatio * maxScroll), behavior: "smooth" });
           }
+        } else if (incomingPtrSeq > lastStaffPointerSeqRef.current) {
+          lastStaffPointerSeqRef.current = incomingPtrSeq;
         }
       } else {
         lastStaffScrollRatioRef.current = -1;
@@ -1437,11 +1470,16 @@ export function CustomerSelfServiceKioskApp() {
 
   const deviceIdleTimeoutSec = device?.idleTimeoutSec ?? 90;
 
-  // ATM Inactivity Countdown Bar & Auto-Reset back to Attract Screen (paused while staff holds takeover lease)
+  // ATM Inactivity Countdown Bar & Auto-Reset back to Attract Screen (strictly paused during active shadow OR takeover)
   useEffect(() => {
-    if (!creds || atmPhase !== "ACTIVE" || shadowMirror.takeoverActive) return;
-
+    if (!creds || atmPhase !== "ACTIVE") return;
     const timeoutSec = Math.max(30, deviceIdleTimeoutSec);
+    if (shadowMirror.takeoverActive || shadowMirror.shadowViewing) {
+      // Keep deadline pushed forward while staff is shadowing/assisting so closing never triggers immediate snap-reset
+      idleDeadlineRef.current = Date.now() + timeoutSec * 1000;
+      return;
+    }
+
     if (idleDeadlineRef.current <= Date.now()) {
       idleMaxSecRef.current = timeoutSec;
       idleDeadlineRef.current = Date.now() + timeoutSec * 1000;
@@ -1469,7 +1507,14 @@ export function CustomerSelfServiceKioskApp() {
       for (const ev of events) window.removeEventListener(ev, markActive);
       window.clearInterval(interval);
     };
-  }, [creds, atmPhase, deviceIdleTimeoutSec, shadowMirror.takeoverActive, resetCustomerSession]);
+  }, [
+    creds,
+    atmPhase,
+    deviceIdleTimeoutSec,
+    shadowMirror.takeoverActive,
+    shadowMirror.shadowViewing,
+    resetCustomerSession,
+  ]);
 
   // Add catalog item to kiosk cart
   const addCatalogItemToCart = useCallback(

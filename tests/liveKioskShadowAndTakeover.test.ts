@@ -868,6 +868,332 @@ test("Live Kiosk Shadow View, RBAC (401/403), tenant isolation, optimistic takeo
   assert.equal(afterCloseMirror.mirror.staffPointer, null);
 });
 
+test("Soak test: two-session SSE reconnect + Last-Event-ID, monotonic out-of-order drop, leaseEpoch + beacon release, WebRTC teardown, and decoupled AMOUNT-to-DRAFT handoff", async () => {
+  resetKioskLiveStoreForTests();
+  const tag = `SOAK${Date.now().toString(36)}`;
+  const { item, staff1, staff2 } = await seedLiveShadowWorld(tag);
+
+  const paired = await pairKioskDevice({
+    tenantSlug: "default",
+    label: "شاشة اختبار الاستقرار",
+    mode: "PAIRED_KIOSK",
+    screenMode: "GOODS_REGISTRATION_SCREEN",
+    actor: { userId: staff1.id, userRole: staff1.role, userDisplay: staff1.name },
+  });
+
+  const staff1Tok = issueSessionToken({
+    userId: staff1.id,
+    userRole: staff1.role,
+    userDisplay: staff1.name,
+    tenantId: "default",
+  });
+  const staff2Tok = issueSessionToken({
+    userId: staff2.id,
+    userRole: staff2.role,
+    userDisplay: staff2.name,
+    tenantId: "default",
+  });
+  const staff1Headers = {
+    "content-type": "application/json",
+    cookie: `uas_session=${encodeURIComponent(staff1Tok)}`,
+  };
+  const staff2Headers = {
+    "content-type": "application/json",
+    cookie: `uas_session=${encodeURIComponent(staff2Tok)}`,
+  };
+  const kioskHeaders = {
+    "content-type": "application/json",
+    "x-kiosk-device-id": paired.device.deviceId,
+    "x-kiosk-token": paired.pairingToken,
+  };
+
+  // 1) Monotonic clientStateSeq: seq=2 (3 items, 3000 YER) followed by delayed out-of-order seq=1 (0 items) -> MUST keep 3 items / 3000!
+  const hbSeq2 = await kioskApiPost(
+    new NextRequest("http://localhost:3010/api/portal/kiosk", {
+      method: "POST",
+      headers: kioskHeaders,
+      body: JSON.stringify({
+        action: "TELEMETRY_HEARTBEAT",
+        atmPhase: "ACTIVE",
+        activeStep: "cart",
+        clientStateSeq: 2,
+        cartLines: [
+          {
+            key: "soak-1",
+            itemId: item.id,
+            sku: item.sku,
+            description: item.nameAr,
+            unitCode: "KG",
+            unitLabel: "كجم",
+            factorToBase: 1,
+            pricingMode: "AMOUNT",
+            requestedAmount: 2500,
+            quantity: 2.5,
+            unitPrice: 1000,
+          },
+        ],
+      }),
+    })
+  );
+  assert.equal(hbSeq2.status, 200);
+  const seq2Mirror = (await hbSeq2.json()) as {
+    mirror: { serverSessionToken: string; clientStateSeq: number };
+  };
+  assert.equal(seq2Mirror.mirror.clientStateSeq, 2);
+
+  // Delayed out-of-order heartbeat (clientStateSeq=1 with empty cart) MUST be ignored!
+  const hbStaleSeq1 = await kioskApiPost(
+    new NextRequest("http://localhost:3010/api/portal/kiosk", {
+      method: "POST",
+      headers: kioskHeaders,
+      body: JSON.stringify({
+        action: "TELEMETRY_HEARTBEAT",
+        serverSessionToken: seq2Mirror.mirror.serverSessionToken,
+        atmPhase: "ACTIVE",
+        activeStep: "catalog",
+        clientStateSeq: 1,
+        cartLines: [],
+      }),
+    })
+  );
+  assert.equal(hbStaleSeq1.status, 200);
+
+  const checkAfterStale = await kioskLiveGet(
+    new NextRequest(
+      `http://localhost:3010/api/sales/kiosk-live?deviceId=${encodeURIComponent(paired.device.deviceId)}`,
+      { headers: staff1Headers }
+    )
+  );
+  assert.equal(checkAfterStale.status, 200);
+  const staleCheckTile = (await checkAfterStale.json()) as {
+    tile: {
+      serverSessionToken: string;
+      cartCount: number;
+      cartTotal: number;
+      clientStateSeq: number;
+      cartLines: Array<{ unitPrice: number; quantity: number; pricingMode: string }>;
+    };
+  };
+  assert.equal(staleCheckTile.tile.serverSessionToken, seq2Mirror.mirror.serverSessionToken);
+  assert.equal(staleCheckTile.tile.cartCount, 1);
+  assert.equal(staleCheckTile.tile.cartTotal, 2500);
+  assert.equal(staleCheckTile.tile.clientStateSeq, 2);
+  assert.equal(staleCheckTile.tile.cartLines[0].unitPrice, 1000);
+  assert.equal(staleCheckTile.tile.cartLines[0].quantity, 2.5);
+
+  // 2) Two-session SSE reconnect with Last-Event-ID -> emits retry, id, and resynced: true
+  const abort1 = new AbortController();
+  const sseInitialRes = await kioskLiveGet(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live?stream=1", {
+      headers: staff1Headers,
+      signal: abort1.signal,
+    })
+  );
+  assert.equal(sseInitialRes.status, 200);
+  assert.equal(sseInitialRes.headers.get("x-accel-buffering"), "no");
+  const reader1 = sseInitialRes.body!.getReader();
+  const dec = new TextDecoder();
+  let chunk1 = "";
+  for (let i = 0; i < 3 && !chunk1.includes("event: kiosk_live"); i++) {
+    const r = await reader1.read();
+    if (r.done) break;
+    chunk1 += dec.decode(r.value, { stream: true });
+  }
+  await reader1.cancel().catch(() => null);
+  abort1.abort();
+  assert.ok(chunk1.includes("retry: 2500"), "SSE stream must emit retry interval");
+  assert.ok(chunk1.includes("id: "), "SSE stream must emit monotonic event id");
+  assert.ok(chunk1.includes('"type":"initial"'));
+
+  const abort2 = new AbortController();
+  const sseResyncRes = await kioskLiveGet(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live?stream=1&lastEventId=1", {
+      headers: { ...staff2Headers, "last-event-id": "1" },
+      signal: abort2.signal,
+    })
+  );
+  assert.equal(sseResyncRes.status, 200);
+  const reader2 = sseResyncRes.body!.getReader();
+  let chunk2 = "";
+  for (let i = 0; i < 3 && !chunk2.includes("event: kiosk_live"); i++) {
+    const r = await reader2.read();
+    if (r.done) break;
+    chunk2 += dec.decode(r.value, { stream: true });
+  }
+  await reader2.cancel().catch(() => null);
+  abort2.abort();
+  assert.ok(chunk2.includes('"type":"resync"'), "SSE reconnect with Last-Event-ID must resync");
+  assert.ok(chunk2.includes('"resynced":true'));
+
+  // 3) Monotonic leaseEpoch + 409 LEASE_HELD + out-of-order pointerSeq drop + sendBeacon text/plain release
+  const acq1 = await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: staff1Headers,
+      body: JSON.stringify({ action: "TAKEOVER_ACQUIRE", deviceId: paired.device.deviceId }),
+    })
+  );
+  assert.equal(acq1.status, 200);
+  const acq1Json = (await acq1.json()) as { sessionLeaseId: string; leaseEpoch: number };
+  assert.equal(acq1Json.leaseEpoch, 1);
+
+  // Staff 2 conflict -> 409 LEASE_HELD
+  const acq2Conflict = await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: staff2Headers,
+      body: JSON.stringify({ action: "TAKEOVER_ACQUIRE", deviceId: paired.device.deviceId }),
+    })
+  );
+  assert.equal(acq2Conflict.status, 409);
+
+  // Pointer seq=5 accepted; delayed seq=2 ignored!
+  const ptr5 = await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: staff1Headers,
+      body: JSON.stringify({
+        action: "TAKEOVER_POINTER",
+        deviceId: paired.device.deviceId,
+        sessionLeaseId: acq1Json.sessionLeaseId,
+        pointer: { pointerSeq: 5, xRatio: 0.8, yRatio: 0.2, scrollYRatio: 0.6 },
+      }),
+    })
+  );
+  assert.equal(ptr5.status, 200);
+  const ptr2Stale = await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: staff1Headers,
+      body: JSON.stringify({
+        action: "TAKEOVER_POINTER",
+        deviceId: paired.device.deviceId,
+        sessionLeaseId: acq1Json.sessionLeaseId,
+        pointer: { pointerSeq: 2, xRatio: 0.1, yRatio: 0.9, scrollYRatio: 0.0 },
+      }),
+    })
+  );
+  assert.equal(ptr2Stale.status, 200);
+  const ptr2Json = (await ptr2Stale.json()) as {
+    staffPointer: { pointerSeq: number; xRatio: number; scrollYRatio: number };
+  };
+  assert.equal(ptr2Json.staffPointer.pointerSeq, 5);
+  assert.equal(ptr2Json.staffPointer.xRatio, 0.8);
+  assert.equal(ptr2Json.staffPointer.scrollYRatio, 0.6);
+
+  // 4) Out-of-order visual clientFrameSeq + WebRTC teardown + decoupled AMOUNT-to-DRAFT handoff
+  const frameA = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA==";
+  const frameB = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAg==";
+  await kioskApiPost(
+    new NextRequest("http://localhost:3010/api/portal/kiosk", {
+      method: "POST",
+      headers: kioskHeaders,
+      body: JSON.stringify({
+        action: "TELEMETRY_HEARTBEAT",
+        serverSessionToken: seq2Mirror.mirror.serverSessionToken,
+        clientStateSeq: 2,
+        visualMirror: {
+          optIn: true,
+          mode: "CANVAS_SNAPSHOT",
+          frameDataUrl: frameA,
+          clientFrameSeq: 10,
+          piiMasked: true,
+        },
+      }),
+    })
+  );
+  // Stale clientFrameSeq=4 MUST NOT overwrite frameA!
+  await kioskApiPost(
+    new NextRequest("http://localhost:3010/api/portal/kiosk", {
+      method: "POST",
+      headers: kioskHeaders,
+      body: JSON.stringify({
+        action: "TELEMETRY_HEARTBEAT",
+        serverSessionToken: seq2Mirror.mirror.serverSessionToken,
+        clientStateSeq: 2,
+        visualMirror: {
+          optIn: true,
+          mode: "CANVAS_SNAPSHOT",
+          frameDataUrl: frameB,
+          clientFrameSeq: 4,
+          piiMasked: true,
+        },
+      }),
+    })
+  );
+  const frameCheck = await kioskLiveGet(
+    new NextRequest(
+      `http://localhost:3010/api/sales/kiosk-live?deviceId=${encodeURIComponent(paired.device.deviceId)}`,
+      { headers: staff1Headers }
+    )
+  );
+  const frameCheckJson = (await frameCheck.json()) as {
+    tile: { visualFeed: { frameDataUrl: string | null } };
+  };
+  assert.equal(frameCheckJson.tile.visualFeed.frameDataUrl, frameA);
+
+  // Tear down visual mirror completely (simulating WebRTC/snapshot drop)
+  await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: staff1Headers,
+      body: JSON.stringify({
+        action: "VISUAL_SIGNAL",
+        deviceId: paired.device.deviceId,
+        visualRequested: false,
+        resetWebrtc: true,
+      }),
+    })
+  );
+
+  // Decoupled checkout/draft handoff: AMOUNT-to-DRAFT clone succeeds even when visual feed is completely OFF!
+  const decoupledClone = await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: staff1Headers,
+      body: JSON.stringify({
+        action: "CLONE_TO_DIRECT_SALES",
+        deviceId: paired.device.deviceId,
+        softHoldEnabled: false,
+      }),
+    })
+  );
+  assert.equal(decoupledClone.status, 201);
+  const decoupledJson = (await decoupledClone.json()) as { draftId: string };
+  const draft = await getDraftSalesInvoice({ tenantSlug: "default", draftId: decoupledJson.draftId });
+  assert.ok(draft);
+  assert.equal(draft.totalAmount, 2500);
+  assert.equal(draft.lines[0].pricingMode, "AMOUNT");
+  assert.equal(draft.lines[0].requestedAmount, 2500);
+  assert.equal(draft.lines[0].quantity, 2.5);
+  assert.equal(draft.lines[0].unitPrice, 1000);
+
+  // Simulate navigator.sendBeacon (text/plain Content-Type) tab-close auto-release -> leaseEpoch advances cleanly to 2!
+  const beaconRelease = await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: {
+        "content-type": "text/plain;charset=UTF-8",
+        cookie: staff1Headers.cookie,
+      },
+      body: JSON.stringify({
+        action: "TAKEOVER_RELEASE",
+        deviceId: paired.device.deviceId,
+        sessionLeaseId: acq1Json.sessionLeaseId,
+        reason: "tab_close_beacon",
+      }),
+    })
+  );
+  assert.equal(beaconRelease.status, 200);
+  const beaconJson = (await beaconRelease.json()) as {
+    released: boolean;
+    tile: { leaseEpoch: number; takeover: unknown };
+  };
+  assert.equal(beaconJson.released, true);
+  assert.equal(beaconJson.tile.leaseEpoch, 2);
+  assert.equal(beaconJson.tile.takeover, null);
+});
+
 test("UI guardrails: kiosk shadow/takeover banners, shared cursor, visual mirror opt-in, credentials: omit preserved, and CCTV wall actions present", () => {
   const root = process.cwd();
   const kioskSrc = fs.readFileSync(
@@ -879,6 +1205,7 @@ test("UI guardrails: kiosk shadow/takeover banners, shared cursor, visual mirror
   assert.ok(kioskSrc.includes('credentials: "omit"'));
   assert.ok(kioskSrc.includes("kiosk-staff-remote-cursor"));
   assert.ok(kioskSrc.includes("kiosk-visual-mirror-optin-toggle"));
+  assert.ok(kioskSrc.includes("shadowMirror.takeoverActive || shadowMirror.shadowViewing"));
 
   const wallSrc = fs.readFileSync(
     path.join(root, "src/components/sales/LiveKioskShadowWall.tsx"),
@@ -888,5 +1215,16 @@ test("UI guardrails: kiosk shadow/takeover banners, shared cursor, visual mirror
   assert.ok(wallSrc.includes("التحكم ومساعدة العميل (Take Over)"));
   assert.ok(wallSrc.includes("نسخ إلى فاتورة بيع مباشر"));
   assert.ok(wallSrc.includes("kiosk-visual-mirror-stage"));
+  assert.ok(wallSrc.includes("kiosk-stream-health-badge"));
   assert.ok(wallSrc.includes("TAKEOVER_POINTER"));
+
+  const mirrorClientSrc = fs.readFileSync(
+    path.join(root, "src/lib/kiosk/kioskVisualMirrorClient.ts"),
+    "utf8"
+  );
+  assert.equal(
+    mirrorClientSrc.trimStart().startsWith('"use client"'),
+    false,
+    "kioskVisualMirrorClient.ts must not carry 'use client' directive (avoids ts(71007))"
+  );
 });
