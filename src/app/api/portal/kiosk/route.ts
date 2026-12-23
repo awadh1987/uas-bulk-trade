@@ -29,6 +29,7 @@ import {
   transitionWalkInGateStatus,
   type WalkInGateTicketView,
 } from "@/lib/kiosk/walkInGateEngine";
+import { ingestKioskTelemetryHeartbeat } from "@/lib/kiosk/kioskLiveSessionEngine";
 import {
   lookupKioskInvoiceForAfterSale,
   normalizeAfterSaleRequestType,
@@ -651,9 +652,9 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       });
     }
 
-    // Default action=status: return branding, kiosk device config, commercial units, templates, payment methods, and optional ticket status
+    // Default action=status: return branding, kiosk device config, commercial units, templates, payment methods, default warehouse label, and optional ticket status
     const ticketId = (sp.get("ticketId") || "").trim();
-    const [branding, rawUoms, activeTicket, paymentMethods] = await Promise.all([
+    const [branding, rawUoms, activeTicket, paymentMethods, defaultWh] = await Promise.all([
       resolvePublicTenantBranding(scope.tenantSlug),
       prisma.unitOfMeasure
         .findMany({
@@ -673,12 +674,16 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         surface: "KIOSK",
         customerCreditEligible: true,
       }),
+      prisma.warehouse
+        .findFirst({ orderBy: { isDefault: "desc" }, select: { nameAr: true } })
+        .catch(() => null),
     ]);
 
     return NextResponse.json({
       success: true,
       branding,
       device: verify.device,
+      warehouseName: defaultWh?.nameAr || "المستودع الرئيسي",
       unitOptions: buildCommercialTenantUnitOptions(rawUoms),
       templates: PORTAL_CATEGORY_TEMPLATES,
       paymentMethods,
@@ -720,6 +725,65 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
       const body = (await r.json().catch(() => ({}))) as Record<string, unknown>;
       const action = String(body.action || "").trim().toUpperCase();
+
+      if (action === "TELEMETRY_HEARTBEAT") {
+        const payRaw =
+          body.paymentChoice && typeof body.paymentChoice === "object"
+            ? (body.paymentChoice as Record<string, unknown>)
+            : null;
+        const mirror = ingestKioskTelemetryHeartbeat({
+          tenantSlug: scope.tenantSlug,
+          device: verify.device,
+          branch: body.branch !== undefined ? (body.branch ? String(body.branch) : null) : undefined,
+          warehouse:
+            body.warehouse !== undefined ? (body.warehouse ? String(body.warehouse) : null) : undefined,
+          atmPhase: body.atmPhase !== undefined ? String(body.atmPhase) : undefined,
+          activeStep: body.activeStep !== undefined ? String(body.activeStep) : undefined,
+          searchQuery: body.searchQuery !== undefined ? String(body.searchQuery) : undefined,
+          selectedCategory:
+            body.selectedCategory !== undefined ? String(body.selectedCategory) : undefined,
+          cartLines: body.cartLines !== undefined ? (Array.isArray(body.cartLines) ? body.cartLines : []) : undefined,
+          currency: body.currency !== undefined ? String(body.currency) : undefined,
+          paymentChoice:
+            body.paymentChoice !== undefined
+              ? payRaw
+                ? {
+                    methodId: payRaw.methodId ? String(payRaw.methodId) : null,
+                    labelAr: payRaw.labelAr ? String(payRaw.labelAr) : null,
+                    channelType: payRaw.channelType ? String(payRaw.channelType) : null,
+                    reference: payRaw.reference ? String(payRaw.reference) : null,
+                  }
+                : null
+              : undefined,
+          stagingHint: body.stagingHint !== undefined ? String(body.stagingHint) : undefined,
+          customerName: body.customerName !== undefined ? String(body.customerName) : undefined,
+          customerPhone: body.customerPhone !== undefined ? String(body.customerPhone) : undefined,
+          notes: body.notes !== undefined ? String(body.notes) : undefined,
+          activeTicketId:
+            body.activeTicketId !== undefined
+              ? body.activeTicketId
+                ? String(body.activeTicketId)
+                : null
+              : undefined,
+          activeQueueToken:
+            body.activeQueueToken !== undefined
+              ? body.activeQueueToken
+                ? String(body.activeQueueToken)
+                : null
+              : undefined,
+          lastInteractionAt:
+            body.lastInteractionAt !== undefined
+              ? body.lastInteractionAt
+                ? String(body.lastInteractionAt)
+                : null
+              : undefined,
+          clientAppliedPatchRevision:
+            body.clientAppliedPatchRevision !== undefined
+              ? Number(body.clientAppliedPatchRevision)
+              : 0,
+        });
+        return NextResponse.json({ success: true, mirror });
+      }
 
       if (action === "VERIFY_EXIT_PIN") {
         const res = await verifyKioskExitPin({

@@ -9,6 +9,7 @@ import {
   CameraOff,
   CheckCircle2,
   Clock,
+  Eye,
   FileEdit,
   Home,
   KeyRound,
@@ -61,6 +62,7 @@ import {
 } from "@/lib/print/uasDocumentPrinter";
 import type { TenantUnitOfMeasureOption } from "@/components/sales/directSalesTypes";
 import type { WalkInGateState, WalkInStagingHint } from "@/lib/kiosk/walkInGateEngine";
+import type { KioskDeviceMirrorResponse } from "@/lib/kiosk/kioskLiveSessionEngine";
 import {
   resolveLineAmountPricing,
   type LinePricingMode,
@@ -331,6 +333,7 @@ export function CustomerSelfServiceKioskApp() {
     contactAddress: "",
   });
   const [device, setDevice] = useState<KioskDeviceInfo | null>(null);
+  const [warehouseName, setWarehouseName] = useState<string>("المستودع الرئيسي");
   const [unitOptions, setUnitOptions] = useState<TenantUnitOfMeasureOption[]>([]);
   const [templates, setTemplates] = useState<readonly PortalCategoryTemplateSpec[]>(
     PORTAL_CATEGORY_TEMPLATES
@@ -454,6 +457,16 @@ export function CustomerSelfServiceKioskApp() {
     userRole: string;
   } | null>(null);
   const [assistedChecking, setAssistedChecking] = useState(false);
+
+  // Live Shadow View & Remote Co-Pilot Takeover Mirror State (always updated via credentials: "omit" kioskFetch)
+  const [shadowMirror, setShadowMirror] = useState<{
+    shadowViewing: boolean;
+    takeoverActive: boolean;
+    takeoverStaffDisplay: string | null;
+  }>({ shadowViewing: false, takeoverActive: false, takeoverStaffDisplay: null });
+  const lastInteractionIsoRef = useRef<string>(new Date().toISOString());
+  const appliedRemotePatchRevRef = useRef<number>(0);
+  const telemetryInFlightRef = useRef<boolean>(false);
 
   const showToast = useCallback((msg: string) => {
     setNotice(msg);
@@ -720,6 +733,7 @@ export function CustomerSelfServiceKioskApp() {
     const data = (await res.json()) as {
       branding?: KioskBranding;
       device?: KioskDeviceInfo;
+      warehouseName?: string;
       unitOptions?: TenantUnitOfMeasureOption[];
       templates?: PortalCategoryTemplateSpec[];
       paymentMethods?: TenantPublicPaymentMethod[];
@@ -728,6 +742,7 @@ export function CustomerSelfServiceKioskApp() {
     setRevokedNotice(null);
     if (data.branding) setBranding(data.branding);
     if (data.device) setDevice(data.device);
+    if (data.warehouseName) setWarehouseName(data.warehouseName);
     if (Array.isArray(data.unitOptions)) setUnitOptions(data.unitOptions);
     if (Array.isArray(data.templates) && data.templates.length > 0) setTemplates(data.templates);
     if (Array.isArray(data.paymentMethods)) {
@@ -772,6 +787,7 @@ export function CustomerSelfServiceKioskApp() {
   const isCatalogInteractive = Boolean(
     atmPhase === "ACTIVE" &&
     (isAssistedCounterMode ||
+      shadowMirror.takeoverActive ||
       activeTicket?.gateState === "GATE_APPROVED" ||
       (!activeTicket && isDirectGoodsRegScreen))
   );
@@ -780,6 +796,227 @@ export function CustomerSelfServiceKioskApp() {
     activeTicket &&
     !["PENDING_ENTRY_APPROVAL", "GATE_APPROVED"].includes(activeTicket.gateState)
   );
+
+  // Track last actual user interaction timestamp for accurate idle/stalled detection
+  useEffect(() => {
+    const touch = () => {
+      lastInteractionIsoRef.current = new Date().toISOString();
+    };
+    const evs = ["pointerdown", "keydown", "touchstart", "click"] as const;
+    for (const ev of evs) window.addEventListener(ev, touch, { passive: true });
+    return () => {
+      for (const ev of evs) window.removeEventListener(ev, touch);
+    };
+  }, []);
+
+  // Build & push lightweight kiosk telemetry snapshot (strictly via credentials: "omit" kioskFetch)
+  const telemetryPayloadRef = useRef<() => Record<string, unknown>>(() => ({}));
+  useEffect(() => {
+    const activeStep: "catalog" | "cart" | "checkout" | "receipt" = isReceiptLoopView
+      ? "receipt"
+      : cart.length > 0 && Boolean(preferredPaymentMethodId)
+        ? "checkout"
+        : cart.length > 0
+          ? "cart"
+          : "catalog";
+    const chosenPm = paymentMethods.find((m) => m.id === preferredPaymentMethodId) || null;
+    telemetryPayloadRef.current = () => ({
+      action: "TELEMETRY_HEARTBEAT",
+      branch: branding.tenantNameAr || "الفرع الرئيسي",
+      warehouse: warehouseName,
+      atmPhase,
+      activeStep,
+      searchQuery: catalogSearch.trim(),
+      selectedCategory: selectedCategory !== "ALL" ? selectedCategory : selectedTemplate,
+      currency: activeTicket?.currency || "YER",
+      cartLines: cart.map((l) => ({
+        key: l.key,
+        itemId: l.itemId,
+        sku: l.sku,
+        description: l.description,
+        unitCode: l.unitCode,
+        unitLabel: l.unitCode === "OTHER" ? l.customUnitLabel || l.unitLabel : l.unitLabel,
+        customUnitLabel: l.customUnitLabel,
+        factorToBase: l.factorToBase,
+        pricingMode: l.pricingMode === "AMOUNT" ? "AMOUNT" : "QTY",
+        requestedAmount: l.pricingMode === "AMOUNT" ? (l.requestedAmount ?? null) : null,
+        quantity: l.quantity,
+        unitPrice: l.unitPrice,
+        isUnlistedCustom: l.isUnlistedCustom,
+        notes: l.notes,
+      })),
+      paymentChoice: {
+        methodId: chosenPm?.id ?? (preferredPaymentMethodId || null),
+        labelAr: chosenPm?.labelAr ?? null,
+        channelType: chosenPm?.channelType ?? null,
+        reference: paymentReference.trim() || null,
+      },
+      stagingHint,
+      customerName: customerName.trim(),
+      customerPhone: customerPhone.trim(),
+      notes: cartNotes.trim(),
+      activeTicketId: activeTicket?.id ?? null,
+      activeQueueToken: activeTicket?.queueToken ?? null,
+      lastInteractionAt: lastInteractionIsoRef.current,
+      clientAppliedPatchRevision: appliedRemotePatchRevRef.current,
+    });
+  }, [
+    isReceiptLoopView,
+    cart,
+    preferredPaymentMethodId,
+    paymentMethods,
+    branding.tenantNameAr,
+    warehouseName,
+    atmPhase,
+    catalogSearch,
+    selectedCategory,
+    selectedTemplate,
+    activeTicket,
+    paymentReference,
+    stagingHint,
+    customerName,
+    customerPhone,
+    cartNotes,
+  ]);
+
+  const sendTelemetryHeartbeat = useCallback(async () => {
+    if (!creds || telemetryInFlightRef.current) return;
+    telemetryInFlightRef.current = true;
+    try {
+      const res = await kioskFetch("/api/portal/kiosk", {
+        method: "POST",
+        body: JSON.stringify(telemetryPayloadRef.current()),
+      });
+      if (!res?.ok) return;
+      const data = (await res.json().catch(() => null)) as {
+        mirror?: KioskDeviceMirrorResponse;
+      } | null;
+      const mirror = data?.mirror;
+      if (!mirror) return;
+
+      setShadowMirror((prev) =>
+        prev.shadowViewing === mirror.shadowViewing &&
+        prev.takeoverActive === mirror.takeoverActive &&
+        prev.takeoverStaffDisplay === mirror.takeoverStaffDisplay
+          ? prev
+          : {
+              shadowViewing: mirror.shadowViewing,
+              takeoverActive: mirror.takeoverActive,
+              takeoverStaffDisplay: mirror.takeoverStaffDisplay,
+            }
+      );
+
+      // Apply staff co-pilot remote edits smoothly when a newer remote patch revision arrives
+      if (mirror.remoteState && mirror.remotePatchRevision > appliedRemotePatchRevRef.current) {
+        appliedRemotePatchRevRef.current = mirror.remotePatchRevision;
+        const rs = mirror.remoteState;
+        if (rs.atmPhase === "ACTIVE") setAtmPhase("ACTIVE");
+        setCatalogSearch(rs.searchQuery || "");
+        setStagingHint(rs.stagingHint || "COUNTER_PICKUP");
+        setCustomerName(rs.customerName || "");
+        setCustomerPhone(rs.customerPhone || "");
+        setCartNotes(rs.notes || "");
+        if (rs.paymentChoice?.methodId) setPreferredPaymentMethodId(rs.paymentChoice.methodId);
+        if (rs.paymentChoice?.reference !== undefined) {
+          setPaymentReference(rs.paymentChoice.reference || "");
+        }
+        setCart(
+          rs.cartLines.map((rl) => ({
+            key: rl.key,
+            itemId: rl.itemId,
+            sku: rl.sku,
+            description: rl.description,
+            unitCode: rl.unitCode,
+            unitLabel: rl.unitLabel,
+            customUnitLabel: rl.customUnitLabel || "",
+            factorToBase: rl.factorToBase || 1,
+            pricingMode: rl.pricingMode === "AMOUNT" ? "AMOUNT" : "QTY",
+            requestedAmount: rl.requestedAmount ?? null,
+            allowPartial: true,
+            stepQty: 1,
+            minOrderQty: 1,
+            quantity: rl.quantity,
+            unitPrice: rl.unitPrice,
+            isUnlistedCustom: rl.isUnlistedCustom,
+            notes: rl.notes || "",
+            unitTiers: [
+              {
+                unitCode: rl.unitCode,
+                unitLabel: rl.unitLabel,
+                multiplierToBase: rl.factorToBase || 1,
+                unitPrice: rl.unitPrice,
+                allowPartial: true,
+                stepQty: 1,
+                minOrderQty: 1,
+              },
+            ],
+          }))
+        );
+      }
+
+      // If staff submitted the request remotely via Co-Pilot Takeover, hydrate the created ticket immediately
+      if (
+        mirror.remoteSubmittedTicket &&
+        mirror.remoteSubmittedTicket.revision >= appliedRemotePatchRevRef.current
+      ) {
+        appliedRemotePatchRevRef.current = Math.max(
+          appliedRemotePatchRevRef.current,
+          mirror.remoteSubmittedTicket.revision
+        );
+        const tRes = await kioskFetch(
+          `/api/portal/kiosk?action=status&ticketId=${encodeURIComponent(mirror.remoteSubmittedTicket.id)}`
+        );
+        if (tRes?.ok) {
+          const td = (await tRes.json().catch(() => null)) as {
+            ticket?: CustomerTicketState | null;
+          } | null;
+          if (td?.ticket) {
+            setAtmPhase("ACTIVE");
+            setActiveTicket(td.ticket);
+            showToast(`✅ أكمل الموظف تسجيل طلبك (${td.ticket.queueToken})`);
+          }
+        }
+      }
+    } finally {
+      telemetryInFlightRef.current = false;
+    }
+  }, [creds, kioskFetch, showToast]);
+
+  // Immediate debounced telemetry push when interactive state changes (skipped while staff holds takeover)
+  useEffect(() => {
+    if (!creds || shadowMirror.takeoverActive) return;
+    const t = window.setTimeout(() => {
+      void sendTelemetryHeartbeat();
+    }, 450);
+    return () => window.clearTimeout(t);
+  }, [
+    creds,
+    shadowMirror.takeoverActive,
+    atmPhase,
+    cart,
+    catalogSearch,
+    selectedCategory,
+    selectedTemplate,
+    preferredPaymentMethodId,
+    paymentReference,
+    stagingHint,
+    customerName,
+    customerPhone,
+    cartNotes,
+    activeTicket?.id,
+    activeTicket?.gateState,
+    sendTelemetryHeartbeat,
+  ]);
+
+  // Periodic lightweight heartbeat (2s during takeover/shadow, 4s normally)
+  useEffect(() => {
+    if (!creds) return;
+    const intervalMs = shadowMirror.takeoverActive || shadowMirror.shadowViewing ? 2000 : 4000;
+    const id = window.setInterval(() => {
+      void sendTelemetryHeartbeat();
+    }, intervalMs);
+    return () => window.clearInterval(id);
+  }, [creds, shadowMirror.takeoverActive, shadowMirror.shadowViewing, sendTelemetryHeartbeat]);
 
   // Load customer-safe, category-faceted, 60/page catalog when in GATE_APPROVED state OR directly on GOODS_REGISTRATION_SCREEN
   useEffect(() => {
@@ -856,9 +1093,9 @@ export function CustomerSelfServiceKioskApp() {
 
   const deviceIdleTimeoutSec = device?.idleTimeoutSec ?? 90;
 
-  // ATM Inactivity Countdown Bar & Auto-Reset back to Attract Screen (with "+60s" extension)
+  // ATM Inactivity Countdown Bar & Auto-Reset back to Attract Screen (paused while staff holds takeover lease)
   useEffect(() => {
-    if (!creds || atmPhase !== "ACTIVE") return;
+    if (!creds || atmPhase !== "ACTIVE" || shadowMirror.takeoverActive) return;
 
     const timeoutSec = Math.max(30, deviceIdleTimeoutSec);
     if (idleDeadlineRef.current <= Date.now()) {
@@ -888,7 +1125,7 @@ export function CustomerSelfServiceKioskApp() {
       for (const ev of events) window.removeEventListener(ev, markActive);
       window.clearInterval(interval);
     };
-  }, [creds, atmPhase, deviceIdleTimeoutSec, resetCustomerSession]);
+  }, [creds, atmPhase, deviceIdleTimeoutSec, shadowMirror.takeoverActive, resetCustomerSession]);
 
   // Add catalog item to kiosk cart
   const addCatalogItemToCart = useCallback(
@@ -1883,6 +2120,45 @@ export function CustomerSelfServiceKioskApp() {
             >
               إنهاء وضع المساعدة
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Unobtrusive Live Shadow / Co-Pilot Takeover Presence Indicator (4-Theme Harmonized) */}
+      {(shadowMirror.takeoverActive || shadowMirror.shadowViewing) && (
+        <div
+          data-testid={
+            shadowMirror.takeoverActive
+              ? "kiosk-remote-takeover-indicator"
+              : "kiosk-shadow-viewing-indicator"
+          }
+          className={`border-b px-4 py-1.5 ${styles.toolbarSurface}`}
+        >
+          <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2 text-[11px] font-extrabold">
+            <div className={`inline-flex items-center gap-2 ${styles.heading}`}>
+              <span
+                className={`w-2 h-2 rounded-full animate-pulse ${
+                  shadowMirror.takeoverActive ? "bg-emerald-500" : "bg-sky-500"
+                }`}
+              />
+              {shadowMirror.takeoverActive ? (
+                <>
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--kiosk-accent)" }} />
+                  <span>
+                    الموظف يساعدك في إكمال الطلب
+                    {shadowMirror.takeoverStaffDisplay ? ` (${shadowMirror.takeoverStaffDisplay})` : ""}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Eye className="w-3.5 h-3.5 shrink-0 text-sky-500" />
+                  <span>الموظف يتابع الشاشة الآن</span>
+                </>
+              )}
+            </div>
+            <span className={`text-[10px] font-bold ${styles.muted}`}>
+              {shadowMirror.takeoverActive ? "مساعدة فورية مباشرة" : "مراقبة للمساعدة عند الحاجة"}
+            </span>
           </div>
         </div>
       )}

@@ -40,6 +40,7 @@ import type {
 import type { WalkInGateState, WalkInGateTicketView } from "@/lib/kiosk/walkInGateEngine";
 import type { KioskPortalAccountRequestView } from "@/lib/sales/walkInCustomerPolicy";
 import { StaffAfterSaleControlPanel } from "@/components/sales/StaffAfterSaleControlPanel";
+import { LiveKioskShadowWall } from "@/components/sales/LiveKioskShadowWall";
 import type {
   UasEnterpriseProfile,
   UasTreasuryAccount,
@@ -905,6 +906,15 @@ export function WalkInGateQueuePanel({
         </div>
       ) : (
         <>
+          {/* Live CCTV-Style Kiosk Wall & Remote Shadow / Co-Pilot Takeover */}
+          <LiveKioskShadowWall
+            readOnly={readOnly}
+            softHoldOnClone={softHoldOnImport}
+            onOpenDraftInComposer={onOpenDraftInComposer}
+            onRefreshQueue={loadGateQueue}
+            onToast={onToast}
+          />
+
           {/* Header & Kiosk Device Pairing Strip */}
           <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">

@@ -1,0 +1,1255 @@
+import crypto from "node:crypto";
+import { prisma } from "@/lib/prisma";
+import { appendAuditLogTx } from "@/lib/serverBootstrap";
+import { listKioskDevices, type PublicKioskDeviceView } from "@/lib/kiosk/kioskDeviceService";
+import {
+  submitStaffAssistedGoodsRegistration,
+  type WalkInActor,
+  type WalkInGateTicketView,
+  type WalkInStagingHint,
+  normalizeWalkInStagingHint,
+} from "@/lib/kiosk/walkInGateEngine";
+import {
+  saveDraftSalesInvoice,
+  type DirectSalesDraftSummary,
+} from "@/lib/sales/directSalesDraftEngine";
+import {
+  normalizeLinePricingMode,
+  resolveLineAmountPricing,
+  type LinePricingMode,
+} from "@/lib/sales/amountPricingEngine";
+import { dAdd, dMul, round2Decimal, round4Decimal } from "@/lib/decimalMath";
+
+export type KioskLiveStatus = "online" | "idle" | "stalled" | "in_takeover";
+export type KioskLiveStep = "catalog" | "cart" | "checkout" | "receipt";
+
+export const DEFAULT_TAKEOVER_LEASE_TTL_SEC = 45;
+export const MIN_TAKEOVER_LEASE_TTL_SEC = 2;
+export const MAX_TAKEOVER_LEASE_TTL_SEC = 180;
+const SHADOW_VIEWER_TTL_MS = 25_000;
+const STALLED_THRESHOLD_SEC = 45;
+const ONLINE_HEARTBEAT_WINDOW_SEC = 45;
+
+export interface KioskLiveCartLine {
+  key: string;
+  itemId: string | null;
+  sku: string;
+  description: string;
+  unitId?: string | null;
+  unitCode: string;
+  unitLabel: string;
+  customUnitLabel: string;
+  factorToBase: number;
+  pricingMode: LinePricingMode;
+  requestedAmount: number | null;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+  isUnlistedCustom: boolean;
+  notes: string;
+}
+
+export interface KioskLivePaymentChoice {
+  methodId: string | null;
+  labelAr: string | null;
+  channelType: string | null;
+  reference: string | null;
+}
+
+export interface KioskTakeoverLease {
+  sessionLeaseId: string;
+  staffUserId: string;
+  staffDisplay: string;
+  staffRole: string;
+  acquiredAt: string;
+  expiresAt: string;
+  expiresAtMs: number;
+}
+
+interface ShadowViewerEntry {
+  userId: string;
+  userDisplay: string;
+  expiresAtMs: number;
+}
+
+interface StoredLiveKioskSession {
+  tenantSlug: string;
+  deviceId: string;
+  deviceLabel: string;
+  screenMode: "KIOSK_GATE" | "GOODS_REGISTRATION_SCREEN";
+  branch: string;
+  warehouse: string;
+  atmPhase: "ATTRACT" | "ACTIVE";
+  activeStep: KioskLiveStep;
+  searchQuery: string;
+  selectedCategory: string;
+  cartLines: KioskLiveCartLine[];
+  cartTotal: number;
+  currency: string;
+  paymentChoice: KioskLivePaymentChoice;
+  stagingHint: WalkInStagingHint;
+  customerName: string;
+  customerPhone: string;
+  notes: string;
+  activeTicketId: string | null;
+  activeQueueToken: string | null;
+  lastInteractionAt: string;
+  lastInteractionMs: number;
+  lastHeartbeatAt: string;
+  lastHeartbeatMs: number;
+  revision: number;
+  remotePatchRevision: number;
+  remoteSubmittedTicket: {
+    id: string;
+    requestNumber: string;
+    queueToken: string;
+    revision: number;
+  } | null;
+  takeover: KioskTakeoverLease | null;
+  shadowViewers: Map<string, ShadowViewerEntry>;
+}
+
+export interface PublicKioskLiveTileView {
+  tenantSlug: string;
+  deviceId: string;
+  deviceLabel: string;
+  screenMode: "KIOSK_GATE" | "GOODS_REGISTRATION_SCREEN";
+  branch: string;
+  warehouse: string;
+  status: KioskLiveStatus;
+  atmPhase: "ATTRACT" | "ACTIVE";
+  activeStep: KioskLiveStep;
+  searchQuery: string;
+  selectedCategory: string;
+  cartLines: KioskLiveCartLine[];
+  cartCount: number;
+  cartTotal: number;
+  currency: string;
+  paymentChoice: KioskLivePaymentChoice;
+  stagingHint: WalkInStagingHint;
+  customerName: string;
+  customerPhone: string;
+  customerMasked: boolean;
+  notes: string;
+  activeTicketId: string | null;
+  activeQueueToken: string | null;
+  lastInteractionAt: string;
+  lastHeartbeatAt: string;
+  secondsSinceLastTouch: number;
+  revision: number;
+  shadowViewersCount: number;
+  takeover: {
+    active: boolean;
+    staffDisplay: string;
+    staffRole: string;
+    acquiredAt: string;
+    expiresAt: string;
+    isMine: boolean;
+    sessionLeaseId: string | null;
+  } | null;
+}
+
+export interface KioskDeviceMirrorResponse {
+  shadowViewing: boolean;
+  shadowViewersCount: number;
+  takeoverActive: boolean;
+  takeoverStaffDisplay: string | null;
+  revision: number;
+  remotePatchRevision: number;
+  remoteState: {
+    atmPhase: "ATTRACT" | "ACTIVE";
+    searchQuery: string;
+    selectedCategory: string;
+    cartLines: KioskLiveCartLine[];
+    paymentChoice: KioskLivePaymentChoice;
+    stagingHint: WalkInStagingHint;
+    customerName: string;
+    customerPhone: string;
+    notes: string;
+  } | null;
+  remoteSubmittedTicket: {
+    id: string;
+    requestNumber: string;
+    queueToken: string;
+    revision: number;
+  } | null;
+}
+
+export class KioskLeaseConflictError extends Error {
+  public readonly code = "LEASE_HELD";
+  public readonly httpStatus = 409;
+  constructor(
+    message: string,
+    public readonly heldBy?: string | null,
+    public readonly expiresAt?: string | null
+  ) {
+    super(message);
+    this.name = "KioskLeaseConflictError";
+  }
+}
+
+type LiveSubscriber = (event: {
+  type: "snapshot_update" | "lease_changed" | "takeover_submitted";
+  tenantSlug: string;
+  deviceId: string;
+  at: string;
+}) => void;
+
+interface GlobalKioskLiveStore {
+  sessions: Map<string, StoredLiveKioskSession>;
+  subscribersByTenant: Map<string, Set<LiveSubscriber>>;
+}
+
+const globalForKioskLive = globalThis as unknown as {
+  __uasKioskLiveStore?: GlobalKioskLiveStore;
+};
+
+function getStore(): GlobalKioskLiveStore {
+  if (!globalForKioskLive.__uasKioskLiveStore) {
+    globalForKioskLive.__uasKioskLiveStore = {
+      sessions: new Map(),
+      subscribersByTenant: new Map(),
+    };
+  }
+  return globalForKioskLive.__uasKioskLiveStore;
+}
+
+function sessionKey(tenantSlug: string, deviceId: string): string {
+  return `${tenantSlug.trim().toLowerCase()}::${deviceId.trim()}`;
+}
+
+function notifyTenantSubscribers(
+  tenantSlug: string,
+  deviceId: string,
+  type: "snapshot_update" | "lease_changed" | "takeover_submitted"
+) {
+  const subs = getStore().subscribersByTenant.get(tenantSlug.trim().toLowerCase());
+  if (!subs || subs.size === 0) return;
+  const payload = { type, tenantSlug, deviceId, at: new Date().toISOString() };
+  for (const fn of subs) {
+    try {
+      fn(payload);
+    } catch {
+      // Ignore closed subscriber errors
+    }
+  }
+}
+
+export function subscribeTenantKioskLive(
+  tenantSlug: string,
+  listener: LiveSubscriber
+): () => void {
+  const slug = tenantSlug.trim().toLowerCase() || "default";
+  const store = getStore();
+  let set = store.subscribersByTenant.get(slug);
+  if (!set) {
+    set = new Set();
+    store.subscribersByTenant.set(slug, set);
+  }
+  set.add(listener);
+  return () => {
+    set?.delete(listener);
+    if (set && set.size === 0) {
+      store.subscribersByTenant.delete(slug);
+    }
+  };
+}
+
+/**
+ * Masks customer names in read-only shadow views so bystanders/non-assisting staff
+ * never see raw PII unless an audited takeover lease is held.
+ */
+export function maskCustomerNameForShadow(raw: string): string {
+  const clean = String(raw || "").trim();
+  if (!clean) return "";
+  const parts = clean.split(/\s+/).filter(Boolean);
+  return parts
+    .map((word) => {
+      if (word.length <= 2) return `${word[0] || ""}*`;
+      return `${word.slice(0, 2)}${"*".repeat(Math.min(4, word.length - 2))}`;
+    })
+    .join(" ");
+}
+
+/**
+ * Masks phone numbers in read-only shadow views (e.g. `771234567` -> `771***567`).
+ */
+export function maskCustomerPhoneForShadow(raw: string): string {
+  const clean = String(raw || "").trim();
+  if (!clean) return "";
+  if (clean.length <= 4) return "*".repeat(clean.length);
+  const head = clean.slice(0, 3);
+  const tail = clean.slice(-2);
+  return `${head}${"*".repeat(Math.max(3, clean.length - 5))}${tail}`;
+}
+
+function normalizeStep(raw: unknown): KioskLiveStep {
+  const v = String(raw || "").trim().toLowerCase();
+  if (v === "cart" || v === "checkout" || v === "receipt") return v;
+  return "catalog";
+}
+
+function sanitizeCartLines(rawLines: unknown): { lines: KioskLiveCartLine[]; total: number } {
+  if (!Array.isArray(rawLines)) return { lines: [], total: 0 };
+  const lines: KioskLiveCartLine[] = [];
+  let total = 0;
+
+  for (let i = 0; i < Math.min(100, rawLines.length); i++) {
+    const raw = rawLines[i] as Record<string, unknown> | null;
+    if (!raw || typeof raw !== "object") continue;
+    const description = String(raw.description || "").trim().slice(0, 180);
+    if (!description && !raw.itemId) continue;
+
+    const unitPrice = Math.max(0, round2Decimal(Number(raw.unitPrice) || 0));
+    const factorToBase = Math.max(0.0001, round4Decimal(Number(raw.factorToBase) || 1));
+    const pricingMode = normalizeLinePricingMode(raw.pricingMode);
+    let quantity = Math.max(0, round4Decimal(Number(raw.quantity) || 0));
+    let requestedAmount: number | null =
+      raw.requestedAmount !== undefined &&
+      raw.requestedAmount !== null &&
+      raw.requestedAmount !== "" &&
+      Number.isFinite(Number(raw.requestedAmount))
+        ? round2Decimal(Number(raw.requestedAmount))
+        : null;
+    let lineTotal = round2Decimal(dMul(quantity, unitPrice, 4));
+
+    if (pricingMode === "AMOUNT" && requestedAmount && requestedAmount > 0 && unitPrice > 0) {
+      const calc = resolveLineAmountPricing({
+        pricingMode: "AMOUNT",
+        unitPrice,
+        requestedAmount,
+        factorToBase,
+        allowPartial: true,
+      });
+      if (calc.ok) {
+        quantity = calc.derivedQty;
+        requestedAmount = calc.requestedAmount;
+        lineTotal = calc.effectiveLineTotal;
+      }
+    }
+
+    total = dAdd(total, lineTotal, 2);
+    const unitCode = String(raw.unitCode || "CARTON").trim().toUpperCase().slice(0, 32) || "CARTON";
+    const customUnitLabel =
+      unitCode === "OTHER"
+        ? String(raw.customUnitLabel || raw.unitLabel || "").trim().slice(0, 60)
+        : "";
+    const unitLabel =
+      String(raw.unitLabel || customUnitLabel || (unitCode === "CARTON" ? "كرتون" : "حبة"))
+        .trim()
+        .slice(0, 60);
+
+    // Explicitly construct whitelisted customer/shadow-safe object (ZERO internal cost/margin fields)
+    lines.push({
+      key: String(raw.key || `kl-${i + 1}`).slice(0, 64),
+      itemId: raw.itemId ? String(raw.itemId).trim() : null,
+      sku: String(raw.sku || "").trim().slice(0, 64),
+      description,
+      unitId: raw.unitId ? String(raw.unitId).trim() : null,
+      unitCode,
+      unitLabel,
+      customUnitLabel,
+      factorToBase,
+      pricingMode,
+      requestedAmount: pricingMode === "AMOUNT" ? requestedAmount : null,
+      quantity,
+      unitPrice,
+      lineTotal,
+      isUnlistedCustom: Boolean(raw.isUnlistedCustom || !raw.itemId),
+      notes: String(raw.notes || "").trim().slice(0, 200),
+    });
+  }
+
+  return { lines, total };
+}
+
+function pruneExpiredState(rec: StoredLiveKioskSession, nowMs: number) {
+  if (rec.takeover && rec.takeover.expiresAtMs <= nowMs) {
+    rec.takeover = null;
+  }
+  for (const [uid, viewer] of rec.shadowViewers.entries()) {
+    if (viewer.expiresAtMs <= nowMs) {
+      rec.shadowViewers.delete(uid);
+    }
+  }
+}
+
+function computeLiveStatus(rec: StoredLiveKioskSession, nowMs: number): KioskLiveStatus {
+  pruneExpiredState(rec, nowMs);
+  if (rec.takeover) return "in_takeover";
+  const secSinceHeartbeat = Math.max(0, Math.floor((nowMs - rec.lastHeartbeatMs) / 1000));
+  const secSinceTouch = Math.max(0, Math.floor((nowMs - rec.lastInteractionMs) / 1000));
+  if (secSinceHeartbeat > ONLINE_HEARTBEAT_WINDOW_SEC) {
+    return "idle";
+  }
+  if (
+    rec.atmPhase === "ACTIVE" &&
+    (rec.cartLines.length > 0 || rec.activeStep !== "catalog") &&
+    secSinceTouch >= STALLED_THRESHOLD_SEC
+  ) {
+    return "stalled";
+  }
+  if (rec.atmPhase === "ATTRACT") {
+    return "idle";
+  }
+  return "online";
+}
+
+function ensureSessionRecord(params: {
+  tenantSlug: string;
+  deviceId: string;
+  deviceLabel?: string;
+  screenMode?: "KIOSK_GATE" | "GOODS_REGISTRATION_SCREEN";
+  branch?: string;
+  warehouse?: string;
+}): StoredLiveKioskSession {
+  const slug = params.tenantSlug.trim().toLowerCase() || "default";
+  const key = sessionKey(slug, params.deviceId);
+  const store = getStore();
+  let rec = store.sessions.get(key);
+  const now = new Date();
+  if (!rec) {
+    rec = {
+      tenantSlug: slug,
+      deviceId: params.deviceId,
+      deviceLabel: params.deviceLabel || params.deviceId,
+      screenMode:
+        params.screenMode === "GOODS_REGISTRATION_SCREEN"
+          ? "GOODS_REGISTRATION_SCREEN"
+          : "KIOSK_GATE",
+      branch: params.branch || "الفرع الرئيسي",
+      warehouse: params.warehouse || "المستودع الرئيسي",
+      atmPhase: "ATTRACT",
+      activeStep: "catalog",
+      searchQuery: "",
+      selectedCategory: "ALL",
+      cartLines: [],
+      cartTotal: 0,
+      currency: "YER",
+      paymentChoice: { methodId: null, labelAr: null, channelType: null, reference: null },
+      stagingHint: "COUNTER_PICKUP",
+      customerName: "",
+      customerPhone: "",
+      notes: "",
+      activeTicketId: null,
+      activeQueueToken: null,
+      lastInteractionAt: now.toISOString(),
+      lastInteractionMs: now.getTime(),
+      lastHeartbeatAt: now.toISOString(),
+      lastHeartbeatMs: now.getTime(),
+      revision: 1,
+      remotePatchRevision: 0,
+      remoteSubmittedTicket: null,
+      takeover: null,
+      shadowViewers: new Map(),
+    };
+    store.sessions.set(key, rec);
+  } else {
+    if (params.deviceLabel) rec.deviceLabel = params.deviceLabel;
+    if (params.screenMode) rec.screenMode = params.screenMode;
+    if (params.branch) rec.branch = params.branch;
+    if (params.warehouse) rec.warehouse = params.warehouse;
+  }
+  return rec;
+}
+
+function serializeLiveTileForStaff(
+  rec: StoredLiveKioskSession,
+  viewerUserId: string | null
+): PublicKioskLiveTileView {
+  const nowMs = Date.now();
+  const status = computeLiveStatus(rec, nowMs);
+  const isTakeoverOwner = Boolean(
+    rec.takeover && viewerUserId && rec.takeover.staffUserId === viewerUserId
+  );
+  const secondsSinceLastTouch = Math.max(0, Math.floor((nowMs - rec.lastInteractionMs) / 1000));
+
+  return {
+    tenantSlug: rec.tenantSlug,
+    deviceId: rec.deviceId,
+    deviceLabel: rec.deviceLabel,
+    screenMode: rec.screenMode,
+    branch: rec.branch,
+    warehouse: rec.warehouse,
+    status,
+    atmPhase: rec.atmPhase,
+    activeStep: rec.activeStep,
+    searchQuery: rec.searchQuery,
+    selectedCategory: rec.selectedCategory,
+    cartLines: rec.cartLines,
+    cartCount: rec.cartLines.length,
+    cartTotal: rec.cartTotal,
+    currency: rec.currency,
+    paymentChoice: rec.paymentChoice,
+    stagingHint: rec.stagingHint,
+    customerName: isTakeoverOwner
+      ? rec.customerName
+      : maskCustomerNameForShadow(rec.customerName),
+    customerPhone: isTakeoverOwner
+      ? rec.customerPhone
+      : maskCustomerPhoneForShadow(rec.customerPhone),
+    customerMasked: !isTakeoverOwner && Boolean(rec.customerName || rec.customerPhone),
+    notes: rec.notes,
+    activeTicketId: rec.activeTicketId,
+    activeQueueToken: rec.activeQueueToken,
+    lastInteractionAt: rec.lastInteractionAt,
+    lastHeartbeatAt: rec.lastHeartbeatAt,
+    secondsSinceLastTouch,
+    revision: rec.revision,
+    shadowViewersCount: rec.shadowViewers.size,
+    takeover: rec.takeover
+      ? {
+          active: true,
+          staffDisplay: rec.takeover.staffDisplay,
+          staffRole: rec.takeover.staffRole,
+          acquiredAt: rec.takeover.acquiredAt,
+          expiresAt: rec.takeover.expiresAt,
+          isMine: isTakeoverOwner,
+          sessionLeaseId: isTakeoverOwner ? rec.takeover.sessionLeaseId : null,
+        }
+      : null,
+  };
+}
+
+/**
+ * Ingests a throttled heartbeat or immediate interaction event from a paired `/portal/kiosk` device.
+ * While an active staff takeover lease exists, the server remains authoritative for cart/payment/search
+ * so conflicting kiosk writes do not clobber staff edits; instead the latest `remoteState` is mirrored back.
+ */
+export function ingestKioskTelemetryHeartbeat(params: {
+  tenantSlug: string;
+  device: Pick<PublicKioskDeviceView, "deviceId" | "label" | "screenMode">;
+  branch?: string | null;
+  warehouse?: string | null;
+  atmPhase?: string | null;
+  activeStep?: string | null;
+  searchQuery?: string | null;
+  selectedCategory?: string | null;
+  cartLines?: unknown;
+  currency?: string | null;
+  paymentChoice?: {
+    methodId?: string | null;
+    labelAr?: string | null;
+    channelType?: string | null;
+    reference?: string | null;
+  } | null;
+  stagingHint?: string | null;
+  customerName?: string | null;
+  customerPhone?: string | null;
+  notes?: string | null;
+  activeTicketId?: string | null;
+  activeQueueToken?: string | null;
+  lastInteractionAt?: string | null;
+  clientAppliedPatchRevision?: number | null;
+}): KioskDeviceMirrorResponse {
+  const now = new Date();
+  const nowMs = now.getTime();
+  const isNewSession = !getStore().sessions.has(sessionKey(params.tenantSlug, params.device.deviceId));
+  const rec = ensureSessionRecord({
+    tenantSlug: params.tenantSlug,
+    deviceId: params.device.deviceId,
+    deviceLabel: params.device.label,
+    screenMode: params.device.screenMode,
+    branch: params.branch?.trim() || undefined,
+    warehouse: params.warehouse?.trim() || undefined,
+  });
+
+  pruneExpiredState(rec, nowMs);
+  rec.lastHeartbeatAt = now.toISOString();
+  rec.lastHeartbeatMs = nowMs;
+
+  if (params.lastInteractionAt) {
+    const parsedMs = new Date(params.lastInteractionAt).getTime();
+    if (
+      Number.isFinite(parsedMs) &&
+      parsedMs <= nowMs + 5000 &&
+      (isNewSession || !rec.takeover)
+    ) {
+      rec.lastInteractionMs = parsedMs;
+      rec.lastInteractionAt = new Date(parsedMs).toISOString();
+    }
+  }
+
+  const clientAppliedRev = Math.max(0, Math.floor(Number(params.clientAppliedPatchRevision) || 0));
+
+  // Only accept kiosk local state mutations when NO staff takeover lease is currently holding the screen
+  if (!rec.takeover) {
+    if (params.atmPhase !== undefined) {
+      rec.atmPhase = String(params.atmPhase || "").toUpperCase() === "ACTIVE" ? "ACTIVE" : "ATTRACT";
+    }
+    if (params.activeStep !== undefined) {
+      rec.activeStep = normalizeStep(params.activeStep);
+    }
+    if (params.cartLines !== undefined) {
+      const { lines, total } = sanitizeCartLines(params.cartLines);
+      rec.cartLines = lines;
+      rec.cartTotal = total;
+    }
+    if (params.searchQuery !== undefined) {
+      rec.searchQuery = String(params.searchQuery || "").trim().slice(0, 120);
+    }
+    if (params.selectedCategory !== undefined) {
+      rec.selectedCategory = String(params.selectedCategory || "ALL").trim().slice(0, 80) || "ALL";
+    }
+    if (params.currency !== undefined) {
+      rec.currency = String(params.currency || "YER").trim().toUpperCase().slice(0, 6) || "YER";
+    }
+    if (params.paymentChoice !== undefined) {
+      rec.paymentChoice = {
+        methodId: params.paymentChoice?.methodId ? String(params.paymentChoice.methodId).trim() : null,
+        labelAr: params.paymentChoice?.labelAr ? String(params.paymentChoice.labelAr).trim().slice(0, 80) : null,
+        channelType: params.paymentChoice?.channelType
+          ? String(params.paymentChoice.channelType).trim().toUpperCase().slice(0, 32)
+          : null,
+        reference: params.paymentChoice?.reference
+          ? String(params.paymentChoice.reference).trim().slice(0, 120)
+          : null,
+      };
+    }
+    if (params.stagingHint !== undefined) {
+      rec.stagingHint = normalizeWalkInStagingHint(params.stagingHint);
+    }
+    if (params.customerName !== undefined) {
+      rec.customerName = String(params.customerName || "").trim().slice(0, 120);
+    }
+    if (params.customerPhone !== undefined) {
+      rec.customerPhone = String(params.customerPhone || "").trim().slice(0, 40);
+    }
+    if (params.notes !== undefined) {
+      rec.notes = String(params.notes || "").trim().slice(0, 300);
+    }
+    if (params.activeTicketId !== undefined) {
+      rec.activeTicketId = params.activeTicketId ? String(params.activeTicketId).trim() : null;
+    }
+    if (params.activeQueueToken !== undefined) {
+      rec.activeQueueToken = params.activeQueueToken ? String(params.activeQueueToken).trim() : null;
+    }
+    rec.revision += 1;
+
+    // Clear remoteSubmittedTicket once kiosk acknowledged it or reset to ATTRACT
+    if (
+      rec.remoteSubmittedTicket &&
+      (clientAppliedRev >= rec.remoteSubmittedTicket.revision || rec.atmPhase === "ATTRACT")
+    ) {
+      rec.remoteSubmittedTicket = null;
+    }
+  }
+
+  notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "snapshot_update");
+
+  const hasNewRemotePatch = rec.remotePatchRevision > clientAppliedRev;
+  const hasUnseenSubmit = Boolean(
+    rec.remoteSubmittedTicket && rec.remoteSubmittedTicket.revision > clientAppliedRev
+  );
+
+  return {
+    shadowViewing: rec.shadowViewers.size > 0,
+    shadowViewersCount: rec.shadowViewers.size,
+    takeoverActive: Boolean(rec.takeover),
+    takeoverStaffDisplay: rec.takeover?.staffDisplay ?? null,
+    revision: rec.revision,
+    remotePatchRevision: rec.remotePatchRevision,
+    remoteState:
+      hasNewRemotePatch || Boolean(rec.takeover)
+        ? {
+            atmPhase: rec.atmPhase,
+            searchQuery: rec.searchQuery,
+            selectedCategory: rec.selectedCategory,
+            cartLines: rec.cartLines,
+            paymentChoice: rec.paymentChoice,
+            stagingHint: rec.stagingHint,
+            customerName: rec.customerName,
+            customerPhone: rec.customerPhone,
+            notes: rec.notes,
+          }
+        : null,
+    remoteSubmittedTicket: hasUnseenSubmit ? rec.remoteSubmittedTicket : null,
+  };
+}
+
+/**
+ * Lists all ACTIVE paired kiosk devices for the active tenant merged with live session telemetry.
+ * Strictly isolated by `tenantSlug` and returns masked PII for read-only views.
+ */
+export async function listTenantLiveKioskTiles(params: {
+  tenantSlug: string;
+  viewerUserId: string | null;
+}): Promise<PublicKioskLiveTileView[]> {
+  const slug = params.tenantSlug.trim().toLowerCase() || "default";
+  const [devices, defaultWh] = await Promise.all([
+    listKioskDevices(slug),
+    prisma.warehouse.findFirst({ orderBy: { isDefault: "desc" }, select: { nameAr: true } }).catch(() => null),
+  ]);
+  const activeDevices = devices.filter((d) => d.status === "ACTIVE");
+  const defaultWarehouseName = defaultWh?.nameAr || "المستودع الرئيسي";
+  const store = getStore();
+
+  return activeDevices.map((d) => {
+    const key = sessionKey(slug, d.deviceId);
+    let rec = store.sessions.get(key);
+    if (!rec) {
+      const seenMs = new Date(d.lastSeenAt).getTime();
+      const safeSeenMs = Number.isFinite(seenMs) ? seenMs : 0;
+      rec = {
+        tenantSlug: slug,
+        deviceId: d.deviceId,
+        deviceLabel: d.label,
+        screenMode: d.screenMode,
+        branch: "الفرع الرئيسي",
+        warehouse: defaultWarehouseName,
+        atmPhase: "ATTRACT",
+        activeStep: "catalog",
+        searchQuery: "",
+        selectedCategory: "ALL",
+        cartLines: [],
+        cartTotal: 0,
+        currency: "YER",
+        paymentChoice: { methodId: null, labelAr: null, channelType: null, reference: null },
+        stagingHint: "COUNTER_PICKUP",
+        customerName: "",
+        customerPhone: "",
+        notes: "",
+        activeTicketId: null,
+        activeQueueToken: null,
+        lastInteractionAt: d.lastSeenAt,
+        lastInteractionMs: safeSeenMs,
+        lastHeartbeatAt: d.lastSeenAt,
+        lastHeartbeatMs: safeSeenMs,
+        revision: 0,
+        remotePatchRevision: 0,
+        remoteSubmittedTicket: null,
+        takeover: null,
+        shadowViewers: new Map(),
+      };
+    } else {
+      rec.deviceLabel = d.label;
+      rec.screenMode = d.screenMode;
+      if (!rec.warehouse) rec.warehouse = defaultWarehouseName;
+    }
+    return serializeLiveTileForStaff(rec, params.viewerUserId);
+  });
+}
+
+async function assertTenantActiveKioskDevice(tenantSlug: string, deviceId: string) {
+  const slug = tenantSlug.trim().toLowerCase() || "default";
+  const devices = await listKioskDevices(slug);
+  const found = devices.find((d) => d.deviceId === deviceId && d.status === "ACTIVE");
+  if (!found) {
+    throw new Error("KIOSK_DEVICE_NOT_FOUND: جهاز الكشك غير موجود أو غير نشط ضمن نطاق هذه المنشأة.");
+  }
+  return found;
+}
+
+/**
+ * Registers or refreshes read-only shadow viewer presence (`KIOSK_SHADOW_OPEN` audit on first open).
+ */
+export async function openOrHeartbeatKioskShadow(params: {
+  tenantSlug: string;
+  deviceId: string;
+  isInitialOpen: boolean;
+  actor: WalkInActor;
+}): Promise<PublicKioskLiveTileView> {
+  const device = await assertTenantActiveKioskDevice(params.tenantSlug, params.deviceId);
+  const rec = ensureSessionRecord({
+    tenantSlug: params.tenantSlug,
+    deviceId: device.deviceId,
+    deviceLabel: device.label,
+    screenMode: device.screenMode,
+  });
+  const nowMs = Date.now();
+  pruneExpiredState(rec, nowMs);
+
+  const viewerKey = params.actor.userId || params.actor.userDisplay;
+  const wasAlreadyViewing = rec.shadowViewers.has(viewerKey);
+  rec.shadowViewers.set(viewerKey, {
+    userId: viewerKey,
+    userDisplay: params.actor.userDisplay,
+    expiresAtMs: nowMs + SHADOW_VIEWER_TTL_MS,
+  });
+
+  if (params.isInitialOpen || !wasAlreadyViewing) {
+    await prisma.$transaction((tx) =>
+      appendAuditLogTx(tx, {
+        ...params.actor,
+        actionType: "KIOSK_SHADOW_OPEN",
+        entityReference: `KioskDevice:${device.deviceId}`,
+        details: `[tenant:${rec.tenantSlug}] [device:${device.deviceId}] فتح عرض المراقبة المباشر (Shadow View) لشاشة الكشك (${device.label})`,
+      })
+    );
+    notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "snapshot_update");
+  }
+
+  return serializeLiveTileForStaff(rec, params.actor.userId ?? null);
+}
+
+export async function closeKioskShadow(params: {
+  tenantSlug: string;
+  deviceId: string;
+  actor: WalkInActor;
+}) {
+  const key = sessionKey(params.tenantSlug, params.deviceId);
+  const rec = getStore().sessions.get(key);
+  if (!rec) return;
+  const viewerKey = params.actor.userId || params.actor.userDisplay;
+  rec.shadowViewers.delete(viewerKey);
+  notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "snapshot_update");
+}
+
+/**
+ * Acquires a short-lived optimistic co-edit takeover lease (`sessionLeaseId`).
+ * Throws `KioskLeaseConflictError` (`409 LEASE_HELD`) if another staff member holds a non-expired lease.
+ */
+export async function acquireKioskTakeoverLease(params: {
+  tenantSlug: string;
+  deviceId: string;
+  ttlSec?: number;
+  actor: WalkInActor;
+}): Promise<{ sessionLeaseId: string; expiresAt: string; tile: PublicKioskLiveTileView }> {
+  if (!params.actor.userId) {
+    throw new Error("STAFF_AUTH_REQUIRED: يتطلب التحكم بجلسة الكشك مستخدماً مصادقاً عليه.");
+  }
+  const device = await assertTenantActiveKioskDevice(params.tenantSlug, params.deviceId);
+  const rec = ensureSessionRecord({
+    tenantSlug: params.tenantSlug,
+    deviceId: device.deviceId,
+    deviceLabel: device.label,
+    screenMode: device.screenMode,
+  });
+
+  const now = new Date();
+  const nowMs = now.getTime();
+  pruneExpiredState(rec, nowMs);
+
+  const ttlSec = Math.min(
+    MAX_TAKEOVER_LEASE_TTL_SEC,
+    Math.max(MIN_TAKEOVER_LEASE_TTL_SEC, Math.floor(Number(params.ttlSec) || DEFAULT_TAKEOVER_LEASE_TTL_SEC))
+  );
+  const expiresAtMs = nowMs + ttlSec * 1000;
+  const expiresAt = new Date(expiresAtMs).toISOString();
+
+  if (rec.takeover && rec.takeover.staffUserId !== params.actor.userId) {
+    throw new KioskLeaseConflictError(
+      `LEASE_HELD: الجلسة قيد المساعدة حالياً من قبل الموظف (${rec.takeover.staffDisplay}) حتى ${rec.takeover.expiresAt}.`,
+      rec.takeover.staffDisplay,
+      rec.takeover.expiresAt
+    );
+  }
+
+  const isRenewal = Boolean(rec.takeover && rec.takeover.staffUserId === params.actor.userId);
+  const sessionLeaseId = isRenewal
+    ? rec.takeover!.sessionLeaseId
+    : `klease_${crypto.randomBytes(12).toString("hex")}`;
+
+  rec.takeover = {
+    sessionLeaseId,
+    staffUserId: params.actor.userId,
+    staffDisplay: params.actor.userDisplay,
+    staffRole: params.actor.userRole,
+    acquiredAt: isRenewal ? rec.takeover!.acquiredAt : now.toISOString(),
+    expiresAt,
+    expiresAtMs,
+  };
+  rec.atmPhase = "ACTIVE";
+  rec.lastInteractionAt = now.toISOString();
+  rec.lastInteractionMs = nowMs;
+
+  if (!isRenewal) {
+    await prisma.$transaction((tx) =>
+      appendAuditLogTx(tx, {
+        ...params.actor,
+        actionType: "KIOSK_TAKEOVER_START",
+        entityReference: `KioskDevice:${device.deviceId}`,
+        details: `[tenant:${rec.tenantSlug}] [device:${device.deviceId}] [lease:${sessionLeaseId}] بدء التحكم ومساعدة العميل على شاشة الكشك (${device.label}) لمدة ${ttlSec} ثانية`,
+      })
+    );
+  }
+
+  notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "lease_changed");
+  return {
+    sessionLeaseId,
+    expiresAt,
+    tile: serializeLiveTileForStaff(rec, params.actor.userId),
+  };
+}
+
+function assertHeldLeaseOrThrow(
+  rec: StoredLiveKioskSession,
+  sessionLeaseId: string,
+  staffUserId: string
+) {
+  const nowMs = Date.now();
+  pruneExpiredState(rec, nowMs);
+  if (!rec.takeover) {
+    throw new KioskLeaseConflictError(
+      "LEASE_HELD: انتهت مهلة جلسة التحكم أو تم تحريرها — يرجى إعادة الاستحواذ على التحكم.",
+      null,
+      null
+    );
+  }
+  if (
+    rec.takeover.sessionLeaseId !== sessionLeaseId ||
+    rec.takeover.staffUserId !== staffUserId
+  ) {
+    throw new KioskLeaseConflictError(
+      `LEASE_HELD: التحكم بهذه الشاشة مملوك حالياً للموظف (${rec.takeover.staffDisplay}).`,
+      rec.takeover.staffDisplay,
+      rec.takeover.expiresAt
+    );
+  }
+}
+
+export async function heartbeatKioskTakeoverLease(params: {
+  tenantSlug: string;
+  deviceId: string;
+  sessionLeaseId: string;
+  ttlSec?: number;
+  actor: WalkInActor;
+}): Promise<{ sessionLeaseId: string; expiresAt: string; tile: PublicKioskLiveTileView }> {
+  if (!params.actor.userId) {
+    throw new Error("STAFF_AUTH_REQUIRED");
+  }
+  const device = await assertTenantActiveKioskDevice(params.tenantSlug, params.deviceId);
+  const rec = ensureSessionRecord({
+    tenantSlug: params.tenantSlug,
+    deviceId: device.deviceId,
+    deviceLabel: device.label,
+    screenMode: device.screenMode,
+  });
+
+  assertHeldLeaseOrThrow(rec, params.sessionLeaseId, params.actor.userId);
+  const ttlSec = Math.min(
+    MAX_TAKEOVER_LEASE_TTL_SEC,
+    Math.max(MIN_TAKEOVER_LEASE_TTL_SEC, Math.floor(Number(params.ttlSec) || DEFAULT_TAKEOVER_LEASE_TTL_SEC))
+  );
+  const nowMs = Date.now();
+  rec.takeover!.expiresAtMs = nowMs + ttlSec * 1000;
+  rec.takeover!.expiresAt = new Date(rec.takeover!.expiresAtMs).toISOString();
+
+  return {
+    sessionLeaseId: rec.takeover!.sessionLeaseId,
+    expiresAt: rec.takeover!.expiresAt,
+    tile: serializeLiveTileForStaff(rec, params.actor.userId),
+  };
+}
+
+/**
+ * Applies a staff co-edit patch to the live kiosk session while verifying optimistic `sessionLeaseId`.
+ * Preserves immutable catalog `unitPrice` and computes `AMOUNT`-derived quantities cleanly.
+ */
+export async function applyKioskTakeoverPatch(params: {
+  tenantSlug: string;
+  deviceId: string;
+  sessionLeaseId: string;
+  searchQuery?: string;
+  selectedCategory?: string;
+  cartLines?: unknown;
+  paymentChoice?: KioskLivePaymentChoice;
+  stagingHint?: string;
+  customerName?: string;
+  customerPhone?: string;
+  notes?: string;
+  actor: WalkInActor;
+}): Promise<PublicKioskLiveTileView> {
+  if (!params.actor.userId) {
+    throw new Error("STAFF_AUTH_REQUIRED");
+  }
+  const device = await assertTenantActiveKioskDevice(params.tenantSlug, params.deviceId);
+  const rec = ensureSessionRecord({
+    tenantSlug: params.tenantSlug,
+    deviceId: device.deviceId,
+    deviceLabel: device.label,
+    screenMode: device.screenMode,
+  });
+
+  assertHeldLeaseOrThrow(rec, params.sessionLeaseId, params.actor.userId);
+
+  const now = new Date();
+  const nowMs = now.getTime();
+  // Auto-extend lease slightly on active edit
+  rec.takeover!.expiresAtMs = Math.max(
+    rec.takeover!.expiresAtMs,
+    nowMs + DEFAULT_TAKEOVER_LEASE_TTL_SEC * 1000
+  );
+  rec.takeover!.expiresAt = new Date(rec.takeover!.expiresAtMs).toISOString();
+
+  if (params.searchQuery !== undefined) {
+    rec.searchQuery = String(params.searchQuery || "").trim().slice(0, 120);
+  }
+  if (params.selectedCategory !== undefined) {
+    rec.selectedCategory = String(params.selectedCategory || "ALL").trim().slice(0, 80) || "ALL";
+  }
+  if (params.cartLines !== undefined) {
+    const { lines, total } = sanitizeCartLines(params.cartLines);
+    rec.cartLines = lines;
+    rec.cartTotal = total;
+    rec.activeStep = lines.length > 0 ? "cart" : "catalog";
+  }
+  if (params.paymentChoice !== undefined) {
+    rec.paymentChoice = {
+      methodId: params.paymentChoice.methodId ? String(params.paymentChoice.methodId).trim() : null,
+      labelAr: params.paymentChoice.labelAr ? String(params.paymentChoice.labelAr).trim().slice(0, 80) : null,
+      channelType: params.paymentChoice.channelType
+        ? String(params.paymentChoice.channelType).trim().toUpperCase().slice(0, 32)
+        : null,
+      reference: params.paymentChoice.reference
+        ? String(params.paymentChoice.reference).trim().slice(0, 120)
+        : null,
+    };
+    if (rec.cartLines.length > 0 && rec.paymentChoice.methodId) {
+      rec.activeStep = "checkout";
+    }
+  }
+  if (params.stagingHint !== undefined) {
+    rec.stagingHint = normalizeWalkInStagingHint(params.stagingHint);
+  }
+  if (params.customerName !== undefined) {
+    rec.customerName = String(params.customerName || "").trim().slice(0, 120);
+  }
+  if (params.customerPhone !== undefined) {
+    rec.customerPhone = String(params.customerPhone || "").trim().slice(0, 40);
+  }
+  if (params.notes !== undefined) {
+    rec.notes = String(params.notes || "").trim().slice(0, 300);
+  }
+
+  rec.atmPhase = "ACTIVE";
+  rec.lastInteractionAt = now.toISOString();
+  rec.lastInteractionMs = nowMs;
+  rec.revision += 1;
+  rec.remotePatchRevision = rec.revision;
+
+  notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "snapshot_update");
+  return serializeLiveTileForStaff(rec, params.actor.userId);
+}
+
+/**
+ * Releases an active takeover lease and writes `KIOSK_TAKEOVER_END` to `ImmutableAuditLog`.
+ */
+export async function releaseKioskTakeoverLease(params: {
+  tenantSlug: string;
+  deviceId: string;
+  sessionLeaseId?: string | null;
+  reason?: string;
+  actor: WalkInActor;
+}): Promise<{ released: boolean; tile: PublicKioskLiveTileView }> {
+  if (!params.actor.userId) {
+    throw new Error("STAFF_AUTH_REQUIRED");
+  }
+  const device = await assertTenantActiveKioskDevice(params.tenantSlug, params.deviceId);
+  const rec = ensureSessionRecord({
+    tenantSlug: params.tenantSlug,
+    deviceId: device.deviceId,
+    deviceLabel: device.label,
+    screenMode: device.screenMode,
+  });
+
+  const nowMs = Date.now();
+  pruneExpiredState(rec, nowMs);
+
+  if (!rec.takeover) {
+    return { released: false, tile: serializeLiveTileForStaff(rec, params.actor.userId) };
+  }
+
+  const isOwner = rec.takeover.staffUserId === params.actor.userId;
+  const leaseMatches =
+    !params.sessionLeaseId || rec.takeover.sessionLeaseId === params.sessionLeaseId;
+  const isSuperAdminForce = params.actor.userRole === "SUPER_ADMIN" && !params.sessionLeaseId;
+
+  if ((!isOwner || !leaseMatches) && !isSuperAdminForce) {
+    throw new KioskLeaseConflictError(
+      `LEASE_HELD: لا يمكن إنهاء تحكم الموظف (${rec.takeover.staffDisplay}).`,
+      rec.takeover.staffDisplay,
+      rec.takeover.expiresAt
+    );
+  }
+
+  const endedLeaseId = rec.takeover.sessionLeaseId;
+  rec.takeover = null;
+
+  await prisma.$transaction((tx) =>
+    appendAuditLogTx(tx, {
+      ...params.actor,
+      actionType: "KIOSK_TAKEOVER_END",
+      entityReference: `KioskDevice:${device.deviceId}`,
+      details: `[tenant:${rec.tenantSlug}] [device:${device.deviceId}] [lease:${endedLeaseId}] إنهاء التحكم بجلسة الكشك (${device.label})${params.reason ? ` — ${params.reason}` : ""}`,
+    })
+  );
+
+  notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "lease_changed");
+  return { released: true, tile: serializeLiveTileForStaff(rec, params.actor.userId) };
+}
+
+/**
+ * Submits the mirrored kiosk cart on behalf of the customer while holding the takeover lease.
+ * Reuses `submitStaffAssistedGoodsRegistration`, enforces catalog `unitPrice`, `AMOUNT` divisibility/step
+ * guards, and `StockBucket.availableBaseQty`, and logs `KIOSK_TAKEOVER_SUBMIT` + `KIOSK_TAKEOVER_END`.
+ */
+export async function submitKioskTakeoverOrder(params: {
+  tenantSlug: string;
+  deviceId: string;
+  sessionLeaseId: string;
+  actor: WalkInActor;
+}): Promise<{ ticket: WalkInGateTicketView; tile: PublicKioskLiveTileView }> {
+  if (!params.actor.userId) {
+    throw new Error("STAFF_AUTH_REQUIRED");
+  }
+  const device = await assertTenantActiveKioskDevice(params.tenantSlug, params.deviceId);
+  const rec = ensureSessionRecord({
+    tenantSlug: params.tenantSlug,
+    deviceId: device.deviceId,
+    deviceLabel: device.label,
+    screenMode: device.screenMode,
+  });
+
+  assertHeldLeaseOrThrow(rec, params.sessionLeaseId, params.actor.userId);
+  if (rec.cartLines.length === 0) {
+    throw new Error("EMPTY_KIOSK_CART: السلة فارغة — أضف صنفاً واحداً على الأقل قبل الإرسال.");
+  }
+
+  const ticket = await submitStaffAssistedGoodsRegistration({
+    tenantSlug: rec.tenantSlug,
+    deviceId: device.deviceId,
+    deviceLabel: device.label,
+    screenMode: device.screenMode,
+    ticketId: rec.activeTicketId,
+    customerName: rec.customerName || null,
+    customerPhone: rec.customerPhone || null,
+    stagingHint: rec.stagingHint,
+    preferredPaymentMethodId: rec.paymentChoice.methodId,
+    paymentReference: rec.paymentChoice.reference,
+    notes: rec.notes || undefined,
+    actor: params.actor,
+    items: rec.cartLines.map((l) => ({
+      itemId: l.itemId,
+      description: l.description,
+      unitId: l.unitId ?? null,
+      unitCode: l.unitCode,
+      unitLabel: l.unitLabel,
+      customUnitLabel: l.unitCode === "OTHER" ? l.customUnitLabel || l.unitLabel : null,
+      factorToBase: l.factorToBase,
+      pricingMode: l.pricingMode,
+      requestedAmount: l.requestedAmount,
+      quantity: l.quantity,
+      unitPrice: l.unitPrice,
+      isUnlistedCustom: l.isUnlistedCustom,
+      notes: l.notes || null,
+    })),
+  });
+
+  const endedLeaseId = rec.takeover!.sessionLeaseId;
+  rec.revision += 1;
+  rec.remotePatchRevision = rec.revision;
+  rec.activeStep = "receipt";
+  rec.activeTicketId = ticket.id;
+  rec.activeQueueToken = ticket.queueToken;
+  rec.remoteSubmittedTicket = {
+    id: ticket.id,
+    requestNumber: ticket.requestNumber,
+    queueToken: ticket.queueToken,
+    revision: rec.revision,
+  };
+  rec.takeover = null;
+
+  await prisma.$transaction(async (tx) => {
+    await appendAuditLogTx(tx, {
+      ...params.actor,
+      actionType: "KIOSK_TAKEOVER_SUBMIT",
+      entityReference: ticket.requestNumber,
+      details: `[tenant:${rec.tenantSlug}] [device:${device.deviceId}] [lease:${endedLeaseId}] إرسال طلب الكشك (${ticket.queueToken}) عبر التحكم عن بُعد (${ticket.lines.length} أصناف، الإجمالي التقديري: ${ticket.totalEstimated} ${ticket.currency})`,
+    });
+    await appendAuditLogTx(tx, {
+      ...params.actor,
+      actionType: "KIOSK_TAKEOVER_END",
+      entityReference: `KioskDevice:${device.deviceId}`,
+      details: `[tenant:${rec.tenantSlug}] [device:${device.deviceId}] [lease:${endedLeaseId}] إنهاء التحكم تلقائياً بعد إرسال الطلب (${ticket.queueToken})`,
+    });
+  });
+
+  notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "takeover_submitted");
+  return {
+    ticket,
+    tile: serializeLiveTileForStaff(rec, params.actor.userId),
+  };
+}
+
+/**
+ * Clones a live kiosk session directly into a tenant-scoped Direct Sales DRAFT `SalesInvoice`
+ * via `saveDraftSalesInvoice`, preserving immutable catalog `unitPrice` and `AMOUNT`-derived quantities.
+ * Zero JournalEntry posted until the cashier settles the invoice in DirectSalesInvoiceComposer.
+ */
+export async function cloneLiveKioskToDirectSalesDraft(params: {
+  tenantSlug: string;
+  deviceId: string;
+  warehouseId?: string | null;
+  softHoldEnabled?: boolean;
+  actor: WalkInActor;
+}): Promise<{ draft: DirectSalesDraftSummary; tile: PublicKioskLiveTileView }> {
+  const device = await assertTenantActiveKioskDevice(params.tenantSlug, params.deviceId);
+  const rec = ensureSessionRecord({
+    tenantSlug: params.tenantSlug,
+    deviceId: device.deviceId,
+    deviceLabel: device.label,
+    screenMode: device.screenMode,
+  });
+
+  if (rec.cartLines.length === 0) {
+    throw new Error("EMPTY_KIOSK_CART: لا توجد أصناف في سلة شاشة الكشك لنسخها إلى البيع المباشر.");
+  }
+
+  const draft = await saveDraftSalesInvoice({
+    tenantSlug: rec.tenantSlug,
+    ticketId: `kiosk-clone-${device.deviceId}-${Date.now()}`,
+    ticketLabel: `نسخ كشك: ${device.label}${rec.customerName ? ` — ${rec.customerName}` : ""}`,
+    buyerMode: "WALKIN_CASH",
+    walkInBuyerName: rec.customerName || "",
+    walkInBuyerPhone: rec.customerPhone || "",
+    warehouseId: params.warehouseId ?? null,
+    fulfillmentMode:
+      rec.stagingHint === "WAREHOUSE_STAGING"
+        ? "QUEUE_OUTBOUND_PICK"
+        : "DIRECT_COUNTER_DISPATCH",
+    settlementMode: "CASH",
+    preferredPaymentMethodId: rec.paymentChoice.methodId,
+    preferredPaymentMethodLabelAr: rec.paymentChoice.labelAr,
+    preferredPaymentMethodChannelType: rec.paymentChoice.channelType,
+    paymentReference: rec.paymentChoice.reference,
+    currency: rec.currency || "YER",
+    notes: `منسوخ مباشرة من شاشة الكشك (${device.label} / ${device.deviceId})${rec.notes ? ` — ${rec.notes}` : ""}`,
+    softHoldEnabled: Boolean(params.softHoldEnabled),
+    items: rec.cartLines.map((l) => ({
+      itemId: l.itemId,
+      sku: l.sku,
+      description: l.description,
+      unitId: l.unitId ?? null,
+      unitCode: l.unitCode,
+      unitLabel: l.unitLabel,
+      customUnitLabel: l.unitCode === "OTHER" ? l.customUnitLabel || l.unitLabel : "",
+      factorToBase: l.factorToBase,
+      pricingMode: l.pricingMode,
+      requestedAmount: l.requestedAmount,
+      quantity: l.quantity,
+      unitPrice: l.unitPrice,
+      warehouseId: params.warehouseId ?? null,
+    })),
+    actor: params.actor,
+  });
+
+  return {
+    draft,
+    tile: serializeLiveTileForStaff(rec, params.actor.userId ?? null),
+  };
+}
+
+/** Test-only helper to reset in-memory store cleanly between isolated tests. */
+export function resetKioskLiveStoreForTests(tenantSlug?: string) {
+  const store = getStore();
+  if (!tenantSlug) {
+    store.sessions.clear();
+    store.subscribersByTenant.clear();
+    return;
+  }
+  const prefix = `${tenantSlug.trim().toLowerCase()}::`;
+  for (const k of Array.from(store.sessions.keys())) {
+    if (k.startsWith(prefix)) store.sessions.delete(k);
+  }
+}
