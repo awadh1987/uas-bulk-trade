@@ -3,8 +3,20 @@ import assert from "node:assert/strict";
 import { NextRequest } from "next/server";
 import { prisma } from "../src/lib/prisma";
 import { ensure6GenerationCoaHierarchy } from "../src/lib/accountingCoreEngine";
-import { ensureCustomerWithAccountTx } from "../src/lib/accounting/ledgerService";
+import {
+  ensureCustomerWithAccountTx,
+  parsePersistedInvoiceLineUnits,
+  postSalesInvoice,
+} from "../src/lib/accounting/ledgerService";
 import { recordStockLayerInTx } from "../src/lib/inventoryGlBridge";
+import {
+  applyUnitSelectionToLine,
+  buildCommercialTenantUnitOptions,
+  computeLineStockStatus,
+  resolveBulkPartialToggleTarget,
+  resolveEffectiveLineUnitLabel,
+  type ComposerLine,
+} from "../src/components/sales/directSalesTypes";
 import {
   normalizeCatalogSearchText,
   searchTenantCatalogTypeahead,
@@ -571,4 +583,302 @@ test("Draft save/resume/convert/delete, TTL soft-hold release, period-lock defer
   assert.equal(secondRes.headers.get("X-Idempotency-Hit"), "true");
   const secondJson = (await secondRes.json()) as { createdId: string };
   assert.equal(secondJson.createdId, "sale-idem-1");
+});
+
+test("Interactive line unit selector: commercial UOM merge (zero Qat units), bulk<->partial switching, OTHER custom unit & factorToBase persistence across draft and posting", async () => {
+  const { wh, pieceUnit, cartonUnit, customerA, treasury } = await seedBaseMasters();
+
+  // 1) Commercial UOM merge excludes agricultural/Qat units, deduplicates, preserves custom tenant UOMs, and includes OTHER
+  const customUom = await prisma.unitOfMeasure.upsert({
+    where: { code: "DOZEN" },
+    update: { nameAr: "درزن", nameEn: "Dozen", isCustom: true },
+    create: { code: "DOZEN", nameAr: "درزن", nameEn: "Dozen", isCustom: true },
+  });
+  const mergedUoms = buildCommercialTenantUnitOptions([
+    { id: "qat-1", code: "QAT_BUNCH", nameAr: "علاقية قات", nameEn: "Qat Bunch" },
+    { id: pieceUnit.id, code: "PIECE", nameAr: "حبة", nameEn: "Piece", isBaseDefault: true },
+    { id: cartonUnit.id, code: "CARTON", nameAr: "كرتون", nameEn: "Carton" },
+    { id: customUom.id, code: "DOZEN", nameAr: "درزن", nameEn: "Dozen", isCustom: true },
+  ]);
+  assert.equal(
+    mergedUoms.some((u) => u.code === "QAT_BUNCH" || /قات|علاقية/.test(u.nameAr)),
+    false,
+    "COMMERCIAL mode must never expose Qat/harvest units"
+  );
+  assert.ok(mergedUoms.some((u) => u.code === "DOZEN" && u.nameAr === "درزن"));
+  assert.ok(mergedUoms.some((u) => u.code === "BAG" && u.nameAr === "كيس"));
+  assert.equal(mergedUoms[mergedUoms.length - 1]?.code, "OTHER");
+
+  // 2) Unit switching, bulk<->partial quick toggle, and qty*factorToBase stock availability calculation
+  const sampleCatalogLine: ComposerLine = {
+    key: "l-cat-1",
+    itemId: "item-1",
+    sku: "SKU-UOM-1",
+    description: "حليب مجفف",
+    unitId: cartonUnit.id,
+    unitCode: "CARTON",
+    unitLabel: "كرتون",
+    customUnitLabel: "",
+    baseUnitLabel: "حبة",
+    factorToBase: 12,
+    quantity: 3,
+    unitPrice: 2400,
+    listUnitPrice: 2400,
+    priceOverridden: false,
+    priceOverrideReason: "",
+    warehouseId: wh.id,
+    availableBaseQty: 30,
+    unitOptions: [
+      {
+        unitId: cartonUnit.id,
+        unitCode: "CARTON",
+        unitLabel: "كرتون",
+        factorToBase: 12,
+        bulkUnitPrice: 2400,
+        partialUnitPrice: 220,
+        unitPrice: 2400,
+        isCatalogConversion: true,
+      },
+      {
+        unitId: pieceUnit.id,
+        unitCode: "PIECE",
+        unitLabel: "حبة",
+        factorToBase: 1,
+        bulkUnitPrice: 2400,
+        partialUnitPrice: 220,
+        unitPrice: 220,
+        isCatalogConversion: true,
+      },
+    ],
+  };
+
+  // 3 cartons × 12 = 36 > 30 available -> exceedsStock must be true, availableInCurrentUnit = 2.5
+  const cartonStock = computeLineStockStatus(sampleCatalogLine);
+  assert.equal(cartonStock.requiredBaseQty, 36);
+  assert.equal(cartonStock.availableInCurrentUnit, 2.5);
+  assert.equal(cartonStock.exceedsStock, true);
+
+  // One-tap bulk <-> partial switch to PIECE -> price auto-recalculates 2400 -> 220, requiredBaseQty = 3 <= 30
+  const toggleToPartial = resolveBulkPartialToggleTarget(sampleCatalogLine);
+  assert.equal(toggleToPartial?.unitCode, "PIECE");
+  const switchedToPiece = applyUnitSelectionToLine(sampleCatalogLine, toggleToPartial!.unitCode, mergedUoms);
+  assert.equal(switchedToPiece.unitCode, "PIECE");
+  assert.equal(switchedToPiece.factorToBase, 1);
+  assert.equal(switchedToPiece.unitPrice, 220);
+  assert.equal(computeLineStockStatus(switchedToPiece).exceedsStock, false);
+
+  // Switch back via quick toggle to CARTON -> price auto-recalculates 220 -> 2400
+  const toggleToBulk = resolveBulkPartialToggleTarget(switchedToPiece);
+  assert.equal(toggleToBulk?.unitCode, "CARTON");
+  const switchedBackToCarton = applyUnitSelectionToLine(switchedToPiece, toggleToBulk!.unitCode, mergedUoms);
+  assert.equal(switchedBackToCarton.unitPrice, 2400);
+  assert.equal(switchedBackToCarton.factorToBase, 12);
+
+  // Manual line switched to OTHER custom unit
+  const manualLine: ComposerLine = {
+    key: "l-man-1",
+    itemId: null,
+    sku: "",
+    description: "خدمة نقل وتغليف",
+    unitId: null,
+    unitCode: "CARTON",
+    unitLabel: "كرتون",
+    customUnitLabel: "",
+    baseUnitLabel: "وحدة",
+    factorToBase: 1,
+    quantity: 2,
+    unitPrice: 500,
+    listUnitPrice: null,
+    priceOverridden: false,
+    priceOverrideReason: "",
+    warehouseId: wh.id,
+    availableBaseQty: null,
+    unitOptions: [],
+  };
+  const manualOther = {
+    ...applyUnitSelectionToLine(manualLine, "OTHER", mergedUoms),
+    customUnitLabel: "نقلة خاصة",
+    unitLabel: "نقلة خاصة",
+  };
+  assert.equal(manualOther.unitCode, "OTHER");
+  assert.equal(manualOther.factorToBase, 1);
+  assert.equal(resolveEffectiveLineUnitLabel(manualOther), "نقلة خاصة");
+
+  // 3) End-to-end DB persistence of custom OTHER unitLabel & factorToBase across SAVE_DRAFT -> resume -> CONVERT_DRAFT & direct postSalesInvoice
+  const stockItem = await prisma.inventoryItem.create({
+    data: {
+      tenantSlug: "default",
+      sku: `CUSTOM-UOM-SKU-${Date.now()}`,
+      nameAr: "زيت نباتي تجاري",
+      nameEn: "Commercial Vegetable Oil",
+      sectorType: "COMMERCIAL",
+      itemType: "STOCKABLE",
+      status: "ACTIVE",
+      isActive: true,
+      baseUnitId: pieceUnit.id,
+      defaultWarehouseId: wh.id,
+      purchasePrice: 100,
+      wholesalePrice: 2000,
+      retailPrice: 180,
+      conversions: {
+        create: {
+          unitId: cartonUnit.id,
+          unitCode: "CARTON",
+          unitName: "كرتون",
+          factorToBase: 12,
+          multiplierToBase: 12,
+          sellPrice: 2000,
+          bulkUnitPrice: 2000,
+          partialUnitPrice: 180,
+        },
+      },
+    },
+  });
+
+  await prisma.$transaction((tx) =>
+    recordStockLayerInTx(tx, {
+      itemId: stockItem.id,
+      warehouseId: wh.id,
+      enteredQty: 100,
+      enteredUnitId: pieceUnit.id,
+      factorToBase: 1,
+      qtyBase: 100,
+      unitCostBase: 100,
+      movementType: "OPENING",
+      referenceType: "OPENING",
+      referenceId: "OPEN-CUSTOM-UOM",
+      postGl: false,
+    })
+  );
+
+  // Unlock period for conversion
+  await prisma.systemSettings.upsert({
+    where: { id: "default" },
+    update: { periodLockDate: "2025-12-31" },
+    create: { id: "default", periodLockDate: "2025-12-31" },
+  });
+
+  // Save draft with custom OTHER unit on stock item (factorToBase = 6, qty = 2 -> 12 base held) + custom OTHER unit on manual line
+  const draft = await saveDraftSalesInvoice({
+    tenantSlug: "default",
+    ticketId: "tkt-custom-uom",
+    ticketLabel: "تذكرة وحدات مخصصة",
+    customerId: customerA.id,
+    warehouseId: wh.id,
+    fulfillmentMode: "DIRECT_COUNTER_DISPATCH",
+    settlementMode: "CASH",
+    treasuryAccountId: treasury.id,
+    currency: "YER",
+    date: "2026-07-18",
+    softHoldEnabled: true,
+    softHoldTtlMinutes: 30,
+    items: [
+      {
+        itemId: stockItem.id,
+        description: stockItem.nameAr,
+        unitCode: "OTHER",
+        unitLabel: "بكت 6 حبات",
+        customUnitLabel: "بكت 6 حبات",
+        baseUnitLabel: "حبة",
+        factorToBase: 6,
+        quantity: 2,
+        unitPrice: 1050,
+        warehouseId: wh.id,
+      },
+      {
+        itemId: null,
+        description: "تغليف وشحن خاص",
+        unitCode: "OTHER",
+        unitLabel: "شوال 25 كجم",
+        customUnitLabel: "شوال 25 كجم",
+        factorToBase: 1,
+        quantity: 3,
+        unitPrice: 400,
+        warehouseId: wh.id,
+      },
+    ],
+    actor: TEST_ACTOR,
+  });
+
+  // Verify soft-hold reserved exact 2 * 6 = 12 base pieces
+  const balWhileDraft = await prisma.stockBalance.findUnique({
+    where: { itemId_warehouseId: { itemId: stockItem.id, warehouseId: wh.id } },
+  });
+  assert.equal(Number(balWhileDraft?.reservedBaseQty), 12);
+  assert.equal(Number(balWhileDraft?.availableBaseQty), 88);
+
+  // Verify resumed draft preserves custom OTHER unit labels and factorToBase
+  const resumed = await getDraftSalesInvoice({ tenantSlug: "default", draftId: draft.id });
+  assert.ok(resumed);
+  assert.equal(resumed.lines[0]?.unitCode, "OTHER");
+  assert.equal(resumed.lines[0]?.unitLabel, "بكت 6 حبات");
+  assert.equal(resumed.lines[0]?.factorToBase, 6);
+  assert.equal(resumed.lines[1]?.unitCode, "OTHER");
+  assert.equal(resumed.lines[1]?.unitLabel, "شوال 25 كجم");
+  assert.equal(resumed.lines[1]?.factorToBase, 1);
+
+  // Convert draft -> verify exact 12 base stock consumed (100 -> 88), COGS = 1,200, and persisted lineUnits metadata
+  const converted = await convertDraftSalesInvoice({
+    tenantSlug: "default",
+    draftId: draft.id,
+    creditPaid: 3300,
+    skipApprovalCheck: true,
+    actor: TEST_ACTOR,
+  });
+  assert.equal(converted.invoice.totalAmount, 3300);
+  assert.equal(converted.lines[0]?.unitLabel, "بكت 6 حبات");
+  assert.equal(converted.lines[0]?.factorToBase, 6);
+  assert.equal(converted.lines[1]?.unitLabel, "شوال 25 كجم");
+
+  const balAfterConvert = await prisma.stockBalance.findUnique({
+    where: { itemId_warehouseId: { itemId: stockItem.id, warehouseId: wh.id } },
+  });
+  assert.equal(Number(balAfterConvert?.onHandBaseQty), 88);
+  assert.equal(Number(balAfterConvert?.reservedBaseQty), 0);
+  assert.equal(Number(balAfterConvert?.availableBaseQty), 88);
+
+  const postedDbInv = await prisma.salesInvoice.findUniqueOrThrow({
+    where: { id: converted.invoice.id },
+  });
+  const persistedUnits = parsePersistedInvoiceLineUnits(postedDbInv.allocationsJson);
+  assert.equal(persistedUnits.length, 2);
+  assert.equal(persistedUnits[0]?.unitCode, "OTHER");
+  assert.equal(persistedUnits[0]?.unitLabel, "بكت 6 حبات");
+  assert.equal(persistedUnits[0]?.factorToBase, 6);
+  assert.equal(persistedUnits[1]?.unitCode, "OTHER");
+  assert.equal(persistedUnits[1]?.unitLabel, "شوال 25 كجم");
+  assert.equal(persistedUnits[1]?.factorToBase, 1);
+
+  // Direct postSalesInvoice with saved custom tenant UOM (DOZEN, factor 12) deducts exact 12 base units (88 -> 76)
+  const directPost = await postSalesInvoice({
+    customerId: customerA.id,
+    fulfillmentMode: "DIRECT_COUNTER_DISPATCH",
+    items: [
+      {
+        itemId: stockItem.id,
+        warehouseId: wh.id,
+        unitId: customUom.id,
+        unitCode: "DOZEN",
+        unitLabel: "درزن",
+        factorToBase: 12,
+        description: stockItem.nameAr,
+        quantity: 1,
+        unitPrice: 2050,
+      },
+    ],
+    amount: 2050,
+    currency: "YER",
+    creditPaidImmediate: 2050,
+    date: "2026-07-19",
+    skipApprovalCheck: true,
+    tenantSlug: "default",
+  });
+  assert.equal(directPost.lineUnits[0]?.unitCode, "DOZEN");
+  assert.equal(directPost.lineUnits[0]?.unitLabel, "درزن");
+  assert.equal(directPost.lineUnits[0]?.factorToBase, 12);
+
+  const balAfterDirect = await prisma.stockBalance.findUnique({
+    where: { itemId_warehouseId: { itemId: stockItem.id, warehouseId: wh.id } },
+  });
+  assert.equal(Number(balAfterDirect?.onHandBaseQty), 76);
 });

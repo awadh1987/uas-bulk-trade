@@ -184,8 +184,37 @@ export interface PostSalesInvoiceItemInput {
   warehouseId?: string | null;
   unitId?: string | null;
   unitCode?: string | null;
+  unitLabel?: string | null;
+  factorToBase?: number | null;
   taxCodeId?: string | null;
   whtCodeId?: string | null;
+}
+
+export interface PersistedSalesInvoiceLineUnit {
+  lineIndex: number;
+  itemId: string | null;
+  unitId: string | null;
+  unitCode: string;
+  unitLabel: string;
+  factorToBase: number;
+}
+
+export function parsePersistedInvoiceLineUnits(
+  allocationsJson: string | null | undefined
+): PersistedSalesInvoiceLineUnit[] {
+  if (!allocationsJson) return [];
+  try {
+    const parsed = JSON.parse(allocationsJson) as {
+      __kind?: string;
+      lineUnits?: PersistedSalesInvoiceLineUnit[];
+    };
+    if (parsed && typeof parsed === "object" && parsed.__kind === "INVOICE_LINE_UNITS_V1" && Array.isArray(parsed.lineUnits)) {
+      return parsed.lineUnits;
+    }
+  } catch {
+    // ignore malformed json
+  }
+  return [];
 }
 
 export type DirectSalesFulfillmentMode = "DIRECT_COUNTER_DISPATCH" | "QUEUE_OUTBOUND_PICK";
@@ -2433,9 +2462,11 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
       totalAmount: number;
       costOfGoodsSold: number;
     }> = [];
+    const preparedLineUnits: PersistedSalesInvoiceLineUnit[] = [];
 
     if (input.items && input.items.length > 0) {
-      for (const it of input.items) {
+      for (let lineIdx = 0; lineIdx < input.items.length; lineIdx++) {
+        const it = input.items[lineIdx];
         const lineBase = round4(dMul(Number(it.quantity) || 0, Number(it.unitPrice) || 0, 4));
         const taxBreak = await computeDocumentTaxTx(tx, {
           baseAmount: lineBase,
@@ -2452,24 +2483,104 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
           const sVatCode = taxBreak.salesTaxAccountCode || defaultOutputVatCode;
           salesVatByAccount.set(sVatCode, dAdd(salesVatByAccount.get(sVatCode) ?? 0, taxBreak.taxAmount, 4));
         }
+        const codeUpper = String(it.unitCode || "").trim().toUpperCase();
+        const isCustomOther = codeUpper === "OTHER";
         let resolvedUnitId = it.unitId ?? null;
-        if (!resolvedUnitId && it.itemId && it.unitCode) {
-          const codeUpper = String(it.unitCode).trim().toUpperCase();
+        let resolvedUnitCode = codeUpper || "PIECE";
+        let resolvedUnitLabel = String(it.unitLabel || "").trim();
+        let resolvedFactor =
+          it.factorToBase !== undefined && it.factorToBase !== null && Number(it.factorToBase) > 0
+            ? round4(Number(it.factorToBase))
+            : 0;
+
+        if (it.itemId) {
           const itemLookup = await tx.inventoryItem.findUnique({
             where: { id: it.itemId },
             include: { baseUnit: true, conversions: { include: { unit: true } } },
           });
           if (itemLookup) {
-            if (itemLookup.baseUnit?.code?.toUpperCase() === codeUpper) {
+            if (isCustomOther) {
               resolvedUnitId = itemLookup.baseUnitId;
+              resolvedUnitCode = "OTHER";
+              resolvedUnitLabel = resolvedUnitLabel || "وحدة مخصصة";
+              if (!(resolvedFactor > 0)) resolvedFactor = 1;
             } else {
-              const matchedConv = itemLookup.conversions.find(
-                (c) => c.unit?.code?.toUpperCase() === codeUpper
-              );
-              resolvedUnitId = matchedConv?.unitId ?? itemLookup.baseUnitId;
+              const matchedConv =
+                (resolvedUnitId
+                  ? itemLookup.conversions.find((c) => c.unitId === resolvedUnitId)
+                  : undefined) ||
+                (codeUpper
+                  ? itemLookup.conversions.find(
+                      (c) =>
+                        String(c.unitCode || c.unit?.code || "").toUpperCase() === codeUpper
+                    )
+                  : undefined);
+              if (matchedConv) {
+                resolvedUnitId = matchedConv.unitId;
+                resolvedUnitCode = String(matchedConv.unitCode || matchedConv.unit?.code || codeUpper || "CARTON").toUpperCase();
+                resolvedUnitLabel =
+                  resolvedUnitLabel ||
+                  matchedConv.unitName ||
+                  matchedConv.customUnitLabel ||
+                  matchedConv.unit?.nameAr ||
+                  "كرتون";
+                if (!(resolvedFactor > 0)) {
+                  const multVal = toNum(matchedConv.multiplierToBase);
+                  const cf = multVal > 0 && multVal !== 1 ? multVal : toNum(matchedConv.factorToBase);
+                  resolvedFactor = cf > 0 ? round4(cf) : 1;
+                }
+              } else if (
+                !codeUpper ||
+                itemLookup.baseUnit?.code?.toUpperCase() === codeUpper ||
+                resolvedUnitId === itemLookup.baseUnitId
+              ) {
+                resolvedUnitId = itemLookup.baseUnitId;
+                resolvedUnitCode = String(itemLookup.baseUnit?.code || "PIECE").toUpperCase();
+                resolvedUnitLabel = resolvedUnitLabel || itemLookup.baseUnit?.nameAr || "حبة";
+                if (!(resolvedFactor > 0)) resolvedFactor = 1;
+              } else {
+                const tenantUom = await tx.unitOfMeasure.findFirst({
+                  where: { code: codeUpper },
+                  select: { id: true, code: true, nameAr: true },
+                });
+                resolvedUnitId = tenantUom?.id ?? resolvedUnitId ?? itemLookup.baseUnitId;
+                resolvedUnitCode = tenantUom?.code || codeUpper;
+                resolvedUnitLabel = resolvedUnitLabel || tenantUom?.nameAr || codeUpper;
+                if (!(resolvedFactor > 0)) resolvedFactor = 1;
+              }
             }
           }
+        } else {
+          // Manual non-stock line: resolve tenant UOM by code if not OTHER
+          if (!isCustomOther && !resolvedUnitId && codeUpper) {
+            const tenantUom = await tx.unitOfMeasure.findFirst({
+              where: { code: codeUpper },
+              select: { id: true, code: true, nameAr: true },
+            });
+            if (tenantUom) {
+              resolvedUnitId = tenantUom.id;
+              resolvedUnitCode = tenantUom.code;
+              resolvedUnitLabel = resolvedUnitLabel || tenantUom.nameAr;
+            }
+          }
+          if (!resolvedUnitLabel) {
+            resolvedUnitLabel = isCustomOther ? "وحدة مخصصة" : resolvedUnitCode === "CARTON" ? "كرتون" : "حبة";
+          }
+          if (!(resolvedFactor > 0)) resolvedFactor = 1;
         }
+
+        if (!(resolvedFactor > 0)) resolvedFactor = 1;
+        if (!resolvedUnitLabel) resolvedUnitLabel = "حبة";
+
+        preparedLineUnits.push({
+          lineIndex: lineIdx,
+          itemId: it.itemId ?? null,
+          unitId: resolvedUnitId,
+          unitCode: resolvedUnitCode,
+          unitLabel: resolvedUnitLabel,
+          factorToBase: resolvedFactor,
+        });
+
         preparedItems.push({
           itemId: it.itemId ?? null,
           warehouseId: it.warehouseId ?? null,
@@ -2736,7 +2847,12 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
         invoiceNumber,
         invoiceType,
         originalInvoiceId: input.originalInvoiceId ?? (invoiceAllocList[0]?.invoiceId ?? null),
-        allocationsJson: invoiceAllocList.length > 0 ? JSON.stringify(invoiceAllocList) : null,
+        allocationsJson:
+          invoiceAllocList.length > 0
+            ? JSON.stringify(invoiceAllocList)
+            : !isCreditNote && preparedLineUnits.length > 0
+              ? JSON.stringify({ __kind: "INVOICE_LINE_UNITS_V1", lineUnits: preparedLineUnits })
+              : null,
         unappliedAmount: isCreditNote ? unappliedInvCredit : 0,
         sequenceNumber: input.sequenceNumber ?? null,
         dailyBatchLabel: input.dailyBatchLabel ?? null,
@@ -2821,7 +2937,8 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
           }> = [];
           let primaryWhId = defaultWh?.id || "";
 
-          for (const dbItem of invoice.items) {
+          for (let i = 0; i < invoice.items.length; i++) {
+            const dbItem = invoice.items[i];
             if (!dbItem.itemId) continue;
             const itemRec = await tx.inventoryItem.findUnique({
               where: { id: dbItem.itemId },
@@ -2832,8 +2949,16 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
             if (!targetWhId) continue;
             if (!primaryWhId) primaryWhId = targetWhId;
 
-            let factor = 1;
-            if (dbItem.unitId && dbItem.unitId !== itemRec.baseUnitId) {
+            const explicitLineUnit = preparedLineUnits[i];
+            let factor =
+              explicitLineUnit && explicitLineUnit.factorToBase > 0
+                ? explicitLineUnit.factorToBase
+                : 1;
+            if (
+              !(explicitLineUnit && explicitLineUnit.factorToBase > 0) &&
+              dbItem.unitId &&
+              dbItem.unitId !== itemRec.baseUnitId
+            ) {
               const conv = itemRec.conversions.find((c) => c.unitId === dbItem.unitId);
               if (conv && Number(conv.factorToBase) > 0) factor = Number(conv.factorToBase);
             }
@@ -2897,7 +3022,8 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
         } else {
           const cogsGlLines: JournalLineInput[] = [];
 
-          for (const dbItem of invoice.items) {
+          for (let i = 0; i < invoice.items.length; i++) {
+            const dbItem = invoice.items[i];
             if (!dbItem.itemId) continue;
             const itemRec = await tx.inventoryItem.findUnique({
               where: { id: dbItem.itemId },
@@ -2907,8 +3033,16 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
             const targetWhId = dbItem.warehouseId || itemRec.defaultWarehouseId || defaultWh?.id;
             if (!targetWhId) continue;
 
-            let factor = 1;
-            if (dbItem.unitId && dbItem.unitId !== itemRec.baseUnitId) {
+            const explicitLineUnit = preparedLineUnits[i];
+            let factor =
+              explicitLineUnit && explicitLineUnit.factorToBase > 0
+                ? explicitLineUnit.factorToBase
+                : 1;
+            if (
+              !(explicitLineUnit && explicitLineUnit.factorToBase > 0) &&
+              dbItem.unitId &&
+              dbItem.unitId !== itemRec.baseUnitId
+            ) {
               const conv = itemRec.conversions.find((c) => c.unitId === dbItem.unitId);
               if (conv && Number(conv.factorToBase) > 0) factor = Number(conv.factorToBase);
             }
@@ -2989,7 +3123,8 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
         const defaultWh = await tx.warehouse.findFirst({ orderBy: { isDefault: "desc" } });
         const returnCogsLines: JournalLineInput[] = [];
 
-        for (const dbItem of invoice.items) {
+        for (let i = 0; i < invoice.items.length; i++) {
+          const dbItem = invoice.items[i];
           if (!dbItem.itemId) continue;
           const itemRec = await tx.inventoryItem.findUnique({
             where: { id: dbItem.itemId },
@@ -2999,8 +3134,16 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
           const targetWhId = dbItem.warehouseId || itemRec.defaultWarehouseId || defaultWh?.id;
           if (!targetWhId) continue;
 
-          let factor = 1;
-          if (dbItem.unitId && dbItem.unitId !== itemRec.baseUnitId) {
+          const explicitLineUnit = preparedLineUnits[i];
+          let factor =
+            explicitLineUnit && explicitLineUnit.factorToBase > 0
+              ? explicitLineUnit.factorToBase
+              : 1;
+          if (
+            !(explicitLineUnit && explicitLineUnit.factorToBase > 0) &&
+            dbItem.unitId &&
+            dbItem.unitId !== itemRec.baseUnitId
+          ) {
             const conv = itemRec.conversions.find((c) => c.unitId === dbItem.unitId);
             if (conv && Number(conv.factorToBase) > 0) factor = Number(conv.factorToBase);
           }
@@ -3113,6 +3256,7 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
 
     return {
       invoice: finalInvoice,
+      lineUnits: preparedLineUnits,
       journalEntry: je,
       cogsJournalEntryId: finalInvoice.cogsJournalEntryId,
       outboundOrder: queuedOutboundOrder,

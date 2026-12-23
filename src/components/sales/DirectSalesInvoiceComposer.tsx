@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Banknote,
   Barcode,
   Bookmark,
@@ -19,6 +20,7 @@ import {
   Printer,
   Receipt,
   RefreshCw,
+  Save,
   Search,
   Send,
   ShoppingBag,
@@ -49,11 +51,18 @@ import type {
 } from "@/types/uas";
 import { UnknownBarcodeQuickModal } from "@/components/sales/UnknownBarcodeQuickModal";
 import {
+  applyUnitSelectionToLine,
+  buildCommercialTenantUnitOptions,
   buildUnitOptionsFromTypeahead,
+  computeLineStockStatus,
   createEmptyTicket,
   loadPersistedTickets,
   newLineKey,
   persistTicketsToStorage,
+  resolveBulkPartialToggleTarget,
+  resolveEffectiveLineUnitLabel,
+  resolveLineBasePartialPrice,
+  resolveLineBaseUnitLabel,
   type ActivePosShiftSummary,
   type ComposerLine,
   type CounterDrawerSessionStats,
@@ -62,6 +71,7 @@ import {
   type DirectWarehouseOption,
   type PostedDirectInvoiceSummary,
   type ServerParkedDraft,
+  type TenantUnitOfMeasureOption,
 } from "@/components/sales/directSalesTypes";
 
 export interface DirectSalesInvoiceComposerProps {
@@ -100,6 +110,11 @@ export function DirectSalesInvoiceComposer({
 
   const [customers, setCustomers] = useState<DirectCustomerOption[]>([]);
   const [warehouses, setWarehouses] = useState<DirectWarehouseOption[]>([]);
+  const [tenantUnits, setTenantUnits] = useState<TenantUnitOfMeasureOption[]>(() =>
+    buildCommercialTenantUnitOptions([])
+  );
+  const [saveUnitToDirByLine, setSaveUnitToDirByLine] = useState<Record<string, boolean>>({});
+  const [savingUomLineKey, setSavingUomLineKey] = useState<string | null>(null);
   const [loadingMasters, setLoadingMasters] = useState(false);
 
   // Multi-Ticket Counter State (persisted to localStorage per tenant)
@@ -239,9 +254,10 @@ export function DirectSalesInvoiceComposer({
   const loadMasters = useCallback(async () => {
     setLoadingMasters(true);
     try {
-      const [custRes, whRes] = await Promise.all([
+      const [custRes, whRes, uomRes] = await Promise.all([
         fetch("/api/sales/customers", { cache: "no-store" }).catch(() => null),
         fetch("/api/inventory/warehouses", { cache: "no-store" }).catch(() => null),
+        fetch("/api/inventory/uom", { cache: "no-store" }).catch(() => null),
       ]);
       if (custRes?.ok) {
         const d = (await custRes.json()) as { customers?: DirectCustomerOption[] };
@@ -259,10 +275,82 @@ export function DirectSalesInvoiceComposer({
           }
         }
       }
+      if (uomRes?.ok) {
+        const d = (await uomRes.json()) as {
+          units?: Array<{
+            id?: string;
+            code?: string;
+            nameAr?: string;
+            nameEn?: string;
+            isBaseDefault?: boolean;
+            isCustom?: boolean;
+          }>;
+        };
+        if (Array.isArray(d.units)) {
+          setTenantUnits(buildCommercialTenantUnitOptions(d.units));
+        }
+      }
     } finally {
       setLoadingMasters(false);
     }
   }, []);
+
+  const handleSaveCustomUnitToDirectory = useCallback(
+    async (line: ComposerLine): Promise<{ id: string; code: string; nameAr: string } | null> => {
+      const label = (line.customUnitLabel || "").trim();
+      if (!label) {
+        onToast("يرجى إدخال اسم الوحدة المخصصة قبل حفظها في الدليل");
+        return null;
+      }
+      setSavingUomLineKey(line.key);
+      try {
+        const res = await fetch("/api/inventory/uom", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            nameAr: label,
+            nameEn: label,
+            isCustom: true,
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          unit?: { id: string; code: string; nameAr: string; nameEn?: string; isCustom?: boolean };
+        };
+        if (!res.ok || !data.unit) {
+          onToast(data.error || "تعذر حفظ الوحدة في دليل الوحدات");
+          return null;
+        }
+        const savedUnit = data.unit;
+        setTenantUnits((prev) =>
+          buildCommercialTenantUnitOptions([
+            ...prev.filter((u) => u.code !== "OTHER"),
+            savedUnit,
+          ])
+        );
+        patchActiveTicket((prev) => ({
+          ...prev,
+          lines: prev.lines.map((l) =>
+            l.key === line.key
+              ? {
+                  ...l,
+                  unitId: savedUnit.id,
+                  unitCode: savedUnit.code,
+                  unitLabel: savedUnit.nameAr,
+                  customUnitLabel: "",
+                }
+              : l
+          ),
+        }));
+        setSaveUnitToDirByLine((prev) => ({ ...prev, [line.key]: false }));
+        onToast(`✅ تم حفظ الوحدة "${savedUnit.nameAr}" في دليل وحدات المنشأة`);
+        return savedUnit;
+      } finally {
+        setSavingUomLineKey(null);
+      }
+    },
+    [onToast, patchActiveTicket]
+  );
 
   useEffect(() => {
     let active = true;
@@ -403,6 +491,8 @@ export function DirectSalesInvoiceComposer({
                   unitId: chosen.unitId || null,
                   unitCode: chosen.unitCode,
                   unitLabel: chosen.unitLabel,
+                  customUnitLabel: "",
+                  baseUnitLabel: item.baseUnit?.nameAr || "حبة",
                   factorToBase: chosen.factorToBase,
                   quantity: 1,
                   unitPrice: chosen.unitPrice,
@@ -442,6 +532,7 @@ export function DirectSalesInvoiceComposer({
         bulkUnitPrice: Number(candidate.bulkUnitPrice ?? candidate.wholesalePrice ?? preferredPrice),
         partialUnitPrice: Number(candidate.partialUnitPrice ?? candidate.retailPrice ?? preferredPrice),
         unitPrice: preferredPrice,
+        isCatalogConversion: true,
       };
 
       patchActiveTicket((prev) => {
@@ -469,6 +560,8 @@ export function DirectSalesInvoiceComposer({
                   unitId: candidate.unitId || null,
                   unitCode: fallbackUnitOpt.unitCode,
                   unitLabel: fallbackUnitOpt.unitLabel,
+                  customUnitLabel: "",
+                  baseUnitLabel: candidate.multiplierToBase === 1 ? fallbackUnitOpt.unitLabel : "حبة",
                   factorToBase: fallbackUnitOpt.factorToBase,
                   quantity: 1,
                   unitPrice: preferredPrice,
@@ -658,22 +751,27 @@ export function DirectSalesInvoiceComposer({
           creditOverrideReason: activeTicket.creditOverrideReason || null,
           softHoldEnabled: activeTicket.softHoldEnabled,
           softHoldTtlMinutes: activeTicket.softHoldTtlMinutes,
-          items: activeTicket.lines.map((l) => ({
-            key: l.key,
-            itemId: l.itemId,
-            sku: l.sku,
-            description: l.description,
-            unitId: l.unitId,
-            unitCode: l.unitCode,
-            unitLabel: l.unitLabel,
-            factorToBase: l.factorToBase,
-            quantity: l.quantity,
-            unitPrice: l.unitPrice,
-            listUnitPrice: l.listUnitPrice,
-            priceOverridden: l.priceOverridden,
-            priceOverrideReason: l.priceOverrideReason || null,
-            warehouseId: l.warehouseId || activeTicket.warehouseId || null,
-          })),
+          items: activeTicket.lines.map((l) => {
+            const effLabel = resolveEffectiveLineUnitLabel(l);
+            return {
+              key: l.key,
+              itemId: l.itemId,
+              sku: l.sku,
+              description: l.description,
+              unitId: l.unitId,
+              unitCode: l.unitCode,
+              unitLabel: effLabel,
+              customUnitLabel: l.unitCode === "OTHER" ? (l.customUnitLabel || effLabel) : "",
+              baseUnitLabel: resolveLineBaseUnitLabel(l),
+              factorToBase: l.factorToBase,
+              quantity: l.quantity,
+              unitPrice: l.unitPrice,
+              listUnitPrice: l.listUnitPrice,
+              priceOverridden: l.priceOverridden,
+              priceOverrideReason: l.priceOverrideReason || null,
+              warehouseId: l.warehouseId || activeTicket.warehouseId || null,
+            };
+          }),
         }),
       });
       const data = (await res.json()) as {
@@ -727,6 +825,8 @@ export function DirectSalesInvoiceComposer({
         unitId: l.unitId,
         unitCode: l.unitCode || "PIECE",
         unitLabel: l.unitLabel || "حبة",
+        customUnitLabel: l.customUnitLabel || (l.unitCode === "OTHER" ? l.unitLabel : ""),
+        baseUnitLabel: l.baseUnitLabel || (l.itemId ? "حبة" : "وحدة"),
         factorToBase: l.factorToBase || 1,
         quantity: l.quantity,
         unitPrice: l.unitPrice,
@@ -735,17 +835,20 @@ export function DirectSalesInvoiceComposer({
         priceOverrideReason: l.priceOverrideReason || "",
         warehouseId: l.warehouseId || draft.warehouseId || null,
         availableBaseQty: null,
-        unitOptions: [
-          {
-            unitId: l.unitId || "",
-            unitCode: l.unitCode || "PIECE",
-            unitLabel: l.unitLabel || "حبة",
-            factorToBase: l.factorToBase || 1,
-            bulkUnitPrice: l.unitPrice,
-            partialUnitPrice: l.unitPrice,
-            unitPrice: l.unitPrice,
-          },
-        ],
+        unitOptions: l.itemId && l.unitCode !== "OTHER"
+          ? [
+              {
+                unitId: l.unitId || "",
+                unitCode: l.unitCode || "PIECE",
+                unitLabel: l.unitLabel || "حبة",
+                factorToBase: l.factorToBase || 1,
+                bulkUnitPrice: l.unitPrice,
+                partialUnitPrice: l.unitPrice,
+                unitPrice: l.unitPrice,
+                isCatalogConversion: true,
+              },
+            ]
+          : [],
       })),
       settlementMode: draft.settlementMode || "CASH",
       splitPaidInput: draft.splitPaidInput || "",
@@ -948,7 +1051,7 @@ export function DirectSalesInvoiceComposer({
         lines: activeTicket.lines.map((l) => ({
           description: l.description,
           sku: l.sku,
-          unitLabel: l.unitLabel,
+          unitLabel: resolveEffectiveLineUnitLabel(l),
           quantity: l.quantity,
           unitPrice: l.unitPrice,
           lineTotal: Math.round(l.quantity * l.unitPrice * 100) / 100,
@@ -1067,12 +1170,46 @@ export function DirectSalesInvoiceComposer({
       return;
     }
 
+    const missingCustomUnit = validLines.find(
+      (l) => l.unitCode === "OTHER" && !(l.customUnitLabel || "").trim()
+    );
+    if (missingCustomUnit) {
+      onToast(`يرجى إدخال اسم الوحدة المخصصة للصنف: ${missingCustomUnit.description}`);
+      return;
+    }
+
+    // If any OTHER line has "حفظ في دليل الوحدات" checked, persist to /api/inventory/uom first
+    const resolvedLinesForSubmit: ComposerLine[] = [];
+    for (const line of validLines) {
+      if (line.unitCode === "OTHER" && saveUnitToDirByLine[line.key] && (line.customUnitLabel || "").trim()) {
+        const savedUom = await handleSaveCustomUnitToDirectory(line);
+        if (savedUom) {
+          resolvedLinesForSubmit.push({
+            ...line,
+            unitId: savedUom.id,
+            unitCode: savedUom.code,
+            unitLabel: savedUom.nameAr,
+            customUnitLabel: "",
+          });
+          continue;
+        }
+      }
+      resolvedLinesForSubmit.push(line);
+    }
+
     const payloadFingerprint = JSON.stringify({
       t: activeTicket.id,
       c: selectedCustomer.id,
       total: invoiceTotal,
       paid: effectivePaidNow,
-      lines: validLines.map((l) => [l.itemId, l.unitCode, l.quantity, l.unitPrice]),
+      lines: resolvedLinesForSubmit.map((l) => [
+        l.itemId,
+        l.unitCode,
+        resolveEffectiveLineUnitLabel(l),
+        l.factorToBase,
+        l.quantity,
+        l.unitPrice,
+      ]),
     });
     if (
       !pendingIdempotencyRef.current ||
@@ -1123,17 +1260,23 @@ export function DirectSalesInvoiceComposer({
               ? validLines[0].description
               : `فاتورة متعددة (${validLines.length} أصناف)`,
           notes: activeTicket.notes.trim(),
-          items: validLines.map((l) => ({
-            itemId: l.itemId,
-            description: l.description,
-            quantity: l.quantity,
-            unitId: l.unitId,
-            unitCode: l.unitCode,
-            unitPrice: l.unitPrice,
-            listUnitPrice: l.listUnitPrice,
-            priceOverrideReason: l.priceOverrideReason.trim() || null,
-            warehouseId: l.warehouseId || activeTicket.warehouseId || null,
-          })),
+          items: resolvedLinesForSubmit.map((l) => {
+            const effLabel = resolveEffectiveLineUnitLabel(l);
+            return {
+              itemId: l.itemId,
+              description: l.description,
+              quantity: l.quantity,
+              unitId: l.unitId,
+              unitCode: l.unitCode,
+              unitLabel: effLabel,
+              customUnitLabel: l.unitCode === "OTHER" ? (l.customUnitLabel || effLabel) : null,
+              factorToBase: l.factorToBase,
+              unitPrice: l.unitPrice,
+              listUnitPrice: l.listUnitPrice,
+              priceOverrideReason: l.priceOverrideReason.trim() || null,
+              warehouseId: l.warehouseId || activeTicket.warehouseId || null,
+            };
+          }),
         }),
       });
       const data = (await res.json()) as {
@@ -1186,10 +1329,10 @@ export function DirectSalesInvoiceComposer({
         hasCogsJournal: Boolean(data.invoice?.cogsJournalEntryId),
         convertedFromDraftNumber: data.convertedFromDraftNumber ?? null,
         priceOverridesCount: data.priceOverridesCount ?? overriddenLines.length,
-        lines: validLines.map((l) => ({
+        lines: resolvedLinesForSubmit.map((l) => ({
           description: l.description,
           sku: l.sku,
-          unitLabel: l.unitLabel,
+          unitLabel: resolveEffectiveLineUnitLabel(l),
           quantity: l.quantity,
           unitPrice: l.unitPrice,
           lineTotal: Math.round(l.quantity * l.unitPrice * 100) / 100,
@@ -1710,7 +1853,14 @@ export function DirectSalesInvoiceComposer({
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    const defaultManualUom =
+                      tenantUnits.find((u) => u.code === "CARTON") ||
+                      tenantUnits.find((u) => u.code !== "OTHER") || {
+                        id: null,
+                        code: "CARTON",
+                        nameAr: "كرتون",
+                      };
                     patchActiveTicket((prev) => ({
                       ...prev,
                       lines: [
@@ -1720,9 +1870,11 @@ export function DirectSalesInvoiceComposer({
                           itemId: null,
                           sku: "",
                           description: "",
-                          unitId: null,
-                          unitCode: "CARTON",
-                          unitLabel: "كرتون",
+                          unitId: defaultManualUom.id,
+                          unitCode: defaultManualUom.code,
+                          unitLabel: defaultManualUom.nameAr,
+                          customUnitLabel: "",
+                          baseUnitLabel: "وحدة",
                           factorToBase: 1,
                           quantity: 1,
                           unitPrice: 0,
@@ -1734,8 +1886,8 @@ export function DirectSalesInvoiceComposer({
                           unitOptions: [],
                         },
                       ],
-                    }))
-                  }
+                    }));
+                  }}
                   className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 font-bold inline-flex items-center gap-1"
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -1912,8 +2064,24 @@ export function DirectSalesInvoiceComposer({
                         line.listUnitPrice !== null &&
                         line.listUnitPrice > 0 &&
                         Math.abs(line.unitPrice - line.listUnitPrice) > 0.005;
+                      const stockStatus = computeLineStockStatus(line);
+                      const baseUnitLabel = resolveLineBaseUnitLabel(line);
+                      const effUnitLabel = resolveEffectiveLineUnitLabel(line);
+                      const quickToggleTarget = resolveBulkPartialToggleTarget(line);
+                      const itemOptionCodes = new Set(
+                        line.unitOptions.map((u) => u.unitCode.toUpperCase())
+                      );
+                      const extraTenantUnits = tenantUnits.filter(
+                        (u) => u.code !== "OTHER" && !itemOptionCodes.has(u.code.toUpperCase())
+                      );
+                      const isKnownInSelect =
+                        line.unitCode === "OTHER" ||
+                        itemOptionCodes.has(line.unitCode.toUpperCase()) ||
+                        extraTenantUnits.some(
+                          (u) => u.code.toUpperCase() === line.unitCode.toUpperCase()
+                        );
                       return (
-                        <tr key={line.key}>
+                        <tr key={line.key} className="align-top">
                           <td className="p-1.5 min-w-[170px]">
                             <input
                               type="text"
@@ -1932,7 +2100,19 @@ export function DirectSalesInvoiceComposer({
                             <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500 font-mono mt-0.5">
                               {line.sku && <span>{line.sku}</span>}
                               {line.availableBaseQty !== null && (
-                                <span>متاح: {fmtNum(line.availableBaseQty)} (أساسي)</span>
+                                <span
+                                  className={
+                                    stockStatus.exceedsStock
+                                      ? "text-rose-600 dark:text-rose-400 font-extrabold"
+                                      : ""
+                                  }
+                                >
+                                  متاح:{" "}
+                                  {stockStatus.availableInCurrentUnit !== null &&
+                                  line.factorToBase !== 1
+                                    ? `${fmtNum(stockStatus.availableInCurrentUnit)} ${effUnitLabel} (${fmtNum(line.availableBaseQty)} ${baseUnitLabel})`
+                                    : `${fmtNum(line.availableBaseQty)} ${baseUnitLabel}`}
+                                </span>
                               )}
                               {isOverridden && (
                                 <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200 font-sans font-bold">
@@ -1941,48 +2121,182 @@ export function DirectSalesInvoiceComposer({
                               )}
                             </div>
                           </td>
-                          <td className="p-1.5">
-                            {line.unitOptions.length > 0 ? (
+                          <td className="p-1.5 min-w-[148px]">
+                            <div className="space-y-1">
                               <select
                                 aria-label="وحدة الصنف"
-                                value={line.unitCode}
+                                data-testid={`line-unit-select-${line.key}`}
+                                value={isKnownInSelect ? line.unitCode.toUpperCase() : "OTHER"}
                                 onChange={(e) => {
-                                  const nextOpt = line.unitOptions.find(
-                                    (u) => u.unitCode === e.target.value
-                                  );
-                                  if (!nextOpt) return;
+                                  const nextVal = e.target.value;
                                   patchActiveTicket((prev) => ({
                                     ...prev,
                                     lines: prev.lines.map((l) =>
                                       l.key === line.key
-                                        ? {
-                                            ...l,
-                                            unitId: nextOpt.unitId,
-                                            unitCode: nextOpt.unitCode,
-                                            unitLabel: nextOpt.unitLabel,
-                                            factorToBase: nextOpt.factorToBase,
-                                            unitPrice: nextOpt.unitPrice,
-                                            listUnitPrice: nextOpt.unitPrice,
-                                            priceOverridden: false,
-                                          }
+                                        ? applyUnitSelectionToLine(l, nextVal, tenantUnits)
                                         : l
                                     ),
                                   }));
                                 }}
-                                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 font-bold"
+                                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 font-bold text-[11px]"
                               >
-                                {line.unitOptions.map((u) => (
-                                  <option key={u.unitCode} value={u.unitCode}>
-                                    {u.unitLabel}
-                                    {u.factorToBase > 1 ? ` (×${u.factorToBase})` : ""}
-                                  </option>
-                                ))}
+                                {line.unitOptions.length > 0 && (
+                                  <optgroup label="وحدات الصنف">
+                                    {line.unitOptions.map((u) => (
+                                      <option key={`item-${u.unitCode}`} value={u.unitCode.toUpperCase()}>
+                                        {u.unitLabel}
+                                        {u.factorToBase > 1 ? ` (×${u.factorToBase})` : ""}
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                )}
+                                <optgroup
+                                  label={
+                                    line.unitOptions.length > 0
+                                      ? "دليل وحدات المنشأة"
+                                      : "وحدات القياس التجارية"
+                                  }
+                                >
+                                  {extraTenantUnits.map((u) => (
+                                    <option key={`uom-${u.code}`} value={u.code.toUpperCase()}>
+                                      {u.nameAr}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                                <option value="OTHER">+ أخرى / مخصص</option>
                               </select>
-                            ) : (
-                              <span className="font-bold">{line.unitLabel}</span>
-                            )}
+
+                              {/* One-tap Bulk <-> Partial Quick Switch for catalog items with 2+ tiers */}
+                              {quickToggleTarget && (
+                                <button
+                                  type="button"
+                                  data-testid={`line-unit-quick-toggle-${line.key}`}
+                                  onClick={() =>
+                                    patchActiveTicket((prev) => ({
+                                      ...prev,
+                                      lines: prev.lines.map((l) =>
+                                        l.key === line.key
+                                          ? applyUnitSelectionToLine(
+                                              l,
+                                              quickToggleTarget.unitCode,
+                                              tenantUnits
+                                            )
+                                          : l
+                                      ),
+                                    }))
+                                  }
+                                  className="w-full px-2 py-0.5 rounded-md border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-200 text-[10px] font-extrabold inline-flex items-center justify-center gap-1 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition"
+                                >
+                                  <ArrowLeftRight className="w-3 h-3 shrink-0" />
+                                  <span>
+                                    تبديل إلى {quickToggleTarget.unitLabel}
+                                    {quickToggleTarget.factorToBase > 1
+                                      ? ` (×${quickToggleTarget.factorToBase})`
+                                      : ""}
+                                  </span>
+                                </button>
+                              )}
+
+                              {/* Inline Custom Unit Editor for OTHER / مخصص */}
+                              {line.unitCode === "OTHER" && (
+                                <div
+                                  data-testid={`line-custom-unit-box-${line.key}`}
+                                  className="p-2 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50/40 dark:bg-emerald-950/25 space-y-1.5"
+                                >
+                                  <input
+                                    type="text"
+                                    data-testid={`line-custom-unit-input-${line.key}`}
+                                    value={line.customUnitLabel || ""}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      patchActiveTicket((prev) => ({
+                                        ...prev,
+                                        lines: prev.lines.map((l) =>
+                                          l.key === line.key
+                                            ? {
+                                                ...l,
+                                                customUnitLabel: val,
+                                                unitLabel: val.trim() || "وحدة مخصصة",
+                                              }
+                                            : l
+                                        ),
+                                      }));
+                                    }}
+                                    placeholder="اسم الوحدة (مثال: بكت 6 حبات)"
+                                    className="w-full rounded-md border border-emerald-400 dark:border-emerald-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] font-bold"
+                                  />
+                                  {line.itemId && (
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 shrink-0">
+                                        × {baseUnitLabel}:
+                                      </span>
+                                      <input
+                                        type="number"
+                                        min="0.0001"
+                                        step="any"
+                                        data-testid={`line-custom-factor-input-${line.key}`}
+                                        value={line.factorToBase}
+                                        onChange={(e) => {
+                                          const nextFactor = Math.max(
+                                            0.0001,
+                                            Number(e.target.value) || 1
+                                          );
+                                          const basePrice = resolveLineBasePartialPrice(line);
+                                          const scaledPrice =
+                                            Math.round(basePrice * nextFactor * 100) / 100;
+                                          patchActiveTicket((prev) => ({
+                                            ...prev,
+                                            lines: prev.lines.map((l) =>
+                                              l.key === line.key
+                                                ? {
+                                                    ...l,
+                                                    factorToBase: nextFactor,
+                                                    unitPrice: scaledPrice,
+                                                    listUnitPrice: scaledPrice,
+                                                    priceOverridden: false,
+                                                  }
+                                                : l
+                                            ),
+                                          }));
+                                        }}
+                                        className="w-16 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-0.5 font-mono font-bold text-[11px] text-center"
+                                      />
+                                    </div>
+                                  )}
+                                  <div className="flex items-center justify-between gap-1.5 pt-0.5">
+                                    <label className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 dark:text-emerald-300 cursor-pointer">
+                                      <input
+                                        type="checkbox"
+                                        checked={Boolean(saveUnitToDirByLine[line.key])}
+                                        onChange={(e) =>
+                                          setSaveUnitToDirByLine((prev) => ({
+                                            ...prev,
+                                            [line.key]: e.target.checked,
+                                          }))
+                                        }
+                                      />
+                                      <span>حفظ في دليل الوحدات</span>
+                                    </label>
+                                    {Boolean(saveUnitToDirByLine[line.key]) && (
+                                      <button
+                                        type="button"
+                                        disabled={
+                                          savingUomLineKey === line.key ||
+                                          !(line.customUnitLabel || "").trim()
+                                        }
+                                        onClick={() => void handleSaveCustomUnitToDirectory(line)}
+                                        className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-extrabold inline-flex items-center gap-0.5 disabled:opacity-50"
+                                      >
+                                        <Save className="w-2.5 h-2.5" />
+                                        <span>{savingUomLineKey === line.key ? "..." : "حفظ"}</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
                           </td>
-                          <td className="p-1.5 w-20">
+                          <td className="p-1.5 w-24">
                             <input
                               type="number"
                               min="0.01"
@@ -1998,8 +2312,28 @@ export function DirectSalesInvoiceComposer({
                                   ),
                                 }))
                               }
-                              className="w-20 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1 font-mono font-bold text-center"
+                              className={`w-20 rounded-lg border bg-transparent px-2 py-1 font-mono font-bold text-center ${
+                                stockStatus.exceedsStock
+                                  ? "border-rose-500 text-rose-700 dark:text-rose-300"
+                                  : "border-slate-300 dark:border-slate-700"
+                              }`}
                             />
+                            {(line.itemId || line.factorToBase !== 1) && (
+                              <div
+                                data-testid={`line-base-qty-hint-${line.key}`}
+                                className="text-[10px] text-slate-500 font-mono mt-0.5"
+                              >
+                                = {fmtNum(stockStatus.requiredBaseQty)} {baseUnitLabel}
+                              </div>
+                            )}
+                            {stockStatus.exceedsStock && (
+                              <div
+                                data-testid={`line-stock-warning-${line.key}`}
+                                className="text-[10px] text-rose-600 dark:text-rose-400 font-bold mt-0.5"
+                              >
+                                ⚠️ يتجاوز المتاح ({fmtNum(line.availableBaseQty || 0)} {baseUnitLabel})
+                              </div>
+                            )}
                           </td>
                           <td className="p-1.5 w-28">
                             <input

@@ -4,6 +4,20 @@ import type {
   CatalogTypeaheadUnitTier,
 } from "@/lib/catalog/catalogSearchEngine";
 
+import {
+  COMMERCIAL_DEFAULT_UNIT_OPTIONS,
+  getSectorUnitOptions,
+} from "@/lib/sectorTerminology";
+
+export interface TenantUnitOfMeasureOption {
+  id: string | null;
+  code: string;
+  nameAr: string;
+  nameEn?: string;
+  isBaseDefault?: boolean;
+  isCustom?: boolean;
+}
+
 export interface DirectCustomerOption {
   id: string;
   code: string;
@@ -38,6 +52,7 @@ export interface ComposerUnitOption {
   bulkUnitPrice: number;
   partialUnitPrice: number;
   unitPrice: number;
+  isCatalogConversion?: boolean;
 }
 
 export interface ComposerLine {
@@ -48,6 +63,8 @@ export interface ComposerLine {
   unitId: string | null;
   unitCode: string;
   unitLabel: string;
+  customUnitLabel?: string;
+  baseUnitLabel?: string;
   factorToBase: number;
   quantity: number;
   unitPrice: number;
@@ -122,6 +139,8 @@ export interface ServerParkedDraft {
     unitId: string | null;
     unitCode: string;
     unitLabel: string;
+    customUnitLabel?: string;
+    baseUnitLabel?: string;
     factorToBase: number;
     quantity: number;
     unitPrice: number;
@@ -240,6 +259,7 @@ export function buildUnitOptionsFromTypeahead(
           ? t.bulkUnitPrice || t.unitPrice || 0
           : t.partialUnitPrice || t.unitPrice || 0
       ),
+      isCatalogConversion: true,
     }));
   }
 
@@ -256,8 +276,184 @@ export function buildUnitOptionsFromTypeahead(
       bulkUnitPrice: Number(item.wholesalePrice || partialPrice),
       partialUnitPrice: partialPrice,
       unitPrice: partialPrice,
+      isCatalogConversion: true,
     },
   ];
+}
+
+/**
+ * Merges tenant UnitOfMeasure rows from /api/inventory/uom with COMMERCIAL_DEFAULT_UNIT_OPTIONS,
+ * deduplicates by uppercase code, and strictly strips agricultural/Qat units in COMMERCIAL mode.
+ */
+export function buildCommercialTenantUnitOptions(
+  rawUnits: Array<{
+    id?: string | null;
+    code?: string | null;
+    nameAr?: string | null;
+    nameEn?: string | null;
+    isBaseDefault?: boolean;
+    isCustom?: boolean;
+  }> = []
+): TenantUnitOfMeasureOption[] {
+  const mappedInput = [
+    ...rawUnits
+      .filter((u) => u && String(u.code || "").trim())
+      .map((u) => ({
+        id: u.id ? String(u.id) : null,
+        code: String(u.code || "").trim().toUpperCase(),
+        labelAr: String(u.nameAr || u.code || "").trim(),
+        labelEn: String(u.nameEn || u.nameAr || u.code || "").trim(),
+        isBaseDefault: Boolean(u.isBaseDefault),
+        isCustom: Boolean(u.isCustom),
+      })),
+    ...COMMERCIAL_DEFAULT_UNIT_OPTIONS.map((d) => ({
+      id: null as string | null,
+      code: d.code,
+      labelAr: d.labelAr,
+      labelEn: d.labelEn || d.labelAr,
+      isBaseDefault: d.code === "PIECE",
+      isCustom: false,
+    })),
+  ];
+
+  const commercial = getSectorUnitOptions(mappedInput, "COMMERCIAL");
+  return commercial.map((u) => ({
+    id: u.id ?? null,
+    code: u.code,
+    nameAr: u.code === "OTHER" ? "أخرى / مخصص" : u.labelAr,
+    nameEn: u.labelEn,
+    isBaseDefault: Boolean(u.isBaseDefault),
+    isCustom: Boolean(u.isCustom),
+  }));
+}
+
+export function resolveEffectiveLineUnitLabel(line: ComposerLine): string {
+  if (line.unitCode === "OTHER") {
+    return (line.customUnitLabel || "").trim() || line.unitLabel || "وحدة مخصصة";
+  }
+  return line.unitLabel || line.unitCode || "حبة";
+}
+
+export function resolveLineBaseUnitLabel(line: ComposerLine): string {
+  if (line.baseUnitLabel && line.baseUnitLabel.trim()) return line.baseUnitLabel.trim();
+  const baseOpt = line.unitOptions.find((u) => Math.abs(u.factorToBase - 1) < 0.0001);
+  if (baseOpt?.unitLabel) return baseOpt.unitLabel;
+  return line.itemId ? "حبة" : "وحدة";
+}
+
+export function resolveLineBasePartialPrice(line: ComposerLine): number {
+  const baseOpt = line.unitOptions.find((u) => Math.abs(u.factorToBase - 1) < 0.0001);
+  if (baseOpt && baseOpt.partialUnitPrice > 0) return baseOpt.partialUnitPrice;
+  if (baseOpt && baseOpt.unitPrice > 0) return baseOpt.unitPrice;
+  const anyOpt = line.unitOptions[0];
+  if (anyOpt && anyOpt.partialUnitPrice > 0) return anyOpt.partialUnitPrice;
+  if (anyOpt && anyOpt.unitPrice > 0 && anyOpt.factorToBase > 0) {
+    return Math.round((anyOpt.unitPrice / anyOpt.factorToBase) * 100) / 100;
+  }
+  return line.factorToBase > 0
+    ? Math.round((line.unitPrice / line.factorToBase) * 100) / 100
+    : line.unitPrice;
+}
+
+export function computeLineStockStatus(line: ComposerLine): {
+  requiredBaseQty: number;
+  availableInCurrentUnit: number | null;
+  exceedsStock: boolean;
+} {
+  const factor = Math.max(0.0001, Number(line.factorToBase) || 1);
+  const qty = Math.max(0, Number(line.quantity) || 0);
+  const requiredBaseQty = Math.round(qty * factor * 10000) / 10000;
+  if (line.availableBaseQty === null || line.availableBaseQty === undefined) {
+    return { requiredBaseQty, availableInCurrentUnit: null, exceedsStock: false };
+  }
+  const availableInCurrentUnit = Math.floor((line.availableBaseQty / factor) * 100) / 100;
+  const exceedsStock = Boolean(line.itemId && requiredBaseQty > line.availableBaseQty + 0.0001);
+  return { requiredBaseQty, availableInCurrentUnit, exceedsStock };
+}
+
+/**
+ * Pure unit-switch state transition used by both the dropdown and the bulk<->partial quick toggle.
+ */
+export function applyUnitSelectionToLine(
+  line: ComposerLine,
+  nextUnitCodeRaw: string,
+  tenantUnits: TenantUnitOfMeasureOption[]
+): ComposerLine {
+  const nextCode = String(nextUnitCodeRaw || "").trim().toUpperCase();
+  if (!nextCode) return line;
+
+  if (nextCode === "OTHER") {
+    const defaultFactor = line.itemId ? Math.max(0.0001, Number(line.factorToBase) || 1) : 1;
+    const basePrice = resolveLineBasePartialPrice(line);
+    const nextPrice = line.itemId
+      ? Math.round(basePrice * defaultFactor * 100) / 100
+      : line.unitPrice;
+    return {
+      ...line,
+      unitId: null,
+      unitCode: "OTHER",
+      unitLabel: (line.customUnitLabel || "").trim() || "وحدة مخصصة",
+      customUnitLabel: (line.customUnitLabel || "").trim(),
+      factorToBase: defaultFactor,
+      unitPrice: nextPrice,
+      listUnitPrice: line.itemId ? nextPrice : line.listUnitPrice,
+      priceOverridden: false,
+    };
+  }
+
+  // 1) Prioritize item's own ItemUnitConversion / baseUnit tiers
+  const matchedItemOpt = line.unitOptions.find(
+    (u) => u.unitCode.toUpperCase() === nextCode
+  );
+  if (matchedItemOpt) {
+    return {
+      ...line,
+      unitId: matchedItemOpt.unitId || null,
+      unitCode: matchedItemOpt.unitCode,
+      unitLabel: matchedItemOpt.unitLabel,
+      customUnitLabel: "",
+      factorToBase: matchedItemOpt.factorToBase,
+      unitPrice: matchedItemOpt.unitPrice,
+      listUnitPrice: matchedItemOpt.unitPrice,
+      priceOverridden: false,
+    };
+  }
+
+  // 2) Fallback to tenant UnitOfMeasure directory (commercial-filtered)
+  const matchedTenantUom = tenantUnits.find((u) => u.code.toUpperCase() === nextCode);
+  if (matchedTenantUom) {
+    const nextFactor = 1;
+    const basePrice = resolveLineBasePartialPrice(line);
+    const nextPrice = line.itemId ? Math.round(basePrice * nextFactor * 100) / 100 : line.unitPrice;
+    return {
+      ...line,
+      unitId: matchedTenantUom.id,
+      unitCode: matchedTenantUom.code,
+      unitLabel: matchedTenantUom.nameAr,
+      customUnitLabel: "",
+      factorToBase: nextFactor,
+      unitPrice: nextPrice,
+      listUnitPrice: line.itemId ? nextPrice : line.listUnitPrice,
+      priceOverridden: false,
+    };
+  }
+
+  return line;
+}
+
+/**
+ * Returns the quick-toggle counterpart option (bulk <-> partial) for catalog lines with 2+ tiers.
+ */
+export function resolveBulkPartialToggleTarget(
+  line: ComposerLine
+): ComposerUnitOption | null {
+  if (!line.itemId || line.unitOptions.length < 2) return null;
+  const sorted = [...line.unitOptions].sort((a, b) => b.factorToBase - a.factorToBase);
+  const bulkOpt = sorted.find((u) => u.factorToBase > 1) || sorted[0];
+  const partialOpt =
+    sorted.find((u) => Math.abs(u.factorToBase - 1) < 0.0001) || sorted[sorted.length - 1];
+  if (!bulkOpt || !partialOpt || bulkOpt.unitCode === partialOpt.unitCode) return null;
+  return line.unitCode.toUpperCase() === bulkOpt.unitCode.toUpperCase() ? partialOpt : bulkOpt;
 }
 
 export function getTicketsStorageKey(tenantSlug?: string | null): string {

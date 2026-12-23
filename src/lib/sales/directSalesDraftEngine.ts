@@ -39,6 +39,8 @@ export interface DirectSalesDraftLineInput {
   unitId?: string | null;
   unitCode?: string | null;
   unitLabel?: string | null;
+  customUnitLabel?: string | null;
+  baseUnitLabel?: string | null;
   factorToBase?: number;
   quantity: number;
   unitPrice: number;
@@ -70,6 +72,8 @@ export interface DirectSalesDraftMetadata {
     unitId: string | null;
     unitCode: string;
     unitLabel: string;
+    customUnitLabel?: string;
+    baseUnitLabel?: string;
     factorToBase: number;
     quantity: number;
     unitPrice: number;
@@ -178,7 +182,9 @@ export function parseDirectSalesDraftMeta(raw: string | null | undefined): Direc
             description: String(l.description || ""),
             unitId: l.unitId ? String(l.unitId) : null,
             unitCode: String(l.unitCode || "PIECE").toUpperCase(),
-            unitLabel: String(l.unitLabel || "حبة"),
+            unitLabel: String(l.unitLabel || l.customUnitLabel || "حبة"),
+            customUnitLabel: l.customUnitLabel ? String(l.customUnitLabel) : "",
+            baseUnitLabel: l.baseUnitLabel ? String(l.baseUnitLabel) : "",
             factorToBase: Math.max(0.0001, Number(l.factorToBase) || 1),
             quantity: Math.max(0, Number(l.quantity) || 0),
             unitPrice: Math.max(0, Number(l.unitPrice) || 0),
@@ -201,14 +207,44 @@ export function parseDirectSalesDraftMeta(raw: string | null | undefined): Direc
 async function resolveFactorToBaseTx(
   tx: Prisma.TransactionClient,
   line: DirectSalesDraftLineInput
-): Promise<{ factorToBase: number; unitId: string | null; unitCode: string; unitLabel: string; listPrice: number | null; defaultWarehouseId: string | null; sku: string }> {
+): Promise<{
+  factorToBase: number;
+  unitId: string | null;
+  unitCode: string;
+  unitLabel: string;
+  customUnitLabel: string;
+  baseUnitLabel: string;
+  listPrice: number | null;
+  defaultWarehouseId: string | null;
+  sku: string;
+}> {
   const explicitFactor = Number(line.factorToBase);
+  const codeUpper = String(line.unitCode || "").trim().toUpperCase();
+  const isCustomOther = codeUpper === "OTHER";
+  const explicitCustomLabel = String(line.customUnitLabel || (isCustomOther ? line.unitLabel : "") || "").trim();
+
   if (!line.itemId) {
+    let resolvedUnitId = line.unitId || null;
+    let resolvedCode = codeUpper || "CARTON";
+    let resolvedLabel = String(line.unitLabel || "").trim();
+    if (!isCustomOther && !resolvedUnitId && codeUpper) {
+      const tenantUom = await tx.unitOfMeasure.findFirst({
+        where: { code: codeUpper },
+        select: { id: true, code: true, nameAr: true },
+      });
+      if (tenantUom) {
+        resolvedUnitId = tenantUom.id;
+        resolvedCode = tenantUom.code;
+        resolvedLabel = resolvedLabel || tenantUom.nameAr;
+      }
+    }
     return {
       factorToBase: Number.isFinite(explicitFactor) && explicitFactor > 0 ? round4Decimal(explicitFactor) : 1,
-      unitId: line.unitId || null,
-      unitCode: String(line.unitCode || "PIECE").toUpperCase(),
-      unitLabel: String(line.unitLabel || "حبة"),
+      unitId: isCustomOther ? null : resolvedUnitId,
+      unitCode: isCustomOther ? "OTHER" : resolvedCode,
+      unitLabel: isCustomOther ? explicitCustomLabel || "وحدة مخصصة" : resolvedLabel || "كرتون",
+      customUnitLabel: isCustomOther ? explicitCustomLabel : "",
+      baseUnitLabel: String(line.baseUnitLabel || "وحدة").trim() || "وحدة",
       listPrice: line.listUnitPrice !== undefined && line.listUnitPrice !== null ? Number(line.listUnitPrice) : null,
       defaultWarehouseId: line.warehouseId || null,
       sku: String(line.sku || ""),
@@ -225,16 +261,38 @@ async function resolveFactorToBaseTx(
   if (!item) {
     return {
       factorToBase: Number.isFinite(explicitFactor) && explicitFactor > 0 ? round4Decimal(explicitFactor) : 1,
-      unitId: line.unitId || null,
-      unitCode: String(line.unitCode || "PIECE").toUpperCase(),
-      unitLabel: String(line.unitLabel || "حبة"),
+      unitId: isCustomOther ? null : line.unitId || null,
+      unitCode: isCustomOther ? "OTHER" : codeUpper || "PIECE",
+      unitLabel: isCustomOther ? explicitCustomLabel || "وحدة مخصصة" : String(line.unitLabel || "حبة"),
+      customUnitLabel: isCustomOther ? explicitCustomLabel : "",
+      baseUnitLabel: String(line.baseUnitLabel || "حبة"),
       listPrice: line.listUnitPrice !== undefined && line.listUnitPrice !== null ? Number(line.listUnitPrice) : null,
       defaultWarehouseId: line.warehouseId || null,
       sku: String(line.sku || ""),
     };
   }
 
-  const codeUpper = String(line.unitCode || "").trim().toUpperCase();
+  const baseUnitLabel = item.baseUnit?.nameAr || "حبة";
+  const baseListPrice = round2Decimal(toDecimalNumber(item.retailPrice || item.wholesalePrice, 0));
+
+  if (isCustomOther) {
+    const customFactor = Number.isFinite(explicitFactor) && explicitFactor > 0 ? round4Decimal(explicitFactor) : 1;
+    return {
+      factorToBase: Math.max(0.0001, customFactor),
+      unitId: item.baseUnitId,
+      unitCode: "OTHER",
+      unitLabel: explicitCustomLabel || "وحدة مخصصة",
+      customUnitLabel: explicitCustomLabel,
+      baseUnitLabel,
+      listPrice:
+        line.listUnitPrice !== undefined && line.listUnitPrice !== null
+          ? round2Decimal(Number(line.listUnitPrice))
+          : round2Decimal(baseListPrice * customFactor),
+      defaultWarehouseId: line.warehouseId || item.defaultWarehouseId || null,
+      sku: line.sku || item.sku,
+    };
+  }
+
   const matchedConv =
     (line.unitId ? item.conversions.find((c) => c.unitId === line.unitId) : undefined) ||
     (codeUpper
@@ -260,20 +318,44 @@ async function resolveFactorToBaseTx(
       unitId: matchedConv.unitId,
       unitCode: String(matchedConv.unitCode || matchedConv.unit?.code || "CARTON").toUpperCase(),
       unitLabel: matchedConv.unitName || matchedConv.customUnitLabel || matchedConv.unit?.nameAr || "كرتون",
+      customUnitLabel: "",
+      baseUnitLabel,
       listPrice,
       defaultWarehouseId: line.warehouseId || item.defaultWarehouseId || null,
       sku: line.sku || item.sku,
     };
   }
 
-  const baseListPrice = round2Decimal(
-    toDecimalNumber(item.retailPrice || item.wholesalePrice, 0)
-  );
+  // If user chose another tenant UOM (e.g. BAG / KG / custom saved UOM) that is not the base unit
+  if (codeUpper && codeUpper !== String(item.baseUnit?.code || "PIECE").toUpperCase()) {
+    const tenantUom = await tx.unitOfMeasure.findFirst({
+      where: { code: codeUpper },
+      select: { id: true, code: true, nameAr: true },
+    });
+    const customFactor = Number.isFinite(explicitFactor) && explicitFactor > 0 ? round4Decimal(explicitFactor) : 1;
+    return {
+      factorToBase: Math.max(0.0001, customFactor),
+      unitId: tenantUom?.id ?? line.unitId ?? item.baseUnitId,
+      unitCode: tenantUom?.code || codeUpper,
+      unitLabel: String(line.unitLabel || tenantUom?.nameAr || codeUpper),
+      customUnitLabel: "",
+      baseUnitLabel,
+      listPrice:
+        line.listUnitPrice !== undefined && line.listUnitPrice !== null
+          ? round2Decimal(Number(line.listUnitPrice))
+          : round2Decimal(baseListPrice * customFactor),
+      defaultWarehouseId: line.warehouseId || item.defaultWarehouseId || null,
+      sku: line.sku || item.sku,
+    };
+  }
+
   return {
     factorToBase: 1,
     unitId: item.baseUnitId,
     unitCode: String(item.baseUnit?.code || "PIECE").toUpperCase(),
-    unitLabel: item.baseUnit?.nameAr || "حبة",
+    unitLabel: baseUnitLabel,
+    customUnitLabel: "",
+    baseUnitLabel,
     listPrice: baseListPrice,
     defaultWarehouseId: line.warehouseId || item.defaultWarehouseId || null,
     sku: line.sku || item.sku,
@@ -606,6 +688,8 @@ export async function saveDraftSalesInvoice(params: {
         unitId: resolved.unitId,
         unitCode: resolved.unitCode,
         unitLabel: resolved.unitLabel,
+        customUnitLabel: resolved.customUnitLabel,
+        baseUnitLabel: resolved.baseUnitLabel,
         factorToBase: resolved.factorToBase,
         quantity: qty,
         unitPrice: price,
@@ -1197,7 +1281,7 @@ export async function convertDraftSalesInvoice(params: {
     });
     if (!customer) throw new Error("CUSTOMER_NOT_FOUND: العميل غير موجود ضمن نطاق المنشأة.");
 
-    const lines =
+    const lines: DirectSalesDraftMetadata["lines"] =
       meta?.lines && meta.lines.length > 0
         ? meta.lines
         : draft.items.map((it, idx) => ({
@@ -1208,6 +1292,8 @@ export async function convertDraftSalesInvoice(params: {
             unitId: it.unitId ?? null,
             unitCode: "PIECE",
             unitLabel: "حبة",
+            customUnitLabel: "",
+            baseUnitLabel: "حبة",
             factorToBase: 1,
             quantity: Number(it.quantity),
             unitPrice: Number(it.unitPrice),
@@ -1273,6 +1359,8 @@ export async function convertDraftSalesInvoice(params: {
         quantity: l.quantity,
         unitId: l.unitId,
         unitCode: l.unitCode,
+        unitLabel: l.customUnitLabel?.trim() || l.unitLabel,
+        factorToBase: l.factorToBase,
         unitPrice: l.unitPrice,
         warehouseId: l.warehouseId || warehouseId,
       })),
@@ -1398,6 +1486,18 @@ export async function convertDraftSalesInvoice(params: {
       changeDue: cashSummary.changeDue,
       priceOverridesCount: auditSummary.priceOverrides.length,
       creditOverrideLogged: auditSummary.creditOverrideLogged,
+      lines: validLines.map((l) => ({
+        itemId: l.itemId,
+        sku: l.sku,
+        description: l.description,
+        unitId: l.unitId,
+        unitCode: l.unitCode,
+        unitLabel: l.customUnitLabel?.trim() || l.unitLabel,
+        factorToBase: l.factorToBase,
+        quantity: l.quantity,
+        unitPrice: l.unitPrice,
+        lineTotal: round2Decimal(dMul(l.quantity, l.unitPrice, 4)),
+      })),
     };
   });
 }

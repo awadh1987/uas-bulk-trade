@@ -4,6 +4,7 @@ import {
   ensureControlAccountTx,
   getControlAccountsTx,
   getExchangeRateToYER,
+  parsePersistedInvoiceLineUnits,
   postJournalEntry,
   postSalesInvoice,
   recordAuditDiffTx,
@@ -115,6 +116,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         totalAmount: Number(inv.totalAmount),
         paidAmount: Number(inv.paidAmount),
         balanceDue: Number(inv.balanceDue),
+        lineUnits: parsePersistedInvoiceLineUnits(inv.allocationsJson),
       })),
     });
   } catch (error) {
@@ -174,6 +176,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           unitId: it.unitId ? String(it.unitId).trim() : null,
           unitCode: it.unitCode ? String(it.unitCode).trim() : null,
           unitLabel: it.unitLabel ? String(it.unitLabel).trim() : null,
+          customUnitLabel: it.customUnitLabel ? String(it.customUnitLabel).trim() : null,
+          baseUnitLabel: it.baseUnitLabel ? String(it.baseUnitLabel).trim() : null,
           factorToBase: it.factorToBase !== undefined ? Number(it.factorToBase) : undefined,
           quantity: Number(it.quantity) || 0,
           unitPrice: Number(it.unitPrice) || 0,
@@ -291,6 +295,15 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         warehouseId: it.warehouseId ? String(it.warehouseId).trim() : null,
         unitId: it.unitId ? String(it.unitId).trim() : null,
         unitCode: it.unitCode ? String(it.unitCode).trim() : null,
+        unitLabel: it.customUnitLabel
+          ? String(it.customUnitLabel).trim()
+          : it.unitLabel
+            ? String(it.unitLabel).trim()
+            : null,
+        factorToBase:
+          it.factorToBase !== undefined && it.factorToBase !== null && Number(it.factorToBase) > 0
+            ? Number(it.factorToBase)
+            : null,
         taxCodeId: it.taxCodeId ? String(it.taxCodeId).trim() : null,
         whtCodeId: it.whtCodeId ? String(it.whtCodeId).trim() : null,
       }));
@@ -459,6 +472,8 @@ async function handleInvoiceUpdate(req: NextRequest) {
           unitId: it.unitId ? String(it.unitId).trim() : null,
           unitCode: it.unitCode ? String(it.unitCode).trim() : null,
           unitLabel: it.unitLabel ? String(it.unitLabel).trim() : null,
+          customUnitLabel: it.customUnitLabel ? String(it.customUnitLabel).trim() : null,
+          baseUnitLabel: it.baseUnitLabel ? String(it.baseUnitLabel).trim() : null,
           factorToBase: it.factorToBase !== undefined ? Number(it.factorToBase) : undefined,
           quantity: Number(it.quantity) || 0,
           unitPrice: Number(it.unitPrice) || 0,

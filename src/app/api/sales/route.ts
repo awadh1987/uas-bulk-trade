@@ -220,6 +220,15 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             warehouseId: it.warehouseId ? String(it.warehouseId).trim() : warehouseId,
             unitId: it.unitId ? String(it.unitId).trim() : null,
             unitCode: it.unitCode ? String(it.unitCode).trim() : null,
+            unitLabel: it.customUnitLabel
+              ? String(it.customUnitLabel).trim()
+              : it.unitLabel
+                ? String(it.unitLabel).trim()
+                : null,
+            factorToBase:
+              it.factorToBase !== undefined && it.factorToBase !== null && Number(it.factorToBase) > 0
+                ? Number(it.factorToBase)
+                : null,
             taxCodeId: it.taxCodeId ? String(it.taxCodeId).trim() : taxCodeId,
           }))
         : itemId && bundlesCount > 0
@@ -234,6 +243,11 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
               warehouseId,
               unitId: body.unitId ? String(body.unitId).trim() : null,
               unitCode: body.unitCode ? String(body.unitCode).trim() : null,
+              unitLabel: body.unitLabel ? String(body.unitLabel).trim() : null,
+              factorToBase:
+                body.factorToBase !== undefined && Number(body.factorToBase) > 0
+                  ? Number(body.factorToBase)
+                  : null,
               taxCodeId,
             },
           ]
