@@ -1047,6 +1047,35 @@ test("Soak test: two-session SSE reconnect + Last-Event-ID, monotonic out-of-ord
   );
   assert.equal(acq2Conflict.status, 409);
 
+  // Stale leaseEpoch on TAKEOVER_HEARTBEAT & TAKEOVER_PATCH -> 409 LEASE_HELD; matching epoch -> 200
+  const staleEpochHb = await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: staff1Headers,
+      body: JSON.stringify({
+        action: "TAKEOVER_HEARTBEAT",
+        deviceId: paired.device.deviceId,
+        sessionLeaseId: acq1Json.sessionLeaseId,
+        leaseEpoch: acq1Json.leaseEpoch + 99,
+      }),
+    })
+  );
+  assert.equal(staleEpochHb.status, 409, "Stale leaseEpoch on TAKEOVER_HEARTBEAT must return 409 LEASE_HELD");
+
+  const validEpochHb = await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: staff1Headers,
+      body: JSON.stringify({
+        action: "TAKEOVER_HEARTBEAT",
+        deviceId: paired.device.deviceId,
+        sessionLeaseId: acq1Json.sessionLeaseId,
+        leaseEpoch: acq1Json.leaseEpoch,
+      }),
+    })
+  );
+  assert.equal(validEpochHb.status, 200, "Matching leaseEpoch on TAKEOVER_HEARTBEAT must succeed");
+
   // Pointer seq=5 accepted; delayed seq=2 ignored!
   const ptr5 = await kioskLivePost(
     new NextRequest("http://localhost:3010/api/sales/kiosk-live", {

@@ -1749,7 +1749,8 @@ export async function acquireKioskTakeoverLease(params: {
 function assertHeldLeaseOrThrow(
   rec: StoredLiveKioskSession,
   sessionLeaseId: string,
-  staffUserId: string
+  staffUserId: string,
+  expectedLeaseEpoch?: number | null
 ) {
   const nowMs = Date.now();
   pruneExpiredState(rec, nowMs);
@@ -1762,7 +1763,12 @@ function assertHeldLeaseOrThrow(
   }
   if (
     rec.takeover.sessionLeaseId !== sessionLeaseId ||
-    rec.takeover.staffUserId !== staffUserId
+    rec.takeover.staffUserId !== staffUserId ||
+    (expectedLeaseEpoch !== undefined &&
+      expectedLeaseEpoch !== null &&
+      Number.isFinite(expectedLeaseEpoch) &&
+      expectedLeaseEpoch > 0 &&
+      rec.leaseEpoch !== expectedLeaseEpoch)
   ) {
     throw new KioskLeaseConflictError(
       `LEASE_HELD: التحكم بهذه الشاشة مملوك حالياً للموظف (${rec.takeover.staffDisplay}).`,
@@ -1776,6 +1782,7 @@ export async function heartbeatKioskTakeoverLease(params: {
   tenantSlug: string;
   deviceId: string;
   sessionLeaseId: string;
+  expectedLeaseEpoch?: number | null;
   ttlSec?: number;
   actor: WalkInActor;
 }): Promise<{
@@ -1795,12 +1802,23 @@ export async function heartbeatKioskTakeoverLease(params: {
     screenMode: device.screenMode,
   });
 
-  assertHeldLeaseOrThrow(rec, params.sessionLeaseId, params.actor.userId);
+  // Jitter tolerance: allow a 3s grace window for the SAME lease holder renewing before expiry
+  const nowMs = Date.now();
+  if (
+    rec.takeover &&
+    rec.takeover.sessionLeaseId === params.sessionLeaseId &&
+    rec.takeover.staffUserId === params.actor.userId &&
+    rec.takeover.expiresAtMs <= nowMs &&
+    nowMs - rec.takeover.expiresAtMs <= 3000
+  ) {
+    rec.takeover.expiresAtMs = nowMs + 5000;
+  }
+
+  assertHeldLeaseOrThrow(rec, params.sessionLeaseId, params.actor.userId, params.expectedLeaseEpoch);
   const ttlSec = Math.min(
     MAX_TAKEOVER_LEASE_TTL_SEC,
     Math.max(MIN_TAKEOVER_LEASE_TTL_SEC, Math.floor(Number(params.ttlSec) || DEFAULT_TAKEOVER_LEASE_TTL_SEC))
   );
-  const nowMs = Date.now();
   rec.takeover!.expiresAtMs = nowMs + ttlSec * 1000;
   rec.takeover!.expiresAt = new Date(rec.takeover!.expiresAtMs).toISOString();
   // Keep shadow viewer entry alive alongside takeover heartbeat
@@ -1828,6 +1846,7 @@ export async function applyKioskTakeoverPatch(params: {
   tenantSlug: string;
   deviceId: string;
   sessionLeaseId: string;
+  expectedLeaseEpoch?: number | null;
   searchQuery?: string;
   selectedCategory?: string;
   cartLines?: unknown;
@@ -1849,16 +1868,23 @@ export async function applyKioskTakeoverPatch(params: {
     screenMode: device.screenMode,
   });
 
-  assertHeldLeaseOrThrow(rec, params.sessionLeaseId, params.actor.userId);
+  assertHeldLeaseOrThrow(rec, params.sessionLeaseId, params.actor.userId, params.expectedLeaseEpoch);
 
   const now = new Date();
   const nowMs = now.getTime();
-  // Auto-extend lease slightly on active edit
+  // Auto-extend lease and shadow presence on active edit
   rec.takeover!.expiresAtMs = Math.max(
     rec.takeover!.expiresAtMs,
     nowMs + DEFAULT_TAKEOVER_LEASE_TTL_SEC * 1000
   );
   rec.takeover!.expiresAt = new Date(rec.takeover!.expiresAtMs).toISOString();
+  const existingViewer = rec.shadowViewers.get(params.actor.userId);
+  rec.shadowViewers.set(params.actor.userId, {
+    userId: params.actor.userId,
+    userDisplay: params.actor.userDisplay,
+    expiresAtMs: nowMs + SHADOW_VIEWER_TTL_MS,
+    visualRequested: existingViewer?.visualRequested ?? true,
+  });
 
   if (params.searchQuery !== undefined) {
     rec.searchQuery = String(params.searchQuery || "").trim().slice(0, 120);
@@ -1981,6 +2007,7 @@ export async function updateKioskTakeoverPointer(params: {
   tenantSlug: string;
   deviceId: string;
   sessionLeaseId: string;
+  expectedLeaseEpoch?: number | null;
   pointer: {
     pointerSeq?: number;
     xRatio: number;
@@ -2005,7 +2032,7 @@ export async function updateKioskTakeoverPointer(params: {
     screenMode: device.screenMode,
   });
 
-  assertHeldLeaseOrThrow(rec, params.sessionLeaseId, params.actor.userId);
+  assertHeldLeaseOrThrow(rec, params.sessionLeaseId, params.actor.userId, params.expectedLeaseEpoch);
 
   const now = new Date();
   const nowMs = now.getTime();
@@ -2144,6 +2171,7 @@ export async function submitKioskTakeoverOrder(params: {
   tenantSlug: string;
   deviceId: string;
   sessionLeaseId: string;
+  expectedLeaseEpoch?: number | null;
   actor: WalkInActor;
 }): Promise<{ ticket: WalkInGateTicketView; tile: PublicKioskLiveTileView }> {
   if (!params.actor.userId) {
@@ -2157,7 +2185,7 @@ export async function submitKioskTakeoverOrder(params: {
     screenMode: device.screenMode,
   });
 
-  assertHeldLeaseOrThrow(rec, params.sessionLeaseId, params.actor.userId);
+  assertHeldLeaseOrThrow(rec, params.sessionLeaseId, params.actor.userId, params.expectedLeaseEpoch);
   if (rec.cartLines.length === 0) {
     throw new Error("EMPTY_KIOSK_CART: السلة فارغة — أضف صنفاً واحداً على الأقل قبل الإرسال.");
   }

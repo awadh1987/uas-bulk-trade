@@ -116,6 +116,7 @@ interface TileMonotonicWatermark {
   serverSessionToken: string;
   revision: number;
   leaseEpoch: number;
+  clientStateSeq: number;
   frameSeq: number;
 }
 
@@ -161,9 +162,14 @@ export function LiveKioskShadowWall({
   const [catalogHits, setCatalogHits] = useState<CatalogTypeaheadItem[]>([]);
   const [catalogSearching, setCatalogSearching] = useState(false);
 
-  const activeLeaseRef = useRef<{ deviceId: string | null; leaseId: string | null }>({
+  const activeLeaseRef = useRef<{
+    deviceId: string | null;
+    leaseId: string | null;
+    leaseEpoch: number | null;
+  }>({
     deviceId: null,
     leaseId: null,
+    leaseEpoch: null,
   });
   const tileWatermarksRef = useRef<Map<string, TileMonotonicWatermark>>(new Map());
   const lastStreamSeqRef = useRef<number>(0);
@@ -182,10 +188,15 @@ export function LiveKioskShadowWall({
     sessionId: string;
     pc: RTCPeerConnection;
     appliedKioskIce: Set<string>;
+    iceFlushTimer: number | null;
   } | null>(null);
 
   useEffect(() => {
-    activeLeaseRef.current = { deviceId: selectedDeviceId, leaseId: activeLeaseId };
+    activeLeaseRef.current = {
+      deviceId: selectedDeviceId,
+      leaseId: activeLeaseId,
+      leaseEpoch: activeLeaseId ? activeLeaseRef.current.leaseEpoch : null,
+    };
   }, [selectedDeviceId, activeLeaseId]);
 
   useEffect(() => {
@@ -194,7 +205,10 @@ export function LiveKioskShadowWall({
 
   const teardownWebRtcReceiver = useCallback(() => {
     if (webrtcReceiverRef.current) {
-      const { pc } = webrtcReceiverRef.current;
+      const { pc, iceFlushTimer } = webrtcReceiverRef.current;
+      if (iceFlushTimer !== null) {
+        window.clearTimeout(iceFlushTimer);
+      }
       try {
         pc.ontrack = null;
         pc.onicecandidate = null;
@@ -207,6 +221,16 @@ export function LiveKioskShadowWall({
       webrtcReceiverRef.current = null;
     }
     if (webrtcVideoRef.current) {
+      const prevStream = webrtcVideoRef.current.srcObject as MediaStream | null;
+      if (prevStream && typeof prevStream.getTracks === "function") {
+        for (const t of prevStream.getTracks()) {
+          try {
+            t.stop();
+          } catch {
+            // ignore
+          }
+        }
+      }
       webrtcVideoRef.current.srcObject = null;
     }
     setWebrtcConnected(false);
@@ -256,6 +280,7 @@ export function LiveKioskShadowWall({
           sessionId: webrtc.sessionId,
           pc,
           appliedKioskIce: new Set<string>(),
+          iceFlushTimer: null as number | null,
         };
         webrtcReceiverRef.current = nextHolder;
         holder = nextHolder;
@@ -282,7 +307,6 @@ export function LiveKioskShadowWall({
           }
         };
         const iceQueue: KioskWebRtcIceCandidate[] = [];
-        let iceFlushTimer: number | null = null;
         pc.onicecandidate = (evt) => {
           if (evt.candidate?.candidate) {
             iceQueue.push({
@@ -290,11 +314,11 @@ export function LiveKioskShadowWall({
               sdpMid: evt.candidate.sdpMid ?? null,
               sdpMLineIndex: evt.candidate.sdpMLineIndex ?? null,
             });
-            if (iceFlushTimer === null) {
-              iceFlushTimer = window.setTimeout(() => {
-                iceFlushTimer = null;
+            if (nextHolder.iceFlushTimer === null) {
+              nextHolder.iceFlushTimer = window.setTimeout(() => {
+                nextHolder.iceFlushTimer = null;
                 const batch = iceQueue.splice(0, 15);
-                if (batch.length === 0) return;
+                if (batch.length === 0 || webrtcReceiverRef.current !== nextHolder) return;
                 void fetch("/api/sales/kiosk-live", {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
@@ -363,6 +387,10 @@ export function LiveKioskShadowWall({
                   inc.revision < wm!.revision) ||
                 (inc.leaseEpoch === wm!.leaseEpoch &&
                   inc.revision === wm!.revision &&
+                  (inc.clientStateSeq || 0) < wm!.clientStateSeq) ||
+                (inc.leaseEpoch === wm!.leaseEpoch &&
+                  inc.revision === wm!.revision &&
+                  (inc.clientStateSeq || 0) === wm!.clientStateSeq &&
                   inc.visualFeed.frameSeq < wm!.frameSeq))
           );
           if (isStaleOrder && prev) {
@@ -373,6 +401,7 @@ export function LiveKioskShadowWall({
             serverSessionToken: inc.serverSessionToken || "",
             revision: inc.revision,
             leaseEpoch: inc.leaseEpoch || 0,
+            clientStateSeq: inc.clientStateSeq || 0,
             frameSeq: inc.visualFeed.frameSeq || 0,
           });
           if (inc.deviceId === curDevId) mergedSelected = inc;
@@ -470,8 +499,9 @@ export function LiveKioskShadowWall({
           es = null;
           setStreamHealth(pollFailCountRef.current >= 2 ? "degraded" : "reconnecting");
           if (reconnectTimer === null) {
-            const waitMs = backoffMs;
-            backoffMs = Math.min(10_000, Math.round(backoffMs * 1.8));
+            // Jittered exponential backoff (0.75x..1.25x) prevents reconnect storms on restarts
+            const waitMs = Math.max(800, Math.round(backoffMs * (0.75 + Math.random() * 0.5)));
+            backoffMs = Math.min(12_000, Math.round(backoffMs * 1.8));
             reconnectTimer = window.setTimeout(() => {
               reconnectTimer = null;
               if (!active) return;
@@ -656,29 +686,49 @@ export function LiveKioskShadowWall({
       }).catch(() => null);
 
       const curLease = activeLeaseRef.current.leaseId;
+      const curEpoch = activeLeaseRef.current.leaseEpoch;
       if (curLease) {
-        void fetch("/api/sales/kiosk-live", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "TAKEOVER_HEARTBEAT",
-            deviceId: selectedDeviceId,
-            sessionLeaseId: curLease,
-          }),
-        })
-          .then(async (r) => {
+        const sendTakeoverHb = async (attempt: number): Promise<void> => {
+          try {
+            const r = await fetch("/api/sales/kiosk-live", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                action: "TAKEOVER_HEARTBEAT",
+                deviceId: selectedDeviceId,
+                sessionLeaseId: curLease,
+                ...(curEpoch ? { leaseEpoch: curEpoch } : {}),
+              }),
+            });
             if (r.status === 409) {
               setActiveLeaseId(null);
               setLeaseExpiresAt(null);
-              setLeaseConflictMsg("انتهت مهلة جلسة التحكم أو استحوذ عليها موظف آخر (409 LEASE_HELD).");
-              return null;
+              setLocalStaffCursor({ xRatio: 0.5, yRatio: 0.5, visible: false });
+              setLeaseConflictMsg(
+                "انتهت مهلة جلسة التحكم أو استحوذ عليها موظف آخر (409 LEASE_HELD)."
+              );
+              return;
             }
-            return r.ok ? r.json() : null;
-          })
-          .then((d: { expiresAt?: string } | null) => {
+            if (!r.ok && attempt === 0) {
+              window.setTimeout(() => void sendTakeoverHb(1), 1500);
+              return;
+            }
+            const d = (await r.json().catch(() => null)) as {
+              expiresAt?: string;
+              leaseEpoch?: number;
+            } | null;
             if (d?.expiresAt) setLeaseExpiresAt(d.expiresAt);
-          })
-          .catch(() => null);
+            if (typeof d?.leaseEpoch === "number") {
+              activeLeaseRef.current.leaseEpoch = d.leaseEpoch;
+            }
+          } catch {
+            // Single jitter retry on transient network drop without prematurely dropping activeLeaseId
+            if (attempt === 0) {
+              window.setTimeout(() => void sendTakeoverHb(1), 1500);
+            }
+          }
+        };
+        void sendTakeoverHb(0);
       }
     }, 12_000);
     return () => window.clearInterval(id);
@@ -700,6 +750,7 @@ export function LiveKioskShadowWall({
         error?: string;
         heldBy?: string | null;
         sessionLeaseId?: string;
+        leaseEpoch?: number;
         expiresAt?: string;
         tile?: PublicKioskLiveTileView;
       };
@@ -714,6 +765,7 @@ export function LiveKioskShadowWall({
         onToast(d.error || "تعذر تفعيل التحكم في شاشة الكشك");
         return;
       }
+      activeLeaseRef.current.leaseEpoch = typeof d.leaseEpoch === "number" ? d.leaseEpoch : null;
       setActiveLeaseId(d.sessionLeaseId);
       setLeaseExpiresAt(d.expiresAt || null);
       localCartEditedRef.current = false;
@@ -747,6 +799,9 @@ export function LiveKioskShadowWall({
           action: "TAKEOVER_PATCH",
           deviceId: selectedTile.deviceId,
           sessionLeaseId: activeLeaseId,
+          ...(activeLeaseRef.current.leaseEpoch
+            ? { leaseEpoch: activeLeaseRef.current.leaseEpoch }
+            : {}),
           ...next,
         }),
       }).catch(() => null);

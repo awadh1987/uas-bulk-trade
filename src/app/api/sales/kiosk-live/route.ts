@@ -293,6 +293,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         tenantSlug,
         deviceId,
         sessionLeaseId,
+        expectedLeaseEpoch:
+          body.leaseEpoch !== undefined && body.leaseEpoch !== null
+            ? Number(body.leaseEpoch)
+            : undefined,
         pointer: {
           pointerSeq:
             ptrRaw.pointerSeq !== undefined ? Number(ptrRaw.pointerSeq) : undefined,
@@ -351,6 +355,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         tenantSlug,
         deviceId,
         sessionLeaseId,
+        expectedLeaseEpoch:
+          body.leaseEpoch !== undefined && body.leaseEpoch !== null
+            ? Number(body.leaseEpoch)
+            : undefined,
         ttlSec: body.ttlSec !== undefined ? Number(body.ttlSec) : undefined,
         actor,
       });
@@ -364,6 +372,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         tenantSlug,
         deviceId,
         sessionLeaseId,
+        expectedLeaseEpoch:
+          body.leaseEpoch !== undefined && body.leaseEpoch !== null
+            ? Number(body.leaseEpoch)
+            : undefined,
         searchQuery: body.searchQuery !== undefined ? String(body.searchQuery) : undefined,
         selectedCategory:
           body.selectedCategory !== undefined ? String(body.selectedCategory) : undefined,
@@ -401,6 +413,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         tenantSlug,
         deviceId,
         sessionLeaseId,
+        expectedLeaseEpoch:
+          body.leaseEpoch !== undefined && body.leaseEpoch !== null
+            ? Number(body.leaseEpoch)
+            : undefined,
         actor,
       });
       return NextResponse.json({ success: true, ...res }, { status: 201 });

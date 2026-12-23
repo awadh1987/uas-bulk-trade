@@ -1320,9 +1320,12 @@ export function CustomerSelfServiceKioskApp() {
         lastStaffPointerSeqRef.current = 0;
       }
 
-      // Auto-pause & dispose WebRTC screen capture immediately if no authorized staff member is viewing
+      // Auto-pause & dispose WebRTC screen capture immediately on close, maintenance, policy disable, or failure
       if (
-        (!mirror.visualStreamRequested || webrtcSenderRef.current?.isDisposed()) &&
+        (!mirror.visualStreamRequested ||
+          mirror.maintenanceMode ||
+          mirror.allowVisualMirror === false ||
+          webrtcSenderRef.current?.isDisposed()) &&
         webrtcSenderRef.current
       ) {
         webrtcSenderRef.current.stop();
