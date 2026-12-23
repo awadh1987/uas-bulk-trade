@@ -358,22 +358,26 @@ export function renderMaskedKioskSnapshotFrame(
   return { dataUrl, width, height };
 }
 
+export interface KioskWebRtcSenderHandlers {
+  readonly onOfferReady: (sessionId: string, offerSdp: string) => void;
+  readonly onIceCandidate: (sessionId: string, candidate: KioskWebRtcIceCandidate) => void;
+  readonly onEnded: () => void;
+}
+
 export interface ActiveKioskWebRtcSender {
-  sessionId: string;
-  pc: RTCPeerConnection;
-  stream: MediaStream;
-  stop: () => void;
+  readonly sessionId: string;
+  readonly pc: RTCPeerConnection;
+  readonly stream: MediaStream;
+  readonly stop: () => void;
 }
 
 /**
  * Starts an opt-in low-bandwidth WebRTC screen/tab capture stream from the kiosk.
  * Returns null gracefully if the browser/device does not support getDisplayMedia or permission is denied.
  */
-export async function startKioskWebRtcScreenSender(params: {
-  onOfferReady: (sessionId: string, offerSdp: string) => void;
-  onIceCandidate: (sessionId: string, candidate: KioskWebRtcIceCandidate) => void;
-  onEnded: () => void;
-}): Promise<ActiveKioskWebRtcSender | null> {
+export async function startKioskWebRtcScreenSender(
+  params: KioskWebRtcSenderHandlers
+): Promise<ActiveKioskWebRtcSender | null> {
   if (
     typeof window === "undefined" ||
     typeof RTCPeerConnection === "undefined" ||
