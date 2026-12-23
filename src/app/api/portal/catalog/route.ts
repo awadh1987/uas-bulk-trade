@@ -3,7 +3,7 @@ import { withTenantRoute } from "@/lib/prisma";
 import { corsOptionsResponse } from "@/lib/apiHelpers";
 import { requirePortalClient, portalErrorResponse } from "@/lib/clientPortal/portalRouteHelpers";
 import { listPortalIntensiveCatalog, quotePortalCatalogLines, type PortalQuoteLineInput } from "@/lib/clientPortal/portalTradeService";
-import { listPublishedClientCatalogBoard } from "@/lib/clientPortal/catalogBoard";
+import { listPublishedClientCatalogBoardPage } from "@/lib/clientPortal/catalogBoard";
 import { isSectorAllowed } from "@/lib/clientPortal/portalPolicy";
 import { resolveClientSectorAccess } from "@/lib/clientPortal/portalService";
 
@@ -16,7 +16,8 @@ export async function OPTIONS(req: NextRequest) {
 /**
  * GET /api/portal/catalog
  * Tenant + client scoped intensive commercial catalogue (multi-unit tiers, variants, options,
- * client-tier offers, availability) — strictly whitelisted, zero internal cost/margin fields.
+ * client-tier offers, availability) with server-side category/template facets and pagination
+ * (default 60 items/page, max 200) — strictly whitelisted, zero internal cost/margin fields.
  */
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
@@ -30,22 +31,51 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       );
     }
     const sp = new URL(req.url).searchParams;
-    const [{ items, categories }, board] = await Promise.all([
+    const pageParam = Number.parseInt(sp.get("page") || "1", 10);
+    const limitParam = Number.parseInt(sp.get("limit") || sp.get("pageSize") || "60", 10);
+    const search = sp.get("search") || sp.get("q") || "";
+    const category = sp.get("category") || "";
+    const templateKey = sp.get("templateKey") || "";
+    const cursor = sp.get("cursor") || null;
+
+    const [catalogPage, boardPage] = await Promise.all([
       listPortalIntensiveCatalog({
         tenantSlug: auth.ctx.tenantSlug,
         clientTier: auth.ctx.account.clientType,
-        search: sp.get("search") || sp.get("q") || "",
-        category: sp.get("category") || "",
+        search,
+        category,
+        templateKey,
+        page: Number.isFinite(pageParam) ? pageParam : 1,
+        limit: Number.isFinite(limitParam) ? limitParam : 60,
+        cursor,
       }),
-      listPublishedClientCatalogBoard(),
+      listPublishedClientCatalogBoardPage({
+        sectorType: "COMMERCIAL",
+        search,
+        category: category || null,
+        templateKey: templateKey || null,
+        page: Number.isFinite(pageParam) ? pageParam : 1,
+        limit: Number.isFinite(limitParam) ? limitParam : 60,
+        cursor,
+      }),
     ]);
+
     return NextResponse.json({
       success: true,
       tenantSlug: auth.ctx.tenantSlug,
       clientTier: auth.ctx.account.clientType,
-      items,
-      categories,
-      boardItems: board.items.filter((b) => (b.sectorType || "HARVEST").toUpperCase() === "COMMERCIAL"),
+      items: catalogPage.items,
+      categories: catalogPage.categories,
+      categoryFacets: catalogPage.categoryFacets,
+      templateFacets: catalogPage.templateFacets,
+      totalCount: catalogPage.totalCount,
+      filteredTotalCount: catalogPage.filteredTotalCount,
+      pagination: catalogPage.pagination,
+      boardItems: boardPage.items,
+      boardTotalCount: boardPage.totalCount,
+      boardCategoryFacets: boardPage.categoryFacets,
+      boardTemplateFacets: boardPage.templateFacets,
+      boardPagination: boardPage.pagination,
       refreshedAt: new Date().toISOString(),
     });
   } catch (err) {

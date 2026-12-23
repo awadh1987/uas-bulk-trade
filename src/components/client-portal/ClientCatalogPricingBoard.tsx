@@ -1,11 +1,15 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
   Boxes,
   Calendar,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Layers,
   MapPin,
   PackageCheck,
   Plus,
@@ -20,6 +24,13 @@ import type {
   ClientCatalogBoardItemView,
   ClientCatalogBoardStats,
 } from "@/lib/clientPortal/portalTypes";
+import {
+  buildTemplateFacetsFromCategories,
+  resolveTemplateKeyForCategory,
+  type CatalogCategoryFacet,
+  type CatalogPaginationMeta,
+  type CatalogTemplateFacet,
+} from "@/lib/clientPortal/catalogFacets";
 import { formatMoney } from "@/lib/uiFormatters";
 import { ItemMediaControl } from "@/components/ItemMediaControl";
 import {
@@ -34,6 +45,18 @@ interface DraftOrderSummaryLine {
   unitPrice: string;
 }
 
+export interface CatalogBoardQueryParams {
+  templateKey: string;
+  category: string;
+  search: string;
+  grade: string;
+  unitCode: string;
+  availability: string;
+  currency: string;
+  page: number;
+  limit: number;
+}
+
 interface ClientCatalogPricingBoardProps {
   boardItems: ClientCatalogBoardItemView[];
   boardStats: ClientCatalogBoardStats | null;
@@ -45,6 +68,13 @@ interface ClientCatalogPricingBoardProps {
   portalTheme?: ThemeName;
   onChangePortalTheme?: (next: ThemeName) => void;
   onToast?: (msg: string) => void;
+  /** Total published catalog items across all categories (e.g. 2,992). */
+  totalCount?: number;
+  categoryFacets?: CatalogCategoryFacet[];
+  templateFacets?: CatalogTemplateFacet[];
+  pagination?: CatalogPaginationMeta | null;
+  /** When provided, category/template/search/page transitions fetch server-side windows. */
+  onQueryChange?: (query: CatalogBoardQueryParams) => void;
 }
 
 const SALE_MODE_LABELS_AR: Record<string, string> = {
@@ -81,14 +111,75 @@ export function ClientCatalogPricingBoard({
   portalTheme,
   onChangePortalTheme,
   onToast,
+  totalCount,
+  categoryFacets: serverCategoryFacets,
+  templateFacets: serverTemplateFacets,
+  pagination: serverPagination,
+  onQueryChange,
 }: ClientCatalogPricingBoardProps) {
   const formUid = useId();
+  const [templateFilter, setTemplateFilter] = useState("ALL");
+  const [categoryFilter, setCategoryFilter] = useState("ALL");
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [gradeFilter, setGradeFilter] = useState("ALL");
   const [unitFilter, setUnitFilter] = useState("ALL");
   const [availFilter, setAvailFilter] = useState("ALL");
   const [currencyFilter, setCurrencyFilter] = useState("ALL");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(() => {
+    if (typeof window !== "undefined" && window.innerWidth < 768) return 60;
+    return 80;
+  });
   const [qtyByItem, setQtyByItem] = useState<Record<string, string>>({});
+  /** Lightweight cross-category selection map preserved across category/page switches. */
+  const [selectedMap, setSelectedMap] = useState<
+    Map<string, { qty: number; tier: string; titleAr: string }>
+  >(() => new Map());
+  const isFirstQueryRef = useRef(true);
+  const onQueryChangeRef = useRef(onQueryChange);
+  useEffect(() => {
+    onQueryChangeRef.current = onQueryChange;
+  }, [onQueryChange]);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
+  const isServerPaged = Boolean(onQueryChange);
+
+  useEffect(() => {
+    if (!onQueryChangeRef.current) return;
+    if (isFirstQueryRef.current) {
+      isFirstQueryRef.current = false;
+      return;
+    }
+    onQueryChangeRef.current({
+      templateKey: templateFilter,
+      category: categoryFilter,
+      search: debouncedSearch,
+      grade: gradeFilter,
+      unitCode: unitFilter,
+      availability: availFilter,
+      currency: currencyFilter,
+      page,
+      limit: pageSize,
+    });
+  }, [
+    templateFilter,
+    categoryFilter,
+    debouncedSearch,
+    gradeFilter,
+    unitFilter,
+    availFilter,
+    currencyFilter,
+    page,
+    pageSize,
+  ]);
 
   const {
     viewMode,
@@ -140,9 +231,43 @@ export function ClientCatalogPricingBoard({
     [boardItems]
   );
 
-  const filteredItems = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+  const derivedCategoryFacets = useMemo<CatalogCategoryFacet[]>(() => {
+    if (serverCategoryFacets && serverCategoryFacets.length > 0) {
+      return serverCategoryFacets;
+    }
+    const counts = new Map<string, CatalogCategoryFacet>();
+    for (const it of boardItems) {
+      const cat = String(it.categoryLabel || "").trim() || "أصناف عامة";
+      const tpl = resolveTemplateKeyForCategory(cat, it.categoryGroup);
+      const prev = counts.get(cat);
+      if (prev) prev.count += 1;
+      else counts.set(cat, { category: cat, templateKey: tpl, count: 1 });
+    }
+    return Array.from(counts.values()).sort(
+      (a, b) => b.count - a.count || a.category.localeCompare(b.category, "ar")
+    );
+  }, [serverCategoryFacets, boardItems]);
+
+  const derivedTemplateFacets = useMemo<CatalogTemplateFacet[]>(() => {
+    if (serverTemplateFacets && serverTemplateFacets.length > 0) {
+      return serverTemplateFacets;
+    }
+    return buildTemplateFacetsFromCategories(derivedCategoryFacets);
+  }, [serverTemplateFacets, derivedCategoryFacets]);
+
+  const visibleSubCategories = useMemo(() => {
+    if (templateFilter === "ALL") return derivedCategoryFacets;
+    return derivedCategoryFacets.filter((cf) => cf.templateKey === templateFilter);
+  }, [derivedCategoryFacets, templateFilter]);
+
+  const filteredItemsAll = useMemo(() => {
+    if (isServerPaged) return boardItems;
+    const q = debouncedSearch.toLowerCase();
     return boardItems.filter((it) => {
+      const cat = String(it.categoryLabel || "").trim() || "أصناف عامة";
+      const tpl = resolveTemplateKeyForCategory(cat, it.categoryGroup);
+      if (templateFilter !== "ALL" && tpl !== templateFilter) return false;
+      if (categoryFilter !== "ALL" && cat !== categoryFilter) return false;
       if (gradeFilter !== "ALL" && it.gradeLabel !== gradeFilter) return false;
       if (unitFilter !== "ALL" && it.unitCode !== unitFilter) return false;
       if (availFilter !== "ALL" && it.availabilityStatus !== availFilter) return false;
@@ -166,7 +291,135 @@ export function ClientCatalogPricingBoard({
       }
       return true;
     });
-  }, [boardItems, searchQuery, gradeFilter, unitFilter, availFilter, currencyFilter]);
+  }, [
+    isServerPaged,
+    boardItems,
+    debouncedSearch,
+    templateFilter,
+    categoryFilter,
+    gradeFilter,
+    unitFilter,
+    availFilter,
+    currencyFilter,
+  ]);
+
+  const effectiveTotalCatalogCount =
+    totalCount ?? boardStats?.totalPublished ?? boardItems.length;
+  const effectiveFilteredCount = isServerPaged
+    ? (serverPagination?.filteredTotalCount ?? boardItems.length)
+    : filteredItemsAll.length;
+  const effectiveTotalPages = isServerPaged
+    ? Math.max(1, serverPagination?.totalPages ?? 1)
+    : Math.max(1, Math.ceil(filteredItemsAll.length / pageSize));
+  const effectivePage = Math.min(page, effectiveTotalPages);
+
+  // Guaranteed mobile-safe DOM cap: never render more than `pageSize` cards at once
+  const filteredItems = useMemo(() => {
+    if (isServerPaged) return boardItems;
+    const start = (effectivePage - 1) * pageSize;
+    return filteredItemsAll.slice(start, start + pageSize);
+  }, [isServerPaged, boardItems, filteredItemsAll, effectivePage, pageSize]);
+
+  const rangeStart = effectiveFilteredCount === 0 ? 0 : (effectivePage - 1) * pageSize + 1;
+  const rangeEnd = Math.min(effectiveFilteredCount, (effectivePage - 1) * pageSize + filteredItems.length);
+
+  function handleSelectAddItem(item: ClientCatalogBoardItemView, qty: number) {
+    setSelectedMap((prev) => {
+      const next = new Map(prev);
+      const existing = next.get(item.id);
+      next.set(item.id, {
+        qty: (existing?.qty || 0) + qty,
+        tier: item.saleMode || "BULK",
+        titleAr: item.titleAr,
+      });
+      return next;
+    });
+    onAddToOrder(item, qty);
+  }
+
+  function renderPaginationBar(position: "top" | "bottom") {
+    if (effectiveFilteredCount === 0) return null;
+    return (
+      <div
+        data-testid={`portal-catalog-pagination-${position}`}
+        className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border ${styles.toolbarSurface}`}
+      >
+        <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+          <span>
+            {isAr
+              ? `عرض ${fmtNum(rangeStart)}–${fmtNum(rangeEnd)} من ${fmtNum(effectiveFilteredCount)} صنف`
+              : `Showing ${fmtNum(rangeStart)}–${fmtNum(rangeEnd)} of ${fmtNum(effectiveFilteredCount)}`}
+          </span>
+          <span className={styles.muted}>
+            • {isAr ? `صفحة ${effectivePage} من ${effectiveTotalPages}` : `Page ${effectivePage} of ${effectiveTotalPages}`}
+          </span>
+          {selectedMap.size > 0 && (
+            <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-200 font-extrabold text-[10px] inline-flex items-center gap-1">
+              <Check className="w-3 h-3" />
+              <span>
+                {isAr
+                  ? `محدد عبر التصنيفات: ${selectedMap.size}`
+                  : `Selected across categories: ${selectedMap.size}`}
+              </span>
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <select
+            aria-label={isAr ? "عدد الأصناف في الصفحة" : "Items per page"}
+            value={String(pageSize)}
+            onChange={(e) => {
+              const nextLimit = Number(e.target.value) || 60;
+              setPageSize(nextLimit);
+              setPage(1);
+            }}
+            className={`rounded-lg px-2 py-1 text-[11px] font-bold ${styles.input}`}
+          >
+            <option value="40">{isAr ? "40 / صفحة" : "40 / page"}</option>
+            <option value="60">{isAr ? "60 / صفحة (موبايل)" : "60 / page (Mobile)"}</option>
+            <option value="80">{isAr ? "80 / صفحة" : "80 / page"}</option>
+            <option value="100">{isAr ? "100 / صفحة" : "100 / page"}</option>
+          </select>
+
+          <button
+            type="button"
+            disabled={loading || effectivePage <= 1}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            className={`px-2.5 py-1 rounded-lg font-bold inline-flex items-center gap-1 disabled:opacity-40 ${styles.input}`}
+          >
+            <ChevronRight className="w-3.5 h-3.5" />
+            <span>{isAr ? "السابق" : "Prev"}</span>
+          </button>
+
+          {effectiveTotalPages > 1 && (
+            <select
+              aria-label={isAr ? "انتقال إلى صفحة" : "Jump to page"}
+              value={String(effectivePage)}
+              onChange={(e) => setPage(Math.max(1, Number(e.target.value) || 1))}
+              className={`rounded-lg px-2 py-1 text-[11px] font-mono font-bold ${styles.input}`}
+            >
+              {Array.from({ length: effectiveTotalPages }, (_, i) => i + 1).map((pNum) => (
+                <option key={pNum} value={String(pNum)}>
+                  {isAr ? `صفحة ${pNum}` : `Page ${pNum}`}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <button
+            type="button"
+            disabled={loading || effectivePage >= effectiveTotalPages}
+            onClick={() => setPage((p) => Math.min(effectiveTotalPages, p + 1))}
+            className={`px-2.5 py-1 rounded-lg font-bold inline-flex items-center gap-1 disabled:opacity-40 ${styles.input}`}
+          >
+            <span>{isAr ? "التالي" : "Next"}</span>
+            <ChevronLeft className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const activeOrderLines = draftLines.filter((l) => l.itemTitle.trim() !== "");
   const primaryBoardCurrency = currencies[0] || "YER";
@@ -391,6 +644,119 @@ export function ClientCatalogPricingBoard({
           toolbarSurfaceClass={styles.toolbarSurface}
         />
 
+        {/* Category-Paged Activity Template Tabs (prevents mounting 2,992 DOM cards on mobile) */}
+        <div className="space-y-2" data-testid="portal-catalog-category-tabs">
+          <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold">
+            <span className="inline-flex items-center gap-1.5">
+              <Layers className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>
+                {isAr
+                  ? `تصفح حسب التصنيف والقالب التجاري (${fmtNum(effectiveTotalCatalogCount)} صنف مقسم إلى صفحات)`
+                  : `Browse by Commercial Category (${fmtNum(effectiveTotalCatalogCount)} items paged)`}
+              </span>
+            </span>
+            {(templateFilter !== "ALL" || categoryFilter !== "ALL") && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTemplateFilter("ALL");
+                  setCategoryFilter("ALL");
+                  setPage(1);
+                }}
+                className="text-emerald-600 dark:text-emerald-400 hover:underline font-bold"
+              >
+                {isAr ? "عرض الكل (مقسم)" : "Show All (Paged)"}
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-4 gap-1.5">
+            <button
+              type="button"
+              data-testid="portal-template-tab-ALL"
+              onClick={() => {
+                setTemplateFilter("ALL");
+                setCategoryFilter("ALL");
+                setPage(1);
+              }}
+              className={`px-2.5 py-2 rounded-xl border text-start transition flex items-center justify-between gap-1.5 ${
+                templateFilter === "ALL" && categoryFilter === "ALL"
+                  ? "accent-bg border-transparent shadow-sm"
+                  : `${styles.input} hover:opacity-90`
+              }`}
+            >
+              <span className="font-extrabold text-[11px] truncate">
+                {isAr ? "الكل (مقسم)" : "All (Paged)"}
+              </span>
+              <span className="px-1.5 py-0.5 rounded-full bg-black/10 dark:bg-white/15 font-mono font-black text-[10px] tabular-nums shrink-0">
+                {fmtNum(effectiveTotalCatalogCount)}
+              </span>
+            </button>
+
+            {derivedTemplateFacets.map((tpl) => {
+              const isSelected = templateFilter === tpl.templateKey;
+              return (
+                <button
+                  key={tpl.templateKey}
+                  type="button"
+                  data-testid={`portal-template-tab-${tpl.templateKey}`}
+                  onClick={() => {
+                    setTemplateFilter(tpl.templateKey);
+                    setCategoryFilter("ALL");
+                    setPage(1);
+                  }}
+                  className={`px-2.5 py-2 rounded-xl border text-start transition flex items-center justify-between gap-1.5 ${
+                    isSelected
+                      ? "accent-bg border-transparent shadow-sm"
+                      : tpl.count === 0
+                        ? `${styles.input} opacity-55`
+                        : `${styles.input} hover:opacity-90`
+                  }`}
+                >
+                  <span className="font-extrabold text-[11px] truncate">
+                    {isAr ? tpl.nameAr : tpl.nameEn}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded-full bg-black/10 dark:bg-white/15 font-mono font-black text-[10px] tabular-nums shrink-0">
+                    {fmtNum(tpl.count)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {visibleSubCategories.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <span className={`text-[10px] font-bold ${styles.muted}`}>
+                {isAr ? "التصنيفات الفرعية:" : "Categories:"}
+              </span>
+              {visibleSubCategories.map((cf) => {
+                const active = categoryFilter === cf.category;
+                return (
+                  <button
+                    key={cf.category}
+                    type="button"
+                    data-testid={`portal-subcategory-chip-${cf.category}`}
+                    onClick={() => {
+                      setCategoryFilter((prev) => (prev === cf.category ? "ALL" : cf.category));
+                      setPage(1);
+                    }}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold border inline-flex items-center gap-1.5 transition ${
+                      active
+                        ? "accent-bg border-transparent shadow-sm"
+                        : `${styles.input} hover:opacity-90`
+                    }`}
+                  >
+                    <span>{cf.category}</span>
+                    <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                      ({fmtNum(cf.count)})
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
         {/* Search & Filters */}
         <div
           className={`grid grid-cols-1 ${
@@ -416,7 +782,10 @@ export function ClientCatalogPricingBoard({
             name="select_field_3"
             aria-label={isAr ? "التصنيف والدرجة" : "Category & Grade"}
             value={gradeFilter}
-            onChange={(e) => setGradeFilter(e.target.value)}
+            onChange={(e) => {
+              setGradeFilter(e.target.value);
+              setPage(1);
+            }}
             className={`rounded-xl px-3 py-2 font-bold ${styles.input}`}
           >
             <option value="ALL">
@@ -435,7 +804,10 @@ export function ClientCatalogPricingBoard({
             name="select_field_4"
             aria-label={isAr ? "الوحدة" : "Unit"}
             value={unitFilter}
-            onChange={(e) => setUnitFilter(e.target.value)}
+            onChange={(e) => {
+              setUnitFilter(e.target.value);
+              setPage(1);
+            }}
             className={`rounded-xl px-3 py-2 font-bold ${styles.input}`}
           >
             <option value="ALL">{isAr ? "جميع الوحدات والتعبئة" : "All Units & Packaging"}</option>
@@ -450,7 +822,10 @@ export function ClientCatalogPricingBoard({
             name="select_field_5"
             aria-label={isAr ? "حالة التوفر" : "Availability"}
             value={availFilter}
-            onChange={(e) => setAvailFilter(e.target.value)}
+            onChange={(e) => {
+              setAvailFilter(e.target.value);
+              setPage(1);
+            }}
             className={`rounded-xl px-3 py-2 font-bold ${styles.input}`}
           >
             <option value="ALL">{isAr ? "كل حالات التوفر" : "All Availability"}</option>
@@ -464,7 +839,10 @@ export function ClientCatalogPricingBoard({
               name="select_field_6"
               aria-label={isAr ? "العملة" : "Currency"}
               value={currencyFilter}
-              onChange={(e) => setCurrencyFilter(e.target.value)}
+              onChange={(e) => {
+                setCurrencyFilter(e.target.value);
+                setPage(1);
+              }}
               className={`rounded-xl px-3 py-2 font-bold font-mono ${styles.input}`}
             >
               <option value="ALL">{isAr ? "كل العملات" : "All Currencies"}</option>
@@ -476,6 +854,8 @@ export function ClientCatalogPricingBoard({
             </select>
           )}
         </div>
+
+        {renderPaginationBar("top")}
 
         {/* Empty State */}
         {filteredItems.length === 0 ? (
@@ -495,11 +875,14 @@ export function ClientCatalogPricingBoard({
                 <button
                   type="button"
                   onClick={() => {
+                    setTemplateFilter("ALL");
+                    setCategoryFilter("ALL");
                     setSearchQuery("");
                     setGradeFilter("ALL");
                     setUnitFilter("ALL");
                     setAvailFilter("ALL");
                     setCurrencyFilter("ALL");
+                    setPage(1);
                   }}
                   className={`px-3 py-1.5 rounded-xl font-bold inline-flex items-center gap-1 ${styles.input}`}
                 >
@@ -645,7 +1028,7 @@ export function ClientCatalogPricingBoard({
                             : undefined
                         }
                         data-testid={`portal-catalog-add-${it.id}`}
-                        onClick={() => onAddToOrder(it, qtyVal)}
+                        onClick={() => handleSelectAddItem(it, qtyVal)}
                         className={`px-3 py-1.5 rounded-xl inline-flex items-center gap-1 disabled:opacity-40 whitespace-nowrap ${styles.ctaBtn}`}
                       >
                         <ShoppingCart className="w-3.5 h-3.5" />
@@ -750,7 +1133,7 @@ export function ClientCatalogPricingBoard({
                       type="button"
                       disabled={isOut}
                       data-testid={`portal-catalog-add-${it.id}`}
-                      onClick={() => onAddToOrder(it, qtyVal)}
+                      onClick={() => handleSelectAddItem(it, qtyVal)}
                       aria-label={isAr ? `إضافة ${it.titleAr}` : `Add ${getDisplayTitle(it)}`}
                       className={`p-2 rounded-xl shrink-0 inline-flex items-center justify-center disabled:opacity-40 ${styles.ctaBtn}`}
                     >
@@ -876,7 +1259,7 @@ export function ClientCatalogPricingBoard({
                       type="button"
                       disabled={isOut}
                       data-testid={`portal-catalog-add-${it.id}`}
-                      onClick={() => onAddToOrder(it, qtyVal)}
+                      onClick={() => handleSelectAddItem(it, qtyVal)}
                       className={`flex-1 py-1.5 px-3 rounded-xl inline-flex items-center justify-center gap-1.5 disabled:opacity-40 ${styles.ctaBtn}`}
                     >
                       <ShoppingCart className="w-3.5 h-3.5" />
@@ -1067,7 +1450,7 @@ export function ClientCatalogPricingBoard({
                       type="button"
                       disabled={isOut}
                       data-testid={`portal-catalog-add-${it.id}`}
-                      onClick={() => onAddToOrder(it, qtyVal)}
+                      onClick={() => handleSelectAddItem(it, qtyVal)}
                       className={`px-4 py-2 rounded-xl inline-flex items-center gap-1.5 disabled:opacity-40 ${styles.ctaBtn}`}
                     >
                       <ShoppingCart className="w-4 h-4" />
@@ -1267,7 +1650,7 @@ export function ClientCatalogPricingBoard({
                       type="button"
                       disabled={isOut}
                       data-testid={`portal-catalog-add-${it.id}`}
-                      onClick={() => onAddToOrder(it, qtyVal)}
+                      onClick={() => handleSelectAddItem(it, qtyVal)}
                       className={`px-3.5 py-1.5 rounded-xl inline-flex items-center gap-1 disabled:opacity-40 ${styles.ctaBtn}`}
                     >
                       <ShoppingCart className="w-3.5 h-3.5" />
@@ -1287,6 +1670,8 @@ export function ClientCatalogPricingBoard({
             })}
           </div>
         )}
+
+        {renderPaginationBar("bottom")}
       </div>
     </div>
   );

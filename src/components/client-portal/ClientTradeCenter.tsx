@@ -4,9 +4,12 @@ import { useId, useCallback, useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import {
   Camera,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   FileSpreadsheet,
   FileText,
+  Layers,
   MessageSquare,
   Minus,
   PackagePlus,
@@ -30,6 +33,11 @@ import {
   PortalCatalogViewThemeBar,
   usePortalCatalogPreferences,
 } from "@/components/client-portal/PortalCatalogViewThemeBar";
+import type {
+  CatalogCategoryFacet,
+  CatalogPaginationMeta,
+  CatalogTemplateFacet,
+} from "@/lib/clientPortal/catalogFacets";
 import type { ThemeName } from "@/types/uas";
 import ThreadAttachmentsPanel, {
   MAX_CLIENT_ATTACHMENT_BYTES,
@@ -286,8 +294,27 @@ export function ClientTradeCenter({
 
   const [catalog, setCatalog] = useState<CatalogItemView[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
+  const [categoryFacets, setCategoryFacets] = useState<CatalogCategoryFacet[]>([]);
+  const [templateFacets, setTemplateFacets] = useState<CatalogTemplateFacet[]>([]);
+  const [catalogTotalCount, setCatalogTotalCount] = useState(0);
+  const [catalogPagination, setCatalogPagination] = useState<CatalogPaginationMeta | null>(null);
+  const [templateFilter, setTemplateFilter] = useState("ALL");
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
+  const [catalogPage, setCatalogPage] = useState(1);
+  const [catalogLimit, setCatalogLimit] = useState<number>(() => {
+    if (typeof window !== "undefined" && window.innerWidth < 768) return 60;
+    return 80;
+  });
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+      setCatalogPage(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [search]);
 
   const [cart, setCart] = useState<CartLine[]>([]);
   const [quote, setQuote] = useState<QuoteResult | null>(null);
@@ -356,11 +383,22 @@ export function ClientTradeCenter({
     async (manual = false) => {
       setLoading(true);
       try {
-        const qs = new URLSearchParams();
-        if (search.trim()) qs.set("search", search.trim());
+        const qs = new URLSearchParams({
+          page: String(catalogPage),
+          limit: String(catalogLimit),
+        });
+        if (debouncedSearch) qs.set("search", debouncedSearch);
         if (categoryFilter) qs.set("category", categoryFilter);
+        if (templateFilter && templateFilter !== "ALL") qs.set("templateKey", templateFilter);
         const [cat, subs, rets] = await Promise.all([
-          fetchJson<{ items: CatalogItemView[]; categories: string[] }>(`/api/portal/catalog?${qs.toString()}`),
+          fetchJson<{
+            items: CatalogItemView[];
+            categories: string[];
+            categoryFacets?: CatalogCategoryFacet[];
+            templateFacets?: CatalogTemplateFacet[];
+            totalCount?: number;
+            pagination?: CatalogPaginationMeta;
+          }>(`/api/portal/catalog?${qs.toString()}`),
           fetchJson<{ submissions: SubmissionView[] }>(
             `/api/portal/submissions?pageSize=200${lifecycleFilter ? `&lifecycle=${lifecycleFilter}` : ""}`
           ),
@@ -369,6 +407,10 @@ export function ClientTradeCenter({
         if (cat.ok) {
           setCatalog(cat.data.items || []);
           setCategories(cat.data.categories || []);
+          if (Array.isArray(cat.data.categoryFacets)) setCategoryFacets(cat.data.categoryFacets);
+          if (Array.isArray(cat.data.templateFacets)) setTemplateFacets(cat.data.templateFacets);
+          if (typeof cat.data.totalCount === "number") setCatalogTotalCount(cat.data.totalCount);
+          if (cat.data.pagination) setCatalogPagination(cat.data.pagination);
         } else if (manual) {
           onToast(cat.data.error || "تعذر تحميل الكتالوج");
         }
@@ -382,7 +424,16 @@ export function ClientTradeCenter({
         setLoading(false);
       }
     },
-    [fetchJson, search, categoryFilter, lifecycleFilter, onToast]
+    [
+      fetchJson,
+      debouncedSearch,
+      categoryFilter,
+      templateFilter,
+      catalogPage,
+      catalogLimit,
+      lifecycleFilter,
+      onToast,
+    ]
   );
 
   useEffect(() => {
@@ -1056,37 +1107,171 @@ export function ClientTradeCenter({
               toolbarSurfaceClass={tradeStyles.toolbarSurface}
             />
 
-            <div className="flex flex-wrap gap-2 text-xs">
-              <input
-                id={`${formUid}-f5`}
-                name="input_field_5"
-                aria-label="ابحث بالاسم أو الباركود أو العلامة التجارية"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={
-                  tradeCatalogLang === "ar"
-                    ? "ابحث بالاسم أو الباركود أو العلامة التجارية..."
-                    : "Search item, SKU, barcode, or brand..."
-                }
-                className={`flex-1 min-w-[180px] rounded-xl px-3 py-2 ${tradeStyles.input}`}
-              />
-              <select
-                id={`${formUid}-f6`}
-                name="select_field_6"
-                aria-label="اختيار قيمة"
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
-                className={`rounded-xl px-2 py-2 font-bold ${tradeStyles.input}`}
-              >
-                <option value="">
-                  {tradeCatalogLang === "ar" ? "كل التصنيفات" : "All Categories"}
-                </option>
-                {categories.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
+            <div className="space-y-2">
+              {templateFacets.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-extrabold">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>
+                        {tradeCatalogLang === "ar"
+                          ? `تصفح الكتالوج بالتصنيفات (${fmtNum(catalogTotalCount || catalog.length)} صنف مقسم)`
+                          : `Browse by Category (${fmtNum(catalogTotalCount || catalog.length)} paged)`}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTemplateFilter("ALL");
+                        setCategoryFilter("");
+                        setCatalogPage(1);
+                      }}
+                      className={`px-2 py-1.5 rounded-xl border text-[11px] font-extrabold flex items-center justify-between gap-1 ${
+                        templateFilter === "ALL" && !categoryFilter
+                          ? "accent-bg border-transparent"
+                          : tradeStyles.input
+                      }`}
+                    >
+                      <span className="truncate">
+                        {tradeCatalogLang === "ar" ? "الكل (مقسم)" : "All (Paged)"}
+                      </span>
+                      <span className="font-mono text-[10px]">
+                        {fmtNum(catalogTotalCount || catalog.length)}
+                      </span>
+                    </button>
+                    {templateFacets.map((tpl) => (
+                      <button
+                        key={tpl.templateKey}
+                        type="button"
+                        onClick={() => {
+                          setTemplateFilter(tpl.templateKey);
+                          setCategoryFilter("");
+                          setCatalogPage(1);
+                        }}
+                        className={`px-2 py-1.5 rounded-xl border text-[11px] font-extrabold flex items-center justify-between gap-1 ${
+                          templateFilter === tpl.templateKey
+                            ? "accent-bg border-transparent"
+                            : tpl.count === 0
+                              ? `${tradeStyles.input} opacity-55`
+                              : tradeStyles.input
+                        }`}
+                      >
+                        <span className="truncate">
+                          {tradeCatalogLang === "ar" ? tpl.shortAr : tpl.nameEn}
+                        </span>
+                        <span className="font-mono text-[10px]">{fmtNum(tpl.count)}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {categoryFacets.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {(templateFilter === "ALL"
+                        ? categoryFacets
+                        : categoryFacets.filter((c) => c.templateKey === templateFilter)
+                      ).map((cf) => (
+                        <button
+                          key={cf.category}
+                          type="button"
+                          onClick={() => {
+                            setCategoryFilter((prev) => (prev === cf.category ? "" : cf.category));
+                            setCatalogPage(1);
+                          }}
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            categoryFilter === cf.category
+                              ? "accent-bg border-transparent"
+                              : tradeStyles.input
+                          }`}
+                        >
+                          {cf.category} ({fmtNum(cf.count)})
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2 text-xs">
+                <input
+                  id={`${formUid}-f5`}
+                  name="input_field_5"
+                  aria-label="ابحث بالاسم أو الباركود أو العلامة التجارية"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder={
+                    tradeCatalogLang === "ar"
+                      ? "ابحث بالاسم أو الباركود أو العلامة التجارية..."
+                      : "Search item, SKU, barcode, or brand..."
+                  }
+                  className={`flex-1 min-w-[180px] rounded-xl px-3 py-2 ${tradeStyles.input}`}
+                />
+                <select
+                  id={`${formUid}-f6`}
+                  name="select_field_6"
+                  aria-label="اختيار قيمة"
+                  value={categoryFilter}
+                  onChange={(e) => {
+                    setCategoryFilter(e.target.value);
+                    setCatalogPage(1);
+                  }}
+                  className={`rounded-xl px-2 py-2 font-bold ${tradeStyles.input}`}
+                >
+                  <option value="">
+                    {tradeCatalogLang === "ar" ? "كل التصنيفات" : "All Categories"}
                   </option>
-                ))}
-              </select>
+                  {categories.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {catalogPagination && catalogPagination.filteredTotalCount > 0 && (
+                <div className={`flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold ${tradeStyles.toolbarSurface}`}>
+                  <span>
+                    {tradeCatalogLang === "ar"
+                      ? `صفحة ${catalogPagination.page} من ${catalogPagination.totalPages} (${fmtNum(catalogPagination.filteredTotalCount)} صنف)`
+                      : `Page ${catalogPagination.page} of ${catalogPagination.totalPages} (${fmtNum(catalogPagination.filteredTotalCount)} items)`}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      aria-label="حجم الصفحة"
+                      value={String(catalogLimit)}
+                      onChange={(e) => {
+                        setCatalogLimit(Number(e.target.value) || 60);
+                        setCatalogPage(1);
+                      }}
+                      className={`rounded-lg px-2 py-1 text-[11px] font-bold ${tradeStyles.input}`}
+                    >
+                      <option value="40">40 / صفحة</option>
+                      <option value="60">60 / صفحة</option>
+                      <option value="100">100 / صفحة</option>
+                    </select>
+                    <button
+                      type="button"
+                      disabled={loading || catalogPage <= 1}
+                      onClick={() => setCatalogPage((p) => Math.max(1, p - 1))}
+                      className={`px-2 py-1 rounded-lg font-bold inline-flex items-center gap-0.5 disabled:opacity-40 ${tradeStyles.input}`}
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                      <span>السابق</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={loading || catalogPage >= catalogPagination.totalPages}
+                      onClick={() =>
+                        setCatalogPage((p) => Math.min(catalogPagination.totalPages, p + 1))
+                      }
+                      className={`px-2 py-1 rounded-lg font-bold inline-flex items-center gap-0.5 disabled:opacity-40 ${tradeStyles.input}`}
+                    >
+                      <span>التالي</span>
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div

@@ -3,7 +3,7 @@ import { prisma, withTenantRoute } from "@/lib/prisma";
 import { corsOptionsResponse, jsonError } from "@/lib/apiHelpers";
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
 import { resolveRequestTenantScope } from "@/lib/clientPortal/clientAuth";
-import { listPublishedClientCatalogBoard } from "@/lib/clientPortal/catalogBoard";
+import { listPublishedClientCatalogBoardPage } from "@/lib/clientPortal/catalogBoard";
 import { getTenantFormConfig } from "@/lib/clientPortal/portalConfig";
 import { resolveEffectiveBrandInfo } from "@/lib/branding";
 import { resolveDefaultTradingSector, type TradingSectorMode } from "@/lib/sectorTerminology";
@@ -60,7 +60,11 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         orderBy: { nameAr: "asc" },
         take: 150,
       }),
-      listPublishedClientCatalogBoard(),
+      listPublishedClientCatalogBoardPage({
+        sectorType: sectorMeta.sector,
+        page: 1,
+        limit: 60,
+      }),
     ]);
 
     const formConfig =
@@ -74,12 +78,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         : rawFormConfig;
 
     const brand = resolveEffectiveBrandInfo(profile, scope.tenantSlug === "default" ? null : scope.tenantSlug);
-    const filteredBoardItems =
-      sectorMeta.sector === "COMMERCIAL"
-        ? publishedBoard.items.filter(
-            (b) => String(b.sectorType || "COMMERCIAL").toUpperCase() !== "HARVEST"
-          )
-        : publishedBoard.items;
+    const filteredBoardItems = publishedBoard.items;
     const filteredCatalogItems =
       sectorMeta.sector === "COMMERCIAL"
         ? catalogItems.filter(
@@ -124,6 +123,10 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       formConfig,
       boardItems: filteredBoardItems,
       boardStats: publishedBoard.stats,
+      boardTotalCount: publishedBoard.totalCount,
+      boardPagination: publishedBoard.pagination,
+      boardCategoryFacets: publishedBoard.categoryFacets,
+      boardTemplateFacets: publishedBoard.templateFacets,
       items: filteredCatalogItems.map((it) => {
         const basePrice = Number(it.wholesalePrice || it.retailPrice || 0);
         const unitPrices: Record<string, number> = {};

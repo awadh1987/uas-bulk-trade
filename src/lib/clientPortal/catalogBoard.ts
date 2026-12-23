@@ -28,6 +28,14 @@ import {
   type ClientCatalogBoardStats,
   type StaffCatalogBoardItemView,
 } from "@/lib/clientPortal/portalTypes";
+import {
+  buildTemplateFacetsFromCategories,
+  normalizeTemplateKey,
+  resolveTemplateKeyForCategory,
+  type CatalogCategoryFacet,
+  type CatalogPaginationMeta,
+  type CatalogTemplateFacet,
+} from "@/lib/clientPortal/catalogFacets";
 
 export {
   CATALOG_AVAILABILITY_LABELS,
@@ -258,6 +266,331 @@ export async function listPublishedClientCatalogBoard(): Promise<{
   return {
     items,
     stats: computeClientCatalogBoardStats(items),
+  };
+}
+
+export interface PublishedCatalogBoardPageOptions {
+  sectorType?: string | null;
+  allowedSectors?: string[] | null;
+  category?: string | null;
+  templateKey?: string | null;
+  grade?: string | null;
+  unitCode?: string | null;
+  availability?: string | null;
+  currency?: string | null;
+  search?: string | null;
+  page?: number | null;
+  limit?: number | null;
+  cursor?: string | null;
+}
+
+export interface PublishedCatalogBoardPageResult {
+  items: ClientCatalogBoardItemView[];
+  stats: ClientCatalogBoardStats;
+  totalCount: number;
+  filteredTotalCount: number;
+  pagination: CatalogPaginationMeta;
+  categoryFacets: CatalogCategoryFacet[];
+  templateFacets: CatalogTemplateFacet[];
+}
+
+const PUBLIC_BOARD_ITEM_SELECT = {
+  id: true,
+  inventoryItemId: true,
+  harvestBatchId: true,
+  projectId: true,
+  harvestName: true,
+  sku: true,
+  titleAr: true,
+  titleEn: true,
+  gradeLabel: true,
+  categoryLabel: true,
+  sectorType: true,
+  categoryGroup: true,
+  saleMode: true,
+  producerCompany: true,
+  countryOfOrigin: true,
+  productionDate: true,
+  expiryDate: true,
+  imageUrl: true,
+  mediaGalleryJson: true,
+  shortVideoUrl: true,
+  videoPosterUrl: true,
+  videoDurationSec: true,
+  taxRate: true,
+  unitCode: true,
+  unitLabel: true,
+  customUnitLabel: true,
+  unitPrice: true,
+  bulkUnitLabel: true,
+  partialUnitLabel: true,
+  partialUnitPrice: true,
+  multiplierToBase: true,
+  publishedQty: true,
+  remainingQty: true,
+  lowStockThreshold: true,
+  currency: true,
+  availabilityStatus: true,
+  pickupLocation: true,
+  freshnessLabel: true,
+  effectiveDate: true,
+  validityNote: true,
+  displayOrder: true,
+  publishedAt: true,
+  notes: true,
+} as const;
+
+/**
+ * Mobile-safe, server-paginated query for published Client Portal catalog items.
+ * Computes exact per-category & per-template facets across all published items without
+ * loading thousands of full item records into the client payload.
+ * Strictly zero internal cost, purchasePrice, or profit margin leakage.
+ */
+export async function listPublishedClientCatalogBoardPage(
+  options: PublishedCatalogBoardPageOptions = {}
+): Promise<PublishedCatalogBoardPageResult> {
+  const safeLimit = Math.min(
+    200,
+    Math.max(12, Math.floor(Number(options.limit) || 60))
+  );
+  const safePage = Math.max(1, Math.floor(Number(options.page) || 1));
+
+  // Sync stock only on first un-cursored page load to keep category switches snappy
+  if (safePage === 1 && !options.cursor && !options.search) {
+    await syncPublishedCatalogStockTx(prisma).catch(() => null);
+  }
+
+  const baseWhere: Prisma.PortalCatalogBoardItemWhereInput = {
+    isPublished: true,
+  };
+
+  const explicitSector = String(options.sectorType || "").trim().toUpperCase();
+  if (explicitSector && explicitSector !== "ALL") {
+    baseWhere.sectorType = explicitSector;
+  } else if (options.allowedSectors && options.allowedSectors.length > 0) {
+    baseWhere.sectorType = { in: options.allowedSectors };
+  }
+
+  // Lightweight facet projection (only small scalar fields — never media galleries)
+  const facetRows = await prisma.portalCatalogBoardItem.findMany({
+    where: baseWhere,
+    select: {
+      categoryLabel: true,
+      categoryGroup: true,
+      gradeLabel: true,
+      unitCode: true,
+      unitLabel: true,
+      customUnitLabel: true,
+      sectorType: true,
+      availabilityStatus: true,
+      currency: true,
+      freshnessLabel: true,
+      effectiveDate: true,
+      validityNote: true,
+      publishedAt: true,
+    },
+  });
+
+  const catCounts = new Map<string, { category: string; templateKey: string; count: number }>();
+  const categoriesByTemplate = new Map<string, Set<string>>();
+  const gradeSet = new Set<string>();
+  const unitMap = new Map<string, string>();
+  let availableCount = 0;
+  let limitedCount = 0;
+  let unavailableCount = 0;
+  let latestFreshnessLabel = "قائمة أسعار اليوم";
+  let latestEffectiveDate: string | null = null;
+  let latestValidityNote: string | null = null;
+  let latestPublishedMs = -1;
+
+  for (const row of facetRows) {
+    const catName = String(row.categoryLabel || "").trim() || "أصناف عامة";
+    const tplKey = resolveTemplateKeyForCategory(catName, row.categoryGroup);
+    const existingCat = catCounts.get(catName);
+    if (existingCat) {
+      existingCat.count += 1;
+    } else {
+      catCounts.set(catName, { category: catName, templateKey: tplKey, count: 1 });
+    }
+    if (!categoriesByTemplate.has(tplKey)) {
+      categoriesByTemplate.set(tplKey, new Set());
+    }
+    categoriesByTemplate.get(tplKey)!.add(catName);
+
+    const gLabel = String(row.gradeLabel || "").trim() || "درجة أولى";
+    gradeSet.add(gLabel);
+
+    const uCode = String(row.unitCode || "CARTON").trim();
+    if (!unitMap.has(uCode)) {
+      unitMap.set(uCode, resolveDisplayUnitLabel(row));
+    }
+
+    const avail = normalizeAvailability(row.availabilityStatus);
+    if (avail === "AVAILABLE") availableCount += 1;
+    else if (avail === "LIMITED") limitedCount += 1;
+    else unavailableCount += 1;
+
+    const pubMs = row.publishedAt instanceof Date ? row.publishedAt.getTime() : 0;
+    if (pubMs > latestPublishedMs) {
+      latestPublishedMs = pubMs;
+      latestFreshnessLabel = row.freshnessLabel || latestFreshnessLabel;
+      latestEffectiveDate = row.effectiveDate ? String(row.effectiveDate).slice(0, 10) : latestEffectiveDate;
+      latestValidityNote = row.validityNote ?? latestValidityNote;
+    }
+  }
+
+  const categoryFacets: CatalogCategoryFacet[] = Array.from(catCounts.values()).sort(
+    (a, b) => b.count - a.count || a.category.localeCompare(b.category, "ar")
+  );
+  const templateFacets = buildTemplateFacetsFromCategories(categoryFacets);
+  const totalCount = facetRows.length;
+
+  const gradesArr = Array.from(gradeSet);
+  const categoriesArr = categoryFacets.map((c) => c.category);
+  const stats: ClientCatalogBoardStats = {
+    totalPublished: totalCount,
+    availableCount,
+    limitedCount,
+    unavailableCount,
+    gradesCount: gradesArr.length,
+    categoriesCount: categoriesArr.length,
+    grades: gradesArr,
+    categories: categoriesArr,
+    units: Array.from(unitMap.entries()).map(([unitCode, displayUnitLabel]) => ({
+      unitCode,
+      displayUnitLabel,
+    })),
+    latestFreshnessLabel,
+    latestEffectiveDate,
+    latestEffectiveDateDmy: latestEffectiveDate ? formatIsoToDmy(latestEffectiveDate) : "",
+    latestValidityNote,
+  };
+
+  // Build filtered page whereClause
+  const pageWhere: Prisma.PortalCatalogBoardItemWhereInput = { ...baseWhere };
+  const andConditions: Prisma.PortalCatalogBoardItemWhereInput[] = [];
+
+  const exactCategory = String(options.category || "").trim();
+  const normalizedTemplate = normalizeTemplateKey(options.templateKey);
+
+  if (exactCategory && exactCategory !== "ALL") {
+    if (exactCategory === "أصناف عامة") {
+      andConditions.push({
+        OR: [{ categoryLabel: exactCategory }, { categoryLabel: "" }],
+      });
+    } else {
+      andConditions.push({ categoryLabel: exactCategory });
+    }
+  } else if (normalizedTemplate) {
+    const matchingCategories = Array.from(categoriesByTemplate.get(normalizedTemplate) || []);
+    if (matchingCategories.length === 0) {
+      return {
+        items: [],
+        stats,
+        totalCount,
+        filteredTotalCount: 0,
+        pagination: {
+          page: 1,
+          limit: safeLimit,
+          totalCount,
+          filteredTotalCount: 0,
+          totalPages: 1,
+          hasMore: false,
+          nextCursor: null,
+        },
+        categoryFacets,
+        templateFacets,
+      };
+    }
+    const includesFallbackEmpty = matchingCategories.includes("أصناف عامة");
+    andConditions.push(
+      includesFallbackEmpty
+        ? {
+            OR: [
+              { categoryLabel: { in: matchingCategories } },
+              { categoryLabel: "" },
+            ],
+          }
+        : { categoryLabel: { in: matchingCategories } }
+    );
+  }
+
+  const grade = String(options.grade || "").trim();
+  if (grade && grade !== "ALL") {
+    andConditions.push({ gradeLabel: grade });
+  }
+
+  const unitCode = String(options.unitCode || "").trim();
+  if (unitCode && unitCode !== "ALL") {
+    andConditions.push({ unitCode });
+  }
+
+  const availability = String(options.availability || "").trim().toUpperCase();
+  if (availability && availability !== "ALL") {
+    andConditions.push({ availabilityStatus: availability });
+  }
+
+  const currency = String(options.currency || "").trim().toUpperCase();
+  if (currency && currency !== "ALL") {
+    andConditions.push({ currency });
+  }
+
+  const q = String(options.search || "").trim();
+  if (q) {
+    andConditions.push({
+      OR: [
+        { titleAr: { contains: q, mode: "insensitive" } },
+        { titleEn: { contains: q, mode: "insensitive" } },
+        { sku: { contains: q, mode: "insensitive" } },
+        { categoryLabel: { contains: q, mode: "insensitive" } },
+        { gradeLabel: { contains: q, mode: "insensitive" } },
+        { producerCompany: { contains: q, mode: "insensitive" } },
+        { countryOfOrigin: { contains: q, mode: "insensitive" } },
+        { pickupLocation: { contains: q, mode: "insensitive" } },
+      ],
+    });
+  }
+
+  if (andConditions.length > 0) {
+    pageWhere.AND = andConditions;
+  }
+
+  const cursorId = options.cursor ? String(options.cursor).trim() : null;
+  const [filteredTotalCount, rows] = await Promise.all([
+    prisma.portalCatalogBoardItem.count({ where: pageWhere }),
+    prisma.portalCatalogBoardItem.findMany({
+      where: pageWhere,
+      select: PUBLIC_BOARD_ITEM_SELECT,
+      orderBy: [{ displayOrder: "asc" }, { publishedAt: "desc" }, { id: "asc" }],
+      ...(cursorId
+        ? { cursor: { id: cursorId }, skip: 1 }
+        : { skip: (safePage - 1) * safeLimit }),
+      take: safeLimit + 1,
+    }),
+  ]);
+
+  const hasMore = rows.length > safeLimit;
+  const sliced = hasMore ? rows.slice(0, safeLimit) : rows;
+  const items = sliced.map(sanitizeClientCatalogBoardItem);
+  const nextCursor = hasMore && sliced.length > 0 ? sliced[sliced.length - 1].id : null;
+  const totalPages = Math.max(1, Math.ceil(filteredTotalCount / safeLimit));
+
+  return {
+    items,
+    stats,
+    totalCount,
+    filteredTotalCount,
+    pagination: {
+      page: Math.min(safePage, totalPages),
+      limit: safeLimit,
+      totalCount,
+      filteredTotalCount,
+      totalPages,
+      hasMore,
+      nextCursor,
+    },
+    categoryFacets,
+    templateFacets,
   };
 }
 

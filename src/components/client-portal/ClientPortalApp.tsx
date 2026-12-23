@@ -68,7 +68,15 @@ import {
   BulkItemImportModal,
   QuickRepeatBasketPanel,
 } from "@/components/client-portal/BulkImportAndRepeatModal";
-import { ClientCatalogPricingBoard } from "@/components/client-portal/ClientCatalogPricingBoard";
+import {
+  ClientCatalogPricingBoard,
+  type CatalogBoardQueryParams,
+} from "@/components/client-portal/ClientCatalogPricingBoard";
+import type {
+  CatalogCategoryFacet,
+  CatalogPaginationMeta,
+  CatalogTemplateFacet,
+} from "@/lib/clientPortal/catalogFacets";
 import {
   buildQuickRepeatBasket,
   type ParsedBulkRequestRow,
@@ -76,7 +84,6 @@ import {
 } from "@/lib/clientPortal/bulkRequestParser";
 import { appendCatalogBoardItemLine } from "@/lib/clientPortal/orderLineBuilder";
 import {
-  computeClientCatalogBoardStats,
   type AmendmentDiffEntry,
   type ClientCatalogBoardItemView,
   type ClientCatalogBoardStats,
@@ -532,7 +539,22 @@ export function ClientPortalApp({
   const [catalogItems, setCatalogItems] = useState<CatalogItemOption[]>([]);
   const [boardItems, setBoardItems] = useState<ClientCatalogBoardItemView[]>([]);
   const [boardStats, setBoardStats] = useState<ClientCatalogBoardStats | null>(null);
+  const [boardTotalCount, setBoardTotalCount] = useState(0);
+  const [boardCategoryFacets, setBoardCategoryFacets] = useState<CatalogCategoryFacet[]>([]);
+  const [boardTemplateFacets, setBoardTemplateFacets] = useState<CatalogTemplateFacet[]>([]);
+  const [boardPagination, setBoardPagination] = useState<CatalogPaginationMeta | null>(null);
   const [boardLoading, setBoardLoading] = useState(false);
+  const boardQueryRef = useRef<CatalogBoardQueryParams>({
+    templateKey: "ALL",
+    category: "ALL",
+    search: "",
+    grade: "ALL",
+    unitCode: "ALL",
+    availability: "ALL",
+    currency: "ALL",
+    page: 1,
+    limit: 60,
+  });
 
   const [account, setAccount] = useState<ClientAccountView | null>(null);
   const [authTab, setAuthTab] = useState<"login" | "register" | "forgot">(
@@ -829,6 +851,10 @@ export function ClientPortalApp({
           formConfig?: TenantFormConfig;
           boardItems?: ClientCatalogBoardItemView[];
           boardStats?: ClientCatalogBoardStats;
+          boardTotalCount?: number;
+          boardCategoryFacets?: CatalogCategoryFacet[];
+          boardTemplateFacets?: CatalogTemplateFacet[];
+          boardPagination?: CatalogPaginationMeta;
           items?: CatalogItemOption[];
         };
         if (data.tenantNameAr) setTenantNameAr(data.tenantNameAr);
@@ -866,6 +892,22 @@ export function ClientPortalApp({
         if (data.boardStats) {
           setBoardStats(data.boardStats);
         }
+        if (typeof data.boardTotalCount === "number") {
+          setBoardTotalCount(data.boardTotalCount);
+        } else if (data.boardStats?.totalPublished) {
+          setBoardTotalCount(data.boardStats.totalPublished);
+        } else if (Array.isArray(data.boardItems)) {
+          setBoardTotalCount(data.boardItems.length);
+        }
+        if (Array.isArray(data.boardCategoryFacets)) {
+          setBoardCategoryFacets(data.boardCategoryFacets);
+        }
+        if (Array.isArray(data.boardTemplateFacets)) {
+          setBoardTemplateFacets(data.boardTemplateFacets);
+        }
+        if (data.boardPagination) {
+          setBoardPagination(data.boardPagination);
+        }
         if (Array.isArray(data.items)) {
           setCatalogItems(data.items);
         }
@@ -877,26 +919,64 @@ export function ClientPortalApp({
     }
   }, []);
 
-  const refreshCatalogBoard = useCallback(async () => {
-    setBoardLoading(true);
-    try {
-      const res = await fetch(apiUrl("/api/client-portal/catalog"), {
-        cache: "no-store",
-        headers: resolveClientHeaders(),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          items?: ClientCatalogBoardItemView[];
-          stats?: ClientCatalogBoardStats;
-        };
-        if (Array.isArray(data.items)) setBoardItems(data.items);
-        if (data.stats) setBoardStats(data.stats);
-        showNotice("✅ تم تحديث قائمة الأسعار والأصناف المنشورة");
+  const fetchCatalogBoardPage = useCallback(
+    async (query?: CatalogBoardQueryParams, announce = false) => {
+      const effective = query || boardQueryRef.current;
+      boardQueryRef.current = effective;
+      setBoardLoading(true);
+      try {
+        const qs = new URLSearchParams({
+          sectorType: "COMMERCIAL",
+          page: String(Math.max(1, effective.page || 1)),
+          limit: String(Math.min(200, Math.max(12, effective.limit || 60))),
+        });
+        if (effective.templateKey && effective.templateKey !== "ALL") {
+          qs.set("templateKey", effective.templateKey);
+        }
+        if (effective.category && effective.category !== "ALL") {
+          qs.set("category", effective.category);
+        }
+        if (effective.search) qs.set("search", effective.search);
+        if (effective.grade && effective.grade !== "ALL") qs.set("grade", effective.grade);
+        if (effective.unitCode && effective.unitCode !== "ALL") qs.set("unitCode", effective.unitCode);
+        if (effective.availability && effective.availability !== "ALL") {
+          qs.set("availability", effective.availability);
+        }
+        if (effective.currency && effective.currency !== "ALL") {
+          qs.set("currency", effective.currency);
+        }
+        const res = await fetch(apiUrl(`/api/client-portal/catalog?${qs.toString()}`), {
+          cache: "no-store",
+          headers: resolveClientHeaders(),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            items?: ClientCatalogBoardItemView[];
+            stats?: ClientCatalogBoardStats;
+            totalCount?: number;
+            categoryFacets?: CatalogCategoryFacet[];
+            templateFacets?: CatalogTemplateFacet[];
+            pagination?: CatalogPaginationMeta;
+          };
+          if (Array.isArray(data.items)) setBoardItems(data.items);
+          if (data.stats) setBoardStats(data.stats);
+          if (typeof data.totalCount === "number") setBoardTotalCount(data.totalCount);
+          if (Array.isArray(data.categoryFacets)) setBoardCategoryFacets(data.categoryFacets);
+          if (Array.isArray(data.templateFacets)) setBoardTemplateFacets(data.templateFacets);
+          if (data.pagination) setBoardPagination(data.pagination);
+          if (announce) showNotice("✅ تم تحديث قائمة الأسعار والأصناف المنشورة");
+        }
+      } finally {
+        setBoardLoading(false);
       }
-    } finally {
-      setBoardLoading(false);
-    }
-  }, [showNotice]);
+    },
+    [showNotice]
+  );
+
+  const refreshCatalogBoard = useCallback(
+    () => fetchCatalogBoardPage(boardQueryRef.current, true),
+    [fetchCatalogBoardPage]
+  );
 
   const syncProfile = useCallback(async (manual = false) => {
     try {
@@ -2499,7 +2579,12 @@ export function ClientPortalApp({
                   }`}
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>قائمة الأصناف والأسعار المنشورة{boardItems.length > 0 ? ` (${boardItems.length})` : ""}</span>
+                <span>
+                  قائمة الأصناف والأسعار المنشورة
+                  {(boardTotalCount || boardItems.length) > 0
+                    ? ` (${boardTotalCount || boardItems.length})`
+                    : ""}
+                </span>
               </button>
             </div>
 
@@ -2523,6 +2608,11 @@ export function ClientPortalApp({
                 <ClientCatalogPricingBoard
                   boardItems={boardItems}
                   boardStats={boardStats}
+                  totalCount={boardTotalCount || boardStats?.totalPublished || boardItems.length}
+                  categoryFacets={boardCategoryFacets}
+                  templateFacets={boardTemplateFacets}
+                  pagination={boardPagination}
+                  onQueryChange={(q) => void fetchCatalogBoardPage(q, false)}
                   draftLines={lines}
                   loading={boardLoading}
                   portalTheme={portalTheme}
@@ -3024,9 +3114,12 @@ export function ClientPortalApp({
                   {
                     id: "catalog" as const,
                     label: (() => {
-                      const cnt = boardItems.filter(
-                        (item) => (item.sectorType || "COMMERCIAL").toUpperCase() === "COMMERCIAL"
-                      ).length;
+                      const cnt =
+                        boardTotalCount ||
+                        boardStats?.totalPublished ||
+                        boardItems.filter(
+                          (item) => (item.sectorType || "COMMERCIAL").toUpperCase() === "COMMERCIAL"
+                        ).length;
                       return `قائمة الأسعار والأصناف${cnt > 0 ? ` (${cnt})` : ""}`;
                     })(),
                     Icon: Sparkles,
@@ -3066,28 +3159,28 @@ export function ClientPortalApp({
             </div>
 
             {/* TAB 0: TENANT-PUBLISHED INVENTORY & PRICING BOARD */}
-            {portalTab === "catalog" && (() => {
-              const displayItems = boardItems.filter(
-                (item) => (item.sectorType || "COMMERCIAL").toUpperCase() === "COMMERCIAL"
-              );
-              return (
-                <ClientCatalogPricingBoard
-                  boardItems={displayItems}
-                  boardStats={computeClientCatalogBoardStats(displayItems)}
-                  draftLines={lines}
-                  loading={boardLoading}
-                  portalTheme={portalTheme}
-                  onChangePortalTheme={(next) => setPortalTheme(next)}
-                  onToast={showNotice}
-                  onRefresh={() => void refreshCatalogBoard()}
-                  onAddToOrder={handleAddCatalogItemToOrder}
-                  onGoToOrder={() => {
-                    setConfirmedReceipt(null);
-                    setPortalTab("new_request");
-                  }}
-                />
-              );
-            })()}
+            {portalTab === "catalog" && (
+              <ClientCatalogPricingBoard
+                boardItems={boardItems}
+                boardStats={boardStats}
+                totalCount={boardTotalCount || boardStats?.totalPublished || boardItems.length}
+                categoryFacets={boardCategoryFacets}
+                templateFacets={boardTemplateFacets}
+                pagination={boardPagination}
+                onQueryChange={(q) => void fetchCatalogBoardPage(q, false)}
+                draftLines={lines}
+                loading={boardLoading}
+                portalTheme={portalTheme}
+                onChangePortalTheme={(next) => setPortalTheme(next)}
+                onToast={showNotice}
+                onRefresh={() => void refreshCatalogBoard()}
+                onAddToOrder={handleAddCatalogItemToOrder}
+                onGoToOrder={() => {
+                  setConfirmedReceipt(null);
+                  setPortalTab("new_request");
+                }}
+              />
+            )}
 
             {/* TAB 1: NEW REQUEST / PICKUP ORDER */}
             {portalTab === "new_request" && (

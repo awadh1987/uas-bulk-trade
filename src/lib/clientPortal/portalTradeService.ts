@@ -23,6 +23,14 @@ import {
   type SpecialOfferInput,
 } from "@/lib/catalog/intensiveCatalogEngine";
 import { formatCompoundStockBreakdown } from "@/lib/multiUnitInventoryEngine";
+import {
+  buildTemplateFacetsFromCategories,
+  normalizeTemplateKey,
+  resolveTemplateKeyForCategory,
+  type CatalogCategoryFacet,
+  type CatalogPaginationMeta,
+  type CatalogTemplateFacet,
+} from "@/lib/clientPortal/catalogFacets";
 import { isValidSafeItemImageUrl } from "@/lib/itemImageAssets";
 import { filterPublicItemMedia } from "@/lib/itemMediaTypes";
 import { dAdd, dDiv, dMul, dSub, round2Decimal, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
@@ -631,38 +639,154 @@ export async function listPortalIntensiveCatalog(params: {
   clientTier?: string | null;
   search?: string;
   category?: string;
+  templateKey?: string;
+  page?: number;
   limit?: number;
-}) {
-  const rows = await prisma.inventoryItem.findMany({
-    where: {
-      tenantSlug: params.tenantSlug,
-      sectorType: "COMMERCIAL",
-      isActive: true,
-      status: { in: ["ACTIVE", "SEASONAL", "OUT_OF_STOCK"] },
+  cursor?: string | null;
+}): Promise<{
+  items: ReturnType<typeof serializePortalCatalogItem>[];
+  categories: string[];
+  categoryFacets: CatalogCategoryFacet[];
+  templateFacets: CatalogTemplateFacet[];
+  totalCount: number;
+  filteredTotalCount: number;
+  pagination: CatalogPaginationMeta;
+}> {
+  const safeLimit = Math.min(200, Math.max(12, Math.floor(Number(params.limit) || 60)));
+  const safePage = Math.max(1, Math.floor(Number(params.page) || 1));
+
+  const baseWhere: Prisma.InventoryItemWhereInput = {
+    tenantSlug: params.tenantSlug,
+    sectorType: "COMMERCIAL",
+    isActive: true,
+    status: { in: ["ACTIVE", "SEASONAL", "OUT_OF_STOCK"] },
+  };
+
+  // Lightweight category facet scan across all active commercial items
+  const facetRows = await prisma.inventoryItem.findMany({
+    where: baseWhere,
+    select: {
+      categoryId: true,
+      category: { select: { code: true, nameAr: true } },
     },
-    include: PORTAL_CATALOG_INCLUDE,
-    orderBy: [{ nameAr: "asc" }],
-    take: Math.min(500, Math.max(1, params.limit || 300)),
   });
 
-  const q = (params.search || "").trim().toLowerCase();
-  const cat = (params.category || "").trim();
-  const filtered = rows.filter((r) => {
-    if (cat && r.category?.nameAr !== cat && r.category?.code !== cat) return false;
-    if (!q) return true;
-    return (
-      r.nameAr.toLowerCase().includes(q) ||
-      r.nameEn.toLowerCase().includes(q) ||
-      r.sku.toLowerCase().includes(q) ||
-      (r.barcode || "").toLowerCase().includes(q) ||
-      (r.brand || "").toLowerCase().includes(q) ||
-      (r.tagsJson || "").toLowerCase().includes(q)
+  const catCounts = new Map<string, { category: string; templateKey: string; count: number }>();
+  const categoriesByTemplate = new Map<string, Set<string>>();
+  for (const fr of facetRows) {
+    const catName = String(fr.category?.nameAr || "").trim() || "أصناف عامة";
+    const tplKey = resolveTemplateKeyForCategory(catName, fr.category?.code || null);
+    const prev = catCounts.get(catName);
+    if (prev) prev.count += 1;
+    else catCounts.set(catName, { category: catName, templateKey: tplKey, count: 1 });
+    if (!categoriesByTemplate.has(tplKey)) categoriesByTemplate.set(tplKey, new Set());
+    categoriesByTemplate.get(tplKey)!.add(catName);
+  }
+
+  const categoryFacets: CatalogCategoryFacet[] = Array.from(catCounts.values()).sort(
+    (a, b) => b.count - a.count || a.category.localeCompare(b.category, "ar")
+  );
+  const templateFacets = buildTemplateFacetsFromCategories(categoryFacets);
+  const categories = categoryFacets.map((c) => c.category);
+  const totalCount = facetRows.length;
+
+  const pageWhere: Prisma.InventoryItemWhereInput = { ...baseWhere };
+  const andConds: Prisma.InventoryItemWhereInput[] = [];
+
+  const exactCat = String(params.category || "").trim();
+  const normTpl = normalizeTemplateKey(params.templateKey);
+  if (exactCat && exactCat !== "ALL") {
+    if (exactCat === "أصناف عامة") {
+      andConds.push({
+        OR: [{ categoryId: null }, { category: { nameAr: exactCat } }],
+      });
+    } else {
+      andConds.push({
+        category: { OR: [{ nameAr: exactCat }, { code: exactCat }] },
+      });
+    }
+  } else if (normTpl) {
+    const matchingCats = Array.from(categoriesByTemplate.get(normTpl) || []);
+    if (matchingCats.length === 0) {
+      return {
+        items: [],
+        categories,
+        categoryFacets,
+        templateFacets,
+        totalCount,
+        filteredTotalCount: 0,
+        pagination: {
+          page: 1,
+          limit: safeLimit,
+          totalCount,
+          filteredTotalCount: 0,
+          totalPages: 1,
+          hasMore: false,
+          nextCursor: null,
+        },
+      };
+    }
+    const includesUncat = matchingCats.includes("أصناف عامة");
+    andConds.push(
+      includesUncat
+        ? { OR: [{ categoryId: null }, { category: { nameAr: { in: matchingCats } } }] }
+        : { category: { nameAr: { in: matchingCats } } }
     );
-  });
+  }
 
-  const items = filtered.map((r) => serializePortalCatalogItem(r, params.clientTier ?? null));
-  const categories = Array.from(new Set(items.map((i) => i.categoryName).filter(Boolean))) as string[];
-  return { items, categories };
+  const q = String(params.search || "").trim();
+  if (q) {
+    andConds.push({
+      OR: [
+        { nameAr: { contains: q, mode: "insensitive" } },
+        { nameEn: { contains: q, mode: "insensitive" } },
+        { sku: { contains: q, mode: "insensitive" } },
+        { barcode: { contains: q, mode: "insensitive" } },
+        { brand: { contains: q, mode: "insensitive" } },
+        { tagsJson: { contains: q, mode: "insensitive" } },
+      ],
+    });
+  }
+
+  if (andConds.length > 0) pageWhere.AND = andConds;
+
+  const cursorId = params.cursor ? String(params.cursor).trim() : null;
+  const [filteredTotalCount, rows] = await Promise.all([
+    prisma.inventoryItem.count({ where: pageWhere }),
+    prisma.inventoryItem.findMany({
+      where: pageWhere,
+      include: PORTAL_CATALOG_INCLUDE,
+      orderBy: [{ nameAr: "asc" }, { id: "asc" }],
+      ...(cursorId
+        ? { cursor: { id: cursorId }, skip: 1 }
+        : { skip: (safePage - 1) * safeLimit }),
+      take: safeLimit + 1,
+    }),
+  ]);
+
+  const hasMore = rows.length > safeLimit;
+  const sliced = hasMore ? rows.slice(0, safeLimit) : rows;
+  const items = sliced.map((r) => serializePortalCatalogItem(r, params.clientTier ?? null));
+  const nextCursor = hasMore && sliced.length > 0 ? sliced[sliced.length - 1].id : null;
+  const totalPages = Math.max(1, Math.ceil(filteredTotalCount / safeLimit));
+
+  return {
+    items,
+    categories,
+    categoryFacets,
+    templateFacets,
+    totalCount,
+    filteredTotalCount,
+    pagination: {
+      page: Math.min(safePage, totalPages),
+      limit: safeLimit,
+      totalCount,
+      filteredTotalCount,
+      totalPages,
+      hasMore,
+      nextCursor,
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
