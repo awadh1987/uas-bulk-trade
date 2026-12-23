@@ -185,33 +185,33 @@ async function buildSanitizedKioskCatalog(params: {
     const invRows =
       invIds.length > 0
         ? await prisma.inventoryItem.findMany({
-            where: { id: { in: invIds } },
-            select: {
-              id: true,
-              sku: true,
-              barcode: true,
-              brand: true,
-              wholesalePrice: true,
-              retailPrice: true,
-              baseUnit: { select: { code: true, nameAr: true } },
-              conversions: {
-                where: { isActive: true },
-                select: {
-                  unitCode: true,
-                  unitName: true,
-                  customUnitLabel: true,
-                  factorToBase: true,
-                  multiplierToBase: true,
-                  sellPrice: true,
-                  bulkUnitPrice: true,
-                  partialUnitPrice: true,
-                  isDefaultSalesUnit: true,
-                  unit: { select: { code: true, nameAr: true } },
-                },
-                orderBy: [{ isDefaultSalesUnit: "desc" }, { factorToBase: "desc" }],
+          where: { id: { in: invIds } },
+          select: {
+            id: true,
+            sku: true,
+            barcode: true,
+            brand: true,
+            wholesalePrice: true,
+            retailPrice: true,
+            baseUnit: { select: { code: true, nameAr: true } },
+            conversions: {
+              where: { isActive: true },
+              select: {
+                unitCode: true,
+                unitName: true,
+                customUnitLabel: true,
+                factorToBase: true,
+                multiplierToBase: true,
+                sellPrice: true,
+                bulkUnitPrice: true,
+                partialUnitPrice: true,
+                isDefaultSalesUnit: true,
+                unit: { select: { code: true, nameAr: true } },
               },
+              orderBy: [{ isDefaultSalesUnit: "desc" }, { factorToBase: "desc" }],
             },
-          })
+          },
+        })
         : [];
     const invById = new Map(invRows.map((r) => [r.id, r]));
 
@@ -234,7 +234,7 @@ async function buildSanitizedKioskCatalog(params: {
       });
 
       // 2) Published partial/retail tier if distinct from bulk
-      const partialPrice = Number(boardItem.partialUnitPrice || 0);
+      const partialPrice = Number(boardItem.partialUnitPrice ?? 0);
       if (boardMult > 1 && (partialPrice > 0 || boardItem.partialUnitLabel)) {
         rawTiers.push({
           unitCode: baseCode === boardCode ? "PIECE" : baseCode,
@@ -242,7 +242,7 @@ async function buildSanitizedKioskCatalog(params: {
           multiplierToBase: 1,
           unitPrice: Math.max(
             0,
-            Number(partialPrice > 0 ? partialPrice : inv?.retailPrice ?? 0)
+            partialPrice > 0 ? partialPrice : Number(inv?.retailPrice ?? 0)
           ),
         });
       }
@@ -329,13 +329,13 @@ async function buildSanitizedKioskCatalog(params: {
   const catRows =
     ids.length > 0
       ? await prisma.inventoryItem.findMany({
-          where: { id: { in: ids } },
-          select: {
-            id: true,
-            category: { select: { nameAr: true, code: true } },
-            subCategory: true,
-          },
-        })
+        where: { id: { in: ids } },
+        select: {
+          id: true,
+          category: { select: { nameAr: true, code: true } },
+          subCategory: true,
+        },
+      })
       : [];
   const catById = new Map(catRows.map((c) => [c.id, c]));
 
@@ -567,10 +567,10 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         .catch(() => []),
       ticketId
         ? getWalkInGateTicketById({
-            tenantSlug: scope.tenantSlug,
-            ticketId,
-            deviceId: verify.device.deviceId,
-          })
+          tenantSlug: scope.tenantSlug,
+          ticketId,
+          deviceId: verify.device.deviceId,
+        })
         : Promise.resolve(null),
     ]);
 
