@@ -16,6 +16,7 @@ import {
   listKioskDevices,
   normalizeKioskScreenMode,
   pairKioskDevice,
+  pairMultipleKioskDevices,
   setKioskDeviceStatus,
 } from "@/lib/kiosk/kioskDeviceService";
 import { renderBarcodeSvg } from "@/lib/barcode/barcodeEngine";
@@ -81,51 +82,50 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         userDisplay: auth.actor.userDisplay || "مسؤول المبيعات",
       };
 
-      // --- Kiosk Device Pairing & Governance ---
-      if (action === "PAIR_KIOSK") {
+      // --- Kiosk Device Pairing & Multi-Screen Batch Provisioning ---
+      if (action === "PAIR_KIOSK" || action === "PAIR_KIOSK_BATCH") {
         if (!canManageUsers(auth.actor.user || auth.actor.userRole)) {
           return forbiddenError("⛔ إقران شاشات الكشك محصور بمدير المنشأة / النظام");
         }
         const screenMode = normalizeKioskScreenMode(body.screenMode);
-        const paired = await pairKioskDevice({
-          tenantSlug,
-          label: String(
-            body.label ||
-              (screenMode === "GOODS_REGISTRATION_SCREEN"
-                ? "شاشة تسجيل طلبات بضاعة"
-                : "شاشة عملاء حضورية")
-          ),
-          mode:
-            String(body.mode || "").trim().toUpperCase() === "LOCKED_COUNTER_TAB"
-              ? "LOCKED_COUNTER_TAB"
-              : "PAIRED_KIOSK",
-          screenMode,
-          idleTimeoutSec:
-            body.idleTimeoutSec !== undefined ? Number(body.idleTimeoutSec) : undefined,
-          exitPin: body.exitPin ? String(body.exitPin) : null,
-          actor,
-        });
-        const qs = new URLSearchParams({
-          deviceId: paired.device.deviceId,
-          token: paired.pairingToken,
-        });
-        if (paired.device.mode === "LOCKED_COUNTER_TAB") qs.set("mode", "locked_tab");
-        if (paired.device.screenMode === "GOODS_REGISTRATION_SCREEN") {
-          qs.set("screen", "goods_registration");
-        }
-        const kioskPath = `/portal/kiosk?${qs.toString()}`;
-        const proto = (r.headers.get("x-forwarded-proto") || "https").split(",")[0].trim() || "https";
-        const host =
-          (r.headers.get("x-forwarded-host") || r.headers.get("host") || "").split(",")[0].trim();
-        const pairingUrl = host ? `${proto}://${host}${kioskPath}` : kioskPath;
-        const qrSvg = renderBarcodeSvg(pairingUrl, "QR", {
-          showText: false,
-          moduleWidth: 3,
-          quietZone: 2,
-        });
-        return NextResponse.json(
-          {
-            success: true,
+        const mode =
+          String(body.mode || "").trim().toUpperCase() === "LOCKED_COUNTER_TAB"
+            ? "LOCKED_COUNTER_TAB"
+            : "PAIRED_KIOSK";
+        const idleTimeoutSec =
+          body.idleTimeoutSec !== undefined ? Number(body.idleTimeoutSec) : undefined;
+        const exitPin = body.exitPin ? String(body.exitPin) : null;
+        const requestedCount =
+          action === "PAIR_KIOSK_BATCH" || body.count !== undefined
+            ? Math.min(10, Math.max(1, Math.floor(Number(body.count) || 1)))
+            : 1;
+
+        const proto =
+          (r.headers.get("x-forwarded-proto") || "https").split(",")[0].trim() || "https";
+        const host = (r.headers.get("x-forwarded-host") || r.headers.get("host") || "")
+          .split(",")[0]
+          .trim();
+
+        const buildPairingResponseItem = (paired: {
+          device: Awaited<ReturnType<typeof pairKioskDevice>>["device"];
+          pairingToken: string;
+        }) => {
+          const qs = new URLSearchParams({
+            deviceId: paired.device.deviceId,
+            token: paired.pairingToken,
+          });
+          if (paired.device.mode === "LOCKED_COUNTER_TAB") qs.set("mode", "locked_tab");
+          if (paired.device.screenMode === "GOODS_REGISTRATION_SCREEN") {
+            qs.set("screen", "goods_registration");
+          }
+          const kioskPath = `/portal/kiosk?${qs.toString()}`;
+          const pairingUrl = host ? `${proto}://${host}${kioskPath}` : kioskPath;
+          const qrSvg = renderBarcodeSvg(pairingUrl, "QR", {
+            showText: false,
+            moduleWidth: 3,
+            quietZone: 2,
+          });
+          return {
             device: paired.device,
             pairingToken: paired.pairingToken,
             kioskPath,
@@ -138,6 +138,47 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
               screenMode: paired.device.screenMode,
               kioskPath,
             },
+          };
+        };
+
+        const pairedList =
+          requestedCount > 1 || action === "PAIR_KIOSK_BATCH"
+            ? await pairMultipleKioskDevices({
+                tenantSlug,
+                count: requestedCount,
+                baseLabel: body.label ? String(body.label) : undefined,
+                mode,
+                screenMode,
+                idleTimeoutSec,
+                exitPin,
+                actor,
+              })
+            : [
+                await pairKioskDevice({
+                  tenantSlug,
+                  label: String(
+                    body.label ||
+                      (screenMode === "GOODS_REGISTRATION_SCREEN"
+                        ? "شاشة تسجيل طلبات بضاعة"
+                        : "شاشة عملاء حضورية")
+                  ),
+                  mode,
+                  screenMode,
+                  idleTimeoutSec,
+                  exitPin,
+                  actor,
+                }),
+              ];
+
+        const pairedScreens = pairedList.map(buildPairingResponseItem);
+        const first = pairedScreens[0];
+        const allDevices = await listKioskDevices(tenantSlug);
+        return NextResponse.json(
+          {
+            success: true,
+            ...first,
+            pairedScreens,
+            screenSummary: buildKioskScreenSummary(allDevices),
           },
           { status: 201 }
         );

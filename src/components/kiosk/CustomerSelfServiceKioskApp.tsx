@@ -28,7 +28,13 @@ import {
   HidWedgeScanner,
   playScanFeedback,
 } from "@/lib/barcode/scannerTransports";
-import { PORTAL_CATEGORY_TEMPLATES, type PortalCategoryTemplateSpec } from "@/lib/clientPortal/catalogFacets";
+import {
+  PORTAL_CATEGORY_TEMPLATES,
+  type CatalogCategoryFacet,
+  type CatalogPaginationMeta,
+  type CatalogTemplateFacet,
+  type PortalCategoryTemplateSpec,
+} from "@/lib/clientPortal/catalogFacets";
 import { fmtNum } from "@/lib/formulas";
 import { formatIsoToDmy, formatMoney } from "@/lib/uiFormatters";
 import {
@@ -287,11 +293,29 @@ export function CustomerSelfServiceKioskApp() {
   const [cart, setCart] = useState<KioskCartLine[]>([]);
   const [cartNotes, setCartNotes] = useState("");
 
-  // Catalog Search & 7-Template Category Tabs
+  // Catalog Search, 7-Template Tabs, Sub-Category Chips, Availability/Unit Filters & 60/Page Pagination
   const [selectedTemplate, setSelectedTemplate] = useState<string>("ALL");
+  const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
+  const [availabilityFilter, setAvailabilityFilter] = useState<string>("ALL");
+  const [unitFilter, setUnitFilter] = useState<string>("ALL");
+  const [catalogPage, setCatalogPage] = useState<number>(1);
   const [catalogSearch, setCatalogSearch] = useState("");
   const [catalogItems, setCatalogItems] = useState<KioskCatalogItem[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
+  const [categoryFacets, setCategoryFacets] = useState<CatalogCategoryFacet[]>([]);
+  const [templateFacets, setTemplateFacets] = useState<CatalogTemplateFacet[]>([]);
+  const [availableUnits, setAvailableUnits] = useState<
+    Array<{ unitCode: string; displayUnitLabel: string }>
+  >([]);
+  const [catalogPagination, setCatalogPagination] = useState<CatalogPaginationMeta>({
+    page: 1,
+    limit: 60,
+    totalCount: 0,
+    filteredTotalCount: 0,
+    totalPages: 1,
+    hasMore: false,
+    nextCursor: null,
+  });
   const [catalogMeta, setCatalogMeta] = useState({ totalCatalogCount: 0, totalMatches: 0 });
   const catalogAbortRef = useRef<AbortController | null>(null);
 
@@ -340,6 +364,10 @@ export function CustomerSelfServiceKioskApp() {
       setCartNotes("");
       setCatalogSearch("");
       setSelectedTemplate("ALL");
+      setSelectedCategory("ALL");
+      setAvailabilityFilter("ALL");
+      setUnitFilter("ALL");
+      setCatalogPage(1);
       setShowCustomForm(false);
       setCustomItemName("");
       setCustomItemQty("1");
@@ -495,7 +523,7 @@ export function CustomerSelfServiceKioskApp() {
     activeTicket?.gateState === "GATE_APPROVED" || (!activeTicket && isDirectGoodsRegScreen)
   );
 
-  // Load customer-safe catalog when in GATE_APPROVED state OR directly on GOODS_REGISTRATION_SCREEN
+  // Load customer-safe, category-faceted, 60/page catalog when in GATE_APPROVED state OR directly on GOODS_REGISTRATION_SCREEN
   useEffect(() => {
     if (!creds || !isCatalogInteractive) return;
     const timer = window.setTimeout(() => {
@@ -505,10 +533,14 @@ export function CustomerSelfServiceKioskApp() {
       setCatalogLoading(true);
       const qs = new URLSearchParams({
         action: "catalog",
-        limit: "30",
+        page: String(catalogPage),
+        limit: "60",
       });
       if (catalogSearch.trim()) qs.set("q", catalogSearch.trim());
       if (selectedTemplate !== "ALL") qs.set("templateKey", selectedTemplate);
+      if (selectedCategory !== "ALL") qs.set("category", selectedCategory);
+      if (availabilityFilter !== "ALL") qs.set("availability", availabilityFilter);
+      if (unitFilter !== "ALL") qs.set("unitCode", unitFilter);
 
       kioskFetch(`/api/portal/kiosk?${qs.toString()}`, { signal: controller.signal })
         .then((r) => (r && r.ok ? r.json() : null))
@@ -518,6 +550,10 @@ export function CustomerSelfServiceKioskApp() {
               items?: KioskCatalogItem[];
               totalCatalogCount?: number;
               totalMatches?: number;
+              pagination?: CatalogPaginationMeta;
+              categoryFacets?: CatalogCategoryFacet[];
+              templateFacets?: CatalogTemplateFacet[];
+              availableUnits?: Array<{ unitCode: string; displayUnitLabel: string }>;
             } | null
           ) => {
             if (!d || controller.signal.aborted) return;
@@ -526,6 +562,10 @@ export function CustomerSelfServiceKioskApp() {
               totalCatalogCount: Number(d.totalCatalogCount || 0),
               totalMatches: Number(d.totalMatches || 0),
             });
+            if (d.pagination) setCatalogPagination(d.pagination);
+            if (Array.isArray(d.categoryFacets)) setCategoryFacets(d.categoryFacets);
+            if (Array.isArray(d.templateFacets)) setTemplateFacets(d.templateFacets);
+            if (Array.isArray(d.availableUnits)) setAvailableUnits(d.availableUnits);
           }
         )
         .catch(() => null)
@@ -534,7 +574,17 @@ export function CustomerSelfServiceKioskApp() {
         });
     }, 160);
     return () => window.clearTimeout(timer);
-  }, [creds, isCatalogInteractive, catalogSearch, selectedTemplate, kioskFetch]);
+  }, [
+    creds,
+    isCatalogInteractive,
+    catalogPage,
+    catalogSearch,
+    selectedTemplate,
+    selectedCategory,
+    availabilityFilter,
+    unitFilter,
+    kioskFetch,
+  ]);
 
   // Idle Auto-Reset (60-120s) wiping customer data cleanly before next buyer approaches
   useEffect(() => {
@@ -722,10 +772,10 @@ export function CustomerSelfServiceKioskApp() {
     }, 60);
   }
 
-  // Step 1: Request Gate Entry
+  // Step 1: Request Gate Entry (customer name/phone are optional for direct cash walk-ins)
   async function handleRequestEntry(e: React.FormEvent) {
     e.preventDefault();
-    if (busy || (!customerName.trim() && !customerCardCode.trim())) return;
+    if (busy) return;
     setBusy(true);
     try {
       const res = await kioskFetch("/api/portal/kiosk", {
@@ -789,15 +839,11 @@ export function CustomerSelfServiceKioskApp() {
     showToast("✅ تم إضافة الصنف المخصص إلى طلبك");
   }
 
-  // Step 3: Submit Registered Goods -> SELF_REGISTERED (supports both GATE_APPROVED and direct GOODS_REGISTRATION_SCREEN)
+  // Step 3: Submit Registered Goods -> SELF_REGISTERED (supports both GATE_APPROVED and direct GOODS_REGISTRATION_SCREEN, with optional customer details)
   async function handleSubmitGoods() {
     if (busy || cart.length === 0) return;
     const isDirect = !activeTicket && isDirectGoodsRegScreen;
     if (!isDirect && !activeTicket) return;
-    if (isDirect && !customerName.trim() && !customerCardCode.trim()) {
-      showToast("يرجى إدخال اسم العميل أو المحل قبل تأكيد الطلب");
-      return;
-    }
     setBusy(true);
     try {
       const itemsPayload = cart.map((l) => ({
@@ -947,6 +993,28 @@ export function CustomerSelfServiceKioskApp() {
         ) * 100
       ) / 100,
     [cart]
+  );
+
+  const visibleSubCategories = useMemo(() => {
+    const base =
+      selectedTemplate === "ALL"
+        ? categoryFacets
+        : categoryFacets.filter((c) => c.templateKey === selectedTemplate);
+    return base.slice(0, 24);
+  }, [categoryFacets, selectedTemplate]);
+
+  const templateCountMap = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const tf of templateFacets) m.set(tf.templateKey, tf.count);
+    return m;
+  }, [templateFacets]);
+
+  const hasActiveCatalogFilters = Boolean(
+    selectedTemplate !== "ALL" ||
+      selectedCategory !== "ALL" ||
+      availabilityFilter !== "ALL" ||
+      unitFilter !== "ALL" ||
+      catalogSearch.trim()
   );
 
   const isLockedTabMode = Boolean(device?.mode === "LOCKED_COUNTER_TAB" || creds?.lockedTab);
@@ -1210,16 +1278,16 @@ export function CustomerSelfServiceKioskApp() {
               <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-700 mb-1">
                 <UserCheck className="w-7 h-7" />
               </div>
-              <h2 className="text-xl font-black">أهلاً بك — سجّل دخولك للبدء</h2>
+              <h2 className="text-xl font-black">أهلاً بك — ابدأ طلبك المباشر</h2>
               <p className="text-xs text-slate-500 font-bold">
-                أدخل اسمك ورقم جوالك (أو امسح بطاقة العميل) للحصول على رقم دور فوري
+                يمكنك البدء مباشرة كعميل نقدي حضوري، أو إدخال اسمك/جوالك لمطابقة حسابك السابق (جميع الحقول اختيارية)
               </p>
             </div>
 
             <form onSubmit={handleRequestEntry} className="space-y-3.5 text-sm">
               <div>
                 <label htmlFor={`${uid}-cname`} className="block text-xs font-extrabold mb-1">
-                  اسم العميل أو المحل *
+                  اسم العميل أو المحل (اختياري)
                 </label>
                 <input
                   id={`${uid}-cname`}
@@ -1227,13 +1295,13 @@ export function CustomerSelfServiceKioskApp() {
                   type="text"
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder="مثال: بقالة الأمانة / محمد أحمد"
+                  placeholder="اختياري — اتركه فارغاً للبيع النقدي المباشر"
                   className="w-full rounded-2xl border border-slate-300 px-4 py-3 font-bold"
                 />
               </div>
               <div>
                 <label htmlFor={`${uid}-cphone`} className="block text-xs font-extrabold mb-1">
-                  رقم الجوال (لمطابقة حسابك السابق تلقائياً)
+                  رقم الجوال (اختياري — لمطابقة حسابك السابق تلقائياً)
                 </label>
                 <input
                   id={`${uid}-cphone`}
@@ -1242,7 +1310,7 @@ export function CustomerSelfServiceKioskApp() {
                   dir="ltr"
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
-                  placeholder="77xxxxxxx"
+                  placeholder="77xxxxxxx (اختياري)"
                   className="w-full rounded-2xl border border-slate-300 px-4 py-3 font-mono font-bold text-right"
                 />
               </div>
@@ -1265,7 +1333,7 @@ export function CustomerSelfServiceKioskApp() {
               </div>
               <button
                 type="submit"
-                disabled={busy || (!customerName.trim() && !customerCardCode.trim())}
+                disabled={busy}
                 data-testid="kiosk-request-entry-btn"
                 style={{ backgroundColor: branding.primaryColor }}
                 className="w-full py-3.5 rounded-2xl text-white font-black text-base shadow-md disabled:opacity-45"
@@ -1329,9 +1397,14 @@ export function CustomerSelfServiceKioskApp() {
                 data-testid="kiosk-direct-goods-customer-bar"
                 className="bg-white rounded-3xl border-2 border-indigo-200 p-4 shadow-xs space-y-2"
               >
-                <div className="font-black text-sm text-indigo-900 flex items-center gap-1.5">
-                  <UserCheck className="w-4 h-4 text-indigo-600" />
-                  <span>تسجيل طلب بضاعة مباشر — أدخل بياناتك واختر الأصناف أدناه</span>
+                <div className="font-black text-sm text-indigo-900 flex flex-wrap items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5">
+                    <UserCheck className="w-4 h-4 text-indigo-600" />
+                    <span>تسجيل طلب بضاعة مباشر — اختر الأصناف وأرسل طلبك فوراً</span>
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-500">
+                    بيانات العميل اختيارية للبيع النقدي المباشر
+                  </span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                   <input
@@ -1339,7 +1412,7 @@ export function CustomerSelfServiceKioskApp() {
                     data-testid="kiosk-direct-customer-name"
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
-                    placeholder="اسم العميل أو المحل *"
+                    placeholder="اسم العميل أو المحل (اختياري)"
                     className="rounded-xl border border-slate-300 px-3 py-2 font-bold"
                   />
                   <input
@@ -1348,7 +1421,7 @@ export function CustomerSelfServiceKioskApp() {
                     data-testid="kiosk-direct-customer-phone"
                     value={customerPhone}
                     onChange={(e) => setCustomerPhone(e.target.value)}
-                    placeholder="رقم الجوال (77xxxxxxx)"
+                    placeholder="رقم الجوال — اختياري (77xxxxxxx)"
                     className="rounded-xl border border-slate-300 px-3 py-2 font-mono font-bold text-right"
                   />
                   <input
@@ -1486,7 +1559,10 @@ export function CustomerSelfServiceKioskApp() {
                   type="text"
                   data-testid="kiosk-catalog-search-input"
                   value={catalogSearch}
-                  onChange={(e) => setCatalogSearch(e.target.value)}
+                  onChange={(e) => {
+                    setCatalogSearch(e.target.value);
+                    setCatalogPage(1);
+                  }}
                   placeholder="ابحث بحرف واحد أو أكثر (اسم الصنف، علامة، SKU، أو امسح الباركود)..."
                   className="w-full rounded-2xl border border-emerald-400 pr-10 pl-9 py-2.5 text-xs font-bold"
                 />
@@ -1497,33 +1573,150 @@ export function CustomerSelfServiceKioskApp() {
                 )}
               </div>
 
-              {/* 7-Template Commercial Category Tabs */}
+              {/* 7-Template Commercial Category Tabs with Live Counts */}
               <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="تصنيفات الكتالوج">
                 <button
                   type="button"
-                  onClick={() => setSelectedTemplate("ALL")}
-                  className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition ${
+                  onClick={() => {
+                    setSelectedTemplate("ALL");
+                    setSelectedCategory("ALL");
+                    setCatalogPage(1);
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition inline-flex items-center gap-1 ${
                     selectedTemplate === "ALL"
                       ? "bg-emerald-600 text-white border-transparent"
                       : "bg-slate-50 border-slate-200 text-slate-700"
                   }`}
                 >
-                  الكل
+                  <span>الكل</span>
+                  {catalogMeta.totalCatalogCount > 0 && (
+                    <span className="font-mono text-[10px] opacity-80">
+                      ({fmtNum(catalogMeta.totalCatalogCount)})
+                    </span>
+                  )}
                 </button>
-                {templates.map((tpl) => (
+                {templates.map((tpl) => {
+                  const cnt = templateCountMap.get(tpl.templateKey) ?? 0;
+                  return (
+                    <button
+                      key={tpl.templateKey}
+                      type="button"
+                      onClick={() => {
+                        setSelectedTemplate(tpl.templateKey);
+                        setSelectedCategory("ALL");
+                        setCatalogPage(1);
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition inline-flex items-center gap-1 ${
+                        selectedTemplate === tpl.templateKey
+                          ? "bg-emerald-600 text-white border-transparent"
+                          : "bg-slate-50 border-slate-200 text-slate-700"
+                      }`}
+                    >
+                      <span>{tpl.shortAr}</span>
+                      {cnt > 0 && (
+                        <span className="font-mono text-[10px] opacity-80">({fmtNum(cnt)})</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Sub-Category Chips + Availability & Unit Filters (Full Parity with /client/portal/commercial) */}
+              {visibleSubCategories.length > 0 && (
+                <div
+                  data-testid="kiosk-subcategory-chips"
+                  className="flex items-center gap-1.5 overflow-x-auto pb-1"
+                >
                   <button
-                    key={tpl.templateKey}
                     type="button"
-                    onClick={() => setSelectedTemplate(tpl.templateKey)}
-                    className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition ${
-                      selectedTemplate === tpl.templateKey
-                        ? "bg-emerald-600 text-white border-transparent"
-                        : "bg-slate-50 border-slate-200 text-slate-700"
+                    onClick={() => {
+                      setSelectedCategory("ALL");
+                      setCatalogPage(1);
+                    }}
+                    className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-extrabold border ${
+                      selectedCategory === "ALL"
+                        ? "bg-slate-900 text-white border-transparent"
+                        : "bg-white border-slate-200 text-slate-600"
                     }`}
                   >
-                    {tpl.shortAr}
+                    كل الأقسام الفرعية
                   </button>
-                ))}
+                  {visibleSubCategories.map((cat) => (
+                    <button
+                      key={cat.category}
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategory(cat.category);
+                        setCatalogPage(1);
+                      }}
+                      className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-extrabold border inline-flex items-center gap-1 ${
+                        selectedCategory === cat.category
+                          ? "bg-indigo-600 text-white border-transparent"
+                          : "bg-white border-slate-200 text-slate-700"
+                      }`}
+                    >
+                      <span>{cat.category}</span>
+                      <span className="font-mono opacity-75">({fmtNum(cat.count)})</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <select
+                    aria-label="تصفية التوفر"
+                    data-testid="kiosk-availability-filter"
+                    value={availabilityFilter}
+                    onChange={(e) => {
+                      setAvailabilityFilter(e.target.value);
+                      setCatalogPage(1);
+                    }}
+                    className="rounded-xl border border-slate-300 bg-white px-2.5 py-1 font-bold"
+                  >
+                    <option value="ALL">كل حالات التوفر</option>
+                    <option value="AVAILABLE">متوفر الآن</option>
+                    <option value="LIMITED">كمية محدودة</option>
+                  </select>
+                  {availableUnits.length > 0 && (
+                    <select
+                      aria-label="تصفية الوحدة"
+                      data-testid="kiosk-unit-filter"
+                      value={unitFilter}
+                      onChange={(e) => {
+                        setUnitFilter(e.target.value);
+                        setCatalogPage(1);
+                      }}
+                      className="rounded-xl border border-slate-300 bg-white px-2.5 py-1 font-bold"
+                    >
+                      <option value="ALL">كل الوحدات</option>
+                      {availableUnits.map((u) => (
+                        <option key={u.unitCode} value={u.unitCode}>
+                          {u.displayUnitLabel}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {hasActiveCatalogFilters && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedTemplate("ALL");
+                        setSelectedCategory("ALL");
+                        setAvailabilityFilter("ALL");
+                        setUnitFilter("ALL");
+                        setCatalogSearch("");
+                        setCatalogPage(1);
+                      }}
+                      className="px-2.5 py-1 rounded-xl border border-rose-300 text-rose-700 font-bold"
+                    >
+                      مسح الفلاتر
+                    </button>
+                  )}
+                </div>
+                <div className="font-bold text-slate-500">
+                  المطابق: <span className="font-mono text-slate-900">{fmtNum(catalogMeta.totalMatches)}</span> صنف
+                </div>
               </div>
 
               {/* Touch-Friendly Catalog Grid */}
@@ -1542,17 +1735,23 @@ export function CustomerSelfServiceKioskApp() {
                         <div className="min-w-0">
                           <div className="font-black text-xs leading-snug">{it.nameAr}</div>
                           <div className="text-[10px] text-slate-500 font-mono">
-                            {it.sku} {it.brand ? `· ${it.brand}` : ""}
+                            {it.sku} {it.brand ? `· ${it.brand}` : ""} {it.categoryLabel ? `· ${it.categoryLabel}` : ""}
                           </div>
                         </div>
                         <span
                           className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                            it.inStock
-                              ? "bg-emerald-100 text-emerald-800"
-                              : "bg-amber-100 text-amber-800"
+                            it.availabilityStatus === "LIMITED"
+                              ? "bg-amber-100 text-amber-800"
+                              : it.inStock
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-slate-200 text-slate-700"
                           }`}
                         >
-                          {it.inStock ? "متوفر" : "حسب الطلب"}
+                          {it.availabilityStatus === "LIMITED"
+                            ? "محدود"
+                            : it.inStock
+                              ? "متوفر"
+                              : "حسب الطلب"}
                         </span>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -1577,6 +1776,36 @@ export function CustomerSelfServiceKioskApp() {
                   ))
                 )}
               </div>
+
+              {/* 60/Page Mobile-Safe Pagination Bar */}
+              {catalogPagination.totalPages > 1 && (
+                <div
+                  data-testid="kiosk-catalog-pagination"
+                  className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200 text-[11px]"
+                >
+                  <button
+                    type="button"
+                    disabled={catalogPage <= 1 || catalogLoading}
+                    onClick={() => setCatalogPage((p) => Math.max(1, p - 1))}
+                    className="px-3 py-1.5 rounded-xl border border-slate-300 font-bold disabled:opacity-40"
+                  >
+                    السابق
+                  </button>
+                  <span className="font-bold text-slate-600">
+                    صفحة <span className="font-mono text-slate-900">{catalogPagination.page}</span> من{" "}
+                    <span className="font-mono text-slate-900">{catalogPagination.totalPages}</span>{" "}
+                    ({fmtNum(catalogItems.length)} / {fmtNum(catalogPagination.filteredTotalCount)})
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!catalogPagination.hasMore || catalogLoading}
+                    onClick={() => setCatalogPage((p) => p + 1)}
+                    className="px-3 py-1.5 rounded-xl border border-slate-300 font-bold disabled:opacity-40"
+                  >
+                    التالي
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Cart & Submit Panel (5 cols) */}
@@ -1775,14 +2004,7 @@ export function CustomerSelfServiceKioskApp() {
                 </div>
                 <button
                   type="button"
-                  disabled={
-                    busy ||
-                    cart.length === 0 ||
-                    (isDirectGoodsRegScreen &&
-                      !activeTicket &&
-                      !customerName.trim() &&
-                      !customerCardCode.trim())
-                  }
+                  disabled={busy || cart.length === 0}
                   data-testid="kiosk-submit-goods-btn"
                   onClick={() => void handleSubmitGoods()}
                   style={{ backgroundColor: branding.primaryColor }}

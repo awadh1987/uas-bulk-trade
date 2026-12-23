@@ -24,6 +24,8 @@ import {
 
 export const WALKIN_GATE_META_KIND = "WALKIN_GATE_V1";
 export const DEFAULT_GATE_TICKET_TTL_HOURS = 4;
+export const DEFAULT_WALKIN_GUEST_NAME = "عميل حضوري نقدي";
+export const WALKIN_CASH_GUEST_CODE = "WALKIN-CASH-GUEST";
 
 export const WALKIN_GATE_STATES = [
   "PENDING_ENTRY_APPROVAL",
@@ -70,6 +72,7 @@ export interface WalkInGateMetadata {
   customerEmail: string;
   customerCardCode: string | null;
   isReturningCustomer: boolean;
+  isWalkInGuest?: boolean;
   expiresAt: string;
   approvedAt: string | null;
   approvedByName: string | null;
@@ -113,6 +116,7 @@ export interface WalkInGateTicketView {
   customerPhone: string;
   customerEmail: string;
   isReturningCustomer: boolean;
+  isWalkInGuest: boolean;
   currency: string;
   totalEstimated: number;
   totalConfirmed: number;
@@ -186,6 +190,7 @@ export function parseWalkInGateMeta(raw: string | null | undefined): WalkInGateM
       customerEmail: String(parsed.customerEmail || ""),
       customerCardCode: parsed.customerCardCode ? String(parsed.customerCardCode) : null,
       isReturningCustomer: Boolean(parsed.isReturningCustomer),
+      isWalkInGuest: Boolean(parsed.isWalkInGuest),
       expiresAt: String(parsed.expiresAt || new Date(Date.now() + 4 * 3600_000).toISOString()),
       approvedAt: parsed.approvedAt ? String(parsed.approvedAt) : null,
       approvedByName: parsed.approvedByName ? String(parsed.approvedByName) : null,
@@ -262,6 +267,17 @@ function mapGateStateToLifecycle(state: WalkInGateState): string {
 }
 
 /**
+ * Hashes a string into two signed 32-bit integers for PostgreSQL `pg_advisory_xact_lock(int4, int4)`.
+ */
+function advisoryLockPair(scopeKey: string): { hi: number; lo: number } {
+  const digest = crypto.createHash("sha256").update(scopeKey, "utf8").digest();
+  return {
+    hi: digest.readInt32BE(0),
+    lo: digest.readInt32BE(4),
+  };
+}
+
+/**
  * Ensures a single tenant-scoped walk-in bridge ClientPortalAccount exists to satisfy the
  * ClientGoodsRequest FK cleanly without creating duplicate/orphan portal accounts per visitor.
  */
@@ -269,6 +285,11 @@ async function ensureTenantWalkInBridgeAccountTx(
   tx: Prisma.TransactionClient,
   tenantSlug: string
 ): Promise<{ id: string }> {
+  const lock = advisoryLockPair(`walkin-bridge-acc:${tenantSlug}`);
+  await tx
+    .$executeRaw`SELECT pg_advisory_xact_lock(${lock.hi}::int4, ${lock.lo}::int4)`
+    .catch(() => null);
+
   const normEmail = `kiosk-walkin@${tenantSlug}.local`;
   const normPhone = `000000000`;
   const existing = await tx.clientPortalAccount.findFirst({
@@ -299,6 +320,72 @@ async function ensureTenantWalkInBridgeAccountTx(
 }
 
 /**
+ * Ensures a single canonical Walk-In Cash Guest Customer + Gen-6 AR 112190xxx account per tenant.
+ * Used for anonymous direct-sale walk-in buyers so cash-counter guests never pollute the
+ * Customer table or Chart of Accounts with duplicate permanent accounts.
+ */
+async function ensureCanonicalWalkInCashGuestCustomerTx(
+  tx: Prisma.TransactionClient,
+  tenantSlug: string
+): Promise<{
+  id: string;
+  code: string;
+  nameAr: string;
+  phone: string;
+  account?: { code: string } | null;
+}> {
+  const lock = advisoryLockPair(`walkin-cash-guest:${tenantSlug}`);
+  await tx
+    .$executeRaw`SELECT pg_advisory_xact_lock(${lock.hi}::int4, ${lock.lo}::int4)`
+    .catch(() => null);
+
+  const existing = await tx.customer.findFirst({
+    where: {
+      tenantSlug,
+      OR: [
+        { code: WALKIN_CASH_GUEST_CODE },
+        { nameAr: "عميل حضوري نقدي (كاشير مباشر)" },
+      ],
+    },
+    include: { account: { select: { code: true } } },
+  });
+  if (existing) {
+    return {
+      id: existing.id,
+      code: existing.code,
+      nameAr: existing.nameAr || existing.name,
+      phone: existing.phone,
+      account: existing.account,
+    };
+  }
+
+  const created = await ensureCustomerWithAccountTx(tx, {
+    name: "عميل حضوري نقدي (كاشير مباشر)",
+    phone: "",
+    tenantSlug,
+  });
+  const updated = await tx.customer
+    .update({
+      where: { id: created.id },
+      data: { code: WALKIN_CASH_GUEST_CODE },
+      include: { account: { select: { code: true } } },
+    })
+    .catch(async () =>
+      tx.customer.findUniqueOrThrow({
+        where: { id: created.id },
+        include: { account: { select: { code: true } } },
+      })
+    );
+  return {
+    id: updated.id,
+    code: updated.code,
+    nameAr: updated.nameAr || updated.name,
+    phone: updated.phone,
+    account: updated.account,
+  };
+}
+
+/**
  * Matches an existing tenant Customer by normalized phone, email (via ClientPortalAccount),
  * or customer code/card — preventing duplicate/orphaned Customer & Gen-6 AR 112190xxx records.
  */
@@ -310,6 +397,7 @@ export async function matchOrCreateWalkInCustomerTx(
     phone?: string | null;
     email?: string | null;
     customerCardCode?: string | null;
+    isWalkInGuest?: boolean;
     createIfMissing?: boolean;
   }
 ): Promise<{
@@ -317,7 +405,7 @@ export async function matchOrCreateWalkInCustomerTx(
   portalAccountId: string | null;
   isReturning: boolean;
 }> {
-  const cleanName = String(params.name || "").trim() || "عميل حضوري";
+  const cleanName = String(params.name || "").trim();
   const rawPhone = String(params.phone || "").trim();
   const phoneCheck = normalizeClientPhone(rawPhone);
   const normPhone = phoneCheck.normalized || rawPhone.replace(/\D/g, "");
@@ -423,8 +511,24 @@ export async function matchOrCreateWalkInCustomerTx(
     };
   }
 
+  // Anonymous direct-sale cash guest: reuse single canonical cash-guest Customer (zero permanent account spam)
+  const isAnonymousGuest =
+    Boolean(params.isWalkInGuest) ||
+    (!rawPhone &&
+      !cleanEmail &&
+      !cardCode &&
+      (!cleanName || cleanName.startsWith(DEFAULT_WALKIN_GUEST_NAME)));
+  if (isAnonymousGuest) {
+    const guestCust = await ensureCanonicalWalkInCashGuestCustomerTx(tx, params.tenantSlug);
+    return {
+      customer: guestCust,
+      portalAccountId: linkedPortalAcc?.id ?? null,
+      isReturning: false,
+    };
+  }
+
   const created = await ensureCustomerWithAccountTx(tx, {
-    name: cleanName,
+    name: cleanName || DEFAULT_WALKIN_GUEST_NAME,
     phone: normPhone || rawPhone,
     tenantSlug: params.tenantSlug,
   });
@@ -454,7 +558,9 @@ export async function matchOrCreateWalkInCustomerTx(
 }
 
 /**
- * Generates a daily sequential queue token per tenant (e.g. A-001, A-002, ...).
+ * Generates a concurrency-safe daily sequential queue token per tenant (e.g. A-001, A-002, ...).
+ * Acquires a PostgreSQL transaction-scoped advisory lock (`pg_advisory_xact_lock`) so concurrent
+ * submissions from multiple kiosk/goods-registration screens never collide on queue tokens.
  */
 async function nextDailyQueueTokenTx(
   tx: Prisma.TransactionClient,
@@ -463,13 +569,29 @@ async function nextDailyQueueTokenTx(
 ): Promise<{ queueToken: string; requestNumber: string }> {
   const dateCompact = dateYmd.replace(/-/g, "");
   const prefix = `GATE-${dateCompact}-`;
-  const todayCount = await tx.clientGoodsRequest.count({
+  const lock = advisoryLockPair(`walkin-gate-seq:${tenantSlug}:${dateYmd}`);
+  await tx
+    .$executeRaw`SELECT pg_advisory_xact_lock(${lock.hi}::int4, ${lock.lo}::int4)`
+    .catch(() => null);
+
+  const existingRows = await tx.clientGoodsRequest.findMany({
     where: {
       tenantSlug,
       requestNumber: { startsWith: prefix },
     },
+    select: { requestNumber: true },
   });
-  let seq = todayCount + 1;
+
+  let maxSeq = 0;
+  for (const r of existingRows) {
+    const m = /-A(\d+)$/i.exec(r.requestNumber);
+    if (m) {
+      const n = Number.parseInt(m[1], 10);
+      if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+    }
+  }
+
+  let seq = Math.max(maxSeq, existingRows.length) + 1;
   for (;;) {
     const queueToken = `A-${String(seq).padStart(3, "0")}`;
     const requestNumber = `${prefix}${queueToken.replace("-", "")}`;
@@ -572,10 +694,17 @@ async function hydrateWalkInTicketTx(
     screenMode: meta.screenMode,
     customerId: row.customerId,
     customerAccountCode: customer?.account?.code || null,
-    customerName: customer?.nameAr || meta.customerName,
-    customerPhone: customer?.phone || meta.customerPhone,
+    customerName:
+      meta.isWalkInGuest || customer?.code === WALKIN_CASH_GUEST_CODE
+        ? meta.customerName
+        : customer?.nameAr || meta.customerName,
+    customerPhone:
+      meta.isWalkInGuest || customer?.code === WALKIN_CASH_GUEST_CODE
+        ? meta.customerPhone
+        : customer?.phone || meta.customerPhone,
     customerEmail: meta.customerEmail,
     isReturningCustomer: meta.isReturningCustomer,
+    isWalkInGuest: Boolean(meta.isWalkInGuest),
     currency: row.currency || meta.currency || "YER",
     totalEstimated: round2Decimal(Number(row.totalEstimated || 0)),
     totalConfirmed: round2Decimal(Number(row.totalConfirmed || 0)),
@@ -614,7 +743,7 @@ export async function requestWalkInGateEntry(params: {
   tenantSlug: string;
   deviceId: string;
   deviceLabel: string;
-  customerName: string;
+  customerName?: string | null;
   customerPhone?: string | null;
   customerEmail?: string | null;
   customerCardCode?: string | null;
@@ -623,9 +752,6 @@ export async function requestWalkInGateEntry(params: {
   const cleanName = String(params.customerName || "").trim();
   const rawPhone = String(params.customerPhone || "").trim();
   const cardCode = String(params.customerCardCode || "").trim();
-  if (!cleanName && !cardCode) {
-    throw new Error("CUSTOMER_NAME_REQUIRED: يرجى إدخال اسم العميل أو مسح بطاقة العميل.");
-  }
 
   return prisma.$transaction(async (tx) => {
     const match = await matchOrCreateWalkInCustomerTx(tx, {
@@ -649,7 +775,9 @@ export async function requestWalkInGateEntry(params: {
     );
 
     const phoneCheck = normalizeClientPhone(rawPhone);
-    const resolvedName = match.customer?.nameAr || cleanName || "عميل حضوري";
+    const isWalkInGuest = !match.customer && !cleanName && !cardCode;
+    const resolvedName =
+      match.customer?.nameAr || cleanName || `${DEFAULT_WALKIN_GUEST_NAME} — ${queueToken}`;
     const resolvedPhone = match.customer?.phone || phoneCheck.normalized || rawPhone;
     const ttlMs = Math.max(1, Math.min(24, Number(params.ttlHours) || DEFAULT_GATE_TICKET_TTL_HOURS)) * 3600_000;
     const expiresAt = new Date(Date.now() + ttlMs).toISOString();
@@ -668,6 +796,7 @@ export async function requestWalkInGateEntry(params: {
       customerEmail: String(params.customerEmail || "").trim().toLowerCase(),
       customerCardCode: cardCode || null,
       isReturningCustomer: match.isReturning,
+      isWalkInGuest,
       expiresAt,
       approvedAt: null,
       approvedByName: null,
@@ -753,16 +882,19 @@ export async function approveWalkInGateEntry(params: {
       phone: meta.customerPhone,
       email: meta.customerEmail,
       customerCardCode: meta.customerCardCode,
+      isWalkInGuest: Boolean(meta.isWalkInGuest),
       createIfMissing: true,
     });
 
     const now = new Date();
+    const isCashGuest = Boolean(meta.isWalkInGuest || resolved.customer?.code === WALKIN_CASH_GUEST_CODE);
     const nextMeta: WalkInGateMetadata = {
       ...meta,
       gateState: "GATE_APPROVED",
-      customerName: resolved.customer?.nameAr || meta.customerName,
-      customerPhone: resolved.customer?.phone || meta.customerPhone,
+      customerName: isCashGuest ? meta.customerName : resolved.customer?.nameAr || meta.customerName,
+      customerPhone: isCashGuest ? meta.customerPhone : resolved.customer?.phone || meta.customerPhone,
       isReturningCustomer: resolved.isReturning,
+      isWalkInGuest: isCashGuest,
       approvedAt: now.toISOString(),
       approvedByName: params.actor.userDisplay,
     };
@@ -803,7 +935,7 @@ export async function submitDirectGoodsRegistration(params: {
   tenantSlug: string;
   deviceId: string;
   deviceLabel: string;
-  customerName: string;
+  customerName?: string | null;
   customerPhone?: string | null;
   customerEmail?: string | null;
   customerCardCode?: string | null;
@@ -826,9 +958,6 @@ export async function submitDirectGoodsRegistration(params: {
   const cleanName = String(params.customerName || "").trim();
   const rawPhone = String(params.customerPhone || "").trim();
   const cardCode = String(params.customerCardCode || "").trim();
-  if (!cleanName && !cardCode) {
-    throw new Error("CUSTOMER_NAME_REQUIRED: يرجى إدخال اسم العميل أو مسح بطاقة العميل.");
-  }
   if (!Array.isArray(params.items) || params.items.length === 0) {
     throw new Error("EMPTY_KIOSK_CART: يرجى إضافة صنف واحد على الأقل قبل إرسال الطلب.");
   }
@@ -974,7 +1103,9 @@ export async function submitDirectGoodsRegistration(params: {
 
     const now = new Date();
     const phoneCheck = normalizeClientPhone(rawPhone);
-    const resolvedName = match.customer?.nameAr || cleanName || "عميل حضوري";
+    const isWalkInGuest = !match.customer && !cleanName && !cardCode;
+    const resolvedName =
+      match.customer?.nameAr || cleanName || `${DEFAULT_WALKIN_GUEST_NAME} — ${queueToken}`;
     const resolvedPhone = match.customer?.phone || phoneCheck.normalized || rawPhone;
     const ttlMs =
       Math.max(1, Math.min(24, Number(params.ttlHours) || DEFAULT_GATE_TICKET_TTL_HOURS)) * 3600_000;
@@ -994,6 +1125,7 @@ export async function submitDirectGoodsRegistration(params: {
       customerEmail: String(params.customerEmail || "").trim().toLowerCase(),
       customerCardCode: cardCode || null,
       isReturningCustomer: match.isReturning,
+      isWalkInGuest,
       expiresAt,
       approvedAt: now.toISOString(),
       approvedByName: `شاشة تسجيل بضاعة: ${params.deviceLabel}`,
@@ -1282,7 +1414,7 @@ export async function confirmWalkInTicketToDraft(params: {
     throw new Error(`INVALID_STATE_TRANSITION: التذكرة في حالة نهائية (${preMeta.gateState}).`);
   }
 
-  // Ensure canonical customer exists (reusing existing Customer + Gen-6 AR 112190xxx)
+  // Ensure canonical customer exists (reusing existing Customer + Gen-6 AR 112190xxx, or shared cash-guest account)
   const resolvedCustomer = await prisma.$transaction((tx) =>
     matchOrCreateWalkInCustomerTx(tx, {
       tenantSlug: params.tenantSlug,
@@ -1290,6 +1422,7 @@ export async function confirmWalkInTicketToDraft(params: {
       phone: preMeta.customerPhone,
       email: preMeta.customerEmail,
       customerCardCode: preMeta.customerCardCode,
+      isWalkInGuest: Boolean(preMeta.isWalkInGuest),
       createIfMissing: true,
     })
   );
@@ -1297,11 +1430,18 @@ export async function confirmWalkInTicketToDraft(params: {
   const hydratedPre = await prisma.$transaction((tx) => hydrateWalkInTicketTx(tx, preRow));
   if (!hydratedPre) throw new Error("GATE_TICKET_NOT_FOUND");
 
+  const isCashGuest = Boolean(
+    preMeta.isWalkInGuest || resolvedCustomer.customer?.code === WALKIN_CASH_GUEST_CODE
+  );
+  const displayCustomerName = isCashGuest
+    ? preMeta.customerName
+    : resolvedCustomer.customer?.nameAr || preMeta.customerName;
+
   const draft = await saveDraftSalesInvoice({
     tenantSlug: params.tenantSlug,
     draftId: preRow.linkedDraftId ?? null,
     ticketId: `gate-${preRow.id}`,
-    ticketLabel: `بوابة ${preMeta.queueToken} — ${resolvedCustomer.customer?.nameAr || preMeta.customerName}`,
+    ticketLabel: `بوابة ${preMeta.queueToken} — ${displayCustomerName}`,
     customerId: resolvedCustomer.customer?.id ?? preRow.customerId,
     warehouseId: params.warehouseId ?? null,
     fulfillmentMode: params.fulfillmentMode || preMeta.fulfillmentMode || "DIRECT_COUNTER_DISPATCH",
@@ -1332,8 +1472,11 @@ export async function confirmWalkInTicketToDraft(params: {
     const nextMeta: WalkInGateMetadata = {
       ...preMeta,
       gateState: "STAFF_CONFIRMED",
-      customerName: resolvedCustomer.customer?.nameAr || preMeta.customerName,
-      customerPhone: resolvedCustomer.customer?.phone || preMeta.customerPhone,
+      customerName: displayCustomerName,
+      customerPhone: isCashGuest
+        ? preMeta.customerPhone
+        : resolvedCustomer.customer?.phone || preMeta.customerPhone,
+      isWalkInGuest: isCashGuest,
       confirmedAt: now.toISOString(),
       confirmedByName: params.actor.userDisplay,
       fulfillmentMode: params.fulfillmentMode || preMeta.fulfillmentMode || "DIRECT_COUNTER_DISPATCH",
@@ -1500,6 +1643,7 @@ export async function collectAndPayWalkInTicket(params: {
       phone: preMeta.customerPhone,
       email: preMeta.customerEmail,
       customerCardCode: preMeta.customerCardCode,
+      isWalkInGuest: Boolean(preMeta.isWalkInGuest),
       createIfMissing: true,
     })
   );
@@ -1682,11 +1826,15 @@ export async function collectAndPayWalkInTicket(params: {
       select: { qrVerificationHash: true },
     });
     const now = new Date();
+    const isCashGuestPay = Boolean(
+      preMeta.isWalkInGuest || resolvedCustomer.customer!.code === WALKIN_CASH_GUEST_CODE
+    );
     const nextMeta: WalkInGateMetadata = {
       ...preMeta,
       gateState: "PAID_COLLECTED",
-      customerName: resolvedCustomer.customer!.nameAr,
-      customerPhone: resolvedCustomer.customer!.phone,
+      customerName: isCashGuestPay ? preMeta.customerName : resolvedCustomer.customer!.nameAr,
+      customerPhone: isCashGuestPay ? preMeta.customerPhone : resolvedCustomer.customer!.phone,
+      isWalkInGuest: isCashGuestPay,
       paidAt: now.toISOString(),
       invoiceNumber,
       receiptVoucherNumber,

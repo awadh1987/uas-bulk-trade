@@ -7,9 +7,12 @@ import { resolveRequestTenantScope } from "@/lib/clientPortal/clientAuth";
 import { resolveEffectiveBrandInfo } from "@/lib/branding";
 import {
   PORTAL_CATEGORY_TEMPLATES,
+  buildTemplateFacetsFromCategories,
   normalizeTemplateKey,
   resolveTemplateKeyForCategory,
+  type CatalogCategoryFacet,
 } from "@/lib/clientPortal/catalogFacets";
+import { listPublishedClientCatalogBoardPage } from "@/lib/clientPortal/catalogBoard";
 import { searchTenantCatalogTypeahead } from "@/lib/catalog/catalogSearchEngine";
 import { lookupBarcodeInTenantTx } from "@/lib/barcode/barcodeAccountingBridge";
 import { buildCommercialTenantUnitOptions } from "@/components/sales/directSalesTypes";
@@ -68,6 +71,7 @@ function sanitizeKioskTicketForCustomer(t: WalkInGateTicketView) {
     customerName: t.customerName,
     customerPhone: t.customerPhone,
     isReturningCustomer: t.isReturningCustomer,
+    isWalkInGuest: t.isWalkInGuest,
     currency: t.currency,
     totalEstimated: t.totalEstimated,
     totalConfirmed: t.totalConfirmed,
@@ -96,25 +100,231 @@ function sanitizeKioskTicketForCustomer(t: WalkInGateTicketView) {
   };
 }
 
+export interface KioskUnitTier {
+  unitCode: string;
+  unitLabel: string;
+  multiplierToBase: number;
+  unitPrice: number;
+}
+
 /**
- * Strictly customer-safe catalog projection for kiosk responses.
+ * Strictly deduplicates unit-tier chips by normalized `unitCode` AND normalized `unitLabel`,
+ * preferring tiers with a non-zero price so a catalog card never renders duplicate unit buttons.
+ */
+function deduplicateKioskUnitTiers(rawTiers: KioskUnitTier[]): KioskUnitTier[] {
+  const byCode = new Map<string, KioskUnitTier>();
+  for (const tier of rawTiers) {
+    const code = String(tier.unitCode || "PIECE").trim().toUpperCase() || "PIECE";
+    const label = String(tier.unitLabel || "").trim() || (code === "CARTON" ? "كرتون" : "حبة");
+    const mult = Math.max(0.0001, Number(tier.multiplierToBase) || 1);
+    const price = Math.max(0, Number(tier.unitPrice) || 0);
+    const clean: KioskUnitTier = {
+      unitCode: code,
+      unitLabel: label,
+      multiplierToBase: mult,
+      unitPrice: price,
+    };
+    const existing = byCode.get(code);
+    if (!existing || (existing.unitPrice <= 0 && clean.unitPrice > 0)) {
+      byCode.set(code, clean);
+    }
+  }
+
+  // Secondary deduplication by normalized label + multiplier (prevents e.g. PIECE "حبة" and BASE "حبة" both showing)
+  const byLabel = new Map<string, KioskUnitTier>();
+  for (const tier of byCode.values()) {
+    const normLabel = tier.unitLabel.replace(/\s+/g, " ").trim().toLowerCase();
+    const labelKey = `${normLabel}:${Math.round(tier.multiplierToBase * 1000)}`;
+    const existing = byLabel.get(labelKey);
+    if (!existing || (existing.unitPrice <= 0 && tier.unitPrice > 0)) {
+      byLabel.set(labelKey, tier);
+    }
+  }
+
+  return Array.from(byLabel.values());
+}
+
+/**
+ * Strictly customer-safe, mobile-windowed (60/page), category-faceted catalog projection for `/portal/kiosk`.
+ * Wired directly to the same `listPublishedClientCatalogBoardPage` engine as `/client/portal/commercial`
+ * (covering all 2,992+ published commercial items, 7 template tabs, sub-category chips, availability/unit filters,
+ * and 1-letter normalized Arabic/English search), with seamless fallback to `searchTenantCatalogTypeahead`
+ * when a tenant DB has active `InventoryItem`s without published board rows.
  * ZERO purchasePrice, avgUnitCostBase, minSellPrice, margin, vendor, or GL ledger fields.
  */
 async function buildSanitizedKioskCatalog(params: {
   tenantSlug: string;
   query: string;
   templateKey?: string | null;
+  category?: string | null;
+  availability?: string | null;
+  unitCode?: string | null;
+  page: number;
   limit: number;
 }) {
+  const safeLimit = Math.min(100, Math.max(12, Math.floor(Number(params.limit) || 60)));
+  const safePage = Math.max(1, Math.floor(Number(params.page) || 1));
+
+  const paged = await listPublishedClientCatalogBoardPage({
+    sectorType: "COMMERCIAL",
+    category: params.category || null,
+    templateKey: params.templateKey || null,
+    unitCode: params.unitCode || null,
+    availability: params.availability || null,
+    search: params.query || null,
+    page: safePage,
+    limit: safeLimit,
+  });
+
+  if (paged.totalCount > 0) {
+    // Enrich ONLY the current page's backing inventory items (<=100 rows) with safe public unit tiers & barcode.
+    // Strictly NEVER selects purchasePrice, avgUnitCostBase, minSellPrice, or internal cost/margin columns.
+    const invIds = paged.items
+      .map((i) => i.inventoryItemId)
+      .filter((id): id is string => Boolean(id));
+    const invRows =
+      invIds.length > 0
+        ? await prisma.inventoryItem.findMany({
+            where: { id: { in: invIds } },
+            select: {
+              id: true,
+              sku: true,
+              barcode: true,
+              brand: true,
+              wholesalePrice: true,
+              retailPrice: true,
+              baseUnit: { select: { code: true, nameAr: true } },
+              conversions: {
+                where: { isActive: true },
+                select: {
+                  unitCode: true,
+                  unitName: true,
+                  customUnitLabel: true,
+                  factorToBase: true,
+                  multiplierToBase: true,
+                  sellPrice: true,
+                  bulkUnitPrice: true,
+                  partialUnitPrice: true,
+                  isDefaultSalesUnit: true,
+                  unit: { select: { code: true, nameAr: true } },
+                },
+                orderBy: [{ isDefaultSalesUnit: "desc" }, { factorToBase: "desc" }],
+              },
+            },
+          })
+        : [];
+    const invById = new Map(invRows.map((r) => [r.id, r]));
+
+    const sanitized = paged.items.map((boardItem) => {
+      const inv = boardItem.inventoryItemId ? invById.get(boardItem.inventoryItemId) : undefined;
+      const baseCode = String(inv?.baseUnit?.code || "PIECE").toUpperCase();
+      const baseLabel = inv?.baseUnit?.nameAr || boardItem.partialUnitLabel || "حبة";
+
+      const rawTiers: KioskUnitTier[] = [];
+      // 1) Primary published board tier (bulk or default unit)
+      const boardMult = Math.max(0.0001, Number(boardItem.multiplierToBase || 1));
+      const boardCode = String(boardItem.unitCode || "CARTON").toUpperCase();
+      const boardLabel =
+        boardItem.bulkUnitLabel?.trim() || boardItem.displayUnitLabel || boardItem.unitLabel || "كرتون";
+      rawTiers.push({
+        unitCode: boardCode,
+        unitLabel: boardLabel,
+        multiplierToBase: boardMult,
+        unitPrice: Math.max(0, Number(boardItem.unitPrice || 0)),
+      });
+
+      // 2) Published partial/retail tier if distinct from bulk
+      const partialPrice = Number(boardItem.partialUnitPrice || 0);
+      if (boardMult > 1 && (partialPrice > 0 || boardItem.partialUnitLabel)) {
+        rawTiers.push({
+          unitCode: baseCode === boardCode ? "PIECE" : baseCode,
+          unitLabel: boardItem.partialUnitLabel?.trim() || baseLabel,
+          multiplierToBase: 1,
+          unitPrice: Math.max(
+            0,
+            Number(partialPrice > 0 ? partialPrice : inv?.retailPrice ?? 0)
+          ),
+        });
+      }
+
+      // 3) Backing inventory conversions (extra tiers like ربطة / درزن / باكت)
+      if (inv) {
+        for (const c of inv.conversions) {
+          const m = Number(c.multiplierToBase || 0);
+          const f = m > 0 && m !== 1 ? m : Number(c.factorToBase || 1);
+          const mult = Math.max(0.0001, f);
+          const bulkP = Number(c.bulkUnitPrice ?? c.sellPrice ?? inv.wholesalePrice ?? 0);
+          const partP = Number(c.partialUnitPrice ?? inv.retailPrice ?? 0);
+          rawTiers.push({
+            unitCode: String(c.unitCode || c.unit?.code || "CARTON").toUpperCase(),
+            unitLabel: c.unitName || c.customUnitLabel || c.unit?.nameAr || "كرتون",
+            multiplierToBase: mult,
+            unitPrice: Math.max(0, mult > 1 ? bulkP || partP * mult : partP || bulkP),
+          });
+        }
+        if (Number(inv.retailPrice || 0) > 0) {
+          rawTiers.push({
+            unitCode: baseCode,
+            unitLabel: baseLabel,
+            multiplierToBase: 1,
+            unitPrice: Math.max(0, Number(inv.retailPrice || 0)),
+          });
+        }
+      }
+
+      const unitTiers = deduplicateKioskUnitTiers(rawTiers);
+      const templateKey = resolveTemplateKeyForCategory(
+        boardItem.categoryLabel,
+        boardItem.categoryGroup
+      );
+
+      return {
+        id: boardItem.inventoryItemId || boardItem.id,
+        boardItemId: boardItem.id,
+        sku: boardItem.sku || inv?.sku || "",
+        barcode: inv?.barcode ?? null,
+        nameAr: boardItem.titleAr,
+        nameEn: boardItem.titleEn || "",
+        brand: inv?.brand ?? boardItem.producerCompany ?? null,
+        gradeLabel: boardItem.gradeLabel,
+        categoryLabel: boardItem.categoryLabel || "أصناف عامة",
+        templateKey,
+        inStock: boardItem.availabilityStatus !== "UNAVAILABLE",
+        availabilityStatus: boardItem.availabilityStatus,
+        currency: boardItem.currency || "YER",
+        baseUnitCode: baseCode,
+        baseUnitLabel: baseLabel,
+        unitTiers,
+      };
+    });
+
+    return {
+      items: sanitized,
+      totalCatalogCount: paged.totalCount,
+      totalMatches: paged.filteredTotalCount,
+      returnedCount: sanitized.length,
+      pagination: paged.pagination,
+      categoryFacets: paged.categoryFacets,
+      templateFacets: paged.templateFacets,
+      availableUnits: paged.stats.units,
+      templates: PORTAL_CATEGORY_TEMPLATES,
+      source: "PORTAL_CATALOG_BOARD" as const,
+    };
+  }
+
+  // Fallback for tenant/test DBs with InventoryItems that have not yet published PortalCatalogBoardItem rows
   const normTpl = normalizeTemplateKey(params.templateKey);
+  const exactCategory = String(params.category || "").trim();
+  const availFilter = String(params.availability || "").trim().toUpperCase();
+  const unitFilter = String(params.unitCode || "").trim().toUpperCase();
+
   const raw = await searchTenantCatalogTypeahead({
     tenantSlugWhere: params.tenantSlug === "default" ? "default" : { in: [params.tenantSlug, "default"] },
     query: params.query,
     sectorType: "COMMERCIAL",
-    limit: normTpl ? 50 : Math.min(40, Math.max(10, params.limit)),
+    limit: 250,
   });
 
-  // Attach category labels for template filtering cleanly (lightweight lookup ONLY for returned IDs)
   const ids = raw.items.map((i) => i.id);
   const catRows =
     ids.length > 0
@@ -129,41 +339,101 @@ async function buildSanitizedKioskCatalog(params: {
       : [];
   const catById = new Map(catRows.map((c) => [c.id, c]));
 
-  const sanitized = raw.items
-    .map((it) => {
-      const cat = catById.get(it.id);
-      const categoryLabel = cat?.category?.nameAr || cat?.subCategory || "أصناف عامة";
-      const templateKey = resolveTemplateKeyForCategory(categoryLabel, cat?.category?.code);
-      return {
-        id: it.id,
-        sku: it.sku,
-        barcode: it.barcode,
-        nameAr: it.nameAr,
-        nameEn: it.nameEn,
-        brand: it.brand,
-        categoryLabel,
-        templateKey,
-        inStock: it.availableBaseQty > 0,
-        availabilityStatus: it.availableBaseQty > 0 ? "AVAILABLE" : "OUT_OF_STOCK",
-        baseUnitCode: it.baseUnit.code,
-        baseUnitLabel: it.baseUnit.nameAr,
-        unitTiers: it.unitTiers.map((t) => ({
-          unitCode: t.unitCode,
-          unitLabel: t.unitLabel,
-          multiplierToBase: t.multiplierToBase,
-          unitPrice: t.unitPrice,
-        })),
-      };
-    })
-    .filter((it) => (!normTpl ? true : it.templateKey === normTpl))
-    .slice(0, Math.min(40, Math.max(1, params.limit)));
+  const catCounts = new Map<string, CatalogCategoryFacet>();
+  const unitMap = new Map<string, string>();
+  const projected = raw.items.map((it) => {
+    const cat = catById.get(it.id);
+    const categoryLabel = cat?.category?.nameAr || cat?.subCategory || "أصناف عامة";
+    const templateKey = resolveTemplateKeyForCategory(categoryLabel, cat?.category?.code);
+    const existingFacet = catCounts.get(categoryLabel);
+    if (existingFacet) existingFacet.count += 1;
+    else catCounts.set(categoryLabel, { category: categoryLabel, templateKey, count: 1 });
+
+    const unitTiers = deduplicateKioskUnitTiers(
+      it.unitTiers.map((t) => ({
+        unitCode: t.unitCode,
+        unitLabel: t.unitLabel,
+        multiplierToBase: t.multiplierToBase,
+        unitPrice: t.unitPrice,
+      }))
+    );
+    for (const t of unitTiers) {
+      if (!unitMap.has(t.unitCode)) unitMap.set(t.unitCode, t.unitLabel);
+    }
+
+    const availabilityStatus = it.availableBaseQty > 0 ? "AVAILABLE" : "UNAVAILABLE";
+    return {
+      id: it.id,
+      boardItemId: null as string | null,
+      sku: it.sku,
+      barcode: it.barcode,
+      nameAr: it.nameAr,
+      nameEn: it.nameEn,
+      brand: it.brand,
+      gradeLabel: "درجة أولى",
+      categoryLabel,
+      templateKey,
+      inStock: it.availableBaseQty > 0,
+      availabilityStatus,
+      currency: "YER",
+      baseUnitCode: it.baseUnit.code,
+      baseUnitLabel: it.baseUnit.nameAr,
+      unitTiers,
+    };
+  });
+
+  const categoryFacets = Array.from(catCounts.values()).sort(
+    (a, b) => b.count - a.count || a.category.localeCompare(b.category, "ar")
+  );
+  const templateFacets = buildTemplateFacetsFromCategories(categoryFacets);
+
+  const filtered = projected.filter((it) => {
+    if (exactCategory && exactCategory !== "ALL" && it.categoryLabel !== exactCategory) {
+      return false;
+    }
+    if (!exactCategory && normTpl && it.templateKey !== normTpl) {
+      return false;
+    }
+    if (availFilter && availFilter !== "ALL" && it.availabilityStatus !== availFilter) {
+      return false;
+    }
+    if (
+      unitFilter &&
+      unitFilter !== "ALL" &&
+      !it.unitTiers.some((t) => t.unitCode.toUpperCase() === unitFilter)
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  const totalFiltered = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(totalFiltered / safeLimit));
+  const clampedPage = Math.min(safePage, totalPages);
+  const pageItems = filtered.slice((clampedPage - 1) * safeLimit, clampedPage * safeLimit);
 
   return {
-    items: sanitized,
+    items: pageItems,
     totalCatalogCount: raw.totalCatalogCount,
-    totalMatches: normTpl ? sanitized.length : raw.totalMatches,
-    returnedCount: sanitized.length,
+    totalMatches: totalFiltered,
+    returnedCount: pageItems.length,
+    pagination: {
+      page: clampedPage,
+      limit: safeLimit,
+      totalCount: raw.totalCatalogCount,
+      filteredTotalCount: totalFiltered,
+      totalPages,
+      hasMore: clampedPage < totalPages,
+      nextCursor: null,
+    },
+    categoryFacets,
+    templateFacets,
+    availableUnits: Array.from(unitMap.entries()).map(([unitCode, displayUnitLabel]) => ({
+      unitCode,
+      displayUnitLabel,
+    })),
     templates: PORTAL_CATEGORY_TEMPLATES,
+    source: "INVENTORY_FALLBACK" as const,
   };
 }
 
@@ -229,12 +499,20 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     if (action === "catalog") {
       const q = (sp.get("q") || sp.get("search") || "").trim();
       const templateKey = (sp.get("templateKey") || "").trim() || null;
-      const limit = Number.parseInt(sp.get("limit") || "30", 10);
+      const category = (sp.get("category") || "").trim() || null;
+      const availability = (sp.get("availability") || "").trim() || null;
+      const unitCode = (sp.get("unitCode") || "").trim() || null;
+      const page = Number.parseInt(sp.get("page") || "1", 10);
+      const limit = Number.parseInt(sp.get("limit") || sp.get("pageSize") || "60", 10);
       const catalog = await buildSanitizedKioskCatalog({
         tenantSlug: scope.tenantSlug,
         query: q,
         templateKey,
-        limit: Number.isFinite(limit) ? limit : 30,
+        category,
+        availability,
+        unitCode,
+        page: Number.isFinite(page) ? page : 1,
+        limit: Number.isFinite(limit) ? limit : 60,
       });
       return NextResponse.json({
         success: true,

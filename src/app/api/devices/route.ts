@@ -7,6 +7,7 @@ import {
   listKioskDevices,
   normalizeKioskScreenMode,
   pairKioskDevice,
+  pairMultipleKioskDevices,
 } from "@/lib/kiosk/kioskDeviceService";
 import { isTenantAdminRole } from "@/lib/licensing/seatContext";
 import { authorizeApiAction, forbiddenError, jsonError, resolveVerifiedActor } from "@/lib/apiHelpers";
@@ -58,25 +59,56 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     }
 
     const bodyAction = String(body.action || "").trim().toUpperCase();
-    if (bodyAction === "PAIR_KIOSK") {
+    if (bodyAction === "PAIR_KIOSK" || bodyAction === "PAIR_KIOSK_BATCH") {
       const auth = await authorizeApiAction(body, req, { moduleId: "system", action: "edit" });
       if (!auth.ok) return auth.response;
       if (!canManageUsers(auth.actor.user || auth.actor.userRole)) {
         return forbiddenError("⛔ إقران شاشات الكشك محصور بمدير النظام");
       }
+      const mode =
+        String(body.mode || "").trim().toUpperCase() === "LOCKED_COUNTER_TAB"
+          ? "LOCKED_COUNTER_TAB"
+          : "PAIRED_KIOSK";
+      const screenMode = normalizeKioskScreenMode(body.screenMode);
+      const idleTimeoutSec =
+        body.idleTimeoutSec !== undefined ? Number(body.idleTimeoutSec) : undefined;
+      const exitPin = body.exitPin ? String(body.exitPin) : null;
+      const count =
+        bodyAction === "PAIR_KIOSK_BATCH" || body.count !== undefined
+          ? Math.min(10, Math.max(1, Math.floor(Number(body.count) || 1)))
+          : 1;
+
+      if (count > 1 || bodyAction === "PAIR_KIOSK_BATCH") {
+        const pairedScreens = await pairMultipleKioskDevices({
+          count,
+          baseLabel: body.label || body.deviceLabel ? String(body.label || body.deviceLabel) : undefined,
+          mode,
+          screenMode,
+          idleTimeoutSec,
+          exitPin,
+          actor: auth.actor,
+        });
+        const allDevices = await listKioskDevices();
+        return NextResponse.json(
+          {
+            success: true,
+            ...pairedScreens[0],
+            pairedScreens,
+            screenSummary: buildKioskScreenSummary(allDevices),
+          },
+          { status: 201 }
+        );
+      }
+
       const paired = await pairKioskDevice({
         label: String(body.label || body.deviceLabel || "شاشة عملاء حضورية"),
-        mode:
-          String(body.mode || "").trim().toUpperCase() === "LOCKED_COUNTER_TAB"
-            ? "LOCKED_COUNTER_TAB"
-            : "PAIRED_KIOSK",
-        screenMode: normalizeKioskScreenMode(body.screenMode),
-        idleTimeoutSec:
-          body.idleTimeoutSec !== undefined ? Number(body.idleTimeoutSec) : undefined,
-        exitPin: body.exitPin ? String(body.exitPin) : null,
+        mode,
+        screenMode,
+        idleTimeoutSec,
+        exitPin,
         actor: auth.actor,
       });
-      return NextResponse.json({ success: true, ...paired }, { status: 201 });
+      return NextResponse.json({ success: true, ...paired, pairedScreens: [paired] }, { status: 201 });
     }
     const deviceId =
       (typeof body.deviceId === "string" ? body.deviceId : "") ||

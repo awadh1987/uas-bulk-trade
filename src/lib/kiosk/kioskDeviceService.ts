@@ -35,6 +35,7 @@ export interface PublicKioskDeviceView {
   slug: string;
   label: string;
   status: "ACTIVE" | "SUSPENDED" | "REVOKED" | string;
+  activityState: "ONLINE" | "IDLE" | "SUSPENDED" | "REVOKED";
   mode: KioskRunMode;
   screenMode: KioskScreenMode;
   idleTimeoutSec: number;
@@ -48,6 +49,8 @@ export interface PublicKioskDeviceView {
 export interface KioskScreenSummary {
   totalScreens: number;
   activeScreens: number;
+  onlineScreens: number;
+  idleScreens: number;
   kioskGateCount: number;
   goodsRegistrationCount: number;
   suspendedCount: number;
@@ -112,6 +115,22 @@ export function parseStoredKioskConfig(raw: string | null | undefined): StoredKi
   }
 }
 
+const KIOSK_ONLINE_WINDOW_MS = 5 * 60_000;
+
+export function computeKioskActivityState(
+  status: string,
+  lastSeenAt: Date | string
+): "ONLINE" | "IDLE" | "SUSPENDED" | "REVOKED" {
+  if (status === "REVOKED" || status === "REJECTED") return "REVOKED";
+  if (status === "SUSPENDED") return "SUSPENDED";
+  const lastMs =
+    lastSeenAt instanceof Date ? lastSeenAt.getTime() : new Date(lastSeenAt).getTime();
+  if (Number.isFinite(lastMs) && Date.now() - lastMs <= KIOSK_ONLINE_WINDOW_MS) {
+    return "ONLINE";
+  }
+  return "IDLE";
+}
+
 function toPublicKioskView(row: {
   id: string;
   deviceId: string;
@@ -130,6 +149,7 @@ function toPublicKioskView(row: {
     slug: row.tenantSlug,
     label: row.deviceLabel || row.deviceId,
     status: row.status,
+    activityState: computeKioskActivityState(row.status, row.lastSeenAt),
     mode: cfg?.mode || "PAIRED_KIOSK",
     screenMode: cfg?.screenMode || "KIOSK_GATE",
     idleTimeoutSec: cfg?.idleTimeoutSec ?? DEFAULT_KIOSK_IDLE_TIMEOUT_SEC,
@@ -143,13 +163,18 @@ function toPublicKioskView(row: {
 
 export function buildKioskScreenSummary(devices: PublicKioskDeviceView[]): KioskScreenSummary {
   let activeScreens = 0;
+  let onlineScreens = 0;
+  let idleScreens = 0;
   let kioskGateCount = 0;
   let goodsRegistrationCount = 0;
   let suspendedCount = 0;
   let revokedCount = 0;
   for (const d of devices) {
-    if (d.status === "ACTIVE") activeScreens++;
-    else if (d.status === "SUSPENDED") suspendedCount++;
+    if (d.status === "ACTIVE") {
+      activeScreens++;
+      if (d.activityState === "ONLINE") onlineScreens++;
+      else idleScreens++;
+    } else if (d.status === "SUSPENDED") suspendedCount++;
     else if (d.status === "REVOKED" || d.status === "REJECTED") revokedCount++;
 
     if (d.screenMode === "GOODS_REGISTRATION_SCREEN") goodsRegistrationCount++;
@@ -158,6 +183,8 @@ export function buildKioskScreenSummary(devices: PublicKioskDeviceView[]): Kiosk
   return {
     totalScreens: devices.length,
     activeScreens,
+    onlineScreens,
+    idleScreens,
     kioskGateCount,
     goodsRegistrationCount,
     suspendedCount,
@@ -260,6 +287,54 @@ export async function pairKioskDevice(input: {
     device: toPublicKioskView(created),
     pairingToken,
   };
+}
+
+/**
+ * Provisions multiple concurrent KIOSK / GOODS_REGISTRATION_SCREEN terminals in one action (1..10).
+ * Each screen receives a unique deviceId + SHA-256-hashed revocable token and independent revocation.
+ */
+export async function pairMultipleKioskDevices(input: {
+  tenantSlug?: string;
+  count: number;
+  baseLabel?: string;
+  mode?: KioskRunMode;
+  screenMode?: KioskScreenMode;
+  idleTimeoutSec?: number;
+  exitPin?: string | null;
+  actor: { userId?: string | null; userDisplay: string; userRole: string };
+}): Promise<Array<{ device: PublicKioskDeviceView; pairingToken: string }>> {
+  const safeCount = Math.min(10, Math.max(1, Math.floor(Number(input.count) || 1)));
+  const screenMode = normalizeKioskScreenMode(input.screenMode);
+  const existing = await listKioskDevices(input.tenantSlug);
+  const existingSameMode = existing.filter(
+    (d) => d.screenMode === screenMode && d.status !== "REVOKED"
+  ).length;
+
+  const cleanBase = String(input.baseLabel || "")
+    .replace(/\s*#\d+\s*$/, "")
+    .trim();
+  const defaultBase =
+    cleanBase ||
+    (screenMode === "GOODS_REGISTRATION_SCREEN"
+      ? "شاشة تسجيل طلبات بضاعة"
+      : "شاشة بوابة العملاء");
+
+  const results: Array<{ device: PublicKioskDeviceView; pairingToken: string }> = [];
+  for (let i = 0; i < safeCount; i++) {
+    const num = existingSameMode + i + 1;
+    const label = safeCount === 1 && cleanBase ? cleanBase : `${defaultBase} #${num}`;
+    const paired = await pairKioskDevice({
+      tenantSlug: input.tenantSlug,
+      label,
+      mode: input.mode,
+      screenMode,
+      idleTimeoutSec: input.idleTimeoutSec,
+      exitPin: input.exitPin,
+      actor: input.actor,
+    });
+    results.push(paired);
+  }
+  return results;
 }
 
 /**

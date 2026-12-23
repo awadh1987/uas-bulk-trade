@@ -9,6 +9,7 @@ import {
   buildKioskScreenSummary,
   listKioskDevices,
   pairKioskDevice,
+  pairMultipleKioskDevices,
   setKioskDeviceStatus,
   verifyKioskDeviceToken,
   verifyKioskExitPin,
@@ -711,4 +712,307 @@ test("Multi-screen GOODS_REGISTRATION_SCREEN concurrent pairing, QR SVG payload,
     device: { screenMode: string };
   };
   assert.equal(siblingGateJson.device.screenMode, "KIOSK_GATE");
+});
+
+test("Full commercial catalog parity (facets, 60/page, deduplicated unit tiers, 0 cost leak), optional anonymous cash guest (no permanent customer spam), batch 3-screen provisioning & concurrent queue token safety", async () => {
+  const { wh, item, existingCustomer, treasury } = await seedKioskTestMasters();
+
+  // 1) Publish PortalCatalogBoardItem rows (including one linked to `item` with duplicate-prone CARTON/PIECE tiers)
+  await prisma.portalCatalogBoardItem.createMany({
+    data: [
+      {
+        inventoryItemId: item.id,
+        sku: item.sku,
+        titleAr: "شَايْ أَخْضَر فاخر",
+        titleEn: "Premium Green Tea",
+        categoryLabel: "مشروبات وشاي",
+        categoryGroup: "FOOD_BEVERAGE",
+        sectorType: "COMMERCIAL",
+        gradeLabel: "درجة أولى",
+        unitCode: "CARTON",
+        unitLabel: "كرتون",
+        bulkUnitLabel: "كرتون",
+        partialUnitLabel: "حبة",
+        unitPrice: 2000,
+        partialUnitPrice: 180,
+        multiplierToBase: 12,
+        availabilityStatus: "AVAILABLE",
+        currency: "YER",
+        isPublished: true,
+        displayOrder: 1,
+      },
+      {
+        sku: "CLEAN-001",
+        titleAr: "منظف أرضيات مركّز",
+        titleEn: "Floor Cleaner",
+        categoryLabel: "منظفات منزلية",
+        categoryGroup: "DETERGENTS",
+        sectorType: "COMMERCIAL",
+        gradeLabel: "درجة أولى",
+        unitCode: "CARTON",
+        unitLabel: "كرتون",
+        bulkUnitLabel: "كرتون",
+        partialUnitLabel: "حبة",
+        unitPrice: 3200,
+        partialUnitPrice: 280,
+        multiplierToBase: 12,
+        availabilityStatus: "LIMITED",
+        currency: "YER",
+        isPublished: true,
+        displayOrder: 2,
+      },
+    ],
+  });
+
+  // 2) Batch provision 3 concurrent GOODS_REGISTRATION_SCREEN screens in one call
+  const batchScreens = await pairMultipleKioskDevices({
+    tenantSlug: "default",
+    count: 3,
+    baseLabel: "شاشة تسجيل بضاعة",
+    mode: "PAIRED_KIOSK",
+    screenMode: "GOODS_REGISTRATION_SCREEN",
+    idleTimeoutSec: 90,
+    actor: ADMIN_ACTOR,
+  });
+  assert.equal(batchScreens.length, 3);
+  const deviceIds = new Set(batchScreens.map((s) => s.device.deviceId));
+  const tokens = new Set(batchScreens.map((s) => s.pairingToken));
+  assert.equal(deviceIds.size, 3, "Batch provisioning must create 3 unique deviceIds");
+  assert.equal(tokens.size, 3, "Batch provisioning must create 3 unique pairing tokens");
+  for (const s of batchScreens) {
+    assert.equal(s.device.screenMode, "GOODS_REGISTRATION_SCREEN");
+    assert.equal(s.device.activityState, "ONLINE");
+  }
+
+  const s1 = batchScreens[0];
+  const s2 = batchScreens[1];
+  const s3 = batchScreens[2];
+
+  // 3) Full Catalog Parity: facets, pagination (60/page), availability/category filter, 1-letter Arabic search, deduplicated unit tiers, zero cost leak
+  const boardRes = await kioskApiGet(
+    new NextRequest("http://localhost:3010/api/portal/kiosk?action=catalog&page=1&limit=60", {
+      headers: {
+        "X-Kiosk-Device-Id": s1.device.deviceId,
+        "X-Kiosk-Token": s1.pairingToken,
+      },
+    })
+  );
+  assert.equal(boardRes.status, 200);
+  const boardJson = (await boardRes.json()) as {
+    success: boolean;
+    source: string;
+    totalCatalogCount: number;
+    pagination: { page: number; limit: number; totalPages: number };
+    categoryFacets: Array<{ category: string; count: number }>;
+    templateFacets: Array<{ templateKey: string; count: number }>;
+    availableUnits: Array<{ unitCode: string; displayUnitLabel: string }>;
+    items: Array<{
+      id: string;
+      nameAr: string;
+      categoryLabel: string;
+      availabilityStatus: string;
+      unitTiers: Array<{ unitCode: string; unitLabel: string; multiplierToBase: number; unitPrice: number }>;
+    }>;
+  };
+  assert.equal(boardJson.success, true);
+  assert.equal(boardJson.source, "PORTAL_CATALOG_BOARD");
+  assert.equal(boardJson.pagination.limit, 60);
+  assert.ok(boardJson.categoryFacets.some((c) => c.category === "مشروبات وشاي"));
+  assert.ok(boardJson.categoryFacets.some((c) => c.category === "منظفات منزلية"));
+  assert.ok(boardJson.templateFacets.length > 0);
+  assert.ok(boardJson.availableUnits.length > 0);
+
+  // Deduplicated unit tiers check: linked item MUST NOT have duplicate CARTON or PIECE chips
+  const linkedBoardItem = boardJson.items.find((i) => i.id === item.id);
+  assert.ok(linkedBoardItem, "Expected published board item linked to inventory item");
+  const tierCodes = linkedBoardItem.unitTiers.map((t) => t.unitCode.toUpperCase());
+  const tierLabels = linkedBoardItem.unitTiers.map((t) => t.unitLabel.trim());
+  assert.equal(new Set(tierCodes).size, tierCodes.length, "Unit tier codes must be strictly deduplicated");
+  assert.equal(new Set(tierLabels).size, tierLabels.length, "Unit tier labels must be strictly deduplicated");
+  for (const row of boardJson.items as Array<Record<string, unknown>>) {
+    assert.equal("purchasePrice" in row, false);
+    assert.equal("avgUnitCostBase" in row, false);
+    assert.equal("minSellPrice" in row, false);
+    assert.equal("margin" in row, false);
+  }
+
+  // Availability + category filtering works on /api/portal/kiosk?action=catalog
+  const limitedRes = await kioskApiGet(
+    new NextRequest(
+      "http://localhost:3010/api/portal/kiosk?action=catalog&availability=LIMITED&category=" +
+        encodeURIComponent("منظفات منزلية"),
+      {
+        headers: {
+          "X-Kiosk-Device-Id": s1.device.deviceId,
+          "X-Kiosk-Token": s1.pairingToken,
+        },
+      }
+    )
+  );
+  assert.equal(limitedRes.status, 200);
+  const limitedJson = (await limitedRes.json()) as {
+    items: Array<{ sku: string; availabilityStatus: string }>;
+  };
+  assert.equal(limitedJson.items.length, 1);
+  assert.equal(limitedJson.items[0].sku, "CLEAN-001");
+
+  // 4) Optional Walk-In Customer Details (empty name & phone) + Concurrent 3-Screen Submissions (zero token/draft collisions!)
+  const customersBeforeGuests = await prisma.customer.count({ where: { tenantSlug: "default" } });
+
+  const [res1, res2, res3] = await Promise.all([
+    kioskApiPost(
+      new NextRequest("http://localhost:3010/api/portal/kiosk", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Kiosk-Device-Id": s1.device.deviceId,
+          "X-Kiosk-Token": s1.pairingToken,
+        },
+        body: JSON.stringify({
+          action: "DIRECT_REGISTER_GOODS",
+          customerName: "",
+          customerPhone: "",
+          items: [{ itemId: item.id, description: item.nameAr, unitCode: "PIECE", quantity: 2 }],
+        }),
+      })
+    ),
+    kioskApiPost(
+      new NextRequest("http://localhost:3010/api/portal/kiosk", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Kiosk-Device-Id": s2.device.deviceId,
+          "X-Kiosk-Token": s2.pairingToken,
+        },
+        body: JSON.stringify({
+          action: "DIRECT_REGISTER_GOODS",
+          customerName: "",
+          customerPhone: "",
+          items: [{ itemId: item.id, description: item.nameAr, unitCode: "PIECE", quantity: 3 }],
+        }),
+      })
+    ),
+    kioskApiPost(
+      new NextRequest("http://localhost:3010/api/portal/kiosk", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Kiosk-Device-Id": s3.device.deviceId,
+          "X-Kiosk-Token": s3.pairingToken,
+        },
+        body: JSON.stringify({
+          action: "DIRECT_REGISTER_GOODS",
+          // Empty name, but returning customer phone -> MUST still match existingCustomer!
+          customerName: "",
+          customerPhone: "0771555888",
+          items: [{ itemId: item.id, description: item.nameAr, unitCode: "PIECE", quantity: 1 }],
+        }),
+      })
+    ),
+  ]);
+
+  assert.equal(res1.status, 201);
+  assert.equal(res2.status, 201);
+  assert.equal(res3.status, 201);
+
+  const [j1, j2, j3] = (await Promise.all([res1.json(), res2.json(), res3.json()])) as Array<{
+    ticket: {
+      id: string;
+      queueToken: string;
+      customerName: string;
+      isWalkInGuest: boolean;
+      isReturningCustomer: boolean;
+    };
+  }>;
+
+  // Strictly unique queue tokens despite parallel submission across 3 screens!
+  const queueTokens = new Set([j1.ticket.queueToken, j2.ticket.queueToken, j3.ticket.queueToken]);
+  assert.equal(queueTokens.size, 3, "Concurrent submissions from 3 screens must never collide on queueToken");
+
+  // Anonymous guests auto-labeled cleanly; returning customer matched by phone even with empty name!
+  assert.equal(j1.ticket.isWalkInGuest, true);
+  assert.ok(j1.ticket.customerName.includes("عميل حضوري نقدي"));
+  assert.equal(j2.ticket.isWalkInGuest, true);
+  assert.equal(j3.ticket.isReturningCustomer, true);
+  assert.equal(j3.ticket.customerName, existingCustomer.nameAr);
+
+  // Confirm all 3 into DirectSalesInvoiceComposer drafts concurrently -> zero draft collisions & single shared cash-guest Customer
+  const [d1, d2, d3] = await Promise.all([
+    confirmWalkInTicketToDraft({
+      tenantSlug: "default",
+      ticketId: j1.ticket.id,
+      warehouseId: wh.id,
+      softHoldEnabled: true,
+      actor: ADMIN_ACTOR,
+    }),
+    confirmWalkInTicketToDraft({
+      tenantSlug: "default",
+      ticketId: j2.ticket.id,
+      warehouseId: wh.id,
+      softHoldEnabled: true,
+      actor: ADMIN_ACTOR,
+    }),
+    confirmWalkInTicketToDraft({
+      tenantSlug: "default",
+      ticketId: j3.ticket.id,
+      warehouseId: wh.id,
+      softHoldEnabled: true,
+      actor: ADMIN_ACTOR,
+    }),
+  ]);
+  assert.equal(new Set([d1.draftId, d2.draftId, d3.draftId]).size, 3);
+  assert.equal(d1.ticket.customerId, d2.ticket.customerId, "Anonymous guests must share one canonical cash-guest Customer");
+  assert.equal(d3.ticket.customerId, existingCustomer.id, "Returning phone must reuse existing Customer");
+
+  const customersAfterGuests = await prisma.customer.count({ where: { tenantSlug: "default" } });
+  assert.ok(
+    customersAfterGuests <= customersBeforeGuests + 1,
+    "Anonymous walk-in guests must NOT create permanent Customer records per transaction"
+  );
+
+  // Settle anonymous guest ticket #1 cleanly through cash payment
+  const guestPaid = await collectAndPayWalkInTicket({
+    tenantSlug: "default",
+    ticketId: j1.ticket.id,
+    warehouseId: wh.id,
+    treasuryAccountId: treasury.id,
+    fulfillmentMode: "DIRECT_COUNTER_DISPATCH",
+    creditPaid: 360,
+    tenderedCash: 500,
+    currency: "YER",
+    date: "2026-07-22",
+    skipApprovalCheck: true,
+    actor: ADMIN_ACTOR,
+  });
+  assert.equal(guestPaid.ticket.gateState, "PAID_COLLECTED");
+  assert.equal(guestPaid.changeDue, 140);
+
+  // 5) Revoking screen #2 returns 403 DEVICE_REVOKED immediately while screens #1 and #3 stay 200 ACTIVE
+  await setKioskDeviceStatus({
+    deviceId: s2.device.deviceId,
+    action: "REVOKE",
+    reason: "إغلاق شاشة التسجيل #2",
+    actor: ADMIN_ACTOR,
+  });
+
+  const [chk1, chk2, chk3] = await Promise.all([
+    kioskApiGet(
+      new NextRequest("http://localhost:3010/api/portal/kiosk?action=status", {
+        headers: { "X-Kiosk-Device-Id": s1.device.deviceId, "X-Kiosk-Token": s1.pairingToken },
+      })
+    ),
+    kioskApiGet(
+      new NextRequest("http://localhost:3010/api/portal/kiosk?action=status", {
+        headers: { "X-Kiosk-Device-Id": s2.device.deviceId, "X-Kiosk-Token": s2.pairingToken },
+      })
+    ),
+    kioskApiGet(
+      new NextRequest("http://localhost:3010/api/portal/kiosk?action=status", {
+        headers: { "X-Kiosk-Device-Id": s3.device.deviceId, "X-Kiosk-Token": s3.pairingToken },
+      })
+    ),
+  ]);
+  assert.equal(chk1.status, 200);
+  assert.equal(chk2.status, 403);
+  assert.equal(chk3.status, 200);
 });
