@@ -13,8 +13,10 @@ import {
   Eye,
   EyeOff,
   FolderOpen,
+  Globe,
   KeyRound,
   Layers,
+  Link2,
   MessageSquare,
   PackageCheck,
   Plus,
@@ -79,6 +81,32 @@ interface StaffClientAccount {
   linkedCustomerCode?: string | null;
   linkedAccountCode?: string | null;
   createdAt: string;
+}
+
+interface UnifiedClientOption {
+  clientKey: string;
+  customerId: string | null;
+  customerCode: string | null;
+  accountCode: string | null;
+  portalAccountId: string | null;
+  portalStatus: string | null;
+  fullName: string;
+  tradeName: string | null;
+  phone: string;
+  email: string | null;
+  creditLimit: number;
+  orderCount: number;
+  openOrderCount: number;
+  origin: "UNIFIED" | "ERP_ONLY" | "PORTAL_ONLY";
+  needsSync: boolean;
+}
+
+function portalStatusBadgeLabel(status: string | null): string {
+  if (status === "ACTIVE") return "مفعل في البوابة";
+  if (status === "PENDING_APPROVAL") return "بانتظار الاعتماد";
+  if (status === "SUSPENDED") return "موقوف في البوابة";
+  if (status === "REJECTED") return "مرفوض";
+  return "غير مربوط بالبوابة";
 }
 
 interface StaffRequestLineItem {
@@ -309,6 +337,8 @@ export function TenantClientPortalAdminPanel({
   >([]);
   const [provisionEmailByCust, setProvisionEmailByCust] = useState<Record<string, string>>({});
   const [provisionBusyCustId, setProvisionBusyCustId] = useState<string | null>(null);
+  const [syncBusyKey, setSyncBusyKey] = useState<string | null>(null);
+  const [unifiedClients, setUnifiedClients] = useState<UnifiedClientOption[]>([]);
   const [creditEdits, setCreditEdits] = useState<Record<string, string>>({});
   const [linkCustEdits, setLinkCustEdits] = useState<Record<string, string>>({});
   const [resetBusyClientId, setResetBusyClientId] = useState<string | null>(null);
@@ -416,11 +446,13 @@ export function TenantClientPortalAdminPanel({
             creditLimit: number;
             accountCode: string | null;
           }>;
+          unifiedClients?: UnifiedClientOption[];
         };
         setClients(cData.clients || []);
         if (cData.pagination) setClientsPagination(cData.pagination);
         setAvailableCustomers(cData.availableCustomers || []);
         setUnlinkedCustomers(cData.unlinkedCustomers || []);
+        if (Array.isArray(cData.unifiedClients)) setUnifiedClients(cData.unifiedClients);
       }
       if (rRes.ok) {
         const rData = (await rRes.json()) as {
@@ -428,11 +460,13 @@ export function TenantClientPortalAdminPanel({
           pagination?: PaymentPaginationMeta;
           projects?: Array<{ id: string; code: string; nameAr: string }>;
           treasuries?: Array<{ id: string; code: string; nameAr: string }>;
+          unifiedClients?: UnifiedClientOption[];
         };
         setRequests(rData.requests || []);
         if (rData.pagination) setRequestsPagination(rData.pagination);
         if (rData.projects) setProjects(rData.projects);
         if (rData.treasuries) setTreasuries(rData.treasuries);
+        if (Array.isArray(rData.unifiedClients)) setUnifiedClients(rData.unifiedClients);
       }
       if (wRes.ok) {
         const wData = (await wRes.json()) as {
@@ -503,7 +537,7 @@ export function TenantClientPortalAdminPanel({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "PROVISION_FROM_CUSTOMER",
+          action: "SYNC_CUSTOMER_LINK",
           customerId: cust.id,
           email: emailOverride || undefined,
         }),
@@ -531,6 +565,50 @@ export function TenantClientPortalAdminPanel({
       await Promise.all([loadAll(false), onRefreshState?.()]);
     } finally {
       setProvisionBusyCustId(null);
+    }
+  }
+
+  async function handleSyncUnifiedClient(target: {
+    key: string;
+    customerId?: string | null;
+    clientAccountId?: string | null;
+    name: string;
+    phone?: string;
+  }) {
+    setSyncBusyKey(target.key);
+    try {
+      const res = await fetch("/api/portal-admin/clients", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "SYNC_CUSTOMER_LINK",
+          ...(target.customerId ? { customerId: target.customerId } : {}),
+          ...(target.clientAccountId ? { clientAccountId: target.clientAccountId } : {}),
+        }),
+      });
+      const data = (await res.json()) as {
+        temporaryPassword?: string | null;
+        message?: string;
+        error?: string;
+        client?: { fullName?: string; phone?: string };
+      };
+      if (!res.ok) {
+        onToast(data.error || "تعذر ربط ومزامنة حساب العميل");
+        return;
+      }
+      if (data.temporaryPassword) {
+        setResetResultBanner({
+          clientName: data.client?.fullName || target.name,
+          phone: data.client?.phone || target.phone || "",
+          temporaryPassword: data.temporaryPassword,
+          resetCode: "",
+        });
+        setCopiedResetFlag(false);
+      }
+      onToast(data.message || "✅ تم ربط ومزامنة حساب العميل بنجاح");
+      await Promise.all([loadAll(false), onRefreshState?.()]);
+    } finally {
+      setSyncBusyKey(null);
     }
   }
 
@@ -847,6 +925,81 @@ export function TenantClientPortalAdminPanel({
   const groupedRequestsData = useMemo(
     () => groupRequestsByClientAndMonth(sectorScopedRequests),
     [sectorScopedRequests]
+  );
+
+  const unifiedClientOptions = useMemo(() => {
+    const visibleUnified = filterOutSyntheticTestRecords(
+      unifiedClients.map((u) => ({
+        ...u,
+        name: u.fullName,
+        code: u.customerCode || "",
+      })),
+      hideTestRecords
+    ).visible;
+
+    const reqCountByKey = new Map<string, number>();
+    for (const opt of groupedRequestsData.clientOptions) {
+      reqCountByKey.set(opt.clientKey, opt.count);
+    }
+
+    const seenKeys = new Set<string>();
+    const merged: Array<{
+      clientKey: string;
+      clientName: string;
+      clientPhone: string;
+      accountCode: string | null;
+      customerCode: string | null;
+      customerId: string | null;
+      portalAccountId: string | null;
+      portalStatus: string | null;
+      creditLimit: number;
+      count: number;
+      needsSync: boolean;
+    }> = [];
+
+    for (const u of visibleUnified) {
+      seenKeys.add(u.clientKey);
+      merged.push({
+        clientKey: u.clientKey,
+        clientName: u.fullName,
+        clientPhone: u.phone,
+        accountCode: u.accountCode,
+        customerCode: u.customerCode,
+        customerId: u.customerId,
+        portalAccountId: u.portalAccountId,
+        portalStatus: u.portalStatus,
+        creditLimit: u.creditLimit,
+        count: reqCountByKey.get(u.clientKey) ?? u.orderCount,
+        needsSync: u.needsSync,
+      });
+    }
+
+    for (const opt of groupedRequestsData.clientOptions) {
+      if (seenKeys.has(opt.clientKey)) continue;
+      merged.push({
+        clientKey: opt.clientKey,
+        clientName: opt.clientName,
+        clientPhone: opt.clientPhone,
+        accountCode: null,
+        customerCode: null,
+        customerId: null,
+        portalAccountId: opt.clientKey.startsWith("name:") ? null : opt.clientKey,
+        portalStatus: "ACTIVE",
+        creditLimit: 0,
+        count: opt.count,
+        needsSync: true,
+      });
+    }
+
+    return merged;
+  }, [unifiedClients, groupedRequestsData.clientOptions, hideTestRecords]);
+
+  const selectedUnifiedClient = useMemo(
+    () =>
+      selectedClientDir === "ALL"
+        ? null
+        : unifiedClientOptions.find((c) => c.clientKey === selectedClientDir) || null,
+    [selectedClientDir, unifiedClientOptions]
   );
 
   const filteredDirectories = useMemo(
@@ -1691,10 +1844,12 @@ export function TenantClientPortalAdminPanel({
                   onChange={(e) => setSelectedClientDir(e.target.value)}
                   className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
                 >
-                  <option value="ALL">جميع العملاء ({grouped.clientOptions.length})</option>
-                  {grouped.clientOptions.map((c) => (
+                  <option value="ALL">جميع العملاء ({unifiedClientOptions.length})</option>
+                  {unifiedClientOptions.map((c) => (
                     <option key={c.clientKey} value={c.clientKey}>
-                      {c.clientName} ({c.count})
+                      {c.clientName}
+                      {c.accountCode ? ` · COA ${c.accountCode}` : ""}
+                      {` · ${portalStatusBadgeLabel(c.portalStatus)} (${c.count})`}
                     </option>
                   ))}
                 </select>
@@ -1748,6 +1903,65 @@ export function TenantClientPortalAdminPanel({
               </div>
             </div>
 
+            {/* Unified Client Strip (shows all ERP + Portal clients including 0-order clients) */}
+            {unifiedClientOptions.length > 0 && (
+              <div
+                data-testid="unified-portal-clients-strip"
+                className="flex flex-wrap items-center gap-1.5 px-1"
+              >
+                <span className="text-[11px] font-extrabold text-slate-500 ml-1">
+                  دليل العملاء الموحد ({unifiedClientOptions.length}):
+                </span>
+                {unifiedClientOptions.map((uc) => {
+                  const isActiveChip = selectedClientDir === uc.clientKey;
+                  const statusTone =
+                    uc.portalStatus === "ACTIVE"
+                      ? "bg-emerald-500"
+                      : uc.portalStatus === "PENDING_APPROVAL"
+                        ? "bg-amber-500"
+                        : "bg-slate-400";
+                  return (
+                    <button
+                      key={uc.clientKey}
+                      type="button"
+                      data-testid={`unified-client-chip-${uc.accountCode || uc.clientKey}`}
+                      onClick={() =>
+                        setSelectedClientDir((prev) =>
+                          prev === uc.clientKey ? "ALL" : uc.clientKey
+                        )
+                      }
+                      className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 transition ${
+                        isActiveChip
+                          ? "accent-bg border-transparent shadow-sm"
+                          : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800"
+                      }`}
+                    >
+                      <span className={`w-2 h-2 rounded-full ${statusTone}`} />
+                      <span>{uc.clientName}</span>
+                      {uc.accountCode && (
+                        <span
+                          className={`font-mono text-[10px] px-1.5 py-0.5 rounded ${
+                            isActiveChip
+                              ? "bg-white/20"
+                              : "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300"
+                          }`}
+                        >
+                          COA {uc.accountCode}
+                        </span>
+                      )}
+                      <span
+                        className={`text-[10px] ${
+                          isActiveChip ? "opacity-90" : "text-slate-500"
+                        }`}
+                      >
+                        ({uc.count} طلب)
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             <BulkSelectMasterBar
               visibleCount={filteredFlatRequests.length}
               selectedCount={selectedReqCount}
@@ -1760,8 +1974,85 @@ export function TenantClientPortalAdminPanel({
             />
 
             {filteredFlatRequests.length === 0 ? (
-              <div className="p-6 rounded-2xl bg-slate-50 dark:bg-slate-800/40 text-center text-slate-500 space-y-2">
-                <div>لا توجد طلبات واردة من بوابة العملاء حالياً ضمن الفلتر النشط.</div>
+              <div className="p-6 rounded-2xl bg-slate-50 dark:bg-slate-800/40 text-center text-slate-500 space-y-2.5">
+                {selectedUnifiedClient ? (
+                  <div className="max-w-lg mx-auto p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-right space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-black text-sm text-slate-900 dark:text-slate-100">
+                          {selectedUnifiedClient.clientName}
+                        </span>
+                        {selectedUnifiedClient.accountCode && (
+                          <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-bold">
+                            COA {selectedUnifiedClient.accountCode}
+                          </span>
+                        )}
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                            selectedUnifiedClient.portalStatus === "ACTIVE"
+                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
+                              : selectedUnifiedClient.portalStatus === "PENDING_APPROVAL"
+                                ? "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200"
+                                : "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200"
+                          }`}
+                        >
+                          {portalStatusBadgeLabel(selectedUnifiedClient.portalStatus)}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedClientDir("ALL")}
+                        className="text-[11px] font-bold text-emerald-600 hover:underline"
+                      >
+                        عرض جميع العملاء
+                      </button>
+                    </div>
+                    <div className="text-[11px] text-slate-500 flex flex-wrap gap-3">
+                      {selectedUnifiedClient.customerCode && (
+                        <span className="font-mono">{selectedUnifiedClient.customerCode}</span>
+                      )}
+                      <span>
+                        هاتف:{" "}
+                        <bdi dir="ltr" className="font-mono font-bold">
+                          {selectedUnifiedClient.clientPhone || "—"}
+                        </bdi>
+                      </span>
+                      <span>
+                        الحد الائتماني: {formatMoney(selectedUnifiedClient.creditLimit)}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300 pt-1">
+                      لا توجد طلبات بوابة واردة لهذا العميل حتى الآن (0 طلب).
+                    </div>
+                    {selectedUnifiedClient.needsSync && (
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          disabled={syncBusyKey === selectedUnifiedClient.clientKey}
+                          onClick={() =>
+                            void handleSyncUnifiedClient({
+                              key: selectedUnifiedClient.clientKey,
+                              customerId: selectedUnifiedClient.customerId,
+                              clientAccountId: selectedUnifiedClient.portalAccountId,
+                              name: selectedUnifiedClient.clientName,
+                              phone: selectedUnifiedClient.clientPhone,
+                            })
+                          }
+                          className="px-3 py-1.5 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1.5 disabled:opacity-50"
+                        >
+                          <Link2 className="w-3.5 h-3.5" />
+                          <span>
+                            {syncBusyKey === selectedUnifiedClient.clientKey
+                              ? "جاري الربط والمزامنة..."
+                              : "ربط / مزامنة حساب العميل"}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div>لا توجد طلبات واردة من بوابة العملاء حالياً ضمن الفلتر النشط.</div>
+                )}
                 {hiddenRequestsCount > 0 && hideTestRecords && (
                   <button
                     type="button"
@@ -2030,8 +2321,8 @@ export function TenantClientPortalAdminPanel({
                         <UserCheck className="w-3.5 h-3.5" />
                         <span>
                           {provisionBusyCustId === uc.id
-                            ? "جاري التفعيل..."
-                            : "تفعيل/ربط حساب بوابة العملاء"}
+                            ? "جاري الربط والمزامنة..."
+                            : "ربط / مزامنة حساب العميل"}
                         </span>
                       </button>
                     </div>
@@ -2148,6 +2439,29 @@ export function TenantClientPortalAdminPanel({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {!c.customerId && c.status !== "REJECTED" && (
+                    <button
+                      type="button"
+                      data-testid={`staff-sync-client-${c.id}`}
+                      disabled={syncBusyKey === c.id}
+                      onClick={() =>
+                        void handleSyncUnifiedClient({
+                          key: c.id,
+                          clientAccountId: c.id,
+                          name: c.fullName,
+                          phone: c.phone,
+                        })
+                      }
+                      className="px-2.5 py-1.5 rounded-xl border border-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 font-extrabold inline-flex items-center gap-1 disabled:opacity-50"
+                    >
+                      <Globe className="w-3.5 h-3.5" />
+                      <span>
+                        {syncBusyKey === c.id
+                          ? "جاري الربط..."
+                          : "ربط / مزامنة حساب العميل"}
+                      </span>
+                    </button>
+                  )}
                   {c.status !== "REJECTED" && (
                     <button
                       type="button"

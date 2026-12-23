@@ -7,6 +7,7 @@ import { resolveRequestTenantScope } from "@/lib/clientPortal/clientAuth";
 import {
   bulkHideClientGoodsRequests,
   lifecycleClientGoodsRequest,
+  listUnifiedClientsDirectory,
   serializeRequest,
   staffProcessGoodsRequest,
   type ClientOrStaffLifecycleAction,
@@ -54,7 +55,8 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         : {}),
     };
 
-    const [total, rows, projects, treasuries] = await Promise.all([
+    const scope = resolveRequestTenantScope(req);
+    const [total, rows, projects, treasuries, unifiedClients] = await Promise.all([
       prisma.clientGoodsRequest.count({ where: whereClause }),
       prisma.clientGoodsRequest.findMany({
         where: whereClause,
@@ -86,6 +88,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         select: { id: true, code: true, nameAr: true, currency: true },
         orderBy: { code: "asc" },
       }),
+      listUnifiedClientsDirectory(scope.tenantSlug),
     ]);
 
     const filtered = rows.map(serializeRequest);
@@ -103,6 +106,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       requests: filtered,
       projects,
       treasuries,
+      unifiedClients,
     });
   } catch (err) {
     console.error("GET /api/portal-admin/requests error:", err);

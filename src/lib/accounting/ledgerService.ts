@@ -17,6 +17,7 @@ import {
 } from "@/lib/accountingCoreEngine";
 import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
 import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
+import { normalizeClientPhone } from "@/lib/clientPortal/clientAuth";
 import { computeDocumentTaxTx } from "@/lib/accounting/taxEngine";
 import { checkBudgetAvailabilityTx } from "@/lib/accounting/budgetEngine";
 import { ensureStandardCoaAccountTx } from "@/lib/accounting/coaEnsureHelper";
@@ -600,12 +601,41 @@ export async function ensureCustomerWithAccountTx(
 ) {
   const cleanName = input.name.trim();
   const activeTenantSlug = (input.tenantSlug || getActiveTenantSlug() || "default").trim().toLowerCase() || "default";
-  const existing =
+  const rawPhone = String(input.phone || "").trim();
+  const phoneNorm = rawPhone ? normalizeClientPhone(rawPhone) : { valid: false, normalized: "" };
+
+  let existing =
     (await tx.customer.findFirst({ where: { name: cleanName, tenantSlug: activeTenantSlug } })) ||
+    (await tx.customer.findFirst({ where: { nameAr: cleanName, tenantSlug: activeTenantSlug } })) ||
     (await tx.customer.findUnique({ where: { name: cleanName } }));
+
+  if (!existing && phoneNorm.valid && phoneNorm.normalized) {
+    const exactPhoneMatch = await tx.customer.findFirst({
+      where: {
+        tenantSlug: activeTenantSlug,
+        OR: [{ phone: phoneNorm.normalized }, { phone: rawPhone }],
+      },
+      orderBy: { createdAt: "asc" },
+    });
+    if (exactPhoneMatch) {
+      existing = exactPhoneMatch;
+    } else {
+      const tenantCustomers = await tx.customer.findMany({
+        where: { tenantSlug: activeTenantSlug, phone: { not: "" } },
+        orderBy: { createdAt: "asc" },
+      });
+      existing =
+        tenantCustomers.find((c) => {
+          const chk = normalizeClientPhone(c.phone);
+          return chk.valid && chk.normalized === phoneNorm.normalized;
+        }) || null;
+    }
+  }
+
   if (existing) {
-    if (input.phone && input.phone !== existing.phone) {
-      return tx.customer.update({ where: { id: existing.id }, data: { phone: input.phone } });
+    const nextPhone = phoneNorm.valid ? phoneNorm.normalized : rawPhone;
+    if (nextPhone && !existing.phone?.trim()) {
+      return tx.customer.update({ where: { id: existing.id }, data: { phone: nextPhone } });
     }
     return existing;
   }
@@ -626,7 +656,7 @@ export async function ensureCustomerWithAccountTx(
       name: cleanName,
       nameAr: cleanName,
       nameEn: input.nameEn || cleanName,
-      phone: input.phone || "",
+      phone: phoneNorm.valid ? phoneNorm.normalized : rawPhone,
       address: input.address || null,
       accountId,
     },

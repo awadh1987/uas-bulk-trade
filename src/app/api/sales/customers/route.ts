@@ -6,6 +6,8 @@ import {
 } from "@/lib/accounting/ledgerService";
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
 import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
+import { normalizeClientPhone } from "@/lib/clientPortal/clientAuth";
+import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { withIdempotency } from "@/lib/idempotencyGuard";
 import {
   archiveMasterRecord,
@@ -216,6 +218,41 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           before: null,
           after: { code: created.code, nameAr: created.nameAr, phone: created.phone },
         });
+
+        // Auto-link any existing unlinked ClientPortalAccount matching normalized phone (prevents split origins)
+        const phoneCheck = normalizeClientPhone(created.phone);
+        if (phoneCheck.valid && phoneCheck.normalized) {
+          const effectiveSlug = getActiveTenantSlug();
+          const unlinkedPortal = await tx.clientPortalAccount.findFirst({
+            where: {
+              ...(effectiveSlug && effectiveSlug !== "default" ? { tenantSlug: effectiveSlug } : {}),
+              customerId: null,
+              OR: [
+                { normalizedPhone: phoneCheck.normalized },
+                { phone: phoneCheck.normalized },
+                ...(created.phone ? [{ phone: created.phone }] : []),
+              ],
+            },
+          });
+          if (unlinkedPortal) {
+            await tx.clientPortalAccount.update({
+              where: { id: unlinkedPortal.id },
+              data: { customerId: created.id },
+            });
+            await tx.clientGoodsRequest.updateMany({
+              where: { clientAccountId: unlinkedPortal.id, customerId: null },
+              data: { customerId: created.id },
+            });
+            await appendAuditLogTx(tx, {
+              userId: auth.actor.userId,
+              userDisplay: auth.actor.userDisplay || "مسؤول المبيعات",
+              userRole: auth.actor.userRole,
+              actionType: "CLIENT_AUTO_LINKED_ON_CUSTOMER_CREATE",
+              entityReference: created.id,
+              details: `[tenant:${effectiveSlug}] ربط تلقائي لبطاقة العميل ${created.nameAr} (${created.code}) بحساب البوابة القائم (${unlinkedPortal.id}) بناءً على تطابق رقم الجوال الموحد`,
+            });
+          }
+        }
 
         return tx.customer.findUnique({
           where: { id: created.id },

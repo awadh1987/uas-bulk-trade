@@ -1044,6 +1044,48 @@ export function CustomersTab({
                             },
                           },
                           {
+                            id: "sync-customer-portal",
+                            label: "ربط / مزامنة حساب العميل",
+                            icon: <Link2 className="w-3.5 h-3.5" />,
+                            hidden: !canProvisionPortal || !master || isArchived,
+                            onClick: async () => {
+                              if (!master) return;
+                              const res = await fetch("/api/portal-admin/clients", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                  action: "SYNC_CUSTOMER_LINK",
+                                  customerId: master.id,
+                                }),
+                              });
+                              const data = (await res.json()) as {
+                                error?: string;
+                                message?: string;
+                                temporaryPassword?: string | null;
+                                linkedExisting?: boolean;
+                                linkedAccountCode?: string | null;
+                                client?: { phone?: string; email?: string; fullName?: string };
+                              };
+                              if (!res.ok) {
+                                onToast?.(data.error || "تعذر ربط ومزامنة حساب العميل");
+                                return;
+                              }
+                              if (data.temporaryPassword) {
+                                setPortalProvisionBanner({
+                                  customerName: data.client?.fullName || master.nameAr,
+                                  phone: data.client?.phone || master.phone,
+                                  email: data.client?.email || "",
+                                  accountCode: data.linkedAccountCode || master.account?.code || null,
+                                  temporaryPassword: data.temporaryPassword,
+                                  linkedExisting: Boolean(data.linkedExisting),
+                                });
+                                setCopiedPortalCreds(false);
+                              }
+                              onToast?.(data.message || "✅ تمت مزامنة وربط حساب العميل بنجاح");
+                              await Promise.all([loadCustomers(), onRefreshState?.()]);
+                            },
+                          },
+                          {
                             id: "edit",
                             label: "تعديل بيانات العميل",
                             icon: <Edit3 className="w-3.5 h-3.5" />,

@@ -354,14 +354,26 @@ export async function registerClientPortalAccount(params: {
 
     if (autoApprove) {
       await ensure6GenerationCoaHierarchy(tx);
-      const cust = await ensureCustomerWithAccountTx(tx, {
-        name: tradeName || fullName,
+      const matched = await findMatchingCustomerTx(tx, {
+        tenantSlug: effectiveSlug,
         phone: phoneCheck.normalized,
+        name: tradeName || fullName,
       });
-      await tx.customer.update({
-        where: { id: cust.id },
-        data: { tenantSlug: effectiveSlug },
-      }).catch(() => { });
+      const cust =
+        matched ||
+        (await ensureCustomerWithAccountTx(tx, {
+          name: tradeName || fullName,
+          phone: phoneCheck.normalized,
+          tenantSlug: effectiveSlug,
+        }));
+      if (!cust.tenantSlug || cust.tenantSlug !== effectiveSlug) {
+        await tx.customer
+          .update({
+            where: { id: cust.id },
+            data: { tenantSlug: effectiveSlug },
+          })
+          .catch(() => {});
+      }
       linkedCustomerId = cust.id;
       creditLimit = Number(cust.creditLimit || 0);
     }
@@ -1732,12 +1744,18 @@ export async function staffReviewClientRegistration(params: {
           effectiveCreditLimit = Number(chosen.creditLimit || 0);
         }
       } else if (!customerId) {
-        const byPhone = await tx.customer.findFirst({ where: { phone: existing.phone } });
+        const effectiveSlug = (existing.tenantSlug || getActiveTenantSlug() || "default").trim().toLowerCase();
+        const matched = await findMatchingCustomerTx(tx, {
+          tenantSlug: effectiveSlug,
+          phone: existing.normalizedPhone || existing.phone,
+          name: existing.tradeName || existing.fullName,
+        });
         const cust =
-          byPhone ||
+          matched ||
           (await ensureCustomerWithAccountTx(tx, {
             name: existing.tradeName || existing.fullName,
-            phone: existing.phone,
+            phone: existing.normalizedPhone || existing.phone,
+            tenantSlug: effectiveSlug,
           }));
         customerId = cust.id;
         if (typeof params.creditLimit === "number" && params.creditLimit >= 0) {
@@ -1763,6 +1781,17 @@ export async function staffReviewClientRegistration(params: {
           notes: params.notes !== undefined ? params.notes.trim() || null : existing.notes,
         },
       });
+
+      // Backfill any pre-existing portal requests for this client account so order/statement linkage stays consistent
+      if (customerId) {
+        await tx.clientGoodsRequest.updateMany({
+          where: {
+            clientAccountId: acc.id,
+            OR: [{ customerId: null }, { customerId: { not: customerId } }],
+          },
+          data: { customerId },
+        });
+      }
 
       const profile = await tx.enterpriseProfile.findUnique({ where: { id: "default" } }).catch(() => null);
       await syncPublishedCatalogStockTx(tx).catch(() => null);
@@ -2169,6 +2198,404 @@ export async function staffProvisionPortalAccountForCustomer(params: {
     alreadyLinked: false,
     linkedCustomerCode: customer.code,
     linkedAccountCode,
+  };
+}
+
+/**
+ * Deterministic Customer matcher across registration origins:
+ * 1) explicit customerId, 2) explicit COA accountCode (112190xxx),
+ * 3) normalized phone (across Yemeni/international variants), 4) exact nameAr/name.
+ */
+export async function findMatchingCustomerTx(
+  tx: Prisma.TransactionClient,
+  criteria: {
+    tenantSlug?: string | null;
+    customerId?: string | null;
+    accountCode?: string | null;
+    phone?: string | null;
+    name?: string | null;
+  }
+) {
+  const effectiveSlug = (criteria.tenantSlug || getActiveTenantSlug() || "default")
+    .trim()
+    .toLowerCase();
+  const tenantWhere = effectiveSlug && effectiveSlug !== "default" ? { tenantSlug: effectiveSlug } : {};
+
+  if (criteria.customerId?.trim()) {
+    const byId = await tx.customer.findFirst({
+      where: { id: criteria.customerId.trim(), ...tenantWhere },
+      include: { account: { select: { id: true, code: true, nameAr: true } } },
+    });
+    if (byId) return byId;
+  }
+
+  if (criteria.accountCode?.trim()) {
+    const byCode = await tx.customer.findFirst({
+      where: {
+        ...tenantWhere,
+        account: { code: criteria.accountCode.trim() },
+      },
+      include: { account: { select: { id: true, code: true, nameAr: true } } },
+    });
+    if (byCode) return byCode;
+  }
+
+  const rawPhone = String(criteria.phone || "").trim();
+  const phoneNorm = rawPhone ? normalizeClientPhone(rawPhone) : { valid: false, normalized: "" };
+  if (phoneNorm.valid && phoneNorm.normalized) {
+    const exact = await tx.customer.findFirst({
+      where: {
+        ...tenantWhere,
+        OR: [{ phone: phoneNorm.normalized }, { phone: rawPhone }],
+      },
+      include: { account: { select: { id: true, code: true, nameAr: true } } },
+      orderBy: { createdAt: "asc" },
+    });
+    if (exact) return exact;
+
+    const candidates = await tx.customer.findMany({
+      where: { ...tenantWhere, phone: { not: "" } },
+      include: { account: { select: { id: true, code: true, nameAr: true } } },
+      orderBy: { createdAt: "asc" },
+    });
+    const normalizedHit = candidates.find((c) => {
+      const chk = normalizeClientPhone(c.phone);
+      return chk.valid && chk.normalized === phoneNorm.normalized;
+    });
+    if (normalizedHit) return normalizedHit;
+  }
+
+  const cleanName = String(criteria.name || "").trim();
+  if (cleanName) {
+    const byName = await tx.customer.findFirst({
+      where: {
+        ...tenantWhere,
+        OR: [{ nameAr: cleanName }, { name: cleanName }],
+      },
+      include: { account: { select: { id: true, code: true, nameAr: true } } },
+      orderBy: { createdAt: "asc" },
+    });
+    if (byName) return byName;
+  }
+
+  return null;
+}
+
+export interface UnifiedClientDirectoryItem {
+  clientKey: string;
+  customerId: string | null;
+  customerCode: string | null;
+  accountCode: string | null;
+  portalAccountId: string | null;
+  portalStatus: string | null;
+  fullName: string;
+  tradeName: string | null;
+  phone: string;
+  email: string | null;
+  creditLimit: number;
+  orderCount: number;
+  openOrderCount: number;
+  origin: "UNIFIED" | "ERP_ONLY" | "PORTAL_ONLY";
+  needsSync: boolean;
+}
+
+const UNIFIED_OPEN_REQUEST_STATUSES = new Set([
+  "PENDING_REVIEW",
+  "RETURNED_TO_CLIENT",
+  "CONFIRMED",
+  "READY_FOR_PICKUP",
+]);
+
+/**
+ * Canonical unified client directory merging ALL active ERP Customers (COA 112190xxx)
+ * and ALL non-archived ClientPortalAccounts (even with 0 orders yet).
+ */
+export async function listUnifiedClientsDirectory(
+  tenantSlug?: string
+): Promise<UnifiedClientDirectoryItem[]> {
+  const effectiveSlug = (tenantSlug || getActiveTenantSlug() || "default").trim().toLowerCase();
+  const tenantFilter = effectiveSlug && effectiveSlug !== "default" ? { tenantSlug: effectiveSlug } : {};
+
+  const [customers, portalAccounts, requestStats] = await Promise.all([
+    prisma.customer.findMany({
+      where: { isActive: true, ...tenantFilter },
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        nameAr: true,
+        nameEn: true,
+        phone: true,
+        creditLimit: true,
+        account: { select: { code: true } },
+      },
+      orderBy: { code: "asc" },
+    }),
+    prisma.clientPortalAccount.findMany({
+      where: {
+        ...tenantFilter,
+        status: { not: "ARCHIVED" },
+      },
+      select: {
+        id: true,
+        customerId: true,
+        fullName: true,
+        tradeName: true,
+        phone: true,
+        normalizedPhone: true,
+        email: true,
+        status: true,
+      },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.clientGoodsRequest.findMany({
+      where: { status: { not: "DRAFT" }, isHiddenByStaff: false },
+      select: { clientAccountId: true, customerId: true, status: true },
+    }),
+  ]);
+
+  const orderCountByPortal = new Map<string, { total: number; open: number }>();
+  const orderCountByCustomer = new Map<string, { total: number; open: number }>();
+  for (const r of requestStats) {
+    const isOpen = UNIFIED_OPEN_REQUEST_STATUSES.has(r.status);
+    if (r.clientAccountId) {
+      const prev = orderCountByPortal.get(r.clientAccountId) || { total: 0, open: 0 };
+      prev.total += 1;
+      if (isOpen) prev.open += 1;
+      orderCountByPortal.set(r.clientAccountId, prev);
+    } else if (r.customerId) {
+      const prev = orderCountByCustomer.get(r.customerId) || { total: 0, open: 0 };
+      prev.total += 1;
+      if (isOpen) prev.open += 1;
+      orderCountByCustomer.set(r.customerId, prev);
+    }
+  }
+
+  const portalByCustomerId = new Map<string, (typeof portalAccounts)[number]>();
+  const consumedPortalIds = new Set<string>();
+  for (const p of portalAccounts) {
+    if (p.customerId && !portalByCustomerId.has(p.customerId)) {
+      portalByCustomerId.set(p.customerId, p);
+    }
+  }
+
+  const unified: UnifiedClientDirectoryItem[] = [];
+
+  for (const c of customers) {
+    const linkedPortal = portalByCustomerId.get(c.id) || null;
+    if (linkedPortal) consumedPortalIds.add(linkedPortal.id);
+
+    const counts =
+      (linkedPortal ? orderCountByPortal.get(linkedPortal.id) : undefined) ||
+      orderCountByCustomer.get(c.id) || { total: 0, open: 0 };
+
+    unified.push({
+      clientKey: linkedPortal ? linkedPortal.id : `cust:${c.id}`,
+      customerId: c.id,
+      customerCode: c.code,
+      accountCode: c.account?.code || null,
+      portalAccountId: linkedPortal?.id || null,
+      portalStatus: linkedPortal?.status || null,
+      fullName: c.nameAr || c.name || linkedPortal?.fullName || c.code,
+      tradeName: linkedPortal?.tradeName || c.nameEn || null,
+      phone: c.phone || linkedPortal?.phone || "",
+      email: linkedPortal?.email || null,
+      creditLimit: Number(c.creditLimit || 0),
+      orderCount: counts.total,
+      openOrderCount: counts.open,
+      origin: linkedPortal ? "UNIFIED" : "ERP_ONLY",
+      needsSync: !linkedPortal || linkedPortal.status !== "ACTIVE",
+    });
+  }
+
+  // Include portal-only accounts (e.g., pending registrations or unlinked portal signups)
+  for (const p of portalAccounts) {
+    if (consumedPortalIds.has(p.id)) continue;
+    const counts = orderCountByPortal.get(p.id) || { total: 0, open: 0 };
+    unified.push({
+      clientKey: p.id,
+      customerId: p.customerId,
+      customerCode: null,
+      accountCode: null,
+      portalAccountId: p.id,
+      portalStatus: p.status,
+      fullName: p.tradeName?.trim() || p.fullName,
+      tradeName: p.tradeName,
+      phone: p.phone,
+      email: p.email,
+      creditLimit: 0,
+      orderCount: counts.total,
+      openOrderCount: counts.open,
+      origin: "PORTAL_ONLY",
+      needsSync: true,
+    });
+  }
+
+  return unified.sort((a, b) => {
+    if (a.accountCode && b.accountCode) return a.accountCode.localeCompare(b.accountCode);
+    if (a.accountCode) return -1;
+    if (b.accountCode) return 1;
+    return a.fullName.localeCompare(b.fullName, "ar");
+  });
+}
+
+/**
+ * One-click canonical sync/link ("ربط / مزامنة حساب العميل") from EITHER origin:
+ * - Given customerId: ensures linked ACTIVE ClientPortalAccount (reusing COA 112190xxx),
+ *   backfills ClientGoodsRequest.customerId, syncs GlobalClientMembership, writes ImmutableAuditLog.
+ * - Given clientAccountId: deterministically matches existing Customer by normalized phone/name
+ *   or creates ONE Customer + 112190xxx account, links & activates, backfills requests, writes ImmutableAuditLog.
+ */
+export async function staffSyncAndLinkClientAccount(params: {
+  customerId?: string;
+  clientAccountId?: string;
+  tenantSlug?: string;
+  tenantId?: string;
+  email?: string;
+  phone?: string;
+  temporaryPassword?: string;
+  portalUrl?: string;
+  actor: { userId?: string | null; userDisplay: string; userRole: string };
+}) {
+  const effectiveSlug = (params.tenantSlug || getActiveTenantSlug() || "default").trim().toLowerCase();
+  const effectiveTenantId = params.tenantId || getActiveTenantId() || "default";
+  const resolvedPortalUrl =
+    params.portalUrl || `${resolveTenantCloudUrl(effectiveSlug)}/portal`;
+
+  if (params.customerId?.trim()) {
+    const res = await staffProvisionPortalAccountForCustomer({
+      customerId: params.customerId.trim(),
+      tenantSlug: effectiveSlug,
+      tenantId: effectiveTenantId,
+      email: params.email,
+      phone: params.phone,
+      temporaryPassword: params.temporaryPassword,
+      portalUrl: resolvedPortalUrl,
+      actor: params.actor,
+    });
+
+    // Ensure all requests for this portal account are linked to this customerId + record sync audit if needed
+    const backfilled = await prisma.$transaction(async (tx) => {
+      const updatedReqs = await tx.clientGoodsRequest.updateMany({
+        where: {
+          clientAccountId: res.client.id,
+          OR: [{ customerId: null }, { customerId: { not: params.customerId!.trim() } }],
+        },
+        data: { customerId: params.customerId!.trim() },
+      });
+      if (updatedReqs.count > 0 || res.alreadyLinked) {
+        await appendAuditLogTx(tx, {
+          userId: params.actor.userId,
+          userDisplay: params.actor.userDisplay,
+          userRole: params.actor.userRole,
+          actionType: "CLIENT_UNIFIED_LINK_SYNCED",
+          entityReference: res.client.id,
+          details: `[tenant:${effectiveSlug}] مزامنة وربط حساب العميل الموحد (${res.linkedCustomerCode} / COA ${res.linkedAccountCode || "—"}) — طلبات محدثة: ${updatedReqs.count}`,
+        });
+      }
+      return updatedReqs.count;
+    });
+
+    return {
+      ...res,
+      backfilledRequestsCount: backfilled,
+    };
+  }
+
+  const clientAccountId = String(params.clientAccountId || "").trim();
+  if (!clientAccountId) {
+    throw new Error("يرجى تحديد customerId أو clientAccountId للمزامنة والربط");
+  }
+
+  const existing = await prisma.clientPortalAccount.findUnique({
+    where: { id: clientAccountId },
+  });
+  if (!existing) {
+    throw new Error("حساب بوابة العملاء غير موجود");
+  }
+
+  const synced = await prisma.$transaction(async (tx) => {
+    await ensure6GenerationCoaHierarchy(tx);
+    const matched = await findMatchingCustomerTx(tx, {
+      tenantSlug: effectiveSlug,
+      customerId: existing.customerId,
+      phone: existing.normalizedPhone || existing.phone,
+      name: existing.tradeName || existing.fullName,
+    });
+
+    const cust =
+      matched ||
+      (await ensureCustomerWithAccountTx(tx, {
+        name: existing.tradeName || existing.fullName,
+        phone: existing.normalizedPhone || existing.phone,
+        tenantSlug: effectiveSlug,
+      }));
+
+    const fullCust = await tx.customer.findUnique({
+      where: { id: cust.id },
+      include: { account: { select: { id: true, code: true } } },
+    });
+
+    const now = new Date();
+    const acc = await tx.clientPortalAccount.update({
+      where: { id: existing.id },
+      data: {
+        customerId: cust.id,
+        status: existing.status === "REJECTED" ? existing.status : "ACTIVE",
+        approvedById: existing.approvedById || params.actor.userId || null,
+        approvedByName: existing.approvedByName || params.actor.userDisplay,
+        approvedAt: existing.approvedAt || now,
+        rejectedReason: existing.status === "REJECTED" ? existing.rejectedReason : null,
+      },
+    });
+
+    const updatedReqs = await tx.clientGoodsRequest.updateMany({
+      where: {
+        clientAccountId: acc.id,
+        OR: [{ customerId: null }, { customerId: { not: cust.id } }],
+      },
+      data: { customerId: cust.id },
+    });
+
+    await appendAuditLogTx(tx, {
+      userId: params.actor.userId,
+      userDisplay: params.actor.userDisplay,
+      userRole: params.actor.userRole,
+      actionType: "CLIENT_UNIFIED_LINK_SYNCED",
+      entityReference: acc.id,
+      details: `[tenant:${effectiveSlug}] ربط ومزامنة حساب البوابة (${acc.fullName}) ببطاقة العميل ${fullCust?.code || cust.id} (COA ${fullCust?.account?.code || "—"}) — طلبات محدثة: ${updatedReqs.count}`,
+    });
+
+    return {
+      acc,
+      customerCode: fullCust?.code || cust.code,
+      accountCode: fullCust?.account?.code || null,
+      creditLimit: Number(fullCust?.creditLimit || cust.creditLimit || 0),
+      backfilledRequestsCount: updatedReqs.count,
+      reusedExistingCustomer: Boolean(matched),
+    };
+  });
+
+  await syncGlobalClientMembershipStatus({
+    globalClientId: synced.acc.globalClientId,
+    tenantSlug: effectiveSlug,
+    tenantId: effectiveTenantId,
+    clientAccountId: synced.acc.id,
+    customerId: synced.acc.customerId,
+    normalizedPhone: synced.acc.normalizedPhone || synced.acc.phone,
+    normalizedEmail: synced.acc.normalizedEmail || synced.acc.email,
+    status: synced.acc.status,
+    creditLimit: synced.creditLimit,
+  }).catch(() => null);
+
+  return {
+    client: sanitizeClientAccount(synced.acc, synced.creditLimit),
+    temporaryPassword: null as string | null,
+    linkedExisting: synced.reusedExistingCustomer,
+    alreadyLinked: false,
+    linkedCustomerCode: synced.customerCode,
+    linkedAccountCode: synced.accountCode,
+    backfilledRequestsCount: synced.backfilledRequestsCount,
   };
 }
 

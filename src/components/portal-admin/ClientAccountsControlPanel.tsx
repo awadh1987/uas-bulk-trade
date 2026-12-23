@@ -132,7 +132,7 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
   }
 
   async function provisionCustomer(c: UnlinkedErpCustomer) {
-    const data = (await post({ customerId: c.id, action: "PROVISION_FROM_CUSTOMER" })) as
+    const data = (await post({ customerId: c.id, action: "SYNC_CUSTOMER_LINK" })) as
       | { temporaryPassword?: string | null; client?: { phone?: string; fullName?: string } }
       | null;
     if (data?.temporaryPassword) {
@@ -142,6 +142,10 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
         password: data.temporaryPassword,
       });
     }
+  }
+
+  async function syncPortalClient(c: ManagedClient) {
+    await post({ clientAccountId: c.id, action: "SYNC_CUSTOMER_LINK" });
   }
 
   async function copyToClient() {
@@ -322,7 +326,7 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
                     onClick={() => void provisionCustomer(uc)}
                     className="px-3 py-1 rounded-lg accent-bg font-extrabold disabled:opacity-50"
                   >
-                    تفعيل/ربط حساب بوابة العملاء
+                    ربط / مزامنة حساب العميل
                   </button>
                 </div>
               ))}
@@ -384,6 +388,16 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
                   </td>
                   <td className="p-2">
                     <div className="flex flex-wrap gap-1">
+                      {!c.customerId && c.status !== "REJECTED" && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void syncPortalClient(c)}
+                          className="px-2 py-1 rounded-lg accent-bg font-extrabold"
+                        >
+                          ربط / مزامنة حساب العميل
+                        </button>
+                      )}
                       {c.status === "ACTIVE" && (
                         <button type="button" disabled={busy} onClick={() => void post({ clientAccountId: c.id, action: "SUSPEND" })} className="px-2 py-1 rounded-lg border border-amber-400 font-bold">
                           إيقاف مؤقت

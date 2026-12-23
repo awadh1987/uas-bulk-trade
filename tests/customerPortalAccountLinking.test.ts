@@ -5,7 +5,10 @@ import { ensure6GenerationCoaHierarchy } from "../src/lib/accountingCoreEngine";
 import { ensureCustomerWithAccountTx } from "../src/lib/accounting/ledgerService";
 import {
   authenticateClientPortalAccount,
+  listUnifiedClientsDirectory,
   staffProvisionPortalAccountForCustomer,
+  staffReviewClientRegistration,
+  staffSyncAndLinkClientAccount,
 } from "../src/lib/clientPortal/portalService";
 import { hashPassword } from "../src/lib/serverBootstrap";
 
@@ -151,4 +154,151 @@ test("staffProvisionPortalAccountForCustomer rejects archived customers cleanly"
       }),
     /مؤرشف/
   );
+});
+
+test("ensureCustomerWithAccountTx and staffSyncAndLinkClientAccount deduplicate normalized phone variants and backfill orders", async () => {
+  // 1) Create ERP customer with international format phone
+  const erpCust = await prisma.$transaction(async (tx) => {
+    await ensure6GenerationCoaHierarchy(tx);
+    return ensureCustomerWithAccountTx(tx, {
+      name: "شركة النور للتجارة",
+      phone: "+967 773 555 111",
+      tenantSlug: "default",
+    });
+  });
+
+  const beforeCustomers = await prisma.customer.count();
+  const beforeArAccounts = await prisma.account.count({
+    where: { code: { startsWith: "112190" } },
+  });
+
+  // 2) Calling ensureCustomerWithAccountTx with slightly different name & local phone reuses same Customer & COA
+  const reused = await prisma.$transaction(async (tx) =>
+    ensureCustomerWithAccountTx(tx, {
+      name: "شركة النور التجارية",
+      phone: "773555111",
+      tenantSlug: "default",
+    })
+  );
+  assert.equal(reused.id, erpCust.id);
+  assert.equal(await prisma.customer.count(), beforeCustomers);
+  assert.equal(
+    await prisma.account.count({ where: { code: { startsWith: "112190" } } }),
+    beforeArAccounts
+  );
+
+  // 3) Create unlinked portal signup + orphan ClientGoodsRequest (customerId = null)
+  const portalAcc = await prisma.clientPortalAccount.create({
+    data: {
+      tenantSlug: "default",
+      customerId: null,
+      fullName: "شركة النور",
+      phone: "773555111",
+      normalizedPhone: "773555111",
+      email: "noor.portal@example.com",
+      normalizedEmail: "noor.portal@example.com",
+      passwordHash: hashPassword("Noor1234!"),
+      status: "PENDING_APPROVAL",
+    },
+  });
+
+  const orphanReq = await prisma.clientGoodsRequest.create({
+    data: {
+      requestNumber: `CREQ-SYNC-${Date.now()}`,
+      clientAccountId: portalAcc.id,
+      customerId: null,
+      sectorType: "COMMERCIAL",
+      pickupLocation: "المستودع",
+      status: "PENDING_REVIEW",
+      totalEstimated: 1500,
+    },
+  });
+
+  // 4) Sync from clientAccountId side: matches erpCust by normalized phone, backfills orphanReq, writes audit log
+  const synced = await staffSyncAndLinkClientAccount({
+    clientAccountId: portalAcc.id,
+    tenantSlug: "default",
+    tenantId: "default",
+    actor: { userId: "admin-1", userDisplay: "مدير النظام", userRole: "SUPER_ADMIN" },
+  });
+
+  assert.equal(synced.linkedExisting, true);
+  assert.equal(synced.client.customerId, erpCust.id);
+  assert.equal(synced.client.status, "ACTIVE");
+  assert.equal(synced.backfilledRequestsCount, 1);
+  assert.equal(await prisma.customer.count(), beforeCustomers);
+  assert.equal(
+    await prisma.account.count({ where: { code: { startsWith: "112190" } } }),
+    beforeArAccounts
+  );
+
+  const refreshedReq = await prisma.clientGoodsRequest.findUnique({ where: { id: orphanReq.id } });
+  assert.equal(refreshedReq?.customerId, erpCust.id);
+
+  const syncAudit = await prisma.immutableAuditLog.findFirst({
+    where: {
+      actionType: "CLIENT_UNIFIED_LINK_SYNCED",
+      entityReference: portalAcc.id,
+    },
+  });
+  assert.ok(syncAudit, "Expected CLIENT_UNIFIED_LINK_SYNCED audit record");
+
+  // 5) Unified directory lists BOTH 0-order customers and clients with orders
+  const zeroOrderCust = await prisma.$transaction(async (tx) =>
+    ensureCustomerWithAccountTx(tx, {
+      name: "عميل بدون طلبات بعد",
+      phone: "778899001",
+      tenantSlug: "default",
+    })
+  );
+  const directory = await listUnifiedClientsDirectory("default");
+  const syncedEntry = directory.find((d) => d.customerId === erpCust.id);
+  const zeroOrderEntry = directory.find((d) => d.customerId === zeroOrderCust.id);
+
+  assert.ok(syncedEntry, "Expected synced customer in unified directory");
+  assert.equal(syncedEntry.portalStatus, "ACTIVE");
+  assert.equal(syncedEntry.orderCount, 1);
+  assert.ok(syncedEntry.accountCode?.startsWith("112190"));
+
+  assert.ok(zeroOrderEntry, "Expected 0-order ERP customer in unified directory");
+  assert.equal(zeroOrderEntry.orderCount, 0);
+  assert.equal(zeroOrderEntry.portalStatus, null);
+  assert.equal(zeroOrderEntry.needsSync, true);
+  assert.ok(zeroOrderEntry.accountCode?.startsWith("112190"));
+});
+
+test("staffReviewClientRegistration APPROVE auto-links matching ERP Customer by normalized phone without duplicate COA", async () => {
+  const erpCust = await prisma.$transaction(async (tx) => {
+    await ensure6GenerationCoaHierarchy(tx);
+    return ensureCustomerWithAccountTx(tx, {
+      name: "مؤسسة الأفق",
+      phone: "00967774112233",
+      tenantSlug: "default",
+    });
+  });
+
+  const beforeCustomers = await prisma.customer.count();
+  const pending = await prisma.clientPortalAccount.create({
+    data: {
+      tenantSlug: "default",
+      customerId: null,
+      fullName: "مؤسسة الأفق للتجارة",
+      phone: "774112233",
+      normalizedPhone: "774112233",
+      email: "ofoq@example.com",
+      normalizedEmail: "ofoq@example.com",
+      passwordHash: hashPassword("Ofoq1234!"),
+      status: "PENDING_APPROVAL",
+    },
+  });
+
+  const approved = await staffReviewClientRegistration({
+    clientAccountId: pending.id,
+    action: "APPROVE",
+    actor: { userId: "admin-1", userDisplay: "مدير النظام", userRole: "SUPER_ADMIN" },
+  });
+
+  assert.equal(approved.status, "ACTIVE");
+  assert.equal(approved.customerId, erpCust.id);
+  assert.equal(await prisma.customer.count(), beforeCustomers);
 });

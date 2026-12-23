@@ -6,12 +6,14 @@ import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
 import { resolveRequestTenantScope } from "@/lib/clientPortal/clientAuth";
 import { portalErrorStatus, stripPolicyPrefix } from "@/lib/clientPortal/portalPolicy";
 import {
+  listUnifiedClientsDirectory,
   sanitizeClientAccount,
   staffBulkSetClientSectorMode,
   staffManageClientAccount,
   staffProvisionPortalAccountForCustomer,
   staffResetClientPassword,
   staffReviewClientRegistration,
+  staffSyncAndLinkClientAccount,
 } from "@/lib/clientPortal/portalService";
 import { getActiveTenantId } from "@/lib/tenant/tenantContext";
 import { resolveTenantCloudUrl } from "@/lib/serverConnection";
@@ -60,7 +62,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       ...(scope.tenantSlug && scope.tenantSlug !== "default" ? { tenantSlug: scope.tenantSlug } : {}),
     };
 
-    const [total, accounts, allLinkedPortalRefs, customers] = await Promise.all([
+    const [total, accounts, allLinkedPortalRefs, customers, unifiedClients] = await Promise.all([
       prisma.clientPortalAccount.count({ where: whereClause }),
       prisma.clientPortalAccount.findMany({
         where: whereClause,
@@ -85,6 +87,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         },
         orderBy: { code: "asc" },
       }),
+      listUnifiedClientsDirectory(scope.tenantSlug),
     ]);
 
     const custMap = new Map(customers.map((c) => [c.id, c]));
@@ -131,6 +134,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       }),
       availableCustomers,
       unlinkedCustomers,
+      unifiedClients,
     });
   } catch (err) {
     console.error("GET /api/portal-admin/clients error:", err);
@@ -149,6 +153,38 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     if (!auth.ok) return auth.response;
 
     const rawAction = String(body.action || "").trim().toUpperCase();
+    if (rawAction === "SYNC_CUSTOMER_LINK") {
+      if (!canApprovePortalClients(auth.actor.user || auth.actor.userRole)) {
+        return forbiddenError("⛔ ليس لديك صلاحية ربط أو مزامنة حسابات العملاء");
+      }
+      const scope = resolveRequestTenantScope(req);
+      const portalUrl = `${resolveTenantCloudUrl(scope.tenantSlug)}/portal`;
+      const synced = await staffSyncAndLinkClientAccount({
+        customerId: body.customerId ? String(body.customerId).trim() : undefined,
+        clientAccountId: body.clientAccountId ? String(body.clientAccountId).trim() : undefined,
+        tenantSlug: scope.tenantSlug,
+        tenantId: getActiveTenantId(),
+        email: body.email ? String(body.email) : undefined,
+        phone: body.phone ? String(body.phone) : undefined,
+        temporaryPassword: body.temporaryPassword ? String(body.temporaryPassword) : undefined,
+        portalUrl,
+        actor: {
+          userId: auth.actor.userId,
+          userDisplay: auth.actor.userDisplay || "مسؤول النظام",
+          userRole: auth.actor.userRole,
+        },
+      });
+      return NextResponse.json({
+        success: true,
+        ...synced,
+        message: synced.alreadyLinked
+          ? "✅ تمت مزامنة حساب العميل الموحد والتحقق من ربط الطلبات وحساب الأستاذ"
+          : synced.linkedExisting
+            ? "✅ تم ربط ومزامنة حساب العميل الموحد بنفس حساب الأستاذ العام (COA) دون تكرار"
+            : "✅ تم تفعيل وربط حساب العميل الموحد وتسجيل ذلك في سجل التدقيق",
+      });
+    }
+
     if (rawAction === "PROVISION_FROM_CUSTOMER") {
       if (!canApprovePortalClients(auth.actor.user || auth.actor.userRole)) {
         return forbiddenError("⛔ ليس لديك صلاحية تفعيل أو ربط حسابات بوابة العملاء");
