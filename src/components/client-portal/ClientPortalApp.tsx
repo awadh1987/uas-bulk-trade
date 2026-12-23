@@ -76,7 +76,12 @@ import {
   ClientPortalAfterSaleHistory,
   ClientPortalAfterSaleModal,
 } from "@/components/client-portal/ClientPortalAfterSalePanel";
+import { ClientPortalPaymentMethodsCard } from "@/components/client-portal/ClientPortalPaymentMethodsCard";
 import type { AfterSaleRequestView } from "@/lib/sales/afterSaleControlEngine";
+import type {
+  ClientPaymentDeclarationView,
+  TenantPublicPaymentMethod,
+} from "@/lib/payments/tenantPaymentMethodProjection";
 import type {
   CatalogCategoryFacet,
   CatalogPaginationMeta,
@@ -699,6 +704,9 @@ export function ClientPortalApp({
   const [receiptsList, setReceiptsList] = useState<ClientReceiptView[]>([]);
   const [notificationsList, setNotificationsList] = useState<ClientNotificationView[]>([]);
   const [afterSaleRequests, setAfterSaleRequests] = useState<AfterSaleRequestView[]>([]);
+  const [portalPaymentMethods, setPortalPaymentMethods] = useState<TenantPublicPaymentMethod[]>([]);
+  const [portalCreditEligible, setPortalCreditEligible] = useState<boolean>(false);
+  const [paymentDeclarations, setPaymentDeclarations] = useState<ClientPaymentDeclarationView[]>([]);
   const [afterSaleTargetBill, setAfterSaleTargetBill] = useState<{
     id: string;
     invoiceNumber: string;
@@ -1127,6 +1135,9 @@ export function ClientPortalApp({
           statementRows?: StatementRowView[];
           notifications?: ClientNotificationView[];
           afterSaleRequests?: AfterSaleRequestView[];
+          creditEligible?: boolean;
+          paymentMethods?: TenantPublicPaymentMethod[];
+          paymentDeclarations?: ClientPaymentDeclarationView[];
         };
         if (data.summary) setStmtSummary(data.summary);
         setBillsList(data.bills || []);
@@ -1134,6 +1145,15 @@ export function ClientPortalApp({
         setStatementRows(data.statementRows || []);
         setNotificationsList(data.notifications || []);
         setAfterSaleRequests(data.afterSaleRequests || []);
+        if (typeof data.creditEligible === "boolean") {
+          setPortalCreditEligible(data.creditEligible);
+        }
+        if (Array.isArray(data.paymentMethods)) {
+          setPortalPaymentMethods(data.paymentMethods);
+        }
+        if (Array.isArray(data.paymentDeclarations)) {
+          setPaymentDeclarations(data.paymentDeclarations);
+        }
         setStmtRefreshedAt(new Date().toISOString());
         if (manual) showNotice("✅ تم تحديث الفواتير وسندات القبض وكشف الحساب");
       }
@@ -4585,6 +4605,26 @@ export function ClientPortalApp({
                     </div>
                   </div>
                 </div>
+
+                <ClientPortalPaymentMethodsCard
+                  paymentMethods={portalPaymentMethods}
+                  creditEligible={portalCreditEligible}
+                  declarations={paymentDeclarations}
+                  openBills={billsList
+                    .filter((b) => b.billStatus !== "PAID" && b.balanceDue > 0)
+                    .map((b) => ({
+                      id: b.id,
+                      invoiceNumber: b.invoiceNumber,
+                      balanceDue: b.balanceDue,
+                      currency: b.currency,
+                    }))}
+                  apiUrl={apiUrl}
+                  resolveHeaders={resolveClientHeaders}
+                  onSubmitted={async () => {
+                    await loadStatement(false);
+                  }}
+                  onToast={showNotice}
+                />
 
                 <div className="card-surface rounded-2xl p-5 space-y-4 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">

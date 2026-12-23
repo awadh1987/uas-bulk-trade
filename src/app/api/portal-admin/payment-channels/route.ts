@@ -10,6 +10,14 @@ import {
   saveTenantPaymentChannel,
   type PaymentChannelCategory,
 } from "@/lib/clientPortal/paymentGateService";
+import {
+  getTenantPaymentMethodVisibilityConfig,
+  listTenantPublicPaymentMethods,
+  saveTenantPaymentMethodVisibilityConfig,
+  type PaymentMethodVisibilityOverride,
+  type PublicPaymentChannelType,
+  type TenantPaymentMethodVisibilityConfig,
+} from "@/lib/payments/tenantPaymentMethodProjection";
 
 export const dynamic = "force-dynamic";
 
@@ -24,19 +32,44 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const auth = await authorizeApiAction({}, req, { moduleId: "sales" });
     if (!auth.ok) return auth.response;
 
-    const [channels, treasuries] = await Promise.all([
+    const [channels, treasuries, visibilityConfig, projectedMethods] = await Promise.all([
       listTenantPaymentChannels({ tenantSlug: scope.tenantSlug }),
       prisma.treasuryAccount.findMany({
         where: { isActive: true },
         include: { account: { select: { id: true, code: true, nameAr: true } } },
         orderBy: [{ type: "asc" }, { code: "asc" }],
       }),
+      getTenantPaymentMethodVisibilityConfig(),
+      listTenantPublicPaymentMethods({
+        tenantSlug: scope.tenantSlug,
+        surface: "ALL",
+        customerCreditEligible: true,
+      }),
     ]);
+
+    const channelsWithVisibility = channels.map((ch) => {
+      const ov = visibilityConfig.channelOverrides[ch.id];
+      const projected = projectedMethods.find((m) => m.id === ch.id);
+      return {
+        ...ch,
+        showInKiosk: ov?.showInKiosk !== undefined ? ov.showInKiosk : projected?.showInKiosk ?? true,
+        showInClientPortal:
+          ov?.showInClientPortal !== undefined
+            ? ov.showInClientPortal
+            : projected?.showInClientPortal ?? true,
+        requiresReference:
+          ov?.requiresReference !== undefined
+            ? ov.requiresReference
+            : projected?.requiresReference ?? ch.category !== "CASH_DEPOSIT",
+      };
+    });
 
     return NextResponse.json({
       success: true,
       tenantSlug: scope.tenantSlug,
-      channels,
+      channels: channelsWithVisibility,
+      visibilityConfig,
+      projectedMethods,
       presets: PAYMENT_CHANNEL_PROVIDER_PRESETS,
       treasuries: treasuries.map((t) => ({
         id: t.id,
@@ -67,6 +100,37 @@ async function handleSaveChannel(req: NextRequest) {
     });
     if (!auth.ok) return auth.response;
 
+    const actor = {
+      userId: auth.actor.userId,
+      userDisplay: auth.actor.userDisplay || "مسؤول النظام",
+      userRole: auth.actor.userRole,
+    };
+
+    const action = String(body.action || "").trim().toUpperCase();
+    if (action === "UPDATE_VISIBILITY") {
+      const patch = (
+        body.visibilityConfig && typeof body.visibilityConfig === "object"
+          ? body.visibilityConfig
+          : body
+      ) as Partial<TenantPaymentMethodVisibilityConfig>;
+      const visibilityConfig = await saveTenantPaymentMethodVisibilityConfig({
+        tenantSlug: scope.tenantSlug,
+        patch,
+        actor,
+      });
+      const projectedMethods = await listTenantPublicPaymentMethods({
+        tenantSlug: scope.tenantSlug,
+        surface: "ALL",
+        customerCreditEligible: true,
+      });
+      return NextResponse.json({
+        success: true,
+        visibilityConfig,
+        projectedMethods,
+        message: "✅ تم تحديث إعدادات ظهور وسائل الدفع في الكشك وبوابة العملاء",
+      });
+    }
+
     const channel = await saveTenantPaymentChannel({
       id: body.id ? String(body.id) : null,
       tenantSlug: scope.tenantSlug,
@@ -83,17 +147,47 @@ async function handleSaveChannel(req: NextRequest) {
       treasuryAccountId: String(body.treasuryAccountId || ""),
       displayOrder: body.displayOrder !== undefined ? Number(body.displayOrder) : 1,
       isActive: body.isActive !== undefined ? Boolean(body.isActive) : true,
-      actor: {
-        userId: auth.actor.userId,
-        userDisplay: auth.actor.userDisplay || "مسؤول النظام",
-        userRole: auth.actor.userRole,
-      },
+      actor,
     });
+
+    if (
+      typeof body.showInKiosk === "boolean" ||
+      typeof body.showInClientPortal === "boolean" ||
+      typeof body.requiresReference === "boolean" ||
+      typeof body.channelType === "string"
+    ) {
+      const ov: PaymentMethodVisibilityOverride = {
+        ...(typeof body.showInKiosk === "boolean" ? { showInKiosk: body.showInKiosk } : {}),
+        ...(typeof body.showInClientPortal === "boolean"
+          ? { showInClientPortal: body.showInClientPortal }
+          : {}),
+        ...(typeof body.requiresReference === "boolean"
+          ? { requiresReference: body.requiresReference }
+          : {}),
+        ...(typeof body.channelType === "string" && body.channelType.trim()
+          ? { channelType: body.channelType.trim().toUpperCase() as PublicPaymentChannelType }
+          : {}),
+      };
+      await saveTenantPaymentMethodVisibilityConfig({
+        tenantSlug: scope.tenantSlug,
+        patch: { channelOverrides: { [channel.id]: ov } },
+        actor,
+      });
+    }
 
     return NextResponse.json(
       {
         success: true,
-        channel,
+        channel: {
+          ...channel,
+          showInKiosk: typeof body.showInKiosk === "boolean" ? body.showInKiosk : true,
+          showInClientPortal:
+            typeof body.showInClientPortal === "boolean" ? body.showInClientPortal : true,
+          requiresReference:
+            typeof body.requiresReference === "boolean"
+              ? body.requiresReference
+              : channel.category !== "CASH_DEPOSIT",
+        },
         message: body.id
           ? "✅ تم تحديث حساب التحصيل بنجاح"
           : "✅ تم إضافة حساب التحصيل وربطه بالدليل المحاسبي بنجاح",

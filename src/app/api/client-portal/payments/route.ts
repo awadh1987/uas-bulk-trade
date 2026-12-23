@@ -11,6 +11,12 @@ import {
   submitClientPaymentReceipt,
   type ReceiptFileInput,
 } from "@/lib/clientPortal/paymentGateService";
+import {
+  isCustomerCreditEligibleTx,
+  listTenantPublicPaymentMethods,
+  sanitizeChannelForClientPortal,
+} from "@/lib/payments/tenantPaymentMethodProjection";
+import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
 
@@ -34,7 +40,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const page = Math.max(1, Number.parseInt(searchParams.get("page") || "1", 10) || 1);
     const pageSize = Math.min(200, Math.max(1, Number.parseInt(searchParams.get("pageSize") || "25", 10) || 25));
 
-    const [channels, paymentsData] = await Promise.all([
+    const [rawChannels, paymentsData, creditCheck] = await Promise.all([
       listTenantPaymentChannels({ tenantSlug: auth.scope.tenantSlug, activeOnly: true }),
       listClientPaymentReceipts({
         tenantSlug: auth.scope.tenantSlug,
@@ -44,14 +50,38 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         page,
         pageSize,
       }),
+      isCustomerCreditEligibleTx(prisma, {
+        tenantSlug: auth.scope.tenantSlug,
+        customerId: auth.account.customerId,
+      }),
     ]);
+
+    const paymentMethods = await listTenantPublicPaymentMethods({
+      tenantSlug: auth.scope.tenantSlug,
+      surface: "CLIENT_PORTAL",
+      customerCreditEligible: creditCheck.eligible,
+    });
+    const portalVisibleIds = new Set(paymentMethods.map((m) => m.id));
+    const channels = rawChannels
+      .filter((ch) => portalVisibleIds.has(ch.id))
+      .map((ch) => sanitizeChannelForClientPortal(ch));
+
+    // Strictly sanitize payment receipts to omit internal treasuryAccountId on client portal responses
+    const sanitizedPayments = (paymentsData.payments || []).map((p) => {
+      const { treasuryAccountId: _omitTreasuryId, ...safePayment } = p;
+      void _omitTreasuryId;
+      return safePayment;
+    });
 
     return NextResponse.json({
       success: true,
       tenantSlug: auth.scope.tenantSlug,
       categoryLabels: PAYMENT_CHANNEL_CATEGORY_LABELS,
       channels,
+      paymentMethods,
+      creditEligible: creditCheck.eligible,
       ...paymentsData,
+      payments: sanitizedPayments,
     });
   } catch (err) {
     console.error("GET /api/client-portal/payments error:", err);
@@ -93,10 +123,10 @@ async function parseSubmissionBody(req: NextRequest): Promise<{
     typeof body.receiptDataUrl === "string"
       ? body.receiptDataUrl
       : typeof body.dataUrl === "string"
-      ? body.dataUrl
-      : typeof body.receiptFileBase64 === "string"
-      ? body.receiptFileBase64
-      : null;
+        ? body.dataUrl
+        : typeof body.receiptFileBase64 === "string"
+          ? body.receiptFileBase64
+          : null;
 
   let file: ReceiptFileInput | null = null;
   if (rawDataUrl) {

@@ -71,6 +71,10 @@ export interface DirectSalesDraftMetadata {
   splitPaidInput: string;
   tenderedCash: number | null;
   treasuryAccountId: string;
+  preferredPaymentMethodId?: string | null;
+  preferredPaymentMethodLabelAr?: string | null;
+  preferredPaymentMethodChannelType?: string | null;
+  paymentReference?: string | null;
   saleDate: string;
   overrideCreditLimit: boolean;
   creditOverrideReason: string | null;
@@ -123,6 +127,10 @@ export interface DirectSalesDraftSummary {
   splitPaidInput: string;
   tenderedCash: number | null;
   treasuryAccountId: string;
+  preferredPaymentMethodId: string | null;
+  preferredPaymentMethodLabelAr: string | null;
+  preferredPaymentMethodChannelType: string | null;
+  paymentReference: string | null;
   overrideCreditLimit: boolean;
   creditOverrideReason: string | null;
   softHold: DraftSoftHoldMeta;
@@ -202,6 +210,16 @@ export function parseDirectSalesDraftMeta(raw: string | null | undefined): Direc
           ? round2Decimal(Number(parsed.tenderedCash))
           : null,
       treasuryAccountId: parsed.treasuryAccountId ? String(parsed.treasuryAccountId) : "t1",
+      preferredPaymentMethodId: parsed.preferredPaymentMethodId
+        ? String(parsed.preferredPaymentMethodId).trim()
+        : null,
+      preferredPaymentMethodLabelAr: parsed.preferredPaymentMethodLabelAr
+        ? String(parsed.preferredPaymentMethodLabelAr).trim()
+        : null,
+      preferredPaymentMethodChannelType: parsed.preferredPaymentMethodChannelType
+        ? String(parsed.preferredPaymentMethodChannelType).trim().toUpperCase()
+        : null,
+      paymentReference: parsed.paymentReference ? String(parsed.paymentReference).trim() : null,
       saleDate: parsed.saleDate ? String(parsed.saleDate).slice(0, 10) : new Date().toISOString().slice(0, 10),
       overrideCreditLimit: Boolean(parsed.overrideCreditLimit),
       creditOverrideReason: parsed.creditOverrideReason ? String(parsed.creditOverrideReason) : null,
@@ -600,6 +618,10 @@ function serializeDraftInvoiceRow(row: {
     splitPaidInput: meta?.splitPaidInput || "",
     tenderedCash: meta?.tenderedCash ?? null,
     treasuryAccountId: meta?.treasuryAccountId || row.treasuryAccountId || "t1",
+    preferredPaymentMethodId: meta?.preferredPaymentMethodId ?? null,
+    preferredPaymentMethodLabelAr: meta?.preferredPaymentMethodLabelAr ?? null,
+    preferredPaymentMethodChannelType: meta?.preferredPaymentMethodChannelType ?? null,
+    paymentReference: meta?.paymentReference ?? null,
     overrideCreditLimit: Boolean(meta?.overrideCreditLimit),
     creditOverrideReason: meta?.creditOverrideReason ?? null,
     softHold: meta?.softHold || {
@@ -635,6 +657,10 @@ export async function saveDraftSalesInvoice(params: {
   splitPaidInput?: string;
   tenderedCash?: number | null;
   treasuryAccountId?: string | null;
+  preferredPaymentMethodId?: string | null;
+  preferredPaymentMethodLabelAr?: string | null;
+  preferredPaymentMethodChannelType?: string | null;
+  paymentReference?: string | null;
   currency?: string;
   date?: string;
   notes?: string;
@@ -839,6 +865,16 @@ export async function saveDraftSalesInvoice(params: {
           ? round2Decimal(Number(params.tenderedCash))
           : null,
       treasuryAccountId: params.treasuryAccountId || "t1",
+      preferredPaymentMethodId: params.preferredPaymentMethodId
+        ? String(params.preferredPaymentMethodId).trim()
+        : null,
+      preferredPaymentMethodLabelAr: params.preferredPaymentMethodLabelAr
+        ? String(params.preferredPaymentMethodLabelAr).trim()
+        : null,
+      preferredPaymentMethodChannelType: params.preferredPaymentMethodChannelType
+        ? String(params.preferredPaymentMethodChannelType).trim().toUpperCase()
+        : null,
+      paymentReference: params.paymentReference ? String(params.paymentReference).trim().slice(0, 120) : null,
       saleDate: saleDateStr,
       overrideCreditLimit: Boolean(params.overrideCreditLimit),
       creditOverrideReason: params.creditOverrideReason?.trim() || null,
@@ -1297,6 +1333,10 @@ export async function convertDraftSalesInvoice(params: {
   creditPaid?: number;
   tenderedCash?: number | null;
   treasuryAccountId?: string | null;
+  preferredPaymentMethodId?: string | null;
+  preferredPaymentMethodLabelAr?: string | null;
+  preferredPaymentMethodChannelType?: string | null;
+  paymentReference?: string | null;
   currency?: string;
   date?: string;
   notes?: string;

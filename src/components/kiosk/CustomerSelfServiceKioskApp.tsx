@@ -60,6 +60,10 @@ import {
 } from "@/lib/print/uasDocumentPrinter";
 import type { TenantUnitOfMeasureOption } from "@/components/sales/directSalesTypes";
 import type { WalkInGateState, WalkInStagingHint } from "@/lib/kiosk/walkInGateEngine";
+import type {
+  PublicPaymentChannelType,
+  TenantPublicPaymentMethod,
+} from "@/lib/payments/tenantPaymentMethodProjection";
 
 interface KioskBranding {
   tenantSlug: string;
@@ -151,6 +155,10 @@ interface CustomerTicketState {
   receiptVoucherNumber: string | null;
   qrVerificationHash: string | null;
   hasUnlistedCustomItems: boolean;
+  preferredPaymentMethodId?: string | null;
+  preferredPaymentMethodLabelAr?: string | null;
+  preferredPaymentMethodChannelType?: PublicPaymentChannelType | null;
+  paymentReference?: string | null;
   lines: Array<{
     itemId: string | null;
     sku: string;
@@ -306,6 +314,9 @@ export function CustomerSelfServiceKioskApp() {
   const [templates, setTemplates] = useState<readonly PortalCategoryTemplateSpec[]>(
     PORTAL_CATEGORY_TEMPLATES
   );
+  const [paymentMethods, setPaymentMethods] = useState<TenantPublicPaymentMethod[]>([]);
+  const [preferredPaymentMethodId, setPreferredPaymentMethodId] = useState<string>("");
+  const [paymentReference, setPaymentReference] = useState<string>("");
 
   // ATM-Style Session State Machine ("ATTRACT" landing -> "ACTIVE" request & receipt loop -> full wipe)
   const [atmPhase, setAtmPhase] = useState<"ATTRACT" | "ACTIVE">("ATTRACT");
@@ -441,6 +452,8 @@ export function CustomerSelfServiceKioskApp() {
       setActiveTicket(null);
       setCart([]);
       setCartNotes("");
+      setPreferredPaymentMethodId("");
+      setPaymentReference("");
       setCatalogSearch("");
       setSelectedTemplate("ALL");
       setSelectedCategory("ALL");
@@ -623,6 +636,7 @@ export function CustomerSelfServiceKioskApp() {
       device?: KioskDeviceInfo;
       unitOptions?: TenantUnitOfMeasureOption[];
       templates?: PortalCategoryTemplateSpec[];
+      paymentMethods?: TenantPublicPaymentMethod[];
       ticket?: CustomerTicketState | null;
     };
     setRevokedNotice(null);
@@ -630,6 +644,14 @@ export function CustomerSelfServiceKioskApp() {
     if (data.device) setDevice(data.device);
     if (Array.isArray(data.unitOptions)) setUnitOptions(data.unitOptions);
     if (Array.isArray(data.templates) && data.templates.length > 0) setTemplates(data.templates);
+    if (Array.isArray(data.paymentMethods)) {
+      setPaymentMethods(data.paymentMethods);
+      setPreferredPaymentMethodId((prev) => {
+        if (prev && data.paymentMethods!.some((m) => m.id === prev)) return prev;
+        const cashDefault = data.paymentMethods!.find((m) => m.channelType === "CASH");
+        return cashDefault?.id || data.paymentMethods!.find((m) => m.channelType !== "CREDIT_ELIGIBLE")?.id || "";
+      });
+    }
     if (data.ticket) {
       setActiveTicket(data.ticket);
     }
@@ -972,6 +994,8 @@ export function CustomerSelfServiceKioskApp() {
           customerCardCode: customerCardCode.trim() || null,
           visitSessionId,
           stagingHint,
+          preferredPaymentMethodId: preferredPaymentMethodId || null,
+          paymentReference: paymentReference.trim() || null,
           requestPortalAccount: requestPortalAccountOptIn,
         }),
       });
@@ -1078,6 +1102,8 @@ export function CustomerSelfServiceKioskApp() {
               customerCardCode: customerCardCode.trim() || null,
               visitSessionId,
               stagingHint,
+              preferredPaymentMethodId: preferredPaymentMethodId || null,
+              paymentReference: paymentReference.trim() || null,
               requestPortalAccount: requestPortalAccountOptIn,
               notes: cartNotes.trim(),
               items: itemsPayload,
@@ -1085,6 +1111,8 @@ export function CustomerSelfServiceKioskApp() {
             : {
               action: "REGISTER_GOODS",
               ticketId: activeTicket!.id,
+              preferredPaymentMethodId: preferredPaymentMethodId || null,
+              paymentReference: paymentReference.trim() || null,
               notes: cartNotes.trim(),
               items: itemsPayload,
             }
@@ -1200,6 +1228,16 @@ export function CustomerSelfServiceKioskApp() {
         { labelAr: "العميل", value: ticket.customerName },
         ...(ticket.customerPhone ? [{ labelAr: "الجوال", value: ticket.customerPhone }] : []),
         { labelAr: "الحالة", value: STATE_LABEL_AR[ticket.gateState] },
+        ...(ticket.preferredPaymentMethodLabelAr
+          ? [
+              {
+                labelAr: "وسيلة الدفع المفضلة",
+                value: ticket.paymentReference
+                  ? `${ticket.preferredPaymentMethodLabelAr} (مرجع: ${ticket.paymentReference})`
+                  : ticket.preferredPaymentMethodLabelAr,
+              },
+            ]
+          : []),
         ...(ticket.receiptVoucherNumber
           ? [{ labelAr: "سند القبض", value: ticket.receiptVoucherNumber }]
           : []),
@@ -1250,6 +1288,9 @@ export function CustomerSelfServiceKioskApp() {
       `العميل: ${ticket.customerName}`,
       `الأصناف: ${ticket.lines.length}`,
       `الإجمالي التقديري: ${formatMoney(ticket.totalConfirmed || ticket.totalEstimated, ticket.currency)}`,
+      ticket.preferredPaymentMethodLabelAr
+        ? `وسيلة الدفع المفضلة: ${ticket.preferredPaymentMethodLabelAr}${ticket.paymentReference ? ` (مرجع: ${ticket.paymentReference})` : ""}`
+        : "",
       ticket.invoiceNumber ? `الفاتورة: ${ticket.invoiceNumber}` : "",
     ]
       .filter(Boolean)
@@ -2877,6 +2918,94 @@ export function CustomerSelfServiceKioskApp() {
                 </div>
 
                 <div className={`space-y-2.5 pt-2.5 border-t ${styles.divider}`}>
+                  {/* Preferred Settlement Method Selector (Preference-Only — Cashier posts canonical ReceiptVoucher) */}
+                  {paymentMethods.length > 0 && (() => {
+                    const isAnonymousWalkInSession =
+                      !customerPhone.trim() &&
+                      !customerCardCode.trim() &&
+                      !activeTicket?.isReturningCustomer;
+                    const selectedMethod =
+                      paymentMethods.find((m) => m.id === preferredPaymentMethodId) || null;
+                    return (
+                      <div
+                        data-testid="kiosk-payment-methods-box"
+                        className={`rounded-2xl p-2.5 space-y-2 ${styles.toolbarSurface}`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={`text-[11px] font-black ${styles.heading}`}>
+                            وسيلة الدفع المفضلة عند الكاشير
+                          </span>
+                          <span className={`text-[10px] font-bold ${styles.muted}`}>
+                            للتفضيل فقط — الاعتماد لدى الكاشير
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {paymentMethods.map((m) => {
+                            const creditBlocked =
+                              m.channelType === "CREDIT_ELIGIBLE" && isAnonymousWalkInSession;
+                            const isSelected = preferredPaymentMethodId === m.id && !creditBlocked;
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                disabled={creditBlocked}
+                                data-testid={`kiosk-pm-${m.id}`}
+                                title={
+                                  creditBlocked
+                                    ? "خيار الآجل غير متاح للعميل النقدي السريع — يتطلب عميلاً مسجلاً بحد ائتماني نشط"
+                                    : m.instructions || m.labelAr
+                                }
+                                onClick={() => {
+                                  if (creditBlocked) {
+                                    showToast(
+                                      "الآجل غير متاح للعميل النقدي السريع (WALKIN-CASH-GUEST) — يتطلب عميلاً دائماً بحد ائتماني نشط"
+                                    );
+                                    return;
+                                  }
+                                  setPreferredPaymentMethodId(m.id);
+                                }}
+                                className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold transition ${
+                                  creditBlocked
+                                    ? "opacity-45 cursor-not-allowed border-dashed border-rose-300 text-rose-500"
+                                    : isSelected
+                                      ? styles.chipActive
+                                      : styles.chipIdle
+                                }`}
+                              >
+                                <span>{m.labelAr}</span>
+                                {m.currencies.length > 0 && (
+                                  <span className="mr-1 opacity-75 font-mono text-[9px]">
+                                    ({m.currencies.join("/")})
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {selectedMethod?.instructions && (
+                          <div className={`text-[10px] leading-relaxed ${styles.muted}`}>
+                            {selectedMethod.instructions}
+                          </div>
+                        )}
+                        {selectedMethod &&
+                          (selectedMethod.requiresReference ||
+                            selectedMethod.channelType === "BANK_TRANSFER" ||
+                            selectedMethod.channelType === "WALLET" ||
+                            selectedMethod.channelType === "QR") && (
+                            <input
+                              type="text"
+                              dir="ltr"
+                              data-testid="kiosk-payment-reference-input"
+                              value={paymentReference}
+                              onChange={(e) => setPaymentReference(e.target.value)}
+                              placeholder="رقم الحوالة / المرجع (اختياري إن تم التحويل مسبقاً)..."
+                              className={`w-full rounded-xl px-3 py-1.5 text-xs text-right font-mono font-bold kiosk-themed-input ${styles.modalInput}`}
+                            />
+                          )}
+                      </div>
+                    );
+                  })()}
+
                   <input
                     type="text"
                     data-testid="kiosk-cart-notes-input"
@@ -3022,6 +3151,19 @@ export function CustomerSelfServiceKioskApp() {
                   )}
                 </span>
               </div>
+              {activeTicket.preferredPaymentMethodLabelAr && (
+                <div
+                  data-testid="kiosk-receipt-preferred-payment"
+                  className={`flex flex-wrap items-center justify-between gap-2 pt-1 border-t ${styles.divider} text-[11px] font-bold ${styles.heading}`}
+                >
+                  <span>وسيلة الدفع المفضلة: {activeTicket.preferredPaymentMethodLabelAr}</span>
+                  {activeTicket.paymentReference && (
+                    <span className="font-mono">
+                      المرجع: <bdi dir="ltr">{activeTicket.paymentReference}</bdi>
+                    </span>
+                  )}
+                </div>
+              )}
               {sessionTickets.length > 0 && (
                 <div className={`text-[11px] font-bold pt-1 border-t ${styles.divider} ${styles.priceText}`}>
                   كل تذاكر هذه الجلسة:{" "}

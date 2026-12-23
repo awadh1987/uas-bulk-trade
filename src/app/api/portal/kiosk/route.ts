@@ -34,6 +34,7 @@ import {
   submitKioskAfterSaleRequest,
 } from "@/lib/sales/afterSaleControlEngine";
 import { submitKioskPortalAccountRequest } from "@/lib/sales/walkInCustomerPolicy";
+import { listTenantPublicPaymentMethods } from "@/lib/payments/tenantPaymentMethodProjection";
 
 export const dynamic = "force-dynamic";
 
@@ -92,6 +93,10 @@ function sanitizeKioskTicketForCustomer(t: WalkInGateTicketView) {
     receiptVoucherNumber: t.receiptVoucherNumber,
     qrVerificationHash: t.qrVerificationHash,
     hasUnlistedCustomItems: t.hasUnlistedCustomItems,
+    preferredPaymentMethodId: t.preferredPaymentMethodId,
+    preferredPaymentMethodLabelAr: t.preferredPaymentMethodLabelAr,
+    preferredPaymentMethodChannelType: t.preferredPaymentMethodChannelType,
+    paymentReference: t.paymentReference,
     lines: t.lines.map((l) => ({
       itemId: l.itemId,
       sku: l.sku,
@@ -593,9 +598,21 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       });
     }
 
-    // Default action=status: return branding, kiosk device config, commercial units, templates, and optional ticket status
+    if (action === "payment_methods") {
+      const paymentMethods = await listTenantPublicPaymentMethods({
+        tenantSlug: scope.tenantSlug,
+        surface: "KIOSK",
+        customerCreditEligible: true,
+      });
+      return NextResponse.json({
+        success: true,
+        paymentMethods,
+      });
+    }
+
+    // Default action=status: return branding, kiosk device config, commercial units, templates, payment methods, and optional ticket status
     const ticketId = (sp.get("ticketId") || "").trim();
-    const [branding, rawUoms, activeTicket] = await Promise.all([
+    const [branding, rawUoms, activeTicket, paymentMethods] = await Promise.all([
       resolvePublicTenantBranding(scope.tenantSlug),
       prisma.unitOfMeasure
         .findMany({
@@ -610,6 +627,11 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           deviceId: verify.device.deviceId,
         })
         : Promise.resolve(null),
+      listTenantPublicPaymentMethods({
+        tenantSlug: scope.tenantSlug,
+        surface: "KIOSK",
+        customerCreditEligible: true,
+      }),
     ]);
 
     return NextResponse.json({
@@ -618,6 +640,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       device: verify.device,
       unitOptions: buildCommercialTenantUnitOptions(rawUoms),
       templates: PORTAL_CATEGORY_TEMPLATES,
+      paymentMethods,
       ticket: activeTicket ? sanitizeKioskTicketForCustomer(activeTicket) : null,
     });
   } catch (err) {
@@ -695,6 +718,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           customerCardCode: body.customerCardCode ? String(body.customerCardCode) : null,
           visitSessionId: body.visitSessionId ? String(body.visitSessionId) : null,
           stagingHint: body.stagingHint ? String(body.stagingHint) : null,
+          preferredPaymentMethodId: body.preferredPaymentMethodId
+            ? String(body.preferredPaymentMethodId).trim()
+            : null,
+          paymentReference: body.paymentReference ? String(body.paymentReference).trim() : null,
           notes: body.notes ? String(body.notes) : undefined,
           items: rawItems.map((it) => ({
             itemId: it.itemId ? String(it.itemId).trim() : null,
@@ -770,11 +797,11 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             deduplicated: res.deduplicated,
             request: res.request
               ? {
-                  id: res.request.id,
-                  requestNumber: res.request.requestNumber,
-                  requestStatus: res.request.requestStatus,
-                  createdAt: res.request.createdAt,
-                }
+                id: res.request.id,
+                requestNumber: res.request.requestNumber,
+                requestStatus: res.request.requestStatus,
+                createdAt: res.request.createdAt,
+              }
               : null,
           },
           { status: res.deduplicated ? 200 : 201 }
@@ -792,6 +819,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           customerCardCode: body.customerCardCode ? String(body.customerCardCode) : null,
           visitSessionId: body.visitSessionId ? String(body.visitSessionId) : null,
           stagingHint: body.stagingHint ? String(body.stagingHint) : null,
+          preferredPaymentMethodId: body.preferredPaymentMethodId
+            ? String(body.preferredPaymentMethodId).trim()
+            : null,
+          paymentReference: body.paymentReference ? String(body.paymentReference).trim() : null,
         });
         let portalAccountRequest: {
           id?: string;
@@ -843,6 +874,18 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           tenantSlug: scope.tenantSlug,
           ticketId,
           deviceId: verify.device.deviceId,
+          preferredPaymentMethodId:
+            body.preferredPaymentMethodId !== undefined
+              ? body.preferredPaymentMethodId
+                ? String(body.preferredPaymentMethodId).trim()
+                : null
+              : undefined,
+          paymentReference:
+            body.paymentReference !== undefined
+              ? body.paymentReference
+                ? String(body.paymentReference).trim()
+                : null
+              : undefined,
           notes: body.notes ? String(body.notes) : undefined,
           items: rawItems.map((it) => ({
             itemId: it.itemId ? String(it.itemId).trim() : null,
@@ -928,6 +971,16 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       return jsonError(`إجراء كشك غير معروف: ${action || "(empty)"}`, 400);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "تعذر تنفيذ طلب بوابة العملاء";
+      if (msg.includes("CREDIT_NOT_ALLOWED_FOR_WALKIN_GUEST")) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: "CREDIT_NOT_ALLOWED_FOR_WALKIN_GUEST",
+            error: msg,
+          },
+          { status: 403 }
+        );
+      }
       const status = msg.includes("NOT_FOUND")
         ? 404
         : msg.includes("GATE_ENTRY_NOT_APPROVED") || msg.includes("INVALID_STATE")

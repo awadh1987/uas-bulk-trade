@@ -94,6 +94,10 @@ export interface CounterTicketState {
   splitPaidInput: string;
   tenderedCashInput: string;
   treasuryAccountId: string;
+  preferredPaymentMethodId?: string | null;
+  preferredPaymentMethodLabelAr?: string | null;
+  preferredPaymentMethodChannelType?: string | null;
+  paymentReference?: string | null;
   currency: "YER" | "SAR" | "USD";
   saleDate: string;
   notes: string;
@@ -129,6 +133,10 @@ export interface ServerParkedDraft {
   splitPaidInput: string;
   tenderedCash: number | null;
   treasuryAccountId: string;
+  preferredPaymentMethodId?: string | null;
+  preferredPaymentMethodLabelAr?: string | null;
+  preferredPaymentMethodChannelType?: string | null;
+  paymentReference?: string | null;
   overrideCreditLimit: boolean;
   creditOverrideReason: string | null;
   softHold: {
@@ -252,6 +260,10 @@ export function createEmptyTicket(params: {
     splitPaidInput: "",
     tenderedCashInput: "",
     treasuryAccountId: params.defaultTreasuryId,
+    preferredPaymentMethodId: null,
+    preferredPaymentMethodLabelAr: null,
+    preferredPaymentMethodChannelType: null,
+    paymentReference: null,
     currency: "YER",
     saleDate: new Date().toISOString().slice(0, 10),
     notes: "",

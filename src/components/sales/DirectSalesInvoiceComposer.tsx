@@ -498,6 +498,10 @@ export function DirectSalesInvoiceComposer({
                   ? String(draft.tenderedCash)
                   : "",
               treasuryAccountId: draft.treasuryAccountId || defaultTreasuryId,
+              preferredPaymentMethodId: draft.preferredPaymentMethodId ?? null,
+              preferredPaymentMethodLabelAr: draft.preferredPaymentMethodLabelAr ?? null,
+              preferredPaymentMethodChannelType: draft.preferredPaymentMethodChannelType ?? null,
+              paymentReference: draft.paymentReference ?? null,
               currency:
                 draft.currency === "SAR" || draft.currency === "USD" ? draft.currency : "YER",
               saleDate: draft.date || new Date().toISOString().slice(0, 10),
@@ -1115,6 +1119,10 @@ export function DirectSalesInvoiceComposer({
           splitPaidInput: activeTicket.splitPaidInput,
           tenderedCash: tenderedCashNumber,
           treasuryAccountId: activeTicket.treasuryAccountId,
+          preferredPaymentMethodId: activeTicket.preferredPaymentMethodId ?? null,
+          preferredPaymentMethodLabelAr: activeTicket.preferredPaymentMethodLabelAr ?? null,
+          preferredPaymentMethodChannelType: activeTicket.preferredPaymentMethodChannelType ?? null,
+          paymentReference: activeTicket.paymentReference ?? null,
           currency: activeTicket.currency,
           date: activeTicket.saleDate,
           notes: activeTicket.notes,
@@ -1237,6 +1245,10 @@ export function DirectSalesInvoiceComposer({
           ? String(draft.tenderedCash)
           : "",
       treasuryAccountId: draft.treasuryAccountId || defaultTreasuryId,
+      preferredPaymentMethodId: draft.preferredPaymentMethodId ?? null,
+      preferredPaymentMethodLabelAr: draft.preferredPaymentMethodLabelAr ?? null,
+      preferredPaymentMethodChannelType: draft.preferredPaymentMethodChannelType ?? null,
+      paymentReference: draft.paymentReference ?? null,
       currency:
         draft.currency === "SAR" || draft.currency === "USD" ? draft.currency : "YER",
       saleDate: draft.date || new Date().toISOString().slice(0, 10),
@@ -3320,6 +3332,22 @@ export function DirectSalesInvoiceComposer({
               <Wallet className="w-4 h-4 text-emerald-600" />
               <span>التحصيل النقدي والتسوية المالية</span>
             </div>
+
+            {activeTicket.preferredPaymentMethodLabelAr && (
+              <div
+                data-testid="direct-composer-preferred-payment"
+                className="p-2.5 rounded-xl bg-sky-50/80 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800/70 text-[11px] font-bold text-sky-900 dark:text-sky-200 flex flex-wrap items-center justify-between gap-2"
+              >
+                <span>
+                  تفضيل الدفع من الكشك: <strong>{activeTicket.preferredPaymentMethodLabelAr}</strong>
+                </span>
+                {activeTicket.paymentReference && (
+                  <span className="font-mono">
+                    مرجع: <bdi dir="ltr">{activeTicket.paymentReference}</bdi>
+                  </span>
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-3 gap-1.5">
               {(

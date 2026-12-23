@@ -224,6 +224,16 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
               ? Number(body.tenderedCash)
               : null,
           treasuryAccountId: body.treasuryAccountId ? String(body.treasuryAccountId).trim() : "t1",
+          preferredPaymentMethodId: body.preferredPaymentMethodId
+            ? String(body.preferredPaymentMethodId).trim()
+            : null,
+          preferredPaymentMethodLabelAr: body.preferredPaymentMethodLabelAr
+            ? String(body.preferredPaymentMethodLabelAr).trim()
+            : null,
+          preferredPaymentMethodChannelType: body.preferredPaymentMethodChannelType
+            ? String(body.preferredPaymentMethodChannelType).trim().toUpperCase()
+            : null,
+          paymentReference: body.paymentReference ? String(body.paymentReference).trim() : null,
           currency: body.currency ? String(body.currency).trim().toUpperCase() : "YER",
           date: body.date ? String(body.date).trim() : undefined,
           notes: body.notes ? String(body.notes) : "",
@@ -475,6 +485,16 @@ async function handleInvoiceUpdate(req: NextRequest) {
             ? Number(body.tenderedCash)
             : null,
         treasuryAccountId: body.treasuryAccountId ? String(body.treasuryAccountId).trim() : "t1",
+        preferredPaymentMethodId: body.preferredPaymentMethodId
+          ? String(body.preferredPaymentMethodId).trim()
+          : null,
+        preferredPaymentMethodLabelAr: body.preferredPaymentMethodLabelAr
+          ? String(body.preferredPaymentMethodLabelAr).trim()
+          : null,
+        preferredPaymentMethodChannelType: body.preferredPaymentMethodChannelType
+          ? String(body.preferredPaymentMethodChannelType).trim().toUpperCase()
+          : null,
+        paymentReference: body.paymentReference ? String(body.paymentReference).trim() : null,
         currency: body.currency ? String(body.currency).trim().toUpperCase() : existing.currency,
         date: body.date ? String(body.date).trim() : existing.date.toISOString().slice(0, 10),
         notes: body.notes !== undefined ? String(body.notes) : existing.notes || "",

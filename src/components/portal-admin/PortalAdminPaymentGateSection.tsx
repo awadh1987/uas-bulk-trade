@@ -24,6 +24,7 @@ import type {
   ClientPaymentReceiptView,
   PaymentPaginationMeta,
 } from "@/components/client-portal/ClientPaymentsSection";
+import type { TenantPaymentMethodVisibilityConfig } from "@/lib/payments/tenantPaymentMethodProjection";
 
 interface ChannelPreset {
   code: string;
@@ -105,7 +106,12 @@ export function PortalAdminPaymentGateSection({
   const [chTreasuryAccountId, setChTreasuryAccountId] = useState<string>("");
   const [chDisplayOrder, setChDisplayOrder] = useState<string>("1");
   const [chIsActive, setChIsActive] = useState<boolean>(true);
+  const [chShowInKiosk, setChShowInKiosk] = useState<boolean>(true);
+  const [chShowInClientPortal, setChShowInClientPortal] = useState<boolean>(true);
+  const [chRequiresReference, setChRequiresReference] = useState<boolean>(true);
   const [savingChannel, setSavingChannel] = useState<boolean>(false);
+  const [visibilityConfig, setVisibilityConfig] = useState<TenantPaymentMethodVisibilityConfig | null>(null);
+  const [savingVisibility, setSavingVisibility] = useState<boolean>(false);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -149,10 +155,12 @@ export function PortalAdminPaymentGateSection({
       if (res.ok) {
         const data = (await res.json()) as {
           channels?: ClientPaymentChannelView[];
+          visibilityConfig?: TenantPaymentMethodVisibilityConfig;
           presets?: ChannelPreset[];
           treasuries?: TreasuryOption[];
         };
         setChannels(data.channels || []);
+        if (data.visibilityConfig) setVisibilityConfig(data.visibilityConfig);
         if (data.presets) setPresets(data.presets);
         if (data.treasuries) {
           setTreasuries(data.treasuries);
@@ -243,6 +251,9 @@ export function PortalAdminPaymentGateSection({
     setChInstructionsAr("");
     setChDisplayOrder(String(channels.length + 1));
     setChIsActive(true);
+    setChShowInKiosk(true);
+    setChShowInClientPortal(true);
+    setChRequiresReference(true);
     if (treasuries[0]) setChTreasuryAccountId(treasuries[0].id);
   }
 
@@ -256,9 +267,40 @@ export function PortalAdminPaymentGateSection({
     setChBeneficiaryName(ch.beneficiaryName);
     setChIbanOrBranch(ch.ibanOrBranch || "");
     setChInstructionsAr(ch.instructionsAr || "");
-    setChTreasuryAccountId(ch.treasuryAccountId);
+    setChTreasuryAccountId(ch.treasuryAccountId || "");
     setChDisplayOrder(String(ch.displayOrder));
     setChIsActive(ch.isActive);
+    setChShowInKiosk(ch.showInKiosk ?? true);
+    setChShowInClientPortal(ch.showInClientPortal ?? true);
+    setChRequiresReference(ch.requiresReference ?? ch.category !== "CASH_DEPOSIT");
+  }
+
+  async function handleSaveVisibilityPatch(patch: Partial<TenantPaymentMethodVisibilityConfig>) {
+    setSavingVisibility(true);
+    try {
+      const res = await fetch("/api/portal-admin/payment-channels", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "UPDATE_VISIBILITY",
+          visibilityConfig: patch,
+        }),
+      });
+      const data = (await res.json()) as {
+        visibilityConfig?: TenantPaymentMethodVisibilityConfig;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        onToast(data.error || "تعذر تحديث إعدادات الظهور");
+        return;
+      }
+      if (data.visibilityConfig) setVisibilityConfig(data.visibilityConfig);
+      onToast(data.message || "✅ تم تحديث إعدادات الظهور");
+      await loadChannels();
+    } finally {
+      setSavingVisibility(false);
+    }
   }
 
   async function handleSaveChannel(e: React.FormEvent) {
@@ -281,6 +323,9 @@ export function PortalAdminPaymentGateSection({
           treasuryAccountId: chTreasuryAccountId,
           displayOrder: Number(chDisplayOrder) || 1,
           isActive: chIsActive,
+          showInKiosk: chShowInKiosk,
+          showInClientPortal: chShowInClientPortal,
+          requiresReference: chRequiresReference,
         }),
       });
       const data = (await res.json()) as { message?: string; error?: string };
@@ -490,14 +535,40 @@ export function PortalAdminPaymentGateSection({
                 />
               </div>
 
-              <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
-                <input id={`${formUid}-f11`} name="checkbox_field_11"
-                  type="checkbox"
-                  checked={chIsActive}
-                  onChange={(e) => setChIsActive(e.target.checked)}
-                />
-                <span>تفعيل الحساب وإظهاره للعملاء في بوابة السداد</span>
-              </label>
+              <div className="flex flex-wrap items-center gap-4 pt-1">
+                <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
+                  <input id={`${formUid}-f11`} name="checkbox_field_11"
+                    type="checkbox"
+                    checked={chIsActive}
+                    onChange={(e) => setChIsActive(e.target.checked)}
+                  />
+                  <span>تفعيل القناة</span>
+                </label>
+                <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
+                  <input id={`${formUid}-f11-kiosk`} name="checkbox_show_kiosk"
+                    type="checkbox"
+                    checked={chShowInKiosk}
+                    onChange={(e) => setChShowInKiosk(e.target.checked)}
+                  />
+                  <span>إظهار في شاشة الكشك</span>
+                </label>
+                <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
+                  <input id={`${formUid}-f11-portal`} name="checkbox_show_portal"
+                    type="checkbox"
+                    checked={chShowInClientPortal}
+                    onChange={(e) => setChShowInClientPortal(e.target.checked)}
+                  />
+                  <span>إظهار في بوابة العملاء</span>
+                </label>
+                <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
+                  <input id={`${formUid}-f11-ref`} name="checkbox_requires_ref"
+                    type="checkbox"
+                    checked={chRequiresReference}
+                    onChange={(e) => setChRequiresReference(e.target.checked)}
+                  />
+                  <span>يتطلب رقم مرجع / حوالة</span>
+                </label>
+              </div>
 
               <div>
                 <button
@@ -546,11 +617,10 @@ export function PortalAdminPaymentGateSection({
                         )}
                         <span className="font-black">{ch.displayNameAr}</span>
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                            ch.isActive
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${ch.isActive
                               ? "bg-emerald-100 text-emerald-700"
                               : "bg-slate-200 text-slate-600"
-                          }`}
+                            }`}
                         >
                           {ch.isActive ? "نشط" : "معطل"}
                         </span>
@@ -564,6 +634,29 @@ export function PortalAdminPaymentGateSection({
                       الحساب المالي المرتبط: <strong>{ch.treasuryNameAr || ch.treasuryAccountId}</strong>
                       {ch.glAccountCode ? ` (GL ${ch.glAccountCode})` : ""}
                     </div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                      <span
+                        className={`px-2 py-0.5 rounded-full font-bold ${(ch.showInKiosk ?? true)
+                            ? "bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300"
+                            : "bg-slate-100 text-slate-500 dark:bg-slate-800"
+                          }`}
+                      >
+                        الكشك: {(ch.showInKiosk ?? true) ? "ظاهر" : "مخفي"}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full font-bold ${(ch.showInClientPortal ?? true)
+                            ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                            : "bg-slate-100 text-slate-500 dark:bg-slate-800"
+                          }`}
+                      >
+                        بوابة العملاء: {(ch.showInClientPortal ?? true) ? "ظاهر" : "مخفي"}
+                      </span>
+                      {(ch.requiresReference ?? ch.category !== "CASH_DEPOSIT") && (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-200 font-bold">
+                          يتطلب رقم مرجع
+                        </span>
+                      )}
+                    </div>
                     {canManageChannels && (
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         <button
@@ -572,6 +665,34 @@ export function PortalAdminPaymentGateSection({
                           className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 font-bold"
                         >
                           تعديل
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingVisibility}
+                          onClick={() =>
+                            void handleSaveVisibilityPatch({
+                              channelOverrides: {
+                                [ch.id]: { showInKiosk: !(ch.showInKiosk ?? true) },
+                              },
+                            })
+                          }
+                          className="px-2.5 py-1 rounded-lg border border-sky-400 text-sky-700 dark:text-sky-300 font-bold disabled:opacity-50"
+                        >
+                          {(ch.showInKiosk ?? true) ? "إخفاء من الكشك" : "إظهار في الكشك"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingVisibility}
+                          onClick={() =>
+                            void handleSaveVisibilityPatch({
+                              channelOverrides: {
+                                [ch.id]: { showInClientPortal: !(ch.showInClientPortal ?? true) },
+                              },
+                            })
+                          }
+                          className="px-2.5 py-1 rounded-lg border border-emerald-400 text-emerald-700 dark:text-emerald-300 font-bold disabled:opacity-50"
+                        >
+                          {(ch.showInClientPortal ?? true) ? "إخفاء من البوابة" : "إظهار في البوابة"}
                         </button>
                         <button
                           type="button"
@@ -596,6 +717,76 @@ export function PortalAdminPaymentGateSection({
             )}
           </div>
         </div>
+
+        {/* Built-in Cash & Credit Visibility Controls for Kiosk & Client Portal */}
+        {canManageChannels && visibilityConfig && (
+          <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="font-black text-sm">إعدادات ظهور الدفع النقدي والآجل (شاشة الكشك وبوابة العملاء)</h4>
+                <p className="text-[11px] text-slate-500">
+                  الآجل متاح حصراً للعملاء المعتمدين بحد ائتماني نشط ومحجوب تلقائياً عن العميل النقدي المجهول (WALKIN-CASH-GUEST).
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2">
+                <div className="font-black text-xs">نقداً عند الكاشير (CASH)</div>
+                <div className="flex flex-wrap items-center gap-4">
+                  <label className="inline-flex items-center gap-1.5 font-bold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      disabled={savingVisibility}
+                      checked={visibilityConfig.cashShowInKiosk}
+                      onChange={(e) =>
+                        void handleSaveVisibilityPatch({ cashShowInKiosk: e.target.checked })
+                      }
+                    />
+                    <span>إظهار في الكشك</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 font-bold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      disabled={savingVisibility}
+                      checked={visibilityConfig.cashShowInClientPortal}
+                      onChange={(e) =>
+                        void handleSaveVisibilityPatch({ cashShowInClientPortal: e.target.checked })
+                      }
+                    />
+                    <span>إظهار في بوابة العملاء</span>
+                  </label>
+                </div>
+              </div>
+              <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2">
+                <div className="font-black text-xs">آجل / على الحساب (CREDIT_ELIGIBLE)</div>
+                <div className="flex flex-wrap items-center gap-4">
+                  <label className="inline-flex items-center gap-1.5 font-bold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      disabled={savingVisibility}
+                      checked={visibilityConfig.creditShowInKiosk}
+                      onChange={(e) =>
+                        void handleSaveVisibilityPatch({ creditShowInKiosk: e.target.checked })
+                      }
+                    />
+                    <span>إظهار في الكشك (للعملاء المعتمدين)</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 font-bold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      disabled={savingVisibility}
+                      checked={visibilityConfig.creditShowInClientPortal}
+                      onChange={(e) =>
+                        void handleSaveVisibilityPatch({ creditShowInClientPortal: e.target.checked })
+                      }
+                    />
+                    <span>إظهار في بوابة العملاء (حسب الحد الائتماني)</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -661,15 +852,14 @@ export function PortalAdminPaymentGateSection({
                       <bdi dir="ltr">{p.submissionNumber}</bdi>
                     </span>
                     <span
-                      className={`px-2.5 py-0.5 rounded-full font-extrabold text-[11px] ${
-                        p.status === "APPROVED"
+                      className={`px-2.5 py-0.5 rounded-full font-extrabold text-[11px] ${p.status === "APPROVED"
                           ? "bg-emerald-100 text-emerald-700"
                           : p.status === "RETURNED_FOR_CLARIFICATION"
-                          ? "bg-amber-100 text-amber-800"
-                          : p.status === "REJECTED"
-                          ? "bg-rose-100 text-rose-700"
-                          : "bg-indigo-100 text-indigo-800"
-                      }`}
+                            ? "bg-amber-100 text-amber-800"
+                            : p.status === "REJECTED"
+                              ? "bg-rose-100 text-rose-700"
+                              : "bg-indigo-100 text-indigo-800"
+                        }`}
                     >
                       {p.statusLabelAr}
                     </span>

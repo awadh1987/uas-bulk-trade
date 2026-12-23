@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { withTenantRoute } from "@/lib/prisma";
+import { prisma, withTenantRoute } from "@/lib/prisma";
 import { corsOptionsResponse, jsonError } from "@/lib/apiHelpers";
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
 import { resolveAuthenticatedClient } from "@/lib/clientPortal/clientAuth";
@@ -13,6 +13,12 @@ import {
   normalizeAfterSaleRequestType,
   submitClientPortalAfterSaleRequest,
 } from "@/lib/sales/afterSaleControlEngine";
+import {
+  isCustomerCreditEligibleTx,
+  listClientPortalPaymentDeclarations,
+  listTenantPublicPaymentMethods,
+  submitClientPortalPaymentDeclaration,
+} from "@/lib/payments/tenantPaymentMethodProjection";
 import { withIdempotency } from "@/lib/idempotencyGuard";
 
 export const dynamic = "force-dynamic";
@@ -58,19 +64,34 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const page = searchParams.get("page") ? Math.max(1, Number.parseInt(searchParams.get("page") || "1", 10) || 1) : null;
     const pageSize = Math.min(200, Math.max(1, Number.parseInt(searchParams.get("pageSize") || "50", 10) || 50));
 
-    const [snapshot, notifications, afterSaleRequests] = await Promise.all([
-      getClientPortalFinancialSnapshot({
-        customerId: auth.account.customerId,
-        fromDate,
-        toDate,
-      }),
-      getClientPortalNotifications(auth.account.id),
-      listClientPortalAfterSaleRequests({
-        tenantSlug: auth.scope.tenantSlug,
-        clientAccountId: auth.account.id,
-        customerId: auth.account.customerId,
-      }),
-    ]);
+    const [snapshot, notifications, afterSaleRequests, creditCheck, paymentDeclarations] =
+      await Promise.all([
+        getClientPortalFinancialSnapshot({
+          customerId: auth.account.customerId,
+          fromDate,
+          toDate,
+        }),
+        getClientPortalNotifications(auth.account.id),
+        listClientPortalAfterSaleRequests({
+          tenantSlug: auth.scope.tenantSlug,
+          clientAccountId: auth.account.id,
+          customerId: auth.account.customerId,
+        }),
+        isCustomerCreditEligibleTx(prisma, {
+          tenantSlug: auth.scope.tenantSlug,
+          customerId: auth.account.customerId,
+        }),
+        listClientPortalPaymentDeclarations({
+          tenantSlug: auth.scope.tenantSlug,
+          clientAccountId: auth.account.id,
+        }),
+      ]);
+
+    const paymentMethods = await listTenantPublicPaymentMethods({
+      tenantSlug: auth.scope.tenantSlug,
+      surface: "CLIENT_PORTAL",
+      customerCreditEligible: creditCheck.eligible,
+    });
 
     const filteredBills = search
       ? snapshot.bills.filter(
@@ -110,6 +131,9 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       },
       notifications,
       afterSaleRequests,
+      creditEligible: creditCheck.eligible,
+      paymentMethods,
+      paymentDeclarations,
     });
   } catch (err) {
     console.error("GET /api/client-portal/statement error:", err);
@@ -134,6 +158,47 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
       const body = (await r.json().catch(() => ({}))) as Record<string, unknown>;
       const action = String(body.action || "SUBMIT_AFTER_SALE_REQUEST").trim().toUpperCase();
+
+      if (action === "SUBMIT_PAYMENT_DECLARATION") {
+        const idempotencyKey =
+          (r.headers.get("x-idempotency-key") || "").trim() ||
+          (body.idempotencyKey ? String(body.idempotencyKey).trim() : null);
+
+        const result = await submitClientPortalPaymentDeclaration({
+          tenantSlug: auth.scope.tenantSlug,
+          clientAccountId: auth.account.id,
+          customerId: auth.account.customerId,
+          clientDisplayName: auth.account.tradeName || auth.account.fullName,
+          clientPhone: auth.account.phone,
+          paymentMethodId: String(body.paymentMethodId || body.preferredPaymentMethodId || "").trim(),
+          transferReference: body.transferReference
+            ? String(body.transferReference)
+            : body.paymentReference
+              ? String(body.paymentReference)
+              : null,
+          amount:
+            body.amount !== undefined && body.amount !== null && body.amount !== ""
+              ? Number(body.amount)
+              : null,
+          currency: body.currency ? String(body.currency) : null,
+          note: body.note ? String(body.note) : body.clientNotes ? String(body.clientNotes) : null,
+          invoiceId: body.invoiceId ? String(body.invoiceId).trim() : null,
+          idempotencyKey,
+        });
+
+        return NextResponse.json(
+          {
+            success: true,
+            declaration: result.declaration,
+            idempotentReplay: result.idempotentReplay,
+            message: result.idempotentReplay
+              ? "ℹ️ تم تسجيل هذا التصريح مسبقاً (حماية ضد التكرار)"
+              : "✅ تم تسجيل تفضيل/تصريح السداد بنجاح — بانتظار مراجعة واعتماد المحاسب",
+          },
+          { status: result.idempotentReplay ? 200 : 201 }
+        );
+      }
+
       if (action !== "SUBMIT_AFTER_SALE_REQUEST") {
         return jsonError("إجراء غير معروف في كشف الحساب", 400);
       }
@@ -168,8 +233,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         { status: 201 }
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "تعذر إرسال طلب ما بعد البيع";
-      const status = msg.includes("INVOICE_NOT_OWNED") ? 403 : 400;
+      const msg = err instanceof Error ? err.message : "تعذر تنفيذ الطلب في كشف الحساب";
+      const status =
+        msg.includes("INVOICE_NOT_OWNED") || msg.includes("CREDIT_NOT_ELIGIBLE") ? 403 : 400;
       return jsonError(msg, status);
     }
   });

@@ -1390,6 +1390,17 @@ export function WalkInGateQueuePanel({
                   </span>
                 </div>
 
+                {payingTicket.preferredPaymentMethodLabelAr && (
+                  <div className="p-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                    <span>وسيلة الدفع المفضلة من العميل: {payingTicket.preferredPaymentMethodLabelAr}</span>
+                    {payingTicket.paymentReference && (
+                      <span className="font-mono">
+                        المرجع: <bdi dir="ltr">{payingTicket.paymentReference}</bdi>
+                      </span>
+                    )}
+                  </div>
+                )}
+
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="block font-bold mb-1">المبلغ المدفوع الآن</label>
@@ -1602,6 +1613,20 @@ export function WalkInGateQueuePanel({
                         {badge.label}
                       </span>
                     </div>
+
+                    {t.preferredPaymentMethodLabelAr && (
+                      <div
+                        data-testid={`gate-ticket-payment-pref-${t.queueToken}`}
+                        className="px-2.5 py-1.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 text-[11px] font-bold text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <span>تفضيل الدفع: {t.preferredPaymentMethodLabelAr}</span>
+                        {t.paymentReference && (
+                          <span className="font-mono">
+                            مرجع: <bdi dir="ltr">{t.paymentReference}</bdi>
+                          </span>
+                        )}
+                      </div>
+                    )}
 
                     {t.lines.length > 0 && (
                       <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-2.5 space-y-1 text-[11px]">

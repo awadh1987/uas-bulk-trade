@@ -21,6 +21,12 @@ import {
   normalizeKioskScreenMode,
   type KioskScreenMode,
 } from "@/lib/kiosk/kioskDeviceService";
+import {
+  isCustomerCreditEligibleTx,
+  listTenantPublicPaymentMethods,
+  resolveInternalTreasuryForPaymentMethod,
+  type PublicPaymentChannelType,
+} from "@/lib/payments/tenantPaymentMethodProjection";
 
 export const WALKIN_GATE_META_KIND = "WALKIN_GATE_V1";
 export const DEFAULT_GATE_TICKET_TTL_HOURS = 4;
@@ -116,6 +122,10 @@ export interface WalkInGateMetadata {
   currency: string;
   fulfillmentMode: DirectSalesFulfillmentMode;
   hasUnlistedCustomItems: boolean;
+  preferredPaymentMethodId: string | null;
+  preferredPaymentMethodLabelAr: string | null;
+  preferredPaymentMethodChannelType: PublicPaymentChannelType | null;
+  paymentReference: string | null;
 }
 
 export interface WalkInGateTicketView {
@@ -158,6 +168,10 @@ export interface WalkInGateTicketView {
   qrVerificationHash: string | null;
   fulfillmentMode: DirectSalesFulfillmentMode;
   hasUnlistedCustomItems: boolean;
+  preferredPaymentMethodId: string | null;
+  preferredPaymentMethodLabelAr: string | null;
+  preferredPaymentMethodChannelType: PublicPaymentChannelType | null;
+  paymentReference: string | null;
   notes: string;
   lines: WalkInGateLineItem[];
   approvedByName: string | null;
@@ -249,6 +263,23 @@ export function parseWalkInGateMeta(raw: string | null | undefined): WalkInGateM
           ? "QUEUE_OUTBOUND_PICK"
           : "DIRECT_COUNTER_DISPATCH",
       hasUnlistedCustomItems: Boolean(parsed.hasUnlistedCustomItems),
+      preferredPaymentMethodId: parsed.preferredPaymentMethodId
+        ? String(parsed.preferredPaymentMethodId).trim()
+        : null,
+      preferredPaymentMethodLabelAr: parsed.preferredPaymentMethodLabelAr
+        ? String(parsed.preferredPaymentMethodLabelAr).trim()
+        : null,
+      preferredPaymentMethodChannelType:
+        parsed.preferredPaymentMethodChannelType === "CASH" ||
+          parsed.preferredPaymentMethodChannelType === "BANK_TRANSFER" ||
+          parsed.preferredPaymentMethodChannelType === "WALLET" ||
+          parsed.preferredPaymentMethodChannelType === "QR" ||
+          parsed.preferredPaymentMethodChannelType === "CREDIT_ELIGIBLE"
+          ? parsed.preferredPaymentMethodChannelType
+          : null,
+      paymentReference: parsed.paymentReference
+        ? String(parsed.paymentReference).trim().slice(0, 120)
+        : null,
     };
   } catch {
     return null;
@@ -477,18 +508,18 @@ export async function matchOrCreateWalkInCustomerTx(
   let matchedCustomer =
     (cardCode
       ? await tx.customer.findFirst({
-          where: {
-            tenantSlug: params.tenantSlug,
-            OR: [{ code: cardCode }, { id: cardCode }],
-          },
-          include: { account: { select: { code: true } } },
-        })
+        where: {
+          tenantSlug: params.tenantSlug,
+          OR: [{ code: cardCode }, { id: cardCode }],
+        },
+        include: { account: { select: { code: true } } },
+      })
       : null) ||
     (linkedPortalAcc?.customerId
       ? await tx.customer.findFirst({
-          where: { id: linkedPortalAcc.customerId, tenantSlug: params.tenantSlug },
-          include: { account: { select: { code: true } } },
-        })
+        where: { id: linkedPortalAcc.customerId, tenantSlug: params.tenantSlug },
+        include: { account: { select: { code: true } } },
+      })
       : null);
 
   if (!matchedCustomer && phoneList.length > 0) {
@@ -668,7 +699,7 @@ async function nextDailyQueueTokenTx(
   }
 
   let seq = Math.max(maxSeq, existingRows.length) + 1;
-  for (;;) {
+  for (; ;) {
     const queueToken = `A-${String(seq).padStart(3, "0")}`;
     const requestNumber = `${prefix}${queueToken.replace("-", "")}`;
     const exists = await tx.clientGoodsRequest.findUnique({
@@ -723,9 +754,9 @@ async function hydrateWalkInTicketTx(
 
   const customer = row.customerId
     ? await tx.customer.findUnique({
-        where: { id: row.customerId },
-        include: { account: { select: { code: true } } },
-      })
+      where: { id: row.customerId },
+      include: { account: { select: { code: true } } },
+    })
     : null;
 
   const isTerminal = meta.gateState === "PAID_COLLECTED" || meta.gateState === "EXITED" || meta.gateState === "CANCELLED";
@@ -802,6 +833,10 @@ async function hydrateWalkInTicketTx(
     qrVerificationHash: meta.qrVerificationHash,
     fulfillmentMode: meta.fulfillmentMode,
     hasUnlistedCustomItems: meta.hasUnlistedCustomItems,
+    preferredPaymentMethodId: meta.preferredPaymentMethodId,
+    preferredPaymentMethodLabelAr: meta.preferredPaymentMethodLabelAr,
+    preferredPaymentMethodChannelType: meta.preferredPaymentMethodChannelType,
+    paymentReference: meta.paymentReference,
     notes: row.staffNotes || row.pickupNotes || "",
     lines,
     approvedByName: meta.approvedByName,
@@ -812,6 +847,74 @@ async function hydrateWalkInTicketTx(
     exitedAt: meta.exitedAt,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+/**
+ * Validates a kiosk customer's preferred settlement method against the tenant's kiosk-enabled
+ * payment methods and strictly blocks `CREDIT_ELIGIBLE` (`آجل`) for anonymous `WALKIN-CASH-GUEST`
+ * sessions or customers without active approved credit terms.
+ */
+async function validateKioskPaymentPreferenceTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    tenantSlug: string;
+    preferredPaymentMethodId?: string | null;
+    paymentReference?: string | null;
+    matchedCustomerId: string | null;
+    isWalkInGuest: boolean;
+  }
+): Promise<{
+  preferredPaymentMethodId: string | null;
+  preferredPaymentMethodLabelAr: string | null;
+  preferredPaymentMethodChannelType: PublicPaymentChannelType | null;
+  paymentReference: string | null;
+}> {
+  const rawMethodId = String(params.preferredPaymentMethodId || "").trim();
+  const cleanRef = String(params.paymentReference || "").trim().slice(0, 120) || null;
+  if (!rawMethodId) {
+    return {
+      preferredPaymentMethodId: null,
+      preferredPaymentMethodLabelAr: null,
+      preferredPaymentMethodChannelType: null,
+      paymentReference: cleanRef,
+    };
+  }
+
+  const kioskMethods = await listTenantPublicPaymentMethods({
+    tenantSlug: params.tenantSlug,
+    surface: "KIOSK",
+    customerCreditEligible: true,
+  });
+  const matched = kioskMethods.find((m) => m.id === rawMethodId);
+  if (!matched) {
+    throw new Error(
+      "INVALID_PAYMENT_METHOD: وسيلة الدفع المختارة غير متاحة على شاشة الكشك لهذه المنشأة."
+    );
+  }
+
+  if (matched.channelType === "CREDIT_ELIGIBLE") {
+    if (params.isWalkInGuest || !params.matchedCustomerId) {
+      throw new Error(
+        "CREDIT_NOT_ALLOWED_FOR_WALKIN_GUEST: خيار السداد الآجل (آجل) محجوب عن العميل النقدي السريع (WALKIN-CASH-GUEST) ويتطلب عميلاً دائماً معتمداً بحد ائتماني نشط."
+      );
+    }
+    const creditCheck = await isCustomerCreditEligibleTx(tx, {
+      tenantSlug: params.tenantSlug,
+      customerId: params.matchedCustomerId,
+    });
+    if (!creditCheck.eligible) {
+      throw new Error(
+        "CREDIT_NOT_ALLOWED_FOR_WALKIN_GUEST: لا يمتلك هذا العميل حداً ائتمانياً نشطاً للسداد الآجل — يرجى اختيار وسيلة دفع نقدية أو إلكترونية."
+      );
+    }
+  }
+
+  return {
+    preferredPaymentMethodId: matched.id,
+    preferredPaymentMethodLabelAr: matched.labelAr,
+    preferredPaymentMethodChannelType: matched.channelType,
+    paymentReference: cleanRef,
   };
 }
 
@@ -829,6 +932,8 @@ export async function requestWalkInGateEntry(params: {
   customerCardCode?: string | null;
   visitSessionId?: string | null;
   stagingHint?: WalkInStagingHint | string | null;
+  preferredPaymentMethodId?: string | null;
+  paymentReference?: string | null;
   ttlHours?: number;
 }): Promise<WalkInGateTicketView> {
   const cleanName = String(params.customerName || "").trim();
@@ -864,6 +969,13 @@ export async function requestWalkInGateEntry(params: {
 
     const phoneCheck = normalizeClientPhone(rawPhone);
     const isWalkInGuest = !match.customer && !cleanName && !cardCode;
+    const paymentPref = await validateKioskPaymentPreferenceTx(tx, {
+      tenantSlug: params.tenantSlug,
+      preferredPaymentMethodId: params.preferredPaymentMethodId,
+      paymentReference: params.paymentReference,
+      matchedCustomerId: match.customer?.id ?? null,
+      isWalkInGuest: isWalkInGuest || !match.customer || match.customer.code === WALKIN_CASH_GUEST_CODE,
+    });
     const resolvedName =
       match.customer?.nameAr || cleanName || `${DEFAULT_WALKIN_GUEST_NAME} — ${queueToken}`;
     const resolvedPhone = match.customer?.phone || phoneCheck.normalized || rawPhone;
@@ -912,6 +1024,10 @@ export async function requestWalkInGateEntry(params: {
       fulfillmentMode:
         stagingHint === "WAREHOUSE_STAGING" ? "QUEUE_OUTBOUND_PICK" : "DIRECT_COUNTER_DISPATCH",
       hasUnlistedCustomItems: false,
+      preferredPaymentMethodId: paymentPref.preferredPaymentMethodId,
+      preferredPaymentMethodLabelAr: paymentPref.preferredPaymentMethodLabelAr,
+      preferredPaymentMethodChannelType: paymentPref.preferredPaymentMethodChannelType,
+      paymentReference: paymentPref.paymentReference,
     };
 
     const created = await tx.clientGoodsRequest.create({
@@ -1033,6 +1149,8 @@ export async function submitDirectGoodsRegistration(params: {
   customerCardCode?: string | null;
   visitSessionId?: string | null;
   stagingHint?: WalkInStagingHint | string | null;
+  preferredPaymentMethodId?: string | null;
+  paymentReference?: string | null;
   notes?: string;
   ttlHours?: number;
   items: Array<{
@@ -1204,6 +1322,13 @@ export async function submitDirectGoodsRegistration(params: {
     const now = new Date();
     const phoneCheck = normalizeClientPhone(rawPhone);
     const isWalkInGuest = !match.customer && !cleanName && !cardCode;
+    const paymentPref = await validateKioskPaymentPreferenceTx(tx, {
+      tenantSlug: params.tenantSlug,
+      preferredPaymentMethodId: params.preferredPaymentMethodId,
+      paymentReference: params.paymentReference,
+      matchedCustomerId: match.customer?.id ?? null,
+      isWalkInGuest: isWalkInGuest || !match.customer || match.customer.code === WALKIN_CASH_GUEST_CODE,
+    });
     const resolvedName =
       match.customer?.nameAr || cleanName || `${DEFAULT_WALKIN_GUEST_NAME} — ${queueToken}`;
     const resolvedPhone = match.customer?.phone || phoneCheck.normalized || rawPhone;
@@ -1253,6 +1378,10 @@ export async function submitDirectGoodsRegistration(params: {
       fulfillmentMode:
         stagingHint === "WAREHOUSE_STAGING" ? "QUEUE_OUTBOUND_PICK" : "DIRECT_COUNTER_DISPATCH",
       hasUnlistedCustomItems: hasUnlistedCustom,
+      preferredPaymentMethodId: paymentPref.preferredPaymentMethodId,
+      preferredPaymentMethodLabelAr: paymentPref.preferredPaymentMethodLabelAr,
+      preferredPaymentMethodChannelType: paymentPref.preferredPaymentMethodChannelType,
+      paymentReference: paymentPref.paymentReference,
     };
 
     const created = await tx.clientGoodsRequest.create({
@@ -1304,6 +1433,8 @@ export async function registerWalkInGoods(params: {
   tenantSlug: string;
   ticketId: string;
   deviceId: string;
+  preferredPaymentMethodId?: string | null;
+  paymentReference?: string | null;
   notes?: string;
   items: Array<{
     itemId?: string | null;
@@ -1459,12 +1590,36 @@ export async function registerWalkInGoods(params: {
     }
 
     const now = new Date();
+    const hasPaymentUpdate =
+      params.preferredPaymentMethodId !== undefined || params.paymentReference !== undefined;
+    const paymentPref = hasPaymentUpdate
+      ? await validateKioskPaymentPreferenceTx(tx, {
+        tenantSlug: params.tenantSlug,
+        preferredPaymentMethodId:
+          params.preferredPaymentMethodId !== undefined
+            ? params.preferredPaymentMethodId
+            : meta.preferredPaymentMethodId,
+        paymentReference:
+          params.paymentReference !== undefined ? params.paymentReference : meta.paymentReference,
+        matchedCustomerId: row.customerId,
+        isWalkInGuest: Boolean(meta.isWalkInGuest) || !row.customerId,
+      })
+      : {
+        preferredPaymentMethodId: meta.preferredPaymentMethodId,
+        preferredPaymentMethodLabelAr: meta.preferredPaymentMethodLabelAr,
+        preferredPaymentMethodChannelType: meta.preferredPaymentMethodChannelType,
+        paymentReference: meta.paymentReference,
+      };
     const nextMeta: WalkInGateMetadata = {
       ...meta,
       gateState: "SELF_REGISTERED",
       registeredAt: now.toISOString(),
       hasUnlistedCustomItems: hasUnlistedCustom,
       balanceDue: totalEstimated,
+      preferredPaymentMethodId: paymentPref.preferredPaymentMethodId,
+      preferredPaymentMethodLabelAr: paymentPref.preferredPaymentMethodLabelAr,
+      preferredPaymentMethodChannelType: paymentPref.preferredPaymentMethodChannelType,
+      paymentReference: paymentPref.paymentReference,
     };
 
     await tx.clientGoodsRequestLine.deleteMany({ where: { requestId: row.id } });
@@ -1545,6 +1700,23 @@ export async function confirmWalkInTicketToDraft(params: {
     ? preMeta.customerName
     : resolvedCustomer.customer?.nameAr || preMeta.customerName;
 
+  const preferredTreasuryId = await resolveInternalTreasuryForPaymentMethod({
+    tenantSlug: params.tenantSlug,
+    paymentMethodId: preMeta.preferredPaymentMethodId,
+  });
+  const creditEligibleForDraft =
+    !isCashGuest &&
+    preMeta.preferredPaymentMethodChannelType === "CREDIT_ELIGIBLE" &&
+    (
+      await isCustomerCreditEligibleTx(prisma, {
+        tenantSlug: params.tenantSlug,
+        customerId: resolvedCustomer.customer?.id ?? preRow.customerId,
+      })
+    ).eligible;
+  const preferredPaymentNoteSuffix = preMeta.preferredPaymentMethodLabelAr
+    ? ` | وسيلة الدفع المفضلة: ${preMeta.preferredPaymentMethodLabelAr}${preMeta.paymentReference ? ` (مرجع: ${preMeta.paymentReference})` : ""}`
+    : "";
+
   const draft = await saveDraftSalesInvoice({
     tenantSlug: params.tenantSlug,
     draftId: preRow.linkedDraftId ?? null,
@@ -1563,10 +1735,15 @@ export async function confirmWalkInTicketToDraft(params: {
         ? "QUEUE_OUTBOUND_PICK"
         : preMeta.fulfillmentMode) ||
       "DIRECT_COUNTER_DISPATCH",
-    settlementMode: "CASH",
+    settlementMode: creditEligibleForDraft ? "CREDIT" : "CASH",
+    treasuryAccountId: preferredTreasuryId || undefined,
+    preferredPaymentMethodId: preMeta.preferredPaymentMethodId,
+    preferredPaymentMethodLabelAr: preMeta.preferredPaymentMethodLabelAr,
+    preferredPaymentMethodChannelType: preMeta.preferredPaymentMethodChannelType,
+    paymentReference: preMeta.paymentReference,
     currency: preMeta.currency || "YER",
     date: new Date().toISOString().slice(0, 10),
-    notes: `مستورد من بوابة العملاء الحضورية (${preMeta.queueToken} / ${preRow.requestNumber})${preRow.pickupNotes ? ` — ${preRow.pickupNotes}` : ""}`,
+    notes: `مستورد من بوابة العملاء الحضورية (${preMeta.queueToken} / ${preRow.requestNumber})${preRow.pickupNotes ? ` — ${preRow.pickupNotes}` : ""}${preferredPaymentNoteSuffix}`,
     softHoldEnabled: Boolean(params.softHoldEnabled),
     softHoldTtlMinutes: params.softHoldTtlMinutes ?? 30,
     items: hydratedPre.lines.map((l) => ({
@@ -1768,6 +1945,13 @@ export async function confirmVisitSessionToDrafts(params: {
     }))
   );
 
+  const mergedPreferred =
+    hydratedAll.find((e) => Boolean(e.meta.preferredPaymentMethodId))?.meta || primary.meta;
+  const mergedTreasuryId = await resolveInternalTreasuryForPaymentMethod({
+    tenantSlug: params.tenantSlug,
+    paymentMethodId: mergedPreferred.preferredPaymentMethodId,
+  });
+
   const mergedDraft = await saveDraftSalesInvoice({
     tenantSlug: params.tenantSlug,
     draftId: null,
@@ -1779,9 +1963,14 @@ export async function confirmVisitSessionToDrafts(params: {
     warehouseId: params.warehouseId ?? null,
     fulfillmentMode: effectiveFulfillment,
     settlementMode: "CASH",
+    treasuryAccountId: mergedTreasuryId || undefined,
+    preferredPaymentMethodId: mergedPreferred.preferredPaymentMethodId,
+    preferredPaymentMethodLabelAr: mergedPreferred.preferredPaymentMethodLabelAr,
+    preferredPaymentMethodChannelType: mergedPreferred.preferredPaymentMethodChannelType,
+    paymentReference: mergedPreferred.paymentReference,
     currency: primary.meta.currency || "YER",
     date: new Date().toISOString().slice(0, 10),
-    notes: `دمج ${hydratedAll.length} طلبات من جلسة الزيارة (${cleanSessionId}: ${tokensLabel})`,
+    notes: `دمج ${hydratedAll.length} طلبات من جلسة الزيارة (${cleanSessionId}: ${tokensLabel})${mergedPreferred.preferredPaymentMethodLabelAr ? ` | وسيلة الدفع المفضلة: ${mergedPreferred.preferredPaymentMethodLabelAr}${mergedPreferred.paymentReference ? ` (مرجع: ${mergedPreferred.paymentReference})` : ""}` : ""}`,
     softHoldEnabled: Boolean(params.softHoldEnabled),
     softHoldTtlMinutes: params.softHoldTtlMinutes ?? 30,
     items: mergedItems,
@@ -1997,13 +2186,13 @@ export async function collectAndPayWalkInTicket(params: {
   // Path A: Convert existing linked DRAFT SalesInvoice atomically
   const existingDraft = preRow.linkedDraftId
     ? await prisma.salesInvoice.findFirst({
-        where: {
-          id: preRow.linkedDraftId,
-          tenantSlug: params.tenantSlug,
-          status: "DRAFT",
-        },
-        select: { id: true },
-      })
+      where: {
+        id: preRow.linkedDraftId,
+        tenantSlug: params.tenantSlug,
+        status: "DRAFT",
+      },
+      select: { id: true },
+    })
     : null;
 
   if (existingDraft) {
