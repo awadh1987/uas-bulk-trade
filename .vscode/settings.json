@@ -44,5 +44,7 @@
     "**/release/**": true,
     "**/backups/**": true,
     "**/data/**": true
-  }
+  },
+  "java.server.launchMode": "Hybrid",
+  "gradle.nestedBuilds.enabled": false
 }
