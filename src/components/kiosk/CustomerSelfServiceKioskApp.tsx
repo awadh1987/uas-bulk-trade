@@ -139,6 +139,7 @@ interface CustomerTicketState {
   customerName: string;
   customerPhone: string;
   isReturningCustomer: boolean;
+  isWalkInGuest?: boolean;
   currency: string;
   totalEstimated: number;
   totalConfirmed: number;
@@ -317,6 +318,17 @@ export function CustomerSelfServiceKioskApp() {
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [customerCardCode, setCustomerCardCode] = useState("");
+  const [requestPortalAccountOptIn, setRequestPortalAccountOptIn] = useState(false);
+  const [portalReqOpen, setPortalReqOpen] = useState(false);
+  const [portalReqName, setPortalReqName] = useState("");
+  const [portalReqPhone, setPortalReqPhone] = useState("");
+  const [portalReqEmail, setPortalReqEmail] = useState("");
+  const [portalReqBusy, setPortalReqBusy] = useState(false);
+  const [portalReqStatus, setPortalReqStatus] = useState<{
+    requestNumber?: string;
+    alreadyActive?: boolean;
+    message: string;
+  } | null>(null);
   const [activeTicket, setActiveTicket] = useState<CustomerTicketState | null>(null);
   const [cart, setCart] = useState<KioskCartLine[]>([]);
   const [cartNotes, setCartNotes] = useState("");
@@ -420,6 +432,12 @@ export function CustomerSelfServiceKioskApp() {
       setCustomerName("");
       setCustomerPhone("");
       setCustomerCardCode("");
+      setRequestPortalAccountOptIn(false);
+      setPortalReqOpen(false);
+      setPortalReqName("");
+      setPortalReqPhone("");
+      setPortalReqEmail("");
+      setPortalReqStatus(null);
       setActiveTicket(null);
       setCart([]);
       setCartNotes("");
@@ -640,16 +658,16 @@ export function CustomerSelfServiceKioskApp() {
 
   const isDirectGoodsRegScreen = Boolean(
     device?.screenMode === "GOODS_REGISTRATION_SCREEN" ||
-      (!device && creds?.screenMode === "GOODS_REGISTRATION_SCREEN")
+    (!device && creds?.screenMode === "GOODS_REGISTRATION_SCREEN")
   );
   const isCatalogInteractive = Boolean(
     atmPhase === "ACTIVE" &&
-      (activeTicket?.gateState === "GATE_APPROVED" || (!activeTicket && isDirectGoodsRegScreen))
+    (activeTicket?.gateState === "GATE_APPROVED" || (!activeTicket && isDirectGoodsRegScreen))
   );
   const isReceiptLoopView = Boolean(
     atmPhase === "ACTIVE" &&
-      activeTicket &&
-      !["PENDING_ENTRY_APPROVAL", "GATE_APPROVED"].includes(activeTicket.gateState)
+    activeTicket &&
+    !["PENDING_ENTRY_APPROVAL", "GATE_APPROVED"].includes(activeTicket.gateState)
   );
 
   // Load customer-safe, category-faceted, 60/page catalog when in GATE_APPROVED state OR directly on GOODS_REGISTRATION_SCREEN
@@ -767,8 +785,8 @@ export function CustomerSelfServiceKioskApp() {
       const tier =
         (preferredUnitCode
           ? item.unitTiers.find(
-              (t) => t.unitCode.toUpperCase() === preferredUnitCode.toUpperCase()
-            )
+            (t) => t.unitCode.toUpperCase() === preferredUnitCode.toUpperCase()
+          )
           : undefined) ||
         item.unitTiers[0] || {
           unitCode: item.baseUnitCode || "PIECE",
@@ -954,16 +972,34 @@ export function CustomerSelfServiceKioskApp() {
           customerCardCode: customerCardCode.trim() || null,
           visitSessionId,
           stagingHint,
+          requestPortalAccount: requestPortalAccountOptIn,
         }),
       });
       if (!res) return;
-      const data = (await res.json()) as { error?: string; ticket?: CustomerTicketState };
+      const data = (await res.json()) as {
+        error?: string;
+        ticket?: CustomerTicketState;
+        portalAccountRequest?: {
+          requestNumber?: string;
+          alreadyActive?: boolean;
+          requestStatus?: string;
+        } | null;
+      };
       if (!res.ok || !data.ticket) {
         showToast(data.error || "تعذر تسجيل طلب الدخول");
         return;
       }
       setActiveTicket(data.ticket);
       if (data.ticket.visitSessionId) setVisitSessionId(data.ticket.visitSessionId);
+      if (data.portalAccountRequest) {
+        setPortalReqStatus({
+          requestNumber: data.portalAccountRequest.requestNumber,
+          alreadyActive: Boolean(data.portalAccountRequest.alreadyActive),
+          message: data.portalAccountRequest.alreadyActive
+            ? "لديك حساب بوابة عملاء مفعّل مسبقاً بهذا الرقم."
+            : `تم تسجيل طلب تفعيل حساب بوابة العملاء (${data.portalAccountRequest.requestNumber || ""}) بانتظار مراجعة الموظف.`,
+        });
+      }
       showToast(`✅ تم إصدار رقم الدور ${data.ticket.queueToken} — بانتظار موافقة الموظف`);
     } finally {
       setBusy(false);
@@ -1036,36 +1072,104 @@ export function CustomerSelfServiceKioskApp() {
         body: JSON.stringify(
           isDirect
             ? {
-                action: "DIRECT_REGISTER_GOODS",
-                customerName: customerName.trim(),
-                customerPhone: customerPhone.trim(),
-                customerCardCode: customerCardCode.trim() || null,
-                visitSessionId,
-                stagingHint,
-                notes: cartNotes.trim(),
-                items: itemsPayload,
-              }
+              action: "DIRECT_REGISTER_GOODS",
+              customerName: customerName.trim(),
+              customerPhone: customerPhone.trim(),
+              customerCardCode: customerCardCode.trim() || null,
+              visitSessionId,
+              stagingHint,
+              requestPortalAccount: requestPortalAccountOptIn,
+              notes: cartNotes.trim(),
+              items: itemsPayload,
+            }
             : {
-                action: "REGISTER_GOODS",
-                ticketId: activeTicket!.id,
-                notes: cartNotes.trim(),
-                items: itemsPayload,
-              }
+              action: "REGISTER_GOODS",
+              ticketId: activeTicket!.id,
+              notes: cartNotes.trim(),
+              items: itemsPayload,
+            }
         ),
       });
       if (!res) return;
-      const data = (await res.json()) as { error?: string; ticket?: CustomerTicketState };
+      const data = (await res.json()) as {
+        error?: string;
+        ticket?: CustomerTicketState;
+        portalAccountRequest?: {
+          requestNumber?: string;
+          alreadyActive?: boolean;
+          requestStatus?: string;
+        } | null;
+      };
       if (!res.ok || !data.ticket) {
         showToast(data.error || "تعذر إرسال الطلب");
         return;
       }
       setActiveTicket(data.ticket);
       if (data.ticket.visitSessionId) setVisitSessionId(data.ticket.visitSessionId);
+      if (data.portalAccountRequest) {
+        setPortalReqStatus({
+          requestNumber: data.portalAccountRequest.requestNumber,
+          alreadyActive: Boolean(data.portalAccountRequest.alreadyActive),
+          message: data.portalAccountRequest.alreadyActive
+            ? "لديك حساب بوابة عملاء مفعّل مسبقاً بهذا الرقم."
+            : `تم تسجيل طلب تفعيل حساب بوابة العملاء (${data.portalAccountRequest.requestNumber || ""}) بانتظار مراجعة الموظف.`,
+        });
+      }
       cameraRef.current?.stop();
       setCameraOpen(false);
       showToast(`✅ تم إرسال طلبك (${data.ticket.queueToken}) إلى الكاشير بنجاح`);
     } finally {
       setBusy(false);
+    }
+  }
+
+  // Request-only Kiosk Portal Account Opt-In (PENDING_STAFF_APPROVAL — never auto-creates active accounts)
+  async function handleSubmitKioskPortalRequest(e: React.FormEvent) {
+    e.preventDefault();
+    if (portalReqBusy) return;
+    const reqName = (portalReqName || customerName || activeTicket?.customerName || "").trim();
+    const reqPhone = (portalReqPhone || customerPhone || activeTicket?.customerPhone || "").trim();
+    if (!reqName || !reqPhone) {
+      showToast("يرجى إدخال الاسم ورقم الجوال الصحيح لطلب تفعيل حساب بوابة العملاء");
+      return;
+    }
+    setPortalReqBusy(true);
+    try {
+      const res = await kioskFetch("/api/portal/kiosk", {
+        method: "POST",
+        headers: {
+          "X-Idempotency-Key": `kiosk-preq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        },
+        body: JSON.stringify({
+          action: "REQUEST_PORTAL_ACCOUNT",
+          customerName: reqName,
+          customerPhone: reqPhone,
+          customerEmail: portalReqEmail.trim() || null,
+          ticketId: activeTicket?.id ?? null,
+          queueToken: activeTicket?.queueToken ?? null,
+        }),
+      });
+      if (!res) return;
+      const data = (await res.json()) as {
+        error?: string;
+        alreadyActive?: boolean;
+        request?: { requestNumber?: string; requestStatus?: string } | null;
+      };
+      if (!res.ok) {
+        showToast(data.error || "تعذر إرسال طلب تفعيل حساب البوابة");
+        return;
+      }
+      setPortalReqStatus({
+        requestNumber: data.request?.requestNumber,
+        alreadyActive: Boolean(data.alreadyActive),
+        message: data.alreadyActive
+          ? "لديك حساب بوابة عملاء مفعّل مسبقاً بهذا الرقم."
+          : `✅ تم استلام طلب تفعيل حساب بوابة العملاء (${data.request?.requestNumber || ""}) — بانتظار مراجعة واعتماد الموظف.`,
+      });
+      setPortalReqOpen(false);
+      showToast("✅ تم إرسال طلب تفعيل حساب بوابة العملاء للمراجعة");
+    } finally {
+      setPortalReqBusy(false);
     }
   }
 
@@ -1107,12 +1211,12 @@ export function CustomerSelfServiceKioskApp() {
         },
         ...(ticket.paidAmount > 0
           ? [
-              {
-                labelAr: "المدفوع",
-                value: formatMoney(ticket.paidAmount, ticket.currency),
-                tone: "emerald" as const,
-              },
-            ]
+            {
+              labelAr: "المدفوع",
+              value: formatMoney(ticket.paidAmount, ticket.currency),
+              tone: "emerald" as const,
+            },
+          ]
           : []),
       ],
       tables: [
@@ -1279,10 +1383,10 @@ export function CustomerSelfServiceKioskApp() {
 
   const hasActiveCatalogFilters = Boolean(
     selectedTemplate !== "ALL" ||
-      selectedCategory !== "ALL" ||
-      availabilityFilter !== "ALL" ||
-      unitFilter !== "ALL" ||
-      catalogSearch.trim()
+    selectedCategory !== "ALL" ||
+    availabilityFilter !== "ALL" ||
+    unitFilter !== "ALL" ||
+    catalogSearch.trim()
   );
 
   const isLockedTabMode = Boolean(device?.mode === "LOCKED_COUNTER_TAB" || creds?.lockedTab);
@@ -1707,9 +1811,8 @@ export function CustomerSelfServiceKioskApp() {
                           key={opt.id}
                           type="button"
                           onClick={() => setAfterSaleType(opt.id)}
-                          className={`py-2 px-2 rounded-xl font-extrabold text-[11px] transition ${
-                            afterSaleType === opt.id ? styles.ctaBtn : styles.secondaryBtn
-                          }`}
+                          className={`py-2 px-2 rounded-xl font-extrabold text-[11px] transition ${afterSaleType === opt.id ? styles.ctaBtn : styles.secondaryBtn
+                            }`}
                         >
                           {opt.label}
                         </button>
@@ -1994,6 +2097,20 @@ export function CustomerSelfServiceKioskApp() {
                   />
                 </div>
               </div>
+              <label
+                className={`flex items-start gap-2 p-2.5 rounded-2xl text-xs font-bold cursor-pointer ${styles.toolbarSurface}`}
+              >
+                <input
+                  type="checkbox"
+                  data-testid="kiosk-entry-portal-optin-checkbox"
+                  checked={requestPortalAccountOptIn}
+                  onChange={(e) => setRequestPortalAccountOptIn(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  طلب تفعيل حساب بوابة العملاء (اختياري — يُرسل لمراجعة الموظف عند إدخال الاسم والجوال)
+                </span>
+              </label>
               <button
                 type="submit"
                 disabled={busy}
@@ -2010,44 +2127,44 @@ export function CustomerSelfServiceKioskApp() {
         {atmPhase === "ACTIVE" &&
           activeTicket &&
           activeTicket.gateState === "PENDING_ENTRY_APPROVAL" && (
-          <div
-            data-testid="kiosk-waiting-approval-step"
-            className={`kiosk-panoramic-stage max-w-lg mx-auto mt-6 rounded-3xl p-8 text-center space-y-4 ${styles.modalSurface}`}
-          >
-            <div className={`inline-flex items-center justify-center w-16 h-16 rounded-full animate-pulse ${styles.availBadgeLimited}`}>
-              <Clock className="w-8 h-8" />
+            <div
+              data-testid="kiosk-waiting-approval-step"
+              className={`kiosk-panoramic-stage max-w-lg mx-auto mt-6 rounded-3xl p-8 text-center space-y-4 ${styles.modalSurface}`}
+            >
+              <div className={`inline-flex items-center justify-center w-16 h-16 rounded-full animate-pulse ${styles.availBadgeLimited}`}>
+                <Clock className="w-8 h-8" />
+              </div>
+              <div className={`text-xs font-bold ${styles.muted}`}>رقم دورك الحالي</div>
+              <div className={`text-5xl font-mono font-black tracking-wider ${styles.priceText}`}>
+                {activeTicket.queueToken}
+              </div>
+              <h2 className={`text-lg font-black ${styles.heading}`}>
+                بانتظار موافقة الموظف للدخول
+              </h2>
+              <p className={`text-xs font-bold ${styles.muted}`}>
+                مرحباً <strong>{activeTicket.customerName}</strong>
+                {activeTicket.isReturningCustomer ? " (تم التعرف على حسابك السابق)" : ""}.
+                ستُفتح شاشة تسجيل الأصناف تلقائياً فور موافقة الموظف.
+              </p>
+              <div className="flex justify-center gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => void refreshStatus()}
+                  className={`px-4 py-2 rounded-xl text-xs inline-flex items-center gap-1.5 ${styles.secondaryBtn}`}
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>تحديث الحالة</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => resetCustomerSession()}
+                  className="px-4 py-2 rounded-xl border border-rose-400/60 bg-rose-500/10 text-rose-600 dark:text-rose-300 text-xs font-bold"
+                >
+                  إلغاء والبدء من جديد
+                </button>
+              </div>
             </div>
-            <div className={`text-xs font-bold ${styles.muted}`}>رقم دورك الحالي</div>
-            <div className={`text-5xl font-mono font-black tracking-wider ${styles.priceText}`}>
-              {activeTicket.queueToken}
-            </div>
-            <h2 className={`text-lg font-black ${styles.heading}`}>
-              بانتظار موافقة الموظف للدخول
-            </h2>
-            <p className={`text-xs font-bold ${styles.muted}`}>
-              مرحباً <strong>{activeTicket.customerName}</strong>
-              {activeTicket.isReturningCustomer ? " (تم التعرف على حسابك السابق)" : ""}.
-              ستُفتح شاشة تسجيل الأصناف تلقائياً فور موافقة الموظف.
-            </p>
-            <div className="flex justify-center gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => void refreshStatus()}
-                className={`px-4 py-2 rounded-xl text-xs inline-flex items-center gap-1.5 ${styles.secondaryBtn}`}
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>تحديث الحالة</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => resetCustomerSession()}
-                className="px-4 py-2 rounded-xl border border-rose-400/60 bg-rose-500/10 text-rose-600 dark:text-rose-300 text-xs font-bold"
-              >
-                إلغاء والبدء من جديد
-              </button>
-            </div>
-          </div>
-        )}
+          )}
 
         {/* STEP 2: Goods Registration (Catalog Search + 7 Templates + Barcode + Multi-Unit + Unlisted Request)
             Shown either after staff approves entry (KIOSK_GATE) OR immediately on GOODS_REGISTRATION_SCREEN */}
@@ -2152,9 +2269,8 @@ export function CustomerSelfServiceKioskApp() {
                       type="button"
                       data-testid="kiosk-staging-counter-btn"
                       onClick={() => setStagingHint("COUNTER_PICKUP")}
-                      className={`px-2.5 py-1 rounded-xl font-extrabold inline-flex items-center gap-1 transition ${
-                        stagingHint === "COUNTER_PICKUP" ? styles.chipActive : styles.chipIdle
-                      }`}
+                      className={`px-2.5 py-1 rounded-xl font-extrabold inline-flex items-center gap-1 transition ${stagingHint === "COUNTER_PICKUP" ? styles.chipActive : styles.chipIdle
+                        }`}
                     >
                       <Receipt className="w-3.5 h-3.5" />
                       <span>استلام مباشر من الكاشير</span>
@@ -2163,14 +2279,22 @@ export function CustomerSelfServiceKioskApp() {
                       type="button"
                       data-testid="kiosk-staging-warehouse-btn"
                       onClick={() => setStagingHint("WAREHOUSE_STAGING")}
-                      className={`px-2.5 py-1 rounded-xl font-extrabold inline-flex items-center gap-1 transition ${
-                        stagingHint === "WAREHOUSE_STAGING" ? styles.chipActive : styles.chipIdle
-                      }`}
+                      className={`px-2.5 py-1 rounded-xl font-extrabold inline-flex items-center gap-1 transition ${stagingHint === "WAREHOUSE_STAGING" ? styles.chipActive : styles.chipIdle
+                        }`}
                     >
                       <Warehouse className="w-3.5 h-3.5" />
                       <span>تجهيز عبر المستودع</span>
                     </button>
                   </div>
+                  <label className="inline-flex items-center gap-1.5 font-bold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      data-testid="kiosk-direct-portal-optin-checkbox"
+                      checked={requestPortalAccountOptIn}
+                      onChange={(e) => setRequestPortalAccountOptIn(e.target.checked)}
+                    />
+                    <span className={styles.heading}>طلب تفعيل حساب بوابة العملاء (بموافقة الموظف)</span>
+                  </label>
                   {sessionTickets.length > 0 && (
                     <div className={`font-bold ${styles.priceText}`}>
                       طلباتك السابقة في هذه الجلسة:{" "}
@@ -2182,467 +2306,459 @@ export function CustomerSelfServiceKioskApp() {
                 </div>
               </div>
             )}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            {/* Catalog Browser (7 cols) styled with Commercial Portal Theme & 5-Mode View Density */}
-            <div className={`lg:col-span-7 min-w-0 rounded-3xl p-4 space-y-3 shadow-xs transition-colors ${styles.boardShell}`}>
-              <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-                <div className={`font-black text-sm flex flex-wrap items-center gap-1.5 min-w-0 ${styles.heading}`}>
-                  <Package className="w-4 h-4 shrink-0" style={{ color: "var(--kiosk-accent)" }} />
-                  <span className="truncate">قائمة أسعار اليوم ({fmtNum(catalogMeta.totalCatalogCount)} صنف)</span>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    data-testid="kiosk-catalog-refresh-btn"
-                    onClick={() => setCatalogRefreshTick((n) => n + 1)}
-                    className={`px-2.5 py-1.5 rounded-xl text-xs inline-flex items-center gap-1 ${styles.secondaryBtn}`}
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${catalogLoading ? "animate-spin" : ""}`} />
-                    <span>تحديث</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void toggleCameraScanner()}
-                    className={`px-3 py-1.5 rounded-xl text-xs inline-flex items-center gap-1 ${
-                      cameraOpen ? styles.chipActive : styles.secondaryBtn
-                    }`}
-                  >
-                    {cameraOpen ? <CameraOff className="w-3.5 h-3.5" /> : <Camera className="w-3.5 h-3.5" />}
-                    <span>{cameraOpen ? "إغلاق الكاميرا" : "مسح باركود"}</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="kiosk-toggle-custom-item-btn"
-                    onClick={() => setShowCustomForm((v) => !v)}
-                    className={`px-3 py-1.5 rounded-xl text-xs inline-flex items-center gap-1 ${
-                      showCustomForm ? styles.chipActive : styles.secondaryBtn
-                    }`}
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>صنف غير مدرج</span>
-                  </button>
-                </div>
-              </div>
-
-              {cameraOpen && (
-                <div className="rounded-2xl overflow-hidden bg-slate-950 relative max-w-md mx-auto">
-                  <video ref={videoRef} className="w-full h-44 object-cover" muted playsInline />
-                  <div className="absolute inset-x-6 top-1/2 h-0.5 bg-emerald-400" />
-                </div>
-              )}
-
-              {/* Unlisted Custom Item Form (client_goods_registration) */}
-              {showCustomForm && (
-                <form
-                  onSubmit={handleAddCustomItem}
-                  className={`p-3 rounded-2xl space-y-2 text-xs ${styles.toolbarSurface}`}
-                >
-                  <div className={`font-black ${styles.heading}`}>إضافة صنف خاص / غير مدرج في القائمة</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <input
-                      type="text"
-                      required
-                      value={customItemName}
-                      onChange={(e) => setCustomItemName(e.target.value)}
-                      placeholder="اسم الصنف المطلوب..."
-                      className={`sm:col-span-2 rounded-xl px-3 py-2 font-bold kiosk-themed-input ${styles.modalInput}`}
-                    />
-                    <input
-                      type="number"
-                      min="0.01"
-                      step="any"
-                      value={customItemQty}
-                      onChange={(e) => setCustomItemQty(e.target.value)}
-                      placeholder="الكمية"
-                      className={`rounded-xl px-3 py-2 font-mono font-bold text-center kiosk-themed-input ${styles.modalInput}`}
-                    />
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              {/* Catalog Browser (7 cols) styled with Commercial Portal Theme & 5-Mode View Density */}
+              <div className={`lg:col-span-7 min-w-0 rounded-3xl p-4 space-y-3 shadow-xs transition-colors ${styles.boardShell}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                  <div className={`font-black text-sm flex flex-wrap items-center gap-1.5 min-w-0 ${styles.heading}`}>
+                    <Package className="w-4 h-4 shrink-0" style={{ color: "var(--kiosk-accent)" }} />
+                    <span className="truncate">قائمة أسعار اليوم ({fmtNum(catalogMeta.totalCatalogCount)} صنف)</span>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <select
-                      aria-label="وحدة الصنف الخاص"
-                      value={customItemUnitCode}
-                      onChange={(e) => setCustomItemUnitCode(e.target.value)}
-                      className={`rounded-xl px-3 py-2 font-bold kiosk-themed-input ${styles.modalInput}`}
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      data-testid="kiosk-catalog-refresh-btn"
+                      onClick={() => setCatalogRefreshTick((n) => n + 1)}
+                      className={`px-2.5 py-1.5 rounded-xl text-xs inline-flex items-center gap-1 ${styles.secondaryBtn}`}
                     >
-                      {unitOptions.map((u) => (
-                        <option key={u.code} value={u.code}>
-                          {u.nameAr}
-                        </option>
-                      ))}
-                    </select>
-                    {customItemUnitCode === "OTHER" ? (
+                      <RefreshCw className={`w-3.5 h-3.5 ${catalogLoading ? "animate-spin" : ""}`} />
+                      <span>تحديث</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void toggleCameraScanner()}
+                      className={`px-3 py-1.5 rounded-xl text-xs inline-flex items-center gap-1 ${cameraOpen ? styles.chipActive : styles.secondaryBtn
+                        }`}
+                    >
+                      {cameraOpen ? <CameraOff className="w-3.5 h-3.5" /> : <Camera className="w-3.5 h-3.5" />}
+                      <span>{cameraOpen ? "إغلاق الكاميرا" : "مسح باركود"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="kiosk-toggle-custom-item-btn"
+                      onClick={() => setShowCustomForm((v) => !v)}
+                      className={`px-3 py-1.5 rounded-xl text-xs inline-flex items-center gap-1 ${showCustomForm ? styles.chipActive : styles.secondaryBtn
+                        }`}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>صنف غير مدرج</span>
+                    </button>
+                  </div>
+                </div>
+
+                {cameraOpen && (
+                  <div className="rounded-2xl overflow-hidden bg-slate-950 relative max-w-md mx-auto">
+                    <video ref={videoRef} className="w-full h-44 object-cover" muted playsInline />
+                    <div className="absolute inset-x-6 top-1/2 h-0.5 bg-emerald-400" />
+                  </div>
+                )}
+
+                {/* Unlisted Custom Item Form (client_goods_registration) */}
+                {showCustomForm && (
+                  <form
+                    onSubmit={handleAddCustomItem}
+                    className={`p-3 rounded-2xl space-y-2 text-xs ${styles.toolbarSurface}`}
+                  >
+                    <div className={`font-black ${styles.heading}`}>إضافة صنف خاص / غير مدرج في القائمة</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <input
                         type="text"
                         required
-                        value={customItemUnitCustom}
-                        onChange={(e) => setCustomItemUnitCustom(e.target.value)}
-                        placeholder="اكتب اسم الوحدة..."
-                        className={`rounded-xl px-3 py-2 font-bold kiosk-themed-input ${styles.modalInput}`}
+                        value={customItemName}
+                        onChange={(e) => setCustomItemName(e.target.value)}
+                        placeholder="اسم الصنف المطلوب..."
+                        className={`sm:col-span-2 rounded-xl px-3 py-2 font-bold kiosk-themed-input ${styles.modalInput}`}
                       />
-                    ) : (
                       <input
-                        type="text"
-                        value={customItemNotes}
-                        onChange={(e) => setCustomItemNotes(e.target.value)}
-                        placeholder="ملاحظة / مواصفات إضافية..."
-                        className={`rounded-xl px-3 py-2 kiosk-themed-input ${styles.modalInput}`}
+                        type="number"
+                        min="0.01"
+                        step="any"
+                        value={customItemQty}
+                        onChange={(e) => setCustomItemQty(e.target.value)}
+                        placeholder="الكمية"
+                        className={`rounded-xl px-3 py-2 font-mono font-bold text-center kiosk-themed-input ${styles.modalInput}`}
                       />
-                    )}
-                  </div>
-                  <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowCustomForm(false)}
-                      className={`px-3 py-1.5 rounded-xl ${styles.secondaryBtn}`}
-                    >
-                      إلغاء
-                    </button>
-                    <button
-                      type="submit"
-                      className={`px-4 py-1.5 rounded-xl font-black ${styles.ctaBtn}`}
-                    >
-                      إضافة للطلب
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              {/* 1-Letter Normalized Search Box */}
-              <div className="relative">
-                <Search className="w-4 h-4 opacity-50 absolute right-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  data-testid="kiosk-catalog-search-input"
-                  value={catalogSearch}
-                  onChange={(e) => {
-                    setCatalogSearch(e.target.value);
-                    setCatalogPage(1);
-                  }}
-                  placeholder="ابحث بحرف واحد أو أكثر (اسم الصنف، علامة، SKU، أو امسح الباركود)..."
-                  className={`w-full rounded-2xl pr-10 pl-9 py-2.5 text-xs font-bold kiosk-themed-input ${styles.modalInput}`}
-                />
-                {catalogLoading ? (
-                  <RefreshCw className="w-4 h-4 animate-spin absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "var(--kiosk-accent)" }} />
-                ) : (
-                  <ScanBarcode className="w-4 h-4 opacity-50 absolute left-3 top-1/2 -translate-y-1/2" />
-                )}
-              </div>
-
-              {/* 7-Template Commercial Category Tabs with Live Counts */}
-              <div className="flex flex-wrap gap-1.5 min-w-0" role="tablist" aria-label="تصنيفات الكتالوج">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedTemplate("ALL");
-                    setSelectedCategory("ALL");
-                    setCatalogPage(1);
-                  }}
-                  className={`px-3 py-1.5 rounded-xl text-[11px] transition inline-flex items-center gap-1 shrink-0 ${
-                    selectedTemplate === "ALL" ? styles.chipActive : styles.chipIdle
-                  }`}
-                >
-                  <span>الكل</span>
-                  {catalogMeta.totalCatalogCount > 0 && (
-                    <span className="font-mono text-[10px] opacity-80">
-                      ({fmtNum(catalogMeta.totalCatalogCount)})
-                    </span>
-                  )}
-                </button>
-                {templates.map((tpl) => {
-                  const cnt = templateCountMap.get(tpl.templateKey) ?? 0;
-                  return (
-                    <button
-                      key={tpl.templateKey}
-                      type="button"
-                      onClick={() => {
-                        setSelectedTemplate(tpl.templateKey);
-                        setSelectedCategory("ALL");
-                        setCatalogPage(1);
-                      }}
-                      className={`px-3 py-1.5 rounded-xl text-[11px] transition inline-flex items-center gap-1 shrink-0 ${
-                        selectedTemplate === tpl.templateKey ? styles.chipActive : styles.chipIdle
-                      }`}
-                    >
-                      <span>{tpl.shortAr}</span>
-                      {cnt > 0 && (
-                        <span className="font-mono text-[10px] opacity-80">({fmtNum(cnt)})</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <select
+                        aria-label="وحدة الصنف الخاص"
+                        value={customItemUnitCode}
+                        onChange={(e) => setCustomItemUnitCode(e.target.value)}
+                        className={`rounded-xl px-3 py-2 font-bold kiosk-themed-input ${styles.modalInput}`}
+                      >
+                        {unitOptions.map((u) => (
+                          <option key={u.code} value={u.code}>
+                            {u.nameAr}
+                          </option>
+                        ))}
+                      </select>
+                      {customItemUnitCode === "OTHER" ? (
+                        <input
+                          type="text"
+                          required
+                          value={customItemUnitCustom}
+                          onChange={(e) => setCustomItemUnitCustom(e.target.value)}
+                          placeholder="اكتب اسم الوحدة..."
+                          className={`rounded-xl px-3 py-2 font-bold kiosk-themed-input ${styles.modalInput}`}
+                        />
+                      ) : (
+                        <input
+                          type="text"
+                          value={customItemNotes}
+                          onChange={(e) => setCustomItemNotes(e.target.value)}
+                          placeholder="ملاحظة / مواصفات إضافية..."
+                          className={`rounded-xl px-3 py-2 kiosk-themed-input ${styles.modalInput}`}
+                        />
                       )}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Sub-Category Chips Row (Isolated full-width scroller with min-w-0 & shrink-0 so chips never clip or collide) */}
-              {visibleSubCategories.length > 0 && (
-                <div className="min-w-0 w-full overflow-hidden">
-                  <div
-                    data-testid="kiosk-subcategory-chips"
-                    className="flex items-center gap-1.5 overflow-x-auto pb-1.5 min-w-0"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedCategory("ALL");
-                        setCatalogPage(1);
-                      }}
-                      className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-full text-[10px] transition ${
-                        selectedCategory === "ALL" ? styles.chipActive : styles.chipIdle
-                      }`}
-                    >
-                      كل الأقسام الفرعية
-                    </button>
-                    {visibleSubCategories.map((cat) => (
+                    </div>
+                    <div className="flex justify-end gap-2">
                       <button
-                        key={cat.category}
+                        type="button"
+                        onClick={() => setShowCustomForm(false)}
+                        className={`px-3 py-1.5 rounded-xl ${styles.secondaryBtn}`}
+                      >
+                        إلغاء
+                      </button>
+                      <button
+                        type="submit"
+                        className={`px-4 py-1.5 rounded-xl font-black ${styles.ctaBtn}`}
+                      >
+                        إضافة للطلب
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {/* 1-Letter Normalized Search Box */}
+                <div className="relative">
+                  <Search className="w-4 h-4 opacity-50 absolute right-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    data-testid="kiosk-catalog-search-input"
+                    value={catalogSearch}
+                    onChange={(e) => {
+                      setCatalogSearch(e.target.value);
+                      setCatalogPage(1);
+                    }}
+                    placeholder="ابحث بحرف واحد أو أكثر (اسم الصنف، علامة، SKU، أو امسح الباركود)..."
+                    className={`w-full rounded-2xl pr-10 pl-9 py-2.5 text-xs font-bold kiosk-themed-input ${styles.modalInput}`}
+                  />
+                  {catalogLoading ? (
+                    <RefreshCw className="w-4 h-4 animate-spin absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "var(--kiosk-accent)" }} />
+                  ) : (
+                    <ScanBarcode className="w-4 h-4 opacity-50 absolute left-3 top-1/2 -translate-y-1/2" />
+                  )}
+                </div>
+
+                {/* 7-Template Commercial Category Tabs with Live Counts */}
+                <div className="flex flex-wrap gap-1.5 min-w-0" role="tablist" aria-label="تصنيفات الكتالوج">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedTemplate("ALL");
+                      setSelectedCategory("ALL");
+                      setCatalogPage(1);
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] transition inline-flex items-center gap-1 shrink-0 ${selectedTemplate === "ALL" ? styles.chipActive : styles.chipIdle
+                      }`}
+                  >
+                    <span>الكل</span>
+                    {catalogMeta.totalCatalogCount > 0 && (
+                      <span className="font-mono text-[10px] opacity-80">
+                        ({fmtNum(catalogMeta.totalCatalogCount)})
+                      </span>
+                    )}
+                  </button>
+                  {templates.map((tpl) => {
+                    const cnt = templateCountMap.get(tpl.templateKey) ?? 0;
+                    return (
+                      <button
+                        key={tpl.templateKey}
                         type="button"
                         onClick={() => {
-                          setSelectedCategory(cat.category);
+                          setSelectedTemplate(tpl.templateKey);
+                          setSelectedCategory("ALL");
                           setCatalogPage(1);
                         }}
-                        className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-full text-[10px] inline-flex items-center gap-1 transition ${
-                          selectedCategory === cat.category ? styles.chipActive : styles.chipIdle
-                        }`}
+                        className={`px-3 py-1.5 rounded-xl text-[11px] transition inline-flex items-center gap-1 shrink-0 ${selectedTemplate === tpl.templateKey ? styles.chipActive : styles.chipIdle
+                          }`}
                       >
-                        <span>{cat.category}</span>
-                        <span className="font-mono opacity-80">({fmtNum(cat.count)})</span>
+                        <span>{tpl.shortAr}</span>
+                        {cnt > 0 && (
+                          <span className="font-mono text-[10px] opacity-80">({fmtNum(cnt)})</span>
+                        )}
                       </button>
-                    ))}
-                  </div>
+                    );
+                  })}
                 </div>
-              )}
 
-              {/* Dedicated Filters & Match Counter Row (prevents overlap between sub-category chips & match counter) */}
-              <div className={`pt-2 border-t flex flex-col gap-2 text-[11px] min-w-0 ${styles.divider}`}>
-                <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                    <select
-                      aria-label="تصفية التوفر"
-                      data-testid="kiosk-availability-filter"
-                      value={availabilityFilter}
-                      onChange={(e) => {
-                        setAvailabilityFilter(e.target.value);
-                        setCatalogPage(1);
-                      }}
-                      className={`rounded-xl px-2.5 py-1.5 font-bold kiosk-themed-input ${styles.modalInput}`}
+                {/* Sub-Category Chips Row (Isolated full-width scroller with min-w-0 & shrink-0 so chips never clip or collide) */}
+                {visibleSubCategories.length > 0 && (
+                  <div className="min-w-0 w-full overflow-hidden">
+                    <div
+                      data-testid="kiosk-subcategory-chips"
+                      className="flex items-center gap-1.5 overflow-x-auto pb-1.5 min-w-0"
                     >
-                      <option value="ALL">كل حالات التوفر</option>
-                      <option value="AVAILABLE">متوفر الآن</option>
-                      <option value="LIMITED">كمية محدودة</option>
-                    </select>
-                    {availableUnits.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedCategory("ALL");
+                          setCatalogPage(1);
+                        }}
+                        className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-full text-[10px] transition ${selectedCategory === "ALL" ? styles.chipActive : styles.chipIdle
+                          }`}
+                      >
+                        كل الأقسام الفرعية
+                      </button>
+                      {visibleSubCategories.map((cat) => (
+                        <button
+                          key={cat.category}
+                          type="button"
+                          onClick={() => {
+                            setSelectedCategory(cat.category);
+                            setCatalogPage(1);
+                          }}
+                          className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-full text-[10px] inline-flex items-center gap-1 transition ${selectedCategory === cat.category ? styles.chipActive : styles.chipIdle
+                            }`}
+                        >
+                          <span>{cat.category}</span>
+                          <span className="font-mono opacity-80">({fmtNum(cat.count)})</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Dedicated Filters & Match Counter Row (prevents overlap between sub-category chips & match counter) */}
+                <div className={`pt-2 border-t flex flex-col gap-2 text-[11px] min-w-0 ${styles.divider}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                       <select
-                        aria-label="تصفية الوحدة"
-                        data-testid="kiosk-unit-filter"
-                        value={unitFilter}
+                        aria-label="تصفية التوفر"
+                        data-testid="kiosk-availability-filter"
+                        value={availabilityFilter}
                         onChange={(e) => {
-                          setUnitFilter(e.target.value);
+                          setAvailabilityFilter(e.target.value);
                           setCatalogPage(1);
                         }}
                         className={`rounded-xl px-2.5 py-1.5 font-bold kiosk-themed-input ${styles.modalInput}`}
                       >
-                        <option value="ALL">كل الوحدات</option>
-                        {availableUnits.map((u) => (
-                          <option key={u.unitCode} value={u.unitCode}>
-                            {u.displayUnitLabel}
-                          </option>
-                        ))}
+                        <option value="ALL">كل حالات التوفر</option>
+                        <option value="AVAILABLE">متوفر الآن</option>
+                        <option value="LIMITED">كمية محدودة</option>
                       </select>
-                    )}
-                    {hasActiveCatalogFilters && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedTemplate("ALL");
-                          setSelectedCategory("ALL");
-                          setAvailabilityFilter("ALL");
-                          setUnitFilter("ALL");
-                          setCatalogSearch("");
-                          setCatalogPage(1);
-                        }}
-                        className="px-2.5 py-1.5 rounded-xl border border-rose-400/60 bg-rose-500/10 text-rose-600 dark:text-rose-300 font-bold shrink-0"
-                      >
-                        مسح الفلاتر
-                      </button>
-                    )}
-                  </div>
-                  <div
-                    data-testid="kiosk-match-counter"
-                    className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-xl font-bold ${styles.toolbarSurface}`}
-                  >
-                    المطابق:{" "}
-                    <span className={`font-mono font-black ${styles.priceText}`}>
-                      {fmtNum(catalogMeta.totalMatches)}
-                    </span>{" "}
-                    صنف
+                      {availableUnits.length > 0 && (
+                        <select
+                          aria-label="تصفية الوحدة"
+                          data-testid="kiosk-unit-filter"
+                          value={unitFilter}
+                          onChange={(e) => {
+                            setUnitFilter(e.target.value);
+                            setCatalogPage(1);
+                          }}
+                          className={`rounded-xl px-2.5 py-1.5 font-bold kiosk-themed-input ${styles.modalInput}`}
+                        >
+                          <option value="ALL">كل الوحدات</option>
+                          {availableUnits.map((u) => (
+                            <option key={u.unitCode} value={u.unitCode}>
+                              {u.displayUnitLabel}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      {hasActiveCatalogFilters && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedTemplate("ALL");
+                            setSelectedCategory("ALL");
+                            setAvailabilityFilter("ALL");
+                            setUnitFilter("ALL");
+                            setCatalogSearch("");
+                            setCatalogPage(1);
+                          }}
+                          className="px-2.5 py-1.5 rounded-xl border border-rose-400/60 bg-rose-500/10 text-rose-600 dark:text-rose-300 font-bold shrink-0"
+                        >
+                          مسح الفلاتر
+                        </button>
+                      )}
+                    </div>
+                    <div
+                      data-testid="kiosk-match-counter"
+                      className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-xl font-bold ${styles.toolbarSurface}`}
+                    >
+                      المطابق:{" "}
+                      <span className={`font-mono font-black ${styles.priceText}`}>
+                        {fmtNum(catalogMeta.totalMatches)}
+                      </span>{" "}
+                      صنف
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              {/* Touch-Friendly Catalog Grid (5-Mode View Density + Harmonized Price/Unit Badges) */}
-              <div className={`${catalogGridClass} max-h-[480px] overflow-y-auto pr-0.5`}>
-                {catalogItems.length === 0 && !catalogLoading ? (
-                  <div className={`col-span-full p-8 text-center text-xs border border-dashed rounded-2xl ${styles.divider} ${styles.muted}`}>
-                    لا توجد أصناف مطابقة — جرّب كلمة أخرى أو اضغط &quot;صنف غير مدرج&quot;.
-                  </div>
-                ) : (
-                  catalogItems.map((it, idx) => (
-                    <div
-                      key={it.id}
-                      style={{ "--stagger-index": Math.min(idx, 12) } as React.CSSProperties}
-                      className={`kiosk-card-stagger rounded-2xl transition ${
-                        viewMode === "list"
+                {/* Touch-Friendly Catalog Grid (5-Mode View Density + Harmonized Price/Unit Badges) */}
+                <div className={`${catalogGridClass} max-h-[480px] overflow-y-auto pr-0.5`}>
+                  {catalogItems.length === 0 && !catalogLoading ? (
+                    <div className={`col-span-full p-8 text-center text-xs border border-dashed rounded-2xl ${styles.divider} ${styles.muted}`}>
+                      لا توجد أصناف مطابقة — جرّب كلمة أخرى أو اضغط &quot;صنف غير مدرج&quot;.
+                    </div>
+                  ) : (
+                    catalogItems.map((it, idx) => (
+                      <div
+                        key={it.id}
+                        style={{ "--stagger-index": Math.min(idx, 12) } as React.CSSProperties}
+                        className={`kiosk-card-stagger rounded-2xl transition ${viewMode === "list"
                           ? "p-2.5 flex flex-wrap items-center justify-between gap-2"
                           : viewMode === "small_icons"
                             ? "p-2 space-y-1.5"
                             : viewMode === "large_icons"
                               ? "p-4 space-y-2.5"
                               : "p-3 space-y-2"
-                      } ${it.inStock ? styles.card : styles.cardOut}`}
-                    >
-                      <div className="flex items-start justify-between gap-2 min-w-0 flex-1">
-                        <div className="min-w-0">
-                          <div className={`font-black leading-snug ${viewMode === "large_icons" ? "text-sm" : "text-xs"} ${styles.heading}`}>
-                            {it.nameAr}
+                          } ${it.inStock ? styles.card : styles.cardOut}`}
+                      >
+                        <div className="flex items-start justify-between gap-2 min-w-0 flex-1">
+                          <div className="min-w-0">
+                            <div className={`font-black leading-snug ${viewMode === "large_icons" ? "text-sm" : "text-xs"} ${styles.heading}`}>
+                              {it.nameAr}
+                            </div>
+                            <div className={`text-[10px] font-mono truncate ${styles.muted}`}>
+                              {it.sku} {it.brand ? `· ${it.brand}` : ""} {it.categoryLabel ? `· ${it.categoryLabel}` : ""}
+                            </div>
                           </div>
-                          <div className={`text-[10px] font-mono truncate ${styles.muted}`}>
-                            {it.sku} {it.brand ? `· ${it.brand}` : ""} {it.categoryLabel ? `· ${it.categoryLabel}` : ""}
-                          </div>
-                        </div>
-                        <span
-                          className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                            it.availabilityStatus === "LIMITED"
+                          <span
+                            className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-extrabold ${it.availabilityStatus === "LIMITED"
                               ? styles.availBadgeLimited
                               : it.inStock
                                 ? styles.availBadgeOk
                                 : styles.availBadgeOut
-                          }`}
-                        >
-                          {it.availabilityStatus === "LIMITED"
-                            ? "محدود"
-                            : it.inStock
-                              ? "متوفر"
-                              : "حسب الطلب"}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {it.unitTiers.slice(0, 3).map((tier) => (
-                          <button
-                            key={`${it.id}-${tier.unitCode}`}
-                            type="button"
-                            onClick={() => addCatalogItemToCart(it, tier.unitCode)}
-                            className={`px-2.5 py-1.5 rounded-xl text-[11px] inline-flex items-center gap-1 transition ${styles.unitTierBtn}`}
+                              }`}
                           >
-                            <Plus className="w-3 h-3 shrink-0" />
-                            <span>{tier.unitLabel}</span>
-                            {tier.multiplierToBase > 1 && (
-                              <span className="font-mono opacity-80">×{tier.multiplierToBase}</span>
-                            )}
-                            <span className="font-mono font-black">{fmtNum(tier.unitPrice)}</span>
-                          </button>
-                        ))}
+                            {it.availabilityStatus === "LIMITED"
+                              ? "محدود"
+                              : it.inStock
+                                ? "متوفر"
+                                : "حسب الطلب"}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {it.unitTiers.slice(0, 3).map((tier) => (
+                            <button
+                              key={`${it.id}-${tier.unitCode}`}
+                              type="button"
+                              onClick={() => addCatalogItemToCart(it, tier.unitCode)}
+                              className={`px-2.5 py-1.5 rounded-xl text-[11px] inline-flex items-center gap-1 transition ${styles.unitTierBtn}`}
+                            >
+                              <Plus className="w-3 h-3 shrink-0" />
+                              <span>{tier.unitLabel}</span>
+                              {tier.multiplierToBase > 1 && (
+                                <span className="font-mono opacity-80">×{tier.multiplierToBase}</span>
+                              )}
+                              <span className="font-mono font-black">{fmtNum(tier.unitPrice)}</span>
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  ))
-                )}
-              </div>
-
-              {/* 60/Page Mobile-Safe Pagination Bar */}
-              {catalogPagination.totalPages > 1 && (
-                <div
-                  data-testid="kiosk-catalog-pagination"
-                  className={`flex items-center justify-between gap-2 pt-2 border-t text-[11px] ${styles.divider}`}
-                >
-                  <button
-                    type="button"
-                    disabled={catalogPage <= 1 || catalogLoading}
-                    onClick={() => setCatalogPage((p) => Math.max(1, p - 1))}
-                    className={`px-3 py-1.5 rounded-xl disabled:opacity-40 ${styles.secondaryBtn}`}
-                  >
-                    السابق
-                  </button>
-                  <span className={`font-bold ${styles.muted}`}>
-                    صفحة <span className={`font-mono ${styles.heading}`}>{catalogPagination.page}</span> من{" "}
-                    <span className={`font-mono ${styles.heading}`}>{catalogPagination.totalPages}</span>{" "}
-                    ({fmtNum(catalogItems.length)} / {fmtNum(catalogPagination.filteredTotalCount)})
-                  </span>
-                  <button
-                    type="button"
-                    disabled={!catalogPagination.hasMore || catalogLoading}
-                    onClick={() => setCatalogPage((p) => p + 1)}
-                    className={`px-3 py-1.5 rounded-xl disabled:opacity-40 ${styles.secondaryBtn}`}
-                  >
-                    التالي
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Cart & Submit Panel (5 cols — 100% Theme-Aware Inputs & Surfaces) */}
-            <div
-              ref={cartSectionRef}
-              className={`lg:col-span-5 min-w-0 rounded-3xl p-4 flex flex-col justify-between space-y-3 shadow-xs ${styles.boardShell}`}
-            >
-              <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className={`font-black text-sm flex items-center gap-1.5 ${styles.heading}`}>
-                    <ShoppingCart className="w-4 h-4 shrink-0" style={{ color: "var(--kiosk-accent)" }} />
-                    <span>سلة طلبك ({cart.length})</span>
-                  </div>
-                  {cart.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setCart([])}
-                      className="text-[11px] text-rose-500 hover:text-rose-600 font-extrabold"
-                    >
-                      تفريغ السلة
-                    </button>
+                    ))
                   )}
                 </div>
 
-                {cart.length === 0 ? (
-                  <div className={`p-8 rounded-2xl border border-dashed text-center text-xs ${styles.divider} ${styles.muted}`}>
-                    اختر الأصناف من القائمة أو امسح الباركود لإضافتها إلى طلبك.
+                {/* 60/Page Mobile-Safe Pagination Bar */}
+                {catalogPagination.totalPages > 1 && (
+                  <div
+                    data-testid="kiosk-catalog-pagination"
+                    className={`flex items-center justify-between gap-2 pt-2 border-t text-[11px] ${styles.divider}`}
+                  >
+                    <button
+                      type="button"
+                      disabled={catalogPage <= 1 || catalogLoading}
+                      onClick={() => setCatalogPage((p) => Math.max(1, p - 1))}
+                      className={`px-3 py-1.5 rounded-xl disabled:opacity-40 ${styles.secondaryBtn}`}
+                    >
+                      السابق
+                    </button>
+                    <span className={`font-bold ${styles.muted}`}>
+                      صفحة <span className={`font-mono ${styles.heading}`}>{catalogPagination.page}</span> من{" "}
+                      <span className={`font-mono ${styles.heading}`}>{catalogPagination.totalPages}</span>{" "}
+                      ({fmtNum(catalogItems.length)} / {fmtNum(catalogPagination.filteredTotalCount)})
+                    </span>
+                    <button
+                      type="button"
+                      disabled={!catalogPagination.hasMore || catalogLoading}
+                      onClick={() => setCatalogPage((p) => p + 1)}
+                      className={`px-3 py-1.5 rounded-xl disabled:opacity-40 ${styles.secondaryBtn}`}
+                    >
+                      التالي
+                    </button>
                   </div>
-                ) : (
-                  <div className="space-y-2 max-h-[380px] overflow-y-auto">
-                    {cart.map((line) => (
-                      <div
-                        key={line.key}
-                        className={`p-2.5 rounded-2xl space-y-2 text-xs kiosk-themed-surface ${styles.cartRow}`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className={`font-black leading-snug ${styles.heading}`}>
-                            {line.description}
-                            {line.isUnlistedCustom && (
-                              <span className={`mr-1.5 px-1.5 py-0.5 rounded text-[10px] ${styles.availBadgeLimited}`}>
-                                طلب خاص
-                              </span>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setCart((prev) => prev.filter((l) => l.key !== line.key))}
-                            className="text-rose-500 hover:text-rose-600 p-1 shrink-0"
-                            aria-label="حذف الصنف"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                )}
+              </div>
 
-                        <div className="grid grid-cols-3 gap-1.5 items-center">
-                          <select
-                            aria-label="الوحدة"
-                            value={line.unitCode}
-                            onChange={(e) => {
-                              const nextCode = e.target.value;
-                              const tier = line.unitTiers.find(
-                                (t) => t.unitCode.toUpperCase() === nextCode.toUpperCase()
-                              );
-                              const uom = unitOptions.find((u) => u.code === nextCode);
-                              setCart((prev) =>
-                                prev.map((l) =>
-                                  l.key === line.key
-                                    ? {
+              {/* Cart & Submit Panel (5 cols — 100% Theme-Aware Inputs & Surfaces) */}
+              <div
+                ref={cartSectionRef}
+                className={`lg:col-span-5 min-w-0 rounded-3xl p-4 flex flex-col justify-between space-y-3 shadow-xs ${styles.boardShell}`}
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className={`font-black text-sm flex items-center gap-1.5 ${styles.heading}`}>
+                      <ShoppingCart className="w-4 h-4 shrink-0" style={{ color: "var(--kiosk-accent)" }} />
+                      <span>سلة طلبك ({cart.length})</span>
+                    </div>
+                    {cart.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setCart([])}
+                        className="text-[11px] text-rose-500 hover:text-rose-600 font-extrabold"
+                      >
+                        تفريغ السلة
+                      </button>
+                    )}
+                  </div>
+
+                  {cart.length === 0 ? (
+                    <div className={`p-8 rounded-2xl border border-dashed text-center text-xs ${styles.divider} ${styles.muted}`}>
+                      اختر الأصناف من القائمة أو امسح الباركود لإضافتها إلى طلبك.
+                    </div>
+                  ) : (
+                    <div className="space-y-2 max-h-[380px] overflow-y-auto">
+                      {cart.map((line) => (
+                        <div
+                          key={line.key}
+                          className={`p-2.5 rounded-2xl space-y-2 text-xs kiosk-themed-surface ${styles.cartRow}`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className={`font-black leading-snug ${styles.heading}`}>
+                              {line.description}
+                              {line.isUnlistedCustom && (
+                                <span className={`mr-1.5 px-1.5 py-0.5 rounded text-[10px] ${styles.availBadgeLimited}`}>
+                                  طلب خاص
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setCart((prev) => prev.filter((l) => l.key !== line.key))}
+                              className="text-rose-500 hover:text-rose-600 p-1 shrink-0"
+                              aria-label="حذف الصنف"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-1.5 items-center">
+                            <select
+                              aria-label="الوحدة"
+                              value={line.unitCode}
+                              onChange={(e) => {
+                                const nextCode = e.target.value;
+                                const tier = line.unitTiers.find(
+                                  (t) => t.unitCode.toUpperCase() === nextCode.toUpperCase()
+                                );
+                                const uom = unitOptions.find((u) => u.code === nextCode);
+                                setCart((prev) =>
+                                  prev.map((l) =>
+                                    l.key === line.key
+                                      ? {
                                         ...l,
                                         unitCode: nextCode,
                                         unitLabel:
@@ -2653,331 +2769,414 @@ export function CustomerSelfServiceKioskApp() {
                                         factorToBase: tier?.multiplierToBase || 1,
                                         unitPrice: tier ? tier.unitPrice : l.unitPrice,
                                       }
-                                    : l
-                                )
-                              );
-                            }}
-                            className={`rounded-xl px-2 py-1.5 font-bold text-[11px] kiosk-themed-input ${styles.modalInput}`}
-                          >
-                            {line.unitTiers.map((t) => (
-                              <option key={t.unitCode} value={t.unitCode}>
-                                {t.unitLabel}
-                                {t.multiplierToBase > 1 ? ` ×${t.multiplierToBase}` : ""}
-                              </option>
-                            ))}
-                            {unitOptions
-                              .filter(
-                                (u) =>
-                                  !line.unitTiers.some(
-                                    (t) => t.unitCode.toUpperCase() === u.code.toUpperCase()
-                                  )
-                              )
-                              .map((u) => (
-                                <option key={u.code} value={u.code}>
-                                  {u.nameAr}
-                                </option>
-                              ))}
-                          </select>
-
-                          <div className="flex items-center justify-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setCart((prev) =>
-                                  prev.map((l) =>
-                                    l.key === line.key
-                                      ? { ...l, quantity: Math.max(1, l.quantity - 1) }
                                       : l
                                   )
-                                )
-                              }
-                              className={`w-7 h-7 rounded-lg font-black ${styles.secondaryBtn}`}
+                                );
+                              }}
+                              className={`rounded-xl px-2 py-1.5 font-bold text-[11px] kiosk-themed-input ${styles.modalInput}`}
                             >
-                              -
-                            </button>
+                              {line.unitTiers.map((t) => (
+                                <option key={t.unitCode} value={t.unitCode}>
+                                  {t.unitLabel}
+                                  {t.multiplierToBase > 1 ? ` ×${t.multiplierToBase}` : ""}
+                                </option>
+                              ))}
+                              {unitOptions
+                                .filter(
+                                  (u) =>
+                                    !line.unitTiers.some(
+                                      (t) => t.unitCode.toUpperCase() === u.code.toUpperCase()
+                                    )
+                                )
+                                .map((u) => (
+                                  <option key={u.code} value={u.code}>
+                                    {u.nameAr}
+                                  </option>
+                                ))}
+                            </select>
+
+                            <div className="flex items-center justify-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCart((prev) =>
+                                    prev.map((l) =>
+                                      l.key === line.key
+                                        ? { ...l, quantity: Math.max(1, l.quantity - 1) }
+                                        : l
+                                    )
+                                  )
+                                }
+                                className={`w-7 h-7 rounded-lg font-black ${styles.secondaryBtn}`}
+                              >
+                                -
+                              </button>
+                              <input
+                                type="number"
+                                min="0.01"
+                                step="any"
+                                value={line.quantity}
+                                onChange={(e) =>
+                                  setCart((prev) =>
+                                    prev.map((l) =>
+                                      l.key === line.key
+                                        ? { ...l, quantity: Math.max(0.01, Number(e.target.value) || 1) }
+                                        : l
+                                    )
+                                  )
+                                }
+                                className={`w-12 rounded-lg py-1 text-center font-mono font-black kiosk-themed-input ${styles.modalInput}`}
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCart((prev) =>
+                                    prev.map((l) =>
+                                      l.key === line.key ? { ...l, quantity: l.quantity + 1 } : l
+                                    )
+                                  )
+                                }
+                                className={`w-7 h-7 rounded-lg font-black ${styles.secondaryBtn}`}
+                              >
+                                +
+                              </button>
+                            </div>
+
+                            <div className={`text-left font-mono font-black ${styles.priceText}`}>
+                              {line.unitPrice > 0
+                                ? fmtNum(line.quantity * line.unitPrice)
+                                : "عند الكاشير"}
+                            </div>
+                          </div>
+
+                          {line.unitCode === "OTHER" && (
                             <input
-                              type="number"
-                              min="0.01"
-                              step="any"
-                              value={line.quantity}
+                              type="text"
+                              value={line.customUnitLabel}
                               onChange={(e) =>
                                 setCart((prev) =>
                                   prev.map((l) =>
                                     l.key === line.key
-                                      ? { ...l, quantity: Math.max(0.01, Number(e.target.value) || 1) }
-                                      : l
-                                  )
-                                )
-                              }
-                              className={`w-12 rounded-lg py-1 text-center font-mono font-black kiosk-themed-input ${styles.modalInput}`}
-                            />
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setCart((prev) =>
-                                  prev.map((l) =>
-                                    l.key === line.key ? { ...l, quantity: l.quantity + 1 } : l
-                                  )
-                                )
-                              }
-                              className={`w-7 h-7 rounded-lg font-black ${styles.secondaryBtn}`}
-                            >
-                              +
-                            </button>
-                          </div>
-
-                          <div className={`text-left font-mono font-black ${styles.priceText}`}>
-                            {line.unitPrice > 0
-                              ? fmtNum(line.quantity * line.unitPrice)
-                              : "عند الكاشير"}
-                          </div>
-                        </div>
-
-                        {line.unitCode === "OTHER" && (
-                          <input
-                            type="text"
-                            value={line.customUnitLabel}
-                            onChange={(e) =>
-                              setCart((prev) =>
-                                prev.map((l) =>
-                                  l.key === line.key
-                                    ? {
+                                      ? {
                                         ...l,
                                         customUnitLabel: e.target.value,
                                         unitLabel: e.target.value.trim() || "وحدة مخصصة",
                                       }
-                                    : l
+                                      : l
+                                  )
                                 )
-                              )
-                            }
-                            placeholder="اكتب اسم الوحدة المخصصة..."
-                            className={`w-full rounded-xl px-2.5 py-1.5 text-[11px] font-bold kiosk-themed-input ${styles.modalInput}`}
-                          />
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+                              }
+                              placeholder="اكتب اسم الوحدة المخصصة..."
+                              className={`w-full rounded-xl px-2.5 py-1.5 text-[11px] font-bold kiosk-themed-input ${styles.modalInput}`}
+                            />
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
 
-              <div className={`space-y-2.5 pt-2.5 border-t ${styles.divider}`}>
-                <input
-                  type="text"
-                  data-testid="kiosk-cart-notes-input"
-                  value={cartNotes}
-                  onChange={(e) => setCartNotes(e.target.value)}
-                  placeholder="ملاحظات إضافية للبائع (اختياري)..."
-                  className={`w-full rounded-xl px-3 py-2 text-xs font-bold kiosk-themed-input ${styles.modalInput}`}
-                />
-                <div className={`flex justify-between items-center text-sm font-black px-1 ${styles.heading}`}>
-                  <span>الإجمالي التقديري:</span>
-                  <span className={`font-mono text-lg ${styles.priceText}`}>
+                <div className={`space-y-2.5 pt-2.5 border-t ${styles.divider}`}>
+                  <input
+                    type="text"
+                    data-testid="kiosk-cart-notes-input"
+                    value={cartNotes}
+                    onChange={(e) => setCartNotes(e.target.value)}
+                    placeholder="ملاحظات إضافية للبائع (اختياري)..."
+                    className={`w-full rounded-xl px-3 py-2 text-xs font-bold kiosk-themed-input ${styles.modalInput}`}
+                  />
+                  <div className={`flex justify-between items-center text-sm font-black px-1 ${styles.heading}`}>
+                    <span>الإجمالي التقديري:</span>
+                    <span className={`font-mono text-lg ${styles.priceText}`}>
+                      {formatMoney(cartTotal, activeTicket?.currency || "YER")}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy || cart.length === 0}
+                    data-testid="kiosk-submit-goods-btn"
+                    onClick={() => void handleSubmitGoods()}
+                    className={`w-full py-3.5 rounded-2xl font-black text-sm shadow-md disabled:opacity-45 ${styles.ctaBtn}`}
+                  >
+                    {busy
+                      ? "جاري إرسال الطلب..."
+                      : isDirectGoodsRegScreen && !activeTicket
+                        ? "تسجيل طلب البضاعة وإصدار رقم الدور"
+                        : "تأكيد وإرسال الطلب إلى الكاشير"}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Sticky Theme-Aware Continue Order Dock (eliminates hardcoded dark slate-900 dock) */}
+            {cart.length > 0 && (
+              <div
+                data-testid="kiosk-sticky-continue-bar"
+                className={`sticky bottom-3 z-20 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 kiosk-themed-dock ${styles.dockSurface}`}
+              >
+                <div className="text-xs font-bold flex flex-wrap items-center gap-3 min-w-0">
+                  <span className={`inline-flex items-center gap-1.5 font-black ${styles.heading}`}>
+                    <ShoppingCart className="w-4 h-4 shrink-0" style={{ color: "var(--kiosk-accent)" }} />
+                    <span>{fmtNum(cart.length)} أصناف محددة</span>
+                  </span>
+                  <span className={`font-mono font-black ${styles.priceText}`}>
                     {formatMoney(cartTotal, activeTicket?.currency || "YER")}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  disabled={busy || cart.length === 0}
-                  data-testid="kiosk-submit-goods-btn"
-                  onClick={() => void handleSubmitGoods()}
-                  className={`w-full py-3.5 rounded-2xl font-black text-sm shadow-md disabled:opacity-45 ${styles.ctaBtn}`}
-                >
-                  {busy
-                    ? "جاري إرسال الطلب..."
-                    : isDirectGoodsRegScreen && !activeTicket
-                      ? "تسجيل طلب البضاعة وإصدار رقم الدور"
-                      : "تأكيد وإرسال الطلب إلى الكاشير"}
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      cartSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+                    }
+                    className={`px-3 py-1.5 rounded-xl text-xs ${styles.secondaryBtn}`}
+                  >
+                    مراجعة السلة
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleSubmitGoods()}
+                    className={`px-4 py-1.5 rounded-xl font-black text-xs shadow-sm ${styles.ctaBtn}`}
+                  >
+                    استكمال تسجيل طلب ({cart.length})
+                  </button>
+                </div>
               </div>
-            </div>
-          </div>
-
-          {/* Sticky Theme-Aware Continue Order Dock (eliminates hardcoded dark slate-900 dock) */}
-          {cart.length > 0 && (
-            <div
-              data-testid="kiosk-sticky-continue-bar"
-              className={`sticky bottom-3 z-20 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 kiosk-themed-dock ${styles.dockSurface}`}
-            >
-              <div className="text-xs font-bold flex flex-wrap items-center gap-3 min-w-0">
-                <span className={`inline-flex items-center gap-1.5 font-black ${styles.heading}`}>
-                  <ShoppingCart className="w-4 h-4 shrink-0" style={{ color: "var(--kiosk-accent)" }} />
-                  <span>{fmtNum(cart.length)} أصناف محددة</span>
-                </span>
-                <span className={`font-mono font-black ${styles.priceText}`}>
-                  {formatMoney(cartTotal, activeTicket?.currency || "YER")}
-                </span>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() =>
-                    cartSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
-                  }
-                  className={`px-3 py-1.5 rounded-xl text-xs ${styles.secondaryBtn}`}
-                >
-                  مراجعة السلة
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleSubmitGoods()}
-                  className={`px-4 py-1.5 rounded-xl font-black text-xs shadow-sm ${styles.ctaBtn}`}
-                >
-                  استكمال تسجيل طلب ({cart.length})
-                </button>
-              </div>
-            </div>
-          )}
+            )}
           </div>
         )}
 
         {/* STEP 3: ATM Receipt & Loop Screen */}
         {isReceiptLoopView && activeTicket && (
-            <div
-              key={`stage-receipt-${activeTicket.id}`}
-              data-testid="kiosk-waiting-payment-step"
-              className={`kiosk-panoramic-stage max-w-xl mx-auto mt-4 rounded-3xl p-6 space-y-5 text-center ${styles.modalSurface}`}
-            >
-              <div className={`inline-flex items-center justify-center w-16 h-16 rounded-full ${styles.availBadgeOk}`}>
-                <CheckCircle2 className="w-9 h-9" />
-              </div>
-              <div>
-                <div className={`flex flex-wrap items-center justify-center gap-2 text-xs font-bold ${styles.muted}`}>
-                  <span>رقم الدور</span>
-                  <span className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${styles.categoryBadge}`}>
-                    طلب #{activeTicket.sessionSequence || sessionTickets.length + 1} في هذه الجلسة
+          <div
+            key={`stage-receipt-${activeTicket.id}`}
+            data-testid="kiosk-waiting-payment-step"
+            className={`kiosk-panoramic-stage max-w-xl mx-auto mt-4 rounded-3xl p-6 space-y-5 text-center ${styles.modalSurface}`}
+          >
+            <div className={`inline-flex items-center justify-center w-16 h-16 rounded-full ${styles.availBadgeOk}`}>
+              <CheckCircle2 className="w-9 h-9" />
+            </div>
+            <div>
+              <div className={`flex flex-wrap items-center justify-center gap-2 text-xs font-bold ${styles.muted}`}>
+                <span>رقم الدور</span>
+                <span className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${styles.categoryBadge}`}>
+                  طلب #{activeTicket.sessionSequence || sessionTickets.length + 1} في هذه الجلسة
+                </span>
+                {activeTicket.stagingHint === "WAREHOUSE_STAGING" && (
+                  <span className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${styles.packagingBadge}`}>
+                    تجهيز مستودع
                   </span>
-                  {activeTicket.stagingHint === "WAREHOUSE_STAGING" && (
-                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${styles.packagingBadge}`}>
-                      تجهيز مستودع
-                    </span>
-                  )}
-                </div>
-                <div className={`text-5xl font-mono font-black tracking-wider mt-1 ${styles.priceText}`}>
-                  {activeTicket.queueToken}
-                </div>
-              </div>
-
-              <div className={`p-3 rounded-2xl font-black text-sm ${styles.toolbarSurface}`}>
-                {STATE_LABEL_AR[activeTicket.gateState]}
-              </div>
-
-              {/* Live Progress Stepper */}
-              <div className="grid grid-cols-4 gap-1.5 text-[10px] font-extrabold">
-                {[
-                  { key: "SELF_REGISTERED", label: "مسجّل" },
-                  { key: "PREPARING", label: "جاري التجهيز" },
-                  { key: "READY_FOR_PAYMENT", label: "جاهز للدفع" },
-                  { key: "PAID_COLLECTED", label: "تم الاستلام" },
-                ].map((st, idx) => {
-                  const order: Record<string, number> = {
-                    SELF_REGISTERED: 0,
-                    STAFF_CONFIRMED: 0,
-                    PREPARING: 1,
-                    READY_FOR_PAYMENT: 2,
-                    PAID_COLLECTED: 3,
-                    EXITED: 3,
-                  };
-                  const currentIdx = order[activeTicket.gateState] ?? 0;
-                  const reached = currentIdx >= idx;
-                  return (
-                    <div
-                      key={st.key}
-                      className={`py-2 px-1 rounded-xl border ${
-                        reached ? styles.chipActive : styles.chipIdle
-                      }`}
-                    >
-                      {st.label}
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className={`text-right rounded-2xl p-3 space-y-1.5 text-xs ${styles.cartRow}`}>
-                <div className={`flex justify-between font-bold ${styles.heading}`}>
-                  <span>العميل: {activeTicket.customerName}</span>
-                  <span>الأصناف: {activeTicket.lines.length}</span>
-                </div>
-                <div className={`flex justify-between font-black ${styles.priceText}`}>
-                  <span>الإجمالي:</span>
-                  <span className="font-mono">
-                    {formatMoney(
-                      activeTicket.totalConfirmed || activeTicket.totalEstimated,
-                      activeTicket.currency
-                    )}
-                  </span>
-                </div>
-                {sessionTickets.length > 0 && (
-                  <div className={`text-[11px] font-bold pt-1 border-t ${styles.divider} ${styles.priceText}`}>
-                    كل تذاكر هذه الجلسة:{" "}
-                    <span className="font-mono">
-                      {[...sessionTickets.map((t) => t.queueToken), activeTicket.queueToken].join(" ، ")}
-                    </span>
-                  </div>
-                )}
-                {activeTicket.invoiceNumber && (
-                  <div className={`font-mono text-[11px] ${styles.muted}`}>
-                    فاتورة: {activeTicket.invoiceNumber}
-                    {activeTicket.receiptVoucherNumber
-                      ? ` • سند قبض: ${activeTicket.receiptVoucherNumber}`
-                      : ""}
-                  </div>
                 )}
               </div>
-
-              {/* Primary ATM Loop Action: Chain Request #2, #3... under same visitSessionId */}
-              <div className="space-y-2.5">
-                <button
-                  type="button"
-                  data-testid="kiosk-atm-chain-another-btn"
-                  onClick={chainAnotherRequestInSession}
-                  className={`w-full py-3.5 px-4 rounded-2xl font-black text-sm shadow-md inline-flex items-center justify-center gap-2 ${styles.ctaBtn}`}
-                >
-                  <Plus className="w-5 h-5" />
-                  <span>إضافة طلب أصناف آخر (ضمن نفس الجلسة)</span>
-                </button>
-
-                <div className="flex flex-wrap justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => printProformaSlip(activeTicket, "THERMAL_80MM")}
-                    className={`px-3.5 py-2.5 rounded-2xl text-xs inline-flex items-center gap-1.5 ${styles.secondaryBtn}`}
-                  >
-                    <Receipt className="w-4 h-4" />
-                    <span>طباعة 80mm</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => printProformaSlip(activeTicket, "A4_PORTRAIT")}
-                    className={`px-3.5 py-2.5 rounded-2xl text-xs inline-flex items-center gap-1.5 ${styles.secondaryBtn}`}
-                  >
-                    <Printer className="w-4 h-4" />
-                    <span>طباعة A4 PDF</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => shareProformaWhatsApp(activeTicket)}
-                    className={`px-3.5 py-2.5 rounded-2xl text-xs inline-flex items-center gap-1.5 ${styles.ctaBtn}`}
-                  >
-                    <Send className="w-4 h-4" />
-                    <span>مشاركة الإيصال</span>
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  data-testid="kiosk-atm-finish-btn"
-                  onClick={() =>
-                    resetCustomerSession("تم إنهاء الجلسة والعودة للشاشة الرئيسية للعميل التالي")
-                  }
-                  className={`w-full py-3 px-4 rounded-2xl font-black text-sm inline-flex items-center justify-center gap-2 ${styles.secondaryBtn}`}
-                >
-                  <RotateCcw className="w-4 h-4" />
-                  <span>إنهاء والعودة للرئيسية</span>
-                </button>
+              <div className={`text-5xl font-mono font-black tracking-wider mt-1 ${styles.priceText}`}>
+                {activeTicket.queueToken}
               </div>
             </div>
-          )}
+
+            <div className={`p-3 rounded-2xl font-black text-sm ${styles.toolbarSurface}`}>
+              {STATE_LABEL_AR[activeTicket.gateState]}
+            </div>
+
+            {/* Live Progress Stepper */}
+            <div className="grid grid-cols-4 gap-1.5 text-[10px] font-extrabold">
+              {[
+                { key: "SELF_REGISTERED", label: "مسجّل" },
+                { key: "PREPARING", label: "جاري التجهيز" },
+                { key: "READY_FOR_PAYMENT", label: "جاهز للدفع" },
+                { key: "PAID_COLLECTED", label: "تم الاستلام" },
+              ].map((st, idx) => {
+                const order: Record<string, number> = {
+                  SELF_REGISTERED: 0,
+                  STAFF_CONFIRMED: 0,
+                  PREPARING: 1,
+                  READY_FOR_PAYMENT: 2,
+                  PAID_COLLECTED: 3,
+                  EXITED: 3,
+                };
+                const currentIdx = order[activeTicket.gateState] ?? 0;
+                const reached = currentIdx >= idx;
+                return (
+                  <div
+                    key={st.key}
+                    className={`py-2 px-1 rounded-xl border ${reached ? styles.chipActive : styles.chipIdle
+                      }`}
+                  >
+                    {st.label}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className={`text-right rounded-2xl p-3 space-y-1.5 text-xs ${styles.cartRow}`}>
+              <div className={`flex justify-between font-bold ${styles.heading}`}>
+                <span>العميل: {activeTicket.customerName}</span>
+                <span>الأصناف: {activeTicket.lines.length}</span>
+              </div>
+              <div className={`flex justify-between font-black ${styles.priceText}`}>
+                <span>الإجمالي:</span>
+                <span className="font-mono">
+                  {formatMoney(
+                    activeTicket.totalConfirmed || activeTicket.totalEstimated,
+                    activeTicket.currency
+                  )}
+                </span>
+              </div>
+              {sessionTickets.length > 0 && (
+                <div className={`text-[11px] font-bold pt-1 border-t ${styles.divider} ${styles.priceText}`}>
+                  كل تذاكر هذه الجلسة:{" "}
+                  <span className="font-mono">
+                    {[...sessionTickets.map((t) => t.queueToken), activeTicket.queueToken].join(" ، ")}
+                  </span>
+                </div>
+              )}
+              {activeTicket.invoiceNumber && (
+                <div className={`font-mono text-[11px] ${styles.muted}`}>
+                  فاتورة: {activeTicket.invoiceNumber}
+                  {activeTicket.receiptVoucherNumber
+                    ? ` • سند قبض: ${activeTicket.receiptVoucherNumber}`
+                    : ""}
+                </div>
+              )}
+            </div>
+
+            {/* Primary ATM Loop Action: Chain Request #2, #3... under same visitSessionId */}
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                data-testid="kiosk-atm-chain-another-btn"
+                onClick={chainAnotherRequestInSession}
+                className={`w-full py-3.5 px-4 rounded-2xl font-black text-sm shadow-md inline-flex items-center justify-center gap-2 ${styles.ctaBtn}`}
+              >
+                <Plus className="w-5 h-5" />
+                <span>إضافة طلب أصناف آخر (ضمن نفس الجلسة)</span>
+              </button>
+
+              <div className="flex flex-wrap justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => printProformaSlip(activeTicket, "THERMAL_80MM")}
+                  className={`px-3.5 py-2.5 rounded-2xl text-xs inline-flex items-center gap-1.5 ${styles.secondaryBtn}`}
+                >
+                  <Receipt className="w-4 h-4" />
+                  <span>طباعة 80mm</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => printProformaSlip(activeTicket, "A4_PORTRAIT")}
+                  className={`px-3.5 py-2.5 rounded-2xl text-xs inline-flex items-center gap-1.5 ${styles.secondaryBtn}`}
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>طباعة A4 PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => shareProformaWhatsApp(activeTicket)}
+                  className={`px-3.5 py-2.5 rounded-2xl text-xs inline-flex items-center gap-1.5 ${styles.ctaBtn}`}
+                >
+                  <Send className="w-4 h-4" />
+                  <span>مشاركة الإيصال</span>
+                </button>
+              </div>
+
+              {/* Post-Receipt Opt-In Portal Account Request (Request-Only — PENDING_STAFF_APPROVAL) */}
+              {portalReqStatus ? (
+                <div
+                  data-testid="kiosk-portal-req-confirmed"
+                  className={`p-3 rounded-2xl text-xs font-bold ${styles.availBadgeOk}`}
+                >
+                  {portalReqStatus.message}
+                </div>
+              ) : portalReqOpen ? (
+                <form
+                  onSubmit={handleSubmitKioskPortalRequest}
+                  data-testid="kiosk-portal-req-form"
+                  className={`p-3.5 rounded-2xl text-right space-y-2.5 text-xs ${styles.toolbarSurface}`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`font-black ${styles.heading}`}>
+                      طلب تفعيل حساب بوابة العملاء (يخضع لمراجعة الموظف)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPortalReqOpen(false)}
+                      className={`p-1 rounded-lg ${styles.secondaryBtn}`}
+                      aria-label="إغلاق"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      required
+                      data-testid="kiosk-portal-req-name"
+                      value={portalReqName}
+                      onChange={(e) => setPortalReqName(e.target.value)}
+                      placeholder="الاسم الكامل / اسم المحل"
+                      className={`rounded-xl px-3 py-2 font-bold kiosk-themed-input ${styles.modalInput}`}
+                    />
+                    <input
+                      type="tel"
+                      dir="ltr"
+                      required
+                      data-testid="kiosk-portal-req-phone"
+                      value={portalReqPhone}
+                      onChange={(e) => setPortalReqPhone(e.target.value)}
+                      placeholder="رقم الجوال (77xxxxxxx)"
+                      className={`rounded-xl px-3 py-2 font-mono font-bold text-right kiosk-themed-input ${styles.modalInput}`}
+                    />
+                  </div>
+                  <input
+                    type="email"
+                    dir="ltr"
+                    value={portalReqEmail}
+                    onChange={(e) => setPortalReqEmail(e.target.value)}
+                    placeholder="البريد الإلكتروني (اختياري)"
+                    className={`w-full rounded-xl px-3 py-2 font-mono text-right kiosk-themed-input ${styles.modalInput}`}
+                  />
+                  <button
+                    type="submit"
+                    disabled={portalReqBusy}
+                    data-testid="kiosk-portal-req-submit-btn"
+                    className={`w-full py-2.5 rounded-xl font-black disabled:opacity-45 ${styles.ctaBtn}`}
+                  >
+                    {portalReqBusy ? "جاري الإرسال..." : "إرسال طلب التفعيل للموظف"}
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="kiosk-receipt-portal-req-cta"
+                  onClick={() => {
+                    setPortalReqName(
+                      customerName.trim() ||
+                      (activeTicket.isWalkInGuest ? "" : activeTicket.customerName)
+                    );
+                    setPortalReqPhone(customerPhone.trim() || activeTicket.customerPhone || "");
+                    setPortalReqOpen(true);
+                  }}
+                  className={`w-full py-2.5 px-4 rounded-2xl font-extrabold text-xs inline-flex items-center justify-center gap-2 ${styles.secondaryBtn}`}
+                >
+                  <QrCode className="w-4 h-4" />
+                  <span>طلب تفعيل حساب بوابة العملاء (لمتابعة فواتيرك وطلباتك)</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                data-testid="kiosk-atm-finish-btn"
+                onClick={() =>
+                  resetCustomerSession("تم إنهاء الجلسة والعودة للشاشة الرئيسية للعميل التالي")
+                }
+                className={`w-full py-3 px-4 rounded-2xl font-black text-sm inline-flex items-center justify-center gap-2 ${styles.secondaryBtn}`}
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>إنهاء والعودة للرئيسية</span>
+              </button>
+            </div>
+          </div>
+        )}
       </main>
     </div>
   );

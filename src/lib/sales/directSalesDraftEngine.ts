@@ -2,11 +2,16 @@ import crypto from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
-  ensureCustomerWithAccountTx,
   postCustomerReceipt,
   postSalesInvoice,
   type DirectSalesFulfillmentMode,
 } from "@/lib/accounting/ledgerService";
+import {
+  ensureCanonicalWalkInCashGuestCustomerTx,
+  resolveDirectSaleCustomerPolicyTx,
+  WALKIN_CASH_GUEST_CODE,
+  WALKIN_CASH_GUEST_DEFAULT_LABEL,
+} from "@/lib/sales/walkInCustomerPolicy";
 import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
 import {
   releaseReservationBucketTx,
@@ -57,6 +62,9 @@ export interface DirectSalesDraftMetadata {
   visitSessionId?: string | null;
   sessionSequence?: number | null;
   customerWasAutoPlaceholder: boolean;
+  buyerMode?: "WALKIN_CASH" | "PERMANENT";
+  walkInBuyerName?: string;
+  walkInBuyerPhone?: string;
   warehouseId: string | null;
   fulfillmentMode: DirectSalesFulfillmentMode;
   settlementMode: "CASH" | "CREDIT" | "SPLIT";
@@ -98,6 +106,9 @@ export interface DirectSalesDraftSummary {
   customerPhone: string;
   customerAccountCode: string | null;
   customerWasAutoPlaceholder: boolean;
+  buyerMode: "WALKIN_CASH" | "PERMANENT";
+  walkInBuyerName: string;
+  walkInBuyerPhone: string;
   ticketId: string;
   ticketLabel: string;
   visitSessionId: string | null;
@@ -131,7 +142,6 @@ export interface PriceOverrideAuditItem {
 }
 
 const DEFAULT_SOFT_HOLD_TTL_MINUTES = 30;
-const WALKIN_DRAFT_CUSTOMER_NAME = "عميل بيع مباشر (مسودة)";
 
 export function parseDirectSalesDraftMeta(raw: string | null | undefined): DirectSalesDraftMetadata | null {
   if (!raw) return null;
@@ -147,12 +157,12 @@ export function parseDirectSalesDraftMeta(raw: string | null | undefined): Direc
       releasedAt: parsed.softHold?.releasedAt ? String(parsed.softHold.releasedAt) : null,
       lines: Array.isArray(parsed.softHold?.lines)
         ? parsed.softHold.lines
-            .filter((l) => l && l.itemId && l.warehouseId && Number(l.qtyBase) > 0)
-            .map((l) => ({
-              itemId: String(l.itemId),
-              warehouseId: String(l.warehouseId),
-              qtyBase: round4Decimal(Number(l.qtyBase)),
-            }))
+          .filter((l) => l && l.itemId && l.warehouseId && Number(l.qtyBase) > 0)
+          .map((l) => ({
+            itemId: String(l.itemId),
+            warehouseId: String(l.warehouseId),
+            qtyBase: round4Decimal(Number(l.qtyBase)),
+          }))
         : [],
     };
     return {
@@ -162,11 +172,21 @@ export function parseDirectSalesDraftMeta(raw: string | null | undefined): Direc
       visitSessionId: parsed.visitSessionId ? String(parsed.visitSessionId) : null,
       sessionSequence:
         parsed.sessionSequence !== undefined &&
-        parsed.sessionSequence !== null &&
-        Number.isFinite(Number(parsed.sessionSequence))
+          parsed.sessionSequence !== null &&
+          Number.isFinite(Number(parsed.sessionSequence))
           ? Math.max(1, Math.floor(Number(parsed.sessionSequence)))
           : null,
       customerWasAutoPlaceholder: Boolean(parsed.customerWasAutoPlaceholder),
+      buyerMode:
+        parsed.buyerMode === "PERMANENT"
+          ? "PERMANENT"
+          : parsed.buyerMode === "WALKIN_CASH"
+            ? "WALKIN_CASH"
+            : parsed.customerWasAutoPlaceholder
+              ? "WALKIN_CASH"
+              : "PERMANENT",
+      walkInBuyerName: parsed.walkInBuyerName ? String(parsed.walkInBuyerName).trim() : "",
+      walkInBuyerPhone: parsed.walkInBuyerPhone ? String(parsed.walkInBuyerPhone).trim() : "",
       warehouseId: parsed.warehouseId ? String(parsed.warehouseId) : null,
       fulfillmentMode:
         parsed.fulfillmentMode === "QUEUE_OUTBOUND_PICK"
@@ -187,26 +207,26 @@ export function parseDirectSalesDraftMeta(raw: string | null | undefined): Direc
       creditOverrideReason: parsed.creditOverrideReason ? String(parsed.creditOverrideReason) : null,
       lines: Array.isArray(parsed.lines)
         ? parsed.lines.map((l, idx) => ({
-            key: String(l.key || `dl-${idx + 1}`),
-            itemId: l.itemId ? String(l.itemId) : null,
-            sku: String(l.sku || ""),
-            description: String(l.description || ""),
-            unitId: l.unitId ? String(l.unitId) : null,
-            unitCode: String(l.unitCode || "PIECE").toUpperCase(),
-            unitLabel: String(l.unitLabel || l.customUnitLabel || "حبة"),
-            customUnitLabel: l.customUnitLabel ? String(l.customUnitLabel) : "",
-            baseUnitLabel: l.baseUnitLabel ? String(l.baseUnitLabel) : "",
-            factorToBase: Math.max(0.0001, Number(l.factorToBase) || 1),
-            quantity: Math.max(0, Number(l.quantity) || 0),
-            unitPrice: Math.max(0, Number(l.unitPrice) || 0),
-            listUnitPrice:
-              l.listUnitPrice !== null && l.listUnitPrice !== undefined && Number.isFinite(Number(l.listUnitPrice))
-                ? Number(l.listUnitPrice)
-                : null,
-            priceOverridden: Boolean(l.priceOverridden),
-            priceOverrideReason: l.priceOverrideReason ? String(l.priceOverrideReason) : null,
-            warehouseId: l.warehouseId ? String(l.warehouseId) : null,
-          }))
+          key: String(l.key || `dl-${idx + 1}`),
+          itemId: l.itemId ? String(l.itemId) : null,
+          sku: String(l.sku || ""),
+          description: String(l.description || ""),
+          unitId: l.unitId ? String(l.unitId) : null,
+          unitCode: String(l.unitCode || "PIECE").toUpperCase(),
+          unitLabel: String(l.unitLabel || l.customUnitLabel || "حبة"),
+          customUnitLabel: l.customUnitLabel ? String(l.customUnitLabel) : "",
+          baseUnitLabel: l.baseUnitLabel ? String(l.baseUnitLabel) : "",
+          factorToBase: Math.max(0.0001, Number(l.factorToBase) || 1),
+          quantity: Math.max(0, Number(l.quantity) || 0),
+          unitPrice: Math.max(0, Number(l.unitPrice) || 0),
+          listUnitPrice:
+            l.listUnitPrice !== null && l.listUnitPrice !== undefined && Number.isFinite(Number(l.listUnitPrice))
+              ? Number(l.listUnitPrice)
+              : null,
+          priceOverridden: Boolean(l.priceOverridden),
+          priceOverrideReason: l.priceOverrideReason ? String(l.priceOverrideReason) : null,
+          warehouseId: l.warehouseId ? String(l.warehouseId) : null,
+        }))
         : [],
       softHold,
     };
@@ -308,9 +328,9 @@ async function resolveFactorToBaseTx(
     (line.unitId ? item.conversions.find((c) => c.unitId === line.unitId) : undefined) ||
     (codeUpper
       ? item.conversions.find(
-          (c) =>
-            String(c.unitCode || c.unit?.code || "").toUpperCase() === codeUpper
-        )
+        (c) =>
+          String(c.unitCode || c.unit?.code || "").toUpperCase() === codeUpper
+      )
       : undefined);
 
   if (matchedConv) {
@@ -511,7 +531,7 @@ function serializeDraftInvoiceRow(row: {
   allocationsJson: string | null;
   treasuryAccountId: string | null;
   createdAt: Date;
-  customer: { id: string; nameAr: string; phone: string; account?: { code: string } | null };
+  customer: { id: string; code?: string; nameAr: string; phone: string; account?: { code: string } | null };
   items: Array<{
     id: string;
     itemId: string | null;
@@ -527,21 +547,28 @@ function serializeDraftInvoiceRow(row: {
     meta?.lines && meta.lines.length > 0
       ? meta.lines
       : row.items.map((it, idx) => ({
-          key: it.id || `dl-${idx + 1}`,
-          itemId: it.itemId ?? null,
-          sku: "",
-          description: it.description,
-          unitId: it.unitId ?? null,
-          unitCode: "PIECE",
-          unitLabel: "حبة",
-          factorToBase: 1,
-          quantity: Number(it.quantity),
-          unitPrice: Number(it.unitPrice),
-          listUnitPrice: null,
-          priceOverridden: false,
-          priceOverrideReason: null,
-          warehouseId: it.warehouseId ?? null,
-        }));
+        key: it.id || `dl-${idx + 1}`,
+        itemId: it.itemId ?? null,
+        sku: "",
+        description: it.description,
+        unitId: it.unitId ?? null,
+        unitCode: "PIECE",
+        unitLabel: "حبة",
+        factorToBase: 1,
+        quantity: Number(it.quantity),
+        unitPrice: Number(it.unitPrice),
+        listUnitPrice: null,
+        priceOverridden: false,
+        priceOverrideReason: null,
+        warehouseId: it.warehouseId ?? null,
+      }));
+
+  const isWalkInGuestRow =
+    Boolean(meta?.customerWasAutoPlaceholder) ||
+    meta?.buyerMode === "WALKIN_CASH" ||
+    row.customer.code === WALKIN_CASH_GUEST_CODE;
+  const walkInBuyerName = meta?.walkInBuyerName || (isWalkInGuestRow ? "" : row.customer.nameAr);
+  const walkInBuyerPhone = meta?.walkInBuyerPhone || (isWalkInGuestRow ? "" : row.customer.phone);
 
   return {
     id: row.id,
@@ -550,10 +577,15 @@ function serializeDraftInvoiceRow(row: {
     status: row.status,
     documentStatus: row.documentStatus,
     customerId: row.customerId,
-    customerName: meta?.customerWasAutoPlaceholder ? "بدون عميل محدد" : row.customer.nameAr,
-    customerPhone: meta?.customerWasAutoPlaceholder ? "" : row.customer.phone,
-    customerAccountCode: meta?.customerWasAutoPlaceholder ? null : row.customer.account?.code || null,
-    customerWasAutoPlaceholder: Boolean(meta?.customerWasAutoPlaceholder),
+    customerName: isWalkInGuestRow
+      ? walkInBuyerName || WALKIN_CASH_GUEST_DEFAULT_LABEL
+      : row.customer.nameAr,
+    customerPhone: isWalkInGuestRow ? walkInBuyerPhone : row.customer.phone,
+    customerAccountCode: isWalkInGuestRow ? null : row.customer.account?.code || null,
+    customerWasAutoPlaceholder: Boolean(meta?.customerWasAutoPlaceholder || isWalkInGuestRow),
+    buyerMode: isWalkInGuestRow ? "WALKIN_CASH" : "PERMANENT",
+    walkInBuyerName,
+    walkInBuyerPhone,
     ticketId: meta?.ticketId || row.id,
     ticketLabel: meta?.ticketLabel || row.invoiceNumber,
     visitSessionId: meta?.visitSessionId ?? null,
@@ -594,6 +626,9 @@ export async function saveDraftSalesInvoice(params: {
   visitSessionId?: string | null;
   sessionSequence?: number | null;
   customerId?: string | null;
+  buyerMode?: "WALKIN_CASH" | "PERMANENT";
+  walkInBuyerName?: string | null;
+  walkInBuyerPhone?: string | null;
   warehouseId?: string | null;
   fulfillmentMode?: DirectSalesFulfillmentMode;
   settlementMode?: "CASH" | "CREDIT" | "SPLIT";
@@ -619,13 +654,13 @@ export async function saveDraftSalesInvoice(params: {
 
     const existing = params.draftId
       ? await tx.salesInvoice.findFirst({
-          where: {
-            id: params.draftId,
-            tenantSlug: params.tenantSlug,
-            status: "DRAFT",
-            documentStatus: "DRAFT",
-          },
-        })
+        where: {
+          id: params.draftId,
+          tenantSlug: params.tenantSlug,
+          status: "DRAFT",
+          documentStatus: "DRAFT",
+        },
+      })
       : null;
 
     if (params.draftId && !existing) {
@@ -650,24 +685,37 @@ export async function saveDraftSalesInvoice(params: {
 
     let customerWasAutoPlaceholder = false;
     let resolvedCustomerId = params.customerId ? String(params.customerId).trim() : "";
-    if (resolvedCustomerId) {
+    let resolvedBuyerMode: "WALKIN_CASH" | "PERMANENT" =
+      params.buyerMode === "PERMANENT"
+        ? "PERMANENT"
+        : params.buyerMode === "WALKIN_CASH"
+          ? "WALKIN_CASH"
+          : resolvedCustomerId
+            ? "PERMANENT"
+            : "WALKIN_CASH";
+    if (resolvedCustomerId && resolvedBuyerMode !== "WALKIN_CASH") {
       const cust = await tx.customer.findFirst({
         where: { id: resolvedCustomerId, tenantSlug: params.tenantSlug },
-        select: { id: true },
+        select: { id: true, code: true },
       });
       if (!cust) {
         resolvedCustomerId = "";
+        resolvedBuyerMode = "WALKIN_CASH";
+      } else if (cust.code === WALKIN_CASH_GUEST_CODE) {
+        resolvedBuyerMode = "WALKIN_CASH";
+        customerWasAutoPlaceholder = true;
       }
+    } else if (resolvedBuyerMode === "WALKIN_CASH") {
+      resolvedCustomerId = "";
     }
     if (!resolvedCustomerId) {
       customerWasAutoPlaceholder = true;
-      const walkIn = await ensureCustomerWithAccountTx(tx, {
-        name: WALKIN_DRAFT_CUSTOMER_NAME,
-        phone: "",
-        tenantSlug: params.tenantSlug,
-      });
+      resolvedBuyerMode = "WALKIN_CASH";
+      const walkIn = await ensureCanonicalWalkInCashGuestCustomerTx(tx, params.tenantSlug);
       resolvedCustomerId = walkIn.id;
     }
+    const cleanWalkInBuyerName = String(params.walkInBuyerName || "").trim();
+    const cleanWalkInBuyerPhone = String(params.walkInBuyerPhone || "").trim();
 
     const fallbackWh =
       params.warehouseId ||
@@ -768,11 +816,14 @@ export async function saveDraftSalesInvoice(params: {
       visitSessionId: params.visitSessionId ? String(params.visitSessionId).trim() : null,
       sessionSequence:
         params.sessionSequence !== undefined &&
-        params.sessionSequence !== null &&
-        Number.isFinite(Number(params.sessionSequence))
+          params.sessionSequence !== null &&
+          Number.isFinite(Number(params.sessionSequence))
           ? Math.max(1, Math.floor(Number(params.sessionSequence)))
           : null,
       customerWasAutoPlaceholder,
+      buyerMode: resolvedBuyerMode,
+      walkInBuyerName: cleanWalkInBuyerName,
+      walkInBuyerPhone: cleanWalkInBuyerPhone,
       warehouseId: params.warehouseId || fallbackWh,
       fulfillmentMode:
         params.fulfillmentMode === "QUEUE_OUTBOUND_PICK"
@@ -897,7 +948,7 @@ export async function saveDraftSalesInvoice(params: {
     const full = await tx.salesInvoice.findUniqueOrThrow({
       where: { id: savedId },
       include: {
-        customer: { select: { id: true, nameAr: true, phone: true, account: { select: { code: true } } } },
+        customer: { select: { id: true, code: true, nameAr: true, phone: true, account: { select: { code: true } } } },
         items: true,
       },
     });
@@ -921,7 +972,7 @@ export async function listDraftSalesInvoices(params: {
         documentStatus: "DRAFT",
       },
       include: {
-        customer: { select: { id: true, nameAr: true, phone: true, account: { select: { code: true } } } },
+        customer: { select: { id: true, code: true, nameAr: true, phone: true, account: { select: { code: true } } } },
         items: true,
       },
       orderBy: { createdAt: "desc" },
@@ -952,7 +1003,7 @@ export async function getDraftSalesInvoice(params: {
         documentStatus: "DRAFT",
       },
       include: {
-        customer: { select: { id: true, nameAr: true, phone: true, account: { select: { code: true } } } },
+        customer: { select: { id: true, code: true, nameAr: true, phone: true, account: { select: { code: true } } } },
         items: true,
       },
     });
@@ -974,7 +1025,7 @@ export async function releaseDraftSoftHold(params: {
         documentStatus: "DRAFT",
       },
       include: {
-        customer: { select: { id: true, nameAr: true, phone: true, account: { select: { code: true } } } },
+        customer: { select: { id: true, code: true, nameAr: true, phone: true, account: { select: { code: true } } } },
         items: true,
       },
     });
@@ -998,7 +1049,7 @@ export async function releaseDraftSoftHold(params: {
     const refreshed = await tx.salesInvoice.findUniqueOrThrow({
       where: { id: row.id },
       include: {
-        customer: { select: { id: true, nameAr: true, phone: true, account: { select: { code: true } } } },
+        customer: { select: { id: true, code: true, nameAr: true, phone: true, account: { select: { code: true } } } },
         items: true,
       },
     });
@@ -1238,6 +1289,9 @@ export async function convertDraftSalesInvoice(params: {
   tenantSlug: string;
   draftId: string;
   customerId?: string | null;
+  buyerMode?: "WALKIN_CASH" | "PERMANENT";
+  walkInBuyerName?: string | null;
+  walkInBuyerPhone?: string | null;
   warehouseId?: string | null;
   fulfillmentMode?: DirectSalesFulfillmentMode;
   creditPaid?: number;
@@ -1294,36 +1348,27 @@ export async function convertDraftSalesInvoice(params: {
       releasedLinesCount = rel.releasedLinesCount;
     }
 
-    const resolvedCustomerId = params.customerId?.trim() || (!meta?.customerWasAutoPlaceholder ? draft.customerId : "");
-    if (!resolvedCustomerId) {
-      throw new Error("CUSTOMER_REQUIRED_FOR_CONVERSION: يرجى تحديد العميل قبل ترحيل المسودة إلى فاتورة معتمدة.");
-    }
-    const customer = await tx.customer.findFirst({
-      where: { id: resolvedCustomerId, tenantSlug: params.tenantSlug },
-    });
-    if (!customer) throw new Error("CUSTOMER_NOT_FOUND: العميل غير موجود ضمن نطاق المنشأة.");
-
     const lines: DirectSalesDraftMetadata["lines"] =
       meta?.lines && meta.lines.length > 0
         ? meta.lines
         : draft.items.map((it, idx) => ({
-            key: `dl-${idx + 1}`,
-            itemId: it.itemId ?? null,
-            sku: "",
-            description: it.description,
-            unitId: it.unitId ?? null,
-            unitCode: "PIECE",
-            unitLabel: "حبة",
-            customUnitLabel: "",
-            baseUnitLabel: "حبة",
-            factorToBase: 1,
-            quantity: Number(it.quantity),
-            unitPrice: Number(it.unitPrice),
-            listUnitPrice: null,
-            priceOverridden: false,
-            priceOverrideReason: null,
-            warehouseId: it.warehouseId ?? null,
-          }));
+          key: `dl-${idx + 1}`,
+          itemId: it.itemId ?? null,
+          sku: "",
+          description: it.description,
+          unitId: it.unitId ?? null,
+          unitCode: "PIECE",
+          unitLabel: "حبة",
+          customUnitLabel: "",
+          baseUnitLabel: "حبة",
+          factorToBase: 1,
+          quantity: Number(it.quantity),
+          unitPrice: Number(it.unitPrice),
+          listUnitPrice: null,
+          priceOverridden: false,
+          priceOverrideReason: null,
+          warehouseId: it.warehouseId ?? null,
+        }));
 
     const validLines = lines.filter((l) => l.description.trim() && l.quantity > 0 && l.unitPrice >= 0);
     if (validLines.length === 0) {
@@ -1353,6 +1398,43 @@ export async function convertDraftSalesInvoice(params: {
     if (creditPaid > totalAmount + 0.01) {
       throw new Error("PAID_EXCEEDS_TOTAL: المبلغ المحصل نقداً لا يمكن أن يتجاوز إجمالي الفاتورة.");
     }
+
+    const explicitCustomerId =
+      params.customerId?.trim() ||
+      (!meta?.customerWasAutoPlaceholder && draft.customer?.code !== WALKIN_CASH_GUEST_CODE
+        ? draft.customerId
+        : null);
+    const effectiveBuyerMode =
+      params.buyerMode ??
+      meta?.buyerMode ??
+      (explicitCustomerId ? "PERMANENT" : "WALKIN_CASH");
+    const effectiveWalkInName =
+      params.walkInBuyerName !== undefined
+        ? String(params.walkInBuyerName || "").trim()
+        : String(meta?.walkInBuyerName || "").trim();
+    const effectiveWalkInPhone =
+      params.walkInBuyerPhone !== undefined
+        ? String(params.walkInBuyerPhone || "").trim()
+        : String(meta?.walkInBuyerPhone || "").trim();
+
+    const customerResolution = await resolveDirectSaleCustomerPolicyTx(tx, {
+      tenantSlug: params.tenantSlug,
+      explicitCustomerId,
+      buyerMode: effectiveBuyerMode,
+      walkInBuyerName: effectiveWalkInName,
+      walkInBuyerPhone: effectiveWalkInPhone,
+      totalAmount,
+      creditPaid,
+      sourceReference: draft.invoiceNumber,
+      actor: params.actor,
+    });
+    const customer = customerResolution.customer;
+    const displayBuyerName = customerResolution.isWalkInCashGuest
+      ? customerResolution.walkInBuyerName || WALKIN_CASH_GUEST_DEFAULT_LABEL
+      : customer.nameAr || customer.name;
+    const displayBuyerPhone = customerResolution.isWalkInCashGuest
+      ? customerResolution.walkInBuyerPhone
+      : customer.phone || customerResolution.walkInBuyerPhone;
 
     const canOverrideCredit =
       params.actor.userRole === "SUPER_ADMIN" || params.actor.userRole === "CHIEF_ACCOUNTANT";
@@ -1400,6 +1482,13 @@ export async function convertDraftSalesInvoice(params: {
       createdById: params.actor.userId ?? undefined,
       skipApprovalCheck: params.skipApprovalCheck,
       tenantSlug: params.tenantSlug,
+      walkInBuyer: customerResolution.isWalkInCashGuest
+        ? {
+          name: displayBuyerName,
+          phone: displayBuyerPhone,
+          isWalkInCashGuest: true,
+        }
+        : null,
     });
 
     let postedReceipt: { id: string; voucherNumber: string; amount: number } | null = null;
@@ -1438,8 +1527,8 @@ export async function convertDraftSalesInvoice(params: {
         harvestName: "مبيعات تجارية مباشرة",
         saleBatchLabel: `فاتورة مبيعات #${seqNum}`,
         customerId: customer.id,
-        customerName: customer.nameAr || customer.name,
-        customerPhone: customer.phone,
+        customerName: displayBuyerName,
+        customerPhone: displayBuyerPhone,
         productGrade:
           validLines.length === 1
             ? validLines[0].description
@@ -1508,6 +1597,22 @@ export async function convertDraftSalesInvoice(params: {
       changeDue: cashSummary.changeDue,
       priceOverridesCount: auditSummary.priceOverrides.length,
       creditOverrideLogged: auditSummary.creditOverrideLogged,
+      isWalkInCashGuest: customerResolution.isWalkInCashGuest,
+      walkInBuyerName: displayBuyerName,
+      walkInBuyerPhone: displayBuyerPhone,
+      customerAccountCode: customer.accountCode,
+      promotedCustomer:
+        customerResolution.wasAutoPromotedOnCredit || customerResolution.reusedExistingByPhone
+          ? {
+            id: customer.id,
+            code: customer.code,
+            nameAr: customer.nameAr,
+            phone: customer.phone,
+            accountCode: customer.accountCode,
+            wasAutoPromotedOnCredit: customerResolution.wasAutoPromotedOnCredit,
+            reusedExistingByPhone: customerResolution.reusedExistingByPhone,
+          }
+          : null,
       lines: validLines.map((l) => ({
         itemId: l.itemId,
         sku: l.sku,

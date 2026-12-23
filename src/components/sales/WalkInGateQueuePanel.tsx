@@ -10,6 +10,7 @@ import {
   DoorOpen,
   ExternalLink,
   FilePlus2,
+  Globe,
   Layers,
   Monitor,
   Package,
@@ -19,6 +20,7 @@ import {
   Send,
   ShieldCheck,
   UserCheck,
+  UserPlus,
   X,
   XCircle,
 } from "lucide-react";
@@ -36,6 +38,7 @@ import type {
   PublicKioskDeviceView,
 } from "@/lib/kiosk/kioskDeviceService";
 import type { WalkInGateState, WalkInGateTicketView } from "@/lib/kiosk/walkInGateEngine";
+import type { KioskPortalAccountRequestView } from "@/lib/sales/walkInCustomerPolicy";
 import { StaffAfterSaleControlPanel } from "@/components/sales/StaffAfterSaleControlPanel";
 import type {
   UasEnterpriseProfile,
@@ -138,8 +141,17 @@ export function WalkInGateQueuePanel({
     revokedCount: 0,
   });
   const [canManageDevices, setCanManageDevices] = useState(false);
+  const [canApprovePortalClients, setCanApprovePortalClients] = useState(false);
   const [afterSalePendingCount, setAfterSalePendingCount] = useState(0);
-  const [panelTab, setPanelTab] = useState<"queue" | "after_sale">("queue");
+  const [portalAccountRequests, setPortalAccountRequests] = useState<KioskPortalAccountRequestView[]>([]);
+  const [portalAccountPendingCount, setPortalAccountPendingCount] = useState(0);
+  const [approvedPortalInvite, setApprovedPortalInvite] = useState<{
+    customerName: string;
+    accountCode: string | null;
+    activationToken: string;
+    activationUrl: string;
+  } | null>(null);
+  const [panelTab, setPanelTab] = useState<"queue" | "after_sale" | "portal_requests">("queue");
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [filterKey, setFilterKey] = useState<QueueFilterKey>("ALL");
@@ -185,7 +197,10 @@ export function WalkInGateQueuePanel({
         kioskDevices?: PublicKioskDeviceView[];
         screenSummary?: KioskScreenSummary;
         afterSalePendingCount?: number;
+        portalAccountRequests?: KioskPortalAccountRequestView[];
+        portalAccountPendingCount?: number;
         canManageDevices?: boolean;
+        canApprovePortalClients?: boolean;
       };
       if (Array.isArray(d.tickets)) setTickets(d.tickets);
       if (Array.isArray(d.kioskDevices)) setKioskDevices(d.kioskDevices);
@@ -193,7 +208,14 @@ export function WalkInGateQueuePanel({
       if (typeof d.afterSalePendingCount === "number") {
         setAfterSalePendingCount(d.afterSalePendingCount);
       }
+      if (Array.isArray(d.portalAccountRequests)) {
+        setPortalAccountRequests(d.portalAccountRequests);
+      }
+      if (typeof d.portalAccountPendingCount === "number") {
+        setPortalAccountPendingCount(d.portalAccountPendingCount);
+      }
       setCanManageDevices(Boolean(d.canManageDevices));
+      setCanApprovePortalClients(Boolean(d.canApprovePortalClients));
     } finally {
       setLoading(false);
     }
@@ -310,6 +332,91 @@ export function WalkInGateQueuePanel({
     }
   }
 
+  async function handleReviewPortalAccountRequest(
+    requestId: string,
+    decision: "APPROVE" | "REJECT"
+  ) {
+    if (busyId) return;
+    setBusyId(`preq-${requestId}`);
+    try {
+      const res = await fetch("/api/sales/gate-queue", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": `gate-preq-${decision}-${requestId}-${Date.now()}`,
+        },
+        body: JSON.stringify({
+          action:
+            decision === "APPROVE"
+              ? "APPROVE_PORTAL_ACCOUNT_REQUEST"
+              : "REJECT_PORTAL_ACCOUNT_REQUEST",
+          requestId,
+        }),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        activationToken?: string;
+        activationUrl?: string;
+        customer?: { nameAr: string; accountCode: string | null };
+      };
+      if (!res.ok) {
+        onToast(data.error || "تعذر تنفيذ القرار على طلب تفعيل حساب البوابة");
+        return;
+      }
+      if (decision === "APPROVE" && data.activationToken && data.activationUrl) {
+        setApprovedPortalInvite({
+          customerName: data.customer?.nameAr || "العميل",
+          accountCode: data.customer?.accountCode || null,
+          activationToken: data.activationToken,
+          activationUrl: data.activationUrl,
+        });
+        onToast("✅ تم اعتماد الطلب وتفعيل حساب البوابة وإصدار رمز الدعوة لمرة واحدة");
+      } else {
+        onToast("تم رفض طلب تفعيل حساب البوابة وتسجيل ذلك في سجل التدقيق");
+      }
+      await loadGateQueue();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handlePromoteGateWalkInCustomer(ticket: WalkInGateTicketView) {
+    if (busyId) return;
+    setBusyId(`promote-${ticket.id}`);
+    try {
+      const res = await fetch("/api/sales/gate-queue", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": `gate-promote-${ticket.id}-${Date.now()}`,
+        },
+        body: JSON.stringify({
+          action: "PROMOTE_WALKIN_CUSTOMER",
+          ticketId: ticket.id,
+          customerName: ticket.customerName,
+          customerPhone: ticket.customerPhone,
+        }),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        alreadyExisted?: boolean;
+        customer?: { nameAr: string; accountCode: string | null };
+      };
+      if (!res.ok || !data.customer) {
+        onToast(data.error || "تعذر إضافة العميل كعميل دائم");
+        return;
+      }
+      onToast(
+        data.alreadyExisted
+          ? `✅ العميل الدائم موجود مسبقاً (${data.customer.nameAr} · COA ${data.customer.accountCode || "112190xxx"})`
+          : `✅ تمت إضافة العميل الدائم ${data.customer.nameAr} (COA ${data.customer.accountCode || "112190xxx"})`
+      );
+      await loadGateQueue();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function provisionKioskScreens(count: number, overrideScreenMode?: KioskScreenMode) {
     if (busyId) return;
     const effectiveScreenMode = overrideScreenMode ?? pairScreenMode;
@@ -330,9 +437,9 @@ export function WalkInGateQueuePanel({
                 ? "شاشة تسجيل طلبات بضاعة"
                 : "شاشة بوابة العملاء"
               : pairLabel.trim() ||
-                (effectiveScreenMode === "GOODS_REGISTRATION_SCREEN"
-                  ? "شاشة تسجيل طلبات بضاعة"
-                  : "شاشة عملاء حضورية"),
+              (effectiveScreenMode === "GOODS_REGISTRATION_SCREEN"
+                ? "شاشة تسجيل طلبات بضاعة"
+                : "شاشة عملاء حضورية"),
           mode: pairMode,
           screenMode: effectiveScreenMode,
           idleTimeoutSec: Number(pairIdleSec) || 90,
@@ -357,13 +464,13 @@ export function WalkInGateQueuePanel({
         ? data.pairedScreens
         : data.device && data.kioskPath
           ? [
-              {
-                device: data.device,
-                pairingToken: data.pairingToken || "",
-                kioskPath: data.kioskPath,
-                qrSvg: data.qrSvg,
-              },
-            ]
+            {
+              device: data.device,
+              pairingToken: data.pairingToken || "",
+              kioskPath: data.kioskPath,
+              qrSvg: data.qrSvg,
+            },
+          ]
           : [];
       if (!res.ok || list.length === 0) {
         onToast(data.error || "تعذر إقران شاشات الكشك");
@@ -546,9 +653,9 @@ export function WalkInGateQueuePanel({
           : []),
         ...(ticket.tenderedCash !== null
           ? [
-              { labelAr: "المستلم نقداً", value: formatMoney(ticket.tenderedCash, ticket.currency) },
-              { labelAr: "الباقي للعميل", value: formatMoney(ticket.changeDue, ticket.currency) },
-            ]
+            { labelAr: "المستلم نقداً", value: formatMoney(ticket.tenderedCash, ticket.currency) },
+            { labelAr: "الباقي للعميل", value: formatMoney(ticket.changeDue, ticket.currency) },
+          ]
           : []),
       ],
       summaryCards: [
@@ -621,11 +728,10 @@ export function WalkInGateQueuePanel({
           type="button"
           data-testid="gate-subtab-queue"
           onClick={() => setPanelTab("queue")}
-          className={`px-3.5 py-2 rounded-xl font-black text-xs border inline-flex items-center gap-1.5 ${
-            panelTab === "queue"
-              ? "accent-bg border-transparent shadow-xs"
-              : "border-slate-300 dark:border-slate-700"
-          }`}
+          className={`px-3.5 py-2 rounded-xl font-black text-xs border inline-flex items-center gap-1.5 ${panelTab === "queue"
+            ? "accent-bg border-transparent shadow-xs"
+            : "border-slate-300 dark:border-slate-700"
+            }`}
         >
           <DoorOpen className="w-3.5 h-3.5" />
           <span>صف بوابة العملاء الحضورية ({tickets.length})</span>
@@ -634,17 +740,33 @@ export function WalkInGateQueuePanel({
           type="button"
           data-testid="gate-subtab-after-sale"
           onClick={() => setPanelTab("after_sale")}
-          className={`px-3.5 py-2 rounded-xl font-black text-xs border inline-flex items-center gap-1.5 ${
-            panelTab === "after_sale"
-              ? "bg-indigo-600 text-white border-transparent shadow-xs"
-              : "border-indigo-300 dark:border-indigo-700 text-indigo-800 dark:text-indigo-200"
-          }`}
+          className={`px-3.5 py-2 rounded-xl font-black text-xs border inline-flex items-center gap-1.5 ${panelTab === "after_sale"
+            ? "bg-indigo-600 text-white border-transparent shadow-xs"
+            : "border-indigo-300 dark:border-indigo-700 text-indigo-800 dark:text-indigo-200"
+            }`}
         >
           <ShieldCheck className="w-3.5 h-3.5" />
           <span>لوحة ما بعد البيع (المرتجعات والإلغاء والتعديل)</span>
           {afterSalePendingCount > 0 && (
             <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-mono text-[10px]">
               {afterSalePendingCount}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          data-testid="gate-subtab-portal-requests"
+          onClick={() => setPanelTab("portal_requests")}
+          className={`px-3.5 py-2 rounded-xl font-black text-xs border inline-flex items-center gap-1.5 ${panelTab === "portal_requests"
+            ? "bg-emerald-600 text-white border-transparent shadow-xs"
+            : "border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200"
+            }`}
+        >
+          <Globe className="w-3.5 h-3.5" />
+          <span>طلبات تفعيل بوابة العملاء</span>
+          {portalAccountPendingCount > 0 && (
+            <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-mono text-[10px]">
+              {portalAccountPendingCount}
             </span>
           )}
         </button>
@@ -658,873 +780,1004 @@ export function WalkInGateQueuePanel({
           onRefreshState={onRefreshState}
           onToast={onToast}
         />
-      ) : (
-        <>
-      {/* Header & Kiosk Device Pairing Strip */}
-      <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="font-black text-sm flex items-center gap-2">
-            <DoorOpen className="w-4 h-4 text-emerald-600" />
-            <span>بوابة العملاء الحضورية (Gate Queue) — الخدمة الذاتية</span>
-            <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200 font-mono text-[11px]">
-              {tickets.length} تذكرة
-            </span>
-            {screenSummary.totalScreens > 0 && (
-              <span
-                data-testid="gate-screen-summary-badge"
-                className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 text-[10px] font-extrabold"
-              >
-                الشاشات النشطة: {screenSummary.activeScreens}/{screenSummary.totalScreens} (متصل:{" "}
-                {screenSummary.onlineScreens} • خامل: {screenSummary.idleScreens} • بوابة:{" "}
-                {screenSummary.kioskGateCount} • تسجيل بضاعة: {screenSummary.goodsRegistrationCount})
-              </span>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700 font-bold text-[11px] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={softHoldOnImport}
-                onChange={(e) => setSoftHoldOnImport(e.target.checked)}
-              />
-              <span>حجز مبدئي عند الفتح في البيع المباشر</span>
-            </label>
+      ) : panelTab === "portal_requests" ? (
+        <div
+          data-testid="gate-portal-requests-panel"
+          className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-black text-sm flex items-center gap-2">
+              <Globe className="w-4 h-4 text-emerald-600" />
+              <span>طلبات تفعيل حساب بوابة العملاء الواردة من شاشات الكشك</span>
+            </div>
             <button
               type="button"
               onClick={() => void loadGateQueue()}
-              disabled={loading}
-              className="px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold inline-flex items-center gap-1"
+              className="px-2.5 py-1 rounded-xl border border-slate-300 dark:border-slate-700 font-bold inline-flex items-center gap-1"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
               <span>تحديث</span>
             </button>
-            {canManageDevices && !readOnly && (
-              <>
-                <button
-                  type="button"
-                  data-testid="gate-add-multi-screens-btn"
-                  disabled={Boolean(busyId)}
-                  onClick={() => setShowPairingBox(true)}
-                  className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white font-extrabold inline-flex items-center gap-1"
-                >
-                  <span>+ إضافة شاشات متعددة</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="gate-toggle-pairing-btn"
-                  onClick={() => setShowPairingBox((v) => !v)}
-                  className="px-3 py-1.5 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1.5"
-                >
-                  <Monitor className="w-3.5 h-3.5" />
-                  <span>إدارة الشاشات ({kioskDevices.filter((d) => d.status === "ACTIVE").length})</span>
-                </button>
-              </>
-            )}
           </div>
-        </div>
 
-        {/* Kiosk Pairing & Multi-Screen Governance Drawer */}
-        {showPairingBox && canManageDevices && (
-          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
-            {/* One-Click Multi-Screen Quick Provisioning Strip */}
-            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-indigo-50/90 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800">
-              <div className="font-black text-indigo-900 dark:text-indigo-200 text-xs">
-                + إضافة شاشات تسجيل بضاعة متعددة بضغطة واحدة (روابط ورموز QR مستقلة لكل شاشة):
+          {approvedPortalInvite && (
+            <div
+              data-testid="gate-approved-portal-invite-box"
+              className="p-3 rounded-xl border-2 border-emerald-400 bg-emerald-50/80 dark:bg-emerald-950/35 space-y-1.5 text-xs"
+            >
+              <div className="flex items-center justify-between gap-2 font-black text-emerald-900 dark:text-emerald-100">
+                <span>
+                  ✅ تم اعتماد وتفعيل حساب البوابة للعميل {approvedPortalInvite.customerName}
+                  {approvedPortalInvite.accountCode ? ` (COA ${approvedPortalInvite.accountCode})` : ""}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setApprovedPortalInvite(null)}
+                  className="p-1 rounded-lg hover:bg-black/10"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+                <span className="px-2 py-1 rounded bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 font-bold">
+                  رمز الدعوة لمرة واحدة: {approvedPortalInvite.activationToken}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(approvedPortalInvite.activationUrl);
+                    onToast("✅ تم نسخ رابط التفعيل");
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-sans font-extrabold inline-flex items-center gap-1"
+                >
+                  <Copy className="w-3 h-3" />
+                  <span>نسخ رابط التفعيل</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {portalAccountRequests.length === 0 ? (
+            <div className="p-6 text-center text-slate-500 font-bold">
+              لا توجد طلبات تفعيل حساب بوابة عملاء بانتظار المراجعة حالياً.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {portalAccountRequests.map((req) => (
+                <div
+                  key={req.id}
+                  data-testid={`gate-portal-req-${req.id}`}
+                  className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div className="space-y-0.5 text-xs">
+                    <div className="font-black flex flex-wrap items-center gap-2">
+                      <span>{req.customerName}</span>
+                      <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
+                        {req.customerPhone}
+                      </span>
+                      <span className="font-mono text-[10px] text-slate-500">
+                        {req.requestNumber}
+                      </span>
+                      {req.sourceQueueToken && (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200 font-mono text-[10px]">
+                          تذكرة {req.sourceQueueToken}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      الشاشة: {req.deviceLabel}
+                      {req.customerEmail ? ` • ${req.customerEmail}` : ""}
+                    </div>
+                  </div>
+                  {req.requestStatus === "PENDING_STAFF_APPROVAL" && canApprovePortalClients && !readOnly ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={Boolean(busyId)}
+                        onClick={() => void handleReviewPortalAccountRequest(req.id, "APPROVE")}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold inline-flex items-center gap-1 disabled:opacity-50"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        <span>اعتماد وتفعيل الحساب</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(busyId)}
+                        onClick={() => void handleReviewPortalAccountRequest(req.id, "REJECT")}
+                        className="px-2.5 py-1.5 rounded-xl border border-rose-300 text-rose-700 dark:text-rose-300 font-bold disabled:opacity-50"
+                      >
+                        رفض
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-slate-100 dark:bg-slate-800">
+                      {req.requestStatus === "APPROVED"
+                        ? `معتمد (COA ${req.provisionedAccountCode || "112190xxx"})`
+                        : req.requestStatus === "REJECTED"
+                          ? "مرفوض"
+                          : "بانتظار مراجعة المدير"}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          {/* Header & Kiosk Device Pairing Strip */}
+          <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-black text-sm flex items-center gap-2">
+                <DoorOpen className="w-4 h-4 text-emerald-600" />
+                <span>بوابة العملاء الحضورية (Gate Queue) — الخدمة الذاتية</span>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200 font-mono text-[11px]">
+                  {tickets.length} تذكرة
+                </span>
+                {screenSummary.totalScreens > 0 && (
+                  <span
+                    data-testid="gate-screen-summary-badge"
+                    className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 text-[10px] font-extrabold"
+                  >
+                    الشاشات النشطة: {screenSummary.activeScreens}/{screenSummary.totalScreens} (متصل:{" "}
+                    {screenSummary.onlineScreens} • خامل: {screenSummary.idleScreens} • بوابة:{" "}
+                    {screenSummary.kioskGateCount} • تسجيل بضاعة: {screenSummary.goodsRegistrationCount})
+                  </span>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                {[1, 2, 3].map((cnt) => (
-                  <button
-                    key={cnt}
-                    type="button"
-                    data-testid={`gate-quick-batch-${cnt}`}
-                    disabled={Boolean(busyId)}
-                    onClick={() => void provisionKioskScreens(cnt, "GOODS_REGISTRATION_SCREEN")}
-                    className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-[11px] disabled:opacity-50"
-                  >
-                    {busyId === `pair-${cnt}`
-                      ? "جاري الإصدار..."
-                      : cnt === 1
-                        ? "+1 شاشة تسجيل"
-                        : cnt === 2
-                          ? "+2 شاشتين"
-                          : "+3 شاشات معاً"}
-                  </button>
-                ))}
+                <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700 font-bold text-[11px] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={softHoldOnImport}
+                    onChange={(e) => setSoftHoldOnImport(e.target.checked)}
+                  />
+                  <span>حجز مبدئي عند الفتح في البيع المباشر</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void loadGateQueue()}
+                  disabled={loading}
+                  className="px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold inline-flex items-center gap-1"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+                  <span>تحديث</span>
+                </button>
+                {canManageDevices && !readOnly && (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="gate-add-multi-screens-btn"
+                      disabled={Boolean(busyId)}
+                      onClick={() => setShowPairingBox(true)}
+                      className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white font-extrabold inline-flex items-center gap-1"
+                    >
+                      <span>+ إضافة شاشات متعددة</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="gate-toggle-pairing-btn"
+                      onClick={() => setShowPairingBox((v) => !v)}
+                      className="px-3 py-1.5 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1.5"
+                    >
+                      <Monitor className="w-3.5 h-3.5" />
+                      <span>إدارة الشاشات ({kioskDevices.filter((d) => d.status === "ACTIVE").length})</span>
+                    </button>
+                  </>
+                )}
               </div>
             </div>
 
-            <form onSubmit={handlePairKiosk} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
-              <div className="md:col-span-3">
-                <label htmlFor={`${uid}-plabel`} className="block font-bold mb-1">
-                  اسم الشاشة / التبويب
-                </label>
-                <input
-                  id={`${uid}-plabel`}
-                  type="text"
-                  value={pairLabel}
-                  onChange={(e) => setPairLabel(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
-                />
-              </div>
-              <div className="md:col-span-3">
-                <label htmlFor={`${uid}-pscreen`} className="block font-bold mb-1">
-                  وظيفة الشاشة (Screen Mode)
-                </label>
-                <select
-                  id={`${uid}-pscreen`}
-                  data-testid="gate-pair-screen-mode-select"
-                  value={pairScreenMode}
-                  onChange={(e) => {
-                    const next = e.target.value as KioskScreenMode;
-                    setPairScreenMode(next);
-                    if (next === "GOODS_REGISTRATION_SCREEN" && pairLabel.includes("العملاء")) {
-                      setPairLabel("شاشة تسجيل طلبات بضاعة #1");
-                    } else if (next === "KIOSK_GATE" && pairLabel.includes("تسجيل")) {
-                      setPairLabel("شاشة بوابة العملاء — الكاونتر الرئيسي");
-                    }
-                  }}
-                  className="w-full rounded-xl border border-indigo-400 dark:border-indigo-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
-                >
-                  <option value="GOODS_REGISTRATION_SCREEN">
-                    شاشة تسجيل طلب بضاعة مباشرة (إضافية)
-                  </option>
-                  <option value="KIOSK_GATE">بوابة دخول + تسجيل (تتطلب موافقة دخول)</option>
-                </select>
-              </div>
-              <div className="md:col-span-2">
-                <label htmlFor={`${uid}-pmode`} className="block font-bold mb-1">
-                  وضع التشغيل
-                </label>
-                <select
-                  id={`${uid}-pmode`}
-                  value={pairMode}
-                  onChange={(e) =>
-                    setPairMode(e.target.value as "PAIRED_KIOSK" | "LOCKED_COUNTER_TAB")
-                  }
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
-                >
-                  <option value="PAIRED_KIOSK">شاشة / تابلت مستقل</option>
-                  <option value="LOCKED_COUNTER_TAB">تبويب مقفل</option>
-                </select>
-              </div>
-              <div className="md:col-span-1">
-                <label htmlFor={`${uid}-pidle`} className="block font-bold mb-1">
-                  خمول (ث)
-                </label>
-                <select
-                  id={`${uid}-pidle`}
-                  value={pairIdleSec}
-                  onChange={(e) => setPairIdleSec(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-2 font-mono font-bold"
-                >
-                  <option value="60">60</option>
-                  <option value="90">90</option>
-                  <option value="120">120</option>
-                </select>
-              </div>
-              <div className="md:col-span-1">
-                <label htmlFor={`${uid}-ppin`} className="block font-bold mb-1">
-                  PIN
-                </label>
-                <input
-                  id={`${uid}-ppin`}
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={pairExitPin}
-                  onChange={(e) => setPairExitPin(e.target.value)}
-                  placeholder="1234"
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-2 font-mono text-center font-bold"
-                />
-              </div>
-              <div className="md:col-span-2">
-                <button
-                  type="submit"
-                  disabled={Boolean(busyId)}
-                  className="w-full py-2 rounded-xl accent-bg font-black"
-                >
-                  {busyId === "pair-1" ? "..." : "إصدار رابط وQR"}
-                </button>
-              </div>
-            </form>
-
-            {pairedOutputs.length > 0 && (
-              <div
-                data-testid="gate-paired-outputs-grid"
-                className="p-3 rounded-xl border border-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 space-y-3"
-              >
-                <div className="font-black text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center justify-between gap-2">
-                  <span>
-                    ✅ بيانات الإقران (تظهر مرة واحدة فقط — {pairedOutputs.length} شاشة):
-                  </span>
-                  <div className="flex items-center gap-2">
-                    {pairedOutputs.length > 1 && (
+            {/* Kiosk Pairing & Multi-Screen Governance Drawer */}
+            {showPairingBox && canManageDevices && (
+              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
+                {/* One-Click Multi-Screen Quick Provisioning Strip */}
+                <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-indigo-50/90 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800">
+                  <div className="font-black text-indigo-900 dark:text-indigo-200 text-xs">
+                    + إضافة شاشات تسجيل بضاعة متعددة بضغطة واحدة (روابط ورموز QR مستقلة لكل شاشة):
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[1, 2, 3].map((cnt) => (
                       <button
+                        key={cnt}
                         type="button"
-                        onClick={() => {
-                          const allLinks = pairedOutputs
-                            .map((p) => `${p.label}: ${p.kioskUrl}`)
-                            .join("\n");
-                          void navigator.clipboard?.writeText(allLinks);
-                          onToast(`تم نسخ روابط جميع الشاشات (${pairedOutputs.length})`);
-                        }}
-                        className="px-2.5 py-1 rounded-lg border border-emerald-500 bg-white dark:bg-slate-900 text-[11px] font-bold inline-flex items-center gap-1"
+                        data-testid={`gate-quick-batch-${cnt}`}
+                        disabled={Boolean(busyId)}
+                        onClick={() => void provisionKioskScreens(cnt, "GOODS_REGISTRATION_SCREEN")}
+                        className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-[11px] disabled:opacity-50"
                       >
-                        <Copy className="w-3 h-3" />
-                        <span>نسخ جميع الروابط</span>
+                        {busyId === `pair-${cnt}`
+                          ? "جاري الإصدار..."
+                          : cnt === 1
+                            ? "+1 شاشة تسجيل"
+                            : cnt === 2
+                              ? "+2 شاشتين"
+                              : "+3 شاشات معاً"}
                       </button>
-                    )}
-                    <button type="button" onClick={() => setPairedOutputs([])}>
-                      <X className="w-4 h-4" />
-                    </button>
+                    ))}
                   </div>
                 </div>
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
-                  {pairedOutputs.map((out) => (
-                    <div
-                      key={out.deviceId}
-                      className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-emerald-300 flex flex-wrap items-center gap-3"
+
+                <form onSubmit={handlePairKiosk} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
+                  <div className="md:col-span-3">
+                    <label htmlFor={`${uid}-plabel`} className="block font-bold mb-1">
+                      اسم الشاشة / التبويب
+                    </label>
+                    <input
+                      id={`${uid}-plabel`}
+                      type="text"
+                      value={pairLabel}
+                      onChange={(e) => setPairLabel(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
+                    />
+                  </div>
+                  <div className="md:col-span-3">
+                    <label htmlFor={`${uid}-pscreen`} className="block font-bold mb-1">
+                      وظيفة الشاشة (Screen Mode)
+                    </label>
+                    <select
+                      id={`${uid}-pscreen`}
+                      data-testid="gate-pair-screen-mode-select"
+                      value={pairScreenMode}
+                      onChange={(e) => {
+                        const next = e.target.value as KioskScreenMode;
+                        setPairScreenMode(next);
+                        if (next === "GOODS_REGISTRATION_SCREEN" && pairLabel.includes("العملاء")) {
+                          setPairLabel("شاشة تسجيل طلبات بضاعة #1");
+                        } else if (next === "KIOSK_GATE" && pairLabel.includes("تسجيل")) {
+                          setPairLabel("شاشة بوابة العملاء — الكاونتر الرئيسي");
+                        }
+                      }}
+                      className="w-full rounded-xl border border-indigo-400 dark:border-indigo-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
                     >
-                      {out.qrSvg && (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(out.qrSvg)}`}
-                          alt={`رمز QR — ${out.label}`}
-                          className="w-20 h-20 rounded-xl bg-white p-1 border border-emerald-300 shrink-0"
-                        />
-                      )}
-                      <div className="flex-1 min-w-[200px] space-y-1.5">
-                        <div className="font-black text-xs text-emerald-900 dark:text-emerald-200">
-                          {out.label} (
-                          {out.screenMode === "GOODS_REGISTRATION_SCREEN"
-                            ? "شاشة تسجيل بضاعة"
-                            : "بوابة دخول"}
-                          )
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <code
-                            dir="ltr"
-                            className="flex-1 truncate px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border font-mono text-[10px]"
-                          >
-                            {out.kioskUrl}
-                          </code>
+                      <option value="GOODS_REGISTRATION_SCREEN">
+                        شاشة تسجيل طلب بضاعة مباشرة (إضافية)
+                      </option>
+                      <option value="KIOSK_GATE">بوابة دخول + تسجيل (تتطلب موافقة دخول)</option>
+                    </select>
+                  </div>
+                  <div className="md:col-span-2">
+                    <label htmlFor={`${uid}-pmode`} className="block font-bold mb-1">
+                      وضع التشغيل
+                    </label>
+                    <select
+                      id={`${uid}-pmode`}
+                      value={pairMode}
+                      onChange={(e) =>
+                        setPairMode(e.target.value as "PAIRED_KIOSK" | "LOCKED_COUNTER_TAB")
+                      }
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
+                    >
+                      <option value="PAIRED_KIOSK">شاشة / تابلت مستقل</option>
+                      <option value="LOCKED_COUNTER_TAB">تبويب مقفل</option>
+                    </select>
+                  </div>
+                  <div className="md:col-span-1">
+                    <label htmlFor={`${uid}-pidle`} className="block font-bold mb-1">
+                      خمول (ث)
+                    </label>
+                    <select
+                      id={`${uid}-pidle`}
+                      value={pairIdleSec}
+                      onChange={(e) => setPairIdleSec(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-2 font-mono font-bold"
+                    >
+                      <option value="60">60</option>
+                      <option value="90">90</option>
+                      <option value="120">120</option>
+                    </select>
+                  </div>
+                  <div className="md:col-span-1">
+                    <label htmlFor={`${uid}-ppin`} className="block font-bold mb-1">
+                      PIN
+                    </label>
+                    <input
+                      id={`${uid}-ppin`}
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={pairExitPin}
+                      onChange={(e) => setPairExitPin(e.target.value)}
+                      placeholder="1234"
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-2 font-mono text-center font-bold"
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <button
+                      type="submit"
+                      disabled={Boolean(busyId)}
+                      className="w-full py-2 rounded-xl accent-bg font-black"
+                    >
+                      {busyId === "pair-1" ? "..." : "إصدار رابط وQR"}
+                    </button>
+                  </div>
+                </form>
+
+                {pairedOutputs.length > 0 && (
+                  <div
+                    data-testid="gate-paired-outputs-grid"
+                    className="p-3 rounded-xl border border-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 space-y-3"
+                  >
+                    <div className="font-black text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        ✅ بيانات الإقران (تظهر مرة واحدة فقط — {pairedOutputs.length} شاشة):
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {pairedOutputs.length > 1 && (
                           <button
                             type="button"
                             onClick={() => {
-                              void navigator.clipboard?.writeText(out.kioskUrl);
-                              onToast(`تم نسخ رابط ${out.label}`);
+                              const allLinks = pairedOutputs
+                                .map((p) => `${p.label}: ${p.kioskUrl}`)
+                                .join("\n");
+                              void navigator.clipboard?.writeText(allLinks);
+                              onToast(`تم نسخ روابط جميع الشاشات (${pairedOutputs.length})`);
                             }}
-                            className="px-2 py-1 rounded-lg border border-emerald-400 bg-white dark:bg-slate-900 font-bold text-[10px] inline-flex items-center gap-1"
+                            className="px-2.5 py-1 rounded-lg border border-emerald-500 bg-white dark:bg-slate-900 text-[11px] font-bold inline-flex items-center gap-1"
                           >
                             <Copy className="w-3 h-3" />
-                            <span>نسخ</span>
+                            <span>نسخ جميع الروابط</span>
                           </button>
-                          <a
-                            href={out.kioskUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="px-2 py-1 rounded-lg accent-bg font-extrabold text-[10px] inline-flex items-center gap-1"
-                          >
-                            <ExternalLink className="w-3 h-3" />
-                            <span>فتح</span>
-                          </a>
-                        </div>
-                        <div className="text-[10px] font-mono text-slate-600 dark:text-slate-300 flex flex-wrap gap-2">
-                          <span>ID: <strong>{out.deviceId}</strong></span>
-                          {out.pairingToken && (
-                            <span className="truncate max-w-[180px]">
-                              Token: <strong>{out.pairingToken}</strong>
-                            </span>
-                          )}
-                        </div>
+                        )}
+                        <button type="button" onClick={() => setPairedOutputs([])}>
+                          <X className="w-4 h-4" />
+                        </button>
                       </div>
                     </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {kioskDevices.length > 0 && (
-              <div className="overflow-x-auto">
-                <table className="w-full text-right text-[11px]">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-500">
-                      <th className="p-1.5">الجهاز</th>
-                      <th className="p-1.5">وظيفة الشاشة</th>
-                      <th className="p-1.5">الوضع</th>
-                      <th className="p-1.5">الحالة</th>
-                      <th className="p-1.5">آخر اتصال</th>
-                      <th className="p-1.5">التحكم</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200/70 dark:divide-slate-700">
-                    {kioskDevices.map((d) => (
-                      <tr key={d.deviceId}>
-                        <td className="p-1.5 font-bold">
-                          {d.label}{" "}
-                          <span className="font-mono text-[10px] text-slate-500">({d.deviceId})</span>
-                        </td>
-                        <td className="p-1.5">
-                          <span
-                            className={`px-2 py-0.5 rounded-full font-extrabold text-[10px] ${
-                              d.screenMode === "GOODS_REGISTRATION_SCREEN"
-                                ? "bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200"
-                                : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
-                            }`}
-                          >
-                            {d.screenMode === "GOODS_REGISTRATION_SCREEN"
-                              ? "تسجيل بضاعة"
-                              : "بوابة دخول"}
-                          </span>
-                        </td>
-                        <td className="p-1.5">
-                          {d.mode === "LOCKED_COUNTER_TAB" ? "تبويب مقفل" : "كشك مستقل"} · {d.idleTimeoutSec}ث
-                        </td>
-                        <td className="p-1.5">
-                          <span
-                            className={`px-2 py-0.5 rounded-full font-extrabold text-[10px] ${
-                              d.activityState === "ONLINE"
-                                ? "bg-emerald-100 text-emerald-800"
-                                : d.activityState === "IDLE"
-                                  ? "bg-sky-100 text-sky-800"
-                                  : d.status === "SUSPENDED"
-                                    ? "bg-amber-100 text-amber-800"
-                                    : "bg-rose-100 text-rose-800"
-                            }`}
-                          >
-                            {d.activityState === "ONLINE"
-                              ? "نشط الآن"
-                              : d.activityState === "IDLE"
-                                ? "خامل (ACTIVE)"
-                                : d.status === "SUSPENDED"
-                                  ? "موقوف"
-                                  : "ملغى (403)"}
-                          </span>
-                        </td>
-                        <td className="p-1.5 font-mono text-[10px]">{d.lastSeenAt.slice(0, 19).replace("T", " ")}</td>
-                        <td className="p-1.5 flex flex-wrap gap-1">
-                          {d.status !== "ACTIVE" && d.status !== "REVOKED" && (
-                            <button
-                              type="button"
-                              disabled={busyId === d.deviceId}
-                              onClick={() => void handleKioskDeviceAction(d.deviceId, "ACTIVATE_KIOSK")}
-                              className="px-2 py-0.5 rounded bg-emerald-600 text-white font-bold"
-                            >
-                              تفعيل
-                            </button>
-                          )}
-                          {d.status === "ACTIVE" && (
-                            <button
-                              type="button"
-                              disabled={busyId === d.deviceId}
-                              onClick={() => void handleKioskDeviceAction(d.deviceId, "SUSPEND_KIOSK")}
-                              className="px-2 py-0.5 rounded border border-amber-400 text-amber-800 font-bold"
-                            >
-                              إيقاف مؤقت
-                            </button>
-                          )}
-                          {d.status !== "REVOKED" && (
-                            <button
-                              type="button"
-                              disabled={busyId === d.deviceId}
-                              onClick={() => void handleKioskDeviceAction(d.deviceId, "REVOKE_KIOSK")}
-                              className="px-2 py-0.5 rounded bg-rose-600 text-white font-bold inline-flex items-center gap-0.5"
-                            >
-                              <Ban className="w-3 h-3" />
-                              <span>إلغاء نهائي</span>
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Filter Tabs */}
-        <div className="flex flex-wrap gap-1.5">
-          {FILTER_BUCKETS.map((b) => {
-            const count =
-              b.states.length === 0
-                ? tickets.length
-                : tickets.filter((t) => b.states.includes(t.gateState)).length;
-            return (
-              <button
-                key={b.key}
-                type="button"
-                onClick={() => setFilterKey(b.key)}
-                className={`px-3 py-1.5 rounded-xl font-extrabold border text-[11px] inline-flex items-center gap-1.5 ${
-                  filterKey === b.key
-                    ? "accent-bg border-transparent shadow-xs"
-                    : "border-slate-300 dark:border-slate-700"
-                }`}
-              >
-                <span>{b.label}</span>
-                <span className="font-mono px-1.5 py-0.2 rounded-full bg-black/10 text-[10px]">
-                  {count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Settled Receipt Banner */}
-      {settledReceipt && (
-        <div className="p-4 rounded-2xl border-2 border-emerald-400 bg-emerald-50/80 dark:bg-emerald-950/35 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="font-black text-sm text-emerald-900 dark:text-emerald-100 flex items-center gap-2">
-              <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-              <span>
-                تم تحصيل تذكرة {settledReceipt.queueToken} — فاتورة {settledReceipt.invoiceNumber}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setSettledReceipt(null)}
-              className="px-2.5 py-1 rounded-lg border border-emerald-300 font-bold text-[11px]"
-            >
-              إغلاق
-            </button>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => printGateReceipt(settledReceipt, "THERMAL_80MM")}
-              className="px-3 py-1.5 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1.5"
-            >
-              <Receipt className="w-3.5 h-3.5" />
-              <span>طباعة إيصال 80mm</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => printGateReceipt(settledReceipt, "A4_PORTRAIT")}
-              className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white dark:bg-slate-900 font-extrabold inline-flex items-center gap-1.5"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>طباعة A4 PDF (مع QR)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => shareReceiptWhatsApp(settledReceipt)}
-              className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-extrabold inline-flex items-center gap-1.5"
-            >
-              <Send className="w-3.5 h-3.5" />
-              <span>مشاركة واتساب</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Cash Tender & Collect Modal */}
-      {payingTicket && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleCollectAndPaySubmit}
-            className="bg-white dark:bg-slate-900 rounded-2xl border border-emerald-400 max-w-md w-full p-5 space-y-3 shadow-2xl"
-          >
-            <div className="flex items-center justify-between">
-              <div className="font-black text-sm flex items-center gap-2">
-                <Banknote className="w-4 h-4 text-emerald-600" />
-                <span>
-                  تحصيل تذكرة {payingTicket.queueToken} — {payingTicket.customerName}
-                </span>
-              </div>
-              <button type="button" onClick={() => setPayingTicket(null)}>
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 font-bold flex justify-between">
-              <span>إجمالي الفاتورة:</span>
-              <span className="font-mono font-black text-sm">
-                {formatMoney(
-                  payingTicket.totalConfirmed || payingTicket.totalEstimated,
-                  payingTicket.currency
-                )}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block font-bold mb-1">المبلغ المدفوع الآن</label>
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  value={payAmountInput}
-                  onChange={(e) => setPayAmountInput(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 font-mono font-bold"
-                />
-              </div>
-              <div>
-                <label className="block font-bold mb-1">المستلم من العميل (للباقي)</label>
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  value={tenderedInput}
-                  onChange={(e) => setTenderedInput(e.target.value)}
-                  className="w-full rounded-xl border border-emerald-400 bg-transparent px-3 py-2 font-mono font-bold"
-                />
-              </div>
-            </div>
-
-            {Number(tenderedInput) > Number(payAmountInput) && (
-              <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 font-black flex justify-between">
-                <span>الباقي للعميل:</span>
-                <span className="font-mono">
-                  {formatMoney(
-                    Math.max(0, Number(tenderedInput) - Number(payAmountInput)),
-                    payingTicket.currency
-                  )}
-                </span>
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block font-bold mb-1">الخزينة / البنك</label>
-                <select
-                  value={payTreasuryId}
-                  onChange={(e) => setPayTreasuryId(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
-                >
-                  {treasuryAccounts.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.nameAr || t.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block font-bold mb-1">الصرف المخزني</label>
-                <select
-                  value={payFulfillmentMode}
-                  onChange={(e) =>
-                    setPayFulfillmentMode(
-                      e.target.value as "DIRECT_COUNTER_DISPATCH" | "QUEUE_OUTBOUND_PICK"
-                    )
-                  }
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
-                >
-                  <option value="DIRECT_COUNTER_DISPATCH">صرف فوري مباشر</option>
-                  <option value="QUEUE_OUTBOUND_PICK">أمر تجهيز عبر المستودع</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setPayingTicket(null)}
-                className="px-3 py-2 rounded-xl border border-slate-300 font-bold"
-              >
-                إلغاء
-              </button>
-              <button
-                type="submit"
-                disabled={busyId === payingTicket.id}
-                className="px-4 py-2 rounded-xl accent-bg font-black"
-              >
-                {busyId === payingTicket.id ? "جاري الترحيل..." : "تحصيل وإصدار الفاتورة وسند القبض"}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Chained Visit Session Groups Strip (2+ requests sharing the same visitSessionId) */}
-      {chainedSessions.length > 0 && (
-        <div className="space-y-2" data-testid="gate-chained-sessions-strip">
-          {chainedSessions.map((grp) => {
-            const isSessionBusy = busyId === `session-${grp.visitSessionId}`;
-            return (
-              <div
-                key={grp.visitSessionId}
-                data-testid={`gate-session-group-${grp.visitSessionId}`}
-                className="p-3.5 rounded-2xl border-2 border-indigo-300 dark:border-indigo-700 bg-indigo-50/70 dark:bg-indigo-950/30 flex flex-wrap items-center justify-between gap-2.5"
-              >
-                <div className="space-y-0.5">
-                  <div className="font-black text-xs text-indigo-900 dark:text-indigo-100 flex flex-wrap items-center gap-2">
-                    <Layers className="w-4 h-4 text-indigo-600" />
-                    <span>
-                      جلسة #{grp.sessionIndex} • {grp.tickets.length} طلبات متسلسلة (
-                      {grp.tickets.map((x) => x.queueToken).join(" + ")})
-                    </span>
-                    <span className="font-mono text-emerald-700 dark:text-emerald-300">
-                      {formatMoney(grp.combinedTotal, grp.currency)}
-                    </span>
-                  </div>
-                  <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                    العميل: {grp.tickets[0]?.customerName}
-                    {grp.tickets[0]?.customerPhone ? ` (${grp.tickets[0].customerPhone})` : ""}
-                  </div>
-                </div>
-                {!readOnly && grp.openCount > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={isSessionBusy}
-                      data-testid={`gate-session-open-separate-${grp.visitSessionId}`}
-                      onClick={() =>
-                        void handleConfirmSessionToDrafts(grp.visitSessionId, "SEPARATE")
-                      }
-                      className="px-3 py-1.5 rounded-xl border border-indigo-400 bg-white dark:bg-slate-900 text-indigo-800 dark:text-indigo-200 font-extrabold inline-flex items-center gap-1"
-                    >
-                      <FilePlus2 className="w-3.5 h-3.5" />
-                      <span>فتح في {grp.openCount} تبويبات مستقلة</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isSessionBusy}
-                      data-testid={`gate-session-merge-draft-${grp.visitSessionId}`}
-                      onClick={() =>
-                        void handleConfirmSessionToDrafts(grp.visitSessionId, "MERGED")
-                      }
-                      className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold inline-flex items-center gap-1"
-                    >
-                      <Layers className="w-3.5 h-3.5" />
-                      <span>دمج الجلسة في فاتورة واحدة</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Live Walk-In Gate Tickets List */}
-      {visibleTickets.length === 0 ? (
-        <div className="card-surface rounded-2xl p-8 border border-dashed border-slate-300 dark:border-slate-700 text-center text-slate-500">
-          لا توجد تذاكر حالياً في هذا التصنيف. عند دخول عميل من شاشة الكشك `/portal/kiosk` ستظهر تذكرته هنا فوراً.
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {visibleTickets.map((t) => {
-            const badge = STATE_BADGE[t.gateState];
-            const isBusy = busyId === t.id;
-            return (
-              <div
-                key={t.id}
-                data-testid={`gate-ticket-card-${t.queueToken}`}
-                className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-3"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono font-black text-base text-emerald-700 dark:text-emerald-300">
-                        {t.queueToken}
-                      </span>
-                      <span className="font-black text-sm">{t.customerName}</span>
-                      {(t.sessionTotalCount > 1 || t.sessionSequence > 1) && (
-                        <span
-                          data-testid={`gate-ticket-session-badge-${t.queueToken}`}
-                          className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 text-[10px] font-extrabold"
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+                      {pairedOutputs.map((out) => (
+                        <div
+                          key={out.deviceId}
+                          className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-emerald-300 flex flex-wrap items-center gap-3"
                         >
-                          جلسة #{sessionNumberById.get(t.visitSessionId) || 1} • طلب{" "}
-                          {t.sessionSequence}/{Math.max(t.sessionTotalCount, t.sessionSequence)}
-                        </span>
-                      )}
-                      {t.stagingHint === "WAREHOUSE_STAGING" && (
-                        <span className="px-1.5 py-0.5 rounded bg-cyan-100 text-cyan-900 dark:bg-cyan-950 dark:text-cyan-200 text-[10px] font-bold">
-                          تجهيز مستودع
-                        </span>
-                      )}
-                      {t.isReturningCustomer && (
-                        <span className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
-                          عميل مسجل
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-2 font-mono">
-                      {t.customerPhone && <span>{t.customerPhone}</span>}
-                      {t.customerAccountCode && <span>COA {t.customerAccountCode}</span>}
-                      <span
-                        className={`font-sans px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                          t.screenMode === "GOODS_REGISTRATION_SCREEN"
-                            ? "bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200"
-                            : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
-                        }`}
-                      >
-                        {t.screenMode === "GOODS_REGISTRATION_SCREEN"
-                          ? `شاشة تسجيل بضاعة · ${t.deviceLabel}`
-                          : `بوابة دخول · ${t.deviceLabel}`}
-                      </span>
+                          {out.qrSvg && (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(out.qrSvg)}`}
+                              alt={`رمز QR — ${out.label}`}
+                              className="w-20 h-20 rounded-xl bg-white p-1 border border-emerald-300 shrink-0"
+                            />
+                          )}
+                          <div className="flex-1 min-w-[200px] space-y-1.5">
+                            <div className="font-black text-xs text-emerald-900 dark:text-emerald-200">
+                              {out.label} (
+                              {out.screenMode === "GOODS_REGISTRATION_SCREEN"
+                                ? "شاشة تسجيل بضاعة"
+                                : "بوابة دخول"}
+                              )
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <code
+                                dir="ltr"
+                                className="flex-1 truncate px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border font-mono text-[10px]"
+                              >
+                                {out.kioskUrl}
+                              </code>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void navigator.clipboard?.writeText(out.kioskUrl);
+                                  onToast(`تم نسخ رابط ${out.label}`);
+                                }}
+                                className="px-2 py-1 rounded-lg border border-emerald-400 bg-white dark:bg-slate-900 font-bold text-[10px] inline-flex items-center gap-1"
+                              >
+                                <Copy className="w-3 h-3" />
+                                <span>نسخ</span>
+                              </button>
+                              <a
+                                href={out.kioskUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-2 py-1 rounded-lg accent-bg font-extrabold text-[10px] inline-flex items-center gap-1"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                <span>فتح</span>
+                              </a>
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-600 dark:text-slate-300 flex flex-wrap gap-2">
+                              <span>ID: <strong>{out.deviceId}</strong></span>
+                              {out.pairingToken && (
+                                <span className="truncate max-w-[180px]">
+                                  Token: <strong>{out.pairingToken}</strong>
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   </div>
-                  <span className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold shrink-0 ${badge.cls}`}>
-                    {badge.label}
+                )}
+
+                {kioskDevices.length > 0 && (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-right text-[11px]">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-500">
+                          <th className="p-1.5">الجهاز</th>
+                          <th className="p-1.5">وظيفة الشاشة</th>
+                          <th className="p-1.5">الوضع</th>
+                          <th className="p-1.5">الحالة</th>
+                          <th className="p-1.5">آخر اتصال</th>
+                          <th className="p-1.5">التحكم</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200/70 dark:divide-slate-700">
+                        {kioskDevices.map((d) => (
+                          <tr key={d.deviceId}>
+                            <td className="p-1.5 font-bold">
+                              {d.label}{" "}
+                              <span className="font-mono text-[10px] text-slate-500">({d.deviceId})</span>
+                            </td>
+                            <td className="p-1.5">
+                              <span
+                                className={`px-2 py-0.5 rounded-full font-extrabold text-[10px] ${d.screenMode === "GOODS_REGISTRATION_SCREEN"
+                                  ? "bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200"
+                                  : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
+                                  }`}
+                              >
+                                {d.screenMode === "GOODS_REGISTRATION_SCREEN"
+                                  ? "تسجيل بضاعة"
+                                  : "بوابة دخول"}
+                              </span>
+                            </td>
+                            <td className="p-1.5">
+                              {d.mode === "LOCKED_COUNTER_TAB" ? "تبويب مقفل" : "كشك مستقل"} · {d.idleTimeoutSec}ث
+                            </td>
+                            <td className="p-1.5">
+                              <span
+                                className={`px-2 py-0.5 rounded-full font-extrabold text-[10px] ${d.activityState === "ONLINE"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : d.activityState === "IDLE"
+                                    ? "bg-sky-100 text-sky-800"
+                                    : d.status === "SUSPENDED"
+                                      ? "bg-amber-100 text-amber-800"
+                                      : "bg-rose-100 text-rose-800"
+                                  }`}
+                              >
+                                {d.activityState === "ONLINE"
+                                  ? "نشط الآن"
+                                  : d.activityState === "IDLE"
+                                    ? "خامل (ACTIVE)"
+                                    : d.status === "SUSPENDED"
+                                      ? "موقوف"
+                                      : "ملغى (403)"}
+                              </span>
+                            </td>
+                            <td className="p-1.5 font-mono text-[10px]">{d.lastSeenAt.slice(0, 19).replace("T", " ")}</td>
+                            <td className="p-1.5 flex flex-wrap gap-1">
+                              {d.status !== "ACTIVE" && d.status !== "REVOKED" && (
+                                <button
+                                  type="button"
+                                  disabled={busyId === d.deviceId}
+                                  onClick={() => void handleKioskDeviceAction(d.deviceId, "ACTIVATE_KIOSK")}
+                                  className="px-2 py-0.5 rounded bg-emerald-600 text-white font-bold"
+                                >
+                                  تفعيل
+                                </button>
+                              )}
+                              {d.status === "ACTIVE" && (
+                                <button
+                                  type="button"
+                                  disabled={busyId === d.deviceId}
+                                  onClick={() => void handleKioskDeviceAction(d.deviceId, "SUSPEND_KIOSK")}
+                                  className="px-2 py-0.5 rounded border border-amber-400 text-amber-800 font-bold"
+                                >
+                                  إيقاف مؤقت
+                                </button>
+                              )}
+                              {d.status !== "REVOKED" && (
+                                <button
+                                  type="button"
+                                  disabled={busyId === d.deviceId}
+                                  onClick={() => void handleKioskDeviceAction(d.deviceId, "REVOKE_KIOSK")}
+                                  className="px-2 py-0.5 rounded bg-rose-600 text-white font-bold inline-flex items-center gap-0.5"
+                                >
+                                  <Ban className="w-3 h-3" />
+                                  <span>إلغاء نهائي</span>
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Filter Tabs */}
+            <div className="flex flex-wrap gap-1.5">
+              {FILTER_BUCKETS.map((b) => {
+                const count =
+                  b.states.length === 0
+                    ? tickets.length
+                    : tickets.filter((t) => b.states.includes(t.gateState)).length;
+                return (
+                  <button
+                    key={b.key}
+                    type="button"
+                    onClick={() => setFilterKey(b.key)}
+                    className={`px-3 py-1.5 rounded-xl font-extrabold border text-[11px] inline-flex items-center gap-1.5 ${filterKey === b.key
+                      ? "accent-bg border-transparent shadow-xs"
+                      : "border-slate-300 dark:border-slate-700"
+                      }`}
+                  >
+                    <span>{b.label}</span>
+                    <span className="font-mono px-1.5 py-0.2 rounded-full bg-black/10 text-[10px]">
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Settled Receipt Banner */}
+          {settledReceipt && (
+            <div className="p-4 rounded-2xl border-2 border-emerald-400 bg-emerald-50/80 dark:bg-emerald-950/35 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-black text-sm text-emerald-900 dark:text-emerald-100 flex items-center gap-2">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                  <span>
+                    تم تحصيل تذكرة {settledReceipt.queueToken} — فاتورة {settledReceipt.invoiceNumber}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSettledReceipt(null)}
+                  className="px-2.5 py-1 rounded-lg border border-emerald-300 font-bold text-[11px]"
+                >
+                  إغلاق
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => printGateReceipt(settledReceipt, "THERMAL_80MM")}
+                  className="px-3 py-1.5 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1.5"
+                >
+                  <Receipt className="w-3.5 h-3.5" />
+                  <span>طباعة إيصال 80mm</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => printGateReceipt(settledReceipt, "A4_PORTRAIT")}
+                  className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white dark:bg-slate-900 font-extrabold inline-flex items-center gap-1.5"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>طباعة A4 PDF (مع QR)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => shareReceiptWhatsApp(settledReceipt)}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-extrabold inline-flex items-center gap-1.5"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>مشاركة واتساب</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Cash Tender & Collect Modal */}
+          {payingTicket && (
+            <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+              <form
+                onSubmit={handleCollectAndPaySubmit}
+                className="bg-white dark:bg-slate-900 rounded-2xl border border-emerald-400 max-w-md w-full p-5 space-y-3 shadow-2xl"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="font-black text-sm flex items-center gap-2">
+                    <Banknote className="w-4 h-4 text-emerald-600" />
+                    <span>
+                      تحصيل تذكرة {payingTicket.queueToken} — {payingTicket.customerName}
+                    </span>
+                  </div>
+                  <button type="button" onClick={() => setPayingTicket(null)}>
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 font-bold flex justify-between">
+                  <span>إجمالي الفاتورة:</span>
+                  <span className="font-mono font-black text-sm">
+                    {formatMoney(
+                      payingTicket.totalConfirmed || payingTicket.totalEstimated,
+                      payingTicket.currency
+                    )}
                   </span>
                 </div>
 
-                {t.lines.length > 0 && (
-                  <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-2.5 space-y-1 text-[11px]">
-                    {t.lines.slice(0, 4).map((l, idx) => (
-                      <div key={idx} className="flex justify-between gap-2">
-                        <span className="truncate font-bold">
-                          {l.description}{" "}
-                          <span className="text-slate-500">
-                            ({fmtNum(l.quantity)} {l.unitLabel})
-                          </span>
-                        </span>
-                        <span className="font-mono shrink-0">
-                          {l.lineTotal > 0 ? fmtNum(l.lineTotal) : "خاص"}
-                        </span>
-                      </div>
-                    ))}
-                    {t.lines.length > 4 && (
-                      <div className="text-[10px] text-slate-500">
-                        + {t.lines.length - 4} أصناف أخرى
-                      </div>
-                    )}
-                    <div className="pt-1 border-t border-slate-200 dark:border-slate-700 flex justify-between font-black">
-                      <span>الإجمالي:</span>
-                      <span className="font-mono text-emerald-700 dark:text-emerald-300">
-                        {formatMoney(t.totalConfirmed || t.totalEstimated, t.currency)}
-                      </span>
-                    </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block font-bold mb-1">المبلغ المدفوع الآن</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={payAmountInput}
+                      onChange={(e) => setPayAmountInput(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 font-mono font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">المستلم من العميل (للباقي)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={tenderedInput}
+                      onChange={(e) => setTenderedInput(e.target.value)}
+                      className="w-full rounded-xl border border-emerald-400 bg-transparent px-3 py-2 font-mono font-bold"
+                    />
+                  </div>
+                </div>
+
+                {Number(tenderedInput) > Number(payAmountInput) && (
+                  <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 font-black flex justify-between">
+                    <span>الباقي للعميل:</span>
+                    <span className="font-mono">
+                      {formatMoney(
+                        Math.max(0, Number(tenderedInput) - Number(payAmountInput)),
+                        payingTicket.currency
+                      )}
+                    </span>
                   </div>
                 )}
 
-                {!readOnly && (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    {t.gateState === "PENDING_ENTRY_APPROVAL" && (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        data-testid={`gate-approve-entry-${t.queueToken}`}
-                        onClick={() => void handleGateAction(t, "APPROVE_ENTRY")}
-                        className="px-3 py-1.5 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1"
-                      >
-                        <UserCheck className="w-3.5 h-3.5" />
-                        <span>موافقة دخول</span>
-                      </button>
-                    )}
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block font-bold mb-1">الخزينة / البنك</label>
+                    <select
+                      value={payTreasuryId}
+                      onChange={(e) => setPayTreasuryId(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
+                    >
+                      {treasuryAccounts.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.nameAr || t.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">الصرف المخزني</label>
+                    <select
+                      value={payFulfillmentMode}
+                      onChange={(e) =>
+                        setPayFulfillmentMode(
+                          e.target.value as "DIRECT_COUNTER_DISPATCH" | "QUEUE_OUTBOUND_PICK"
+                        )
+                      }
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
+                    >
+                      <option value="DIRECT_COUNTER_DISPATCH">صرف فوري مباشر</option>
+                      <option value="QUEUE_OUTBOUND_PICK">أمر تجهيز عبر المستودع</option>
+                    </select>
+                  </div>
+                </div>
 
-                    {["SELF_REGISTERED", "STAFF_CONFIRMED", "PREPARING", "READY_FOR_PAYMENT"].includes(
-                      t.gateState
-                    ) && (
-                      <>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setPayingTicket(null)}
+                    className="px-3 py-2 rounded-xl border border-slate-300 font-bold"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busyId === payingTicket.id}
+                    className="px-4 py-2 rounded-xl accent-bg font-black"
+                  >
+                    {busyId === payingTicket.id ? "جاري الترحيل..." : "تحصيل وإصدار الفاتورة وسند القبض"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* Chained Visit Session Groups Strip (2+ requests sharing the same visitSessionId) */}
+          {chainedSessions.length > 0 && (
+            <div className="space-y-2" data-testid="gate-chained-sessions-strip">
+              {chainedSessions.map((grp) => {
+                const isSessionBusy = busyId === `session-${grp.visitSessionId}`;
+                return (
+                  <div
+                    key={grp.visitSessionId}
+                    data-testid={`gate-session-group-${grp.visitSessionId}`}
+                    className="p-3.5 rounded-2xl border-2 border-indigo-300 dark:border-indigo-700 bg-indigo-50/70 dark:bg-indigo-950/30 flex flex-wrap items-center justify-between gap-2.5"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="font-black text-xs text-indigo-900 dark:text-indigo-100 flex flex-wrap items-center gap-2">
+                        <Layers className="w-4 h-4 text-indigo-600" />
+                        <span>
+                          جلسة #{grp.sessionIndex} • {grp.tickets.length} طلبات متسلسلة (
+                          {grp.tickets.map((x) => x.queueToken).join(" + ")})
+                        </span>
+                        <span className="font-mono text-emerald-700 dark:text-emerald-300">
+                          {formatMoney(grp.combinedTotal, grp.currency)}
+                        </span>
+                      </div>
+                      <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                        العميل: {grp.tickets[0]?.customerName}
+                        {grp.tickets[0]?.customerPhone ? ` (${grp.tickets[0].customerPhone})` : ""}
+                      </div>
+                    </div>
+                    {!readOnly && grp.openCount > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
-                          disabled={isBusy}
-                          data-testid={`gate-open-composer-${t.queueToken}`}
+                          disabled={isSessionBusy}
+                          data-testid={`gate-session-open-separate-${grp.visitSessionId}`}
                           onClick={() =>
-                            t.linkedDraftId
-                              ? onOpenDraftInComposer(t.linkedDraftId)
-                              : void handleGateAction(t, "CONFIRM_TO_DRAFT")
+                            void handleConfirmSessionToDrafts(grp.visitSessionId, "SEPARATE")
                           }
-                          className="px-3 py-1.5 rounded-xl border border-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-200 font-extrabold inline-flex items-center gap-1"
+                          className="px-3 py-1.5 rounded-xl border border-indigo-400 bg-white dark:bg-slate-900 text-indigo-800 dark:text-indigo-200 font-extrabold inline-flex items-center gap-1"
                         >
                           <FilePlus2 className="w-3.5 h-3.5" />
-                          <span>فتح في البيع المباشر</span>
-                        </button>
-                        {t.gateState !== "PREPARING" && t.gateState !== "READY_FOR_PAYMENT" && (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() =>
-                              void handleGateAction(t, "UPDATE_STATUS", "PREPARING")
-                            }
-                            className="px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold inline-flex items-center gap-1"
-                          >
-                            <Package className="w-3.5 h-3.5" />
-                            <span>جاري التجهيز</span>
-                          </button>
-                        )}
-                        {t.gateState !== "READY_FOR_PAYMENT" && (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() =>
-                              void handleGateAction(t, "UPDATE_STATUS", "READY_FOR_PAYMENT")
-                            }
-                            className="px-2.5 py-1.5 rounded-xl border border-emerald-400 text-emerald-800 dark:text-emerald-300 font-bold inline-flex items-center gap-1"
-                          >
-                            <Clock className="w-3.5 h-3.5" />
-                            <span>جاهز للدفع</span>
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          data-testid={`gate-collect-pay-${t.queueToken}`}
-                          onClick={() => {
-                            const amt = t.totalConfirmed || t.totalEstimated;
-                            setPayingTicket(t);
-                            setPayAmountInput(String(amt));
-                            setTenderedInput(String(amt));
-                          }}
-                          className="px-3 py-1.5 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1"
-                        >
-                          <Banknote className="w-3.5 h-3.5" />
-                          <span>تحصيل وطباعة الإيصال</span>
-                        </button>
-                      </>
-                    )}
-
-                    {t.gateState === "PAID_COLLECTED" && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => printGateReceipt(t, "THERMAL_80MM")}
-                          className="px-2.5 py-1.5 rounded-xl border border-slate-300 font-bold inline-flex items-center gap-1"
-                        >
-                          <Receipt className="w-3.5 h-3.5" />
-                          <span>80mm</span>
+                          <span>فتح في {grp.openCount} تبويبات مستقلة</span>
                         </button>
                         <button
                           type="button"
-                          onClick={() => printGateReceipt(t, "A4_PORTRAIT")}
-                          className="px-2.5 py-1.5 rounded-xl border border-slate-300 font-bold inline-flex items-center gap-1"
+                          disabled={isSessionBusy}
+                          data-testid={`gate-session-merge-draft-${grp.visitSessionId}`}
+                          onClick={() =>
+                            void handleConfirmSessionToDrafts(grp.visitSessionId, "MERGED")
+                          }
+                          className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold inline-flex items-center gap-1"
                         >
-                          <Printer className="w-3.5 h-3.5" />
-                          <span>A4 PDF</span>
+                          <Layers className="w-3.5 h-3.5" />
+                          <span>دمج الجلسة في فاتورة واحدة</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => shareReceiptWhatsApp(t)}
-                          className="px-2.5 py-1.5 rounded-xl bg-emerald-600 text-white font-bold inline-flex items-center gap-1"
-                        >
-                          <Send className="w-3.5 h-3.5" />
-                          <span>واتساب</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          data-testid={`gate-mark-exited-${t.queueToken}`}
-                          onClick={() => void handleGateAction(t, "UPDATE_STATUS", "EXITED")}
-                          className="px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-extrabold inline-flex items-center gap-1"
-                        >
-                          <ShieldCheck className="w-3.5 h-3.5" />
-                          <span>تأكيد الخروج</span>
-                        </button>
-                      </>
-                    )}
-
-                    {!["PAID_COLLECTED", "EXITED", "CANCELLED"].includes(t.gateState) && (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void handleGateAction(t, "UPDATE_STATUS", "CANCELLED")}
-                        className="px-2 py-1.5 rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-bold inline-flex items-center gap-1"
-                      >
-                        <XCircle className="w-3.5 h-3.5" />
-                        <span>إلغاء</span>
-                      </button>
+                      </div>
                     )}
                   </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+                );
+              })}
+            </div>
+          )}
+
+          {/* Live Walk-In Gate Tickets List */}
+          {visibleTickets.length === 0 ? (
+            <div className="card-surface rounded-2xl p-8 border border-dashed border-slate-300 dark:border-slate-700 text-center text-slate-500">
+              لا توجد تذاكر حالياً في هذا التصنيف. عند دخول عميل من شاشة الكشك `/portal/kiosk` ستظهر تذكرته هنا فوراً.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {visibleTickets.map((t) => {
+                const badge = STATE_BADGE[t.gateState];
+                const isBusy = busyId === t.id;
+                return (
+                  <div
+                    key={t.id}
+                    data-testid={`gate-ticket-card-${t.queueToken}`}
+                    className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-black text-base text-emerald-700 dark:text-emerald-300">
+                            {t.queueToken}
+                          </span>
+                          <span className="font-black text-sm">{t.customerName}</span>
+                          {(t.sessionTotalCount > 1 || t.sessionSequence > 1) && (
+                            <span
+                              data-testid={`gate-ticket-session-badge-${t.queueToken}`}
+                              className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 text-[10px] font-extrabold"
+                            >
+                              جلسة #{sessionNumberById.get(t.visitSessionId) || 1} • طلب{" "}
+                              {t.sessionSequence}/{Math.max(t.sessionTotalCount, t.sessionSequence)}
+                            </span>
+                          )}
+                          {t.stagingHint === "WAREHOUSE_STAGING" && (
+                            <span className="px-1.5 py-0.5 rounded bg-cyan-100 text-cyan-900 dark:bg-cyan-950 dark:text-cyan-200 text-[10px] font-bold">
+                              تجهيز مستودع
+                            </span>
+                          )}
+                          {t.isReturningCustomer && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                              عميل مسجل
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-2 font-mono">
+                          {t.customerPhone && <span>{t.customerPhone}</span>}
+                          {t.customerAccountCode && <span>COA {t.customerAccountCode}</span>}
+                          <span
+                            className={`font-sans px-1.5 py-0.5 rounded text-[10px] font-bold ${t.screenMode === "GOODS_REGISTRATION_SCREEN"
+                              ? "bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200"
+                              : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                              }`}
+                          >
+                            {t.screenMode === "GOODS_REGISTRATION_SCREEN"
+                              ? `شاشة تسجيل بضاعة · ${t.deviceLabel}`
+                              : `بوابة دخول · ${t.deviceLabel}`}
+                          </span>
+                        </div>
+                      </div>
+                      <span className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold shrink-0 ${badge.cls}`}>
+                        {badge.label}
+                      </span>
+                    </div>
+
+                    {t.lines.length > 0 && (
+                      <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-2.5 space-y-1 text-[11px]">
+                        {t.lines.slice(0, 4).map((l, idx) => (
+                          <div key={idx} className="flex justify-between gap-2">
+                            <span className="truncate font-bold">
+                              {l.description}{" "}
+                              <span className="text-slate-500">
+                                ({fmtNum(l.quantity)} {l.unitLabel})
+                              </span>
+                            </span>
+                            <span className="font-mono shrink-0">
+                              {l.lineTotal > 0 ? fmtNum(l.lineTotal) : "خاص"}
+                            </span>
+                          </div>
+                        ))}
+                        {t.lines.length > 4 && (
+                          <div className="text-[10px] text-slate-500">
+                            + {t.lines.length - 4} أصناف أخرى
+                          </div>
+                        )}
+                        <div className="pt-1 border-t border-slate-200 dark:border-slate-700 flex justify-between font-black">
+                          <span>الإجمالي:</span>
+                          <span className="font-mono text-emerald-700 dark:text-emerald-300">
+                            {formatMoney(t.totalConfirmed || t.totalEstimated, t.currency)}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {!readOnly && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        {t.isWalkInGuest && (t.customerPhone || t.customerName) && (
+                          <button
+                            type="button"
+                            disabled={Boolean(busyId)}
+                            onClick={() => void handlePromoteGateWalkInCustomer(t)}
+                            className="px-2.5 py-1.5 rounded-xl border border-emerald-400 text-emerald-800 dark:text-emerald-200 font-bold inline-flex items-center gap-1"
+                          >
+                            <UserPlus className="w-3.5 h-3.5" />
+                            <span>إضافة كعميل دائم</span>
+                          </button>
+                        )}
+
+                        {t.gateState === "PENDING_ENTRY_APPROVAL" && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            data-testid={`gate-approve-entry-${t.queueToken}`}
+                            onClick={() => void handleGateAction(t, "APPROVE_ENTRY")}
+                            className="px-3 py-1.5 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1"
+                          >
+                            <UserCheck className="w-3.5 h-3.5" />
+                            <span>موافقة دخول</span>
+                          </button>
+                        )}
+
+                        {["SELF_REGISTERED", "STAFF_CONFIRMED", "PREPARING", "READY_FOR_PAYMENT"].includes(
+                          t.gateState
+                        ) && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                data-testid={`gate-open-composer-${t.queueToken}`}
+                                onClick={() =>
+                                  t.linkedDraftId
+                                    ? onOpenDraftInComposer(t.linkedDraftId)
+                                    : void handleGateAction(t, "CONFIRM_TO_DRAFT")
+                                }
+                                className="px-3 py-1.5 rounded-xl border border-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-200 font-extrabold inline-flex items-center gap-1"
+                              >
+                                <FilePlus2 className="w-3.5 h-3.5" />
+                                <span>فتح في البيع المباشر</span>
+                              </button>
+                              {t.gateState !== "PREPARING" && t.gateState !== "READY_FOR_PAYMENT" && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    void handleGateAction(t, "UPDATE_STATUS", "PREPARING")
+                                  }
+                                  className="px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold inline-flex items-center gap-1"
+                                >
+                                  <Package className="w-3.5 h-3.5" />
+                                  <span>جاري التجهيز</span>
+                                </button>
+                              )}
+                              {t.gateState !== "READY_FOR_PAYMENT" && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    void handleGateAction(t, "UPDATE_STATUS", "READY_FOR_PAYMENT")
+                                  }
+                                  className="px-2.5 py-1.5 rounded-xl border border-emerald-400 text-emerald-800 dark:text-emerald-300 font-bold inline-flex items-center gap-1"
+                                >
+                                  <Clock className="w-3.5 h-3.5" />
+                                  <span>جاهز للدفع</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                data-testid={`gate-collect-pay-${t.queueToken}`}
+                                onClick={() => {
+                                  const amt = t.totalConfirmed || t.totalEstimated;
+                                  setPayingTicket(t);
+                                  setPayAmountInput(String(amt));
+                                  setTenderedInput(String(amt));
+                                }}
+                                className="px-3 py-1.5 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1"
+                              >
+                                <Banknote className="w-3.5 h-3.5" />
+                                <span>تحصيل وطباعة الإيصال</span>
+                              </button>
+                            </>
+                          )}
+
+                        {t.gateState === "PAID_COLLECTED" && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => printGateReceipt(t, "THERMAL_80MM")}
+                              className="px-2.5 py-1.5 rounded-xl border border-slate-300 font-bold inline-flex items-center gap-1"
+                            >
+                              <Receipt className="w-3.5 h-3.5" />
+                              <span>80mm</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => printGateReceipt(t, "A4_PORTRAIT")}
+                              className="px-2.5 py-1.5 rounded-xl border border-slate-300 font-bold inline-flex items-center gap-1"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                              <span>A4 PDF</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => shareReceiptWhatsApp(t)}
+                              className="px-2.5 py-1.5 rounded-xl bg-emerald-600 text-white font-bold inline-flex items-center gap-1"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                              <span>واتساب</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              data-testid={`gate-mark-exited-${t.queueToken}`}
+                              onClick={() => void handleGateAction(t, "UPDATE_STATUS", "EXITED")}
+                              className="px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-extrabold inline-flex items-center gap-1"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              <span>تأكيد الخروج</span>
+                            </button>
+                          </>
+                        )}
+
+                        {!["PAID_COLLECTED", "EXITED", "CANCELLED"].includes(t.gateState) && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleGateAction(t, "UPDATE_STATUS", "CANCELLED")}
+                            className="px-2 py-1.5 rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-bold inline-flex items-center gap-1"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            <span>إلغاء</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </>
       )}
     </div>

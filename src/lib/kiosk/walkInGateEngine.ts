@@ -1552,7 +1552,10 @@ export async function confirmWalkInTicketToDraft(params: {
     ticketLabel: `بوابة ${preMeta.queueToken}${preMeta.sessionSequence > 1 ? ` (جلسة #${preMeta.sessionSequence})` : ""} — ${displayCustomerName}`,
     visitSessionId: preMeta.visitSessionId,
     sessionSequence: preMeta.sessionSequence,
-    customerId: resolvedCustomer.customer?.id ?? preRow.customerId,
+    customerId: isCashGuest ? null : resolvedCustomer.customer?.id ?? preRow.customerId,
+    buyerMode: isCashGuest ? "WALKIN_CASH" : "PERMANENT",
+    walkInBuyerName: isCashGuest ? preMeta.customerName : displayCustomerName,
+    walkInBuyerPhone: preMeta.customerPhone || resolvedCustomer.customer?.phone || "",
     warehouseId: params.warehouseId ?? null,
     fulfillmentMode:
       params.fulfillmentMode ||

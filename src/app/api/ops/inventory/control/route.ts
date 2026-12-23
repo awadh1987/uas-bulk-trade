@@ -245,7 +245,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const warehouseIdFilter = (req.nextUrl.searchParams.get("warehouseId") || "").trim() || null;
 
     if (mode === "typeahead" || req.nextUrl.searchParams.get("typeahead") === "1") {
-      const limitParam = Number.parseInt(req.nextUrl.searchParams.get("limit") || "35", 10);
+      const limitParam = Number.parseInt(req.nextUrl.searchParams.get("limit") || "40", 10);
       const rawSector = (req.nextUrl.searchParams.get("sectorType") || "").trim().toUpperCase();
       const sectorFilter =
         rawSector === "COMMERCIAL" || rawSector === "HARVEST" ? rawSector : null;
@@ -254,7 +254,8 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         query: search,
         warehouseId: warehouseIdFilter,
         sectorType: sectorFilter,
-        limit: Number.isFinite(limitParam) ? limitParam : 35,
+        limit: Number.isFinite(limitParam) ? limitParam : 40,
+        allowEmptyQuery: req.nextUrl.searchParams.get("allowEmpty") === "1",
         includeArchived: statusFilter === "ARCHIVED",
       });
       return NextResponse.json({

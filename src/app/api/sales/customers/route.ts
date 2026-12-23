@@ -4,11 +4,19 @@ import {
   ensureCustomerWithAccountTx,
   recordAuditDiffTx,
 } from "@/lib/accounting/ledgerService";
-import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
-import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
+import { authorizeApiAction, forbiddenError, jsonError } from "@/lib/apiHelpers";
+import { canApprovePortalClients } from "@/lib/permissions";
+import { getActiveTenantId, getActiveTenantSlug } from "@/lib/tenant/tenantContext";
+import { resolveTenantCloudUrl } from "@/lib/serverConnection";
 import { normalizeClientPhone } from "@/lib/clientPortal/clientAuth";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { withIdempotency } from "@/lib/idempotencyGuard";
+import {
+  findExistingPermanentCustomersByPhoneTx,
+  promoteWalkInToPermanentCustomer,
+  provisionWalkInPortalAccountWithInvite,
+  WALKIN_CASH_GUEST_CODE,
+} from "@/lib/sales/walkInCustomerPolicy";
 import {
   archiveMasterRecord,
   restoreMasterRecord,
@@ -40,6 +48,21 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 
     const tenantSlug = getActiveTenantSlug();
     const { searchParams } = new URL(req.url);
+    const phoneLookup = (searchParams.get("phoneLookup") || "").trim();
+    if (phoneLookup) {
+      const matches = await prisma.$transaction((tx) =>
+        findExistingPermanentCustomersByPhoneTx(tx, {
+          tenantSlug,
+          phone: phoneLookup,
+          limit: 5,
+        })
+      );
+      return NextResponse.json({
+        success: true,
+        phoneLookup,
+        matches,
+      });
+    }
     const search = (searchParams.get("search") || searchParams.get("q") || "").trim();
     const hasPaging = searchParams.has("page") || searchParams.has("pageSize") || searchParams.has("limit") || Boolean(search);
     const page = Math.max(1, Number.parseInt(searchParams.get("page") || "1", 10) || 1);
@@ -152,6 +175,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           totalCollected,
           totalReceivable,
           isActive: c.isActive ?? true,
+          isWalkInCashGuest: c.code === WALKIN_CASH_GUEST_CODE,
           archivedAt: c.archivedAt ? c.archivedAt.toISOString() : null,
           portalAccount: portal
             ? {
@@ -177,11 +201,72 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
   return withIdempotency(req, async (r) => {
     try {
       const body = (await r.json()) as Record<string, unknown>;
+      const bodyAction = String(body.action || "").trim().toUpperCase();
       const auth = await authorizeApiAction(body, r, {
         moduleId: "customers",
-        action: "create",
+        action: bodyAction === "PROVISION_WALKIN_PORTAL_ACCOUNT" ? "edit" : "create",
       });
       if (!auth.ok) return auth.response;
+
+      const tenantSlug = getActiveTenantSlug();
+      const policyActor = {
+        userId: auth.actor.userId ?? null,
+        userRole: auth.actor.userRole,
+        userDisplay: auth.actor.userDisplay || "مسؤول المبيعات",
+      };
+
+      if (bodyAction === "PROMOTE_WALKIN_CUSTOMER") {
+        const promoted = await promoteWalkInToPermanentCustomer({
+          tenantSlug,
+          name: String(body.nameAr || body.name || body.walkInBuyerName || "").trim(),
+          phone: String(body.phone || body.walkInBuyerPhone || "").trim(),
+          creditLimit:
+            body.creditLimit !== undefined && body.creditLimit !== ""
+              ? Number(body.creditLimit)
+              : undefined,
+          sourceInvoiceId: body.sourceInvoiceId ? String(body.sourceInvoiceId).trim() : null,
+          sourceTicketId: body.sourceTicketId ? String(body.sourceTicketId).trim() : null,
+          actor: policyActor,
+        });
+        return NextResponse.json(
+          {
+            success: true,
+            customer: promoted.customer,
+            alreadyExisted: promoted.alreadyExisted,
+            message: promoted.alreadyExisted
+              ? `✅ العميل الدائم موجود مسبقاً وتم ربطه (${promoted.customer.nameAr} · COA ${promoted.customer.accountCode || "112190xxx"})`
+              : `✅ تمت إضافة العميل الدائم وحساب الأستاذ العام (${promoted.customer.nameAr} · COA ${promoted.customer.accountCode || "112190xxx"})`,
+          },
+          { status: promoted.alreadyExisted ? 200 : 201 }
+        );
+      }
+
+      if (bodyAction === "PROVISION_WALKIN_PORTAL_ACCOUNT") {
+        if (!canApprovePortalClients(auth.actor.user || auth.actor.userRole)) {
+          return forbiddenError("⛔ ليس لديك صلاحية تفعيل أو إصدار دعوات حساب بوابة العملاء");
+        }
+        const portalUrl = `${resolveTenantCloudUrl(tenantSlug)}/portal`;
+        const provisioned = await provisionWalkInPortalAccountWithInvite({
+          tenantSlug,
+          tenantId: getActiveTenantId(),
+          customerId: body.customerId ? String(body.customerId).trim() : null,
+          name: String(body.nameAr || body.name || body.walkInBuyerName || "").trim(),
+          phone: String(body.phone || body.walkInBuyerPhone || "").trim(),
+          email: body.email ? String(body.email).trim() : undefined,
+          portalUrl,
+          actor: policyActor,
+        });
+        return NextResponse.json(
+          {
+            success: true,
+            ...provisioned,
+            message: provisioned.alreadyLinked
+              ? "✅ تم إصدار رمز تفعيل جديد لحساب بوابة العميل المرتبط بنفس حساب الأستاذ العام (COA)"
+              : "✅ تم إنشاء وتفعيل حساب بوابة العملاء وإصدار رمز الدعوة لمرة واحدة بنجاح",
+          },
+          { status: 201 }
+        );
+      }
 
       const name = String(body.nameAr || body.name || "").trim();
       if (!name) return jsonError("يرجى إدخال اسم العميل", 400);

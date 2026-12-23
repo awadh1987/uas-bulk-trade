@@ -27,6 +27,7 @@ export interface DirectCustomerOption {
   pricingTier?: string;
   totalReceivable: number;
   overdueBalance?: number;
+  isWalkInCashGuest?: boolean;
   account?: { id: string; code: string; nameAr: string } | null;
   portalAccount?: {
     id: string;
@@ -81,6 +82,9 @@ export interface CounterTicketState {
   label: string;
   serverDraftId: string | null;
   draftNumber: string | null;
+  buyerMode: "WALKIN_CASH" | "PERMANENT";
+  walkInBuyerName: string;
+  walkInBuyerPhone: string;
   selectedCustomerId: string;
   customerSearch: string;
   warehouseId: string;
@@ -110,6 +114,9 @@ export interface ServerParkedDraft {
   customerPhone: string;
   customerAccountCode: string | null;
   customerWasAutoPlaceholder: boolean;
+  buyerMode?: "WALKIN_CASH" | "PERMANENT";
+  walkInBuyerName?: string;
+  walkInBuyerPhone?: string;
   ticketId: string;
   ticketLabel: string;
   date: string;
@@ -171,6 +178,16 @@ export interface PostedDirectInvoiceSummary {
   hasCogsJournal: boolean;
   convertedFromDraftNumber?: string | null;
   priceOverridesCount?: number;
+  isWalkInCashGuest?: boolean;
+  promotedCustomer?: {
+    id: string;
+    code: string;
+    nameAr: string;
+    phone: string;
+    accountCode: string | null;
+    wasAutoPromotedOnCredit: boolean;
+    reusedExistingByPhone: boolean;
+  } | null;
   lines: Array<{
     description: string;
     sku: string;
@@ -184,6 +201,8 @@ export interface PostedDirectInvoiceSummary {
 export interface CounterDrawerSessionStats {
   invoicesCount: number;
   cashCollected: number;
+  walkInCashCollected: number;
+  permanentCustomerCashCollected: number;
   creditIssued: number;
   changeGiven: number;
   currency: string;
@@ -221,6 +240,9 @@ export function createEmptyTicket(params: {
     label: `تذكرة #${params.index}`,
     serverDraftId: null,
     draftNumber: null,
+    buyerMode: "WALKIN_CASH",
+    walkInBuyerName: "",
+    walkInBuyerPhone: "",
     selectedCustomerId: "",
     customerSearch: "",
     warehouseId: params.defaultWarehouseId,
@@ -476,7 +498,21 @@ export function loadPersistedTickets(
       activeTicketId?: string;
     };
     if (!Array.isArray(parsed.tickets) || parsed.tickets.length === 0) return null;
-    const valid = parsed.tickets.filter((t) => t && typeof t.id === "string");
+    const valid = parsed.tickets
+      .filter((t) => t && typeof t.id === "string")
+      .map((t) => ({
+        ...t,
+        buyerMode:
+          t.buyerMode === "PERMANENT"
+            ? ("PERMANENT" as const)
+            : t.buyerMode === "WALKIN_CASH"
+              ? ("WALKIN_CASH" as const)
+              : t.selectedCustomerId
+                ? ("PERMANENT" as const)
+                : ("WALKIN_CASH" as const),
+        walkInBuyerName: typeof t.walkInBuyerName === "string" ? t.walkInBuyerName : "",
+        walkInBuyerPhone: typeof t.walkInBuyerPhone === "string" ? t.walkInBuyerPhone : "",
+      }));
     if (valid.length === 0) return null;
     return {
       tickets: valid,

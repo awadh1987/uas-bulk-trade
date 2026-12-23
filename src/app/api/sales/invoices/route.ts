@@ -5,12 +5,14 @@ import {
   getControlAccountsTx,
   getExchangeRateToYER,
   parsePersistedInvoiceLineUnits,
+  parsePersistedInvoiceWalkInBuyer,
   postJournalEntry,
   postSalesInvoice,
   recordAuditDiffTx,
   syncTreasuryBalancesFromGlTx,
   type DirectSalesFulfillmentMode,
 } from "@/lib/accounting/ledgerService";
+import { WALKIN_CASH_GUEST_CODE } from "@/lib/sales/walkInCustomerPolicy";
 import { computeDocumentTaxTx } from "@/lib/accounting/taxEngine";
 import { reverseSalesInvoiceStockTx } from "@/lib/inventoryGlBridge";
 import { releaseReservationBucketTx } from "@/lib/inventory/stockBucketEngine";
@@ -117,6 +119,8 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         paidAmount: Number(inv.paidAmount),
         balanceDue: Number(inv.balanceDue),
         lineUnits: parsePersistedInvoiceLineUnits(inv.allocationsJson),
+        walkInBuyer: parsePersistedInvoiceWalkInBuyer(inv.allocationsJson),
+        isWalkInCashGuest: inv.customer?.code === WALKIN_CASH_GUEST_CODE,
       })),
     });
   } catch (error) {
@@ -195,6 +199,14 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           ticketId: body.ticketId ? String(body.ticketId).trim() : undefined,
           ticketLabel: body.ticketLabel ? String(body.ticketLabel).trim() : undefined,
           customerId: body.customerId ? String(body.customerId).trim() : null,
+          buyerMode:
+            String(body.buyerMode || "").trim().toUpperCase() === "PERMANENT"
+              ? "PERMANENT"
+              : String(body.buyerMode || "").trim().toUpperCase() === "WALKIN_CASH"
+                ? "WALKIN_CASH"
+                : undefined,
+          walkInBuyerName: body.walkInBuyerName ? String(body.walkInBuyerName).trim() : null,
+          walkInBuyerPhone: body.walkInBuyerPhone ? String(body.walkInBuyerPhone).trim() : null,
           warehouseId: body.warehouseId ? String(body.warehouseId).trim() : null,
           fulfillmentMode:
             String(body.fulfillmentMode || "").trim().toUpperCase() === "QUEUE_OUTBOUND_PICK"
@@ -234,6 +246,14 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           tenantSlug,
           draftId: targetDraftId,
           customerId: body.customerId ? String(body.customerId).trim() : null,
+          buyerMode:
+            String(body.buyerMode || "").trim().toUpperCase() === "PERMANENT"
+              ? "PERMANENT"
+              : String(body.buyerMode || "").trim().toUpperCase() === "WALKIN_CASH"
+                ? "WALKIN_CASH"
+                : undefined,
+          walkInBuyerName: body.walkInBuyerName ? String(body.walkInBuyerName).trim() : undefined,
+          walkInBuyerPhone: body.walkInBuyerPhone ? String(body.walkInBuyerPhone).trim() : undefined,
           warehouseId: body.warehouseId ? String(body.warehouseId).trim() : null,
           fulfillmentMode: body.fulfillmentMode
             ? String(body.fulfillmentMode).trim().toUpperCase() === "QUEUE_OUTBOUND_PICK"

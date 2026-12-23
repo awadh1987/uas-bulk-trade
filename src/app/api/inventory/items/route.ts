@@ -91,13 +91,14 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const warehouseIdFilter = (sp.get("warehouseId") || "").trim() || null;
 
     if (mode === "typeahead" || sp.get("typeahead") === "1" || sp.get("typeahead") === "true") {
-      const limitParam = Number.parseInt(sp.get("limit") || "35", 10);
+      const limitParam = Number.parseInt(sp.get("limit") || "40", 10);
       const res = await searchTenantCatalogTypeahead({
         tenantSlugWhere: tenantSlugFilter,
         query: typeaheadQuery,
         warehouseId: warehouseIdFilter,
         sectorType: sectorFilter ?? null,
-        limit: Number.isFinite(limitParam) ? limitParam : 35,
+        limit: Number.isFinite(limitParam) ? limitParam : 40,
+        allowEmptyQuery: sp.get("allowEmpty") === "1",
         includeArchived: rawStatus === "ARCHIVED",
       });
       return NextResponse.json({

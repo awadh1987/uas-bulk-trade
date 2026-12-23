@@ -6,8 +6,18 @@ import { ensure6GenerationCoaHierarchy } from "../src/lib/accountingCoreEngine";
 import {
   ensureCustomerWithAccountTx,
   parsePersistedInvoiceLineUnits,
+  parsePersistedInvoiceWalkInBuyer,
   postSalesInvoice,
 } from "../src/lib/accounting/ledgerService";
+import {
+  findExistingPermanentCustomersByPhoneTx,
+  listKioskPortalAccountRequests,
+  promoteWalkInToPermanentCustomer,
+  provisionWalkInPortalAccountWithInvite,
+  reviewKioskPortalAccountRequest,
+  submitKioskPortalAccountRequest,
+  WALKIN_CASH_GUEST_CODE,
+} from "../src/lib/sales/walkInCustomerPolicy";
 import { recordStockLayerInTx } from "../src/lib/inventoryGlBridge";
 import {
   applyUnitSelectionToLine,
@@ -881,4 +891,324 @@ test("Interactive line unit selector: commercial UOM merge (zero Qat units), bul
     where: { itemId_warehouseId: { itemId: stockItem.id, warehouseId: wh.id } },
   });
   assert.equal(Number(balAfterDirect?.onHandBaseQty), 76);
+});
+
+test("Appear-on-typing empty-before-input contract + walk-in default, credit auto-promote (112190xxx), phone dedup, opt-in promote & portal invite/kiosk requests", async () => {
+  const { wh, treasury } = await seedBaseMasters();
+
+  // 1) Empty query returns 0 items (zero preload / zero 90-item static cap), while reporting full catalog count
+  const emptyRes = await searchTenantCatalogTypeahead({
+    tenantSlugWhere: "default",
+    query: "",
+    warehouseId: wh.id,
+    sectorType: "COMMERCIAL",
+    limit: 40,
+  });
+  assert.equal(emptyRes.items.length, 0, "Empty type-ahead query must NOT preload items before typing");
+  assert.equal(emptyRes.returnedCount, 0);
+  assert.ok(emptyRes.totalCatalogCount >= 1, "Must still report total catalog count");
+
+  const customerCountBeforeCash = await prisma.customer.count({
+    where: { tenantSlug: "default", code: { not: WALKIN_CASH_GUEST_CODE } },
+  });
+
+  // 2) Walk-in name/phone CASH posting uses canonical WALKIN-CASH-GUEST without creating permanent Customer or COA
+  const cashDraft = await saveDraftSalesInvoice({
+    tenantSlug: "default",
+    ticketId: "tkt-walkin-cash-1",
+    ticketLabel: "تذكرة نقدي سريع #1",
+    buyerMode: "WALKIN_CASH",
+    walkInBuyerName: "أحمد السريع",
+    walkInBuyerPhone: "774556677",
+    warehouseId: wh.id,
+    settlementMode: "CASH",
+    treasuryAccountId: treasury.id,
+    currency: "YER",
+    date: "2026-08-10",
+    items: [
+      {
+        description: "طقم مستلزمات مكتبية",
+        unitCode: "CARTON",
+        unitLabel: "كرتون",
+        quantity: 2,
+        unitPrice: 750,
+      },
+    ],
+    actor: TEST_ACTOR,
+  });
+  assert.equal(cashDraft.buyerMode, "WALKIN_CASH");
+  assert.equal(cashDraft.walkInBuyerName, "أحمد السريع");
+  assert.equal(cashDraft.walkInBuyerPhone, "774556677");
+
+  const cashPosted = await convertDraftSalesInvoice({
+    tenantSlug: "default",
+    draftId: cashDraft.id,
+    creditPaid: 1500,
+    tenderedCash: 2000,
+    skipApprovalCheck: true,
+    actor: TEST_ACTOR,
+  });
+  assert.equal(cashPosted.isWalkInCashGuest, true);
+  assert.equal(cashPosted.walkInBuyerName, "أحمد السريع");
+  assert.equal(cashPosted.walkInBuyerPhone, "774556677");
+  assert.equal(cashPosted.changeDue, 500);
+  assert.ok(cashPosted.receipt?.voucherNumber, "Single canonical ReceiptVoucher must be issued");
+
+  const customerCountAfterCash = await prisma.customer.count({
+    where: { tenantSlug: "default", code: { not: WALKIN_CASH_GUEST_CODE } },
+  });
+  assert.equal(
+    customerCountAfterCash,
+    customerCountBeforeCash,
+    "Full-cash walk-in sale must NOT create a new permanent Customer"
+  );
+
+  // Verify walkInBuyer metadata persisted on posted SalesInvoice + balanced JournalEntry + 0 InstallmentVouchers
+  const cashInvRow = await prisma.salesInvoice.findUniqueOrThrow({
+    where: { id: cashPosted.invoice.id },
+    include: { customer: true },
+  });
+  assert.equal(cashInvRow.customer.code, WALKIN_CASH_GUEST_CODE);
+  const persistedWalkIn = parsePersistedInvoiceWalkInBuyer(cashInvRow.allocationsJson);
+  assert.ok(persistedWalkIn);
+  assert.equal(persistedWalkIn.name, "أحمد السريع");
+  assert.equal(persistedWalkIn.phone, "774556677");
+  assert.equal(persistedWalkIn.isWalkInCashGuest, true);
+
+  const jeRow = await prisma.journalEntry.findUniqueOrThrow({
+    where: { id: cashInvRow.journalEntryId! },
+    include: { lines: true },
+  });
+  const sumDr = jeRow.lines.reduce((s, l) => s + Number(l.debit), 0);
+  const sumCr = jeRow.lines.reduce((s, l) => s + Number(l.credit), 0);
+  assert.ok(Math.abs(sumDr - sumCr) < 0.01 && sumDr > 0, "Journal entry must be balanced (Σ DR = Σ CR)");
+
+  const dupInstallmentCount = await prisma.installmentVoucher.count({
+    where: { notes: { contains: cashInvRow.invoiceNumber } },
+  });
+  assert.equal(dupInstallmentCount, 0, "Must never create duplicate InstallmentVoucher rows");
+
+  // 3) CREDIT / SPLIT-deferred without buyer identity is rejected
+  const anonCreditDraft = await saveDraftSalesInvoice({
+    tenantSlug: "default",
+    ticketId: "tkt-anon-credit",
+    ticketLabel: "تذكرة آجل بدون اسم",
+    buyerMode: "WALKIN_CASH",
+    walkInBuyerName: "",
+    walkInBuyerPhone: "",
+    warehouseId: wh.id,
+    settlementMode: "CREDIT",
+    treasuryAccountId: treasury.id,
+    currency: "YER",
+    date: "2026-08-11",
+    items: [{ description: "صنف آجل", quantity: 1, unitPrice: 1000 }],
+    actor: TEST_ACTOR,
+  });
+  await assert.rejects(
+    () =>
+      convertDraftSalesInvoice({
+        tenantSlug: "default",
+        draftId: anonCreditDraft.id,
+        creditPaid: 0,
+        skipApprovalCheck: true,
+        actor: TEST_ACTOR,
+      }),
+    /CREDIT_REQUIRES_PERMANENT_CUSTOMER/
+  );
+  await deleteDraftSalesInvoice({ tenantSlug: "default", draftId: anonCreditDraft.id, actor: TEST_ACTOR });
+
+  // 4) SPLIT-deferred (balanceDue > 0) auto-promotes new walk-in buyer into permanent Customer + Gen-6 AR 112190xxx
+  const splitDraft = await saveDraftSalesInvoice({
+    tenantSlug: "default",
+    ticketId: "tkt-split-promote",
+    ticketLabel: "تذكرة دفع مقسم",
+    buyerMode: "WALKIN_CASH",
+    walkInBuyerName: "سالم التجاري للآجل",
+    walkInBuyerPhone: "775112233",
+    warehouseId: wh.id,
+    settlementMode: "SPLIT",
+    splitPaidInput: "300",
+    treasuryAccountId: treasury.id,
+    currency: "YER",
+    date: "2026-08-12",
+    items: [{ description: "بضاعة جملة مقسمة", quantity: 1, unitPrice: 1000 }],
+    actor: TEST_ACTOR,
+  });
+  const splitPosted = await convertDraftSalesInvoice({
+    tenantSlug: "default",
+    draftId: splitDraft.id,
+    creditPaid: 300,
+    skipApprovalCheck: true,
+    actor: TEST_ACTOR,
+  });
+  assert.equal(splitPosted.isWalkInCashGuest, false);
+  assert.ok(splitPosted.promotedCustomer?.wasAutoPromotedOnCredit, "Must auto-promote on deferred split balance");
+  assert.ok(
+    String(splitPosted.promotedCustomer?.accountCode || "").startsWith("112190"),
+    `Expected Gen-6 AR 112190xxx account, got ${splitPosted.promotedCustomer?.accountCode}`
+  );
+  const autoPromotedCustId = splitPosted.promotedCustomer!.id;
+
+  const autoPromoAudit = await prisma.immutableAuditLog.findFirst({
+    where: { actionType: "WALKIN_CREDIT_AUTO_PROMOTED" },
+    orderBy: { createdAt: "desc" },
+  });
+  assert.ok(autoPromoAudit, "WALKIN_CREDIT_AUTO_PROMOTED must be logged in ImmutableAuditLog");
+
+  // 5) Quiet phone-normalized lookup finds the auto-promoted customer across phone format variants (+967 / 077)
+  const phoneMatches = await prisma.$transaction((tx) =>
+    findExistingPermanentCustomersByPhoneTx(tx, {
+      tenantSlug: "default",
+      phone: "+967 775112233",
+    })
+  );
+  assert.equal(phoneMatches.length, 1);
+  assert.equal(phoneMatches[0].id, autoPromotedCustId);
+
+  // 6) Second CREDIT sale with formatted phone variant reuses the exact permanent Customer (0 duplicates) & enforces creditLimit!
+  await prisma.customer.update({
+    where: { id: autoPromotedCustId },
+    data: { creditLimit: 900 }, // Current AR is 700, so adding 500 credit = 1,200 > 900 -> MUST reject!
+  });
+  const secondCreditDraft = await saveDraftSalesInvoice({
+    tenantSlug: "default",
+    ticketId: "tkt-credit-reuse-limit",
+    ticketLabel: "تذكرة آجل ثانية",
+    buyerMode: "WALKIN_CASH",
+    walkInBuyerName: "سالم (اسم مختلف)",
+    walkInBuyerPhone: "0775112233",
+    warehouseId: wh.id,
+    settlementMode: "CREDIT",
+    treasuryAccountId: treasury.id,
+    currency: "YER",
+    date: "2026-08-13",
+    items: [{ description: "صنف آجل يتجاوز الحد", quantity: 1, unitPrice: 500 }],
+    actor: TEST_ACTOR,
+  });
+  await assert.rejects(
+    () =>
+      convertDraftSalesInvoice({
+        tenantSlug: "default",
+        draftId: secondCreditDraft.id,
+        creditPaid: 0,
+        skipApprovalCheck: true,
+        actor: TEST_ACTOR,
+      }),
+    /CREDIT_LIMIT_EXCEEDED/,
+    "Reused phone-matched credit customer must enforce creditLimit before posting"
+  );
+
+  // Within credit limit (100 -> total 800 <= 900) succeeds and reuses same customer without creating duplicate
+  await prisma.customer.update({ where: { id: autoPromotedCustId }, data: { creditLimit: 2000 } });
+  const reusedPosted = await convertDraftSalesInvoice({
+    tenantSlug: "default",
+    draftId: secondCreditDraft.id,
+    creditPaid: 0,
+    skipApprovalCheck: true,
+    actor: TEST_ACTOR,
+  });
+  assert.equal(reusedPosted.promotedCustomer?.id, autoPromotedCustId);
+  assert.equal(reusedPosted.promotedCustomer?.reusedExistingByPhone, true);
+  assert.equal(reusedPosted.promotedCustomer?.wasAutoPromotedOnCredit, false);
+
+  // 7) Explicit opt-in permanent customer promotion (idempotent & duplicate-phone guarded)
+  const optPromo1 = await promoteWalkInToPermanentCustomer({
+    tenantSlug: "default",
+    name: "خالد النقدي المرقى",
+    phone: "776223344",
+    actor: TEST_ACTOR,
+  });
+  assert.equal(optPromo1.alreadyExisted, false);
+  assert.ok(String(optPromo1.customer.accountCode || "").startsWith("112190"));
+
+  const optPromo2 = await promoteWalkInToPermanentCustomer({
+    tenantSlug: "default",
+    name: "خالد النقدي المرقى",
+    phone: "+967776223344",
+    actor: TEST_ACTOR,
+  });
+  assert.equal(optPromo2.alreadyExisted, true);
+  assert.equal(optPromo2.customer.id, optPromo1.customer.id);
+
+  // 8) Explicit opt-in portal account provisioning with one-time activation token (zero raw token/password in audit log)
+  const portalProv = await provisionWalkInPortalAccountWithInvite({
+    tenantSlug: "default",
+    customerId: optPromo1.customer.id,
+    portalUrl: "https://trading-ye.online/portal",
+    actor: TEST_ACTOR,
+  });
+  assert.ok(portalProv.activationToken.startsWith("ACT-"));
+  assert.ok(portalProv.activationUrl.includes("invite="));
+  const inviteAudit = await prisma.immutableAuditLog.findFirst({
+    where: { actionType: "STAFF_PROVISIONED_PORTAL_INVITE", entityReference: portalProv.client.id },
+    orderBy: { createdAt: "desc" },
+  });
+  assert.ok(inviteAudit, "STAFF_PROVISIONED_PORTAL_INVITE audit row expected");
+  assert.ok(
+    !inviteAudit.details.includes(portalProv.activationToken),
+    "Raw activation token must NEVER be logged in ImmutableAuditLog"
+  );
+
+  // 9) Kiosk request-only portal account opt-in (PENDING_STAFF_APPROVAL -> no auto-create -> staff approve & reject)
+  const kioskReq1 = await submitKioskPortalAccountRequest({
+    tenantSlug: "default",
+    deviceId: "kiosk-dev-1",
+    deviceLabel: "شاشة الاستقبال",
+    customerName: "ناصر الكشك",
+    customerPhone: "778334455",
+    sourceQueueToken: "A-009",
+  });
+  assert.equal(kioskReq1.alreadyActive, false);
+  assert.equal(kioskReq1.deduplicated, false);
+  assert.equal(kioskReq1.request?.requestStatus, "PENDING_STAFF_APPROVAL");
+
+  // Confirm no ClientPortalAccount was auto-created by kiosk request
+  const autoAccCheck = await prisma.clientPortalAccount.findFirst({
+    where: { tenantSlug: "default", normalizedPhone: "967778334455" },
+  });
+  assert.equal(autoAccCheck, null, "Kiosk request must NOT auto-create ClientPortalAccount before staff approval");
+
+  // Deduplication check
+  const kioskReqDup = await submitKioskPortalAccountRequest({
+    tenantSlug: "default",
+    deviceId: "kiosk-dev-1",
+    deviceLabel: "شاشة الاستقبال",
+    customerName: "ناصر الكشك",
+    customerPhone: "0778334455",
+  });
+  assert.equal(kioskReqDup.deduplicated, true);
+  assert.equal(kioskReqDup.request?.id, kioskReq1.request?.id);
+
+  // Staff list & approve -> promotes Customer + provisions portal account + one-time activation token
+  const pendingList = await listKioskPortalAccountRequests({ tenantSlug: "default" });
+  assert.ok(pendingList.some((r) => r.id === kioskReq1.request?.id));
+
+  const approved = await reviewKioskPortalAccountRequest({
+    tenantSlug: "default",
+    requestId: kioskReq1.request!.id,
+    decision: "APPROVE",
+    portalUrl: "https://trading-ye.online/portal",
+    actor: TEST_ACTOR,
+  });
+  assert.equal(approved.request.requestStatus, "APPROVED");
+  assert.ok(approved.activationToken?.startsWith("ACT-"));
+  assert.ok(String(approved.customer?.accountCode || "").startsWith("112190"));
+
+  // Staff reject flow on a second kiosk request
+  const kioskReq2 = await submitKioskPortalAccountRequest({
+    tenantSlug: "default",
+    deviceId: "kiosk-dev-1",
+    deviceLabel: "شاشة الاستقبال",
+    customerName: "طلب مرفوض",
+    customerPhone: "779445566",
+  });
+  const rejected = await reviewKioskPortalAccountRequest({
+    tenantSlug: "default",
+    requestId: kioskReq2.request!.id,
+    decision: "REJECT",
+    reason: "رقم غير مطابق",
+    portalUrl: "https://trading-ye.online/portal",
+    actor: TEST_ACTOR,
+  });
+  assert.equal(rejected.request.requestStatus, "REJECTED");
 });

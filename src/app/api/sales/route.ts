@@ -2,12 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { computeSaleTotals } from "@/lib/formulas";
 import {
-  ensureCustomerWithAccountTx,
   postCustomerReceipt,
   postSalesInvoice,
   updateSaleTransactionAtomic,
   type DirectSalesFulfillmentMode,
 } from "@/lib/accounting/ledgerService";
+import {
+  resolveDirectSaleCustomerPolicyTx,
+  WALKIN_CASH_GUEST_DEFAULT_LABEL,
+} from "@/lib/sales/walkInCustomerPolicy";
 import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import {
   appendAuditLogTx,
@@ -49,8 +52,17 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const harvestName = String(body.harvest || "").trim() || "مبيعات تجارية مباشرة";
     const productGrade = String(body.grade || "صنف تجاري").trim();
     const explicitCustomerId = body.customerId ? String(body.customerId).trim() : null;
-    const customerName = String(body.customer || "").trim();
-    const customerPhone = String(body.phone || "").trim();
+    const rawBuyerMode = String(body.buyerMode || "").trim().toUpperCase();
+    const buyerMode: "WALKIN_CASH" | "PERMANENT" | null =
+      rawBuyerMode === "WALKIN_CASH"
+        ? "WALKIN_CASH"
+        : rawBuyerMode === "PERMANENT"
+          ? "PERMANENT"
+          : null;
+    const walkInBuyerName = String(body.walkInBuyerName ?? body.customer ?? "").trim();
+    const walkInBuyerPhone = String(body.walkInBuyerPhone ?? body.phone ?? "").trim();
+    const customerName = walkInBuyerName;
+    const customerPhone = walkInBuyerPhone;
     const rawItems = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : undefined;
     const bundlesFromItems = rawItems
       ? rawItems.reduce((s, it) => s + Math.max(0, Number(it.quantity) || 0), 0)
@@ -102,15 +114,22 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       String(body.voucherNo || "").trim() || `RV-${Math.floor(100 + Math.random() * 900)}`;
     const notes = String(body.notes || "").trim();
 
-    if (!customerName && !explicitCustomerId) {
-      return jsonError("يرجى إدخال اسم العميل أو اختياره من الدليل", 400);
-    }
-
     const legacyTotals = computeSaleTotals(bundlesCount, unitPrice, creditPaid);
     const totalAmount = rawItems && rawItems.length > 0 ? Math.round(totalFromItems * 10000) / 10000 : legacyTotals.totalAmount;
     const debitReceivable = Math.max(0, Math.round((totalAmount - creditPaid) * 10000) / 10000);
     if (creditPaid > totalAmount + 0.01 && totalAmount > 0) {
       return jsonError("المبلغ المحصل نقداً لا يمكن أن يتجاوز إجمالي الفاتورة", 400);
+    }
+    const isWalkInCashSubmission =
+      (buyerMode === "WALKIN_CASH" || (!explicitCustomerId && !customerName)) &&
+      debitReceivable <= 0.005;
+    if (!customerName && !explicitCustomerId && !isWalkInCashSubmission) {
+      return jsonError(
+        debitReceivable > 0.005
+          ? "CREDIT_REQUIRES_PERMANENT_CUSTOMER: البيع الآجل أو المقسم يتطلب اختيار عميل دائم أو إدخال اسم ورقم جوال العميل للترقية التلقائية إلى حساب ذمم (112190xxx)."
+          : "يرجى إدخال اسم العميل أو اختياره من الدليل",
+        400
+      );
     }
     const treasuryAccountId = body.treasuryAccountId ? String(body.treasuryAccountId).trim() : "t1";
     const revenueAccountCode = body.revenueAccountCode ? String(body.revenueAccountCode).trim() : undefined;
@@ -166,17 +185,29 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
       const cycle = projectId ? await findHarvestCycle(tx, projectId, harvestName) : null;
       const costCenterId = body.costCenterId ? String(body.costCenterId).trim() : null;
-      const customer = explicitCustomerId
-        ? await tx.customer.findUnique({ where: { id: explicitCustomerId } })
-        : null;
-      const resolvedCustomer =
-        customer ||
-        (await ensureCustomerWithAccountTx(tx, {
-          name: customerName || "عميل نقدي",
-          phone: customerPhone,
-          costCenterId,
-          tenantSlug: activeTenantSlug,
-        }));
+      const customerResolution = await resolveDirectSaleCustomerPolicyTx(tx, {
+        tenantSlug: activeTenantSlug,
+        explicitCustomerId,
+        buyerMode,
+        walkInBuyerName: customerName,
+        walkInBuyerPhone: customerPhone,
+        totalAmount,
+        creditPaid,
+        costCenterId,
+        sourceReference: sequenceNumber,
+        actor: {
+          userId: actor.userId ?? null,
+          userRole: actor.userRole,
+          userDisplay: actor.userDisplay || "مسؤول المبيعات",
+        },
+      });
+      const resolvedCustomer = customerResolution.customer;
+      const displayBuyerName = customerResolution.isWalkInCashGuest
+        ? customerResolution.walkInBuyerName || WALKIN_CASH_GUEST_DEFAULT_LABEL
+        : resolvedCustomer.nameAr || resolvedCustomer.name;
+      const displayBuyerPhone = customerResolution.isWalkInCashGuest
+        ? customerResolution.walkInBuyerPhone
+        : resolvedCustomer.phone || customerResolution.walkInBuyerPhone;
 
       let journalEntryId: string | null = null;
       let finalRevenueCode = revenueAccountCode || "411101";
@@ -283,6 +314,13 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           costCenterId,
           createdById: actor.userId ?? undefined,
           tenantSlug: activeTenantSlug,
+          walkInBuyer: customerResolution.isWalkInCashGuest
+            ? {
+                name: displayBuyerName,
+                phone: displayBuyerPhone,
+                isWalkInCashGuest: true,
+              }
+            : null,
         });
         journalEntryId = invRes.journalEntry.id;
         finalRevenueCode = invRes.invoice.revenueAccountCode || finalRevenueCode;
@@ -351,8 +389,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           harvestName,
           saleBatchLabel: dailyBatchLabel,
           customerId: resolvedCustomer.id,
-          customerName: resolvedCustomer.name,
-          customerPhone: resolvedCustomer.phone,
+          customerName: displayBuyerName,
+          customerPhone: displayBuyerPhone,
           productGrade,
           bundlesCount,
           unitPrice,
@@ -419,6 +457,22 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         priceOverridesCount: overrideAudit.priceOverrides.length,
         creditOverrideLogged: overrideAudit.creditOverrideLogged,
         convertedFromDraftNumber: consumedDraft?.draftNumber ?? null,
+        isWalkInCashGuest: customerResolution.isWalkInCashGuest,
+        walkInBuyerName: displayBuyerName,
+        walkInBuyerPhone: displayBuyerPhone,
+        customerAccountCode: resolvedCustomer.accountCode,
+        promotedCustomer:
+          customerResolution.wasAutoPromotedOnCredit || customerResolution.reusedExistingByPhone
+            ? {
+                id: resolvedCustomer.id,
+                code: resolvedCustomer.code,
+                nameAr: resolvedCustomer.nameAr,
+                phone: resolvedCustomer.phone,
+                accountCode: resolvedCustomer.accountCode,
+                wasAutoPromotedOnCredit: customerResolution.wasAutoPromotedOnCredit,
+                reusedExistingByPhone: customerResolution.reusedExistingByPhone,
+              }
+            : null,
       };
     });
 
@@ -434,6 +488,11 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         priceOverridesCount: result.priceOverridesCount,
         creditOverrideLogged: result.creditOverrideLogged,
         convertedFromDraftNumber: result.convertedFromDraftNumber,
+        isWalkInCashGuest: result.isWalkInCashGuest,
+        walkInBuyerName: result.walkInBuyerName,
+        walkInBuyerPhone: result.walkInBuyerPhone,
+        customerAccountCode: result.customerAccountCode,
+        promotedCustomer: result.promotedCustomer,
         state,
       },
       { status: 201 }

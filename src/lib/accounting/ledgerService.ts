@@ -199,6 +199,12 @@ export interface PersistedSalesInvoiceLineUnit {
   factorToBase: number;
 }
 
+export interface PersistedSalesInvoiceWalkInBuyer {
+  name: string;
+  phone: string;
+  isWalkInCashGuest: boolean;
+}
+
 export function parsePersistedInvoiceLineUnits(
   allocationsJson: string | null | undefined
 ): PersistedSalesInvoiceLineUnit[] {
@@ -215,6 +221,34 @@ export function parsePersistedInvoiceLineUnits(
     // ignore malformed json
   }
   return [];
+}
+
+export function parsePersistedInvoiceWalkInBuyer(
+  allocationsJson: string | null | undefined
+): PersistedSalesInvoiceWalkInBuyer | null {
+  if (!allocationsJson) return null;
+  try {
+    const parsed = JSON.parse(allocationsJson) as {
+      __kind?: string;
+      walkInBuyer?: Partial<PersistedSalesInvoiceWalkInBuyer>;
+    };
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      parsed.__kind === "INVOICE_LINE_UNITS_V1" &&
+      parsed.walkInBuyer &&
+      typeof parsed.walkInBuyer === "object"
+    ) {
+      return {
+        name: String(parsed.walkInBuyer.name || "").trim(),
+        phone: String(parsed.walkInBuyer.phone || "").trim(),
+        isWalkInCashGuest: Boolean(parsed.walkInBuyer.isWalkInCashGuest),
+      };
+    }
+  } catch {
+    // ignore malformed json
+  }
+  return null;
 }
 
 export type DirectSalesFulfillmentMode = "DIRECT_COUNTER_DISPATCH" | "QUEUE_OUTBOUND_PICK";
@@ -251,6 +285,11 @@ export interface PostSalesInvoiceInput {
   createdById?: string;
   skipApprovalCheck?: boolean;
   tenantSlug?: string | null;
+  walkInBuyer?: {
+    name?: string | null;
+    phone?: string | null;
+    isWalkInCashGuest?: boolean;
+  } | null;
   tx?: Prisma.TransactionClient;
 }
 
@@ -947,10 +986,10 @@ export async function postJournalEntry(input: PostJournalEntryInput) {
         costCenterId: input.preserveExactLineCostCenters
           ? line.costCenterId ?? null
           : resolveLineCostCenter({
-              line: line.costCenterId,
-              entry: input.costCenterId,
-              accountDefault: account.defaultCostCenterId,
-            }),
+            line: line.costCenterId,
+            entry: input.costCenterId,
+            accountDefault: account.defaultCostCenterId,
+          }),
       });
     }
 
@@ -1706,8 +1745,8 @@ export async function postVendorBill(input: PostVendorBillInput) {
     if (!isCreditNote) {
       const ppvDiff =
         hasPostedGrnAccrual &&
-        debitAccount.code === grnClearingCode &&
-        remainingGrnAccrual > 0.005
+          debitAccount.code === grnClearingCode &&
+          remainingGrnAccrual > 0.005
           ? round4(dSub(netAmount, remainingGrnAccrual, 4))
           : 0;
       const shouldPostPpv =
@@ -2511,9 +2550,9 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
                   : undefined) ||
                 (codeUpper
                   ? itemLookup.conversions.find(
-                      (c) =>
-                        String(c.unitCode || c.unit?.code || "").toUpperCase() === codeUpper
-                    )
+                    (c) =>
+                      String(c.unitCode || c.unit?.code || "").toUpperCase() === codeUpper
+                  )
                   : undefined);
               if (matchedConv) {
                 resolvedUnitId = matchedConv.unitId;
@@ -2850,8 +2889,23 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
         allocationsJson:
           invoiceAllocList.length > 0
             ? JSON.stringify(invoiceAllocList)
-            : !isCreditNote && preparedLineUnits.length > 0
-              ? JSON.stringify({ __kind: "INVOICE_LINE_UNITS_V1", lineUnits: preparedLineUnits })
+            : !isCreditNote &&
+              (preparedLineUnits.length > 0 ||
+                Boolean(input.walkInBuyer?.name || input.walkInBuyer?.phone || input.walkInBuyer?.isWalkInCashGuest))
+              ? JSON.stringify({
+                __kind: "INVOICE_LINE_UNITS_V1",
+                lineUnits: preparedLineUnits,
+                ...(input.walkInBuyer &&
+                  (input.walkInBuyer.name || input.walkInBuyer.phone || input.walkInBuyer.isWalkInCashGuest)
+                  ? {
+                    walkInBuyer: {
+                      name: String(input.walkInBuyer.name || "").trim(),
+                      phone: String(input.walkInBuyer.phone || "").trim(),
+                      isWalkInCashGuest: Boolean(input.walkInBuyer.isWalkInCashGuest),
+                    },
+                  }
+                  : {}),
+              })
               : null,
         unappliedAmount: isCreditNote ? unappliedInvCredit : 0,
         sequenceNumber: input.sequenceNumber ?? null,

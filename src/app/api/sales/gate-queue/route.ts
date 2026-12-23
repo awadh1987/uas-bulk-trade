@@ -8,8 +8,9 @@ import {
   periodLockedError,
 } from "@/lib/apiHelpers";
 import { withIdempotency } from "@/lib/idempotencyGuard";
-import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
-import { canManageUsers } from "@/lib/permissions";
+import { getActiveTenantId, getActiveTenantSlug } from "@/lib/tenant/tenantContext";
+import { canApprovePortalClients, canManageUsers } from "@/lib/permissions";
+import { resolveTenantCloudUrl } from "@/lib/serverConnection";
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
 import {
   buildKioskScreenSummary,
@@ -36,6 +37,12 @@ import {
   rejectAfterSaleRequest,
 } from "@/lib/sales/afterSaleControlEngine";
 import { deleteDraftSalesInvoice } from "@/lib/sales/directSalesDraftEngine";
+import {
+  listKioskPortalAccountRequests,
+  promoteWalkInToPermanentCustomer,
+  provisionWalkInPortalAccountWithInvite,
+  reviewKioskPortalAccountRequest,
+} from "@/lib/sales/walkInCustomerPolicy";
 import type { DirectSalesFulfillmentMode } from "@/lib/accounting/ledgerService";
 
 export const dynamic = "force-dynamic";
@@ -65,10 +72,11 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const dateYmd = (sp.get("date") || "").trim() || null;
     const includeCompleted = sp.get("includeCompleted") === "true";
 
-    const [queue, kioskDevices, afterSaleSnapshot] = await Promise.all([
+    const [queue, kioskDevices, afterSaleSnapshot, portalAccountRequests] = await Promise.all([
       listWalkInGateTickets({ tenantSlug, dateYmd, includeCompleted }),
       listKioskDevices(tenantSlug),
       listAfterSaleControlData({ tenantSlug }),
+      listKioskPortalAccountRequests({ tenantSlug, includeResolved: includeCompleted }),
     ]);
 
     return NextResponse.json({
@@ -81,7 +89,12 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       afterSalePendingCount: afterSaleSnapshot.requests.filter(
         (r) => r.requestStatus === "PENDING_STAFF_APPROVAL"
       ).length,
+      portalAccountRequests,
+      portalAccountPendingCount: portalAccountRequests.filter(
+        (r) => r.requestStatus === "PENDING_STAFF_APPROVAL"
+      ).length,
       canManageDevices: canManageUsers(auth.actor.user || auth.actor.userRole),
+      canApprovePortalClients: canApprovePortalClients(auth.actor.user || auth.actor.userRole),
     });
   } catch (err) {
     console.error("GET /api/sales/gate-queue error:", err);
@@ -360,6 +373,55 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           actor,
         });
         return NextResponse.json({ success: true, ...res }, { status: 201 });
+      }
+
+      // --- Kiosk Portal Account Opt-In Review & Walk-In Customer Opt-In Promotion ---
+      if (action === "APPROVE_PORTAL_ACCOUNT_REQUEST" || action === "REJECT_PORTAL_ACCOUNT_REQUEST") {
+        if (!canApprovePortalClients(auth.actor.user || auth.actor.userRole)) {
+          return forbiddenError("⛔ ليس لديك صلاحية مراجعة أو تفعيل طلبات بوابة العملاء");
+        }
+        const requestId = String(body.requestId || "").trim();
+        if (!requestId) return jsonError("معرف طلب حساب البوابة مطلوب.", 400);
+        const portalUrl = `${resolveTenantCloudUrl(tenantSlug)}/portal`;
+        const reviewed = await reviewKioskPortalAccountRequest({
+          tenantSlug,
+          tenantId: getActiveTenantId(),
+          requestId,
+          decision: action === "APPROVE_PORTAL_ACCOUNT_REQUEST" ? "APPROVE" : "REJECT",
+          reason: body.reason ? String(body.reason) : null,
+          portalUrl,
+          actor,
+        });
+        return NextResponse.json({ success: true, ...reviewed });
+      }
+
+      if (action === "PROMOTE_WALKIN_CUSTOMER") {
+        const promoted = await promoteWalkInToPermanentCustomer({
+          tenantSlug,
+          name: String(body.customerName || body.name || "").trim(),
+          phone: String(body.customerPhone || body.phone || "").trim(),
+          sourceTicketId: body.ticketId ? String(body.ticketId).trim() : null,
+          actor,
+        });
+        return NextResponse.json({ success: true, ...promoted }, { status: promoted.alreadyExisted ? 200 : 201 });
+      }
+
+      if (action === "PROVISION_WALKIN_PORTAL_ACCOUNT") {
+        if (!canApprovePortalClients(auth.actor.user || auth.actor.userRole)) {
+          return forbiddenError("⛔ ليس لديك صلاحية تفعيل حسابات بوابة العملاء");
+        }
+        const portalUrl = `${resolveTenantCloudUrl(tenantSlug)}/portal`;
+        const provisioned = await provisionWalkInPortalAccountWithInvite({
+          tenantSlug,
+          tenantId: getActiveTenantId(),
+          customerId: body.customerId ? String(body.customerId).trim() : null,
+          name: String(body.customerName || body.name || "").trim(),
+          phone: String(body.customerPhone || body.phone || "").trim(),
+          email: body.email ? String(body.email).trim() : undefined,
+          portalUrl,
+          actor,
+        });
+        return NextResponse.json({ success: true, ...provisioned }, { status: 201 });
       }
 
       // --- Chained Visit Session Batch / Merged Draft Handoff ---

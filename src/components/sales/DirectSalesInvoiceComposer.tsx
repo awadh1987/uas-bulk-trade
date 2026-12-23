@@ -9,6 +9,7 @@ import {
   Bookmark,
   CheckCircle2,
   Clock,
+  Copy,
   CreditCard,
   FileText,
   FolderOpen,
@@ -16,6 +17,7 @@ import {
   Link2,
   LockOpen,
   Package,
+  Phone,
   Plus,
   Printer,
   Receipt,
@@ -24,8 +26,10 @@ import {
   Search,
   Send,
   ShoppingBag,
+  Sparkles,
   Trash2,
   Truck,
+  UserCheck,
   UserPlus,
   Wallet,
   Warehouse as WarehouseIcon,
@@ -165,11 +169,37 @@ export function DirectSalesInvoiceComposer({
   const [drawerStats, setDrawerStats] = useState<CounterDrawerSessionStats>(() => ({
     invoicesCount: 0,
     cashCollected: 0,
+    walkInCashCollected: 0,
+    permanentCustomerCashCollected: 0,
     creditIssued: 0,
     changeGiven: 0,
     currency: "YER",
     startedAt: new Date().toISOString(),
   }));
+
+  // Quiet phone-normalized lookup for walk-in deduplication + Opt-in Promotion / Portal Invite state
+  const [phoneMatchSuggestions, setPhoneMatchSuggestions] = useState<
+    Array<{
+      id: string;
+      code: string;
+      nameAr: string;
+      phone: string;
+      creditLimit: number;
+      totalReceivable: number;
+      accountCode: string | null;
+      portalAccount: { id: string; status: string; email: string; phone: string } | null;
+    }>
+  >([]);
+  const phoneLookupAbortRef = useRef<AbortController | null>(null);
+  const [promotingCustomer, setPromotingCustomer] = useState(false);
+  const [provisioningPortal, setProvisioningPortal] = useState(false);
+  const [portalInviteResult, setPortalInviteResult] = useState<{
+    customerName: string;
+    accountCode: string | null;
+    activationToken: string;
+    activationUrl: string;
+    activationExpiresAt: string;
+  } | null>(null);
 
   const canOverrideCredit =
     currentUser?.role === "SUPER_ADMIN" || currentUser?.role === "CHIEF_ACCOUNTANT";
@@ -414,7 +444,16 @@ export function DirectSalesInvoiceComposer({
               label: draft.ticketLabel || draft.invoiceNumber,
               serverDraftId: draft.id,
               draftNumber: draft.invoiceNumber,
-              selectedCustomerId: draft.customerWasAutoPlaceholder ? "" : draft.customerId,
+              buyerMode:
+                draft.buyerMode === "PERMANENT" || (!draft.customerWasAutoPlaceholder && draft.buyerMode !== "WALKIN_CASH")
+                  ? "PERMANENT"
+                  : "WALKIN_CASH",
+              walkInBuyerName: draft.walkInBuyerName || (draft.customerWasAutoPlaceholder ? draft.customerName : ""),
+              walkInBuyerPhone: draft.walkInBuyerPhone || (draft.customerWasAutoPlaceholder ? draft.customerPhone : ""),
+              selectedCustomerId:
+                draft.customerWasAutoPlaceholder || draft.buyerMode === "WALKIN_CASH"
+                  ? ""
+                  : draft.customerId,
               customerSearch: "",
               warehouseId: draft.warehouseId || warehouses[0]?.id || "",
               fulfillmentMode: draft.fulfillmentMode || "DIRECT_COUNTER_DISPATCH",
@@ -498,10 +537,11 @@ export function DirectSalesInvoiceComposer({
     return () => document.removeEventListener("mousedown", handleOutside);
   }, []);
 
-  // Full-Catalog Debounced Type-Ahead Fetch (triggers even on 1 character!)
+  // Full-Catalog Appear-On-Typing Debounced Fetch (hidden/empty until >= 1 character; zero 90/1,000/2,500 preload cap)
   useEffect(() => {
     const q = itemSearch.trim();
-    if (!q && !typeaheadOpen) {
+    if (!q) {
+      typeaheadAbortRef.current?.abort();
       return;
     }
     const timer = window.setTimeout(() => {
@@ -514,7 +554,7 @@ export function DirectSalesInvoiceComposer({
         mode: "typeahead",
         sectorType: "COMMERCIAL",
         q,
-        limit: "35",
+        limit: "40",
       });
       if (activeTicket?.warehouseId) {
         params.set("warehouseId", activeTicket.warehouseId);
@@ -553,11 +593,68 @@ export function DirectSalesInvoiceComposer({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [itemSearch, typeaheadOpen, activeTicket?.warehouseId]);
+  }, [itemSearch, activeTicket?.warehouseId]);
+
+  // Quiet phone-normalized lookup in WALKIN_CASH mode to suggest existing permanent Customer (COA 112190xxx)
+  useEffect(() => {
+    if (activeTicket.buyerMode !== "WALKIN_CASH") {
+      phoneLookupAbortRef.current?.abort();
+      return;
+    }
+    const rawPhone = (activeTicket.walkInBuyerPhone || "").trim();
+    const digits = rawPhone.replace(/\D/g, "");
+    if (digits.length < 7) {
+      phoneLookupAbortRef.current?.abort();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      phoneLookupAbortRef.current?.abort();
+      const controller = new AbortController();
+      phoneLookupAbortRef.current = controller;
+      fetch(`/api/sales/customers?phoneLookup=${encodeURIComponent(rawPhone)}`, {
+        cache: "no-store",
+        signal: controller.signal,
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then(
+          (
+            d: {
+              matches?: Array<{
+                id: string;
+                code: string;
+                nameAr: string;
+                phone: string;
+                creditLimit: number;
+                totalReceivable: number;
+                accountCode: string | null;
+                portalAccount: { id: string; status: string; email: string; phone: string } | null;
+              }>;
+            } | null
+          ) => {
+            if (!d || controller.signal.aborted) return;
+            setPhoneMatchSuggestions(Array.isArray(d.matches) ? d.matches : []);
+          }
+        )
+        .catch(() => null);
+    }, 240);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [activeTicket.buyerMode, activeTicket.walkInBuyerPhone]);
+
+  const visiblePhoneMatches = useMemo(() => {
+    if (activeTicket.buyerMode !== "WALKIN_CASH") return [];
+    const digits = (activeTicket.walkInBuyerPhone || "").replace(/\D/g, "");
+    if (digits.length < 7) return [];
+    return phoneMatchSuggestions;
+  }, [activeTicket.buyerMode, activeTicket.walkInBuyerPhone, phoneMatchSuggestions]);
 
   const filteredCustomers = useMemo(() => {
     const q = (activeTicket.customerSearch || "").trim().toLowerCase();
-    const activeOnly = customers.filter((c) => c.id);
+    const activeOnly = customers.filter(
+      (c) => c.id && !c.isWalkInCashGuest && c.code !== "WALKIN-CASH-GUEST"
+    );
     if (!q) return activeOnly.slice(0, 40);
     return activeOnly
       .filter(
@@ -571,8 +668,11 @@ export function DirectSalesInvoiceComposer({
   }, [customers, activeTicket.customerSearch]);
 
   const selectedCustomer = useMemo(
-    () => customers.find((c) => c.id === activeTicket.selectedCustomerId) || null,
-    [customers, activeTicket.selectedCustomerId]
+    () =>
+      activeTicket.buyerMode === "PERMANENT"
+        ? customers.find((c) => c.id === activeTicket.selectedCustomerId) || null
+        : null,
+    [customers, activeTicket.selectedCustomerId, activeTicket.buyerMode]
   );
 
   // Add item from full-catalog type-ahead (optionally picking a specific multi-unit tier)
@@ -701,13 +801,20 @@ export function DirectSalesInvoiceComposer({
     [patchActiveTicket, onToast]
   );
 
-  // Keyboard navigation for bounded type-ahead dropdown
+  // Keyboard navigation for bounded appear-on-typing type-ahead dropdown
   function handleTypeaheadKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (!typeaheadOpen && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-      setTypeaheadOpen(true);
+      if (itemSearch.trim().length >= 1) {
+        setTypeaheadOpen(true);
+      }
       return;
     }
-    if (!typeaheadOpen) return;
+    if (!typeaheadOpen) {
+      if (e.key === "Escape") {
+        setItemSearch("");
+      }
+      return;
+    }
 
     if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -838,6 +945,143 @@ export function DirectSalesInvoiceComposer({
     [activeTicket.lines]
   );
 
+  const handlePromoteWalkInToPermanent = useCallback(
+    async (opts?: { name?: string; phone?: string; sourceInvoiceId?: string | null; linkToTicket?: boolean }) => {
+      const targetName = (opts?.name ?? activeTicket.walkInBuyerName ?? "").trim();
+      const targetPhone = (opts?.phone ?? activeTicket.walkInBuyerPhone ?? "").trim();
+      if (!targetName && !targetPhone) {
+        onToast("يرجى إدخال اسم المشتري أو رقم الجوال أولاً لإضافته كعميل دائم");
+        return null;
+      }
+      setPromotingCustomer(true);
+      try {
+        const res = await fetch("/api/sales/customers", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Idempotency-Key": `promote-walkin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          },
+          body: JSON.stringify({
+            action: "PROMOTE_WALKIN_CUSTOMER",
+            nameAr: targetName,
+            phone: targetPhone,
+            sourceInvoiceId: opts?.sourceInvoiceId ?? null,
+          }),
+        });
+        const data = (await res.json()) as {
+          error?: string;
+          message?: string;
+          alreadyExisted?: boolean;
+          customer?: {
+            id: string;
+            code: string;
+            nameAr: string;
+            phone: string;
+            accountCode: string | null;
+          };
+        };
+        if (!res.ok || !data.customer) {
+          onToast(data.error || "تعذر ترقية العميل السريع إلى عميل دائم");
+          return null;
+        }
+        await loadMasters();
+        if (opts?.linkToTicket !== false) {
+          patchActiveTicket((prev) => ({
+            ...prev,
+            buyerMode: "PERMANENT",
+            selectedCustomerId: data.customer!.id,
+            walkInBuyerName: data.customer!.nameAr,
+            walkInBuyerPhone: data.customer!.phone,
+          }));
+        }
+        setPhoneMatchSuggestions([]);
+        onToast(
+          data.message ||
+            `✅ تمت إضافة العميل الدائم ${data.customer.nameAr} (COA ${data.customer.accountCode || "112190xxx"})`
+        );
+        return data.customer;
+      } finally {
+        setPromotingCustomer(false);
+      }
+    },
+    [activeTicket.walkInBuyerName, activeTicket.walkInBuyerPhone, loadMasters, onToast, patchActiveTicket]
+  );
+
+  const handleProvisionPortalInvite = useCallback(
+    async (opts?: { customerId?: string | null; name?: string; phone?: string }) => {
+      const targetCustomerId = opts?.customerId ?? (activeTicket.buyerMode === "PERMANENT" ? activeTicket.selectedCustomerId : null);
+      const targetName = (opts?.name ?? selectedCustomer?.nameAr ?? activeTicket.walkInBuyerName ?? "").trim();
+      const targetPhone = (opts?.phone ?? selectedCustomer?.phone ?? activeTicket.walkInBuyerPhone ?? "").trim();
+      if (!targetCustomerId && (!targetName || !targetPhone)) {
+        onToast("يرجى إدخال اسم المشتري ورقم الجوال الصحيح لإنشاء حساب بوابة العملاء");
+        return;
+      }
+      setProvisioningPortal(true);
+      try {
+        const res = await fetch("/api/sales/customers", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Idempotency-Key": `portal-invite-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          },
+          body: JSON.stringify({
+            action: "PROVISION_WALKIN_PORTAL_ACCOUNT",
+            customerId: targetCustomerId || null,
+            nameAr: targetName,
+            phone: targetPhone,
+          }),
+        });
+        const data = (await res.json()) as {
+          error?: string;
+          message?: string;
+          activationToken?: string;
+          activationUrl?: string;
+          activationExpiresAt?: string;
+          customer?: {
+            id: string;
+            nameAr: string;
+            phone: string;
+            accountCode: string | null;
+          };
+        };
+        if (!res.ok || !data.activationToken || !data.activationUrl) {
+          onToast(data.error || "تعذر إنشاء حساب بوابة العملاء");
+          return;
+        }
+        await loadMasters();
+        if (data.customer?.id && activeTicket.buyerMode === "WALKIN_CASH") {
+          patchActiveTicket((prev) => ({
+            ...prev,
+            buyerMode: "PERMANENT",
+            selectedCustomerId: data.customer!.id,
+            walkInBuyerName: data.customer!.nameAr,
+            walkInBuyerPhone: data.customer!.phone,
+          }));
+        }
+        setPortalInviteResult({
+          customerName: data.customer?.nameAr || targetName,
+          accountCode: data.customer?.accountCode || null,
+          activationToken: data.activationToken,
+          activationUrl: data.activationUrl,
+          activationExpiresAt: data.activationExpiresAt || "",
+        });
+        onToast(data.message || "✅ تم إنشاء حساب بوابة العملاء وإصدار رمز الدعوة لمرة واحدة");
+      } finally {
+        setProvisioningPortal(false);
+      }
+    },
+    [
+      activeTicket.buyerMode,
+      activeTicket.selectedCustomerId,
+      activeTicket.walkInBuyerName,
+      activeTicket.walkInBuyerPhone,
+      selectedCustomer,
+      loadMasters,
+      onToast,
+      patchActiveTicket,
+    ]
+  );
+
   // Save / Park Current Ticket as Tenant-Scoped DRAFT Invoice (+ optional TTL Soft Hold)
   async function handleSaveDraftTicket() {
     if (readOnly || savingDraft || !activeTicket) return;
@@ -858,7 +1102,13 @@ export function DirectSalesInvoiceComposer({
           draftId: activeTicket.serverDraftId,
           ticketId: activeTicket.id,
           ticketLabel: activeTicket.label,
-          customerId: activeTicket.selectedCustomerId || null,
+          buyerMode: activeTicket.buyerMode,
+          walkInBuyerName: activeTicket.walkInBuyerName.trim() || null,
+          walkInBuyerPhone: activeTicket.walkInBuyerPhone.trim() || null,
+          customerId:
+            activeTicket.buyerMode === "PERMANENT"
+              ? activeTicket.selectedCustomerId || null
+              : null,
           warehouseId: activeTicket.warehouseId || null,
           fulfillmentMode: activeTicket.fulfillmentMode,
           settlementMode: activeTicket.settlementMode,
@@ -934,7 +1184,16 @@ export function DirectSalesInvoiceComposer({
       label: draft.ticketLabel || draft.invoiceNumber,
       serverDraftId: draft.id,
       draftNumber: draft.invoiceNumber,
-      selectedCustomerId: draft.customerWasAutoPlaceholder ? "" : draft.customerId,
+      buyerMode:
+        draft.buyerMode === "PERMANENT" || (!draft.customerWasAutoPlaceholder && draft.buyerMode !== "WALKIN_CASH")
+          ? "PERMANENT"
+          : "WALKIN_CASH",
+      walkInBuyerName: draft.walkInBuyerName || (draft.customerWasAutoPlaceholder ? draft.customerName : ""),
+      walkInBuyerPhone: draft.walkInBuyerPhone || (draft.customerWasAutoPlaceholder ? draft.customerPhone : ""),
+      selectedCustomerId:
+        draft.customerWasAutoPlaceholder || draft.buyerMode === "WALKIN_CASH"
+          ? ""
+          : draft.customerId,
       customerSearch: "",
       warehouseId: draft.warehouseId || warehouses[0]?.id || "",
       fulfillmentMode: draft.fulfillmentMode || "DIRECT_COUNTER_DISPATCH",
@@ -1155,9 +1414,16 @@ export function DirectSalesInvoiceComposer({
       {
         saleId: activeTicket.serverDraftId || activeTicket.id,
         invoiceNumber: activeTicket.draftNumber || activeTicket.label,
-        customerName: selectedCustomer?.nameAr || "عميل نقدي مباشر",
-        customerPhone: selectedCustomer?.phone || "",
-        customerAccountCode: selectedCustomer?.account?.code || null,
+        customerName:
+          activeTicket.buyerMode === "PERMANENT"
+            ? selectedCustomer?.nameAr || "عميل نقدي سريع"
+            : activeTicket.walkInBuyerName.trim() || "عميل نقدي سريع",
+        customerPhone:
+          activeTicket.buyerMode === "PERMANENT"
+            ? selectedCustomer?.phone || ""
+            : activeTicket.walkInBuyerPhone.trim(),
+        customerAccountCode:
+          activeTicket.buyerMode === "PERMANENT" ? selectedCustomer?.account?.code || null : null,
         date: activeTicket.saleDate,
         currency: activeTicket.currency,
         totalAmount: invoiceTotal,
@@ -1265,12 +1531,31 @@ export function DirectSalesInvoiceComposer({
     openExternalOrWhatsApp(url);
   }
 
-  // Submit / Post Active Ticket with X-Idempotency-Key + Audit Overrides + Tendered Cash
+  const requiresCreditPromotion = effectiveBalanceDue > 0.005;
+  const canSubmitBuyer =
+    activeTicket.buyerMode === "PERMANENT"
+      ? Boolean(selectedCustomer)
+      : !requiresCreditPromotion ||
+        Boolean(activeTicket.walkInBuyerName.trim()) ||
+        visiblePhoneMatches.length > 0;
+
+  // Submit / Post Active Ticket with X-Idempotency-Key + Audit Overrides + Tendered Cash + Walk-In / Credit Auto-Promote Policy
   async function handleSubmitDirectInvoice(e: React.FormEvent) {
     e.preventDefault();
     if (readOnly || submitting || !activeTicket) return;
-    if (!selectedCustomer) {
-      onToast("يرجى اختيار العميل أو إنشاء عميل جديد أولاً");
+    if (activeTicket.buyerMode === "PERMANENT" && !selectedCustomer) {
+      onToast("يرجى اختيار العميل الدائم أو التبديل إلى نمط العميل النقدي السريع");
+      return;
+    }
+    if (
+      activeTicket.buyerMode === "WALKIN_CASH" &&
+      requiresCreditPromotion &&
+      !activeTicket.walkInBuyerName.trim() &&
+      visiblePhoneMatches.length === 0
+    ) {
+      onToast(
+        "البيع الآجل أو المقسم يتطلب إدخال اسم ورقم جوال العميل (أو اختيار عميل دائم) للترقية التلقائية إلى حساب ذمم 112190xxx"
+      );
       return;
     }
     const validLines = activeTicket.lines.filter(
@@ -1282,7 +1567,7 @@ export function DirectSalesInvoiceComposer({
     }
     if (creditLimitExceeded && !activeTicket.overrideCreditLimit) {
       onToast(
-        `⛔ تجاوز حد الائتمان المسموح للعميل (${formatMoney(selectedCustomer.creditLimit, activeTicket.currency)})`
+        `⛔ تجاوز حد الائتمان المسموح للعميل (${formatMoney(selectedCustomer?.creditLimit || 0, activeTicket.currency)})`
       );
       return;
     }
@@ -1318,9 +1603,13 @@ export function DirectSalesInvoiceComposer({
       resolvedLinesForSubmit.push(line);
     }
 
+    const buyerKey =
+      activeTicket.buyerMode === "PERMANENT"
+        ? selectedCustomer?.id || ""
+        : `walkin:${activeTicket.walkInBuyerName.trim()}:${activeTicket.walkInBuyerPhone.trim()}`;
     const payloadFingerprint = JSON.stringify({
       t: activeTicket.id,
-      c: selectedCustomer.id,
+      c: buyerKey,
       total: invoiceTotal,
       paid: effectivePaidNow,
       lines: resolvedLinesForSubmit.map((l) => [
@@ -1354,9 +1643,19 @@ export function DirectSalesInvoiceComposer({
         },
         body: JSON.stringify({
           draftId: activeTicket.serverDraftId,
-          customerId: selectedCustomer.id,
-          customer: selectedCustomer.nameAr,
-          phone: selectedCustomer.phone,
+          buyerMode: activeTicket.buyerMode,
+          customerId:
+            activeTicket.buyerMode === "PERMANENT" ? selectedCustomer?.id || null : null,
+          customer:
+            activeTicket.buyerMode === "PERMANENT"
+              ? selectedCustomer?.nameAr || ""
+              : activeTicket.walkInBuyerName.trim(),
+          phone:
+            activeTicket.buyerMode === "PERMANENT"
+              ? selectedCustomer?.phone || ""
+              : activeTicket.walkInBuyerPhone.trim(),
+          walkInBuyerName: activeTicket.walkInBuyerName.trim() || null,
+          walkInBuyerPhone: activeTicket.walkInBuyerPhone.trim() || null,
           warehouseId: activeTicket.warehouseId || null,
           fulfillmentMode: activeTicket.fulfillmentMode,
           currency: activeTicket.currency,
@@ -1407,6 +1706,11 @@ export function DirectSalesInvoiceComposer({
         changeDue?: number;
         priceOverridesCount?: number;
         convertedFromDraftNumber?: string | null;
+        isWalkInCashGuest?: boolean;
+        walkInBuyerName?: string;
+        walkInBuyerPhone?: string;
+        customerAccountCode?: string | null;
+        promotedCustomer?: PostedDirectInvoiceSummary["promotedCustomer"];
         invoice?: {
           id: string;
           invoiceNumber: string;
@@ -1431,12 +1735,32 @@ export function DirectSalesInvoiceComposer({
 
       pendingIdempotencyRef.current = null;
 
+      const resolvedDisplayName =
+        data.walkInBuyerName ||
+        data.promotedCustomer?.nameAr ||
+        selectedCustomer?.nameAr ||
+        activeTicket.walkInBuyerName.trim() ||
+        "عميل نقدي سريع";
+      const resolvedDisplayPhone =
+        data.walkInBuyerPhone ||
+        data.promotedCustomer?.phone ||
+        selectedCustomer?.phone ||
+        activeTicket.walkInBuyerPhone.trim() ||
+        "";
+      const isWalkInCashGuest = Boolean(data.isWalkInCashGuest);
+
       const summary: PostedDirectInvoiceSummary = {
         saleId: data.createdId || "",
         invoiceNumber: data.invoice?.invoiceNumber || "INV-DIRECT",
-        customerName: selectedCustomer.nameAr,
-        customerPhone: selectedCustomer.phone,
-        customerAccountCode: selectedCustomer.account?.code || null,
+        customerName: resolvedDisplayName,
+        customerPhone: resolvedDisplayPhone,
+        customerAccountCode:
+          data.customerAccountCode ??
+          data.promotedCustomer?.accountCode ??
+          selectedCustomer?.account?.code ??
+          null,
+        isWalkInCashGuest,
+        promotedCustomer: data.promotedCustomer ?? null,
         date: activeTicket.saleDate,
         currency: data.invoice?.currency || activeTicket.currency,
         totalAmount: data.invoice?.totalAmount ?? invoiceTotal,
@@ -1465,17 +1789,28 @@ export function DirectSalesInvoiceComposer({
         ...prev,
         invoicesCount: prev.invoicesCount + 1,
         cashCollected: Math.round((prev.cashCollected + summary.paidAmount) * 100) / 100,
+        walkInCashCollected: isWalkInCashGuest
+          ? Math.round((prev.walkInCashCollected + summary.paidAmount) * 100) / 100
+          : prev.walkInCashCollected,
+        permanentCustomerCashCollected: !isWalkInCashGuest
+          ? Math.round((prev.permanentCustomerCashCollected + summary.paidAmount) * 100) / 100
+          : prev.permanentCustomerCashCollected,
         creditIssued: Math.round((prev.creditIssued + summary.balanceDue) * 100) / 100,
         changeGiven: Math.round((prev.changeGiven + summary.changeDue) * 100) / 100,
         currency: summary.currency,
       }));
 
-      // Reset current ticket cleanly (leaving sibling multi-tickets untouched!)
+      // Reset current ticket cleanly to default WALKIN_CASH mode (leaving sibling multi-tickets untouched!)
       patchActiveTicket((prev) => ({
         ...prev,
         serverDraftId: null,
         draftNumber: null,
+        buyerMode: "WALKIN_CASH",
+        walkInBuyerName: "",
+        walkInBuyerPhone: "",
+        selectedCustomerId: "",
         lines: [],
+        settlementMode: "CASH",
         splitPaidInput: "",
         tenderedCashInput: "",
         notes: "",
@@ -1484,8 +1819,13 @@ export function DirectSalesInvoiceComposer({
         softHoldEnabled: false,
         softHoldExpiresAt: null,
       }));
+      setPhoneMatchSuggestions([]);
 
-      onToast(`✅ تم ترحيل الفاتورة ${summary.invoiceNumber} والقيد المحاسبي بنجاح`);
+      onToast(
+        data.promotedCustomer?.wasAutoPromotedOnCredit
+          ? `✅ تم ترحيل الفاتورة ${summary.invoiceNumber} والترقية التلقائية للعميل إلى COA ${data.promotedCustomer.accountCode || "112190xxx"}`
+          : `✅ تم ترحيل الفاتورة ${summary.invoiceNumber} والقيد المحاسبي بنجاح`
+      );
       await Promise.all([loadMasters(), loadParkedDrafts(), loadPosShiftSummary(), onRefreshState?.()]);
     } finally {
       setSubmitting(false);
@@ -1643,6 +1983,18 @@ export function DirectSalesInvoiceComposer({
                   {formatMoney(drawerStats.cashCollected, drawerStats.currency)}
                 </strong>
               </span>
+              <span className="text-slate-600 dark:text-slate-300">
+                نقد سريع (WALKIN-CASH-GUEST):{" "}
+                <strong className="font-mono">
+                  {formatMoney(drawerStats.walkInCashCollected, drawerStats.currency)}
+                </strong>
+              </span>
+              <span className="text-sky-700 dark:text-sky-300">
+                عملاء دائمون (112190xxx):{" "}
+                <strong className="font-mono">
+                  {formatMoney(drawerStats.permanentCustomerCashCollected, drawerStats.currency)}
+                </strong>
+              </span>
               <span className="text-rose-700 dark:text-rose-300">
                 آجل:{" "}
                 <strong className="font-mono">
@@ -1781,9 +2133,28 @@ export function DirectSalesInvoiceComposer({
           </div>
           <div className="flex flex-wrap gap-3 text-[11px] font-bold text-slate-700 dark:text-slate-200">
             <span>العميل: {postedSummary.customerName}</span>
-            {postedSummary.customerAccountCode && (
-              <span className="font-mono px-2 py-0.5 rounded bg-white dark:bg-slate-900">
-                COA {postedSummary.customerAccountCode}
+            {postedSummary.customerPhone && (
+              <span className="font-mono">{postedSummary.customerPhone}</span>
+            )}
+            {postedSummary.isWalkInCashGuest ? (
+              <span className="font-mono px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200">
+                عميل نقدي سريع (WALKIN-CASH-GUEST)
+              </span>
+            ) : (
+              postedSummary.customerAccountCode && (
+                <span className="font-mono px-2 py-0.5 rounded bg-white dark:bg-slate-900">
+                  COA {postedSummary.customerAccountCode}
+                </span>
+              )
+            )}
+            {postedSummary.promotedCustomer?.wasAutoPromotedOnCredit && (
+              <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                ✓ ترقية تلقائية للآجل (COA {postedSummary.promotedCustomer.accountCode || "112190xxx"})
+              </span>
+            )}
+            {postedSummary.promotedCustomer?.reusedExistingByPhone && (
+              <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-900 dark:bg-sky-950 dark:text-sky-200">
+                ✓ ربط تلقائي بحساب قائم عبر الجوال (بدون تكرار)
               </span>
             )}
             <span>
@@ -1842,6 +2213,82 @@ export function DirectSalesInvoiceComposer({
               <Send className="w-3.5 h-3.5" />
               <span>مشاركة عبر واتساب</span>
             </button>
+            {!readOnly && postedSummary.isWalkInCashGuest && (
+              <>
+                <button
+                  type="button"
+                  disabled={promotingCustomer}
+                  onClick={() =>
+                    void handlePromoteWalkInToPermanent({
+                      name: postedSummary.customerName,
+                      phone: postedSummary.customerPhone,
+                      sourceInvoiceId: postedSummary.saleId,
+                      linkToTicket: false,
+                    })
+                  }
+                  className="px-3 py-1.5 rounded-xl border border-emerald-500 bg-white dark:bg-slate-900 text-emerald-800 dark:text-emerald-200 font-extrabold inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>إضافة كعميل دائم (COA 112190xxx)</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={provisioningPortal}
+                  onClick={() =>
+                    void handleProvisionPortalInvite({
+                      name: postedSummary.customerName,
+                      phone: postedSummary.customerPhone,
+                    })
+                  }
+                  className="px-3 py-1.5 rounded-xl border border-indigo-400 bg-white dark:bg-slate-900 text-indigo-800 dark:text-indigo-200 font-extrabold inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>إنشاء حساب بوابة العملاء</span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* One-Time Portal Activation Invite Card (never logs raw passwords) */}
+      {portalInviteResult && (
+        <div
+          data-testid="direct-portal-invite-banner"
+          className="p-3.5 rounded-2xl border-2 border-indigo-400 bg-indigo-50/80 dark:bg-indigo-950/35 space-y-2 text-xs"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="font-black text-indigo-950 dark:text-indigo-100 flex items-center gap-1.5">
+              <Sparkles className="w-4 h-4 text-indigo-600" />
+              <span>
+                تم إصدار دعوة تفعيل بوابة العملاء لمرة واحدة — {portalInviteResult.customerName}
+                {portalInviteResult.accountCode ? ` (COA ${portalInviteResult.accountCode})` : ""}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPortalInviteResult(null)}
+              className="p-1 rounded-lg hover:bg-black/10"
+              aria-label="إغلاق بطاقة الدعوة"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+            <span className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 font-bold">
+              رمز التفعيل: {portalInviteResult.activationToken}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(portalInviteResult.activationUrl);
+                onToast("✅ تم نسخ رابط التفعيل لمرة واحدة");
+              }}
+              className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-sans font-extrabold inline-flex items-center gap-1"
+            >
+              <Copy className="w-3 h-3" />
+              <span>نسخ رابط التفعيل</span>
+            </button>
           </div>
         </div>
       )}
@@ -1849,12 +2296,12 @@ export function DirectSalesInvoiceComposer({
       <form onSubmit={handleSubmitDirectInvoice} className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Left/Main 2 Columns: Customer + Full-Catalog Type-Ahead & Barcode Lines */}
         <div className="lg:col-span-2 space-y-4">
-          {/* 1) Customer Selector & Create */}
+          {/* 1) Walk-In Default / Permanent Customer Selector & Opt-In Controls */}
           <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="font-black text-sm flex items-center gap-1.5">
                 <ShoppingBag className="w-4 h-4 text-emerald-600" />
-                <span>العميل وحساب الأستاذ العام (112190xxx) — {activeTicket.label}</span>
+                <span>بيانات المشتري وحساب الذمم — {activeTicket.label}</span>
                 {activeTicket.draftNumber && (
                   <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200">
                     مسودة: {activeTicket.draftNumber}
@@ -1878,77 +2325,289 @@ export function DirectSalesInvoiceComposer({
                     className="px-2.5 py-1 rounded-lg accent-bg font-extrabold inline-flex items-center gap-1"
                   >
                     <UserPlus className="w-3.5 h-3.5" />
-                    <span>+ عميل جديد</span>
+                    <span>+ عميل دائم</span>
                   </button>
                 )}
               </div>
             </div>
 
+            {/* Buyer Mode Switcher: Default Walk-In Cash vs Permanent Customer */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
-                <input
-                  id={`${formUid}-cust-search`}
-                  type="text"
-                  value={activeTicket.customerSearch}
-                  onChange={(e) =>
-                    patchActiveTicket((prev) => ({ ...prev, customerSearch: e.target.value }))
-                  }
-                  placeholder="بحث باسم العميل أو الجوال أو COA..."
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent pr-8 pl-3 py-2"
-                />
-              </div>
-              <select
-                id={`${formUid}-cust-select`}
-                aria-label="اختيار العميل"
-                data-testid="direct-composer-customer-select"
-                value={activeTicket.selectedCustomerId}
-                onChange={(e) =>
-                  patchActiveTicket((prev) => ({ ...prev, selectedCustomerId: e.target.value }))
+              <button
+                type="button"
+                data-testid="direct-buyer-mode-walkin"
+                onClick={() =>
+                  patchActiveTicket((prev) => ({
+                    ...prev,
+                    buyerMode: "WALKIN_CASH",
+                    selectedCustomerId: "",
+                  }))
                 }
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
+                className={`p-2.5 rounded-xl border text-right transition ${
+                  activeTicket.buyerMode === "WALKIN_CASH"
+                    ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 font-black"
+                    : "border-slate-200 dark:border-slate-700 font-bold"
+                }`}
               >
-                <option value="">-- اختر العميل ({filteredCustomers.length}) --</option>
-                {filteredCustomers.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.nameAr} {c.account?.code ? `· COA ${c.account.code}` : ""} ({c.phone || c.code})
-                  </option>
-                ))}
-              </select>
+                <div className="flex items-center gap-1.5 text-xs">
+                  <Banknote className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>عميل نقدي سريع (الاسم والجوال فقط — بدون حساب دائم)</span>
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">
+                  افتراضي للبيع النقدي عبر الحساب الموحّد WALKIN-CASH-GUEST
+                </div>
+              </button>
+              <button
+                type="button"
+                data-testid="direct-buyer-mode-permanent"
+                onClick={() =>
+                  patchActiveTicket((prev) => ({
+                    ...prev,
+                    buyerMode: "PERMANENT",
+                  }))
+                }
+                className={`p-2.5 rounded-xl border text-right transition ${
+                  activeTicket.buyerMode === "PERMANENT"
+                    ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40 font-black"
+                    : "border-slate-200 dark:border-slate-700 font-bold"
+                }`}
+              >
+                <div className="flex items-center gap-1.5 text-xs">
+                  <UserCheck className="w-4 h-4 text-indigo-600 shrink-0" />
+                  <span>عميل دائم من الدليل (COA 112190xxx)</span>
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">
+                  لحسابات الآجل والعملاء الدائمين وعملاء البوابة ({filteredCustomers.length})
+                </div>
+              </button>
             </div>
 
-            {selectedCustomer && (
-              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-black text-slate-900 dark:text-slate-100">
-                    {selectedCustomer.nameAr}
-                  </span>
-                  <span className="font-mono px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 font-bold">
-                    COA {selectedCustomer.account?.code || "112190xxx"}
-                  </span>
-                  {selectedCustomer.portalAccount?.status === "ACTIVE" ? (
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200 font-bold inline-flex items-center gap-1">
-                      <Globe className="w-3 h-3" />
-                      <span>مفعل في البوابة</span>
-                    </span>
-                  ) : (
-                    <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200 font-bold inline-flex items-center gap-1">
-                      <Link2 className="w-3 h-3" />
-                      <span>عميل مباشر</span>
-                    </span>
-                  )}
+            {activeTicket.buyerMode === "WALKIN_CASH" ? (
+              <div className="space-y-2.5" data-testid="direct-walkin-buyer-panel">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label htmlFor={`${formUid}-walkin-name`} className="block font-bold mb-1 text-[11px]">
+                      اسم المشتري {requiresCreditPromotion ? "(مطلوب للآجل)" : "(اختياري للنقدي)"}
+                    </label>
+                    <input
+                      id={`${formUid}-walkin-name`}
+                      data-testid="direct-walkin-name-input"
+                      type="text"
+                      value={activeTicket.walkInBuyerName}
+                      onChange={(e) =>
+                        patchActiveTicket((prev) => ({
+                          ...prev,
+                          walkInBuyerName: e.target.value,
+                        }))
+                      }
+                      placeholder="مثال: أحمد محمد (يُطبع على الإيصال فقط)"
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor={`${formUid}-walkin-phone`} className="block font-bold mb-1 text-[11px]">
+                      رقم الجوال (اختياري — مطابقة تلقائية للعملاء الدائمين)
+                    </label>
+                    <div className="relative">
+                      <Phone className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        id={`${formUid}-walkin-phone`}
+                        data-testid="direct-walkin-phone-input"
+                        type="tel"
+                        dir="ltr"
+                        value={activeTicket.walkInBuyerPhone}
+                        onChange={(e) =>
+                          patchActiveTicket((prev) => ({
+                            ...prev,
+                            walkInBuyerPhone: e.target.value,
+                          }))
+                        }
+                        placeholder="77xxxxxxx"
+                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent pr-8 pl-3 py-2 font-mono font-bold text-right"
+                      />
+                    </div>
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-3 font-mono">
-                  <span>
-                    الحد الائتماني:{" "}
-                    <strong>{formatMoney(selectedCustomer.creditLimit, activeTicket.currency)}</strong>
-                  </span>
-                  <span className="text-rose-600 dark:text-rose-400">
-                    المتبقي الحالي:{" "}
-                    <strong>{formatMoney(selectedCustomer.totalReceivable, activeTicket.currency)}</strong>
-                  </span>
-                </div>
+
+                {/* Quiet Phone-Normalized Match Suggestion (prevents duplicate Customer / COA) */}
+                {visiblePhoneMatches.length > 0 && (
+                  <div
+                    data-testid="direct-phone-match-banner"
+                    className="p-2.5 rounded-xl border border-sky-300 dark:border-sky-800 bg-sky-50/80 dark:bg-sky-950/35 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="font-black text-sky-950 dark:text-sky-100">
+                        تم العثور على عميل دائم مطابق لرقم الجوال (بدون تكرار حساب):
+                      </div>
+                      <div className="font-bold text-sky-800 dark:text-sky-200 flex flex-wrap items-center gap-2">
+                        <span>{visiblePhoneMatches[0].nameAr}</span>
+                        <span className="font-mono px-1.5 py-0.5 rounded bg-white dark:bg-slate-900">
+                          COA {visiblePhoneMatches[0].accountCode || "112190xxx"}
+                        </span>
+                        <span className="font-mono">{visiblePhoneMatches[0].phone}</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="direct-phone-match-link-btn"
+                      onClick={() => {
+                        const m = visiblePhoneMatches[0];
+                        patchActiveTicket((prev) => ({
+                          ...prev,
+                          buyerMode: "PERMANENT",
+                          selectedCustomerId: m.id,
+                          walkInBuyerName: m.nameAr,
+                          walkInBuyerPhone: m.phone,
+                        }));
+                        setPhoneMatchSuggestions([]);
+                        onToast(`✅ تم ربط الفاتورة بالعميل الدائم ${m.nameAr} (COA ${m.accountCode || "112190xxx"})`);
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-extrabold inline-flex items-center gap-1"
+                    >
+                      <Link2 className="w-3.5 h-3.5" />
+                      <span>ربط بالعميل الدائم</span>
+                    </button>
+                  </div>
+                )}
+
+                {/* Automatic Credit (آجل) Promotion Notice */}
+                {requiresCreditPromotion && (
+                  <div
+                    data-testid="direct-credit-autopromote-notice"
+                    className="p-2.5 rounded-xl border border-amber-400 bg-amber-50/80 dark:bg-amber-950/35 text-amber-950 dark:text-amber-100 text-[11px] font-bold flex items-start gap-2"
+                  >
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-black">قاعدة الترقية التلقائية للبيع الآجل/المقسم:</span>{" "}
+                      بما أن هناك رصيداً متبقياً ({formatMoney(effectiveBalanceDue, activeTicket.currency)})،
+                      سيتم تلقائياً عند الترحيل ربط المشتري بعميل قائم (عند تطابق الجوال) أو ترقيته إلى
+                      عميل دائم بحساب ذمم مستقل (<span className="font-mono">COA 112190xxx</span>) مع تطبيق
+                      الحد الائتماني وقفل الفترة المحاسبية.
+                    </div>
+                  </div>
+                )}
+
+                {/* Two Explicit Opt-In Controls for Walk-In Buyers */}
+                {!readOnly && (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      data-testid="direct-optin-promote-customer-btn"
+                      disabled={
+                        promotingCustomer ||
+                        (!activeTicket.walkInBuyerName.trim() && !activeTicket.walkInBuyerPhone.trim())
+                      }
+                      onClick={() => void handlePromoteWalkInToPermanent()}
+                      className="px-3 py-1.5 rounded-xl border border-emerald-400 dark:border-emerald-700 bg-emerald-50/60 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200 font-extrabold inline-flex items-center gap-1.5 disabled:opacity-45"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>
+                        {promotingCustomer
+                          ? "جاري الإضافة..."
+                          : "إضافة كعميل دائم (COA 112190xxx)"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="direct-optin-provision-portal-btn"
+                      disabled={
+                        provisioningPortal ||
+                        !activeTicket.walkInBuyerName.trim() ||
+                        !activeTicket.walkInBuyerPhone.trim()
+                      }
+                      onClick={() => void handleProvisionPortalInvite()}
+                      className="px-3 py-1.5 rounded-xl border border-indigo-400 dark:border-indigo-700 bg-indigo-50/60 dark:bg-indigo-950/30 text-indigo-900 dark:text-indigo-200 font-extrabold inline-flex items-center gap-1.5 disabled:opacity-45"
+                    >
+                      <Globe className="w-3.5 h-3.5" />
+                      <span>
+                        {provisioningPortal ? "جاري التفعيل..." : "إنشاء حساب بوابة العملاء"}
+                      </span>
+                    </button>
+                  </div>
+                )}
               </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      id={`${formUid}-cust-search`}
+                      type="text"
+                      value={activeTicket.customerSearch}
+                      onChange={(e) =>
+                        patchActiveTicket((prev) => ({ ...prev, customerSearch: e.target.value }))
+                      }
+                      placeholder="بحث باسم العميل أو الجوال أو COA..."
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent pr-8 pl-3 py-2"
+                    />
+                  </div>
+                  <select
+                    id={`${formUid}-cust-select`}
+                    aria-label="اختيار العميل"
+                    data-testid="direct-composer-customer-select"
+                    value={activeTicket.selectedCustomerId}
+                    onChange={(e) =>
+                      patchActiveTicket((prev) => ({ ...prev, selectedCustomerId: e.target.value }))
+                    }
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
+                  >
+                    <option value="">-- اختر العميل ({filteredCustomers.length}) --</option>
+                    {filteredCustomers.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.nameAr} {c.account?.code ? `· COA ${c.account.code}` : ""} ({c.phone || c.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {selectedCustomer && (
+                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-black text-slate-900 dark:text-slate-100">
+                        {selectedCustomer.nameAr}
+                      </span>
+                      <span className="font-mono px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 font-bold">
+                        COA {selectedCustomer.account?.code || "112190xxx"}
+                      </span>
+                      {selectedCustomer.portalAccount?.status === "ACTIVE" ? (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200 font-bold inline-flex items-center gap-1">
+                          <Globe className="w-3 h-3" />
+                          <span>مفعل في البوابة</span>
+                        </span>
+                      ) : (
+                        !readOnly && (
+                          <button
+                            type="button"
+                            disabled={provisioningPortal}
+                            onClick={() =>
+                              void handleProvisionPortalInvite({
+                                customerId: selectedCustomer.id,
+                                name: selectedCustomer.nameAr,
+                                phone: selectedCustomer.phone,
+                              })
+                            }
+                            className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 font-extrabold inline-flex items-center gap-1 hover:bg-indigo-200"
+                          >
+                            <Globe className="w-3 h-3" />
+                            <span>إنشاء حساب بوابة العملاء</span>
+                          </button>
+                        )
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 font-mono">
+                      <span>
+                        الحد الائتماني:{" "}
+                        <strong>{formatMoney(selectedCustomer.creditLimit, activeTicket.currency)}</strong>
+                      </span>
+                      <span className="text-rose-600 dark:text-rose-400">
+                        المتبقي الحالي:{" "}
+                        <strong>{formatMoney(selectedCustomer.totalReceivable, activeTicket.currency)}</strong>
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </>
             )}
           </div>
 
@@ -2038,17 +2697,26 @@ export function DirectSalesInvoiceComposer({
                   data-testid="direct-catalog-typeahead-input"
                   type="text"
                   role="combobox"
-                  aria-expanded={typeaheadOpen}
+                  aria-expanded={typeaheadOpen && itemSearch.trim().length >= 1}
                   aria-controls={`${formUid}-typeahead-listbox`}
                   aria-autocomplete="list"
                   value={itemSearch}
-                  onFocus={() => setTypeaheadOpen(true)}
+                  onFocus={() => {
+                    if (itemSearch.trim().length >= 1) setTypeaheadOpen(true);
+                  }}
                   onChange={(e) => {
-                    setItemSearch(e.target.value);
-                    setTypeaheadOpen(true);
+                    const nextVal = e.target.value;
+                    setItemSearch(nextVal);
+                    if (nextVal.trim().length >= 1) {
+                      setTypeaheadOpen(true);
+                    } else {
+                      typeaheadAbortRef.current?.abort();
+                      setTypeaheadOpen(false);
+                      setTypeaheadResults([]);
+                    }
                   }}
                   onKeyDown={handleTypeaheadKeyDown}
-                  placeholder="اكتب حرفاً واحداً على الأقل للبحث الفوري في كامل الكتالوج (اسم عربي/إنجليزي، SKU، باركود، علامة، وسم)..."
+                  placeholder="ابدأ الكتابة (حرف واحد على الأقل) أو امسح باركود — البحث في كامل الكتالوج دون حدود..."
                   className="w-full rounded-xl border border-emerald-400/70 dark:border-emerald-700 bg-transparent pr-8 pl-9 py-2 font-bold"
                 />
                 {typeaheadLoading && (
@@ -2056,7 +2724,7 @@ export function DirectSalesInvoiceComposer({
                 )}
               </div>
 
-              {typeaheadOpen && (
+              {typeaheadOpen && itemSearch.trim().length >= 1 && (
                 <div
                   id={`${formUid}-typeahead-listbox`}
                   role="listbox"
@@ -2909,7 +3577,7 @@ export function DirectSalesInvoiceComposer({
                 readOnly ||
                 submitting ||
                 activeTicket.lines.length === 0 ||
-                !selectedCustomer ||
+                !canSubmitBuyer ||
                 cashShortfall
               }
               data-testid="direct-composer-submit-btn"

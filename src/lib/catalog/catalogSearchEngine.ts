@@ -129,6 +129,7 @@ export interface CatalogTypeaheadSearchParams {
   warehouseId?: string | null;
   sectorType?: "COMMERCIAL" | "HARVEST" | null;
   limit?: number;
+  allowEmptyQuery?: boolean;
   includeArchived?: boolean;
   includeOutOfStock?: boolean;
   client?: Prisma.TransactionClient | typeof prisma;
@@ -243,7 +244,7 @@ export async function searchTenantCatalogTypeahead(
   params: CatalogTypeaheadSearchParams
 ): Promise<CatalogTypeaheadSearchResult> {
   const db = params.client || prisma;
-  const safeLimit = Math.min(50, Math.max(1, Math.floor(Number(params.limit) || 35)));
+  const safeLimit = Math.min(50, Math.max(1, Math.floor(Number(params.limit) || 40)));
   const normQuery = normalizeCatalogSearchText(params.query || "");
   const tokens = normQuery ? normQuery.split(" ").filter(Boolean) : [];
   const requestedWarehouseId = params.warehouseId ? String(params.warehouseId).trim() : null;
@@ -254,11 +255,24 @@ export async function searchTenantCatalogTypeahead(
     ...(params.includeArchived
       ? {}
       : {
-          isActive: true,
-          status: { notIn: ["ARCHIVED", "PAUSED"] },
-          archivedAt: null,
-        }),
+        isActive: true,
+        status: { notIn: ["ARCHIVED", "PAUSED"] },
+        archivedAt: null,
+      }),
   };
+
+  // Appear-on-typing contract: do NOT preload or return a capped catalog slice before the user types >= 1 char
+  if (!normQuery && !params.allowEmptyQuery) {
+    const totalCatalogCount = await db.inventoryItem.count({ where: baseWhere });
+    return {
+      items: [],
+      totalCatalogCount,
+      totalMatches: 0,
+      returnedCount: 0,
+      truncated: false,
+      normalizedQuery: "",
+    };
+  }
 
   // Phase 1: Ultra-lightweight projection across ALL tenant items (no heavy galleries/lots/balances)
   const indexRows = await db.inventoryItem.findMany({

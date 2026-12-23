@@ -33,6 +33,7 @@ import {
   normalizeAfterSaleRequestType,
   submitKioskAfterSaleRequest,
 } from "@/lib/sales/afterSaleControlEngine";
+import { submitKioskPortalAccountRequest } from "@/lib/sales/walkInCustomerPolicy";
 
 export const dynamic = "force-dynamic";
 
@@ -331,6 +332,7 @@ async function buildSanitizedKioskCatalog(params: {
     query: params.query,
     sectorType: "COMMERCIAL",
     limit: 250,
+    allowEmptyQuery: true,
   });
 
   const ids = raw.items.map((i) => i.id);
@@ -708,12 +710,74 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             notes: it.notes ? String(it.notes) : null,
           })),
         });
+        let portalAccountRequest: {
+          id?: string;
+          requestNumber?: string;
+          requestStatus?: string;
+          alreadyActive?: boolean;
+          deduplicated?: boolean;
+        } | null = null;
+        if (Boolean(body.requestPortalAccount) && String(body.customerPhone || "").trim()) {
+          const reqRes = await submitKioskPortalAccountRequest({
+            tenantSlug: scope.tenantSlug,
+            deviceId: verify.device.deviceId,
+            deviceLabel: verify.device.label,
+            customerName: String(body.customerName || ticket.customerName || ""),
+            customerPhone: String(body.customerPhone || ticket.customerPhone || ""),
+            customerEmail: body.customerEmail ? String(body.customerEmail) : null,
+            sourceTicketId: ticket.id,
+            sourceQueueToken: ticket.queueToken,
+            notes: body.notes ? String(body.notes) : null,
+          }).catch(() => null);
+          if (reqRes) {
+            portalAccountRequest = {
+              id: reqRes.request?.id,
+              requestNumber: reqRes.request?.requestNumber,
+              requestStatus: reqRes.alreadyActive
+                ? "ALREADY_ACTIVE"
+                : reqRes.request?.requestStatus || "PENDING_STAFF_APPROVAL",
+              alreadyActive: reqRes.alreadyActive,
+              deduplicated: reqRes.deduplicated,
+            };
+          }
+        }
         return NextResponse.json(
           {
             success: true,
             ticket: sanitizeKioskTicketForCustomer(ticket),
+            portalAccountRequest,
           },
           { status: 201 }
+        );
+      }
+
+      if (action === "REQUEST_PORTAL_ACCOUNT") {
+        const res = await submitKioskPortalAccountRequest({
+          tenantSlug: scope.tenantSlug,
+          deviceId: verify.device.deviceId,
+          deviceLabel: verify.device.label,
+          customerName: String(body.customerName || ""),
+          customerPhone: String(body.customerPhone || ""),
+          customerEmail: body.customerEmail ? String(body.customerEmail) : null,
+          sourceTicketId: body.ticketId ? String(body.ticketId).trim() : null,
+          sourceQueueToken: body.queueToken ? String(body.queueToken).trim() : null,
+          notes: body.notes ? String(body.notes) : null,
+        });
+        return NextResponse.json(
+          {
+            success: true,
+            alreadyActive: res.alreadyActive,
+            deduplicated: res.deduplicated,
+            request: res.request
+              ? {
+                  id: res.request.id,
+                  requestNumber: res.request.requestNumber,
+                  requestStatus: res.request.requestStatus,
+                  createdAt: res.request.createdAt,
+                }
+              : null,
+          },
+          { status: res.deduplicated ? 200 : 201 }
         );
       }
 
@@ -729,8 +793,42 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           visitSessionId: body.visitSessionId ? String(body.visitSessionId) : null,
           stagingHint: body.stagingHint ? String(body.stagingHint) : null,
         });
+        let portalAccountRequest: {
+          id?: string;
+          requestNumber?: string;
+          requestStatus?: string;
+          alreadyActive?: boolean;
+          deduplicated?: boolean;
+        } | null = null;
+        if (Boolean(body.requestPortalAccount) && String(body.customerPhone || "").trim()) {
+          const reqRes = await submitKioskPortalAccountRequest({
+            tenantSlug: scope.tenantSlug,
+            deviceId: verify.device.deviceId,
+            deviceLabel: verify.device.label,
+            customerName: String(body.customerName || ticket.customerName || ""),
+            customerPhone: String(body.customerPhone || ticket.customerPhone || ""),
+            customerEmail: body.customerEmail ? String(body.customerEmail) : null,
+            sourceTicketId: ticket.id,
+            sourceQueueToken: ticket.queueToken,
+          }).catch(() => null);
+          if (reqRes) {
+            portalAccountRequest = {
+              id: reqRes.request?.id,
+              requestNumber: reqRes.request?.requestNumber,
+              requestStatus: reqRes.alreadyActive
+                ? "ALREADY_ACTIVE"
+                : reqRes.request?.requestStatus || "PENDING_STAFF_APPROVAL",
+              alreadyActive: reqRes.alreadyActive,
+              deduplicated: reqRes.deduplicated,
+            };
+          }
+        }
         return NextResponse.json(
-          { success: true, ticket: sanitizeKioskTicketForCustomer(ticket) },
+          {
+            success: true,
+            ticket: sanitizeKioskTicketForCustomer(ticket),
+            portalAccountRequest,
+          },
           { status: 201 }
         );
       }
