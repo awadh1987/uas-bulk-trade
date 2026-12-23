@@ -23,6 +23,7 @@ import { checkBudgetAvailabilityTx } from "@/lib/accounting/budgetEngine";
 import { ensureStandardCoaAccountTx } from "@/lib/accounting/coaEnsureHelper";
 import { evaluateAndRouteApprovalTx } from "@/lib/approvalEngine";
 import { consumeStockLayersOutTx, recordStockLayerInTx, reverseSalesInvoiceStockTx } from "@/lib/inventoryGlBridge";
+import { reserveStockBucketTx } from "@/lib/inventory/stockBucketEngine";
 import { convertToBaseQty } from "@/lib/multiUnitInventoryEngine";
 import {
   DEFAULT_CONTROL_ACCOUNTS,
@@ -182,9 +183,12 @@ export interface PostSalesInvoiceItemInput {
   itemId?: string | null;
   warehouseId?: string | null;
   unitId?: string | null;
+  unitCode?: string | null;
   taxCodeId?: string | null;
   whtCodeId?: string | null;
 }
+
+export type DirectSalesFulfillmentMode = "DIRECT_COUNTER_DISPATCH" | "QUEUE_OUTBOUND_PICK";
 
 export interface PostSalesInvoiceInput {
   customerId: string;
@@ -192,6 +196,7 @@ export interface PostSalesInvoiceInput {
   subProjectId?: string | null;
   harvestCycleId?: string | null;
   invoiceType?: "INVOICE" | "CREDIT_NOTE" | "DEBIT_NOTE";
+  fulfillmentMode?: DirectSalesFulfillmentMode;
   originalInvoiceId?: string | null;
   allocations?: Array<{ invoiceId: string; amount: number }>;
   items?: PostSalesInvoiceItemInput[];
@@ -2397,8 +2402,13 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
 
     const currency = (input.currency || "YER").toUpperCase();
     const invDate = input.date ? new Date(input.date) : new Date();
+    await assertCommercialPostingDateOpenTx(tx, invDate);
     const rate = await getExchangeRateToYER(tx, currency, invDate);
     const controlAccounts = await getControlAccountsTx(tx);
+    const fulfillmentMode: DirectSalesFulfillmentMode =
+      input.fulfillmentMode === "QUEUE_OUTBOUND_PICK"
+        ? "QUEUE_OUTBOUND_PICK"
+        : "DIRECT_COUNTER_DISPATCH";
 
     // Line-level / doc-level tax computation (VAT Output & WHT)
     // Line-level / doc-level tax computation (VAT Output & Sales WHT Receivable)
@@ -2442,12 +2452,30 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
           const sVatCode = taxBreak.salesTaxAccountCode || defaultOutputVatCode;
           salesVatByAccount.set(sVatCode, dAdd(salesVatByAccount.get(sVatCode) ?? 0, taxBreak.taxAmount, 4));
         }
+        let resolvedUnitId = it.unitId ?? null;
+        if (!resolvedUnitId && it.itemId && it.unitCode) {
+          const codeUpper = String(it.unitCode).trim().toUpperCase();
+          const itemLookup = await tx.inventoryItem.findUnique({
+            where: { id: it.itemId },
+            include: { baseUnit: true, conversions: { include: { unit: true } } },
+          });
+          if (itemLookup) {
+            if (itemLookup.baseUnit?.code?.toUpperCase() === codeUpper) {
+              resolvedUnitId = itemLookup.baseUnitId;
+            } else {
+              const matchedConv = itemLookup.conversions.find(
+                (c) => c.unit?.code?.toUpperCase() === codeUpper
+              );
+              resolvedUnitId = matchedConv?.unitId ?? itemLookup.baseUnitId;
+            }
+          }
+        }
         preparedItems.push({
           itemId: it.itemId ?? null,
           warehouseId: it.warehouseId ?? null,
           taxCodeId: it.taxCodeId ?? input.taxCodeId ?? null,
           description: it.description || "صنف مبيعات",
-          unitId: it.unitId ?? null,
+          unitId: resolvedUnitId,
           quantity: Number(it.quantity) || 0,
           unitPrice: Number(it.unitPrice) || 0,
           netAmount: taxBreak.netAmount,
@@ -2761,6 +2789,7 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
       skipApprovalCheck: input.skipApprovalCheck,
     });
 
+    let queuedOutboundOrder: { id: string; outboundNumber: string; warehouseId: string; status: string } | null = null;
     if (approval.requiresApproval) {
       je = await tx.journalEntry.update({
         where: { id: je.id },
@@ -2775,7 +2804,190 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
       // Defer Inventory Stock Deduction & COGS JE until invoice is approved!
       if (!isCreditNote && preparedItems.some((it) => Boolean(it.itemId))) {
         const defaultWh = await tx.warehouse.findFirst({ orderBy: { isDefault: "desc" } });
-        const cogsGlLines: JournalLineInput[] = [];
+
+        if (fulfillmentMode === "QUEUE_OUTBOUND_PICK") {
+          // Stage reservation inside StockBalance (`reservedBaseQty`) & queue CommercialOutboundOrder for /api/ops/outbound
+          const outboundLines: Array<{
+            requestLineId: string;
+            itemId: string;
+            sku: string;
+            itemTitle: string;
+            requestedQty: number;
+            requestedBaseQty: number;
+            pickedBaseQty: number;
+            unitId: string;
+            multiplierToBase: number;
+            warehouseId: string;
+          }> = [];
+          let primaryWhId = defaultWh?.id || "";
+
+          for (const dbItem of invoice.items) {
+            if (!dbItem.itemId) continue;
+            const itemRec = await tx.inventoryItem.findUnique({
+              where: { id: dbItem.itemId },
+              include: { conversions: true },
+            });
+            if (!itemRec || itemRec.itemType === "SERVICE") continue;
+            const targetWhId = dbItem.warehouseId || itemRec.defaultWarehouseId || defaultWh?.id;
+            if (!targetWhId) continue;
+            if (!primaryWhId) primaryWhId = targetWhId;
+
+            let factor = 1;
+            if (dbItem.unitId && dbItem.unitId !== itemRec.baseUnitId) {
+              const conv = itemRec.conversions.find((c) => c.unitId === dbItem.unitId);
+              if (conv && Number(conv.factorToBase) > 0) factor = Number(conv.factorToBase);
+            }
+            const qtyBase = convertToBaseQty(toNum(dbItem.quantity), factor);
+            await reserveStockBucketTx(tx, {
+              tenantSlug: activeTenantSlug,
+              itemId: itemRec.id,
+              warehouseId: targetWhId,
+              qtyBase,
+              postingDate: invDate,
+              referenceId: invoiceNumber,
+              actor: {
+                userId: input.createdById ?? null,
+                userDisplay: input.salesOfficerTitle || "مسؤول المبيعات",
+                userRole: "SALES",
+              },
+            });
+            outboundLines.push({
+              requestLineId: dbItem.id,
+              itemId: itemRec.id,
+              sku: itemRec.sku,
+              itemTitle: dbItem.description || itemRec.nameAr,
+              requestedQty: toNum(dbItem.quantity),
+              requestedBaseQty: qtyBase,
+              pickedBaseQty: 0,
+              unitId: dbItem.unitId || itemRec.baseUnitId,
+              multiplierToBase: factor,
+              warehouseId: targetWhId,
+            });
+          }
+
+          if (outboundLines.length > 0 && primaryWhId) {
+            const outYear = invDate.getUTCFullYear();
+            const outCount = await tx.commercialOutboundOrder.count({
+              where: { tenantSlug: activeTenantSlug },
+            });
+            let outSeq = outCount + 1;
+            let outboundNumber = `OUT-${outYear}-${String(outSeq).padStart(4, "0")}`;
+            while (await tx.commercialOutboundOrder.findUnique({ where: { outboundNumber } })) {
+              outSeq++;
+              outboundNumber = `OUT-${outYear}-${String(outSeq).padStart(4, "0")}`;
+            }
+            const createdOut = await tx.commercialOutboundOrder.create({
+              data: {
+                tenantSlug: activeTenantSlug,
+                outboundNumber,
+                requestId: invoice.id,
+                warehouseId: primaryWhId,
+                status: "pending_pick",
+                linesJson: JSON.stringify(outboundLines),
+                notes: `تجهيز وصرف مباشر لفاتورة المبيعات ${invoiceNumber} (${customer.nameAr})`,
+              },
+            });
+            queuedOutboundOrder = {
+              id: createdOut.id,
+              outboundNumber: createdOut.outboundNumber,
+              warehouseId: createdOut.warehouseId,
+              status: createdOut.status,
+            };
+          }
+        } else {
+          const cogsGlLines: JournalLineInput[] = [];
+
+          for (const dbItem of invoice.items) {
+            if (!dbItem.itemId) continue;
+            const itemRec = await tx.inventoryItem.findUnique({
+              where: { id: dbItem.itemId },
+              include: { conversions: true },
+            });
+            if (!itemRec || itemRec.itemType === "SERVICE") continue;
+            const targetWhId = dbItem.warehouseId || itemRec.defaultWarehouseId || defaultWh?.id;
+            if (!targetWhId) continue;
+
+            let factor = 1;
+            if (dbItem.unitId && dbItem.unitId !== itemRec.baseUnitId) {
+              const conv = itemRec.conversions.find((c) => c.unitId === dbItem.unitId);
+              if (conv && Number(conv.factorToBase) > 0) factor = Number(conv.factorToBase);
+            }
+            const qtyBase = convertToBaseQty(toNum(dbItem.quantity), factor);
+            const consumed = await consumeStockLayersOutTx(tx, {
+              itemId: itemRec.id,
+              warehouseId: targetWhId,
+              enteredQty: toNum(dbItem.quantity),
+              enteredUnitId: dbItem.unitId || itemRec.baseUnitId,
+              factorToBase: factor,
+              qtyBase,
+              movementType: "SALE_OUT",
+              referenceType: "INVOICE",
+              referenceId: invoiceNumber,
+              projectId: resolvedProjectId,
+              costCenterId,
+              date: invDate,
+              postGl: false,
+            });
+            await tx.salesInvoiceItem.update({
+              where: { id: dbItem.id },
+              data: { costOfGoodsSold: consumed.totalCost },
+            });
+
+            if (consumed.totalCost > 0.005) {
+              cogsGlLines.push({
+                ...(itemRec.cogsAccountId
+                  ? { accountId: itemRec.cogsAccountId }
+                  : { accountCode: controlAccounts.cogsInventoryAccount || controlAccounts.cogsAccount || "512201" }),
+                debit: consumed.totalCost,
+                projectId: resolvedProjectId,
+                subProjectId: input.subProjectId ?? null,
+                memo: `تكلفة مبيعات ${itemRec.nameAr} (${invoiceNumber})`,
+              });
+              cogsGlLines.push({
+                ...(itemRec.inventoryAccountId
+                  ? { accountId: itemRec.inventoryAccountId }
+                  : {
+                    accountCode:
+                      itemRec.itemType === "CONSUMABLE"
+                        ? controlAccounts.inventoryInputsAccount || "113201"
+                        : controlAccounts.inventoryAssetAccount || "113101",
+                  }),
+                credit: consumed.totalCost,
+                projectId: resolvedProjectId,
+                subProjectId: input.subProjectId ?? null,
+                memo: `تخفيض مخزون ${itemRec.nameAr} (${invoiceNumber})`,
+              });
+            }
+          }
+
+          if (cogsGlLines.length >= 2) {
+            const cogsJe = await postJournalEntry({
+              tx,
+              date: invDate,
+              costCenterId,
+              reference: `COGS-${invoiceNumber}`,
+              narrationAr: `تكلفة مبيعات المخزون - ${invoiceNumber}`,
+              narrationEn: `Inventory COGS - ${invoiceNumber}`,
+              sourceType: "SALES_INVOICE",
+              projectId: resolvedProjectId,
+              subProjectId: input.subProjectId ?? null,
+              createdById: input.createdById,
+              status: "POSTED",
+              skipApprovalCheck: true,
+              lines: cogsGlLines,
+            });
+            await tx.salesInvoice.update({
+              where: { id: invoice.id },
+              data: { cogsJournalEntryId: cogsJe.id },
+            });
+          }
+        }
+      }
+
+      // Symmetric stock return + COGS reversal for Sales CREDIT_NOTE with item lines
+      if (isCreditNote && preparedItems.some((it) => Boolean(it.itemId))) {
+        const defaultWh = await tx.warehouse.findFirst({ orderBy: { isDefault: "desc" } });
+        const returnCogsLines: JournalLineInput[] = [];
 
         for (const dbItem of invoice.items) {
           if (!dbItem.itemId) continue;
@@ -2793,37 +3005,40 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
             if (conv && Number(conv.factorToBase) > 0) factor = Number(conv.factorToBase);
           }
           const qtyBase = convertToBaseQty(toNum(dbItem.quantity), factor);
-          const consumed = await consumeStockLayersOutTx(tx, {
+          const bal = await tx.stockBalance.findUnique({
+            where: { itemId_warehouseId: { itemId: itemRec.id, warehouseId: targetWhId } },
+          });
+          const unitCostBase =
+            toNum(bal?.avgUnitCostBase) > 0
+              ? toNum(bal?.avgUnitCostBase)
+              : toNum(itemRec.purchasePrice);
+          const restoredCost = round4(dMul(qtyBase, unitCostBase, 4));
+
+          await recordStockLayerInTx(tx, {
             itemId: itemRec.id,
             warehouseId: targetWhId,
             enteredQty: toNum(dbItem.quantity),
             enteredUnitId: dbItem.unitId || itemRec.baseUnitId,
             factorToBase: factor,
             qtyBase,
-            movementType: "SALE_OUT",
-            referenceType: "INVOICE",
+            unitCostBase,
+            movementType: "RETURN_IN",
+            referenceType: "CREDIT_NOTE",
             referenceId: invoiceNumber,
             projectId: resolvedProjectId,
             costCenterId,
+            notes: `مرتجع مبيعات - إشعار دائن ${invoiceNumber}`,
             date: invDate,
             postGl: false,
-          });
-          await tx.salesInvoiceItem.update({
-            where: { id: dbItem.id },
-            data: { costOfGoodsSold: consumed.totalCost },
+            createdById: input.createdById,
           });
 
-          if (consumed.totalCost > 0.005) {
-            cogsGlLines.push({
-              ...(itemRec.cogsAccountId
-                ? { accountId: itemRec.cogsAccountId }
-                : { accountCode: controlAccounts.cogsInventoryAccount || controlAccounts.cogsAccount || "512201" }),
-              debit: consumed.totalCost,
-              projectId: resolvedProjectId,
-              subProjectId: input.subProjectId ?? null,
-              memo: `تكلفة مبيعات ${itemRec.nameAr} (${invoiceNumber})`,
+          if (restoredCost > 0.005) {
+            await tx.salesInvoiceItem.update({
+              where: { id: dbItem.id },
+              data: { costOfGoodsSold: restoredCost },
             });
-            cogsGlLines.push({
+            returnCogsLines.push({
               ...(itemRec.inventoryAccountId
                 ? { accountId: itemRec.inventoryAccountId }
                 : {
@@ -2832,33 +3047,42 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
                       ? controlAccounts.inventoryInputsAccount || "113201"
                       : controlAccounts.inventoryAssetAccount || "113101",
                 }),
-              credit: consumed.totalCost,
+              debit: restoredCost,
               projectId: resolvedProjectId,
               subProjectId: input.subProjectId ?? null,
-              memo: `تخفيض مخزون ${itemRec.nameAr} (${invoiceNumber})`,
+              memo: `استرداد مخزون مرتجع مبيعات ${itemRec.nameAr} (${invoiceNumber})`,
+            });
+            returnCogsLines.push({
+              ...(itemRec.cogsAccountId
+                ? { accountId: itemRec.cogsAccountId }
+                : { accountCode: controlAccounts.cogsInventoryAccount || controlAccounts.cogsAccount || "512201" }),
+              credit: restoredCost,
+              projectId: resolvedProjectId,
+              subProjectId: input.subProjectId ?? null,
+              memo: `عكس تكلفة مبيعات لمرتجع ${itemRec.nameAr} (${invoiceNumber})`,
             });
           }
         }
 
-        if (cogsGlLines.length >= 2) {
-          const cogsJe = await postJournalEntry({
+        if (returnCogsLines.length >= 2) {
+          const retCogsJe = await postJournalEntry({
             tx,
             date: invDate,
             costCenterId,
-            reference: `COGS-${invoiceNumber}`,
-            narrationAr: `تكلفة مبيعات المخزون - ${invoiceNumber}`,
-            narrationEn: `Inventory COGS - ${invoiceNumber}`,
+            reference: `COGS-RET-${invoiceNumber}`,
+            narrationAr: `عكس تكلفة مبيعات لمرتجع - ${invoiceNumber}`,
+            narrationEn: `Inventory COGS Reversal - ${invoiceNumber}`,
             sourceType: "SALES_INVOICE",
             projectId: resolvedProjectId,
             subProjectId: input.subProjectId ?? null,
             createdById: input.createdById,
             status: "POSTED",
             skipApprovalCheck: true,
-            lines: cogsGlLines,
+            lines: returnCogsLines,
           });
           await tx.salesInvoice.update({
             where: { id: invoice.id },
-            data: { cogsJournalEntryId: cogsJe.id },
+            data: { cogsJournalEntryId: retCogsJe.id },
           });
         }
       }
@@ -2887,7 +3111,13 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
       include: { customer: true, project: true, harvestCycle: true, items: true },
     });
 
-    return { invoice: finalInvoice, journalEntry: je, cogsJournalEntryId: finalInvoice.cogsJournalEntryId, approvalRequest: approval.request };
+    return {
+      invoice: finalInvoice,
+      journalEntry: je,
+      cogsJournalEntryId: finalInvoice.cogsJournalEntryId,
+      outboundOrder: queuedOutboundOrder,
+      approvalRequest: approval.request,
+    };
   });
 }
 
@@ -2908,6 +3138,7 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
     if (amount <= 0) throw new Error("INVALID_RECEIPT_AMOUNT");
 
     const rcpDate = input.date ? new Date(input.date) : new Date();
+    await assertCommercialPostingDateOpenTx(tx, rcpDate);
     const currency = (input.currency || treasury.currency || "YER").toUpperCase();
     const rate = await getExchangeRateToYER(tx, currency, rcpDate);
     const amountYER = dMul(amount, rate, 4);
@@ -2924,17 +3155,28 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
     const activeTenantSlug = (input.tenantSlug || getActiveTenantSlug() || "default").trim().toLowerCase() || "default";
     const trimmedRef = input.referenceNumber ? input.referenceNumber.trim() : null;
     if (trimmedRef) {
-      const dupRcp = await tx.receiptVoucher.findFirst({
-        where: {
-          tenantSlug: activeTenantSlug,
-          referenceNumber: trimmedRef,
-          documentStatus: { notIn: ["VOIDED", "REJECTED"] },
-        },
-        select: { id: true, voucherNumber: true },
-      });
+      const [dupRcp, dupInst] = await Promise.all([
+        tx.receiptVoucher.findFirst({
+          where: {
+            tenantSlug: activeTenantSlug,
+            referenceNumber: trimmedRef,
+            documentStatus: { notIn: ["VOIDED", "REJECTED"] },
+          },
+          select: { id: true, voucherNumber: true },
+        }),
+        tx.installmentVoucher.findUnique({
+          where: { voucherNo: trimmedRef },
+          select: { id: true, voucherNo: true },
+        }),
+      ]);
       if (dupRcp) {
         throw new Error(
           `DUPLICATE_COLLECTION_DOCUMENT: رقم مرجع التحصيل (${trimmedRef}) مستخدم مسبقاً في سند القبض ${dupRcp.voucherNumber}.`
+        );
+      }
+      if (dupInst) {
+        throw new Error(
+          `DUPLICATE_COLLECTION_DOCUMENT: رقم مرجع التحصيل (${trimmedRef}) مستخدم مسبقاً في سند الدفعة ${dupInst.voucherNo}.`
         );
       }
     }

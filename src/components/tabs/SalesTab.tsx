@@ -33,6 +33,7 @@ import {
   useBulkSelection,
 } from "@/components/BulkSelectionActionBar";
 import { TenantClientPortalAdminPanel } from "@/components/portal-admin/TenantClientPortalAdminPanel";
+import { DirectSalesInvoiceComposer } from "@/components/sales/DirectSalesInvoiceComposer";
 import { UasDateInput } from "@/components/UasDateInput";
 import { PhoneContactInput } from "@/components/PhoneContactInput";
 import {
@@ -221,7 +222,7 @@ export function SalesTab({
       : selectedGradePreset;
 
   const [costCenterId, setCostCenterId] = useState("");
-  const [salesSubView, setSalesSubView] = useState<"sales" | "portal">("sales");
+  const [salesSubView, setSalesSubView] = useState<"sales" | "composer" | "portal">("sales");
 
   // Filters
   const [filterProject, setFilterProject] = useState("ALL");
@@ -746,8 +747,22 @@ export function SalesTab({
               }`}
           >
             <TrendingUp className="w-3.5 h-3.5" />
-            <span>فواتير المبيعات</span>
+            <span>سجل فواتير المبيعات</span>
           </button>
+          {!readOnly && (
+            <button
+              type="button"
+              data-testid="sales-subview-composer"
+              onClick={() => setSalesSubView("composer")}
+              className={`px-3.5 py-2 rounded-xl transition inline-flex items-center gap-1.5 ${salesSubView === "composer"
+                ? "accent-bg shadow-sm"
+                : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>فاتورة بيع مباشر (متعدد الأصناف)</span>
+            </button>
+          )}
           <button
             type="button"
             data-testid="sales-subview-portal"
@@ -772,7 +787,17 @@ export function SalesTab({
         )}
       </div>
 
-      {salesSubView === "portal" ? (
+      {salesSubView === "composer" ? (
+        <DirectSalesInvoiceComposer
+          treasuryAccounts={treasuryAccounts}
+          currentUser={currentUser}
+          enterpriseProfile={enterpriseProfile}
+          readOnly={readOnly}
+          canEditDate={canEditDate}
+          onRefreshState={onRefreshState}
+          onToast={onToast}
+        />
+      ) : salesSubView === "portal" ? (
         <div data-testid="sales-embedded-client-portal" className="card-surface rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
           <TenantClientPortalAdminPanel
             mode="sales_desk"

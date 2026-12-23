@@ -6,7 +6,9 @@ import {
   postCustomerReceipt,
   postSalesInvoice,
   updateSaleTransactionAtomic,
+  type DirectSalesFulfillmentMode,
 } from "@/lib/accounting/ledgerService";
+import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import {
   appendAuditLogTx,
   findHarvestCycle,
@@ -39,22 +41,49 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const projectId = rawProjectId || null;
     const subProjectId = body.subProjectId ? String(body.subProjectId).trim() : null;
     const harvestName = String(body.harvest || "").trim() || "مبيعات تجارية مباشرة";
-    const productGrade = String(body.grade || "رقم 1").trim();
+    const productGrade = String(body.grade || "صنف تجاري").trim();
+    const explicitCustomerId = body.customerId ? String(body.customerId).trim() : null;
     const customerName = String(body.customer || "").trim();
     const customerPhone = String(body.phone || "").trim();
-    const bundlesCount = Math.max(0, Math.round(Number(body.bundles) || 0));
-    const unitPrice = Number(body.price) || 0;
-    const creditPaid = Number(body.credit) || 0;
+    const rawItems = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : undefined;
+    const bundlesFromItems = rawItems
+      ? rawItems.reduce((s, it) => s + Math.max(0, Number(it.quantity) || 0), 0)
+      : 0;
+    const totalFromItems = rawItems
+      ? rawItems.reduce(
+          (s, it) => s + Math.max(0, Number(it.quantity) || 0) * Math.max(0, Number(it.unitPrice) || 0),
+          0
+        )
+      : 0;
+    const bundlesCount =
+      rawItems && rawItems.length > 0
+        ? Math.max(1, Math.round(bundlesFromItems))
+        : Math.max(0, Math.round(Number(body.bundles) || 0));
+    const unitPrice =
+      rawItems && rawItems.length > 0 && bundlesCount > 0
+        ? Math.round((totalFromItems / bundlesCount) * 10000) / 10000
+        : Number(body.price) || 0;
+    const creditPaid = Math.max(0, Number(body.credit) || 0);
     const saleDate = String(body.date || new Date().toISOString().slice(0, 10));
+    const currency = String(body.currency || "YER").trim().toUpperCase() || "YER";
+    const fulfillmentMode: DirectSalesFulfillmentMode =
+      String(body.fulfillmentMode || "").trim().toUpperCase() === "QUEUE_OUTBOUND_PICK"
+        ? "QUEUE_OUTBOUND_PICK"
+        : "DIRECT_COUNTER_DISPATCH";
     const receiptVoucherNo =
       String(body.voucherNo || "").trim() || `RV-${Math.floor(100 + Math.random() * 900)}`;
     const notes = String(body.notes || "").trim();
 
-    if (!customerName) {
-      return jsonError("يرجى إدخال اسم العميل", 400);
+    if (!customerName && !explicitCustomerId) {
+      return jsonError("يرجى إدخال اسم العميل أو اختياره من الدليل", 400);
     }
 
-    const { totalAmount, debitReceivable } = computeSaleTotals(bundlesCount, unitPrice, creditPaid);
+    const legacyTotals = computeSaleTotals(bundlesCount, unitPrice, creditPaid);
+    const totalAmount = rawItems && rawItems.length > 0 ? Math.round(totalFromItems * 10000) / 10000 : legacyTotals.totalAmount;
+    const debitReceivable = Math.max(0, Math.round((totalAmount - creditPaid) * 10000) / 10000);
+    if (creditPaid > totalAmount + 0.01 && totalAmount > 0) {
+      return jsonError("المبلغ المحصل نقداً لا يمكن أن يتجاوز إجمالي الفاتورة", 400);
+    }
     const treasuryAccountId = body.treasuryAccountId ? String(body.treasuryAccountId).trim() : "t1";
     const revenueAccountCode = body.revenueAccountCode ? String(body.revenueAccountCode).trim() : undefined;
     const revenueAccountId = body.revenueAccountId ? String(body.revenueAccountId).trim() : undefined;
@@ -96,14 +125,37 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
       const cycle = projectId ? await findHarvestCycle(tx, projectId, harvestName) : null;
       const costCenterId = body.costCenterId ? String(body.costCenterId).trim() : null;
-      const customer = await ensureCustomerWithAccountTx(tx, {
-        name: customerName,
-        phone: customerPhone,
-        costCenterId,
-      });
+      const activeTenantSlug = getActiveTenantSlug();
+      const customer = explicitCustomerId
+        ? await tx.customer.findUnique({ where: { id: explicitCustomerId } })
+        : null;
+      const resolvedCustomer =
+        customer ||
+        (await ensureCustomerWithAccountTx(tx, {
+          name: customerName || "عميل نقدي",
+          phone: customerPhone,
+          costCenterId,
+          tenantSlug: activeTenantSlug,
+        }));
 
       let journalEntryId: string | null = null;
       let finalRevenueCode = revenueAccountCode || "411101";
+      let postedInvoice: {
+        id: string;
+        invoiceNumber: string;
+        totalAmount: number;
+        paidAmount: number;
+        balanceDue: number;
+        currency: string;
+        cogsJournalEntryId: string | null;
+      } | null = null;
+      let postedReceipt: { id: string; voucherNumber: string; amount: number } | null = null;
+      let queuedOutboundOrder: {
+        id: string;
+        outboundNumber: string;
+        warehouseId: string;
+        status: string;
+      } | null = null;
 
       const itemId = body.itemId ? String(body.itemId).trim() : null;
       const warehouseId = body.warehouseId ? String(body.warehouseId).trim() : null;
@@ -114,7 +166,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       const overrideCreditLimit =
         Boolean(body.overrideCreditLimit) &&
         (actor.userRole === "SUPER_ADMIN" || actor.userRole === "CHIEF_ACCOUNTANT");
-      const rawItems = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : undefined;
       const parsedItems = rawItems
         ? rawItems.map((it) => ({
             description: String(it.description || dailyBatchLabel).trim(),
@@ -123,6 +174,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             itemId: it.itemId ? String(it.itemId).trim() : null,
             warehouseId: it.warehouseId ? String(it.warehouseId).trim() : warehouseId,
             unitId: it.unitId ? String(it.unitId).trim() : null,
+            unitCode: it.unitCode ? String(it.unitCode).trim() : null,
             taxCodeId: it.taxCodeId ? String(it.taxCodeId).trim() : taxCodeId,
           }))
         : itemId && bundlesCount > 0
@@ -134,6 +186,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
               itemId,
               warehouseId,
               unitId: body.unitId ? String(body.unitId).trim() : null,
+              unitCode: body.unitCode ? String(body.unitCode).trim() : null,
               taxCodeId,
             },
           ]
@@ -142,13 +195,14 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       if (totalAmount > 0) {
         const invRes = await postSalesInvoice({
           tx,
-          customerId: customer.id,
+          customerId: resolvedCustomer.id,
           projectId,
           subProjectId,
           harvestCycleId: cycle?.id ?? null,
+          fulfillmentMode,
           items: parsedItems,
           amount: totalAmount,
-          currency: "YER",
+          currency,
           date: new Date(`${saleDate}T10:00:00Z`),
           dueDate,
           taxCodeId,
@@ -167,29 +221,50 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           treasuryAccountId,
           costCenterId,
           createdById: actor.userId ?? undefined,
+          tenantSlug: activeTenantSlug,
         });
         journalEntryId = invRes.journalEntry.id;
         finalRevenueCode = invRes.invoice.revenueAccountCode || finalRevenueCode;
+        queuedOutboundOrder = invRes.outboundOrder ?? null;
+        postedInvoice = {
+          id: invRes.invoice.id,
+          invoiceNumber: invRes.invoice.invoiceNumber,
+          totalAmount: Number(invRes.invoice.totalAmount),
+          paidAmount: Number(invRes.invoice.paidAmount),
+          balanceDue: Number(invRes.invoice.balanceDue),
+          currency: invRes.invoice.currency,
+          cogsJournalEntryId: invRes.cogsJournalEntryId,
+        };
 
+        // Single canonical ReceiptVoucher when cash/split payment is collected at sale (never creates duplicate InstallmentVoucher)
         if (creditPaid > 0) {
-          await postCustomerReceipt({
+          const rcpRes = await postCustomerReceipt({
             tx,
-            customerId: customer.id,
+            customerId: resolvedCustomer.id,
             invoiceId: invRes.invoice.id,
             projectId,
             subProjectId,
             treasuryId: treasuryAccountId,
             amount: creditPaid,
-            currency: "YER",
+            currency,
             date: new Date(`${saleDate}T10:05:00Z`),
-            notes: `تحصيل عند البيع (${receiptVoucherNo})`,
+            referenceNumber: receiptVoucherNo,
+            notes: `تحصيل عند البيع المباشر (${receiptVoucherNo})`,
             createdById: actor.userId ?? undefined,
+            tenantSlug: activeTenantSlug,
           });
+          postedReceipt = {
+            id: rcpRes.receipt.id,
+            voucherNumber: rcpRes.receipt.voucherNumber,
+            amount: Number(rcpRes.receipt.amount),
+          };
+          postedInvoice.paidAmount = Math.min(postedInvoice.totalAmount, creditPaid);
+          postedInvoice.balanceDue = Math.max(0, postedInvoice.totalAmount - postedInvoice.paidAmount);
         }
       }
 
       const stockGuard =
-        projectId && bundlesCount > 0
+        projectId && bundlesCount > 0 && (!parsedItems || parsedItems.length === 0)
           ? await validateHarvestStockForSaleTx(tx, {
               projectId,
               subProjectId,
@@ -214,9 +289,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           harvestCycleId: cycle?.id ?? null,
           harvestName,
           saleBatchLabel: dailyBatchLabel,
-          customerId: customer.id,
-          customerName: customer.name,
-          customerPhone: customer.phone,
+          customerId: resolvedCustomer.id,
+          customerName: resolvedCustomer.name,
+          customerPhone: resolvedCustomer.phone,
           productGrade,
           bundlesCount,
           unitPrice,
@@ -224,7 +299,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           creditPaid,
           debitReceivable,
           saleDate,
-          receiptVoucherNo,
+          receiptVoucherNo: postedReceipt?.voucherNumber || receiptVoucherNo,
           notes,
           journalEntryId,
         },
@@ -243,24 +318,38 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         ...actor,
         actionType: "إضافة عملية بيع",
         entityReference: sale.id,
-        details: `${customerName} — ${sequenceNumber} / ${dailyBatchLabel} (${bundlesCount} × ${unitPrice} = ${totalAmount.toLocaleString("en-US")} ريال، سند ${receiptVoucherNo})`,
+        details: `${resolvedCustomer.nameAr || resolvedCustomer.name} — ${sequenceNumber} / ${postedInvoice?.invoiceNumber || dailyBatchLabel} (${totalAmount.toLocaleString("en-US")} ${currency}، مسدد ${creditPaid.toLocaleString("en-US")}، ${fulfillmentMode})`,
       });
 
       await syncPublishedCatalogStockTx(tx).catch(() => null);
 
-      return { sale };
+      return { sale, invoice: postedInvoice, receipt: postedReceipt, outboundOrder: queuedOutboundOrder };
     });
 
     const state = await getBootstrapState();
-    return NextResponse.json({ createdId: result.sale.id, state }, { status: 201 });
+    return NextResponse.json(
+      {
+        createdId: result.sale.id,
+        invoice: result.invoice,
+        receipt: result.receipt,
+        outboundOrder: result.outboundOrder,
+        state,
+      },
+      { status: 201 }
+    );
   } catch (error) {
     const msg = error instanceof Error ? error.message : "تعذر حفظ عملية البيع";
     if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     if (msg.includes("NEGATIVE_STOCK_OVERRIDE_FORBIDDEN")) {
       return jsonError(msg, 403);
     }
-    if (msg.includes("CREDIT_LIMIT_EXCEEDED") || msg.includes("NEGATIVE_STOCK_BLOCKED")) {
-      return jsonError(msg, 400);
+    if (
+      msg.includes("CREDIT_LIMIT_EXCEEDED") ||
+      msg.includes("NEGATIVE_STOCK_BLOCKED") ||
+      msg.includes("INSUFFICIENT_STOCK") ||
+      msg.includes("DUPLICATE_COLLECTION_DOCUMENT")
+    ) {
+      return jsonError(msg, msg.includes("DUPLICATE_COLLECTION_DOCUMENT") ? 409 : 400);
     }
     console.error("POST /api/sales error:", error);
     return jsonError(msg, 500);

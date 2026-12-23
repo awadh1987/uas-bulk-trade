@@ -130,6 +130,41 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         tenantSlug: getActiveTenantSlug(),
       });
 
+      // Keep linked SaleTransaction creditPaid/debitReceivable in sync with SalesInvoice
+      try {
+        const syncedInvIds = Array.from(
+          new Set([
+            ...(invoiceId ? [invoiceId] : []),
+            ...(allocations || []).map((a) => a.invoiceId),
+          ])
+        );
+        for (const invId of syncedInvIds) {
+          const inv = await prisma.salesInvoice.findUnique({
+            where: { id: invId },
+            select: { sequenceNumber: true, journalEntryId: true, paidAmount: true, balanceDue: true },
+          });
+          if (!inv) continue;
+          const sale =
+            (inv.sequenceNumber
+              ? await prisma.saleTransaction.findFirst({ where: { sequenceNumber: inv.sequenceNumber } })
+              : null) ||
+            (inv.journalEntryId
+              ? await prisma.saleTransaction.findFirst({ where: { journalEntryId: inv.journalEntryId } })
+              : null);
+          if (sale) {
+            await prisma.saleTransaction.update({
+              where: { id: sale.id },
+              data: {
+                creditPaid: inv.paidAmount,
+                debitReceivable: inv.balanceDue,
+              },
+            });
+          }
+        }
+      } catch {
+        // Non-fatal sync
+      }
+
       // Queue an editable WhatsApp payment-receipt draft if customer has a linked phone
       try {
         await ensurePortalSchemaReady();
@@ -450,6 +485,36 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
 
         if (!isPending) {
           await revertReceiptAllocationsTx(tx, existing);
+          // Sync linked SaleTransaction balances after receipt reversal
+          const affectedInvIds = Array.from(
+            new Set([
+              ...(existing.invoiceId ? [existing.invoiceId] : []),
+              ...parseAllocationsJson<InvoiceAllocationEntry>(existing.allocationsJson).map((a) => a.invoiceId),
+            ])
+          );
+          for (const invId of affectedInvIds) {
+            const inv = await tx.salesInvoice.findUnique({
+              where: { id: invId },
+              select: { sequenceNumber: true, journalEntryId: true, paidAmount: true, balanceDue: true },
+            });
+            if (!inv) continue;
+            const sale =
+              (inv.sequenceNumber
+                ? await tx.saleTransaction.findFirst({ where: { sequenceNumber: inv.sequenceNumber } })
+                : null) ||
+              (inv.journalEntryId
+                ? await tx.saleTransaction.findFirst({ where: { journalEntryId: inv.journalEntryId } })
+                : null);
+            if (sale) {
+              await tx.saleTransaction.update({
+                where: { id: sale.id },
+                data: {
+                  creditPaid: inv.paidAmount,
+                  debitReceivable: inv.balanceDue,
+                },
+              });
+            }
+          }
         }
 
         await voidOrReverseSubledgerJeTx(tx, {

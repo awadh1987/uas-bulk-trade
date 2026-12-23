@@ -7,9 +7,13 @@ import {
   postJournalEntry,
   postSalesInvoice,
   recordAuditDiffTx,
+  syncTreasuryBalancesFromGlTx,
+  type DirectSalesFulfillmentMode,
 } from "@/lib/accounting/ledgerService";
 import { computeDocumentTaxTx } from "@/lib/accounting/taxEngine";
 import { reverseSalesInvoiceStockTx } from "@/lib/inventoryGlBridge";
+import { releaseReservationBucketTx } from "@/lib/inventory/stockBucketEngine";
+import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
 import {
   parseAllocationsJson,
   revertSalesCreditNoteAllocationsTx,
@@ -101,9 +105,14 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         itemId: it.itemId ? String(it.itemId).trim() : null,
         warehouseId: it.warehouseId ? String(it.warehouseId).trim() : null,
         unitId: it.unitId ? String(it.unitId).trim() : null,
+        unitCode: it.unitCode ? String(it.unitCode).trim() : null,
         taxCodeId: it.taxCodeId ? String(it.taxCodeId).trim() : null,
         whtCodeId: it.whtCodeId ? String(it.whtCodeId).trim() : null,
       }));
+      const fulfillmentMode: DirectSalesFulfillmentMode =
+        String(body.fulfillmentMode || "").trim().toUpperCase() === "QUEUE_OUTBOUND_PICK"
+          ? "QUEUE_OUTBOUND_PICK"
+          : "DIRECT_COUNTER_DISPATCH";
       const itemsTotal = parsedItems?.reduce((s, it) => s + it.quantity * it.unitPrice, 0) ?? 0;
       const amount = Number(body.amount) || itemsTotal;
       const currency = String(body.currency || "YER").toUpperCase();
@@ -134,6 +143,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         subProjectId,
         harvestCycleId,
         invoiceType,
+        fulfillmentMode,
         originalInvoiceId,
         allocations,
         items: parsedItems,
@@ -604,6 +614,44 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
             createdById: auth.actor.userId ?? undefined,
             reason: `استرداد مخزون عند إلغاء الفاتورة ${existing.invoiceNumber}`,
           });
+
+          // Release any queued outbound reservations created via QUEUE_OUTBOUND_PICK
+          const queuedOutbounds = await tx.commercialOutboundOrder.findMany({
+            where: {
+              tenantSlug,
+              requestId: existing.id,
+              status: { in: ["pending_pick", "picking"] },
+            },
+          });
+          for (const out of queuedOutbounds) {
+            let outLines: Array<{ itemId?: string; warehouseId?: string; requestedBaseQty?: number }> = [];
+            try {
+              outLines = JSON.parse(out.linesJson || "[]");
+            } catch {
+              outLines = [];
+            }
+            for (const ol of outLines) {
+              if (ol.itemId && Number(ol.requestedBaseQty || 0) > 0) {
+                await releaseReservationBucketTx(tx, {
+                  tenantSlug,
+                  itemId: ol.itemId,
+                  warehouseId: ol.warehouseId || out.warehouseId,
+                  qtyBase: Number(ol.requestedBaseQty),
+                  postingDate: existing.date,
+                  referenceId: existing.invoiceNumber,
+                  actor: {
+                    userId: auth.actor.userId ?? null,
+                    userDisplay: auth.actor.userDisplay || "مسؤول المبيعات",
+                    userRole: auth.actor.userRole,
+                  },
+                });
+              }
+            }
+            await tx.commercialOutboundOrder.update({
+              where: { id: out.id },
+              data: { status: "cancelled", notes: `${out.notes || ""} [ملغى مع الفاتورة]` },
+            });
+          }
         }
 
         if (!isPending && isCreditNote) {
@@ -619,6 +667,8 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
           where: { id },
           data: { status: "VOIDED", documentStatus: "VOIDED", balanceDue: 0 },
         });
+        await syncTreasuryBalancesFromGlTx(tx);
+        await syncPublishedCatalogStockTx(tx).catch(() => null);
 
         await recordAuditDiffTx(tx, {
           userId: auth.actor.userId,

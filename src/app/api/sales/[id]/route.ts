@@ -6,6 +6,8 @@ import {
 } from "@/lib/accounting/ledgerService";
 import { voidOrReverseSubledgerJeTx } from "@/lib/accounting/subledgerReversalHelpers";
 import { reverseSalesInvoiceStockTx } from "@/lib/inventoryGlBridge";
+import { releaseReservationBucketTx } from "@/lib/inventory/stockBucketEngine";
+import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import { appendAuditLogTx, getBootstrapState } from "@/lib/serverBootstrap";
 import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
 import {
@@ -180,6 +182,44 @@ export const DELETE = withTenantRoute(async function DELETE(
           createdById: actor.userId ?? undefined,
           reason: `استرداد مخزون لبيع محذوف (${linkedInvoice.invoiceNumber})`,
         });
+
+        const tenantSlug = getActiveTenantSlug();
+        const queuedOutbounds = await tx.commercialOutboundOrder.findMany({
+          where: {
+            tenantSlug,
+            requestId: linkedInvoice.id,
+            status: { in: ["pending_pick", "picking"] },
+          },
+        });
+        for (const out of queuedOutbounds) {
+          let outLines: Array<{ itemId?: string; warehouseId?: string; requestedBaseQty?: number }> = [];
+          try {
+            outLines = JSON.parse(out.linesJson || "[]");
+          } catch {
+            outLines = [];
+          }
+          for (const ol of outLines) {
+            if (ol.itemId && Number(ol.requestedBaseQty || 0) > 0) {
+              await releaseReservationBucketTx(tx, {
+                tenantSlug,
+                itemId: ol.itemId,
+                warehouseId: ol.warehouseId || out.warehouseId,
+                qtyBase: Number(ol.requestedBaseQty),
+                postingDate: rec.saleDate,
+                referenceId: linkedInvoice.invoiceNumber,
+                actor: {
+                  userId: actor.userId ?? null,
+                  userDisplay: actor.userDisplay || "مسؤول المبيعات",
+                  userRole: actor.userRole,
+                },
+              });
+            }
+          }
+          await tx.commercialOutboundOrder.update({
+            where: { id: out.id },
+            data: { status: "cancelled", notes: `${out.notes || ""} [ملغى مع حذف البيع]` },
+          });
+        }
 
         await tx.salesInvoice.update({
           where: { id: linkedInvoice.id },

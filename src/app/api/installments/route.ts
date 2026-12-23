@@ -3,9 +3,11 @@ import { prisma, withTenantRoute } from "@/lib/prisma";
 import { computeQrVerificationCode } from "@/lib/formulas";
 import {
   ensureWorkerWithAccountTx,
+  getExchangeRateToYER,
   postJournalEntry,
   syncTreasuryBalancesFromGlTx,
 } from "@/lib/accounting/ledgerService";
+import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import { voidOrReverseSubledgerJeTx } from "@/lib/accounting/subledgerReversalHelpers";
 import { appendAuditLogTx, getBootstrapState } from "@/lib/serverBootstrap";
 import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
@@ -55,9 +57,28 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         let workerWageEntryId: string | null = null;
         let journalEntryId: string | null = null;
 
-        const existingVoucher = await tx.installmentVoucher.findUnique({
-          where: { voucherNo: baseVoucherNo },
-        });
+        const activeTenantSlug = getActiveTenantSlug();
+        const [existingVoucher, existingReceipt] = await Promise.all([
+          tx.installmentVoucher.findUnique({
+            where: { voucherNo: baseVoucherNo },
+          }),
+          type === "CUSTOMER_RECEIPT" && body.voucherNo && String(body.voucherNo).trim()
+            ? tx.receiptVoucher.findFirst({
+                where: {
+                  tenantSlug: activeTenantSlug,
+                  documentStatus: { notIn: ["VOIDED", "REJECTED"] },
+                  OR: [{ voucherNumber: baseVoucherNo }, { referenceNumber: baseVoucherNo }],
+                },
+                select: { id: true, voucherNumber: true },
+              })
+            : Promise.resolve(null),
+        ]);
+        if (existingReceipt) {
+          return {
+            status: "DUPLICATE_COLLECTION_DOCUMENT" as const,
+            error: `DUPLICATE_COLLECTION_DOCUMENT: رقم السند (${baseVoucherNo}) مسجل مسبقاً في سند القبض ${existingReceipt.voucherNumber}.`,
+          };
+        }
         if (existingVoucher && body.voucherNo && String(body.voucherNo).trim()) {
           return {
             status: "DUPLICATE_COLLECTION_DOCUMENT" as const,
@@ -68,13 +89,11 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           ? `${baseVoucherNo}-${Date.now().toString().slice(-4)}`
           : baseVoucherNo;
 
-        const resolveTreasuryRate = async (currency: string) => {
-          const c = (currency || "YER").toUpperCase();
-          if (c === "YER") return 1;
-          const rateRow = await tx.currencyRate.findUnique({ where: { currencyCode: c } });
-          return Number(rateRow?.rateToYER) || (c === "SAR" ? 425 : c === "USD" ? 1620 : 1);
-        };
-        const trRate = await resolveTreasuryRate(treasury.currency);
+        const trRate = await getExchangeRateToYER(
+          tx,
+          treasury.currency || "YER",
+          new Date(`${paymentDate}T12:00:00Z`)
+        );
 
         if (type === "CUSTOMER_RECEIPT") {
           const sale = await tx.saleTransaction.findUnique({
