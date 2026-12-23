@@ -1471,8 +1471,8 @@ export async function getClientPortalFinancialSnapshot(params: {
     prisma.salesInvoice.findMany({
       where: {
         customerId: params.customerId,
-        status: { not: "VOIDED" },
-        documentStatus: { not: "VOIDED" },
+        status: { notIn: ["VOIDED", "DRAFT"] },
+        documentStatus: { notIn: ["VOIDED", "DRAFT"] },
       },
       include: { items: true },
       orderBy: { date: "desc" },

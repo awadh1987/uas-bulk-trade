@@ -60,7 +60,9 @@ interface BarcodeScannerControlProps {
   referenceId?: string | null;
   referenceType?: string | null;
   compact?: boolean;
+  duplicateDebounceMs?: number;
   onResolved?: (candidate: BarcodeResolutionCandidate, event: BarcodeScanEvent) => void;
+  onNotFound?: (code: string, event: BarcodeScanEvent) => void;
   onOperationCompleted?: (result: {
     mode: BarcodeScanOperationMode;
     candidate: BarcodeResolutionCandidate;
@@ -87,7 +89,9 @@ export function BarcodeScannerControl({
   referenceId = "",
   referenceType = "",
   compact = false,
+  duplicateDebounceMs = 450,
   onResolved,
+  onNotFound,
   onOperationCompleted,
   onToast,
 }: BarcodeScannerControlProps) {
@@ -129,6 +133,7 @@ export function BarcodeScannerControl({
   const serialRef = useRef<WebSerialScanner | null>(null);
   const bleRef = useRef<WebBluetoothScanner | null>(null);
   const relayRef = useRef<LanIntentRelayScanner | null>(null);
+  const lastScanRef = useRef<{ code: string; at: number } | null>(null);
 
   const caps = typeof window !== "undefined" ? detectHardwareCapabilities() : null;
 
@@ -150,6 +155,17 @@ export function BarcodeScannerControl({
     ) => {
       const code = event.code.trim();
       if (!code) return;
+      if (!selection && event.transport !== "MANUAL" && duplicateDebounceMs > 0) {
+        const nowMs = Date.now();
+        if (
+          lastScanRef.current &&
+          lastScanRef.current.code === code &&
+          nowMs - lastScanRef.current.at < duplicateDebounceMs
+        ) {
+          return;
+        }
+        lastScanRef.current = { code, at: nowMs };
+      }
       setBusy(true);
       try {
         const res = await fetch("/api/ops/inventory/barcodes", {
@@ -228,6 +244,7 @@ export function BarcodeScannerControl({
             referenceId: refInput.trim() || null,
             message: `الباركود (${code}) غير مسجل في كتالوج المنشأة`,
           });
+          onNotFound?.(code, event);
           onToast?.(`⚠️ الباركود (${code}) غير مرتبط بأي صنف أو وحدة تعبئة`);
           return;
         }
@@ -277,9 +294,11 @@ export function BarcodeScannerControl({
       appendLedger,
       audioEnabled,
       batchInput,
+      duplicateDebounceMs,
       enteredQty,
       expiryInput,
       mode,
+      onNotFound,
       onOperationCompleted,
       onResolved,
       onToast,

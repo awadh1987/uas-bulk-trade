@@ -243,7 +243,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       }),
       prisma.salesInvoice.findMany({
         where: {
-          status: { not: "VOIDED" },
+          status: { notIn: ["VOIDED", "DRAFT"] },
           ...(costCenterId ? { costCenterId } : {}),
           ...(dateWhere ? { date: dateWhere } : {}),
         },

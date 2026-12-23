@@ -45,6 +45,7 @@ import {
   syncInventoryItemToPortalBoardTx,
   validateSkuAndBarcodeConflictTx,
 } from "@/lib/catalog/unifiedCatalogService";
+import { searchTenantCatalogTypeahead } from "@/lib/catalog/catalogSearchEngine";
 
 export const dynamic = "force-dynamic";
 
@@ -78,12 +79,33 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     ]);
 
     const tenantSlugFilter = resolveTenantSlugWhere();
-    const rawSector = (req.nextUrl.searchParams.get("sectorType") || "").trim().toUpperCase();
+    const sp = req.nextUrl.searchParams;
+    const rawSector = (sp.get("sectorType") || "").trim().toUpperCase();
     const sectorFilter =
       rawSector === "COMMERCIAL" || rawSector === "HARVEST" ? rawSector : undefined;
-    const rawStatus = (req.nextUrl.searchParams.get("status") || "").trim().toUpperCase();
-    const whZoneFilter = (req.nextUrl.searchParams.get("whZone") || "").trim();
-    const expiryStatusFilter = (req.nextUrl.searchParams.get("expiryStatus") || "").trim().toUpperCase();
+    const rawStatus = (sp.get("status") || "").trim().toUpperCase();
+    const whZoneFilter = (sp.get("whZone") || "").trim();
+    const expiryStatusFilter = (sp.get("expiryStatus") || "").trim().toUpperCase();
+    const mode = (sp.get("mode") || "").trim().toLowerCase();
+    const typeaheadQuery = (sp.get("q") ?? sp.get("search") ?? "").trim();
+    const warehouseIdFilter = (sp.get("warehouseId") || "").trim() || null;
+
+    if (mode === "typeahead" || sp.get("typeahead") === "1" || sp.get("typeahead") === "true") {
+      const limitParam = Number.parseInt(sp.get("limit") || "35", 10);
+      const res = await searchTenantCatalogTypeahead({
+        tenantSlugWhere: tenantSlugFilter,
+        query: typeaheadQuery,
+        warehouseId: warehouseIdFilter,
+        sectorType: sectorFilter ?? null,
+        limit: Number.isFinite(limitParam) ? limitParam : 35,
+        includeArchived: rawStatus === "ARCHIVED",
+      });
+      return NextResponse.json({
+        success: true,
+        mode: "typeahead",
+        ...res,
+      });
+    }
 
     const items = await prisma.inventoryItem.findMany({
       where: {

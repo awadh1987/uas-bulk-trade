@@ -32,6 +32,16 @@ import {
 import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import { withIdempotency } from "@/lib/idempotencyGuard";
 import { emitWorkspaceWebhookEventBackground } from "@/lib/workspaceWebhooks";
+import {
+  convertDraftSalesInvoice,
+  deleteDraftSalesInvoice,
+  getDraftSalesInvoice,
+  listDraftSalesInvoices,
+  releaseDraftSoftHold,
+  releaseExpiredDraftSoftHoldsTx,
+  saveDraftSalesInvoice,
+  type DirectSalesDraftLineInput,
+} from "@/lib/sales/directSalesDraftEngine";
 
 export const dynamic = "force-dynamic";
 
@@ -42,12 +52,53 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 
     const tenantSlug = getActiveTenantSlug();
     const { searchParams } = new URL(req.url);
+    const draftId = (searchParams.get("draftId") || "").trim();
+    const statusParam = (searchParams.get("status") || "").trim().toUpperCase();
+    const draftsOnly = searchParams.get("draftsOnly") === "true" || statusParam === "DRAFT";
+
+    if (draftId) {
+      const draft = await getDraftSalesInvoice({
+        tenantSlug,
+        draftId,
+        actor: {
+          userId: auth.actor.userId ?? null,
+          userRole: auth.actor.userRole,
+          userDisplay: auth.actor.userDisplay || "مسؤول المبيعات",
+        },
+      });
+      if (!draft) return jsonError("مسودة الفاتورة غير موجودة", 404);
+      return NextResponse.json({ success: true, draft });
+    }
+
+    if (draftsOnly) {
+      const res = await listDraftSalesInvoices({
+        tenantSlug,
+        actor: {
+          userId: auth.actor.userId ?? null,
+          userRole: auth.actor.userRole,
+          userDisplay: auth.actor.userDisplay || "مسؤول المبيعات",
+        },
+      });
+      return NextResponse.json({
+        success: true,
+        drafts: res.drafts,
+        expiredReleasedCount: res.expiredReleasedCount,
+      });
+    }
+
     const projectId = searchParams.get("projectId");
     const includeVoided = searchParams.get("includeVoided") === "true";
+    const includeDrafts = searchParams.get("includeDrafts") === "true";
+    const excludedStatuses = [
+      ...(!includeVoided ? ["VOIDED"] : []),
+      ...(!includeDrafts ? ["DRAFT"] : []),
+    ];
     const invoices = await prisma.salesInvoice.findMany({
       where: {
         tenantSlug,
-        ...(!includeVoided ? { status: { not: "VOIDED" }, documentStatus: { not: "VOIDED" } } : {}),
+        ...(excludedStatuses.length > 0
+          ? { status: { notIn: excludedStatuses }, documentStatus: { notIn: excludedStatuses } }
+          : {}),
         ...(projectId && projectId !== "ALL" ? { projectId } : {}),
       },
       include: {
@@ -83,6 +134,140 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       });
       if (!auth.ok) return auth.response;
       const actor = auth.actor;
+      const tenantSlug = getActiveTenantSlug();
+      const draftActor = {
+        userId: actor.userId ?? null,
+        userRole: actor.userRole,
+        userDisplay: actor.userDisplay || "مسؤول المبيعات",
+      };
+
+      const bodyAction = String(body.action || "").trim().toUpperCase();
+      const requestedStatus = String(body.status || "").trim().toUpperCase();
+
+      if (bodyAction === "RELEASE_EXPIRED_HOLDS") {
+        const res = await prisma.$transaction((tx) =>
+          releaseExpiredDraftSoftHoldsTx(tx, { tenantSlug, actor: draftActor })
+        );
+        return NextResponse.json({ success: true, ...res });
+      }
+
+      if (bodyAction === "RELEASE_DRAFT_HOLD") {
+        const targetDraftId = String(body.draftId || body.id || "").trim();
+        if (!targetDraftId) return jsonError("معرف المسودة مطلوب لفك الحجز المبدئي", 400);
+        const res = await releaseDraftSoftHold({
+          tenantSlug,
+          draftId: targetDraftId,
+          actor: draftActor,
+        });
+        return NextResponse.json({ success: true, ...res });
+      }
+
+      if (bodyAction === "SAVE_DRAFT" || requestedStatus === "DRAFT") {
+        const rawDraftItems = Array.isArray(body.items)
+          ? (body.items as Array<Record<string, unknown>>)
+          : [];
+        const draftItems: DirectSalesDraftLineInput[] = rawDraftItems.map((it) => ({
+          key: it.key ? String(it.key) : undefined,
+          itemId: it.itemId ? String(it.itemId).trim() : null,
+          sku: it.sku ? String(it.sku).trim() : "",
+          description: String(it.description || "").trim(),
+          unitId: it.unitId ? String(it.unitId).trim() : null,
+          unitCode: it.unitCode ? String(it.unitCode).trim() : null,
+          unitLabel: it.unitLabel ? String(it.unitLabel).trim() : null,
+          factorToBase: it.factorToBase !== undefined ? Number(it.factorToBase) : undefined,
+          quantity: Number(it.quantity) || 0,
+          unitPrice: Number(it.unitPrice) || 0,
+          listUnitPrice:
+            it.listUnitPrice !== undefined && it.listUnitPrice !== null
+              ? Number(it.listUnitPrice)
+              : null,
+          priceOverridden: Boolean(it.priceOverridden),
+          priceOverrideReason: it.priceOverrideReason ? String(it.priceOverrideReason) : null,
+          warehouseId: it.warehouseId ? String(it.warehouseId).trim() : null,
+        }));
+        const draft = await saveDraftSalesInvoice({
+          tenantSlug,
+          draftId: body.draftId ? String(body.draftId).trim() : body.id ? String(body.id).trim() : null,
+          ticketId: body.ticketId ? String(body.ticketId).trim() : undefined,
+          ticketLabel: body.ticketLabel ? String(body.ticketLabel).trim() : undefined,
+          customerId: body.customerId ? String(body.customerId).trim() : null,
+          warehouseId: body.warehouseId ? String(body.warehouseId).trim() : null,
+          fulfillmentMode:
+            String(body.fulfillmentMode || "").trim().toUpperCase() === "QUEUE_OUTBOUND_PICK"
+              ? "QUEUE_OUTBOUND_PICK"
+              : "DIRECT_COUNTER_DISPATCH",
+          settlementMode:
+            String(body.settlementMode || "CASH").trim().toUpperCase() === "CREDIT"
+              ? "CREDIT"
+              : String(body.settlementMode || "CASH").trim().toUpperCase() === "SPLIT"
+                ? "SPLIT"
+                : "CASH",
+          splitPaidInput: body.splitPaidInput !== undefined ? String(body.splitPaidInput) : "",
+          tenderedCash:
+            body.tenderedCash !== undefined && body.tenderedCash !== null && body.tenderedCash !== ""
+              ? Number(body.tenderedCash)
+              : null,
+          treasuryAccountId: body.treasuryAccountId ? String(body.treasuryAccountId).trim() : "t1",
+          currency: body.currency ? String(body.currency).trim().toUpperCase() : "YER",
+          date: body.date ? String(body.date).trim() : undefined,
+          notes: body.notes ? String(body.notes) : "",
+          overrideCreditLimit: Boolean(body.overrideCreditLimit),
+          creditOverrideReason: body.creditOverrideReason ? String(body.creditOverrideReason) : null,
+          softHoldEnabled: Boolean(body.softHoldEnabled),
+          softHoldTtlMinutes:
+            body.softHoldTtlMinutes !== undefined ? Number(body.softHoldTtlMinutes) : undefined,
+          softHoldExpiresAt: body.softHoldExpiresAt ? String(body.softHoldExpiresAt) : null,
+          items: draftItems,
+          actor: draftActor,
+        });
+        return NextResponse.json({ success: true, draft }, { status: 201 });
+      }
+
+      if (bodyAction === "CONVERT_DRAFT") {
+        const targetDraftId = String(body.draftId || body.id || "").trim();
+        if (!targetDraftId) return jsonError("معرف المسودة مطلوب للترحيل", 400);
+        const converted = await convertDraftSalesInvoice({
+          tenantSlug,
+          draftId: targetDraftId,
+          customerId: body.customerId ? String(body.customerId).trim() : null,
+          warehouseId: body.warehouseId ? String(body.warehouseId).trim() : null,
+          fulfillmentMode: body.fulfillmentMode
+            ? String(body.fulfillmentMode).trim().toUpperCase() === "QUEUE_OUTBOUND_PICK"
+              ? "QUEUE_OUTBOUND_PICK"
+              : "DIRECT_COUNTER_DISPATCH"
+            : undefined,
+          creditPaid:
+            body.creditPaid !== undefined
+              ? Number(body.creditPaid)
+              : body.credit !== undefined
+                ? Number(body.credit)
+                : undefined,
+          tenderedCash:
+            body.tenderedCash !== undefined && body.tenderedCash !== null && body.tenderedCash !== ""
+              ? Number(body.tenderedCash)
+              : null,
+          treasuryAccountId: body.treasuryAccountId ? String(body.treasuryAccountId).trim() : null,
+          currency: body.currency ? String(body.currency).trim().toUpperCase() : undefined,
+          date: body.date ? String(body.date).trim() : undefined,
+          notes: body.notes !== undefined ? String(body.notes) : undefined,
+          overrideCreditLimit:
+            body.overrideCreditLimit !== undefined ? Boolean(body.overrideCreditLimit) : undefined,
+          creditOverrideReason: body.creditOverrideReason ? String(body.creditOverrideReason) : null,
+          actor: draftActor,
+        });
+        emitWorkspaceWebhookEventBackground({
+          workspaceSlug: tenantSlug,
+          eventType: "invoice.posted",
+          data: {
+            invoiceId: converted.invoice.id,
+            invoiceNumber: converted.invoice.invoiceNumber,
+            totalAmount: converted.invoice.totalAmount,
+            currency: converted.invoice.currency,
+            convertedFromDraftNumber: converted.convertedFromDraftNumber,
+          },
+        });
+        return NextResponse.json({ success: true, ...converted }, { status: 201 });
+      }
 
       const customerId = String(body.customerId || "").trim();
       const projectId = body.projectId ? String(body.projectId).trim() || null : null;
@@ -184,10 +369,15 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     } catch (error) {
       const msg = error instanceof Error ? error.message : "تعذر إصدار فاتورة المبيعات";
       if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
+      if (msg.includes("DRAFT_NOT_FOUND") || msg.includes("CUSTOMER_NOT_FOUND")) {
+        return jsonError(msg, 404);
+      }
       const conflict =
         msg.includes("CREDIT_LIMIT_EXCEEDED") ||
         msg.includes("ALLOCATION_EXCEEDS_BALANCE_DUE") ||
-        msg.includes("OVER_ALLOCATION");
+        msg.includes("OVER_ALLOCATION") ||
+        msg.includes("INSUFFICIENT_AVAILABLE_STOCK") ||
+        msg.includes("STOCK_CONCURRENCY_CONFLICT");
       return jsonError(msg, conflict ? 409 : 400);
     }
   });
@@ -205,6 +395,85 @@ async function handleInvoiceUpdate(req: NextRequest) {
       include: { customer: true, project: true, harvestCycle: true, items: true },
     });
     if (!existing) return jsonError("فاتورة المبيعات غير موجودة", 404);
+
+    if (existing.status === "DRAFT" && existing.documentStatus === "DRAFT") {
+      const draftAuth = await authorizeApiAction(body, req, {
+        moduleId: "sales",
+        action: "edit",
+      });
+      if (!draftAuth.ok) return draftAuth.response;
+      const draftActor = {
+        userId: draftAuth.actor.userId ?? null,
+        userRole: draftAuth.actor.userRole,
+        userDisplay: draftAuth.actor.userDisplay || "مسؤول المبيعات",
+      };
+      const patchAction = String(body.action || "").trim().toUpperCase();
+      if (patchAction === "RELEASE_DRAFT_HOLD") {
+        const rel = await releaseDraftSoftHold({
+          tenantSlug,
+          draftId: existing.id,
+          actor: draftActor,
+        });
+        return NextResponse.json({ success: true, ...rel });
+      }
+      const rawDraftItems = Array.isArray(body.items)
+        ? (body.items as Array<Record<string, unknown>>)
+        : [];
+      const draft = await saveDraftSalesInvoice({
+        tenantSlug,
+        draftId: existing.id,
+        ticketId: body.ticketId ? String(body.ticketId).trim() : undefined,
+        ticketLabel: body.ticketLabel ? String(body.ticketLabel).trim() : undefined,
+        customerId: body.customerId ? String(body.customerId).trim() : null,
+        warehouseId: body.warehouseId ? String(body.warehouseId).trim() : null,
+        fulfillmentMode:
+          String(body.fulfillmentMode || "").trim().toUpperCase() === "QUEUE_OUTBOUND_PICK"
+            ? "QUEUE_OUTBOUND_PICK"
+            : "DIRECT_COUNTER_DISPATCH",
+        settlementMode:
+          String(body.settlementMode || "CASH").trim().toUpperCase() === "CREDIT"
+            ? "CREDIT"
+            : String(body.settlementMode || "CASH").trim().toUpperCase() === "SPLIT"
+              ? "SPLIT"
+              : "CASH",
+        splitPaidInput: body.splitPaidInput !== undefined ? String(body.splitPaidInput) : "",
+        tenderedCash:
+          body.tenderedCash !== undefined && body.tenderedCash !== null && body.tenderedCash !== ""
+            ? Number(body.tenderedCash)
+            : null,
+        treasuryAccountId: body.treasuryAccountId ? String(body.treasuryAccountId).trim() : "t1",
+        currency: body.currency ? String(body.currency).trim().toUpperCase() : existing.currency,
+        date: body.date ? String(body.date).trim() : existing.date.toISOString().slice(0, 10),
+        notes: body.notes !== undefined ? String(body.notes) : existing.notes || "",
+        overrideCreditLimit: Boolean(body.overrideCreditLimit),
+        creditOverrideReason: body.creditOverrideReason ? String(body.creditOverrideReason) : null,
+        softHoldEnabled: Boolean(body.softHoldEnabled),
+        softHoldTtlMinutes:
+          body.softHoldTtlMinutes !== undefined ? Number(body.softHoldTtlMinutes) : undefined,
+        softHoldExpiresAt: body.softHoldExpiresAt ? String(body.softHoldExpiresAt) : null,
+        items: rawDraftItems.map((it) => ({
+          key: it.key ? String(it.key) : undefined,
+          itemId: it.itemId ? String(it.itemId).trim() : null,
+          sku: it.sku ? String(it.sku).trim() : "",
+          description: String(it.description || "").trim(),
+          unitId: it.unitId ? String(it.unitId).trim() : null,
+          unitCode: it.unitCode ? String(it.unitCode).trim() : null,
+          unitLabel: it.unitLabel ? String(it.unitLabel).trim() : null,
+          factorToBase: it.factorToBase !== undefined ? Number(it.factorToBase) : undefined,
+          quantity: Number(it.quantity) || 0,
+          unitPrice: Number(it.unitPrice) || 0,
+          listUnitPrice:
+            it.listUnitPrice !== undefined && it.listUnitPrice !== null
+              ? Number(it.listUnitPrice)
+              : null,
+          priceOverridden: Boolean(it.priceOverridden),
+          priceOverrideReason: it.priceOverrideReason ? String(it.priceOverrideReason) : null,
+          warehouseId: it.warehouseId ? String(it.warehouseId).trim() : null,
+        })),
+        actor: draftActor,
+      });
+      return NextResponse.json({ success: true, draft });
+    }
     if (existing.status === "VOIDED" || existing.documentStatus === "VOIDED") {
       return jsonError("لا يمكن تعديل فاتورة ملغاة", 400);
     }
@@ -549,6 +818,23 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
         where: { id, tenantSlug },
       });
       if (!existing) return jsonError("فاتورة المبيعات غير موجودة", 404);
+
+      if (existing.status === "DRAFT" && existing.documentStatus === "DRAFT") {
+        const deleted = await deleteDraftSalesInvoice({
+          tenantSlug,
+          draftId: existing.id,
+          actor: {
+            userId: auth.actor.userId ?? null,
+            userRole: auth.actor.userRole,
+            userDisplay: auth.actor.userDisplay || "مسؤول المبيعات",
+          },
+        });
+        return NextResponse.json({
+          success: true,
+          draftDeleted: true,
+          ...deleted,
+        });
+      }
       if (existing.status === "VOIDED" || existing.documentStatus === "VOIDED") {
         return jsonError("فاتورة المبيعات ملغاة مسبقاً", 400);
       }

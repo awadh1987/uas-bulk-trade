@@ -1,13 +1,19 @@
 "use client";
 
-import React, { useCallback, useEffect, useId, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Banknote,
   Barcode,
+  Bookmark,
   CheckCircle2,
+  Clock,
   CreditCard,
+  FileText,
+  FolderOpen,
   Globe,
   Link2,
+  LockOpen,
   Package,
   Plus,
   Printer,
@@ -21,11 +27,13 @@ import {
   UserPlus,
   Wallet,
   Warehouse as WarehouseIcon,
+  X,
 } from "lucide-react";
 import { BarcodeScannerControl } from "@/components/barcode/BarcodeScannerControl";
 import { QuickMasterCreateModal } from "@/components/QuickMasterCreateModal";
 import { UasDateInput } from "@/components/UasDateInput";
 import type { BarcodeResolutionCandidate } from "@/lib/barcode/barcodeEngine";
+import type { CatalogTypeaheadItem, CatalogTypeaheadUnitTier } from "@/lib/catalog/catalogSearchEngine";
 import { fmtNum } from "@/lib/formulas";
 import { formatIsoToDmy, formatMoney } from "@/lib/uiFormatters";
 import { openExternalOrWhatsApp } from "@/lib/nativeBridge";
@@ -39,105 +47,22 @@ import type {
   UasTreasuryAccount,
   UasUser,
 } from "@/types/uas";
-
-interface DirectCustomerOption {
-  id: string;
-  code: string;
-  nameAr: string;
-  phone: string;
-  creditLimit: number;
-  pricingTier?: string;
-  totalReceivable: number;
-  overdueBalance?: number;
-  account?: { id: string; code: string; nameAr: string } | null;
-  portalAccount?: {
-    id: string;
-    status: string;
-    email: string;
-    phone: string;
-  } | null;
-}
-
-interface DirectWarehouseOption {
-  id: string;
-  code: string;
-  nameAr: string;
-  isDefault?: boolean;
-}
-
-interface DirectCatalogConversion {
-  unitId: string;
-  unitCode?: string | null;
-  unitName?: string | null;
-  unit?: { id: string; code: string; nameAr: string } | null;
-  factorToBase?: number | string;
-  sellPrice?: number | string | null;
-  bulkUnitPrice?: number | string | null;
-  partialUnitPrice?: number | string | null;
-}
-
-interface DirectCatalogItem {
-  id: string;
-  sku: string;
-  barcode?: string | null;
-  nameAr: string;
-  nameEn?: string | null;
-  wholesalePrice: number;
-  retailPrice: number;
-  availableBaseQty?: number;
-  baseUnitId?: string;
-  defaultWarehouseId?: string | null;
-  baseUnit?: { id?: string; code?: string; nameAr?: string } | null;
-  conversions?: DirectCatalogConversion[];
-}
-
-interface ComposerUnitOption {
-  unitId: string;
-  unitCode: string;
-  unitLabel: string;
-  factorToBase: number;
-  unitPrice: number;
-}
-
-interface ComposerLine {
-  key: string;
-  itemId: string | null;
-  sku: string;
-  description: string;
-  unitId: string | null;
-  unitCode: string;
-  unitLabel: string;
-  factorToBase: number;
-  quantity: number;
-  unitPrice: number;
-  availableBaseQty: number | null;
-  unitOptions: ComposerUnitOption[];
-}
-
-interface PostedDirectInvoiceSummary {
-  saleId: string;
-  invoiceNumber: string;
-  customerName: string;
-  customerPhone: string;
-  customerAccountCode: string | null;
-  date: string;
-  currency: string;
-  totalAmount: number;
-  paidAmount: number;
-  balanceDue: number;
-  receiptVoucherNumber: string | null;
-  outboundNumber: string | null;
-  fulfillmentMode: "DIRECT_COUNTER_DISPATCH" | "QUEUE_OUTBOUND_PICK";
-  hasCogsJournal: boolean;
-  lines: Array<{
-    description: string;
-    sku: string;
-    unitLabel: string;
-    quantity: number;
-    unitPrice: number;
-    lineTotal: number;
-  }>;
-}
+import { UnknownBarcodeQuickModal } from "@/components/sales/UnknownBarcodeQuickModal";
+import {
+  buildUnitOptionsFromTypeahead,
+  createEmptyTicket,
+  loadPersistedTickets,
+  newLineKey,
+  persistTicketsToStorage,
+  type ActivePosShiftSummary,
+  type ComposerLine,
+  type CounterDrawerSessionStats,
+  type CounterTicketState,
+  type DirectCustomerOption,
+  type DirectWarehouseOption,
+  type PostedDirectInvoiceSummary,
+  type ServerParkedDraft,
+} from "@/components/sales/directSalesTypes";
 
 export interface DirectSalesInvoiceComposerProps {
   treasuryAccounts: UasTreasuryAccount[];
@@ -149,49 +74,15 @@ export interface DirectSalesInvoiceComposerProps {
   onToast: (msg: string) => void;
 }
 
-function buildUnitOptionsForItem(item: DirectCatalogItem): ComposerUnitOption[] {
-  const opts: ComposerUnitOption[] = [];
-  const baseUnitId = item.baseUnitId || item.baseUnit?.id || "";
-  const baseCode = String(item.baseUnit?.code || "PIECE").toUpperCase();
-  const baseLabel = item.baseUnit?.nameAr || "حبة";
-  const partialPrice = Number(item.retailPrice || item.wholesalePrice || 0);
-
-  if (baseUnitId) {
-    opts.push({
-      unitId: baseUnitId,
-      unitCode: baseCode,
-      unitLabel: baseLabel,
-      factorToBase: 1,
-      unitPrice: partialPrice,
-    });
-  }
-
-  for (const conv of item.conversions || []) {
-    const uId = conv.unitId || conv.unit?.id || "";
-    if (!uId || opts.some((o) => o.unitId === uId)) continue;
-    const factor = Math.max(0.0001, Number(conv.factorToBase || 1));
-    const uCode = String(conv.unitCode || conv.unit?.code || "CARTON").toUpperCase();
-    const uLabel = conv.unitName || conv.unit?.nameAr || (factor > 1 ? "كرتون" : baseLabel);
-    const bulkP = Number(
-      conv.bulkUnitPrice ?? conv.sellPrice ?? (factor > 1 ? item.wholesalePrice : partialPrice) ?? 0
-    );
-    const resolvedPrice =
-      bulkP > 0 ? bulkP : partialPrice > 0 ? Math.round(partialPrice * factor * 100) / 100 : 0;
-    opts.push({
-      unitId: uId,
-      unitCode: uCode,
-      unitLabel: uLabel,
-      factorToBase: factor,
-      unitPrice: resolvedPrice,
-    });
-  }
-
-  // Prefer bulk/carton tier first for commercial wholesale speed
-  return opts.sort((a, b) => b.factorToBase - a.factorToBase);
-}
-
-function newLineKey(): string {
-  return `dl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+function formatHoldRemaining(expiresAt: string | null): string {
+  if (!expiresAt) return "";
+  const diffMs = new Date(expiresAt).getTime() - Date.now();
+  if (diffMs <= 0) return "منتهي الصلاحية";
+  const mins = Math.ceil(diffMs / 60_000);
+  if (mins < 60) return `حجز ${mins} د`;
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem > 0 ? `حجز ${hrs}س ${rem}د` : `حجز ${hrs}س`;
 }
 
 export function DirectSalesInvoiceComposer({
@@ -204,47 +95,153 @@ export function DirectSalesInvoiceComposer({
   onToast,
 }: DirectSalesInvoiceComposerProps) {
   const formUid = useId();
+  const tenantSlug = enterpriseProfile?.tenantSlug || "default";
+  const defaultTreasuryId = treasuryAccounts[0]?.id || "t1";
+
   const [customers, setCustomers] = useState<DirectCustomerOption[]>([]);
   const [warehouses, setWarehouses] = useState<DirectWarehouseOption[]>([]);
-  const [catalogItems, setCatalogItems] = useState<DirectCatalogItem[]>([]);
   const [loadingMasters, setLoadingMasters] = useState(false);
 
-  const [customerSearch, setCustomerSearch] = useState("");
-  const [selectedCustomerId, setSelectedCustomerId] = useState("");
-  const [quickClientOpen, setQuickClientOpen] = useState(false);
+  // Multi-Ticket Counter State (persisted to localStorage per tenant)
+  const [tickets, setTickets] = useState<CounterTicketState[]>(() => [
+    createEmptyTicket({ index: 1, defaultWarehouseId: "", defaultTreasuryId }),
+  ]);
+  const [activeTicketId, setActiveTicketId] = useState<string>(() => "");
+  const hydratedStorageRef = useRef(false);
 
-  const [warehouseId, setWarehouseId] = useState("");
-  const [fulfillmentMode, setFulfillmentMode] = useState<
-    "DIRECT_COUNTER_DISPATCH" | "QUEUE_OUTBOUND_PICK"
-  >("DIRECT_COUNTER_DISPATCH");
+  // Parked Server Drafts
+  const [parkedDrafts, setParkedDrafts] = useState<ServerParkedDraft[]>([]);
+  const [showDraftsDrawer, setShowDraftsDrawer] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [loadingDrafts, setLoadingDrafts] = useState(false);
 
+  // Full-Catalog Instant Type-Ahead State (debounced + AbortController + keyboard nav)
   const [itemSearch, setItemSearch] = useState("");
+  const [typeaheadOpen, setTypeaheadOpen] = useState(false);
+  const [typeaheadLoading, setTypeaheadLoading] = useState(false);
+  const [typeaheadResults, setTypeaheadResults] = useState<CatalogTypeaheadItem[]>([]);
+  const [typeaheadMeta, setTypeaheadMeta] = useState<{
+    totalCatalogCount: number;
+    totalMatches: number;
+    truncated: boolean;
+  }>({ totalCatalogCount: 0, totalMatches: 0, truncated: false });
+  const [highlightedIdx, setHighlightedIdx] = useState(0);
+  const typeaheadAbortRef = useRef<AbortController | null>(null);
+  const typeaheadContainerRef = useRef<HTMLDivElement | null>(null);
+  const typeaheadListRef = useRef<HTMLDivElement | null>(null);
+
+  // Barcode & Quick Modals
   const [showScanner, setShowScanner] = useState(true);
-  const [lines, setLines] = useState<ComposerLine[]>([]);
+  const [quickClientOpen, setQuickClientOpen] = useState(false);
+  const [unknownBarcode, setUnknownBarcode] = useState<string | null>(null);
 
-  const [settlementMode, setSettlementMode] = useState<"CASH" | "CREDIT" | "SPLIT">("CASH");
-  const [splitPaidInput, setSplitPaidInput] = useState("");
-  const [treasuryAccountId, setTreasuryAccountId] = useState(treasuryAccounts[0]?.id || "t1");
-  const [currency, setCurrency] = useState<"YER" | "SAR" | "USD">("YER");
-  const [saleDate, setSaleDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [notes, setNotes] = useState("");
-  const [overrideCreditLimit, setOverrideCreditLimit] = useState(false);
-
+  // Posting / Idempotency / Drawer Summary
   const [submitting, setSubmitting] = useState(false);
+  const pendingIdempotencyRef = useRef<{ ticketId: string; fingerprint: string; key: string } | null>(null);
   const [postedSummary, setPostedSummary] = useState<PostedDirectInvoiceSummary | null>(null);
+  const [showDrawerSummary, setShowDrawerSummary] = useState(false);
+  const [activePosShift, setActivePosShift] = useState<ActivePosShiftSummary | null>(null);
+  const [drawerStats, setDrawerStats] = useState<CounterDrawerSessionStats>(() => ({
+    invoicesCount: 0,
+    cashCollected: 0,
+    creditIssued: 0,
+    changeGiven: 0,
+    currency: "YER",
+    startedAt: new Date().toISOString(),
+  }));
 
   const canOverrideCredit =
     currentUser?.role === "SUPER_ADMIN" || currentUser?.role === "CHIEF_ACCOUNTANT";
 
+  // Hydrate multi-ticket state from localStorage once on mount / tenant change
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      const saved = loadPersistedTickets(tenantSlug);
+      if (saved) {
+        setTickets(saved.tickets);
+        setActiveTicketId(saved.activeTicketId);
+      } else {
+        const fresh = createEmptyTicket({
+          index: 1,
+          defaultWarehouseId: warehouses[0]?.id || "",
+          defaultTreasuryId,
+        });
+        setTickets([fresh]);
+        setActiveTicketId(fresh.id);
+      }
+      hydratedStorageRef.current = true;
+    });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tenantSlug]);
+
+  const activeTicket: CounterTicketState = useMemo(() => {
+    const found = tickets.find((t) => t.id === activeTicketId);
+    return found || tickets[0];
+  }, [tickets, activeTicketId]);
+
+  useEffect(() => {
+    if (!hydratedStorageRef.current || !activeTicket) return;
+    persistTicketsToStorage(tenantSlug, tickets, activeTicket.id);
+  }, [tenantSlug, tickets, activeTicket]);
+
+  const patchActiveTicket = useCallback(
+    (updater: (prev: CounterTicketState) => CounterTicketState) => {
+      setTickets((prevTickets) => {
+        const targetId = prevTickets.some((t) => t.id === activeTicketId)
+          ? activeTicketId
+          : prevTickets[0]?.id;
+        return prevTickets.map((t) =>
+          t.id === targetId
+            ? { ...updater(t), updatedAt: new Date().toISOString() }
+            : t
+        );
+      });
+    },
+    [activeTicketId]
+  );
+
+  // Load Masters (Customers, Warehouses) + Parked Drafts + Optional Open POS Shift
+  const loadParkedDrafts = useCallback(async () => {
+    setLoadingDrafts(true);
+    try {
+      const res = await fetch("/api/sales/invoices?status=DRAFT", { cache: "no-store" }).catch(
+        () => null
+      );
+      if (res?.ok) {
+        const d = (await res.json()) as { drafts?: ServerParkedDraft[] };
+        if (Array.isArray(d.drafts)) setParkedDrafts(d.drafts);
+      }
+    } finally {
+      setLoadingDrafts(false);
+    }
+  }, []);
+
+  const loadPosShiftSummary = useCallback(async () => {
+    try {
+      const res = await fetch("/api/pos/shifts", { cache: "no-store" }).catch(() => null);
+      if (!res?.ok) {
+        setActivePosShift(null);
+        return;
+      }
+      const d = (await res.json()) as { shifts?: ActivePosShiftSummary[] };
+      const open = (d.shifts || []).find((s) => s.status === "OPEN") || null;
+      setActivePosShift(open);
+    } catch {
+      setActivePosShift(null);
+    }
+  }, []);
+
   const loadMasters = useCallback(async () => {
     setLoadingMasters(true);
     try {
-      const [custRes, whRes, itemRes] = await Promise.all([
+      const [custRes, whRes] = await Promise.all([
         fetch("/api/sales/customers", { cache: "no-store" }).catch(() => null),
         fetch("/api/inventory/warehouses", { cache: "no-store" }).catch(() => null),
-        fetch("/api/inventory/items?sectorType=COMMERCIAL&limit=500", { cache: "no-store" }).catch(
-          () => null
-        ),
       ]);
       if (custRes?.ok) {
         const d = (await custRes.json()) as { customers?: DirectCustomerOption[] };
@@ -254,12 +251,13 @@ export function DirectSalesInvoiceComposer({
         const d = (await whRes.json()) as { warehouses?: DirectWarehouseOption[] };
         if (Array.isArray(d.warehouses)) {
           setWarehouses(d.warehouses);
-          setWarehouseId((prev) => prev || d.warehouses?.[0]?.id || "");
+          const defWh = d.warehouses.find((w) => w.isDefault)?.id || d.warehouses[0]?.id || "";
+          if (defWh) {
+            setTickets((prev) =>
+              prev.map((t) => (t.warehouseId ? t : { ...t, warehouseId: defWh }))
+            );
+          }
         }
-      }
-      if (itemRes?.ok) {
-        const d = (await itemRes.json()) as { items?: DirectCatalogItem[] };
-        if (Array.isArray(d.items)) setCatalogItems(d.items);
       }
     } finally {
       setLoadingMasters(false);
@@ -269,15 +267,87 @@ export function DirectSalesInvoiceComposer({
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
-      if (active) void loadMasters();
+      if (!active) return;
+      void Promise.all([loadMasters(), loadParkedDrafts(), loadPosShiftSummary()]);
     });
     return () => {
       active = false;
     };
-  }, [loadMasters]);
+  }, [loadMasters, loadParkedDrafts, loadPosShiftSummary]);
+
+  // Close type-ahead dropdown on outside click
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        typeaheadContainerRef.current &&
+        !typeaheadContainerRef.current.contains(e.target as Node)
+      ) {
+        setTypeaheadOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, []);
+
+  // Full-Catalog Debounced Type-Ahead Fetch (triggers even on 1 character!)
+  useEffect(() => {
+    const q = itemSearch.trim();
+    if (!q && !typeaheadOpen) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      typeaheadAbortRef.current?.abort();
+      const controller = new AbortController();
+      typeaheadAbortRef.current = controller;
+      setTypeaheadLoading(true);
+
+      const params = new URLSearchParams({
+        mode: "typeahead",
+        sectorType: "COMMERCIAL",
+        q,
+        limit: "35",
+      });
+      if (activeTicket?.warehouseId) {
+        params.set("warehouseId", activeTicket.warehouseId);
+      }
+
+      fetch(`/api/inventory/items?${params.toString()}`, {
+        cache: "no-store",
+        signal: controller.signal,
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then(
+          (
+            data: {
+              items?: CatalogTypeaheadItem[];
+              totalCatalogCount?: number;
+              totalMatches?: number;
+              truncated?: boolean;
+            } | null
+          ) => {
+            if (!data || controller.signal.aborted) return;
+            setTypeaheadResults(Array.isArray(data.items) ? data.items : []);
+            setTypeaheadMeta({
+              totalCatalogCount: Number(data.totalCatalogCount || 0),
+              totalMatches: Number(data.totalMatches || 0),
+              truncated: Boolean(data.truncated),
+            });
+            setHighlightedIdx(0);
+          }
+        )
+        .catch(() => null)
+        .finally(() => {
+          if (!controller.signal.aborted) setTypeaheadLoading(false);
+        });
+    }, 160);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [itemSearch, typeaheadOpen, activeTicket?.warehouseId]);
 
   const filteredCustomers = useMemo(() => {
-    const q = customerSearch.trim().toLowerCase();
+    const q = (activeTicket.customerSearch || "").trim().toLowerCase();
     const activeOnly = customers.filter((c) => c.id);
     if (!q) return activeOnly.slice(0, 40);
     return activeOnly
@@ -289,146 +359,250 @@ export function DirectSalesInvoiceComposer({
           (c.account?.code || "").toLowerCase().includes(q)
       )
       .slice(0, 40);
-  }, [customers, customerSearch]);
+  }, [customers, activeTicket.customerSearch]);
 
   const selectedCustomer = useMemo(
-    () => customers.find((c) => c.id === selectedCustomerId) || null,
-    [customers, selectedCustomerId]
+    () => customers.find((c) => c.id === activeTicket.selectedCustomerId) || null,
+    [customers, activeTicket.selectedCustomerId]
   );
 
-  const filteredCatalogItems = useMemo(() => {
-    const q = itemSearch.trim().toLowerCase();
-    if (!q) return catalogItems.slice(0, 12);
-    return catalogItems
-      .filter(
-        (it) =>
-          it.nameAr.toLowerCase().includes(q) ||
-          it.sku.toLowerCase().includes(q) ||
-          (it.barcode || "").toLowerCase().includes(q)
-      )
-      .slice(0, 18);
-  }, [catalogItems, itemSearch]);
+  // Add item from full-catalog type-ahead (optionally picking a specific multi-unit tier)
+  const addTypeaheadItemToLines = useCallback(
+    (item: CatalogTypeaheadItem, preferredUnitCode?: string) => {
+      const unitOptions = buildUnitOptionsFromTypeahead(item);
+      const chosen =
+        (preferredUnitCode
+          ? unitOptions.find(
+              (u) => u.unitCode.toUpperCase() === preferredUnitCode.toUpperCase()
+            )
+          : undefined) || unitOptions[0];
 
-  const addCatalogItemToLines = useCallback((item: DirectCatalogItem) => {
-    const unitOptions = buildUnitOptionsForItem(item);
-    const chosen = unitOptions[0] || {
-      unitId: item.baseUnitId || "",
-      unitCode: item.baseUnit?.code || "PIECE",
-      unitLabel: item.baseUnit?.nameAr || "حبة",
-      factorToBase: 1,
-      unitPrice: Number(item.wholesalePrice || item.retailPrice || 0),
-    };
-
-    setLines((prev) => {
-      const existingIdx = prev.findIndex(
-        (l) => l.itemId === item.id && l.unitCode === chosen.unitCode
-      );
-      if (existingIdx >= 0) {
-        return prev.map((l, idx) =>
-          idx === existingIdx ? { ...l, quantity: l.quantity + 1 } : l
+      patchActiveTicket((prev) => {
+        const resolvedWarehouseId = prev.warehouseId || item.defaultWarehouseId || item.warehouseId || "";
+        const existingIdx = prev.lines.findIndex(
+          (l) => l.itemId === item.id && l.unitCode === chosen.unitCode
         );
-      }
-      return [
-        ...prev,
-        {
-          key: newLineKey(),
-          itemId: item.id,
-          sku: item.sku,
-          description: item.nameAr,
-          unitId: chosen.unitId || null,
-          unitCode: chosen.unitCode,
-          unitLabel: chosen.unitLabel,
-          factorToBase: chosen.factorToBase,
-          quantity: 1,
-          unitPrice: chosen.unitPrice,
-          availableBaseQty:
-            item.availableBaseQty !== undefined ? Number(item.availableBaseQty) : null,
-          unitOptions,
-        },
-      ];
-    });
-  }, []);
+        const nextLines =
+          existingIdx >= 0
+            ? prev.lines.map((l, idx) =>
+                idx === existingIdx
+                  ? {
+                      ...l,
+                      quantity: l.quantity + 1,
+                      availableBaseQty: Number(item.availableBaseQty),
+                    }
+                  : l
+              )
+            : [
+                ...prev.lines,
+                {
+                  key: newLineKey(),
+                  itemId: item.id,
+                  sku: item.sku,
+                  description: item.nameAr,
+                  unitId: chosen.unitId || null,
+                  unitCode: chosen.unitCode,
+                  unitLabel: chosen.unitLabel,
+                  factorToBase: chosen.factorToBase,
+                  quantity: 1,
+                  unitPrice: chosen.unitPrice,
+                  listUnitPrice: chosen.unitPrice,
+                  priceOverridden: false,
+                  priceOverrideReason: "",
+                  warehouseId: resolvedWarehouseId || null,
+                  availableBaseQty: Number(item.availableBaseQty),
+                  unitOptions,
+                },
+              ];
 
+        return {
+          ...prev,
+          warehouseId: resolvedWarehouseId,
+          lines: nextLines,
+        };
+      });
+    },
+    [patchActiveTicket]
+  );
+
+  // Scan-to-increment handler coupled with BarcodeScannerControl
   const handleBarcodeResolved = useCallback(
     (candidate: BarcodeResolutionCandidate) => {
-      const matchedCatalog = catalogItems.find((c) => c.id === candidate.itemId);
-      const unitOptions = matchedCatalog
-        ? buildUnitOptionsForItem(matchedCatalog)
-        : [
-            {
-              unitId: candidate.unitId,
-              unitCode: candidate.unitCode,
-              unitLabel: candidate.unitLabel,
-              factorToBase: candidate.multiplierToBase || 1,
-              unitPrice: Number(
-                candidate.bulkUnitPrice ??
-                  candidate.partialUnitPrice ??
-                  candidate.wholesalePrice ??
-                  candidate.retailPrice ??
-                  0
-              ),
-            },
-          ];
       const preferredPrice = Number(
         candidate.multiplierToBase > 1
           ? candidate.bulkUnitPrice ?? candidate.wholesalePrice ?? candidate.retailPrice ?? 0
           : candidate.partialUnitPrice ?? candidate.retailPrice ?? candidate.wholesalePrice ?? 0
       );
+      const fallbackUnitOpt = {
+        conversionId: candidate.conversionId ?? null,
+        unitId: candidate.unitId,
+        unitCode: candidate.unitCode || "PIECE",
+        unitLabel: candidate.unitLabel || "حبة",
+        factorToBase: candidate.multiplierToBase || 1,
+        bulkUnitPrice: Number(candidate.bulkUnitPrice ?? candidate.wholesalePrice ?? preferredPrice),
+        partialUnitPrice: Number(candidate.partialUnitPrice ?? candidate.retailPrice ?? preferredPrice),
+        unitPrice: preferredPrice,
+      };
 
-      setLines((prev) => {
-        const existingIdx = prev.findIndex(
-          (l) => l.itemId === candidate.itemId && l.unitCode === candidate.unitCode
+      patchActiveTicket((prev) => {
+        const existingIdx = prev.lines.findIndex(
+          (l) => l.itemId === candidate.itemId && l.unitCode === fallbackUnitOpt.unitCode
         );
-        if (existingIdx >= 0) {
-          return prev.map((l, idx) =>
-            idx === existingIdx ? { ...l, quantity: l.quantity + 1 } : l
-          );
-        }
-        return [
-          ...prev,
-          {
-            key: newLineKey(),
-            itemId: candidate.itemId,
-            sku: candidate.sku,
-            description: candidate.nameAr,
-            unitId: candidate.unitId || null,
-            unitCode: candidate.unitCode || "PIECE",
-            unitLabel: candidate.unitLabel || "حبة",
-            factorToBase: candidate.multiplierToBase || 1,
-            quantity: 1,
-            unitPrice: preferredPrice,
-            availableBaseQty: Number(candidate.availableBaseQty ?? 0),
-            unitOptions,
-          },
-        ];
+        const nextLines =
+          existingIdx >= 0
+            ? prev.lines.map((l, idx) =>
+                idx === existingIdx
+                  ? {
+                      ...l,
+                      quantity: l.quantity + 1,
+                      availableBaseQty: Number(candidate.availableBaseQty ?? l.availableBaseQty ?? 0),
+                    }
+                  : l
+              )
+            : [
+                ...prev.lines,
+                {
+                  key: newLineKey(),
+                  itemId: candidate.itemId,
+                  sku: candidate.sku,
+                  description: candidate.nameAr,
+                  unitId: candidate.unitId || null,
+                  unitCode: fallbackUnitOpt.unitCode,
+                  unitLabel: fallbackUnitOpt.unitLabel,
+                  factorToBase: fallbackUnitOpt.factorToBase,
+                  quantity: 1,
+                  unitPrice: preferredPrice,
+                  listUnitPrice: preferredPrice,
+                  priceOverridden: false,
+                  priceOverrideReason: "",
+                  warehouseId: prev.warehouseId || null,
+                  availableBaseQty: Number(candidate.availableBaseQty ?? 0),
+                  unitOptions: [fallbackUnitOpt],
+                },
+              ];
+        return { ...prev, lines: nextLines };
       });
       onToast(`✅ تم مسح وإضافة: ${candidate.nameAr} (${candidate.unitLabel})`);
     },
-    [catalogItems, onToast]
+    [patchActiveTicket, onToast]
   );
 
+  // Keyboard navigation for bounded type-ahead dropdown
+  function handleTypeaheadKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (!typeaheadOpen && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      setTypeaheadOpen(true);
+      return;
+    }
+    if (!typeaheadOpen) return;
+
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setHighlightedIdx((prev) =>
+        typeaheadResults.length > 0 ? Math.min(typeaheadResults.length - 1, prev + 1) : 0
+      );
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setHighlightedIdx((prev) => Math.max(0, prev - 1));
+    } else if (e.key === "Enter") {
+      if (typeaheadResults[highlightedIdx]) {
+        e.preventDefault();
+        addTypeaheadItemToLines(typeaheadResults[highlightedIdx]);
+        setItemSearch("");
+        setTypeaheadOpen(false);
+      }
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      setTypeaheadOpen(false);
+    }
+  }
+
+  // Keep active keyboard item scrolled into view
+  useEffect(() => {
+    if (!typeaheadOpen || !typeaheadListRef.current) return;
+    const activeEl = typeaheadListRef.current.querySelector(
+      `[data-typeahead-idx="${highlightedIdx}"]`
+    ) as HTMLElement | null;
+    if (activeEl && typeof activeEl.scrollIntoView === "function") {
+      activeEl.scrollIntoView({ block: "nearest" });
+    }
+  }, [highlightedIdx, typeaheadOpen]);
+
+  // Multi-Ticket Tab Actions
+  function handleAddNewTicket() {
+    const nextNum = tickets.length + 1;
+    const defWh = activeTicket?.warehouseId || warehouses[0]?.id || "";
+    const fresh = createEmptyTicket({
+      index: nextNum,
+      defaultWarehouseId: defWh,
+      defaultTreasuryId: activeTicket?.treasuryAccountId || defaultTreasuryId,
+    });
+    setTickets((prev) => [...prev, fresh]);
+    setActiveTicketId(fresh.id);
+    setItemSearch("");
+    setTypeaheadOpen(false);
+  }
+
+  function handleCloseTicket(ticketId: string) {
+    setTickets((prev) => {
+      if (prev.length <= 1) {
+        const replacement = createEmptyTicket({
+          index: 1,
+          defaultWarehouseId: warehouses[0]?.id || "",
+          defaultTreasuryId,
+        });
+        setActiveTicketId(replacement.id);
+        return [replacement];
+      }
+      const next = prev.filter((t) => t.id !== ticketId);
+      if (ticketId === activeTicket.id) {
+        setActiveTicketId(next[0].id);
+      }
+      return next;
+    });
+  }
+
+  // Totals, Tendered Cash & Change, Credit Guard
   const invoiceTotal = useMemo(
     () =>
       Math.round(
-        lines.reduce(
-          (sum, l) => sum + Math.max(0, Number(l.quantity) || 0) * Math.max(0, Number(l.unitPrice) || 0),
+        activeTicket.lines.reduce(
+          (sum, l) =>
+            sum +
+            Math.max(0, Number(l.quantity) || 0) * Math.max(0, Number(l.unitPrice) || 0),
           0
         ) * 100
       ) / 100,
-    [lines]
+    [activeTicket.lines]
   );
 
   const effectivePaidNow = useMemo(() => {
-    if (settlementMode === "CASH") return invoiceTotal;
-    if (settlementMode === "CREDIT") return 0;
-    const raw = Math.max(0, Number(splitPaidInput) || 0);
+    if (activeTicket.settlementMode === "CASH") return invoiceTotal;
+    if (activeTicket.settlementMode === "CREDIT") return 0;
+    const raw = Math.max(0, Number(activeTicket.splitPaidInput) || 0);
     return Math.min(invoiceTotal, raw);
-  }, [settlementMode, invoiceTotal, splitPaidInput]);
+  }, [activeTicket.settlementMode, activeTicket.splitPaidInput, invoiceTotal]);
 
   const effectiveBalanceDue = Math.max(
     0,
     Math.round((invoiceTotal - effectivePaidNow) * 100) / 100
   );
+
+  const tenderedCashNumber = useMemo(() => {
+    const raw = (activeTicket.tenderedCashInput || "").trim();
+    if (!raw) return null;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
+  }, [activeTicket.tenderedCashInput]);
+
+  const changeDue = useMemo(() => {
+    if (tenderedCashNumber === null || effectivePaidNow <= 0) return 0;
+    return Math.max(0, Math.round((tenderedCashNumber - effectivePaidNow) * 100) / 100);
+  }, [tenderedCashNumber, effectivePaidNow]);
+
+  const cashShortfall =
+    tenderedCashNumber !== null &&
+    effectivePaidNow > 0 &&
+    tenderedCashNumber + 0.005 < effectivePaidNow;
 
   const projectedReceivable =
     (selectedCustomer?.totalReceivable || 0) + effectiveBalanceDue;
@@ -439,17 +613,230 @@ export function DirectSalesInvoiceComposer({
       projectedReceivable > selectedCustomer.creditLimit + 0.01
   );
 
-  function printDirectInvoice(summary: PostedDirectInvoiceSummary, format: PrintPaperFormat) {
+  const overriddenLines = useMemo(
+    () =>
+      activeTicket.lines.filter(
+        (l) =>
+          l.listUnitPrice !== null &&
+          l.listUnitPrice > 0 &&
+          Math.abs(l.unitPrice - l.listUnitPrice) > 0.005
+      ),
+    [activeTicket.lines]
+  );
+
+  // Save / Park Current Ticket as Tenant-Scoped DRAFT Invoice (+ optional TTL Soft Hold)
+  async function handleSaveDraftTicket() {
+    if (readOnly || savingDraft || !activeTicket) return;
+    if (activeTicket.lines.length === 0) {
+      onToast("أضف صنفاً واحداً على الأقل قبل حفظ المسودة");
+      return;
+    }
+    setSavingDraft(true);
+    try {
+      const res = await fetch("/api/sales/invoices", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": `draft-save-${activeTicket.id}-${Date.now()}`,
+        },
+        body: JSON.stringify({
+          action: "SAVE_DRAFT",
+          draftId: activeTicket.serverDraftId,
+          ticketId: activeTicket.id,
+          ticketLabel: activeTicket.label,
+          customerId: activeTicket.selectedCustomerId || null,
+          warehouseId: activeTicket.warehouseId || null,
+          fulfillmentMode: activeTicket.fulfillmentMode,
+          settlementMode: activeTicket.settlementMode,
+          splitPaidInput: activeTicket.splitPaidInput,
+          tenderedCash: tenderedCashNumber,
+          treasuryAccountId: activeTicket.treasuryAccountId,
+          currency: activeTicket.currency,
+          date: activeTicket.saleDate,
+          notes: activeTicket.notes,
+          overrideCreditLimit: activeTicket.overrideCreditLimit,
+          creditOverrideReason: activeTicket.creditOverrideReason || null,
+          softHoldEnabled: activeTicket.softHoldEnabled,
+          softHoldTtlMinutes: activeTicket.softHoldTtlMinutes,
+          items: activeTicket.lines.map((l) => ({
+            key: l.key,
+            itemId: l.itemId,
+            sku: l.sku,
+            description: l.description,
+            unitId: l.unitId,
+            unitCode: l.unitCode,
+            unitLabel: l.unitLabel,
+            factorToBase: l.factorToBase,
+            quantity: l.quantity,
+            unitPrice: l.unitPrice,
+            listUnitPrice: l.listUnitPrice,
+            priceOverridden: l.priceOverridden,
+            priceOverrideReason: l.priceOverrideReason || null,
+            warehouseId: l.warehouseId || activeTicket.warehouseId || null,
+          })),
+        }),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        draft?: ServerParkedDraft;
+      };
+      if (!res.ok || !data.draft) {
+        onToast(data.error || "تعذر حفظ مسودة الفاتورة");
+        return;
+      }
+      const savedDraft = data.draft;
+      patchActiveTicket((prev) => ({
+        ...prev,
+        serverDraftId: savedDraft.id,
+        draftNumber: savedDraft.invoiceNumber,
+        softHoldEnabled: savedDraft.softHold.enabled,
+        softHoldExpiresAt: savedDraft.softHold.expiresAt,
+      }));
+      onToast(
+        `✅ تم حفظ المسودة ${savedDraft.invoiceNumber}${savedDraft.softHold.enabled ? ` مع حجز مبدئي للمخزون (${savedDraft.softHold.ttlMinutes} د)` : ""}`
+      );
+      await loadParkedDrafts();
+    } finally {
+      setSavingDraft(false);
+    }
+  }
+
+  function handleResumeParkedDraft(draft: ServerParkedDraft) {
+    const existingTab = tickets.find((t) => t.serverDraftId === draft.id);
+    if (existingTab) {
+      setActiveTicketId(existingTab.id);
+      setShowDraftsDrawer(false);
+      onToast(`تم فتح التذكرة ${existingTab.label} (${draft.invoiceNumber})`);
+      return;
+    }
+
+    const resumedTicket: CounterTicketState = {
+      id: draft.ticketId || `resumed-${draft.id}`,
+      label: draft.ticketLabel || draft.invoiceNumber,
+      serverDraftId: draft.id,
+      draftNumber: draft.invoiceNumber,
+      selectedCustomerId: draft.customerWasAutoPlaceholder ? "" : draft.customerId,
+      customerSearch: "",
+      warehouseId: draft.warehouseId || warehouses[0]?.id || "",
+      fulfillmentMode: draft.fulfillmentMode || "DIRECT_COUNTER_DISPATCH",
+      lines: draft.lines.map((l) => ({
+        key: l.key || newLineKey(),
+        itemId: l.itemId,
+        sku: l.sku || "",
+        description: l.description,
+        unitId: l.unitId,
+        unitCode: l.unitCode || "PIECE",
+        unitLabel: l.unitLabel || "حبة",
+        factorToBase: l.factorToBase || 1,
+        quantity: l.quantity,
+        unitPrice: l.unitPrice,
+        listUnitPrice: l.listUnitPrice ?? l.unitPrice,
+        priceOverridden: Boolean(l.priceOverridden),
+        priceOverrideReason: l.priceOverrideReason || "",
+        warehouseId: l.warehouseId || draft.warehouseId || null,
+        availableBaseQty: null,
+        unitOptions: [
+          {
+            unitId: l.unitId || "",
+            unitCode: l.unitCode || "PIECE",
+            unitLabel: l.unitLabel || "حبة",
+            factorToBase: l.factorToBase || 1,
+            bulkUnitPrice: l.unitPrice,
+            partialUnitPrice: l.unitPrice,
+            unitPrice: l.unitPrice,
+          },
+        ],
+      })),
+      settlementMode: draft.settlementMode || "CASH",
+      splitPaidInput: draft.splitPaidInput || "",
+      tenderedCashInput:
+        draft.tenderedCash !== null && draft.tenderedCash !== undefined
+          ? String(draft.tenderedCash)
+          : "",
+      treasuryAccountId: draft.treasuryAccountId || defaultTreasuryId,
+      currency:
+        draft.currency === "SAR" || draft.currency === "USD" ? draft.currency : "YER",
+      saleDate: draft.date || new Date().toISOString().slice(0, 10),
+      notes: draft.notes || "",
+      overrideCreditLimit: Boolean(draft.overrideCreditLimit),
+      creditOverrideReason: draft.creditOverrideReason || "",
+      softHoldEnabled: Boolean(draft.softHold.enabled && !draft.softHold.releasedAt),
+      softHoldTtlMinutes: draft.softHold.ttlMinutes || 30,
+      softHoldExpiresAt: draft.softHold.expiresAt,
+      updatedAt: new Date().toISOString(),
+    };
+
+    setTickets((prev) => [...prev, resumedTicket]);
+    setActiveTicketId(resumedTicket.id);
+    setShowDraftsDrawer(false);
+    onToast(`✅ تم استئناف المسودة ${draft.invoiceNumber} في تذكرة مستقلة`);
+  }
+
+  async function handleReleaseDraftHold(draftId: string) {
+    const res = await fetch("/api/sales/invoices", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "RELEASE_DRAFT_HOLD", draftId }),
+    });
+    const data = (await res.json()) as { error?: string; releasedLinesCount?: number };
+    if (!res.ok) {
+      onToast(data.error || "تعذر فك الحجز المبدئي");
+      return;
+    }
+    setTickets((prev) =>
+      prev.map((t) =>
+        t.serverDraftId === draftId
+          ? { ...t, softHoldEnabled: false, softHoldExpiresAt: null }
+          : t
+      )
+    );
+    onToast(`🔓 تم فك الحجز المبدئي (${data.releasedLinesCount || 0} سطر)`);
+    await loadParkedDrafts();
+  }
+
+  async function handleDeleteParkedDraft(draftId: string) {
+    const res = await fetch(`/api/sales/invoices?id=${encodeURIComponent(draftId)}`, {
+      method: "DELETE",
+    });
+    const data = (await res.json()) as { error?: string; invoiceNumber?: string };
+    if (!res.ok) {
+      onToast(data.error || "تعذر حذف المسودة");
+      return;
+    }
+    setTickets((prev) =>
+      prev.map((t) =>
+        t.serverDraftId === draftId
+          ? { ...t, serverDraftId: null, draftNumber: null, softHoldEnabled: false, softHoldExpiresAt: null }
+          : t
+      )
+    );
+    onToast(`🗑️ تم حذف المسودة ${data.invoiceNumber || ""} وفك أي حجز مرتبط`);
+    await loadParkedDrafts();
+  }
+
+  // Print Helpers (Thermal 80mm / A4 RTL PDF / Draft Preview / Drawer X-Summary)
+  function printDirectInvoice(
+    summary: PostedDirectInvoiceSummary,
+    format: PrintPaperFormat,
+    docStatus: "POSTED" | "DRAFT" = "POSTED"
+  ) {
     void printUasDocument({
       titleAr:
-        format === "THERMAL_80MM"
-          ? "فاتورة بيع مباشر"
-          : "فاتورة مبيعات تجارية مباشرة",
-      titleEn: "Direct Commercial Sales Invoice",
+        docStatus === "DRAFT"
+          ? "مسودة فاتورة بيع مباشر"
+          : format === "THERMAL_80MM"
+            ? "إيصال بيع نقدي مباشر"
+            : "فاتورة مبيعات تجارية مباشرة",
+      titleEn:
+        docStatus === "DRAFT"
+          ? "Draft Direct Sales Invoice"
+          : format === "THERMAL_80MM"
+            ? "Direct Cash Sales Receipt"
+            : "Direct Commercial Sales Invoice",
       documentNumber: summary.invoiceNumber,
       documentDate: formatIsoToDmy(summary.date),
       currency: summary.currency,
-      status: "POSTED",
+      status: docStatus,
       format,
       letterhead: resolveLetterheadFromProfile(enterpriseProfile),
       printedBy: currentUser?.name || "مسؤول المبيعات",
@@ -467,6 +854,18 @@ export function DirectSalesInvoiceComposer({
         ...(summary.outboundNumber
           ? [{ labelAr: "أمر التجهيز بالمستودع", value: summary.outboundNumber }]
           : []),
+        ...(summary.tenderedCash !== null
+          ? [
+              {
+                labelAr: "النقد المستلم",
+                value: formatMoney(summary.tenderedCash, summary.currency),
+              },
+              {
+                labelAr: "الباقي للعميل",
+                value: formatMoney(summary.changeDue, summary.currency),
+              },
+            ]
+          : []),
         {
           labelAr: "طريقة التسليم",
           value:
@@ -477,8 +876,25 @@ export function DirectSalesInvoiceComposer({
       ],
       summaryCards: [
         { labelAr: "إجمالي الفاتورة", value: formatMoney(summary.totalAmount, summary.currency) },
-        { labelAr: "المبلغ المدفوع", value: formatMoney(summary.paidAmount, summary.currency) },
-        { labelAr: "المتبقي (آجل)", value: formatMoney(summary.balanceDue, summary.currency) },
+        {
+          labelAr: "المدفوع نقداً",
+          value: formatMoney(summary.paidAmount, summary.currency),
+          tone: "emerald",
+        },
+        ...(summary.tenderedCash !== null && summary.changeDue > 0
+          ? [
+              {
+                labelAr: "الباقي للعميل",
+                value: formatMoney(summary.changeDue, summary.currency),
+                tone: "indigo" as const,
+              },
+            ]
+          : []),
+        {
+          labelAr: "المتبقي (آجل)",
+          value: formatMoney(summary.balanceDue, summary.currency),
+          tone: summary.balanceDue > 0 ? "rose" : "neutral",
+        },
       ],
       tables: [
         {
@@ -506,10 +922,92 @@ export function DirectSalesInvoiceComposer({
     });
   }
 
+  function printCurrentTicketPreview(format: PrintPaperFormat) {
+    if (!activeTicket || activeTicket.lines.length === 0) {
+      onToast("أضف صنفاً واحداً على الأقل لمعاينة الطباعة");
+      return;
+    }
+    printDirectInvoice(
+      {
+        saleId: activeTicket.serverDraftId || activeTicket.id,
+        invoiceNumber: activeTicket.draftNumber || activeTicket.label,
+        customerName: selectedCustomer?.nameAr || "عميل نقدي مباشر",
+        customerPhone: selectedCustomer?.phone || "",
+        customerAccountCode: selectedCustomer?.account?.code || null,
+        date: activeTicket.saleDate,
+        currency: activeTicket.currency,
+        totalAmount: invoiceTotal,
+        paidAmount: effectivePaidNow,
+        balanceDue: effectiveBalanceDue,
+        tenderedCash: tenderedCashNumber,
+        changeDue,
+        receiptVoucherNumber: null,
+        outboundNumber: null,
+        fulfillmentMode: activeTicket.fulfillmentMode,
+        hasCogsJournal: false,
+        lines: activeTicket.lines.map((l) => ({
+          description: l.description,
+          sku: l.sku,
+          unitLabel: l.unitLabel,
+          quantity: l.quantity,
+          unitPrice: l.unitPrice,
+          lineTotal: Math.round(l.quantity * l.unitPrice * 100) / 100,
+        })),
+      },
+      format,
+      "DRAFT"
+    );
+  }
+
+  function printDrawerSummaryThermal() {
+    void printUasDocument({
+      titleAr: "ملخص درج المبيعات والوردية (X-Summary)",
+      titleEn: "Counter Drawer & Shift Summary",
+      documentNumber: activePosShift?.shiftNumber || `SHIFT-${new Date().toISOString().slice(0, 10)}`,
+      documentDate: formatIsoToDmy(new Date().toISOString().slice(0, 10)),
+      currency: drawerStats.currency,
+      status: "POSTED",
+      format: "THERMAL_80MM",
+      letterhead: resolveLetterheadFromProfile(enterpriseProfile),
+      printedBy: currentUser?.name || "مسؤول المبيعات",
+      metadata: [
+        { labelAr: "أمين الصندوق / البائع", value: currentUser?.name || "مسؤول المبيعات" },
+        ...(activePosShift
+          ? [
+              { labelAr: "رقم الوردية المفتوحة", value: activePosShift.shiftNumber },
+              { labelAr: "نقطة البيع", value: activePosShift.registerCode },
+              {
+                labelAr: "النقد المتوقع بالوردية",
+                value: formatMoney(activePosShift.expectedCashBase, drawerStats.currency),
+              },
+            ]
+          : []),
+      ],
+      summaryCards: [
+        { labelAr: "فواتير الجلسة", value: String(drawerStats.invoicesCount) },
+        {
+          labelAr: "النقد المحصل",
+          value: formatMoney(drawerStats.cashCollected, drawerStats.currency),
+          tone: "emerald",
+        },
+        {
+          labelAr: "الآجل المسجل",
+          value: formatMoney(drawerStats.creditIssued, drawerStats.currency),
+          tone: "rose",
+        },
+        {
+          labelAr: "الباقي المصروف للعملاء",
+          value: formatMoney(drawerStats.changeGiven, drawerStats.currency),
+          tone: "indigo",
+        },
+      ],
+    });
+  }
+
   function shareViaWhatsApp(summary: PostedDirectInvoiceSummary) {
     const companyName = enterpriseProfile?.legalNameAr || "المنشأة";
     const linesText = summary.lines
-      .slice(0, 12)
+      .slice(0, 15)
       .map(
         (l, idx) =>
           `${idx + 1}. ${l.description} (${fmtNum(l.quantity)} ${l.unitLabel} × ${fmtNum(l.unitPrice)} = ${fmtNum(l.lineTotal)})`
@@ -525,6 +1023,9 @@ export function DirectSalesInvoiceComposer({
       "",
       `الإجمالي: ${formatMoney(summary.totalAmount, summary.currency)}`,
       `المدفوع: ${formatMoney(summary.paidAmount, summary.currency)}`,
+      summary.tenderedCash !== null && summary.changeDue > 0
+        ? `المستلم: ${formatMoney(summary.tenderedCash, summary.currency)} | الباقي: ${formatMoney(summary.changeDue, summary.currency)}`
+        : "",
       `المتبقي: ${formatMoney(summary.balanceDue, summary.currency)}`,
       summary.receiptVoucherNumber ? `سند القبض: ${summary.receiptVoucherNumber}` : "",
     ]
@@ -540,53 +1041,88 @@ export function DirectSalesInvoiceComposer({
     openExternalOrWhatsApp(url);
   }
 
+  // Submit / Post Active Ticket with X-Idempotency-Key + Audit Overrides + Tendered Cash
   async function handleSubmitDirectInvoice(e: React.FormEvent) {
     e.preventDefault();
-    if (readOnly || submitting) return;
+    if (readOnly || submitting || !activeTicket) return;
     if (!selectedCustomer) {
       onToast("يرجى اختيار العميل أو إنشاء عميل جديد أولاً");
       return;
     }
-    const validLines = lines.filter(
+    const validLines = activeTicket.lines.filter(
       (l) => l.description.trim() && l.quantity > 0 && l.unitPrice >= 0
     );
     if (validLines.length === 0 || invoiceTotal <= 0) {
       onToast("يرجى إضافة صنف واحد على الأقل بقيمة أكبر من الصفر");
       return;
     }
-    if (creditLimitExceeded && !overrideCreditLimit) {
+    if (creditLimitExceeded && !activeTicket.overrideCreditLimit) {
       onToast(
-        `⛔ تجاوز حد الائتمان المسموح للعميل (${formatMoney(selectedCustomer.creditLimit, currency)})`
+        `⛔ تجاوز حد الائتمان المسموح للعميل (${formatMoney(selectedCustomer.creditLimit, activeTicket.currency)})`
       );
       return;
+    }
+    if (cashShortfall) {
+      onToast("المبلغ المستلم من العميل أقل من المبلغ المطلوب دفعه نقداً");
+      return;
+    }
+
+    const payloadFingerprint = JSON.stringify({
+      t: activeTicket.id,
+      c: selectedCustomer.id,
+      total: invoiceTotal,
+      paid: effectivePaidNow,
+      lines: validLines.map((l) => [l.itemId, l.unitCode, l.quantity, l.unitPrice]),
+    });
+    if (
+      !pendingIdempotencyRef.current ||
+      pendingIdempotencyRef.current.ticketId !== activeTicket.id ||
+      pendingIdempotencyRef.current.fingerprint !== payloadFingerprint
+    ) {
+      pendingIdempotencyRef.current = {
+        ticketId: activeTicket.id,
+        fingerprint: payloadFingerprint,
+        key: `direct-sale-${activeTicket.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      };
     }
 
     setSubmitting(true);
     try {
-      const idempotencyKey = `direct-sale-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const res = await fetch("/api/sales", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "X-Idempotency-Key": idempotencyKey,
+          "X-Idempotency-Key": pendingIdempotencyRef.current.key,
         },
         body: JSON.stringify({
+          draftId: activeTicket.serverDraftId,
           customerId: selectedCustomer.id,
           customer: selectedCustomer.nameAr,
           phone: selectedCustomer.phone,
-          warehouseId: warehouseId || null,
-          fulfillmentMode,
-          currency,
-          date: saleDate,
+          warehouseId: activeTicket.warehouseId || null,
+          fulfillmentMode: activeTicket.fulfillmentMode,
+          currency: activeTicket.currency,
+          date: activeTicket.saleDate,
           credit: effectivePaidNow,
-          treasuryAccountId,
-          overrideCreditLimit: canOverrideCredit && overrideCreditLimit,
+          tenderedCash: tenderedCashNumber,
+          treasuryAccountId: activeTicket.treasuryAccountId,
+          overrideCreditLimit: canOverrideCredit && activeTicket.overrideCreditLimit,
+          creditOverrideReason: activeTicket.creditOverrideReason.trim() || null,
+          priceOverrides: overriddenLines.map((l) => ({
+            itemId: l.itemId,
+            sku: l.sku,
+            description: l.description,
+            unitCode: l.unitCode,
+            listPrice: l.listUnitPrice ?? l.unitPrice,
+            overriddenPrice: l.unitPrice,
+            reason: l.priceOverrideReason.trim() || null,
+          })),
           harvest: "مبيعات تجارية مباشرة",
           grade:
             validLines.length === 1
               ? validLines[0].description
               : `فاتورة متعددة (${validLines.length} أصناف)`,
-          notes: notes.trim(),
+          notes: activeTicket.notes.trim(),
           items: validLines.map((l) => ({
             itemId: l.itemId,
             description: l.description,
@@ -594,13 +1130,19 @@ export function DirectSalesInvoiceComposer({
             unitId: l.unitId,
             unitCode: l.unitCode,
             unitPrice: l.unitPrice,
-            warehouseId: warehouseId || null,
+            listUnitPrice: l.listUnitPrice,
+            priceOverrideReason: l.priceOverrideReason.trim() || null,
+            warehouseId: l.warehouseId || activeTicket.warehouseId || null,
           })),
         }),
       });
       const data = (await res.json()) as {
         error?: string;
         createdId?: string;
+        tenderedCash?: number | null;
+        changeDue?: number;
+        priceOverridesCount?: number;
+        convertedFromDraftNumber?: string | null;
         invoice?: {
           id: string;
           invoiceNumber: string;
@@ -623,21 +1165,27 @@ export function DirectSalesInvoiceComposer({
         return;
       }
 
+      pendingIdempotencyRef.current = null;
+
       const summary: PostedDirectInvoiceSummary = {
         saleId: data.createdId || "",
         invoiceNumber: data.invoice?.invoiceNumber || "INV-DIRECT",
         customerName: selectedCustomer.nameAr,
         customerPhone: selectedCustomer.phone,
         customerAccountCode: selectedCustomer.account?.code || null,
-        date: saleDate,
-        currency: data.invoice?.currency || currency,
+        date: activeTicket.saleDate,
+        currency: data.invoice?.currency || activeTicket.currency,
         totalAmount: data.invoice?.totalAmount ?? invoiceTotal,
         paidAmount: data.invoice?.paidAmount ?? effectivePaidNow,
         balanceDue: data.invoice?.balanceDue ?? effectiveBalanceDue,
+        tenderedCash: data.tenderedCash ?? tenderedCashNumber,
+        changeDue: data.changeDue ?? changeDue,
         receiptVoucherNumber: data.receipt?.voucherNumber || null,
         outboundNumber: data.outboundOrder?.outboundNumber || null,
-        fulfillmentMode,
+        fulfillmentMode: activeTicket.fulfillmentMode,
         hasCogsJournal: Boolean(data.invoice?.cogsJournalEntryId),
+        convertedFromDraftNumber: data.convertedFromDraftNumber ?? null,
+        priceOverridesCount: data.priceOverridesCount ?? overriddenLines.length,
         lines: validLines.map((l) => ({
           description: l.description,
           sku: l.sku,
@@ -647,13 +1195,34 @@ export function DirectSalesInvoiceComposer({
           lineTotal: Math.round(l.quantity * l.unitPrice * 100) / 100,
         })),
       };
+
       setPostedSummary(summary);
-      setLines([]);
-      setSplitPaidInput("");
-      setNotes("");
-      setOverrideCreditLimit(false);
+      setDrawerStats((prev) => ({
+        ...prev,
+        invoicesCount: prev.invoicesCount + 1,
+        cashCollected: Math.round((prev.cashCollected + summary.paidAmount) * 100) / 100,
+        creditIssued: Math.round((prev.creditIssued + summary.balanceDue) * 100) / 100,
+        changeGiven: Math.round((prev.changeGiven + summary.changeDue) * 100) / 100,
+        currency: summary.currency,
+      }));
+
+      // Reset current ticket cleanly (leaving sibling multi-tickets untouched!)
+      patchActiveTicket((prev) => ({
+        ...prev,
+        serverDraftId: null,
+        draftNumber: null,
+        lines: [],
+        splitPaidInput: "",
+        tenderedCashInput: "",
+        notes: "",
+        overrideCreditLimit: false,
+        creditOverrideReason: "",
+        softHoldEnabled: false,
+        softHoldExpiresAt: null,
+      }));
+
       onToast(`✅ تم ترحيل الفاتورة ${summary.invoiceNumber} والقيد المحاسبي بنجاح`);
-      await Promise.all([loadMasters(), onRefreshState?.()]);
+      await Promise.all([loadMasters(), loadParkedDrafts(), loadPosShiftSummary(), onRefreshState?.()]);
     } finally {
       setSubmitting(false);
     }
@@ -668,12 +1237,266 @@ export function DirectSalesInvoiceComposer({
         onClose={() => setQuickClientOpen(false)}
         onCreatedCustomer={(created) => {
           void loadMasters();
-          if (created?.id) setSelectedCustomerId(created.id);
+          if (created?.id) {
+            patchActiveTicket((prev) => ({ ...prev, selectedCustomerId: created.id }));
+          }
         }}
         onToast={onToast}
       />
 
-      {/* Post-Invoice Print / Thermal / WhatsApp Action Card */}
+      <UnknownBarcodeQuickModal
+        open={Boolean(unknownBarcode)}
+        barcode={unknownBarcode || ""}
+        warehouseId={activeTicket?.warehouseId || null}
+        currency={activeTicket?.currency || "YER"}
+        onClose={() => setUnknownBarcode(null)}
+        onLinkedOrCreated={(item, unitCode) => {
+          addTypeaheadItemToLines(item, unitCode);
+        }}
+        onToast={onToast}
+      />
+
+      {/* Multi-Ticket Counter Strip + Parked Drafts + Drawer/Shift Hook */}
+      <div className="card-surface rounded-2xl p-3 border border-slate-200 dark:border-slate-800 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="تذاكر البيع المباشر">
+            {tickets.map((tkt) => {
+              const isSelected = tkt.id === activeTicket.id;
+              const tktTotal = tkt.lines.reduce(
+                (s, l) => s + Math.max(0, l.quantity) * Math.max(0, l.unitPrice),
+                0
+              );
+              return (
+                <div
+                  key={tkt.id}
+                  data-testid={`counter-ticket-tab-${tkt.id}`}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border transition ${
+                    isSelected
+                      ? "accent-bg border-transparent shadow-sm font-black"
+                      : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold hover:border-emerald-400"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    onClick={() => setActiveTicketId(tkt.id)}
+                    className="inline-flex items-center gap-1.5"
+                  >
+                    <span>{tkt.label}</span>
+                    {tkt.lines.length > 0 && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
+                          isSelected
+                            ? "bg-white/20"
+                            : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
+                        }`}
+                      >
+                        {tkt.lines.length} · {fmtNum(tktTotal)}
+                      </span>
+                    )}
+                    {tkt.softHoldEnabled && (
+                      <Clock className="w-3 h-3 text-amber-400" aria-label="حجز مبدئي نشط" />
+                    )}
+                  </button>
+                  {tickets.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleCloseTicket(tkt.id)}
+                      aria-label={`إغلاق ${tkt.label}`}
+                      className="p-0.5 rounded hover:bg-black/15"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+            <button
+              type="button"
+              data-testid="counter-add-ticket-btn"
+              onClick={handleAddNewTicket}
+              className="px-3 py-1.5 rounded-xl border border-dashed border-emerald-500 text-emerald-700 dark:text-emerald-300 font-extrabold inline-flex items-center gap-1 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>+ فاتورة جديدة</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {!readOnly && (
+              <button
+                type="button"
+                data-testid="counter-save-draft-btn"
+                disabled={savingDraft || activeTicket.lines.length === 0}
+                onClick={() => void handleSaveDraftTicket()}
+                className="px-2.5 py-1.5 rounded-xl border border-amber-400 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 font-extrabold inline-flex items-center gap-1 disabled:opacity-45"
+              >
+                <Bookmark className="w-3.5 h-3.5" />
+                <span>{savingDraft ? "جاري الحفظ..." : activeTicket.serverDraftId ? "تحديث المسودة" : "تعليق / حفظ مسودة"}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="counter-drafts-toggle-btn"
+              onClick={() => {
+                setShowDraftsDrawer((v) => !v);
+                void loadParkedDrafts();
+              }}
+              className="px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold inline-flex items-center gap-1"
+            >
+              <FolderOpen className="w-3.5 h-3.5 text-indigo-600" />
+              <span>المسودات المعلقة ({parkedDrafts.length})</span>
+            </button>
+            <button
+              type="button"
+              data-testid="counter-drawer-summary-toggle"
+              onClick={() => {
+                setShowDrawerSummary((v) => !v);
+                void loadPosShiftSummary();
+              }}
+              className="px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold inline-flex items-center gap-1"
+            >
+              <Banknote className="w-3.5 h-3.5 text-emerald-600" />
+              <span>ملخص الدرج والوردية</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Drawer / Shift Summary Hook Panel */}
+        {showDrawerSummary && (
+          <div
+            data-testid="counter-drawer-summary-panel"
+            className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex flex-wrap items-center gap-4 text-[11px] font-bold">
+              <span>
+                فواتير الجلسة: <strong className="font-mono">{drawerStats.invoicesCount}</strong>
+              </span>
+              <span className="text-emerald-700 dark:text-emerald-300">
+                نقد محصل:{" "}
+                <strong className="font-mono">
+                  {formatMoney(drawerStats.cashCollected, drawerStats.currency)}
+                </strong>
+              </span>
+              <span className="text-rose-700 dark:text-rose-300">
+                آجل:{" "}
+                <strong className="font-mono">
+                  {formatMoney(drawerStats.creditIssued, drawerStats.currency)}
+                </strong>
+              </span>
+              <span className="text-indigo-700 dark:text-indigo-300">
+                الباقي المصروف:{" "}
+                <strong className="font-mono">
+                  {formatMoney(drawerStats.changeGiven, drawerStats.currency)}
+                </strong>
+              </span>
+              {activePosShift && (
+                <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-200 font-mono">
+                  وردية مفتوحة: {activePosShift.shiftNumber} ({activePosShift.registerCode}) ·
+                  المتوقع: {formatMoney(activePosShift.expectedCashBase, drawerStats.currency)}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={printDrawerSummaryThermal}
+              className="px-3 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-extrabold inline-flex items-center gap-1"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>طباعة X-Summary (80mm)</span>
+            </button>
+          </div>
+        )}
+
+        {/* Parked Server Drafts Panel */}
+        {showDraftsDrawer && (
+          <div
+            data-testid="counter-parked-drafts-panel"
+            className="p-3 rounded-xl bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800 space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-black text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                <FileText className="w-4 h-4" />
+                <span>المسودات المعلقة على مستوى المنشأة (بدون قيد محاسبي حتى الترحيل)</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadParkedDrafts()}
+                disabled={loadingDrafts}
+                className="px-2 py-1 rounded-lg border border-amber-300 dark:border-amber-700 font-bold inline-flex items-center gap-1"
+              >
+                <RefreshCw className={`w-3 h-3 ${loadingDrafts ? "animate-spin" : ""}`} />
+                <span>تحديث</span>
+              </button>
+            </div>
+            {parkedDrafts.length === 0 ? (
+              <div className="text-[11px] text-slate-500 py-2">
+                لا توجد مسودات معلقة حالياً. يمكنك حفظ أي تذكرة كمسودة مع خيار حجز مخزون مبدئي.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                {parkedDrafts.map((d) => (
+                  <div
+                    key={d.id}
+                    className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="font-black flex flex-wrap items-center gap-1.5">
+                        <span>{d.ticketLabel}</span>
+                        <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
+                          {d.invoiceNumber}
+                        </span>
+                        {d.softHold.enabled && !d.softHold.releasedAt && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200 font-bold">
+                            {formatHoldRemaining(d.softHold.expiresAt)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {d.customerName} · {d.lines.length} أصناف ·{" "}
+                        <strong className="font-mono text-slate-800 dark:text-slate-200">
+                          {formatMoney(d.totalAmount, d.currency)}
+                        </strong>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleResumeParkedDraft(d)}
+                        className="px-2.5 py-1 rounded-lg accent-bg font-extrabold"
+                      >
+                        استئناف
+                      </button>
+                      {d.softHold.enabled && !d.softHold.releasedAt && (
+                        <button
+                          type="button"
+                          onClick={() => void handleReleaseDraftHold(d.id)}
+                          title="فك الحجز المبدئي للمخزون"
+                          className="px-2 py-1 rounded-lg border border-amber-400 text-amber-800 dark:text-amber-300 font-bold inline-flex items-center gap-1"
+                        >
+                          <LockOpen className="w-3 h-3" />
+                          <span>فك الحجز</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteParkedDraft(d.id)}
+                        aria-label={`حذف المسودة ${d.invoiceNumber}`}
+                        className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Post-Invoice Print / Thermal 80mm / A4 PDF / WhatsApp Action Card */}
       {postedSummary && (
         <div
           data-testid="direct-invoice-posted-banner"
@@ -705,6 +1528,12 @@ export function DirectSalesInvoiceComposer({
             <span className="text-emerald-700 dark:text-emerald-300">
               المدفوع: {formatMoney(postedSummary.paidAmount, postedSummary.currency)}
             </span>
+            {postedSummary.tenderedCash !== null && (
+              <span className="text-indigo-700 dark:text-indigo-300">
+                المستلم: {formatMoney(postedSummary.tenderedCash, postedSummary.currency)} ·
+                الباقي: {formatMoney(postedSummary.changeDue, postedSummary.currency)}
+              </span>
+            )}
             <span className="text-rose-700 dark:text-rose-300">
               المتبقي: {formatMoney(postedSummary.balanceDue, postedSummary.currency)}
             </span>
@@ -727,19 +1556,19 @@ export function DirectSalesInvoiceComposer({
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <button
               type="button"
-              onClick={() => printDirectInvoice(postedSummary, "A4_PORTRAIT")}
+              onClick={() => printDirectInvoice(postedSummary, "THERMAL_80MM")}
               className="px-3.5 py-1.5 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1.5"
             >
-              <Printer className="w-3.5 h-3.5" />
-              <span>طباعة فاتورة A4 PDF</span>
+              <Receipt className="w-3.5 h-3.5" />
+              <span>إيصال نقدي حراري (80mm)</span>
             </button>
             <button
               type="button"
-              onClick={() => printDirectInvoice(postedSummary, "THERMAL_80MM")}
+              onClick={() => printDirectInvoice(postedSummary, "A4_PORTRAIT")}
               className="px-3.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-extrabold inline-flex items-center gap-1.5"
             >
-              <Receipt className="w-3.5 h-3.5" />
-              <span>طباعة حرارية (80mm)</span>
+              <Printer className="w-3.5 h-3.5" />
+              <span>طباعة فاتورة A4 PDF</span>
             </button>
             <button
               type="button"
@@ -754,14 +1583,19 @@ export function DirectSalesInvoiceComposer({
       )}
 
       <form onSubmit={handleSubmitDirectInvoice} className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Left/Main 2 Columns: Customer + Barcode/Item Lines */}
+        {/* Left/Main 2 Columns: Customer + Full-Catalog Type-Ahead & Barcode Lines */}
         <div className="lg:col-span-2 space-y-4">
-          {/* 1) Inline Customer Selector & Create (Independent of Portal) */}
+          {/* 1) Customer Selector & Create */}
           <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="font-black text-sm flex items-center gap-1.5">
                 <ShoppingBag className="w-4 h-4 text-emerald-600" />
-                <span>العميل وحساب الأستاذ العام (112190xxx) — بيع مباشر مستقل عن البوابة</span>
+                <span>العميل وحساب الأستاذ العام (112190xxx) — {activeTicket.label}</span>
+                {activeTicket.draftNumber && (
+                  <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                    مسودة: {activeTicket.draftNumber}
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-1.5">
                 <button
@@ -792,8 +1626,10 @@ export function DirectSalesInvoiceComposer({
                 <input
                   id={`${formUid}-cust-search`}
                   type="text"
-                  value={customerSearch}
-                  onChange={(e) => setCustomerSearch(e.target.value)}
+                  value={activeTicket.customerSearch}
+                  onChange={(e) =>
+                    patchActiveTicket((prev) => ({ ...prev, customerSearch: e.target.value }))
+                  }
                   placeholder="بحث باسم العميل أو الجوال أو COA..."
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent pr-8 pl-3 py-2"
                 />
@@ -802,8 +1638,10 @@ export function DirectSalesInvoiceComposer({
                 id={`${formUid}-cust-select`}
                 aria-label="اختيار العميل"
                 data-testid="direct-composer-customer-select"
-                value={selectedCustomerId}
-                onChange={(e) => setSelectedCustomerId(e.target.value)}
+                value={activeTicket.selectedCustomerId}
+                onChange={(e) =>
+                  patchActiveTicket((prev) => ({ ...prev, selectedCustomerId: e.target.value }))
+                }
                 className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
               >
                 <option value="">-- اختر العميل ({filteredCustomers.length}) --</option>
@@ -832,28 +1670,30 @@ export function DirectSalesInvoiceComposer({
                   ) : (
                     <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200 font-bold inline-flex items-center gap-1">
                       <Link2 className="w-3 h-3" />
-                      <span>عميل مباشر (غير مربوط بالبوابة)</span>
+                      <span>عميل مباشر</span>
                     </span>
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-3 font-mono">
                   <span>
-                    الحد الائتماني: <strong>{formatMoney(selectedCustomer.creditLimit, currency)}</strong>
+                    الحد الائتماني:{" "}
+                    <strong>{formatMoney(selectedCustomer.creditLimit, activeTicket.currency)}</strong>
                   </span>
                   <span className="text-rose-600 dark:text-rose-400">
-                    المتبقي الحالي: <strong>{formatMoney(selectedCustomer.totalReceivable, currency)}</strong>
+                    المتبقي الحالي:{" "}
+                    <strong>{formatMoney(selectedCustomer.totalReceivable, activeTicket.currency)}</strong>
                   </span>
                 </div>
               </div>
             )}
           </div>
 
-          {/* 2) Barcode Scanner & Multi-Unit Line Builder */}
+          {/* 2) Barcode Scanner & Full-Catalog Instant Type-Ahead Line Builder */}
           <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="font-black text-sm flex items-center gap-1.5">
                 <Package className="w-4 h-4 text-emerald-600" />
-                <span>أصناف الفاتورة (باركود / SKU / وحدات كرتون وحبة)</span>
+                <span>أصناف الفاتورة (بحث فوري في كامل الكتالوج + باركود + وحدات كرتون وحبة)</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <button
@@ -871,23 +1711,30 @@ export function DirectSalesInvoiceComposer({
                 <button
                   type="button"
                   onClick={() =>
-                    setLines((prev) => [
+                    patchActiveTicket((prev) => ({
                       ...prev,
-                      {
-                        key: newLineKey(),
-                        itemId: null,
-                        sku: "",
-                        description: "",
-                        unitId: null,
-                        unitCode: "CARTON",
-                        unitLabel: "كرتون",
-                        factorToBase: 1,
-                        quantity: 1,
-                        unitPrice: 0,
-                        availableBaseQty: null,
-                        unitOptions: [],
-                      },
-                    ])
+                      lines: [
+                        ...prev.lines,
+                        {
+                          key: newLineKey(),
+                          itemId: null,
+                          sku: "",
+                          description: "",
+                          unitId: null,
+                          unitCode: "CARTON",
+                          unitLabel: "كرتون",
+                          factorToBase: 1,
+                          quantity: 1,
+                          unitPrice: 0,
+                          listUnitPrice: null,
+                          priceOverridden: false,
+                          priceOverrideReason: "",
+                          warehouseId: prev.warehouseId || null,
+                          availableBaseQty: null,
+                          unitOptions: [],
+                        },
+                      ],
+                    }))
                   }
                   className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 font-bold inline-flex items-center gap-1"
                 >
@@ -900,55 +1747,151 @@ export function DirectSalesInvoiceComposer({
             {showScanner && (
               <BarcodeScannerControl
                 defaultMode="POS_SALE_LOOKUP"
-                warehouseId={warehouseId || null}
+                warehouseId={activeTicket.warehouseId || null}
                 compact
+                duplicateDebounceMs={450}
                 onResolved={handleBarcodeResolved}
+                onNotFound={(code) => setUnknownBarcode(code)}
                 onToast={onToast}
               />
             )}
 
-            <div className="space-y-2">
+            {/* Full-Catalog Instant Type-Ahead Combobox */}
+            <div ref={typeaheadContainerRef} className="relative space-y-1.5">
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
                 <input
                   id={`${formUid}-item-search`}
+                  data-testid="direct-catalog-typeahead-input"
                   type="text"
+                  role="combobox"
+                  aria-expanded={typeaheadOpen}
+                  aria-controls={`${formUid}-typeahead-listbox`}
+                  aria-autocomplete="list"
                   value={itemSearch}
-                  onChange={(e) => setItemSearch(e.target.value)}
-                  placeholder="إضافة صنف بالاسم أو SKU أو الباركود..."
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent pr-8 pl-3 py-2"
+                  onFocus={() => setTypeaheadOpen(true)}
+                  onChange={(e) => {
+                    setItemSearch(e.target.value);
+                    setTypeaheadOpen(true);
+                  }}
+                  onKeyDown={handleTypeaheadKeyDown}
+                  placeholder="اكتب حرفاً واحداً على الأقل للبحث الفوري في كامل الكتالوج (اسم عربي/إنجليزي، SKU، باركود، علامة، وسم)..."
+                  className="w-full rounded-xl border border-emerald-400/70 dark:border-emerald-700 bg-transparent pr-8 pl-9 py-2 font-bold"
                 />
+                {typeaheadLoading && (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-600 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                )}
               </div>
-              {itemSearch.trim() && filteredCatalogItems.length > 0 && (
-                <div className="max-h-44 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
-                  {filteredCatalogItems.map((it) => (
-                    <button
-                      key={it.id}
-                      type="button"
-                      onClick={() => {
-                        addCatalogItemToLines(it);
-                        setItemSearch("");
-                      }}
-                      className="w-full px-3 py-2 text-right hover:bg-emerald-50 dark:hover:bg-emerald-950/30 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-bold truncate">{it.nameAr}</div>
-                        <div className="text-[10px] text-slate-500 font-mono">
-                          {it.sku} {it.barcode ? `• ${it.barcode}` : ""}
+
+              {typeaheadOpen && (
+                <div
+                  id={`${formUid}-typeahead-listbox`}
+                  role="listbox"
+                  ref={typeaheadListRef}
+                  data-testid="direct-catalog-typeahead-dropdown"
+                  className="z-30 max-h-72 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl divide-y divide-slate-100 dark:divide-slate-800"
+                >
+                  <div className="sticky top-0 z-10 px-3 py-1.5 bg-slate-50 dark:bg-slate-800/95 text-[10px] font-bold text-slate-500 flex items-center justify-between gap-2">
+                    <span>
+                      {typeaheadLoading
+                        ? "جاري البحث الفوري..."
+                        : `عرض ${typeaheadResults.length} من أصل ${fmtNum(typeaheadMeta.totalMatches)} مطابقة (الكتالوج: ${fmtNum(typeaheadMeta.totalCatalogCount)} صنف)`}
+                    </span>
+                    <span className="font-mono text-[10px]">↑↓ للتنقل • Enter للإضافة</span>
+                  </div>
+
+                  {!typeaheadLoading && typeaheadResults.length === 0 ? (
+                    <div className="p-4 text-center text-slate-500">
+                      لا توجد أصناف مطابقة لعبارة البحث ({itemSearch || "الكتالوج"}).
+                    </div>
+                  ) : (
+                    typeaheadResults.map((it, idx) => {
+                      const isActive = idx === highlightedIdx;
+                      const outOfStock = Number(it.availableBaseQty || 0) <= 0;
+                      return (
+                        <div
+                          key={it.id}
+                          role="option"
+                          aria-selected={isActive}
+                          data-typeahead-idx={idx}
+                          onMouseEnter={() => setHighlightedIdx(idx)}
+                          onClick={() => {
+                            addTypeaheadItemToLines(it);
+                            setItemSearch("");
+                            setTypeaheadOpen(false);
+                          }}
+                          className={`px-3 py-2 cursor-pointer transition space-y-1 ${
+                            isActive
+                              ? "bg-emerald-50 dark:bg-emerald-950/45"
+                              : "hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-black text-slate-900 dark:text-slate-100 truncate">
+                                {it.nameAr}
+                                {it.brand ? (
+                                  <span className="mr-1.5 text-[10px] font-bold text-slate-500">
+                                    · {it.brand}
+                                  </span>
+                                ) : null}
+                              </div>
+                              <div className="text-[10px] text-slate-500 font-mono flex flex-wrap items-center gap-1.5">
+                                <span>{it.sku}</span>
+                                {it.barcode && <span>• {it.barcode}</span>}
+                                {it.barcodeAliases.length > 0 && (
+                                  <span className="text-indigo-600 dark:text-indigo-300">
+                                    +{it.barcodeAliases.length} بديل
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <span
+                              className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-mono font-extrabold ${
+                                outOfStock
+                                  ? "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-200"
+                                  : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200"
+                              }`}
+                            >
+                              متاح: {fmtNum(it.availableBaseQty)} {it.baseUnit?.nameAr || "حبة"}
+                            </span>
+                          </div>
+
+                          {/* Multi-Unit Tier Badges (كرتون / حبة) */}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {(it.unitTiers || []).slice(0, 4).map((tier: CatalogTypeaheadUnitTier) => (
+                              <button
+                                key={`${it.id}-${tier.unitCode}-${tier.conversionId || "base"}`}
+                                type="button"
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  addTypeaheadItemToLines(it, tier.unitCode);
+                                  setItemSearch("");
+                                  setTypeaheadOpen(false);
+                                }}
+                                className="px-2 py-0.5 rounded-lg border border-emerald-300/80 dark:border-emerald-800 bg-white dark:bg-slate-900 hover:bg-emerald-600 hover:text-white text-[10px] font-bold inline-flex items-center gap-1 transition"
+                              >
+                                <span>{tier.unitLabel}</span>
+                                {tier.multiplierToBase > 1 && (
+                                  <span className="font-mono opacity-80">×{tier.multiplierToBase}</span>
+                                )}
+                                <span className="font-mono font-black">
+                                  {fmtNum(tier.unitPrice)} {activeTicket.currency}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                      <div className="text-left shrink-0 font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-                        {fmtNum(it.wholesalePrice || it.retailPrice)} {currency}
-                      </div>
-                    </button>
-                  ))}
+                      );
+                    })
+                  )}
                 </div>
               )}
             </div>
 
-            {lines.length === 0 ? (
+            {activeTicket.lines.length === 0 ? (
               <div className="p-6 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-center text-slate-500">
-                امسح الباركود أو ابحث عن صنف أعلاه لإضافته إلى فاتورة البيع المباشر.
+                امسح الباركود أو اكتب حرفاً واحداً في مربع البحث أعلاه لإضافة أصناف إلى {activeTicket.label}.
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -964,119 +1907,152 @@ export function DirectSalesInvoiceComposer({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {lines.map((line) => (
-                      <tr key={line.key}>
-                        <td className="p-1.5 min-w-[160px]">
-                          <input
-                            type="text"
-                            value={line.description}
-                            onChange={(e) =>
-                              setLines((prev) =>
-                                prev.map((l) =>
-                                  l.key === line.key ? { ...l, description: e.target.value } : l
-                                )
-                              )
-                            }
-                            placeholder="وصف الصنف"
-                            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1 font-bold"
-                          />
-                          {line.availableBaseQty !== null && (
-                            <div className="text-[10px] text-slate-500 font-mono mt-0.5">
-                              متاح: {fmtNum(line.availableBaseQty)} (أساسي)
+                    {activeTicket.lines.map((line: ComposerLine) => {
+                      const isOverridden =
+                        line.listUnitPrice !== null &&
+                        line.listUnitPrice > 0 &&
+                        Math.abs(line.unitPrice - line.listUnitPrice) > 0.005;
+                      return (
+                        <tr key={line.key}>
+                          <td className="p-1.5 min-w-[170px]">
+                            <input
+                              type="text"
+                              value={line.description}
+                              onChange={(e) =>
+                                patchActiveTicket((prev) => ({
+                                  ...prev,
+                                  lines: prev.lines.map((l) =>
+                                    l.key === line.key ? { ...l, description: e.target.value } : l
+                                  ),
+                                }))
+                              }
+                              placeholder="وصف الصنف"
+                              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1 font-bold"
+                            />
+                            <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500 font-mono mt-0.5">
+                              {line.sku && <span>{line.sku}</span>}
+                              {line.availableBaseQty !== null && (
+                                <span>متاح: {fmtNum(line.availableBaseQty)} (أساسي)</span>
+                              )}
+                              {isOverridden && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200 font-sans font-bold">
+                                  تعديل سعر (الأصلي: {fmtNum(line.listUnitPrice || 0)})
+                                </span>
+                              )}
                             </div>
-                          )}
-                        </td>
-                        <td className="p-1.5">
-                          {line.unitOptions.length > 0 ? (
-                            <select
-                              aria-label="وحدة الصنف"
-                              value={line.unitCode}
+                          </td>
+                          <td className="p-1.5">
+                            {line.unitOptions.length > 0 ? (
+                              <select
+                                aria-label="وحدة الصنف"
+                                value={line.unitCode}
+                                onChange={(e) => {
+                                  const nextOpt = line.unitOptions.find(
+                                    (u) => u.unitCode === e.target.value
+                                  );
+                                  if (!nextOpt) return;
+                                  patchActiveTicket((prev) => ({
+                                    ...prev,
+                                    lines: prev.lines.map((l) =>
+                                      l.key === line.key
+                                        ? {
+                                            ...l,
+                                            unitId: nextOpt.unitId,
+                                            unitCode: nextOpt.unitCode,
+                                            unitLabel: nextOpt.unitLabel,
+                                            factorToBase: nextOpt.factorToBase,
+                                            unitPrice: nextOpt.unitPrice,
+                                            listUnitPrice: nextOpt.unitPrice,
+                                            priceOverridden: false,
+                                          }
+                                        : l
+                                    ),
+                                  }));
+                                }}
+                                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 font-bold"
+                              >
+                                {line.unitOptions.map((u) => (
+                                  <option key={u.unitCode} value={u.unitCode}>
+                                    {u.unitLabel}
+                                    {u.factorToBase > 1 ? ` (×${u.factorToBase})` : ""}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <span className="font-bold">{line.unitLabel}</span>
+                            )}
+                          </td>
+                          <td className="p-1.5 w-20">
+                            <input
+                              type="number"
+                              min="0.01"
+                              step="any"
+                              value={line.quantity}
+                              onChange={(e) =>
+                                patchActiveTicket((prev) => ({
+                                  ...prev,
+                                  lines: prev.lines.map((l) =>
+                                    l.key === line.key
+                                      ? { ...l, quantity: Math.max(0, Number(e.target.value) || 0) }
+                                      : l
+                                  ),
+                                }))
+                              }
+                              className="w-20 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1 font-mono font-bold text-center"
+                            />
+                          </td>
+                          <td className="p-1.5 w-28">
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={line.unitPrice}
                               onChange={(e) => {
-                                const nextOpt = line.unitOptions.find(
-                                  (u) => u.unitCode === e.target.value
-                                );
-                                if (!nextOpt) return;
-                                setLines((prev) =>
-                                  prev.map((l) =>
+                                const nextP = Math.max(0, Number(e.target.value) || 0);
+                                patchActiveTicket((prev) => ({
+                                  ...prev,
+                                  lines: prev.lines.map((l) =>
                                     l.key === line.key
                                       ? {
                                           ...l,
-                                          unitId: nextOpt.unitId,
-                                          unitCode: nextOpt.unitCode,
-                                          unitLabel: nextOpt.unitLabel,
-                                          factorToBase: nextOpt.factorToBase,
-                                          unitPrice: nextOpt.unitPrice,
+                                          unitPrice: nextP,
+                                          priceOverridden:
+                                            l.listUnitPrice !== null &&
+                                            l.listUnitPrice > 0 &&
+                                            Math.abs(nextP - l.listUnitPrice) > 0.005,
                                         }
                                       : l
-                                  )
-                                );
+                                  ),
+                                }));
                               }}
-                              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 font-bold"
+                              className={`w-28 rounded-lg border bg-transparent px-2 py-1 font-mono font-bold text-center ${
+                                isOverridden
+                                  ? "border-amber-400 dark:border-amber-600"
+                                  : "border-slate-300 dark:border-slate-700"
+                              }`}
+                            />
+                          </td>
+                          <td className="p-1.5 font-mono font-black text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
+                            {fmtNum(line.quantity * line.unitPrice)}
+                          </td>
+                          <td className="p-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                patchActiveTicket((prev) => ({
+                                  ...prev,
+                                  lines: prev.lines.filter((l) => l.key !== line.key),
+                                }))
+                              }
+                              className="p-1 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                              aria-label="حذف السطر"
                             >
-                              {line.unitOptions.map((u) => (
-                                <option key={u.unitCode} value={u.unitCode}>
-                                  {u.unitLabel}
-                                  {u.factorToBase > 1 ? ` (×${u.factorToBase})` : ""}
-                                </option>
-                              ))}
-                            </select>
-                          ) : (
-                            <span className="font-bold">{line.unitLabel}</span>
-                          )}
-                        </td>
-                        <td className="p-1.5 w-20">
-                          <input
-                            type="number"
-                            min="0.01"
-                            step="any"
-                            value={line.quantity}
-                            onChange={(e) =>
-                              setLines((prev) =>
-                                prev.map((l) =>
-                                  l.key === line.key
-                                    ? { ...l, quantity: Math.max(0, Number(e.target.value) || 0) }
-                                    : l
-                                )
-                              )
-                            }
-                            className="w-20 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1 font-mono font-bold text-center"
-                          />
-                        </td>
-                        <td className="p-1.5 w-28">
-                          <input
-                            type="number"
-                            min="0"
-                            step="any"
-                            value={line.unitPrice}
-                            onChange={(e) =>
-                              setLines((prev) =>
-                                prev.map((l) =>
-                                  l.key === line.key
-                                    ? { ...l, unitPrice: Math.max(0, Number(e.target.value) || 0) }
-                                    : l
-                                )
-                              )
-                            }
-                            className="w-28 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1 font-mono font-bold text-center"
-                          />
-                        </td>
-                        <td className="p-1.5 font-mono font-black text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
-                          {fmtNum(line.quantity * line.unitPrice)}
-                        </td>
-                        <td className="p-1.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setLines((prev) => prev.filter((l) => l.key !== line.key))
-                            }
-                            className="p-1 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30"
-                            aria-label="حذف السطر"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1084,12 +2060,12 @@ export function DirectSalesInvoiceComposer({
           </div>
         </div>
 
-        {/* Right Column: Warehouse, Fulfillment, Settlement & Post */}
+        {/* Right Column: Warehouse, Soft Hold, Settlement, Tendered Cash & Post */}
         <div className="space-y-4">
           <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-3">
             <div className="font-black text-sm flex items-center gap-1.5">
               <WarehouseIcon className="w-4 h-4 text-emerald-600" />
-              <span>المستودع والتسليم</span>
+              <span>المستودع والتسليم والحجز المبدئي</span>
             </div>
 
             <div>
@@ -1098,8 +2074,10 @@ export function DirectSalesInvoiceComposer({
               </label>
               <select
                 id={`${formUid}-wh`}
-                value={warehouseId}
-                onChange={(e) => setWarehouseId(e.target.value)}
+                value={activeTicket.warehouseId}
+                onChange={(e) =>
+                  patchActiveTicket((prev) => ({ ...prev, warehouseId: e.target.value }))
+                }
                 className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
               >
                 {warehouses.map((w) => (
@@ -1116,9 +2094,14 @@ export function DirectSalesInvoiceComposer({
                 <button
                   type="button"
                   data-testid="direct-fulfillment-counter"
-                  onClick={() => setFulfillmentMode("DIRECT_COUNTER_DISPATCH")}
+                  onClick={() =>
+                    patchActiveTicket((prev) => ({
+                      ...prev,
+                      fulfillmentMode: "DIRECT_COUNTER_DISPATCH",
+                    }))
+                  }
                   className={`p-2.5 rounded-xl border text-right transition ${
-                    fulfillmentMode === "DIRECT_COUNTER_DISPATCH"
+                    activeTicket.fulfillmentMode === "DIRECT_COUNTER_DISPATCH"
                       ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 font-extrabold"
                       : "border-slate-200 dark:border-slate-700"
                   }`}
@@ -1134,9 +2117,14 @@ export function DirectSalesInvoiceComposer({
                 <button
                   type="button"
                   data-testid="direct-fulfillment-outbound"
-                  onClick={() => setFulfillmentMode("QUEUE_OUTBOUND_PICK")}
+                  onClick={() =>
+                    patchActiveTicket((prev) => ({
+                      ...prev,
+                      fulfillmentMode: "QUEUE_OUTBOUND_PICK",
+                    }))
+                  }
                   className={`p-2.5 rounded-xl border text-right transition ${
-                    fulfillmentMode === "QUEUE_OUTBOUND_PICK"
+                    activeTicket.fulfillmentMode === "QUEUE_OUTBOUND_PICK"
                       ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40 font-extrabold"
                       : "border-slate-200 dark:border-slate-700"
                   }`}
@@ -1151,12 +2139,63 @@ export function DirectSalesInvoiceComposer({
                 </button>
               </div>
             </div>
+
+            {/* Optional Draft Soft Stock Hold TTL */}
+            <div className="p-2.5 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/40 dark:bg-amber-950/20 space-y-1.5">
+              <label className="flex items-center justify-between gap-2 font-bold cursor-pointer">
+                <span className="inline-flex items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={activeTicket.softHoldEnabled}
+                    onChange={(e) =>
+                      patchActiveTicket((prev) => ({
+                        ...prev,
+                        softHoldEnabled: e.target.checked,
+                      }))
+                    }
+                  />
+                  <span>حجز مبدئي للمخزون عند حفظ المسودة</span>
+                </span>
+                {activeTicket.softHoldEnabled && (
+                  <select
+                    aria-label="مدة الحجز المبدئي"
+                    value={activeTicket.softHoldTtlMinutes}
+                    onChange={(e) =>
+                      patchActiveTicket((prev) => ({
+                        ...prev,
+                        softHoldTtlMinutes: Number(e.target.value) || 30,
+                      }))
+                    }
+                    className="rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 px-2 py-0.5 text-[11px] font-bold"
+                  >
+                    <option value={15}>15 دقيقة</option>
+                    <option value={30}>30 دقيقة</option>
+                    <option value={60}>60 دقيقة</option>
+                    <option value={120}>ساعتان</option>
+                  </select>
+                )}
+              </label>
+              {activeTicket.softHoldExpiresAt && activeTicket.softHoldEnabled && (
+                <div className="text-[10px] text-amber-800 dark:text-amber-200 font-bold flex items-center justify-between">
+                  <span>{formatHoldRemaining(activeTicket.softHoldExpiresAt)}</span>
+                  {activeTicket.serverDraftId && (
+                    <button
+                      type="button"
+                      onClick={() => void handleReleaseDraftHold(activeTicket.serverDraftId!)}
+                      className="underline"
+                    >
+                      فك الحجز الآن
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-3">
             <div className="font-black text-sm flex items-center gap-1.5">
               <Wallet className="w-4 h-4 text-emerald-600" />
-              <span>التحصيل والتسوية المالية</span>
+              <span>التحصيل النقدي والتسوية المالية</span>
             </div>
 
             <div className="grid grid-cols-3 gap-1.5">
@@ -1171,9 +2210,11 @@ export function DirectSalesInvoiceComposer({
                   key={opt.id}
                   type="button"
                   data-testid={`direct-settlement-${opt.id}`}
-                  onClick={() => setSettlementMode(opt.id)}
+                  onClick={() =>
+                    patchActiveTicket((prev) => ({ ...prev, settlementMode: opt.id }))
+                  }
                   className={`py-2 px-2 rounded-xl font-extrabold border text-[11px] transition ${
-                    settlementMode === opt.id
+                    activeTicket.settlementMode === opt.id
                       ? "accent-bg border-transparent shadow-sm"
                       : "border-slate-300 dark:border-slate-700"
                   }`}
@@ -1183,10 +2224,10 @@ export function DirectSalesInvoiceComposer({
               ))}
             </div>
 
-            {settlementMode === "SPLIT" && (
+            {activeTicket.settlementMode === "SPLIT" && (
               <div>
                 <label htmlFor={`${formUid}-split-paid`} className="block font-bold mb-1">
-                  المبلغ المحصل نقداً الآن ({currency})
+                  المبلغ المحصل نقداً الآن ({activeTicket.currency})
                 </label>
                 <input
                   id={`${formUid}-split-paid`}
@@ -1194,11 +2235,76 @@ export function DirectSalesInvoiceComposer({
                   min="0"
                   max={invoiceTotal}
                   step="any"
-                  value={splitPaidInput}
-                  onChange={(e) => setSplitPaidInput(e.target.value)}
+                  value={activeTicket.splitPaidInput}
+                  onChange={(e) =>
+                    patchActiveTicket((prev) => ({ ...prev, splitPaidInput: e.target.value }))
+                  }
                   placeholder="0"
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 font-mono font-bold"
                 />
+              </div>
+            )}
+
+            {/* Tendered Cash & Change Calculator */}
+            {effectivePaidNow > 0 && (
+              <div className="p-2.5 rounded-xl bg-emerald-50/50 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/70 space-y-2">
+                <label htmlFor={`${formUid}-tendered`} className="block font-bold text-emerald-900 dark:text-emerald-200">
+                  المبلغ المستلم من العميل — حساب الباقي ({activeTicket.currency})
+                </label>
+                <input
+                  id={`${formUid}-tendered`}
+                  data-testid="direct-tendered-cash-input"
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={activeTicket.tenderedCashInput}
+                  onChange={(e) =>
+                    patchActiveTicket((prev) => ({ ...prev, tenderedCashInput: e.target.value }))
+                  }
+                  placeholder={`مطابق: ${fmtNum(effectivePaidNow)}`}
+                  className="w-full rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 px-3 py-1.5 font-mono font-black"
+                />
+                <div className="flex flex-wrap gap-1">
+                  {[
+                    { label: "مطابق", val: effectivePaidNow },
+                    { label: "+1,000", val: Math.ceil(effectivePaidNow / 1000) * 1000 },
+                    { label: "+5,000", val: Math.ceil(effectivePaidNow / 5000) * 5000 },
+                    { label: "+10,000", val: Math.ceil(effectivePaidNow / 10000) * 10000 },
+                  ].map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      onClick={() =>
+                        patchActiveTicket((prev) => ({
+                          ...prev,
+                          tenderedCashInput: String(chip.val),
+                        }))
+                      }
+                      className="px-2 py-0.5 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 text-[10px] font-bold hover:bg-emerald-100 dark:hover:bg-emerald-900/50"
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+                {tenderedCashNumber !== null && (
+                  <div
+                    className={`flex justify-between font-black text-xs pt-0.5 ${
+                      cashShortfall
+                        ? "text-rose-600 dark:text-rose-400"
+                        : "text-emerald-800 dark:text-emerald-300"
+                    }`}
+                  >
+                    <span>{cashShortfall ? "العجز النقدي:" : "الباقي للعميل:"}</span>
+                    <span className="font-mono" data-testid="direct-change-due-value">
+                      {formatMoney(
+                        cashShortfall
+                          ? Math.round((effectivePaidNow - tenderedCashNumber) * 100) / 100
+                          : changeDue,
+                        activeTicket.currency
+                      )}
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1209,8 +2315,10 @@ export function DirectSalesInvoiceComposer({
                 </label>
                 <select
                   id={`${formUid}-treasury`}
-                  value={treasuryAccountId}
-                  onChange={(e) => setTreasuryAccountId(e.target.value)}
+                  value={activeTicket.treasuryAccountId}
+                  onChange={(e) =>
+                    patchActiveTicket((prev) => ({ ...prev, treasuryAccountId: e.target.value }))
+                  }
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
                 >
                   {treasuryAccounts.map((t) => (
@@ -1226,8 +2334,13 @@ export function DirectSalesInvoiceComposer({
                 </label>
                 <select
                   id={`${formUid}-curr`}
-                  value={currency}
-                  onChange={(e) => setCurrency(e.target.value as "YER" | "SAR" | "USD")}
+                  value={activeTicket.currency}
+                  onChange={(e) =>
+                    patchActiveTicket((prev) => ({
+                      ...prev,
+                      currency: e.target.value as "YER" | "SAR" | "USD",
+                    }))
+                  }
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-mono font-bold"
                 >
                   <option value="YER">YER</option>
@@ -1240,8 +2353,10 @@ export function DirectSalesInvoiceComposer({
             <div>
               <label className="block font-bold mb-1">تاريخ الفاتورة</label>
               <UasDateInput
-                value={saleDate}
-                onChange={setSaleDate}
+                value={activeTicket.saleDate}
+                onChange={(nextDate) =>
+                  patchActiveTicket((prev) => ({ ...prev, saleDate: nextDate }))
+                }
                 disabled={!canEditDate}
               />
             </div>
@@ -1253,8 +2368,10 @@ export function DirectSalesInvoiceComposer({
               <input
                 id={`${formUid}-notes`}
                 type="text"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
+                value={activeTicket.notes}
+                onChange={(e) =>
+                  patchActiveTicket((prev) => ({ ...prev, notes: e.target.value }))
+                }
                 placeholder="ملاحظات اختيارية..."
                 className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2"
               />
@@ -1265,17 +2382,26 @@ export function DirectSalesInvoiceComposer({
               <div className="flex justify-between">
                 <span>الإجمالي:</span>
                 <span className="font-mono font-black text-sm">
-                  {formatMoney(invoiceTotal, currency)}
+                  {formatMoney(invoiceTotal, activeTicket.currency)}
                 </span>
               </div>
               <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
                 <span>المدفوع نقداً (سند قبض واحد):</span>
-                <span className="font-mono">{formatMoney(effectivePaidNow, currency)}</span>
+                <span className="font-mono">
+                  {formatMoney(effectivePaidNow, activeTicket.currency)}
+                </span>
               </div>
               <div className="flex justify-between text-rose-700 dark:text-rose-400">
                 <span>المتبقي آجل (ذمم عملاء):</span>
-                <span className="font-mono">{formatMoney(effectiveBalanceDue, currency)}</span>
+                <span className="font-mono">
+                  {formatMoney(effectiveBalanceDue, activeTicket.currency)}
+                </span>
               </div>
+              {overriddenLines.length > 0 && (
+                <div className="text-[10px] text-amber-700 dark:text-amber-300 pt-1 border-t border-slate-200 dark:border-slate-700">
+                  ⚠️ يوجد {overriddenLines.length} بند بسعر معدل يدوياً — سيُوثَّق تلقائياً في سجل التدقيق
+                </div>
+              )}
             </div>
 
             {creditLimitExceeded && (
@@ -1285,25 +2411,52 @@ export function DirectSalesInvoiceComposer({
                   <span>تجاوز حد الائتمان المسموح</span>
                 </div>
                 <div>
-                  الرصيد بعد الفاتورة ({formatMoney(projectedReceivable, currency)}) يتجاوز الحد
-                  الائتماني ({formatMoney(selectedCustomer?.creditLimit || 0, currency)}).
+                  الرصيد بعد الفاتورة ({formatMoney(projectedReceivable, activeTicket.currency)}) يتجاوز الحد
+                  الائتماني ({formatMoney(selectedCustomer?.creditLimit || 0, activeTicket.currency)}).
                 </div>
                 {canOverrideCredit && (
-                  <label className="inline-flex items-center gap-1.5 font-bold cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={overrideCreditLimit}
-                      onChange={(e) => setOverrideCreditLimit(e.target.checked)}
-                    />
-                    <span>تجاوز حد الائتمان بصلاحية المدير / رئيس الحسابات</span>
-                  </label>
+                  <div className="space-y-1.5 pt-1">
+                    <label className="inline-flex items-center gap-1.5 font-bold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={activeTicket.overrideCreditLimit}
+                        onChange={(e) =>
+                          patchActiveTicket((prev) => ({
+                            ...prev,
+                            overrideCreditLimit: e.target.checked,
+                          }))
+                        }
+                      />
+                      <span>تجاوز حد الائتمان بصلاحية المدير / رئيس الحسابات</span>
+                    </label>
+                    {activeTicket.overrideCreditLimit && (
+                      <input
+                        type="text"
+                        value={activeTicket.creditOverrideReason}
+                        onChange={(e) =>
+                          patchActiveTicket((prev) => ({
+                            ...prev,
+                            creditOverrideReason: e.target.value,
+                          }))
+                        }
+                        placeholder="سبب تجاوز حد الائتمان (يوثّق في سجل التدقيق)..."
+                        className="w-full rounded-lg border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-[11px]"
+                      />
+                    )}
+                  </div>
                 )}
               </div>
             )}
 
             <button
               type="submit"
-              disabled={readOnly || submitting || lines.length === 0 || !selectedCustomer}
+              disabled={
+                readOnly ||
+                submitting ||
+                activeTicket.lines.length === 0 ||
+                !selectedCustomer ||
+                cashShortfall
+              }
               data-testid="direct-composer-submit-btn"
               className="w-full py-2.5 rounded-xl accent-bg font-black inline-flex items-center justify-center gap-2 disabled:opacity-45"
             >
@@ -1314,6 +2467,28 @@ export function DirectSalesInvoiceComposer({
                   : "إصدار وترحيل فاتورة البيع المباشر"}
               </span>
             </button>
+
+            {/* Draft Preview Print Strip */}
+            {activeTicket.lines.length > 0 && (
+              <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => printCurrentTicketPreview("THERMAL_80MM")}
+                  className="py-1.5 px-2 rounded-xl border border-slate-300 dark:border-slate-700 font-bold text-[11px] inline-flex items-center justify-center gap-1"
+                >
+                  <Receipt className="w-3.5 h-3.5" />
+                  <span>معاينة حراري 80mm</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => printCurrentTicketPreview("A4_PORTRAIT")}
+                  className="py-1.5 px-2 rounded-xl border border-slate-300 dark:border-slate-700 font-bold text-[11px] inline-flex items-center justify-center gap-1"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>معاينة A4 PDF</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </form>

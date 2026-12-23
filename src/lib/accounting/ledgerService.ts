@@ -2557,8 +2557,8 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
         where: {
           customerId: customer.id,
           balanceDue: { gt: 0 },
-          status: { not: "VOIDED" },
-          documentStatus: { not: "VOIDED" },
+          status: { notIn: ["VOIDED", "DRAFT"] },
+          documentStatus: { notIn: ["VOIDED", "DRAFT"] },
           invoiceType: { not: "CREDIT_NOTE" },
         },
         select: { balanceDue: true, exchangeRate: true },

@@ -24,6 +24,12 @@ import {
 import { withIdempotency } from "@/lib/idempotencyGuard";
 import { validateHarvestStockForSaleTx } from "@/lib/harvestStockGuard";
 import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
+import {
+  auditDirectSaleOverridesTx,
+  computeTenderedCashSummary,
+  consumeDraftHoldInsideTx,
+  type PriceOverrideAuditItem,
+} from "@/lib/sales/directSalesDraftEngine";
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
   return withIdempotency(req, async (r) => {
@@ -64,6 +70,28 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         ? Math.round((totalFromItems / bundlesCount) * 10000) / 10000
         : Number(body.price) || 0;
     const creditPaid = Math.max(0, Number(body.credit) || 0);
+    const tenderedCashInput =
+      body.tenderedCash !== undefined && body.tenderedCash !== null && body.tenderedCash !== ""
+        ? Number(body.tenderedCash)
+        : null;
+    const sourceDraftId = body.draftId ? String(body.draftId).trim() : null;
+    const creditOverrideReason = body.creditOverrideReason
+      ? String(body.creditOverrideReason).trim()
+      : null;
+    const explicitPriceOverrides: PriceOverrideAuditItem[] | undefined = Array.isArray(body.priceOverrides)
+      ? (body.priceOverrides as Array<Record<string, unknown>>)
+          .filter((o) => o && typeof o === "object")
+          .map((o) => ({
+            itemId: o.itemId ? String(o.itemId).trim() : null,
+            sku: String(o.sku || ""),
+            description: String(o.description || ""),
+            unitCode: String(o.unitCode || "PIECE").toUpperCase(),
+            listPrice: Number(o.listPrice) || 0,
+            overriddenPrice: Number(o.overriddenPrice) || 0,
+            delta: Math.round(((Number(o.overriddenPrice) || 0) - (Number(o.listPrice) || 0)) * 100) / 100,
+            reason: o.reason ? String(o.reason).trim() : null,
+          }))
+      : undefined;
     const saleDate = String(body.date || new Date().toISOString().slice(0, 10));
     const currency = String(body.currency || "YER").trim().toUpperCase() || "YER";
     const fulfillmentMode: DirectSalesFulfillmentMode =
@@ -95,6 +123,19 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const result = await prisma.$transaction(async (tx) => {
       await assertCommercialPostingDateOpenTx(tx, saleDate);
 
+      const activeTenantSlug = getActiveTenantSlug();
+      const consumedDraft = sourceDraftId
+        ? await consumeDraftHoldInsideTx(tx, {
+            tenantSlug: activeTenantSlug,
+            draftId: sourceDraftId,
+            actor: {
+              userId: actor.userId ?? null,
+              userRole: actor.userRole,
+              userDisplay: actor.userDisplay || "مسؤول المبيعات",
+            },
+          })
+        : null;
+
       const year = new Date(saleDate).getFullYear() || 2026;
       const prefix = `SO-${year}-`;
       const countThisYear = await tx.saleTransaction.count({
@@ -125,7 +166,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
       const cycle = projectId ? await findHarvestCycle(tx, projectId, harvestName) : null;
       const costCenterId = body.costCenterId ? String(body.costCenterId).trim() : null;
-      const activeTenantSlug = getActiveTenantSlug();
       const customer = explicitCustomerId
         ? await tx.customer.findUnique({ where: { id: explicitCustomerId } })
         : null;
@@ -171,6 +211,11 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             description: String(it.description || dailyBatchLabel).trim(),
             quantity: Number(it.quantity) || 1,
             unitPrice: Number(it.unitPrice) || 0,
+            listUnitPrice:
+              it.listUnitPrice !== undefined && it.listUnitPrice !== null
+                ? Number(it.listUnitPrice)
+                : null,
+            priceOverrideReason: it.priceOverrideReason ? String(it.priceOverrideReason).trim() : null,
             itemId: it.itemId ? String(it.itemId).trim() : null,
             warehouseId: it.warehouseId ? String(it.warehouseId).trim() : warehouseId,
             unitId: it.unitId ? String(it.unitId).trim() : null,
@@ -183,6 +228,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
               description: `${dailyBatchLabel} (${productGrade})`,
               quantity: bundlesCount,
               unitPrice,
+              listUnitPrice: null,
+              priceOverrideReason: null,
               itemId,
               warehouseId,
               unitId: body.unitId ? String(body.unitId).trim() : null,
@@ -314,16 +361,51 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         });
       }
 
+      const cashSummary = computeTenderedCashSummary({
+        paidAmount: creditPaid,
+        tenderedCash: tenderedCashInput,
+      });
+
+      const overrideAudit = await auditDirectSaleOverridesTx(tx, {
+        tenantSlug: activeTenantSlug,
+        entityReference: postedInvoice?.id || sale.id,
+        invoiceNumber: postedInvoice?.invoiceNumber || sequenceNumber,
+        customerName: resolvedCustomer.nameAr || resolvedCustomer.name,
+        currency,
+        items: parsedItems,
+        explicitPriceOverrides,
+        creditLimitOverridden: overrideCreditLimit,
+        creditLimit: Number(resolvedCustomer.creditLimit || 0),
+        creditOverrideReason,
+        tenderedCash: cashSummary.tenderedCash,
+        changeDue: cashSummary.changeDue,
+        actor: {
+          userId: actor.userId ?? null,
+          userRole: actor.userRole,
+          userDisplay: actor.userDisplay || "مسؤول المبيعات",
+        },
+      });
+
       await appendAuditLogTx(tx, {
         ...actor,
         actionType: "إضافة عملية بيع",
         entityReference: sale.id,
-        details: `${resolvedCustomer.nameAr || resolvedCustomer.name} — ${sequenceNumber} / ${postedInvoice?.invoiceNumber || dailyBatchLabel} (${totalAmount.toLocaleString("en-US")} ${currency}، مسدد ${creditPaid.toLocaleString("en-US")}، ${fulfillmentMode})`,
+        details: `${resolvedCustomer.nameAr || resolvedCustomer.name} — ${sequenceNumber} / ${postedInvoice?.invoiceNumber || dailyBatchLabel} (${totalAmount.toLocaleString("en-US")} ${currency}، مسدد ${creditPaid.toLocaleString("en-US")}، ${fulfillmentMode}${consumedDraft ? `، محول من ${consumedDraft.draftNumber}` : ""}${cashSummary.tenderedCash !== null ? `، مستلم ${cashSummary.tenderedCash} / باقي ${cashSummary.changeDue}` : ""})`,
       });
 
       await syncPublishedCatalogStockTx(tx).catch(() => null);
 
-      return { sale, invoice: postedInvoice, receipt: postedReceipt, outboundOrder: queuedOutboundOrder };
+      return {
+        sale,
+        invoice: postedInvoice,
+        receipt: postedReceipt,
+        outboundOrder: queuedOutboundOrder,
+        tenderedCash: cashSummary.tenderedCash,
+        changeDue: cashSummary.changeDue,
+        priceOverridesCount: overrideAudit.priceOverrides.length,
+        creditOverrideLogged: overrideAudit.creditOverrideLogged,
+        convertedFromDraftNumber: consumedDraft?.draftNumber ?? null,
+      };
     });
 
     const state = await getBootstrapState();
@@ -333,6 +415,11 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         invoice: result.invoice,
         receipt: result.receipt,
         outboundOrder: result.outboundOrder,
+        tenderedCash: result.tenderedCash,
+        changeDue: result.changeDue,
+        priceOverridesCount: result.priceOverridesCount,
+        creditOverrideLogged: result.creditOverrideLogged,
+        convertedFromDraftNumber: result.convertedFromDraftNumber,
         state,
       },
       { status: 201 }

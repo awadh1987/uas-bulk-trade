@@ -63,6 +63,10 @@ import {
   serializeImportBatch,
 } from "@/lib/catalog/catalogImportEngine";
 import { ensureCommercialTenantDefaults } from "@/lib/tenant/commercialBootstrapDefaults";
+import {
+  normalizeCatalogSearchText,
+  searchTenantCatalogTypeahead,
+} from "@/lib/catalog/catalogSearchEngine";
 
 export const dynamic = "force-dynamic";
 
@@ -235,8 +239,32 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       });
     }
 
-    const search = (req.nextUrl.searchParams.get("search") || "").trim();
+    const search = (req.nextUrl.searchParams.get("search") || req.nextUrl.searchParams.get("q") || "").trim();
+    const mode = (req.nextUrl.searchParams.get("mode") || "").trim().toLowerCase();
     const statusFilter = (req.nextUrl.searchParams.get("status") || "").trim().toUpperCase();
+    const warehouseIdFilter = (req.nextUrl.searchParams.get("warehouseId") || "").trim() || null;
+
+    if (mode === "typeahead" || req.nextUrl.searchParams.get("typeahead") === "1") {
+      const limitParam = Number.parseInt(req.nextUrl.searchParams.get("limit") || "35", 10);
+      const rawSector = (req.nextUrl.searchParams.get("sectorType") || "").trim().toUpperCase();
+      const sectorFilter =
+        rawSector === "COMMERCIAL" || rawSector === "HARVEST" ? rawSector : null;
+      const res = await searchTenantCatalogTypeahead({
+        tenantSlugWhere: tenantSlug,
+        query: search,
+        warehouseId: warehouseIdFilter,
+        sectorType: sectorFilter,
+        limit: Number.isFinite(limitParam) ? limitParam : 35,
+        includeArchived: statusFilter === "ARCHIVED",
+      });
+      return NextResponse.json({
+        success: true,
+        tenantSlug,
+        mode: "typeahead",
+        ...res,
+      });
+    }
+
     const cursor = (req.nextUrl.searchParams.get("cursor") || "").trim() || null;
     const rawPageSize = req.nextUrl.searchParams.get("pageSize");
     const pageSize =
@@ -245,22 +273,54 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         : null;
     const skipMeta = req.nextUrl.searchParams.get("skipMeta") === "true" || Boolean(cursor);
 
-    const searchWhere = search
-      ? {
-          OR: [
-            { sku: { contains: search, mode: "insensitive" as const } },
-            { barcode: { contains: search, mode: "insensitive" as const } },
-            { nameAr: { contains: search, mode: "insensitive" as const } },
-            { nameEn: { contains: search, mode: "insensitive" as const } },
-            { brand: { contains: search, mode: "insensitive" as const } },
-            { tagsJson: { contains: search, mode: "insensitive" as const } },
-          ],
-        }
-      : {};
+    let normalizedMatchIds: string[] | null = null;
+    if (search) {
+      const normQ = normalizeCatalogSearchText(search);
+      const tokens = normQ ? normQ.split(" ").filter(Boolean) : [];
+      const lightRows = await prisma.inventoryItem.findMany({
+        where: {
+          tenantSlug,
+          ...(statusFilter ? { status: statusFilter } : {}),
+        },
+        select: {
+          id: true,
+          sku: true,
+          barcode: true,
+          nameAr: true,
+          nameEn: true,
+          brand: true,
+          tagsJson: true,
+          conversions: { where: { isActive: true }, select: { barcode: true } },
+          barcodeAliases: { where: { isActive: true }, select: { barcode: true } },
+        },
+      });
+      normalizedMatchIds = lightRows
+        .filter((row) => {
+          const blob = normalizeCatalogSearchText(
+            [
+              row.sku,
+              row.barcode,
+              row.nameAr,
+              row.nameEn,
+              row.brand,
+              parseTagsJson(row.tagsJson).join(" "),
+              ...row.conversions.map((c) => c.barcode || ""),
+              ...row.barcodeAliases.map((a) => a.barcode || ""),
+            ]
+              .filter(Boolean)
+              .join(" ")
+          );
+          if (!normQ) return true;
+          if (blob.includes(normQ)) return true;
+          return tokens.length > 1 && tokens.every((t) => blob.includes(t));
+        })
+        .map((r) => r.id);
+    }
+
     const itemsWhere = {
       tenantSlug,
       ...(statusFilter ? { status: statusFilter } : {}),
-      ...searchWhere,
+      ...(normalizedMatchIds !== null ? { id: { in: normalizedMatchIds } } : {}),
     };
 
     const [items, totalCount, archivedCount, units, categories, warehouses, publishedCards, importBatches] = await Promise.all([

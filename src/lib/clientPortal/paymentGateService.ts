@@ -590,7 +590,7 @@ export async function submitClientPaymentReceipt(params: {
       where: {
         id: { in: requestedInvIds },
         customerId: account.customerId,
-        status: { not: "VOIDED" },
+        status: { notIn: ["VOIDED", "DRAFT"] },
       },
       select: { id: true },
     });
@@ -976,7 +976,7 @@ export async function reviewClientPaymentReceipt(params: {
           where: {
             id: { in: linkedInvIds },
             customerId,
-            status: { not: "VOIDED" },
+            status: { notIn: ["VOIDED", "DRAFT"] },
             balanceDue: { gt: 0 },
           },
           orderBy: { date: "asc" },
@@ -1037,7 +1037,7 @@ export async function reviewClientPaymentReceipt(params: {
 
       // Compute remaining balance for WhatsApp confirmation draft + Username/Title signature
       const openInvs = await tx.salesInvoice.findMany({
-        where: { customerId, balanceDue: { gt: 0 }, status: { not: "VOIDED" } },
+        where: { customerId, balanceDue: { gt: 0 }, status: { notIn: ["VOIDED", "DRAFT"] } },
         select: { balanceDue: true },
       });
       const totalOpenDue = openInvs.reduce((s, r) => dAdd(s, Number(r.balanceDue || 0), 4), 0);

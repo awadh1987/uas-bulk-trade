@@ -1,0 +1,1403 @@
+import crypto from "node:crypto";
+import type { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import {
+  ensureCustomerWithAccountTx,
+  postCustomerReceipt,
+  postSalesInvoice,
+  type DirectSalesFulfillmentMode,
+} from "@/lib/accounting/ledgerService";
+import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
+import {
+  releaseReservationBucketTx,
+  reserveStockBucketTx,
+  type StockBucketActor,
+} from "@/lib/inventory/stockBucketEngine";
+import { appendAuditLogTx } from "@/lib/serverBootstrap";
+import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
+import { dAdd, dMul, dSub, round2Decimal, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
+
+export interface DraftSoftHoldLine {
+  itemId: string;
+  warehouseId: string;
+  qtyBase: number;
+}
+
+export interface DraftSoftHoldMeta {
+  enabled: boolean;
+  ttlMinutes: number;
+  expiresAt: string | null;
+  releasedAt: string | null;
+  lines: DraftSoftHoldLine[];
+}
+
+export interface DirectSalesDraftLineInput {
+  key?: string;
+  itemId?: string | null;
+  sku?: string;
+  description: string;
+  unitId?: string | null;
+  unitCode?: string | null;
+  unitLabel?: string | null;
+  factorToBase?: number;
+  quantity: number;
+  unitPrice: number;
+  listUnitPrice?: number | null;
+  priceOverridden?: boolean;
+  priceOverrideReason?: string | null;
+  warehouseId?: string | null;
+}
+
+export interface DirectSalesDraftMetadata {
+  __kind: "DIRECT_SALES_DRAFT_V1";
+  ticketId: string;
+  ticketLabel: string;
+  customerWasAutoPlaceholder: boolean;
+  warehouseId: string | null;
+  fulfillmentMode: DirectSalesFulfillmentMode;
+  settlementMode: "CASH" | "CREDIT" | "SPLIT";
+  splitPaidInput: string;
+  tenderedCash: number | null;
+  treasuryAccountId: string;
+  saleDate: string;
+  overrideCreditLimit: boolean;
+  creditOverrideReason: string | null;
+  lines: Array<{
+    key: string;
+    itemId: string | null;
+    sku: string;
+    description: string;
+    unitId: string | null;
+    unitCode: string;
+    unitLabel: string;
+    factorToBase: number;
+    quantity: number;
+    unitPrice: number;
+    listUnitPrice: number | null;
+    priceOverridden: boolean;
+    priceOverrideReason: string | null;
+    warehouseId: string | null;
+  }>;
+  softHold: DraftSoftHoldMeta;
+}
+
+export interface DirectSalesDraftSummary {
+  id: string;
+  invoiceNumber: string;
+  tenantSlug: string;
+  status: string;
+  documentStatus: string;
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  customerAccountCode: string | null;
+  customerWasAutoPlaceholder: boolean;
+  ticketId: string;
+  ticketLabel: string;
+  date: string;
+  currency: string;
+  totalAmount: number;
+  notes: string;
+  warehouseId: string | null;
+  fulfillmentMode: DirectSalesFulfillmentMode;
+  settlementMode: "CASH" | "CREDIT" | "SPLIT";
+  splitPaidInput: string;
+  tenderedCash: number | null;
+  treasuryAccountId: string;
+  overrideCreditLimit: boolean;
+  creditOverrideReason: string | null;
+  softHold: DraftSoftHoldMeta;
+  lines: DirectSalesDraftMetadata["lines"];
+  createdAt: string;
+}
+
+export interface PriceOverrideAuditItem {
+  itemId: string | null;
+  sku: string;
+  description: string;
+  unitCode: string;
+  listPrice: number;
+  overriddenPrice: number;
+  delta: number;
+  reason: string | null;
+}
+
+const DEFAULT_SOFT_HOLD_TTL_MINUTES = 30;
+const WALKIN_DRAFT_CUSTOMER_NAME = "عميل بيع مباشر (مسودة)";
+
+export function parseDirectSalesDraftMeta(raw: string | null | undefined): DirectSalesDraftMetadata | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<DirectSalesDraftMetadata>;
+    if (!parsed || typeof parsed !== "object" || parsed.__kind !== "DIRECT_SALES_DRAFT_V1") {
+      return null;
+    }
+    const softHold: DraftSoftHoldMeta = {
+      enabled: Boolean(parsed.softHold?.enabled),
+      ttlMinutes: Math.max(1, Number(parsed.softHold?.ttlMinutes) || DEFAULT_SOFT_HOLD_TTL_MINUTES),
+      expiresAt: parsed.softHold?.expiresAt ? String(parsed.softHold.expiresAt) : null,
+      releasedAt: parsed.softHold?.releasedAt ? String(parsed.softHold.releasedAt) : null,
+      lines: Array.isArray(parsed.softHold?.lines)
+        ? parsed.softHold.lines
+            .filter((l) => l && l.itemId && l.warehouseId && Number(l.qtyBase) > 0)
+            .map((l) => ({
+              itemId: String(l.itemId),
+              warehouseId: String(l.warehouseId),
+              qtyBase: round4Decimal(Number(l.qtyBase)),
+            }))
+        : [],
+    };
+    return {
+      __kind: "DIRECT_SALES_DRAFT_V1",
+      ticketId: String(parsed.ticketId || "ticket-1"),
+      ticketLabel: String(parsed.ticketLabel || "تذكرة #1"),
+      customerWasAutoPlaceholder: Boolean(parsed.customerWasAutoPlaceholder),
+      warehouseId: parsed.warehouseId ? String(parsed.warehouseId) : null,
+      fulfillmentMode:
+        parsed.fulfillmentMode === "QUEUE_OUTBOUND_PICK"
+          ? "QUEUE_OUTBOUND_PICK"
+          : "DIRECT_COUNTER_DISPATCH",
+      settlementMode:
+        parsed.settlementMode === "CREDIT" || parsed.settlementMode === "SPLIT"
+          ? parsed.settlementMode
+          : "CASH",
+      splitPaidInput: parsed.splitPaidInput ? String(parsed.splitPaidInput) : "",
+      tenderedCash:
+        parsed.tenderedCash !== null && parsed.tenderedCash !== undefined && Number.isFinite(Number(parsed.tenderedCash))
+          ? round2Decimal(Number(parsed.tenderedCash))
+          : null,
+      treasuryAccountId: parsed.treasuryAccountId ? String(parsed.treasuryAccountId) : "t1",
+      saleDate: parsed.saleDate ? String(parsed.saleDate).slice(0, 10) : new Date().toISOString().slice(0, 10),
+      overrideCreditLimit: Boolean(parsed.overrideCreditLimit),
+      creditOverrideReason: parsed.creditOverrideReason ? String(parsed.creditOverrideReason) : null,
+      lines: Array.isArray(parsed.lines)
+        ? parsed.lines.map((l, idx) => ({
+            key: String(l.key || `dl-${idx + 1}`),
+            itemId: l.itemId ? String(l.itemId) : null,
+            sku: String(l.sku || ""),
+            description: String(l.description || ""),
+            unitId: l.unitId ? String(l.unitId) : null,
+            unitCode: String(l.unitCode || "PIECE").toUpperCase(),
+            unitLabel: String(l.unitLabel || "حبة"),
+            factorToBase: Math.max(0.0001, Number(l.factorToBase) || 1),
+            quantity: Math.max(0, Number(l.quantity) || 0),
+            unitPrice: Math.max(0, Number(l.unitPrice) || 0),
+            listUnitPrice:
+              l.listUnitPrice !== null && l.listUnitPrice !== undefined && Number.isFinite(Number(l.listUnitPrice))
+                ? Number(l.listUnitPrice)
+                : null,
+            priceOverridden: Boolean(l.priceOverridden),
+            priceOverrideReason: l.priceOverrideReason ? String(l.priceOverrideReason) : null,
+            warehouseId: l.warehouseId ? String(l.warehouseId) : null,
+          }))
+        : [],
+      softHold,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function resolveFactorToBaseTx(
+  tx: Prisma.TransactionClient,
+  line: DirectSalesDraftLineInput
+): Promise<{ factorToBase: number; unitId: string | null; unitCode: string; unitLabel: string; listPrice: number | null; defaultWarehouseId: string | null; sku: string }> {
+  const explicitFactor = Number(line.factorToBase);
+  if (!line.itemId) {
+    return {
+      factorToBase: Number.isFinite(explicitFactor) && explicitFactor > 0 ? round4Decimal(explicitFactor) : 1,
+      unitId: line.unitId || null,
+      unitCode: String(line.unitCode || "PIECE").toUpperCase(),
+      unitLabel: String(line.unitLabel || "حبة"),
+      listPrice: line.listUnitPrice !== undefined && line.listUnitPrice !== null ? Number(line.listUnitPrice) : null,
+      defaultWarehouseId: line.warehouseId || null,
+      sku: String(line.sku || ""),
+    };
+  }
+
+  const item = await tx.inventoryItem.findUnique({
+    where: { id: line.itemId },
+    include: {
+      baseUnit: true,
+      conversions: { include: { unit: true } },
+    },
+  });
+  if (!item) {
+    return {
+      factorToBase: Number.isFinite(explicitFactor) && explicitFactor > 0 ? round4Decimal(explicitFactor) : 1,
+      unitId: line.unitId || null,
+      unitCode: String(line.unitCode || "PIECE").toUpperCase(),
+      unitLabel: String(line.unitLabel || "حبة"),
+      listPrice: line.listUnitPrice !== undefined && line.listUnitPrice !== null ? Number(line.listUnitPrice) : null,
+      defaultWarehouseId: line.warehouseId || null,
+      sku: String(line.sku || ""),
+    };
+  }
+
+  const codeUpper = String(line.unitCode || "").trim().toUpperCase();
+  const matchedConv =
+    (line.unitId ? item.conversions.find((c) => c.unitId === line.unitId) : undefined) ||
+    (codeUpper
+      ? item.conversions.find(
+          (c) =>
+            String(c.unitCode || c.unit?.code || "").toUpperCase() === codeUpper
+        )
+      : undefined);
+
+  if (matchedConv) {
+    const f =
+      toDecimalNumber(matchedConv.multiplierToBase, 0) > 0 && toDecimalNumber(matchedConv.multiplierToBase, 1) !== 1
+        ? toDecimalNumber(matchedConv.multiplierToBase, 1)
+        : toDecimalNumber(matchedConv.factorToBase, 1);
+    const listPrice = round2Decimal(
+      toDecimalNumber(
+        matchedConv.bulkUnitPrice ?? matchedConv.sellPrice ?? item.wholesalePrice ?? item.retailPrice,
+        0
+      )
+    );
+    return {
+      factorToBase: Math.max(0.0001, round4Decimal(f)),
+      unitId: matchedConv.unitId,
+      unitCode: String(matchedConv.unitCode || matchedConv.unit?.code || "CARTON").toUpperCase(),
+      unitLabel: matchedConv.unitName || matchedConv.customUnitLabel || matchedConv.unit?.nameAr || "كرتون",
+      listPrice,
+      defaultWarehouseId: line.warehouseId || item.defaultWarehouseId || null,
+      sku: line.sku || item.sku,
+    };
+  }
+
+  const baseListPrice = round2Decimal(
+    toDecimalNumber(item.retailPrice || item.wholesalePrice, 0)
+  );
+  return {
+    factorToBase: 1,
+    unitId: item.baseUnitId,
+    unitCode: String(item.baseUnit?.code || "PIECE").toUpperCase(),
+    unitLabel: item.baseUnit?.nameAr || "حبة",
+    listPrice: baseListPrice,
+    defaultWarehouseId: line.warehouseId || item.defaultWarehouseId || null,
+    sku: line.sku || item.sku,
+  };
+}
+
+/**
+ * Releases any active soft stock holds on a single draft inside a transaction.
+ * Does NOT check `periodLockDate` so expired/discarded draft holds always release cleanly.
+ */
+async function releaseSingleDraftHoldTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    tenantSlug: string;
+    invoiceId: string;
+    invoiceNumber: string;
+    meta: DirectSalesDraftMetadata;
+    actor: StockBucketActor;
+    reasonActionType: string;
+    updateRow?: boolean;
+  }
+): Promise<{ releasedLinesCount: number; updatedMeta: DirectSalesDraftMetadata }> {
+  if (!params.meta.softHold.enabled || params.meta.softHold.releasedAt || params.meta.softHold.lines.length === 0) {
+    return { releasedLinesCount: 0, updatedMeta: params.meta };
+  }
+
+  let releasedLinesCount = 0;
+  for (const hl of params.meta.softHold.lines) {
+    if (!hl.itemId || !hl.warehouseId || hl.qtyBase <= 0) continue;
+    await releaseReservationBucketTx(tx, {
+      tenantSlug: params.tenantSlug,
+      itemId: hl.itemId,
+      warehouseId: hl.warehouseId,
+      qtyBase: hl.qtyBase,
+      referenceId: params.invoiceNumber,
+      skipPeriodLockCheck: true,
+      actor: params.actor,
+    });
+    releasedLinesCount++;
+  }
+
+  const updatedMeta: DirectSalesDraftMetadata = {
+    ...params.meta,
+    softHold: {
+      ...params.meta.softHold,
+      enabled: false,
+      releasedAt: new Date().toISOString(),
+    },
+  };
+
+  if (params.updateRow !== false) {
+    await tx.salesInvoice.update({
+      where: { id: params.invoiceId },
+      data: { allocationsJson: JSON.stringify(updatedMeta) },
+    });
+  }
+
+  if (releasedLinesCount > 0) {
+    await appendAuditLogTx(tx, {
+      ...params.actor,
+      actionType: params.reasonActionType,
+      entityReference: params.invoiceNumber,
+      details: `[tenant:${params.tenantSlug}] فك حجز مبدئي (${releasedLinesCount} سطر) للمسودة ${params.invoiceNumber}`,
+    });
+  }
+
+  return { releasedLinesCount, updatedMeta };
+}
+
+/**
+ * Sweeps and releases all expired soft stock holds (`expiresAt <= now`) across tenant DRAFT invoices.
+ * Safe to invoke on list/save/convert/delete and via explicit maintenance call.
+ */
+export async function releaseExpiredDraftSoftHoldsTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    tenantSlug: string;
+    actor?: StockBucketActor;
+    now?: Date;
+  }
+): Promise<{ expiredDraftsCount: number; releasedLinesCount: number }> {
+  const now = params.now || new Date();
+  const actor: StockBucketActor = params.actor || {
+    userId: null,
+    userRole: "SYSTEM",
+    userDisplay: "نظام انتهاء صلاحية الحجز المبدئي",
+  };
+
+  const drafts = await tx.salesInvoice.findMany({
+    where: {
+      tenantSlug: params.tenantSlug,
+      status: "DRAFT",
+      documentStatus: "DRAFT",
+      allocationsJson: { not: null },
+    },
+    select: {
+      id: true,
+      invoiceNumber: true,
+      allocationsJson: true,
+    },
+  });
+
+  let expiredDraftsCount = 0;
+  let releasedLinesCount = 0;
+  for (const d of drafts) {
+    const meta = parseDirectSalesDraftMeta(d.allocationsJson);
+    if (!meta || !meta.softHold.enabled || meta.softHold.releasedAt || !meta.softHold.expiresAt) {
+      continue;
+    }
+    const expMs = new Date(meta.softHold.expiresAt).getTime();
+    if (!Number.isFinite(expMs) || expMs > now.getTime()) continue;
+
+    const res = await releaseSingleDraftHoldTx(tx, {
+      tenantSlug: params.tenantSlug,
+      invoiceId: d.id,
+      invoiceNumber: d.invoiceNumber,
+      meta,
+      actor,
+      reasonActionType: "RELEASE_EXPIRED_DRAFT_SOFT_HOLD",
+      updateRow: true,
+    });
+    if (res.releasedLinesCount > 0) {
+      expiredDraftsCount++;
+      releasedLinesCount += res.releasedLinesCount;
+    }
+  }
+
+  return { expiredDraftsCount, releasedLinesCount };
+}
+
+function serializeDraftInvoiceRow(row: {
+  id: string;
+  invoiceNumber: string;
+  tenantSlug: string;
+  status: string;
+  documentStatus: string;
+  customerId: string;
+  date: Date;
+  currency: string;
+  totalAmount: Prisma.Decimal | number;
+  notes: string | null;
+  allocationsJson: string | null;
+  treasuryAccountId: string | null;
+  createdAt: Date;
+  customer: { id: string; nameAr: string; phone: string; account?: { code: string } | null };
+  items: Array<{
+    id: string;
+    itemId: string | null;
+    warehouseId: string | null;
+    description: string;
+    unitId: string | null;
+    quantity: Prisma.Decimal | number;
+    unitPrice: Prisma.Decimal | number;
+  }>;
+}): DirectSalesDraftSummary {
+  const meta = parseDirectSalesDraftMeta(row.allocationsJson);
+  const lines =
+    meta?.lines && meta.lines.length > 0
+      ? meta.lines
+      : row.items.map((it, idx) => ({
+          key: it.id || `dl-${idx + 1}`,
+          itemId: it.itemId ?? null,
+          sku: "",
+          description: it.description,
+          unitId: it.unitId ?? null,
+          unitCode: "PIECE",
+          unitLabel: "حبة",
+          factorToBase: 1,
+          quantity: Number(it.quantity),
+          unitPrice: Number(it.unitPrice),
+          listUnitPrice: null,
+          priceOverridden: false,
+          priceOverrideReason: null,
+          warehouseId: it.warehouseId ?? null,
+        }));
+
+  return {
+    id: row.id,
+    invoiceNumber: row.invoiceNumber,
+    tenantSlug: row.tenantSlug,
+    status: row.status,
+    documentStatus: row.documentStatus,
+    customerId: row.customerId,
+    customerName: meta?.customerWasAutoPlaceholder ? "بدون عميل محدد" : row.customer.nameAr,
+    customerPhone: meta?.customerWasAutoPlaceholder ? "" : row.customer.phone,
+    customerAccountCode: meta?.customerWasAutoPlaceholder ? null : row.customer.account?.code || null,
+    customerWasAutoPlaceholder: Boolean(meta?.customerWasAutoPlaceholder),
+    ticketId: meta?.ticketId || row.id,
+    ticketLabel: meta?.ticketLabel || row.invoiceNumber,
+    date: meta?.saleDate || row.date.toISOString().slice(0, 10),
+    currency: row.currency || "YER",
+    totalAmount: round2Decimal(Number(row.totalAmount || 0)),
+    notes: row.notes || "",
+    warehouseId: meta?.warehouseId ?? row.items[0]?.warehouseId ?? null,
+    fulfillmentMode: meta?.fulfillmentMode || "DIRECT_COUNTER_DISPATCH",
+    settlementMode: meta?.settlementMode || "CASH",
+    splitPaidInput: meta?.splitPaidInput || "",
+    tenderedCash: meta?.tenderedCash ?? null,
+    treasuryAccountId: meta?.treasuryAccountId || row.treasuryAccountId || "t1",
+    overrideCreditLimit: Boolean(meta?.overrideCreditLimit),
+    creditOverrideReason: meta?.creditOverrideReason ?? null,
+    softHold: meta?.softHold || {
+      enabled: false,
+      ttlMinutes: DEFAULT_SOFT_HOLD_TTL_MINUTES,
+      expiresAt: null,
+      releasedAt: null,
+      lines: [],
+    },
+    lines,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+/**
+ * Saves or updates a tenant-scoped DRAFT sales invoice with optional TTL soft stock holds.
+ * NEVER posts JournalEntry rows and NEVER blocks on periodLockDate.
+ */
+export async function saveDraftSalesInvoice(params: {
+  tenantSlug: string;
+  draftId?: string | null;
+  ticketId?: string;
+  ticketLabel?: string;
+  customerId?: string | null;
+  warehouseId?: string | null;
+  fulfillmentMode?: DirectSalesFulfillmentMode;
+  settlementMode?: "CASH" | "CREDIT" | "SPLIT";
+  splitPaidInput?: string;
+  tenderedCash?: number | null;
+  treasuryAccountId?: string | null;
+  currency?: string;
+  date?: string;
+  notes?: string;
+  overrideCreditLimit?: boolean;
+  creditOverrideReason?: string | null;
+  softHoldEnabled?: boolean;
+  softHoldTtlMinutes?: number;
+  softHoldExpiresAt?: string | null;
+  items: DirectSalesDraftLineInput[];
+  actor: StockBucketActor;
+}): Promise<DirectSalesDraftSummary> {
+  return prisma.$transaction(async (tx) => {
+    await releaseExpiredDraftSoftHoldsTx(tx, {
+      tenantSlug: params.tenantSlug,
+      actor: params.actor,
+    });
+
+    const existing = params.draftId
+      ? await tx.salesInvoice.findFirst({
+          where: {
+            id: params.draftId,
+            tenantSlug: params.tenantSlug,
+            status: "DRAFT",
+            documentStatus: "DRAFT",
+          },
+        })
+      : null;
+
+    if (params.draftId && !existing) {
+      throw new Error("DRAFT_NOT_FOUND: مسودة الفاتورة غير موجودة ضمن نطاق المنشأة.");
+    }
+
+    // Release any previous soft hold before updating line quantities
+    if (existing) {
+      const prevMeta = parseDirectSalesDraftMeta(existing.allocationsJson);
+      if (prevMeta) {
+        await releaseSingleDraftHoldTx(tx, {
+          tenantSlug: params.tenantSlug,
+          invoiceId: existing.id,
+          invoiceNumber: existing.invoiceNumber,
+          meta: prevMeta,
+          actor: params.actor,
+          reasonActionType: "DRAFT_SOFT_HOLD_REFRESH_RELEASE",
+          updateRow: false,
+        });
+      }
+    }
+
+    let customerWasAutoPlaceholder = false;
+    let resolvedCustomerId = params.customerId ? String(params.customerId).trim() : "";
+    if (resolvedCustomerId) {
+      const cust = await tx.customer.findFirst({
+        where: { id: resolvedCustomerId, tenantSlug: params.tenantSlug },
+        select: { id: true },
+      });
+      if (!cust) {
+        resolvedCustomerId = "";
+      }
+    }
+    if (!resolvedCustomerId) {
+      customerWasAutoPlaceholder = true;
+      const walkIn = await ensureCustomerWithAccountTx(tx, {
+        name: WALKIN_DRAFT_CUSTOMER_NAME,
+        phone: "",
+        tenantSlug: params.tenantSlug,
+      });
+      resolvedCustomerId = walkIn.id;
+    }
+
+    const fallbackWh =
+      params.warehouseId ||
+      (await tx.warehouse.findFirst({ orderBy: { isDefault: "desc" }, select: { id: true } }))?.id ||
+      null;
+
+    const normalizedLines: DirectSalesDraftMetadata["lines"] = [];
+    let totalAmount = 0;
+
+    for (let idx = 0; idx < (params.items || []).length; idx++) {
+      const rawLine = params.items[idx];
+      const qty = Math.max(0, round4Decimal(Number(rawLine.quantity) || 0));
+      const price = Math.max(0, round2Decimal(Number(rawLine.unitPrice) || 0));
+      if (!rawLine.description?.trim() && !rawLine.itemId) continue;
+
+      const resolved = await resolveFactorToBaseTx(tx, rawLine);
+      const lineTotal = round2Decimal(dMul(qty, price, 4));
+      totalAmount = dAdd(totalAmount, lineTotal, 2);
+
+      const listPrice =
+        rawLine.listUnitPrice !== undefined && rawLine.listUnitPrice !== null
+          ? round2Decimal(Number(rawLine.listUnitPrice))
+          : resolved.listPrice;
+      const isPriceOverridden =
+        Boolean(rawLine.priceOverridden) ||
+        (listPrice !== null && listPrice > 0 && Math.abs(price - listPrice) > 0.005);
+
+      normalizedLines.push({
+        key: rawLine.key || `dl-${idx + 1}-${crypto.randomBytes(2).toString("hex")}`,
+        itemId: rawLine.itemId || null,
+        sku: resolved.sku,
+        description: rawLine.description?.trim() || "صنف مسودة",
+        unitId: resolved.unitId,
+        unitCode: resolved.unitCode,
+        unitLabel: resolved.unitLabel,
+        factorToBase: resolved.factorToBase,
+        quantity: qty,
+        unitPrice: price,
+        listUnitPrice: listPrice,
+        priceOverridden: isPriceOverridden,
+        priceOverrideReason: rawLine.priceOverrideReason?.trim() || null,
+        warehouseId: rawLine.warehouseId || resolved.defaultWarehouseId || fallbackWh,
+      });
+    }
+
+    const invoiceNumber =
+      existing?.invoiceNumber ||
+      `DRF-INV-${new Date().getUTCFullYear()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+
+    const softHoldEnabled = Boolean(params.softHoldEnabled);
+    const ttlMinutes = Math.min(24 * 60, Math.max(1, Number(params.softHoldTtlMinutes) || DEFAULT_SOFT_HOLD_TTL_MINUTES));
+    const heldLines: DraftSoftHoldLine[] = [];
+
+    if (softHoldEnabled) {
+      // Aggregate base qty per (itemId, warehouseId) so multiple rows for same item reserve cleanly
+      const aggMap = new Map<string, DraftSoftHoldLine>();
+      for (const l of normalizedLines) {
+        if (!l.itemId || l.quantity <= 0) continue;
+        const whId = l.warehouseId || fallbackWh;
+        if (!whId) continue;
+        const qtyBase = round4Decimal(dMul(l.quantity, l.factorToBase, 4));
+        if (qtyBase <= 0) continue;
+        const k = `${l.itemId}::${whId}`;
+        const prev = aggMap.get(k);
+        if (prev) prev.qtyBase = round4Decimal(dAdd(prev.qtyBase, qtyBase, 4));
+        else aggMap.set(k, { itemId: l.itemId, warehouseId: whId, qtyBase });
+      }
+
+      for (const hl of aggMap.values()) {
+        await reserveStockBucketTx(tx, {
+          tenantSlug: params.tenantSlug,
+          itemId: hl.itemId,
+          warehouseId: hl.warehouseId,
+          qtyBase: hl.qtyBase,
+          referenceId: invoiceNumber,
+          skipPeriodLockCheck: true,
+          actor: params.actor,
+        });
+        heldLines.push(hl);
+      }
+    }
+
+    const computedExpiresAt =
+      softHoldEnabled && heldLines.length > 0
+        ? params.softHoldExpiresAt
+          ? new Date(params.softHoldExpiresAt).toISOString()
+          : new Date(Date.now() + ttlMinutes * 60_000).toISOString()
+        : null;
+
+    const saleDateStr = (params.date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const currency = String(params.currency || "YER").trim().toUpperCase() || "YER";
+    const meta: DirectSalesDraftMetadata = {
+      __kind: "DIRECT_SALES_DRAFT_V1",
+      ticketId: params.ticketId || existing?.id || `ticket-${Date.now()}`,
+      ticketLabel: params.ticketLabel || "تذكرة #1",
+      customerWasAutoPlaceholder,
+      warehouseId: params.warehouseId || fallbackWh,
+      fulfillmentMode:
+        params.fulfillmentMode === "QUEUE_OUTBOUND_PICK"
+          ? "QUEUE_OUTBOUND_PICK"
+          : "DIRECT_COUNTER_DISPATCH",
+      settlementMode:
+        params.settlementMode === "CREDIT" || params.settlementMode === "SPLIT"
+          ? params.settlementMode
+          : "CASH",
+      splitPaidInput: params.splitPaidInput ? String(params.splitPaidInput) : "",
+      tenderedCash:
+        params.tenderedCash !== undefined && params.tenderedCash !== null && Number.isFinite(Number(params.tenderedCash))
+          ? round2Decimal(Number(params.tenderedCash))
+          : null,
+      treasuryAccountId: params.treasuryAccountId || "t1",
+      saleDate: saleDateStr,
+      overrideCreditLimit: Boolean(params.overrideCreditLimit),
+      creditOverrideReason: params.creditOverrideReason?.trim() || null,
+      lines: normalizedLines,
+      softHold: {
+        enabled: softHoldEnabled && heldLines.length > 0,
+        ttlMinutes,
+        expiresAt: computedExpiresAt,
+        releasedAt: null,
+        lines: heldLines,
+      },
+    };
+
+    const validTreasury = params.treasuryAccountId
+      ? await tx.treasuryAccount.findUnique({ where: { id: params.treasuryAccountId }, select: { id: true } })
+      : null;
+
+    let savedId: string;
+    if (existing) {
+      await tx.salesInvoiceItem.deleteMany({ where: { invoiceId: existing.id } });
+      await tx.salesInvoice.update({
+        where: { id: existing.id },
+        data: {
+          customerId: resolvedCustomerId,
+          date: new Date(`${saleDateStr}T10:00:00Z`),
+          subTotal: totalAmount,
+          totalAmount,
+          paidAmount: 0,
+          balanceDue: 0, // DRAFT never creates open AR
+          currency,
+          currencyCode: currency,
+          treasuryAccountId: validTreasury?.id ?? null,
+          notes: params.notes?.trim() || null,
+          allocationsJson: JSON.stringify(meta),
+          salesOfficerId: params.actor.userId ?? null,
+          salesOfficerTitle: params.actor.userDisplay,
+          items: {
+            create: normalizedLines.map((l) => {
+              const lt = round2Decimal(dMul(l.quantity, l.unitPrice, 4));
+              return {
+                itemId: l.itemId,
+                warehouseId: l.warehouseId,
+                description: l.description,
+                unitId: l.unitId,
+                quantity: l.quantity,
+                unitPrice: l.unitPrice,
+                netAmount: lt,
+                totalAmount: lt,
+              };
+            }),
+          },
+        },
+      });
+      savedId = existing.id;
+    } else {
+      const created = await tx.salesInvoice.create({
+        data: {
+          tenantSlug: params.tenantSlug,
+          invoiceNumber,
+          invoiceType: "INVOICE",
+          customerId: resolvedCustomerId,
+          date: new Date(`${saleDateStr}T10:00:00Z`),
+          subTotal: totalAmount,
+          taxAmount: 0,
+          whtAmount: 0,
+          totalAmount,
+          paidAmount: 0,
+          balanceDue: 0, // DRAFT never creates open AR
+          status: "DRAFT",
+          documentStatus: "DRAFT",
+          currency,
+          currencyCode: currency,
+          treasuryAccountId: validTreasury?.id ?? null,
+          notes: params.notes?.trim() || null,
+          allocationsJson: JSON.stringify(meta),
+          salesOfficerId: params.actor.userId ?? null,
+          salesOfficerTitle: params.actor.userDisplay,
+          journalEntryId: null,
+          cogsJournalEntryId: null,
+          items: {
+            create: normalizedLines.map((l) => {
+              const lt = round2Decimal(dMul(l.quantity, l.unitPrice, 4));
+              return {
+                itemId: l.itemId,
+                warehouseId: l.warehouseId,
+                description: l.description,
+                unitId: l.unitId,
+                quantity: l.quantity,
+                unitPrice: l.unitPrice,
+                netAmount: lt,
+                totalAmount: lt,
+              };
+            }),
+          },
+        },
+      });
+      savedId = created.id;
+    }
+
+    await appendAuditLogTx(tx, {
+      ...params.actor,
+      actionType: existing ? "UPDATE_SALES_INVOICE_DRAFT" : "SAVE_SALES_INVOICE_DRAFT",
+      entityReference: invoiceNumber,
+      details: `[tenant:${params.tenantSlug}] ${meta.ticketLabel} (${normalizedLines.length} أصناف، إجمالي ${totalAmount} ${currency}${meta.softHold.enabled ? `، حجز مبدئي حتى ${meta.softHold.expiresAt}` : ""})`,
+    });
+
+    const full = await tx.salesInvoice.findUniqueOrThrow({
+      where: { id: savedId },
+      include: {
+        customer: { select: { id: true, nameAr: true, phone: true, account: { select: { code: true } } } },
+        items: true,
+      },
+    });
+    return serializeDraftInvoiceRow(full);
+  });
+}
+
+export async function listDraftSalesInvoices(params: {
+  tenantSlug: string;
+  actor?: StockBucketActor;
+}): Promise<{ drafts: DirectSalesDraftSummary[]; expiredReleasedCount: number }> {
+  return prisma.$transaction(async (tx) => {
+    const swept = await releaseExpiredDraftSoftHoldsTx(tx, {
+      tenantSlug: params.tenantSlug,
+      actor: params.actor,
+    });
+    const rows = await tx.salesInvoice.findMany({
+      where: {
+        tenantSlug: params.tenantSlug,
+        status: "DRAFT",
+        documentStatus: "DRAFT",
+      },
+      include: {
+        customer: { select: { id: true, nameAr: true, phone: true, account: { select: { code: true } } } },
+        items: true,
+      },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+    });
+    return {
+      drafts: rows.map(serializeDraftInvoiceRow),
+      expiredReleasedCount: swept.expiredDraftsCount,
+    };
+  });
+}
+
+export async function getDraftSalesInvoice(params: {
+  tenantSlug: string;
+  draftId: string;
+  actor?: StockBucketActor;
+}): Promise<DirectSalesDraftSummary | null> {
+  return prisma.$transaction(async (tx) => {
+    await releaseExpiredDraftSoftHoldsTx(tx, {
+      tenantSlug: params.tenantSlug,
+      actor: params.actor,
+    });
+    const row = await tx.salesInvoice.findFirst({
+      where: {
+        id: params.draftId,
+        tenantSlug: params.tenantSlug,
+        status: "DRAFT",
+        documentStatus: "DRAFT",
+      },
+      include: {
+        customer: { select: { id: true, nameAr: true, phone: true, account: { select: { code: true } } } },
+        items: true,
+      },
+    });
+    return row ? serializeDraftInvoiceRow(row) : null;
+  });
+}
+
+export async function releaseDraftSoftHold(params: {
+  tenantSlug: string;
+  draftId: string;
+  actor: StockBucketActor;
+}): Promise<{ draft: DirectSalesDraftSummary; releasedLinesCount: number }> {
+  return prisma.$transaction(async (tx) => {
+    const row = await tx.salesInvoice.findFirst({
+      where: {
+        id: params.draftId,
+        tenantSlug: params.tenantSlug,
+        status: "DRAFT",
+        documentStatus: "DRAFT",
+      },
+      include: {
+        customer: { select: { id: true, nameAr: true, phone: true, account: { select: { code: true } } } },
+        items: true,
+      },
+    });
+    if (!row) throw new Error("DRAFT_NOT_FOUND: المسودة غير موجودة.");
+
+    const meta = parseDirectSalesDraftMeta(row.allocationsJson);
+    let releasedLinesCount = 0;
+    if (meta) {
+      const res = await releaseSingleDraftHoldTx(tx, {
+        tenantSlug: params.tenantSlug,
+        invoiceId: row.id,
+        invoiceNumber: row.invoiceNumber,
+        meta,
+        actor: params.actor,
+        reasonActionType: "MANUAL_RELEASE_DRAFT_SOFT_HOLD",
+        updateRow: true,
+      });
+      releasedLinesCount = res.releasedLinesCount;
+    }
+
+    const refreshed = await tx.salesInvoice.findUniqueOrThrow({
+      where: { id: row.id },
+      include: {
+        customer: { select: { id: true, nameAr: true, phone: true, account: { select: { code: true } } } },
+        items: true,
+      },
+    });
+    return { draft: serializeDraftInvoiceRow(refreshed), releasedLinesCount };
+  });
+}
+
+export async function deleteDraftSalesInvoice(params: {
+  tenantSlug: string;
+  draftId: string;
+  actor: StockBucketActor;
+}): Promise<{ deletedId: string; invoiceNumber: string; releasedLinesCount: number }> {
+  return prisma.$transaction(async (tx) => {
+    const row = await tx.salesInvoice.findFirst({
+      where: {
+        id: params.draftId,
+        tenantSlug: params.tenantSlug,
+        status: "DRAFT",
+        documentStatus: "DRAFT",
+      },
+    });
+    if (!row) throw new Error("DRAFT_NOT_FOUND: مسودة الفاتورة غير موجودة.");
+    if (row.journalEntryId || row.cogsJournalEntryId) {
+      throw new Error("DRAFT_HAS_GL_ENTRY: لا يمكن حذف فاتورة مرتبطة بقيد محاسبي.");
+    }
+
+    const meta = parseDirectSalesDraftMeta(row.allocationsJson);
+    let releasedLinesCount = 0;
+    if (meta) {
+      const res = await releaseSingleDraftHoldTx(tx, {
+        tenantSlug: params.tenantSlug,
+        invoiceId: row.id,
+        invoiceNumber: row.invoiceNumber,
+        meta,
+        actor: params.actor,
+        reasonActionType: "DELETE_DRAFT_RELEASE_SOFT_HOLD",
+        updateRow: false,
+      });
+      releasedLinesCount = res.releasedLinesCount;
+    }
+
+    await tx.salesInvoice.delete({ where: { id: row.id } });
+
+    await appendAuditLogTx(tx, {
+      ...params.actor,
+      actionType: "DELETE_SALES_INVOICE_DRAFT",
+      entityReference: row.invoiceNumber,
+      details: `[tenant:${params.tenantSlug}] حذف مسودة فاتورة ${row.invoiceNumber}${releasedLinesCount > 0 ? ` مع فك حجز ${releasedLinesCount} سطر` : ""}`,
+    });
+
+    return {
+      deletedId: row.id,
+      invoiceNumber: row.invoiceNumber,
+      releasedLinesCount,
+    };
+  });
+}
+
+/**
+ * Releases a draft's active soft hold and deletes the draft inside an existing transaction
+ * (used when POST /api/sales posts directly from a parked draft).
+ */
+export async function consumeDraftHoldInsideTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    tenantSlug: string;
+    draftId: string;
+    actor: StockBucketActor;
+  }
+): Promise<{ draftNumber: string; releasedLinesCount: number } | null> {
+  const row = await tx.salesInvoice.findFirst({
+    where: {
+      id: params.draftId,
+      tenantSlug: params.tenantSlug,
+      status: "DRAFT",
+      documentStatus: "DRAFT",
+    },
+  });
+  if (!row) return null;
+
+  const meta = parseDirectSalesDraftMeta(row.allocationsJson);
+  let releasedLinesCount = 0;
+  if (meta) {
+    const res = await releaseSingleDraftHoldTx(tx, {
+      tenantSlug: params.tenantSlug,
+      invoiceId: row.id,
+      invoiceNumber: row.invoiceNumber,
+      meta,
+      actor: params.actor,
+      reasonActionType: "CONVERT_DRAFT_RELEASE_SOFT_HOLD",
+      updateRow: false,
+    });
+    releasedLinesCount = res.releasedLinesCount;
+  }
+  await tx.salesInvoice.delete({ where: { id: row.id } });
+  return { draftNumber: row.invoiceNumber, releasedLinesCount };
+}
+
+/**
+ * Computes tendered cash & change due cleanly.
+ */
+export function computeTenderedCashSummary(params: {
+  paidAmount: number;
+  tenderedCash?: number | null;
+}): { paidAmount: number; tenderedCash: number | null; changeDue: number } {
+  const paid = Math.max(0, round2Decimal(Number(params.paidAmount) || 0));
+  if (
+    params.tenderedCash === undefined ||
+    params.tenderedCash === null ||
+    !Number.isFinite(Number(params.tenderedCash))
+  ) {
+    return { paidAmount: paid, tenderedCash: null, changeDue: 0 };
+  }
+  const tendered = Math.max(0, round2Decimal(Number(params.tenderedCash)));
+  const changeDue = Math.max(0, round2Decimal(dSub(tendered, paid, 2)));
+  return { paidAmount: paid, tenderedCash: tendered, changeDue };
+}
+
+/**
+ * Detects catalog price overrides on direct sales lines and writes tamper-evident ImmutableAuditLog rows.
+ */
+export async function auditDirectSaleOverridesTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    tenantSlug: string;
+    entityReference: string;
+    invoiceNumber: string;
+    customerName: string;
+    currency: string;
+    items?: Array<{
+      itemId?: string | null;
+      description: string;
+      unitId?: string | null;
+      unitCode?: string | null;
+      unitPrice: number;
+      listUnitPrice?: number | null;
+      priceOverrideReason?: string | null;
+    }>;
+    explicitPriceOverrides?: PriceOverrideAuditItem[];
+    creditLimitOverridden?: boolean;
+    creditLimit?: number;
+    projectedReceivable?: number;
+    creditOverrideReason?: string | null;
+    tenderedCash?: number | null;
+    changeDue?: number;
+    actor: StockBucketActor;
+  }
+): Promise<{ priceOverrides: PriceOverrideAuditItem[]; creditOverrideLogged: boolean }> {
+  const detected: PriceOverrideAuditItem[] = [];
+
+  if (params.explicitPriceOverrides && params.explicitPriceOverrides.length > 0) {
+    for (const ov of params.explicitPriceOverrides) {
+      if (Math.abs(ov.overriddenPrice - ov.listPrice) > 0.005) {
+        detected.push(ov);
+      }
+    }
+  } else if (params.items && params.items.length > 0) {
+    for (const it of params.items) {
+      if (!it.itemId) continue;
+      let catalogListPrice: number | null =
+        it.listUnitPrice !== undefined && it.listUnitPrice !== null && Number.isFinite(Number(it.listUnitPrice))
+          ? round2Decimal(Number(it.listUnitPrice))
+          : null;
+      let sku = "";
+      if (catalogListPrice === null) {
+        const resolved = await resolveFactorToBaseTx(tx, {
+          itemId: it.itemId,
+          description: it.description,
+          unitId: it.unitId,
+          unitCode: it.unitCode,
+          quantity: 1,
+          unitPrice: it.unitPrice,
+        });
+        catalogListPrice = resolved.listPrice;
+        sku = resolved.sku;
+      }
+      const actualPrice = round2Decimal(Number(it.unitPrice) || 0);
+      if (catalogListPrice !== null && catalogListPrice > 0 && Math.abs(actualPrice - catalogListPrice) > 0.005) {
+        detected.push({
+          itemId: it.itemId,
+          sku,
+          description: it.description,
+          unitCode: String(it.unitCode || "PIECE").toUpperCase(),
+          listPrice: catalogListPrice,
+          overriddenPrice: actualPrice,
+          delta: round2Decimal(actualPrice - catalogListPrice),
+          reason: it.priceOverrideReason?.trim() || null,
+        });
+      }
+    }
+  }
+
+  if (detected.length > 0) {
+    const summaryText = detected
+      .map(
+        (d) =>
+          `${d.description}${d.sku ? ` (${d.sku})` : ""} [${d.unitCode}]: ${d.listPrice} -> ${d.overriddenPrice} ${params.currency}${d.reason ? ` (${d.reason})` : ""}`
+      )
+      .join(" | ");
+    await appendAuditLogTx(tx, {
+      ...params.actor,
+      actionType: "DIRECT_SALE_PRICE_OVERRIDE",
+      entityReference: params.entityReference,
+      details: `[tenant:${params.tenantSlug}] تعديل سعر يدوي على الفاتورة ${params.invoiceNumber} (${params.customerName}): ${summaryText}`,
+    });
+  }
+
+  let creditOverrideLogged = false;
+  if (params.creditLimitOverridden) {
+    await appendAuditLogTx(tx, {
+      ...params.actor,
+      actionType: "DIRECT_SALE_CREDIT_LIMIT_OVERRIDE",
+      entityReference: params.entityReference,
+      details: `[tenant:${params.tenantSlug}] تجاوز حد الائتمان المعتمد على الفاتورة ${params.invoiceNumber} للعميل ${params.customerName} (الحد: ${params.creditLimit ?? 0} ${params.currency}${params.projectedReceivable !== undefined ? `، المتوقع: ${params.projectedReceivable}` : ""}${params.creditOverrideReason ? `، السبب: ${params.creditOverrideReason}` : ""})`,
+    });
+    creditOverrideLogged = true;
+  }
+
+  if (params.tenderedCash !== null && params.tenderedCash !== undefined && params.tenderedCash > 0) {
+    await appendAuditLogTx(tx, {
+      ...params.actor,
+      actionType: "DIRECT_SALE_CASH_TENDER",
+      entityReference: params.entityReference,
+      details: `[tenant:${params.tenantSlug}] تحصيل نقدي مباشر ${params.invoiceNumber}: المستلم ${params.tenderedCash} ${params.currency}، الباقي للعميل ${params.changeDue ?? 0} ${params.currency}`,
+    });
+  }
+
+  return { priceOverrides: detected, creditOverrideLogged };
+}
+
+/**
+ * Converts a tenant-scoped DRAFT SalesInvoice into a live posted SalesInvoice (+ GL JournalEntry,
+ * COGS or QUEUE_OUTBOUND_PICK, optional single canonical ReceiptVoucher, and SaleTransaction).
+ * Strictly enforces periodLockDate at conversion time!
+ */
+export async function convertDraftSalesInvoice(params: {
+  tenantSlug: string;
+  draftId: string;
+  customerId?: string | null;
+  warehouseId?: string | null;
+  fulfillmentMode?: DirectSalesFulfillmentMode;
+  creditPaid?: number;
+  tenderedCash?: number | null;
+  treasuryAccountId?: string | null;
+  currency?: string;
+  date?: string;
+  notes?: string;
+  overrideCreditLimit?: boolean;
+  creditOverrideReason?: string | null;
+  skipApprovalCheck?: boolean;
+  actor: StockBucketActor;
+}) {
+  return prisma.$transaction(async (tx) => {
+    await releaseExpiredDraftSoftHoldsTx(tx, {
+      tenantSlug: params.tenantSlug,
+      actor: params.actor,
+    });
+
+    const draft = await tx.salesInvoice.findFirst({
+      where: {
+        id: params.draftId,
+        tenantSlug: params.tenantSlug,
+        status: "DRAFT",
+        documentStatus: "DRAFT",
+      },
+      include: {
+        customer: true,
+        items: true,
+      },
+    });
+    if (!draft) {
+      throw new Error("DRAFT_NOT_FOUND: مسودة الفاتورة غير موجودة أو تم تحويلها مسبقاً.");
+    }
+
+    const meta = parseDirectSalesDraftMeta(draft.allocationsJson);
+    const saleDate = (params.date || meta?.saleDate || draft.date.toISOString().slice(0, 10)).slice(0, 10);
+
+    // Period lock check is enforced strictly on conversion (never during draft save/resume/delete)
+    await assertCommercialPostingDateOpenTx(tx, saleDate);
+
+    // Release active soft hold inside the same TX so stock becomes available for immediate posting
+    let releasedLinesCount = 0;
+    if (meta) {
+      const rel = await releaseSingleDraftHoldTx(tx, {
+        tenantSlug: params.tenantSlug,
+        invoiceId: draft.id,
+        invoiceNumber: draft.invoiceNumber,
+        meta,
+        actor: params.actor,
+        reasonActionType: "CONVERT_DRAFT_RELEASE_SOFT_HOLD",
+        updateRow: false,
+      });
+      releasedLinesCount = rel.releasedLinesCount;
+    }
+
+    const resolvedCustomerId = params.customerId?.trim() || (!meta?.customerWasAutoPlaceholder ? draft.customerId : "");
+    if (!resolvedCustomerId) {
+      throw new Error("CUSTOMER_REQUIRED_FOR_CONVERSION: يرجى تحديد العميل قبل ترحيل المسودة إلى فاتورة معتمدة.");
+    }
+    const customer = await tx.customer.findFirst({
+      where: { id: resolvedCustomerId, tenantSlug: params.tenantSlug },
+    });
+    if (!customer) throw new Error("CUSTOMER_NOT_FOUND: العميل غير موجود ضمن نطاق المنشأة.");
+
+    const lines =
+      meta?.lines && meta.lines.length > 0
+        ? meta.lines
+        : draft.items.map((it, idx) => ({
+            key: `dl-${idx + 1}`,
+            itemId: it.itemId ?? null,
+            sku: "",
+            description: it.description,
+            unitId: it.unitId ?? null,
+            unitCode: "PIECE",
+            unitLabel: "حبة",
+            factorToBase: 1,
+            quantity: Number(it.quantity),
+            unitPrice: Number(it.unitPrice),
+            listUnitPrice: null,
+            priceOverridden: false,
+            priceOverrideReason: null,
+            warehouseId: it.warehouseId ?? null,
+          }));
+
+    const validLines = lines.filter((l) => l.description.trim() && l.quantity > 0 && l.unitPrice >= 0);
+    if (validLines.length === 0) {
+      throw new Error("DRAFT_EMPTY_LINES: لا توجد أصناف صالحة للترحيل في المسودة.");
+    }
+
+    const totalAmount = round2Decimal(
+      validLines.reduce((sum, l) => dAdd(sum, dMul(l.quantity, l.unitPrice, 4), 4), 0)
+    );
+    if (totalAmount <= 0) {
+      throw new Error("INVALID_INVOICE_AMOUNT: إجمالي الفاتورة يجب أن يكون أكبر من الصفر.");
+    }
+
+    const currency = String(params.currency || draft.currency || "YER").toUpperCase();
+    const fulfillmentMode: DirectSalesFulfillmentMode =
+      params.fulfillmentMode || meta?.fulfillmentMode || "DIRECT_COUNTER_DISPATCH";
+    const warehouseId = params.warehouseId ?? meta?.warehouseId ?? null;
+    const treasuryAccountId = params.treasuryAccountId || meta?.treasuryAccountId || "t1";
+
+    let creditPaid = params.creditPaid;
+    if (creditPaid === undefined) {
+      if (meta?.settlementMode === "CASH") creditPaid = totalAmount;
+      else if (meta?.settlementMode === "CREDIT") creditPaid = 0;
+      else creditPaid = Math.min(totalAmount, Math.max(0, Number(meta?.splitPaidInput) || 0));
+    }
+    creditPaid = Math.max(0, round2Decimal(creditPaid));
+    if (creditPaid > totalAmount + 0.01) {
+      throw new Error("PAID_EXCEEDS_TOTAL: المبلغ المحصل نقداً لا يمكن أن يتجاوز إجمالي الفاتورة.");
+    }
+
+    const canOverrideCredit =
+      params.actor.userRole === "SUPER_ADMIN" || params.actor.userRole === "CHIEF_ACCOUNTANT";
+    const overrideCreditLimit =
+      Boolean(params.overrideCreditLimit ?? meta?.overrideCreditLimit) && canOverrideCredit;
+
+    const year = new Date(saleDate).getFullYear() || new Date().getUTCFullYear();
+    const prefix = `SO-${year}-`;
+    const countThisYear = await tx.saleTransaction.count({
+      where: { sequenceNumber: { startsWith: prefix } },
+    });
+    let seqNum = countThisYear + 1;
+    let sequenceNumber = `${prefix}${String(seqNum).padStart(4, "0")}`;
+    while (await tx.saleTransaction.findFirst({ where: { sequenceNumber } })) {
+      seqNum++;
+      sequenceNumber = `${prefix}${String(seqNum).padStart(4, "0")}`;
+    }
+
+    const invRes = await postSalesInvoice({
+      tx,
+      customerId: customer.id,
+      fulfillmentMode,
+      items: validLines.map((l) => ({
+        itemId: l.itemId,
+        description: l.description,
+        quantity: l.quantity,
+        unitId: l.unitId,
+        unitCode: l.unitCode,
+        unitPrice: l.unitPrice,
+        warehouseId: l.warehouseId || warehouseId,
+      })),
+      amount: totalAmount,
+      currency,
+      date: new Date(`${saleDate}T10:00:00Z`),
+      overrideCreditLimit,
+      creditPaidImmediate: creditPaid,
+      notes: params.notes ?? draft.notes ?? `تحويل من مسودة ${draft.invoiceNumber}`,
+      sequenceNumber,
+      dailyBatchLabel: `فاتورة مبيعات #${seqNum}`,
+      salesOfficerId: params.actor.userId ?? null,
+      salesOfficerTitle: params.actor.userDisplay,
+      treasuryAccountId,
+      createdById: params.actor.userId ?? undefined,
+      skipApprovalCheck: params.skipApprovalCheck,
+      tenantSlug: params.tenantSlug,
+    });
+
+    let postedReceipt: { id: string; voucherNumber: string; amount: number } | null = null;
+    if (creditPaid > 0) {
+      const refNo = `RV-DRF-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+      const rcpRes = await postCustomerReceipt({
+        tx,
+        customerId: customer.id,
+        invoiceId: invRes.invoice.id,
+        treasuryId: treasuryAccountId,
+        amount: creditPaid,
+        currency,
+        date: new Date(`${saleDate}T10:05:00Z`),
+        referenceNumber: refNo,
+        notes: `تحصيل عند تحويل المسودة ${draft.invoiceNumber} (${refNo})`,
+        createdById: params.actor.userId ?? undefined,
+        skipApprovalCheck: params.skipApprovalCheck,
+        tenantSlug: params.tenantSlug,
+      });
+      postedReceipt = {
+        id: rcpRes.receipt.id,
+        voucherNumber: rcpRes.receipt.voucherNumber,
+        amount: Number(rcpRes.receipt.amount),
+      };
+    }
+
+    const totalQty = validLines.reduce((s, l) => s + l.quantity, 0);
+    const sale = await tx.saleTransaction.create({
+      data: {
+        sequenceNumber,
+        dailyBatchLabel: `فاتورة مبيعات #${seqNum}`,
+        salesOfficerId: params.actor.userId ?? null,
+        salesOfficerTitle: params.actor.userDisplay,
+        revenueAccountCode: invRes.invoice.revenueAccountCode || "411101",
+        treasuryAccountId,
+        harvestName: "مبيعات تجارية مباشرة",
+        saleBatchLabel: `فاتورة مبيعات #${seqNum}`,
+        customerId: customer.id,
+        customerName: customer.nameAr || customer.name,
+        customerPhone: customer.phone,
+        productGrade:
+          validLines.length === 1
+            ? validLines[0].description
+            : `فاتورة متعددة (${validLines.length} أصناف)`,
+        bundlesCount: Math.max(1, Math.round(totalQty)),
+        unitPrice: totalQty > 0 ? round4Decimal(totalAmount / totalQty) : totalAmount,
+        totalAmount,
+        creditPaid,
+        debitReceivable: Math.max(0, round2Decimal(dSub(totalAmount, creditPaid, 2))),
+        saleDate,
+        receiptVoucherNo: postedReceipt?.voucherNumber || "",
+        notes: params.notes ?? draft.notes ?? "",
+        journalEntryId: invRes.journalEntry.id,
+      },
+    });
+
+    const cashSummary = computeTenderedCashSummary({
+      paidAmount: creditPaid,
+      tenderedCash: params.tenderedCash ?? meta?.tenderedCash ?? null,
+    });
+
+    const auditSummary = await auditDirectSaleOverridesTx(tx, {
+      tenantSlug: params.tenantSlug,
+      entityReference: invRes.invoice.id,
+      invoiceNumber: invRes.invoice.invoiceNumber,
+      customerName: customer.nameAr || customer.name,
+      currency,
+      items: validLines,
+      creditLimitOverridden: overrideCreditLimit,
+      creditLimit: Number(customer.creditLimit || 0),
+      creditOverrideReason: params.creditOverrideReason ?? meta?.creditOverrideReason ?? null,
+      tenderedCash: cashSummary.tenderedCash,
+      changeDue: cashSummary.changeDue,
+      actor: params.actor,
+    });
+
+    // Delete the temporary unposted DRAFT row cleanly now that the canonical posted invoice exists
+    await tx.salesInvoice.delete({ where: { id: draft.id } });
+
+    await appendAuditLogTx(tx, {
+      ...params.actor,
+      actionType: "CONVERT_SALES_INVOICE_DRAFT",
+      entityReference: invRes.invoice.id,
+      details: `[tenant:${params.tenantSlug}] تحويل المسودة ${draft.invoiceNumber} إلى فاتورة معتمدة ${invRes.invoice.invoiceNumber} (${totalAmount} ${currency}، مسدد ${creditPaid})`,
+    });
+
+    await syncPublishedCatalogStockTx(tx).catch(() => null);
+
+    return {
+      convertedFromDraftId: draft.id,
+      convertedFromDraftNumber: draft.invoiceNumber,
+      releasedSoftHoldLines: releasedLinesCount,
+      createdId: sale.id,
+      invoice: {
+        id: invRes.invoice.id,
+        invoiceNumber: invRes.invoice.invoiceNumber,
+        totalAmount: Number(invRes.invoice.totalAmount),
+        paidAmount: Math.min(Number(invRes.invoice.totalAmount), creditPaid),
+        balanceDue: Math.max(0, round2Decimal(Number(invRes.invoice.totalAmount) - creditPaid)),
+        currency: invRes.invoice.currency,
+        cogsJournalEntryId: invRes.cogsJournalEntryId,
+      },
+      receipt: postedReceipt,
+      outboundOrder: invRes.outboundOrder ?? null,
+      tenderedCash: cashSummary.tenderedCash,
+      changeDue: cashSummary.changeDue,
+      priceOverridesCount: auditSummary.priceOverrides.length,
+      creditOverrideLogged: auditSummary.creditOverrideLogged,
+    };
+  });
+}

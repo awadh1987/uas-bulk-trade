@@ -36,6 +36,10 @@ import {
   type CatalogPaginationMeta,
   type CatalogTemplateFacet,
 } from "@/lib/clientPortal/catalogFacets";
+import {
+  matchesNormalizedQuery,
+  normalizeCatalogSearchText,
+} from "@/lib/catalog/catalogSearchEngine";
 
 export {
   CATALOG_AVAILABILITY_LABELS,
@@ -537,18 +541,46 @@ export async function listPublishedClientCatalogBoardPage(
 
   const q = String(options.search || "").trim();
   if (q) {
-    andConditions.push({
-      OR: [
-        { titleAr: { contains: q, mode: "insensitive" } },
-        { titleEn: { contains: q, mode: "insensitive" } },
-        { sku: { contains: q, mode: "insensitive" } },
-        { categoryLabel: { contains: q, mode: "insensitive" } },
-        { gradeLabel: { contains: q, mode: "insensitive" } },
-        { producerCompany: { contains: q, mode: "insensitive" } },
-        { countryOfOrigin: { contains: q, mode: "insensitive" } },
-        { pickupLocation: { contains: q, mode: "insensitive" } },
-      ],
+    const normQ = normalizeCatalogSearchText(q);
+    // Lightweight normalized scan across published board items so 1-letter Arabic diacritics/hamza/aleph/ya queries match accurately without leaking any internal cost fields
+    const preWhere: Prisma.PortalCatalogBoardItemWhereInput = {
+      ...baseWhere,
+      ...(andConditions.length > 0 ? { AND: [...andConditions] } : {}),
+    };
+    const candidates = await prisma.portalCatalogBoardItem.findMany({
+      where: preWhere,
+      select: {
+        id: true,
+        titleAr: true,
+        titleEn: true,
+        sku: true,
+        categoryLabel: true,
+        gradeLabel: true,
+        producerCompany: true,
+        countryOfOrigin: true,
+        pickupLocation: true,
+      },
     });
+    const matchedIds = candidates
+      .filter((row) => {
+        const blob = normalizeCatalogSearchText(
+          [
+            row.titleAr,
+            row.titleEn,
+            row.sku,
+            row.categoryLabel,
+            row.gradeLabel,
+            row.producerCompany,
+            row.countryOfOrigin,
+            row.pickupLocation,
+          ]
+            .filter(Boolean)
+            .join(" ")
+        );
+        return matchesNormalizedQuery(blob, normQ);
+      })
+      .map((r) => r.id);
+    andConditions.push({ id: { in: matchedIds } });
   }
 
   if (andConditions.length > 0) {

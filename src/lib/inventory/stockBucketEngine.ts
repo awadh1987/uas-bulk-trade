@@ -199,9 +199,12 @@ export async function assertCommercialStockAndCreditGuardsTx(
     customerId?: string | null;
     additionalCreditAmount?: number;
     allowNegativeStockOverride?: boolean;
+    skipPeriodLockCheck?: boolean;
   }
 ): Promise<void> {
-  await assertCommercialPostingDateOpenTx(tx, params.postingDate || new Date());
+  if (!params.skipPeriodLockCheck) {
+    await assertCommercialPostingDateOpenTx(tx, params.postingDate || new Date());
+  }
 
   const required = Math.max(0, round4Decimal(params.requiredBaseQty));
   if (required > 0) {
@@ -466,6 +469,7 @@ export async function reserveStockBucketTx(
     additionalCreditAmount?: number;
     postingDate?: Date | string;
     referenceId?: string | null;
+    skipPeriodLockCheck?: boolean;
     actor: StockBucketActor;
   }
 ): Promise<StockBucketState> {
@@ -483,6 +487,7 @@ export async function reserveStockBucketTx(
     customerId: params.customerId,
     additionalCreditAmount: params.additionalCreditAmount,
     postingDate: params.postingDate,
+    skipPeriodLockCheck: params.skipPeriodLockCheck,
   });
 
   const item = await tx.inventoryItem.findUniqueOrThrow({ where: { id: params.itemId } });
@@ -551,10 +556,13 @@ export async function releaseReservationBucketTx(
     qtyBase: number;
     postingDate?: Date | string;
     referenceId?: string | null;
+    skipPeriodLockCheck?: boolean;
     actor: StockBucketActor;
   }
 ): Promise<StockBucketState> {
-  await assertCommercialPostingDateOpenTx(tx, params.postingDate || new Date());
+  if (!params.skipPeriodLockCheck) {
+    await assertCommercialPostingDateOpenTx(tx, params.postingDate || new Date());
+  }
   const qtyBase = round4Decimal(params.qtyBase);
   if (qtyBase <= 0) {
     throw new Error("INVALID_QTY_BASE: كمية فك الحجز يجب أن تكون أكبر من الصفر.");
@@ -616,10 +624,13 @@ export async function stageOutboundBucketTx(
     fromUnreserved?: boolean;
     postingDate?: Date | string;
     referenceId?: string | null;
+    skipPeriodLockCheck?: boolean;
     actor: StockBucketActor;
   }
 ): Promise<StockBucketState> {
-  await assertCommercialPostingDateOpenTx(tx, params.postingDate || new Date());
+  if (!params.skipPeriodLockCheck) {
+    await assertCommercialPostingDateOpenTx(tx, params.postingDate || new Date());
+  }
   const qtyBase = round4Decimal(params.qtyBase);
   if (qtyBase <= 0) {
     throw new Error("INVALID_QTY_BASE: الكمية المرحلة للصرف يجب أن تكون أكبر من الصفر.");
