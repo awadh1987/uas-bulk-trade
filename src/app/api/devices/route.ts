@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady, isSqliteRuntime } from "@/lib/sqliteBootstrap";
 import { listTenantDevices, registerOrHeartbeatDevice } from "@/lib/devices/deviceService";
-import { listKioskDevices, pairKioskDevice } from "@/lib/kiosk/kioskDeviceService";
+import {
+  buildKioskScreenSummary,
+  listKioskDevices,
+  normalizeKioskScreenMode,
+  pairKioskDevice,
+} from "@/lib/kiosk/kioskDeviceService";
 import { isTenantAdminRole } from "@/lib/licensing/seatContext";
 import { authorizeApiAction, forbiddenError, jsonError, resolveVerifiedActor } from "@/lib/apiHelpers";
 import { canManageUsers } from "@/lib/permissions";
@@ -20,7 +25,11 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const modeFilter = (req.nextUrl.searchParams.get("mode") || "").trim().toUpperCase();
     if (modeFilter === "KIOSK") {
       const kioskDevices = await listKioskDevices();
-      return NextResponse.json({ success: true, kioskDevices });
+      return NextResponse.json({
+        success: true,
+        kioskDevices,
+        screenSummary: buildKioskScreenSummary(kioskDevices),
+      });
     }
 
     const data = await listTenantDevices();
@@ -61,6 +70,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           String(body.mode || "").trim().toUpperCase() === "LOCKED_COUNTER_TAB"
             ? "LOCKED_COUNTER_TAB"
             : "PAIRED_KIOSK",
+        screenMode: normalizeKioskScreenMode(body.screenMode),
         idleTimeoutSec:
           body.idleTimeoutSec !== undefined ? Number(body.idleTimeoutSec) : undefined,
         exitPin: body.exitPin ? String(body.exitPin) : null,

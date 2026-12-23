@@ -55,6 +55,7 @@ interface KioskDeviceInfo {
   label: string;
   status: string;
   mode: "PAIRED_KIOSK" | "LOCKED_COUNTER_TAB";
+  screenMode: "KIOSK_GATE" | "GOODS_REGISTRATION_SCREEN";
   idleTimeoutSec: number;
   hasExitPin: boolean;
 }
@@ -144,17 +145,28 @@ function getKioskCredStorageKey(): string {
   return `uas-kiosk-device-cred-v1:${host}`;
 }
 
-function loadStoredKioskCreds(): { deviceId: string; token: string; lockedTab?: boolean } | null {
+interface StoredKioskCreds {
+  deviceId: string;
+  token: string;
+  lockedTab?: boolean;
+  screenMode?: "KIOSK_GATE" | "GOODS_REGISTRATION_SCREEN";
+}
+
+function loadStoredKioskCreds(): StoredKioskCreds | null {
   if (typeof window === "undefined") return null;
   try {
     const raw = window.localStorage.getItem(getKioskCredStorageKey());
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as { deviceId?: string; token?: string; lockedTab?: boolean };
+    const parsed = JSON.parse(raw) as Partial<StoredKioskCreds>;
     if (parsed?.deviceId && parsed?.token) {
       return {
         deviceId: String(parsed.deviceId),
         token: String(parsed.token),
         lockedTab: Boolean(parsed.lockedTab),
+        screenMode:
+          parsed.screenMode === "GOODS_REGISTRATION_SCREEN"
+            ? "GOODS_REGISTRATION_SCREEN"
+            : "KIOSK_GATE",
       };
     }
   } catch {
@@ -163,7 +175,7 @@ function loadStoredKioskCreds(): { deviceId: string; token: string; lockedTab?: 
   return null;
 }
 
-function saveStoredKioskCreds(creds: { deviceId: string; token: string; lockedTab?: boolean } | null) {
+function saveStoredKioskCreds(creds: StoredKioskCreds | null) {
   if (typeof window === "undefined") return;
   try {
     if (!creds) {
@@ -174,6 +186,57 @@ function saveStoredKioskCreds(creds: { deviceId: string; token: string; lockedTa
   } catch {
     // ignore
   }
+}
+
+function parsePairingInput(raw: string): StoredKioskCreds | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  // Support pasting full pairing URL (/portal/kiosk?deviceId=...&token=...)
+  if (trimmed.includes("deviceId=") && trimmed.includes("token=")) {
+    try {
+      const url = new URL(trimmed, "https://local.invalid");
+      const deviceId = (url.searchParams.get("deviceId") || "").trim();
+      const token = (url.searchParams.get("token") || "").trim();
+      if (deviceId && token) {
+        return {
+          deviceId,
+          token,
+          lockedTab: url.searchParams.get("mode") === "locked_tab",
+          screenMode:
+            url.searchParams.get("screen") === "goods_registration"
+              ? "GOODS_REGISTRATION_SCREEN"
+              : "KIOSK_GATE",
+        };
+      }
+    } catch {
+      // fall through
+    }
+  }
+  // Support pasting JSON QR payload
+  if (trimmed.startsWith("{")) {
+    try {
+      const obj = JSON.parse(trimmed) as {
+        deviceId?: string;
+        token?: string;
+        mode?: string;
+        screenMode?: string;
+      };
+      if (obj.deviceId && obj.token) {
+        return {
+          deviceId: String(obj.deviceId).trim(),
+          token: String(obj.token).trim(),
+          lockedTab: obj.mode === "LOCKED_COUNTER_TAB",
+          screenMode:
+            obj.screenMode === "GOODS_REGISTRATION_SCREEN"
+              ? "GOODS_REGISTRATION_SCREEN"
+              : "KIOSK_GATE",
+        };
+      }
+    } catch {
+      // fall through
+    }
+  }
+  return null;
 }
 
 const STATE_LABEL_AR: Record<WalkInGateState, string> = {
@@ -192,12 +255,11 @@ export function CustomerSelfServiceKioskApp() {
   const uid = useId();
 
   // Kiosk Device Credentials (strictly isolated from staff cookies!)
-  const [creds, setCreds] = useState<{ deviceId: string; token: string; lockedTab?: boolean } | null>(
-    null
-  );
+  const [creds, setCreds] = useState<StoredKioskCreds | null>(null);
   const [credChecked, setCredChecked] = useState(false);
   const [manualDeviceId, setManualDeviceId] = useState("");
   const [manualToken, setManualToken] = useState("");
+  const [quickPairingPaste, setQuickPairingPaste] = useState("");
   const [revokedNotice, setRevokedNotice] = useState<string | null>(null);
 
   // Branding & Device Config
@@ -299,8 +361,17 @@ export function CustomerSelfServiceKioskApp() {
       const urlDeviceId = (sp.get("deviceId") || "").trim();
       const urlToken = (sp.get("token") || "").trim();
       const urlLocked = sp.get("mode") === "locked_tab";
+      const urlScreen: "KIOSK_GATE" | "GOODS_REGISTRATION_SCREEN" =
+        sp.get("screen") === "goods_registration"
+          ? "GOODS_REGISTRATION_SCREEN"
+          : "KIOSK_GATE";
       if (urlDeviceId && urlToken) {
-        const nextCreds = { deviceId: urlDeviceId, token: urlToken, lockedTab: urlLocked };
+        const nextCreds: StoredKioskCreds = {
+          deviceId: urlDeviceId,
+          token: urlToken,
+          lockedTab: urlLocked,
+          screenMode: urlScreen,
+        };
         saveStoredKioskCreds(nextCreds);
         setCreds(nextCreds);
         // Strip token from browser URL cleanly so it never lingers in address bar/history
@@ -416,9 +487,17 @@ export function CustomerSelfServiceKioskApp() {
     return () => window.clearInterval(id);
   }, [creds, activeTicket, refreshStatus]);
 
-  // Load customer-safe catalog when in GATE_APPROVED state (1-letter search + 7-template tabs)
+  const isDirectGoodsRegScreen = Boolean(
+    device?.screenMode === "GOODS_REGISTRATION_SCREEN" ||
+      (!device && creds?.screenMode === "GOODS_REGISTRATION_SCREEN")
+  );
+  const isCatalogInteractive = Boolean(
+    activeTicket?.gateState === "GATE_APPROVED" || (!activeTicket && isDirectGoodsRegScreen)
+  );
+
+  // Load customer-safe catalog when in GATE_APPROVED state OR directly on GOODS_REGISTRATION_SCREEN
   useEffect(() => {
-    if (!creds || activeTicket?.gateState !== "GATE_APPROVED") return;
+    if (!creds || !isCatalogInteractive) return;
     const timer = window.setTimeout(() => {
       catalogAbortRef.current?.abort();
       const controller = new AbortController();
@@ -455,7 +534,7 @@ export function CustomerSelfServiceKioskApp() {
         });
     }, 160);
     return () => window.clearTimeout(timer);
-  }, [creds, activeTicket?.gateState, catalogSearch, selectedTemplate, kioskFetch]);
+  }, [creds, isCatalogInteractive, catalogSearch, selectedTemplate, kioskFetch]);
 
   // Idle Auto-Reset (60-120s) wiping customer data cleanly before next buyer approaches
   useEffect(() => {
@@ -541,7 +620,7 @@ export function CustomerSelfServiceKioskApp() {
   const handleKioskBarcodeScan = useCallback(
     async (rawCode: string) => {
       const code = rawCode.trim();
-      if (!code || activeTicket?.gateState !== "GATE_APPROVED") return;
+      if (!code || !isCatalogInteractive) return;
       const res = await kioskFetch(
         `/api/portal/kiosk?action=barcode&code=${encodeURIComponent(code)}`
       );
@@ -601,18 +680,18 @@ export function CustomerSelfServiceKioskApp() {
       });
       showToast(`✅ تم مسح: ${m.nameAr} (${m.unitLabel})`);
     },
-    [activeTicket?.gateState, kioskFetch, showToast]
+    [isCatalogInteractive, kioskFetch, showToast]
   );
 
   // HID wedge listener active during Goods Registration
   useEffect(() => {
-    if (!creds || activeTicket?.gateState !== "GATE_APPROVED") return;
+    if (!creds || !isCatalogInteractive) return;
     const hid = new HidWedgeScanner({
       onScan: (evt) => void handleKioskBarcodeScan(evt.code),
     });
     hid.start();
     return () => hid.stop();
-  }, [creds, activeTicket?.gateState, handleKioskBarcodeScan]);
+  }, [creds, isCatalogInteractive, handleKioskBarcodeScan]);
 
   useEffect(() => {
     return () => {
@@ -710,33 +789,54 @@ export function CustomerSelfServiceKioskApp() {
     showToast("✅ تم إضافة الصنف المخصص إلى طلبك");
   }
 
-  // Step 3: Submit Registered Goods -> SELF_REGISTERED
+  // Step 3: Submit Registered Goods -> SELF_REGISTERED (supports both GATE_APPROVED and direct GOODS_REGISTRATION_SCREEN)
   async function handleSubmitGoods() {
-    if (busy || !activeTicket || cart.length === 0) return;
+    if (busy || cart.length === 0) return;
+    const isDirect = !activeTicket && isDirectGoodsRegScreen;
+    if (!isDirect && !activeTicket) return;
+    if (isDirect && !customerName.trim() && !customerCardCode.trim()) {
+      showToast("يرجى إدخال اسم العميل أو المحل قبل تأكيد الطلب");
+      return;
+    }
     setBusy(true);
     try {
+      const itemsPayload = cart.map((l) => ({
+        itemId: l.itemId,
+        description: l.description,
+        unitCode: l.unitCode,
+        unitLabel: l.unitCode === "OTHER" ? l.customUnitLabel || l.unitLabel : l.unitLabel,
+        customUnitLabel: l.unitCode === "OTHER" ? l.customUnitLabel || l.unitLabel : null,
+        factorToBase: l.factorToBase,
+        quantity: l.quantity,
+        unitPrice: l.unitPrice,
+        isUnlistedCustom: l.isUnlistedCustom,
+        notes: l.notes || null,
+      }));
+
       const res = await kioskFetch("/api/portal/kiosk", {
         method: "POST",
         headers: {
-          "X-Idempotency-Key": `kiosk-goods-${activeTicket.id}-${Date.now()}`,
+          "X-Idempotency-Key": isDirect
+            ? `kiosk-direct-goods-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+            : `kiosk-goods-${activeTicket!.id}-${Date.now()}`,
         },
-        body: JSON.stringify({
-          action: "REGISTER_GOODS",
-          ticketId: activeTicket.id,
-          notes: cartNotes.trim(),
-          items: cart.map((l) => ({
-            itemId: l.itemId,
-            description: l.description,
-            unitCode: l.unitCode,
-            unitLabel: l.unitCode === "OTHER" ? l.customUnitLabel || l.unitLabel : l.unitLabel,
-            customUnitLabel: l.unitCode === "OTHER" ? l.customUnitLabel || l.unitLabel : null,
-            factorToBase: l.factorToBase,
-            quantity: l.quantity,
-            unitPrice: l.unitPrice,
-            isUnlistedCustom: l.isUnlistedCustom,
-            notes: l.notes || null,
-          })),
-        }),
+        body: JSON.stringify(
+          isDirect
+            ? {
+                action: "DIRECT_REGISTER_GOODS",
+                customerName: customerName.trim(),
+                customerPhone: customerPhone.trim(),
+                customerCardCode: customerCardCode.trim() || null,
+                notes: cartNotes.trim(),
+                items: itemsPayload,
+              }
+            : {
+                action: "REGISTER_GOODS",
+                ticketId: activeTicket!.id,
+                notes: cartNotes.trim(),
+                items: itemsPayload,
+              }
+        ),
       });
       if (!res) return;
       const data = (await res.json()) as { error?: string; ticket?: CustomerTicketState };
@@ -888,14 +988,38 @@ export function CustomerSelfServiceKioskApp() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              const parsedQuick = parsePairingInput(quickPairingPaste);
+              if (parsedQuick) {
+                saveStoredKioskCreds(parsedQuick);
+                setCreds(parsedQuick);
+                setRevokedNotice(null);
+                return;
+              }
               if (!manualDeviceId.trim() || !manualToken.trim()) return;
-              const next = { deviceId: manualDeviceId.trim(), token: manualToken.trim() };
+              const next: StoredKioskCreds = {
+                deviceId: manualDeviceId.trim(),
+                token: manualToken.trim(),
+              };
               saveStoredKioskCreds(next);
               setCreds(next);
               setRevokedNotice(null);
             }}
             className="space-y-3 text-xs"
           >
+            <div>
+              <label htmlFor={`${uid}-quick`} className="block font-bold mb-1">
+                لصق رابط الإقران أو بيانات QR (إقران بضغطة واحدة)
+              </label>
+              <input
+                id={`${uid}-quick`}
+                dir="ltr"
+                value={quickPairingPaste}
+                onChange={(e) => setQuickPairingPaste(e.target.value)}
+                placeholder="https://.../portal/kiosk?deviceId=...&token=..."
+                className="w-full rounded-xl border border-emerald-400 px-3 py-2 font-mono text-[11px]"
+              />
+            </div>
+            <div className="text-center text-[10px] font-bold text-slate-400">— أو الإدخال اليدوي —</div>
             <div>
               <label htmlFor={`${uid}-dev`} className="block font-bold mb-1">
                 معرف جهاز الكشك (Device ID)
@@ -905,7 +1029,7 @@ export function CustomerSelfServiceKioskApp() {
                 dir="ltr"
                 value={manualDeviceId}
                 onChange={(e) => setManualDeviceId(e.target.value)}
-                placeholder="kiosk-..."
+                placeholder="kiosk-... / gregs-..."
                 className="w-full rounded-xl border border-slate-300 px-3 py-2.5 font-mono font-bold"
               />
             </div>
@@ -961,8 +1085,23 @@ export function CustomerSelfServiceKioskApp() {
               <h1 className="text-base sm:text-lg font-black leading-tight">
                 {branding.tenantNameAr}
               </h1>
-              <div className="text-[11px] font-bold text-slate-500">
-                بوابة الخدمة الذاتية للعملاء • {device?.label || creds.deviceId}
+              <div className="text-[11px] font-bold text-slate-500 flex flex-wrap items-center gap-1.5">
+                <span>
+                  {isDirectGoodsRegScreen
+                    ? "شاشة تسجيل طلبات البضاعة"
+                    : "بوابة الخدمة الذاتية للعملاء"}{" "}
+                  • {device?.label || creds.deviceId}
+                </span>
+                <span
+                  data-testid="kiosk-screen-mode-badge"
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                    isDirectGoodsRegScreen
+                      ? "bg-indigo-100 text-indigo-800"
+                      : "bg-emerald-100 text-emerald-800"
+                  }`}
+                >
+                  {isDirectGoodsRegScreen ? "تسجيل بضاعة مباشر" : "بوابة دخول"}
+                </span>
               </div>
             </div>
           </div>
@@ -1061,8 +1200,8 @@ export function CustomerSelfServiceKioskApp() {
       )}
 
       <main className="flex-1 max-w-5xl w-full mx-auto p-4 space-y-4">
-        {/* STEP 1: Customer Entry Registration */}
-        {!activeTicket && (
+        {/* STEP 1: Customer Entry Registration (KIOSK_GATE mode only) */}
+        {!activeTicket && !isDirectGoodsRegScreen && (
           <div
             data-testid="kiosk-entry-step"
             className="max-w-xl mx-auto mt-4 bg-white rounded-3xl border border-slate-200 shadow-lg p-6 space-y-5"
@@ -1181,12 +1320,49 @@ export function CustomerSelfServiceKioskApp() {
           </div>
         )}
 
-        {/* STEP 2: Goods Registration (Catalog Search + 7 Templates + Barcode + Multi-Unit + Unlisted Request) */}
-        {activeTicket && activeTicket.gateState === "GATE_APPROVED" && (
-          <div
-            data-testid="kiosk-goods-registration-step"
-            className="grid grid-cols-1 lg:grid-cols-12 gap-4"
-          >
+        {/* STEP 2: Goods Registration (Catalog Search + 7 Templates + Barcode + Multi-Unit + Unlisted Request)
+            Shown either after staff approves entry (KIOSK_GATE) OR immediately on GOODS_REGISTRATION_SCREEN */}
+        {isCatalogInteractive && (
+          <div className="space-y-3" data-testid="kiosk-goods-registration-step">
+            {isDirectGoodsRegScreen && !activeTicket && (
+              <div
+                data-testid="kiosk-direct-goods-customer-bar"
+                className="bg-white rounded-3xl border-2 border-indigo-200 p-4 shadow-xs space-y-2"
+              >
+                <div className="font-black text-sm text-indigo-900 flex items-center gap-1.5">
+                  <UserCheck className="w-4 h-4 text-indigo-600" />
+                  <span>تسجيل طلب بضاعة مباشر — أدخل بياناتك واختر الأصناف أدناه</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                  <input
+                    type="text"
+                    data-testid="kiosk-direct-customer-name"
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    placeholder="اسم العميل أو المحل *"
+                    className="rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                  />
+                  <input
+                    type="tel"
+                    dir="ltr"
+                    data-testid="kiosk-direct-customer-phone"
+                    value={customerPhone}
+                    onChange={(e) => setCustomerPhone(e.target.value)}
+                    placeholder="رقم الجوال (77xxxxxxx)"
+                    className="rounded-xl border border-slate-300 px-3 py-2 font-mono font-bold text-right"
+                  />
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={customerCardCode}
+                    onChange={(e) => setCustomerCardCode(e.target.value)}
+                    placeholder="أو بطاقة العميل / QR (اختياري)"
+                    className="rounded-xl border border-slate-300 px-3 py-2 font-mono"
+                  />
+                </div>
+              </div>
+            )}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             {/* Catalog Browser (7 cols) */}
             <div className="lg:col-span-7 bg-white rounded-3xl border border-slate-200 p-4 space-y-3 shadow-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1594,21 +1770,33 @@ export function CustomerSelfServiceKioskApp() {
                 <div className="flex justify-between items-center text-sm font-black px-1">
                   <span>الإجمالي التقديري:</span>
                   <span className="font-mono text-lg text-emerald-700">
-                    {formatMoney(cartTotal, activeTicket.currency)}
+                    {formatMoney(cartTotal, activeTicket?.currency || "YER")}
                   </span>
                 </div>
                 <button
                   type="button"
-                  disabled={busy || cart.length === 0}
+                  disabled={
+                    busy ||
+                    cart.length === 0 ||
+                    (isDirectGoodsRegScreen &&
+                      !activeTicket &&
+                      !customerName.trim() &&
+                      !customerCardCode.trim())
+                  }
                   data-testid="kiosk-submit-goods-btn"
                   onClick={() => void handleSubmitGoods()}
                   style={{ backgroundColor: branding.primaryColor }}
                   className="w-full py-3.5 rounded-2xl text-white font-black text-sm shadow-md disabled:opacity-45"
                 >
-                  {busy ? "جاري إرسال الطلب..." : "تأكيد وإرسال الطلب إلى الكاشير"}
+                  {busy
+                    ? "جاري إرسال الطلب..."
+                    : isDirectGoodsRegScreen && !activeTicket
+                      ? "تسجيل طلب البضاعة وإصدار رقم الدور"
+                      : "تأكيد وإرسال الطلب إلى الكاشير"}
                 </button>
               </div>
             </div>
+          </div>
           </div>
         )}
 

@@ -21,6 +21,7 @@ import {
   getWalkInGateTicketById,
   registerWalkInGoods,
   requestWalkInGateEntry,
+  submitDirectGoodsRegistration,
   transitionWalkInGateStatus,
   type WalkInGateTicketView,
 } from "@/lib/kiosk/walkInGateEngine";
@@ -61,6 +62,7 @@ function sanitizeKioskTicketForCustomer(t: WalkInGateTicketView) {
     queueToken: t.queueToken,
     queueDate: t.queueDate,
     gateState: t.gateState,
+    screenMode: t.screenMode,
     expired: t.expired,
     expiresAt: t.expiresAt,
     customerName: t.customerName,
@@ -349,6 +351,53 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         return NextResponse.json(
           { success: res.valid, valid: res.valid, error: res.error, code: res.code },
           { status: res.httpStatus }
+        );
+      }
+
+      if (action === "DIRECT_REGISTER_GOODS") {
+        if (verify.device.screenMode !== "GOODS_REGISTRATION_SCREEN") {
+          return NextResponse.json(
+            {
+              success: false,
+              code: "ENTRY_APPROVAL_REQUIRED",
+              error:
+                "هذه الشاشة تعمل بنمط بوابة الدخول وتتطلب موافقة الموظف قبل تسجيل الأصناف.",
+            },
+            { status: 403 }
+          );
+        }
+        const rawItems = Array.isArray(body.items)
+          ? (body.items as Array<Record<string, unknown>>)
+          : [];
+        const ticket = await submitDirectGoodsRegistration({
+          tenantSlug: scope.tenantSlug,
+          deviceId: verify.device.deviceId,
+          deviceLabel: verify.device.label,
+          customerName: String(body.customerName || ""),
+          customerPhone: body.customerPhone ? String(body.customerPhone) : null,
+          customerEmail: body.customerEmail ? String(body.customerEmail) : null,
+          customerCardCode: body.customerCardCode ? String(body.customerCardCode) : null,
+          notes: body.notes ? String(body.notes) : undefined,
+          items: rawItems.map((it) => ({
+            itemId: it.itemId ? String(it.itemId).trim() : null,
+            description: String(it.description || "").trim(),
+            unitId: it.unitId ? String(it.unitId).trim() : null,
+            unitCode: it.unitCode ? String(it.unitCode).trim() : "CARTON",
+            unitLabel: it.unitLabel ? String(it.unitLabel).trim() : null,
+            customUnitLabel: it.customUnitLabel ? String(it.customUnitLabel).trim() : null,
+            factorToBase: it.factorToBase !== undefined ? Number(it.factorToBase) : 1,
+            quantity: Number(it.quantity) || 1,
+            unitPrice: it.unitPrice !== undefined ? Number(it.unitPrice) : 0,
+            isUnlistedCustom: Boolean(it.isUnlistedCustom || !it.itemId),
+            notes: it.notes ? String(it.notes) : null,
+          })),
+        });
+        return NextResponse.json(
+          {
+            success: true,
+            ticket: sanitizeKioskTicketForCustomer(ticket),
+          },
+          { status: 201 }
         );
       }
 

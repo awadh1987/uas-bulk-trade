@@ -6,12 +6,14 @@ import { ensure6GenerationCoaHierarchy } from "../src/lib/accountingCoreEngine";
 import { ensureCustomerWithAccountTx } from "../src/lib/accounting/ledgerService";
 import { recordStockLayerInTx } from "../src/lib/inventoryGlBridge";
 import {
+  buildKioskScreenSummary,
   listKioskDevices,
   pairKioskDevice,
   setKioskDeviceStatus,
   verifyKioskDeviceToken,
   verifyKioskExitPin,
 } from "../src/lib/kiosk/kioskDeviceService";
+import { renderBarcodeSvg } from "../src/lib/barcode/barcodeEngine";
 import {
   approveWalkInGateEntry,
   collectAndPayWalkInTicket,
@@ -21,7 +23,10 @@ import {
   requestWalkInGateEntry,
   transitionWalkInGateStatus,
 } from "../src/lib/kiosk/walkInGateEngine";
-import { GET as kioskApiGet } from "../src/app/api/portal/kiosk/route";
+import {
+  GET as kioskApiGet,
+  POST as kioskApiPost,
+} from "../src/app/api/portal/kiosk/route";
 
 const ADMIN_ACTOR = {
   userId: "u-kiosk-admin",
@@ -490,4 +495,220 @@ test("Walk-In Gate full state machine: sequential A-001/A-002 tokens, duplicate-
     const log = await prisma.immutableAuditLog.findFirst({ where: { actionType } });
     assert.ok(log, `Expected ImmutableAuditLog entry for ${actionType}`);
   }
+});
+
+test("Multi-screen GOODS_REGISTRATION_SCREEN concurrent pairing, QR SVG payload, direct goods registration -> Gate Queue -> Draft -> Cash Pay, and independent 403 DEVICE_REVOKED", async () => {
+  const { wh, item, existingCustomer, treasury } = await seedKioskTestMasters();
+
+  // Pair 1 KIOSK_GATE screen + 2 concurrent GOODS_REGISTRATION_SCREEN terminals for the same tenant
+  const gateScreen = await pairKioskDevice({
+    tenantSlug: "default",
+    label: "شاشة البوابة الرئيسية",
+    mode: "PAIRED_KIOSK",
+    screenMode: "KIOSK_GATE",
+    idleTimeoutSec: 90,
+    actor: ADMIN_ACTOR,
+  });
+  const goodsScreen1 = await pairKioskDevice({
+    tenantSlug: "default",
+    label: "شاشة تسجيل بضاعة #1",
+    mode: "PAIRED_KIOSK",
+    screenMode: "GOODS_REGISTRATION_SCREEN",
+    idleTimeoutSec: 90,
+    actor: ADMIN_ACTOR,
+  });
+  const goodsScreen2 = await pairKioskDevice({
+    tenantSlug: "default",
+    label: "شاشة تسجيل بضاعة #2",
+    mode: "LOCKED_COUNTER_TAB",
+    screenMode: "GOODS_REGISTRATION_SCREEN",
+    idleTimeoutSec: 60,
+    exitPin: "1234",
+    actor: ADMIN_ACTOR,
+  });
+
+  assert.equal(gateScreen.device.screenMode, "KIOSK_GATE");
+  assert.ok(gateScreen.device.deviceId.startsWith("kiosk-"));
+  assert.equal(goodsScreen1.device.screenMode, "GOODS_REGISTRATION_SCREEN");
+  assert.ok(goodsScreen1.device.deviceId.startsWith("gregs-"));
+  assert.equal(goodsScreen2.device.screenMode, "GOODS_REGISTRATION_SCREEN");
+  assert.equal(goodsScreen2.device.hasExitPin, true);
+
+  // Verify buildKioskScreenSummary reflects concurrent multi-screen totals
+  const allDevices = await listKioskDevices("default");
+  const summary = buildKioskScreenSummary(allDevices);
+  assert.ok(summary.totalScreens >= 3);
+  assert.ok(summary.activeScreens >= 3);
+  assert.ok(summary.kioskGateCount >= 1);
+  assert.ok(summary.goodsRegistrationCount >= 2);
+
+  // Verify offline QR pairing SVG renders cleanly without network calls
+  const pairingUrl = `https://trading-ye.online/portal/kiosk?slug=default&deviceId=${encodeURIComponent(
+    goodsScreen1.device.deviceId
+  )}&token=${encodeURIComponent(goodsScreen1.pairingToken)}&screen=goods_registration`;
+  const qrSvg = renderBarcodeSvg(pairingUrl, "QR", {
+    showText: false,
+    moduleWidth: 3,
+    quietZone: 2,
+  });
+  assert.ok(qrSvg.includes("<svg") && qrSvg.includes("</svg>"));
+
+  // 1) KIOSK_GATE screen MUST NOT bypass entry approval via DIRECT_REGISTER_GOODS
+  const forbiddenReq = new NextRequest("http://localhost:3010/api/portal/kiosk", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Kiosk-Device-Id": gateScreen.device.deviceId,
+      "X-Kiosk-Token": gateScreen.pairingToken,
+    },
+    body: JSON.stringify({
+      action: "DIRECT_REGISTER_GOODS",
+      customerName: "عميل غير مصرح له بالتجاوز",
+      customerPhone: "771000222",
+      items: [{ itemId: item.id, description: item.nameAr, unitCode: "CARTON", quantity: 1 }],
+    }),
+  });
+  const forbiddenRes = await kioskApiPost(forbiddenReq);
+  assert.equal(forbiddenRes.status, 403);
+  const forbiddenJson = (await forbiddenRes.json()) as { code: string };
+  assert.equal(forbiddenJson.code, "ENTRY_APPROVAL_REQUIRED");
+
+  // 2) GOODS_REGISTRATION_SCREEN submits direct goods request (catalog + custom unlisted item)
+  const customerCountBefore = await prisma.customer.count({ where: { tenantSlug: "default" } });
+  const jeCountBefore = await prisma.journalEntry.count();
+
+  const directReq = new NextRequest("http://localhost:3010/api/portal/kiosk", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Kiosk-Device-Id": goodsScreen1.device.deviceId,
+      "X-Kiosk-Token": goodsScreen1.pairingToken,
+    },
+    body: JSON.stringify({
+      action: "DIRECT_REGISTER_GOODS",
+      customerName: "تاجر الجملة القديم",
+      customerPhone: "0771555888",
+      notes: "تجهيز سريع من شاشة تسجيل البضاعة",
+      items: [
+        {
+          itemId: item.id,
+          description: item.nameAr,
+          unitCode: "CARTON",
+          quantity: 1,
+        },
+        {
+          itemId: null,
+          description: "طلب خاص غير مدرج",
+          unitCode: "OTHER",
+          customUnitLabel: "شدة",
+          quantity: 2,
+          unitPrice: 250,
+          isUnlistedCustom: true,
+        },
+      ],
+    }),
+  });
+  const directRes = await kioskApiPost(directReq);
+  assert.equal(directRes.status, 201);
+  const directJson = (await directRes.json()) as {
+    success: boolean;
+    ticket: Record<string, unknown>;
+  };
+  assert.equal(directJson.success, true);
+  assert.equal(directJson.ticket.gateState, "SELF_REGISTERED");
+  assert.equal(directJson.ticket.screenMode, "GOODS_REGISTRATION_SCREEN");
+  assert.equal(directJson.ticket.hasUnlistedCustomItems, true);
+  assert.equal(directJson.ticket.totalEstimated, 2500); // 1 * 2000 + 2 * 250
+  assert.equal(typeof directJson.ticket.queueToken, "string");
+  assert.equal("purchasePrice" in directJson.ticket, false);
+  assert.equal("avgUnitCostBase" in directJson.ticket, false);
+  assert.equal("margin" in directJson.ticket, false);
+
+  // Returning customer matched without duplicate Customer creation, and ZERO JournalEntry posted
+  assert.equal(
+    await prisma.customer.count({ where: { tenantSlug: "default" } }),
+    customerCountBefore
+  );
+  assert.equal(await prisma.journalEntry.count(), jeCountBefore);
+
+  // ImmutableAuditLog recorded KIOSK_DIRECT_GOODS_REGISTERED
+  const directAudit = await prisma.immutableAuditLog.findFirst({
+    where: { actionType: "KIOSK_DIRECT_GOODS_REGISTERED" },
+  });
+  assert.ok(directAudit, "Expected KIOSK_DIRECT_GOODS_REGISTERED audit log");
+
+  // 3) Feed ticket into Staff Gate Queue -> DirectSalesInvoiceComposer DRAFT -> Atomic Cash Payment
+  const ticketId = String(directJson.ticket.id);
+  const confirmed = await confirmWalkInTicketToDraft({
+    tenantSlug: "default",
+    ticketId,
+    warehouseId: wh.id,
+    softHoldEnabled: true,
+    softHoldTtlMinutes: 20,
+    actor: ADMIN_ACTOR,
+  });
+  assert.equal(confirmed.ticket.gateState, "STAFF_CONFIRMED");
+  assert.equal(confirmed.ticket.customerId, existingCustomer.id);
+  assert.equal(confirmed.ticket.screenMode, "GOODS_REGISTRATION_SCREEN");
+  assert.equal(await prisma.journalEntry.count(), jeCountBefore);
+
+  const paid = await collectAndPayWalkInTicket({
+    tenantSlug: "default",
+    ticketId,
+    warehouseId: wh.id,
+    treasuryAccountId: treasury.id,
+    fulfillmentMode: "DIRECT_COUNTER_DISPATCH",
+    creditPaid: 2500,
+    tenderedCash: 3000,
+    currency: "YER",
+    date: "2026-07-21",
+    skipApprovalCheck: true,
+    actor: ADMIN_ACTOR,
+  });
+  assert.equal(paid.ticket.gateState, "PAID_COLLECTED");
+  assert.equal(paid.invoice.totalAmount, 2500);
+  assert.equal(paid.changeDue, 500);
+  assert.ok(paid.receipt?.voucherNumber);
+  assert.equal(
+    await prisma.installmentVoucher.count({ where: { voucherNo: paid.receipt.voucherNumber } }),
+    0
+  );
+
+  // 4) Revoking goodsScreen1 returns 403 DEVICE_REVOKED immediately while sibling gateScreen stays 200 ACTIVE
+  await setKioskDeviceStatus({
+    deviceId: goodsScreen1.device.deviceId,
+    action: "REVOKE",
+    reason: "إغلاق شاشة التسجيل الأولى",
+    actor: ADMIN_ACTOR,
+  });
+
+  const revokedGoodsRes = await kioskApiGet(
+    new NextRequest("http://localhost:3010/api/portal/kiosk?action=status", {
+      headers: {
+        "X-Kiosk-Device-Id": goodsScreen1.device.deviceId,
+        "X-Kiosk-Token": goodsScreen1.pairingToken,
+      },
+    })
+  );
+  assert.equal(revokedGoodsRes.status, 403);
+  const revokedGoodsJson = (await revokedGoodsRes.json()) as {
+    code: string;
+    clearCredentials: boolean;
+  };
+  assert.equal(revokedGoodsJson.code, "DEVICE_REVOKED");
+  assert.equal(revokedGoodsJson.clearCredentials, true);
+
+  const siblingGateRes = await kioskApiGet(
+    new NextRequest("http://localhost:3010/api/portal/kiosk?action=status", {
+      headers: {
+        "X-Kiosk-Device-Id": gateScreen.device.deviceId,
+        "X-Kiosk-Token": gateScreen.pairingToken,
+      },
+    })
+  );
+  assert.equal(siblingGateRes.status, 200);
+  const siblingGateJson = (await siblingGateRes.json()) as {
+    device: { screenMode: string };
+  };
+  assert.equal(siblingGateJson.device.screenMode, "KIOSK_GATE");
 });

@@ -17,6 +17,10 @@ import {
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
 import { dAdd, dMul, dSub, round2Decimal, round4Decimal } from "@/lib/decimalMath";
+import {
+  normalizeKioskScreenMode,
+  type KioskScreenMode,
+} from "@/lib/kiosk/kioskDeviceService";
 
 export const WALKIN_GATE_META_KIND = "WALKIN_GATE_V1";
 export const DEFAULT_GATE_TICKET_TTL_HOURS = 4;
@@ -59,6 +63,7 @@ export interface WalkInGateMetadata {
   gateState: WalkInGateState;
   deviceId: string;
   deviceLabel: string;
+  screenMode: KioskScreenMode;
   customerName: string;
   customerPhone: string;
   normalizedPhone: string;
@@ -101,6 +106,7 @@ export interface WalkInGateTicketView {
   expiresAt: string;
   deviceId: string;
   deviceLabel: string;
+  screenMode: KioskScreenMode;
   customerId: string | null;
   customerAccountCode: string | null;
   customerName: string;
@@ -173,6 +179,7 @@ export function parseWalkInGateMeta(raw: string | null | undefined): WalkInGateM
       gateState,
       deviceId: String(parsed.deviceId || ""),
       deviceLabel: String(parsed.deviceLabel || "شاشة العملاء"),
+      screenMode: normalizeKioskScreenMode(parsed.screenMode),
       customerName: String(parsed.customerName || "عميل حضوري"),
       customerPhone: String(parsed.customerPhone || ""),
       normalizedPhone: String(parsed.normalizedPhone || ""),
@@ -562,6 +569,7 @@ async function hydrateWalkInTicketTx(
     expiresAt: meta.expiresAt,
     deviceId: meta.deviceId,
     deviceLabel: meta.deviceLabel,
+    screenMode: meta.screenMode,
     customerId: row.customerId,
     customerAccountCode: customer?.account?.code || null,
     customerName: customer?.nameAr || meta.customerName,
@@ -653,6 +661,7 @@ export async function requestWalkInGateEntry(params: {
       gateState: "PENDING_ENTRY_APPROVAL",
       deviceId: params.deviceId,
       deviceLabel: params.deviceLabel,
+      screenMode: "KIOSK_GATE",
       customerName: resolvedName,
       customerPhone: resolvedPhone,
       normalizedPhone: phoneCheck.normalized || resolvedPhone.replace(/\D/g, ""),
@@ -780,6 +789,270 @@ export async function approveWalkInGateEntry(params: {
     });
 
     return (await hydrateWalkInTicketTx(tx, updated))!;
+  });
+}
+
+/**
+ * Direct Goods Request Registration for extra paired `GOODS_REGISTRATION_SCREEN` terminals.
+ * Boots directly into catalog + custom `client_goods_registration` item submission, issues a
+ * daily sequential queue token (`A-001`, `A-002`, ...) directly in `SELF_REGISTERED` state,
+ * and feeds straight into the staff Gate Queue -> DirectSalesInvoiceComposer draft handoff.
+ * Zero internal cost/margin exposed; zero JournalEntry posted until staff settlement.
+ */
+export async function submitDirectGoodsRegistration(params: {
+  tenantSlug: string;
+  deviceId: string;
+  deviceLabel: string;
+  customerName: string;
+  customerPhone?: string | null;
+  customerEmail?: string | null;
+  customerCardCode?: string | null;
+  notes?: string;
+  ttlHours?: number;
+  items: Array<{
+    itemId?: string | null;
+    description: string;
+    unitId?: string | null;
+    unitCode?: string | null;
+    unitLabel?: string | null;
+    customUnitLabel?: string | null;
+    factorToBase?: number;
+    quantity: number;
+    unitPrice?: number;
+    isUnlistedCustom?: boolean;
+    notes?: string | null;
+  }>;
+}): Promise<WalkInGateTicketView> {
+  const cleanName = String(params.customerName || "").trim();
+  const rawPhone = String(params.customerPhone || "").trim();
+  const cardCode = String(params.customerCardCode || "").trim();
+  if (!cleanName && !cardCode) {
+    throw new Error("CUSTOMER_NAME_REQUIRED: يرجى إدخال اسم العميل أو مسح بطاقة العميل.");
+  }
+  if (!Array.isArray(params.items) || params.items.length === 0) {
+    throw new Error("EMPTY_KIOSK_CART: يرجى إضافة صنف واحد على الأقل قبل إرسال الطلب.");
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const match = await matchOrCreateWalkInCustomerTx(tx, {
+      tenantSlug: params.tenantSlug,
+      name: cleanName,
+      phone: rawPhone,
+      email: params.customerEmail,
+      customerCardCode: cardCode || null,
+      createIfMissing: false, // Reuses existing Customer immediately; new Customer created cleanly on staff confirm
+    });
+
+    const bridgeAcc = match.portalAccountId
+      ? { id: match.portalAccountId }
+      : await ensureTenantWalkInBridgeAccountTx(tx, params.tenantSlug);
+
+    const todayYmd = new Date().toISOString().slice(0, 10);
+    const { queueToken, requestNumber } = await nextDailyQueueTokenTx(
+      tx,
+      params.tenantSlug,
+      todayYmd
+    );
+
+    let totalEstimated = 0;
+    let hasUnlistedCustom = false;
+    const preparedLines: Array<{
+      lineOrder: number;
+      itemId: string | null;
+      itemTitle: string;
+      requestedQty: number;
+      unitCode: string;
+      unitLabel: string;
+      customUnitLabel: string | null;
+      unitPrice: number;
+      lineTotal: number;
+      saleMode: string;
+      multiplierToBase: number;
+      baseQty: number;
+      notes: string | null;
+      optionValuesJson: string;
+    }> = [];
+
+    for (let idx = 0; idx < params.items.length; idx++) {
+      const raw = params.items[idx];
+      const qty = Math.max(0.01, round4Decimal(Number(raw.quantity) || 0));
+      let itemId = raw.itemId ? String(raw.itemId).trim() : null;
+      let description = String(raw.description || "").trim();
+      let unitCode = String(raw.unitCode || "CARTON").trim().toUpperCase();
+      let unitLabel = String(raw.unitLabel || "").trim();
+      const customUnitLabel =
+        unitCode === "OTHER"
+          ? String(raw.customUnitLabel || raw.unitLabel || "وحدة مخصصة").trim()
+          : null;
+      let factorToBase = Math.max(0.0001, round4Decimal(Number(raw.factorToBase) || 1));
+      let unitPrice = Math.max(0, round2Decimal(Number(raw.unitPrice) || 0));
+      let sku = "";
+      let unitId: string | null = raw.unitId ? String(raw.unitId).trim() : null;
+      let isUnlistedCustom = Boolean(raw.isUnlistedCustom || !itemId);
+
+      if (itemId) {
+        const invItem = await tx.inventoryItem.findFirst({
+          where: { id: itemId, isActive: true, status: { notIn: ["ARCHIVED", "PAUSED"] } },
+          include: {
+            baseUnit: true,
+            conversions: { where: { isActive: true }, include: { unit: true } },
+          },
+        });
+        if (invItem) {
+          isUnlistedCustom = false;
+          sku = invItem.sku;
+          description = invItem.nameAr;
+          if (unitCode === "OTHER") {
+            unitId = invItem.baseUnitId;
+            unitLabel = customUnitLabel || "وحدة مخصصة";
+            const baseP = round2Decimal(Number(invItem.retailPrice || invItem.wholesalePrice || 0));
+            unitPrice = round2Decimal(baseP * factorToBase);
+          } else {
+            const matchedConv = invItem.conversions.find(
+              (c) => String(c.unitCode || c.unit?.code || "").toUpperCase() === unitCode
+            );
+            if (matchedConv) {
+              unitId = matchedConv.unitId;
+              unitCode = String(matchedConv.unitCode || matchedConv.unit?.code || unitCode).toUpperCase();
+              unitLabel =
+                matchedConv.unitName ||
+                matchedConv.customUnitLabel ||
+                matchedConv.unit?.nameAr ||
+                "كرتون";
+              const m = Number(matchedConv.multiplierToBase || 0);
+              const f = m > 0 && m !== 1 ? m : Number(matchedConv.factorToBase || 1);
+              factorToBase = Math.max(0.0001, round4Decimal(f));
+              const bulkP = Number(
+                matchedConv.bulkUnitPrice ?? matchedConv.sellPrice ?? invItem.wholesalePrice ?? 0
+              );
+              const partP = Number(matchedConv.partialUnitPrice ?? invItem.retailPrice ?? 0);
+              unitPrice = round2Decimal(factorToBase > 1 ? bulkP || partP * factorToBase : partP || bulkP);
+            } else {
+              unitId = invItem.baseUnitId;
+              unitCode = String(invItem.baseUnit?.code || "PIECE").toUpperCase();
+              unitLabel = invItem.baseUnit?.nameAr || "حبة";
+              factorToBase = 1;
+              unitPrice = round2Decimal(Number(invItem.retailPrice || invItem.wholesalePrice || 0));
+            }
+          }
+        } else {
+          itemId = null;
+          isUnlistedCustom = true;
+        }
+      }
+
+      if (isUnlistedCustom) {
+        hasUnlistedCustom = true;
+        if (!description) continue;
+        if (!unitLabel) unitLabel = customUnitLabel || (unitCode === "CARTON" ? "كرتون" : "حبة");
+      }
+
+      const lineTotal = round2Decimal(dMul(qty, unitPrice, 4));
+      totalEstimated = dAdd(totalEstimated, lineTotal, 2);
+
+      preparedLines.push({
+        lineOrder: idx + 1,
+        itemId,
+        itemTitle: description || "صنف مخصص",
+        requestedQty: qty,
+        unitCode,
+        unitLabel: customUnitLabel || unitLabel || "كرتون",
+        customUnitLabel,
+        unitPrice,
+        lineTotal,
+        saleMode: factorToBase > 1 ? "BULK" : "PARTIAL",
+        multiplierToBase: factorToBase,
+        baseQty: round4Decimal(dMul(qty, factorToBase, 4)),
+        notes: raw.notes ? String(raw.notes).trim() : null,
+        optionValuesJson: JSON.stringify({ sku, unitId, isUnlistedCustom }),
+      });
+    }
+
+    if (preparedLines.length === 0) {
+      throw new Error("EMPTY_KIOSK_CART: لا توجد أصناف صالحة في السلة.");
+    }
+
+    const now = new Date();
+    const phoneCheck = normalizeClientPhone(rawPhone);
+    const resolvedName = match.customer?.nameAr || cleanName || "عميل حضوري";
+    const resolvedPhone = match.customer?.phone || phoneCheck.normalized || rawPhone;
+    const ttlMs =
+      Math.max(1, Math.min(24, Number(params.ttlHours) || DEFAULT_GATE_TICKET_TTL_HOURS)) * 3600_000;
+    const expiresAt = new Date(now.getTime() + ttlMs).toISOString();
+
+    const meta: WalkInGateMetadata = {
+      __kind: WALKIN_GATE_META_KIND,
+      queueToken,
+      queueDate: todayYmd,
+      gateState: "SELF_REGISTERED",
+      deviceId: params.deviceId,
+      deviceLabel: params.deviceLabel,
+      screenMode: "GOODS_REGISTRATION_SCREEN",
+      customerName: resolvedName,
+      customerPhone: resolvedPhone,
+      normalizedPhone: phoneCheck.normalized || resolvedPhone.replace(/\D/g, ""),
+      customerEmail: String(params.customerEmail || "").trim().toLowerCase(),
+      customerCardCode: cardCode || null,
+      isReturningCustomer: match.isReturning,
+      expiresAt,
+      approvedAt: now.toISOString(),
+      approvedByName: `شاشة تسجيل بضاعة: ${params.deviceLabel}`,
+      registeredAt: now.toISOString(),
+      confirmedAt: null,
+      confirmedByName: null,
+      preparingAt: null,
+      readyForPaymentAt: null,
+      paidAt: null,
+      exitedAt: null,
+      cancelledAt: null,
+      cancelReason: null,
+      invoiceNumber: null,
+      receiptVoucherNumber: null,
+      outboundNumber: null,
+      qrVerificationHash: null,
+      tenderedCash: null,
+      changeDue: 0,
+      paidAmount: 0,
+      balanceDue: totalEstimated,
+      currency: "YER",
+      fulfillmentMode: "DIRECT_COUNTER_DISPATCH",
+      hasUnlistedCustomItems: hasUnlistedCustom,
+    };
+
+    const created = await tx.clientGoodsRequest.create({
+      data: {
+        tenantSlug: params.tenantSlug,
+        requestNumber,
+        clientAccountId: bridgeAcc.id,
+        customerId: match.customer?.id ?? null,
+        status: mapGateStateToRequestStatus("SELF_REGISTERED"),
+        pickupType: "BRANCH",
+        pickupLocation: "شاشة تسجيل طلبات البضاعة",
+        pickupNotes: params.notes ? String(params.notes).trim() : null,
+        customDataJson: JSON.stringify(meta),
+        sectorType: "COMMERCIAL",
+        submissionType: hasUnlistedCustom ? "client_goods_registration" : "in_person_kiosk_gate",
+        fulfillmentPreference: "branch_pickup",
+        lifecycleStatus: mapGateStateToLifecycle("SELF_REGISTERED"),
+        totalEstimated,
+        totalConfirmed: totalEstimated,
+        submittedAt: now,
+        currency: "YER",
+        lines: { create: preparedLines },
+      },
+      include: { lines: { orderBy: { lineOrder: "asc" } } },
+    });
+
+    await appendAuditLogTx(tx, {
+      userId: null,
+      userRole: "KIOSK",
+      userDisplay: `شاشة تسجيل بضاعة: ${params.deviceLabel}`,
+      actionType: "KIOSK_DIRECT_GOODS_REGISTERED",
+      entityReference: requestNumber,
+      details: `[tenant:${params.tenantSlug}] تسجيل طلب بضاعة مباشر (${queueToken} — ${resolvedName}، ${preparedLines.length} أصناف، الإجمالي التقديري: ${totalEstimated} YER${hasUnlistedCustom ? "، يتضمن أصنافاً مخصصة" : ""})`,
+    });
+
+    return (await hydrateWalkInTicketTx(tx, created))!;
   });
 }
 

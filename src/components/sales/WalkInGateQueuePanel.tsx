@@ -29,7 +29,11 @@ import {
   resolveLetterheadFromProfile,
   type PrintPaperFormat,
 } from "@/lib/print/uasDocumentPrinter";
-import type { PublicKioskDeviceView } from "@/lib/kiosk/kioskDeviceService";
+import type {
+  KioskScreenMode,
+  KioskScreenSummary,
+  PublicKioskDeviceView,
+} from "@/lib/kiosk/kioskDeviceService";
 import type { WalkInGateState, WalkInGateTicketView } from "@/lib/kiosk/walkInGateEngine";
 import type {
   UasEnterpriseProfile,
@@ -119,22 +123,36 @@ export function WalkInGateQueuePanel({
   const uid = useId();
   const [tickets, setTickets] = useState<WalkInGateTicketView[]>([]);
   const [kioskDevices, setKioskDevices] = useState<PublicKioskDeviceView[]>([]);
+  const [screenSummary, setScreenSummary] = useState<KioskScreenSummary>({
+    totalScreens: 0,
+    activeScreens: 0,
+    kioskGateCount: 0,
+    goodsRegistrationCount: 0,
+    suspendedCount: 0,
+    revokedCount: 0,
+  });
   const [canManageDevices, setCanManageDevices] = useState(false);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [filterKey, setFilterKey] = useState<QueueFilterKey>("ALL");
   const [softHoldOnImport, setSoftHoldOnImport] = useState(true);
 
-  // Kiosk Pairing Strip
+  // Kiosk Pairing Strip (multi-screen: KIOSK_GATE & GOODS_REGISTRATION_SCREEN)
   const [showPairingBox, setShowPairingBox] = useState(false);
-  const [pairLabel, setPairLabel] = useState("شاشة العملاء — الكاونتر الرئيسي");
+  const [pairLabel, setPairLabel] = useState("شاشة تسجيل طلبات بضاعة #1");
+  const [pairScreenMode, setPairScreenMode] = useState<KioskScreenMode>(
+    "GOODS_REGISTRATION_SCREEN"
+  );
   const [pairMode, setPairMode] = useState<"PAIRED_KIOSK" | "LOCKED_COUNTER_TAB">("PAIRED_KIOSK");
   const [pairIdleSec, setPairIdleSec] = useState("90");
   const [pairExitPin, setPairExitPin] = useState("1234");
   const [pairedOutput, setPairedOutput] = useState<{
     deviceId: string;
+    pairingToken: string;
     label: string;
+    screenMode: KioskScreenMode;
     kioskUrl: string;
+    qrSvg: string | null;
   } | null>(null);
 
   // Cash Collection Modal
@@ -155,10 +173,12 @@ export function WalkInGateQueuePanel({
       const d = (await res.json()) as {
         tickets?: WalkInGateTicketView[];
         kioskDevices?: PublicKioskDeviceView[];
+        screenSummary?: KioskScreenSummary;
         canManageDevices?: boolean;
       };
       if (Array.isArray(d.tickets)) setTickets(d.tickets);
       if (Array.isArray(d.kioskDevices)) setKioskDevices(d.kioskDevices);
+      if (d.screenSummary) setScreenSummary(d.screenSummary);
       setCanManageDevices(Boolean(d.canManageDevices));
     } finally {
       setLoading(false);
@@ -198,8 +218,13 @@ export function WalkInGateQueuePanel({
         },
         body: JSON.stringify({
           action: "PAIR_KIOSK",
-          label: pairLabel.trim() || "شاشة عملاء حضورية",
+          label:
+            pairLabel.trim() ||
+            (pairScreenMode === "GOODS_REGISTRATION_SCREEN"
+              ? "شاشة تسجيل طلبات بضاعة"
+              : "شاشة عملاء حضورية"),
           mode: pairMode,
+          screenMode: pairScreenMode,
           idleTimeoutSec: Number(pairIdleSec) || 90,
           exitPin: pairMode === "LOCKED_COUNTER_TAB" ? pairExitPin.trim() : pairExitPin.trim() || null,
         }),
@@ -207,7 +232,9 @@ export function WalkInGateQueuePanel({
       const data = (await res.json()) as {
         error?: string;
         device?: PublicKioskDeviceView;
+        pairingToken?: string;
         kioskPath?: string;
+        qrSvg?: string;
       };
       if (!res.ok || !data.device || !data.kioskPath) {
         onToast(data.error || "تعذر إقران شاشة الكشك");
@@ -217,8 +244,11 @@ export function WalkInGateQueuePanel({
       const fullUrl = `${origin}${data.kioskPath}`;
       setPairedOutput({
         deviceId: data.device.deviceId,
+        pairingToken: data.pairingToken || "",
         label: data.device.label,
+        screenMode: data.device.screenMode,
         kioskUrl: fullUrl,
+        qrSvg: data.qrSvg || null,
       });
       onToast(`✅ تم إقران شاشة الكشك (${data.device.label}) بنجاح`);
       await loadGateQueue();
@@ -455,6 +485,15 @@ export function WalkInGateQueuePanel({
             <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200 font-mono text-[11px]">
               {tickets.length} تذكرة
             </span>
+            {screenSummary.totalScreens > 0 && (
+              <span
+                data-testid="gate-screen-summary-badge"
+                className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 text-[10px] font-extrabold"
+              >
+                الشاشات النشطة: {screenSummary.activeScreens}/{screenSummary.totalScreens} (بوابة:{" "}
+                {screenSummary.kioskGateCount} • تسجيل بضاعة: {screenSummary.goodsRegistrationCount})
+              </span>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700 font-bold text-[11px] cursor-pointer">
@@ -488,11 +527,11 @@ export function WalkInGateQueuePanel({
           </div>
         </div>
 
-        {/* Kiosk Pairing & Governance Drawer */}
+        {/* Kiosk Pairing & Multi-Screen Governance Drawer */}
         {showPairingBox && canManageDevices && (
           <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
             <form onSubmit={handlePairKiosk} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
-              <div className="md:col-span-4">
+              <div className="md:col-span-3">
                 <label htmlFor={`${uid}-plabel`} className="block font-bold mb-1">
                   اسم الشاشة / التبويب
                 </label>
@@ -505,8 +544,33 @@ export function WalkInGateQueuePanel({
                 />
               </div>
               <div className="md:col-span-3">
+                <label htmlFor={`${uid}-pscreen`} className="block font-bold mb-1">
+                  وظيفة الشاشة (Screen Mode)
+                </label>
+                <select
+                  id={`${uid}-pscreen`}
+                  data-testid="gate-pair-screen-mode-select"
+                  value={pairScreenMode}
+                  onChange={(e) => {
+                    const next = e.target.value as KioskScreenMode;
+                    setPairScreenMode(next);
+                    if (next === "GOODS_REGISTRATION_SCREEN" && pairLabel.includes("العملاء")) {
+                      setPairLabel("شاشة تسجيل طلبات بضاعة #1");
+                    } else if (next === "KIOSK_GATE" && pairLabel.includes("تسجيل")) {
+                      setPairLabel("شاشة بوابة العملاء — الكاونتر الرئيسي");
+                    }
+                  }}
+                  className="w-full rounded-xl border border-indigo-400 dark:border-indigo-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
+                >
+                  <option value="GOODS_REGISTRATION_SCREEN">
+                    شاشة تسجيل طلب بضاعة مباشرة (إضافية)
+                  </option>
+                  <option value="KIOSK_GATE">بوابة دخول + تسجيل (تتطلب موافقة دخول)</option>
+                </select>
+              </div>
+              <div className="md:col-span-2">
                 <label htmlFor={`${uid}-pmode`} className="block font-bold mb-1">
-                  نمط التشغيل
+                  وضع التشغيل
                 </label>
                 <select
                   id={`${uid}-pmode`}
@@ -516,28 +580,28 @@ export function WalkInGateQueuePanel({
                   }
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
                 >
-                  <option value="PAIRED_KIOSK">شاشة / تابلت كشك مستقل</option>
-                  <option value="LOCKED_COUNTER_TAB">تبويب مقفل على جهاز الكاشير</option>
+                  <option value="PAIRED_KIOSK">شاشة / تابلت مستقل</option>
+                  <option value="LOCKED_COUNTER_TAB">تبويب مقفل</option>
                 </select>
               </div>
-              <div className="md:col-span-2">
+              <div className="md:col-span-1">
                 <label htmlFor={`${uid}-pidle`} className="block font-bold mb-1">
-                  إعادة ضبط (ث)
+                  خمول (ث)
                 </label>
                 <select
                   id={`${uid}-pidle`}
                   value={pairIdleSec}
                   onChange={(e) => setPairIdleSec(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-mono font-bold"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-2 font-mono font-bold"
                 >
-                  <option value="60">60 ثانية</option>
-                  <option value="90">90 ثانية</option>
-                  <option value="120">120 ثانية</option>
+                  <option value="60">60</option>
+                  <option value="90">90</option>
+                  <option value="120">120</option>
                 </select>
               </div>
               <div className="md:col-span-1">
                 <label htmlFor={`${uid}-ppin`} className="block font-bold mb-1">
-                  PIN خروج
+                  PIN
                 </label>
                 <input
                   id={`${uid}-ppin`}
@@ -556,7 +620,7 @@ export function WalkInGateQueuePanel({
                   disabled={busyId === "pair"}
                   className="w-full py-2 rounded-xl accent-bg font-black"
                 >
-                  {busyId === "pair" ? "..." : "إصدار رابط إقران"}
+                  {busyId === "pair" ? "..." : "إصدار رابط وQR"}
                 </button>
               </div>
             </form>
@@ -564,38 +628,62 @@ export function WalkInGateQueuePanel({
             {pairedOutput && (
               <div className="p-3 rounded-xl border border-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 space-y-2">
                 <div className="font-black text-emerald-900 dark:text-emerald-200 flex items-center justify-between gap-2">
-                  <span>✅ رابط الإقران (يظهر مرة واحدة فقط): {pairedOutput.label}</span>
+                  <span>
+                    ✅ بيانات الإقران (تظهر مرة واحدة فقط): {pairedOutput.label} (
+                    {pairedOutput.screenMode === "GOODS_REGISTRATION_SCREEN"
+                      ? "شاشة تسجيل بضاعة"
+                      : "بوابة دخول"}
+                    )
+                  </span>
                   <button type="button" onClick={() => setPairedOutput(null)}>
                     <X className="w-4 h-4" />
                   </button>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <code
-                    dir="ltr"
-                    className="flex-1 truncate px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border font-mono text-[11px]"
-                  >
-                    {pairedOutput.kioskUrl}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(pairedOutput.kioskUrl);
-                      onToast("تم نسخ رابط الإقران");
-                    }}
-                    className="px-3 py-1.5 rounded-lg border border-emerald-400 bg-white dark:bg-slate-900 font-bold inline-flex items-center gap-1"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>نسخ</span>
-                  </button>
-                  <a
-                    href={pairedOutput.kioskUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-3 py-1.5 rounded-lg accent-bg font-extrabold inline-flex items-center gap-1"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    <span>فتح شاشة الكشك</span>
-                  </a>
+                <div className="flex flex-wrap items-center gap-3">
+                  {pairedOutput.qrSvg && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(pairedOutput.qrSvg)}`}
+                      alt="رمز QR لإقران الشاشة"
+                      className="w-24 h-24 rounded-xl bg-white p-1 border border-emerald-300 shrink-0"
+                    />
+                  )}
+                  <div className="flex-1 min-w-[220px] space-y-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <code
+                        dir="ltr"
+                        className="flex-1 truncate px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border font-mono text-[11px]"
+                      >
+                        {pairedOutput.kioskUrl}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(pairedOutput.kioskUrl);
+                          onToast("تم نسخ رابط الإقران");
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg border border-emerald-400 bg-white dark:bg-slate-900 font-bold inline-flex items-center gap-1"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>نسخ الرابط</span>
+                      </button>
+                      <a
+                        href={pairedOutput.kioskUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1.5 rounded-lg accent-bg font-extrabold inline-flex items-center gap-1"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>فتح الشاشة</span>
+                      </a>
+                    </div>
+                    <div className="text-[10px] font-mono text-slate-700 dark:text-slate-300 flex flex-wrap gap-3">
+                      <span>Device ID: <strong>{pairedOutput.deviceId}</strong></span>
+                      {pairedOutput.pairingToken && (
+                        <span>Token: <strong>{pairedOutput.pairingToken}</strong></span>
+                      )}
+                    </div>
+                  </div>
                 </div>
               </div>
             )}
@@ -606,7 +694,8 @@ export function WalkInGateQueuePanel({
                   <thead>
                     <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-500">
                       <th className="p-1.5">الجهاز</th>
-                      <th className="p-1.5">النمط</th>
+                      <th className="p-1.5">وظيفة الشاشة</th>
+                      <th className="p-1.5">الوضع</th>
                       <th className="p-1.5">الحالة</th>
                       <th className="p-1.5">آخر اتصال</th>
                       <th className="p-1.5">التحكم</th>
@@ -616,7 +705,21 @@ export function WalkInGateQueuePanel({
                     {kioskDevices.map((d) => (
                       <tr key={d.deviceId}>
                         <td className="p-1.5 font-bold">
-                          {d.label} <span className="font-mono text-[10px] text-slate-500">({d.deviceId})</span>
+                          {d.label}{" "}
+                          <span className="font-mono text-[10px] text-slate-500">({d.deviceId})</span>
+                        </td>
+                        <td className="p-1.5">
+                          <span
+                            className={`px-2 py-0.5 rounded-full font-extrabold text-[10px] ${
+                              d.screenMode === "GOODS_REGISTRATION_SCREEN"
+                                ? "bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200"
+                                : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
+                            }`}
+                          >
+                            {d.screenMode === "GOODS_REGISTRATION_SCREEN"
+                              ? "تسجيل بضاعة"
+                              : "بوابة دخول"}
+                          </span>
                         </td>
                         <td className="p-1.5">
                           {d.mode === "LOCKED_COUNTER_TAB" ? "تبويب مقفل" : "كشك مستقل"} · {d.idleTimeoutSec}ث
@@ -899,10 +1002,20 @@ export function WalkInGateQueuePanel({
                         </span>
                       )}
                     </div>
-                    <div className="text-[11px] text-slate-500 flex flex-wrap gap-2 font-mono">
+                    <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-2 font-mono">
                       {t.customerPhone && <span>{t.customerPhone}</span>}
                       {t.customerAccountCode && <span>COA {t.customerAccountCode}</span>}
-                      <span>· {t.deviceLabel}</span>
+                      <span
+                        className={`font-sans px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                          t.screenMode === "GOODS_REGISTRATION_SCREEN"
+                            ? "bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200"
+                            : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                        }`}
+                      >
+                        {t.screenMode === "GOODS_REGISTRATION_SCREEN"
+                          ? `شاشة تسجيل بضاعة · ${t.deviceLabel}`
+                          : `بوابة دخول · ${t.deviceLabel}`}
+                      </span>
                     </div>
                   </div>
                   <span className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold shrink-0 ${badge.cls}`}>

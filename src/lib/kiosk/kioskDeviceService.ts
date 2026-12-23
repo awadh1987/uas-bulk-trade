@@ -14,10 +14,12 @@ export const MIN_KIOSK_IDLE_TIMEOUT_SEC = 30;
 export const MAX_KIOSK_IDLE_TIMEOUT_SEC = 600;
 
 export type KioskRunMode = "PAIRED_KIOSK" | "LOCKED_COUNTER_TAB";
+export type KioskScreenMode = "KIOSK_GATE" | "GOODS_REGISTRATION_SCREEN";
 
 interface StoredKioskConfig {
   __kind: typeof KIOSK_CONFIG_KIND;
   mode: KioskRunMode;
+  screenMode: KioskScreenMode;
   tokenHash: string;
   idleTimeoutSec: number;
   hasExitPin: boolean;
@@ -34,12 +36,22 @@ export interface PublicKioskDeviceView {
   label: string;
   status: "ACTIVE" | "SUSPENDED" | "REVOKED" | string;
   mode: KioskRunMode;
+  screenMode: KioskScreenMode;
   idleTimeoutSec: number;
   hasExitPin: boolean;
   lastSeenAt: string;
   pairedAt: string;
   pairedBy: string;
   ipAddress: string | null;
+}
+
+export interface KioskScreenSummary {
+  totalScreens: number;
+  activeScreens: number;
+  kioskGateCount: number;
+  goodsRegistrationCount: number;
+  suspendedCount: number;
+  revokedCount: number;
 }
 
 export interface KioskTokenVerificationResult {
@@ -64,6 +76,14 @@ function timingSafeHexEqual(a: string, b: string): boolean {
   }
 }
 
+export function normalizeKioskScreenMode(raw?: unknown): KioskScreenMode {
+  const s = String(raw || "").trim().toUpperCase();
+  if (s === "GOODS_REGISTRATION_SCREEN" || s === "GOODS_REGISTRATION") {
+    return "GOODS_REGISTRATION_SCREEN";
+  }
+  return "KIOSK_GATE";
+}
+
 export function parseStoredKioskConfig(raw: string | null | undefined): StoredKioskConfig | null {
   if (!raw) return null;
   try {
@@ -75,6 +95,7 @@ export function parseStoredKioskConfig(raw: string | null | undefined): StoredKi
     return {
       __kind: KIOSK_CONFIG_KIND,
       mode: parsed.mode === "LOCKED_COUNTER_TAB" ? "LOCKED_COUNTER_TAB" : "PAIRED_KIOSK",
+      screenMode: normalizeKioskScreenMode(parsed.screenMode),
       tokenHash: parsed.tokenHash,
       idleTimeoutSec: Math.min(
         MAX_KIOSK_IDLE_TIMEOUT_SEC,
@@ -110,6 +131,7 @@ function toPublicKioskView(row: {
     label: row.deviceLabel || row.deviceId,
     status: row.status,
     mode: cfg?.mode || "PAIRED_KIOSK",
+    screenMode: cfg?.screenMode || "KIOSK_GATE",
     idleTimeoutSec: cfg?.idleTimeoutSec ?? DEFAULT_KIOSK_IDLE_TIMEOUT_SEC,
     hasExitPin: Boolean(cfg?.hasExitPin),
     lastSeenAt: row.lastSeenAt.toISOString(),
@@ -119,14 +141,40 @@ function toPublicKioskView(row: {
   };
 }
 
+export function buildKioskScreenSummary(devices: PublicKioskDeviceView[]): KioskScreenSummary {
+  let activeScreens = 0;
+  let kioskGateCount = 0;
+  let goodsRegistrationCount = 0;
+  let suspendedCount = 0;
+  let revokedCount = 0;
+  for (const d of devices) {
+    if (d.status === "ACTIVE") activeScreens++;
+    else if (d.status === "SUSPENDED") suspendedCount++;
+    else if (d.status === "REVOKED" || d.status === "REJECTED") revokedCount++;
+
+    if (d.screenMode === "GOODS_REGISTRATION_SCREEN") goodsRegistrationCount++;
+    else kioskGateCount++;
+  }
+  return {
+    totalScreens: devices.length,
+    activeScreens,
+    kioskGateCount,
+    goodsRegistrationCount,
+    suspendedCount,
+    revokedCount,
+  };
+}
+
 /**
- * Pairs a new tenant-scoped KIOSK device or locked counter tab in the existing TenantDevice registry.
+ * Pairs a new tenant-scoped KIOSK or GOODS_REGISTRATION_SCREEN device (or locked counter tab)
+ * in the existing TenantDevice registry. Supports unlimited concurrent screens per tenant.
  * Returns the one-time revocable `pairingToken` (stored ONLY as SHA-256 hash in DB).
  */
 export async function pairKioskDevice(input: {
   tenantSlug?: string;
   label: string;
   mode?: KioskRunMode;
+  screenMode?: KioskScreenMode;
   idleTimeoutSec?: number;
   exitPin?: string | null;
   actor: { userId?: string | null; userDisplay: string; userRole: string };
@@ -134,7 +182,12 @@ export async function pairKioskDevice(input: {
   await ensureTenantDeviceColumns();
   const ctx = resolveWorkspaceActivationInfo();
   const tenantSlug = (input.tenantSlug || ctx.tenantSlug || "default").trim().toLowerCase() || "default";
-  const label = String(input.label || "").trim() || "شاشة عملاء حضورية";
+  const screenMode = normalizeKioskScreenMode(input.screenMode);
+  const label =
+    String(input.label || "").trim() ||
+    (screenMode === "GOODS_REGISTRATION_SCREEN"
+      ? "شاشة تسجيل طلبات بضاعة"
+      : "شاشة بوابة العملاء الحضورية");
   const mode: KioskRunMode =
     input.mode === "LOCKED_COUNTER_TAB" ? "LOCKED_COUNTER_TAB" : "PAIRED_KIOSK";
   const idleTimeoutSec = Math.min(
@@ -153,7 +206,8 @@ export async function pairKioskDevice(input: {
   const exitPinHash = rawPin && exitPinSalt ? sha256Hex(`${exitPinSalt}:${rawPin}`) : null;
 
   const cleanSlug = tenantSlug.replace(/[^a-z0-9_-]/g, "").slice(0, 16) || "default";
-  const deviceId = `kiosk-${cleanSlug}-${crypto.randomBytes(4).toString("hex")}`;
+  const prefix = screenMode === "GOODS_REGISTRATION_SCREEN" ? "gregs" : "kiosk";
+  const deviceId = `${prefix}-${cleanSlug}-${crypto.randomBytes(4).toString("hex")}`;
   const pairingToken = `uksk_${crypto.randomBytes(24).toString("hex")}`;
   const tokenHash = sha256Hex(pairingToken);
   const now = new Date();
@@ -161,6 +215,7 @@ export async function pairKioskDevice(input: {
   const storedCfg: StoredKioskConfig = {
     __kind: KIOSK_CONFIG_KIND,
     mode,
+    screenMode,
     tokenHash,
     idleTimeoutSec,
     hasExitPin: Boolean(exitPinHash),
@@ -177,7 +232,7 @@ export async function pairKioskDevice(input: {
         tenantSlug,
         activationKey: ctx.workspaceLicenseKey ?? null,
         platform: KIOSK_PLATFORM,
-        appVersion: "kiosk-1.0",
+        appVersion: screenMode === "GOODS_REGISTRATION_SCREEN" ? "goods-reg-1.0" : "kiosk-1.0",
         osVersion: JSON.stringify(storedCfg),
         deviceLabel: label,
         userId: input.actor.userId ?? null,
@@ -195,7 +250,7 @@ export async function pairKioskDevice(input: {
       userRole: input.actor.userRole,
       actionType: "KIOSK_DEVICE_PAIRED",
       entityReference: `TenantDevice:${row.deviceId}`,
-      details: `[tenant:${tenantSlug}] إقران جهاز كشك عملاء (${label}) — النمط: ${mode}، مهلة الخمول: ${idleTimeoutSec} ثانية${storedCfg.hasExitPin ? "، محمي برمز خروج PIN" : ""}`,
+      details: `[tenant:${tenantSlug}] إقران شاشة (${label}) — نوع الشاشة: ${screenMode}، النمط: ${mode}، مهلة الخمول: ${idleTimeoutSec} ثانية${storedCfg.hasExitPin ? "، محمي برمز خروج PIN" : ""}`,
     });
 
     return row;

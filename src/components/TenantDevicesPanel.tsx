@@ -55,8 +55,20 @@ interface SeatsApiResponse {
   error?: string;
 }
 
-function formatPlatformBadge(platform: string, appVersion?: string): string {
+function formatPlatformBadge(platform: string, appVersion?: string, osVersion?: string): string {
   const norm = String(platform || "web").trim().toLowerCase();
+  if (norm === "kiosk") {
+    let isGoodsReg = String(appVersion || "").toLowerCase().includes("goods-reg");
+    if (!isGoodsReg && osVersion) {
+      try {
+        const parsed = JSON.parse(osVersion) as { screenMode?: string };
+        if (parsed?.screenMode === "GOODS_REGISTRATION_SCREEN") isGoodsReg = true;
+      } catch {
+        // ignore non-json osVersion
+      }
+    }
+    return isGoodsReg ? "Goods Reg Screen" : "Kiosk Gate";
+  }
   const label =
     norm === "android"
       ? "Android APK"
@@ -64,9 +76,7 @@ function formatPlatformBadge(platform: string, appVersion?: string): string {
         ? "Windows EXE"
         : norm === "ios"
           ? "iOS"
-          : norm === "kiosk"
-            ? "Kiosk Gate"
-            : "Web";
+          : "Web";
   return appVersion ? `${label} • v${appVersion}` : label;
 }
 
@@ -725,7 +735,7 @@ export function TenantDevicesPanel({
                           {dev.status}
                         </span>
                         <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 font-mono text-[10px] font-bold">
-                          {formatPlatformBadge(dev.clientPlatform || dev.platform, dev.appVersion)}
+                          {formatPlatformBadge(dev.clientPlatform || dev.platform, dev.appVersion, dev.osVersion)}
                         </span>
                         <span
                           data-testid={`device-tenant-badge-${dev.deviceId}`}
