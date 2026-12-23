@@ -28,6 +28,40 @@ const STATIC_ROOT_ICON_SPECS: ReadonlyArray<{ route: string; file: string; conte
 ];
 
 const staticIconCache = new Map<string, StaticIconEntry>();
+const tenantIconCache = new Map<string, StaticIconEntry | null>();
+
+function loadTenantStaticIcon(slug: string): StaticIconEntry | null {
+  const safeSlug = slug.trim().toLowerCase().replace(/[^a-z0-9-]/g, "");
+  if (!safeSlug || safeSlug === "default") return null;
+  if (tenantIconCache.has(safeSlug)) return tenantIconCache.get(safeSlug) ?? null;
+
+  const candidateDirs = [
+    path.join(/*turbopackIgnore: true*/ process.cwd(), "public", "og", safeSlug),
+    path.join(/*turbopackIgnore: true*/ process.cwd(), "..", "..", "public", "og", safeSlug),
+  ];
+  for (const dir of candidateDirs) {
+    try {
+      const fullPath = path.join(/*turbopackIgnore: true*/ dir, "icon-512.png");
+      if (fs.existsSync(/*turbopackIgnore: true*/ fullPath)) {
+        const buf = fs.readFileSync(/*turbopackIgnore: true*/ fullPath);
+        if (buf.byteLength > 0) {
+          const etag = `"${crypto.createHash("sha1").update(buf).digest("hex")}"`;
+          const entry: StaticIconEntry = {
+            body: new Uint8Array(buf),
+            contentType: "image/png",
+            etag,
+          };
+          tenantIconCache.set(safeSlug, entry);
+          return entry;
+        }
+      }
+    } catch {
+      // Try next candidate directory
+    }
+  }
+  tenantIconCache.set(safeSlug, null);
+  return null;
+}
 
 function loadStaticRootIcon(route: string): StaticIconEntry | null {
   const cached = staticIconCache.get(route);
@@ -113,18 +147,31 @@ export function proxy(request: NextRequest) {
   if (request.method === "GET" || request.method === "HEAD") {
     const iconEntry = loadStaticRootIcon(pathname);
     if (iconEntry) {
+      const forwardedHost = request.headers.get("x-forwarded-host");
+      const hostHeader = request.headers.get("host");
+      const iconSlug =
+        resolveActiveCustomDomainSlugSync(forwardedHost) ||
+        resolveActiveCustomDomainSlugSync(hostHeader) ||
+        extractSubdomainSlugFromHost(forwardedHost) ||
+        extractSubdomainSlugFromHost(hostHeader);
+      const tenantOverride =
+        iconSlug && (pathname === "/apple-touch-icon.png" || pathname === "/favicon-32x32.png" || pathname === "/favicon-16x16.png")
+          ? loadTenantStaticIcon(iconSlug)
+          : null;
+      const effectiveIcon = tenantOverride || iconEntry;
       const cacheHeaders = {
-        ETag: iconEntry.etag,
+        ETag: effectiveIcon.etag,
         "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400",
+        Vary: "Host, X-Forwarded-Host",
       };
-      if (request.headers.get("if-none-match") === iconEntry.etag) {
+      if (request.headers.get("if-none-match") === effectiveIcon.etag) {
         return new NextResponse(null, { status: 304, headers: cacheHeaders });
       }
-      return new NextResponse(request.method === "HEAD" ? null : Buffer.from(iconEntry.body), {
+      return new NextResponse(request.method === "HEAD" ? null : Buffer.from(effectiveIcon.body), {
         status: 200,
         headers: {
-          "Content-Type": iconEntry.contentType,
-          "Content-Length": String(iconEntry.body.byteLength),
+          "Content-Type": effectiveIcon.contentType,
+          "Content-Length": String(effectiveIcon.body.byteLength),
           ...cacheHeaders,
         },
       });

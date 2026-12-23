@@ -24,6 +24,7 @@ function mergeMissingFiles(src, dest) {
 
 // Preserve any runtime-uploaded assets and runtime governance/billing/license state inside standalone/data before syncing rootDir/data -> standalone/data
 const PERSISTENT_DATA_SUBDIRS = [
+  "branding",
   "item-images",
   "uploads",
   "vision-archive",
@@ -116,6 +117,29 @@ for (const iconName of [
   }
   fs.chmodSync(dstIcon, 0o644);
   console.log(`[sync-standalone] Verified icon asset: ${iconName} (${srcStat.size} bytes)`);
+}
+
+// Verify tenant Open Graph social cards and square icons exist cleanly in standalone/public/og/
+const pubOgDir = path.join(rootDir, "public", "og");
+const outOgDir = path.join(standaloneDir, "public", "og");
+if (fs.existsSync(pubOgDir)) {
+  const tenantDirs = fs.readdirSync(pubOgDir, { withFileTypes: true }).filter((d) => d.isDirectory());
+  for (const tDir of tenantDirs) {
+    const srcTDir = path.join(pubOgDir, tDir.name);
+    const dstTDir = path.join(outOgDir, tDir.name);
+    fs.mkdirSync(dstTDir, { recursive: true });
+    for (const file of fs.readdirSync(srcTDir)) {
+      const src = path.join(srcTDir, file);
+      const dst = path.join(dstTDir, file);
+      if (!fs.statSync(src).isFile()) continue;
+      const srcStat = fs.statSync(src);
+      if (!fs.existsSync(dst) || fs.statSync(dst).size !== srcStat.size) {
+        fs.copyFileSync(src, dst);
+      }
+      fs.chmodSync(dst, 0o644);
+      console.log(`[sync-standalone] Verified OG asset: og/${tDir.name}/${file} (${srcStat.size} bytes)`);
+    }
+  }
 }
 
 console.log("[sync-standalone] Standalone sync completed successfully.");
