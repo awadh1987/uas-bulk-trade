@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { withTenantRoute } from "@/lib/prisma";
+import { prisma, withTenantRoute } from "@/lib/prisma";
 import {
   authorizeApiAction,
   forbiddenError,
@@ -9,17 +9,25 @@ import {
 } from "@/lib/apiHelpers";
 import { withIdempotency } from "@/lib/idempotencyGuard";
 import { getActiveTenantId, getActiveTenantSlug } from "@/lib/tenant/tenantContext";
-import { canApprovePortalClients, canManageUsers } from "@/lib/permissions";
+import { canApprovePortalClients, canCreate, canManageUsers } from "@/lib/permissions";
 import { resolveTenantCloudUrl } from "@/lib/serverConnection";
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
 import {
+  bindKioskDeviceWarehouse,
   buildKioskScreenSummary,
   listKioskDevices,
   normalizeKioskScreenMode,
   pairKioskDevice,
   pairMultipleKioskDevices,
+  setKioskDeviceMaintenanceMode,
   setKioskDeviceStatus,
+  triggerKioskDeviceReload,
+  updateKioskDevicePolicy,
 } from "@/lib/kiosk/kioskDeviceService";
+import {
+  getLiveKioskDeviceHealth,
+  notifyKioskDeviceControlUpdate,
+} from "@/lib/kiosk/kioskLiveSessionEngine";
 import { renderBarcodeSvg } from "@/lib/barcode/barcodeEngine";
 import {
   approveWalkInGateEntry,
@@ -72,12 +80,25 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const dateYmd = (sp.get("date") || "").trim() || null;
     const includeCompleted = sp.get("includeCompleted") === "true";
 
-    const [queue, kioskDevices, afterSaleSnapshot, portalAccountRequests] = await Promise.all([
-      listWalkInGateTickets({ tenantSlug, dateYmd, includeCompleted }),
-      listKioskDevices(tenantSlug),
-      listAfterSaleControlData({ tenantSlug }),
-      listKioskPortalAccountRequests({ tenantSlug, includeResolved: includeCompleted }),
-    ]);
+    const [queue, rawKioskDevices, afterSaleSnapshot, portalAccountRequests, warehouses] =
+      await Promise.all([
+        listWalkInGateTickets({ tenantSlug, dateYmd, includeCompleted }),
+        listKioskDevices(tenantSlug),
+        listAfterSaleControlData({ tenantSlug }),
+        listKioskPortalAccountRequests({ tenantSlug, includeResolved: includeCompleted }),
+        prisma.warehouse
+          .findMany({
+            where: { isActive: true },
+            select: { id: true, code: true, nameAr: true, isDefault: true },
+            orderBy: [{ isDefault: "desc" }, { nameAr: "asc" }],
+          })
+          .catch(() => []),
+      ]);
+
+    const kioskDevices = rawKioskDevices.map((d) => ({
+      ...d,
+      health: getLiveKioskDeviceHealth(tenantSlug, d.deviceId),
+    }));
 
     return NextResponse.json({
       success: true,
@@ -85,6 +106,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       tickets: queue.tickets,
       counts: queue.counts,
       kioskDevices,
+      warehouses,
       screenSummary: buildKioskScreenSummary(kioskDevices),
       afterSalePendingCount: afterSaleSnapshot.requests.filter(
         (r) => r.requestStatus === "PENDING_STAFF_APPROVAL"
@@ -94,6 +116,9 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         (r) => r.requestStatus === "PENDING_STAFF_APPROVAL"
       ).length,
       canManageDevices: canManageUsers(auth.actor.user || auth.actor.userRole),
+      canControlScreens:
+        canManageUsers(auth.actor.user || auth.actor.userRole) ||
+        canCreate(auth.actor.user || auth.actor.userRole, "sales"),
       canApprovePortalClients: canApprovePortalClients(auth.actor.user || auth.actor.userRole),
     });
   } catch (err) {
@@ -109,10 +134,17 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       const body = (await r.json().catch(() => ({}))) as Record<string, unknown>;
       const action = String(body.action || "").trim().toUpperCase();
 
+      const isScreenControlAction =
+        action === "KIOSK_DEVICE_RELOAD" ||
+        action === "KIOSK_DEVICE_LOCK" ||
+        action === "KIOSK_DEVICE_UNLOCK" ||
+        action === "KIOSK_DEVICE_POLICY_UPDATE" ||
+        action === "KIOSK_DEVICE_WAREHOUSE_CHANGE";
+
       const auth = await authorizeApiAction(body, r, {
         moduleId: "sales",
         action:
-          action === "COLLECT_AND_PAY"
+          action === "COLLECT_AND_PAY" || isScreenControlAction
             ? "create"
             : action === "AFTER_SALE_FULL_VOID" ||
               action === "AFTER_SALE_PARTIAL_RETURN" ||
@@ -199,6 +231,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
               screenMode,
               idleTimeoutSec,
               exitPin,
+              warehouseId: body.warehouseId ? String(body.warehouseId).trim() : null,
+              branchName: body.branchName ? String(body.branchName).trim() : null,
               actor,
             })
             : [
@@ -214,6 +248,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
                 screenMode,
                 idleTimeoutSec,
                 exitPin,
+                warehouseId: body.warehouseId ? String(body.warehouseId).trim() : null,
+                branchName: body.branchName ? String(body.branchName).trim() : null,
                 actor,
               }),
             ];
@@ -250,6 +286,80 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           reason: body.reason ? String(body.reason) : undefined,
           actor,
         });
+        notifyKioskDeviceControlUpdate(tenantSlug, device);
+        return NextResponse.json({ success: true, device });
+      }
+
+      if (action === "KIOSK_DEVICE_RELOAD") {
+        const deviceId = String(body.deviceId || "").trim();
+        if (!deviceId) return jsonError("معرف جهاز الكشك مطلوب.", 400);
+        const reloadType =
+          String(body.reloadType || "CATALOG").trim().toUpperCase() === "PAGE" ? "PAGE" : "CATALOG";
+        const device = await triggerKioskDeviceReload({
+          tenantSlug,
+          deviceId,
+          reloadType,
+          reason: body.reason ? String(body.reason) : undefined,
+          actor,
+        });
+        notifyKioskDeviceControlUpdate(tenantSlug, device);
+        return NextResponse.json({ success: true, device });
+      }
+
+      if (action === "KIOSK_DEVICE_LOCK" || action === "KIOSK_DEVICE_UNLOCK") {
+        const deviceId = String(body.deviceId || "").trim();
+        if (!deviceId) return jsonError("معرف جهاز الكشك مطلوب.", 400);
+        const device = await setKioskDeviceMaintenanceMode({
+          tenantSlug,
+          deviceId,
+          maintenanceMode: action === "KIOSK_DEVICE_LOCK",
+          reason: body.reason ? String(body.reason) : null,
+          actor,
+        });
+        notifyKioskDeviceControlUpdate(tenantSlug, device);
+        return NextResponse.json({ success: true, device });
+      }
+
+      if (action === "KIOSK_DEVICE_POLICY_UPDATE") {
+        const deviceId = String(body.deviceId || "").trim();
+        if (!deviceId) return jsonError("معرف جهاز الكشك مطلوب.", 400);
+        const device = await updateKioskDevicePolicy({
+          tenantSlug,
+          deviceId,
+          allowVisualMirror:
+            typeof body.allowVisualMirror === "boolean" ? body.allowVisualMirror : undefined,
+          allowStaffTakeover:
+            typeof body.allowStaffTakeover === "boolean" ? body.allowStaffTakeover : undefined,
+          idleTimeoutSec:
+            body.idleTimeoutSec !== undefined ? Number(body.idleTimeoutSec) : undefined,
+          label: typeof body.label === "string" ? body.label : undefined,
+          actor,
+        });
+        notifyKioskDeviceControlUpdate(tenantSlug, device);
+        return NextResponse.json({ success: true, device });
+      }
+
+      if (action === "KIOSK_DEVICE_WAREHOUSE_CHANGE") {
+        const deviceId = String(body.deviceId || "").trim();
+        if (!deviceId) return jsonError("معرف جهاز الكشك مطلوب.", 400);
+        const rawWh = body.warehouseId;
+        const warehouseId =
+          rawWh !== undefined && rawWh !== null && String(rawWh).trim()
+            ? String(rawWh).trim()
+            : null;
+        const device = await bindKioskDeviceWarehouse({
+          tenantSlug,
+          deviceId,
+          warehouseId,
+          branchName:
+            body.branchName !== undefined
+              ? body.branchName
+                ? String(body.branchName)
+                : null
+              : undefined,
+          actor,
+        });
+        notifyKioskDeviceControlUpdate(tenantSlug, device);
         return NextResponse.json({ success: true, device });
       }
 
@@ -528,6 +638,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     } catch (err) {
       const msg = err instanceof Error ? err.message : "تعذر تنفيذ العملية على بوابة العملاء";
       if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
+      if (msg.includes("FORBIDDEN_CROSS_TENANT")) return forbiddenError(msg);
       if (msg.includes("NOT_FOUND")) return jsonError(msg, 404);
       if (
         msg.includes("INVALID_STATE") ||

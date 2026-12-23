@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Battery,
+  BatteryCharging,
   Clock,
   CopyPlus,
   Eye,
@@ -21,6 +23,7 @@ import {
   Unlock,
   Video,
   VideoOff,
+  Wifi,
   X,
 } from "lucide-react";
 import type {
@@ -1116,12 +1119,42 @@ export function LiveKioskShadowWall({
                   </div>
                 </div>
                 <span
-                  className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold ${st.badgeCls}`}
+                  className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold ${
+                    tile.maintenanceMode
+                      ? "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+                      : st.badgeCls
+                  }`}
                 >
-                  <span className={`w-1.5 h-1.5 rounded-full ${st.dotCls}`} />
-                  <span>{st.labelAr}</span>
+                  <span className={`w-1.5 h-1.5 rounded-full ${tile.maintenanceMode ? "bg-amber-500" : st.dotCls}`} />
+                  <span>{tile.maintenanceMode ? "صيانة" : st.labelAr}</span>
                 </span>
               </div>
+
+              {tile.health && (
+                <div className="flex flex-wrap items-center gap-1 text-[9px] font-mono text-slate-500 dark:text-slate-400">
+                  {tile.health.connectionType !== "unknown" && (
+                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
+                      <Wifi className="w-2.5 h-2.5 text-emerald-600" />
+                      {tile.health.connectionType}
+                    </span>
+                  )}
+                  {tile.health.batteryPct !== null && (
+                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
+                      {tile.health.batteryCharging ? (
+                        <BatteryCharging className="w-2.5 h-2.5 text-emerald-600" />
+                      ) : (
+                        <Battery className="w-2.5 h-2.5 text-amber-600" />
+                      )}
+                      {tile.health.batteryPct}%
+                    </span>
+                  )}
+                  {tile.health.viewportWidth && tile.health.viewportHeight && (
+                    <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
+                      {tile.health.viewportWidth}×{tile.health.viewportHeight}
+                    </span>
+                  )}
+                </div>
+              )}
 
               <div className="flex items-center justify-between gap-2 text-[11px] pt-1 border-t border-slate-100 dark:border-slate-800">
                 <span className="inline-flex items-center gap-1 font-bold text-slate-600 dark:text-slate-300">
@@ -1179,33 +1212,52 @@ export function LiveKioskShadowWall({
               <button
                 type="button"
                 data-testid="kiosk-shadow-visual-toggle-btn"
+                disabled={!selectedTile.allowVisualMirror}
+                title={
+                  !selectedTile.allowVisualMirror
+                    ? "البث المرئي معطّل بسياسة هذه الشاشة من إدارة الشاشات"
+                    : undefined
+                }
                 onClick={() => void handleToggleVisualMirror()}
-                className={`px-2.5 py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1 ${
-                  visualMirrorEnabled
+                className={`px-2.5 py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1 disabled:opacity-45 ${
+                  visualMirrorEnabled && selectedTile.allowVisualMirror
                     ? "border-sky-400 bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-200"
                     : "border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
                 }`}
               >
-                {visualMirrorEnabled ? (
+                {visualMirrorEnabled && selectedTile.allowVisualMirror ? (
                   <Video className="w-3.5 h-3.5" />
                 ) : (
                   <VideoOff className="w-3.5 h-3.5" />
                 )}
-                <span>{visualMirrorEnabled ? "البث المرئي: مفعل" : "البث المرئي: متوقف"}</span>
+                <span>
+                  {!selectedTile.allowVisualMirror
+                    ? "البث المرئي معطّل"
+                    : visualMirrorEnabled
+                      ? "البث المرئي: مفعل"
+                      : "البث المرئي: متوقف"}
+                </span>
               </button>
               {!readOnly && canTakeOver && !activeLeaseId && (
                 <button
                   type="button"
                   data-testid="kiosk-shadow-takeover-btn"
-                  disabled={Boolean(busyAction)}
+                  disabled={Boolean(busyAction) || !selectedTile.allowStaffTakeover}
+                  title={
+                    !selectedTile.allowStaffTakeover
+                      ? "التحكم عن بُعد معطّل بسياسة هذه الشاشة من إدارة الشاشات"
+                      : undefined
+                  }
                   onClick={() => void handleAcquireTakeover()}
                   className="px-3 py-1.5 rounded-xl accent-bg font-black text-xs inline-flex items-center gap-1.5 shadow-xs disabled:opacity-50"
                 >
                   <Hand className="w-3.5 h-3.5" />
                   <span>
-                    {busyAction === "takeover_acquire"
-                      ? "جاري التفعيل..."
-                      : "التحكم ومساعدة العميل (Take Over)"}
+                    {!selectedTile.allowStaffTakeover
+                      ? "التحكم معطّل بالسياسة"
+                      : busyAction === "takeover_acquire"
+                        ? "جاري التفعيل..."
+                        : "التحكم ومساعدة العميل (Take Over)"}
                   </span>
                 </button>
               )}

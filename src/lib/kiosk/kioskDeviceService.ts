@@ -15,6 +15,19 @@ export const MAX_KIOSK_IDLE_TIMEOUT_SEC = 600;
 
 export type KioskRunMode = "PAIRED_KIOSK" | "LOCKED_COUNTER_TAB";
 export type KioskScreenMode = "KIOSK_GATE" | "GOODS_REGISTRATION_SCREEN";
+export type KioskReloadCommandType = "CATALOG" | "PAGE";
+export type KioskConnectionType = "ethernet" | "wifi" | "cellular" | "unknown";
+
+export interface KioskDeviceHealthTelemetry {
+  connectionType: KioskConnectionType;
+  effectiveType?: string | null;
+  batteryPct: number | null;
+  batteryCharging: boolean | null;
+  viewportWidth: number | null;
+  viewportHeight: number | null;
+  browserLabel: string | null;
+  lastPingAt: string;
+}
 
 interface StoredKioskConfig {
   __kind: typeof KIOSK_CONFIG_KIND;
@@ -27,6 +40,16 @@ interface StoredKioskConfig {
   exitPinHash: string | null;
   pairedAt: string;
   pairedBy: string;
+  maintenanceMode: boolean;
+  maintenanceReason: string | null;
+  allowVisualMirror: boolean;
+  allowStaffTakeover: boolean;
+  warehouseId: string | null;
+  warehouseName: string | null;
+  branchName: string | null;
+  reloadCommandSeq: number;
+  reloadCommandType: KioskReloadCommandType | null;
+  reloadCommandAt: string | null;
 }
 
 export interface PublicKioskDeviceView {
@@ -35,11 +58,22 @@ export interface PublicKioskDeviceView {
   slug: string;
   label: string;
   status: "ACTIVE" | "SUSPENDED" | "REVOKED" | string;
-  activityState: "ONLINE" | "IDLE" | "SUSPENDED" | "REVOKED";
+  activityState: "ONLINE" | "IDLE" | "MAINTENANCE" | "SUSPENDED" | "REVOKED";
   mode: KioskRunMode;
   screenMode: KioskScreenMode;
   idleTimeoutSec: number;
   hasExitPin: boolean;
+  maintenanceMode: boolean;
+  maintenanceReason: string | null;
+  allowVisualMirror: boolean;
+  allowStaffTakeover: boolean;
+  warehouseId: string | null;
+  warehouseName: string | null;
+  branchName: string | null;
+  reloadCommandSeq: number;
+  reloadCommandType: KioskReloadCommandType | null;
+  reloadCommandAt: string | null;
+  health?: KioskDeviceHealthTelemetry | null;
   lastSeenAt: string;
   pairedAt: string;
   pairedBy: string;
@@ -51,6 +85,7 @@ export interface KioskScreenSummary {
   activeScreens: number;
   onlineScreens: number;
   idleScreens: number;
+  maintenanceCount: number;
   kioskGateCount: number;
   goodsRegistrationCount: number;
   suspendedCount: number;
@@ -109,6 +144,21 @@ export function parseStoredKioskConfig(raw: string | null | undefined): StoredKi
       exitPinHash: parsed.exitPinHash ? String(parsed.exitPinHash) : null,
       pairedAt: parsed.pairedAt ? String(parsed.pairedAt) : new Date().toISOString(),
       pairedBy: parsed.pairedBy ? String(parsed.pairedBy) : "مدير المنشأة",
+      maintenanceMode: Boolean(parsed.maintenanceMode),
+      maintenanceReason: parsed.maintenanceReason ? String(parsed.maintenanceReason).slice(0, 200) : null,
+      allowVisualMirror: parsed.allowVisualMirror !== false,
+      allowStaffTakeover: parsed.allowStaffTakeover !== false,
+      warehouseId: parsed.warehouseId ? String(parsed.warehouseId).trim() : null,
+      warehouseName: parsed.warehouseName ? String(parsed.warehouseName).trim().slice(0, 120) : null,
+      branchName: parsed.branchName ? String(parsed.branchName).trim().slice(0, 120) : null,
+      reloadCommandSeq: Math.max(0, Math.floor(Number(parsed.reloadCommandSeq) || 0)),
+      reloadCommandType:
+        parsed.reloadCommandType === "PAGE"
+          ? "PAGE"
+          : parsed.reloadCommandType === "CATALOG"
+            ? "CATALOG"
+            : null,
+      reloadCommandAt: parsed.reloadCommandAt ? String(parsed.reloadCommandAt) : null,
     };
   } catch {
     return null;
@@ -119,10 +169,12 @@ const KIOSK_ONLINE_WINDOW_MS = 5 * 60_000;
 
 export function computeKioskActivityState(
   status: string,
-  lastSeenAt: Date | string
-): "ONLINE" | "IDLE" | "SUSPENDED" | "REVOKED" {
+  lastSeenAt: Date | string,
+  maintenanceMode = false
+): "ONLINE" | "IDLE" | "MAINTENANCE" | "SUSPENDED" | "REVOKED" {
   if (status === "REVOKED" || status === "REJECTED") return "REVOKED";
   if (status === "SUSPENDED") return "SUSPENDED";
+  if (maintenanceMode) return "MAINTENANCE";
   const lastMs =
     lastSeenAt instanceof Date ? lastSeenAt.getTime() : new Date(lastSeenAt).getTime();
   if (Number.isFinite(lastMs) && Date.now() - lastMs <= KIOSK_ONLINE_WINDOW_MS) {
@@ -143,17 +195,28 @@ function toPublicKioskView(row: {
   createdAt: Date;
 }): PublicKioskDeviceView {
   const cfg = parseStoredKioskConfig(row.osVersion);
+  const maintenanceMode = Boolean(cfg?.maintenanceMode);
   return {
     id: row.id,
     deviceId: row.deviceId,
     slug: row.tenantSlug,
     label: row.deviceLabel || row.deviceId,
     status: row.status,
-    activityState: computeKioskActivityState(row.status, row.lastSeenAt),
+    activityState: computeKioskActivityState(row.status, row.lastSeenAt, maintenanceMode),
     mode: cfg?.mode || "PAIRED_KIOSK",
     screenMode: cfg?.screenMode || "KIOSK_GATE",
     idleTimeoutSec: cfg?.idleTimeoutSec ?? DEFAULT_KIOSK_IDLE_TIMEOUT_SEC,
     hasExitPin: Boolean(cfg?.hasExitPin),
+    maintenanceMode,
+    maintenanceReason: cfg?.maintenanceReason ?? null,
+    allowVisualMirror: cfg ? cfg.allowVisualMirror : true,
+    allowStaffTakeover: cfg ? cfg.allowStaffTakeover : true,
+    warehouseId: cfg?.warehouseId ?? null,
+    warehouseName: cfg?.warehouseName ?? null,
+    branchName: cfg?.branchName ?? null,
+    reloadCommandSeq: cfg?.reloadCommandSeq ?? 0,
+    reloadCommandType: cfg?.reloadCommandType ?? null,
+    reloadCommandAt: cfg?.reloadCommandAt ?? null,
     lastSeenAt: row.lastSeenAt.toISOString(),
     pairedAt: cfg?.pairedAt || row.createdAt.toISOString(),
     pairedBy: cfg?.pairedBy || "مدير المنشأة",
@@ -165,6 +228,7 @@ export function buildKioskScreenSummary(devices: PublicKioskDeviceView[]): Kiosk
   let activeScreens = 0;
   let onlineScreens = 0;
   let idleScreens = 0;
+  let maintenanceCount = 0;
   let kioskGateCount = 0;
   let goodsRegistrationCount = 0;
   let suspendedCount = 0;
@@ -172,7 +236,8 @@ export function buildKioskScreenSummary(devices: PublicKioskDeviceView[]): Kiosk
   for (const d of devices) {
     if (d.status === "ACTIVE") {
       activeScreens++;
-      if (d.activityState === "ONLINE") onlineScreens++;
+      if (d.activityState === "MAINTENANCE") maintenanceCount++;
+      else if (d.activityState === "ONLINE") onlineScreens++;
       else idleScreens++;
     } else if (d.status === "SUSPENDED") suspendedCount++;
     else if (d.status === "REVOKED" || d.status === "REJECTED") revokedCount++;
@@ -185,6 +250,7 @@ export function buildKioskScreenSummary(devices: PublicKioskDeviceView[]): Kiosk
     activeScreens,
     onlineScreens,
     idleScreens,
+    maintenanceCount,
     kioskGateCount,
     goodsRegistrationCount,
     suspendedCount,
@@ -204,6 +270,8 @@ export async function pairKioskDevice(input: {
   screenMode?: KioskScreenMode;
   idleTimeoutSec?: number;
   exitPin?: string | null;
+  warehouseId?: string | null;
+  branchName?: string | null;
   actor: { userId?: string | null; userDisplay: string; userRole: string };
 }): Promise<{ device: PublicKioskDeviceView; pairingToken: string }> {
   await ensureTenantDeviceColumns();
@@ -239,6 +307,20 @@ export async function pairKioskDevice(input: {
   const tokenHash = sha256Hex(pairingToken);
   const now = new Date();
 
+  let boundWarehouseId: string | null = null;
+  let boundWarehouseName: string | null = null;
+  if (input.warehouseId && String(input.warehouseId).trim()) {
+    const wh = await prisma.warehouse.findUnique({
+      where: { id: String(input.warehouseId).trim() },
+      select: { id: true, nameAr: true, isActive: true },
+    });
+    if (!wh || !wh.isActive) {
+      throw new Error("WAREHOUSE_NOT_FOUND: المستودع المحدد غير موجود أو غير نشط.");
+    }
+    boundWarehouseId = wh.id;
+    boundWarehouseName = wh.nameAr;
+  }
+
   const storedCfg: StoredKioskConfig = {
     __kind: KIOSK_CONFIG_KIND,
     mode,
@@ -250,6 +332,16 @@ export async function pairKioskDevice(input: {
     exitPinHash,
     pairedAt: now.toISOString(),
     pairedBy: input.actor.userDisplay,
+    maintenanceMode: false,
+    maintenanceReason: null,
+    allowVisualMirror: true,
+    allowStaffTakeover: true,
+    warehouseId: boundWarehouseId,
+    warehouseName: boundWarehouseName,
+    branchName: input.branchName ? String(input.branchName).trim().slice(0, 120) : null,
+    reloadCommandSeq: 0,
+    reloadCommandType: null,
+    reloadCommandAt: null,
   };
 
   const created = await prisma.$transaction(async (tx) => {
@@ -301,6 +393,8 @@ export async function pairMultipleKioskDevices(input: {
   screenMode?: KioskScreenMode;
   idleTimeoutSec?: number;
   exitPin?: string | null;
+  warehouseId?: string | null;
+  branchName?: string | null;
   actor: { userId?: string | null; userDisplay: string; userRole: string };
 }): Promise<Array<{ device: PublicKioskDeviceView; pairingToken: string }>> {
   const safeCount = Math.min(10, Math.max(1, Math.floor(Number(input.count) || 1)));
@@ -330,6 +424,8 @@ export async function pairMultipleKioskDevices(input: {
       screenMode,
       idleTimeoutSec: input.idleTimeoutSec,
       exitPin: input.exitPin,
+      warehouseId: input.warehouseId ?? null,
+      branchName: input.branchName ?? null,
       actor: input.actor,
     });
     results.push(paired);
@@ -376,6 +472,249 @@ export async function setKioskDeviceStatus(input: {
     where: { deviceId: input.deviceId },
   });
   return toPublicKioskView(refreshed);
+}
+
+async function loadOwnedKioskDeviceForMutation(tenantSlug: string, deviceId: string) {
+  await ensureTenantDeviceColumns();
+  const cleanSlug = tenantSlug.trim().toLowerCase() || "default";
+  const row = await prisma.tenantDevice.findUnique({ where: { deviceId: deviceId.trim() } });
+  if (!row || row.platform !== KIOSK_PLATFORM) {
+    throw new Error("KIOSK_DEVICE_NOT_FOUND: جهاز الكشك غير موجود.");
+  }
+  if (row.tenantSlug && row.tenantSlug.toLowerCase() !== cleanSlug) {
+    throw new Error("FORBIDDEN_CROSS_TENANT: لا يمكن إدارة جهاز كشك تابع لمنشأة أخرى.");
+  }
+  const cfg = parseStoredKioskConfig(row.osVersion);
+  if (!cfg) {
+    throw new Error("KIOSK_DEVICE_NOT_FOUND: إعدادات جهاز الكشك غير صالحة.");
+  }
+  return { row, cfg, tenantSlug: cleanSlug };
+}
+
+/**
+ * Triggers a one-shot remote Refresh / Reload command delivered via heartbeat/SSE.
+ * Logs tamper-evident `KIOSK_DEVICE_RELOAD` in `ImmutableAuditLog`.
+ */
+export async function triggerKioskDeviceReload(input: {
+  tenantSlug: string;
+  deviceId: string;
+  reloadType?: KioskReloadCommandType;
+  reason?: string;
+  actor: { userId?: string | null; userDisplay: string; userRole: string };
+}): Promise<PublicKioskDeviceView> {
+  const { row, cfg, tenantSlug } = await loadOwnedKioskDeviceForMutation(
+    input.tenantSlug,
+    input.deviceId
+  );
+  if (row.status === "REVOKED" || row.status === "REJECTED") {
+    throw new Error("DEVICE_REVOKED: لا يمكن إرسال أمر تحديث لشاشة ملغاة نهائياً.");
+  }
+  const reloadType: KioskReloadCommandType = input.reloadType === "PAGE" ? "PAGE" : "CATALOG";
+  const nowIso = new Date().toISOString();
+  const nextCfg: StoredKioskConfig = {
+    ...cfg,
+    reloadCommandSeq: (cfg.reloadCommandSeq || 0) + 1,
+    reloadCommandType: reloadType,
+    reloadCommandAt: nowIso,
+  };
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const u = await tx.tenantDevice.update({
+      where: { id: row.id },
+      data: { osVersion: JSON.stringify(nextCfg) },
+    });
+    await appendAuditLogTx(tx, {
+      userId: input.actor.userId ?? null,
+      userDisplay: input.actor.userDisplay,
+      userRole: input.actor.userRole,
+      actionType: "KIOSK_DEVICE_RELOAD",
+      entityReference: `TenantDevice:${row.deviceId}`,
+      details: `[tenant:${tenantSlug}] [device:${row.deviceId}] إرسال أمر تحديث عن بُعد (${reloadType}) للشاشة (${row.deviceLabel}) — تسلسل #${nextCfg.reloadCommandSeq}${input.reason ? ` — ${input.reason}` : ""}`,
+    });
+    return u;
+  });
+
+  return toPublicKioskView(updated);
+}
+
+/**
+ * Toggles remote Lock / Maintenance Mode on a kiosk screen without disconnecting staff visibility.
+ * Logs `KIOSK_DEVICE_LOCK` or `KIOSK_DEVICE_UNLOCK` in `ImmutableAuditLog`.
+ */
+export async function setKioskDeviceMaintenanceMode(input: {
+  tenantSlug: string;
+  deviceId: string;
+  maintenanceMode: boolean;
+  reason?: string | null;
+  actor: { userId?: string | null; userDisplay: string; userRole: string };
+}): Promise<PublicKioskDeviceView> {
+  const { row, cfg, tenantSlug } = await loadOwnedKioskDeviceForMutation(
+    input.tenantSlug,
+    input.deviceId
+  );
+  if (row.status === "REVOKED" || row.status === "REJECTED") {
+    throw new Error("DEVICE_REVOKED: لا يمكن تعديل وضع الصيانة لشاشة ملغاة نهائياً.");
+  }
+  const nextMaintenance = Boolean(input.maintenanceMode);
+  const cleanReason = input.reason ? String(input.reason).trim().slice(0, 200) : null;
+  const nextCfg: StoredKioskConfig = {
+    ...cfg,
+    maintenanceMode: nextMaintenance,
+    maintenanceReason: nextMaintenance ? cleanReason : null,
+  };
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const u = await tx.tenantDevice.update({
+      where: { id: row.id },
+      data: { osVersion: JSON.stringify(nextCfg) },
+    });
+    await appendAuditLogTx(tx, {
+      userId: input.actor.userId ?? null,
+      userDisplay: input.actor.userDisplay,
+      userRole: input.actor.userRole,
+      actionType: nextMaintenance ? "KIOSK_DEVICE_LOCK" : "KIOSK_DEVICE_UNLOCK",
+      entityReference: `TenantDevice:${row.deviceId}`,
+      details: `[tenant:${tenantSlug}] [device:${row.deviceId}] ${
+        nextMaintenance ? "تفعيل وضع الصيانة والقفل عن بُعد" : "فك قفل الصيانة وإعادة تشغيل الشاشة"
+      } (${row.deviceLabel})${cleanReason ? ` — ${cleanReason}` : ""}`,
+    });
+    return u;
+  });
+
+  return toPublicKioskView(updated);
+}
+
+/**
+ * Updates per-screen Visual Mirror, Staff Takeover, label, and idle timeout policies.
+ * Logs `KIOSK_DEVICE_POLICY_UPDATE` in `ImmutableAuditLog`.
+ */
+export async function updateKioskDevicePolicy(input: {
+  tenantSlug: string;
+  deviceId: string;
+  allowVisualMirror?: boolean;
+  allowStaffTakeover?: boolean;
+  idleTimeoutSec?: number;
+  label?: string;
+  actor: { userId?: string | null; userDisplay: string; userRole: string };
+}): Promise<PublicKioskDeviceView> {
+  const { row, cfg, tenantSlug } = await loadOwnedKioskDeviceForMutation(
+    input.tenantSlug,
+    input.deviceId
+  );
+  if (row.status === "REVOKED" || row.status === "REJECTED") {
+    throw new Error("DEVICE_REVOKED: لا يمكن تعديل سياسات شاشة ملغاة نهائياً.");
+  }
+  const nextAllowVisual =
+    input.allowVisualMirror !== undefined ? Boolean(input.allowVisualMirror) : cfg.allowVisualMirror;
+  const nextAllowTakeover =
+    input.allowStaffTakeover !== undefined
+      ? Boolean(input.allowStaffTakeover)
+      : cfg.allowStaffTakeover;
+  const nextIdle =
+    input.idleTimeoutSec !== undefined
+      ? Math.min(
+          MAX_KIOSK_IDLE_TIMEOUT_SEC,
+          Math.max(MIN_KIOSK_IDLE_TIMEOUT_SEC, Math.round(Number(input.idleTimeoutSec) || cfg.idleTimeoutSec))
+        )
+      : cfg.idleTimeoutSec;
+  const nextLabel =
+    input.label !== undefined && String(input.label).trim()
+      ? String(input.label).trim().slice(0, 120)
+      : row.deviceLabel;
+
+  const nextCfg: StoredKioskConfig = {
+    ...cfg,
+    allowVisualMirror: nextAllowVisual,
+    allowStaffTakeover: nextAllowTakeover,
+    idleTimeoutSec: nextIdle,
+  };
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const u = await tx.tenantDevice.update({
+      where: { id: row.id },
+      data: {
+        deviceLabel: nextLabel,
+        osVersion: JSON.stringify(nextCfg),
+      },
+    });
+    await appendAuditLogTx(tx, {
+      userId: input.actor.userId ?? null,
+      userDisplay: input.actor.userDisplay,
+      userRole: input.actor.userRole,
+      actionType: "KIOSK_DEVICE_POLICY_UPDATE",
+      entityReference: `TenantDevice:${row.deviceId}`,
+      details: `[tenant:${tenantSlug}] [device:${row.deviceId}] تحديث سياسات الشاشة (${nextLabel}): البث المرئي=${nextAllowVisual ? "مسموح" : "معطّل"}، التحكم عن بُعد=${nextAllowTakeover ? "مسموح" : "معطّل"}، مهلة الخمول=${nextIdle}ث`,
+    });
+    return u;
+  });
+
+  return toPublicKioskView(updated);
+}
+
+/**
+ * Binds a kiosk screen to a specific tenant Warehouse / Branch so stock buckets and tiles default accurately.
+ * Logs `KIOSK_DEVICE_WAREHOUSE_CHANGE` in `ImmutableAuditLog`.
+ */
+export async function bindKioskDeviceWarehouse(input: {
+  tenantSlug: string;
+  deviceId: string;
+  warehouseId: string | null;
+  branchName?: string | null;
+  actor: { userId?: string | null; userDisplay: string; userRole: string };
+}): Promise<PublicKioskDeviceView> {
+  const { row, cfg, tenantSlug } = await loadOwnedKioskDeviceForMutation(
+    input.tenantSlug,
+    input.deviceId
+  );
+  if (row.status === "REVOKED" || row.status === "REJECTED") {
+    throw new Error("DEVICE_REVOKED: لا يمكن تغيير المستودع المرتبط لشاشة ملغاة نهائياً.");
+  }
+
+  let nextWarehouseId: string | null = null;
+  let nextWarehouseName: string | null = null;
+  if (input.warehouseId && String(input.warehouseId).trim()) {
+    const wh = await prisma.warehouse.findUnique({
+      where: { id: String(input.warehouseId).trim() },
+      select: { id: true, nameAr: true, isActive: true },
+    });
+    if (!wh || !wh.isActive) {
+      throw new Error("WAREHOUSE_NOT_FOUND: المستودع المحدد غير موجود أو غير نشط في هذه المنشأة.");
+    }
+    nextWarehouseId = wh.id;
+    nextWarehouseName = wh.nameAr;
+  }
+
+  const nextBranchName =
+    input.branchName !== undefined
+      ? input.branchName && String(input.branchName).trim()
+        ? String(input.branchName).trim().slice(0, 120)
+        : null
+      : cfg.branchName;
+
+  const nextCfg: StoredKioskConfig = {
+    ...cfg,
+    warehouseId: nextWarehouseId,
+    warehouseName: nextWarehouseName,
+    branchName: nextBranchName,
+  };
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const u = await tx.tenantDevice.update({
+      where: { id: row.id },
+      data: { osVersion: JSON.stringify(nextCfg) },
+    });
+    await appendAuditLogTx(tx, {
+      userId: input.actor.userId ?? null,
+      userDisplay: input.actor.userDisplay,
+      userRole: input.actor.userRole,
+      actionType: "KIOSK_DEVICE_WAREHOUSE_CHANGE",
+      entityReference: `TenantDevice:${row.deviceId}`,
+      details: `[tenant:${tenantSlug}] [device:${row.deviceId}] ربط الشاشة (${row.deviceLabel}) بالمستودع: ${nextWarehouseName || "المستودع الافتراضي"}${nextBranchName ? ` — الفرع: ${nextBranchName}` : ""}`,
+    });
+    return u;
+  });
+
+  return toPublicKioskView(updated);
 }
 
 /**

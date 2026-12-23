@@ -4,14 +4,19 @@ import React, { useCallback, useEffect, useId, useMemo, useState } from "react";
 import {
   Ban,
   Banknote,
+  Battery,
+  BatteryCharging,
   CheckCircle2,
   Clock,
   Copy,
   DoorOpen,
   ExternalLink,
+  Eye,
   FilePlus2,
   Globe,
+  Hand,
   Layers,
+  Lock,
   Monitor,
   Package,
   Printer,
@@ -19,8 +24,13 @@ import {
   RefreshCw,
   Send,
   ShieldCheck,
+  Terminal,
+  Unlock,
   UserCheck,
   UserPlus,
+  Warehouse,
+  Wifi,
+  Wrench,
   X,
   XCircle,
 } from "lucide-react";
@@ -136,13 +146,19 @@ export function WalkInGateQueuePanel({
     activeScreens: 0,
     onlineScreens: 0,
     idleScreens: 0,
+    maintenanceCount: 0,
     kioskGateCount: 0,
     goodsRegistrationCount: 0,
     suspendedCount: 0,
     revokedCount: 0,
   });
+  const [warehouses, setWarehouses] = useState<
+    Array<{ id: string; code: string; nameAr: string; isDefault: boolean }>
+  >([]);
   const [canManageDevices, setCanManageDevices] = useState(false);
+  const [canControlScreens, setCanControlScreens] = useState(false);
   const [canApprovePortalClients, setCanApprovePortalClients] = useState(false);
+  const [pairWarehouseId, setPairWarehouseId] = useState<string>("");
   const [afterSalePendingCount, setAfterSalePendingCount] = useState(0);
   const [portalAccountRequests, setPortalAccountRequests] = useState<KioskPortalAccountRequestView[]>([]);
   const [portalAccountPendingCount, setPortalAccountPendingCount] = useState(0);
@@ -196,15 +212,18 @@ export function WalkInGateQueuePanel({
       const d = (await res.json()) as {
         tickets?: WalkInGateTicketView[];
         kioskDevices?: PublicKioskDeviceView[];
+        warehouses?: Array<{ id: string; code: string; nameAr: string; isDefault: boolean }>;
         screenSummary?: KioskScreenSummary;
         afterSalePendingCount?: number;
         portalAccountRequests?: KioskPortalAccountRequestView[];
         portalAccountPendingCount?: number;
         canManageDevices?: boolean;
+        canControlScreens?: boolean;
         canApprovePortalClients?: boolean;
       };
       if (Array.isArray(d.tickets)) setTickets(d.tickets);
       if (Array.isArray(d.kioskDevices)) setKioskDevices(d.kioskDevices);
+      if (Array.isArray(d.warehouses)) setWarehouses(d.warehouses);
       if (d.screenSummary) setScreenSummary(d.screenSummary);
       if (typeof d.afterSalePendingCount === "number") {
         setAfterSalePendingCount(d.afterSalePendingCount);
@@ -216,6 +235,7 @@ export function WalkInGateQueuePanel({
         setPortalAccountPendingCount(d.portalAccountPendingCount);
       }
       setCanManageDevices(Boolean(d.canManageDevices));
+      setCanControlScreens(Boolean(d.canControlScreens || d.canManageDevices));
       setCanApprovePortalClients(Boolean(d.canApprovePortalClients));
     } finally {
       setLoading(false);
@@ -445,6 +465,7 @@ export function WalkInGateQueuePanel({
           screenMode: effectiveScreenMode,
           idleTimeoutSec: Number(pairIdleSec) || 90,
           exitPin: pairMode === "LOCKED_COUNTER_TAB" ? pairExitPin.trim() : pairExitPin.trim() || null,
+          warehouseId: pairWarehouseId || null,
         }),
       });
       const data = (await res.json()) as {
@@ -527,6 +548,39 @@ export function WalkInGateQueuePanel({
             ? "⏸️ تم إيقاف جهاز الكشك مؤقتاً"
             : "✅ تم تفعيل جهاز الكشك"
       );
+      await loadGateQueue();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleKioskControlMutation(
+    deviceId: string,
+    action:
+      | "KIOSK_DEVICE_RELOAD"
+      | "KIOSK_DEVICE_LOCK"
+      | "KIOSK_DEVICE_UNLOCK"
+      | "KIOSK_DEVICE_POLICY_UPDATE"
+      | "KIOSK_DEVICE_WAREHOUSE_CHANGE",
+    extra?: Record<string, unknown>,
+    successMsg?: string
+  ) {
+    setBusyId(deviceId);
+    try {
+      const res = await fetch("/api/sales/gate-queue", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": `screen-ctrl-${action}-${deviceId}-${Date.now()}`,
+        },
+        body: JSON.stringify({ action, deviceId, ...extra }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        onToast(data.error || "تعذر تنفيذ أمر التحكم في الشاشة");
+        return;
+      }
+      if (successMsg) onToast(successMsg);
       await loadGateQueue();
     } finally {
       setBusyId(null);
@@ -954,33 +1008,36 @@ export function WalkInGateQueuePanel({
                   <span>تحديث</span>
                 </button>
                 {canManageDevices && !readOnly && (
-                  <>
-                    <button
-                      type="button"
-                      data-testid="gate-add-multi-screens-btn"
-                      disabled={Boolean(busyId)}
-                      onClick={() => setShowPairingBox(true)}
-                      className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white font-extrabold inline-flex items-center gap-1"
-                    >
-                      <span>+ إضافة شاشات متعددة</span>
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="gate-toggle-pairing-btn"
-                      onClick={() => setShowPairingBox((v) => !v)}
-                      className="px-3 py-1.5 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1.5"
-                    >
-                      <Monitor className="w-3.5 h-3.5" />
-                      <span>إدارة الشاشات ({kioskDevices.filter((d) => d.status === "ACTIVE").length})</span>
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    data-testid="gate-add-multi-screens-btn"
+                    disabled={Boolean(busyId)}
+                    onClick={() => setShowPairingBox(true)}
+                    className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white font-extrabold inline-flex items-center gap-1"
+                  >
+                    <span>+ إضافة شاشات متعددة</span>
+                  </button>
                 )}
+                <button
+                  type="button"
+                  data-testid="gate-toggle-pairing-btn"
+                  onClick={() => setShowPairingBox((v) => !v)}
+                  className="px-3 py-1.5 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1.5"
+                >
+                  <Monitor className="w-3.5 h-3.5" />
+                  <span>إدارة الشاشات ({kioskDevices.filter((d) => d.status === "ACTIVE").length})</span>
+                </button>
               </div>
             </div>
 
-            {/* Kiosk Pairing & Multi-Screen Governance Drawer */}
-            {showPairingBox && canManageDevices && (
-              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
+            {/* Kiosk Pairing & Multi-Screen Governance Control Panel */}
+            {showPairingBox && (
+              <div
+                data-testid="kiosk-screens-control-panel"
+                className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3"
+              >
+                {canManageDevices && !readOnly && (
+                  <>
                 {/* One-Click Multi-Screen Quick Provisioning Strip */}
                 <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-indigo-50/90 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800">
                   <div className="font-black text-indigo-900 dark:text-indigo-200 text-xs">
@@ -1021,9 +1078,9 @@ export function WalkInGateQueuePanel({
                       className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
                     />
                   </div>
-                  <div className="md:col-span-3">
+                  <div className="md:col-span-2">
                     <label htmlFor={`${uid}-pscreen`} className="block font-bold mb-1">
-                      وظيفة الشاشة (Screen Mode)
+                      وظيفة الشاشة
                     </label>
                     <select
                       id={`${uid}-pscreen`}
@@ -1041,14 +1098,33 @@ export function WalkInGateQueuePanel({
                       className="w-full rounded-xl border border-indigo-400 dark:border-indigo-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
                     >
                       <option value="GOODS_REGISTRATION_SCREEN">
-                        شاشة تسجيل طلب بضاعة مباشرة (إضافية)
+                        تسجيل طلب بضاعة مباشر
                       </option>
-                      <option value="KIOSK_GATE">بوابة دخول + تسجيل (تتطلب موافقة دخول)</option>
+                      <option value="KIOSK_GATE">بوابة دخول + تسجيل</option>
                     </select>
                   </div>
                   <div className="md:col-span-2">
+                    <label htmlFor={`${uid}-pwh`} className="block font-bold mb-1">
+                      المستودع المرتبط
+                    </label>
+                    <select
+                      id={`${uid}-pwh`}
+                      data-testid="gate-pair-warehouse-select"
+                      value={pairWarehouseId}
+                      onChange={(e) => setPairWarehouseId(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-2 font-bold"
+                    >
+                      <option value="">المستودع الافتراضي</option>
+                      {warehouses.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.nameAr}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="md:col-span-1">
                     <label htmlFor={`${uid}-pmode`} className="block font-bold mb-1">
-                      وضع التشغيل
+                      الوضع
                     </label>
                     <select
                       id={`${uid}-pmode`}
@@ -1056,10 +1132,10 @@ export function WalkInGateQueuePanel({
                       onChange={(e) =>
                         setPairMode(e.target.value as "PAIRED_KIOSK" | "LOCKED_COUNTER_TAB")
                       }
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-2 font-bold"
                     >
-                      <option value="PAIRED_KIOSK">شاشة / تابلت مستقل</option>
-                      <option value="LOCKED_COUNTER_TAB">تبويب مقفل</option>
+                      <option value="PAIRED_KIOSK">مستقل</option>
+                      <option value="LOCKED_COUNTER_TAB">مقفل</option>
                     </select>
                   </div>
                   <div className="md:col-span-1">
@@ -1135,68 +1211,115 @@ export function WalkInGateQueuePanel({
                       </div>
                     </div>
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
-                      {pairedOutputs.map((out) => (
-                        <div
-                          key={out.deviceId}
-                          className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-emerald-300 flex flex-wrap items-center gap-3"
-                        >
-                          {out.qrSvg && (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(out.qrSvg)}`}
-                              alt={`رمز QR — ${out.label}`}
-                              className="w-20 h-20 rounded-xl bg-white p-1 border border-emerald-300 shrink-0"
-                            />
-                          )}
-                          <div className="flex-1 min-w-[200px] space-y-1.5">
-                            <div className="font-black text-xs text-emerald-900 dark:text-emerald-200">
-                              {out.label} (
-                              {out.screenMode === "GOODS_REGISTRATION_SCREEN"
-                                ? "شاشة تسجيل بضاعة"
-                                : "بوابة دخول"}
-                              )
+                      {pairedOutputs.map((out) => {
+                        const chromeKioskCmd = `chrome.exe --kiosk "${out.kioskUrl}" --disable-pinch --overscroll-history-navigation=0`;
+                        return (
+                          <div
+                            key={out.deviceId}
+                            className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-emerald-300 space-y-2.5"
+                          >
+                            <div className="flex flex-wrap items-center gap-3">
+                              {out.qrSvg && (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(out.qrSvg)}`}
+                                  alt={`رمز QR — ${out.label}`}
+                                  className="w-20 h-20 rounded-xl bg-white p-1 border border-emerald-300 shrink-0"
+                                />
+                              )}
+                              <div className="flex-1 min-w-[200px] space-y-1.5">
+                                <div className="font-black text-xs text-emerald-900 dark:text-emerald-200">
+                                  {out.label} (
+                                  {out.screenMode === "GOODS_REGISTRATION_SCREEN"
+                                    ? "شاشة تسجيل بضاعة"
+                                    : "بوابة دخول"}
+                                  )
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <code
+                                    dir="ltr"
+                                    className="flex-1 truncate px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border font-mono text-[10px]"
+                                  >
+                                    {out.kioskUrl}
+                                  </code>
+                                  <button
+                                    type="button"
+                                    data-testid={`kiosk-copy-url-${out.deviceId}`}
+                                    onClick={() => {
+                                      void navigator.clipboard?.writeText(out.kioskUrl);
+                                      onToast(`تم نسخ رابط وضع الكشك: ${out.label}`);
+                                    }}
+                                    className="px-2 py-1 rounded-lg border border-emerald-400 bg-white dark:bg-slate-900 font-bold text-[10px] inline-flex items-center gap-1"
+                                  >
+                                    <Copy className="w-3 h-3" />
+                                    <span>نسخ رابط وضع الكشك</span>
+                                  </button>
+                                  <a
+                                    href={out.kioskUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="px-2 py-1 rounded-lg accent-bg font-extrabold text-[10px] inline-flex items-center gap-1"
+                                  >
+                                    <ExternalLink className="w-3 h-3" />
+                                    <span>فتح</span>
+                                  </a>
+                                </div>
+                                <div className="text-[10px] font-mono text-slate-600 dark:text-slate-300 flex flex-wrap gap-2">
+                                  <span>ID: <strong>{out.deviceId}</strong></span>
+                                  {out.pairingToken && (
+                                    <span className="truncate max-w-[180px]">
+                                      Token: <strong>{out.pairingToken}</strong>
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
                             </div>
-                            <div className="flex flex-wrap items-center gap-1.5">
+
+                            {/* Hardware Quick-Setup Helper (إعداد الشاشة السريع) */}
+                            <div
+                              data-testid="kiosk-hardware-quick-setup"
+                              className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 space-y-1.5 text-[10px]"
+                            >
+                              <div className="font-black text-slate-800 dark:text-slate-100 flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1">
+                                  <Terminal className="w-3.5 h-3.5 text-emerald-600" />
+                                  <span>إعداد الشاشة السريع (Windows / Android / كاونتر ثابت)</span>
+                                </span>
+                                <button
+                                  type="button"
+                                  data-testid={`kiosk-copy-chrome-cmd-${out.deviceId}`}
+                                  onClick={() => {
+                                    void navigator.clipboard?.writeText(chromeKioskCmd);
+                                    onToast("تم نسخ أمر تشغيل Chrome بوضع الكشك");
+                                  }}
+                                  className="px-2 py-0.5 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-bold inline-flex items-center gap-1"
+                                >
+                                  <Copy className="w-3 h-3" />
+                                  <span>نسخ أمر Windows Chrome</span>
+                                </button>
+                              </div>
                               <code
                                 dir="ltr"
-                                className="flex-1 truncate px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border font-mono text-[10px]"
+                                className="block w-full overflow-x-auto whitespace-nowrap px-2 py-1 rounded-lg bg-slate-900 text-emerald-300 font-mono text-[10px]"
                               >
-                                {out.kioskUrl}
+                                {chromeKioskCmd}
                               </code>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  void navigator.clipboard?.writeText(out.kioskUrl);
-                                  onToast(`تم نسخ رابط ${out.label}`);
-                                }}
-                                className="px-2 py-1 rounded-lg border border-emerald-400 bg-white dark:bg-slate-900 font-bold text-[10px] inline-flex items-center gap-1"
-                              >
-                                <Copy className="w-3 h-3" />
-                                <span>نسخ</span>
-                              </button>
-                              <a
-                                href={out.kioskUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="px-2 py-1 rounded-lg accent-bg font-extrabold text-[10px] inline-flex items-center gap-1"
-                              >
-                                <ExternalLink className="w-3 h-3" />
-                                <span>فتح</span>
-                              </a>
-                            </div>
-                            <div className="text-[10px] font-mono text-slate-600 dark:text-slate-300 flex flex-wrap gap-2">
-                              <span>ID: <strong>{out.deviceId}</strong></span>
-                              {out.pairingToken && (
-                                <span className="truncate max-w-[180px]">
-                                  Token: <strong>{out.pairingToken}</strong>
-                                </span>
-                              )}
+                              <ul className="space-y-0.5 text-slate-600 dark:text-slate-300 leading-relaxed list-disc pr-4">
+                                <li>
+                                  <strong>تابلت أندرويد:</strong> افتح الرابط عبر Chrome واختر «إضافة إلى الشاشة الرئيسية» (Add to Home Screen)، أو استخدم <strong>Fully Kiosk Browser</strong> لقفل الشاشة بملء الشاشة.
+                                </li>
+                                <li>
+                                  <strong>كاونترات المبيعات الثابتة:</strong> يُوصى بشاشة لمس <strong>15.6&quot;–24&quot;</strong> مع اتصال سلكي <strong>CAT6 Ethernet</strong> ودعم مباشر لقارئ الباركود <strong>USB</strong>.
+                                </li>
+                              </ul>
                             </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
+                )}
+                  </>
                 )}
 
                 {kioskDevices.length > 0 && (
@@ -1204,92 +1327,292 @@ export function WalkInGateQueuePanel({
                     <table className="w-full text-right text-[11px]">
                       <thead>
                         <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-500">
-                          <th className="p-1.5">الجهاز</th>
-                          <th className="p-1.5">وظيفة الشاشة</th>
-                          <th className="p-1.5">الوضع</th>
-                          <th className="p-1.5">الحالة</th>
+                          <th className="p-1.5">الجهاز والشاشة</th>
+                          <th className="p-1.5">الحالة والصحة</th>
+                          <th className="p-1.5">المستودع المرتبط</th>
+                          <th className="p-1.5">السياسات (بث / تحكم)</th>
                           <th className="p-1.5">آخر اتصال</th>
-                          <th className="p-1.5">التحكم</th>
+                          <th className="p-1.5">التحكم عن بُعد والحوكمة</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200/70 dark:divide-slate-700">
-                        {kioskDevices.map((d) => (
-                          <tr key={d.deviceId}>
-                            <td className="p-1.5 font-bold">
-                              {d.label}{" "}
-                              <span className="font-mono text-[10px] text-slate-500">({d.deviceId})</span>
-                            </td>
-                            <td className="p-1.5">
-                              <span
-                                className={`px-2 py-0.5 rounded-full font-extrabold text-[10px] ${d.screenMode === "GOODS_REGISTRATION_SCREEN"
-                                  ? "bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200"
-                                  : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
-                                  }`}
-                              >
-                                {d.screenMode === "GOODS_REGISTRATION_SCREEN"
-                                  ? "تسجيل بضاعة"
-                                  : "بوابة دخول"}
-                              </span>
-                            </td>
-                            <td className="p-1.5">
-                              {d.mode === "LOCKED_COUNTER_TAB" ? "تبويب مقفل" : "كشك مستقل"} · {d.idleTimeoutSec}ث
-                            </td>
-                            <td className="p-1.5">
-                              <span
-                                className={`px-2 py-0.5 rounded-full font-extrabold text-[10px] ${d.activityState === "ONLINE"
-                                  ? "bg-emerald-100 text-emerald-800"
-                                  : d.activityState === "IDLE"
-                                    ? "bg-sky-100 text-sky-800"
-                                    : d.status === "SUSPENDED"
-                                      ? "bg-amber-100 text-amber-800"
-                                      : "bg-rose-100 text-rose-800"
-                                  }`}
-                              >
-                                {d.activityState === "ONLINE"
-                                  ? "نشط الآن"
-                                  : d.activityState === "IDLE"
-                                    ? "خامل (ACTIVE)"
-                                    : d.status === "SUSPENDED"
-                                      ? "موقوف"
-                                      : "ملغى (403)"}
-                              </span>
-                            </td>
-                            <td className="p-1.5 font-mono text-[10px]">{d.lastSeenAt.slice(0, 19).replace("T", " ")}</td>
-                            <td className="p-1.5 flex flex-wrap gap-1">
-                              {d.status !== "ACTIVE" && d.status !== "REVOKED" && (
-                                <button
-                                  type="button"
-                                  disabled={busyId === d.deviceId}
-                                  onClick={() => void handleKioskDeviceAction(d.deviceId, "ACTIVATE_KIOSK")}
-                                  className="px-2 py-0.5 rounded bg-emerald-600 text-white font-bold"
-                                >
-                                  تفعيل
-                                </button>
-                              )}
-                              {d.status === "ACTIVE" && (
-                                <button
-                                  type="button"
-                                  disabled={busyId === d.deviceId}
-                                  onClick={() => void handleKioskDeviceAction(d.deviceId, "SUSPEND_KIOSK")}
-                                  className="px-2 py-0.5 rounded border border-amber-400 text-amber-800 font-bold"
-                                >
-                                  إيقاف مؤقت
-                                </button>
-                              )}
-                              {d.status !== "REVOKED" && (
-                                <button
-                                  type="button"
-                                  disabled={busyId === d.deviceId}
-                                  onClick={() => void handleKioskDeviceAction(d.deviceId, "REVOKE_KIOSK")}
-                                  className="px-2 py-0.5 rounded bg-rose-600 text-white font-bold inline-flex items-center gap-0.5"
-                                >
-                                  <Ban className="w-3 h-3" />
-                                  <span>إلغاء نهائي</span>
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
+                        {kioskDevices.map((d) => {
+                          const canMutateThis = canControlScreens && !readOnly && d.status !== "REVOKED";
+                          const h = d.health;
+                          const connLabel =
+                            h?.connectionType === "ethernet"
+                              ? "Ethernet"
+                              : h?.connectionType === "wifi"
+                                ? "Wi-Fi"
+                                : h?.connectionType === "cellular"
+                                  ? "Cellular"
+                                  : null;
+                          return (
+                            <tr key={d.deviceId} data-testid={`kiosk-device-row-${d.deviceId}`}>
+                              <td className="p-1.5 align-top">
+                                <div className="font-bold">
+                                  {d.label}{" "}
+                                  <span className="font-mono text-[10px] text-slate-500">
+                                    ({d.deviceId})
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1 mt-1">
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded-full font-extrabold text-[9px] ${
+                                      d.screenMode === "GOODS_REGISTRATION_SCREEN"
+                                        ? "bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200"
+                                        : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
+                                    }`}
+                                  >
+                                    {d.screenMode === "GOODS_REGISTRATION_SCREEN"
+                                      ? "تسجيل بضاعة"
+                                      : "بوابة دخول"}
+                                  </span>
+                                  <span className="text-[9px] text-slate-500">
+                                    {d.mode === "LOCKED_COUNTER_TAB" ? "تبويب مقفل" : "كشك مستقل"} · {d.idleTimeoutSec}ث
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="p-1.5 align-top space-y-1">
+                                <div>
+                                  <span
+                                    data-testid={`kiosk-device-status-${d.deviceId}`}
+                                    className={`px-2 py-0.5 rounded-full font-extrabold text-[10px] ${
+                                      d.activityState === "MAINTENANCE"
+                                        ? "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+                                        : d.activityState === "ONLINE"
+                                          ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
+                                          : d.activityState === "IDLE"
+                                            ? "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200"
+                                            : d.status === "SUSPENDED"
+                                              ? "bg-orange-100 text-orange-800"
+                                              : "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-200"
+                                    }`}
+                                  >
+                                    {d.activityState === "MAINTENANCE"
+                                      ? "صيانة"
+                                      : d.activityState === "ONLINE"
+                                        ? "متصل"
+                                        : d.activityState === "IDLE"
+                                          ? "خامل"
+                                          : d.status === "SUSPENDED"
+                                            ? "موقوف"
+                                            : "محظور (403)"}
+                                  </span>
+                                </div>
+                                {h && (
+                                  <div className="flex flex-wrap items-center gap-1 text-[9px] font-mono text-slate-600 dark:text-slate-300">
+                                    {connLabel && (
+                                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-700">
+                                        <Wifi className="w-2.5 h-2.5 text-emerald-600" />
+                                        {connLabel}
+                                      </span>
+                                    )}
+                                    {h.batteryPct !== null && (
+                                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-700">
+                                        {h.batteryCharging ? (
+                                          <BatteryCharging className="w-2.5 h-2.5 text-emerald-600" />
+                                        ) : (
+                                          <Battery className="w-2.5 h-2.5 text-amber-600" />
+                                        )}
+                                        {h.batteryPct}%
+                                      </span>
+                                    )}
+                                    {h.viewportWidth && h.viewportHeight && (
+                                      <span className="px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-700">
+                                        {h.viewportWidth}×{h.viewportHeight}
+                                      </span>
+                                    )}
+                                    {h.browserLabel && (
+                                      <span className="px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-700">
+                                        {h.browserLabel}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="p-1.5 align-top">
+                                {canMutateThis && warehouses.length > 0 ? (
+                                  <div className="inline-flex items-center gap-1">
+                                    <Warehouse className="w-3 h-3 text-emerald-600 shrink-0" />
+                                    <select
+                                      aria-label={`مستودع الشاشة ${d.label}`}
+                                      data-testid={`kiosk-device-wh-select-${d.deviceId}`}
+                                      disabled={busyId === d.deviceId}
+                                      value={d.warehouseId || ""}
+                                      onChange={(e) =>
+                                        void handleKioskControlMutation(
+                                          d.deviceId,
+                                          "KIOSK_DEVICE_WAREHOUSE_CHANGE",
+                                          { warehouseId: e.target.value || null },
+                                          `✅ تم تحديث المستودع المرتبط لشاشة ${d.label}`
+                                        )
+                                      }
+                                      className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-1 text-[10px] font-bold"
+                                    >
+                                      <option value="">الافتراضي</option>
+                                      {warehouses.map((w) => (
+                                        <option key={w.id} value={w.id}>
+                                          {w.nameAr}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold">
+                                    <Warehouse className="w-3 h-3 text-emerald-600" />
+                                    {d.warehouseName || "المستودع الافتراضي"}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="p-1.5 align-top">
+                                <div className="flex flex-wrap gap-1">
+                                  <button
+                                    type="button"
+                                    data-testid={`kiosk-policy-visual-${d.deviceId}`}
+                                    disabled={!canMutateThis || busyId === d.deviceId}
+                                    onClick={() =>
+                                      void handleKioskControlMutation(
+                                        d.deviceId,
+                                        "KIOSK_DEVICE_POLICY_UPDATE",
+                                        { allowVisualMirror: !d.allowVisualMirror },
+                                        d.allowVisualMirror
+                                          ? `تم تعطيل البث المرئي على ${d.label}`
+                                          : `تم السماح بالبث المرئي على ${d.label}`
+                                      )
+                                    }
+                                    className={`px-1.5 py-0.5 rounded-lg text-[9px] font-extrabold inline-flex items-center gap-0.5 border disabled:opacity-50 ${
+                                      d.allowVisualMirror
+                                        ? "border-sky-400 bg-sky-50 text-sky-800 dark:bg-sky-950/50 dark:text-sky-200"
+                                        : "border-slate-300 text-slate-500 line-through"
+                                    }`}
+                                  >
+                                    <Eye className="w-2.5 h-2.5" />
+                                    <span>بث مرئي</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`kiosk-policy-takeover-${d.deviceId}`}
+                                    disabled={!canMutateThis || busyId === d.deviceId}
+                                    onClick={() =>
+                                      void handleKioskControlMutation(
+                                        d.deviceId,
+                                        "KIOSK_DEVICE_POLICY_UPDATE",
+                                        { allowStaffTakeover: !d.allowStaffTakeover },
+                                        d.allowStaffTakeover
+                                          ? `تم تعطيل التحكم عن بُعد على ${d.label}`
+                                          : `تم السماح بالتحكم عن بُعد على ${d.label}`
+                                      )
+                                    }
+                                    className={`px-1.5 py-0.5 rounded-lg text-[9px] font-extrabold inline-flex items-center gap-0.5 border disabled:opacity-50 ${
+                                      d.allowStaffTakeover
+                                        ? "border-indigo-400 bg-indigo-50 text-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-200"
+                                        : "border-slate-300 text-slate-500 line-through"
+                                    }`}
+                                  >
+                                    <Hand className="w-2.5 h-2.5" />
+                                    <span>تحكم</span>
+                                  </button>
+                                </div>
+                              </td>
+                              <td className="p-1.5 align-top font-mono text-[10px]">
+                                {(h?.lastPingAt || d.lastSeenAt).slice(0, 19).replace("T", " ")}
+                              </td>
+                              <td className="p-1.5 align-top">
+                                <div className="flex flex-wrap gap-1">
+                                  {canMutateThis && d.status === "ACTIVE" && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        data-testid={`kiosk-reload-btn-${d.deviceId}`}
+                                        disabled={busyId === d.deviceId}
+                                        onClick={() =>
+                                          void handleKioskControlMutation(
+                                            d.deviceId,
+                                            "KIOSK_DEVICE_RELOAD",
+                                            { reloadType: "CATALOG" },
+                                            `🔄 تم إرسال أمر تحديث الكتالوج والأسعار إلى ${d.label}`
+                                          )
+                                        }
+                                        title="تحديث الكتالوج والأسعار عن بُعد"
+                                        className="px-2 py-0.5 rounded border border-emerald-400 text-emerald-800 dark:text-emerald-200 font-bold inline-flex items-center gap-0.5"
+                                      >
+                                        <RefreshCw className="w-3 h-3" />
+                                        <span>تحديث</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        data-testid={`kiosk-maintenance-btn-${d.deviceId}`}
+                                        disabled={busyId === d.deviceId}
+                                        onClick={() =>
+                                          void handleKioskControlMutation(
+                                            d.deviceId,
+                                            d.maintenanceMode
+                                              ? "KIOSK_DEVICE_UNLOCK"
+                                              : "KIOSK_DEVICE_LOCK",
+                                            {},
+                                            d.maintenanceMode
+                                              ? `🔓 تم فك وضع الصيانة عن ${d.label}`
+                                              : `🔒 تم تفعيل وضع الصيانة على ${d.label}`
+                                          )
+                                        }
+                                        className={`px-2 py-0.5 rounded font-bold inline-flex items-center gap-0.5 ${
+                                          d.maintenanceMode
+                                            ? "bg-emerald-600 text-white"
+                                            : "border border-amber-400 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200"
+                                        }`}
+                                      >
+                                        {d.maintenanceMode ? (
+                                          <>
+                                            <Unlock className="w-3 h-3" />
+                                            <span>فك الصيانة</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Wrench className="w-3 h-3" />
+                                            <span>صيانة</span>
+                                          </>
+                                        )}
+                                      </button>
+                                    </>
+                                  )}
+                                  {canManageDevices && !readOnly && d.status !== "ACTIVE" && d.status !== "REVOKED" && (
+                                    <button
+                                      type="button"
+                                      disabled={busyId === d.deviceId}
+                                      onClick={() => void handleKioskDeviceAction(d.deviceId, "ACTIVATE_KIOSK")}
+                                      className="px-2 py-0.5 rounded bg-emerald-600 text-white font-bold inline-flex items-center gap-0.5"
+                                    >
+                                      <Lock className="w-3 h-3" />
+                                      <span>تفعيل</span>
+                                    </button>
+                                  )}
+                                  {canManageDevices && !readOnly && d.status === "ACTIVE" && (
+                                    <button
+                                      type="button"
+                                      disabled={busyId === d.deviceId}
+                                      onClick={() => void handleKioskDeviceAction(d.deviceId, "SUSPEND_KIOSK")}
+                                      className="px-2 py-0.5 rounded border border-amber-400 text-amber-800 font-bold"
+                                    >
+                                      إيقاف
+                                    </button>
+                                  )}
+                                  {canManageDevices && !readOnly && d.status !== "REVOKED" && (
+                                    <button
+                                      type="button"
+                                      disabled={busyId === d.deviceId}
+                                      onClick={() => void handleKioskDeviceAction(d.deviceId, "REVOKE_KIOSK")}
+                                      className="px-2 py-0.5 rounded bg-rose-600 text-white font-bold inline-flex items-center gap-0.5"
+                                    >
+                                      <Ban className="w-3 h-3" />
+                                      <span>إلغاء</span>
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>

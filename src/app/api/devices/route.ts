@@ -9,6 +9,8 @@ import {
   pairKioskDevice,
   pairMultipleKioskDevices,
 } from "@/lib/kiosk/kioskDeviceService";
+import { getLiveKioskDeviceHealth } from "@/lib/kiosk/kioskLiveSessionEngine";
+import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import { isTenantAdminRole } from "@/lib/licensing/seatContext";
 import { authorizeApiAction, forbiddenError, jsonError, resolveVerifiedActor } from "@/lib/apiHelpers";
 import { canManageUsers } from "@/lib/permissions";
@@ -25,7 +27,12 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 
     const modeFilter = (req.nextUrl.searchParams.get("mode") || "").trim().toUpperCase();
     if (modeFilter === "KIOSK") {
-      const kioskDevices = await listKioskDevices();
+      const tenantSlug = getActiveTenantSlug();
+      const rawKioskDevices = await listKioskDevices(tenantSlug);
+      const kioskDevices = rawKioskDevices.map((d) => ({
+        ...d,
+        health: getLiveKioskDeviceHealth(tenantSlug, d.deviceId),
+      }));
       return NextResponse.json({
         success: true,
         kioskDevices,

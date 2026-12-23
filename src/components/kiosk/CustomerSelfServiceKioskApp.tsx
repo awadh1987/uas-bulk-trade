@@ -105,6 +105,50 @@ interface KioskDeviceInfo {
   screenMode: "KIOSK_GATE" | "GOODS_REGISTRATION_SCREEN";
   idleTimeoutSec: number;
   hasExitPin: boolean;
+  maintenanceMode?: boolean;
+  maintenanceReason?: string | null;
+  allowVisualMirror?: boolean;
+  allowStaffTakeover?: boolean;
+  warehouseId?: string | null;
+  warehouseName?: string | null;
+  reloadCommandSeq?: number;
+}
+
+function detectShortBrowserLabel(): string {
+  if (typeof navigator === "undefined") return "Browser";
+  const ua = navigator.userAgent || "";
+  if (/FullyKiosk|Fully\s*Kiosk/i.test(ua)) return "Fully Kiosk";
+  if (/Edg\//i.test(ua)) return "Edge";
+  if (/OPR\//i.test(ua)) return "Opera";
+  if (/Firefox\//i.test(ua)) return "Firefox";
+  if (/Chrome\//i.test(ua)) return "Chrome";
+  if (/Safari\//i.test(ua)) return "Safari";
+  return "Browser";
+}
+
+function readNetworkConnectionInfo(): {
+  connectionType: "ethernet" | "wifi" | "cellular" | "unknown";
+  effectiveType: string | null;
+} {
+  if (typeof navigator === "undefined") {
+    return { connectionType: "unknown", effectiveType: null };
+  }
+  const conn = (
+    navigator as unknown as {
+      connection?: { type?: string; effectiveType?: string };
+      mozConnection?: { type?: string; effectiveType?: string };
+      webkitConnection?: { type?: string; effectiveType?: string };
+    }
+  ).connection;
+  const rawType = String(conn?.type || "").toLowerCase();
+  const effectiveType = conn?.effectiveType ? String(conn.effectiveType).slice(0, 16) : null;
+  if (rawType === "ethernet") return { connectionType: "ethernet", effectiveType };
+  if (rawType === "wifi") return { connectionType: "wifi", effectiveType };
+  if (rawType === "cellular") return { connectionType: "cellular", effectiveType };
+  if (effectiveType && /^(2g|3g|4g|slow-2g)$/.test(effectiveType)) {
+    return { connectionType: "wifi", effectiveType };
+  }
+  return { connectionType: "unknown", effectiveType };
 }
 
 interface KioskCatalogItem {
@@ -479,6 +523,9 @@ export function CustomerSelfServiceKioskApp() {
     visualStreamRequested: boolean;
     requirePiiMask: boolean;
     staffPointer: PublicKioskPointerView | null;
+    maintenanceMode: boolean;
+    maintenanceReason: string | null;
+    allowVisualMirror: boolean;
   }>({
     shadowViewing: false,
     takeoverActive: false,
@@ -486,6 +533,9 @@ export function CustomerSelfServiceKioskApp() {
     visualStreamRequested: false,
     requirePiiMask: true,
     staffPointer: null,
+    maintenanceMode: false,
+    maintenanceReason: null,
+    allowVisualMirror: true,
   });
   const [visualMirrorOptIn, setVisualMirrorOptIn] = useState<boolean>(false);
   const [webrtcActive, setWebrtcActive] = useState<boolean>(false);
@@ -495,6 +545,11 @@ export function CustomerSelfServiceKioskApp() {
     yRatio: number;
   } | null>(null);
 
+  const batteryHealthRef = useRef<{ batteryPct: number | null; batteryCharging: boolean | null }>({
+    batteryPct: null,
+    batteryCharging: null,
+  });
+  const appliedReloadSeqRef = useRef<number>(-1);
   const lastInteractionIsoRef = useRef<string>(new Date().toISOString());
   const appliedRemotePatchRevRef = useRef<number>(0);
   const serverSessionTokenRef = useRef<string>("");
@@ -537,7 +592,7 @@ export function CustomerSelfServiceKioskApp() {
   const appliedStaffAnswerRef = useRef<string>("");
   const appliedStaffIceSetRef = useRef<Set<string>>(new Set());
 
-  // Hydrate persisted opt-in visual mirror preference per kiosk host
+  // Hydrate persisted opt-in visual mirror preference per kiosk host + non-PII Battery Status API
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
@@ -551,8 +606,42 @@ export function CustomerSelfServiceKioskApp() {
         // ignore storage errors
       }
     });
+
+    type BatteryLike = {
+      level: number;
+      charging: boolean;
+      addEventListener?: (t: string, cb: () => void) => void;
+      removeEventListener?: (t: string, cb: () => void) => void;
+    };
+    let battObj: BatteryLike | null = null;
+    const syncBattery = () => {
+      if (!battObj) return;
+      batteryHealthRef.current = {
+        batteryPct: Math.max(0, Math.min(100, Math.round((battObj.level || 0) * 100))),
+        batteryCharging: Boolean(battObj.charging),
+      };
+    };
+    const navWithBattery =
+      typeof navigator !== "undefined"
+        ? (navigator as unknown as { getBattery?: () => Promise<BatteryLike> })
+        : null;
+    if (navWithBattery && typeof navWithBattery.getBattery === "function") {
+      navWithBattery
+        .getBattery()
+        .then((b) => {
+          if (!active) return;
+          battObj = b;
+          syncBattery();
+          b.addEventListener?.("levelchange", syncBattery);
+          b.addEventListener?.("chargingchange", syncBattery);
+        })
+        .catch(() => null);
+    }
+
     return () => {
       active = false;
+      battObj?.removeEventListener?.("levelchange", syncBattery);
+      battObj?.removeEventListener?.("chargingchange", syncBattery);
     };
   }, []);
 
@@ -885,7 +974,17 @@ export function CustomerSelfServiceKioskApp() {
     };
     setRevokedNotice(null);
     if (data.branding) setBranding(data.branding);
-    if (data.device) setDevice(data.device);
+    if (data.device) {
+      setDevice(data.device);
+      if (typeof data.device.maintenanceMode === "boolean") {
+        setShadowMirror((prev) => ({
+          ...prev,
+          maintenanceMode: Boolean(data.device!.maintenanceMode),
+          maintenanceReason: data.device!.maintenanceReason ?? null,
+          allowVisualMirror: data.device!.allowVisualMirror !== false,
+        }));
+      }
+    }
     if (data.warehouseName) setWarehouseName(data.warehouseName);
     if (Array.isArray(data.unitOptions)) setUnitOptions(data.unitOptions);
     if (Array.isArray(data.templates) && data.templates.length > 0) setTemplates(data.templates);
@@ -1083,6 +1182,10 @@ export function CustomerSelfServiceKioskApp() {
         }
       }
 
+      const netInfo = readNetworkConnectionInfo();
+      const vw = typeof window !== "undefined" ? Math.round(window.innerWidth || 0) : null;
+      const vh = typeof window !== "undefined" ? Math.round(window.innerHeight || 0) : null;
+
       return {
         action: "TELEMETRY_HEARTBEAT",
         branch: branding.tenantNameAr || "الفرع الرئيسي",
@@ -1124,6 +1227,15 @@ export function CustomerSelfServiceKioskApp() {
         clientAppliedPatchRevision: appliedRemotePatchRevRef.current,
         serverSessionToken: serverSessionTokenRef.current || undefined,
         clientStateSeq: clientStateSeqRef.current,
+        deviceHealth: {
+          connectionType: netInfo.connectionType,
+          effectiveType: netInfo.effectiveType,
+          batteryPct: batteryHealthRef.current.batteryPct,
+          batteryCharging: batteryHealthRef.current.batteryCharging,
+          viewportWidth: vw,
+          viewportHeight: vh,
+          browserLabel: detectShortBrowserLabel(),
+        },
         ...(shadowMirror.shadowViewing || shadowMirror.takeoverActive
           ? { kioskPointer: { ...kioskPointerRef.current } }
           : {}),
@@ -1257,6 +1369,44 @@ export function CustomerSelfServiceKioskApp() {
         lastStaffScrollRatioRef.current = -1;
       }
 
+      // Execute one-shot Remote Refresh / Reload command delivered via heartbeat
+      if (mirror.remoteCommand && mirror.remoteCommand.reloadSeq > 0) {
+        const reloadStorageKey = `uas-kiosk-reload-seq:${creds.deviceId}`;
+        if (appliedReloadSeqRef.current < 0) {
+          let storedSeq = 0;
+          try {
+            storedSeq = Number(window.sessionStorage.getItem(reloadStorageKey) || "0") || 0;
+          } catch {
+            storedSeq = 0;
+          }
+          // Hydrate watermark on first heartbeat so historical reload commands do not loop on fresh load
+          appliedReloadSeqRef.current = Math.max(storedSeq, mirror.remoteCommand.reloadSeq);
+          try {
+            window.sessionStorage.setItem(reloadStorageKey, String(appliedReloadSeqRef.current));
+          } catch {
+            // ignore
+          }
+        } else if (mirror.remoteCommand.reloadSeq > appliedReloadSeqRef.current) {
+          appliedReloadSeqRef.current = mirror.remoteCommand.reloadSeq;
+          try {
+            window.sessionStorage.setItem(reloadStorageKey, String(appliedReloadSeqRef.current));
+          } catch {
+            // ignore
+          }
+          if (mirror.remoteCommand.reloadType === "PAGE") {
+            window.location.reload();
+            return;
+          }
+          void refreshStatus();
+          setCatalogRefreshTick((t) => t + 1);
+          showToast("🔄 تم تحديث الكتالوج والأسعار عن بُعد من الإدارة");
+        }
+      }
+
+      if (mirror.warehouseName && mirror.warehouseName !== warehouseName) {
+        setWarehouseName(mirror.warehouseName);
+      }
+
       setShadowMirror({
         shadowViewing: mirror.shadowViewing,
         takeoverActive: mirror.takeoverActive,
@@ -1264,6 +1414,9 @@ export function CustomerSelfServiceKioskApp() {
         visualStreamRequested: mirror.visualStreamRequested,
         requirePiiMask: mirror.requirePiiMask,
         staffPointer: mirror.takeoverActive ? mirror.staffPointer : null,
+        maintenanceMode: Boolean(mirror.maintenanceMode),
+        maintenanceReason: mirror.maintenanceReason ?? null,
+        allowVisualMirror: mirror.allowVisualMirror !== false,
       });
 
       // Apply staff co-pilot remote edits smoothly when a newer remote patch revision arrives
@@ -1344,7 +1497,7 @@ export function CustomerSelfServiceKioskApp() {
     } finally {
       telemetryInFlightRef.current = false;
     }
-  }, [creds, kioskFetch, showToast]);
+  }, [creds, kioskFetch, refreshStatus, warehouseName, showToast]);
 
   // Immediate debounced telemetry push on EVERY genuine local mutation (including co-browsing during takeover!)
   useEffect(() => {
@@ -4347,6 +4500,34 @@ export function CustomerSelfServiceKioskApp() {
           </div>
         )}
       </main>
+
+      {/* Remote Maintenance Mode Overlay (4-Theme Harmonized; pauses customer input while keeping staff telemetry live) */}
+      {shadowMirror.maintenanceMode && (
+        <div
+          data-testid="kiosk-maintenance-overlay"
+          dir={dir}
+          className="fixed inset-0 z-[65] bg-slate-950/70 backdrop-blur-md flex items-center justify-center p-6"
+        >
+          <div
+            className={`max-w-md w-full rounded-3xl p-6 sm:p-8 text-center space-y-4 shadow-2xl ${styles.modalSurface}`}
+          >
+            <div className="w-16 h-16 rounded-2xl mx-auto flex items-center justify-center bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-400/40">
+              <Lock className="w-8 h-8" />
+            </div>
+            <h2 className={`text-xl font-black leading-snug ${styles.heading}`}>
+              الشاشة قيد الصيانة مؤقتاً — نرجو مراجعة الكاشير
+            </h2>
+            {shadowMirror.maintenanceReason && (
+              <p className={`text-xs font-bold leading-relaxed ${styles.muted}`}>
+                {shadowMirror.maintenanceReason}
+              </p>
+            )}
+            <div className={`text-[11px] font-bold pt-2 border-t ${styles.muted}`}>
+              {device?.label || creds.deviceId} • {warehouseName}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Live Co-Pilot Shared Staff Cursor + Click Ripple Overlay (visible ONLY during active Take Over) */}
       {shadowMirror.takeoverActive && shadowMirror.staffPointer?.visible && (

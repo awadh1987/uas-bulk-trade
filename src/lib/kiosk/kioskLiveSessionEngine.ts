@@ -1,7 +1,12 @@
 import crypto from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
-import { listKioskDevices, type PublicKioskDeviceView } from "@/lib/kiosk/kioskDeviceService";
+import {
+  listKioskDevices,
+  type KioskDeviceHealthTelemetry,
+  type KioskReloadCommandType,
+  type PublicKioskDeviceView,
+} from "@/lib/kiosk/kioskDeviceService";
 import {
   submitStaffAssistedGoodsRegistration,
   type WalkInActor,
@@ -172,7 +177,13 @@ interface StoredLiveKioskSession {
   deviceLabel: string;
   screenMode: "KIOSK_GATE" | "GOODS_REGISTRATION_SCREEN";
   branch: string;
+  warehouseId: string | null;
   warehouse: string;
+  maintenanceMode: boolean;
+  maintenanceReason: string | null;
+  allowVisualMirror: boolean;
+  allowStaffTakeover: boolean;
+  health: KioskDeviceHealthTelemetry | null;
   atmPhase: "ATTRACT" | "ACTIVE";
   activeStep: KioskLiveStep;
   searchQuery: string;
@@ -215,7 +226,13 @@ export interface PublicKioskLiveTileView {
   deviceLabel: string;
   screenMode: "KIOSK_GATE" | "GOODS_REGISTRATION_SCREEN";
   branch: string;
+  warehouseId: string | null;
   warehouse: string;
+  maintenanceMode: boolean;
+  maintenanceReason: string | null;
+  allowVisualMirror: boolean;
+  allowStaffTakeover: boolean;
+  health: KioskDeviceHealthTelemetry | null;
   status: KioskLiveStatus;
   atmPhase: "ATTRACT" | "ACTIVE";
   activeStep: KioskLiveStep;
@@ -264,6 +281,17 @@ export interface KioskDeviceMirrorResponse {
   takeoverStaffDisplay: string | null;
   visualStreamRequested: boolean;
   requirePiiMask: boolean;
+  maintenanceMode: boolean;
+  maintenanceReason: string | null;
+  allowVisualMirror: boolean;
+  allowStaffTakeover: boolean;
+  warehouseId: string | null;
+  warehouseName: string | null;
+  remoteCommand: {
+    reloadSeq: number;
+    reloadType: KioskReloadCommandType | null;
+    issuedAt: string | null;
+  };
   revision: number;
   remotePatchRevision: number;
   staffPointer: PublicKioskPointerView | null;
@@ -692,13 +720,114 @@ function computeLiveStatus(rec: StoredLiveKioskSession, nowMs: number): KioskLiv
   return "online";
 }
 
+function sanitizeDeviceHealthInput(
+  raw: unknown,
+  now: Date
+): KioskDeviceHealthTelemetry | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  const connRaw = String(obj.connectionType || "").trim().toLowerCase();
+  const connectionType: KioskDeviceHealthTelemetry["connectionType"] =
+    connRaw === "ethernet" || connRaw === "wifi" || connRaw === "cellular"
+      ? connRaw
+      : "unknown";
+  const effectiveType = obj.effectiveType
+    ? String(obj.effectiveType).trim().slice(0, 16)
+    : null;
+  const batteryPct =
+    obj.batteryPct !== undefined &&
+    obj.batteryPct !== null &&
+    Number.isFinite(Number(obj.batteryPct))
+      ? Math.max(0, Math.min(100, Math.round(Number(obj.batteryPct))))
+      : null;
+  const batteryCharging =
+    typeof obj.batteryCharging === "boolean" ? obj.batteryCharging : null;
+  const viewportWidth =
+    obj.viewportWidth !== undefined &&
+    obj.viewportWidth !== null &&
+    Number.isFinite(Number(obj.viewportWidth))
+      ? Math.max(100, Math.min(8192, Math.floor(Number(obj.viewportWidth))))
+      : null;
+  const viewportHeight =
+    obj.viewportHeight !== undefined &&
+    obj.viewportHeight !== null &&
+    Number.isFinite(Number(obj.viewportHeight))
+      ? Math.max(100, Math.min(8192, Math.floor(Number(obj.viewportHeight))))
+      : null;
+  const browserLabel = obj.browserLabel
+    ? String(obj.browserLabel).trim().slice(0, 40)
+    : null;
+
+  return {
+    connectionType,
+    effectiveType,
+    batteryPct,
+    batteryCharging,
+    viewportWidth,
+    viewportHeight,
+    browserLabel,
+    lastPingAt: now.toISOString(),
+  };
+}
+
+/**
+ * Returns the latest non-PII device health telemetry for a paired kiosk screen.
+ */
+export function getLiveKioskDeviceHealth(
+  tenantSlug: string,
+  deviceId: string
+): KioskDeviceHealthTelemetry | null {
+  const rec = getStore().sessions.get(sessionKey(tenantSlug, deviceId));
+  return rec?.health ?? null;
+}
+
+/**
+ * Syncs updated device policy / maintenance / warehouse / reload command into live memory
+ * and immediately notifies tenant SSE subscribers.
+ */
+export function notifyKioskDeviceControlUpdate(
+  tenantSlug: string,
+  device: PublicKioskDeviceView
+) {
+  const key = sessionKey(tenantSlug, device.deviceId);
+  const rec = getStore().sessions.get(key);
+  if (rec) {
+    rec.deviceLabel = device.label;
+    rec.screenMode = device.screenMode;
+    rec.maintenanceMode = device.maintenanceMode;
+    rec.maintenanceReason = device.maintenanceReason;
+    rec.allowVisualMirror = device.allowVisualMirror;
+    rec.allowStaffTakeover = device.allowStaffTakeover;
+    rec.warehouseId = device.warehouseId;
+    if (device.warehouseName) rec.warehouse = device.warehouseName;
+    if (device.branchName) rec.branch = device.branchName;
+    if (!device.allowVisualMirror) {
+      rec.visualFeed.frameDataUrl = null;
+      rec.visualFeed.bytesApprox = 0;
+      rec.visualFeed.webrtc = null;
+    }
+    if (!device.allowStaffTakeover && rec.takeover) {
+      rec.takeover = null;
+      rec.staffPointer = null;
+      rec.leaseEpoch += 1;
+    }
+    rec.revision += 1;
+  }
+  notifyTenantSubscribers(tenantSlug, device.deviceId, "snapshot_update");
+}
+
 function ensureSessionRecord(params: {
   tenantSlug: string;
   deviceId: string;
   deviceLabel?: string;
   screenMode?: "KIOSK_GATE" | "GOODS_REGISTRATION_SCREEN";
   branch?: string;
+  warehouseId?: string | null;
   warehouse?: string;
+  maintenanceMode?: boolean;
+  maintenanceReason?: string | null;
+  allowVisualMirror?: boolean;
+  allowStaffTakeover?: boolean;
 }): StoredLiveKioskSession {
   const slug = params.tenantSlug.trim().toLowerCase() || "default";
   const key = sessionKey(slug, params.deviceId);
@@ -716,7 +845,13 @@ function ensureSessionRecord(params: {
           ? "GOODS_REGISTRATION_SCREEN"
           : "KIOSK_GATE",
       branch: params.branch || "الفرع الرئيسي",
+      warehouseId: params.warehouseId ?? null,
       warehouse: params.warehouse || "المستودع الرئيسي",
+      maintenanceMode: Boolean(params.maintenanceMode),
+      maintenanceReason: params.maintenanceReason ?? null,
+      allowVisualMirror: params.allowVisualMirror !== false,
+      allowStaffTakeover: params.allowStaffTakeover !== false,
+      health: null,
       atmPhase: "ATTRACT",
       activeStep: "catalog",
       searchQuery: "",
@@ -751,7 +886,12 @@ function ensureSessionRecord(params: {
     if (params.deviceLabel) rec.deviceLabel = params.deviceLabel;
     if (params.screenMode) rec.screenMode = params.screenMode;
     if (params.branch) rec.branch = params.branch;
+    if (params.warehouseId !== undefined) rec.warehouseId = params.warehouseId;
     if (params.warehouse) rec.warehouse = params.warehouse;
+    if (params.maintenanceMode !== undefined) rec.maintenanceMode = params.maintenanceMode;
+    if (params.maintenanceReason !== undefined) rec.maintenanceReason = params.maintenanceReason;
+    if (params.allowVisualMirror !== undefined) rec.allowVisualMirror = params.allowVisualMirror;
+    if (params.allowStaffTakeover !== undefined) rec.allowStaffTakeover = params.allowStaffTakeover;
   }
   return rec;
 }
@@ -800,7 +940,13 @@ function serializeLiveTileForStaff(
     deviceLabel: rec.deviceLabel,
     screenMode: rec.screenMode,
     branch: rec.branch,
+    warehouseId: rec.warehouseId,
     warehouse: rec.warehouse,
+    maintenanceMode: rec.maintenanceMode,
+    maintenanceReason: rec.maintenanceReason,
+    allowVisualMirror: rec.allowVisualMirror,
+    allowStaffTakeover: rec.allowStaffTakeover,
+    health: rec.health,
     status,
     atmPhase: rec.atmPhase,
     activeStep: rec.activeStep,
@@ -870,7 +1016,25 @@ function serializeLiveTileForStaff(
  */
 export function ingestKioskTelemetryHeartbeat(params: {
   tenantSlug: string;
-  device: Pick<PublicKioskDeviceView, "deviceId" | "label" | "screenMode">;
+  device: Pick<
+    PublicKioskDeviceView,
+    "deviceId" | "label" | "screenMode"
+  > &
+    Partial<
+      Pick<
+        PublicKioskDeviceView,
+        | "maintenanceMode"
+        | "maintenanceReason"
+        | "allowVisualMirror"
+        | "allowStaffTakeover"
+        | "warehouseId"
+        | "warehouseName"
+        | "branchName"
+        | "reloadCommandSeq"
+        | "reloadCommandType"
+        | "reloadCommandAt"
+      >
+    >;
   branch?: string | null;
   warehouse?: string | null;
   atmPhase?: string | null;
@@ -896,6 +1060,7 @@ export function ingestKioskTelemetryHeartbeat(params: {
   serverSessionToken?: string | null;
   clientStateSeq?: number | null;
   kioskPointer?: unknown;
+  deviceHealth?: unknown;
   visualMirror?: {
     optIn?: boolean;
     mode?: string | null;
@@ -917,13 +1082,23 @@ export function ingestKioskTelemetryHeartbeat(params: {
     deviceId: params.device.deviceId,
     deviceLabel: params.device.label,
     screenMode: params.device.screenMode,
-    branch: params.branch?.trim() || undefined,
-    warehouse: params.warehouse?.trim() || undefined,
+    branch: params.device.branchName || params.branch?.trim() || undefined,
+    warehouseId: params.device.warehouseId ?? undefined,
+    warehouse: params.device.warehouseName || params.warehouse?.trim() || undefined,
+    maintenanceMode: params.device.maintenanceMode ?? false,
+    maintenanceReason: params.device.maintenanceReason ?? null,
+    allowVisualMirror: params.device.allowVisualMirror !== false,
+    allowStaffTakeover: params.device.allowStaffTakeover !== false,
   });
 
   pruneExpiredState(rec, nowMs);
   rec.lastHeartbeatAt = now.toISOString();
   rec.lastHeartbeatMs = nowMs;
+
+  if (params.deviceHealth) {
+    const cleanHealth = sanitizeDeviceHealthInput(params.deviceHealth, now);
+    if (cleanHealth) rec.health = cleanHealth;
+  }
 
   if (params.lastInteractionAt) {
     const parsedMs = new Date(params.lastInteractionAt).getTime();
@@ -1042,6 +1217,7 @@ export function ingestKioskTelemetryHeartbeat(params: {
 
   // Update customer pointer telemetry when at least one staff member is viewing or assisting
   const visualStreamRequested =
+    rec.allowVisualMirror &&
     hasAnyVisualSubscriber(rec) &&
     (rec.atmPhase === "ACTIVE" ||
       Boolean(rec.takeover) ||
@@ -1175,6 +1351,17 @@ export function ingestKioskTelemetryHeartbeat(params: {
     takeoverStaffDisplay: rec.takeover?.staffDisplay ?? null,
     visualStreamRequested,
     requirePiiMask,
+    maintenanceMode: rec.maintenanceMode,
+    maintenanceReason: rec.maintenanceReason,
+    allowVisualMirror: rec.allowVisualMirror,
+    allowStaffTakeover: rec.allowStaffTakeover,
+    warehouseId: rec.warehouseId,
+    warehouseName: rec.warehouse,
+    remoteCommand: {
+      reloadSeq: Math.max(0, Math.floor(Number(params.device.reloadCommandSeq) || 0)),
+      reloadType: params.device.reloadCommandType ?? null,
+      issuedAt: params.device.reloadCommandAt ?? null,
+    },
     revision: rec.revision,
     remotePatchRevision: rec.remotePatchRevision,
     staffPointer: rec.takeover ? serializePointerView(rec.staffPointer, nowMs) : null,
@@ -1233,8 +1420,14 @@ export async function listTenantLiveKioskTiles(params: {
         deviceId: d.deviceId,
         deviceLabel: d.label,
         screenMode: d.screenMode,
-        branch: "الفرع الرئيسي",
-        warehouse: defaultWarehouseName,
+        branch: d.branchName || "الفرع الرئيسي",
+        warehouseId: d.warehouseId ?? null,
+        warehouse: d.warehouseName || defaultWarehouseName,
+        maintenanceMode: d.maintenanceMode,
+        maintenanceReason: d.maintenanceReason,
+        allowVisualMirror: d.allowVisualMirror,
+        allowStaffTakeover: d.allowStaffTakeover,
+        health: null,
         atmPhase: "ATTRACT",
         activeStep: "catalog",
         searchQuery: "",
@@ -1267,7 +1460,13 @@ export async function listTenantLiveKioskTiles(params: {
     } else {
       rec.deviceLabel = d.label;
       rec.screenMode = d.screenMode;
-      if (!rec.warehouse) rec.warehouse = defaultWarehouseName;
+      rec.maintenanceMode = d.maintenanceMode;
+      rec.maintenanceReason = d.maintenanceReason;
+      rec.allowVisualMirror = d.allowVisualMirror;
+      rec.allowStaffTakeover = d.allowStaffTakeover;
+      rec.warehouseId = d.warehouseId ?? null;
+      rec.warehouse = d.warehouseName || rec.warehouse || defaultWarehouseName;
+      if (d.branchName) rec.branch = d.branchName;
     }
     return serializeLiveTileForStaff(rec, params.viewerUserId);
   });
@@ -1368,11 +1567,22 @@ export async function acquireKioskTakeoverLease(params: {
     throw new Error("STAFF_AUTH_REQUIRED: يتطلب التحكم بجلسة الكشك مستخدماً مصادقاً عليه.");
   }
   const device = await assertTenantActiveKioskDevice(params.tenantSlug, params.deviceId);
+  if (!device.allowStaffTakeover) {
+    throw new Error(
+      "KIOSK_TAKEOVER_DISABLED: التحكم ومساعدة العميل عن بُعد معطّلة بسياسة هذه الشاشة."
+    );
+  }
   const rec = ensureSessionRecord({
     tenantSlug: params.tenantSlug,
     deviceId: device.deviceId,
     deviceLabel: device.label,
     screenMode: device.screenMode,
+    warehouseId: device.warehouseId,
+    warehouse: device.warehouseName ?? undefined,
+    maintenanceMode: device.maintenanceMode,
+    maintenanceReason: device.maintenanceReason,
+    allowVisualMirror: device.allowVisualMirror,
+    allowStaffTakeover: device.allowStaffTakeover,
   });
 
   const now = new Date();
@@ -1750,11 +1960,18 @@ export async function relayKioskVisualSignal(params: {
     throw new Error("STAFF_AUTH_REQUIRED");
   }
   const device = await assertTenantActiveKioskDevice(params.tenantSlug, params.deviceId);
+  if (!device.allowVisualMirror && params.visualRequested !== false) {
+    throw new Error(
+      "KIOSK_VISUAL_MIRROR_DISABLED: البث المرئي المباشر معطّل بسياسة هذه الشاشة."
+    );
+  }
   const rec = ensureSessionRecord({
     tenantSlug: params.tenantSlug,
     deviceId: device.deviceId,
     deviceLabel: device.label,
     screenMode: device.screenMode,
+    allowVisualMirror: device.allowVisualMirror,
+    allowStaffTakeover: device.allowStaffTakeover,
   });
 
   const nowMs = Date.now();
@@ -1763,8 +1980,11 @@ export async function relayKioskVisualSignal(params: {
   const viewerKey = params.actor.userId;
   const existingViewer = rec.shadowViewers.get(viewerKey);
   const prevRequested = existingViewer?.visualRequested ?? false;
-  const nextRequested =
-    params.visualRequested !== undefined ? Boolean(params.visualRequested) : prevRequested || true;
+  const nextRequested = !device.allowVisualMirror
+    ? false
+    : params.visualRequested !== undefined
+      ? Boolean(params.visualRequested)
+      : prevRequested || true;
 
   rec.shadowViewers.set(viewerKey, {
     userId: viewerKey,
@@ -1941,6 +2161,7 @@ export async function cloneLiveKioskToDirectSalesDraft(params: {
     throw new Error("EMPTY_KIOSK_CART: لا توجد أصناف في سلة شاشة الكشك لنسخها إلى البيع المباشر.");
   }
 
+  const effectiveWarehouseId = params.warehouseId ?? device.warehouseId ?? null;
   const draft = await saveDraftSalesInvoice({
     tenantSlug: rec.tenantSlug,
     ticketId: `kiosk-clone-${device.deviceId}-${Date.now()}`,
@@ -1948,7 +2169,7 @@ export async function cloneLiveKioskToDirectSalesDraft(params: {
     buyerMode: "WALKIN_CASH",
     walkInBuyerName: rec.customerName || "",
     walkInBuyerPhone: rec.customerPhone || "",
-    warehouseId: params.warehouseId ?? null,
+    warehouseId: effectiveWarehouseId,
     fulfillmentMode:
       rec.stagingHint === "WAREHOUSE_STAGING"
         ? "QUEUE_OUTBOUND_PICK"
@@ -1974,7 +2195,7 @@ export async function cloneLiveKioskToDirectSalesDraft(params: {
       requestedAmount: l.requestedAmount,
       quantity: l.quantity,
       unitPrice: l.unitPrice,
-      warehouseId: params.warehouseId ?? null,
+      warehouseId: effectiveWarehouseId,
     })),
     actor: params.actor,
   });

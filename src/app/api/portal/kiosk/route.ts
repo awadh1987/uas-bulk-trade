@@ -683,7 +683,8 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       success: true,
       branding,
       device: verify.device,
-      warehouseName: defaultWh?.nameAr || "المستودع الرئيسي",
+      warehouseId: verify.device.warehouseId ?? null,
+      warehouseName: verify.device.warehouseName || defaultWh?.nameAr || "المستودع الرئيسي",
       unitOptions: buildCommercialTenantUnitOptions(rawUoms),
       templates: PORTAL_CATEGORY_TEMPLATES,
       paymentMethods,
@@ -793,6 +794,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             body.kioskPointer && typeof body.kioskPointer === "object"
               ? body.kioskPointer
               : undefined,
+          deviceHealth:
+            body.deviceHealth && typeof body.deviceHealth === "object"
+              ? body.deviceHealth
+              : undefined,
           visualMirror:
             body.visualMirror && typeof body.visualMirror === "object"
               ? (() => {
@@ -823,6 +828,26 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
               : undefined,
         });
         return NextResponse.json({ success: true, mirror });
+      }
+
+      // Pause new customer self-service submissions while screen is in Remote Maintenance Lock
+      if (
+        verify.device.maintenanceMode &&
+        (action === "DIRECT_REGISTER_GOODS" ||
+          action === "REQUEST_ENTRY" ||
+          action === "REGISTER_GOODS")
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: "DEVICE_IN_MAINTENANCE",
+            maintenanceMode: true,
+            error:
+              verify.device.maintenanceReason ||
+              "الشاشة قيد الصيانة مؤقتاً — نرجو مراجعة الكاشير.",
+          },
+          { status: 423 }
+        );
       }
 
       if (action === "VERIFY_EXIT_PIN") {

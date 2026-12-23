@@ -454,14 +454,16 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const msg = err instanceof Error ? err.message : "تعذر تنفيذ العملية على شاشة الكشك المباشرة";
     const status = msg.includes("NOT_FOUND")
       ? 404
-      : msg.includes("INSUFFICIENT_AVAILABLE_STOCK")
-        ? 409
-        : msg.includes("ITEM_NOT_DIVISIBLE") ||
-            msg.includes("STEP_QTY_VIOLATION") ||
-            msg.includes("BELOW_MIN_ORDER_QTY") ||
-            msg.includes("AMOUNT_MODE_REQUIRES_UNIT_PRICE")
-          ? 422
-          : 400;
+      : msg.includes("KIOSK_TAKEOVER_DISABLED") || msg.includes("KIOSK_VISUAL_MIRROR_DISABLED")
+        ? 403
+        : msg.includes("INSUFFICIENT_AVAILABLE_STOCK")
+          ? 409
+          : msg.includes("ITEM_NOT_DIVISIBLE") ||
+              msg.includes("STEP_QTY_VIOLATION") ||
+              msg.includes("BELOW_MIN_ORDER_QTY") ||
+              msg.includes("AMOUNT_MODE_REQUIRES_UNIT_PRICE")
+            ? 422
+            : 400;
     return jsonError(msg, status);
   }
 });
