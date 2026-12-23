@@ -2,8 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady, isSqliteRuntime } from "@/lib/sqliteBootstrap";
 import { listTenantDevices, registerOrHeartbeatDevice } from "@/lib/devices/deviceService";
+import { listKioskDevices, pairKioskDevice } from "@/lib/kiosk/kioskDeviceService";
 import { isTenantAdminRole } from "@/lib/licensing/seatContext";
 import { authorizeApiAction, forbiddenError, jsonError, resolveVerifiedActor } from "@/lib/apiHelpers";
+import { canManageUsers } from "@/lib/permissions";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +16,12 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     }
     const auth = await authorizeApiAction({}, req, { moduleId: "system" });
     if (!auth.ok) return auth.response;
+
+    const modeFilter = (req.nextUrl.searchParams.get("mode") || "").trim().toUpperCase();
+    if (modeFilter === "KIOSK") {
+      const kioskDevices = await listKioskDevices();
+      return NextResponse.json({ success: true, kioskDevices });
+    }
 
     const data = await listTenantDevices();
     return NextResponse.json({
@@ -38,6 +46,27 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     }
     if (actor.tenantMismatch) {
       return forbiddenError("⛔ رفض أمني: الرمز غير مصرح لهذه المنشأة / Cross-tenant session denied");
+    }
+
+    const bodyAction = String(body.action || "").trim().toUpperCase();
+    if (bodyAction === "PAIR_KIOSK") {
+      const auth = await authorizeApiAction(body, req, { moduleId: "system", action: "edit" });
+      if (!auth.ok) return auth.response;
+      if (!canManageUsers(auth.actor.user || auth.actor.userRole)) {
+        return forbiddenError("⛔ إقران شاشات الكشك محصور بمدير النظام");
+      }
+      const paired = await pairKioskDevice({
+        label: String(body.label || body.deviceLabel || "شاشة عملاء حضورية"),
+        mode:
+          String(body.mode || "").trim().toUpperCase() === "LOCKED_COUNTER_TAB"
+            ? "LOCKED_COUNTER_TAB"
+            : "PAIRED_KIOSK",
+        idleTimeoutSec:
+          body.idleTimeoutSec !== undefined ? Number(body.idleTimeoutSec) : undefined,
+        exitPin: body.exitPin ? String(body.exitPin) : null,
+        actor: auth.actor,
+      });
+      return NextResponse.json({ success: true, ...paired }, { status: 201 });
     }
     const deviceId =
       (typeof body.deviceId === "string" ? body.deviceId : "") ||

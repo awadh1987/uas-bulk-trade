@@ -1,0 +1,1078 @@
+"use client";
+
+import React, { useCallback, useEffect, useId, useMemo, useState } from "react";
+import {
+  Ban,
+  Banknote,
+  CheckCircle2,
+  Clock,
+  Copy,
+  DoorOpen,
+  ExternalLink,
+  FilePlus2,
+  Monitor,
+  Package,
+  Printer,
+  Receipt,
+  RefreshCw,
+  Send,
+  ShieldCheck,
+  UserCheck,
+  X,
+  XCircle,
+} from "lucide-react";
+import { fmtNum } from "@/lib/formulas";
+import { formatIsoToDmy, formatMoney } from "@/lib/uiFormatters";
+import { openExternalOrWhatsApp } from "@/lib/nativeBridge";
+import {
+  printUasDocument,
+  resolveLetterheadFromProfile,
+  type PrintPaperFormat,
+} from "@/lib/print/uasDocumentPrinter";
+import type { PublicKioskDeviceView } from "@/lib/kiosk/kioskDeviceService";
+import type { WalkInGateState, WalkInGateTicketView } from "@/lib/kiosk/walkInGateEngine";
+import type {
+  UasEnterpriseProfile,
+  UasTreasuryAccount,
+  UasUser,
+} from "@/types/uas";
+
+interface WalkInGateQueuePanelProps {
+  treasuryAccounts: UasTreasuryAccount[];
+  currentUser?: UasUser;
+  enterpriseProfile?: UasEnterpriseProfile | null;
+  readOnly?: boolean;
+  onOpenDraftInComposer: (draftId: string) => void;
+  onRefreshState?: () => Promise<void>;
+  onToast: (msg: string) => void;
+}
+
+type QueueFilterKey =
+  | "ALL"
+  | "WAITING_ENTRY"
+  | "REGISTERING"
+  | "WAITING_APPROVAL"
+  | "READY_PAY"
+  | "DONE";
+
+const FILTER_BUCKETS: Array<{ key: QueueFilterKey; label: string; states: WalkInGateState[] }> = [
+  { key: "ALL", label: "الكل", states: [] },
+  { key: "WAITING_ENTRY", label: "بانتظار الدخول", states: ["PENDING_ENTRY_APPROVAL"] },
+  { key: "REGISTERING", label: "جاري التسجيل", states: ["GATE_APPROVED"] },
+  {
+    key: "WAITING_APPROVAL",
+    label: "بانتظار الاعتماد",
+    states: ["SELF_REGISTERED", "STAFF_CONFIRMED", "PREPARING"],
+  },
+  { key: "READY_PAY", label: "جاهز للدفع", states: ["READY_FOR_PAYMENT"] },
+  { key: "DONE", label: "تم الاستلام والخروج", states: ["PAID_COLLECTED", "EXITED"] },
+];
+
+const STATE_BADGE: Record<WalkInGateState, { label: string; cls: string }> = {
+  PENDING_ENTRY_APPROVAL: {
+    label: "بانتظار الدخول",
+    cls: "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200",
+  },
+  GATE_APPROVED: {
+    label: "جاري التسجيل",
+    cls: "bg-sky-100 text-sky-900 dark:bg-sky-950 dark:text-sky-200",
+  },
+  SELF_REGISTERED: {
+    label: "بانتظار الاعتماد",
+    cls: "bg-indigo-100 text-indigo-900 dark:bg-indigo-950 dark:text-indigo-200",
+  },
+  STAFF_CONFIRMED: {
+    label: "مسودة بيع جاهزة",
+    cls: "bg-violet-100 text-violet-900 dark:bg-violet-950 dark:text-violet-200",
+  },
+  PREPARING: {
+    label: "جاري التجهيز",
+    cls: "bg-cyan-100 text-cyan-900 dark:bg-cyan-950 dark:text-cyan-200",
+  },
+  READY_FOR_PAYMENT: {
+    label: "جاهز للدفع",
+    cls: "bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200",
+  },
+  PAID_COLLECTED: {
+    label: "مدفوع — بانتظار الخروج",
+    cls: "bg-emerald-600 text-white",
+  },
+  EXITED: {
+    label: "تم الاستلام والخروج",
+    cls: "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
+  },
+  CANCELLED: {
+    label: "ملغى",
+    cls: "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-200",
+  },
+};
+
+export function WalkInGateQueuePanel({
+  treasuryAccounts,
+  currentUser,
+  enterpriseProfile,
+  readOnly = false,
+  onOpenDraftInComposer,
+  onRefreshState,
+  onToast,
+}: WalkInGateQueuePanelProps) {
+  const uid = useId();
+  const [tickets, setTickets] = useState<WalkInGateTicketView[]>([]);
+  const [kioskDevices, setKioskDevices] = useState<PublicKioskDeviceView[]>([]);
+  const [canManageDevices, setCanManageDevices] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [filterKey, setFilterKey] = useState<QueueFilterKey>("ALL");
+  const [softHoldOnImport, setSoftHoldOnImport] = useState(true);
+
+  // Kiosk Pairing Strip
+  const [showPairingBox, setShowPairingBox] = useState(false);
+  const [pairLabel, setPairLabel] = useState("شاشة العملاء — الكاونتر الرئيسي");
+  const [pairMode, setPairMode] = useState<"PAIRED_KIOSK" | "LOCKED_COUNTER_TAB">("PAIRED_KIOSK");
+  const [pairIdleSec, setPairIdleSec] = useState("90");
+  const [pairExitPin, setPairExitPin] = useState("1234");
+  const [pairedOutput, setPairedOutput] = useState<{
+    deviceId: string;
+    label: string;
+    kioskUrl: string;
+  } | null>(null);
+
+  // Cash Collection Modal
+  const [payingTicket, setPayingTicket] = useState<WalkInGateTicketView | null>(null);
+  const [payAmountInput, setPayAmountInput] = useState("");
+  const [tenderedInput, setTenderedInput] = useState("");
+  const [payTreasuryId, setPayTreasuryId] = useState(treasuryAccounts[0]?.id || "t1");
+  const [payFulfillmentMode, setPayFulfillmentMode] = useState<
+    "DIRECT_COUNTER_DISPATCH" | "QUEUE_OUTBOUND_PICK"
+  >("DIRECT_COUNTER_DISPATCH");
+  const [settledReceipt, setSettledReceipt] = useState<WalkInGateTicketView | null>(null);
+
+  const loadGateQueue = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/sales/gate-queue", { cache: "no-store" }).catch(() => null);
+      if (!res?.ok) return;
+      const d = (await res.json()) as {
+        tickets?: WalkInGateTicketView[];
+        kioskDevices?: PublicKioskDeviceView[];
+        canManageDevices?: boolean;
+      };
+      if (Array.isArray(d.tickets)) setTickets(d.tickets);
+      if (Array.isArray(d.kioskDevices)) setKioskDevices(d.kioskDevices);
+      setCanManageDevices(Boolean(d.canManageDevices));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadGateQueue();
+    });
+    const timer = window.setInterval(() => {
+      if (active) void loadGateQueue();
+    }, 6000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [loadGateQueue]);
+
+  const visibleTickets = useMemo(() => {
+    const bucket = FILTER_BUCKETS.find((b) => b.key === filterKey);
+    if (!bucket || bucket.states.length === 0) return tickets;
+    return tickets.filter((t) => bucket.states.includes(t.gateState));
+  }, [tickets, filterKey]);
+
+  async function handlePairKiosk(e: React.FormEvent) {
+    e.preventDefault();
+    if (busyId) return;
+    setBusyId("pair");
+    try {
+      const res = await fetch("/api/sales/gate-queue", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": `pair-kiosk-${Date.now()}`,
+        },
+        body: JSON.stringify({
+          action: "PAIR_KIOSK",
+          label: pairLabel.trim() || "شاشة عملاء حضورية",
+          mode: pairMode,
+          idleTimeoutSec: Number(pairIdleSec) || 90,
+          exitPin: pairMode === "LOCKED_COUNTER_TAB" ? pairExitPin.trim() : pairExitPin.trim() || null,
+        }),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        device?: PublicKioskDeviceView;
+        kioskPath?: string;
+      };
+      if (!res.ok || !data.device || !data.kioskPath) {
+        onToast(data.error || "تعذر إقران شاشة الكشك");
+        return;
+      }
+      const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const fullUrl = `${origin}${data.kioskPath}`;
+      setPairedOutput({
+        deviceId: data.device.deviceId,
+        label: data.device.label,
+        kioskUrl: fullUrl,
+      });
+      onToast(`✅ تم إقران شاشة الكشك (${data.device.label}) بنجاح`);
+      await loadGateQueue();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleKioskDeviceAction(
+    deviceId: string,
+    action: "ACTIVATE_KIOSK" | "SUSPEND_KIOSK" | "REVOKE_KIOSK"
+  ) {
+    setBusyId(deviceId);
+    try {
+      const res = await fetch("/api/sales/gate-queue", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, deviceId }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        onToast(data.error || "تعذر تحديث حالة جهاز الكشك");
+        return;
+      }
+      onToast(
+        action === "REVOKE_KIOSK"
+          ? "⛔ تم إلغاء صلاحية جهاز الكشك فوراً (403 DEVICE_REVOKED)"
+          : action === "SUSPEND_KIOSK"
+            ? "⏸️ تم إيقاف جهاز الكشك مؤقتاً"
+            : "✅ تم تفعيل جهاز الكشك"
+      );
+      await loadGateQueue();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleGateAction(
+    ticket: WalkInGateTicketView,
+    action: "APPROVE_ENTRY" | "CONFIRM_TO_DRAFT" | "UPDATE_STATUS",
+    nextState?: "PREPARING" | "READY_FOR_PAYMENT" | "EXITED" | "CANCELLED"
+  ) {
+    setBusyId(ticket.id);
+    try {
+      const res = await fetch("/api/sales/gate-queue", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": `gate-${action}-${ticket.id}-${nextState || ""}-${Date.now()}`,
+        },
+        body: JSON.stringify({
+          action,
+          ticketId: ticket.id,
+          ...(nextState ? { nextState } : {}),
+          ...(action === "CONFIRM_TO_DRAFT"
+            ? { softHoldEnabled: softHoldOnImport, softHoldTtlMinutes: 30 }
+            : {}),
+        }),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        draftId?: string;
+        draftNumber?: string;
+      };
+      if (!res.ok) {
+        onToast(data.error || "تعذر تنفيذ الإجراء على التذكرة");
+        return;
+      }
+      if (action === "APPROVE_ENTRY") {
+        onToast(`✅ تمت الموافقة على دخول ${ticket.customerName} (${ticket.queueToken})`);
+      } else if (action === "CONFIRM_TO_DRAFT" && data.draftId) {
+        onToast(`✅ تم استيراد ${ticket.queueToken} كمسودة (${data.draftNumber}) في البيع المباشر`);
+        onOpenDraftInComposer(data.draftId);
+      } else if (nextState === "EXITED") {
+        onToast(`🚪 تم تأكيد خروج العميل ${ticket.customerName} (${ticket.queueToken})`);
+      } else if (nextState === "CANCELLED") {
+        onToast(`تم إلغاء تذكرة البوابة ${ticket.queueToken}`);
+      } else {
+        onToast(`✅ تم تحديث حالة ${ticket.queueToken}`);
+      }
+      await loadGateQueue();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleCollectAndPaySubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!payingTicket || busyId) return;
+    setBusyId(payingTicket.id);
+    try {
+      const total = payingTicket.totalConfirmed || payingTicket.totalEstimated;
+      const creditPaid =
+        payAmountInput.trim() === "" ? total : Math.max(0, Number(payAmountInput) || 0);
+      const tenderedCash =
+        tenderedInput.trim() === "" ? creditPaid : Math.max(0, Number(tenderedInput) || 0);
+
+      const res = await fetch("/api/sales/gate-queue", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": `gate-pay-${payingTicket.id}-${Date.now()}`,
+        },
+        body: JSON.stringify({
+          action: "COLLECT_AND_PAY",
+          ticketId: payingTicket.id,
+          treasuryAccountId: payTreasuryId,
+          fulfillmentMode: payFulfillmentMode,
+          creditPaid,
+          tenderedCash,
+          currency: payingTicket.currency,
+        }),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        ticket?: WalkInGateTicketView;
+      };
+      if (!res.ok || !data.ticket) {
+        onToast(data.error || "تعذر تحصيل الفاتورة وإصدار الإيصال");
+        return;
+      }
+      setSettledReceipt(data.ticket);
+      setPayingTicket(null);
+      onToast(
+        `✅ تم تحصيل ${data.ticket.queueToken} وإصدار الفاتورة ${data.ticket.invoiceNumber || ""}`
+      );
+      await Promise.all([loadGateQueue(), onRefreshState?.()]);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function printGateReceipt(ticket: WalkInGateTicketView, format: PrintPaperFormat) {
+    void printUasDocument({
+      titleAr:
+        format === "THERMAL_80MM"
+          ? `إيصال تحصيل بوابة العملاء — ${ticket.queueToken}`
+          : `فاتورة مبيعات بوابة العملاء — ${ticket.queueToken}`,
+      titleEn: `Walk-In Gate Sales Receipt (${ticket.queueToken})`,
+      documentNumber: ticket.invoiceNumber || ticket.requestNumber,
+      documentDate: formatIsoToDmy(ticket.queueDate),
+      currency: ticket.currency,
+      status: "POSTED",
+      format,
+      letterhead: resolveLetterheadFromProfile(enterpriseProfile),
+      printedBy: currentUser?.name || "مسؤول المبيعات",
+      qrHash: ticket.qrVerificationHash || undefined,
+      metadata: [
+        { labelAr: "رقم الدور", value: ticket.queueToken },
+        { labelAr: "العميل", value: ticket.customerName },
+        ...(ticket.customerAccountCode
+          ? [{ labelAr: "حساب الأستاذ", value: `COA ${ticket.customerAccountCode}` }]
+          : []),
+        ...(ticket.receiptVoucherNumber
+          ? [{ labelAr: "سند القبض", value: ticket.receiptVoucherNumber }]
+          : []),
+        ...(ticket.tenderedCash !== null
+          ? [
+              { labelAr: "المستلم نقداً", value: formatMoney(ticket.tenderedCash, ticket.currency) },
+              { labelAr: "الباقي للعميل", value: formatMoney(ticket.changeDue, ticket.currency) },
+            ]
+          : []),
+      ],
+      summaryCards: [
+        {
+          labelAr: "الإجمالي",
+          value: formatMoney(ticket.totalConfirmed || ticket.totalEstimated, ticket.currency),
+        },
+        {
+          labelAr: "المدفوع",
+          value: formatMoney(ticket.paidAmount, ticket.currency),
+          tone: "emerald",
+        },
+        {
+          labelAr: "المتبقي",
+          value: formatMoney(ticket.balanceDue, ticket.currency),
+          tone: ticket.balanceDue > 0 ? "rose" : "neutral",
+        },
+      ],
+      tables: [
+        {
+          headingAr: "بنود الفاتورة",
+          columns: [
+            { key: "desc", labelAr: "الصنف" },
+            { key: "unit", labelAr: "الوحدة" },
+            { key: "qty", labelAr: "الكمية", numeric: true },
+            { key: "price", labelAr: "السعر", numeric: true },
+            { key: "total", labelAr: "الإجمالي", numeric: true },
+          ],
+          rows: ticket.lines.map((l) => ({
+            desc: l.description,
+            unit: l.unitLabel,
+            qty: fmtNum(l.quantity),
+            price: fmtNum(l.unitPrice),
+            total: fmtNum(l.lineTotal),
+          })),
+        },
+      ],
+    });
+  }
+
+  function shareReceiptWhatsApp(ticket: WalkInGateTicketView) {
+    const companyName = enterpriseProfile?.legalNameAr || "المنشأة";
+    const msg = [
+      `*إيصال مبيعات — ${companyName}*`,
+      `رقم الدور: ${ticket.queueToken}`,
+      ticket.invoiceNumber ? `رقم الفاتورة: ${ticket.invoiceNumber}` : "",
+      ticket.receiptVoucherNumber ? `سند القبض: ${ticket.receiptVoucherNumber}` : "",
+      `العميل: ${ticket.customerName}`,
+      `الإجمالي: ${formatMoney(ticket.totalConfirmed || ticket.totalEstimated, ticket.currency)}`,
+      `المدفوع: ${formatMoney(ticket.paidAmount, ticket.currency)}`,
+      ticket.changeDue > 0 ? `الباقي: ${formatMoney(ticket.changeDue, ticket.currency)}` : "",
+      ticket.qrVerificationHash ? `رمز التحقق: ${ticket.qrVerificationHash}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    const digits = (ticket.customerPhone || "").replace(/[^0-9]/g, "");
+    const intl = digits.length === 9 && digits.startsWith("7") ? `967${digits}` : digits;
+    openExternalOrWhatsApp(
+      intl
+        ? `https://wa.me/${intl}?text=${encodeURIComponent(msg)}`
+        : `https://wa.me/?text=${encodeURIComponent(msg)}`
+    );
+  }
+
+  return (
+    <div className="space-y-4 text-xs" data-testid="walkin-gate-queue-panel">
+      {/* Header & Kiosk Device Pairing Strip */}
+      <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="font-black text-sm flex items-center gap-2">
+            <DoorOpen className="w-4 h-4 text-emerald-600" />
+            <span>بوابة العملاء الحضورية (Gate Queue) — الخدمة الذاتية</span>
+            <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200 font-mono text-[11px]">
+              {tickets.length} تذكرة
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700 font-bold text-[11px] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={softHoldOnImport}
+                onChange={(e) => setSoftHoldOnImport(e.target.checked)}
+              />
+              <span>حجز مبدئي عند الفتح في البيع المباشر</span>
+            </label>
+            <button
+              type="button"
+              onClick={() => void loadGateQueue()}
+              disabled={loading}
+              className="px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold inline-flex items-center gap-1"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+              <span>تحديث</span>
+            </button>
+            {canManageDevices && !readOnly && (
+              <button
+                type="button"
+                data-testid="gate-toggle-pairing-btn"
+                onClick={() => setShowPairingBox((v) => !v)}
+                className="px-3 py-1.5 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1.5"
+              >
+                <Monitor className="w-3.5 h-3.5" />
+                <span>إدارة وإقران شاشات الكشك ({kioskDevices.filter((d) => d.status === "ACTIVE").length})</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Kiosk Pairing & Governance Drawer */}
+        {showPairingBox && canManageDevices && (
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
+            <form onSubmit={handlePairKiosk} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
+              <div className="md:col-span-4">
+                <label htmlFor={`${uid}-plabel`} className="block font-bold mb-1">
+                  اسم الشاشة / التبويب
+                </label>
+                <input
+                  id={`${uid}-plabel`}
+                  type="text"
+                  value={pairLabel}
+                  onChange={(e) => setPairLabel(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
+                />
+              </div>
+              <div className="md:col-span-3">
+                <label htmlFor={`${uid}-pmode`} className="block font-bold mb-1">
+                  نمط التشغيل
+                </label>
+                <select
+                  id={`${uid}-pmode`}
+                  value={pairMode}
+                  onChange={(e) =>
+                    setPairMode(e.target.value as "PAIRED_KIOSK" | "LOCKED_COUNTER_TAB")
+                  }
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
+                >
+                  <option value="PAIRED_KIOSK">شاشة / تابلت كشك مستقل</option>
+                  <option value="LOCKED_COUNTER_TAB">تبويب مقفل على جهاز الكاشير</option>
+                </select>
+              </div>
+              <div className="md:col-span-2">
+                <label htmlFor={`${uid}-pidle`} className="block font-bold mb-1">
+                  إعادة ضبط (ث)
+                </label>
+                <select
+                  id={`${uid}-pidle`}
+                  value={pairIdleSec}
+                  onChange={(e) => setPairIdleSec(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-mono font-bold"
+                >
+                  <option value="60">60 ثانية</option>
+                  <option value="90">90 ثانية</option>
+                  <option value="120">120 ثانية</option>
+                </select>
+              </div>
+              <div className="md:col-span-1">
+                <label htmlFor={`${uid}-ppin`} className="block font-bold mb-1">
+                  PIN خروج
+                </label>
+                <input
+                  id={`${uid}-ppin`}
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={pairExitPin}
+                  onChange={(e) => setPairExitPin(e.target.value)}
+                  placeholder="1234"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-2 font-mono text-center font-bold"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <button
+                  type="submit"
+                  disabled={busyId === "pair"}
+                  className="w-full py-2 rounded-xl accent-bg font-black"
+                >
+                  {busyId === "pair" ? "..." : "إصدار رابط إقران"}
+                </button>
+              </div>
+            </form>
+
+            {pairedOutput && (
+              <div className="p-3 rounded-xl border border-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 space-y-2">
+                <div className="font-black text-emerald-900 dark:text-emerald-200 flex items-center justify-between gap-2">
+                  <span>✅ رابط الإقران (يظهر مرة واحدة فقط): {pairedOutput.label}</span>
+                  <button type="button" onClick={() => setPairedOutput(null)}>
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <code
+                    dir="ltr"
+                    className="flex-1 truncate px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border font-mono text-[11px]"
+                  >
+                    {pairedOutput.kioskUrl}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(pairedOutput.kioskUrl);
+                      onToast("تم نسخ رابط الإقران");
+                    }}
+                    className="px-3 py-1.5 rounded-lg border border-emerald-400 bg-white dark:bg-slate-900 font-bold inline-flex items-center gap-1"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>نسخ</span>
+                  </button>
+                  <a
+                    href={pairedOutput.kioskUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3 py-1.5 rounded-lg accent-bg font-extrabold inline-flex items-center gap-1"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>فتح شاشة الكشك</span>
+                  </a>
+                </div>
+              </div>
+            )}
+
+            {kioskDevices.length > 0 && (
+              <div className="overflow-x-auto">
+                <table className="w-full text-right text-[11px]">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-500">
+                      <th className="p-1.5">الجهاز</th>
+                      <th className="p-1.5">النمط</th>
+                      <th className="p-1.5">الحالة</th>
+                      <th className="p-1.5">آخر اتصال</th>
+                      <th className="p-1.5">التحكم</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/70 dark:divide-slate-700">
+                    {kioskDevices.map((d) => (
+                      <tr key={d.deviceId}>
+                        <td className="p-1.5 font-bold">
+                          {d.label} <span className="font-mono text-[10px] text-slate-500">({d.deviceId})</span>
+                        </td>
+                        <td className="p-1.5">
+                          {d.mode === "LOCKED_COUNTER_TAB" ? "تبويب مقفل" : "كشك مستقل"} · {d.idleTimeoutSec}ث
+                        </td>
+                        <td className="p-1.5">
+                          <span
+                            className={`px-2 py-0.5 rounded-full font-extrabold text-[10px] ${
+                              d.status === "ACTIVE"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : d.status === "SUSPENDED"
+                                  ? "bg-amber-100 text-amber-800"
+                                  : "bg-rose-100 text-rose-800"
+                            }`}
+                          >
+                            {d.status}
+                          </span>
+                        </td>
+                        <td className="p-1.5 font-mono text-[10px]">{d.lastSeenAt.slice(0, 19).replace("T", " ")}</td>
+                        <td className="p-1.5 flex flex-wrap gap-1">
+                          {d.status !== "ACTIVE" && d.status !== "REVOKED" && (
+                            <button
+                              type="button"
+                              disabled={busyId === d.deviceId}
+                              onClick={() => void handleKioskDeviceAction(d.deviceId, "ACTIVATE_KIOSK")}
+                              className="px-2 py-0.5 rounded bg-emerald-600 text-white font-bold"
+                            >
+                              تفعيل
+                            </button>
+                          )}
+                          {d.status === "ACTIVE" && (
+                            <button
+                              type="button"
+                              disabled={busyId === d.deviceId}
+                              onClick={() => void handleKioskDeviceAction(d.deviceId, "SUSPEND_KIOSK")}
+                              className="px-2 py-0.5 rounded border border-amber-400 text-amber-800 font-bold"
+                            >
+                              إيقاف مؤقت
+                            </button>
+                          )}
+                          {d.status !== "REVOKED" && (
+                            <button
+                              type="button"
+                              disabled={busyId === d.deviceId}
+                              onClick={() => void handleKioskDeviceAction(d.deviceId, "REVOKE_KIOSK")}
+                              className="px-2 py-0.5 rounded bg-rose-600 text-white font-bold inline-flex items-center gap-0.5"
+                            >
+                              <Ban className="w-3 h-3" />
+                              <span>إلغاء نهائي</span>
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Filter Tabs */}
+        <div className="flex flex-wrap gap-1.5">
+          {FILTER_BUCKETS.map((b) => {
+            const count =
+              b.states.length === 0
+                ? tickets.length
+                : tickets.filter((t) => b.states.includes(t.gateState)).length;
+            return (
+              <button
+                key={b.key}
+                type="button"
+                onClick={() => setFilterKey(b.key)}
+                className={`px-3 py-1.5 rounded-xl font-extrabold border text-[11px] inline-flex items-center gap-1.5 ${
+                  filterKey === b.key
+                    ? "accent-bg border-transparent shadow-xs"
+                    : "border-slate-300 dark:border-slate-700"
+                }`}
+              >
+                <span>{b.label}</span>
+                <span className="font-mono px-1.5 py-0.2 rounded-full bg-black/10 text-[10px]">
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Settled Receipt Banner */}
+      {settledReceipt && (
+        <div className="p-4 rounded-2xl border-2 border-emerald-400 bg-emerald-50/80 dark:bg-emerald-950/35 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-black text-sm text-emerald-900 dark:text-emerald-100 flex items-center gap-2">
+              <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+              <span>
+                تم تحصيل تذكرة {settledReceipt.queueToken} — فاتورة {settledReceipt.invoiceNumber}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSettledReceipt(null)}
+              className="px-2.5 py-1 rounded-lg border border-emerald-300 font-bold text-[11px]"
+            >
+              إغلاق
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => printGateReceipt(settledReceipt, "THERMAL_80MM")}
+              className="px-3 py-1.5 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1.5"
+            >
+              <Receipt className="w-3.5 h-3.5" />
+              <span>طباعة إيصال 80mm</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => printGateReceipt(settledReceipt, "A4_PORTRAIT")}
+              className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white dark:bg-slate-900 font-extrabold inline-flex items-center gap-1.5"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>طباعة A4 PDF (مع QR)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => shareReceiptWhatsApp(settledReceipt)}
+              className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-extrabold inline-flex items-center gap-1.5"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>مشاركة واتساب</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Cash Tender & Collect Modal */}
+      {payingTicket && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleCollectAndPaySubmit}
+            className="bg-white dark:bg-slate-900 rounded-2xl border border-emerald-400 max-w-md w-full p-5 space-y-3 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <div className="font-black text-sm flex items-center gap-2">
+                <Banknote className="w-4 h-4 text-emerald-600" />
+                <span>
+                  تحصيل تذكرة {payingTicket.queueToken} — {payingTicket.customerName}
+                </span>
+              </div>
+              <button type="button" onClick={() => setPayingTicket(null)}>
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 font-bold flex justify-between">
+              <span>إجمالي الفاتورة:</span>
+              <span className="font-mono font-black text-sm">
+                {formatMoney(
+                  payingTicket.totalConfirmed || payingTicket.totalEstimated,
+                  payingTicket.currency
+                )}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block font-bold mb-1">المبلغ المدفوع الآن</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={payAmountInput}
+                  onChange={(e) => setPayAmountInput(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 font-mono font-bold"
+                />
+              </div>
+              <div>
+                <label className="block font-bold mb-1">المستلم من العميل (للباقي)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={tenderedInput}
+                  onChange={(e) => setTenderedInput(e.target.value)}
+                  className="w-full rounded-xl border border-emerald-400 bg-transparent px-3 py-2 font-mono font-bold"
+                />
+              </div>
+            </div>
+
+            {Number(tenderedInput) > Number(payAmountInput) && (
+              <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 font-black flex justify-between">
+                <span>الباقي للعميل:</span>
+                <span className="font-mono">
+                  {formatMoney(
+                    Math.max(0, Number(tenderedInput) - Number(payAmountInput)),
+                    payingTicket.currency
+                  )}
+                </span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block font-bold mb-1">الخزينة / البنك</label>
+                <select
+                  value={payTreasuryId}
+                  onChange={(e) => setPayTreasuryId(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
+                >
+                  {treasuryAccounts.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.nameAr || t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold mb-1">الصرف المخزني</label>
+                <select
+                  value={payFulfillmentMode}
+                  onChange={(e) =>
+                    setPayFulfillmentMode(
+                      e.target.value as "DIRECT_COUNTER_DISPATCH" | "QUEUE_OUTBOUND_PICK"
+                    )
+                  }
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
+                >
+                  <option value="DIRECT_COUNTER_DISPATCH">صرف فوري مباشر</option>
+                  <option value="QUEUE_OUTBOUND_PICK">أمر تجهيز عبر المستودع</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPayingTicket(null)}
+                className="px-3 py-2 rounded-xl border border-slate-300 font-bold"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={busyId === payingTicket.id}
+                className="px-4 py-2 rounded-xl accent-bg font-black"
+              >
+                {busyId === payingTicket.id ? "جاري الترحيل..." : "تحصيل وإصدار الفاتورة وسند القبض"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Live Walk-In Gate Tickets List */}
+      {visibleTickets.length === 0 ? (
+        <div className="card-surface rounded-2xl p-8 border border-dashed border-slate-300 dark:border-slate-700 text-center text-slate-500">
+          لا توجد تذاكر حالياً في هذا التصنيف. عند دخول عميل من شاشة الكشك `/portal/kiosk` ستظهر تذكرته هنا فوراً.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {visibleTickets.map((t) => {
+            const badge = STATE_BADGE[t.gateState];
+            const isBusy = busyId === t.id;
+            return (
+              <div
+                key={t.id}
+                data-testid={`gate-ticket-card-${t.queueToken}`}
+                className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono font-black text-base text-emerald-700 dark:text-emerald-300">
+                        {t.queueToken}
+                      </span>
+                      <span className="font-black text-sm">{t.customerName}</span>
+                      {t.isReturningCustomer && (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                          عميل مسجل
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-500 flex flex-wrap gap-2 font-mono">
+                      {t.customerPhone && <span>{t.customerPhone}</span>}
+                      {t.customerAccountCode && <span>COA {t.customerAccountCode}</span>}
+                      <span>· {t.deviceLabel}</span>
+                    </div>
+                  </div>
+                  <span className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold shrink-0 ${badge.cls}`}>
+                    {badge.label}
+                  </span>
+                </div>
+
+                {t.lines.length > 0 && (
+                  <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-2.5 space-y-1 text-[11px]">
+                    {t.lines.slice(0, 4).map((l, idx) => (
+                      <div key={idx} className="flex justify-between gap-2">
+                        <span className="truncate font-bold">
+                          {l.description}{" "}
+                          <span className="text-slate-500">
+                            ({fmtNum(l.quantity)} {l.unitLabel})
+                          </span>
+                        </span>
+                        <span className="font-mono shrink-0">
+                          {l.lineTotal > 0 ? fmtNum(l.lineTotal) : "خاص"}
+                        </span>
+                      </div>
+                    ))}
+                    {t.lines.length > 4 && (
+                      <div className="text-[10px] text-slate-500">
+                        + {t.lines.length - 4} أصناف أخرى
+                      </div>
+                    )}
+                    <div className="pt-1 border-t border-slate-200 dark:border-slate-700 flex justify-between font-black">
+                      <span>الإجمالي:</span>
+                      <span className="font-mono text-emerald-700 dark:text-emerald-300">
+                        {formatMoney(t.totalConfirmed || t.totalEstimated, t.currency)}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {!readOnly && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    {t.gateState === "PENDING_ENTRY_APPROVAL" && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        data-testid={`gate-approve-entry-${t.queueToken}`}
+                        onClick={() => void handleGateAction(t, "APPROVE_ENTRY")}
+                        className="px-3 py-1.5 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1"
+                      >
+                        <UserCheck className="w-3.5 h-3.5" />
+                        <span>موافقة دخول</span>
+                      </button>
+                    )}
+
+                    {["SELF_REGISTERED", "STAFF_CONFIRMED", "PREPARING", "READY_FOR_PAYMENT"].includes(
+                      t.gateState
+                    ) && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          data-testid={`gate-open-composer-${t.queueToken}`}
+                          onClick={() =>
+                            t.linkedDraftId
+                              ? onOpenDraftInComposer(t.linkedDraftId)
+                              : void handleGateAction(t, "CONFIRM_TO_DRAFT")
+                          }
+                          className="px-3 py-1.5 rounded-xl border border-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-200 font-extrabold inline-flex items-center gap-1"
+                        >
+                          <FilePlus2 className="w-3.5 h-3.5" />
+                          <span>فتح في البيع المباشر</span>
+                        </button>
+                        {t.gateState !== "PREPARING" && t.gateState !== "READY_FOR_PAYMENT" && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              void handleGateAction(t, "UPDATE_STATUS", "PREPARING")
+                            }
+                            className="px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold inline-flex items-center gap-1"
+                          >
+                            <Package className="w-3.5 h-3.5" />
+                            <span>جاري التجهيز</span>
+                          </button>
+                        )}
+                        {t.gateState !== "READY_FOR_PAYMENT" && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              void handleGateAction(t, "UPDATE_STATUS", "READY_FOR_PAYMENT")
+                            }
+                            className="px-2.5 py-1.5 rounded-xl border border-emerald-400 text-emerald-800 dark:text-emerald-300 font-bold inline-flex items-center gap-1"
+                          >
+                            <Clock className="w-3.5 h-3.5" />
+                            <span>جاهز للدفع</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          data-testid={`gate-collect-pay-${t.queueToken}`}
+                          onClick={() => {
+                            const amt = t.totalConfirmed || t.totalEstimated;
+                            setPayingTicket(t);
+                            setPayAmountInput(String(amt));
+                            setTenderedInput(String(amt));
+                          }}
+                          className="px-3 py-1.5 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1"
+                        >
+                          <Banknote className="w-3.5 h-3.5" />
+                          <span>تحصيل وطباعة الإيصال</span>
+                        </button>
+                      </>
+                    )}
+
+                    {t.gateState === "PAID_COLLECTED" && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => printGateReceipt(t, "THERMAL_80MM")}
+                          className="px-2.5 py-1.5 rounded-xl border border-slate-300 font-bold inline-flex items-center gap-1"
+                        >
+                          <Receipt className="w-3.5 h-3.5" />
+                          <span>80mm</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => printGateReceipt(t, "A4_PORTRAIT")}
+                          className="px-2.5 py-1.5 rounded-xl border border-slate-300 font-bold inline-flex items-center gap-1"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>A4 PDF</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => shareReceiptWhatsApp(t)}
+                          className="px-2.5 py-1.5 rounded-xl bg-emerald-600 text-white font-bold inline-flex items-center gap-1"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          <span>واتساب</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          data-testid={`gate-mark-exited-${t.queueToken}`}
+                          onClick={() => void handleGateAction(t, "UPDATE_STATUS", "EXITED")}
+                          className="px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-extrabold inline-flex items-center gap-1"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          <span>تأكيد الخروج</span>
+                        </button>
+                      </>
+                    )}
+
+                    {!["PAID_COLLECTED", "EXITED", "CANCELLED"].includes(t.gateState) && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleGateAction(t, "UPDATE_STATUS", "CANCELLED")}
+                        className="px-2 py-1.5 rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-bold inline-flex items-center gap-1"
+                      >
+                        <XCircle className="w-3.5 h-3.5" />
+                        <span>إلغاء</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

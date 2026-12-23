@@ -1,0 +1,1729 @@
+"use client";
+
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  Ban,
+  Camera,
+  CameraOff,
+  CheckCircle2,
+  Clock,
+  KeyRound,
+  Lock,
+  Package,
+  Plus,
+  Printer,
+  QrCode,
+  Receipt,
+  RefreshCw,
+  RotateCcw,
+  ScanBarcode,
+  Search,
+  ShoppingCart,
+  Trash2,
+  UserCheck,
+  X,
+} from "lucide-react";
+import {
+  CameraBarcodeScanner,
+  HidWedgeScanner,
+  playScanFeedback,
+} from "@/lib/barcode/scannerTransports";
+import { PORTAL_CATEGORY_TEMPLATES, type PortalCategoryTemplateSpec } from "@/lib/clientPortal/catalogFacets";
+import { fmtNum } from "@/lib/formulas";
+import { formatIsoToDmy, formatMoney } from "@/lib/uiFormatters";
+import {
+  printUasDocument,
+  type PrintPaperFormat,
+} from "@/lib/print/uasDocumentPrinter";
+import type { TenantUnitOfMeasureOption } from "@/components/sales/directSalesTypes";
+import type { WalkInGateState } from "@/lib/kiosk/walkInGateEngine";
+
+interface KioskBranding {
+  tenantSlug: string;
+  tenantNameAr: string;
+  tenantNameEn: string;
+  primaryColor: string;
+  accentColor: string;
+  logoUrl: string | null;
+  contactPhone: string;
+  contactAddress: string;
+}
+
+interface KioskDeviceInfo {
+  deviceId: string;
+  slug: string;
+  label: string;
+  status: string;
+  mode: "PAIRED_KIOSK" | "LOCKED_COUNTER_TAB";
+  idleTimeoutSec: number;
+  hasExitPin: boolean;
+}
+
+interface KioskCatalogItem {
+  id: string;
+  sku: string;
+  barcode: string | null;
+  nameAr: string;
+  nameEn: string;
+  brand: string | null;
+  categoryLabel: string;
+  templateKey: string;
+  inStock: boolean;
+  availabilityStatus: string;
+  baseUnitCode: string;
+  baseUnitLabel: string;
+  unitTiers: Array<{
+    unitCode: string;
+    unitLabel: string;
+    multiplierToBase: number;
+    unitPrice: number;
+  }>;
+}
+
+interface KioskCartLine {
+  key: string;
+  itemId: string | null;
+  sku: string;
+  description: string;
+  unitCode: string;
+  unitLabel: string;
+  customUnitLabel: string;
+  factorToBase: number;
+  quantity: number;
+  unitPrice: number;
+  isUnlistedCustom: boolean;
+  notes: string;
+  unitTiers: Array<{
+    unitCode: string;
+    unitLabel: string;
+    multiplierToBase: number;
+    unitPrice: number;
+  }>;
+}
+
+interface CustomerTicketState {
+  id: string;
+  requestNumber: string;
+  queueToken: string;
+  queueDate: string;
+  gateState: WalkInGateState;
+  expired: boolean;
+  expiresAt: string;
+  customerName: string;
+  customerPhone: string;
+  isReturningCustomer: boolean;
+  currency: string;
+  totalEstimated: number;
+  totalConfirmed: number;
+  paidAmount: number;
+  balanceDue: number;
+  tenderedCash: number | null;
+  changeDue: number;
+  invoiceNumber: string | null;
+  receiptVoucherNumber: string | null;
+  qrVerificationHash: string | null;
+  hasUnlistedCustomItems: boolean;
+  lines: Array<{
+    itemId: string | null;
+    sku: string;
+    description: string;
+    unitCode: string;
+    unitLabel: string;
+    factorToBase: number;
+    quantity: number;
+    unitPrice: number;
+    lineTotal: number;
+    isUnlistedCustom: boolean;
+    notes: string | null;
+  }>;
+  createdAt: string;
+}
+
+function getKioskCredStorageKey(): string {
+  const host = typeof window !== "undefined" ? window.location.host.toLowerCase() : "default";
+  return `uas-kiosk-device-cred-v1:${host}`;
+}
+
+function loadStoredKioskCreds(): { deviceId: string; token: string; lockedTab?: boolean } | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(getKioskCredStorageKey());
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { deviceId?: string; token?: string; lockedTab?: boolean };
+    if (parsed?.deviceId && parsed?.token) {
+      return {
+        deviceId: String(parsed.deviceId),
+        token: String(parsed.token),
+        lockedTab: Boolean(parsed.lockedTab),
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+function saveStoredKioskCreds(creds: { deviceId: string; token: string; lockedTab?: boolean } | null) {
+  if (typeof window === "undefined") return;
+  try {
+    if (!creds) {
+      window.localStorage.removeItem(getKioskCredStorageKey());
+    } else {
+      window.localStorage.setItem(getKioskCredStorageKey(), JSON.stringify(creds));
+    }
+  } catch {
+    // ignore
+  }
+}
+
+const STATE_LABEL_AR: Record<WalkInGateState, string> = {
+  PENDING_ENTRY_APPROVAL: "بانتظار موافقة الموظف للدخول",
+  GATE_APPROVED: "تمت الموافقة — يمكنك تسجيل طلبك الآن",
+  SELF_REGISTERED: "تم تسجيل الطلب — بانتظار اعتماد الموظف",
+  STAFF_CONFIRMED: "تم اعتماد الطلب — جاري المراجعة",
+  PREPARING: "جاري التجهيز في المستودع",
+  READY_FOR_PAYMENT: "جاهز للدفع والاستلام عند الكاشير",
+  PAID_COLLECTED: "تم الدفع والاستلام بنجاح",
+  EXITED: "شكراً لزيارتكم — تم تأكيد الخروج",
+  CANCELLED: "تم إلغاء الطلب",
+};
+
+export function CustomerSelfServiceKioskApp() {
+  const uid = useId();
+
+  // Kiosk Device Credentials (strictly isolated from staff cookies!)
+  const [creds, setCreds] = useState<{ deviceId: string; token: string; lockedTab?: boolean } | null>(
+    null
+  );
+  const [credChecked, setCredChecked] = useState(false);
+  const [manualDeviceId, setManualDeviceId] = useState("");
+  const [manualToken, setManualToken] = useState("");
+  const [revokedNotice, setRevokedNotice] = useState<string | null>(null);
+
+  // Branding & Device Config
+  const [branding, setBranding] = useState<KioskBranding>({
+    tenantSlug: "default",
+    tenantNameAr: "بوابة العملاء الحضورية",
+    tenantNameEn: "Customer Self-Service Gate",
+    primaryColor: "#059669",
+    accentColor: "#047857",
+    logoUrl: null,
+    contactPhone: "",
+    contactAddress: "",
+  });
+  const [device, setDevice] = useState<KioskDeviceInfo | null>(null);
+  const [unitOptions, setUnitOptions] = useState<TenantUnitOfMeasureOption[]>([]);
+  const [templates, setTemplates] = useState<readonly PortalCategoryTemplateSpec[]>(
+    PORTAL_CATEGORY_TEMPLATES
+  );
+
+  // Customer Session State (wiped completely on idle auto-reset)
+  const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+  const [customerCardCode, setCustomerCardCode] = useState("");
+  const [activeTicket, setActiveTicket] = useState<CustomerTicketState | null>(null);
+  const [cart, setCart] = useState<KioskCartLine[]>([]);
+  const [cartNotes, setCartNotes] = useState("");
+
+  // Catalog Search & 7-Template Category Tabs
+  const [selectedTemplate, setSelectedTemplate] = useState<string>("ALL");
+  const [catalogSearch, setCatalogSearch] = useState("");
+  const [catalogItems, setCatalogItems] = useState<KioskCatalogItem[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogMeta, setCatalogMeta] = useState({ totalCatalogCount: 0, totalMatches: 0 });
+  const catalogAbortRef = useRef<AbortController | null>(null);
+
+  // Unlisted Custom Item Request (client_goods_registration)
+  const [showCustomForm, setShowCustomForm] = useState(false);
+  const [customItemName, setCustomItemName] = useState("");
+  const [customItemQty, setCustomItemQty] = useState("1");
+  const [customItemUnitCode, setCustomItemUnitCode] = useState("CARTON");
+  const [customItemUnitCustom, setCustomItemUnitCustom] = useState("");
+  const [customItemNotes, setCustomItemNotes] = useState("");
+
+  // Camera Barcode Scanner
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraRef = useRef<CameraBarcodeScanner | null>(null);
+
+  // Exit PIN Modal (Locked Counter Tab mode)
+  const [exitPinModalOpen, setExitPinModalOpen] = useState(false);
+  const [exitPinInput, setExitPinInput] = useState("");
+  const [exitPinError, setExitPinError] = useState<string | null>(null);
+  const [unlockedTab, setUnlockedTab] = useState(false);
+
+  // Idle Auto-Reset Timer
+  const lastActivityRef = useRef<number>(0);
+  const [idleRemainingSec, setIdleRemainingSec] = useState<number | null>(null);
+
+  // Toast / Status
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setNotice(msg);
+    window.setTimeout(() => {
+      setNotice((prev) => (prev === msg ? null : prev));
+    }, 4000);
+  }, []);
+
+  // Wipe ONLY customer session state (keeping kiosk device pairing intact)
+  const resetCustomerSession = useCallback(
+    (toastMsg?: string) => {
+      setCustomerName("");
+      setCustomerPhone("");
+      setCustomerCardCode("");
+      setActiveTicket(null);
+      setCart([]);
+      setCartNotes("");
+      setCatalogSearch("");
+      setSelectedTemplate("ALL");
+      setShowCustomForm(false);
+      setCustomItemName("");
+      setCustomItemQty("1");
+      setCustomItemNotes("");
+      setIdleRemainingSec(null);
+      cameraRef.current?.stop();
+      setCameraOpen(false);
+      if (toastMsg) showToast(toastMsg);
+    },
+    [showToast]
+  );
+
+  // Hydrate credentials from URL (?deviceId=&token=) or localStorage on mount
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active || typeof window === "undefined") return;
+      const sp = new URLSearchParams(window.location.search);
+      const urlDeviceId = (sp.get("deviceId") || "").trim();
+      const urlToken = (sp.get("token") || "").trim();
+      const urlLocked = sp.get("mode") === "locked_tab";
+      if (urlDeviceId && urlToken) {
+        const nextCreds = { deviceId: urlDeviceId, token: urlToken, lockedTab: urlLocked };
+        saveStoredKioskCreds(nextCreds);
+        setCreds(nextCreds);
+        // Strip token from browser URL cleanly so it never lingers in address bar/history
+        window.history.replaceState({}, "", "/portal/kiosk");
+      } else {
+        const stored = loadStoredKioskCreds();
+        if (stored) setCreds(stored);
+      }
+      setCredChecked(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Fetch public branding when unpaired
+  useEffect(() => {
+    if (!credChecked || creds) return;
+    fetch("/api/portal/kiosk?action=branding", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { branding?: KioskBranding } | null) => {
+        if (d?.branding) setBranding(d.branding);
+      })
+      .catch(() => null);
+  }, [credChecked, creds]);
+
+  // Authenticated Kiosk Fetch Helper (strictly sends ONLY X-Kiosk-* headers, handles 403 DEVICE_REVOKED immediately)
+  const kioskFetch = useCallback(
+    async (url: string, init?: RequestInit): Promise<Response | null> => {
+      if (!creds) return null;
+      const headers = new Headers(init?.headers || {});
+      headers.set("X-Kiosk-Device-Id", creds.deviceId);
+      headers.set("X-Kiosk-Token", creds.token);
+      if (init?.body && !headers.has("Content-Type")) {
+        headers.set("Content-Type", "application/json");
+      }
+      const res = await fetch(url, {
+        ...init,
+        headers,
+        credentials: "omit", // Zero cross-contamination with staff session cookies!
+        cache: "no-store",
+      });
+      if (res.status === 403) {
+        const body = (await res.clone().json().catch(() => ({}))) as {
+          code?: string;
+          error?: string;
+          clearCredentials?: boolean;
+        };
+        if (body.code === "DEVICE_REVOKED" || body.clearCredentials) {
+          saveStoredKioskCreds(null);
+          setCreds(null);
+          setDevice(null);
+          resetCustomerSession();
+          setRevokedNotice(
+            body.error || "تم إلغاء صلاحية جهاز الكشك من إدارة المنشأة (403 DEVICE_REVOKED)."
+          );
+          return null;
+        }
+        if (body.code === "DEVICE_SUSPENDED") {
+          setRevokedNotice(body.error || "تم إيقاف هذا الجهاز مؤقتاً من قبل الإدارة.");
+          return null;
+        }
+      }
+      return res;
+    },
+    [creds, resetCustomerSession]
+  );
+
+  const activeTicketId = activeTicket?.id || "";
+
+  // Sync Kiosk Device Config + Active Ticket Status (initial + 3.5s polling while ticket is active)
+  const refreshStatus = useCallback(async () => {
+    if (!creds) return;
+    const qs = new URLSearchParams({ action: "status" });
+    if (activeTicketId) qs.set("ticketId", activeTicketId);
+    const res = await kioskFetch(`/api/portal/kiosk?${qs.toString()}`);
+    if (!res?.ok) return;
+    const data = (await res.json()) as {
+      branding?: KioskBranding;
+      device?: KioskDeviceInfo;
+      unitOptions?: TenantUnitOfMeasureOption[];
+      templates?: PortalCategoryTemplateSpec[];
+      ticket?: CustomerTicketState | null;
+    };
+    setRevokedNotice(null);
+    if (data.branding) setBranding(data.branding);
+    if (data.device) setDevice(data.device);
+    if (Array.isArray(data.unitOptions)) setUnitOptions(data.unitOptions);
+    if (Array.isArray(data.templates) && data.templates.length > 0) setTemplates(data.templates);
+    if (data.ticket) {
+      setActiveTicket(data.ticket);
+    }
+  }, [creds, activeTicketId, kioskFetch]);
+
+  useEffect(() => {
+    if (!creds) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void refreshStatus();
+    });
+    return () => {
+      active = false;
+    };
+  }, [creds, refreshStatus]);
+
+  // Poll status automatically when waiting for entry approval or fulfillment updates
+  useEffect(() => {
+    if (!creds || !activeTicket) return;
+    if (activeTicket.gateState === "EXITED" || activeTicket.gateState === "CANCELLED") return;
+    const id = window.setInterval(() => {
+      void refreshStatus();
+    }, 3500);
+    return () => window.clearInterval(id);
+  }, [creds, activeTicket, refreshStatus]);
+
+  // Load customer-safe catalog when in GATE_APPROVED state (1-letter search + 7-template tabs)
+  useEffect(() => {
+    if (!creds || activeTicket?.gateState !== "GATE_APPROVED") return;
+    const timer = window.setTimeout(() => {
+      catalogAbortRef.current?.abort();
+      const controller = new AbortController();
+      catalogAbortRef.current = controller;
+      setCatalogLoading(true);
+      const qs = new URLSearchParams({
+        action: "catalog",
+        limit: "30",
+      });
+      if (catalogSearch.trim()) qs.set("q", catalogSearch.trim());
+      if (selectedTemplate !== "ALL") qs.set("templateKey", selectedTemplate);
+
+      kioskFetch(`/api/portal/kiosk?${qs.toString()}`, { signal: controller.signal })
+        .then((r) => (r && r.ok ? r.json() : null))
+        .then(
+          (
+            d: {
+              items?: KioskCatalogItem[];
+              totalCatalogCount?: number;
+              totalMatches?: number;
+            } | null
+          ) => {
+            if (!d || controller.signal.aborted) return;
+            setCatalogItems(Array.isArray(d.items) ? d.items : []);
+            setCatalogMeta({
+              totalCatalogCount: Number(d.totalCatalogCount || 0),
+              totalMatches: Number(d.totalMatches || 0),
+            });
+          }
+        )
+        .catch(() => null)
+        .finally(() => {
+          if (!controller.signal.aborted) setCatalogLoading(false);
+        });
+    }, 160);
+    return () => window.clearTimeout(timer);
+  }, [creds, activeTicket?.gateState, catalogSearch, selectedTemplate, kioskFetch]);
+
+  // Idle Auto-Reset (60-120s) wiping customer data cleanly before next buyer approaches
+  useEffect(() => {
+    const hasCustomerData = Boolean(
+      activeTicket || cart.length > 0 || customerName.trim() || customerPhone.trim()
+    );
+    if (!device || !hasCustomerData) return;
+
+    const timeoutSec = Math.max(30, device.idleTimeoutSec || 90);
+    lastActivityRef.current = Date.now();
+    const markActive = () => {
+      lastActivityRef.current = Date.now();
+    };
+    const events = ["pointerdown", "keydown", "touchstart", "click"] as const;
+    for (const ev of events) window.addEventListener(ev, markActive, { passive: true });
+
+    const interval = window.setInterval(() => {
+      const elapsedSec = Math.floor((Date.now() - lastActivityRef.current) / 1000);
+      const rem = timeoutSec - elapsedSec;
+      if (rem <= 0) {
+        resetCustomerSession("تم إعادة ضبط الشاشة تلقائياً للعميل التالي");
+      } else if (rem <= 15) {
+        setIdleRemainingSec(rem);
+      } else {
+        setIdleRemainingSec(null);
+      }
+    }, 1000);
+
+    return () => {
+      for (const ev of events) window.removeEventListener(ev, markActive);
+      window.clearInterval(interval);
+    };
+  }, [device, activeTicket, cart.length, customerName, customerPhone, resetCustomerSession]);
+
+  // Add catalog item to kiosk cart
+  const addCatalogItemToCart = useCallback(
+    (item: KioskCatalogItem, preferredUnitCode?: string) => {
+      const tier =
+        (preferredUnitCode
+          ? item.unitTiers.find(
+              (t) => t.unitCode.toUpperCase() === preferredUnitCode.toUpperCase()
+            )
+          : undefined) ||
+        item.unitTiers[0] || {
+          unitCode: item.baseUnitCode || "PIECE",
+          unitLabel: item.baseUnitLabel || "حبة",
+          multiplierToBase: 1,
+          unitPrice: 0,
+        };
+
+      setCart((prev) => {
+        const idx = prev.findIndex(
+          (l) => l.itemId === item.id && l.unitCode.toUpperCase() === tier.unitCode.toUpperCase()
+        );
+        if (idx >= 0) {
+          return prev.map((l, i) => (i === idx ? { ...l, quantity: l.quantity + 1 } : l));
+        }
+        return [
+          ...prev,
+          {
+            key: `kc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            itemId: item.id,
+            sku: item.sku,
+            description: item.nameAr,
+            unitCode: tier.unitCode,
+            unitLabel: tier.unitLabel,
+            customUnitLabel: "",
+            factorToBase: tier.multiplierToBase || 1,
+            quantity: 1,
+            unitPrice: tier.unitPrice,
+            isUnlistedCustom: false,
+            notes: "",
+            unitTiers: item.unitTiers,
+          },
+        ];
+      });
+      showToast(`✅ تمت الإضافة: ${item.nameAr} (${tier.unitLabel})`);
+    },
+    [showToast]
+  );
+
+  // Barcode scan lookup (HID + Camera -> /api/portal/kiosk?action=barcode)
+  const handleKioskBarcodeScan = useCallback(
+    async (rawCode: string) => {
+      const code = rawCode.trim();
+      if (!code || activeTicket?.gateState !== "GATE_APPROVED") return;
+      const res = await kioskFetch(
+        `/api/portal/kiosk?action=barcode&code=${encodeURIComponent(code)}`
+      );
+      if (!res?.ok) return;
+      const data = (await res.json()) as {
+        found?: boolean;
+        match?: {
+          itemId: string;
+          sku: string;
+          nameAr: string;
+          unitCode: string;
+          unitLabel: string;
+          multiplierToBase: number;
+          unitPrice: number;
+          inStock: boolean;
+        } | null;
+      };
+      if (!data.found || !data.match) {
+        playScanFeedback("error");
+        showToast(`⚠️ الباركود (${code}) غير مسجل — يمكنك إضافته كصنف مخصص`);
+        return;
+      }
+      playScanFeedback("success");
+      const m = data.match;
+      setCart((prev) => {
+        const idx = prev.findIndex(
+          (l) => l.itemId === m.itemId && l.unitCode.toUpperCase() === m.unitCode.toUpperCase()
+        );
+        if (idx >= 0) {
+          return prev.map((l, i) => (i === idx ? { ...l, quantity: l.quantity + 1 } : l));
+        }
+        return [
+          ...prev,
+          {
+            key: `kc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            itemId: m.itemId,
+            sku: m.sku,
+            description: m.nameAr,
+            unitCode: m.unitCode,
+            unitLabel: m.unitLabel,
+            customUnitLabel: "",
+            factorToBase: m.multiplierToBase || 1,
+            quantity: 1,
+            unitPrice: m.unitPrice,
+            isUnlistedCustom: false,
+            notes: "",
+            unitTiers: [
+              {
+                unitCode: m.unitCode,
+                unitLabel: m.unitLabel,
+                multiplierToBase: m.multiplierToBase || 1,
+                unitPrice: m.unitPrice,
+              },
+            ],
+          },
+        ];
+      });
+      showToast(`✅ تم مسح: ${m.nameAr} (${m.unitLabel})`);
+    },
+    [activeTicket?.gateState, kioskFetch, showToast]
+  );
+
+  // HID wedge listener active during Goods Registration
+  useEffect(() => {
+    if (!creds || activeTicket?.gateState !== "GATE_APPROVED") return;
+    const hid = new HidWedgeScanner({
+      onScan: (evt) => void handleKioskBarcodeScan(evt.code),
+    });
+    hid.start();
+    return () => hid.stop();
+  }, [creds, activeTicket?.gateState, handleKioskBarcodeScan]);
+
+  useEffect(() => {
+    return () => {
+      cameraRef.current?.stop();
+    };
+  }, []);
+
+  async function toggleCameraScanner() {
+    if (cameraOpen) {
+      cameraRef.current?.stop();
+      setCameraOpen(false);
+      return;
+    }
+    setCameraOpen(true);
+    setTimeout(async () => {
+      if (!videoRef.current) return;
+      if (!cameraRef.current) cameraRef.current = new CameraBarcodeScanner();
+      const ok = await cameraRef.current.start({
+        videoEl: videoRef.current,
+        facingMode: "environment",
+        onScan: (evt) => void handleKioskBarcodeScan(evt.code),
+        onError: (msg) => {
+          setCameraOpen(false);
+          showToast(msg);
+        },
+      });
+      if (!ok) setCameraOpen(false);
+    }, 60);
+  }
+
+  // Step 1: Request Gate Entry
+  async function handleRequestEntry(e: React.FormEvent) {
+    e.preventDefault();
+    if (busy || (!customerName.trim() && !customerCardCode.trim())) return;
+    setBusy(true);
+    try {
+      const res = await kioskFetch("/api/portal/kiosk", {
+        method: "POST",
+        headers: {
+          "X-Idempotency-Key": `kiosk-entry-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        },
+        body: JSON.stringify({
+          action: "REQUEST_ENTRY",
+          customerName: customerName.trim(),
+          customerPhone: customerPhone.trim(),
+          customerCardCode: customerCardCode.trim() || null,
+        }),
+      });
+      if (!res) return;
+      const data = (await res.json()) as { error?: string; ticket?: CustomerTicketState };
+      if (!res.ok || !data.ticket) {
+        showToast(data.error || "تعذر تسجيل طلب الدخول");
+        return;
+      }
+      setActiveTicket(data.ticket);
+      showToast(`✅ تم إصدار رقم الدور ${data.ticket.queueToken} — بانتظار موافقة الموظف`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Step 2: Add Custom / Unlisted Item to Cart
+  function handleAddCustomItem(e: React.FormEvent) {
+    e.preventDefault();
+    if (!customItemName.trim()) return;
+    const qty = Math.max(0.01, Number(customItemQty) || 1);
+    const matchedUom = unitOptions.find((u) => u.code === customItemUnitCode);
+    const label =
+      customItemUnitCode === "OTHER"
+        ? customItemUnitCustom.trim() || "وحدة مخصصة"
+        : matchedUom?.nameAr || "كرتون";
+    setCart((prev) => [
+      ...prev,
+      {
+        key: `kc-custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        itemId: null,
+        sku: "",
+        description: customItemName.trim(),
+        unitCode: customItemUnitCode,
+        unitLabel: label,
+        customUnitLabel: customItemUnitCode === "OTHER" ? label : "",
+        factorToBase: 1,
+        quantity: qty,
+        unitPrice: 0,
+        isUnlistedCustom: true,
+        notes: customItemNotes.trim(),
+        unitTiers: [],
+      },
+    ]);
+    setCustomItemName("");
+    setCustomItemQty("1");
+    setCustomItemUnitCustom("");
+    setCustomItemNotes("");
+    setShowCustomForm(false);
+    showToast("✅ تم إضافة الصنف المخصص إلى طلبك");
+  }
+
+  // Step 3: Submit Registered Goods -> SELF_REGISTERED
+  async function handleSubmitGoods() {
+    if (busy || !activeTicket || cart.length === 0) return;
+    setBusy(true);
+    try {
+      const res = await kioskFetch("/api/portal/kiosk", {
+        method: "POST",
+        headers: {
+          "X-Idempotency-Key": `kiosk-goods-${activeTicket.id}-${Date.now()}`,
+        },
+        body: JSON.stringify({
+          action: "REGISTER_GOODS",
+          ticketId: activeTicket.id,
+          notes: cartNotes.trim(),
+          items: cart.map((l) => ({
+            itemId: l.itemId,
+            description: l.description,
+            unitCode: l.unitCode,
+            unitLabel: l.unitCode === "OTHER" ? l.customUnitLabel || l.unitLabel : l.unitLabel,
+            customUnitLabel: l.unitCode === "OTHER" ? l.customUnitLabel || l.unitLabel : null,
+            factorToBase: l.factorToBase,
+            quantity: l.quantity,
+            unitPrice: l.unitPrice,
+            isUnlistedCustom: l.isUnlistedCustom,
+            notes: l.notes || null,
+          })),
+        }),
+      });
+      if (!res) return;
+      const data = (await res.json()) as { error?: string; ticket?: CustomerTicketState };
+      if (!res.ok || !data.ticket) {
+        showToast(data.error || "تعذر إرسال الطلب");
+        return;
+      }
+      setActiveTicket(data.ticket);
+      cameraRef.current?.stop();
+      setCameraOpen(false);
+      showToast(`✅ تم إرسال طلبك (${data.ticket.queueToken}) إلى الكاشير بنجاح`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function printProformaSlip(ticket: CustomerTicketState, format: PrintPaperFormat) {
+    void printUasDocument({
+      titleAr:
+        format === "THERMAL_80MM"
+          ? `تذكرة الدور وطلب عميل — ${ticket.queueToken}`
+          : `ملخص طلب مبدئي (بوابة العملاء) — ${ticket.queueToken}`,
+      titleEn: `Customer Gate Queue Token ${ticket.queueToken}`,
+      documentNumber: ticket.invoiceNumber || ticket.requestNumber,
+      documentDate: formatIsoToDmy(ticket.queueDate),
+      currency: ticket.currency,
+      status: ticket.gateState === "PAID_COLLECTED" || ticket.gateState === "EXITED" ? "POSTED" : "DRAFT",
+      format,
+      letterhead: {
+        companyNameAr: branding.tenantNameAr,
+        companyNameEn: branding.tenantNameEn,
+        logoUrl: branding.logoUrl,
+        phone: branding.contactPhone || undefined,
+        address: branding.contactAddress || undefined,
+        primaryColor: branding.primaryColor,
+        accentColor: branding.accentColor,
+        tenantSlug: branding.tenantSlug,
+      },
+      metadata: [
+        { labelAr: "رقم الدور", value: ticket.queueToken },
+        { labelAr: "العميل", value: ticket.customerName },
+        ...(ticket.customerPhone ? [{ labelAr: "الجوال", value: ticket.customerPhone }] : []),
+        { labelAr: "الحالة", value: STATE_LABEL_AR[ticket.gateState] },
+        ...(ticket.receiptVoucherNumber
+          ? [{ labelAr: "سند القبض", value: ticket.receiptVoucherNumber }]
+          : []),
+      ],
+      summaryCards: [
+        {
+          labelAr: "الإجمالي التقديري",
+          value: formatMoney(ticket.totalConfirmed || ticket.totalEstimated, ticket.currency),
+        },
+        ...(ticket.paidAmount > 0
+          ? [
+              {
+                labelAr: "المدفوع",
+                value: formatMoney(ticket.paidAmount, ticket.currency),
+                tone: "emerald" as const,
+              },
+            ]
+          : []),
+      ],
+      tables: [
+        {
+          headingAr: "الأصناف المسجلة",
+          columns: [
+            { key: "desc", labelAr: "الصنف" },
+            { key: "unit", labelAr: "الوحدة" },
+            { key: "qty", labelAr: "الكمية", numeric: true },
+            { key: "total", labelAr: "الإجمالي", numeric: true },
+          ],
+          rows: ticket.lines.map((l) => ({
+            desc: l.isUnlistedCustom ? `${l.description} (طلب خاص)` : l.description,
+            unit: l.unitLabel,
+            qty: fmtNum(l.quantity),
+            total: l.lineTotal > 0 ? fmtNum(l.lineTotal) : "يُحدد عند الكاشير",
+          })),
+        },
+      ],
+      qrHash: ticket.qrVerificationHash || undefined,
+    });
+  }
+
+  async function handleVerifyExitPin(e: React.FormEvent) {
+    e.preventDefault();
+    setExitPinError(null);
+    const res = await kioskFetch("/api/portal/kiosk", {
+      method: "POST",
+      body: JSON.stringify({ action: "VERIFY_EXIT_PIN", pin: exitPinInput.trim() }),
+    });
+    if (!res) return;
+    const data = (await res.json()) as { valid?: boolean; error?: string };
+    if (!data.valid) {
+      setExitPinError(data.error || "رمز الخروج غير صحيح");
+      return;
+    }
+    setUnlockedTab(true);
+    setExitPinModalOpen(false);
+    setExitPinInput("");
+  }
+
+  const cartTotal = useMemo(
+    () =>
+      Math.round(
+        cart.reduce(
+          (s, l) => s + Math.max(0, l.quantity) * Math.max(0, l.unitPrice),
+          0
+        ) * 100
+      ) / 100,
+    [cart]
+  );
+
+  const isLockedTabMode = Boolean(device?.mode === "LOCKED_COUNTER_TAB" || creds?.lockedTab);
+
+  // --- Screen A: Revoked or Unpaired Device ---
+  if (!creds) {
+    return (
+      <div
+        dir="rtl"
+        data-testid="kiosk-pairing-screen"
+        className="min-h-screen bg-slate-50 text-slate-900 flex items-center justify-center p-4"
+      >
+        <div className="max-w-md w-full bg-white rounded-3xl border border-slate-200 shadow-xl p-6 space-y-5">
+          <div className="text-center space-y-2">
+            {branding.logoUrl && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={branding.logoUrl}
+                alt={branding.tenantNameAr}
+                className="w-16 h-16 mx-auto rounded-2xl object-contain border border-slate-200 p-1"
+              />
+            )}
+            <h1 className="text-xl font-black">{branding.tenantNameAr}</h1>
+            <p className="text-xs text-slate-500 font-bold">
+              بوابة العملاء الحضورية — الخدمة الذاتية (الكشك / التبويب المقفل)
+            </p>
+          </div>
+
+          {revokedNotice && (
+            <div
+              data-testid="kiosk-revoked-banner"
+              className="p-3.5 rounded-2xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-bold flex items-start gap-2"
+            >
+              <Ban className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{revokedNotice}</span>
+            </div>
+          )}
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!manualDeviceId.trim() || !manualToken.trim()) return;
+              const next = { deviceId: manualDeviceId.trim(), token: manualToken.trim() };
+              saveStoredKioskCreds(next);
+              setCreds(next);
+              setRevokedNotice(null);
+            }}
+            className="space-y-3 text-xs"
+          >
+            <div>
+              <label htmlFor={`${uid}-dev`} className="block font-bold mb-1">
+                معرف جهاز الكشك (Device ID)
+              </label>
+              <input
+                id={`${uid}-dev`}
+                dir="ltr"
+                value={manualDeviceId}
+                onChange={(e) => setManualDeviceId(e.target.value)}
+                placeholder="kiosk-..."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 font-mono font-bold"
+              />
+            </div>
+            <div>
+              <label htmlFor={`${uid}-tok`} className="block font-bold mb-1">
+                رمز الإقران (Pairing Token)
+              </label>
+              <input
+                id={`${uid}-tok`}
+                type="password"
+                dir="ltr"
+                value={manualToken}
+                onChange={(e) => setManualToken(e.target.value)}
+                placeholder="uksk_..."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 font-mono font-bold"
+              />
+            </div>
+            <button
+              type="submit"
+              style={{ backgroundColor: branding.primaryColor }}
+              className="w-full py-3 rounded-2xl text-white font-black text-sm shadow-md"
+            >
+              تفعيل وإقران شاشة العملاء
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      dir="rtl"
+      data-testid="kiosk-active-app"
+      className="min-h-screen bg-slate-50 text-slate-900 flex flex-col"
+    >
+      {/* Clean Branded Kiosk Header (ZERO admin/staff navigation links!) */}
+      <header
+        style={{ borderBottomColor: branding.primaryColor }}
+        className="bg-white border-b-4 px-4 py-3 shadow-xs sticky top-0 z-20"
+      >
+        <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            {branding.logoUrl && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={branding.logoUrl}
+                alt={branding.tenantNameAr}
+                className="w-11 h-11 rounded-xl object-contain border border-slate-200 p-1 bg-white"
+              />
+            )}
+            <div>
+              <h1 className="text-base sm:text-lg font-black leading-tight">
+                {branding.tenantNameAr}
+              </h1>
+              <div className="text-[11px] font-bold text-slate-500">
+                بوابة الخدمة الذاتية للعملاء • {device?.label || creds.deviceId}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {idleRemainingSec !== null && (
+              <span
+                data-testid="kiosk-idle-countdown"
+                className="px-3 py-1 rounded-full bg-amber-100 text-amber-900 text-xs font-black animate-pulse"
+              >
+                إعادة ضبط خلال {idleRemainingSec} ث
+              </span>
+            )}
+            {activeTicket && (
+              <span
+                style={{ backgroundColor: branding.primaryColor }}
+                className="px-3 py-1.5 rounded-xl text-white font-mono font-black text-sm shadow-xs"
+              >
+                دور: {activeTicket.queueToken}
+              </span>
+            )}
+            {isLockedTabMode && !unlockedTab && (
+              <button
+                type="button"
+                data-testid="kiosk-locked-tab-pin-btn"
+                onClick={() => setExitPinModalOpen(true)}
+                className="px-2.5 py-1.5 rounded-xl border border-slate-300 text-slate-700 text-[11px] font-bold inline-flex items-center gap-1"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>تبويب مقفل</span>
+              </button>
+            )}
+            {unlockedTab && (
+              <button
+                type="button"
+                onClick={() => {
+                  saveStoredKioskCreds(null);
+                  setCreds(null);
+                  setUnlockedTab(false);
+                }}
+                className="px-2.5 py-1.5 rounded-xl bg-rose-600 text-white text-[11px] font-extrabold"
+              >
+                فصل الشاشة
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {notice && (
+        <div className="max-w-5xl w-full mx-auto px-4 pt-3">
+          <div className="p-3 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold shadow-sm">
+            {notice}
+          </div>
+        </div>
+      )}
+
+      {/* Exit PIN Modal for Locked Counter Tab */}
+      {exitPinModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <div className="font-black text-sm flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-emerald-600" />
+                <span>إلغاء قفل التبويب (للموظف فقط)</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExitPinModalOpen(false)}
+                className="p-1 rounded-lg hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleVerifyExitPin} className="space-y-3 text-xs">
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                value={exitPinInput}
+                onChange={(e) => setExitPinInput(e.target.value)}
+                placeholder="أدخل رمز الخروج (4 أرقام)"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-center font-mono text-lg tracking-widest font-black"
+              />
+              {exitPinError && <div className="text-rose-600 font-bold">{exitPinError}</div>}
+              <button
+                type="submit"
+                style={{ backgroundColor: branding.primaryColor }}
+                className="w-full py-2.5 rounded-xl text-white font-black"
+              >
+                تحقق وإلغاء القفل
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <main className="flex-1 max-w-5xl w-full mx-auto p-4 space-y-4">
+        {/* STEP 1: Customer Entry Registration */}
+        {!activeTicket && (
+          <div
+            data-testid="kiosk-entry-step"
+            className="max-w-xl mx-auto mt-4 bg-white rounded-3xl border border-slate-200 shadow-lg p-6 space-y-5"
+          >
+            <div className="text-center space-y-1">
+              <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-700 mb-1">
+                <UserCheck className="w-7 h-7" />
+              </div>
+              <h2 className="text-xl font-black">أهلاً بك — سجّل دخولك للبدء</h2>
+              <p className="text-xs text-slate-500 font-bold">
+                أدخل اسمك ورقم جوالك (أو امسح بطاقة العميل) للحصول على رقم دور فوري
+              </p>
+            </div>
+
+            <form onSubmit={handleRequestEntry} className="space-y-3.5 text-sm">
+              <div>
+                <label htmlFor={`${uid}-cname`} className="block text-xs font-extrabold mb-1">
+                  اسم العميل أو المحل *
+                </label>
+                <input
+                  id={`${uid}-cname`}
+                  data-testid="kiosk-customer-name-input"
+                  type="text"
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  placeholder="مثال: بقالة الأمانة / محمد أحمد"
+                  className="w-full rounded-2xl border border-slate-300 px-4 py-3 font-bold"
+                />
+              </div>
+              <div>
+                <label htmlFor={`${uid}-cphone`} className="block text-xs font-extrabold mb-1">
+                  رقم الجوال (لمطابقة حسابك السابق تلقائياً)
+                </label>
+                <input
+                  id={`${uid}-cphone`}
+                  data-testid="kiosk-customer-phone-input"
+                  type="tel"
+                  dir="ltr"
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  placeholder="77xxxxxxx"
+                  className="w-full rounded-2xl border border-slate-300 px-4 py-3 font-mono font-bold text-right"
+                />
+              </div>
+              <div>
+                <label htmlFor={`${uid}-ccard`} className="block text-xs font-extrabold mb-1">
+                  أو رمز بطاقة العميل / QR (اختياري)
+                </label>
+                <div className="relative">
+                  <QrCode className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    id={`${uid}-ccard`}
+                    type="text"
+                    dir="ltr"
+                    value={customerCardCode}
+                    onChange={(e) => setCustomerCardCode(e.target.value)}
+                    placeholder="CUST-0001"
+                    className="w-full rounded-2xl border border-slate-300 pr-10 pl-4 py-2.5 font-mono text-xs"
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={busy || (!customerName.trim() && !customerCardCode.trim())}
+                data-testid="kiosk-request-entry-btn"
+                style={{ backgroundColor: branding.primaryColor }}
+                className="w-full py-3.5 rounded-2xl text-white font-black text-base shadow-md disabled:opacity-45"
+              >
+                {busy ? "جاري إصدار رقم الدور..." : "طلب الدخول وإصدار رقم الدور"}
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* STEP 1B: Waiting for Staff Entry Approval */}
+        {activeTicket && activeTicket.gateState === "PENDING_ENTRY_APPROVAL" && (
+          <div
+            data-testid="kiosk-waiting-approval-step"
+            className="max-w-lg mx-auto mt-6 bg-white rounded-3xl border-2 border-amber-300 shadow-xl p-8 text-center space-y-4"
+          >
+            <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-amber-100 text-amber-700 animate-pulse">
+              <Clock className="w-8 h-8" />
+            </div>
+            <div className="text-xs font-bold text-slate-500">رقم دورك الحالي</div>
+            <div
+              style={{ color: branding.primaryColor }}
+              className="text-5xl font-mono font-black tracking-wider"
+            >
+              {activeTicket.queueToken}
+            </div>
+            <h2 className="text-lg font-black text-amber-900">
+              بانتظار موافقة الموظف للدخول
+            </h2>
+            <p className="text-xs text-slate-600 font-bold">
+              مرحباً <strong>{activeTicket.customerName}</strong>
+              {activeTicket.isReturningCustomer ? " (تم التعرف على حسابك السابق)" : ""}.
+              ستُفتح شاشة تسجيل الأصناف تلقائياً فور موافقة الموظف.
+            </p>
+            <div className="flex justify-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => void refreshStatus()}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>تحديث الحالة</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => resetCustomerSession()}
+                className="px-4 py-2 rounded-xl border border-rose-300 text-rose-700 text-xs font-bold"
+              >
+                إلغاء والبدء من جديد
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* STEP 2: Goods Registration (Catalog Search + 7 Templates + Barcode + Multi-Unit + Unlisted Request) */}
+        {activeTicket && activeTicket.gateState === "GATE_APPROVED" && (
+          <div
+            data-testid="kiosk-goods-registration-step"
+            className="grid grid-cols-1 lg:grid-cols-12 gap-4"
+          >
+            {/* Catalog Browser (7 cols) */}
+            <div className="lg:col-span-7 bg-white rounded-3xl border border-slate-200 p-4 space-y-3 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-black text-sm flex items-center gap-1.5">
+                  <Package className="w-4 h-4 text-emerald-600" />
+                  <span>اختر الأصناف ({fmtNum(catalogMeta.totalCatalogCount)} صنف)</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void toggleCameraScanner()}
+                    className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1 ${
+                      cameraOpen
+                        ? "border-sky-500 bg-sky-50 text-sky-800"
+                        : "border-slate-300"
+                    }`}
+                  >
+                    {cameraOpen ? <CameraOff className="w-3.5 h-3.5" /> : <Camera className="w-3.5 h-3.5" />}
+                    <span>{cameraOpen ? "إغلاق الكاميرا" : "مسح باركود"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="kiosk-toggle-custom-item-btn"
+                    onClick={() => setShowCustomForm((v) => !v)}
+                    className="px-3 py-1.5 rounded-xl border border-emerald-400 bg-emerald-50 text-emerald-800 text-xs font-extrabold inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>صنف غير مدرج</span>
+                  </button>
+                </div>
+              </div>
+
+              {cameraOpen && (
+                <div className="rounded-2xl overflow-hidden bg-slate-950 relative max-w-md mx-auto">
+                  <video ref={videoRef} className="w-full h-44 object-cover" muted playsInline />
+                  <div className="absolute inset-x-6 top-1/2 h-0.5 bg-emerald-400" />
+                </div>
+              )}
+
+              {/* Unlisted Custom Item Form (client_goods_registration) */}
+              {showCustomForm && (
+                <form
+                  onSubmit={handleAddCustomItem}
+                  className="p-3 rounded-2xl bg-amber-50 border border-amber-300 space-y-2 text-xs"
+                >
+                  <div className="font-black text-amber-900">إضافة صنف خاص / غير مدرج في القائمة</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={customItemName}
+                      onChange={(e) => setCustomItemName(e.target.value)}
+                      placeholder="اسم الصنف المطلوب..."
+                      className="sm:col-span-2 rounded-xl border border-amber-300 bg-white px-3 py-2 font-bold"
+                    />
+                    <input
+                      type="number"
+                      min="0.01"
+                      step="any"
+                      value={customItemQty}
+                      onChange={(e) => setCustomItemQty(e.target.value)}
+                      placeholder="الكمية"
+                      className="rounded-xl border border-amber-300 bg-white px-3 py-2 font-mono font-bold text-center"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <select
+                      aria-label="وحدة الصنف الخاص"
+                      value={customItemUnitCode}
+                      onChange={(e) => setCustomItemUnitCode(e.target.value)}
+                      className="rounded-xl border border-amber-300 bg-white px-3 py-2 font-bold"
+                    >
+                      {unitOptions.map((u) => (
+                        <option key={u.code} value={u.code}>
+                          {u.nameAr}
+                        </option>
+                      ))}
+                    </select>
+                    {customItemUnitCode === "OTHER" ? (
+                      <input
+                        type="text"
+                        required
+                        value={customItemUnitCustom}
+                        onChange={(e) => setCustomItemUnitCustom(e.target.value)}
+                        placeholder="اكتب اسم الوحدة..."
+                        className="rounded-xl border border-emerald-400 bg-white px-3 py-2 font-bold"
+                      />
+                    ) : (
+                      <input
+                        type="text"
+                        value={customItemNotes}
+                        onChange={(e) => setCustomItemNotes(e.target.value)}
+                        placeholder="ملاحظة / مواصفات إضافية..."
+                        className="rounded-xl border border-amber-300 bg-white px-3 py-2"
+                      />
+                    )}
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowCustomForm(false)}
+                      className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white font-bold"
+                    >
+                      إلغاء
+                    </button>
+                    <button
+                      type="submit"
+                      style={{ backgroundColor: branding.primaryColor }}
+                      className="px-4 py-1.5 rounded-xl text-white font-black"
+                    >
+                      إضافة للطلب
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* 1-Letter Normalized Search Box */}
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  data-testid="kiosk-catalog-search-input"
+                  value={catalogSearch}
+                  onChange={(e) => setCatalogSearch(e.target.value)}
+                  placeholder="ابحث بحرف واحد أو أكثر (اسم الصنف، علامة، SKU، أو امسح الباركود)..."
+                  className="w-full rounded-2xl border border-emerald-400 pr-10 pl-9 py-2.5 text-xs font-bold"
+                />
+                {catalogLoading ? (
+                  <RefreshCw className="w-4 h-4 animate-spin text-emerald-600 absolute left-3 top-1/2 -translate-y-1/2" />
+                ) : (
+                  <ScanBarcode className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                )}
+              </div>
+
+              {/* 7-Template Commercial Category Tabs */}
+              <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="تصنيفات الكتالوج">
+                <button
+                  type="button"
+                  onClick={() => setSelectedTemplate("ALL")}
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition ${
+                    selectedTemplate === "ALL"
+                      ? "bg-emerald-600 text-white border-transparent"
+                      : "bg-slate-50 border-slate-200 text-slate-700"
+                  }`}
+                >
+                  الكل
+                </button>
+                {templates.map((tpl) => (
+                  <button
+                    key={tpl.templateKey}
+                    type="button"
+                    onClick={() => setSelectedTemplate(tpl.templateKey)}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition ${
+                      selectedTemplate === tpl.templateKey
+                        ? "bg-emerald-600 text-white border-transparent"
+                        : "bg-slate-50 border-slate-200 text-slate-700"
+                    }`}
+                  >
+                    {tpl.shortAr}
+                  </button>
+                ))}
+              </div>
+
+              {/* Touch-Friendly Catalog Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[460px] overflow-y-auto pr-0.5">
+                {catalogItems.length === 0 && !catalogLoading ? (
+                  <div className="sm:col-span-2 p-8 text-center text-xs text-slate-500 border border-dashed rounded-2xl">
+                    لا توجد أصناف مطابقة — جرّب كلمة أخرى أو اضغط &quot;صنف غير مدرج&quot;.
+                  </div>
+                ) : (
+                  catalogItems.map((it) => (
+                    <div
+                      key={it.id}
+                      className="p-3 rounded-2xl border border-slate-200 hover:border-emerald-400 transition space-y-2 bg-slate-50/40"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-black text-xs leading-snug">{it.nameAr}</div>
+                          <div className="text-[10px] text-slate-500 font-mono">
+                            {it.sku} {it.brand ? `· ${it.brand}` : ""}
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                            it.inStock
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-amber-100 text-amber-800"
+                          }`}
+                        >
+                          {it.inStock ? "متوفر" : "حسب الطلب"}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {it.unitTiers.slice(0, 3).map((tier) => (
+                          <button
+                            key={`${it.id}-${tier.unitCode}`}
+                            type="button"
+                            onClick={() => addCatalogItemToCart(it, tier.unitCode)}
+                            style={{ borderColor: branding.primaryColor }}
+                            className="px-2.5 py-1.5 rounded-xl border bg-white hover:bg-emerald-600 hover:text-white text-[11px] font-extrabold inline-flex items-center gap-1 transition"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>{tier.unitLabel}</span>
+                            {tier.multiplierToBase > 1 && (
+                              <span className="font-mono opacity-75">×{tier.multiplierToBase}</span>
+                            )}
+                            <span className="font-mono font-black">{fmtNum(tier.unitPrice)}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {/* Cart & Submit Panel (5 cols) */}
+            <div className="lg:col-span-5 bg-white rounded-3xl border border-slate-200 p-4 flex flex-col justify-between space-y-3 shadow-xs">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="font-black text-sm flex items-center gap-1.5">
+                    <ShoppingCart className="w-4 h-4 text-emerald-600" />
+                    <span>سلة طلبك ({cart.length})</span>
+                  </div>
+                  {cart.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setCart([])}
+                      className="text-[11px] text-rose-600 font-bold"
+                    >
+                      تفريغ السلة
+                    </button>
+                  )}
+                </div>
+
+                {cart.length === 0 ? (
+                  <div className="p-8 rounded-2xl border border-dashed border-slate-300 text-center text-xs text-slate-500">
+                    اختر الأصناف من القائمة أو امسح الباركود لإضافتها إلى طلبك.
+                  </div>
+                ) : (
+                  <div className="space-y-2 max-h-[380px] overflow-y-auto">
+                    {cart.map((line) => (
+                      <div
+                        key={line.key}
+                        className="p-2.5 rounded-2xl border border-slate-200 bg-slate-50/60 space-y-2 text-xs"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="font-black leading-snug">
+                            {line.description}
+                            {line.isUnlistedCustom && (
+                              <span className="mr-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px]">
+                                طلب خاص
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setCart((prev) => prev.filter((l) => l.key !== line.key))}
+                            className="text-rose-600 p-1"
+                            aria-label="حذف الصنف"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-1.5 items-center">
+                          <select
+                            aria-label="الوحدة"
+                            value={line.unitCode}
+                            onChange={(e) => {
+                              const nextCode = e.target.value;
+                              const tier = line.unitTiers.find(
+                                (t) => t.unitCode.toUpperCase() === nextCode.toUpperCase()
+                              );
+                              const uom = unitOptions.find((u) => u.code === nextCode);
+                              setCart((prev) =>
+                                prev.map((l) =>
+                                  l.key === line.key
+                                    ? {
+                                        ...l,
+                                        unitCode: nextCode,
+                                        unitLabel:
+                                          tier?.unitLabel ||
+                                          (nextCode === "OTHER"
+                                            ? l.customUnitLabel || "وحدة مخصصة"
+                                            : uom?.nameAr || nextCode),
+                                        factorToBase: tier?.multiplierToBase || 1,
+                                        unitPrice: tier ? tier.unitPrice : l.unitPrice,
+                                      }
+                                    : l
+                                )
+                              );
+                            }}
+                            className="rounded-xl border border-slate-300 bg-white px-2 py-1.5 font-bold text-[11px]"
+                          >
+                            {line.unitTiers.map((t) => (
+                              <option key={t.unitCode} value={t.unitCode}>
+                                {t.unitLabel}
+                                {t.multiplierToBase > 1 ? ` ×${t.multiplierToBase}` : ""}
+                              </option>
+                            ))}
+                            {unitOptions
+                              .filter(
+                                (u) =>
+                                  !line.unitTiers.some(
+                                    (t) => t.unitCode.toUpperCase() === u.code.toUpperCase()
+                                  )
+                              )
+                              .map((u) => (
+                                <option key={u.code} value={u.code}>
+                                  {u.nameAr}
+                                </option>
+                              ))}
+                          </select>
+
+                          <div className="flex items-center justify-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCart((prev) =>
+                                  prev.map((l) =>
+                                    l.key === line.key
+                                      ? { ...l, quantity: Math.max(1, l.quantity - 1) }
+                                      : l
+                                  )
+                                )
+                              }
+                              className="w-7 h-7 rounded-lg border border-slate-300 bg-white font-black"
+                            >
+                              -
+                            </button>
+                            <input
+                              type="number"
+                              min="0.01"
+                              step="any"
+                              value={line.quantity}
+                              onChange={(e) =>
+                                setCart((prev) =>
+                                  prev.map((l) =>
+                                    l.key === line.key
+                                      ? { ...l, quantity: Math.max(0.01, Number(e.target.value) || 1) }
+                                      : l
+                                  )
+                                )
+                              }
+                              className="w-12 rounded-lg border border-slate-300 bg-white py-1 text-center font-mono font-black"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCart((prev) =>
+                                  prev.map((l) =>
+                                    l.key === line.key ? { ...l, quantity: l.quantity + 1 } : l
+                                  )
+                                )
+                              }
+                              className="w-7 h-7 rounded-lg border border-slate-300 bg-white font-black"
+                            >
+                              +
+                            </button>
+                          </div>
+
+                          <div className="text-left font-mono font-black text-emerald-700">
+                            {line.unitPrice > 0
+                              ? fmtNum(line.quantity * line.unitPrice)
+                              : "عند الكاشير"}
+                          </div>
+                        </div>
+
+                        {line.unitCode === "OTHER" && (
+                          <input
+                            type="text"
+                            value={line.customUnitLabel}
+                            onChange={(e) =>
+                              setCart((prev) =>
+                                prev.map((l) =>
+                                  l.key === line.key
+                                    ? {
+                                        ...l,
+                                        customUnitLabel: e.target.value,
+                                        unitLabel: e.target.value.trim() || "وحدة مخصصة",
+                                      }
+                                    : l
+                                )
+                              )
+                            }
+                            placeholder="اكتب اسم الوحدة المخصصة..."
+                            className="w-full rounded-xl border border-emerald-400 bg-white px-2.5 py-1.5 text-[11px] font-bold"
+                          />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2.5 pt-2 border-t border-slate-200">
+                <input
+                  type="text"
+                  value={cartNotes}
+                  onChange={(e) => setCartNotes(e.target.value)}
+                  placeholder="ملاحظات إضافية للبائع (اختياري)..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+                <div className="flex justify-between items-center text-sm font-black px-1">
+                  <span>الإجمالي التقديري:</span>
+                  <span className="font-mono text-lg text-emerald-700">
+                    {formatMoney(cartTotal, activeTicket.currency)}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy || cart.length === 0}
+                  data-testid="kiosk-submit-goods-btn"
+                  onClick={() => void handleSubmitGoods()}
+                  style={{ backgroundColor: branding.primaryColor }}
+                  className="w-full py-3.5 rounded-2xl text-white font-black text-sm shadow-md disabled:opacity-45"
+                >
+                  {busy ? "جاري إرسال الطلب..." : "تأكيد وإرسال الطلب إلى الكاشير"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* STEP 3: Proforma Order Slip & Live Waiting Status */}
+        {activeTicket &&
+          !["PENDING_ENTRY_APPROVAL", "GATE_APPROVED"].includes(activeTicket.gateState) && (
+            <div
+              data-testid="kiosk-waiting-payment-step"
+              className="max-w-xl mx-auto mt-4 bg-white rounded-3xl border border-slate-200 shadow-xl p-6 space-y-5 text-center"
+            >
+              <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-emerald-100 text-emerald-700">
+                <CheckCircle2 className="w-9 h-9" />
+              </div>
+              <div>
+                <div className="text-xs font-bold text-slate-500">رقم الدور</div>
+                <div
+                  style={{ color: branding.primaryColor }}
+                  className="text-5xl font-mono font-black tracking-wider mt-1"
+                >
+                  {activeTicket.queueToken}
+                </div>
+              </div>
+
+              <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 font-black text-emerald-900 text-sm">
+                {STATE_LABEL_AR[activeTicket.gateState]}
+              </div>
+
+              {/* Live Progress Stepper */}
+              <div className="grid grid-cols-4 gap-1.5 text-[10px] font-extrabold">
+                {[
+                  { key: "SELF_REGISTERED", label: "مسجّل" },
+                  { key: "PREPARING", label: "جاري التجهيز" },
+                  { key: "READY_FOR_PAYMENT", label: "جاهز للدفع" },
+                  { key: "PAID_COLLECTED", label: "تم الاستلام" },
+                ].map((st, idx) => {
+                  const order: Record<string, number> = {
+                    SELF_REGISTERED: 0,
+                    STAFF_CONFIRMED: 0,
+                    PREPARING: 1,
+                    READY_FOR_PAYMENT: 2,
+                    PAID_COLLECTED: 3,
+                    EXITED: 3,
+                  };
+                  const currentIdx = order[activeTicket.gateState] ?? 0;
+                  const reached = currentIdx >= idx;
+                  return (
+                    <div
+                      key={st.key}
+                      className={`py-2 px-1 rounded-xl border ${
+                        reached
+                          ? "bg-emerald-600 text-white border-transparent"
+                          : "bg-slate-50 text-slate-400 border-slate-200"
+                      }`}
+                    >
+                      {st.label}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="text-right rounded-2xl border border-slate-200 p-3 space-y-1.5 text-xs">
+                <div className="flex justify-between font-bold">
+                  <span>العميل: {activeTicket.customerName}</span>
+                  <span>الأصناف: {activeTicket.lines.length}</span>
+                </div>
+                <div className="flex justify-between font-black text-emerald-700">
+                  <span>الإجمالي:</span>
+                  <span className="font-mono">
+                    {formatMoney(
+                      activeTicket.totalConfirmed || activeTicket.totalEstimated,
+                      activeTicket.currency
+                    )}
+                  </span>
+                </div>
+                {activeTicket.invoiceNumber && (
+                  <div className="font-mono text-[11px] text-slate-600">
+                    فاتورة: {activeTicket.invoiceNumber}
+                    {activeTicket.receiptVoucherNumber
+                      ? ` • سند قبض: ${activeTicket.receiptVoucherNumber}`
+                      : ""}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => printProformaSlip(activeTicket, "THERMAL_80MM")}
+                  style={{ backgroundColor: branding.primaryColor }}
+                  className="px-4 py-2.5 rounded-2xl text-white font-black text-xs inline-flex items-center gap-1.5"
+                >
+                  <Receipt className="w-4 h-4" />
+                  <span>طباعة تذكرة الدور (80mm)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => printProformaSlip(activeTicket, "A4_PORTRAIT")}
+                  className="px-4 py-2.5 rounded-2xl border border-slate-300 font-black text-xs inline-flex items-center gap-1.5"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>طباعة ملخص الطلب (A4 PDF)</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="kiosk-next-customer-btn"
+                  onClick={() => resetCustomerSession("الشاشة جاهزة للعميل التالي")}
+                  className="px-4 py-2.5 rounded-2xl border border-emerald-400 text-emerald-800 font-black text-xs inline-flex items-center gap-1.5"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>عميل جديد</span>
+                </button>
+              </div>
+            </div>
+          )}
+      </main>
+    </div>
+  );
+}

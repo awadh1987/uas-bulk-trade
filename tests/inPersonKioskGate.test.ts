@@ -1,0 +1,493 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { NextRequest } from "next/server";
+import { prisma } from "../src/lib/prisma";
+import { ensure6GenerationCoaHierarchy } from "../src/lib/accountingCoreEngine";
+import { ensureCustomerWithAccountTx } from "../src/lib/accounting/ledgerService";
+import { recordStockLayerInTx } from "../src/lib/inventoryGlBridge";
+import {
+  listKioskDevices,
+  pairKioskDevice,
+  setKioskDeviceStatus,
+  verifyKioskDeviceToken,
+  verifyKioskExitPin,
+} from "../src/lib/kiosk/kioskDeviceService";
+import {
+  approveWalkInGateEntry,
+  collectAndPayWalkInTicket,
+  confirmWalkInTicketToDraft,
+  listWalkInGateTickets,
+  registerWalkInGoods,
+  requestWalkInGateEntry,
+  transitionWalkInGateStatus,
+} from "../src/lib/kiosk/walkInGateEngine";
+import { GET as kioskApiGet } from "../src/app/api/portal/kiosk/route";
+
+const ADMIN_ACTOR = {
+  userId: "u-kiosk-admin",
+  userRole: "SUPER_ADMIN",
+  userDisplay: "مدير المبيعات",
+};
+
+async function seedKioskTestMasters() {
+  return prisma.$transaction(async (tx) => {
+    await ensure6GenerationCoaHierarchy(tx);
+
+    const wh =
+      (await tx.warehouse.findFirst({ orderBy: { isDefault: "desc" } })) ||
+      (await tx.warehouse.create({
+        data: {
+          code: "WH-MAIN",
+          nameAr: "المستودع الرئيسي",
+          nameEn: "Main Warehouse",
+          isDefault: true,
+        },
+      }));
+
+    const pieceUnit =
+      (await tx.unitOfMeasure.findFirst({ where: { code: "PIECE" } })) ||
+      (await tx.unitOfMeasure.create({
+        data: { code: "PIECE", nameAr: "حبة", nameEn: "Piece", isBaseDefault: true },
+      }));
+
+    const cartonUnit =
+      (await tx.unitOfMeasure.findFirst({ where: { code: "CARTON" } })) ||
+      (await tx.unitOfMeasure.create({
+        data: { code: "CARTON", nameAr: "كرتون", nameEn: "Carton" },
+      }));
+
+    const item = await tx.inventoryItem.create({
+      data: {
+        tenantSlug: "default",
+        sku: `KIOSK-SKU-${Date.now()}`,
+        barcode: "6298800112233",
+        nameAr: "شَايْ أَخْضَر فاخر",
+        nameEn: "Premium Green Tea",
+        brand: "ماركة الرواد",
+        sectorType: "COMMERCIAL",
+        itemType: "STOCKABLE",
+        status: "ACTIVE",
+        isActive: true,
+        baseUnitId: pieceUnit.id,
+        defaultWarehouseId: wh.id,
+        purchasePrice: 90,
+        wholesalePrice: 2000,
+        retailPrice: 180,
+        minSellPrice: 150,
+        conversions: {
+          create: {
+            unitId: cartonUnit.id,
+            unitCode: "CARTON",
+            unitName: "كرتون",
+            factorToBase: 12,
+            multiplierToBase: 12,
+            sellPrice: 2000,
+            bulkUnitPrice: 2000,
+            partialUnitPrice: 180,
+            isDefaultSalesUnit: true,
+          },
+        },
+      },
+    });
+
+    await recordStockLayerInTx(tx, {
+      itemId: item.id,
+      warehouseId: wh.id,
+      enteredQty: 100,
+      enteredUnitId: pieceUnit.id,
+      factorToBase: 1,
+      qtyBase: 100,
+      unitCostBase: 90,
+      movementType: "OPENING",
+      referenceType: "OPENING",
+      referenceId: "OPEN-KIOSK-TEST",
+      postGl: false,
+    });
+
+    const existingCustomer = await ensureCustomerWithAccountTx(tx, {
+      name: "تاجر الجملة القديم",
+      phone: "967771555888",
+      tenantSlug: "default",
+    });
+
+    const treasury = await tx.treasuryAccount.findFirst({ orderBy: { code: "asc" } });
+    assert.ok(treasury, "Expected seeded TreasuryAccount");
+
+    return { wh, pieceUnit, cartonUnit, item, existingCustomer, treasury };
+  });
+}
+
+test("Kiosk pairing, locked-tab exit PIN, 403 DEVICE_REVOKED immediate revocation, and zero cost/margin leakage on /api/portal/kiosk", async () => {
+  const { item } = await seedKioskTestMasters();
+
+  // 1) Pair locked counter tab with 4-digit exit PIN & 60s idle timeout
+  const paired = await pairKioskDevice({
+    tenantSlug: "default",
+    label: "شاشة الكاونتر الرئيسي",
+    mode: "LOCKED_COUNTER_TAB",
+    idleTimeoutSec: 60,
+    exitPin: "4829",
+    actor: ADMIN_ACTOR,
+  });
+  assert.ok(paired.pairingToken.startsWith("uksk_"));
+  assert.equal(paired.device.status, "ACTIVE");
+  assert.equal(paired.device.mode, "LOCKED_COUNTER_TAB");
+  assert.equal(paired.device.idleTimeoutSec, 60);
+  assert.equal(paired.device.hasExitPin, true);
+
+  // Listing kiosk devices never exposes raw token or PIN hash
+  const listed = await listKioskDevices("default");
+  const found = listed.find((d) => d.deviceId === paired.device.deviceId);
+  assert.ok(found);
+  assert.equal("tokenHash" in found, false);
+  assert.equal("exitPinHash" in found, false);
+
+  // Valid token verifies 200
+  const okVerify = await verifyKioskDeviceToken({
+    tenantSlug: "default",
+    deviceId: paired.device.deviceId,
+    token: paired.pairingToken,
+  });
+  assert.equal(okVerify.ok, true);
+  assert.equal(okVerify.httpStatus, 200);
+
+  // Cross-tenant token use is rejected with 403 TENANT_MISMATCH
+  const wrongTenant = await verifyKioskDeviceToken({
+    tenantSlug: "alnsyry",
+    deviceId: paired.device.deviceId,
+    token: paired.pairingToken,
+  });
+  assert.equal(wrongTenant.ok, false);
+  assert.equal(wrongTenant.httpStatus, 403);
+  assert.equal(wrongTenant.code, "TENANT_MISMATCH");
+
+  // Exit PIN verification accepts correct PIN and rejects wrong PIN
+  const pinOk = await verifyKioskExitPin({
+    tenantSlug: "default",
+    deviceId: paired.device.deviceId,
+    token: paired.pairingToken,
+    pin: "4829",
+  });
+  assert.equal(pinOk.valid, true);
+  assert.equal(pinOk.httpStatus, 200);
+
+  const pinBad = await verifyKioskExitPin({
+    tenantSlug: "default",
+    deviceId: paired.device.deviceId,
+    token: paired.pairingToken,
+    pin: "0000",
+  });
+  assert.equal(pinBad.valid, false);
+  assert.equal(pinBad.httpStatus, 403);
+
+  // 2) Live /api/portal/kiosk?action=catalog 1-letter normalized Arabic search & ZERO cost/margin leakage
+  const catReq = new NextRequest("http://localhost:3010/api/portal/kiosk?action=catalog&q=%D8%B4", {
+    headers: {
+      "X-Kiosk-Device-Id": paired.device.deviceId,
+      "X-Kiosk-Token": paired.pairingToken,
+    },
+  });
+  const catRes = await kioskApiGet(catReq);
+  assert.equal(catRes.status, 200);
+  const catJson = (await catRes.json()) as {
+    success: boolean;
+    items: Array<Record<string, unknown>>;
+  };
+  assert.equal(catJson.success, true);
+  const matched = catJson.items.find((i) => i.id === item.id);
+  assert.ok(matched, "Expected 1-letter normalized Arabic search 'ش' to find diacriticized item");
+  for (const row of catJson.items) {
+    assert.equal("purchasePrice" in row, false, "Kiosk catalog must NEVER leak purchasePrice");
+    assert.equal("avgUnitCostBase" in row, false, "Kiosk catalog must NEVER leak avgUnitCostBase");
+    assert.equal("minSellPrice" in row, false, "Kiosk catalog must NEVER leak minSellPrice");
+    assert.equal("margin" in row, false, "Kiosk catalog must NEVER leak margin");
+  }
+
+  // Barcode lookup on kiosk also leaks ZERO internal cost
+  const bcReq = new NextRequest(
+    "http://localhost:3010/api/portal/kiosk?action=barcode&code=6298800112233",
+    {
+      headers: {
+        "X-Kiosk-Device-Id": paired.device.deviceId,
+        "X-Kiosk-Token": paired.pairingToken,
+      },
+    }
+  );
+  const bcRes = await kioskApiGet(bcReq);
+  assert.equal(bcRes.status, 200);
+  const bcJson = (await bcRes.json()) as { found: boolean; match: Record<string, unknown> };
+  assert.equal(bcJson.found, true);
+  assert.equal("purchasePrice" in bcJson.match, false);
+  assert.equal("internalCost" in bcJson.match, false);
+
+  // 3) Suspend -> 403 DEVICE_SUSPENDED, Re-activate -> 200, Revoke -> immediate 403 DEVICE_REVOKED + clearCredentials
+  await setKioskDeviceStatus({
+    deviceId: paired.device.deviceId,
+    action: "SUSPEND",
+    actor: ADMIN_ACTOR,
+  });
+  const suspVerify = await verifyKioskDeviceToken({
+    tenantSlug: "default",
+    deviceId: paired.device.deviceId,
+    token: paired.pairingToken,
+  });
+  assert.equal(suspVerify.httpStatus, 403);
+  assert.equal(suspVerify.code, "DEVICE_SUSPENDED");
+
+  await setKioskDeviceStatus({
+    deviceId: paired.device.deviceId,
+    action: "REVOKE",
+    reason: "استبدال الجهاز",
+    actor: ADMIN_ACTOR,
+  });
+
+  const revokedReq = new NextRequest("http://localhost:3010/api/portal/kiosk?action=status", {
+    headers: {
+      "X-Kiosk-Device-Id": paired.device.deviceId,
+      "X-Kiosk-Token": paired.pairingToken,
+    },
+  });
+  const revokedRes = await kioskApiGet(revokedReq);
+  assert.equal(revokedRes.status, 403);
+  const revokedJson = (await revokedRes.json()) as { code: string; clearCredentials: boolean };
+  assert.equal(revokedJson.code, "DEVICE_REVOKED");
+  assert.equal(revokedJson.clearCredentials, true);
+});
+
+test("Walk-In Gate full state machine: sequential A-001/A-002 tokens, duplicate-customer prevention, draft import with soft hold (0 GL), atomic cash payment + single ReceiptVoucher + COGS, exit & cancellation", async () => {
+  const { wh, item, existingCustomer, treasury } = await seedKioskTestMasters();
+
+  const paired = await pairKioskDevice({
+    tenantSlug: "default",
+    label: "شاشة البوابة #1",
+    mode: "PAIRED_KIOSK",
+    idleTimeoutSec: 90,
+    actor: ADMIN_ACTOR,
+  });
+
+  // Unlock posting period
+  await prisma.systemSettings.upsert({
+    where: { id: "default" },
+    update: { periodLockDate: "2025-12-31" },
+    create: { id: "default", periodLockDate: "2025-12-31" },
+  });
+
+  const customerCountBefore = await prisma.customer.count({ where: { tenantSlug: "default" } });
+
+  // 1) Returning customer arrives with local phone variant "0771555888" (matches existing "967771555888") -> A-001
+  const t1 = await requestWalkInGateEntry({
+    tenantSlug: "default",
+    deviceId: paired.device.deviceId,
+    deviceLabel: paired.device.label,
+    customerName: "تاجر الجملة القديم",
+    customerPhone: "0771555888",
+  });
+  assert.equal(t1.queueToken, "A-001");
+  assert.equal(t1.gateState, "PENDING_ENTRY_APPROVAL");
+  assert.equal(t1.isReturningCustomer, true);
+  assert.equal(t1.customerId, existingCustomer.id);
+
+  // Second walk-in visitor gets sequential A-002
+  const t2 = await requestWalkInGateEntry({
+    tenantSlug: "default",
+    deviceId: paired.device.deviceId,
+    deviceLabel: paired.device.label,
+    customerName: "عميل جديد حضوري",
+    customerPhone: "779444333",
+  });
+  assert.equal(t2.queueToken, "A-002");
+
+  // Cannot register goods BEFORE staff approves entry
+  await assert.rejects(
+    () =>
+      registerWalkInGoods({
+        tenantSlug: "default",
+        ticketId: t1.id,
+        deviceId: paired.device.deviceId,
+        items: [{ itemId: item.id, description: item.nameAr, unitCode: "CARTON", quantity: 2 }],
+      }),
+    /GATE_ENTRY_NOT_APPROVED/
+  );
+
+  // 2) Staff approves entry -> GATE_APPROVED; returning customer count MUST NOT increase!
+  const t1Approved = await approveWalkInGateEntry({
+    tenantSlug: "default",
+    ticketId: t1.id,
+    actor: ADMIN_ACTOR,
+  });
+  assert.equal(t1Approved.gateState, "GATE_APPROVED");
+  assert.equal(t1Approved.customerId, existingCustomer.id);
+  assert.equal(
+    await prisma.customer.count({ where: { tenantSlug: "default" } }),
+    customerCountBefore,
+    "Returning walk-in must reuse existing Customer + Gen-6 AR 112190xxx (zero duplicates)"
+  );
+
+  // 3) Customer registers 2 cartons (24 base) + 1 unlisted custom item -> SELF_REGISTERED
+  const t1Registered = await registerWalkInGoods({
+    tenantSlug: "default",
+    ticketId: t1.id,
+    deviceId: paired.device.deviceId,
+    notes: "تغليف محكم",
+    items: [
+      {
+        itemId: item.id,
+        description: item.nameAr,
+        unitCode: "CARTON",
+        quantity: 2,
+      },
+      {
+        itemId: null,
+        description: "أكياس تعبئة خاصة",
+        unitCode: "OTHER",
+        customUnitLabel: "رزمة 50 كيس",
+        quantity: 1,
+        unitPrice: 500,
+        isUnlistedCustom: true,
+      },
+    ],
+  });
+  assert.equal(t1Registered.gateState, "SELF_REGISTERED");
+  assert.equal(t1Registered.hasUnlistedCustomItems, true);
+  assert.equal(t1Registered.totalEstimated, 4500); // 2 * 2000 + 500
+
+  // 4) Staff confirms -> imports as DRAFT SalesInvoice with soft stock hold (ZERO JournalEntry posted!)
+  const jeCountBeforeDraft = await prisma.journalEntry.count();
+  const confirmed = await confirmWalkInTicketToDraft({
+    tenantSlug: "default",
+    ticketId: t1.id,
+    warehouseId: wh.id,
+    softHoldEnabled: true,
+    softHoldTtlMinutes: 30,
+    actor: ADMIN_ACTOR,
+  });
+  assert.equal(confirmed.ticket.gateState, "STAFF_CONFIRMED");
+  assert.ok(confirmed.draftId);
+  assert.equal(
+    await prisma.journalEntry.count(),
+    jeCountBeforeDraft,
+    "STAFF_CONFIRMED draft import must NOT post any JournalEntry yet"
+  );
+
+  const balWhileHeld = await prisma.stockBalance.findUnique({
+    where: { itemId_warehouseId: { itemId: item.id, warehouseId: wh.id } },
+  });
+  assert.equal(Number(balWhileHeld?.reservedBaseQty), 24);
+  assert.equal(Number(balWhileHeld?.availableBaseQty), 76);
+
+  // 5) PREPARING -> READY_FOR_PAYMENT -> PAID_COLLECTED (atomic invoice + single ReceiptVoucher + COGS)
+  const preparing = await transitionWalkInGateStatus({
+    tenantSlug: "default",
+    ticketId: t1.id,
+    nextState: "PREPARING",
+    actor: ADMIN_ACTOR,
+  });
+  assert.equal(preparing.gateState, "PREPARING");
+
+  const readyPay = await transitionWalkInGateStatus({
+    tenantSlug: "default",
+    ticketId: t1.id,
+    nextState: "READY_FOR_PAYMENT",
+    actor: ADMIN_ACTOR,
+  });
+  assert.equal(readyPay.gateState, "READY_FOR_PAYMENT");
+
+  const settled = await collectAndPayWalkInTicket({
+    tenantSlug: "default",
+    ticketId: t1.id,
+    warehouseId: wh.id,
+    treasuryAccountId: treasury.id,
+    fulfillmentMode: "DIRECT_COUNTER_DISPATCH",
+    creditPaid: 4500,
+    tenderedCash: 5000,
+    currency: "YER",
+    date: "2026-07-20",
+    skipApprovalCheck: true,
+    actor: ADMIN_ACTOR,
+  });
+  assert.equal(settled.ticket.gateState, "PAID_COLLECTED");
+  assert.equal(settled.invoice.totalAmount, 4500);
+  assert.equal(settled.invoice.paidAmount, 4500);
+  assert.equal(settled.invoice.balanceDue, 0);
+  assert.equal(settled.invoice.hasCogsJournal, true);
+  assert.equal(settled.tenderedCash, 5000);
+  assert.equal(settled.changeDue, 500);
+  assert.ok(settled.receipt?.voucherNumber);
+  assert.ok(settled.invoice.qrVerificationHash);
+
+  // Single canonical ReceiptVoucher only — ZERO duplicate InstallmentVoucher
+  assert.equal(
+    await prisma.installmentVoucher.count({ where: { voucherNo: settled.receipt.voucherNumber } }),
+    0
+  );
+
+  // Stock deducted cleanly from 100 -> 76, reserved released -> 0
+  const balAfterPay = await prisma.stockBalance.findUnique({
+    where: { itemId_warehouseId: { itemId: item.id, warehouseId: wh.id } },
+  });
+  assert.equal(Number(balAfterPay?.onHandBaseQty), 76);
+  assert.equal(Number(balAfterPay?.reservedBaseQty), 0);
+  assert.equal(Number(balAfterPay?.availableBaseQty), 76);
+
+  // 6) Mark Exited -> EXITED
+  const exited = await transitionWalkInGateStatus({
+    tenantSlug: "default",
+    ticketId: t1.id,
+    nextState: "EXITED",
+    actor: ADMIN_ACTOR,
+  });
+  assert.equal(exited.gateState, "EXITED");
+
+  // 7) Cancel A-002 after holding stock -> releases soft hold cleanly
+  await approveWalkInGateEntry({ tenantSlug: "default", ticketId: t2.id, actor: ADMIN_ACTOR });
+  await registerWalkInGoods({
+    tenantSlug: "default",
+    ticketId: t2.id,
+    deviceId: paired.device.deviceId,
+    items: [{ itemId: item.id, description: item.nameAr, unitCode: "CARTON", quantity: 1 }],
+  });
+  await confirmWalkInTicketToDraft({
+    tenantSlug: "default",
+    ticketId: t2.id,
+    warehouseId: wh.id,
+    softHoldEnabled: true,
+    actor: ADMIN_ACTOR,
+  });
+  const balWithT2Hold = await prisma.stockBalance.findUnique({
+    where: { itemId_warehouseId: { itemId: item.id, warehouseId: wh.id } },
+  });
+  assert.equal(Number(balWithT2Hold?.reservedBaseQty), 12);
+
+  const cancelled = await transitionWalkInGateStatus({
+    tenantSlug: "default",
+    ticketId: t2.id,
+    nextState: "CANCELLED",
+    reason: "انسحاب العميل قبل الدفع",
+    actor: ADMIN_ACTOR,
+  });
+  assert.equal(cancelled.gateState, "CANCELLED");
+
+  const balAfterT2Cancel = await prisma.stockBalance.findUnique({
+    where: { itemId_warehouseId: { itemId: item.id, warehouseId: wh.id } },
+  });
+  assert.equal(Number(balAfterT2Cancel?.reservedBaseQty), 0, "Cancelling ticket must release draft soft hold");
+  assert.equal(Number(balAfterT2Cancel?.availableBaseQty), 76);
+
+  // Verify queue listing + audit trail
+  const queue = await listWalkInGateTickets({ tenantSlug: "default", includeCompleted: true });
+  assert.ok(queue.tickets.some((x) => x.queueToken === "A-001" && x.gateState === "EXITED"));
+
+  for (const actionType of [
+    "KIOSK_DEVICE_PAIRED",
+    "KIOSK_ENTRY_REQUESTED",
+    "KIOSK_ENTRY_APPROVED",
+    "KIOSK_GOODS_REGISTERED",
+    "KIOSK_STAFF_CONFIRMED_DRAFT",
+    "KIOSK_PAID_COLLECTED",
+    "KIOSK_EXITED",
+    "KIOSK_CANCELLED",
+  ]) {
+    const log = await prisma.immutableAuditLog.findFirst({ where: { actionType } });
+    assert.ok(log, `Expected ImmutableAuditLog entry for ${actionType}`);
+  }
+});

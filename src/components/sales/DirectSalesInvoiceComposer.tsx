@@ -80,6 +80,8 @@ export interface DirectSalesInvoiceComposerProps {
   enterpriseProfile?: UasEnterpriseProfile | null;
   readOnly?: boolean;
   canEditDate?: boolean;
+  initialDraftIdToOpen?: string | null;
+  onConsumedInitialDraft?: () => void;
   onRefreshState?: () => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -101,6 +103,8 @@ export function DirectSalesInvoiceComposer({
   enterpriseProfile,
   readOnly = false,
   canEditDate = false,
+  initialDraftIdToOpen = null,
+  onConsumedInitialDraft,
   onRefreshState,
   onToast,
 }: DirectSalesInvoiceComposerProps) {
@@ -362,6 +366,95 @@ export function DirectSalesInvoiceComposer({
       active = false;
     };
   }, [loadMasters, loadParkedDrafts, loadPosShiftSummary]);
+
+  // Auto-open a specific parked draft (e.g. imported from Walk-In Gate Queue) into a counter tab
+  useEffect(() => {
+    if (!initialDraftIdToOpen) return;
+    let active = true;
+    fetch(`/api/sales/invoices?draftId=${encodeURIComponent(initialDraftIdToOpen)}`, {
+      cache: "no-store",
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { draft?: ServerParkedDraft } | null) => {
+        if (!active || !d?.draft) return;
+        const draft = d.draft;
+        setTickets((prev) => {
+          const existing = prev.find((t) => t.serverDraftId === draft.id);
+          if (existing) {
+            setActiveTicketId(existing.id);
+            return prev;
+          }
+          const imported: CounterTicketState = {
+            id: draft.ticketId || `resumed-${draft.id}`,
+            label: draft.ticketLabel || draft.invoiceNumber,
+            serverDraftId: draft.id,
+            draftNumber: draft.invoiceNumber,
+            selectedCustomerId: draft.customerWasAutoPlaceholder ? "" : draft.customerId,
+            customerSearch: "",
+            warehouseId: draft.warehouseId || warehouses[0]?.id || "",
+            fulfillmentMode: draft.fulfillmentMode || "DIRECT_COUNTER_DISPATCH",
+            lines: draft.lines.map((l) => ({
+              key: l.key || newLineKey(),
+              itemId: l.itemId,
+              sku: l.sku || "",
+              description: l.description,
+              unitId: l.unitId,
+              unitCode: l.unitCode || "PIECE",
+              unitLabel: l.unitLabel || "حبة",
+              customUnitLabel: l.customUnitLabel || (l.unitCode === "OTHER" ? l.unitLabel : ""),
+              baseUnitLabel: l.baseUnitLabel || (l.itemId ? "حبة" : "وحدة"),
+              factorToBase: l.factorToBase || 1,
+              quantity: l.quantity,
+              unitPrice: l.unitPrice,
+              listUnitPrice: l.listUnitPrice ?? l.unitPrice,
+              priceOverridden: Boolean(l.priceOverridden),
+              priceOverrideReason: l.priceOverrideReason || "",
+              warehouseId: l.warehouseId || draft.warehouseId || null,
+              availableBaseQty: null,
+              unitOptions:
+                l.itemId && l.unitCode !== "OTHER"
+                  ? [
+                      {
+                        unitId: l.unitId || "",
+                        unitCode: l.unitCode || "PIECE",
+                        unitLabel: l.unitLabel || "حبة",
+                        factorToBase: l.factorToBase || 1,
+                        bulkUnitPrice: l.unitPrice,
+                        partialUnitPrice: l.unitPrice,
+                        unitPrice: l.unitPrice,
+                        isCatalogConversion: true,
+                      },
+                    ]
+                  : [],
+            })),
+            settlementMode: draft.settlementMode || "CASH",
+            splitPaidInput: draft.splitPaidInput || "",
+            tenderedCashInput:
+              draft.tenderedCash !== null && draft.tenderedCash !== undefined
+                ? String(draft.tenderedCash)
+                : "",
+            treasuryAccountId: draft.treasuryAccountId || defaultTreasuryId,
+            currency:
+              draft.currency === "SAR" || draft.currency === "USD" ? draft.currency : "YER",
+            saleDate: draft.date || new Date().toISOString().slice(0, 10),
+            notes: draft.notes || "",
+            overrideCreditLimit: Boolean(draft.overrideCreditLimit),
+            creditOverrideReason: draft.creditOverrideReason || "",
+            softHoldEnabled: Boolean(draft.softHold.enabled && !draft.softHold.releasedAt),
+            softHoldTtlMinutes: draft.softHold.ttlMinutes || 30,
+            softHoldExpiresAt: draft.softHold.expiresAt,
+            updatedAt: new Date().toISOString(),
+          };
+          setActiveTicketId(imported.id);
+          return [...prev, imported];
+        });
+        onConsumedInitialDraft?.();
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, [initialDraftIdToOpen, onConsumedInitialDraft, warehouses, defaultTreasuryId]);
 
   // Close type-ahead dropdown on outside click
   useEffect(() => {

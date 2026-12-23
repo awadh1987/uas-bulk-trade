@@ -561,7 +561,7 @@ export interface UasNotificationEvent {
 
 export type TenantDeviceStatus = "ACTIVE" | "PENDING_APPROVAL" | "REJECTED" | "SUSPENDED" | "REVOKED";
 export type DeviceSyncMode = "AUTO" | "MANUAL";
-export type DevicePlatformType = "web" | "windows" | "android" | "ios";
+export type DevicePlatformType = "web" | "windows" | "android" | "ios" | "kiosk";
 
 export interface UasTenantDevice {
   id: string;

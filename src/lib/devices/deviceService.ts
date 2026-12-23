@@ -297,13 +297,15 @@ export async function registerOrHeartbeatDevice(
 
   const rawPlat = String(input.platform || "web").trim().toLowerCase();
   const platform: DevicePlatformType =
-  rawPlat === "android"
-    ? "android"
-    : rawPlat === "windows"
-      ? "windows"
-      : rawPlat === "ios"
-        ? "ios"
-        : "web";
+    rawPlat === "android"
+      ? "android"
+      : rawPlat === "windows"
+        ? "windows"
+        : rawPlat === "ios"
+          ? "ios"
+          : rawPlat === "kiosk"
+            ? "kiosk"
+            : "web";
 
   const incomingKey = sanitizeActivationKey(input.activationKey || input.licenseKey);
   const resolvedActivationKey =

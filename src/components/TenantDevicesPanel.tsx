@@ -64,7 +64,9 @@ function formatPlatformBadge(platform: string, appVersion?: string): string {
         ? "Windows EXE"
         : norm === "ios"
           ? "iOS"
-          : "Web";
+          : norm === "kiosk"
+            ? "Kiosk Gate"
+            : "Web";
   return appVersion ? `${label} • v${appVersion}` : label;
 }
 

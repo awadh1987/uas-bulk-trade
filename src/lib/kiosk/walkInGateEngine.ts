@@ -1,0 +1,1552 @@
+import crypto from "node:crypto";
+import type { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { normalizeClientPhone } from "@/lib/clientPortal/clientAuth";
+import {
+  ensureCustomerWithAccountTx,
+  postCustomerReceipt,
+  postSalesInvoice,
+  type DirectSalesFulfillmentMode,
+} from "@/lib/accounting/ledgerService";
+import {
+  computeTenderedCashSummary,
+  convertDraftSalesInvoice,
+  deleteDraftSalesInvoice,
+  saveDraftSalesInvoice,
+} from "@/lib/sales/directSalesDraftEngine";
+import { appendAuditLogTx } from "@/lib/serverBootstrap";
+import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
+import { dAdd, dMul, dSub, round2Decimal, round4Decimal } from "@/lib/decimalMath";
+
+export const WALKIN_GATE_META_KIND = "WALKIN_GATE_V1";
+export const DEFAULT_GATE_TICKET_TTL_HOURS = 4;
+
+export const WALKIN_GATE_STATES = [
+  "PENDING_ENTRY_APPROVAL",
+  "GATE_APPROVED",
+  "SELF_REGISTERED",
+  "STAFF_CONFIRMED",
+  "PREPARING",
+  "READY_FOR_PAYMENT",
+  "PAID_COLLECTED",
+  "EXITED",
+  "CANCELLED",
+] as const;
+
+export type WalkInGateState = (typeof WALKIN_GATE_STATES)[number];
+
+export interface WalkInGateLineItem {
+  id?: string;
+  itemId: string | null;
+  sku: string;
+  description: string;
+  unitId: string | null;
+  unitCode: string;
+  unitLabel: string;
+  customUnitLabel?: string;
+  factorToBase: number;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+  isUnlistedCustom?: boolean;
+  notes?: string | null;
+}
+
+export interface WalkInGateMetadata {
+  __kind: typeof WALKIN_GATE_META_KIND;
+  queueToken: string; // e.g. A-001
+  queueDate: string; // YYYY-MM-DD
+  gateState: WalkInGateState;
+  deviceId: string;
+  deviceLabel: string;
+  customerName: string;
+  customerPhone: string;
+  normalizedPhone: string;
+  customerEmail: string;
+  customerCardCode: string | null;
+  isReturningCustomer: boolean;
+  expiresAt: string;
+  approvedAt: string | null;
+  approvedByName: string | null;
+  registeredAt: string | null;
+  confirmedAt: string | null;
+  confirmedByName: string | null;
+  preparingAt: string | null;
+  readyForPaymentAt: string | null;
+  paidAt: string | null;
+  exitedAt: string | null;
+  cancelledAt: string | null;
+  cancelReason: string | null;
+  invoiceNumber: string | null;
+  receiptVoucherNumber: string | null;
+  outboundNumber: string | null;
+  qrVerificationHash: string | null;
+  tenderedCash: number | null;
+  changeDue: number;
+  paidAmount: number;
+  balanceDue: number;
+  currency: string;
+  fulfillmentMode: DirectSalesFulfillmentMode;
+  hasUnlistedCustomItems: boolean;
+}
+
+export interface WalkInGateTicketView {
+  id: string;
+  requestNumber: string;
+  tenantSlug: string;
+  queueToken: string;
+  queueDate: string;
+  gateState: WalkInGateState;
+  expired: boolean;
+  expiresAt: string;
+  deviceId: string;
+  deviceLabel: string;
+  customerId: string | null;
+  customerAccountCode: string | null;
+  customerName: string;
+  customerPhone: string;
+  customerEmail: string;
+  isReturningCustomer: boolean;
+  currency: string;
+  totalEstimated: number;
+  totalConfirmed: number;
+  paidAmount: number;
+  balanceDue: number;
+  tenderedCash: number | null;
+  changeDue: number;
+  linkedDraftId: string | null;
+  linkedInvoiceId: string | null;
+  linkedReceiptId: string | null;
+  linkedSaleId: string | null;
+  invoiceNumber: string | null;
+  receiptVoucherNumber: string | null;
+  outboundNumber: string | null;
+  qrVerificationHash: string | null;
+  fulfillmentMode: DirectSalesFulfillmentMode;
+  hasUnlistedCustomItems: boolean;
+  notes: string;
+  lines: WalkInGateLineItem[];
+  approvedByName: string | null;
+  approvedAt: string | null;
+  registeredAt: string | null;
+  confirmedAt: string | null;
+  paidAt: string | null;
+  exitedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WalkInActor {
+  userId?: string | null;
+  userRole: string;
+  userDisplay: string;
+}
+
+const VALID_TRANSITIONS: Record<WalkInGateState, WalkInGateState[]> = {
+  PENDING_ENTRY_APPROVAL: ["GATE_APPROVED", "CANCELLED"],
+  GATE_APPROVED: ["SELF_REGISTERED", "STAFF_CONFIRMED", "CANCELLED"],
+  SELF_REGISTERED: ["SELF_REGISTERED", "STAFF_CONFIRMED", "PREPARING", "READY_FOR_PAYMENT", "PAID_COLLECTED", "CANCELLED"],
+  STAFF_CONFIRMED: ["PREPARING", "READY_FOR_PAYMENT", "PAID_COLLECTED", "CANCELLED"],
+  PREPARING: ["READY_FOR_PAYMENT", "PAID_COLLECTED", "CANCELLED"],
+  READY_FOR_PAYMENT: ["PAID_COLLECTED", "CANCELLED"],
+  PAID_COLLECTED: ["EXITED"],
+  EXITED: [],
+  CANCELLED: [],
+};
+
+export function parseWalkInGateMeta(raw: string | null | undefined): WalkInGateMetadata | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<WalkInGateMetadata>;
+    if (!parsed || typeof parsed !== "object" || parsed.__kind !== WALKIN_GATE_META_KIND) {
+      return null;
+    }
+    const gateState = (WALKIN_GATE_STATES as readonly string[]).includes(
+      String(parsed.gateState || "")
+    )
+      ? (parsed.gateState as WalkInGateState)
+      : "PENDING_ENTRY_APPROVAL";
+    return {
+      __kind: WALKIN_GATE_META_KIND,
+      queueToken: String(parsed.queueToken || "A-001"),
+      queueDate: String(parsed.queueDate || new Date().toISOString().slice(0, 10)),
+      gateState,
+      deviceId: String(parsed.deviceId || ""),
+      deviceLabel: String(parsed.deviceLabel || "شاشة العملاء"),
+      customerName: String(parsed.customerName || "عميل حضوري"),
+      customerPhone: String(parsed.customerPhone || ""),
+      normalizedPhone: String(parsed.normalizedPhone || ""),
+      customerEmail: String(parsed.customerEmail || ""),
+      customerCardCode: parsed.customerCardCode ? String(parsed.customerCardCode) : null,
+      isReturningCustomer: Boolean(parsed.isReturningCustomer),
+      expiresAt: String(parsed.expiresAt || new Date(Date.now() + 4 * 3600_000).toISOString()),
+      approvedAt: parsed.approvedAt ? String(parsed.approvedAt) : null,
+      approvedByName: parsed.approvedByName ? String(parsed.approvedByName) : null,
+      registeredAt: parsed.registeredAt ? String(parsed.registeredAt) : null,
+      confirmedAt: parsed.confirmedAt ? String(parsed.confirmedAt) : null,
+      confirmedByName: parsed.confirmedByName ? String(parsed.confirmedByName) : null,
+      preparingAt: parsed.preparingAt ? String(parsed.preparingAt) : null,
+      readyForPaymentAt: parsed.readyForPaymentAt ? String(parsed.readyForPaymentAt) : null,
+      paidAt: parsed.paidAt ? String(parsed.paidAt) : null,
+      exitedAt: parsed.exitedAt ? String(parsed.exitedAt) : null,
+      cancelledAt: parsed.cancelledAt ? String(parsed.cancelledAt) : null,
+      cancelReason: parsed.cancelReason ? String(parsed.cancelReason) : null,
+      invoiceNumber: parsed.invoiceNumber ? String(parsed.invoiceNumber) : null,
+      receiptVoucherNumber: parsed.receiptVoucherNumber ? String(parsed.receiptVoucherNumber) : null,
+      outboundNumber: parsed.outboundNumber ? String(parsed.outboundNumber) : null,
+      qrVerificationHash: parsed.qrVerificationHash ? String(parsed.qrVerificationHash) : null,
+      tenderedCash:
+        parsed.tenderedCash !== null && parsed.tenderedCash !== undefined && Number.isFinite(Number(parsed.tenderedCash))
+          ? round2Decimal(Number(parsed.tenderedCash))
+          : null,
+      changeDue: Math.max(0, round2Decimal(Number(parsed.changeDue) || 0)),
+      paidAmount: Math.max(0, round2Decimal(Number(parsed.paidAmount) || 0)),
+      balanceDue: Math.max(0, round2Decimal(Number(parsed.balanceDue) || 0)),
+      currency: String(parsed.currency || "YER").toUpperCase(),
+      fulfillmentMode:
+        parsed.fulfillmentMode === "QUEUE_OUTBOUND_PICK"
+          ? "QUEUE_OUTBOUND_PICK"
+          : "DIRECT_COUNTER_DISPATCH",
+      hasUnlistedCustomItems: Boolean(parsed.hasUnlistedCustomItems),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function mapGateStateToRequestStatus(state: WalkInGateState): string {
+  switch (state) {
+    case "PENDING_ENTRY_APPROVAL":
+    case "GATE_APPROVED":
+    case "SELF_REGISTERED":
+      return "PENDING_REVIEW";
+    case "STAFF_CONFIRMED":
+    case "PREPARING":
+      return "CONFIRMED";
+    case "READY_FOR_PAYMENT":
+      return "READY_FOR_PICKUP";
+    case "PAID_COLLECTED":
+    case "EXITED":
+      return "COMPLETED";
+    case "CANCELLED":
+      return "CANCELLED";
+  }
+}
+
+function mapGateStateToLifecycle(state: WalkInGateState): string {
+  switch (state) {
+    case "PENDING_ENTRY_APPROVAL":
+    case "GATE_APPROVED":
+      return "draft";
+    case "SELF_REGISTERED":
+      return "submitted";
+    case "STAFF_CONFIRMED":
+      return "confirmed";
+    case "PREPARING":
+      return "outbound_picking";
+    case "READY_FOR_PAYMENT":
+      return "confirmed";
+    case "PAID_COLLECTED":
+    case "EXITED":
+      return "delivered";
+    case "CANCELLED":
+      return "cancelled";
+  }
+}
+
+/**
+ * Ensures a single tenant-scoped walk-in bridge ClientPortalAccount exists to satisfy the
+ * ClientGoodsRequest FK cleanly without creating duplicate/orphan portal accounts per visitor.
+ */
+async function ensureTenantWalkInBridgeAccountTx(
+  tx: Prisma.TransactionClient,
+  tenantSlug: string
+): Promise<{ id: string }> {
+  const normEmail = `kiosk-walkin@${tenantSlug}.local`;
+  const normPhone = `000000000`;
+  const existing = await tx.clientPortalAccount.findFirst({
+    where: {
+      tenantSlug,
+      normalizedEmail: normEmail,
+    },
+    select: { id: true },
+  });
+  if (existing) return existing;
+
+  return tx.clientPortalAccount.create({
+    data: {
+      tenantSlug,
+      fullName: "بوابة العملاء الحضورية (كشك)",
+      phone: normPhone,
+      normalizedPhone: normPhone,
+      email: normEmail,
+      normalizedEmail: normEmail,
+      passwordHash: crypto.randomBytes(32).toString("hex"),
+      clientType: "DIRECT_CLIENT",
+      sectorMode: "COMMERCIAL_ONLY",
+      status: "ACTIVE",
+      notes: "حساب نظام داخلي لربط تذاكر البوابة الحضورية",
+    },
+    select: { id: true },
+  });
+}
+
+/**
+ * Matches an existing tenant Customer by normalized phone, email (via ClientPortalAccount),
+ * or customer code/card — preventing duplicate/orphaned Customer & Gen-6 AR 112190xxx records.
+ */
+export async function matchOrCreateWalkInCustomerTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    tenantSlug: string;
+    name: string;
+    phone?: string | null;
+    email?: string | null;
+    customerCardCode?: string | null;
+    createIfMissing?: boolean;
+  }
+): Promise<{
+  customer: { id: string; code: string; nameAr: string; phone: string; account?: { code: string } | null } | null;
+  portalAccountId: string | null;
+  isReturning: boolean;
+}> {
+  const cleanName = String(params.name || "").trim() || "عميل حضوري";
+  const rawPhone = String(params.phone || "").trim();
+  const phoneCheck = normalizeClientPhone(rawPhone);
+  const normPhone = phoneCheck.normalized || rawPhone.replace(/\D/g, "");
+  const cleanEmail = String(params.email || "").trim().toLowerCase();
+  const cardCode = String(params.customerCardCode || "").trim();
+
+  // Build normalized phone variants (e.g. 770123456, 0770123456, 967770123456, +967770123456)
+  const phoneVariants = new Set<string>();
+  if (rawPhone) phoneVariants.add(rawPhone);
+  if (normPhone) {
+    phoneVariants.add(normPhone);
+    if (normPhone.startsWith("967") && normPhone.length === 12) {
+      phoneVariants.add(normPhone.slice(3));
+      phoneVariants.add(`0${normPhone.slice(3)}`);
+      phoneVariants.add(`+${normPhone}`);
+    } else if (normPhone.length === 9 && normPhone.startsWith("7")) {
+      phoneVariants.add(`967${normPhone}`);
+      phoneVariants.add(`+967${normPhone}`);
+      phoneVariants.add(`0${normPhone}`);
+    }
+  }
+  const phoneList = Array.from(phoneVariants).filter(Boolean);
+
+  // 1) Check ClientPortalAccount by normalizedPhone / normalizedEmail first
+  let linkedPortalAcc: { id: string; customerId: string | null } | null = null;
+  if (phoneList.length > 0 || cleanEmail) {
+    linkedPortalAcc = await tx.clientPortalAccount.findFirst({
+      where: {
+        tenantSlug: params.tenantSlug,
+        OR: [
+          ...(phoneList.length > 0 ? [{ normalizedPhone: { in: phoneList } }, { phone: { in: phoneList } }] : []),
+          ...(cleanEmail ? [{ normalizedEmail: cleanEmail }, { email: cleanEmail }] : []),
+        ],
+      },
+      select: { id: true, customerId: true },
+    });
+  }
+
+  // 2) Match Customer by card code, linkedPortalAcc.customerId, or phone variants
+  let matchedCustomer =
+    (cardCode
+      ? await tx.customer.findFirst({
+          where: {
+            tenantSlug: params.tenantSlug,
+            OR: [{ code: cardCode }, { id: cardCode }],
+          },
+          include: { account: { select: { code: true } } },
+        })
+      : null) ||
+    (linkedPortalAcc?.customerId
+      ? await tx.customer.findFirst({
+          where: { id: linkedPortalAcc.customerId, tenantSlug: params.tenantSlug },
+          include: { account: { select: { code: true } } },
+        })
+      : null);
+
+  if (!matchedCustomer && phoneList.length > 0) {
+    // Check direct phone match + normalized suffix match across tenant customers
+    matchedCustomer = await tx.customer.findFirst({
+      where: {
+        tenantSlug: params.tenantSlug,
+        phone: { in: phoneList },
+      },
+      include: { account: { select: { code: true } } },
+    });
+    if (!matchedCustomer && normPhone.length >= 8) {
+      const last9 = normPhone.slice(-9);
+      const candidates = await tx.customer.findMany({
+        where: {
+          tenantSlug: params.tenantSlug,
+          phone: { contains: last9 },
+        },
+        include: { account: { select: { code: true } } },
+        take: 10,
+      });
+      matchedCustomer =
+        candidates.find((c) => {
+          const cp = normalizeClientPhone(c.phone);
+          return (cp.normalized || c.phone.replace(/\D/g, "")).endsWith(last9);
+        }) || null;
+    }
+  }
+
+  if (matchedCustomer) {
+    return {
+      customer: {
+        id: matchedCustomer.id,
+        code: matchedCustomer.code,
+        nameAr: matchedCustomer.nameAr || matchedCustomer.name,
+        phone: matchedCustomer.phone,
+        account: matchedCustomer.account,
+      },
+      portalAccountId: linkedPortalAcc?.id ?? null,
+      isReturning: true,
+    };
+  }
+
+  if (!params.createIfMissing) {
+    return {
+      customer: null,
+      portalAccountId: linkedPortalAcc?.id ?? null,
+      isReturning: false,
+    };
+  }
+
+  const created = await ensureCustomerWithAccountTx(tx, {
+    name: cleanName,
+    phone: normPhone || rawPhone,
+    tenantSlug: params.tenantSlug,
+  });
+  const hydrated = await tx.customer.findUniqueOrThrow({
+    where: { id: created.id },
+    include: { account: { select: { code: true } } },
+  });
+
+  if (linkedPortalAcc && !linkedPortalAcc.customerId) {
+    await tx.clientPortalAccount.update({
+      where: { id: linkedPortalAcc.id },
+      data: { customerId: hydrated.id },
+    });
+  }
+
+  return {
+    customer: {
+      id: hydrated.id,
+      code: hydrated.code,
+      nameAr: hydrated.nameAr || hydrated.name,
+      phone: hydrated.phone,
+      account: hydrated.account,
+    },
+    portalAccountId: linkedPortalAcc?.id ?? null,
+    isReturning: false,
+  };
+}
+
+/**
+ * Generates a daily sequential queue token per tenant (e.g. A-001, A-002, ...).
+ */
+async function nextDailyQueueTokenTx(
+  tx: Prisma.TransactionClient,
+  tenantSlug: string,
+  dateYmd: string
+): Promise<{ queueToken: string; requestNumber: string }> {
+  const dateCompact = dateYmd.replace(/-/g, "");
+  const prefix = `GATE-${dateCompact}-`;
+  const todayCount = await tx.clientGoodsRequest.count({
+    where: {
+      tenantSlug,
+      requestNumber: { startsWith: prefix },
+    },
+  });
+  let seq = todayCount + 1;
+  for (;;) {
+    const queueToken = `A-${String(seq).padStart(3, "0")}`;
+    const requestNumber = `${prefix}${queueToken.replace("-", "")}`;
+    const exists = await tx.clientGoodsRequest.findUnique({
+      where: { requestNumber },
+      select: { id: true },
+    });
+    if (!exists) {
+      return { queueToken, requestNumber };
+    }
+    seq++;
+  }
+}
+
+async function hydrateWalkInTicketTx(
+  tx: Prisma.TransactionClient,
+  row: {
+    id: string;
+    requestNumber: string;
+    tenantSlug: string;
+    customerId: string | null;
+    currency: string;
+    totalEstimated: Prisma.Decimal | number;
+    totalConfirmed: Prisma.Decimal | number;
+    linkedDraftId: string | null;
+    linkedInvoiceId: string | null;
+    linkedReceiptId: string | null;
+    linkedSaleId: string | null;
+    pickupNotes: string | null;
+    staffNotes: string | null;
+    customDataJson: string;
+    createdAt: Date;
+    updatedAt: Date;
+    lines: Array<{
+      id: string;
+      itemId: string | null;
+      itemTitle: string;
+      requestedQty: Prisma.Decimal | number;
+      confirmedQty: Prisma.Decimal | number | null;
+      unitCode: string;
+      unitLabel: string;
+      customUnitLabel: string | null;
+      unitPrice: Prisma.Decimal | number;
+      lineTotal: Prisma.Decimal | number;
+      multiplierToBase: Prisma.Decimal | number;
+      notes: string | null;
+      optionValuesJson: string;
+    }>;
+  }
+): Promise<WalkInGateTicketView | null> {
+  const meta = parseWalkInGateMeta(row.customDataJson);
+  if (!meta) return null;
+
+  const customer = row.customerId
+    ? await tx.customer.findUnique({
+        where: { id: row.customerId },
+        include: { account: { select: { code: true } } },
+      })
+    : null;
+
+  const isTerminal = meta.gateState === "PAID_COLLECTED" || meta.gateState === "EXITED" || meta.gateState === "CANCELLED";
+  const expired = !isTerminal && new Date(meta.expiresAt).getTime() <= Date.now();
+
+  const lines: WalkInGateLineItem[] = row.lines.map((l) => {
+    let extra: { sku?: string; unitId?: string | null; isUnlistedCustom?: boolean } = {};
+    try {
+      extra = JSON.parse(l.optionValuesJson || "{}") as typeof extra;
+    } catch {
+      extra = {};
+    }
+    return {
+      id: l.id,
+      itemId: l.itemId ?? null,
+      sku: String(extra.sku || ""),
+      description: l.itemTitle,
+      unitId: extra.unitId ?? null,
+      unitCode: l.unitCode || "CARTON",
+      unitLabel: l.customUnitLabel?.trim() || l.unitLabel || "كرتون",
+      customUnitLabel: l.customUnitLabel ?? "",
+      factorToBase: Math.max(0.0001, Number(l.multiplierToBase) || 1),
+      quantity: Number(l.confirmedQty ?? l.requestedQty ?? 0),
+      unitPrice: Number(l.unitPrice || 0),
+      lineTotal: Number(l.lineTotal || 0),
+      isUnlistedCustom: Boolean(extra.isUnlistedCustom || !l.itemId),
+      notes: l.notes ?? null,
+    };
+  });
+
+  return {
+    id: row.id,
+    requestNumber: row.requestNumber,
+    tenantSlug: row.tenantSlug,
+    queueToken: meta.queueToken,
+    queueDate: meta.queueDate,
+    gateState: meta.gateState,
+    expired,
+    expiresAt: meta.expiresAt,
+    deviceId: meta.deviceId,
+    deviceLabel: meta.deviceLabel,
+    customerId: row.customerId,
+    customerAccountCode: customer?.account?.code || null,
+    customerName: customer?.nameAr || meta.customerName,
+    customerPhone: customer?.phone || meta.customerPhone,
+    customerEmail: meta.customerEmail,
+    isReturningCustomer: meta.isReturningCustomer,
+    currency: row.currency || meta.currency || "YER",
+    totalEstimated: round2Decimal(Number(row.totalEstimated || 0)),
+    totalConfirmed: round2Decimal(Number(row.totalConfirmed || 0)),
+    paidAmount: meta.paidAmount,
+    balanceDue: meta.balanceDue,
+    tenderedCash: meta.tenderedCash,
+    changeDue: meta.changeDue,
+    linkedDraftId: row.linkedDraftId ?? null,
+    linkedInvoiceId: row.linkedInvoiceId ?? null,
+    linkedReceiptId: row.linkedReceiptId ?? null,
+    linkedSaleId: row.linkedSaleId ?? null,
+    invoiceNumber: meta.invoiceNumber,
+    receiptVoucherNumber: meta.receiptVoucherNumber,
+    outboundNumber: meta.outboundNumber,
+    qrVerificationHash: meta.qrVerificationHash,
+    fulfillmentMode: meta.fulfillmentMode,
+    hasUnlistedCustomItems: meta.hasUnlistedCustomItems,
+    notes: row.staffNotes || row.pickupNotes || "",
+    lines,
+    approvedByName: meta.approvedByName,
+    approvedAt: meta.approvedAt,
+    registeredAt: meta.registeredAt,
+    confirmedAt: meta.confirmedAt,
+    paidAt: meta.paidAt,
+    exitedAt: meta.exitedAt,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+/**
+ * Step 1 (Kiosk Customer): Requests entry to the in-person self-service gate.
+ * Issues daily sequential queue token (A-001, A-002, ...) in PENDING_ENTRY_APPROVAL state.
+ */
+export async function requestWalkInGateEntry(params: {
+  tenantSlug: string;
+  deviceId: string;
+  deviceLabel: string;
+  customerName: string;
+  customerPhone?: string | null;
+  customerEmail?: string | null;
+  customerCardCode?: string | null;
+  ttlHours?: number;
+}): Promise<WalkInGateTicketView> {
+  const cleanName = String(params.customerName || "").trim();
+  const rawPhone = String(params.customerPhone || "").trim();
+  const cardCode = String(params.customerCardCode || "").trim();
+  if (!cleanName && !cardCode) {
+    throw new Error("CUSTOMER_NAME_REQUIRED: يرجى إدخال اسم العميل أو مسح بطاقة العميل.");
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const match = await matchOrCreateWalkInCustomerTx(tx, {
+      tenantSlug: params.tenantSlug,
+      name: cleanName,
+      phone: rawPhone,
+      email: params.customerEmail,
+      customerCardCode: cardCode || null,
+      createIfMissing: false, // Don't create Customer until staff approves entry
+    });
+
+    const bridgeAcc = match.portalAccountId
+      ? { id: match.portalAccountId }
+      : await ensureTenantWalkInBridgeAccountTx(tx, params.tenantSlug);
+
+    const todayYmd = new Date().toISOString().slice(0, 10);
+    const { queueToken, requestNumber } = await nextDailyQueueTokenTx(
+      tx,
+      params.tenantSlug,
+      todayYmd
+    );
+
+    const phoneCheck = normalizeClientPhone(rawPhone);
+    const resolvedName = match.customer?.nameAr || cleanName || "عميل حضوري";
+    const resolvedPhone = match.customer?.phone || phoneCheck.normalized || rawPhone;
+    const ttlMs = Math.max(1, Math.min(24, Number(params.ttlHours) || DEFAULT_GATE_TICKET_TTL_HOURS)) * 3600_000;
+    const expiresAt = new Date(Date.now() + ttlMs).toISOString();
+
+    const meta: WalkInGateMetadata = {
+      __kind: WALKIN_GATE_META_KIND,
+      queueToken,
+      queueDate: todayYmd,
+      gateState: "PENDING_ENTRY_APPROVAL",
+      deviceId: params.deviceId,
+      deviceLabel: params.deviceLabel,
+      customerName: resolvedName,
+      customerPhone: resolvedPhone,
+      normalizedPhone: phoneCheck.normalized || resolvedPhone.replace(/\D/g, ""),
+      customerEmail: String(params.customerEmail || "").trim().toLowerCase(),
+      customerCardCode: cardCode || null,
+      isReturningCustomer: match.isReturning,
+      expiresAt,
+      approvedAt: null,
+      approvedByName: null,
+      registeredAt: null,
+      confirmedAt: null,
+      confirmedByName: null,
+      preparingAt: null,
+      readyForPaymentAt: null,
+      paidAt: null,
+      exitedAt: null,
+      cancelledAt: null,
+      cancelReason: null,
+      invoiceNumber: null,
+      receiptVoucherNumber: null,
+      outboundNumber: null,
+      qrVerificationHash: null,
+      tenderedCash: null,
+      changeDue: 0,
+      paidAmount: 0,
+      balanceDue: 0,
+      currency: "YER",
+      fulfillmentMode: "DIRECT_COUNTER_DISPATCH",
+      hasUnlistedCustomItems: false,
+    };
+
+    const created = await tx.clientGoodsRequest.create({
+      data: {
+        tenantSlug: params.tenantSlug,
+        requestNumber,
+        clientAccountId: bridgeAcc.id,
+        customerId: match.customer?.id ?? null,
+        status: mapGateStateToRequestStatus("PENDING_ENTRY_APPROVAL"),
+        pickupType: "BRANCH",
+        pickupLocation: "بوابة العملاء الحضورية",
+        customDataJson: JSON.stringify(meta),
+        sectorType: "COMMERCIAL",
+        submissionType: "in_person_kiosk_gate",
+        fulfillmentPreference: "branch_pickup",
+        lifecycleStatus: mapGateStateToLifecycle("PENDING_ENTRY_APPROVAL"),
+        currency: "YER",
+      },
+      include: { lines: true },
+    });
+
+    await appendAuditLogTx(tx, {
+      userId: null,
+      userRole: "KIOSK",
+      userDisplay: `كشك: ${params.deviceLabel}`,
+      actionType: "KIOSK_ENTRY_REQUESTED",
+      entityReference: requestNumber,
+      details: `[tenant:${params.tenantSlug}] طلب دخول حضوري (${queueToken}) للعميل ${resolvedName} (${resolvedPhone || "بدون جوال"})${match.isReturning ? " — عميل مسجل سابقاً" : ""}`,
+    });
+
+    return (await hydrateWalkInTicketTx(tx, created))!;
+  });
+}
+
+/**
+ * Step 2 (Staff): Approves walk-in entry (PENDING_ENTRY_APPROVAL -> GATE_APPROVED).
+ * Matches or creates a single canonical Customer + Gen-6 AR 112190xxx account (zero duplicates).
+ */
+export async function approveWalkInGateEntry(params: {
+  tenantSlug: string;
+  ticketId: string;
+  actor: WalkInActor;
+}): Promise<WalkInGateTicketView> {
+  return prisma.$transaction(async (tx) => {
+    const row = await tx.clientGoodsRequest.findFirst({
+      where: { id: params.ticketId, tenantSlug: params.tenantSlug },
+      include: { lines: true },
+    });
+    if (!row) throw new Error("GATE_TICKET_NOT_FOUND: تذكرة البوابة غير موجودة.");
+    const meta = parseWalkInGateMeta(row.customDataJson);
+    if (!meta) throw new Error("GATE_TICKET_NOT_FOUND: السجل ليس تذكرة بوابة حضورية.");
+
+    if (meta.gateState !== "PENDING_ENTRY_APPROVAL") {
+      throw new Error(`INVALID_STATE_TRANSITION: لا يمكن اعتماد الدخول في حالة (${meta.gateState}).`);
+    }
+
+    const resolved = await matchOrCreateWalkInCustomerTx(tx, {
+      tenantSlug: params.tenantSlug,
+      name: meta.customerName,
+      phone: meta.customerPhone,
+      email: meta.customerEmail,
+      customerCardCode: meta.customerCardCode,
+      createIfMissing: true,
+    });
+
+    const now = new Date();
+    const nextMeta: WalkInGateMetadata = {
+      ...meta,
+      gateState: "GATE_APPROVED",
+      customerName: resolved.customer?.nameAr || meta.customerName,
+      customerPhone: resolved.customer?.phone || meta.customerPhone,
+      isReturningCustomer: resolved.isReturning,
+      approvedAt: now.toISOString(),
+      approvedByName: params.actor.userDisplay,
+    };
+
+    const updated = await tx.clientGoodsRequest.update({
+      where: { id: row.id },
+      data: {
+        customerId: resolved.customer?.id ?? row.customerId,
+        status: mapGateStateToRequestStatus("GATE_APPROVED"),
+        lifecycleStatus: mapGateStateToLifecycle("GATE_APPROVED"),
+        approvedByUserId: params.actor.userId ?? null,
+        approvedByName: params.actor.userDisplay,
+        approvedAt: now,
+        customDataJson: JSON.stringify(nextMeta),
+      },
+      include: { lines: true },
+    });
+
+    await appendAuditLogTx(tx, {
+      ...params.actor,
+      actionType: "KIOSK_ENTRY_APPROVED",
+      entityReference: row.requestNumber,
+      details: `[tenant:${params.tenantSlug}] موافقة دخول العميل ${nextMeta.customerName} (${meta.queueToken}) — العميل: ${resolved.customer?.code || ""}${resolved.isReturning ? " (مطابق سجل قائم)" : " (حساب عميل جديد 112190xxx)"}`,
+    });
+
+    return (await hydrateWalkInTicketTx(tx, updated))!;
+  });
+}
+
+/**
+ * Step 3 (Kiosk Customer): Registers goods & optional unlisted custom items (GATE_APPROVED -> SELF_REGISTERED).
+ * Strictly resolves prices from tenant catalog (never exposes purchasePrice/internal cost).
+ */
+export async function registerWalkInGoods(params: {
+  tenantSlug: string;
+  ticketId: string;
+  deviceId: string;
+  notes?: string;
+  items: Array<{
+    itemId?: string | null;
+    description: string;
+    unitId?: string | null;
+    unitCode?: string | null;
+    unitLabel?: string | null;
+    customUnitLabel?: string | null;
+    factorToBase?: number;
+    quantity: number;
+    unitPrice?: number;
+    isUnlistedCustom?: boolean;
+    notes?: string | null;
+  }>;
+}): Promise<WalkInGateTicketView> {
+  if (!Array.isArray(params.items) || params.items.length === 0) {
+    throw new Error("EMPTY_KIOSK_CART: يرجى إضافة صنف واحد على الأقل قبل تأكيد الطلب.");
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const row = await tx.clientGoodsRequest.findFirst({
+      where: { id: params.ticketId, tenantSlug: params.tenantSlug },
+      include: { lines: true },
+    });
+    if (!row) throw new Error("GATE_TICKET_NOT_FOUND: تذكرة البوابة غير موجودة.");
+    const meta = parseWalkInGateMeta(row.customDataJson);
+    if (!meta) throw new Error("GATE_TICKET_NOT_FOUND: السجل ليس تذكرة بوابة حضورية.");
+    if (meta.deviceId && params.deviceId && meta.deviceId !== params.deviceId) {
+      throw new Error("KIOSK_DEVICE_MISMATCH: هذه التذكرة لا تخص جهاز الكشك الحالي.");
+    }
+    if (meta.gateState !== "GATE_APPROVED" && meta.gateState !== "SELF_REGISTERED") {
+      throw new Error(
+        `GATE_ENTRY_NOT_APPROVED: يرجى انتظار موافقة الموظف على الدخول أولاً (الحالة الحالية: ${meta.gateState}).`
+      );
+    }
+
+    let totalEstimated = 0;
+    let hasUnlistedCustom = false;
+    const preparedLines: Array<{
+      lineOrder: number;
+      itemId: string | null;
+      itemTitle: string;
+      requestedQty: number;
+      unitCode: string;
+      unitLabel: string;
+      customUnitLabel: string | null;
+      unitPrice: number;
+      lineTotal: number;
+      saleMode: string;
+      multiplierToBase: number;
+      baseQty: number;
+      notes: string | null;
+      optionValuesJson: string;
+    }> = [];
+
+    for (let idx = 0; idx < params.items.length; idx++) {
+      const raw = params.items[idx];
+      const qty = Math.max(0.01, round4Decimal(Number(raw.quantity) || 0));
+      let itemId = raw.itemId ? String(raw.itemId).trim() : null;
+      let description = String(raw.description || "").trim();
+      let unitCode = String(raw.unitCode || "CARTON").trim().toUpperCase();
+      let unitLabel = String(raw.unitLabel || "").trim();
+      const customUnitLabel =
+        unitCode === "OTHER"
+          ? String(raw.customUnitLabel || raw.unitLabel || "وحدة مخصصة").trim()
+          : null;
+      let factorToBase = Math.max(0.0001, round4Decimal(Number(raw.factorToBase) || 1));
+      let unitPrice = Math.max(0, round2Decimal(Number(raw.unitPrice) || 0));
+      let sku = "";
+      let unitId: string | null = raw.unitId ? String(raw.unitId).trim() : null;
+      let isUnlistedCustom = Boolean(raw.isUnlistedCustom || !itemId);
+
+      if (itemId) {
+        const invItem = await tx.inventoryItem.findFirst({
+          where: { id: itemId, isActive: true, status: { notIn: ["ARCHIVED", "PAUSED"] } },
+          include: {
+            baseUnit: true,
+            conversions: { where: { isActive: true }, include: { unit: true } },
+          },
+        });
+        if (invItem) {
+          isUnlistedCustom = false;
+          sku = invItem.sku;
+          description = invItem.nameAr;
+          if (unitCode === "OTHER") {
+            unitId = invItem.baseUnitId;
+            unitLabel = customUnitLabel || "وحدة مخصصة";
+            const baseP = round2Decimal(Number(invItem.retailPrice || invItem.wholesalePrice || 0));
+            unitPrice = round2Decimal(baseP * factorToBase);
+          } else {
+            const matchedConv = invItem.conversions.find(
+              (c) => String(c.unitCode || c.unit?.code || "").toUpperCase() === unitCode
+            );
+            if (matchedConv) {
+              unitId = matchedConv.unitId;
+              unitCode = String(matchedConv.unitCode || matchedConv.unit?.code || unitCode).toUpperCase();
+              unitLabel =
+                matchedConv.unitName ||
+                matchedConv.customUnitLabel ||
+                matchedConv.unit?.nameAr ||
+                "كرتون";
+              const m = Number(matchedConv.multiplierToBase || 0);
+              const f = m > 0 && m !== 1 ? m : Number(matchedConv.factorToBase || 1);
+              factorToBase = Math.max(0.0001, round4Decimal(f));
+              const bulkP = Number(
+                matchedConv.bulkUnitPrice ?? matchedConv.sellPrice ?? invItem.wholesalePrice ?? 0
+              );
+              const partP = Number(matchedConv.partialUnitPrice ?? invItem.retailPrice ?? 0);
+              unitPrice = round2Decimal(factorToBase > 1 ? bulkP || partP * factorToBase : partP || bulkP);
+            } else {
+              unitId = invItem.baseUnitId;
+              unitCode = String(invItem.baseUnit?.code || "PIECE").toUpperCase();
+              unitLabel = invItem.baseUnit?.nameAr || "حبة";
+              factorToBase = 1;
+              unitPrice = round2Decimal(Number(invItem.retailPrice || invItem.wholesalePrice || 0));
+            }
+          }
+        } else {
+          itemId = null;
+          isUnlistedCustom = true;
+        }
+      }
+
+      if (isUnlistedCustom) {
+        hasUnlistedCustom = true;
+        if (!description) continue;
+        if (!unitLabel) unitLabel = customUnitLabel || (unitCode === "CARTON" ? "كرتون" : "حبة");
+      }
+
+      const lineTotal = round2Decimal(dMul(qty, unitPrice, 4));
+      totalEstimated = dAdd(totalEstimated, lineTotal, 2);
+
+      preparedLines.push({
+        lineOrder: idx + 1,
+        itemId,
+        itemTitle: description || "صنف مخصص",
+        requestedQty: qty,
+        unitCode,
+        unitLabel: customUnitLabel || unitLabel || "كرتون",
+        customUnitLabel,
+        unitPrice,
+        lineTotal,
+        saleMode: factorToBase > 1 ? "BULK" : "PARTIAL",
+        multiplierToBase: factorToBase,
+        baseQty: round4Decimal(dMul(qty, factorToBase, 4)),
+        notes: raw.notes ? String(raw.notes).trim() : null,
+        optionValuesJson: JSON.stringify({ sku, unitId, isUnlistedCustom }),
+      });
+    }
+
+    if (preparedLines.length === 0) {
+      throw new Error("EMPTY_KIOSK_CART: لا توجد أصناف صالحة في السلة.");
+    }
+
+    const now = new Date();
+    const nextMeta: WalkInGateMetadata = {
+      ...meta,
+      gateState: "SELF_REGISTERED",
+      registeredAt: now.toISOString(),
+      hasUnlistedCustomItems: hasUnlistedCustom,
+      balanceDue: totalEstimated,
+    };
+
+    await tx.clientGoodsRequestLine.deleteMany({ where: { requestId: row.id } });
+    const updated = await tx.clientGoodsRequest.update({
+      where: { id: row.id },
+      data: {
+        status: mapGateStateToRequestStatus("SELF_REGISTERED"),
+        lifecycleStatus: mapGateStateToLifecycle("SELF_REGISTERED"),
+        submissionType: hasUnlistedCustom ? "client_goods_registration" : "in_person_kiosk_gate",
+        totalEstimated,
+        totalConfirmed: totalEstimated,
+        pickupNotes: params.notes ? String(params.notes).trim() : row.pickupNotes,
+        submittedAt: now,
+        customDataJson: JSON.stringify(nextMeta),
+        lines: { create: preparedLines },
+      },
+      include: { lines: { orderBy: { lineOrder: "asc" } } },
+    });
+
+    await appendAuditLogTx(tx, {
+      userId: null,
+      userRole: "KIOSK",
+      userDisplay: `كشك: ${meta.deviceLabel}`,
+      actionType: meta.gateState === "SELF_REGISTERED" ? "KIOSK_TICKET_EDITED" : "KIOSK_GOODS_REGISTERED",
+      entityReference: row.requestNumber,
+      details: `[tenant:${params.tenantSlug}] تسجيل ${preparedLines.length} أصناف (${meta.queueToken} — ${meta.customerName}، الإجمالي التقديري: ${totalEstimated} ${meta.currency}${hasUnlistedCustom ? "، يتضمن أصنافاً مخصصة" : ""})`,
+    });
+
+    return (await hydrateWalkInTicketTx(tx, updated))!;
+  });
+}
+
+/**
+ * Step 4 (Staff): Confirms kiosk registration and imports directly into DirectSalesInvoiceComposer
+ * as a tenant-scoped DRAFT SalesInvoice (with optional TTL soft stock hold; ZERO JournalEntry posted!).
+ */
+export async function confirmWalkInTicketToDraft(params: {
+  tenantSlug: string;
+  ticketId: string;
+  warehouseId?: string | null;
+  fulfillmentMode?: DirectSalesFulfillmentMode;
+  softHoldEnabled?: boolean;
+  softHoldTtlMinutes?: number;
+  actor: WalkInActor;
+}): Promise<{ ticket: WalkInGateTicketView; draftId: string; draftNumber: string }> {
+  const preRow = await prisma.clientGoodsRequest.findFirst({
+    where: { id: params.ticketId, tenantSlug: params.tenantSlug },
+    include: { lines: { orderBy: { lineOrder: "asc" } } },
+  });
+  if (!preRow) throw new Error("GATE_TICKET_NOT_FOUND: تذكرة البوابة غير موجودة.");
+  const preMeta = parseWalkInGateMeta(preRow.customDataJson);
+  if (!preMeta) throw new Error("GATE_TICKET_NOT_FOUND: السجل ليس تذكرة بوابة حضورية.");
+
+  if (preMeta.gateState === "CANCELLED" || preMeta.gateState === "EXITED" || preMeta.gateState === "PAID_COLLECTED") {
+    throw new Error(`INVALID_STATE_TRANSITION: التذكرة في حالة نهائية (${preMeta.gateState}).`);
+  }
+
+  // Ensure canonical customer exists (reusing existing Customer + Gen-6 AR 112190xxx)
+  const resolvedCustomer = await prisma.$transaction((tx) =>
+    matchOrCreateWalkInCustomerTx(tx, {
+      tenantSlug: params.tenantSlug,
+      name: preMeta.customerName,
+      phone: preMeta.customerPhone,
+      email: preMeta.customerEmail,
+      customerCardCode: preMeta.customerCardCode,
+      createIfMissing: true,
+    })
+  );
+
+  const hydratedPre = await prisma.$transaction((tx) => hydrateWalkInTicketTx(tx, preRow));
+  if (!hydratedPre) throw new Error("GATE_TICKET_NOT_FOUND");
+
+  const draft = await saveDraftSalesInvoice({
+    tenantSlug: params.tenantSlug,
+    draftId: preRow.linkedDraftId ?? null,
+    ticketId: `gate-${preRow.id}`,
+    ticketLabel: `بوابة ${preMeta.queueToken} — ${resolvedCustomer.customer?.nameAr || preMeta.customerName}`,
+    customerId: resolvedCustomer.customer?.id ?? preRow.customerId,
+    warehouseId: params.warehouseId ?? null,
+    fulfillmentMode: params.fulfillmentMode || preMeta.fulfillmentMode || "DIRECT_COUNTER_DISPATCH",
+    settlementMode: "CASH",
+    currency: preMeta.currency || "YER",
+    date: new Date().toISOString().slice(0, 10),
+    notes: `مستورد من بوابة العملاء الحضورية (${preMeta.queueToken} / ${preRow.requestNumber})${preRow.pickupNotes ? ` — ${preRow.pickupNotes}` : ""}`,
+    softHoldEnabled: Boolean(params.softHoldEnabled),
+    softHoldTtlMinutes: params.softHoldTtlMinutes ?? 30,
+    items: hydratedPre.lines.map((l) => ({
+      itemId: l.itemId,
+      sku: l.sku,
+      description: l.description,
+      unitId: l.unitId,
+      unitCode: l.unitCode,
+      unitLabel: l.unitLabel,
+      customUnitLabel: l.unitCode === "OTHER" ? l.unitLabel : "",
+      factorToBase: l.factorToBase,
+      quantity: l.quantity,
+      unitPrice: l.unitPrice,
+      warehouseId: params.warehouseId ?? null,
+    })),
+    actor: params.actor,
+  });
+
+  const ticket = await prisma.$transaction(async (tx) => {
+    const now = new Date();
+    const nextMeta: WalkInGateMetadata = {
+      ...preMeta,
+      gateState: "STAFF_CONFIRMED",
+      customerName: resolvedCustomer.customer?.nameAr || preMeta.customerName,
+      customerPhone: resolvedCustomer.customer?.phone || preMeta.customerPhone,
+      confirmedAt: now.toISOString(),
+      confirmedByName: params.actor.userDisplay,
+      fulfillmentMode: params.fulfillmentMode || preMeta.fulfillmentMode || "DIRECT_COUNTER_DISPATCH",
+    };
+
+    const updated = await tx.clientGoodsRequest.update({
+      where: { id: preRow.id },
+      data: {
+        customerId: resolvedCustomer.customer?.id ?? preRow.customerId,
+        linkedDraftId: draft.id,
+        status: mapGateStateToRequestStatus("STAFF_CONFIRMED"),
+        lifecycleStatus: mapGateStateToLifecycle("STAFF_CONFIRMED"),
+        totalConfirmed: draft.totalAmount,
+        reviewedById: params.actor.userId ?? null,
+        reviewedByName: params.actor.userDisplay,
+        reviewedAt: now,
+        customDataJson: JSON.stringify(nextMeta),
+      },
+      include: { lines: { orderBy: { lineOrder: "asc" } } },
+    });
+
+    await appendAuditLogTx(tx, {
+      ...params.actor,
+      actionType: "KIOSK_STAFF_CONFIRMED_DRAFT",
+      entityReference: preRow.requestNumber,
+      details: `[tenant:${params.tenantSlug}] اعتماد طلب البوابة ${preMeta.queueToken} وتحويله إلى مسودة بيع مباشر ${draft.invoiceNumber} (بدون قيد محاسبي حتى الدفع)`,
+    });
+
+    return (await hydrateWalkInTicketTx(tx, updated))!;
+  });
+
+  return {
+    ticket,
+    draftId: draft.id,
+    draftNumber: draft.invoiceNumber,
+  };
+}
+
+/**
+ * Transitions walk-in gate status (PREPARING, READY_FOR_PAYMENT, EXITED, CANCELLED).
+ * Cancelling releases any linked DRAFT soft stock holds cleanly.
+ */
+export async function transitionWalkInGateStatus(params: {
+  tenantSlug: string;
+  ticketId: string;
+  nextState: "PREPARING" | "READY_FOR_PAYMENT" | "EXITED" | "CANCELLED";
+  reason?: string;
+  actor: WalkInActor;
+}): Promise<WalkInGateTicketView> {
+  const preRow = await prisma.clientGoodsRequest.findFirst({
+    where: { id: params.ticketId, tenantSlug: params.tenantSlug },
+    include: { lines: { orderBy: { lineOrder: "asc" } } },
+  });
+  if (!preRow) throw new Error("GATE_TICKET_NOT_FOUND: تذكرة البوابة غير موجودة.");
+  const preMeta = parseWalkInGateMeta(preRow.customDataJson);
+  if (!preMeta) throw new Error("GATE_TICKET_NOT_FOUND");
+
+  const allowed = VALID_TRANSITIONS[preMeta.gateState] || [];
+  if (!allowed.includes(params.nextState)) {
+    throw new Error(
+      `INVALID_STATE_TRANSITION: لا يمكن الانتقال من (${preMeta.gateState}) إلى (${params.nextState}).`
+    );
+  }
+
+  // If cancelling a ticket with a linked DRAFT invoice, release soft stock holds & delete draft first
+  if (params.nextState === "CANCELLED" && preRow.linkedDraftId) {
+    await deleteDraftSalesInvoice({
+      tenantSlug: params.tenantSlug,
+      draftId: preRow.linkedDraftId,
+      actor: params.actor,
+    }).catch(() => null);
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const now = new Date();
+    const nextMeta: WalkInGateMetadata = {
+      ...preMeta,
+      gateState: params.nextState,
+      ...(params.nextState === "PREPARING" ? { preparingAt: now.toISOString() } : {}),
+      ...(params.nextState === "READY_FOR_PAYMENT" ? { readyForPaymentAt: now.toISOString() } : {}),
+      ...(params.nextState === "EXITED" ? { exitedAt: now.toISOString() } : {}),
+      ...(params.nextState === "CANCELLED"
+        ? { cancelledAt: now.toISOString(), cancelReason: params.reason?.trim() || null }
+        : {}),
+    };
+
+    const updated = await tx.clientGoodsRequest.update({
+      where: { id: preRow.id },
+      data: {
+        status: mapGateStateToRequestStatus(params.nextState),
+        lifecycleStatus: mapGateStateToLifecycle(params.nextState),
+        ...(params.nextState === "READY_FOR_PAYMENT" ? { readyAt: now } : {}),
+        ...(params.nextState === "EXITED"
+          ? { handedOverById: params.actor.userId ?? null, handedOverByName: params.actor.userDisplay, handedOverAt: now }
+          : {}),
+        ...(params.nextState === "CANCELLED" ? { linkedDraftId: null } : {}),
+        ...(params.reason ? { staffNotes: params.reason.trim() } : {}),
+        customDataJson: JSON.stringify(nextMeta),
+      },
+      include: { lines: { orderBy: { lineOrder: "asc" } } },
+    });
+
+    const auditActionMap = {
+      PREPARING: "KIOSK_STATUS_PREPARING",
+      READY_FOR_PAYMENT: "KIOSK_READY_FOR_PAYMENT",
+      EXITED: "KIOSK_EXITED",
+      CANCELLED: "KIOSK_CANCELLED",
+    } as const;
+
+    await appendAuditLogTx(tx, {
+      ...params.actor,
+      actionType: auditActionMap[params.nextState],
+      entityReference: preRow.requestNumber,
+      details: `[tenant:${params.tenantSlug}] تحديث حالة تذكرة البوابة ${preMeta.queueToken} (${preMeta.customerName}) -> ${params.nextState}${params.reason ? ` (${params.reason.trim()})` : ""}`,
+    });
+
+    return (await hydrateWalkInTicketTx(tx, updated))!;
+  });
+}
+
+/**
+ * Step 5 (Staff): Atomic cash/split payment & collection (PAID_COLLECTED).
+ * Settles through canonical convertDraftSalesInvoice OR postSalesInvoice + single canonical ReceiptVoucher
+ * + DR COGS / CR Inventory (or QUEUE_OUTBOUND_PICK). Never creates duplicate InstallmentVoucher.
+ */
+export async function collectAndPayWalkInTicket(params: {
+  tenantSlug: string;
+  ticketId: string;
+  warehouseId?: string | null;
+  treasuryAccountId?: string | null;
+  fulfillmentMode?: DirectSalesFulfillmentMode;
+  creditPaid?: number;
+  tenderedCash?: number | null;
+  currency?: string;
+  date?: string;
+  notes?: string;
+  overrideCreditLimit?: boolean;
+  skipApprovalCheck?: boolean;
+  actor: WalkInActor;
+}) {
+  const preRow = await prisma.clientGoodsRequest.findFirst({
+    where: { id: params.ticketId, tenantSlug: params.tenantSlug },
+    include: { lines: { orderBy: { lineOrder: "asc" } } },
+  });
+  if (!preRow) throw new Error("GATE_TICKET_NOT_FOUND: تذكرة البوابة غير موجودة.");
+  const preMeta = parseWalkInGateMeta(preRow.customDataJson);
+  if (!preMeta) throw new Error("GATE_TICKET_NOT_FOUND");
+  if (preMeta.gateState === "PAID_COLLECTED" || preMeta.gateState === "EXITED") {
+    throw new Error("GATE_TICKET_ALREADY_PAID: تم تحصيل هذه التذكرة مسبقاً.");
+  }
+  if (preMeta.gateState === "CANCELLED") {
+    throw new Error("GATE_TICKET_CANCELLED: لا يمكن تحصيل تذكرة ملغاة.");
+  }
+
+  const hydratedPre = await prisma.$transaction((tx) => hydrateWalkInTicketTx(tx, preRow));
+  if (!hydratedPre || hydratedPre.lines.length === 0) {
+    throw new Error("GATE_TICKET_EMPTY_LINES: لا توجد أصناف مسجلة للتحصيل في التذكرة.");
+  }
+
+  const resolvedCustomer = await prisma.$transaction((tx) =>
+    matchOrCreateWalkInCustomerTx(tx, {
+      tenantSlug: params.tenantSlug,
+      name: preMeta.customerName,
+      phone: preMeta.customerPhone,
+      email: preMeta.customerEmail,
+      customerCardCode: preMeta.customerCardCode,
+      createIfMissing: true,
+    })
+  );
+  if (!resolvedCustomer.customer) {
+    throw new Error("CUSTOMER_NOT_FOUND: تعذر ربط العميل لإصدار الفاتورة.");
+  }
+
+  const totalAmount = round2Decimal(
+    hydratedPre.lines.reduce((s, l) => dAdd(s, dMul(l.quantity, l.unitPrice, 4), 4), 0)
+  );
+  const creditPaid =
+    params.creditPaid !== undefined ? Math.max(0, round2Decimal(params.creditPaid)) : totalAmount;
+  const fulfillmentMode: DirectSalesFulfillmentMode =
+    params.fulfillmentMode || preMeta.fulfillmentMode || "DIRECT_COUNTER_DISPATCH";
+  const treasuryAccountId = params.treasuryAccountId || "t1";
+  const currency = String(params.currency || preMeta.currency || "YER").toUpperCase();
+  const saleDate = (params.date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+
+  let invoiceId = "";
+  let invoiceNumber = "";
+  let paidAmount = 0;
+  let balanceDue = 0;
+  let receiptId: string | null = null;
+  let receiptVoucherNumber: string | null = null;
+  let saleId = "";
+  let outboundNumber: string | null = null;
+  let hasCogsJournal = false;
+  let tenderedCash: number | null = null;
+  let changeDue = 0;
+
+  // Path A: Convert existing linked DRAFT SalesInvoice atomically
+  const existingDraft = preRow.linkedDraftId
+    ? await prisma.salesInvoice.findFirst({
+        where: {
+          id: preRow.linkedDraftId,
+          tenantSlug: params.tenantSlug,
+          status: "DRAFT",
+        },
+        select: { id: true },
+      })
+    : null;
+
+  if (existingDraft) {
+    const conv = await convertDraftSalesInvoice({
+      tenantSlug: params.tenantSlug,
+      draftId: existingDraft.id,
+      customerId: resolvedCustomer.customer.id,
+      warehouseId: params.warehouseId ?? null,
+      fulfillmentMode,
+      creditPaid,
+      tenderedCash: params.tenderedCash ?? null,
+      treasuryAccountId,
+      currency,
+      date: saleDate,
+      notes: params.notes || `تحصيل بوابة العملاء الحضورية (${preMeta.queueToken})`,
+      overrideCreditLimit: params.overrideCreditLimit,
+      skipApprovalCheck: params.skipApprovalCheck,
+      actor: params.actor,
+    });
+    invoiceId = conv.invoice.id;
+    invoiceNumber = conv.invoice.invoiceNumber;
+    paidAmount = conv.invoice.paidAmount;
+    balanceDue = conv.invoice.balanceDue;
+    receiptId = conv.receipt?.id ?? null;
+    receiptVoucherNumber = conv.receipt?.voucherNumber ?? null;
+    saleId = conv.createdId;
+    outboundNumber = conv.outboundOrder?.outboundNumber ?? null;
+    hasCogsJournal = Boolean(conv.invoice.cogsJournalEntryId);
+    tenderedCash = conv.tenderedCash;
+    changeDue = conv.changeDue;
+  } else {
+    // Path B: Direct atomic posting via postSalesInvoice + single canonical ReceiptVoucher
+    const posted = await prisma.$transaction(async (tx) => {
+      const invRes = await postSalesInvoice({
+        tx,
+        customerId: resolvedCustomer.customer!.id,
+        fulfillmentMode,
+        items: hydratedPre.lines.map((l) => ({
+          itemId: l.itemId,
+          description: l.description,
+          quantity: l.quantity,
+          unitId: l.unitId,
+          unitCode: l.unitCode,
+          unitLabel: l.unitLabel,
+          factorToBase: l.factorToBase,
+          unitPrice: l.unitPrice,
+          warehouseId: params.warehouseId ?? null,
+        })),
+        amount: totalAmount,
+        currency,
+        date: new Date(`${saleDate}T10:00:00Z`),
+        overrideCreditLimit: params.overrideCreditLimit,
+        creditPaidImmediate: creditPaid,
+        notes: params.notes || `تحصيل بوابة العملاء الحضورية (${preMeta.queueToken})`,
+        treasuryAccountId,
+        salesOfficerId: params.actor.userId ?? null,
+        salesOfficerTitle: params.actor.userDisplay,
+        createdById: params.actor.userId ?? undefined,
+        skipApprovalCheck: params.skipApprovalCheck,
+        tenantSlug: params.tenantSlug,
+      });
+
+      let rcp: { id: string; voucherNumber: string } | null = null;
+      if (creditPaid > 0) {
+        const refNo = `RV-GATE-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+        const rcpRes = await postCustomerReceipt({
+          tx,
+          customerId: resolvedCustomer.customer!.id,
+          invoiceId: invRes.invoice.id,
+          treasuryId: treasuryAccountId,
+          amount: creditPaid,
+          currency,
+          date: new Date(`${saleDate}T10:05:00Z`),
+          referenceNumber: refNo,
+          notes: `تحصيل نقدي عبر بوابة العملاء الحضورية (${preMeta.queueToken})`,
+          createdById: params.actor.userId ?? undefined,
+          skipApprovalCheck: params.skipApprovalCheck,
+          tenantSlug: params.tenantSlug,
+        });
+        rcp = { id: rcpRes.receipt.id, voucherNumber: rcpRes.receipt.voucherNumber };
+      }
+
+      const year = new Date(saleDate).getFullYear() || new Date().getUTCFullYear();
+      const seqNum = (await tx.saleTransaction.count({ where: { sequenceNumber: { startsWith: `SO-${year}-` } } })) + 1;
+      const sequenceNumber = `SO-${year}-${String(seqNum).padStart(4, "0")}-${crypto.randomBytes(1).toString("hex").toUpperCase()}`;
+      const totalQty = hydratedPre.lines.reduce((s, l) => s + l.quantity, 0);
+      const sale = await tx.saleTransaction.create({
+        data: {
+          sequenceNumber,
+          dailyBatchLabel: `بوابة حضورية ${preMeta.queueToken}`,
+          salesOfficerId: params.actor.userId ?? null,
+          salesOfficerTitle: params.actor.userDisplay,
+          revenueAccountCode: invRes.invoice.revenueAccountCode || "411101",
+          treasuryAccountId,
+          harvestName: "مبيعات تجارية مباشرة",
+          saleBatchLabel: `بوابة حضورية ${preMeta.queueToken}`,
+          customerId: resolvedCustomer.customer!.id,
+          customerName: resolvedCustomer.customer!.nameAr,
+          customerPhone: resolvedCustomer.customer!.phone,
+          productGrade:
+            hydratedPre.lines.length === 1
+              ? hydratedPre.lines[0].description
+              : `فاتورة بوابة (${hydratedPre.lines.length} أصناف)`,
+          bundlesCount: Math.max(1, Math.round(totalQty)),
+          unitPrice: totalQty > 0 ? round4Decimal(totalAmount / totalQty) : totalAmount,
+          totalAmount,
+          creditPaid,
+          debitReceivable: Math.max(0, round2Decimal(dSub(totalAmount, creditPaid, 2))),
+          saleDate,
+          receiptVoucherNo: rcp?.voucherNumber || "",
+          notes: params.notes || "",
+          journalEntryId: invRes.journalEntry.id,
+        },
+      });
+      await syncPublishedCatalogStockTx(tx).catch(() => null);
+      return { invRes, rcp, sale };
+    });
+
+    const cashSummary = computeTenderedCashSummary({
+      paidAmount: creditPaid,
+      tenderedCash: params.tenderedCash ?? null,
+    });
+    invoiceId = posted.invRes.invoice.id;
+    invoiceNumber = posted.invRes.invoice.invoiceNumber;
+    paidAmount = Math.min(Number(posted.invRes.invoice.totalAmount), creditPaid);
+    balanceDue = Math.max(0, round2Decimal(Number(posted.invRes.invoice.totalAmount) - paidAmount));
+    receiptId = posted.rcp?.id ?? null;
+    receiptVoucherNumber = posted.rcp?.voucherNumber ?? null;
+    saleId = posted.sale.id;
+    outboundNumber = posted.invRes.outboundOrder?.outboundNumber ?? null;
+    hasCogsJournal = Boolean(posted.invRes.cogsJournalEntryId);
+    tenderedCash = cashSummary.tenderedCash;
+    changeDue = cashSummary.changeDue;
+  }
+
+  // Update ticket state to PAID_COLLECTED + fetch QR verification hash
+  const ticket = await prisma.$transaction(async (tx) => {
+    const invRow = await tx.salesInvoice.findUnique({
+      where: { id: invoiceId },
+      select: { qrVerificationHash: true },
+    });
+    const now = new Date();
+    const nextMeta: WalkInGateMetadata = {
+      ...preMeta,
+      gateState: "PAID_COLLECTED",
+      customerName: resolvedCustomer.customer!.nameAr,
+      customerPhone: resolvedCustomer.customer!.phone,
+      paidAt: now.toISOString(),
+      invoiceNumber,
+      receiptVoucherNumber,
+      outboundNumber,
+      qrVerificationHash: invRow?.qrVerificationHash ?? null,
+      tenderedCash,
+      changeDue,
+      paidAmount,
+      balanceDue,
+      currency,
+      fulfillmentMode,
+    };
+
+    const updated = await tx.clientGoodsRequest.update({
+      where: { id: preRow.id },
+      data: {
+        customerId: resolvedCustomer.customer!.id,
+        linkedDraftId: null,
+        linkedInvoiceId: invoiceId,
+        linkedReceiptId: receiptId,
+        linkedSaleId: saleId,
+        status: mapGateStateToRequestStatus("PAID_COLLECTED"),
+        lifecycleStatus: mapGateStateToLifecycle("PAID_COLLECTED"),
+        totalConfirmed: totalAmount,
+        customDataJson: JSON.stringify(nextMeta),
+      },
+      include: { lines: { orderBy: { lineOrder: "asc" } } },
+    });
+
+    await appendAuditLogTx(tx, {
+      ...params.actor,
+      actionType: "KIOSK_PAID_COLLECTED",
+      entityReference: preRow.requestNumber,
+      details: `[tenant:${params.tenantSlug}] تحصيل وتقفيل تذكرة البوابة ${preMeta.queueToken} -> فاتورة ${invoiceNumber}${receiptVoucherNumber ? ` / سند قبض ${receiptVoucherNumber}` : ""} (${totalAmount} ${currency}، مدفوع ${paidAmount}${tenderedCash !== null ? `، مستلم ${tenderedCash} / باقي ${changeDue}` : ""})`,
+    });
+
+    return (await hydrateWalkInTicketTx(tx, updated))!;
+  });
+
+  return {
+    ticket,
+    invoice: {
+      id: invoiceId,
+      invoiceNumber,
+      totalAmount,
+      paidAmount,
+      balanceDue,
+      currency,
+      hasCogsJournal,
+      qrVerificationHash: ticket.qrVerificationHash,
+    },
+    receipt: receiptId
+      ? { id: receiptId, voucherNumber: receiptVoucherNumber!, amount: paidAmount }
+      : null,
+    outboundNumber,
+    tenderedCash,
+    changeDue,
+  };
+}
+
+/**
+ * Lists tenant-scoped walk-in gate tickets for the staff Gate Queue UI.
+ */
+export async function listWalkInGateTickets(params: {
+  tenantSlug: string;
+  dateYmd?: string | null;
+  includeCompleted?: boolean;
+}): Promise<{
+  tickets: WalkInGateTicketView[];
+  counts: Record<string, number>;
+}> {
+  return prisma.$transaction(async (tx) => {
+    const rows = await tx.clientGoodsRequest.findMany({
+      where: {
+        tenantSlug: params.tenantSlug,
+        customDataJson: { contains: WALKIN_GATE_META_KIND },
+      },
+      include: { lines: { orderBy: { lineOrder: "asc" } } },
+      orderBy: { createdAt: "desc" },
+      take: 150,
+    });
+
+    const tickets: WalkInGateTicketView[] = [];
+    const counts: Record<string, number> = {
+      PENDING_ENTRY_APPROVAL: 0,
+      GATE_APPROVED: 0,
+      SELF_REGISTERED: 0,
+      STAFF_CONFIRMED: 0,
+      PREPARING: 0,
+      READY_FOR_PAYMENT: 0,
+      PAID_COLLECTED: 0,
+      EXITED: 0,
+      CANCELLED: 0,
+    };
+
+    for (const r of rows) {
+      const t = await hydrateWalkInTicketTx(tx, r);
+      if (!t) continue;
+      if (params.dateYmd && t.queueDate !== params.dateYmd) continue;
+      counts[t.gateState] = (counts[t.gateState] || 0) + 1;
+      if (
+        !params.includeCompleted &&
+        (t.gateState === "CANCELLED" || t.gateState === "EXITED")
+      ) {
+        // Still include today's EXITED so staff sees "تم الاستلام والخروج" bucket cleanly
+        if (t.gateState === "CANCELLED") continue;
+      }
+      tickets.push(t);
+    }
+
+    return { tickets, counts };
+  });
+}
+
+/**
+ * Fetches a single walk-in gate ticket safely for either the paired kiosk device or staff.
+ */
+export async function getWalkInGateTicketById(params: {
+  tenantSlug: string;
+  ticketId: string;
+  deviceId?: string | null;
+}): Promise<WalkInGateTicketView | null> {
+  return prisma.$transaction(async (tx) => {
+    const row = await tx.clientGoodsRequest.findFirst({
+      where: { id: params.ticketId, tenantSlug: params.tenantSlug },
+      include: { lines: { orderBy: { lineOrder: "asc" } } },
+    });
+    if (!row) return null;
+    const ticket = await hydrateWalkInTicketTx(tx, row);
+    if (!ticket) return null;
+    if (params.deviceId && ticket.deviceId && ticket.deviceId !== params.deviceId) {
+      return null;
+    }
+    return ticket;
+  });
+}
