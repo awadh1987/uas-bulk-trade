@@ -64,6 +64,9 @@ function sanitizeKioskTicketForCustomer(t: WalkInGateTicketView) {
     requestNumber: t.requestNumber,
     queueToken: t.queueToken,
     queueDate: t.queueDate,
+    visitSessionId: t.visitSessionId,
+    sessionSequence: t.sessionSequence,
+    stagingHint: t.stagingHint,
     gateState: t.gateState,
     screenMode: t.screenMode,
     expired: t.expired,
@@ -655,6 +658,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           customerPhone: body.customerPhone ? String(body.customerPhone) : null,
           customerEmail: body.customerEmail ? String(body.customerEmail) : null,
           customerCardCode: body.customerCardCode ? String(body.customerCardCode) : null,
+          visitSessionId: body.visitSessionId ? String(body.visitSessionId) : null,
+          stagingHint: body.stagingHint ? String(body.stagingHint) : null,
           notes: body.notes ? String(body.notes) : undefined,
           items: rawItems.map((it) => ({
             itemId: it.itemId ? String(it.itemId).trim() : null,
@@ -688,6 +693,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           customerPhone: body.customerPhone ? String(body.customerPhone) : null,
           customerEmail: body.customerEmail ? String(body.customerEmail) : null,
           customerCardCode: body.customerCardCode ? String(body.customerCardCode) : null,
+          visitSessionId: body.visitSessionId ? String(body.visitSessionId) : null,
+          stagingHint: body.stagingHint ? String(body.stagingHint) : null,
         });
         return NextResponse.json(
           { success: true, ticket: sanitizeKioskTicketForCustomer(ticket) },

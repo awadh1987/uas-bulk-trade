@@ -224,7 +224,7 @@ export function SalesTab({
 
   const [costCenterId, setCostCenterId] = useState("");
   const [salesSubView, setSalesSubView] = useState<"sales" | "composer" | "gate_queue" | "portal">("sales");
-  const [pendingDraftIdForComposer, setPendingDraftIdForComposer] = useState<string | null>(null);
+  const [pendingDraftIdsForComposer, setPendingDraftIdsForComposer] = useState<string[]>([]);
 
   // Filters
   const [filterProject, setFilterProject] = useState("ALL");
@@ -808,8 +808,8 @@ export function SalesTab({
           enterpriseProfile={enterpriseProfile}
           readOnly={readOnly}
           canEditDate={canEditDate}
-          initialDraftIdToOpen={pendingDraftIdForComposer}
-          onConsumedInitialDraft={() => setPendingDraftIdForComposer(null)}
+          initialDraftIdsToOpen={pendingDraftIdsForComposer}
+          onConsumedInitialDraft={() => setPendingDraftIdsForComposer([])}
           onRefreshState={onRefreshState}
           onToast={onToast}
         />
@@ -820,7 +820,11 @@ export function SalesTab({
           enterpriseProfile={enterpriseProfile}
           readOnly={readOnly}
           onOpenDraftInComposer={(draftId) => {
-            setPendingDraftIdForComposer(draftId);
+            setPendingDraftIdsForComposer([draftId]);
+            setSalesSubView("composer");
+          }}
+          onOpenDraftsInComposer={(draftIds) => {
+            setPendingDraftIdsForComposer(draftIds);
             setSalesSubView("composer");
           }}
           onRefreshState={onRefreshState}

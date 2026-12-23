@@ -54,6 +54,8 @@ export interface DirectSalesDraftMetadata {
   __kind: "DIRECT_SALES_DRAFT_V1";
   ticketId: string;
   ticketLabel: string;
+  visitSessionId?: string | null;
+  sessionSequence?: number | null;
   customerWasAutoPlaceholder: boolean;
   warehouseId: string | null;
   fulfillmentMode: DirectSalesFulfillmentMode;
@@ -98,6 +100,8 @@ export interface DirectSalesDraftSummary {
   customerWasAutoPlaceholder: boolean;
   ticketId: string;
   ticketLabel: string;
+  visitSessionId: string | null;
+  sessionSequence: number | null;
   date: string;
   currency: string;
   totalAmount: number;
@@ -155,6 +159,13 @@ export function parseDirectSalesDraftMeta(raw: string | null | undefined): Direc
       __kind: "DIRECT_SALES_DRAFT_V1",
       ticketId: String(parsed.ticketId || "ticket-1"),
       ticketLabel: String(parsed.ticketLabel || "تذكرة #1"),
+      visitSessionId: parsed.visitSessionId ? String(parsed.visitSessionId) : null,
+      sessionSequence:
+        parsed.sessionSequence !== undefined &&
+        parsed.sessionSequence !== null &&
+        Number.isFinite(Number(parsed.sessionSequence))
+          ? Math.max(1, Math.floor(Number(parsed.sessionSequence)))
+          : null,
       customerWasAutoPlaceholder: Boolean(parsed.customerWasAutoPlaceholder),
       warehouseId: parsed.warehouseId ? String(parsed.warehouseId) : null,
       fulfillmentMode:
@@ -545,6 +556,8 @@ function serializeDraftInvoiceRow(row: {
     customerWasAutoPlaceholder: Boolean(meta?.customerWasAutoPlaceholder),
     ticketId: meta?.ticketId || row.id,
     ticketLabel: meta?.ticketLabel || row.invoiceNumber,
+    visitSessionId: meta?.visitSessionId ?? null,
+    sessionSequence: meta?.sessionSequence ?? null,
     date: meta?.saleDate || row.date.toISOString().slice(0, 10),
     currency: row.currency || "YER",
     totalAmount: round2Decimal(Number(row.totalAmount || 0)),
@@ -578,6 +591,8 @@ export async function saveDraftSalesInvoice(params: {
   draftId?: string | null;
   ticketId?: string;
   ticketLabel?: string;
+  visitSessionId?: string | null;
+  sessionSequence?: number | null;
   customerId?: string | null;
   warehouseId?: string | null;
   fulfillmentMode?: DirectSalesFulfillmentMode;
@@ -750,6 +765,13 @@ export async function saveDraftSalesInvoice(params: {
       __kind: "DIRECT_SALES_DRAFT_V1",
       ticketId: params.ticketId || existing?.id || `ticket-${Date.now()}`,
       ticketLabel: params.ticketLabel || "تذكرة #1",
+      visitSessionId: params.visitSessionId ? String(params.visitSessionId).trim() : null,
+      sessionSequence:
+        params.sessionSequence !== undefined &&
+        params.sessionSequence !== null &&
+        Number.isFinite(Number(params.sessionSequence))
+          ? Math.max(1, Math.floor(Number(params.sessionSequence)))
+          : null,
       customerWasAutoPlaceholder,
       warehouseId: params.warehouseId || fallbackWh,
       fulfillmentMode:

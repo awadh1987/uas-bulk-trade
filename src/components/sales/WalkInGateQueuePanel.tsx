@@ -10,6 +10,7 @@ import {
   DoorOpen,
   ExternalLink,
   FilePlus2,
+  Layers,
   Monitor,
   Package,
   Printer,
@@ -47,6 +48,7 @@ interface WalkInGateQueuePanelProps {
   enterpriseProfile?: UasEnterpriseProfile | null;
   readOnly?: boolean;
   onOpenDraftInComposer: (draftId: string) => void;
+  onOpenDraftsInComposer?: (draftIds: string[]) => void;
   onRefreshState?: () => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -117,6 +119,7 @@ export function WalkInGateQueuePanel({
   enterpriseProfile,
   readOnly = false,
   onOpenDraftInComposer,
+  onOpenDraftsInComposer,
   onRefreshState,
   onToast,
 }: WalkInGateQueuePanelProps) {
@@ -208,6 +211,97 @@ export function WalkInGateQueuePanel({
     if (!bucket || bucket.states.length === 0) return tickets;
     return tickets.filter((t) => bucket.states.includes(t.gateState));
   }, [tickets, filterKey]);
+
+  // Group chained tickets sharing the same visitSessionId (2+ requests) so cashiers can open as separate tabs or merge cleanly
+  const chainedSessions = useMemo(() => {
+    const map = new Map<string, WalkInGateTicketView[]>();
+    for (const t of visibleTickets) {
+      if (!t.visitSessionId) continue;
+      const arr = map.get(t.visitSessionId);
+      if (arr) arr.push(t);
+      else map.set(t.visitSessionId, [t]);
+    }
+    const groups: Array<{
+      visitSessionId: string;
+      sessionIndex: number;
+      tickets: WalkInGateTicketView[];
+      openCount: number;
+      combinedTotal: number;
+      currency: string;
+    }> = [];
+    let idx = 1;
+    for (const [sid, list] of map.entries()) {
+      if (list.length < 2) continue;
+      const sorted = [...list].sort((a, b) => a.sessionSequence - b.sessionSequence);
+      const openCount = sorted.filter(
+        (x) => !["PAID_COLLECTED", "EXITED", "CANCELLED"].includes(x.gateState) && x.lines.length > 0
+      ).length;
+      const combinedTotal = sorted.reduce(
+        (s, x) => s + (x.totalConfirmed || x.totalEstimated),
+        0
+      );
+      groups.push({
+        visitSessionId: sid,
+        sessionIndex: idx++,
+        tickets: sorted,
+        openCount,
+        combinedTotal,
+        currency: sorted[0]?.currency || "YER",
+      });
+    }
+    return groups;
+  }, [visibleTickets]);
+
+  const sessionNumberById = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const g of chainedSessions) m.set(g.visitSessionId, g.sessionIndex);
+    return m;
+  }, [chainedSessions]);
+
+  async function handleConfirmSessionToDrafts(
+    visitSessionId: string,
+    mergeMode: "SEPARATE" | "MERGED"
+  ) {
+    setBusyId(`session-${visitSessionId}`);
+    try {
+      const res = await fetch("/api/sales/gate-queue", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": `gate-sess-${mergeMode}-${visitSessionId}-${Date.now()}`,
+        },
+        body: JSON.stringify({
+          action: "CONFIRM_SESSION_TO_DRAFTS",
+          visitSessionId,
+          mergeMode,
+          softHoldEnabled: softHoldOnImport,
+          softHoldTtlMinutes: 30,
+        }),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        draftIds?: string[];
+        draftNumbers?: string[];
+      };
+      if (!res.ok || !Array.isArray(data.draftIds) || data.draftIds.length === 0) {
+        onToast(data.error || "تعذر تحويل طلبات الجلسة إلى البيع المباشر");
+        return;
+      }
+      if (mergeMode === "MERGED") {
+        onToast(
+          `✅ تم دمج طلبات الجلسة في مسودة واحدة (${data.draftNumbers?.[0] || ""}) في البيع المباشر`
+        );
+        onOpenDraftInComposer(data.draftIds[0]);
+      } else {
+        onToast(`✅ تم فتح ${data.draftIds.length} طلبات متسلسلة في تبويبات مستقلة بالبيع المباشر`);
+        if (onOpenDraftsInComposer) onOpenDraftsInComposer(data.draftIds);
+        else onOpenDraftInComposer(data.draftIds[0]);
+      }
+      await loadGateQueue();
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   async function provisionKioskScreens(count: number, overrideScreenMode?: KioskScreenMode) {
     if (busyId) return;
@@ -1091,6 +1185,67 @@ export function WalkInGateQueuePanel({
         </div>
       )}
 
+      {/* Chained Visit Session Groups Strip (2+ requests sharing the same visitSessionId) */}
+      {chainedSessions.length > 0 && (
+        <div className="space-y-2" data-testid="gate-chained-sessions-strip">
+          {chainedSessions.map((grp) => {
+            const isSessionBusy = busyId === `session-${grp.visitSessionId}`;
+            return (
+              <div
+                key={grp.visitSessionId}
+                data-testid={`gate-session-group-${grp.visitSessionId}`}
+                className="p-3.5 rounded-2xl border-2 border-indigo-300 dark:border-indigo-700 bg-indigo-50/70 dark:bg-indigo-950/30 flex flex-wrap items-center justify-between gap-2.5"
+              >
+                <div className="space-y-0.5">
+                  <div className="font-black text-xs text-indigo-900 dark:text-indigo-100 flex flex-wrap items-center gap-2">
+                    <Layers className="w-4 h-4 text-indigo-600" />
+                    <span>
+                      جلسة #{grp.sessionIndex} • {grp.tickets.length} طلبات متسلسلة (
+                      {grp.tickets.map((x) => x.queueToken).join(" + ")})
+                    </span>
+                    <span className="font-mono text-emerald-700 dark:text-emerald-300">
+                      {formatMoney(grp.combinedTotal, grp.currency)}
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    العميل: {grp.tickets[0]?.customerName}
+                    {grp.tickets[0]?.customerPhone ? ` (${grp.tickets[0].customerPhone})` : ""}
+                  </div>
+                </div>
+                {!readOnly && grp.openCount > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={isSessionBusy}
+                      data-testid={`gate-session-open-separate-${grp.visitSessionId}`}
+                      onClick={() =>
+                        void handleConfirmSessionToDrafts(grp.visitSessionId, "SEPARATE")
+                      }
+                      className="px-3 py-1.5 rounded-xl border border-indigo-400 bg-white dark:bg-slate-900 text-indigo-800 dark:text-indigo-200 font-extrabold inline-flex items-center gap-1"
+                    >
+                      <FilePlus2 className="w-3.5 h-3.5" />
+                      <span>فتح في {grp.openCount} تبويبات مستقلة</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSessionBusy}
+                      data-testid={`gate-session-merge-draft-${grp.visitSessionId}`}
+                      onClick={() =>
+                        void handleConfirmSessionToDrafts(grp.visitSessionId, "MERGED")
+                      }
+                      className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold inline-flex items-center gap-1"
+                    >
+                      <Layers className="w-3.5 h-3.5" />
+                      <span>دمج الجلسة في فاتورة واحدة</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Live Walk-In Gate Tickets List */}
       {visibleTickets.length === 0 ? (
         <div className="card-surface rounded-2xl p-8 border border-dashed border-slate-300 dark:border-slate-700 text-center text-slate-500">
@@ -1114,6 +1269,20 @@ export function WalkInGateQueuePanel({
                         {t.queueToken}
                       </span>
                       <span className="font-black text-sm">{t.customerName}</span>
+                      {(t.sessionTotalCount > 1 || t.sessionSequence > 1) && (
+                        <span
+                          data-testid={`gate-ticket-session-badge-${t.queueToken}`}
+                          className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 text-[10px] font-extrabold"
+                        >
+                          جلسة #{sessionNumberById.get(t.visitSessionId) || 1} • طلب{" "}
+                          {t.sessionSequence}/{Math.max(t.sessionTotalCount, t.sessionSequence)}
+                        </span>
+                      )}
+                      {t.stagingHint === "WAREHOUSE_STAGING" && (
+                        <span className="px-1.5 py-0.5 rounded bg-cyan-100 text-cyan-900 dark:bg-cyan-950 dark:text-cyan-200 text-[10px] font-bold">
+                          تجهيز مستودع
+                        </span>
+                      )}
                       {t.isReturningCustomer && (
                         <span className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
                           عميل مسجل

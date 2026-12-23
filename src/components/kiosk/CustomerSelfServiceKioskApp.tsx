@@ -18,11 +18,16 @@ import {
   RotateCcw,
   ScanBarcode,
   Search,
+  Send,
   ShoppingCart,
+  Sparkles,
+  Timer,
   Trash2,
   UserCheck,
+  Warehouse,
   X,
 } from "lucide-react";
+import { openExternalOrWhatsApp } from "@/lib/nativeBridge";
 import {
   CameraBarcodeScanner,
   HidWedgeScanner,
@@ -42,7 +47,7 @@ import {
   type PrintPaperFormat,
 } from "@/lib/print/uasDocumentPrinter";
 import type { TenantUnitOfMeasureOption } from "@/components/sales/directSalesTypes";
-import type { WalkInGateState } from "@/lib/kiosk/walkInGateEngine";
+import type { WalkInGateState, WalkInStagingHint } from "@/lib/kiosk/walkInGateEngine";
 
 interface KioskBranding {
   tenantSlug: string;
@@ -113,6 +118,9 @@ interface CustomerTicketState {
   requestNumber: string;
   queueToken: string;
   queueDate: string;
+  visitSessionId?: string;
+  sessionSequence?: number;
+  stagingHint?: WalkInStagingHint;
   gateState: WalkInGateState;
   expired: boolean;
   expiresAt: string;
@@ -285,7 +293,14 @@ export function CustomerSelfServiceKioskApp() {
     PORTAL_CATEGORY_TEMPLATES
   );
 
-  // Customer Session State (wiped completely on idle auto-reset)
+  // ATM-Style Session State Machine ("ATTRACT" landing -> "ACTIVE" request & receipt loop -> full wipe)
+  const [atmPhase, setAtmPhase] = useState<"ATTRACT" | "ACTIVE">("ATTRACT");
+  const [visitSessionId, setVisitSessionId] = useState<string | null>(null);
+  const [sessionTickets, setSessionTickets] = useState<CustomerTicketState[]>([]);
+  const [stagingHint, setStagingHint] = useState<WalkInStagingHint>("COUNTER_PICKUP");
+  const [oledShiftIdx, setOledShiftIdx] = useState(0);
+
+  // Customer Session State (wiped completely on finish or idle auto-reset)
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [customerCardCode, setCustomerCardCode] = useState("");
@@ -338,9 +353,11 @@ export function CustomerSelfServiceKioskApp() {
   const [exitPinError, setExitPinError] = useState<string | null>(null);
   const [unlockedTab, setUnlockedTab] = useState(false);
 
-  // Idle Auto-Reset Timer
-  const lastActivityRef = useRef<number>(0);
+  // Idle Auto-Reset Timer with "+60s" Session Extension Support
+  const idleDeadlineRef = useRef<number>(0);
+  const idleMaxSecRef = useRef<number>(90);
   const [idleRemainingSec, setIdleRemainingSec] = useState<number | null>(null);
+  const [idleMaxSec, setIdleMaxSec] = useState<number>(90);
 
   // Toast / Status
   const [busy, setBusy] = useState(false);
@@ -353,9 +370,13 @@ export function CustomerSelfServiceKioskApp() {
     }, 4000);
   }, []);
 
-  // Wipe ONLY customer session state (keeping kiosk device pairing intact)
+  // Wipe ALL customer session state & visitSessionId cleanly back to ATM Attract / Home Landing
   const resetCustomerSession = useCallback(
     (toastMsg?: string) => {
+      setAtmPhase("ATTRACT");
+      setVisitSessionId(null);
+      setSessionTickets([]);
+      setStagingHint("COUNTER_PICKUP");
       setCustomerName("");
       setCustomerPhone("");
       setCustomerCardCode("");
@@ -379,6 +400,60 @@ export function CustomerSelfServiceKioskApp() {
     },
     [showToast]
   );
+
+  // Start a fresh ATM visit session (clean cart, fresh visitSessionId, fresh countdown)
+  const startNewAtmSession = useCallback(() => {
+    const newSessionId = `vs-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const baseSec = Math.max(30, device?.idleTimeoutSec || 90);
+    idleMaxSecRef.current = baseSec;
+    idleDeadlineRef.current = Date.now() + baseSec * 1000;
+    setIdleMaxSec(baseSec);
+    setIdleRemainingSec(baseSec);
+    setVisitSessionId(newSessionId);
+    setSessionTickets([]);
+    setStagingHint("COUNTER_PICKUP");
+    setActiveTicket(null);
+    setCart([]);
+    setCartNotes("");
+    setAtmPhase("ACTIVE");
+    return newSessionId;
+  }, [device?.idleTimeoutSec]);
+
+  // Chain Request #2, #3, ... under the SAME visitSessionId, keeping optional buyer fields & clearing cart
+  const chainAnotherRequestInSession = useCallback(() => {
+    if (activeTicket) {
+      setSessionTickets((prev) =>
+        prev.some((t) => t.id === activeTicket.id) ? prev : [...prev, activeTicket]
+      );
+      if (!visitSessionId && activeTicket.visitSessionId) {
+        setVisitSessionId(activeTicket.visitSessionId);
+      }
+    }
+    const baseSec = Math.max(30, device?.idleTimeoutSec || 90);
+    idleMaxSecRef.current = baseSec;
+    idleDeadlineRef.current = Date.now() + baseSec * 1000;
+    setIdleMaxSec(baseSec);
+    setIdleRemainingSec(baseSec);
+    setActiveTicket(null);
+    setCart([]);
+    setCartNotes("");
+    setStagingHint("COUNTER_PICKUP");
+    setShowCustomForm(false);
+    setAtmPhase("ACTIVE");
+    showToast("➕ جاهز لإضافة طلب أصناف آخر ضمن نفس الجلسة");
+  }, [activeTicket, visitSessionId, device?.idleTimeoutSec, showToast]);
+
+  // Extend active session inactivity countdown by +60s
+  const extendSessionCountdown = useCallback(() => {
+    const now = Date.now();
+    const nextDeadline = Math.max(now, idleDeadlineRef.current) + 60_000;
+    idleDeadlineRef.current = nextDeadline;
+    const rem = Math.ceil((nextDeadline - now) / 1000);
+    idleMaxSecRef.current = Math.max(idleMaxSecRef.current, rem);
+    setIdleMaxSec(idleMaxSecRef.current);
+    setIdleRemainingSec(rem);
+    showToast("⏱️ تم تمديد الجلسة 60 ثانية إضافية");
+  }, [showToast]);
 
   // Hydrate credentials from URL (?deviceId=&token=) or localStorage on mount
   useEffect(() => {
@@ -520,7 +595,13 @@ export function CustomerSelfServiceKioskApp() {
       (!device && creds?.screenMode === "GOODS_REGISTRATION_SCREEN")
   );
   const isCatalogInteractive = Boolean(
-    activeTicket?.gateState === "GATE_APPROVED" || (!activeTicket && isDirectGoodsRegScreen)
+    atmPhase === "ACTIVE" &&
+      (activeTicket?.gateState === "GATE_APPROVED" || (!activeTicket && isDirectGoodsRegScreen))
+  );
+  const isReceiptLoopView = Boolean(
+    atmPhase === "ACTIVE" &&
+      activeTicket &&
+      !["PENDING_ENTRY_APPROVAL", "GATE_APPROVED"].includes(activeTicket.gateState)
   );
 
   // Load customer-safe, category-faceted, 60/page catalog when in GATE_APPROVED state OR directly on GOODS_REGISTRATION_SCREEN
@@ -586,30 +667,42 @@ export function CustomerSelfServiceKioskApp() {
     kioskFetch,
   ]);
 
-  // Idle Auto-Reset (60-120s) wiping customer data cleanly before next buyer approaches
+  // Subtle OLED / tablet anti-burn-in pixel shift while idle on ATM Attract landing
   useEffect(() => {
-    const hasCustomerData = Boolean(
-      activeTicket || cart.length > 0 || customerName.trim() || customerPhone.trim()
-    );
-    if (!device || !hasCustomerData) return;
+    if (!creds || atmPhase !== "ATTRACT") return;
+    const id = window.setInterval(() => {
+      setOledShiftIdx((i) => (i + 1) % 4);
+    }, 45_000);
+    return () => window.clearInterval(id);
+  }, [creds, atmPhase]);
 
-    const timeoutSec = Math.max(30, device.idleTimeoutSec || 90);
-    lastActivityRef.current = Date.now();
+  const deviceIdleTimeoutSec = device?.idleTimeoutSec ?? 90;
+
+  // ATM Inactivity Countdown Bar & Auto-Reset back to Attract Screen (with "+60s" extension)
+  useEffect(() => {
+    if (!creds || atmPhase !== "ACTIVE") return;
+
+    const timeoutSec = Math.max(30, deviceIdleTimeoutSec);
+    if (idleDeadlineRef.current <= Date.now()) {
+      idleMaxSecRef.current = timeoutSec;
+      idleDeadlineRef.current = Date.now() + timeoutSec * 1000;
+    }
+
     const markActive = () => {
-      lastActivityRef.current = Date.now();
+      const candidate = Date.now() + timeoutSec * 1000;
+      if (candidate > idleDeadlineRef.current) {
+        idleDeadlineRef.current = candidate;
+      }
     };
     const events = ["pointerdown", "keydown", "touchstart", "click"] as const;
     for (const ev of events) window.addEventListener(ev, markActive, { passive: true });
 
     const interval = window.setInterval(() => {
-      const elapsedSec = Math.floor((Date.now() - lastActivityRef.current) / 1000);
-      const rem = timeoutSec - elapsedSec;
+      const rem = Math.ceil((idleDeadlineRef.current - Date.now()) / 1000);
       if (rem <= 0) {
-        resetCustomerSession("تم إعادة ضبط الشاشة تلقائياً للعميل التالي");
-      } else if (rem <= 15) {
-        setIdleRemainingSec(rem);
+        resetCustomerSession("انتهت مهلة الجلسة — تمت العودة تلقائياً للشاشة الرئيسية للعميل التالي");
       } else {
-        setIdleRemainingSec(null);
+        setIdleRemainingSec(rem);
       }
     }, 1000);
 
@@ -617,7 +710,7 @@ export function CustomerSelfServiceKioskApp() {
       for (const ev of events) window.removeEventListener(ev, markActive);
       window.clearInterval(interval);
     };
-  }, [device, activeTicket, cart.length, customerName, customerPhone, resetCustomerSession]);
+  }, [creds, atmPhase, deviceIdleTimeoutSec, resetCustomerSession]);
 
   // Add catalog item to kiosk cart
   const addCatalogItemToCart = useCallback(
@@ -667,10 +760,25 @@ export function CustomerSelfServiceKioskApp() {
   );
 
   // Barcode scan lookup (HID + Camera -> /api/portal/kiosk?action=barcode)
+  // Also supports instant barcode entry from ATM Attract landing!
   const handleKioskBarcodeScan = useCallback(
     async (rawCode: string) => {
       const code = rawCode.trim();
-      if (!code || !isCatalogInteractive) return;
+      if (!code) return;
+      const allowAttractQuickScan = atmPhase === "ATTRACT";
+      if (!isCatalogInteractive && !allowAttractQuickScan) return;
+
+      if (allowAttractQuickScan) {
+        startNewAtmSession();
+        if (!isDirectGoodsRegScreen) {
+          // On KIOSK_GATE attract screen, treat scanned code as optional customer card/QR to prefill entry
+          setCustomerCardCode(code);
+          playScanFeedback("success");
+          showToast(`✅ تم مسح البطاقة/الرمز (${code}) — اضغط متابعة لإصدار رقم الدور`);
+          return;
+        }
+      }
+
       const res = await kioskFetch(
         `/api/portal/kiosk?action=barcode&code=${encodeURIComponent(code)}`
       );
@@ -730,18 +838,25 @@ export function CustomerSelfServiceKioskApp() {
       });
       showToast(`✅ تم مسح: ${m.nameAr} (${m.unitLabel})`);
     },
-    [isCatalogInteractive, kioskFetch, showToast]
+    [
+      atmPhase,
+      isCatalogInteractive,
+      isDirectGoodsRegScreen,
+      kioskFetch,
+      showToast,
+      startNewAtmSession,
+    ]
   );
 
-  // HID wedge listener active during Goods Registration
+  // HID wedge listener active on ATM Attract landing AND during Goods Registration
   useEffect(() => {
-    if (!creds || !isCatalogInteractive) return;
+    if (!creds || (!isCatalogInteractive && atmPhase !== "ATTRACT")) return;
     const hid = new HidWedgeScanner({
       onScan: (evt) => void handleKioskBarcodeScan(evt.code),
     });
     hid.start();
     return () => hid.stop();
-  }, [creds, isCatalogInteractive, handleKioskBarcodeScan]);
+  }, [creds, atmPhase, isCatalogInteractive, handleKioskBarcodeScan]);
 
   useEffect(() => {
     return () => {
@@ -788,6 +903,8 @@ export function CustomerSelfServiceKioskApp() {
           customerName: customerName.trim(),
           customerPhone: customerPhone.trim(),
           customerCardCode: customerCardCode.trim() || null,
+          visitSessionId,
+          stagingHint,
         }),
       });
       if (!res) return;
@@ -797,6 +914,7 @@ export function CustomerSelfServiceKioskApp() {
         return;
       }
       setActiveTicket(data.ticket);
+      if (data.ticket.visitSessionId) setVisitSessionId(data.ticket.visitSessionId);
       showToast(`✅ تم إصدار رقم الدور ${data.ticket.queueToken} — بانتظار موافقة الموظف`);
     } finally {
       setBusy(false);
@@ -873,6 +991,8 @@ export function CustomerSelfServiceKioskApp() {
                 customerName: customerName.trim(),
                 customerPhone: customerPhone.trim(),
                 customerCardCode: customerCardCode.trim() || null,
+                visitSessionId,
+                stagingHint,
                 notes: cartNotes.trim(),
                 items: itemsPayload,
               }
@@ -891,6 +1011,7 @@ export function CustomerSelfServiceKioskApp() {
         return;
       }
       setActiveTicket(data.ticket);
+      if (data.ticket.visitSessionId) setVisitSessionId(data.ticket.visitSessionId);
       cameraRef.current?.stop();
       setCameraOpen(false);
       showToast(`✅ تم إرسال طلبك (${data.ticket.queueToken}) إلى الكاشير بنجاح`);
@@ -964,6 +1085,29 @@ export function CustomerSelfServiceKioskApp() {
       ],
       qrHash: ticket.qrVerificationHash || undefined,
     });
+  }
+
+  function shareProformaWhatsApp(ticket: CustomerTicketState) {
+    const msg = [
+      `*تذكرة طلب — ${branding.tenantNameAr}*`,
+      `رقم الدور: ${ticket.queueToken}`,
+      ticket.sessionSequence && ticket.sessionSequence > 1
+        ? `طلب رقم #${ticket.sessionSequence} في الجلسة`
+        : "",
+      `العميل: ${ticket.customerName}`,
+      `الأصناف: ${ticket.lines.length}`,
+      `الإجمالي التقديري: ${formatMoney(ticket.totalConfirmed || ticket.totalEstimated, ticket.currency)}`,
+      ticket.invoiceNumber ? `الفاتورة: ${ticket.invoiceNumber}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    const digits = (ticket.customerPhone || "").replace(/[^0-9]/g, "");
+    const intl = digits.length === 9 && digits.startsWith("7") ? `967${digits}` : digits;
+    openExternalOrWhatsApp(
+      intl
+        ? `https://wa.me/${intl}?text=${encodeURIComponent(msg)}`
+        : `https://wa.me/?text=${encodeURIComponent(msg)}`
+    );
   }
 
   async function handleVerifyExitPin(e: React.FormEvent) {
@@ -1175,12 +1319,12 @@ export function CustomerSelfServiceKioskApp() {
           </div>
 
           <div className="flex items-center gap-2">
-            {idleRemainingSec !== null && (
+            {atmPhase === "ACTIVE" && sessionTickets.length > 0 && (
               <span
-                data-testid="kiosk-idle-countdown"
-                className="px-3 py-1 rounded-full bg-amber-100 text-amber-900 text-xs font-black animate-pulse"
+                data-testid="kiosk-session-chain-badge"
+                className="px-2.5 py-1 rounded-xl bg-indigo-100 text-indigo-800 text-[11px] font-black"
               >
-                إعادة ضبط خلال {idleRemainingSec} ث
+                جلسة حالية • طلب #{sessionTickets.length + (activeTicket ? 0 : 1)}
               </span>
             )}
             {activeTicket && (
@@ -1190,6 +1334,17 @@ export function CustomerSelfServiceKioskApp() {
               >
                 دور: {activeTicket.queueToken}
               </span>
+            )}
+            {atmPhase === "ACTIVE" && (
+              <button
+                type="button"
+                data-testid="kiosk-header-finish-btn"
+                onClick={() => resetCustomerSession("تم إنهاء الجلسة والعودة للشاشة الرئيسية")}
+                className="px-2.5 py-1.5 rounded-xl border border-rose-300 text-rose-700 text-[11px] font-extrabold inline-flex items-center gap-1"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>إنهاء</span>
+              </button>
             )}
             {isLockedTabMode && !unlockedTab && (
               <button
@@ -1218,6 +1373,54 @@ export function CustomerSelfServiceKioskApp() {
           </div>
         </div>
       </header>
+
+      {/* Visible ATM Inactivity Countdown Bar + "+60s" Extension */}
+      {atmPhase === "ACTIVE" &&
+        idleRemainingSec !== null &&
+        (isReceiptLoopView || idleRemainingSec <= 35) && (
+          <div
+            data-testid="kiosk-idle-countdown-bar"
+            className="bg-amber-50 border-b border-amber-200 px-4 py-2"
+          >
+            <div className="max-w-5xl mx-auto space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="font-black text-amber-900 flex items-center gap-1.5">
+                  <Timer className="w-4 h-4 text-amber-700" />
+                  <span data-testid="kiosk-idle-countdown">
+                    العودة التلقائية للشاشة الرئيسية خلال {idleRemainingSec} ثانية
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="kiosk-stay-in-session-btn"
+                    onClick={extendSessionCountdown}
+                    className="px-3 py-1 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-black text-[11px]"
+                  >
+                    البقاء في الجلسة (+60ث)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      resetCustomerSession("تم إنهاء الجلسة ومسح البيانات — الشاشة جاهزة للعميل التالي")
+                    }
+                    className="px-2.5 py-1 rounded-xl border border-amber-400 bg-white text-amber-900 font-bold text-[11px]"
+                  >
+                    إنهاء الآن
+                  </button>
+                </div>
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-amber-200 overflow-hidden">
+                <div
+                  className="h-full bg-amber-600 transition-all duration-1000"
+                  style={{
+                    width: `${Math.min(100, Math.max(2, Math.round((idleRemainingSec / Math.max(1, idleMaxSec)) * 100)))}%`,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        )}
 
       {notice && (
         <div className="max-w-5xl w-full mx-auto px-4 pt-3">
@@ -1268,8 +1471,94 @@ export function CustomerSelfServiceKioskApp() {
       )}
 
       <main className="flex-1 max-w-5xl w-full mx-auto p-4 space-y-4">
+        {/* STEP 0: ATM-Style Attract / Home Landing (Clean boot for BOTH KIOSK_GATE and GOODS_REGISTRATION_SCREEN) */}
+        {atmPhase === "ATTRACT" && (
+          <div
+            data-testid="kiosk-atm-attract-screen"
+            className="min-h-[72vh] flex items-center justify-center p-4"
+          >
+            <div
+              style={{
+                transform:
+                  oledShiftIdx === 1
+                    ? "translate(6px, -4px)"
+                    : oledShiftIdx === 2
+                      ? "translate(-6px, 4px)"
+                      : oledShiftIdx === 3
+                        ? "translate(4px, 6px)"
+                        : "translate(0px, 0px)",
+              }}
+              className="max-w-xl w-full bg-white rounded-[2rem] border-2 border-slate-200 shadow-2xl p-8 sm:p-10 text-center space-y-6 transition-transform duration-1000"
+            >
+              {branding.logoUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={branding.logoUrl}
+                  alt={branding.tenantNameAr}
+                  className="w-24 h-24 mx-auto rounded-3xl object-contain border border-slate-200 p-2 bg-white shadow-sm"
+                />
+              ) : (
+                <div
+                  style={{ backgroundColor: branding.primaryColor }}
+                  className="w-20 h-20 mx-auto rounded-3xl text-white flex items-center justify-center shadow-lg"
+                >
+                  <Sparkles className="w-10 h-10" />
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <h2 className="text-2xl sm:text-3xl font-black text-slate-900">
+                  أهلاً بك في {branding.tenantNameAr}
+                </h2>
+                <p className="text-sm font-bold text-slate-500">
+                  {isDirectGoodsRegScreen
+                    ? "اختر أصنافك من الكتالوج أو امسح الباركود وأصدر تذكرة دورك خلال ثوانٍ"
+                    : "بوابة الخدمة الذاتية للعملاء — سجّل طلبك واحصل على رقم دورك الفوري"}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                data-testid="kiosk-atm-start-btn"
+                onClick={() => {
+                  startNewAtmSession();
+                }}
+                style={{ backgroundColor: branding.primaryColor }}
+                className="w-full py-5 px-6 rounded-3xl text-white font-black text-xl shadow-xl hover:opacity-95 active:scale-[0.99] transition flex items-center justify-center gap-3"
+              >
+                <ShoppingCart className="w-7 h-7" />
+                <span>ابدأ طلب أصناف</span>
+              </button>
+
+              <div className="pt-2 flex flex-wrap items-center justify-center gap-3 text-xs font-bold text-slate-500">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 text-slate-700">
+                  <ScanBarcode className="w-4 h-4 text-emerald-600" />
+                  <span>
+                    {isDirectGoodsRegScreen
+                      ? "أو امسح باركود أي صنف مباشرة للبدء الفوري"
+                      : "أو امسح بطاقة العميل بالماسح للبدء السريع"}
+                  </span>
+                </span>
+                {isDirectGoodsRegScreen && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      startNewAtmSession();
+                      void toggleCameraScanner();
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-extrabold"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>فتح كاميرا الباركود</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* STEP 1: Customer Entry Registration (KIOSK_GATE mode only) */}
-        {!activeTicket && !isDirectGoodsRegScreen && (
+        {atmPhase === "ACTIVE" && !activeTicket && !isDirectGoodsRegScreen && (
           <div
             data-testid="kiosk-entry-step"
             className="max-w-xl mx-auto mt-4 bg-white rounded-3xl border border-slate-200 shadow-lg p-6 space-y-5"
@@ -1345,7 +1634,9 @@ export function CustomerSelfServiceKioskApp() {
         )}
 
         {/* STEP 1B: Waiting for Staff Entry Approval */}
-        {activeTicket && activeTicket.gateState === "PENDING_ENTRY_APPROVAL" && (
+        {atmPhase === "ACTIVE" &&
+          activeTicket &&
+          activeTicket.gateState === "PENDING_ENTRY_APPROVAL" && (
           <div
             data-testid="kiosk-waiting-approval-step"
             className="max-w-lg mx-auto mt-6 bg-white rounded-3xl border-2 border-amber-300 shadow-xl p-8 text-center space-y-4"
@@ -1432,6 +1723,45 @@ export function CustomerSelfServiceKioskApp() {
                     placeholder="أو بطاقة العميل / QR (اختياري)"
                     className="rounded-xl border border-slate-300 px-3 py-2 font-mono"
                   />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-extrabold text-slate-600">توجيه التجهيز لهذا الطلب:</span>
+                    <button
+                      type="button"
+                      data-testid="kiosk-staging-counter-btn"
+                      onClick={() => setStagingHint("COUNTER_PICKUP")}
+                      className={`px-2.5 py-1 rounded-xl border font-extrabold inline-flex items-center gap-1 ${
+                        stagingHint === "COUNTER_PICKUP"
+                          ? "bg-emerald-600 text-white border-transparent"
+                          : "bg-slate-50 border-slate-300 text-slate-700"
+                      }`}
+                    >
+                      <Receipt className="w-3.5 h-3.5" />
+                      <span>استلام مباشر من الكاشير</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="kiosk-staging-warehouse-btn"
+                      onClick={() => setStagingHint("WAREHOUSE_STAGING")}
+                      className={`px-2.5 py-1 rounded-xl border font-extrabold inline-flex items-center gap-1 ${
+                        stagingHint === "WAREHOUSE_STAGING"
+                          ? "bg-indigo-600 text-white border-transparent"
+                          : "bg-slate-50 border-slate-300 text-slate-700"
+                      }`}
+                    >
+                      <Warehouse className="w-3.5 h-3.5" />
+                      <span>تجهيز عبر المستودع</span>
+                    </button>
+                  </div>
+                  {sessionTickets.length > 0 && (
+                    <div className="font-bold text-indigo-700">
+                      طلباتك السابقة في هذه الجلسة:{" "}
+                      <span className="font-mono">
+                        {sessionTickets.map((t) => t.queueToken).join(" ، ")}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -2022,9 +2352,8 @@ export function CustomerSelfServiceKioskApp() {
           </div>
         )}
 
-        {/* STEP 3: Proforma Order Slip & Live Waiting Status */}
-        {activeTicket &&
-          !["PENDING_ENTRY_APPROVAL", "GATE_APPROVED"].includes(activeTicket.gateState) && (
+        {/* STEP 3: ATM Receipt & Loop Screen */}
+        {isReceiptLoopView && activeTicket && (
             <div
               data-testid="kiosk-waiting-payment-step"
               className="max-w-xl mx-auto mt-4 bg-white rounded-3xl border border-slate-200 shadow-xl p-6 space-y-5 text-center"
@@ -2033,7 +2362,17 @@ export function CustomerSelfServiceKioskApp() {
                 <CheckCircle2 className="w-9 h-9" />
               </div>
               <div>
-                <div className="text-xs font-bold text-slate-500">رقم الدور</div>
+                <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-bold text-slate-500">
+                  <span>رقم الدور</span>
+                  <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[11px] font-extrabold">
+                    طلب #{activeTicket.sessionSequence || sessionTickets.length + 1} في هذه الجلسة
+                  </span>
+                  {activeTicket.stagingHint === "WAREHOUSE_STAGING" && (
+                    <span className="px-2 py-0.5 rounded-full bg-cyan-100 text-cyan-800 text-[11px] font-extrabold">
+                      تجهيز مستودع
+                    </span>
+                  )}
+                </div>
                 <div
                   style={{ color: branding.primaryColor }}
                   className="text-5xl font-mono font-black tracking-wider mt-1"
@@ -2093,6 +2432,14 @@ export function CustomerSelfServiceKioskApp() {
                     )}
                   </span>
                 </div>
+                {sessionTickets.length > 0 && (
+                  <div className="text-[11px] font-bold text-indigo-700 pt-1 border-t border-slate-100">
+                    كل تذاكر هذه الجلسة:{" "}
+                    <span className="font-mono">
+                      {[...sessionTickets.map((t) => t.queueToken), activeTicket.queueToken].join(" ، ")}
+                    </span>
+                  </div>
+                )}
                 {activeTicket.invoiceNumber && (
                   <div className="font-mono text-[11px] text-slate-600">
                     فاتورة: {activeTicket.invoiceNumber}
@@ -2103,32 +2450,56 @@ export function CustomerSelfServiceKioskApp() {
                 )}
               </div>
 
-              <div className="flex flex-wrap justify-center gap-2">
+              {/* Primary ATM Loop Action: Chain Request #2, #3... under same visitSessionId */}
+              <div className="space-y-2.5">
                 <button
                   type="button"
-                  onClick={() => printProformaSlip(activeTicket, "THERMAL_80MM")}
+                  data-testid="kiosk-atm-chain-another-btn"
+                  onClick={chainAnotherRequestInSession}
                   style={{ backgroundColor: branding.primaryColor }}
-                  className="px-4 py-2.5 rounded-2xl text-white font-black text-xs inline-flex items-center gap-1.5"
+                  className="w-full py-3.5 px-4 rounded-2xl text-white font-black text-sm shadow-md inline-flex items-center justify-center gap-2"
                 >
-                  <Receipt className="w-4 h-4" />
-                  <span>طباعة تذكرة الدور (80mm)</span>
+                  <Plus className="w-5 h-5" />
+                  <span>إضافة طلب أصناف آخر (ضمن نفس الجلسة)</span>
                 </button>
+
+                <div className="flex flex-wrap justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => printProformaSlip(activeTicket, "THERMAL_80MM")}
+                    className="px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-slate-50 font-black text-xs inline-flex items-center gap-1.5"
+                  >
+                    <Receipt className="w-4 h-4" />
+                    <span>طباعة 80mm</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => printProformaSlip(activeTicket, "A4_PORTRAIT")}
+                    className="px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-slate-50 font-black text-xs inline-flex items-center gap-1.5"
+                  >
+                    <Printer className="w-4 h-4" />
+                    <span>طباعة A4 PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => shareProformaWhatsApp(activeTicket)}
+                    className="px-3.5 py-2.5 rounded-2xl bg-emerald-600 text-white font-black text-xs inline-flex items-center gap-1.5"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span>مشاركة الإيصال</span>
+                  </button>
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => printProformaSlip(activeTicket, "A4_PORTRAIT")}
-                  className="px-4 py-2.5 rounded-2xl border border-slate-300 font-black text-xs inline-flex items-center gap-1.5"
-                >
-                  <Printer className="w-4 h-4" />
-                  <span>طباعة ملخص الطلب (A4 PDF)</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="kiosk-next-customer-btn"
-                  onClick={() => resetCustomerSession("الشاشة جاهزة للعميل التالي")}
-                  className="px-4 py-2.5 rounded-2xl border border-emerald-400 text-emerald-800 font-black text-xs inline-flex items-center gap-1.5"
+                  data-testid="kiosk-atm-finish-btn"
+                  onClick={() =>
+                    resetCustomerSession("تم إنهاء الجلسة والعودة للشاشة الرئيسية للعميل التالي")
+                  }
+                  className="w-full py-3 px-4 rounded-2xl border-2 border-slate-300 text-slate-800 hover:bg-slate-100 font-black text-sm inline-flex items-center justify-center gap-2"
                 >
                   <RotateCcw className="w-4 h-4" />
-                  <span>عميل جديد</span>
+                  <span>إنهاء والعودة للرئيسية</span>
                 </button>
               </div>
             </div>

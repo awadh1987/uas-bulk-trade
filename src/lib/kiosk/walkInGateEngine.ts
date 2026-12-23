@@ -40,6 +40,23 @@ export const WALKIN_GATE_STATES = [
 ] as const;
 
 export type WalkInGateState = (typeof WALKIN_GATE_STATES)[number];
+export type WalkInStagingHint = "COUNTER_PICKUP" | "WAREHOUSE_STAGING";
+
+export function normalizeWalkInStagingHint(raw?: unknown): WalkInStagingHint {
+  const s = String(raw || "").trim().toUpperCase();
+  if (s === "WAREHOUSE_STAGING" || s === "WAREHOUSE" || s === "QUEUE_OUTBOUND_PICK") {
+    return "WAREHOUSE_STAGING";
+  }
+  return "COUNTER_PICKUP";
+}
+
+export function sanitizeVisitSessionId(raw?: unknown): string | null {
+  const s = String(raw || "")
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, "")
+    .slice(0, 64);
+  return s.length >= 4 ? s : null;
+}
 
 export interface WalkInGateLineItem {
   id?: string;
@@ -62,6 +79,9 @@ export interface WalkInGateMetadata {
   __kind: typeof WALKIN_GATE_META_KIND;
   queueToken: string; // e.g. A-001
   queueDate: string; // YYYY-MM-DD
+  visitSessionId: string;
+  sessionSequence: number;
+  stagingHint: WalkInStagingHint;
   gateState: WalkInGateState;
   deviceId: string;
   deviceLabel: string;
@@ -104,6 +124,10 @@ export interface WalkInGateTicketView {
   tenantSlug: string;
   queueToken: string;
   queueDate: string;
+  visitSessionId: string;
+  sessionSequence: number;
+  sessionTotalCount: number;
+  stagingHint: WalkInStagingHint;
   gateState: WalkInGateState;
   expired: boolean;
   expiresAt: string;
@@ -180,6 +204,11 @@ export function parseWalkInGateMeta(raw: string | null | undefined): WalkInGateM
       __kind: WALKIN_GATE_META_KIND,
       queueToken: String(parsed.queueToken || "A-001"),
       queueDate: String(parsed.queueDate || new Date().toISOString().slice(0, 10)),
+      visitSessionId:
+        sanitizeVisitSessionId(parsed.visitSessionId) ||
+        `vs-legacy-${String(parsed.queueToken || "A001").replace(/[^a-zA-Z0-9]/g, "")}`,
+      sessionSequence: Math.max(1, Math.floor(Number(parsed.sessionSequence) || 1)),
+      stagingHint: normalizeWalkInStagingHint(parsed.stagingHint),
       gateState,
       deviceId: String(parsed.deviceId || ""),
       deviceLabel: String(parsed.deviceLabel || "شاشة العملاء"),
@@ -558,6 +587,53 @@ export async function matchOrCreateWalkInCustomerTx(
 }
 
 /**
+ * Resolves or initializes a tenant-scoped `visitSessionId` + concurrency-safe `sessionSequence`
+ * using a PostgreSQL transaction-scoped advisory lock so chained requests (#1, #2, #3...) never collide.
+ */
+async function resolveVisitSessionContextTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    tenantSlug: string;
+    dateYmd: string;
+    providedVisitSessionId?: string | null;
+  }
+): Promise<{ visitSessionId: string; sessionSequence: number }> {
+  const provided = sanitizeVisitSessionId(params.providedVisitSessionId);
+  const dateCompact = params.dateYmd.replace(/-/g, "");
+  const visitSessionId =
+    provided || `vs-${dateCompact}-${crypto.randomBytes(4).toString("hex")}`;
+
+  if (!provided) {
+    return { visitSessionId, sessionSequence: 1 };
+  }
+
+  const lock = advisoryLockPair(`walkin-visit-sess:${params.tenantSlug}:${visitSessionId}`);
+  await tx
+    .$executeRaw`SELECT pg_advisory_xact_lock(${lock.hi}::int4, ${lock.lo}::int4)`
+    .catch(() => null);
+
+  const existing = await tx.clientGoodsRequest.findMany({
+    where: {
+      tenantSlug: params.tenantSlug,
+      customDataJson: { contains: `"visitSessionId":"${visitSessionId}"` },
+    },
+    select: { customDataJson: true },
+  });
+
+  let maxSeq = 0;
+  for (const r of existing) {
+    const m = parseWalkInGateMeta(r.customDataJson);
+    if (m && m.visitSessionId === visitSessionId && m.sessionSequence > maxSeq) {
+      maxSeq = m.sessionSequence;
+    }
+  }
+  return {
+    visitSessionId,
+    sessionSequence: Math.max(maxSeq, existing.length) + 1,
+  };
+}
+
+/**
  * Generates a concurrency-safe daily sequential queue token per tenant (e.g. A-001, A-002, ...).
  * Acquires a PostgreSQL transaction-scoped advisory lock (`pg_advisory_xact_lock`) so concurrent
  * submissions from multiple kiosk/goods-registration screens never collide on queue tokens.
@@ -686,6 +762,10 @@ async function hydrateWalkInTicketTx(
     tenantSlug: row.tenantSlug,
     queueToken: meta.queueToken,
     queueDate: meta.queueDate,
+    visitSessionId: meta.visitSessionId,
+    sessionSequence: meta.sessionSequence,
+    sessionTotalCount: 1,
+    stagingHint: meta.stagingHint,
     gateState: meta.gateState,
     expired,
     expiresAt: meta.expiresAt,
@@ -747,11 +827,14 @@ export async function requestWalkInGateEntry(params: {
   customerPhone?: string | null;
   customerEmail?: string | null;
   customerCardCode?: string | null;
+  visitSessionId?: string | null;
+  stagingHint?: WalkInStagingHint | string | null;
   ttlHours?: number;
 }): Promise<WalkInGateTicketView> {
   const cleanName = String(params.customerName || "").trim();
   const rawPhone = String(params.customerPhone || "").trim();
   const cardCode = String(params.customerCardCode || "").trim();
+  const stagingHint = normalizeWalkInStagingHint(params.stagingHint);
 
   return prisma.$transaction(async (tx) => {
     const match = await matchOrCreateWalkInCustomerTx(tx, {
@@ -773,6 +856,11 @@ export async function requestWalkInGateEntry(params: {
       params.tenantSlug,
       todayYmd
     );
+    const sessionCtx = await resolveVisitSessionContextTx(tx, {
+      tenantSlug: params.tenantSlug,
+      dateYmd: todayYmd,
+      providedVisitSessionId: params.visitSessionId,
+    });
 
     const phoneCheck = normalizeClientPhone(rawPhone);
     const isWalkInGuest = !match.customer && !cleanName && !cardCode;
@@ -786,6 +874,9 @@ export async function requestWalkInGateEntry(params: {
       __kind: WALKIN_GATE_META_KIND,
       queueToken,
       queueDate: todayYmd,
+      visitSessionId: sessionCtx.visitSessionId,
+      sessionSequence: sessionCtx.sessionSequence,
+      stagingHint,
       gateState: "PENDING_ENTRY_APPROVAL",
       deviceId: params.deviceId,
       deviceLabel: params.deviceLabel,
@@ -818,7 +909,8 @@ export async function requestWalkInGateEntry(params: {
       paidAmount: 0,
       balanceDue: 0,
       currency: "YER",
-      fulfillmentMode: "DIRECT_COUNTER_DISPATCH",
+      fulfillmentMode:
+        stagingHint === "WAREHOUSE_STAGING" ? "QUEUE_OUTBOUND_PICK" : "DIRECT_COUNTER_DISPATCH",
       hasUnlistedCustomItems: false,
     };
 
@@ -847,7 +939,7 @@ export async function requestWalkInGateEntry(params: {
       userDisplay: `كشك: ${params.deviceLabel}`,
       actionType: "KIOSK_ENTRY_REQUESTED",
       entityReference: requestNumber,
-      details: `[tenant:${params.tenantSlug}] طلب دخول حضوري (${queueToken}) للعميل ${resolvedName} (${resolvedPhone || "بدون جوال"})${match.isReturning ? " — عميل مسجل سابقاً" : ""}`,
+      details: `[tenant:${params.tenantSlug}] [session:${sessionCtx.visitSessionId}#${sessionCtx.sessionSequence}] طلب دخول حضوري (${queueToken}) للعميل ${resolvedName} (${resolvedPhone || "بدون جوال"})${match.isReturning ? " — عميل مسجل سابقاً" : ""}`,
     });
 
     return (await hydrateWalkInTicketTx(tx, created))!;
@@ -939,6 +1031,8 @@ export async function submitDirectGoodsRegistration(params: {
   customerPhone?: string | null;
   customerEmail?: string | null;
   customerCardCode?: string | null;
+  visitSessionId?: string | null;
+  stagingHint?: WalkInStagingHint | string | null;
   notes?: string;
   ttlHours?: number;
   items: Array<{
@@ -958,6 +1052,7 @@ export async function submitDirectGoodsRegistration(params: {
   const cleanName = String(params.customerName || "").trim();
   const rawPhone = String(params.customerPhone || "").trim();
   const cardCode = String(params.customerCardCode || "").trim();
+  const stagingHint = normalizeWalkInStagingHint(params.stagingHint);
   if (!Array.isArray(params.items) || params.items.length === 0) {
     throw new Error("EMPTY_KIOSK_CART: يرجى إضافة صنف واحد على الأقل قبل إرسال الطلب.");
   }
@@ -982,6 +1077,11 @@ export async function submitDirectGoodsRegistration(params: {
       params.tenantSlug,
       todayYmd
     );
+    const sessionCtx = await resolveVisitSessionContextTx(tx, {
+      tenantSlug: params.tenantSlug,
+      dateYmd: todayYmd,
+      providedVisitSessionId: params.visitSessionId,
+    });
 
     let totalEstimated = 0;
     let hasUnlistedCustom = false;
@@ -1115,6 +1215,9 @@ export async function submitDirectGoodsRegistration(params: {
       __kind: WALKIN_GATE_META_KIND,
       queueToken,
       queueDate: todayYmd,
+      visitSessionId: sessionCtx.visitSessionId,
+      sessionSequence: sessionCtx.sessionSequence,
+      stagingHint,
       gateState: "SELF_REGISTERED",
       deviceId: params.deviceId,
       deviceLabel: params.deviceLabel,
@@ -1147,7 +1250,8 @@ export async function submitDirectGoodsRegistration(params: {
       paidAmount: 0,
       balanceDue: totalEstimated,
       currency: "YER",
-      fulfillmentMode: "DIRECT_COUNTER_DISPATCH",
+      fulfillmentMode:
+        stagingHint === "WAREHOUSE_STAGING" ? "QUEUE_OUTBOUND_PICK" : "DIRECT_COUNTER_DISPATCH",
       hasUnlistedCustomItems: hasUnlistedCustom,
     };
 
@@ -1159,12 +1263,16 @@ export async function submitDirectGoodsRegistration(params: {
         customerId: match.customer?.id ?? null,
         status: mapGateStateToRequestStatus("SELF_REGISTERED"),
         pickupType: "BRANCH",
-        pickupLocation: "شاشة تسجيل طلبات البضاعة",
+        pickupLocation:
+          stagingHint === "WAREHOUSE_STAGING"
+            ? "تجهيز مستودع — شاشة تسجيل البضاعة"
+            : "شاشة تسجيل طلبات البضاعة",
         pickupNotes: params.notes ? String(params.notes).trim() : null,
         customDataJson: JSON.stringify(meta),
         sectorType: "COMMERCIAL",
         submissionType: hasUnlistedCustom ? "client_goods_registration" : "in_person_kiosk_gate",
-        fulfillmentPreference: "branch_pickup",
+        fulfillmentPreference:
+          stagingHint === "WAREHOUSE_STAGING" ? "warehouse_staging" : "branch_pickup",
         lifecycleStatus: mapGateStateToLifecycle("SELF_REGISTERED"),
         totalEstimated,
         totalConfirmed: totalEstimated,
@@ -1181,7 +1289,7 @@ export async function submitDirectGoodsRegistration(params: {
       userDisplay: `شاشة تسجيل بضاعة: ${params.deviceLabel}`,
       actionType: "KIOSK_DIRECT_GOODS_REGISTERED",
       entityReference: requestNumber,
-      details: `[tenant:${params.tenantSlug}] تسجيل طلب بضاعة مباشر (${queueToken} — ${resolvedName}، ${preparedLines.length} أصناف، الإجمالي التقديري: ${totalEstimated} YER${hasUnlistedCustom ? "، يتضمن أصنافاً مخصصة" : ""})`,
+      details: `[tenant:${params.tenantSlug}] [session:${sessionCtx.visitSessionId}#${sessionCtx.sessionSequence}] تسجيل طلب بضاعة مباشر (${queueToken} — ${resolvedName}، ${preparedLines.length} أصناف، الإجمالي التقديري: ${totalEstimated} YER، التجهيز: ${stagingHint}${hasUnlistedCustom ? "، يتضمن أصنافاً مخصصة" : ""})`,
     });
 
     return (await hydrateWalkInTicketTx(tx, created))!;
@@ -1441,10 +1549,17 @@ export async function confirmWalkInTicketToDraft(params: {
     tenantSlug: params.tenantSlug,
     draftId: preRow.linkedDraftId ?? null,
     ticketId: `gate-${preRow.id}`,
-    ticketLabel: `بوابة ${preMeta.queueToken} — ${displayCustomerName}`,
+    ticketLabel: `بوابة ${preMeta.queueToken}${preMeta.sessionSequence > 1 ? ` (جلسة #${preMeta.sessionSequence})` : ""} — ${displayCustomerName}`,
+    visitSessionId: preMeta.visitSessionId,
+    sessionSequence: preMeta.sessionSequence,
     customerId: resolvedCustomer.customer?.id ?? preRow.customerId,
     warehouseId: params.warehouseId ?? null,
-    fulfillmentMode: params.fulfillmentMode || preMeta.fulfillmentMode || "DIRECT_COUNTER_DISPATCH",
+    fulfillmentMode:
+      params.fulfillmentMode ||
+      (preMeta.stagingHint === "WAREHOUSE_STAGING"
+        ? "QUEUE_OUTBOUND_PICK"
+        : preMeta.fulfillmentMode) ||
+      "DIRECT_COUNTER_DISPATCH",
     settlementMode: "CASH",
     currency: preMeta.currency || "YER",
     date: new Date().toISOString().slice(0, 10),
@@ -1502,7 +1617,7 @@ export async function confirmWalkInTicketToDraft(params: {
       ...params.actor,
       actionType: "KIOSK_STAFF_CONFIRMED_DRAFT",
       entityReference: preRow.requestNumber,
-      details: `[tenant:${params.tenantSlug}] اعتماد طلب البوابة ${preMeta.queueToken} وتحويله إلى مسودة بيع مباشر ${draft.invoiceNumber} (بدون قيد محاسبي حتى الدفع)`,
+      details: `[tenant:${params.tenantSlug}] [session:${preMeta.visitSessionId}#${preMeta.sessionSequence}] اعتماد طلب البوابة ${preMeta.queueToken} وتحويله إلى مسودة بيع مباشر ${draft.invoiceNumber} (بدون قيد محاسبي حتى الدفع)`,
     });
 
     return (await hydrateWalkInTicketTx(tx, updated))!;
@@ -1512,6 +1627,208 @@ export async function confirmWalkInTicketToDraft(params: {
     ticket,
     draftId: draft.id,
     draftNumber: draft.invoiceNumber,
+  };
+}
+
+/**
+ * Staff batch handoff for a chained `visitSessionId`:
+ * - `mode: "SEPARATE"` confirms each open ticket in the session into its own DirectSalesInvoiceComposer draft tab.
+ * - `mode: "MERGED"` combines all open tickets in the session into ONE canonical DRAFT SalesInvoice (zero JournalEntry until payment).
+ */
+export async function confirmVisitSessionToDrafts(params: {
+  tenantSlug: string;
+  visitSessionId: string;
+  mode: "SEPARATE" | "MERGED";
+  warehouseId?: string | null;
+  fulfillmentMode?: DirectSalesFulfillmentMode;
+  softHoldEnabled?: boolean;
+  softHoldTtlMinutes?: number;
+  actor: WalkInActor;
+}): Promise<{
+  mode: "SEPARATE" | "MERGED";
+  visitSessionId: string;
+  draftIds: string[];
+  draftNumbers: string[];
+  tickets: WalkInGateTicketView[];
+}> {
+  const cleanSessionId = sanitizeVisitSessionId(params.visitSessionId);
+  if (!cleanSessionId) {
+    throw new Error("VISIT_SESSION_REQUIRED: معرف جلسة الزيارة غير صالح.");
+  }
+
+  const rows = await prisma.clientGoodsRequest.findMany({
+    where: {
+      tenantSlug: params.tenantSlug,
+      customDataJson: { contains: `"visitSessionId":"${cleanSessionId}"` },
+    },
+    include: { lines: { orderBy: { lineOrder: "asc" } } },
+    orderBy: { createdAt: "asc" },
+  });
+
+  const hydratedAll = await prisma.$transaction(async (tx) => {
+    const out: Array<{
+      row: (typeof rows)[number];
+      meta: WalkInGateMetadata;
+      view: WalkInGateTicketView;
+    }> = [];
+    for (const row of rows) {
+      const meta = parseWalkInGateMeta(row.customDataJson);
+      if (!meta || meta.visitSessionId !== cleanSessionId) continue;
+      if (["CANCELLED", "EXITED", "PAID_COLLECTED"].includes(meta.gateState)) continue;
+      const view = await hydrateWalkInTicketTx(tx, row);
+      if (view && view.lines.length > 0) {
+        out.push({ row, meta, view });
+      }
+    }
+    return out.sort((a, b) => a.meta.sessionSequence - b.meta.sessionSequence);
+  });
+
+  if (hydratedAll.length === 0) {
+    throw new Error("GATE_SESSION_EMPTY: لا توجد تذاكر مفتوحة بأصناف ضمن هذه الجلسة.");
+  }
+
+  if (params.mode === "SEPARATE") {
+    const draftIds: string[] = [];
+    const draftNumbers: string[] = [];
+    const tickets: WalkInGateTicketView[] = [];
+    for (const entry of hydratedAll) {
+      const res = await confirmWalkInTicketToDraft({
+        tenantSlug: params.tenantSlug,
+        ticketId: entry.row.id,
+        warehouseId: params.warehouseId ?? null,
+        fulfillmentMode: params.fulfillmentMode,
+        softHoldEnabled: params.softHoldEnabled,
+        softHoldTtlMinutes: params.softHoldTtlMinutes,
+        actor: params.actor,
+      });
+      draftIds.push(res.draftId);
+      draftNumbers.push(res.draftNumber);
+      tickets.push(res.ticket);
+    }
+    return {
+      mode: "SEPARATE",
+      visitSessionId: cleanSessionId,
+      draftIds,
+      draftNumbers,
+      tickets,
+    };
+  }
+
+  // MERGED mode: release any prior separate drafts on these tickets first, then create ONE merged draft
+  const priorDraftIds = Array.from(
+    new Set(
+      hydratedAll
+        .map((e) => e.row.linkedDraftId)
+        .filter((id): id is string => Boolean(id))
+    )
+  );
+  for (const oldDraftId of priorDraftIds) {
+    await deleteDraftSalesInvoice({
+      tenantSlug: params.tenantSlug,
+      draftId: oldDraftId,
+      actor: params.actor,
+    }).catch(() => null);
+  }
+
+  const primary = hydratedAll[0];
+  const resolvedCustomer = await prisma.$transaction((tx) =>
+    matchOrCreateWalkInCustomerTx(tx, {
+      tenantSlug: params.tenantSlug,
+      name: primary.meta.customerName,
+      phone: primary.meta.customerPhone,
+      email: primary.meta.customerEmail,
+      customerCardCode: primary.meta.customerCardCode,
+      isWalkInGuest: Boolean(primary.meta.isWalkInGuest),
+      createIfMissing: true,
+    })
+  );
+
+  const tokensLabel = hydratedAll.map((e) => e.meta.queueToken).join(" + ");
+  const hasWarehouseHint = hydratedAll.some((e) => e.meta.stagingHint === "WAREHOUSE_STAGING");
+  const effectiveFulfillment: DirectSalesFulfillmentMode =
+    params.fulfillmentMode ||
+    (hasWarehouseHint ? "QUEUE_OUTBOUND_PICK" : "DIRECT_COUNTER_DISPATCH");
+
+  const mergedItems = hydratedAll.flatMap((entry) =>
+    entry.view.lines.map((l) => ({
+      itemId: l.itemId,
+      sku: l.sku,
+      description: l.description,
+      unitId: l.unitId,
+      unitCode: l.unitCode,
+      unitLabel: l.unitLabel,
+      customUnitLabel: l.unitCode === "OTHER" ? l.unitLabel : "",
+      factorToBase: l.factorToBase,
+      quantity: l.quantity,
+      unitPrice: l.unitPrice,
+      warehouseId: params.warehouseId ?? null,
+    }))
+  );
+
+  const mergedDraft = await saveDraftSalesInvoice({
+    tenantSlug: params.tenantSlug,
+    draftId: null,
+    ticketId: `gate-session-${cleanSessionId}`,
+    ticketLabel: `جلسة مدمجة (${tokensLabel})`,
+    visitSessionId: cleanSessionId,
+    sessionSequence: hydratedAll.length,
+    customerId: resolvedCustomer.customer?.id ?? primary.row.customerId,
+    warehouseId: params.warehouseId ?? null,
+    fulfillmentMode: effectiveFulfillment,
+    settlementMode: "CASH",
+    currency: primary.meta.currency || "YER",
+    date: new Date().toISOString().slice(0, 10),
+    notes: `دمج ${hydratedAll.length} طلبات من جلسة الزيارة (${cleanSessionId}: ${tokensLabel})`,
+    softHoldEnabled: Boolean(params.softHoldEnabled),
+    softHoldTtlMinutes: params.softHoldTtlMinutes ?? 30,
+    items: mergedItems,
+    actor: params.actor,
+  });
+
+  const updatedTickets = await prisma.$transaction(async (tx) => {
+    const now = new Date();
+    const out: WalkInGateTicketView[] = [];
+    for (const entry of hydratedAll) {
+      const nextMeta: WalkInGateMetadata = {
+        ...entry.meta,
+        gateState: "STAFF_CONFIRMED",
+        confirmedAt: now.toISOString(),
+        confirmedByName: params.actor.userDisplay,
+        fulfillmentMode: effectiveFulfillment,
+      };
+      const upd = await tx.clientGoodsRequest.update({
+        where: { id: entry.row.id },
+        data: {
+          customerId: resolvedCustomer.customer?.id ?? entry.row.customerId,
+          linkedDraftId: mergedDraft.id,
+          status: mapGateStateToRequestStatus("STAFF_CONFIRMED"),
+          lifecycleStatus: mapGateStateToLifecycle("STAFF_CONFIRMED"),
+          reviewedById: params.actor.userId ?? null,
+          reviewedByName: params.actor.userDisplay,
+          reviewedAt: now,
+          customDataJson: JSON.stringify(nextMeta),
+        },
+        include: { lines: { orderBy: { lineOrder: "asc" } } },
+      });
+      const h = await hydrateWalkInTicketTx(tx, upd);
+      if (h) out.push(h);
+    }
+
+    await appendAuditLogTx(tx, {
+      ...params.actor,
+      actionType: "KIOSK_SESSION_MERGED_DRAFT",
+      entityReference: mergedDraft.invoiceNumber,
+      details: `[tenant:${params.tenantSlug}] [session:${cleanSessionId}] دمج ${hydratedAll.length} طلبات (${tokensLabel}) في مسودة بيع مباشر واحدة ${mergedDraft.invoiceNumber} (بدون قيد محاسبي حتى الدفع)`,
+    });
+    return out;
+  });
+
+  return {
+    mode: "MERGED",
+    visitSessionId: cleanSessionId,
+    draftIds: [mergedDraft.id],
+    draftNumbers: [mergedDraft.invoiceNumber],
+    tickets: updatedTickets,
   };
 }
 
@@ -1868,7 +2185,7 @@ export async function collectAndPayWalkInTicket(params: {
       ...params.actor,
       actionType: "KIOSK_PAID_COLLECTED",
       entityReference: preRow.requestNumber,
-      details: `[tenant:${params.tenantSlug}] تحصيل وتقفيل تذكرة البوابة ${preMeta.queueToken} -> فاتورة ${invoiceNumber}${receiptVoucherNumber ? ` / سند قبض ${receiptVoucherNumber}` : ""} (${totalAmount} ${currency}، مدفوع ${paidAmount}${tenderedCash !== null ? `، مستلم ${tenderedCash} / باقي ${changeDue}` : ""})`,
+      details: `[tenant:${params.tenantSlug}] [session:${preMeta.visitSessionId}#${preMeta.sessionSequence}] تحصيل وتقفيل تذكرة البوابة ${preMeta.queueToken} -> فاتورة ${invoiceNumber}${receiptVoucherNumber ? ` / سند قبض ${receiptVoucherNumber}` : ""} (${totalAmount} ${currency}، مدفوع ${paidAmount}${tenderedCash !== null ? `، مستلم ${tenderedCash} / باقي ${changeDue}` : ""})`,
     });
 
     return (await hydrateWalkInTicketTx(tx, updated))!;
@@ -1943,6 +2260,15 @@ export async function listWalkInGateTickets(params: {
         if (t.gateState === "CANCELLED") continue;
       }
       tickets.push(t);
+    }
+
+    // Populate sessionTotalCount across chained tickets sharing the same visitSessionId
+    const sessionCounts = new Map<string, number>();
+    for (const t of tickets) {
+      sessionCounts.set(t.visitSessionId, (sessionCounts.get(t.visitSessionId) || 0) + 1);
+    }
+    for (const t of tickets) {
+      t.sessionTotalCount = sessionCounts.get(t.visitSessionId) || 1;
     }
 
     return { tickets, counts };

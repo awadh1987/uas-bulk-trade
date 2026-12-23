@@ -23,6 +23,7 @@ import { renderBarcodeSvg } from "@/lib/barcode/barcodeEngine";
 import {
   approveWalkInGateEntry,
   collectAndPayWalkInTicket,
+  confirmVisitSessionToDrafts,
   confirmWalkInTicketToDraft,
   listWalkInGateTickets,
   transitionWalkInGateStatus,
@@ -203,6 +204,34 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           actor,
         });
         return NextResponse.json({ success: true, device });
+      }
+
+      // --- Chained Visit Session Batch / Merged Draft Handoff ---
+      if (action === "CONFIRM_SESSION_TO_DRAFTS") {
+        const visitSessionId = String(body.visitSessionId || "").trim();
+        if (!visitSessionId) return jsonError("معرف جلسة الزيارة مطلوب.", 400);
+        const mergeMode =
+          String(body.mergeMode || body.mode || "SEPARATE").trim().toUpperCase() === "MERGED"
+            ? "MERGED"
+            : "SEPARATE";
+        const fulfillmentMode: DirectSalesFulfillmentMode | undefined =
+          String(body.fulfillmentMode || "").trim().toUpperCase() === "QUEUE_OUTBOUND_PICK"
+            ? "QUEUE_OUTBOUND_PICK"
+            : String(body.fulfillmentMode || "").trim().toUpperCase() === "DIRECT_COUNTER_DISPATCH"
+              ? "DIRECT_COUNTER_DISPATCH"
+              : undefined;
+        const res = await confirmVisitSessionToDrafts({
+          tenantSlug,
+          visitSessionId,
+          mode: mergeMode,
+          warehouseId: body.warehouseId ? String(body.warehouseId).trim() : null,
+          fulfillmentMode,
+          softHoldEnabled: Boolean(body.softHoldEnabled),
+          softHoldTtlMinutes:
+            body.softHoldTtlMinutes !== undefined ? Number(body.softHoldTtlMinutes) : 30,
+          actor,
+        });
+        return NextResponse.json({ success: true, ...res });
       }
 
       // --- Walk-In Gate Ticket Workflow Actions ---

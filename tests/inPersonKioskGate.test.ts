@@ -18,12 +18,17 @@ import { renderBarcodeSvg } from "../src/lib/barcode/barcodeEngine";
 import {
   approveWalkInGateEntry,
   collectAndPayWalkInTicket,
+  confirmVisitSessionToDrafts,
   confirmWalkInTicketToDraft,
   listWalkInGateTickets,
   registerWalkInGoods,
   requestWalkInGateEntry,
   transitionWalkInGateStatus,
 } from "../src/lib/kiosk/walkInGateEngine";
+import {
+  convertDraftSalesInvoice,
+  getDraftSalesInvoice,
+} from "../src/lib/sales/directSalesDraftEngine";
 import {
   GET as kioskApiGet,
   POST as kioskApiPost,
@@ -1015,4 +1020,209 @@ test("Full commercial catalog parity (facets, 60/page, deduplicated unit tiers, 
   assert.equal(chk1.status, 200);
   assert.equal(chk2.status, 403);
   assert.equal(chk3.status, 200);
+});
+
+test("ATM visitSessionId chaining (#1 counter + #2 warehouse staging), wipe isolation, separate multi-ticket draft handoff, merged single draft conversion, and single ReceiptVoucher", async () => {
+  const { wh, item, treasury } = await seedKioskTestMasters();
+
+  const goodsScreen = await pairKioskDevice({
+    tenantSlug: "default",
+    label: "شاشة ATM تسجيل بضاعة",
+    mode: "PAIRED_KIOSK",
+    screenMode: "GOODS_REGISTRATION_SCREEN",
+    idleTimeoutSec: 90,
+    actor: ADMIN_ACTOR,
+  });
+
+  // Unlock posting period
+  await prisma.systemSettings.upsert({
+    where: { id: "default" },
+    update: { periodLockDate: "2025-12-31" },
+    create: { id: "default", periodLockDate: "2025-12-31" },
+  });
+
+  const sessionA = "vs-atm-session-alpha-1";
+
+  // 1) Request #1 (COUNTER_PICKUP) + Request #2 (WAREHOUSE_STAGING) chained under same visitSessionId
+  const r1Res = await kioskApiPost(
+    new NextRequest("http://localhost:3010/api/portal/kiosk", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Kiosk-Device-Id": goodsScreen.device.deviceId,
+        "X-Kiosk-Token": goodsScreen.pairingToken,
+      },
+      body: JSON.stringify({
+        action: "DIRECT_REGISTER_GOODS",
+        customerName: "",
+        customerPhone: "",
+        visitSessionId: sessionA,
+        stagingHint: "COUNTER_PICKUP",
+        items: [{ itemId: item.id, description: item.nameAr, unitCode: "PIECE", quantity: 2 }],
+      }),
+    })
+  );
+  assert.equal(r1Res.status, 201);
+  const r1Json = (await r1Res.json()) as {
+    ticket: {
+      id: string;
+      queueToken: string;
+      visitSessionId: string;
+      sessionSequence: number;
+      stagingHint: string;
+    };
+  };
+  assert.equal(r1Json.ticket.visitSessionId, sessionA);
+  assert.equal(r1Json.ticket.sessionSequence, 1);
+  assert.equal(r1Json.ticket.stagingHint, "COUNTER_PICKUP");
+
+  const r2Res = await kioskApiPost(
+    new NextRequest("http://localhost:3010/api/portal/kiosk", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Kiosk-Device-Id": goodsScreen.device.deviceId,
+        "X-Kiosk-Token": goodsScreen.pairingToken,
+      },
+      body: JSON.stringify({
+        action: "DIRECT_REGISTER_GOODS",
+        customerName: "",
+        customerPhone: "",
+        visitSessionId: sessionA,
+        stagingHint: "WAREHOUSE_STAGING",
+        items: [{ itemId: item.id, description: item.nameAr, unitCode: "CARTON", quantity: 1 }],
+      }),
+    })
+  );
+  assert.equal(r2Res.status, 201);
+  const r2Json = (await r2Res.json()) as {
+    ticket: {
+      id: string;
+      queueToken: string;
+      visitSessionId: string;
+      sessionSequence: number;
+      stagingHint: string;
+    };
+  };
+  assert.equal(r2Json.ticket.visitSessionId, sessionA);
+  assert.equal(r2Json.ticket.sessionSequence, 2);
+  assert.equal(r2Json.ticket.stagingHint, "WAREHOUSE_STAGING");
+  assert.notEqual(r1Json.ticket.queueToken, r2Json.ticket.queueToken);
+
+  // 2) Next buyer after ATM wipe gets a brand-new visitSessionId with sessionSequence === 1
+  const nextBuyerRes = await kioskApiPost(
+    new NextRequest("http://localhost:3010/api/portal/kiosk", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Kiosk-Device-Id": goodsScreen.device.deviceId,
+        "X-Kiosk-Token": goodsScreen.pairingToken,
+      },
+      body: JSON.stringify({
+        action: "DIRECT_REGISTER_GOODS",
+        customerName: "",
+        customerPhone: "",
+        items: [{ itemId: item.id, description: item.nameAr, unitCode: "PIECE", quantity: 1 }],
+      }),
+    })
+  );
+  assert.equal(nextBuyerRes.status, 201);
+  const nextBuyerJson = (await nextBuyerRes.json()) as {
+    ticket: { visitSessionId: string; sessionSequence: number };
+  };
+  assert.notEqual(nextBuyerJson.ticket.visitSessionId, sessionA);
+  assert.equal(nextBuyerJson.ticket.sessionSequence, 1);
+
+  // 3) Gate Queue listing groups Session A tickets with sessionTotalCount === 2
+  const queue = await listWalkInGateTickets({ tenantSlug: "default" });
+  const sessATickets = queue.tickets.filter((t) => t.visitSessionId === sessionA);
+  assert.equal(sessATickets.length, 2);
+  for (const t of sessATickets) {
+    assert.equal(t.sessionTotalCount, 2);
+  }
+
+  // 4) Staff Handoff Path A: Open chained session as SEPARATE multi-ticket drafts (0 GL posted!)
+  const jeBefore = await prisma.journalEntry.count();
+  const sep = await confirmVisitSessionToDrafts({
+    tenantSlug: "default",
+    visitSessionId: sessionA,
+    mode: "SEPARATE",
+    warehouseId: wh.id,
+    softHoldEnabled: true,
+    actor: ADMIN_ACTOR,
+  });
+  assert.equal(sep.mode, "SEPARATE");
+  assert.equal(sep.draftIds.length, 2);
+  assert.equal(await prisma.journalEntry.count(), jeBefore);
+
+  const draft1 = await getDraftSalesInvoice({ tenantSlug: "default", draftId: sep.draftIds[0] });
+  const draft2 = await getDraftSalesInvoice({ tenantSlug: "default", draftId: sep.draftIds[1] });
+  assert.equal(draft1?.visitSessionId, sessionA);
+  assert.equal(draft1?.sessionSequence, 1);
+  assert.equal(draft1?.fulfillmentMode, "DIRECT_COUNTER_DISPATCH");
+  assert.equal(draft2?.visitSessionId, sessionA);
+  assert.equal(draft2?.sessionSequence, 2);
+  assert.equal(draft2?.fulfillmentMode, "QUEUE_OUTBOUND_PICK");
+
+  // Soft holds reserved 2 base (piece) + 12 base (carton) = 14 base
+  const balAfterSep = await prisma.stockBalance.findUnique({
+    where: { itemId_warehouseId: { itemId: item.id, warehouseId: wh.id } },
+  });
+  assert.equal(Number(balAfterSep?.reservedBaseQty), 14);
+
+  // 5) Staff Handoff Path B: Merge Session A into ONE unified draft (old separate holds released cleanly, still 14 base reserved, 0 GL posted!)
+  const merged = await confirmVisitSessionToDrafts({
+    tenantSlug: "default",
+    visitSessionId: sessionA,
+    mode: "MERGED",
+    warehouseId: wh.id,
+    softHoldEnabled: true,
+    actor: ADMIN_ACTOR,
+  });
+  assert.equal(merged.mode, "MERGED");
+  assert.equal(merged.draftIds.length, 1);
+  assert.equal(await prisma.journalEntry.count(), jeBefore);
+
+  const mergedDraft = await getDraftSalesInvoice({
+    tenantSlug: "default",
+    draftId: merged.draftIds[0],
+  });
+  assert.ok(mergedDraft);
+  assert.equal(mergedDraft.visitSessionId, sessionA);
+  assert.equal(mergedDraft.lines.length, 2);
+  assert.equal(mergedDraft.totalAmount, 2360); // 2 * 180 + 1 * 2000
+
+  const balAfterMerge = await prisma.stockBalance.findUnique({
+    where: { itemId_warehouseId: { itemId: item.id, warehouseId: wh.id } },
+  });
+  assert.equal(Number(balAfterMerge?.reservedBaseQty), 14, "Merging drafts must release old holds without double-reserving");
+
+  // 6) Convert merged draft -> single canonical ReceiptVoucher (0 duplicate InstallmentVoucher)
+  const converted = await convertDraftSalesInvoice({
+    tenantSlug: "default",
+    draftId: mergedDraft.id,
+    customerId: mergedDraft.customerId,
+    warehouseId: wh.id,
+    fulfillmentMode: "DIRECT_COUNTER_DISPATCH",
+    creditPaid: 2360,
+    tenderedCash: 2500,
+    treasuryAccountId: treasury.id,
+    currency: "YER",
+    date: "2026-07-23",
+    skipApprovalCheck: true,
+    actor: ADMIN_ACTOR,
+  });
+  assert.equal(converted.invoice.totalAmount, 2360);
+  assert.equal(converted.changeDue, 140);
+  assert.ok(converted.receipt?.voucherNumber);
+  assert.equal(
+    await prisma.installmentVoucher.count({ where: { voucherNo: converted.receipt.voucherNumber } }),
+    0
+  );
+
+  // Verify audit logs recorded visitSessionId & KIOSK_SESSION_MERGED_DRAFT
+  const mergeAudit = await prisma.immutableAuditLog.findFirst({
+    where: { actionType: "KIOSK_SESSION_MERGED_DRAFT" },
+  });
+  assert.ok(mergeAudit && mergeAudit.details.includes(sessionA));
 });
