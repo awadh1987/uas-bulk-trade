@@ -8,12 +8,15 @@ import {
   Barcode,
   Bookmark,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Copy,
   CreditCard,
   FileText,
   FolderOpen,
   Globe,
+  Keyboard,
   Link2,
   LockOpen,
   Package,
@@ -60,6 +63,7 @@ import {
   buildUnitOptionsFromTypeahead,
   computeLineStockStatus,
   createEmptyTicket,
+  evaluateComposerLinePricing,
   loadPersistedTickets,
   newLineKey,
   persistTicketsToStorage,
@@ -153,7 +157,10 @@ export function DirectSalesInvoiceComposer({
   const [highlightedIdx, setHighlightedIdx] = useState(0);
   const typeaheadAbortRef = useRef<AbortController | null>(null);
   const typeaheadContainerRef = useRef<HTMLDivElement | null>(null);
+  const typeaheadInputRef = useRef<HTMLInputElement | null>(null);
   const typeaheadListRef = useRef<HTMLDivElement | null>(null);
+  const barcodeSectionRef = useRef<HTMLDivElement | null>(null);
+  const [shortcutLegendOpen, setShortcutLegendOpen] = useState(false);
 
   // Barcode & Quick Modals
   const [showScanner, setShowScanner] = useState(true);
@@ -468,6 +475,8 @@ export function DirectSalesInvoiceComposer({
                 customUnitLabel: l.customUnitLabel || (l.unitCode === "OTHER" ? l.unitLabel : ""),
                 baseUnitLabel: l.baseUnitLabel || (l.itemId ? "حبة" : "وحدة"),
                 factorToBase: l.factorToBase || 1,
+                pricingMode: l.pricingMode === "AMOUNT" ? "AMOUNT" : "QTY",
+                requestedAmount: l.requestedAmount ?? null,
                 quantity: l.quantity,
                 unitPrice: l.unitPrice,
                 listUnitPrice: l.listUnitPrice ?? l.unitPrice,
@@ -719,6 +728,11 @@ export function DirectSalesInvoiceComposer({
                   customUnitLabel: "",
                   baseUnitLabel: item.baseUnit?.nameAr || "حبة",
                   factorToBase: chosen.factorToBase,
+                  pricingMode: "QTY" as const,
+                  requestedAmount: null,
+                  allowPartial: chosen.allowPartial ?? item.allowPartial ?? true,
+                  stepQty: chosen.stepQty ?? item.stepQty ?? 1,
+                  minOrderQty: chosen.minOrderQty ?? item.minOrderQty ?? 1,
                   quantity: 1,
                   unitPrice: chosen.unitPrice,
                   listUnitPrice: chosen.unitPrice,
@@ -1143,6 +1157,8 @@ export function DirectSalesInvoiceComposer({
               customUnitLabel: l.unitCode === "OTHER" ? (l.customUnitLabel || effLabel) : "",
               baseUnitLabel: resolveLineBaseUnitLabel(l),
               factorToBase: l.factorToBase,
+              pricingMode: l.pricingMode === "AMOUNT" ? "AMOUNT" : "QTY",
+              requestedAmount: l.pricingMode === "AMOUNT" ? (l.requestedAmount ?? null) : null,
               quantity: l.quantity,
               unitPrice: l.unitPrice,
               listUnitPrice: l.listUnitPrice,
@@ -1216,6 +1232,8 @@ export function DirectSalesInvoiceComposer({
         customUnitLabel: l.customUnitLabel || (l.unitCode === "OTHER" ? l.unitLabel : ""),
         baseUnitLabel: l.baseUnitLabel || (l.itemId ? "حبة" : "وحدة"),
         factorToBase: l.factorToBase || 1,
+        pricingMode: l.pricingMode === "AMOUNT" ? "AMOUNT" : "QTY",
+        requestedAmount: l.requestedAmount ?? null,
         quantity: l.quantity,
         unitPrice: l.unitPrice,
         listUnitPrice: l.listUnitPrice ?? l.unitPrice,
@@ -1573,6 +1591,15 @@ export function DirectSalesInvoiceComposer({
     const validLines = activeTicket.lines.filter(
       (l) => l.description.trim() && l.quantity > 0 && l.unitPrice >= 0
     );
+    for (const l of validLines) {
+      if (l.pricingMode === "AMOUNT") {
+        const calc = evaluateComposerLinePricing(l);
+        if (!calc.ok) {
+          onToast(`${l.description}: ${calc.error}`);
+          return;
+        }
+      }
+    }
     if (validLines.length === 0 || invoiceTotal <= 0) {
       onToast("يرجى إضافة صنف واحد على الأقل بقيمة أكبر من الصفر");
       return;
@@ -1697,6 +1724,8 @@ export function DirectSalesInvoiceComposer({
             return {
               itemId: l.itemId,
               description: l.description,
+              pricingMode: l.pricingMode === "AMOUNT" ? "AMOUNT" : "QTY",
+              requestedAmount: l.pricingMode === "AMOUNT" ? (l.requestedAmount ?? null) : null,
               quantity: l.quantity,
               unitId: l.unitId,
               unitCode: l.unitCode,
@@ -1844,6 +1873,78 @@ export function DirectSalesInvoiceComposer({
     }
   }
 
+  // Global cashier keyboard shortcuts (F2/Ctrl+K search, F4/Alt+B barcode, Ctrl+S draft, Esc close, Alt+8/Alt+4 print)
+  const shortcutHandlersRef = useRef({
+    saveDraft: () => {},
+    print80mm: () => {},
+    printA4: () => {},
+  });
+
+  useEffect(() => {
+    shortcutHandlersRef.current = {
+      saveDraft: () => {
+        if (!readOnly && activeTicket.lines.length > 0 && !savingDraft) {
+          void handleSaveDraftTicket();
+        }
+      },
+      print80mm: () => {
+        if (postedSummary) printDirectInvoice(postedSummary, "THERMAL_80MM");
+        else if (activeTicket.lines.length > 0) printCurrentTicketPreview("THERMAL_80MM");
+      },
+      printA4: () => {
+        if (postedSummary) printDirectInvoice(postedSummary, "A4_PORTRAIT");
+        else if (activeTicket.lines.length > 0) printCurrentTicketPreview("A4_PORTRAIT");
+      },
+    };
+  });
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      if (e.key === "F2" || ((e.ctrlKey || e.metaKey) && key === "k")) {
+        e.preventDefault();
+        typeaheadInputRef.current?.focus();
+        typeaheadInputRef.current?.select();
+        return;
+      }
+      if (e.key === "F4" || (e.altKey && key === "b")) {
+        e.preventDefault();
+        setShowScanner(true);
+        window.setTimeout(() => {
+          const inp = barcodeSectionRef.current?.querySelector("input") as HTMLInputElement | null;
+          inp?.focus();
+          inp?.select();
+        }, 30);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && key === "s") {
+        e.preventDefault();
+        shortcutHandlersRef.current.saveDraft();
+        return;
+      }
+      if (e.altKey && key === "8") {
+        e.preventDefault();
+        shortcutHandlersRef.current.print80mm();
+        return;
+      }
+      if (e.altKey && key === "4") {
+        e.preventDefault();
+        shortcutHandlersRef.current.printA4();
+        return;
+      }
+      if (e.key === "Escape") {
+        setTypeaheadOpen(false);
+        setShowDraftsDrawer(false);
+        setShowDrawerSummary(false);
+        setShortcutLegendOpen(false);
+        setQuickClientOpen(false);
+        setUnknownBarcode(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   return (
     <div className="space-y-4 text-xs" data-testid="direct-sales-invoice-composer">
       <QuickMasterCreateModal
@@ -1976,8 +2077,71 @@ export function DirectSalesInvoiceComposer({
               <Banknote className="w-3.5 h-3.5 text-emerald-600" />
               <span>ملخص الدرج والوردية</span>
             </button>
+            <button
+              type="button"
+              data-testid="counter-shortcuts-legend-toggle"
+              aria-expanded={shortcutLegendOpen}
+              aria-controls={`${formUid}-shortcuts-legend`}
+              onClick={() => setShortcutLegendOpen((v) => !v)}
+              className={`px-2.5 py-1.5 rounded-xl border font-bold inline-flex items-center gap-1 transition ${
+                shortcutLegendOpen
+                  ? "accent-bg border-transparent shadow-xs"
+                  : "border-slate-300 dark:border-slate-700"
+              }`}
+            >
+              <Keyboard className="w-3.5 h-3.5" />
+              <span>الاختصارات</span>
+              {shortcutLegendOpen ? (
+                <ChevronUp className="w-3 h-3" />
+              ) : (
+                <ChevronDown className="w-3 h-3" />
+              )}
+            </button>
           </div>
         </div>
+
+        {/* Compact Collapsible Arabic/English Cashier Shortcut Legend (Theme-Token Styled) */}
+        {shortcutLegendOpen && (
+          <div
+            id={`${formUid}-shortcuts-legend`}
+            data-testid="counter-shortcuts-legend-panel"
+            className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-black text-slate-700 dark:text-slate-200">
+              <span className="inline-flex items-center gap-1.5">
+                <Keyboard className="w-3.5 h-3.5 text-emerald-600" />
+                <span>دليل اختصارات الكاشير السريعة / Cashier Shortcuts</span>
+              </span>
+              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                اضغط Esc للإغلاق • Press Esc to close
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5 text-[10px]">
+              {[
+                { keys: "F2 / Ctrl+K", ar: "بحث الأصناف", en: "Search catalog" },
+                { keys: "F4 / Alt+B", ar: "تركيز الباركود", en: "Focus barcode" },
+                { keys: "Ctrl+S", ar: "حفظ مسودة", en: "Save draft" },
+                { keys: "Enter", ar: "إضافة / تأكيد", en: "Add / Confirm" },
+                { keys: "Esc", ar: "إغلاق النوافذ", en: "Close popups" },
+                { keys: "Alt+8 / Alt+4", ar: "طباعة 80mm / A4", en: "Print 80mm / A4" },
+              ].map((sc) => (
+                <div
+                  key={sc.keys}
+                  className="p-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex flex-col gap-0.5"
+                >
+                  <kbd
+                    dir="ltr"
+                    className="self-start px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 font-mono font-black text-[10px] text-slate-800 dark:text-slate-100"
+                  >
+                    {sc.keys}
+                  </kbd>
+                  <span className="font-extrabold text-slate-800 dark:text-slate-100">{sc.ar}</span>
+                  <span className="text-[9px] text-slate-500 dark:text-slate-400">{sc.en}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Drawer / Shift Summary Hook Panel */}
         {showDrawerSummary && (
@@ -2689,15 +2853,17 @@ export function DirectSalesInvoiceComposer({
             </div>
 
             {showScanner && (
-              <BarcodeScannerControl
-                defaultMode="POS_SALE_LOOKUP"
-                warehouseId={activeTicket.warehouseId || null}
-                compact
-                duplicateDebounceMs={450}
-                onResolved={handleBarcodeResolved}
-                onNotFound={(code) => setUnknownBarcode(code)}
-                onToast={onToast}
-              />
+              <div ref={barcodeSectionRef}>
+                <BarcodeScannerControl
+                  defaultMode="POS_SALE_LOOKUP"
+                  warehouseId={activeTicket.warehouseId || null}
+                  compact
+                  duplicateDebounceMs={450}
+                  onResolved={handleBarcodeResolved}
+                  onNotFound={(code) => setUnknownBarcode(code)}
+                  onToast={onToast}
+                />
+              </div>
             )}
 
             {/* Full-Catalog Instant Type-Ahead Combobox */}
@@ -2705,6 +2871,7 @@ export function DirectSalesInvoiceComposer({
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
                 <input
+                  ref={typeaheadInputRef}
                   id={`${formUid}-item-search`}
                   data-testid="direct-catalog-typeahead-input"
                   type="text"
@@ -3097,44 +3264,190 @@ export function DirectSalesInvoiceComposer({
                               )}
                             </div>
                           </td>
-                          <td className="p-1.5 w-24">
-                            <input
-                              type="number"
-                              min="0.01"
-                              step="any"
-                              value={line.quantity}
-                              onChange={(e) =>
-                                patchActiveTicket((prev) => ({
-                                  ...prev,
-                                  lines: prev.lines.map((l) =>
-                                    l.key === line.key
-                                      ? { ...l, quantity: Math.max(0, Number(e.target.value) || 0) }
-                                      : l
-                                  ),
-                                }))
-                              }
-                              className={`w-20 rounded-lg border bg-transparent px-2 py-1 font-mono font-bold text-center ${
-                                stockStatus.exceedsStock
-                                  ? "border-rose-500 text-rose-700 dark:text-rose-300"
-                                  : "border-slate-300 dark:border-slate-700"
-                              }`}
-                            />
-                            {(line.itemId || line.factorToBase !== 1) && (
-                              <div
-                                data-testid={`line-base-qty-hint-${line.key}`}
-                                className="text-[10px] text-slate-500 font-mono mt-0.5"
-                              >
-                                = {fmtNum(stockStatus.requiredBaseQty)} {baseUnitLabel}
-                              </div>
-                            )}
-                            {stockStatus.exceedsStock && (
-                              <div
-                                data-testid={`line-stock-warning-${line.key}`}
-                                className="text-[10px] text-rose-600 dark:text-rose-400 font-bold mt-0.5"
-                              >
-                                ⚠️ يتجاوز المتاح ({fmtNum(line.availableBaseQty || 0)} {baseUnitLabel})
-                              </div>
-                            )}
+                          <td className="p-1.5 min-w-[132px]">
+                            {(() => {
+                              const isAmountMode = line.pricingMode === "AMOUNT";
+                              const amountEval = isAmountMode ? evaluateComposerLinePricing(line) : null;
+                              const canUseAmountMode = line.unitPrice > 0 && line.allowPartial !== false;
+                              return (
+                                <div className="space-y-1">
+                                  <div className="inline-flex rounded-md border border-slate-300 dark:border-slate-700 overflow-hidden text-[9px] font-extrabold">
+                                    <button
+                                      type="button"
+                                      data-testid={`line-mode-qty-${line.key}`}
+                                      onClick={() =>
+                                        patchActiveTicket((prev) => ({
+                                          ...prev,
+                                          lines: prev.lines.map((l) =>
+                                            l.key === line.key
+                                              ? { ...l, pricingMode: "QTY", requestedAmount: null }
+                                              : l
+                                          ),
+                                        }))
+                                      }
+                                      className={`px-1.5 py-0.5 ${!isAmountMode ? "accent-bg" : "bg-transparent"}`}
+                                    >
+                                      كمية
+                                    </button>
+                                    <button
+                                      type="button"
+                                      data-testid={`line-mode-amount-${line.key}`}
+                                      disabled={!canUseAmountMode}
+                                      title={
+                                        line.allowPartial === false
+                                          ? "هذا الصنف/الوحدة غير قابل للتجزئة"
+                                          : !(line.unitPrice > 0)
+                                            ? "يتطلب سعر كتالوج أكبر من الصفر"
+                                            : "شراء جزئي بالمبلغ دون تعديل سعر الكتالوج"
+                                      }
+                                      onClick={() => {
+                                        const initAmt =
+                                          line.requestedAmount && line.requestedAmount > 0
+                                            ? line.requestedAmount
+                                            : Math.round(line.quantity * line.unitPrice * 100) / 100;
+                                        const calc = evaluateComposerLinePricing({
+                                          ...line,
+                                          pricingMode: "AMOUNT",
+                                          requestedAmount: initAmt,
+                                        });
+                                        patchActiveTicket((prev) => ({
+                                          ...prev,
+                                          lines: prev.lines.map((l) =>
+                                            l.key === line.key
+                                              ? {
+                                                  ...l,
+                                                  pricingMode: "AMOUNT",
+                                                  requestedAmount: initAmt,
+                                                  quantity: calc.ok ? calc.derivedQty : l.quantity,
+                                                }
+                                              : l
+                                          ),
+                                        }));
+                                      }}
+                                      className={`px-1.5 py-0.5 disabled:opacity-40 ${isAmountMode ? "accent-bg" : "bg-transparent"}`}
+                                    >
+                                      بالمبلغ
+                                    </button>
+                                  </div>
+
+                                  {isAmountMode ? (
+                                    <div className="space-y-0.5">
+                                      <input
+                                        type="number"
+                                        min="0.01"
+                                        step="any"
+                                        data-testid={`line-requested-amount-input-${line.key}`}
+                                        value={line.requestedAmount ?? ""}
+                                        onChange={(e) => {
+                                          const rawVal = e.target.value;
+                                          const amtNum = rawVal === "" ? null : Math.max(0, Number(rawVal) || 0);
+                                          const calc = evaluateComposerLinePricing({
+                                            ...line,
+                                            pricingMode: "AMOUNT",
+                                            requestedAmount: amtNum,
+                                          });
+                                          patchActiveTicket((prev) => ({
+                                            ...prev,
+                                            lines: prev.lines.map((l) =>
+                                              l.key === line.key
+                                                ? {
+                                                    ...l,
+                                                    pricingMode: "AMOUNT",
+                                                    requestedAmount: amtNum,
+                                                    quantity: calc.ok ? calc.derivedQty : l.quantity,
+                                                  }
+                                                : l
+                                            ),
+                                          }));
+                                        }}
+                                        placeholder={`المبلغ (${activeTicket.currency})`}
+                                        className={`w-28 rounded-lg border bg-transparent px-2 py-1 font-mono font-bold text-center ${
+                                          amountEval && !amountEval.ok
+                                            ? "border-rose-500 text-rose-700 dark:text-rose-300"
+                                            : "border-emerald-500 text-emerald-800 dark:text-emerald-200"
+                                        }`}
+                                      />
+                                      <div
+                                        data-testid={`line-derived-qty-hint-${line.key}`}
+                                        className="text-[10px] font-mono text-emerald-700 dark:text-emerald-300 font-bold"
+                                      >
+                                        كمية: {fmtNum(line.quantity)} {effUnitLabel}
+                                      </div>
+                                      {amountEval && amountEval.ok && amountEval.changeOrAdvanceRemainder > 0 && (
+                                        <div className="text-[10px] font-mono text-amber-700 dark:text-amber-300 font-bold">
+                                          فرق تقريب/باقي صريح: {fmtNum(amountEval.changeOrAdvanceRemainder)}
+                                        </div>
+                                      )}
+                                      {amountEval && !amountEval.ok && (
+                                        <div className="text-[10px] text-rose-600 dark:text-rose-400 font-bold space-y-0.5">
+                                          <div>⚠️ {amountEval.error}</div>
+                                          {amountEval.suggestedAmount && amountEval.suggestedQty && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                patchActiveTicket((prev) => ({
+                                                  ...prev,
+                                                  lines: prev.lines.map((l) =>
+                                                    l.key === line.key
+                                                      ? {
+                                                          ...l,
+                                                          requestedAmount: amountEval.suggestedAmount!,
+                                                          quantity: amountEval.suggestedQty!,
+                                                        }
+                                                      : l
+                                                  ),
+                                                }))
+                                              }
+                                              className="underline font-extrabold text-emerald-700 dark:text-emerald-300"
+                                            >
+                                              تطبيق {fmtNum(amountEval.suggestedQty)} ({fmtNum(amountEval.suggestedAmount)})
+                                            </button>
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <input
+                                      type="number"
+                                      min="0.01"
+                                      step="any"
+                                      value={line.quantity}
+                                      onChange={(e) =>
+                                        patchActiveTicket((prev) => ({
+                                          ...prev,
+                                          lines: prev.lines.map((l) =>
+                                            l.key === line.key
+                                              ? { ...l, quantity: Math.max(0, Number(e.target.value) || 0) }
+                                              : l
+                                          ),
+                                        }))
+                                      }
+                                      className={`w-24 rounded-lg border bg-transparent px-2 py-1 font-mono font-bold text-center ${
+                                        stockStatus.exceedsStock
+                                          ? "border-rose-500 text-rose-700 dark:text-rose-300"
+                                          : "border-slate-300 dark:border-slate-700"
+                                      }`}
+                                    />
+                                  )}
+                                  {(line.itemId || line.factorToBase !== 1) && (
+                                    <div
+                                      data-testid={`line-base-qty-hint-${line.key}`}
+                                      className="text-[10px] text-slate-500 font-mono mt-0.5"
+                                    >
+                                      = {fmtNum(stockStatus.requiredBaseQty)} {baseUnitLabel}
+                                    </div>
+                                  )}
+                                  {stockStatus.exceedsStock && (
+                                    <div
+                                      data-testid={`line-stock-warning-${line.key}`}
+                                      className="text-[10px] text-rose-600 dark:text-rose-400 font-bold mt-0.5"
+                                    >
+                                      ⚠️ يتجاوز المتاح ({fmtNum(line.availableBaseQty || 0)} {baseUnitLabel})
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </td>
                           <td className="p-1.5 w-28">
                             <input

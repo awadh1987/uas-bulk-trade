@@ -35,6 +35,11 @@ import { isValidSafeItemImageUrl } from "@/lib/itemImageAssets";
 import { filterPublicItemMedia } from "@/lib/itemMediaTypes";
 import { dAdd, dDiv, dMul, dSub, round2Decimal, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
 import {
+  normalizeLinePricingMode,
+  resolveLineAmountPricing,
+  type LinePricingMode,
+} from "@/lib/sales/amountPricingEngine";
+import {
   assertSectorAllowed,
   resolveEffectiveSectorMode,
 } from "@/lib/clientPortal/portalPolicy";
@@ -798,6 +803,8 @@ export interface PortalQuoteLineInput {
   variantId?: string | null;
   unitCode?: string | null;
   saleMode?: string | null;
+  pricingMode?: LinePricingMode | string | null;
+  requestedAmount?: number | null;
   qty: number;
   optionValueIds?: string[];
   /** Fallback when re-pricing persisted drafts: `{ [groupNameAr]: valueLabelAr }`. */
@@ -814,6 +821,8 @@ export interface PricedPortalLine {
   unitCode: string;
   unitLabel: string;
   saleMode: "BULK" | "PARTIAL";
+  pricingMode?: LinePricingMode;
+  requestedAmount?: number | null;
   qty: number;
   multiplierToBase: number;
   baseQty: number;
@@ -897,8 +906,7 @@ async function priceSinglePortalLine(
       : rawSaleMode === "PARTIAL"
       ? "PARTIAL"
       : "BULK";
-  const qty = round4Decimal(Number(input.qty));
-  if (!Number.isFinite(qty) || qty <= 0) return fail("INVALID_ORDER_QTY", "الكمية يجب أن تكون أكبر من صفر");
+  const pricingMode = normalizeLinePricingMode(input.pricingMode);
 
   // Effective tier rules & price (variant overrides take precedence when defined for the selected mode)
   let multiplierToBase = tier ? tier.multiplierToBase : 1;
@@ -928,9 +936,28 @@ async function priceSinglePortalLine(
     }
   }
 
-  const rule = validateUnitTierOrderRules({ qty, saleMode, allowBulk, allowPartial, minOrderQty, stepQty });
-  if (!rule.ok) return fail(rule.code, rule.error);
   if (!(basePrice > 0)) return fail("PRICE_NOT_PUBLISHED", "لم يتم نشر سعر لهذه الوحدة ونمط البيع بعد");
+
+  let qty = round4Decimal(Number(input.qty));
+  let resolvedRequestedAmount: number | null = null;
+  if (pricingMode === "AMOUNT") {
+    const calc = resolveLineAmountPricing({
+      pricingMode: "AMOUNT",
+      unitPrice: basePrice,
+      requestedAmount: input.requestedAmount,
+      factorToBase: multiplierToBase,
+      allowPartial,
+      stepQty,
+      minOrderQty,
+    });
+    if (!calc.ok) return fail(calc.code, calc.error);
+    qty = calc.derivedQty;
+    resolvedRequestedAmount = calc.requestedAmount;
+  } else {
+    if (!Number.isFinite(qty) || qty <= 0) return fail("INVALID_ORDER_QTY", "الكمية يجب أن تكون أكبر من صفر");
+    const rule = validateUnitTierOrderRules({ qty, saleMode, allowBulk, allowPartial, minOrderQty, stepQty });
+    if (!rule.ok) return fail(rule.code, rule.error);
+  }
 
   // Selected option values -> priceDelta defined per base unit, scaled to the selected unit tier
   const optionValues: Record<string, string> = {};
@@ -993,6 +1020,8 @@ async function priceSinglePortalLine(
     unitCode: requestedUnit,
     unitLabel,
     saleMode,
+    pricingMode,
+    requestedAmount: resolvedRequestedAmount,
     qty,
     multiplierToBase,
     baseQty,
@@ -1302,6 +1331,11 @@ async function prepareSubmissionLines(
           variantId: raw.variantId ? String(raw.variantId) : null,
           unitCode: raw.unitCode ? String(raw.unitCode) : null,
           saleMode: raw.saleMode ? String(raw.saleMode) : "BULK",
+          pricingMode: raw.pricingMode ? String(raw.pricingMode) : "QTY",
+          requestedAmount:
+            raw.requestedAmount !== undefined && raw.requestedAmount !== null && raw.requestedAmount !== ""
+              ? Number(raw.requestedAmount)
+              : null,
           qty: Number(raw.qty ?? raw.requestedQty),
           optionValueIds: Array.isArray(raw.optionValueIds) ? raw.optionValueIds.map(String) : [],
           optionLabels:
@@ -1318,16 +1352,39 @@ async function prepareSubmissionLines(
       if (!board) {
         throw new PortalTradeError("ITEM_NOT_AVAILABLE", `السطر ${i + 1}: الصنف المنشور غير متاح`, 422);
       }
-      const qty = round4Decimal(Number(raw.qty ?? raw.requestedQty));
-      if (!Number.isFinite(qty) || qty <= 0) {
-        throw new PortalTradeError("INVALID_ORDER_QTY", `السطر ${i + 1}: الكمية يجب أن تكون أكبر من صفر`, 422);
-      }
+      const pricingMode = normalizeLinePricingMode(raw.pricingMode);
       const saleMode = String(raw.saleMode || "BULK").toUpperCase() === "PARTIAL" ? "PARTIAL" : "BULK";
       const price =
         saleMode === "PARTIAL" && toDecimalNumber(board.partialUnitPrice, 0) > 0
           ? round2Decimal(toDecimalNumber(board.partialUnitPrice, 0))
           : round2Decimal(toDecimalNumber(board.unitPrice, 0));
       const mult = saleMode === "PARTIAL" ? 1 : Math.max(0.0001, toDecimalNumber(board.multiplierToBase, 1));
+      let qty = round4Decimal(Number(raw.qty ?? raw.requestedQty));
+      let lineTotal = dMul(qty, price, 2);
+      let optionValuesJson = "{}";
+      if (pricingMode === "AMOUNT") {
+        const calc = resolveLineAmountPricing({
+          pricingMode: "AMOUNT",
+          unitPrice: price,
+          requestedAmount:
+            raw.requestedAmount !== undefined && raw.requestedAmount !== null
+              ? Number(raw.requestedAmount)
+              : null,
+          factorToBase: mult,
+          allowPartial: true,
+        });
+        if (!calc.ok) {
+          throw new PortalTradeError(calc.code, `السطر ${i + 1}: ${calc.error}`, 422);
+        }
+        qty = calc.derivedQty;
+        lineTotal = calc.effectiveLineTotal;
+        optionValuesJson = JSON.stringify({
+          pricingMode: "AMOUNT",
+          requestedAmount: calc.requestedAmount,
+        });
+      } else if (!Number.isFinite(qty) || qty <= 0) {
+        throw new PortalTradeError("INVALID_ORDER_QTY", `السطر ${i + 1}: الكمية يجب أن تكون أكبر من صفر`, 422);
+      }
       prepared.push({
         lineOrder: i + 1,
         itemId: board.inventoryItemId,
@@ -1342,10 +1399,10 @@ async function prepareSubmissionLines(
             : board.customUnitLabel || board.bulkUnitLabel || board.unitLabel,
         customUnitLabel: board.customUnitLabel,
         unitPrice: price,
-        lineTotal: dMul(qty, price, 2),
+        lineTotal,
         saleMode,
         notes: raw.notes ? cleanText(raw.notes, 300) : null,
-        optionValuesJson: "{}",
+        optionValuesJson,
         multiplierToBase: mult,
         baseQty: dMul(qty, mult, 4),
         appliedOfferId: null,

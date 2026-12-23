@@ -21,6 +21,12 @@ import {
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
 import { dAdd, dMul, dSub, round2Decimal, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
+import {
+  normalizeLinePricingMode,
+  resolveItemUnitDivisibility,
+  resolveLineAmountPricing,
+  type LinePricingMode,
+} from "@/lib/sales/amountPricingEngine";
 
 export interface DraftSoftHoldLine {
   itemId: string;
@@ -47,6 +53,8 @@ export interface DirectSalesDraftLineInput {
   customUnitLabel?: string | null;
   baseUnitLabel?: string | null;
   factorToBase?: number;
+  pricingMode?: LinePricingMode | string | null;
+  requestedAmount?: number | null;
   quantity: number;
   unitPrice: number;
   listUnitPrice?: number | null;
@@ -89,6 +97,8 @@ export interface DirectSalesDraftMetadata {
     customUnitLabel?: string;
     baseUnitLabel?: string;
     factorToBase: number;
+    pricingMode?: LinePricingMode;
+    requestedAmount?: number | null;
     quantity: number;
     unitPrice: number;
     listUnitPrice: number | null;
@@ -235,6 +245,11 @@ export function parseDirectSalesDraftMeta(raw: string | null | undefined): Direc
           customUnitLabel: l.customUnitLabel ? String(l.customUnitLabel) : "",
           baseUnitLabel: l.baseUnitLabel ? String(l.baseUnitLabel) : "",
           factorToBase: Math.max(0.0001, Number(l.factorToBase) || 1),
+          pricingMode: normalizeLinePricingMode(l.pricingMode),
+          requestedAmount:
+            l.requestedAmount !== null && l.requestedAmount !== undefined && Number.isFinite(Number(l.requestedAmount))
+              ? round2Decimal(Number(l.requestedAmount))
+              : null,
           quantity: Math.max(0, Number(l.quantity) || 0),
           unitPrice: Math.max(0, Number(l.unitPrice) || 0),
           listUnitPrice:
@@ -266,6 +281,9 @@ async function resolveFactorToBaseTx(
   listPrice: number | null;
   defaultWarehouseId: string | null;
   sku: string;
+  allowPartial: boolean;
+  stepQty: number;
+  minOrderQty: number;
 }> {
   const explicitFactor = Number(line.factorToBase);
   const codeUpper = String(line.unitCode || "").trim().toUpperCase();
@@ -297,6 +315,9 @@ async function resolveFactorToBaseTx(
       listPrice: line.listUnitPrice !== undefined && line.listUnitPrice !== null ? Number(line.listUnitPrice) : null,
       defaultWarehouseId: line.warehouseId || null,
       sku: String(line.sku || ""),
+      allowPartial: true,
+      stepQty: 1,
+      minOrderQty: 1,
     };
   }
 
@@ -318,11 +339,15 @@ async function resolveFactorToBaseTx(
       listPrice: line.listUnitPrice !== undefined && line.listUnitPrice !== null ? Number(line.listUnitPrice) : null,
       defaultWarehouseId: line.warehouseId || null,
       sku: String(line.sku || ""),
+      allowPartial: true,
+      stepQty: 1,
+      minOrderQty: 1,
     };
   }
 
   const baseUnitLabel = item.baseUnit?.nameAr || "حبة";
   const baseListPrice = round2Decimal(toDecimalNumber(item.retailPrice || item.wholesalePrice, 0));
+  const itemDiv = resolveItemUnitDivisibility({ item });
 
   if (isCustomOther) {
     const customFactor = Number.isFinite(explicitFactor) && explicitFactor > 0 ? round4Decimal(explicitFactor) : 1;
@@ -339,6 +364,7 @@ async function resolveFactorToBaseTx(
           : round2Decimal(baseListPrice * customFactor),
       defaultWarehouseId: line.warehouseId || item.defaultWarehouseId || null,
       sku: line.sku || item.sku,
+      ...itemDiv,
     };
   }
 
@@ -362,6 +388,7 @@ async function resolveFactorToBaseTx(
         0
       )
     );
+    const convDiv = resolveItemUnitDivisibility({ item, conversion: matchedConv });
     return {
       factorToBase: Math.max(0.0001, round4Decimal(f)),
       unitId: matchedConv.unitId,
@@ -372,6 +399,7 @@ async function resolveFactorToBaseTx(
       listPrice,
       defaultWarehouseId: line.warehouseId || item.defaultWarehouseId || null,
       sku: line.sku || item.sku,
+      ...convDiv,
     };
   }
 
@@ -395,6 +423,7 @@ async function resolveFactorToBaseTx(
           : round2Decimal(baseListPrice * customFactor),
       defaultWarehouseId: line.warehouseId || item.defaultWarehouseId || null,
       sku: line.sku || item.sku,
+      ...itemDiv,
     };
   }
 
@@ -408,6 +437,7 @@ async function resolveFactorToBaseTx(
     listPrice: baseListPrice,
     defaultWarehouseId: line.warehouseId || item.defaultWarehouseId || null,
     sku: line.sku || item.sku,
+    ...itemDiv,
   };
 }
 
@@ -753,12 +783,40 @@ export async function saveDraftSalesInvoice(params: {
 
     for (let idx = 0; idx < (params.items || []).length; idx++) {
       const rawLine = params.items[idx];
-      const qty = Math.max(0, round4Decimal(Number(rawLine.quantity) || 0));
-      const price = Math.max(0, round2Decimal(Number(rawLine.unitPrice) || 0));
       if (!rawLine.description?.trim() && !rawLine.itemId) continue;
 
       const resolved = await resolveFactorToBaseTx(tx, rawLine);
-      const lineTotal = round2Decimal(dMul(qty, price, 4));
+      const pricingMode = normalizeLinePricingMode(rawLine.pricingMode);
+      const catalogUnitPrice =
+        rawLine.unitPrice !== undefined && Number(rawLine.unitPrice) > 0
+          ? round2Decimal(Number(rawLine.unitPrice))
+          : resolved.listPrice !== null && resolved.listPrice > 0
+            ? resolved.listPrice
+            : 0;
+
+      let qty = Math.max(0, round4Decimal(Number(rawLine.quantity) || 0));
+      const price = catalogUnitPrice;
+      let requestedAmount: number | null = null;
+      let lineTotal = round2Decimal(dMul(qty, price, 4));
+
+      if (pricingMode === "AMOUNT") {
+        const calc = resolveLineAmountPricing({
+          pricingMode: "AMOUNT",
+          unitPrice: price,
+          requestedAmount: rawLine.requestedAmount,
+          factorToBase: resolved.factorToBase,
+          allowPartial: resolved.allowPartial,
+          stepQty: resolved.stepQty,
+          minOrderQty: resolved.minOrderQty,
+        });
+        if (!calc.ok) {
+          throw new Error(calc.error);
+        }
+        qty = calc.derivedQty;
+        requestedAmount = calc.requestedAmount;
+        lineTotal = calc.effectiveLineTotal;
+      }
+
       totalAmount = dAdd(totalAmount, lineTotal, 2);
 
       const listPrice =
@@ -780,6 +838,8 @@ export async function saveDraftSalesInvoice(params: {
         customUnitLabel: resolved.customUnitLabel,
         baseUnitLabel: resolved.baseUnitLabel,
         factorToBase: resolved.factorToBase,
+        pricingMode,
+        requestedAmount,
         quantity: qty,
         unitPrice: price,
         listUnitPrice: listPrice,
@@ -1500,6 +1560,8 @@ export async function convertDraftSalesInvoice(params: {
       items: validLines.map((l) => ({
         itemId: l.itemId,
         description: l.description,
+        pricingMode: l.pricingMode,
+        requestedAmount: l.requestedAmount ?? null,
         quantity: l.quantity,
         unitId: l.unitId,
         unitCode: l.unitCode,

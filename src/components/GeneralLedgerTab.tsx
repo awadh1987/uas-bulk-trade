@@ -652,50 +652,7 @@ export function GeneralLedgerTab({
                   className="w-full rounded-xl border border-slate-300 bg-white dark:bg-slate-900 px-3 py-2"
                 />
               </div>
-              <div>
-                <label htmlFor={`${formUid}-f3`} className="block font-semibold mb-1">المشروع العام للقيد</label>
-                <select id={`${formUid}-f3`} name="select_field_3"
-                  value={headerProjectId}
-                  onChange={(e) => {
-                    const pid = e.target.value;
-                    setHeaderProjectId(pid);
-                    setHeaderSubProjectId("");
-                    setDraftLines((prev) =>
-                      prev.map((l) => (!l.projectId ? { ...l, projectId: pid } : l))
-                    );
-                  }}
-                  className="w-full rounded-xl border border-slate-300 bg-white dark:bg-slate-900 px-3 py-2"
-                >
-                  <option value="">عام / بدون مشروع</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor={`${formUid}-f4`} className="block font-semibold mb-1">القطاع الفرعي العام للقيد</label>
-                <select id={`${formUid}-f4`} name="select_field_4"
-                  value={headerSubProjectId}
-                  onChange={(e) => {
-                    const spid = e.target.value;
-                    setHeaderSubProjectId(spid);
-                    setDraftLines((prev) =>
-                      prev.map((l) => (!l.subProjectId ? { ...l, subProjectId: spid } : l))
-                    );
-                  }}
-                  className="w-full rounded-xl border border-slate-300 bg-white dark:bg-slate-900 px-3 py-2"
-                >
-                  <option value="">بدون قطاع فرعي</option>
-                  {(projects.find((p) => p.id === headerProjectId)?.subProjects || []).map((sp) => (
-                    <option key={sp.id} value={sp.id}>
-                      {sp.code ? `${sp.code} • ${sp.nameAr}` : sp.nameAr}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="sm:col-span-4">
+              <div className="sm:col-span-2">
                 <label htmlFor={`${formUid}-f5`} className="block font-semibold mb-1">البيان المحاسبي العام *</label>
                 <input id={`${formUid}-f5`} name="text_field_5"
                   type="text"
@@ -717,8 +674,6 @@ export function GeneralLedgerTab({
                 <thead>
                   <tr className="border-b text-[11px] text-slate-500">
                     <th className="py-2">الحساب (المستوى 5 فقط)</th>
-                    <th className="py-2">المشروع</th>
-                    <th className="py-2">القطاع الفرعي</th>
                     <th className="py-2">العملة</th>
                     <th className="py-2">مدين (DR)</th>
                     <th className="py-2">دائن (CR)</th>
@@ -742,42 +697,6 @@ export function GeneralLedgerTab({
                           {postingAccounts.map((acc) => (
                             <option key={acc.id} value={acc.id}>
                               [{acc.code}] {acc.nameAr} (الجيل {acc.level})
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="py-2 pl-2">
-                        <select id={`${formUid}-f8-${idx}`} name={`select_field_8_${idx}`} aria-label="اختيار قيمة"
-                          value={line.projectId}
-                          onChange={(e) =>
-                            setDraftLines((prev) =>
-                              prev.map((x, i) => (i === idx ? { ...x, projectId: e.target.value, subProjectId: "" } : x))
-                            )
-                          }
-                          className="w-full rounded-lg border border-slate-300 bg-white dark:bg-slate-900 px-2 py-1.5"
-                        >
-                          <option value="">عام / بدون مشروع</option>
-                          {projects.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="py-2 pl-2">
-                        <select id={`${formUid}-f9-${idx}`} name={`select_field_9_${idx}`} aria-label="اختيار قيمة"
-                          value={line.subProjectId || ""}
-                          onChange={(e) =>
-                            setDraftLines((prev) =>
-                              prev.map((x, i) => (i === idx ? { ...x, subProjectId: e.target.value } : x))
-                            )
-                          }
-                          className="w-full rounded-lg border border-slate-300 bg-white dark:bg-slate-900 px-2 py-1.5"
-                        >
-                          <option value="">بدون قطاع</option>
-                          {(projects.find((p) => p.id === (line.projectId || headerProjectId))?.subProjects || []).map((sp) => (
-                            <option key={sp.id} value={sp.id}>
-                              {sp.code ? `${sp.code} • ${sp.nameAr}` : sp.nameAr}
                             </option>
                           ))}
                         </select>
@@ -1191,7 +1110,6 @@ export function GeneralLedgerTab({
                       <tr className="border-b text-[11px] text-slate-400">
                         <th className="py-1">رقم الحساب</th>
                         <th className="py-1">اسم الحساب</th>
-                        <th className="py-1">المشروع</th>
                         <th className="py-1">البيان</th>
                         <th className="py-1">مدين (YER)</th>
                         <th className="py-1">دائن (YER)</th>
@@ -1202,14 +1120,6 @@ export function GeneralLedgerTab({
                         <tr key={line.id}>
                           <td className="py-1.5 font-mono font-bold">{line.account.code}</td>
                           <td className="py-1.5 font-semibold">{line.account.nameAr}</td>
-                          <td className="py-1.5 text-slate-500">
-                            <div>{line.project?.nameAr || "—"}</div>
-                            {line.subProject && (
-                              <span className="inline-block mt-0.5 text-[10px] font-mono px-1.5 py-0.2 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                                {line.subProject.code ? `${line.subProject.code} • ${line.subProject.nameAr}` : line.subProject.nameAr}
-                              </span>
-                            )}
-                          </td>
                           <td className="py-1.5 text-slate-500">{line.memo || "—"}</td>
                           <td className="py-1.5 font-mono font-bold text-emerald-700">
                             {line.debitBase > 0 ? fmtNum(line.debitBase) : "—"}

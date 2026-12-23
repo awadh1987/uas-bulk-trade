@@ -527,7 +527,7 @@ export function ProcurementTab({
       );
       if (isDuplicate) {
         const proceed = window.confirm(
-          "⚠️ تنبيه بوجود أمر شراء مماثل:\nتم العثور على أمر شراء سابق لنفس المورد والمشروع بنفس الصنف والسعر.\n\nهل ترغب في المتابعة وتأكيد إصدار أمر الشراء؟"
+          "⚠️ تنبيه بوجود أمر شراء مماثل:\nتم العثور على أمر شراء سابق لنفس المورد بنفس الصنف والسعر.\n\nهل ترغب في المتابعة وتأكيد إصدار أمر الشراء؟"
         );
         if (!proceed) return;
       }
@@ -634,7 +634,7 @@ export function ProcurementTab({
       );
       if (isDuplicate) {
         const proceed = window.confirm(
-          `⚠️ تنبيه بوجود فاتورة مورد مماثلة:\nتم العثور على فاتورة سابقة لنفس المورد والمشروع بنفس المبلغ (${numericAmt.toLocaleString()} ريال).\n\nهل ترغب في المتابعة وتأكيد إصدار الفاتورة؟`
+          `⚠️ تنبيه بوجود فاتورة مورد مماثلة:\nتم العثور على فاتورة سابقة لنفس المورد بنفس المبلغ (${numericAmt.toLocaleString()} ريال).\n\nهل ترغب في المتابعة وتأكيد إصدار الفاتورة؟`
         );
         if (!proceed) return;
       }
@@ -894,7 +894,7 @@ export function ProcurementTab({
     }
   }
 
-  const activePoProj = projects.find((p) => p.id === poProjectId);
+  // Commercial-first: preserve projectId/subProjectId state silently for backward compatibility without surfacing project selectors
   const { visible: visiblePos, hiddenCount: hiddenTestPos } = filterOutSyntheticTestRecords(pos, hideTestRecords);
   const { visible: visibleBills, hiddenCount: hiddenTestBills } = filterOutSyntheticTestRecords(bills, hideTestRecords);
   const { visible: visiblePayments, hiddenCount: hiddenTestPayments } = filterOutSyntheticTestRecords(payments, hideTestRecords);
@@ -1339,7 +1339,6 @@ export function ProcurementTab({
                     <tr className="border-b text-slate-500">
                       <th className="py-2.5 px-2">رقم الفاتورة</th>
                       <th className="py-2.5 px-2">المورد</th>
-                      <th className="py-2.5 px-2">المشروع</th>
                       <th className="py-2.5 px-2">المطابقة الثلاثية</th>
                       <th className="py-2.5 px-2">الإجمالي</th>
                       <th className="py-2.5 px-2">المتبقي</th>
@@ -1351,14 +1350,6 @@ export function ProcurementTab({
                       <tr key={b.id}>
                         <td className="py-2.5 px-2 font-mono font-bold">{b.billNumber}</td>
                         <td className="py-2.5 px-2 font-semibold">{b.vendor.nameAr}</td>
-                        <td className="py-2.5 px-2">
-                          <div>{b.project.nameAr}</div>
-                          {b.subProject && (
-                            <span className="inline-block mt-0.5 text-[10px] font-mono px-1.5 py-0.2 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                              {b.subProject.code ? `${b.subProject.code} • ${b.subProject.nameAr}` : b.subProject.nameAr}
-                            </span>
-                          )}
-                        </td>
                         <td className="py-2.5 px-2">
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${b.threeWayStatus === "MATCHED"
@@ -1767,24 +1758,6 @@ export function ProcurementTab({
               ))}
             </select>
           </div>
-          <div>
-            <label htmlFor={`${formUid}-f3`} className="block font-semibold mb-1">المشروع</label>
-            <select id={`${formUid}-f3`} name="select_field_3"
-              value={poProjectId}
-              onChange={(e) => {
-                setPoProjectId(e.target.value);
-                setPoSubProjectId("");
-              }}
-              className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
-            >
-              <option value="">-- بدون مشروع (مشتريات تجارية عامة) --</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
           {catalogItems.length > 0 && (
             <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/40 dark:bg-emerald-950/20 p-2.5 space-y-1.5">
               <label htmlFor={`${formUid}-po-cat`} className="block font-bold text-emerald-900 dark:text-emerald-200">
@@ -1834,23 +1807,6 @@ export function ProcurementTab({
                     ))}
                 </select>
               </div>
-            </div>
-          )}
-          {activePoProj?.subProjects && activePoProj.subProjects.length > 0 && (
-            <div>
-              <label htmlFor={`${formUid}-f4`} className="block font-semibold mb-1">القطاع / المشروع الفرعي</label>
-              <select id={`${formUid}-f4`} name="select_field_4"
-                value={poSubProjectId}
-                onChange={(e) => setPoSubProjectId(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
-              >
-                <option value="">عام للمشروع</option>
-                {activePoProj.subProjects.map((sp) => (
-                  <option key={sp.id} value={sp.id}>
-                    {sp.code} — {sp.nameAr}
-                  </option>
-                ))}
-              </select>
             </div>
           )}
           <div>
@@ -1988,24 +1944,6 @@ export function ProcurementTab({
               ))}
             </select>
           </div>
-          <div>
-            <label htmlFor={`${formUid}-f12`} className="block font-semibold mb-1">المشروع</label>
-            <select id={`${formUid}-f12`} name="select_field_12"
-              value={billProjectId}
-              onChange={(e) => {
-                setBillProjectId(e.target.value);
-                setBillSubProjectId("");
-              }}
-              className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
-            >
-              <option value="">-- بدون مشروع (مشتريات تجارية عامة) --</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
           {catalogItems.length > 0 && !editingBillId && (
             <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/40 dark:bg-emerald-950/20 p-2.5 grid grid-cols-3 gap-2 items-end">
               <div className="col-span-2">
@@ -2057,24 +1995,6 @@ export function ProcurementTab({
               </div>
             </div>
           )}
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label htmlFor={`${formUid}-f13`} className="block font-semibold">القطاع / المشروع الفرعي (Cost Center)</label>
-              <span className="text-[10px] text-slate-400">اختياري</span>
-            </div>
-            <select id={`${formUid}-f13`} name="select_field_13"
-              value={billSubProjectId}
-              onChange={(e) => setBillSubProjectId(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
-            >
-              <option value="">-- بدون تحديد قطاع فرعي --</option>
-              {(projects.find((p) => p.id === billProjectId)?.subProjects || []).map((sp) => (
-                <option key={sp.id} value={sp.id}>
-                  {sp.code ? `${sp.code} • ${sp.nameAr}` : sp.nameAr}
-                </option>
-              ))}
-            </select>
-          </div>
           <div>
             <label htmlFor={`${formUid}-f14`} className="block font-semibold mb-1">أمر الشراء المرتبط (اختياري للمطابقة)</label>
             <select id={`${formUid}-f14`} name="select_field_14"
@@ -2229,44 +2149,6 @@ export function ProcurementTab({
                 ))}
             </select>
           </div>
-          <div>
-            <label htmlFor={`${formUid}-f19`} className="block font-semibold mb-1">المشروع المرتبط بالصرف (اختياري)</label>
-            <select id={`${formUid}-f19`} name="select_field_19"
-              value={payProjectId}
-              onChange={(e) => {
-                setPayProjectId(e.target.value);
-                setPaySubProjectId("");
-              }}
-              className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
-            >
-              <option value="">-- بدون تحديد مشروع --</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          {payProjectId && (
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label htmlFor={`${formUid}-f20`} className="block font-semibold">القطاع / المشروع الفرعي (Cost Center)</label>
-                <span className="text-[10px] text-slate-400">اختياري</span>
-              </div>
-              <select id={`${formUid}-f20`} name="select_field_20"
-                value={paySubProjectId}
-                onChange={(e) => setPaySubProjectId(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
-              >
-                <option value="">-- بدون تحديد قطاع فرعي --</option>
-                {(projects.find((p) => p.id === payProjectId)?.subProjects || []).map((sp) => (
-                  <option key={sp.id} value={sp.id}>
-                    {sp.code ? `${sp.code} • ${sp.nameAr}` : sp.nameAr}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
           <div>
             <label htmlFor={`${formUid}-f21`} className="block font-semibold mb-1">حساب الخزينة / البنك الدافع</label>
             <select id={`${formUid}-f21`} name="select_field_21"

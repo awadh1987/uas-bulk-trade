@@ -183,6 +183,11 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           customUnitLabel: it.customUnitLabel ? String(it.customUnitLabel).trim() : null,
           baseUnitLabel: it.baseUnitLabel ? String(it.baseUnitLabel).trim() : null,
           factorToBase: it.factorToBase !== undefined ? Number(it.factorToBase) : undefined,
+          pricingMode: it.pricingMode ? String(it.pricingMode).trim().toUpperCase() : "QTY",
+          requestedAmount:
+            it.requestedAmount !== undefined && it.requestedAmount !== null && it.requestedAmount !== ""
+              ? Number(it.requestedAmount)
+              : null,
           quantity: Number(it.quantity) || 0,
           unitPrice: Number(it.unitPrice) || 0,
           listUnitPrice:
@@ -319,7 +324,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       const rawItems = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : undefined;
       const parsedItems = rawItems?.map((it) => ({
         description: String(it.description || "صنف مبيعات").trim(),
-        quantity: Number(it.quantity) || 1,
+        pricingMode: it.pricingMode ? String(it.pricingMode).trim().toUpperCase() : "QTY",
+        requestedAmount:
+          it.requestedAmount !== undefined && it.requestedAmount !== null && it.requestedAmount !== ""
+            ? Number(it.requestedAmount)
+            : null,
+        quantity: Number(it.quantity) || 0,
         unitPrice: Number(it.unitPrice) || 0,
         itemId: it.itemId ? String(it.itemId).trim() : null,
         warehouseId: it.warehouseId ? String(it.warehouseId).trim() : null,
@@ -341,7 +351,13 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         String(body.fulfillmentMode || "").trim().toUpperCase() === "QUEUE_OUTBOUND_PICK"
           ? "QUEUE_OUTBOUND_PICK"
           : "DIRECT_COUNTER_DISPATCH";
-      const itemsTotal = parsedItems?.reduce((s, it) => s + it.quantity * it.unitPrice, 0) ?? 0;
+      const itemsTotal =
+        parsedItems?.reduce((s, it) => {
+          if (it.pricingMode === "AMOUNT" && Number(it.requestedAmount) > 0) {
+            return s + Number(it.requestedAmount);
+          }
+          return s + it.quantity * it.unitPrice;
+        }, 0) ?? 0;
       const amount = Number(body.amount) || itemsTotal;
       const currency = String(body.currency || "YER").toUpperCase();
       const notes = body.notes ? String(body.notes).trim() : undefined;
@@ -515,6 +531,11 @@ async function handleInvoiceUpdate(req: NextRequest) {
           customUnitLabel: it.customUnitLabel ? String(it.customUnitLabel).trim() : null,
           baseUnitLabel: it.baseUnitLabel ? String(it.baseUnitLabel).trim() : null,
           factorToBase: it.factorToBase !== undefined ? Number(it.factorToBase) : undefined,
+          pricingMode: it.pricingMode ? String(it.pricingMode).trim().toUpperCase() : "QTY",
+          requestedAmount:
+            it.requestedAmount !== undefined && it.requestedAmount !== null && it.requestedAmount !== ""
+              ? Number(it.requestedAmount)
+              : null,
           quantity: Number(it.quantity) || 0,
           unitPrice: Number(it.unitPrice) || 0,
           listUnitPrice:

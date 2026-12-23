@@ -33,6 +33,11 @@ import {
   consumeDraftHoldInsideTx,
   type PriceOverrideAuditItem,
 } from "@/lib/sales/directSalesDraftEngine";
+import {
+  normalizeLinePricingMode,
+  resolveLineAmountPricing,
+} from "@/lib/sales/amountPricingEngine";
+import { dAdd, dMul, round2Decimal, round4Decimal } from "@/lib/decimalMath";
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
   return withIdempotency(req, async (r) => {
@@ -64,15 +69,29 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const customerName = walkInBuyerName;
     const customerPhone = walkInBuyerPhone;
     const rawItems = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : undefined;
-    const bundlesFromItems = rawItems
-      ? rawItems.reduce((s, it) => s + Math.max(0, Number(it.quantity) || 0), 0)
-      : 0;
-    const totalFromItems = rawItems
-      ? rawItems.reduce(
-          (s, it) => s + Math.max(0, Number(it.quantity) || 0) * Math.max(0, Number(it.unitPrice) || 0),
-          0
-        )
-      : 0;
+    let bundlesFromItems = 0;
+    let totalFromItems = 0;
+    if (rawItems) {
+      for (const it of rawItems) {
+        const mode = normalizeLinePricingMode(it.pricingMode);
+        const up = Math.max(0, round2Decimal(Number(it.unitPrice) || 0));
+        if (mode === "AMOUNT" && Number(it.requestedAmount) > 0 && up > 0) {
+          const calc = resolveLineAmountPricing({
+            pricingMode: "AMOUNT",
+            unitPrice: up,
+            requestedAmount: Number(it.requestedAmount),
+          });
+          if (calc.ok) {
+            bundlesFromItems = dAdd(bundlesFromItems, calc.derivedQty, 4);
+            totalFromItems = dAdd(totalFromItems, calc.effectiveLineTotal, 2);
+            continue;
+          }
+        }
+        const q = Math.max(0, round4Decimal(Number(it.quantity) || 0));
+        bundlesFromItems = dAdd(bundlesFromItems, q, 4);
+        totalFromItems = dAdd(totalFromItems, round2Decimal(dMul(q, up, 4)), 2);
+      }
+    }
     const bundlesCount =
       rawItems && rawItems.length > 0
         ? Math.max(1, Math.round(bundlesFromItems))
@@ -240,7 +259,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       const parsedItems = rawItems
         ? rawItems.map((it) => ({
             description: String(it.description || dailyBatchLabel).trim(),
-            quantity: Number(it.quantity) || 1,
+            pricingMode: normalizeLinePricingMode(it.pricingMode),
+            requestedAmount:
+              it.requestedAmount !== undefined && it.requestedAmount !== null && it.requestedAmount !== ""
+                ? Number(it.requestedAmount)
+                : null,
+            quantity: Number(it.quantity) || 0,
             unitPrice: Number(it.unitPrice) || 0,
             listUnitPrice:
               it.listUnitPrice !== undefined && it.listUnitPrice !== null

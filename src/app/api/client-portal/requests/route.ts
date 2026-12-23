@@ -131,6 +131,11 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         catalogBoardItemId: l.catalogBoardItemId ? String(l.catalogBoardItemId) : null,
         itemId: l.itemId ? String(l.itemId) : null,
         itemTitle: String(l.itemTitle || ""),
+        pricingMode: l.pricingMode ? String(l.pricingMode).trim().toUpperCase() : "QTY",
+        requestedAmount:
+          l.requestedAmount !== undefined && l.requestedAmount !== null && l.requestedAmount !== ""
+            ? Number(l.requestedAmount)
+            : null,
         requestedQty: Number(l.requestedQty || 0),
         unitCode: String(l.unitCode || defaultUnit.code),
         unitLabel: String(l.unitLabel || defaultUnit.labelAr),

@@ -74,6 +74,9 @@ export interface CatalogTypeaheadUnitTier {
   partialUnitPrice: number;
   unitPrice: number;
   isDefaultSalesUnit: boolean;
+  allowPartial?: boolean;
+  stepQty?: number;
+  minOrderQty?: number;
 }
 
 export interface CatalogTypeaheadItem {
@@ -89,6 +92,9 @@ export interface CatalogTypeaheadItem {
   wholesalePrice: number;
   retailPrice: number;
   minSellPrice: number;
+  allowPartial?: boolean;
+  stepQty?: number;
+  minOrderQty?: number;
   baseUnitId: string;
   baseUnit: { id: string; code: string; nameAr: string };
   defaultWarehouseId: string | null;
@@ -372,6 +378,9 @@ export async function searchTenantCatalogTypeahead(
       wholesalePrice: true,
       retailPrice: true,
       minSellPrice: true,
+      allowPartial: true,
+      stepQty: true,
+      minOrderQty: true,
       baseUnitId: true,
       defaultWarehouseId: true,
       baseUnit: { select: { id: true, code: true, nameAr: true } },
@@ -390,6 +399,9 @@ export async function searchTenantCatalogTypeahead(
           sellPrice: true,
           bulkUnitPrice: true,
           partialUnitPrice: true,
+          allowPartial: true,
+          stepQty: true,
+          minOrderQty: true,
           isDefaultSalesUnit: true,
           unit: { select: { id: true, code: true, nameAr: true } },
         },
@@ -498,6 +510,9 @@ export async function searchTenantCatalogTypeahead(
           sellPrice: bulkP,
           bulkUnitPrice: bulkP,
           partialUnitPrice: partialP,
+          allowPartial: item.allowPartial !== false && c.allowPartial !== false,
+          stepQty: Math.max(0.0001, toDecimalNumber(c.stepQty, 1)),
+          minOrderQty: Math.max(0.0001, toDecimalNumber(c.minOrderQty, 1)),
           isDefaultSalesUnit: Boolean(c.isDefaultSalesUnit),
           unit: {
             id: c.unit?.id || c.unitId,
@@ -506,6 +521,10 @@ export async function searchTenantCatalogTypeahead(
           },
         };
       });
+
+      const itemAllowPartial = item.allowPartial !== false;
+      const itemStepQty = Math.max(0.0001, toDecimalNumber(item.stepQty, 1));
+      const itemMinOrderQty = Math.max(0.0001, toDecimalNumber(item.minOrderQty, 1));
 
       const unitTiers: CatalogTypeaheadUnitTier[] = [];
       for (const c of conversions) {
@@ -521,6 +540,9 @@ export async function searchTenantCatalogTypeahead(
           partialUnitPrice: c.partialUnitPrice,
           unitPrice: c.multiplierToBase > 1 ? c.bulkUnitPrice : c.partialUnitPrice,
           isDefaultSalesUnit: c.isDefaultSalesUnit,
+          allowPartial: c.allowPartial,
+          stepQty: c.stepQty,
+          minOrderQty: c.minOrderQty,
         });
       }
       if (!unitTiers.some((t) => t.unitId === item.baseUnitId || t.unitCode === baseCode)) {
@@ -536,6 +558,9 @@ export async function searchTenantCatalogTypeahead(
           partialUnitPrice: basePartialPrice,
           unitPrice: basePartialPrice,
           isDefaultSalesUnit: unitTiers.length === 0,
+          allowPartial: itemAllowPartial,
+          stepQty: itemStepQty,
+          minOrderQty: itemMinOrderQty,
         });
       }
       unitTiers.sort((a, b) => {
@@ -557,6 +582,9 @@ export async function searchTenantCatalogTypeahead(
         wholesalePrice,
         retailPrice,
         minSellPrice,
+        allowPartial: itemAllowPartial,
+        stepQty: itemStepQty,
+        minOrderQty: itemMinOrderQty,
         baseUnitId: item.baseUnitId,
         baseUnit: {
           id: item.baseUnit?.id || item.baseUnitId,

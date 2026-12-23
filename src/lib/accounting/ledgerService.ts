@@ -36,7 +36,13 @@ import {
   balanceDualCurrencyLines,
   computeRealizedFxGainLoss,
 } from "@/lib/multiCurrencyEngine";
-import { dAdd, dDiv, dMul, dSub, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
+import { dAdd, dDiv, dMul, dSub, round2Decimal, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
+import {
+  normalizeLinePricingMode,
+  resolveItemUnitDivisibility,
+  resolveLineAmountPricing,
+  type LinePricingMode,
+} from "@/lib/sales/amountPricingEngine";
 import { emitNotification } from "@/lib/notifications/notificationService";
 
 export type DbClient = Prisma.TransactionClient | typeof prisma;
@@ -180,6 +186,8 @@ export interface PostSalesInvoiceItemInput {
   description: string;
   quantity: number;
   unitPrice: number;
+  pricingMode?: LinePricingMode | string | null;
+  requestedAmount?: number | null;
   itemId?: string | null;
   warehouseId?: string | null;
   unitId?: string | null;
@@ -197,6 +205,8 @@ export interface PersistedSalesInvoiceLineUnit {
   unitCode: string;
   unitLabel: string;
   factorToBase: number;
+  pricingMode?: LinePricingMode;
+  requestedAmount?: number | null;
 }
 
 export interface PersistedSalesInvoiceWalkInBuyer {
@@ -2460,10 +2470,13 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
     const isCreditNote = invoiceType === "CREDIT_NOTE";
     const computedFromItems =
       input.items && input.items.length > 0
-        ? input.items.reduce(
-          (sum, item) => dAdd(sum, dMul(Number(item.quantity), Number(item.unitPrice), 4), 4),
-          0
-        )
+        ? input.items.reduce((sum, item) => {
+          const mode = normalizeLinePricingMode(item.pricingMode);
+          if (mode === "AMOUNT" && Number(item.requestedAmount) > 0) {
+            return dAdd(sum, Number(item.requestedAmount), 4);
+          }
+          return dAdd(sum, dMul(Number(item.quantity), Number(item.unitPrice), 4), 4);
+        }, 0)
         : 0;
     const rawAmount = round4(input.amount > 0 ? input.amount : computedFromItems);
     if (rawAmount <= 0) throw new Error("INVALID_INVOICE_AMOUNT");
@@ -2506,22 +2519,6 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
     if (input.items && input.items.length > 0) {
       for (let lineIdx = 0; lineIdx < input.items.length; lineIdx++) {
         const it = input.items[lineIdx];
-        const lineBase = round4(dMul(Number(it.quantity) || 0, Number(it.unitPrice) || 0, 4));
-        const taxBreak = await computeDocumentTaxTx(tx, {
-          baseAmount: lineBase,
-          taxCodeId: it.taxCodeId ?? input.taxCodeId,
-          whtCodeId: it.whtCodeId ?? input.whtCodeId,
-          taxInclusive: input.taxInclusive,
-          asOfDate: invDate,
-        });
-        netAmount = dAdd(netAmount, taxBreak.netAmount, 4);
-        taxAmount = dAdd(taxAmount, taxBreak.taxAmount, 4);
-        whtAmount = dAdd(whtAmount, taxBreak.whtAmount, 4);
-        grossAmount = dAdd(grossAmount, taxBreak.grossAmount, 4);
-        if (taxBreak.taxAmount > 0.0001) {
-          const sVatCode = taxBreak.salesTaxAccountCode || defaultOutputVatCode;
-          salesVatByAccount.set(sVatCode, dAdd(salesVatByAccount.get(sVatCode) ?? 0, taxBreak.taxAmount, 4));
-        }
         const codeUpper = String(it.unitCode || "").trim().toUpperCase();
         const isCustomOther = codeUpper === "OTHER";
         let resolvedUnitId = it.unitId ?? null;
@@ -2531,6 +2528,10 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
           it.factorToBase !== undefined && it.factorToBase !== null && Number(it.factorToBase) > 0
             ? round4(Number(it.factorToBase))
             : 0;
+        let allowPartial = true;
+        let stepQty = 1;
+        let minOrderQty = 1;
+        let catalogFallbackUnitPrice = 0;
 
         if (it.itemId) {
           const itemLookup = await tx.inventoryItem.findUnique({
@@ -2538,11 +2539,17 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
             include: { baseUnit: true, conversions: { include: { unit: true } } },
           });
           if (itemLookup) {
+            const baseItemPrice = round2Decimal(toNum(itemLookup.retailPrice || itemLookup.wholesalePrice));
             if (isCustomOther) {
               resolvedUnitId = itemLookup.baseUnitId;
               resolvedUnitCode = "OTHER";
               resolvedUnitLabel = resolvedUnitLabel || "وحدة مخصصة";
               if (!(resolvedFactor > 0)) resolvedFactor = 1;
+              catalogFallbackUnitPrice = round2Decimal(dMul(baseItemPrice, resolvedFactor, 4));
+              const div = resolveItemUnitDivisibility({ item: itemLookup });
+              allowPartial = div.allowPartial;
+              stepQty = div.stepQty;
+              minOrderQty = div.minOrderQty;
             } else {
               const matchedConv =
                 (resolvedUnitId
@@ -2568,6 +2575,13 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
                   const cf = multVal > 0 && multVal !== 1 ? multVal : toNum(matchedConv.factorToBase);
                   resolvedFactor = cf > 0 ? round4(cf) : 1;
                 }
+                catalogFallbackUnitPrice = round2Decimal(
+                  toNum(matchedConv.bulkUnitPrice ?? matchedConv.sellPrice ?? itemLookup.wholesalePrice ?? itemLookup.retailPrice)
+                );
+                const div = resolveItemUnitDivisibility({ item: itemLookup, conversion: matchedConv });
+                allowPartial = div.allowPartial;
+                stepQty = div.stepQty;
+                minOrderQty = div.minOrderQty;
               } else if (
                 !codeUpper ||
                 itemLookup.baseUnit?.code?.toUpperCase() === codeUpper ||
@@ -2577,6 +2591,11 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
                 resolvedUnitCode = String(itemLookup.baseUnit?.code || "PIECE").toUpperCase();
                 resolvedUnitLabel = resolvedUnitLabel || itemLookup.baseUnit?.nameAr || "حبة";
                 if (!(resolvedFactor > 0)) resolvedFactor = 1;
+                catalogFallbackUnitPrice = baseItemPrice;
+                const div = resolveItemUnitDivisibility({ item: itemLookup });
+                allowPartial = div.allowPartial;
+                stepQty = div.stepQty;
+                minOrderQty = div.minOrderQty;
               } else {
                 const tenantUom = await tx.unitOfMeasure.findFirst({
                   where: { code: codeUpper },
@@ -2586,6 +2605,11 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
                 resolvedUnitCode = tenantUom?.code || codeUpper;
                 resolvedUnitLabel = resolvedUnitLabel || tenantUom?.nameAr || codeUpper;
                 if (!(resolvedFactor > 0)) resolvedFactor = 1;
+                catalogFallbackUnitPrice = round2Decimal(dMul(baseItemPrice, resolvedFactor, 4));
+                const div = resolveItemUnitDivisibility({ item: itemLookup });
+                allowPartial = div.allowPartial;
+                stepQty = div.stepQty;
+                minOrderQty = div.minOrderQty;
               }
             }
           }
@@ -2611,6 +2635,51 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
         if (!(resolvedFactor > 0)) resolvedFactor = 1;
         if (!resolvedUnitLabel) resolvedUnitLabel = "حبة";
 
+        const pricingMode = normalizeLinePricingMode(it.pricingMode);
+        const preservedUnitPrice =
+          Number(it.unitPrice) > 0 ? round2Decimal(Number(it.unitPrice)) : catalogFallbackUnitPrice;
+        let finalQty = round4(Number(it.quantity) || 0);
+        let finalRequestedAmount: number | null = null;
+        let lineBase = round4(dMul(finalQty, preservedUnitPrice, 4));
+
+        if (pricingMode === "AMOUNT") {
+          const calc = resolveLineAmountPricing({
+            pricingMode: "AMOUNT",
+            unitPrice: preservedUnitPrice,
+            requestedAmount: it.requestedAmount,
+            factorToBase: resolvedFactor,
+            allowPartial,
+            stepQty,
+            minOrderQty,
+          });
+          if (!calc.ok) {
+            throw new Error(calc.error);
+          }
+          finalQty = calc.derivedQty;
+          finalRequestedAmount = calc.requestedAmount;
+          lineBase = calc.effectiveLineTotal;
+        } else if (finalQty > 0 && !allowPartial && Math.abs(finalQty - Math.round(finalQty)) > 1e-4) {
+          throw new Error(
+            "ITEM_NOT_DIVISIBLE: هذا الصنف/الوحدة غير قابل للتجزئة — يرجى إدخال كمية صحيحة."
+          );
+        }
+
+        const taxBreak = await computeDocumentTaxTx(tx, {
+          baseAmount: lineBase,
+          taxCodeId: it.taxCodeId ?? input.taxCodeId,
+          whtCodeId: it.whtCodeId ?? input.whtCodeId,
+          taxInclusive: input.taxInclusive,
+          asOfDate: invDate,
+        });
+        netAmount = dAdd(netAmount, taxBreak.netAmount, 4);
+        taxAmount = dAdd(taxAmount, taxBreak.taxAmount, 4);
+        whtAmount = dAdd(whtAmount, taxBreak.whtAmount, 4);
+        grossAmount = dAdd(grossAmount, taxBreak.grossAmount, 4);
+        if (taxBreak.taxAmount > 0.0001) {
+          const sVatCode = taxBreak.salesTaxAccountCode || defaultOutputVatCode;
+          salesVatByAccount.set(sVatCode, dAdd(salesVatByAccount.get(sVatCode) ?? 0, taxBreak.taxAmount, 4));
+        }
+
         preparedLineUnits.push({
           lineIndex: lineIdx,
           itemId: it.itemId ?? null,
@@ -2618,6 +2687,8 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
           unitCode: resolvedUnitCode,
           unitLabel: resolvedUnitLabel,
           factorToBase: resolvedFactor,
+          pricingMode,
+          requestedAmount: finalRequestedAmount,
         });
 
         preparedItems.push({
@@ -2626,8 +2697,8 @@ export async function postSalesInvoice(input: PostSalesInvoiceInput) {
           taxCodeId: it.taxCodeId ?? input.taxCodeId ?? null,
           description: it.description || "صنف مبيعات",
           unitId: resolvedUnitId,
-          quantity: Number(it.quantity) || 0,
-          unitPrice: Number(it.unitPrice) || 0,
+          quantity: finalQty,
+          unitPrice: preservedUnitPrice,
           netAmount: taxBreak.netAmount,
           taxAmount: taxBreak.taxAmount,
           whtAmount: taxBreak.whtAmount,

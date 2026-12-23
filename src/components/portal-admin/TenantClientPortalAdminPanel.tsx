@@ -366,7 +366,6 @@ export function TenantClientPortalAdminPanel({
   const [reqCustomPickupEdits, setReqCustomPickupEdits] = useState<Record<string, string>>({});
   const [reqPickupNotesEdits, setReqPickupNotesEdits] = useState<Record<string, string>>({});
   const [reqReviewerRemarks, setReqReviewerRemarks] = useState<Record<string, string>>({});
-  const [reqProjectChoice, setReqProjectChoice] = useState<Record<string, string>>({});
   const [reqTreasuryChoice, setReqTreasuryChoice] = useState<Record<string, string>>({});
   const [reqPaidNow, setReqPaidNow] = useState<Record<string, string>>({});
   const [reqReserveFlag, setReqReserveFlag] = useState<Record<string, boolean>>({});
@@ -726,7 +725,7 @@ export function TenantClientPortalAdminPanel({
       body: JSON.stringify({
         requestId: reqItem.id,
         action,
-        projectId: (reqProjectChoice[reqItem.id] ?? (reqItem.projectId || projects[0]?.id || "")) || undefined,
+        projectId: (reqItem.projectId || projects[0]?.id || "") || undefined,
         treasuryId: reqTreasuryChoice[reqItem.id] || treasuries[0]?.id,
         immediatePaidAmount:
           reqPaidNow[reqItem.id] !== undefined
@@ -1705,20 +1704,6 @@ export function TenantClientPortalAdminPanel({
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <select id={`${formUid}-req-${r.id}-f19`} name={`select_field_19_${r.id}`} aria-label="اختيار قيمة"
-                        value={reqProjectChoice[r.id] ?? (r.projectId || projects[0]?.id || "")}
-                        onChange={(e) =>
-                          setReqProjectChoice((prev) => ({ ...prev, [r.id]: e.target.value }))
-                        }
-                        className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 font-bold"
-                      >
-                        <option value="">بدون مشروع (عام)</option>
-                        {projects.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.nameAr}
-                          </option>
-                        ))}
-                      </select>
                       <select id={`${formUid}-req-${r.id}-f20`} name={`select_field_20_${r.id}`} aria-label="اختيار قيمة"
                         value={reqTreasuryChoice[r.id] || treasuries[0]?.id || ""}
                         onChange={(e) =>

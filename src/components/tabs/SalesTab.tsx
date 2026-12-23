@@ -404,13 +404,6 @@ export function SalesTab({
     return Array.from(set);
   }, [sales]);
 
-  function handleProjChange(nextPid: string) {
-    setProjectId(nextPid);
-    setSubProjectId("");
-    const p = projects.find((x) => x.id === nextPid);
-    if (p && p.harvests.length > 0) setHarvest(p.harvests[0]);
-  }
-
   function openCreateDrawer() {
     setEditingId(null);
     const defProj = projects[0];
@@ -506,7 +499,7 @@ export function SalesTab({
       );
       if (isDuplicate) {
         const proceed = window.confirm(
-          `⚠️ تنبيه بوجود عملية مبيعات مماثلة:\nتم العثور على عملية سابقة مسجلة لنفس العميل (${customer.trim()}) في هذا المشروع بنفس المبلغ (${saleTotal.toLocaleString()} ريال).\n\nهل ترغب في المتابعة وتأكيد تسجيل العملية؟`
+          `⚠️ تنبيه بوجود عملية مبيعات مماثلة:\nتم العثور على عملية سابقة مسجلة لنفس العميل (${customer.trim()}) بنفس المبلغ (${saleTotal.toLocaleString()} ريال).\n\nهل ترغب في المتابعة وتأكيد تسجيل العملية؟`
         );
         if (!proceed) return;
       }
@@ -1118,46 +1111,7 @@ export function SalesTab({
                 </div>
               </div>
 
-              {/* Project & Sub-Project (Legacy HARVEST mode only — hidden in COMMERCIAL mode; Warehouse & CostCenter remain active) */}
-              {isHarvestMode && (
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label htmlFor={`${formUid}-f3`} className="block font-semibold mb-1">المشروع / الفرع</label>
-                    <select id={`${formUid}-f3`} name="select_field_3"
-                      value={activeProj?.id || ""}
-                      onChange={(e) => handleProjChange(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 bg-transparent px-2.5 py-2 font-bold"
-                    >
-                      <option value="">-- بدون مشروع (بيع تجاري مباشر) --</option>
-                      {projects.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label htmlFor={`${formUid}-f4`} className="block font-semibold">
-                        <bdi dir="auto">القطاع الفرعي (Sub-Project)</bdi>
-                      </label>
-                      <span className="text-[10px] text-slate-400">مركز تكلفة</span>
-                    </div>
-                    <select id={`${formUid}-f4`} name="select_field_4"
-                      value={subProjectId}
-                      onChange={(e) => setSubProjectId(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 bg-transparent px-2.5 py-2"
-                    >
-                      <option value="">-- بدون قطاع (المشروع العام) --</option>
-                      {(activeProj?.subProjects || []).map((sp) => (
-                        <option key={sp.id} value={sp.id}>
-                          {sp.code ? `${sp.code} • ${sp.nameAr}` : sp.nameAr}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              )}
+              {/* Commercial-first: legacy project/sub-project selectors removed from UI while preserving backward-compatible payload parsing */}
 
               {/* Unified Catalogue Item Picker */}
               <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/40 dark:bg-emerald-950/20 p-2.5 space-y-2">

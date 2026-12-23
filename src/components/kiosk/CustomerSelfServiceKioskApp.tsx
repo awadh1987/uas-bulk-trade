@@ -23,6 +23,7 @@ import {
   ScanBarcode,
   Search,
   Send,
+  ShieldCheck,
   ShoppingCart,
   Sparkles,
   Timer,
@@ -60,6 +61,10 @@ import {
 } from "@/lib/print/uasDocumentPrinter";
 import type { TenantUnitOfMeasureOption } from "@/components/sales/directSalesTypes";
 import type { WalkInGateState, WalkInStagingHint } from "@/lib/kiosk/walkInGateEngine";
+import {
+  resolveLineAmountPricing,
+  type LinePricingMode,
+} from "@/lib/sales/amountPricingEngine";
 import type {
   PublicPaymentChannelType,
   TenantPublicPaymentMethod,
@@ -105,6 +110,9 @@ interface KioskCatalogItem {
     unitLabel: string;
     multiplierToBase: number;
     unitPrice: number;
+    allowPartial?: boolean;
+    stepQty?: number;
+    minOrderQty?: number;
   }>;
 }
 
@@ -117,6 +125,11 @@ interface KioskCartLine {
   unitLabel: string;
   customUnitLabel: string;
   factorToBase: number;
+  pricingMode?: LinePricingMode;
+  requestedAmount?: number | null;
+  allowPartial?: boolean;
+  stepQty?: number;
+  minOrderQty?: number;
   quantity: number;
   unitPrice: number;
   isUnlistedCustom: boolean;
@@ -126,6 +139,9 @@ interface KioskCartLine {
     unitLabel: string;
     multiplierToBase: number;
     unitPrice: number;
+    allowPartial?: boolean;
+    stepQty?: number;
+    minOrderQty?: number;
   }>;
 }
 
@@ -138,6 +154,9 @@ interface CustomerTicketState {
   sessionSequence?: number;
   stagingHint?: WalkInStagingHint;
   gateState: WalkInGateState;
+  assistedMode?: boolean;
+  assistedByUserId?: string | null;
+  assistedByName?: string | null;
   expired: boolean;
   expiresAt: string;
   customerName: string;
@@ -166,6 +185,8 @@ interface CustomerTicketState {
     unitCode: string;
     unitLabel: string;
     factorToBase: number;
+    pricingMode?: LinePricingMode;
+    requestedAmount?: number | null;
     quantity: number;
     unitPrice: number;
     lineTotal: number;
@@ -426,6 +447,14 @@ export function CustomerSelfServiceKioskApp() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
+  // Staff-Assisted Counter Mode (opt-in only; uses credentials: "same-origin" ONLY while explicitly enabled)
+  const [assistedStaff, setAssistedStaff] = useState<{
+    userId: string;
+    userDisplay: string;
+    userRole: string;
+  } | null>(null);
+  const [assistedChecking, setAssistedChecking] = useState(false);
+
   const showToast = useCallback((msg: string) => {
     setNotice(msg);
     window.setTimeout(() => {
@@ -473,6 +502,7 @@ export function CustomerSelfServiceKioskApp() {
       setAfterSaleError(null);
       setAfterSaleSubmittedNo(null);
       setIdleRemainingSec(null);
+      setAssistedStaff(null);
       cameraRef.current?.stop();
       setCameraOpen(false);
       if (toastMsg) showToast(toastMsg);
@@ -622,6 +652,62 @@ export function CustomerSelfServiceKioskApp() {
     [creds, resetCustomerSession]
   );
 
+  // Staff-Assisted Counter Fetch Helper (strictly opt-in; anonymous walk-ins NEVER call this and ALWAYS use kioskFetch with credentials: "omit")
+  const assistedKioskFetch = useCallback(
+    async (url: string, init?: RequestInit): Promise<Response | null> => {
+      if (!creds) return null;
+      const headers = new Headers(init?.headers || {});
+      headers.set("X-Kiosk-Device-Id", creds.deviceId);
+      headers.set("X-Kiosk-Token", creds.token);
+      if (init?.body && !headers.has("Content-Type")) {
+        headers.set("Content-Type", "application/json");
+      }
+      return fetch(url, {
+        ...init,
+        headers,
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+    },
+    [creds]
+  );
+
+  const handleToggleAssistedMode = useCallback(async () => {
+    if (assistedStaff) {
+      setAssistedStaff(null);
+      showToast("تم إنهاء وضع مساعدة الموظف والعودة لوضع الخدمة الذاتية للعملاء");
+      return;
+    }
+    if (!creds || assistedChecking) return;
+    setAssistedChecking(true);
+    try {
+      const res = await assistedKioskFetch("/api/portal/kiosk?action=assisted_session");
+      if (!res) return;
+      const data = (await res.json().catch(() => ({}))) as {
+        assistedMode?: boolean;
+        staff?: { userId: string; userDisplay: string; userRole: string };
+        error?: string;
+      };
+      if (!res.ok || !data.assistedMode || !data.staff?.userId) {
+        showToast(
+          res.status === 401
+            ? "يتطلب وضع مساعدة الموظف تسجيل دخول مستخدم مبيعات مخوّل على هذا المتصفح."
+            : res.status === 403
+              ? "حسابك الحالي لا يملك صلاحية تسجيل طلبات المبيعات في وضع المساعدة."
+              : data.error || "تعذر تفعيل وضع مساعدة الموظف."
+        );
+        return;
+      }
+      setAssistedStaff(data.staff);
+      if (atmPhase === "ATTRACT") {
+        startNewAtmSession();
+      }
+      showToast(`✅ تم تفعيل وضع مساعدة الموظف: ${data.staff.userDisplay}`);
+    } finally {
+      setAssistedChecking(false);
+    }
+  }, [assistedStaff, creds, assistedChecking, assistedKioskFetch, atmPhase, startNewAtmSession, showToast]);
+
   const activeTicketId = activeTicket?.id || "";
 
   // Sync Kiosk Device Config + Active Ticket Status (initial + 3.5s polling while ticket is active)
@@ -682,9 +768,12 @@ export function CustomerSelfServiceKioskApp() {
     device?.screenMode === "GOODS_REGISTRATION_SCREEN" ||
     (!device && creds?.screenMode === "GOODS_REGISTRATION_SCREEN")
   );
+  const isAssistedCounterMode = Boolean(assistedStaff);
   const isCatalogInteractive = Boolean(
     atmPhase === "ACTIVE" &&
-    (activeTicket?.gateState === "GATE_APPROVED" || (!activeTicket && isDirectGoodsRegScreen))
+    (isAssistedCounterMode ||
+      activeTicket?.gateState === "GATE_APPROVED" ||
+      (!activeTicket && isDirectGoodsRegScreen))
   );
   const isReceiptLoopView = Boolean(
     atmPhase === "ACTIVE" &&
@@ -835,6 +924,11 @@ export function CustomerSelfServiceKioskApp() {
             unitLabel: tier.unitLabel,
             customUnitLabel: "",
             factorToBase: tier.multiplierToBase || 1,
+            pricingMode: "QTY",
+            requestedAmount: null,
+            allowPartial: tier.allowPartial !== false,
+            stepQty: tier.stepQty ?? 1,
+            minOrderQty: tier.minOrderQty ?? 1,
             quantity: 1,
             unitPrice: tier.unitPrice,
             isUnlistedCustom: false,
@@ -1066,11 +1160,31 @@ export function CustomerSelfServiceKioskApp() {
     showToast("✅ تم إضافة الصنف المخصص إلى طلبك");
   }
 
-  // Step 3: Submit Registered Goods -> SELF_REGISTERED (supports both GATE_APPROVED and direct GOODS_REGISTRATION_SCREEN, with optional customer details)
+  // Step 3: Submit Registered Goods -> SELF_REGISTERED (supports Staff-Assisted Counter Mode, GATE_APPROVED, and direct GOODS_REGISTRATION_SCREEN)
   async function handleSubmitGoods() {
     if (busy || cart.length === 0) return;
+    const isAssisted = Boolean(assistedStaff);
     const isDirect = !activeTicket && isDirectGoodsRegScreen;
-    if (!isDirect && !activeTicket) return;
+    if (!isAssisted && !isDirect && !activeTicket) return;
+
+    for (const l of cart) {
+      if (l.pricingMode === "AMOUNT") {
+        const calc = resolveLineAmountPricing({
+          pricingMode: "AMOUNT",
+          unitPrice: l.unitPrice,
+          requestedAmount: l.requestedAmount ?? null,
+          factorToBase: l.factorToBase,
+          allowPartial: l.allowPartial,
+          stepQty: l.stepQty,
+          minOrderQty: l.minOrderQty,
+        });
+        if (!calc.ok) {
+          showToast(`${l.description}: ${calc.error}`);
+          return;
+        }
+      }
+    }
+
     setBusy(true);
     try {
       const itemsPayload = cart.map((l) => ({
@@ -1080,23 +1194,23 @@ export function CustomerSelfServiceKioskApp() {
         unitLabel: l.unitCode === "OTHER" ? l.customUnitLabel || l.unitLabel : l.unitLabel,
         customUnitLabel: l.unitCode === "OTHER" ? l.customUnitLabel || l.unitLabel : null,
         factorToBase: l.factorToBase,
+        pricingMode: l.pricingMode === "AMOUNT" ? "AMOUNT" : "QTY",
+        requestedAmount: l.pricingMode === "AMOUNT" ? (l.requestedAmount ?? null) : null,
         quantity: l.quantity,
         unitPrice: l.unitPrice,
         isUnlistedCustom: l.isUnlistedCustom,
         notes: l.notes || null,
       }));
 
-      const res = await kioskFetch("/api/portal/kiosk", {
-        method: "POST",
-        headers: {
-          "X-Idempotency-Key": isDirect
-            ? `kiosk-direct-goods-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-            : `kiosk-goods-${activeTicket!.id}-${Date.now()}`,
-        },
-        body: JSON.stringify(
-          isDirect
-            ? {
-              action: "DIRECT_REGISTER_GOODS",
+      const res = isAssisted
+        ? await assistedKioskFetch("/api/portal/kiosk", {
+            method: "POST",
+            headers: {
+              "X-Idempotency-Key": `kiosk-assisted-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            },
+            body: JSON.stringify({
+              action: "ASSISTED_REGISTER_GOODS",
+              ticketId: activeTicket?.id ?? null,
               customerName: customerName.trim(),
               customerPhone: customerPhone.trim(),
               customerCardCode: customerCardCode.trim() || null,
@@ -1104,20 +1218,42 @@ export function CustomerSelfServiceKioskApp() {
               stagingHint,
               preferredPaymentMethodId: preferredPaymentMethodId || null,
               paymentReference: paymentReference.trim() || null,
-              requestPortalAccount: requestPortalAccountOptIn,
               notes: cartNotes.trim(),
               items: itemsPayload,
-            }
-            : {
-              action: "REGISTER_GOODS",
-              ticketId: activeTicket!.id,
-              preferredPaymentMethodId: preferredPaymentMethodId || null,
-              paymentReference: paymentReference.trim() || null,
-              notes: cartNotes.trim(),
-              items: itemsPayload,
-            }
-        ),
-      });
+            }),
+          })
+        : await kioskFetch("/api/portal/kiosk", {
+            method: "POST",
+            headers: {
+              "X-Idempotency-Key": isDirect
+                ? `kiosk-direct-goods-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+                : `kiosk-goods-${activeTicket!.id}-${Date.now()}`,
+            },
+            body: JSON.stringify(
+              isDirect
+                ? {
+                  action: "DIRECT_REGISTER_GOODS",
+                  customerName: customerName.trim(),
+                  customerPhone: customerPhone.trim(),
+                  customerCardCode: customerCardCode.trim() || null,
+                  visitSessionId,
+                  stagingHint,
+                  preferredPaymentMethodId: preferredPaymentMethodId || null,
+                  paymentReference: paymentReference.trim() || null,
+                  requestPortalAccount: requestPortalAccountOptIn,
+                  notes: cartNotes.trim(),
+                  items: itemsPayload,
+                }
+                : {
+                  action: "REGISTER_GOODS",
+                  ticketId: activeTicket!.id,
+                  preferredPaymentMethodId: preferredPaymentMethodId || null,
+                  paymentReference: paymentReference.trim() || null,
+                  notes: cartNotes.trim(),
+                  items: itemsPayload,
+                }
+            ),
+          });
       if (!res) return;
       const data = (await res.json()) as {
         error?: string;
@@ -1622,6 +1758,24 @@ export function CustomerSelfServiceKioskApp() {
                 دور: {activeTicket.queueToken}
               </span>
             )}
+            <button
+              type="button"
+              data-testid="kiosk-assisted-mode-toggle"
+              disabled={assistedChecking}
+              onClick={() => void handleToggleAssistedMode()}
+              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold inline-flex items-center gap-1 transition ${
+                isAssistedCounterMode ? styles.chipActive : styles.secondaryBtn
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>
+                {assistedChecking
+                  ? "جاري التحقق..."
+                  : isAssistedCounterMode
+                    ? "وضع المساعدة نشط"
+                    : "مساعدة موظف"}
+              </span>
+            </button>
             {atmPhase === "ACTIVE" && (
               <button
                 type="button"
@@ -1708,6 +1862,30 @@ export function CustomerSelfServiceKioskApp() {
             </div>
           </div>
         )}
+
+      {isAssistedCounterMode && assistedStaff && (
+        <div
+          data-testid="kiosk-assisted-mode-banner"
+          className={`border-b px-4 py-2 ${styles.toolbarSurface}`}
+        >
+          <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className={`font-black flex items-center gap-1.5 ${styles.heading}`}>
+              <ShieldCheck className="w-4 h-4 shrink-0" style={{ color: "var(--kiosk-accent)" }} />
+              <span>
+                وضع مساعدة الموظف (Assisted Counter Mode): {assistedStaff.userDisplay} — يتم تسجيل الطلب باسم الموظف المساعد في سجل التدقيق
+              </span>
+            </div>
+            <button
+              type="button"
+              data-testid="kiosk-assisted-mode-exit-btn"
+              onClick={() => void handleToggleAssistedMode()}
+              className={`px-2.5 py-1 rounded-xl text-[11px] font-extrabold ${styles.secondaryBtn}`}
+            >
+              إنهاء وضع المساعدة
+            </button>
+          </div>
+        </div>
+      )}
 
       {notice && (
         <div className="max-w-5xl w-full mx-auto px-4 pt-3">
@@ -2262,7 +2440,7 @@ export function CustomerSelfServiceKioskApp() {
               toolbarSurfaceClass={styles.toolbarSurface}
             />
 
-            {isDirectGoodsRegScreen && !activeTicket && (
+            {(isDirectGoodsRegScreen || isAssistedCounterMode) && !activeTicket && (
               <div
                 data-testid="kiosk-direct-goods-customer-bar"
                 className={`rounded-3xl p-4 shadow-xs space-y-2.5 transition-colors ${styles.boardShell}`}
@@ -2270,7 +2448,11 @@ export function CustomerSelfServiceKioskApp() {
                 <div className={`font-black text-sm flex flex-wrap items-center justify-between gap-2 ${styles.heading}`}>
                   <span className="flex items-center gap-1.5">
                     <UserCheck className="w-4 h-4 shrink-0" style={{ color: "var(--kiosk-accent)" }} />
-                    <span>تسجيل طلب بضاعة مباشر — اختر الأصناف وأرسل طلبك فوراً</span>
+                    <span>
+                      {isAssistedCounterMode
+                        ? "تسجيل طلب بضاعة بمساعدة الموظف — اختر الأصناف (بالكمية أو بالمبلغ)"
+                        : "تسجيل طلب بضاعة مباشر — اختر الأصناف وأرسل طلبك فوراً"}
+                    </span>
                   </span>
                   <span className={`text-[11px] font-bold ${styles.muted}`}>
                     بيانات العميل اختيارية للبيع النقدي المباشر
@@ -2797,21 +2979,48 @@ export function CustomerSelfServiceKioskApp() {
                                 );
                                 const uom = unitOptions.find((u) => u.code === nextCode);
                                 setCart((prev) =>
-                                  prev.map((l) =>
-                                    l.key === line.key
-                                      ? {
-                                        ...l,
-                                        unitCode: nextCode,
-                                        unitLabel:
-                                          tier?.unitLabel ||
-                                          (nextCode === "OTHER"
-                                            ? l.customUnitLabel || "وحدة مخصصة"
-                                            : uom?.nameAr || nextCode),
+                                  prev.map((l) => {
+                                    if (l.key !== line.key) return l;
+                                    const nextPrice = tier ? tier.unitPrice : l.unitPrice;
+                                    const nextAllowPartial = tier ? tier.allowPartial !== false : true;
+                                    const nextStep = tier?.stepQty ?? 1;
+                                    const nextMin = tier?.minOrderQty ?? 1;
+                                    let nextQty = l.quantity;
+                                    let nextMode = l.pricingMode;
+                                    let nextAmt = l.requestedAmount;
+                                    if (nextMode === "AMOUNT" && !nextAllowPartial) {
+                                      nextMode = "QTY";
+                                      nextAmt = null;
+                                    } else if (nextMode === "AMOUNT" && nextAmt && nextAmt > 0 && nextPrice > 0) {
+                                      const calc = resolveLineAmountPricing({
+                                        pricingMode: "AMOUNT",
+                                        unitPrice: nextPrice,
+                                        requestedAmount: nextAmt,
                                         factorToBase: tier?.multiplierToBase || 1,
-                                        unitPrice: tier ? tier.unitPrice : l.unitPrice,
-                                      }
-                                      : l
-                                  )
+                                        allowPartial: nextAllowPartial,
+                                        stepQty: nextStep,
+                                        minOrderQty: nextMin,
+                                      });
+                                      if (calc.ok) nextQty = calc.derivedQty;
+                                    }
+                                    return {
+                                      ...l,
+                                      unitCode: nextCode,
+                                      unitLabel:
+                                        tier?.unitLabel ||
+                                        (nextCode === "OTHER"
+                                          ? l.customUnitLabel || "وحدة مخصصة"
+                                          : uom?.nameAr || nextCode),
+                                      factorToBase: tier?.multiplierToBase || 1,
+                                      unitPrice: nextPrice,
+                                      allowPartial: nextAllowPartial,
+                                      stepQty: nextStep,
+                                      minOrderQty: nextMin,
+                                      pricingMode: nextMode,
+                                      requestedAmount: nextAmt,
+                                      quantity: nextQty,
+                                    };
+                                  })
                                 );
                               }}
                               className={`rounded-xl px-2 py-1.5 font-bold text-[11px] kiosk-themed-input ${styles.modalInput}`}
@@ -2836,51 +3045,148 @@ export function CustomerSelfServiceKioskApp() {
                                 ))}
                             </select>
 
-                            <div className="flex items-center justify-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setCart((prev) =>
-                                    prev.map((l) =>
-                                      l.key === line.key
-                                        ? { ...l, quantity: Math.max(1, l.quantity - 1) }
-                                        : l
-                                    )
-                                  )
-                                }
-                                className={`w-7 h-7 rounded-lg font-black ${styles.secondaryBtn}`}
-                              >
-                                -
-                              </button>
-                              <input
-                                type="number"
-                                min="0.01"
-                                step="any"
-                                value={line.quantity}
-                                onChange={(e) =>
-                                  setCart((prev) =>
-                                    prev.map((l) =>
-                                      l.key === line.key
-                                        ? { ...l, quantity: Math.max(0.01, Number(e.target.value) || 1) }
-                                        : l
-                                    )
-                                  )
-                                }
-                                className={`w-12 rounded-lg py-1 text-center font-mono font-black kiosk-themed-input ${styles.modalInput}`}
-                              />
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setCart((prev) =>
-                                    prev.map((l) =>
-                                      l.key === line.key ? { ...l, quantity: l.quantity + 1 } : l
-                                    )
-                                  )
-                                }
-                                className={`w-7 h-7 rounded-lg font-black ${styles.secondaryBtn}`}
-                              >
-                                +
-                              </button>
+                            <div className="flex flex-col items-center gap-1">
+                              {line.unitPrice > 0 && line.allowPartial !== false && (
+                                <div className="inline-flex rounded-md border overflow-hidden text-[9px] font-extrabold" style={{ borderColor: "var(--kiosk-border)" }}>
+                                  <button
+                                    type="button"
+                                    data-testid={`kiosk-line-mode-qty-${line.key}`}
+                                    onClick={() =>
+                                      setCart((prev) =>
+                                        prev.map((l) =>
+                                          l.key === line.key
+                                            ? { ...l, pricingMode: "QTY", requestedAmount: null }
+                                            : l
+                                        )
+                                      )
+                                    }
+                                    className={`px-1.5 py-0.5 ${line.pricingMode !== "AMOUNT" ? styles.chipActive : styles.chipIdle}`}
+                                  >
+                                    كمية
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`kiosk-line-mode-amount-${line.key}`}
+                                    onClick={() => {
+                                      const initAmt =
+                                        line.requestedAmount && line.requestedAmount > 0
+                                          ? line.requestedAmount
+                                          : Math.round(line.quantity * line.unitPrice * 100) / 100;
+                                      const calc = resolveLineAmountPricing({
+                                        pricingMode: "AMOUNT",
+                                        unitPrice: line.unitPrice,
+                                        requestedAmount: initAmt,
+                                        factorToBase: line.factorToBase,
+                                        allowPartial: line.allowPartial,
+                                        stepQty: line.stepQty,
+                                        minOrderQty: line.minOrderQty,
+                                      });
+                                      setCart((prev) =>
+                                        prev.map((l) =>
+                                          l.key === line.key
+                                            ? {
+                                                ...l,
+                                                pricingMode: "AMOUNT",
+                                                requestedAmount: initAmt,
+                                                quantity: calc.ok ? calc.derivedQty : l.quantity,
+                                              }
+                                            : l
+                                        )
+                                      );
+                                    }}
+                                    className={`px-1.5 py-0.5 ${line.pricingMode === "AMOUNT" ? styles.chipActive : styles.chipIdle}`}
+                                  >
+                                    بالمبلغ
+                                  </button>
+                                </div>
+                              )}
+                              {line.pricingMode === "AMOUNT" ? (
+                                <div className="flex flex-col items-center gap-0.5 w-full">
+                                  <input
+                                    type="number"
+                                    min="0.01"
+                                    step="any"
+                                    data-testid={`kiosk-line-amount-input-${line.key}`}
+                                    value={line.requestedAmount ?? ""}
+                                    onChange={(e) => {
+                                      const rawAmt = e.target.value === "" ? null : Math.max(0, Number(e.target.value) || 0);
+                                      const calc = resolveLineAmountPricing({
+                                        pricingMode: "AMOUNT",
+                                        unitPrice: line.unitPrice,
+                                        requestedAmount: rawAmt,
+                                        factorToBase: line.factorToBase,
+                                        allowPartial: line.allowPartial,
+                                        stepQty: line.stepQty,
+                                        minOrderQty: line.minOrderQty,
+                                      });
+                                      setCart((prev) =>
+                                        prev.map((l) =>
+                                          l.key === line.key
+                                            ? {
+                                                ...l,
+                                                pricingMode: "AMOUNT",
+                                                requestedAmount: rawAmt,
+                                                quantity: calc.ok ? calc.derivedQty : l.quantity,
+                                              }
+                                            : l
+                                        )
+                                      );
+                                    }}
+                                    placeholder="المبلغ"
+                                    className={`w-20 rounded-lg py-1 text-center font-mono font-black kiosk-themed-input ${styles.modalInput}`}
+                                  />
+                                  <span className={`text-[9px] font-mono font-bold ${styles.muted}`}>
+                                    ≈ {fmtNum(line.quantity)} {line.unitLabel}
+                                  </span>
+                                </div>
+                              ) : (
+                                <div className="flex items-center justify-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setCart((prev) =>
+                                        prev.map((l) =>
+                                          l.key === line.key
+                                            ? { ...l, quantity: Math.max(1, l.quantity - 1) }
+                                            : l
+                                        )
+                                      )
+                                    }
+                                    className={`w-7 h-7 rounded-lg font-black ${styles.secondaryBtn}`}
+                                  >
+                                    -
+                                  </button>
+                                  <input
+                                    type="number"
+                                    min="0.01"
+                                    step="any"
+                                    value={line.quantity}
+                                    onChange={(e) =>
+                                      setCart((prev) =>
+                                        prev.map((l) =>
+                                          l.key === line.key
+                                            ? { ...l, quantity: Math.max(0.01, Number(e.target.value) || 1) }
+                                            : l
+                                        )
+                                      )
+                                    }
+                                    className={`w-12 rounded-lg py-1 text-center font-mono font-black kiosk-themed-input ${styles.modalInput}`}
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setCart((prev) =>
+                                        prev.map((l) =>
+                                          l.key === line.key ? { ...l, quantity: l.quantity + 1 } : l
+                                        )
+                                      )
+                                    }
+                                    className={`w-7 h-7 rounded-lg font-black ${styles.secondaryBtn}`}
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                              )}
                             </div>
 
                             <div className={`text-left font-mono font-black ${styles.priceText}`}>
@@ -3095,6 +3401,14 @@ export function CustomerSelfServiceKioskApp() {
                 {activeTicket.stagingHint === "WAREHOUSE_STAGING" && (
                   <span className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${styles.packagingBadge}`}>
                     تجهيز مستودع
+                  </span>
+                )}
+                {activeTicket.assistedMode && (
+                  <span
+                    data-testid="kiosk-receipt-assisted-badge"
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${styles.categoryBadge}`}
+                  >
+                    بمساعدة الموظف{activeTicket.assistedByName ? `: ${activeTicket.assistedByName}` : ""}
                   </span>
                 )}
               </div>

@@ -63,6 +63,10 @@ import {
   applyThemeToDocument,
   readStoredThemePreset,
 } from "@/lib/themeEngine";
+import {
+  resolveLineAmountPricing,
+  type LinePricingMode,
+} from "@/lib/sales/amountPricingEngine";
 import type { ThemeName } from "@/types/uas";
 import {
   BulkItemImportModal,
@@ -383,6 +387,8 @@ interface DraftLineRow {
   catalogBoardItemId?: string | null;
   itemId: string;
   itemTitle: string;
+  pricingMode?: LinePricingMode;
+  requestedAmount?: string;
   requestedQty: string;
   unitCode: string;
   customUnitLabel: string;
@@ -1940,7 +1946,17 @@ export function ClientPortalApp({
         setReqError(`يرجى اختيار أو كتابة اسم الصنف في السطر ${i + 1}`);
         return;
       }
-      if (!Number(l.requestedQty) || Number(l.requestedQty) <= 0) {
+      if (l.pricingMode === "AMOUNT") {
+        const calc = resolveLineAmountPricing({
+          pricingMode: "AMOUNT",
+          unitPrice: Number(l.unitPrice) || 0,
+          requestedAmount: Number(l.requestedAmount) || 0,
+        });
+        if (!calc.ok) {
+          setReqError(`السطر ${i + 1}: ${calc.error}`);
+          return;
+        }
+      } else if (!Number(l.requestedQty) || Number(l.requestedQty) <= 0) {
         setReqError(`يرجى إدخال كمية موجبة في السطر ${i + 1}`);
         return;
       }
@@ -1974,11 +1990,15 @@ export function ClientPortalApp({
           lines: lines.map((l) => {
             const uOpt = formConfig?.unitOptions.find((u) => u.code === l.unitCode);
             const pNum = Number(l.unitPrice);
+            const isAmountMode = l.pricingMode === "AMOUNT";
+            const reqAmtNum = Number(l.requestedAmount);
             return {
               ...(editingRequestId && l.lineId ? { id: l.lineId } : {}),
               catalogBoardItemId: l.catalogBoardItemId || null,
               itemId: l.itemId && l.itemId !== "__CUSTOM__" ? l.itemId : null,
               itemTitle: l.itemTitle.trim(),
+              pricingMode: isAmountMode ? "AMOUNT" : "QTY",
+              requestedAmount: isAmountMode && Number.isFinite(reqAmtNum) && reqAmtNum > 0 ? reqAmtNum : null,
               requestedQty: Number(l.requestedQty),
               unitCode: resolveLineUnitForSector(l.unitCode, activeSector),
               unitLabel: uOpt?.labelAr || resolveDefaultUnitForSector(activeSector).labelAr,
@@ -3728,24 +3748,103 @@ export function ClientPortalApp({
                               />
                             </div>
 
-                            <div className="sm:col-span-2">
-                              <label htmlFor={`${formUid}-f24-${idx}`} className="block text-[10px] text-slate-500 mb-1">الكمية *</label>
-                              <input id={`${formUid}-f24-${idx}`} name={`number_field_24_${idx}`}
-                                type="number"
-                                step="any"
-                                min="0.01"
-                                required
-                                value={row.requestedQty}
-                                disabled={editLocks.quantity}
-                                onChange={(e) =>
-                                  setLines((prev) =>
-                                    prev.map((x) =>
-                                      x.rowKey === row.rowKey ? { ...x, requestedQty: e.target.value } : x
+                            <div className="sm:col-span-2 space-y-1">
+                              <div className="flex items-center justify-between gap-1">
+                                <label htmlFor={`${formUid}-f24-${idx}`} className="block text-[10px] text-slate-500">
+                                  {row.pricingMode === "AMOUNT" ? "المبلغ *" : "الكمية *"}
+                                </label>
+                                <div className="inline-flex rounded-md border border-slate-300 dark:border-slate-700 overflow-hidden text-[9px] font-extrabold">
+                                  <button
+                                    type="button"
+                                    disabled={editLocks.quantity}
+                                    onClick={() =>
+                                      setLines((prev) =>
+                                        prev.map((x) =>
+                                          x.rowKey === row.rowKey ? { ...x, pricingMode: "QTY", requestedAmount: "" } : x
+                                        )
+                                      )
+                                    }
+                                    className={`px-1.5 py-0.5 ${row.pricingMode !== "AMOUNT" ? "accent-bg" : "bg-transparent"}`}
+                                  >
+                                    كمية
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={editLocks.quantity || !(Number(row.unitPrice) > 0)}
+                                    title={!(Number(row.unitPrice) > 0) ? "يتطلب وجود سعر وحدة للكتالوج" : "شراء جزئي بالمبلغ دون تعديل سعر الكتالوج"}
+                                    onClick={() => {
+                                      const up = Number(row.unitPrice) || 0;
+                                      const initAmt = row.requestedAmount || (up > 0 ? String(Math.round((Number(row.requestedQty) || 1) * up * 100) / 100) : "");
+                                      setLines((prev) =>
+                                        prev.map((x) =>
+                                          x.rowKey === row.rowKey
+                                            ? { ...x, pricingMode: "AMOUNT", requestedAmount: initAmt }
+                                            : x
+                                        )
+                                      );
+                                    }}
+                                    className={`px-1.5 py-0.5 disabled:opacity-40 ${row.pricingMode === "AMOUNT" ? "accent-bg" : "bg-transparent"}`}
+                                  >
+                                    بالمبلغ
+                                  </button>
+                                </div>
+                              </div>
+                              {row.pricingMode === "AMOUNT" ? (
+                                <div className="space-y-0.5">
+                                  <input
+                                    id={`${formUid}-f24-${idx}`}
+                                    name={`number_field_24_${idx}`}
+                                    type="number"
+                                    step="any"
+                                    min="0.01"
+                                    required
+                                    value={row.requestedAmount ?? ""}
+                                    disabled={editLocks.quantity}
+                                    onChange={(e) => {
+                                      const rawAmt = e.target.value;
+                                      const calc = resolveLineAmountPricing({
+                                        pricingMode: "AMOUNT",
+                                        unitPrice: Number(row.unitPrice) || 0,
+                                        requestedAmount: Number(rawAmt) || 0,
+                                      });
+                                      setLines((prev) =>
+                                        prev.map((x) =>
+                                          x.rowKey === row.rowKey
+                                            ? {
+                                                ...x,
+                                                pricingMode: "AMOUNT",
+                                                requestedAmount: rawAmt,
+                                                requestedQty: calc.ok ? String(calc.derivedQty) : x.requestedQty,
+                                              }
+                                            : x
+                                        )
+                                      );
+                                    }}
+                                    placeholder="المبلغ المطلوب"
+                                    className="w-full rounded-xl border border-emerald-400 dark:border-emerald-700 bg-white dark:bg-slate-900 px-3 py-2 font-mono font-bold"
+                                  />
+                                  <div className="text-[10px] font-mono text-emerald-700 dark:text-emerald-300 font-bold">
+                                    الكمية المشتقة: {fmtNum(Number(row.requestedQty) || 0)}
+                                  </div>
+                                </div>
+                              ) : (
+                                <input id={`${formUid}-f24-${idx}`} name={`number_field_24_${idx}`}
+                                  type="number"
+                                  step="any"
+                                  min="0.01"
+                                  required
+                                  value={row.requestedQty}
+                                  disabled={editLocks.quantity}
+                                  onChange={(e) =>
+                                    setLines((prev) =>
+                                      prev.map((x) =>
+                                        x.rowKey === row.rowKey ? { ...x, requestedQty: e.target.value } : x
+                                      )
                                     )
-                                  )
-                                }
-                                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-mono font-bold"
-                              />
+                                  }
+                                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-mono font-bold"
+                                />
+                              )}
                             </div>
 
                             <div className="sm:col-span-2 space-y-1.5">

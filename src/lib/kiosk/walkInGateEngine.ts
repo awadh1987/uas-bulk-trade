@@ -16,7 +16,14 @@ import {
 } from "@/lib/sales/directSalesDraftEngine";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
-import { dAdd, dMul, dSub, round2Decimal, round4Decimal } from "@/lib/decimalMath";
+import { dAdd, dMul, dSub, round2Decimal, round4Decimal, toDecimalNumber } from "@/lib/decimalMath";
+import { parseAccountingSettings } from "@/lib/accountingSettings";
+import {
+  normalizeLinePricingMode,
+  resolveItemUnitDivisibility,
+  resolveLineAmountPricing,
+  type LinePricingMode,
+} from "@/lib/sales/amountPricingEngine";
 import {
   normalizeKioskScreenMode,
   type KioskScreenMode,
@@ -74,6 +81,8 @@ export interface WalkInGateLineItem {
   unitLabel: string;
   customUnitLabel?: string;
   factorToBase: number;
+  pricingMode?: LinePricingMode;
+  requestedAmount?: number | null;
   quantity: number;
   unitPrice: number;
   lineTotal: number;
@@ -92,6 +101,10 @@ export interface WalkInGateMetadata {
   deviceId: string;
   deviceLabel: string;
   screenMode: KioskScreenMode;
+  assistedMode?: boolean;
+  assistedByUserId?: string | null;
+  assistedByName?: string | null;
+  assistedByRole?: string | null;
   customerName: string;
   customerPhone: string;
   normalizedPhone: string;
@@ -144,6 +157,10 @@ export interface WalkInGateTicketView {
   deviceId: string;
   deviceLabel: string;
   screenMode: KioskScreenMode;
+  assistedMode: boolean;
+  assistedByUserId: string | null;
+  assistedByName: string | null;
+  assistedByRole: string | null;
   customerId: string | null;
   customerAccountCode: string | null;
   customerName: string;
@@ -227,6 +244,10 @@ export function parseWalkInGateMeta(raw: string | null | undefined): WalkInGateM
       deviceId: String(parsed.deviceId || ""),
       deviceLabel: String(parsed.deviceLabel || "شاشة العملاء"),
       screenMode: normalizeKioskScreenMode(parsed.screenMode),
+      assistedMode: Boolean(parsed.assistedMode),
+      assistedByUserId: parsed.assistedByUserId ? String(parsed.assistedByUserId) : null,
+      assistedByName: parsed.assistedByName ? String(parsed.assistedByName) : null,
+      assistedByRole: parsed.assistedByRole ? String(parsed.assistedByRole) : null,
       customerName: String(parsed.customerName || "عميل حضوري"),
       customerPhone: String(parsed.customerPhone || ""),
       normalizedPhone: String(parsed.normalizedPhone || ""),
@@ -763,7 +784,13 @@ async function hydrateWalkInTicketTx(
   const expired = !isTerminal && new Date(meta.expiresAt).getTime() <= Date.now();
 
   const lines: WalkInGateLineItem[] = row.lines.map((l) => {
-    let extra: { sku?: string; unitId?: string | null; isUnlistedCustom?: boolean } = {};
+    let extra: {
+      sku?: string;
+      unitId?: string | null;
+      isUnlistedCustom?: boolean;
+      pricingMode?: LinePricingMode;
+      requestedAmount?: number | null;
+    } = {};
     try {
       extra = JSON.parse(l.optionValuesJson || "{}") as typeof extra;
     } catch {
@@ -779,6 +806,11 @@ async function hydrateWalkInTicketTx(
       unitLabel: l.customUnitLabel?.trim() || l.unitLabel || "كرتون",
       customUnitLabel: l.customUnitLabel ?? "",
       factorToBase: Math.max(0.0001, Number(l.multiplierToBase) || 1),
+      pricingMode: normalizeLinePricingMode(extra.pricingMode),
+      requestedAmount:
+        extra.requestedAmount !== null && extra.requestedAmount !== undefined && Number.isFinite(Number(extra.requestedAmount))
+          ? round2Decimal(Number(extra.requestedAmount))
+          : null,
       quantity: Number(l.confirmedQty ?? l.requestedQty ?? 0),
       unitPrice: Number(l.unitPrice || 0),
       lineTotal: Number(l.lineTotal || 0),
@@ -803,6 +835,10 @@ async function hydrateWalkInTicketTx(
     deviceId: meta.deviceId,
     deviceLabel: meta.deviceLabel,
     screenMode: meta.screenMode,
+    assistedMode: Boolean(meta.assistedMode),
+    assistedByUserId: meta.assistedByUserId ?? null,
+    assistedByName: meta.assistedByName ?? null,
+    assistedByRole: meta.assistedByRole ?? null,
     customerId: row.customerId,
     customerAccountCode: customer?.account?.code || null,
     customerName:
@@ -1132,6 +1168,223 @@ export async function approveWalkInGateEntry(params: {
   });
 }
 
+export interface WalkInGoodsLineInput {
+  itemId?: string | null;
+  description: string;
+  unitId?: string | null;
+  unitCode?: string | null;
+  unitLabel?: string | null;
+  customUnitLabel?: string | null;
+  factorToBase?: number;
+  pricingMode?: LinePricingMode | string | null;
+  requestedAmount?: number | null;
+  quantity: number;
+  unitPrice?: number;
+  isUnlistedCustom?: boolean;
+  notes?: string | null;
+}
+
+async function prepareWalkInGoodsLinesTx(
+  tx: Prisma.TransactionClient,
+  items: WalkInGoodsLineInput[]
+) {
+  const settingsRow = await tx.systemSettings.findUnique({ where: { id: "default" } }).catch(() => null);
+  const settings = parseAccountingSettings(settingsRow);
+  const blockNegativeStock = settings.negativeStockPolicy === "BLOCK";
+
+  let totalEstimated = 0;
+  let hasUnlistedCustom = false;
+  let amountModeLinesCount = 0;
+  const preparedLines: Array<{
+    lineOrder: number;
+    itemId: string | null;
+    itemTitle: string;
+    requestedQty: number;
+    unitCode: string;
+    unitLabel: string;
+    customUnitLabel: string | null;
+    unitPrice: number;
+    lineTotal: number;
+    saleMode: string;
+    multiplierToBase: number;
+    baseQty: number;
+    notes: string | null;
+    optionValuesJson: string;
+  }> = [];
+
+  for (let idx = 0; idx < items.length; idx++) {
+    const raw = items[idx];
+    const pricingMode = normalizeLinePricingMode(raw.pricingMode);
+    let qty = Math.max(0.01, round4Decimal(Number(raw.quantity) || 0));
+    let itemId = raw.itemId ? String(raw.itemId).trim() : null;
+    let description = String(raw.description || "").trim();
+    let unitCode = String(raw.unitCode || "CARTON").trim().toUpperCase();
+    let unitLabel = String(raw.unitLabel || "").trim();
+    const customUnitLabel =
+      unitCode === "OTHER"
+        ? String(raw.customUnitLabel || raw.unitLabel || "وحدة مخصصة").trim()
+        : null;
+    let factorToBase = Math.max(0.0001, round4Decimal(Number(raw.factorToBase) || 1));
+    let unitPrice = Math.max(0, round2Decimal(Number(raw.unitPrice) || 0));
+    let sku = "";
+    let unitId: string | null = raw.unitId ? String(raw.unitId).trim() : null;
+    let isUnlistedCustom = Boolean(raw.isUnlistedCustom || !itemId);
+    let allowPartial = true;
+    let stepQty = 1;
+    let minOrderQty = 1;
+    let availableBaseQty: number | null = null;
+    let isServiceItem = false;
+
+    if (itemId) {
+      const invItem = await tx.inventoryItem.findFirst({
+        where: { id: itemId, isActive: true, status: { notIn: ["ARCHIVED", "PAUSED"] } },
+        include: {
+          baseUnit: true,
+          conversions: { where: { isActive: true }, include: { unit: true } },
+          balances: true,
+        },
+      });
+      if (invItem) {
+        isUnlistedCustom = false;
+        isServiceItem = invItem.itemType === "SERVICE";
+        sku = invItem.sku;
+        description = invItem.nameAr;
+
+        // Compute aggregate StockBucket availableBaseQty across tenant warehouses
+        let totalAvail = 0;
+        for (const b of invItem.balances) {
+          const legacyOnHand = toDecimalNumber(b.qtyOnHandBase, 0);
+          const phase2OnHand = toDecimalNumber(b.onHandBaseQty, 0);
+          const onHand = phase2OnHand === 0 && legacyOnHand !== 0 ? legacyOnHand : phase2OnHand;
+          const locked = dAdd(
+            Math.max(0, toDecimalNumber(b.reservedBaseQty, 0)),
+            Math.max(0, toDecimalNumber(b.outboundStagedBaseQty, 0)),
+            4
+          );
+          totalAvail = dAdd(totalAvail, dSub(onHand, locked, 4), 4);
+        }
+        availableBaseQty = Math.max(0, round4Decimal(totalAvail));
+
+        if (unitCode === "OTHER") {
+          unitId = invItem.baseUnitId;
+          unitLabel = customUnitLabel || "وحدة مخصصة";
+          const baseP = round2Decimal(Number(invItem.retailPrice || invItem.wholesalePrice || 0));
+          unitPrice = round2Decimal(baseP * factorToBase);
+          const div = resolveItemUnitDivisibility({ item: invItem });
+          allowPartial = div.allowPartial;
+          stepQty = div.stepQty;
+          minOrderQty = div.minOrderQty;
+        } else {
+          const matchedConv = invItem.conversions.find(
+            (c) => String(c.unitCode || c.unit?.code || "").toUpperCase() === unitCode
+          );
+          if (matchedConv) {
+            unitId = matchedConv.unitId;
+            unitCode = String(matchedConv.unitCode || matchedConv.unit?.code || unitCode).toUpperCase();
+            unitLabel =
+              matchedConv.unitName ||
+              matchedConv.customUnitLabel ||
+              matchedConv.unit?.nameAr ||
+              "كرتون";
+            const m = Number(matchedConv.multiplierToBase || 0);
+            const f = m > 0 && m !== 1 ? m : Number(matchedConv.factorToBase || 1);
+            factorToBase = Math.max(0.0001, round4Decimal(f));
+            const bulkP = Number(
+              matchedConv.bulkUnitPrice ?? matchedConv.sellPrice ?? invItem.wholesalePrice ?? 0
+            );
+            const partP = Number(matchedConv.partialUnitPrice ?? invItem.retailPrice ?? 0);
+            unitPrice = round2Decimal(factorToBase > 1 ? bulkP || partP * factorToBase : partP || bulkP);
+            const div = resolveItemUnitDivisibility({ item: invItem, conversion: matchedConv });
+            allowPartial = div.allowPartial;
+            stepQty = div.stepQty;
+            minOrderQty = div.minOrderQty;
+          } else {
+            unitId = invItem.baseUnitId;
+            unitCode = String(invItem.baseUnit?.code || "PIECE").toUpperCase();
+            unitLabel = invItem.baseUnit?.nameAr || "حبة";
+            factorToBase = 1;
+            unitPrice = round2Decimal(Number(invItem.retailPrice || invItem.wholesalePrice || 0));
+            const div = resolveItemUnitDivisibility({ item: invItem });
+            allowPartial = div.allowPartial;
+            stepQty = div.stepQty;
+            minOrderQty = div.minOrderQty;
+          }
+        }
+      } else {
+        itemId = null;
+        isUnlistedCustom = true;
+      }
+    }
+
+    if (isUnlistedCustom) {
+      hasUnlistedCustom = true;
+      if (!description) continue;
+      if (!unitLabel) unitLabel = customUnitLabel || (unitCode === "CARTON" ? "كرتون" : "حبة");
+    }
+
+    let requestedAmount: number | null = null;
+    let lineTotal = round2Decimal(dMul(qty, unitPrice, 4));
+    let baseQty = round4Decimal(dMul(qty, factorToBase, 4));
+
+    if (pricingMode === "AMOUNT") {
+      amountModeLinesCount++;
+      const calc = resolveLineAmountPricing({
+        pricingMode: "AMOUNT",
+        unitPrice,
+        requestedAmount: raw.requestedAmount,
+        factorToBase,
+        allowPartial,
+        stepQty,
+        minOrderQty,
+        availableBaseQty: !isServiceItem ? availableBaseQty : null,
+      });
+      if (!calc.ok) {
+        throw new Error(calc.error);
+      }
+      qty = calc.derivedQty;
+      requestedAmount = calc.requestedAmount;
+      lineTotal = calc.effectiveLineTotal;
+      baseQty = calc.derivedBaseQty;
+      if (blockNegativeStock && !isServiceItem && calc.exceedsAvailableStock && availableBaseQty !== null) {
+        throw new Error(
+          `INSUFFICIENT_AVAILABLE_STOCK: المتاح في المخزون (${availableBaseQty}) أقل من الكمية المشتقة بالوحدة الأساسية (${baseQty}) للصنف ${description}.`
+        );
+      }
+    } else if (!allowPartial && Math.abs(qty - Math.round(qty)) > 1e-4) {
+      throw new Error(
+        `ITEM_NOT_DIVISIBLE: الصنف (${description}) غير قابل للتجزئة — يرجى إدخال كمية صحيحة.`
+      );
+    }
+
+    totalEstimated = dAdd(totalEstimated, lineTotal, 2);
+
+    preparedLines.push({
+      lineOrder: idx + 1,
+      itemId,
+      itemTitle: description || "صنف مخصص",
+      requestedQty: qty,
+      unitCode,
+      unitLabel: customUnitLabel || unitLabel || "كرتون",
+      customUnitLabel,
+      unitPrice,
+      lineTotal,
+      saleMode: pricingMode === "AMOUNT" || factorToBase <= 1 ? "PARTIAL" : "BULK",
+      multiplierToBase: factorToBase,
+      baseQty,
+      notes: raw.notes ? String(raw.notes).trim() : null,
+      optionValuesJson: JSON.stringify({
+        sku,
+        unitId,
+        isUnlistedCustom,
+        pricingMode,
+        ...(requestedAmount !== null ? { requestedAmount } : {}),
+      }),
+    });
+  }
+
+  return { preparedLines, totalEstimated, hasUnlistedCustom, amountModeLinesCount };
+}
+
 /**
  * Direct Goods Request Registration for extra paired `GOODS_REGISTRATION_SCREEN` terminals.
  * Boots directly into catalog + custom `client_goods_registration` item submission, issues a
@@ -1153,19 +1406,7 @@ export async function submitDirectGoodsRegistration(params: {
   paymentReference?: string | null;
   notes?: string;
   ttlHours?: number;
-  items: Array<{
-    itemId?: string | null;
-    description: string;
-    unitId?: string | null;
-    unitCode?: string | null;
-    unitLabel?: string | null;
-    customUnitLabel?: string | null;
-    factorToBase?: number;
-    quantity: number;
-    unitPrice?: number;
-    isUnlistedCustom?: boolean;
-    notes?: string | null;
-  }>;
+  items: WalkInGoodsLineInput[];
 }): Promise<WalkInGateTicketView> {
   const cleanName = String(params.customerName || "").trim();
   const rawPhone = String(params.customerPhone || "").trim();
@@ -1201,119 +1442,10 @@ export async function submitDirectGoodsRegistration(params: {
       providedVisitSessionId: params.visitSessionId,
     });
 
-    let totalEstimated = 0;
-    let hasUnlistedCustom = false;
-    const preparedLines: Array<{
-      lineOrder: number;
-      itemId: string | null;
-      itemTitle: string;
-      requestedQty: number;
-      unitCode: string;
-      unitLabel: string;
-      customUnitLabel: string | null;
-      unitPrice: number;
-      lineTotal: number;
-      saleMode: string;
-      multiplierToBase: number;
-      baseQty: number;
-      notes: string | null;
-      optionValuesJson: string;
-    }> = [];
-
-    for (let idx = 0; idx < params.items.length; idx++) {
-      const raw = params.items[idx];
-      const qty = Math.max(0.01, round4Decimal(Number(raw.quantity) || 0));
-      let itemId = raw.itemId ? String(raw.itemId).trim() : null;
-      let description = String(raw.description || "").trim();
-      let unitCode = String(raw.unitCode || "CARTON").trim().toUpperCase();
-      let unitLabel = String(raw.unitLabel || "").trim();
-      const customUnitLabel =
-        unitCode === "OTHER"
-          ? String(raw.customUnitLabel || raw.unitLabel || "وحدة مخصصة").trim()
-          : null;
-      let factorToBase = Math.max(0.0001, round4Decimal(Number(raw.factorToBase) || 1));
-      let unitPrice = Math.max(0, round2Decimal(Number(raw.unitPrice) || 0));
-      let sku = "";
-      let unitId: string | null = raw.unitId ? String(raw.unitId).trim() : null;
-      let isUnlistedCustom = Boolean(raw.isUnlistedCustom || !itemId);
-
-      if (itemId) {
-        const invItem = await tx.inventoryItem.findFirst({
-          where: { id: itemId, isActive: true, status: { notIn: ["ARCHIVED", "PAUSED"] } },
-          include: {
-            baseUnit: true,
-            conversions: { where: { isActive: true }, include: { unit: true } },
-          },
-        });
-        if (invItem) {
-          isUnlistedCustom = false;
-          sku = invItem.sku;
-          description = invItem.nameAr;
-          if (unitCode === "OTHER") {
-            unitId = invItem.baseUnitId;
-            unitLabel = customUnitLabel || "وحدة مخصصة";
-            const baseP = round2Decimal(Number(invItem.retailPrice || invItem.wholesalePrice || 0));
-            unitPrice = round2Decimal(baseP * factorToBase);
-          } else {
-            const matchedConv = invItem.conversions.find(
-              (c) => String(c.unitCode || c.unit?.code || "").toUpperCase() === unitCode
-            );
-            if (matchedConv) {
-              unitId = matchedConv.unitId;
-              unitCode = String(matchedConv.unitCode || matchedConv.unit?.code || unitCode).toUpperCase();
-              unitLabel =
-                matchedConv.unitName ||
-                matchedConv.customUnitLabel ||
-                matchedConv.unit?.nameAr ||
-                "كرتون";
-              const m = Number(matchedConv.multiplierToBase || 0);
-              const f = m > 0 && m !== 1 ? m : Number(matchedConv.factorToBase || 1);
-              factorToBase = Math.max(0.0001, round4Decimal(f));
-              const bulkP = Number(
-                matchedConv.bulkUnitPrice ?? matchedConv.sellPrice ?? invItem.wholesalePrice ?? 0
-              );
-              const partP = Number(matchedConv.partialUnitPrice ?? invItem.retailPrice ?? 0);
-              unitPrice = round2Decimal(factorToBase > 1 ? bulkP || partP * factorToBase : partP || bulkP);
-            } else {
-              unitId = invItem.baseUnitId;
-              unitCode = String(invItem.baseUnit?.code || "PIECE").toUpperCase();
-              unitLabel = invItem.baseUnit?.nameAr || "حبة";
-              factorToBase = 1;
-              unitPrice = round2Decimal(Number(invItem.retailPrice || invItem.wholesalePrice || 0));
-            }
-          }
-        } else {
-          itemId = null;
-          isUnlistedCustom = true;
-        }
-      }
-
-      if (isUnlistedCustom) {
-        hasUnlistedCustom = true;
-        if (!description) continue;
-        if (!unitLabel) unitLabel = customUnitLabel || (unitCode === "CARTON" ? "كرتون" : "حبة");
-      }
-
-      const lineTotal = round2Decimal(dMul(qty, unitPrice, 4));
-      totalEstimated = dAdd(totalEstimated, lineTotal, 2);
-
-      preparedLines.push({
-        lineOrder: idx + 1,
-        itemId,
-        itemTitle: description || "صنف مخصص",
-        requestedQty: qty,
-        unitCode,
-        unitLabel: customUnitLabel || unitLabel || "كرتون",
-        customUnitLabel,
-        unitPrice,
-        lineTotal,
-        saleMode: factorToBase > 1 ? "BULK" : "PARTIAL",
-        multiplierToBase: factorToBase,
-        baseQty: round4Decimal(dMul(qty, factorToBase, 4)),
-        notes: raw.notes ? String(raw.notes).trim() : null,
-        optionValuesJson: JSON.stringify({ sku, unitId, isUnlistedCustom }),
-      });
-    }
+    const { preparedLines, totalEstimated, hasUnlistedCustom } = await prepareWalkInGoodsLinesTx(
+      tx,
+      params.items
+    );
 
     if (preparedLines.length === 0) {
       throw new Error("EMPTY_KIOSK_CART: لا توجد أصناف صالحة في السلة.");
@@ -1426,6 +1558,270 @@ export async function submitDirectGoodsRegistration(params: {
 }
 
 /**
+ * Staff-Assisted Counter Mode Registration on External Kiosk Screens (`/portal/kiosk`).
+ * Allows an authenticated tenant sales user to register goods requests and amount-based lines
+ * on behalf of walk-in customers who cannot self-serve, recording `assistedByUserId` and a
+ * tamper-evident `ImmutableAuditLog` entry with zero internal cost/margin leakage.
+ */
+export async function submitStaffAssistedGoodsRegistration(params: {
+  tenantSlug: string;
+  deviceId: string;
+  deviceLabel: string;
+  screenMode: KioskScreenMode;
+  ticketId?: string | null;
+  customerName?: string | null;
+  customerPhone?: string | null;
+  customerEmail?: string | null;
+  customerCardCode?: string | null;
+  visitSessionId?: string | null;
+  stagingHint?: WalkInStagingHint | string | null;
+  preferredPaymentMethodId?: string | null;
+  paymentReference?: string | null;
+  notes?: string;
+  ttlHours?: number;
+  actor: WalkInActor;
+  items: WalkInGoodsLineInput[];
+}): Promise<WalkInGateTicketView> {
+  if (!params.actor.userId) {
+    throw new Error("STAFF_AUTH_REQUIRED: وضع مساعدة الموظف يتطلب مستخدماً مصادقاً عليه.");
+  }
+  if (!Array.isArray(params.items) || params.items.length === 0) {
+    throw new Error("EMPTY_KIOSK_CART: يرجى إضافة صنف واحد على الأقل قبل إرسال الطلب.");
+  }
+
+  const cleanName = String(params.customerName || "").trim();
+  const rawPhone = String(params.customerPhone || "").trim();
+  const cardCode = String(params.customerCardCode || "").trim();
+  const stagingHint = normalizeWalkInStagingHint(params.stagingHint);
+
+  return prisma.$transaction(async (tx) => {
+    const { preparedLines, totalEstimated, hasUnlistedCustom, amountModeLinesCount } =
+      await prepareWalkInGoodsLinesTx(tx, params.items);
+    if (preparedLines.length === 0) {
+      throw new Error("EMPTY_KIOSK_CART: لا توجد أصناف صالحة في السلة.");
+    }
+
+    const now = new Date();
+
+    // Update an existing open ticket on the same device if ticketId was provided
+    if (params.ticketId) {
+      const existing = await tx.clientGoodsRequest.findFirst({
+        where: { id: params.ticketId, tenantSlug: params.tenantSlug },
+        include: { lines: true },
+      });
+      if (!existing) throw new Error("GATE_TICKET_NOT_FOUND: تذكرة البوابة غير موجودة.");
+      const existingMeta = parseWalkInGateMeta(existing.customDataJson);
+      if (!existingMeta) throw new Error("GATE_TICKET_NOT_FOUND: السجل ليس تذكرة بوابة حضورية.");
+      if (existingMeta.deviceId && params.deviceId && existingMeta.deviceId !== params.deviceId) {
+        throw new Error("KIOSK_DEVICE_MISMATCH: هذه التذكرة لا تخص جهاز الكشك الحالي.");
+      }
+      if (["PAID_COLLECTED", "EXITED", "CANCELLED"].includes(existingMeta.gateState)) {
+        throw new Error(
+          `INVALID_STATE_TRANSITION: لا يمكن تعديل التذكرة في حالة نهائية (${existingMeta.gateState}).`
+        );
+      }
+
+      const paymentPref = await validateKioskPaymentPreferenceTx(tx, {
+        tenantSlug: params.tenantSlug,
+        preferredPaymentMethodId:
+          params.preferredPaymentMethodId !== undefined
+            ? params.preferredPaymentMethodId
+            : existingMeta.preferredPaymentMethodId,
+        paymentReference:
+          params.paymentReference !== undefined
+            ? params.paymentReference
+            : existingMeta.paymentReference,
+        matchedCustomerId: existing.customerId,
+        isWalkInGuest: Boolean(existingMeta.isWalkInGuest) || !existing.customerId,
+      });
+
+      const nextMeta: WalkInGateMetadata = {
+        ...existingMeta,
+        gateState: "SELF_REGISTERED",
+        assistedMode: true,
+        assistedByUserId: params.actor.userId ?? null,
+        assistedByName: params.actor.userDisplay,
+        assistedByRole: params.actor.userRole,
+        approvedAt: existingMeta.approvedAt || now.toISOString(),
+        approvedByName: existingMeta.approvedByName || params.actor.userDisplay,
+        registeredAt: now.toISOString(),
+        hasUnlistedCustomItems: hasUnlistedCustom,
+        balanceDue: totalEstimated,
+        preferredPaymentMethodId: paymentPref.preferredPaymentMethodId,
+        preferredPaymentMethodLabelAr: paymentPref.preferredPaymentMethodLabelAr,
+        preferredPaymentMethodChannelType: paymentPref.preferredPaymentMethodChannelType,
+        paymentReference: paymentPref.paymentReference,
+      };
+
+      await tx.clientGoodsRequestLine.deleteMany({ where: { requestId: existing.id } });
+      const updated = await tx.clientGoodsRequest.update({
+        where: { id: existing.id },
+        data: {
+          status: mapGateStateToRequestStatus("SELF_REGISTERED"),
+          lifecycleStatus: mapGateStateToLifecycle("SELF_REGISTERED"),
+          submissionType: hasUnlistedCustom ? "client_goods_registration" : "in_person_kiosk_gate",
+          totalEstimated,
+          totalConfirmed: totalEstimated,
+          pickupNotes: params.notes ? String(params.notes).trim() : existing.pickupNotes,
+          approvedByUserId: params.actor.userId ?? null,
+          approvedByName: params.actor.userDisplay,
+          approvedAt: existing.approvedAt || now,
+          submittedAt: now,
+          customDataJson: JSON.stringify(nextMeta),
+          lines: { create: preparedLines },
+        },
+        include: { lines: { orderBy: { lineOrder: "asc" } } },
+      });
+
+      await appendAuditLogTx(tx, {
+        ...params.actor,
+        actionType: "KIOSK_STAFF_ASSISTED_REGISTER_GOODS",
+        entityReference: existing.requestNumber,
+        details: `[tenant:${params.tenantSlug}] [assistedByUserId:${params.actor.userId}] [device:${params.deviceId}] تسجيل بضاعة بمساعدة الموظف (${params.actor.userDisplay}) على التذكرة ${existingMeta.queueToken} (${preparedLines.length} أصناف، منها ${amountModeLinesCount} بالمبلغ، الإجمالي التقديري: ${totalEstimated} ${existingMeta.currency})`,
+      });
+
+      return (await hydrateWalkInTicketTx(tx, updated))!;
+    }
+
+    // Create a new assisted counter ticket directly in SELF_REGISTERED state (works on both KIOSK_GATE & GOODS_REGISTRATION_SCREEN)
+    const match = await matchOrCreateWalkInCustomerTx(tx, {
+      tenantSlug: params.tenantSlug,
+      name: cleanName,
+      phone: rawPhone,
+      email: params.customerEmail,
+      customerCardCode: cardCode || null,
+      createIfMissing: false,
+    });
+
+    const bridgeAcc = match.portalAccountId
+      ? { id: match.portalAccountId }
+      : await ensureTenantWalkInBridgeAccountTx(tx, params.tenantSlug);
+
+    const todayYmd = now.toISOString().slice(0, 10);
+    const { queueToken, requestNumber } = await nextDailyQueueTokenTx(
+      tx,
+      params.tenantSlug,
+      todayYmd
+    );
+    const sessionCtx = await resolveVisitSessionContextTx(tx, {
+      tenantSlug: params.tenantSlug,
+      dateYmd: todayYmd,
+      providedVisitSessionId: params.visitSessionId,
+    });
+
+    const phoneCheck = normalizeClientPhone(rawPhone);
+    const isWalkInGuest = !match.customer && !cleanName && !cardCode;
+    const paymentPref = await validateKioskPaymentPreferenceTx(tx, {
+      tenantSlug: params.tenantSlug,
+      preferredPaymentMethodId: params.preferredPaymentMethodId,
+      paymentReference: params.paymentReference,
+      matchedCustomerId: match.customer?.id ?? null,
+      isWalkInGuest:
+        isWalkInGuest || !match.customer || match.customer.code === WALKIN_CASH_GUEST_CODE,
+    });
+
+    const resolvedName =
+      match.customer?.nameAr || cleanName || `${DEFAULT_WALKIN_GUEST_NAME} — ${queueToken}`;
+    const resolvedPhone = match.customer?.phone || phoneCheck.normalized || rawPhone;
+    const ttlMs =
+      Math.max(1, Math.min(24, Number(params.ttlHours) || DEFAULT_GATE_TICKET_TTL_HOURS)) * 3600_000;
+    const expiresAt = new Date(now.getTime() + ttlMs).toISOString();
+
+    const meta: WalkInGateMetadata = {
+      __kind: WALKIN_GATE_META_KIND,
+      queueToken,
+      queueDate: todayYmd,
+      visitSessionId: sessionCtx.visitSessionId,
+      sessionSequence: sessionCtx.sessionSequence,
+      stagingHint,
+      gateState: "SELF_REGISTERED",
+      deviceId: params.deviceId,
+      deviceLabel: params.deviceLabel,
+      screenMode: normalizeKioskScreenMode(params.screenMode),
+      assistedMode: true,
+      assistedByUserId: params.actor.userId ?? null,
+      assistedByName: params.actor.userDisplay,
+      assistedByRole: params.actor.userRole,
+      customerName: resolvedName,
+      customerPhone: resolvedPhone,
+      normalizedPhone: phoneCheck.normalized || resolvedPhone.replace(/\D/g, ""),
+      customerEmail: String(params.customerEmail || "").trim().toLowerCase(),
+      customerCardCode: cardCode || null,
+      isReturningCustomer: match.isReturning,
+      isWalkInGuest,
+      expiresAt,
+      approvedAt: now.toISOString(),
+      approvedByName: params.actor.userDisplay,
+      registeredAt: now.toISOString(),
+      confirmedAt: null,
+      confirmedByName: null,
+      preparingAt: null,
+      readyForPaymentAt: null,
+      paidAt: null,
+      exitedAt: null,
+      cancelledAt: null,
+      cancelReason: null,
+      invoiceNumber: null,
+      receiptVoucherNumber: null,
+      outboundNumber: null,
+      qrVerificationHash: null,
+      tenderedCash: null,
+      changeDue: 0,
+      paidAmount: 0,
+      balanceDue: totalEstimated,
+      currency: "YER",
+      fulfillmentMode:
+        stagingHint === "WAREHOUSE_STAGING" ? "QUEUE_OUTBOUND_PICK" : "DIRECT_COUNTER_DISPATCH",
+      hasUnlistedCustomItems: hasUnlistedCustom,
+      preferredPaymentMethodId: paymentPref.preferredPaymentMethodId,
+      preferredPaymentMethodLabelAr: paymentPref.preferredPaymentMethodLabelAr,
+      preferredPaymentMethodChannelType: paymentPref.preferredPaymentMethodChannelType,
+      paymentReference: paymentPref.paymentReference,
+    };
+
+    const created = await tx.clientGoodsRequest.create({
+      data: {
+        tenantSlug: params.tenantSlug,
+        requestNumber,
+        clientAccountId: bridgeAcc.id,
+        customerId: match.customer?.id ?? null,
+        status: mapGateStateToRequestStatus("SELF_REGISTERED"),
+        pickupType: "BRANCH",
+        pickupLocation:
+          stagingHint === "WAREHOUSE_STAGING"
+            ? "تجهيز مستودع — وضع مساعدة الموظف"
+            : "كاونتر مساعدة العملاء",
+        pickupNotes: params.notes ? String(params.notes).trim() : null,
+        customDataJson: JSON.stringify(meta),
+        sectorType: "COMMERCIAL",
+        submissionType: hasUnlistedCustom ? "client_goods_registration" : "in_person_kiosk_gate",
+        fulfillmentPreference:
+          stagingHint === "WAREHOUSE_STAGING" ? "warehouse_staging" : "branch_pickup",
+        lifecycleStatus: mapGateStateToLifecycle("SELF_REGISTERED"),
+        totalEstimated,
+        totalConfirmed: totalEstimated,
+        approvedByUserId: params.actor.userId ?? null,
+        approvedByName: params.actor.userDisplay,
+        approvedAt: now,
+        submittedAt: now,
+        currency: "YER",
+        lines: { create: preparedLines },
+      },
+      include: { lines: { orderBy: { lineOrder: "asc" } } },
+    });
+
+    await appendAuditLogTx(tx, {
+      ...params.actor,
+      actionType: "KIOSK_STAFF_ASSISTED_REGISTER_GOODS",
+      entityReference: requestNumber,
+      details: `[tenant:${params.tenantSlug}] [assistedByUserId:${params.actor.userId}] [device:${params.deviceId}] [session:${sessionCtx.visitSessionId}#${sessionCtx.sessionSequence}] تسجيل طلب بضاعة بمساعدة الموظف (${params.actor.userDisplay}) — دور ${queueToken} للعميل ${resolvedName} (${preparedLines.length} أصناف، منها ${amountModeLinesCount} بالمبلغ، الإجمالي التقديري: ${totalEstimated} YER)`,
+    });
+
+    return (await hydrateWalkInTicketTx(tx, created))!;
+  });
+}
+
+/**
  * Step 3 (Kiosk Customer): Registers goods & optional unlisted custom items (GATE_APPROVED -> SELF_REGISTERED).
  * Strictly resolves prices from tenant catalog (never exposes purchasePrice/internal cost).
  */
@@ -1436,19 +1832,7 @@ export async function registerWalkInGoods(params: {
   preferredPaymentMethodId?: string | null;
   paymentReference?: string | null;
   notes?: string;
-  items: Array<{
-    itemId?: string | null;
-    description: string;
-    unitId?: string | null;
-    unitCode?: string | null;
-    unitLabel?: string | null;
-    customUnitLabel?: string | null;
-    factorToBase?: number;
-    quantity: number;
-    unitPrice?: number;
-    isUnlistedCustom?: boolean;
-    notes?: string | null;
-  }>;
+  items: WalkInGoodsLineInput[];
 }): Promise<WalkInGateTicketView> {
   if (!Array.isArray(params.items) || params.items.length === 0) {
     throw new Error("EMPTY_KIOSK_CART: يرجى إضافة صنف واحد على الأقل قبل تأكيد الطلب.");
@@ -1471,119 +1855,10 @@ export async function registerWalkInGoods(params: {
       );
     }
 
-    let totalEstimated = 0;
-    let hasUnlistedCustom = false;
-    const preparedLines: Array<{
-      lineOrder: number;
-      itemId: string | null;
-      itemTitle: string;
-      requestedQty: number;
-      unitCode: string;
-      unitLabel: string;
-      customUnitLabel: string | null;
-      unitPrice: number;
-      lineTotal: number;
-      saleMode: string;
-      multiplierToBase: number;
-      baseQty: number;
-      notes: string | null;
-      optionValuesJson: string;
-    }> = [];
-
-    for (let idx = 0; idx < params.items.length; idx++) {
-      const raw = params.items[idx];
-      const qty = Math.max(0.01, round4Decimal(Number(raw.quantity) || 0));
-      let itemId = raw.itemId ? String(raw.itemId).trim() : null;
-      let description = String(raw.description || "").trim();
-      let unitCode = String(raw.unitCode || "CARTON").trim().toUpperCase();
-      let unitLabel = String(raw.unitLabel || "").trim();
-      const customUnitLabel =
-        unitCode === "OTHER"
-          ? String(raw.customUnitLabel || raw.unitLabel || "وحدة مخصصة").trim()
-          : null;
-      let factorToBase = Math.max(0.0001, round4Decimal(Number(raw.factorToBase) || 1));
-      let unitPrice = Math.max(0, round2Decimal(Number(raw.unitPrice) || 0));
-      let sku = "";
-      let unitId: string | null = raw.unitId ? String(raw.unitId).trim() : null;
-      let isUnlistedCustom = Boolean(raw.isUnlistedCustom || !itemId);
-
-      if (itemId) {
-        const invItem = await tx.inventoryItem.findFirst({
-          where: { id: itemId, isActive: true, status: { notIn: ["ARCHIVED", "PAUSED"] } },
-          include: {
-            baseUnit: true,
-            conversions: { where: { isActive: true }, include: { unit: true } },
-          },
-        });
-        if (invItem) {
-          isUnlistedCustom = false;
-          sku = invItem.sku;
-          description = invItem.nameAr;
-          if (unitCode === "OTHER") {
-            unitId = invItem.baseUnitId;
-            unitLabel = customUnitLabel || "وحدة مخصصة";
-            const baseP = round2Decimal(Number(invItem.retailPrice || invItem.wholesalePrice || 0));
-            unitPrice = round2Decimal(baseP * factorToBase);
-          } else {
-            const matchedConv = invItem.conversions.find(
-              (c) => String(c.unitCode || c.unit?.code || "").toUpperCase() === unitCode
-            );
-            if (matchedConv) {
-              unitId = matchedConv.unitId;
-              unitCode = String(matchedConv.unitCode || matchedConv.unit?.code || unitCode).toUpperCase();
-              unitLabel =
-                matchedConv.unitName ||
-                matchedConv.customUnitLabel ||
-                matchedConv.unit?.nameAr ||
-                "كرتون";
-              const m = Number(matchedConv.multiplierToBase || 0);
-              const f = m > 0 && m !== 1 ? m : Number(matchedConv.factorToBase || 1);
-              factorToBase = Math.max(0.0001, round4Decimal(f));
-              const bulkP = Number(
-                matchedConv.bulkUnitPrice ?? matchedConv.sellPrice ?? invItem.wholesalePrice ?? 0
-              );
-              const partP = Number(matchedConv.partialUnitPrice ?? invItem.retailPrice ?? 0);
-              unitPrice = round2Decimal(factorToBase > 1 ? bulkP || partP * factorToBase : partP || bulkP);
-            } else {
-              unitId = invItem.baseUnitId;
-              unitCode = String(invItem.baseUnit?.code || "PIECE").toUpperCase();
-              unitLabel = invItem.baseUnit?.nameAr || "حبة";
-              factorToBase = 1;
-              unitPrice = round2Decimal(Number(invItem.retailPrice || invItem.wholesalePrice || 0));
-            }
-          }
-        } else {
-          itemId = null;
-          isUnlistedCustom = true;
-        }
-      }
-
-      if (isUnlistedCustom) {
-        hasUnlistedCustom = true;
-        if (!description) continue;
-        if (!unitLabel) unitLabel = customUnitLabel || (unitCode === "CARTON" ? "كرتون" : "حبة");
-      }
-
-      const lineTotal = round2Decimal(dMul(qty, unitPrice, 4));
-      totalEstimated = dAdd(totalEstimated, lineTotal, 2);
-
-      preparedLines.push({
-        lineOrder: idx + 1,
-        itemId,
-        itemTitle: description || "صنف مخصص",
-        requestedQty: qty,
-        unitCode,
-        unitLabel: customUnitLabel || unitLabel || "كرتون",
-        customUnitLabel,
-        unitPrice,
-        lineTotal,
-        saleMode: factorToBase > 1 ? "BULK" : "PARTIAL",
-        multiplierToBase: factorToBase,
-        baseQty: round4Decimal(dMul(qty, factorToBase, 4)),
-        notes: raw.notes ? String(raw.notes).trim() : null,
-        optionValuesJson: JSON.stringify({ sku, unitId, isUnlistedCustom }),
-      });
-    }
+    const { preparedLines, totalEstimated, hasUnlistedCustom } = await prepareWalkInGoodsLinesTx(
+      tx,
+      params.items
+    );
 
     if (preparedLines.length === 0) {
       throw new Error("EMPTY_KIOSK_CART: لا توجد أصناف صالحة في السلة.");
@@ -1755,6 +2030,8 @@ export async function confirmWalkInTicketToDraft(params: {
       unitLabel: l.unitLabel,
       customUnitLabel: l.unitCode === "OTHER" ? l.unitLabel : "",
       factorToBase: l.factorToBase,
+      pricingMode: l.pricingMode,
+      requestedAmount: l.requestedAmount ?? null,
       quantity: l.quantity,
       unitPrice: l.unitPrice,
       warehouseId: params.warehouseId ?? null,
@@ -1939,6 +2216,8 @@ export async function confirmVisitSessionToDrafts(params: {
       unitLabel: l.unitLabel,
       customUnitLabel: l.unitCode === "OTHER" ? l.unitLabel : "",
       factorToBase: l.factorToBase,
+      pricingMode: l.pricingMode,
+      requestedAmount: l.requestedAmount ?? null,
       quantity: l.quantity,
       unitPrice: l.unitPrice,
       warehouseId: params.warehouseId ?? null,
@@ -2233,6 +2512,8 @@ export async function collectAndPayWalkInTicket(params: {
         items: hydratedPre.lines.map((l) => ({
           itemId: l.itemId,
           description: l.description,
+          pricingMode: l.pricingMode,
+          requestedAmount: l.requestedAmount ?? null,
           quantity: l.quantity,
           unitId: l.unitId,
           unitCode: l.unitCode,

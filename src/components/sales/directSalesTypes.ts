@@ -8,6 +8,13 @@ import {
   COMMERCIAL_DEFAULT_UNIT_OPTIONS,
   getSectorUnitOptions,
 } from "@/lib/sectorTerminology";
+import {
+  normalizeLinePricingMode,
+  resolveLineAmountPricing,
+  type LinePricingMode,
+} from "@/lib/sales/amountPricingEngine";
+
+export type { LinePricingMode };
 
 export interface TenantUnitOfMeasureOption {
   id: string | null;
@@ -54,6 +61,9 @@ export interface ComposerUnitOption {
   partialUnitPrice: number;
   unitPrice: number;
   isCatalogConversion?: boolean;
+  allowPartial?: boolean;
+  stepQty?: number;
+  minOrderQty?: number;
 }
 
 export interface ComposerLine {
@@ -67,6 +77,11 @@ export interface ComposerLine {
   customUnitLabel?: string;
   baseUnitLabel?: string;
   factorToBase: number;
+  pricingMode?: LinePricingMode;
+  requestedAmount?: number | null;
+  allowPartial?: boolean;
+  stepQty?: number;
+  minOrderQty?: number;
   quantity: number;
   unitPrice: number;
   listUnitPrice: number | null;
@@ -157,6 +172,8 @@ export interface ServerParkedDraft {
     customUnitLabel?: string;
     baseUnitLabel?: string;
     factorToBase: number;
+    pricingMode?: LinePricingMode;
+    requestedAmount?: number | null;
     quantity: number;
     unitPrice: number;
     listUnitPrice: number | null;
@@ -294,6 +311,9 @@ export function buildUnitOptionsFromTypeahead(
           : t.partialUnitPrice || t.unitPrice || 0
       ),
       isCatalogConversion: true,
+      allowPartial: t.allowPartial !== false,
+      stepQty: t.stepQty ?? 1,
+      minOrderQty: t.minOrderQty ?? 1,
     }));
   }
 
@@ -311,6 +331,9 @@ export function buildUnitOptionsFromTypeahead(
       partialUnitPrice: partialPrice,
       unitPrice: partialPrice,
       isCatalogConversion: true,
+      allowPartial: item.allowPartial !== false,
+      stepQty: item.stepQty ?? 1,
+      minOrderQty: item.minOrderQty ?? 1,
     },
   ];
 }
@@ -406,6 +429,27 @@ export function computeLineStockStatus(line: ComposerLine): {
 }
 
 /**
+ * Evaluates QTY or AMOUNT pricing for a ComposerLine without mutating catalog unitPrice.
+ */
+export function evaluateComposerLinePricing(line: ComposerLine) {
+  const mode = normalizeLinePricingMode(line.pricingMode);
+  const matchedOpt = line.unitOptions.find(
+    (u) => u.unitCode.toUpperCase() === line.unitCode.toUpperCase()
+  );
+  return resolveLineAmountPricing({
+    pricingMode: mode,
+    unitPrice: line.unitPrice,
+    quantity: line.quantity,
+    requestedAmount: line.requestedAmount ?? null,
+    factorToBase: line.factorToBase,
+    allowPartial: line.allowPartial ?? matchedOpt?.allowPartial ?? true,
+    stepQty: line.stepQty ?? matchedOpt?.stepQty ?? 1,
+    minOrderQty: line.minOrderQty ?? matchedOpt?.minOrderQty ?? 1,
+    availableBaseQty: line.availableBaseQty,
+  });
+}
+
+/**
  * Pure unit-switch state transition used by both the dropdown and the bulk<->partial quick toggle.
  */
 export function applyUnitSelectionToLine(
@@ -440,7 +484,7 @@ export function applyUnitSelectionToLine(
     (u) => u.unitCode.toUpperCase() === nextCode
   );
   if (matchedItemOpt) {
-    return {
+    const nextLine: ComposerLine = {
       ...line,
       unitId: matchedItemOpt.unitId || null,
       unitCode: matchedItemOpt.unitCode,
@@ -449,8 +493,18 @@ export function applyUnitSelectionToLine(
       factorToBase: matchedItemOpt.factorToBase,
       unitPrice: matchedItemOpt.unitPrice,
       listUnitPrice: matchedItemOpt.unitPrice,
+      allowPartial: matchedItemOpt.allowPartial ?? true,
+      stepQty: matchedItemOpt.stepQty ?? 1,
+      minOrderQty: matchedItemOpt.minOrderQty ?? 1,
       priceOverridden: false,
     };
+    if (normalizeLinePricingMode(nextLine.pricingMode) === "AMOUNT" && (nextLine.requestedAmount || 0) > 0) {
+      const calc = evaluateComposerLinePricing(nextLine);
+      if (calc.ok) {
+        return { ...nextLine, quantity: calc.derivedQty };
+      }
+    }
+    return nextLine;
   }
 
   // 2) Fallback to tenant UnitOfMeasure directory (commercial-filtered)

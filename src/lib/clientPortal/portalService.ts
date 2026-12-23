@@ -22,6 +22,12 @@ import {
 import { consumeStockLayersOutTx, reverseSalesInvoiceStockTx } from "@/lib/inventoryGlBridge";
 import { convertToBaseQty } from "@/lib/multiUnitInventoryEngine";
 import {
+  normalizeLinePricingMode,
+  resolveItemUnitDivisibility,
+  resolveLineAmountPricing,
+  type LinePricingMode,
+} from "@/lib/sales/amountPricingEngine";
+import {
   allowedSectorsForMode,
   assertReturnEditAllowed,
   assertSectorAllowed,
@@ -646,6 +652,8 @@ interface RawClientRequestLineInput {
   catalogBoardItemId?: string | null;
   itemId?: string | null;
   itemTitle: string;
+  pricingMode?: LinePricingMode | string | null;
+  requestedAmount?: number | null;
   requestedQty: number;
   unitCode: string;
   unitLabel: string;
@@ -681,12 +689,14 @@ async function prepareValidatedRequestLines(
     lineTotal: number;
     saleMode: string;
     notes: string | null;
+    optionValuesJson?: string;
   }> = [];
 
   for (let i = 0; i < rawLines.length; i++) {
     const raw = rawLines[i];
-    const qty = Number(raw.requestedQty);
-    if (!Number.isFinite(qty) || qty <= 0) {
+    const pricingMode = normalizeLinePricingMode(raw.pricingMode);
+    let qty = Number(raw.requestedQty);
+    if (pricingMode === "QTY" && (!Number.isFinite(qty) || qty <= 0)) {
       throw new Error(`الكمية في السطر ${i + 1} يجب أن تكون أكبر من صفر`);
     }
 
@@ -720,6 +730,10 @@ async function prepareValidatedRequestLines(
       }
     }
 
+    let allowPartial = true;
+    let stepQty = 1;
+    let minOrderQty = 1;
+
     // Prioritize published catalog board item pricing/grade isolation over shared inventory item fallback
     const boardCandidateId = catalogBoardItemId || itemId;
     const boardItem = boardCandidateId
@@ -736,6 +750,19 @@ async function prepareValidatedRequestLines(
           ? Math.max(0, Number(boardItem.partialUnitPrice || 0))
           : Math.max(0, Number(boardItem.unitPrice || 0));
       itemId = boardItem.inventoryItemId || itemId || null;
+      if (itemId) {
+        const backingItem = await prisma.inventoryItem.findUnique({
+          where: { id: itemId },
+          include: { conversions: { include: { unit: true } } },
+        });
+        if (backingItem) {
+          const conv = backingItem.conversions.find((c) => c.unit?.code?.toUpperCase() === unitCode);
+          const div = resolveItemUnitDivisibility({ item: backingItem, conversion: conv || null });
+          allowPartial = div.allowPartial;
+          stepQty = div.stepQty;
+          minOrderQty = div.minOrderQty;
+        }
+      }
     } else if (itemId) {
       const catItem = await prisma.inventoryItem.findUnique({
         where: { id: itemId },
@@ -754,6 +781,10 @@ async function prepareValidatedRequestLines(
         } else if (conv && basePrice > 0 && Number(conv.factorToBase || 0) > 0) {
           unitPrice = round4(basePrice * Number(conv.factorToBase));
         }
+        const div = resolveItemUnitDivisibility({ item: catItem, conversion: conv || null });
+        allowPartial = div.allowPartial;
+        stepQty = div.stepQty;
+        minOrderQty = div.minOrderQty;
       } else {
         itemId = null;
       }
@@ -777,10 +808,34 @@ async function prepareValidatedRequestLines(
       throw new Error(`يرجى تحديد اسم الصنف في السطر ${i + 1}`);
     }
 
+    let finalLineTotal = 0;
+    let optionValuesJson: string | undefined;
+    if (pricingMode === "AMOUNT") {
+      const calc = resolveLineAmountPricing({
+        pricingMode: "AMOUNT",
+        unitPrice,
+        requestedAmount: raw.requestedAmount,
+        allowPartial,
+        stepQty,
+        minOrderQty,
+      });
+      if (!calc.ok) {
+        throw new Error(`السطر ${i + 1}: ${calc.error}`);
+      }
+      qty = calc.derivedQty;
+      finalLineTotal = calc.effectiveLineTotal;
+      optionValuesJson = JSON.stringify({
+        pricingMode: "AMOUNT",
+        requestedAmount: calc.requestedAmount,
+      });
+    } else {
+      const { totalAmount: lt } = computeSaleTotals(qty, unitPrice, 0);
+      finalLineTotal = lt;
+    }
+
     const unitLabel = isOtherUnit
       ? customUnitLabel || "أخرى"
       : String(raw.unitLabel || unitOption?.labelAr || defaultUnit.labelAr).trim();
-    const { totalAmount: lineTotal } = computeSaleTotals(qty, unitPrice, 0);
     const validExistingId =
       raw.id && opts?.allowedLineIds?.has(String(raw.id)) ? String(raw.id) : undefined;
 
@@ -795,9 +850,10 @@ async function prepareValidatedRequestLines(
       unitLabel,
       customUnitLabel,
       unitPrice,
-      lineTotal,
+      lineTotal: finalLineTotal,
       saleMode: requestedSaleMode,
       notes: raw.notes ? String(raw.notes).trim() : null,
+      ...(optionValuesJson ? { optionValuesJson } : {}),
     });
   }
 
@@ -894,6 +950,7 @@ export async function createClientGoodsRequest(params: {
             lineTotal: l.lineTotal,
             saleMode: l.saleMode,
             notes: l.notes,
+            ...(l.optionValuesJson ? { optionValuesJson: l.optionValuesJson } : {}),
           })),
         },
       },

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
-import { corsOptionsResponse, jsonError } from "@/lib/apiHelpers";
+import { authorizeApiAction, corsOptionsResponse, jsonError } from "@/lib/apiHelpers";
 import { withIdempotency } from "@/lib/idempotencyGuard";
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
 import { resolveRequestTenantScope } from "@/lib/clientPortal/clientAuth";
@@ -25,6 +25,7 @@ import {
   registerWalkInGoods,
   requestWalkInGateEntry,
   submitDirectGoodsRegistration,
+  submitStaffAssistedGoodsRegistration,
   transitionWalkInGateStatus,
   type WalkInGateTicketView,
 } from "@/lib/kiosk/walkInGateEngine";
@@ -76,6 +77,9 @@ function sanitizeKioskTicketForCustomer(t: WalkInGateTicketView) {
     stagingHint: t.stagingHint,
     gateState: t.gateState,
     screenMode: t.screenMode,
+    assistedMode: Boolean(t.assistedMode),
+    assistedByUserId: t.assistedByUserId ?? null,
+    assistedByName: t.assistedByName ?? null,
     expired: t.expired,
     expiresAt: t.expiresAt,
     customerName: t.customerName,
@@ -104,6 +108,8 @@ function sanitizeKioskTicketForCustomer(t: WalkInGateTicketView) {
       unitCode: l.unitCode,
       unitLabel: l.unitLabel,
       factorToBase: l.factorToBase,
+      pricingMode: l.pricingMode || "QTY",
+      requestedAmount: l.requestedAmount ?? null,
       quantity: l.quantity,
       unitPrice: l.unitPrice,
       lineTotal: l.lineTotal,
@@ -119,6 +125,9 @@ export interface KioskUnitTier {
   unitLabel: string;
   multiplierToBase: number;
   unitPrice: number;
+  allowPartial?: boolean;
+  stepQty?: number;
+  minOrderQty?: number;
 }
 
 /**
@@ -137,6 +146,9 @@ function deduplicateKioskUnitTiers(rawTiers: KioskUnitTier[]): KioskUnitTier[] {
       unitLabel: label,
       multiplierToBase: mult,
       unitPrice: price,
+      allowPartial: tier.allowPartial !== false,
+      stepQty: tier.stepQty && tier.stepQty > 0 ? tier.stepQty : 1,
+      minOrderQty: tier.minOrderQty && tier.minOrderQty > 0 ? tier.minOrderQty : 1,
     };
     const existing = byCode.get(code);
     if (!existing || (existing.unitPrice <= 0 && clean.unitPrice > 0)) {
@@ -207,6 +219,9 @@ async function buildSanitizedKioskCatalog(params: {
             brand: true,
             wholesalePrice: true,
             retailPrice: true,
+            allowPartial: true,
+            stepQty: true,
+            minOrderQty: true,
             baseUnit: { select: { code: true, nameAr: true } },
             conversions: {
               where: { isActive: true },
@@ -219,6 +234,9 @@ async function buildSanitizedKioskCatalog(params: {
                 sellPrice: true,
                 bulkUnitPrice: true,
                 partialUnitPrice: true,
+                allowPartial: true,
+                stepQty: true,
+                minOrderQty: true,
                 isDefaultSalesUnit: true,
                 unit: { select: { code: true, nameAr: true } },
               },
@@ -274,6 +292,9 @@ async function buildSanitizedKioskCatalog(params: {
             unitLabel: c.unitName || c.customUnitLabel || c.unit?.nameAr || "كرتون",
             multiplierToBase: mult,
             unitPrice: Math.max(0, mult > 1 ? bulkP || partP * mult : partP || bulkP),
+            allowPartial: inv.allowPartial !== false && c.allowPartial !== false,
+            stepQty: Math.max(0.0001, Number(c.stepQty || 1)),
+            minOrderQty: Math.max(0.0001, Number(c.minOrderQty || 1)),
           });
         }
         if (Number(inv.retailPrice || 0) > 0) {
@@ -282,6 +303,9 @@ async function buildSanitizedKioskCatalog(params: {
             unitLabel: baseLabel,
             multiplierToBase: 1,
             unitPrice: Math.max(0, Number(inv.retailPrice || 0)),
+            allowPartial: inv.allowPartial !== false,
+            stepQty: Math.max(0.0001, Number(inv.stepQty || 1)),
+            minOrderQty: Math.max(0.0001, Number(inv.minOrderQty || 1)),
           });
         }
       }
@@ -370,6 +394,9 @@ async function buildSanitizedKioskCatalog(params: {
         unitLabel: t.unitLabel,
         multiplierToBase: t.multiplierToBase,
         unitPrice: t.unitPrice,
+        allowPartial: t.allowPartial,
+        stepQty: t.stepQty,
+        minOrderQty: t.minOrderQty,
       }))
     );
     for (const t of unitTiers) {
@@ -509,6 +536,20 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         },
         { status: verify.httpStatus }
       );
+    }
+
+    if (action === "assisted_session") {
+      const auth = await authorizeApiAction({}, req, { moduleId: "sales", action: "create" });
+      if (!auth.ok) return auth.response;
+      return NextResponse.json({
+        success: true,
+        assistedMode: true,
+        staff: {
+          userId: auth.actor.userId,
+          userDisplay: auth.actor.userDisplay,
+          userRole: auth.actor.userRole,
+        },
+      });
     }
 
     if (action === "catalog") {
@@ -693,6 +734,69 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         );
       }
 
+      if (action === "ASSISTED_REGISTER_GOODS") {
+        const staffAuth = await authorizeApiAction(body, r, {
+          moduleId: "sales",
+          action: "create",
+        });
+        if (!staffAuth.ok) return staffAuth.response;
+
+        const rawItems = Array.isArray(body.items)
+          ? (body.items as Array<Record<string, unknown>>)
+          : [];
+        const ticket = await submitStaffAssistedGoodsRegistration({
+          tenantSlug: scope.tenantSlug,
+          deviceId: verify.device.deviceId,
+          deviceLabel: verify.device.label,
+          screenMode: verify.device.screenMode,
+          ticketId: body.ticketId ? String(body.ticketId).trim() : null,
+          customerName: body.customerName ? String(body.customerName) : null,
+          customerPhone: body.customerPhone ? String(body.customerPhone) : null,
+          customerEmail: body.customerEmail ? String(body.customerEmail) : null,
+          customerCardCode: body.customerCardCode ? String(body.customerCardCode) : null,
+          visitSessionId: body.visitSessionId ? String(body.visitSessionId) : null,
+          stagingHint: body.stagingHint ? String(body.stagingHint) : null,
+          preferredPaymentMethodId: body.preferredPaymentMethodId
+            ? String(body.preferredPaymentMethodId).trim()
+            : null,
+          paymentReference: body.paymentReference ? String(body.paymentReference).trim() : null,
+          notes: body.notes ? String(body.notes) : undefined,
+          actor: {
+            userId: staffAuth.actor.userId ?? null,
+            userRole: staffAuth.actor.userRole,
+            userDisplay: staffAuth.actor.userDisplay || "موظف مبيعات",
+          },
+          items: rawItems.map((it) => ({
+            itemId: it.itemId ? String(it.itemId).trim() : null,
+            description: String(it.description || "").trim(),
+            unitId: it.unitId ? String(it.unitId).trim() : null,
+            unitCode: it.unitCode ? String(it.unitCode).trim() : "CARTON",
+            unitLabel: it.unitLabel ? String(it.unitLabel).trim() : null,
+            customUnitLabel: it.customUnitLabel ? String(it.customUnitLabel).trim() : null,
+            factorToBase: it.factorToBase !== undefined ? Number(it.factorToBase) : 1,
+            pricingMode: it.pricingMode ? String(it.pricingMode).trim().toUpperCase() : "QTY",
+            requestedAmount:
+              it.requestedAmount !== undefined && it.requestedAmount !== null && it.requestedAmount !== ""
+                ? Number(it.requestedAmount)
+                : null,
+            quantity: Number(it.quantity) || 1,
+            unitPrice: it.unitPrice !== undefined ? Number(it.unitPrice) : 0,
+            isUnlistedCustom: Boolean(it.isUnlistedCustom || !it.itemId),
+            notes: it.notes ? String(it.notes) : null,
+          })),
+        });
+        return NextResponse.json(
+          {
+            success: true,
+            assistedMode: true,
+            assistedByUserId: ticket.assistedByUserId,
+            assistedByName: ticket.assistedByName,
+            ticket: sanitizeKioskTicketForCustomer(ticket),
+          },
+          { status: 201 }
+        );
+      }
+
       if (action === "DIRECT_REGISTER_GOODS") {
         if (verify.device.screenMode !== "GOODS_REGISTRATION_SCREEN") {
           return NextResponse.json(
@@ -731,6 +835,11 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             unitLabel: it.unitLabel ? String(it.unitLabel).trim() : null,
             customUnitLabel: it.customUnitLabel ? String(it.customUnitLabel).trim() : null,
             factorToBase: it.factorToBase !== undefined ? Number(it.factorToBase) : 1,
+            pricingMode: it.pricingMode ? String(it.pricingMode).trim().toUpperCase() : "QTY",
+            requestedAmount:
+              it.requestedAmount !== undefined && it.requestedAmount !== null && it.requestedAmount !== ""
+                ? Number(it.requestedAmount)
+                : null,
             quantity: Number(it.quantity) || 1,
             unitPrice: it.unitPrice !== undefined ? Number(it.unitPrice) : 0,
             isUnlistedCustom: Boolean(it.isUnlistedCustom || !it.itemId),
@@ -895,6 +1004,11 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             unitLabel: it.unitLabel ? String(it.unitLabel).trim() : null,
             customUnitLabel: it.customUnitLabel ? String(it.customUnitLabel).trim() : null,
             factorToBase: it.factorToBase !== undefined ? Number(it.factorToBase) : 1,
+            pricingMode: it.pricingMode ? String(it.pricingMode).trim().toUpperCase() : "QTY",
+            requestedAmount:
+              it.requestedAmount !== undefined && it.requestedAmount !== null && it.requestedAmount !== ""
+                ? Number(it.requestedAmount)
+                : null,
             quantity: Number(it.quantity) || 1,
             unitPrice: it.unitPrice !== undefined ? Number(it.unitPrice) : 0,
             isUnlistedCustom: Boolean(it.isUnlistedCustom || !it.itemId),
@@ -983,9 +1097,16 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       }
       const status = msg.includes("NOT_FOUND")
         ? 404
-        : msg.includes("GATE_ENTRY_NOT_APPROVED") || msg.includes("INVALID_STATE")
+        : msg.includes("GATE_ENTRY_NOT_APPROVED") ||
+            msg.includes("INVALID_STATE") ||
+            msg.includes("INSUFFICIENT_AVAILABLE_STOCK")
           ? 409
-          : 400;
+          : msg.includes("ITEM_NOT_DIVISIBLE") ||
+              msg.includes("STEP_QTY_VIOLATION") ||
+              msg.includes("BELOW_MIN_ORDER_QTY") ||
+              msg.includes("AMOUNT_MODE_REQUIRES_UNIT_PRICE")
+            ? 422
+            : 400;
       return jsonError(msg, status);
     }
   });

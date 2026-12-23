@@ -1574,6 +1574,14 @@ export function WalkInGateQueuePanel({
                             {t.queueToken}
                           </span>
                           <span className="font-black text-sm">{t.customerName}</span>
+                          {t.assistedMode && (
+                            <span
+                              data-testid={`gate-ticket-assisted-badge-${t.queueToken}`}
+                              className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200 text-[10px] font-extrabold"
+                            >
+                              مساعدة موظف{t.assistedByName ? `: ${t.assistedByName}` : ""}
+                            </span>
+                          )}
                           {(t.sessionTotalCount > 1 || t.sessionSequence > 1) && (
                             <span
                               data-testid={`gate-ticket-session-badge-${t.queueToken}`}
@@ -1635,7 +1643,11 @@ export function WalkInGateQueuePanel({
                             <span className="truncate font-bold">
                               {l.description}{" "}
                               <span className="text-slate-500">
-                                ({fmtNum(l.quantity)} {l.unitLabel})
+                                ({fmtNum(l.quantity)} {l.unitLabel}
+                                {l.pricingMode === "AMOUNT" && l.requestedAmount
+                                  ? ` · بمبلغ ${fmtNum(l.requestedAmount)}`
+                                  : ""}
+                                )
                               </span>
                             </span>
                             <span className="font-mono shrink-0">
