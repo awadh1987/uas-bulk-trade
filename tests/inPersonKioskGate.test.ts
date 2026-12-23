@@ -30,6 +30,13 @@ import {
   getDraftSalesInvoice,
 } from "../src/lib/sales/directSalesDraftEngine";
 import {
+  executeEditPostedInvoice,
+  executeFullRefundAndVoid,
+  executePartialReturnAndRefund,
+  listAfterSaleControlData,
+  rejectAfterSaleRequest,
+} from "../src/lib/sales/afterSaleControlEngine";
+import {
   GET as kioskApiGet,
   POST as kioskApiPost,
 } from "../src/app/api/portal/kiosk/route";
@@ -1225,4 +1232,367 @@ test("ATM visitSessionId chaining (#1 counter + #2 warehouse staging), wipe isol
     where: { actionType: "KIOSK_SESSION_MERGED_DRAFT" },
   });
   assert.ok(mergeAudit && mergeAudit.details.includes(sessionA));
+});
+
+test("After-Sale Control Plane: unpaired 401 isolation, zero cost leak lookup, request-only submission & rejection, partial return (CREDIT_NOTE + RETURN_IN + DR Inv/CR COGS + Treasury), full void (0 deleted JEs), and edit reverse+re-issue", async () => {
+  const { wh, item, treasury } = await seedKioskTestMasters();
+
+  await prisma.systemSettings.upsert({
+    where: { id: "default" },
+    update: { periodLockDate: "2025-12-31" },
+    create: { id: "default", periodLockDate: "2025-12-31" },
+  });
+
+  const screen = await pairKioskDevice({
+    tenantSlug: "default",
+    label: "شاشة ما بعد البيع",
+    mode: "PAIRED_KIOSK",
+    screenMode: "GOODS_REGISTRATION_SCREEN",
+    idleTimeoutSec: 90,
+    actor: ADMIN_ACTOR,
+  });
+
+  // 0) Unpaired visitor CANNOT bypass kiosk device token for after-sale lookup or submission
+  const unauthLookup = await kioskApiGet(
+    new NextRequest("http://localhost:3010/api/portal/kiosk?action=after_sale_lookup&invoiceNumber=INV-X&verify=123456")
+  );
+  assert.equal(unauthLookup.status, 401);
+
+  const unauthSubmit = await kioskApiPost(
+    new NextRequest("http://localhost:3010/api/portal/kiosk", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "SUBMIT_AFTER_SALE_REQUEST",
+        invoiceNumber: "INV-X",
+        verify: "123456",
+        requestType: "FULL_REFUND",
+        reason: "محاولة غير مصرح بها",
+      }),
+    })
+  );
+  assert.equal(unauthSubmit.status, 401);
+
+  // Helper to create a paid direct-sale invoice through the walk-in gate
+  async function createPaidInvoice(qtyPieces: number, dateStr: string) {
+    const regRes = await kioskApiPost(
+      new NextRequest("http://localhost:3010/api/portal/kiosk", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Kiosk-Device-Id": screen.device.deviceId,
+          "X-Kiosk-Token": screen.pairingToken,
+        },
+        body: JSON.stringify({
+          action: "DIRECT_REGISTER_GOODS",
+          customerName: "تاجر الجملة القديم",
+          customerPhone: "0771555888",
+          items: [{ itemId: item.id, description: item.nameAr, unitCode: "PIECE", quantity: qtyPieces }],
+        }),
+      })
+    );
+    assert.equal(regRes.status, 201);
+    const regJson = (await regRes.json()) as { ticket: { id: string } };
+    const total = qtyPieces * 180;
+    const paid = await collectAndPayWalkInTicket({
+      tenantSlug: "default",
+      ticketId: regJson.ticket.id,
+      warehouseId: wh.id,
+      treasuryAccountId: treasury.id,
+      fulfillmentMode: "DIRECT_COUNTER_DISPATCH",
+      creditPaid: total,
+      tenderedCash: total,
+      currency: "YER",
+      date: dateStr,
+      skipApprovalCheck: true,
+      actor: ADMIN_ACTOR,
+    });
+    return paid;
+  }
+
+  // --- TEST A: Lookup + Request-Only + Partial Return & Refund (CREDIT_NOTE + RETURN_IN + DR Inv/CR COGS + Treasury) ---
+  const saleA = await createPaidInvoice(5, "2026-07-24"); // 5 * 180 = 900 YER
+  const invAId = saleA.invoice.id;
+  const invANo = saleA.invoice.invoiceNumber;
+  const invAQr = saleA.invoice.qrVerificationHash || "0771555888";
+
+  // Wrong verify token -> 404 (prevents invoice enumeration)
+  const badLookup = await kioskApiGet(
+    new NextRequest(
+      `http://localhost:3010/api/portal/kiosk?action=after_sale_lookup&invoiceNumber=${encodeURIComponent(invANo)}&verify=WRONG999`,
+      {
+        headers: {
+          "X-Kiosk-Device-Id": screen.device.deviceId,
+          "X-Kiosk-Token": screen.pairingToken,
+        },
+      }
+    )
+  );
+  assert.equal(badLookup.status, 404);
+
+  // Valid lookup -> 200 & ZERO internal cost/margin leakage
+  const okLookup = await kioskApiGet(
+    new NextRequest(
+      `http://localhost:3010/api/portal/kiosk?action=after_sale_lookup&invoiceNumber=${encodeURIComponent(invANo)}&verify=${encodeURIComponent(invAQr.slice(0, 8))}`,
+      {
+        headers: {
+          "X-Kiosk-Device-Id": screen.device.deviceId,
+          "X-Kiosk-Token": screen.pairingToken,
+        },
+      }
+    )
+  );
+  assert.equal(okLookup.status, 200);
+  const lookupJson = (await okLookup.json()) as {
+    found: boolean;
+    invoice: {
+      invoiceId: string;
+      invoiceNumber: string;
+      lines: Array<{ id: string; itemId: string; description: string; quantity: number; unitPrice: number }>;
+    };
+  };
+  assert.equal(lookupJson.found, true);
+  assert.equal(lookupJson.invoice.invoiceNumber, invANo);
+  for (const l of lookupJson.invoice.lines as Array<Record<string, unknown>>) {
+    assert.equal("purchasePrice" in l, false);
+    assert.equal("costOfGoodsSold" in l, false);
+    assert.equal("avgUnitCostBase" in l, false);
+  }
+
+  // Customer submits request-only PARTIAL_RETURN (2 pieces) -> ZERO immediate invoice/stock/GL mutation
+  const stockBeforeReq = Number(
+    (
+      await prisma.stockBalance.findUnique({
+        where: { itemId_warehouseId: { itemId: item.id, warehouseId: wh.id } },
+      })
+    )?.onHandBaseQty
+  );
+  const jeBeforeReq = await prisma.journalEntry.count();
+  const submitReqRes = await kioskApiPost(
+    new NextRequest("http://localhost:3010/api/portal/kiosk", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Kiosk-Device-Id": screen.device.deviceId,
+        "X-Kiosk-Token": screen.pairingToken,
+      },
+      body: JSON.stringify({
+        action: "SUBMIT_AFTER_SALE_REQUEST",
+        invoiceNumber: invANo,
+        verify: "0771555888",
+        requestType: "PARTIAL_RETURN",
+        reason: "تعديل الكمية — إرجاع قطعتين سليمتين",
+        requestedLines: [{ invoiceItemId: lookupJson.invoice.lines[0].id, quantity: 2 }],
+      }),
+    })
+  );
+  assert.equal(submitReqRes.status, 201);
+  const submitReqJson = (await submitReqRes.json()) as {
+    request: { id: string; requestNumber: string; requestStatus: string };
+  };
+  assert.equal(submitReqJson.request.requestStatus, "PENDING_STAFF_APPROVAL");
+  assert.equal(await prisma.journalEntry.count(), jeBeforeReq, "Customer after-sale request MUST NOT post any GL entry");
+
+  // Also test rejecting a second duplicate request cleanly
+  const req2Res = await kioskApiPost(
+    new NextRequest("http://localhost:3010/api/portal/kiosk", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Kiosk-Device-Id": screen.device.deviceId,
+        "X-Kiosk-Token": screen.pairingToken,
+      },
+      body: JSON.stringify({
+        action: "SUBMIT_AFTER_SALE_REQUEST",
+        invoiceNumber: invANo,
+        verify: "0771555888",
+        requestType: "FULL_REFUND",
+        reason: "طلب مكرر للاختبار",
+      }),
+    })
+  );
+  const req2Json = (await req2Res.json()) as { request: { id: string } };
+  const rejected = await rejectAfterSaleRequest({
+    tenantSlug: "default",
+    requestId: req2Json.request.id,
+    reason: "طلب مكرر",
+    actor: ADMIN_ACTOR,
+  });
+  assert.equal(rejected.requestStatus, "REJECTED");
+  assert.equal(await prisma.journalEntry.count(), jeBeforeReq);
+
+  // Staff executes Partial Return & Cash Refund (2 pieces = 360 YER)
+  const treasuryBeforePartial = Number(
+    (await prisma.treasuryAccount.findUnique({ where: { id: treasury.id } }))?.balance || 0
+  );
+  const partialRes = await executePartialReturnAndRefund({
+    tenantSlug: "default",
+    invoiceId: invAId,
+    requestId: submitReqJson.request.id,
+    reason: "اعتماد مرتجع جزئي لقطعتين",
+    date: "2026-07-24",
+    treasuryAccountId: treasury.id,
+    refundCashAmount: 360,
+    items: [
+      {
+        invoiceItemId: lookupJson.invoice.lines[0].id,
+        itemId: item.id,
+        description: item.nameAr,
+        unitCode: "PIECE",
+        unitLabel: "حبة",
+        factorToBase: 1,
+        quantity: 2,
+        unitPrice: 180,
+        warehouseId: wh.id,
+      },
+    ],
+    actor: ADMIN_ACTOR,
+  });
+  assert.equal(partialRes.creditNote.totalAmount, 360);
+  assert.equal(partialRes.refundCashAmount, 360);
+
+  const stockAfterPartial = Number(
+    (
+      await prisma.stockBalance.findUnique({
+        where: { itemId_warehouseId: { itemId: item.id, warehouseId: wh.id } },
+      })
+    )?.onHandBaseQty
+  );
+  assert.equal(stockAfterPartial, stockBeforeReq + 2, "Partial return must restore 2 base units via RETURN_IN");
+
+  const retMovement = await prisma.stockMovement.findFirst({
+    where: {
+      movementType: "RETURN_IN",
+      referenceType: "CREDIT_NOTE",
+      referenceId: partialRes.creditNote.invoiceNumber,
+    },
+  });
+  assert.ok(retMovement, "Expected RETURN_IN stock movement for Sales CREDIT_NOTE");
+
+  const treasuryAfterPartial = Number(
+    (await prisma.treasuryAccount.findUnique({ where: { id: treasury.id } }))?.balance || 0
+  );
+  assert.equal(
+    Math.round((treasuryBeforePartial - treasuryAfterPartial) * 100) / 100,
+    360,
+    "TreasuryAccount balance must decrease by exact 360 YER cash refund"
+  );
+
+  // --- TEST B: Staff Full Refund / Void (Zero Hard-Deleted JEs + Stock & Treasury Reconciled) ---
+  const stockBeforeB = Number(
+    (
+      await prisma.stockBalance.findUnique({
+        where: { itemId_warehouseId: { itemId: item.id, warehouseId: wh.id } },
+      })
+    )?.onHandBaseQty
+  );
+  const treasuryBeforeB = Number(
+    (await prisma.treasuryAccount.findUnique({ where: { id: treasury.id } }))?.balance || 0
+  );
+  const saleB = await createPaidInvoice(3, "2026-07-24"); // 540 YER
+  const jeCountBeforeVoid = await prisma.journalEntry.count();
+
+  const voidRes = await executeFullRefundAndVoid({
+    tenantSlug: "default",
+    invoiceId: saleB.invoice.id,
+    reason: "إلغاء واسترداد كامل لخطأ في الطلب",
+    date: "2026-07-24",
+    actor: ADMIN_ACTOR,
+  });
+  assert.equal(voidRes.voidedInvoiceNumber, saleB.invoice.invoiceNumber);
+  assert.equal(voidRes.reversedReceiptsTotal, 540);
+  assert.ok(
+    (await prisma.journalEntry.count()) > jeCountBeforeVoid,
+    "Full void must create reversing JournalEntry rows and NEVER hard-delete posted JEs"
+  );
+  const invBAfterVoid = await prisma.salesInvoice.findUnique({ where: { id: saleB.invoice.id } });
+  assert.equal(invBAfterVoid?.status, "VOIDED");
+
+  const stockAfterVoidB = Number(
+    (
+      await prisma.stockBalance.findUnique({
+        where: { itemId_warehouseId: { itemId: item.id, warehouseId: wh.id } },
+      })
+    )?.onHandBaseQty
+  );
+  assert.equal(stockAfterVoidB, stockBeforeB, "Full void must restore exact stock onHandBaseQty");
+
+  const treasuryAfterVoidB = Number(
+    (await prisma.treasuryAccount.findUnique({ where: { id: treasury.id } }))?.balance || 0
+  );
+  assert.equal(
+    Math.round((treasuryAfterVoidB - treasuryBeforeB) * 100) / 100,
+    0,
+    "Full void must reconcile TreasuryAccount balance back to exact pre-sale level"
+  );
+
+  // --- TEST C: Staff Edit Posted Bill (Atomic Reverse + Re-Issue Linked via Amendment Metadata) ---
+  const stockBeforeC = stockAfterVoidB;
+  const treasuryBeforeC = treasuryAfterVoidB;
+  const saleC = await createPaidInvoice(4, "2026-07-24"); // 720 YER
+
+  const editRes = await executeEditPostedInvoice({
+    tenantSlug: "default",
+    invoiceId: saleC.invoice.id,
+    reason: "تعديل الكمية من 4 إلى 2 حبة",
+    date: "2026-07-24",
+    treasuryAccountId: treasury.id,
+    creditPaid: 360,
+    items: [
+      {
+        itemId: item.id,
+        description: item.nameAr,
+        unitCode: "PIECE",
+        unitLabel: "حبة",
+        factorToBase: 1,
+        quantity: 2,
+        unitPrice: 180,
+        warehouseId: wh.id,
+      },
+    ],
+    actor: ADMIN_ACTOR,
+  });
+  assert.equal(editRes.voidedInvoiceId, saleC.invoice.id);
+  assert.equal(editRes.reissuedInvoice.originalInvoiceId, saleC.invoice.id);
+  assert.equal(editRes.reissuedInvoice.totalAmount, 360);
+  assert.equal(editRes.netCashRefund, 360);
+  assert.ok(editRes.receipt?.voucherNumber);
+  assert.equal(
+    await prisma.installmentVoucher.count({ where: { voucherNo: editRes.receipt.voucherNumber } }),
+    0
+  );
+
+  const stockAfterEditC = Number(
+    (
+      await prisma.stockBalance.findUnique({
+        where: { itemId_warehouseId: { itemId: item.id, warehouseId: wh.id } },
+      })
+    )?.onHandBaseQty
+  );
+  assert.equal(stockAfterEditC, stockBeforeC - 2, "Atomic reverse+reissue must deduct net 2 base units");
+
+  const treasuryAfterEditC = Number(
+    (await prisma.treasuryAccount.findUnique({ where: { id: treasury.id } }))?.balance || 0
+  );
+  assert.equal(
+    Math.round((treasuryAfterEditC - treasuryBeforeC) * 100) / 100,
+    360,
+    "Atomic reverse+reissue must net exactly +360 YER in TreasuryAccount"
+  );
+
+  // Verify Staff Control Panel snapshot & ImmutableAuditLog entries
+  const controlSnap = await listAfterSaleControlData({ tenantSlug: "default" });
+  assert.ok(controlSnap.requests.some((r) => r.id === submitReqJson.request.id && r.requestStatus === "APPROVED_EXECUTED"));
+  assert.ok(controlSnap.postedInvoices.some((i) => i.id === editRes.reissuedInvoice.id && Boolean(i.amendmentSummary)));
+
+  for (const actionType of [
+    "AFTER_SALE_REQUEST_SUBMITTED",
+    "AFTER_SALE_REQUEST_REJECTED",
+    "AFTER_SALE_PARTIAL_RETURN_EXECUTED",
+    "AFTER_SALE_FULL_VOID_EXECUTED",
+    "AFTER_SALE_EDIT_REISSUED",
+  ]) {
+    const log = await prisma.immutableAuditLog.findFirst({ where: { actionType } });
+    assert.ok(log, `Expected ImmutableAuditLog entry for ${actionType}`);
+  }
 });

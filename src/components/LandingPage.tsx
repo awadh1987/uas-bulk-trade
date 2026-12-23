@@ -557,6 +557,14 @@ export function LandingPage({
                     <span>{isAr ? "بوابة العملاء" : "Client Portal"}</span>
                   </Link>
                 )}
+                <Link
+                  href="/portal/kiosk"
+                  data-testid="landing-nav-kiosk-cta"
+                  className="shrink-0 whitespace-nowrap px-2.5 sm:px-3.5 py-2 rounded-xl border border-indigo-500/50 bg-indigo-50 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-200 text-xs font-extrabold flex items-center gap-1.5 hover:bg-indigo-100 dark:hover:bg-indigo-950/60 transition"
+                >
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isAr ? "بوابة الطلب المباشر" : "In-Person Gate"}</span>
+                </Link>
               </>
             )}
 
@@ -739,6 +747,7 @@ export function LandingPage({
                 const parts = [paramsStr, slugQuery].filter(Boolean);
                 return parts.length > 0 ? `/client/portal/?${parts.join("&")}` : "/client/portal/";
               };
+              const kioskHref = slugQuery ? `/portal/kiosk?${slugQuery}` : "/portal/kiosk";
               const directoryBtnClass =
                 "min-h-[44px] px-4 py-2.5 rounded-2xl border border-emerald-500/40 bg-white dark:bg-slate-900 text-emerald-800 dark:text-emerald-200 text-xs font-extrabold inline-flex items-center justify-center gap-2 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition shadow-xs";
               return (
@@ -892,6 +901,37 @@ export function LandingPage({
                         </Link>
                       </>
                     )}
+                  </div>
+
+                  {/* Tenant In-Person Direct-Sale Gate Card (/portal/kiosk) */}
+                  <div
+                    data-testid="tenant-landing-kiosk-card"
+                    className="p-4 sm:p-5 rounded-2xl border-2 border-indigo-400/50 bg-gradient-to-l from-indigo-50/90 via-white to-emerald-50/60 dark:from-indigo-950/40 dark:via-slate-900 dark:to-emerald-950/25 flex flex-wrap items-center justify-between gap-4 shadow-xs"
+                  >
+                    <div className="space-y-1 max-w-2xl">
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950 text-indigo-800 dark:text-indigo-200 text-[10px] font-black">
+                        <Sparkles className="w-3 h-3 shrink-0" />
+                        <span>{isAr ? "شاشة الخدمة الذاتية والطلب المباشر" : "In-Person Self-Service Gate"}</span>
+                      </div>
+                      <h4 className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
+                        {isAr
+                          ? `بوابة العملاء الحضورية (طلب مباشر) — ${legalName}`
+                          : `In-Person Customer Gate (Direct Order) — ${legalName}`}
+                      </h4>
+                      <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 font-medium">
+                        {isAr
+                          ? "للشاشات والأجهزة المقترنة داخل المعرض أو الكاونتر: استعرض الكتالوج الكامل وأصدر رقم دورك فوراً مع ربط مباشر بصف البيع المباشر."
+                          : "For paired in-store counter screens & tablets: browse the full commercial catalog and issue an instant queue ticket linked to Direct Sales."}
+                      </p>
+                    </div>
+                    <Link
+                      href={kioskHref}
+                      data-testid="tenant-landing-kiosk-cta"
+                      className="min-h-[46px] px-5 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-black inline-flex items-center justify-center gap-2 shadow-sm transition shrink-0"
+                    >
+                      <Sparkles className="w-4 h-4 shrink-0" />
+                      <span>{isAr ? "بوابة العملاء الحضورية (طلب مباشر)" : "In-Person Gate (Direct Order)"}</span>
+                    </Link>
                   </div>
 
                   {/* Tenant Client Cards with Direct Login Links */}

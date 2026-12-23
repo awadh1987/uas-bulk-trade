@@ -36,6 +36,7 @@ import type {
   PublicKioskDeviceView,
 } from "@/lib/kiosk/kioskDeviceService";
 import type { WalkInGateState, WalkInGateTicketView } from "@/lib/kiosk/walkInGateEngine";
+import { StaffAfterSaleControlPanel } from "@/components/sales/StaffAfterSaleControlPanel";
 import type {
   UasEnterpriseProfile,
   UasTreasuryAccount,
@@ -137,6 +138,8 @@ export function WalkInGateQueuePanel({
     revokedCount: 0,
   });
   const [canManageDevices, setCanManageDevices] = useState(false);
+  const [afterSalePendingCount, setAfterSalePendingCount] = useState(0);
+  const [panelTab, setPanelTab] = useState<"queue" | "after_sale">("queue");
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [filterKey, setFilterKey] = useState<QueueFilterKey>("ALL");
@@ -181,11 +184,15 @@ export function WalkInGateQueuePanel({
         tickets?: WalkInGateTicketView[];
         kioskDevices?: PublicKioskDeviceView[];
         screenSummary?: KioskScreenSummary;
+        afterSalePendingCount?: number;
         canManageDevices?: boolean;
       };
       if (Array.isArray(d.tickets)) setTickets(d.tickets);
       if (Array.isArray(d.kioskDevices)) setKioskDevices(d.kioskDevices);
       if (d.screenSummary) setScreenSummary(d.screenSummary);
+      if (typeof d.afterSalePendingCount === "number") {
+        setAfterSalePendingCount(d.afterSalePendingCount);
+      }
       setCanManageDevices(Boolean(d.canManageDevices));
     } finally {
       setLoading(false);
@@ -608,6 +615,51 @@ export function WalkInGateQueuePanel({
 
   return (
     <div className="space-y-4 text-xs" data-testid="walkin-gate-queue-panel">
+      {/* Top Sub-View Switcher: Live Gate Queue vs After-Sale Control Plane */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          data-testid="gate-subtab-queue"
+          onClick={() => setPanelTab("queue")}
+          className={`px-3.5 py-2 rounded-xl font-black text-xs border inline-flex items-center gap-1.5 ${
+            panelTab === "queue"
+              ? "accent-bg border-transparent shadow-xs"
+              : "border-slate-300 dark:border-slate-700"
+          }`}
+        >
+          <DoorOpen className="w-3.5 h-3.5" />
+          <span>صف بوابة العملاء الحضورية ({tickets.length})</span>
+        </button>
+        <button
+          type="button"
+          data-testid="gate-subtab-after-sale"
+          onClick={() => setPanelTab("after_sale")}
+          className={`px-3.5 py-2 rounded-xl font-black text-xs border inline-flex items-center gap-1.5 ${
+            panelTab === "after_sale"
+              ? "bg-indigo-600 text-white border-transparent shadow-xs"
+              : "border-indigo-300 dark:border-indigo-700 text-indigo-800 dark:text-indigo-200"
+          }`}
+        >
+          <ShieldCheck className="w-3.5 h-3.5" />
+          <span>لوحة ما بعد البيع (المرتجعات والإلغاء والتعديل)</span>
+          {afterSalePendingCount > 0 && (
+            <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-mono text-[10px]">
+              {afterSalePendingCount}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {panelTab === "after_sale" ? (
+        <StaffAfterSaleControlPanel
+          treasuryAccounts={treasuryAccounts}
+          readOnly={readOnly}
+          onOpenDraftInComposer={onOpenDraftInComposer}
+          onRefreshState={onRefreshState}
+          onToast={onToast}
+        />
+      ) : (
+        <>
       {/* Header & Kiosk Device Pairing Strip */}
       <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1472,6 +1524,8 @@ export function WalkInGateQueuePanel({
             );
           })}
         </div>
+      )}
+        </>
       )}
     </div>
   );

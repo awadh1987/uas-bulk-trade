@@ -1,12 +1,16 @@
 "use client";
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Ban,
   Camera,
   CameraOff,
   CheckCircle2,
   Clock,
+  FileEdit,
+  Home,
   KeyRound,
   Lock,
   Package,
@@ -28,6 +32,14 @@ import {
   X,
 } from "lucide-react";
 import { openExternalOrWhatsApp } from "@/lib/nativeBridge";
+import {
+  PortalCatalogViewThemeBar,
+  usePortalCatalogPreferences,
+} from "@/components/client-portal/PortalCatalogViewThemeBar";
+import type {
+  AfterSaleRequestType,
+  KioskSafeInvoiceLookupView,
+} from "@/lib/sales/afterSaleControlEngine";
 import {
   CameraBarcodeScanner,
   HidWedgeScanner,
@@ -267,6 +279,7 @@ const STATE_LABEL_AR: Record<WalkInGateState, string> = {
 
 export function CustomerSelfServiceKioskApp() {
   const uid = useId();
+  const router = useRouter();
 
   // Kiosk Device Credentials (strictly isolated from staff cookies!)
   const [creds, setCreds] = useState<StoredKioskCreds | null>(null);
@@ -332,7 +345,34 @@ export function CustomerSelfServiceKioskApp() {
     nextCursor: null,
   });
   const [catalogMeta, setCatalogMeta] = useState({ totalCatalogCount: 0, totalMatches: 0 });
+  const [catalogRefreshTick, setCatalogRefreshTick] = useState(0);
   const catalogAbortRef = useRef<AbortController | null>(null);
+  const cartSectionRef = useRef<HTMLDivElement | null>(null);
+
+  // Commercial Portal Visual & Density Preferences (100% parity with /client/portal/commercial)
+  const {
+    viewMode,
+    setViewMode,
+    catalogTheme,
+    setCatalogTheme,
+    dir,
+    toggleDir,
+    highContrast,
+    toggleHighContrast,
+    styles,
+  } = usePortalCatalogPreferences({});
+
+  // Request-Only After-Sale Modal State (lookup by invoice no. + QR/phone -> PENDING_STAFF_APPROVAL)
+  const [afterSaleOpen, setAfterSaleOpen] = useState(false);
+  const [afterSaleInvNo, setAfterSaleInvNo] = useState("");
+  const [afterSaleVerify, setAfterSaleVerify] = useState("");
+  const [afterSaleFound, setAfterSaleFound] = useState<KioskSafeInvoiceLookupView | null>(null);
+  const [afterSaleType, setAfterSaleType] = useState<AfterSaleRequestType>("PARTIAL_RETURN");
+  const [afterSaleReason, setAfterSaleReason] = useState("");
+  const [afterSaleLineQty, setAfterSaleLineQty] = useState<Record<string, string>>({});
+  const [afterSaleBusy, setAfterSaleBusy] = useState(false);
+  const [afterSaleError, setAfterSaleError] = useState<string | null>(null);
+  const [afterSaleSubmittedNo, setAfterSaleSubmittedNo] = useState<string | null>(null);
 
   // Unlisted Custom Item Request (client_goods_registration)
   const [showCustomForm, setShowCustomForm] = useState(false);
@@ -393,6 +433,14 @@ export function CustomerSelfServiceKioskApp() {
       setCustomItemName("");
       setCustomItemQty("1");
       setCustomItemNotes("");
+      setAfterSaleOpen(false);
+      setAfterSaleInvNo("");
+      setAfterSaleVerify("");
+      setAfterSaleFound(null);
+      setAfterSaleReason("");
+      setAfterSaleLineQty({});
+      setAfterSaleError(null);
+      setAfterSaleSubmittedNo(null);
       setIdleRemainingSec(null);
       cameraRef.current?.stop();
       setCameraOpen(false);
@@ -664,6 +712,7 @@ export function CustomerSelfServiceKioskApp() {
     selectedCategory,
     availabilityFilter,
     unitFilter,
+    catalogRefreshTick,
     kioskFetch,
   ]);
 
@@ -1110,6 +1159,81 @@ export function CustomerSelfServiceKioskApp() {
     );
   }
 
+  async function handleAfterSaleLookup(e: React.FormEvent) {
+    e.preventDefault();
+    if (afterSaleBusy || !afterSaleInvNo.trim() || !afterSaleVerify.trim()) return;
+    setAfterSaleBusy(true);
+    setAfterSaleError(null);
+    setAfterSaleSubmittedNo(null);
+    try {
+      const qs = new URLSearchParams({
+        action: "after_sale_lookup",
+        invoiceNumber: afterSaleInvNo.trim(),
+        verify: afterSaleVerify.trim(),
+      });
+      const res = await kioskFetch(`/api/portal/kiosk?${qs.toString()}`);
+      if (!res) return;
+      const d = (await res.json()) as {
+        found?: boolean;
+        invoice?: KioskSafeInvoiceLookupView;
+        error?: string;
+      };
+      if (!res.ok || !d.found || !d.invoice) {
+        setAfterSaleFound(null);
+        setAfterSaleError(d.error || "لم يتم العثور على الفاتورة أو لم يتطابق رمز التحقق.");
+        return;
+      }
+      setAfterSaleFound(d.invoice);
+      const initQty: Record<string, string> = {};
+      for (const l of d.invoice.lines) initQty[l.id] = String(l.quantity);
+      setAfterSaleLineQty(initQty);
+    } finally {
+      setAfterSaleBusy(false);
+    }
+  }
+
+  async function handleAfterSaleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (afterSaleBusy || !afterSaleFound || !afterSaleReason.trim()) return;
+    setAfterSaleBusy(true);
+    setAfterSaleError(null);
+    try {
+      const requestedLines = afterSaleFound.lines
+        .map((l) => ({
+          invoiceItemId: l.id,
+          quantity: Math.max(0, Number(afterSaleLineQty[l.id] || 0)),
+        }))
+        .filter((l) => l.quantity > 0);
+      const res = await kioskFetch("/api/portal/kiosk", {
+        method: "POST",
+        headers: {
+          "X-Idempotency-Key": `kiosk-asr-${afterSaleFound.invoiceNumber}-${Date.now()}`,
+        },
+        body: JSON.stringify({
+          action: "SUBMIT_AFTER_SALE_REQUEST",
+          invoiceNumber: afterSaleFound.invoiceNumber,
+          verify: afterSaleVerify.trim(),
+          requestType: afterSaleType,
+          reason: afterSaleReason.trim(),
+          requestedLines,
+        }),
+      });
+      if (!res) return;
+      const d = (await res.json()) as {
+        error?: string;
+        request?: { requestNumber: string };
+      };
+      if (!res.ok || !d.request) {
+        setAfterSaleError(d.error || "تعذر إرسال طلب ما بعد البيع.");
+        return;
+      }
+      setAfterSaleSubmittedNo(d.request.requestNumber);
+      showToast(`✅ تم إرسال طلب ما بعد البيع (${d.request.requestNumber}) بانتظار موافقة الموظف`);
+    } finally {
+      setAfterSaleBusy(false);
+    }
+  }
+
   async function handleVerifyExitPin(e: React.FormEvent) {
     e.preventDefault();
     setExitPinError(null);
@@ -1266,15 +1390,35 @@ export function CustomerSelfServiceKioskApp() {
             >
               تفعيل وإقران شاشة العملاء
             </button>
+            <div className="pt-2 text-center">
+              <Link
+                href="/"
+                data-testid="kiosk-unpaired-return-home-link"
+                className="inline-flex items-center gap-1.5 text-xs font-extrabold text-slate-600 hover:text-emerald-700"
+              >
+                <Home className="w-3.5 h-3.5" />
+                <span>العودة لصفحة المنشأة</span>
+              </Link>
+            </div>
           </form>
         </div>
       </div>
     );
   }
 
+  const cartUnitsCount = cart.reduce((s, l) => s + Math.max(0, l.quantity), 0);
+  const catalogGridClass =
+    viewMode === "list"
+      ? "grid grid-cols-1 gap-2"
+      : viewMode === "small_icons"
+        ? "grid grid-cols-2 sm:grid-cols-3 gap-2"
+        : viewMode === "large_icons"
+          ? "grid grid-cols-1 gap-3"
+          : "grid grid-cols-1 sm:grid-cols-2 gap-2.5";
+
   return (
     <div
-      dir="rtl"
+      dir={dir}
       data-testid="kiosk-active-app"
       className="min-h-screen bg-slate-50 text-slate-900 flex flex-col"
     >
@@ -1430,6 +1574,188 @@ export function CustomerSelfServiceKioskApp() {
         </div>
       )}
 
+      {/* Request-Only After-Sale Modal (NEVER mutates posted invoices directly) */}
+      {afterSaleOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-4 overflow-y-auto">
+          <div
+            data-testid="kiosk-after-sale-modal"
+            className="bg-white text-slate-900 rounded-3xl max-w-lg w-full p-5 space-y-4 shadow-2xl border border-slate-200"
+          >
+            <div className="flex items-center justify-between">
+              <div className="font-black text-sm flex items-center gap-2">
+                <FileEdit className="w-4 h-4 text-indigo-600" />
+                <span>طلب ما بعد البيع (مرتجع / استرداد / تعديل فاتورة)</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAfterSaleOpen(false)}
+                className="p-1 rounded-lg hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-[11px] font-bold text-slate-500">
+              يتم إرسال طلبك للموظف المختص فقط للمراجعة والاعتماد — لا يتم أي تعديل أو استرداد مباشر من هذه الشاشة.
+            </p>
+
+            {afterSaleSubmittedNo ? (
+              <div
+                data-testid="kiosk-after-sale-submitted-box"
+                className="p-4 rounded-2xl bg-emerald-50 border border-emerald-300 text-center space-y-2"
+              >
+                <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
+                <div className="font-black text-sm text-emerald-900">
+                  تم استلام طلبك بنجاح ({afterSaleSubmittedNo})
+                </div>
+                <div className="text-xs font-bold text-emerald-800">
+                  يرجى التوجه للكاشير أو الموظف المختص لمراجعة الطلب واعتماده.
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAfterSaleOpen(false);
+                    setAfterSaleSubmittedNo(null);
+                    setAfterSaleFound(null);
+                    setAfterSaleReason("");
+                  }}
+                  style={{ backgroundColor: branding.primaryColor }}
+                  className="px-4 py-2 rounded-xl text-white font-black text-xs"
+                >
+                  إغلاق
+                </button>
+              </div>
+            ) : (
+              <>
+                <form onSubmit={handleAfterSaleLookup} className="space-y-2.5 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      dir="ltr"
+                      required
+                      data-testid="kiosk-asr-invoice-input"
+                      value={afterSaleInvNo}
+                      onChange={(e) => setAfterSaleInvNo(e.target.value)}
+                      placeholder="رقم الفاتورة (مثال: INV-2026-...)"
+                      className="rounded-xl border border-slate-300 px-3 py-2 font-mono font-bold"
+                    />
+                    <input
+                      type="text"
+                      dir="ltr"
+                      required
+                      data-testid="kiosk-asr-verify-input"
+                      value={afterSaleVerify}
+                      onChange={(e) => setAfterSaleVerify(e.target.value)}
+                      placeholder="رمز التحقق QR أو رقم الجوال / سند القبض"
+                      className="rounded-xl border border-slate-300 px-3 py-2 font-mono font-bold"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={afterSaleBusy}
+                    data-testid="kiosk-asr-lookup-btn"
+                    className="w-full py-2 rounded-xl bg-slate-900 text-white font-black text-xs"
+                  >
+                    {afterSaleBusy ? "جاري التحقق..." : "التحقق من الفاتورة"}
+                  </button>
+                </form>
+
+                {afterSaleError && (
+                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-700 text-xs font-bold">
+                    {afterSaleError}
+                  </div>
+                )}
+
+                {afterSaleFound && (
+                  <form onSubmit={handleAfterSaleSubmit} className="space-y-3 text-xs border-t border-slate-200 pt-3">
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap justify-between gap-2 font-bold">
+                      <span>الفاتورة: <strong className="font-mono">{afterSaleFound.invoiceNumber}</strong></span>
+                      <span>الإجمالي: <strong className="font-mono text-emerald-700">{formatMoney(afterSaleFound.totalAmount, afterSaleFound.currency)}</strong></span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: "PARTIAL_RETURN", label: "مرتجع جزئي" },
+                          { id: "FULL_REFUND", label: "استرداد كامل" },
+                          { id: "EDIT_INVOICE", label: "تعديل فاتورة" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setAfterSaleType(opt.id)}
+                          className={`py-2 px-2 rounded-xl border font-extrabold text-[11px] ${
+                            afterSaleType === opt.id
+                              ? "bg-indigo-600 text-white border-transparent"
+                              : "bg-white border-slate-300 text-slate-700"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {afterSaleType !== "FULL_REFUND" && (
+                      <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                        <div className="font-extrabold text-slate-600">
+                          {afterSaleType === "PARTIAL_RETURN"
+                            ? "حدد الكمية المطلوب إرجاعها لكل صنف (0 = بدون إرجاع):"
+                            : "الكميات المقترحة للتعديل:"}
+                        </div>
+                        {afterSaleFound.lines.map((l) => (
+                          <div
+                            key={l.id}
+                            className="flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-bold truncate">{l.description}</div>
+                              <div className="text-[10px] text-slate-500">
+                                المفوتر: {fmtNum(l.quantity)} {l.unitLabel} × {fmtNum(l.unitPrice)}
+                              </div>
+                            </div>
+                            <input
+                              type="number"
+                              min="0"
+                              max={afterSaleType === "PARTIAL_RETURN" ? l.quantity : undefined}
+                              step="any"
+                              value={afterSaleLineQty[l.id] ?? "0"}
+                              onChange={(e) =>
+                                setAfterSaleLineQty((prev) => ({ ...prev, [l.id]: e.target.value }))
+                              }
+                              className="w-20 rounded-lg border border-slate-300 bg-white px-2 py-1 text-center font-mono font-bold"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <textarea
+                      required
+                      rows={2}
+                      data-testid="kiosk-asr-reason-input"
+                      value={afterSaleReason}
+                      onChange={(e) => setAfterSaleReason(e.target.value)}
+                      placeholder="سبب الطلب (مطلوب للمراجعة والاعتماد)..."
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                    />
+
+                    <button
+                      type="submit"
+                      disabled={afterSaleBusy || !afterSaleReason.trim()}
+                      data-testid="kiosk-asr-submit-btn"
+                      style={{ backgroundColor: branding.primaryColor }}
+                      className="w-full py-2.5 rounded-xl text-white font-black text-xs disabled:opacity-45"
+                    >
+                      {afterSaleBusy ? "جاري الإرسال..." : "إرسال الطلب للموظف المختص"}
+                    </button>
+                  </form>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Exit PIN Modal for Locked Counter Tab */}
       {exitPinModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
@@ -1550,6 +1876,32 @@ export function CustomerSelfServiceKioskApp() {
                   >
                     <Camera className="w-3.5 h-3.5" />
                     <span>فتح كاميرا الباركود</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-center gap-2.5 text-xs">
+                <button
+                  type="button"
+                  data-testid="kiosk-open-after-sale-btn"
+                  onClick={() => setAfterSaleOpen(true)}
+                  className="px-3.5 py-2 rounded-xl border border-indigo-300 bg-indigo-50 text-indigo-800 font-extrabold inline-flex items-center gap-1.5 hover:bg-indigo-100 transition"
+                >
+                  <FileEdit className="w-3.5 h-3.5" />
+                  <span>طلب مرتجع / تعديل فاتورة سابقة</span>
+                </button>
+                {(!isLockedTabMode || unlockedTab) && (
+                  <button
+                    type="button"
+                    data-testid="kiosk-return-home-btn"
+                    onClick={() => {
+                      resetCustomerSession();
+                      router.push("/");
+                    }}
+                    className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 font-extrabold inline-flex items-center gap-1.5 hover:bg-slate-50 transition"
+                  >
+                    <Home className="w-3.5 h-3.5" />
+                    <span>العودة لصفحة المنشأة</span>
                   </button>
                 )}
               </div>
@@ -1683,6 +2035,53 @@ export function CustomerSelfServiceKioskApp() {
             Shown either after staff approves entry (KIOSK_GATE) OR immediately on GOODS_REGISTRATION_SCREEN */}
         {isCatalogInteractive && (
           <div className="space-y-3" data-testid="kiosk-goods-registration-step">
+            {/* 4 Live Summary KPI Chips (100% parity with /client/portal/commercial) */}
+            <div
+              data-testid="kiosk-commercial-kpi-strip"
+              className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs"
+            >
+              <div className={`rounded-2xl p-3 shadow-xs ${styles.card}`}>
+                <div className={`text-[11px] font-bold ${styles.muted}`}>الأصناف المتوفرة اليوم</div>
+                <div className={`text-xl font-mono font-black mt-0.5 ${styles.priceText}`}>
+                  {fmtNum(catalogMeta.totalCatalogCount)}
+                </div>
+              </div>
+              <div className={`rounded-2xl p-3 shadow-xs ${styles.card}`}>
+                <div className={`text-[11px] font-bold ${styles.muted}`}>التصنيفات والدرجات المتوفرة</div>
+                <div className={`text-xl font-mono font-black mt-0.5 ${styles.heading}`}>
+                  {fmtNum(categoryFacets.length || templateFacets.length)}
+                </div>
+              </div>
+              <div className={`rounded-2xl p-3 shadow-xs ${styles.card}`}>
+                <div className={`text-[11px] font-bold ${styles.muted}`}>الأصناف المحددة لطلبك</div>
+                <div className={`text-xl font-mono font-black mt-0.5 ${styles.secondaryPriceText}`}>
+                  {fmtNum(cart.length)}{" "}
+                  <span className="text-[11px] font-sans font-bold opacity-80">
+                    ({fmtNum(cartUnitsCount)} وحدة)
+                  </span>
+                </div>
+              </div>
+              <div className={`rounded-2xl p-3 shadow-xs ${styles.card}`}>
+                <div className={`text-[11px] font-bold ${styles.muted}`}>الإجمالي التقديري</div>
+                <div className={`text-xl font-mono font-black mt-0.5 ${styles.priceText}`}>
+                  {formatMoney(cartTotal, activeTicket?.currency || "YER")}
+                </div>
+              </div>
+            </div>
+
+            {/* Commercial View Density, 4-Theme Preset, RTL/LTR & High-Contrast Toolbar */}
+            <PortalCatalogViewThemeBar
+              viewMode={viewMode}
+              onChangeViewMode={setViewMode}
+              catalogTheme={catalogTheme}
+              onChangeCatalogTheme={setCatalogTheme}
+              dir={dir}
+              onToggleDir={toggleDir}
+              highContrast={highContrast}
+              onToggleHighContrast={toggleHighContrast}
+              toolbarSurfaceClass={styles.toolbarSurface}
+            />
+
             {isDirectGoodsRegScreen && !activeTicket && (
               <div
                 data-testid="kiosk-direct-goods-customer-bar"
@@ -1766,21 +2165,30 @@ export function CustomerSelfServiceKioskApp() {
               </div>
             )}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            {/* Catalog Browser (7 cols) */}
-            <div className="lg:col-span-7 bg-white rounded-3xl border border-slate-200 p-4 space-y-3 shadow-xs">
+            {/* Catalog Browser (7 cols) styled with Commercial Portal Theme & 5-Mode View Density */}
+            <div className={`lg:col-span-7 rounded-3xl p-4 space-y-3 shadow-xs transition-colors ${styles.boardShell}`}>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="font-black text-sm flex items-center gap-1.5">
+                <div className={`font-black text-sm flex flex-wrap items-center gap-1.5 ${styles.heading}`}>
                   <Package className="w-4 h-4 text-emerald-600" />
-                  <span>اختر الأصناف ({fmtNum(catalogMeta.totalCatalogCount)} صنف)</span>
+                  <span>قائمة أسعار اليوم ({fmtNum(catalogMeta.totalCatalogCount)} صنف)</span>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="kiosk-catalog-refresh-btn"
+                    onClick={() => setCatalogRefreshTick((n) => n + 1)}
+                    className={`px-2.5 py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1 ${styles.input}`}
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${catalogLoading ? "animate-spin" : ""}`} />
+                    <span>تحديث</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => void toggleCameraScanner()}
                     className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1 ${
                       cameraOpen
                         ? "border-sky-500 bg-sky-50 text-sky-800"
-                        : "border-slate-300"
+                        : styles.input
                     }`}
                   >
                     {cameraOpen ? <CameraOff className="w-3.5 h-3.5" /> : <Camera className="w-3.5 h-3.5" />}
@@ -2049,22 +2457,32 @@ export function CustomerSelfServiceKioskApp() {
                 </div>
               </div>
 
-              {/* Touch-Friendly Catalog Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[460px] overflow-y-auto pr-0.5">
+              {/* Touch-Friendly Catalog Grid (5-Mode View Density + Theme Styles) */}
+              <div className={`${catalogGridClass} max-h-[480px] overflow-y-auto pr-0.5`}>
                 {catalogItems.length === 0 && !catalogLoading ? (
-                  <div className="sm:col-span-2 p-8 text-center text-xs text-slate-500 border border-dashed rounded-2xl">
+                  <div className="col-span-full p-8 text-center text-xs opacity-70 border border-dashed rounded-2xl">
                     لا توجد أصناف مطابقة — جرّب كلمة أخرى أو اضغط &quot;صنف غير مدرج&quot;.
                   </div>
                 ) : (
                   catalogItems.map((it) => (
                     <div
                       key={it.id}
-                      className="p-3 rounded-2xl border border-slate-200 hover:border-emerald-400 transition space-y-2 bg-slate-50/40"
+                      className={`rounded-2xl transition ${
+                        viewMode === "list"
+                          ? "p-2.5 flex flex-wrap items-center justify-between gap-2"
+                          : viewMode === "small_icons"
+                            ? "p-2 space-y-1.5"
+                            : viewMode === "large_icons"
+                              ? "p-4 space-y-2.5"
+                              : "p-3 space-y-2"
+                      } ${it.inStock ? styles.card : styles.cardOut}`}
                     >
-                      <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start justify-between gap-2 min-w-0 flex-1">
                         <div className="min-w-0">
-                          <div className="font-black text-xs leading-snug">{it.nameAr}</div>
-                          <div className="text-[10px] text-slate-500 font-mono">
+                          <div className={`font-black leading-snug ${viewMode === "large_icons" ? "text-sm" : "text-xs"} ${styles.heading}`}>
+                            {it.nameAr}
+                          </div>
+                          <div className={`text-[10px] font-mono ${styles.muted}`}>
                             {it.sku} {it.brand ? `· ${it.brand}` : ""} {it.categoryLabel ? `· ${it.categoryLabel}` : ""}
                           </div>
                         </div>
@@ -2090,13 +2508,12 @@ export function CustomerSelfServiceKioskApp() {
                             key={`${it.id}-${tier.unitCode}`}
                             type="button"
                             onClick={() => addCatalogItemToCart(it, tier.unitCode)}
-                            style={{ borderColor: branding.primaryColor }}
-                            className="px-2.5 py-1.5 rounded-xl border bg-white hover:bg-emerald-600 hover:text-white text-[11px] font-extrabold inline-flex items-center gap-1 transition"
+                            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold inline-flex items-center gap-1 transition ${styles.ctaBtn}`}
                           >
                             <Plus className="w-3 h-3" />
                             <span>{tier.unitLabel}</span>
                             {tier.multiplierToBase > 1 && (
-                              <span className="font-mono opacity-75">×{tier.multiplierToBase}</span>
+                              <span className="font-mono opacity-80">×{tier.multiplierToBase}</span>
                             )}
                             <span className="font-mono font-black">{fmtNum(tier.unitPrice)}</span>
                           </button>
@@ -2139,7 +2556,10 @@ export function CustomerSelfServiceKioskApp() {
             </div>
 
             {/* Cart & Submit Panel (5 cols) */}
-            <div className="lg:col-span-5 bg-white rounded-3xl border border-slate-200 p-4 flex flex-col justify-between space-y-3 shadow-xs">
+            <div
+              ref={cartSectionRef}
+              className="lg:col-span-5 bg-white rounded-3xl border border-slate-200 p-4 flex flex-col justify-between space-y-3 shadow-xs"
+            >
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="font-black text-sm flex items-center gap-1.5">
@@ -2349,6 +2769,44 @@ export function CustomerSelfServiceKioskApp() {
               </div>
             </div>
           </div>
+
+          {/* Sticky Mobile/Tablet Continue Order Bar (matches /client/portal/commercial) */}
+          {cart.length > 0 && (
+            <div
+              data-testid="kiosk-sticky-continue-bar"
+              className="sticky bottom-3 z-20 rounded-2xl bg-slate-900 text-white px-4 py-3 shadow-xl flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="text-xs font-bold flex flex-wrap items-center gap-3">
+                <span className="inline-flex items-center gap-1.5 font-black">
+                  <ShoppingCart className="w-4 h-4 text-emerald-400" />
+                  <span>{fmtNum(cart.length)} أصناف محددة</span>
+                </span>
+                <span className="font-mono text-emerald-300 font-black">
+                  {formatMoney(cartTotal, activeTicket?.currency || "YER")}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    cartSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+                  }
+                  className="px-3 py-1.5 rounded-xl border border-slate-600 text-xs font-extrabold"
+                >
+                  مراجعة السلة
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleSubmitGoods()}
+                  style={{ backgroundColor: branding.primaryColor }}
+                  className="px-4 py-1.5 rounded-xl text-white font-black text-xs shadow-sm"
+                >
+                  استكمال تسجيل طلب ({cart.length})
+                </button>
+              </div>
+            </div>
+          )}
           </div>
         )}
 

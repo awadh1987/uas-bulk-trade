@@ -28,6 +28,11 @@ import {
   transitionWalkInGateStatus,
   type WalkInGateTicketView,
 } from "@/lib/kiosk/walkInGateEngine";
+import {
+  lookupKioskInvoiceForAfterSale,
+  normalizeAfterSaleRequestType,
+  submitKioskAfterSaleRequest,
+} from "@/lib/sales/afterSaleControlEngine";
 
 export const dynamic = "force-dynamic";
 
@@ -558,6 +563,34 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       });
     }
 
+    if (action === "after_sale_lookup") {
+      const invoiceNumber = (sp.get("invoiceNumber") || "").trim();
+      const verifyVal = (sp.get("verify") || "").trim();
+      if (!invoiceNumber || !verifyVal) {
+        return jsonError("يرجى إدخال رقم الفاتورة ورمز التحقق (QR / الجوال / سند القبض).", 400);
+      }
+      const found = await lookupKioskInvoiceForAfterSale({
+        tenantSlug: scope.tenantSlug,
+        invoiceNumber,
+        verify: verifyVal,
+      });
+      if (!found) {
+        return NextResponse.json(
+          {
+            success: false,
+            found: false,
+            error: "لم يتم العثور على الفاتورة أو لم يتطابق رمز التحقق / رقم الجوال.",
+          },
+          { status: 404 }
+        );
+      }
+      return NextResponse.json({
+        success: true,
+        found: true,
+        invoice: found,
+      });
+    }
+
     // Default action=status: return branding, kiosk device config, commercial units, templates, and optional ticket status
     const ticketId = (sp.get("ticketId") || "").trim();
     const [branding, rawUoms, activeTicket] = await Promise.all([
@@ -731,6 +764,41 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           success: true,
           ticket: sanitizeKioskTicketForCustomer(ticket),
         });
+      }
+
+      if (action === "SUBMIT_AFTER_SALE_REQUEST") {
+        const rawLines = Array.isArray(body.requestedLines)
+          ? (body.requestedLines as Array<Record<string, unknown>>)
+          : [];
+        const createdReq = await submitKioskAfterSaleRequest({
+          tenantSlug: scope.tenantSlug,
+          deviceId: verify.device.deviceId,
+          deviceLabel: verify.device.label,
+          invoiceNumber: String(body.invoiceNumber || ""),
+          verify: String(body.verify || ""),
+          requestType: normalizeAfterSaleRequestType(body.requestType),
+          reason: String(body.reason || ""),
+          customerNote: body.customerNote ? String(body.customerNote) : undefined,
+          requestedLines: rawLines.map((l) => ({
+            invoiceItemId: l.invoiceItemId ? String(l.invoiceItemId).trim() : null,
+            quantity: Number(l.quantity) || 0,
+          })),
+        });
+        return NextResponse.json(
+          {
+            success: true,
+            request: {
+              id: createdReq.id,
+              requestNumber: createdReq.requestNumber,
+              requestType: createdReq.requestType,
+              requestStatus: createdReq.requestStatus,
+              invoiceNumber: createdReq.invoiceNumber,
+              reason: createdReq.reason,
+              createdAt: createdReq.createdAt,
+            },
+          },
+          { status: 201 }
+        );
       }
 
       if (action === "CANCEL_TICKET") {

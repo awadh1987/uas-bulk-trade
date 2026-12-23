@@ -28,6 +28,14 @@ import {
   listWalkInGateTickets,
   transitionWalkInGateStatus,
 } from "@/lib/kiosk/walkInGateEngine";
+import {
+  executeEditPostedInvoice,
+  executeFullRefundAndVoid,
+  executePartialReturnAndRefund,
+  listAfterSaleControlData,
+  rejectAfterSaleRequest,
+} from "@/lib/sales/afterSaleControlEngine";
+import { deleteDraftSalesInvoice } from "@/lib/sales/directSalesDraftEngine";
 import type { DirectSalesFulfillmentMode } from "@/lib/accounting/ledgerService";
 
 export const dynamic = "force-dynamic";
@@ -40,12 +48,27 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 
     const tenantSlug = getActiveTenantSlug();
     const sp = req.nextUrl.searchParams;
+    const scopeParam = (sp.get("scope") || "").trim().toLowerCase();
+    if (scopeParam === "after_sale") {
+      const data = await listAfterSaleControlData({ tenantSlug });
+      return NextResponse.json({
+        success: true,
+        tenantSlug,
+        ...data,
+        canMutatePostedBills:
+          canManageUsers(auth.actor.user || auth.actor.userRole) ||
+          auth.actor.userRole === "CHIEF_ACCOUNTANT" ||
+          auth.actor.userRole === "FIELD_ACCOUNTANT",
+      });
+    }
+
     const dateYmd = (sp.get("date") || "").trim() || null;
     const includeCompleted = sp.get("includeCompleted") === "true";
 
-    const [queue, kioskDevices] = await Promise.all([
+    const [queue, kioskDevices, afterSaleSnapshot] = await Promise.all([
       listWalkInGateTickets({ tenantSlug, dateYmd, includeCompleted }),
       listKioskDevices(tenantSlug),
+      listAfterSaleControlData({ tenantSlug }),
     ]);
 
     return NextResponse.json({
@@ -55,6 +78,9 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       counts: queue.counts,
       kioskDevices,
       screenSummary: buildKioskScreenSummary(kioskDevices),
+      afterSalePendingCount: afterSaleSnapshot.requests.filter(
+        (r) => r.requestStatus === "PENDING_STAFF_APPROVAL"
+      ).length,
       canManageDevices: canManageUsers(auth.actor.user || auth.actor.userRole),
     });
   } catch (err) {
@@ -72,7 +98,15 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
       const auth = await authorizeApiAction(body, r, {
         moduleId: "sales",
-        action: action === "COLLECT_AND_PAY" ? "create" : "edit",
+        action:
+          action === "COLLECT_AND_PAY"
+            ? "create"
+            : action === "AFTER_SALE_FULL_VOID" ||
+              action === "AFTER_SALE_PARTIAL_RETURN" ||
+              action === "AFTER_SALE_EDIT_REISSUE" ||
+              action === "AFTER_SALE_DELETE_DRAFT"
+              ? "delete"
+              : "edit",
       });
       if (!auth.ok) return auth.response;
 
@@ -145,31 +179,31 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         const pairedList =
           requestedCount > 1 || action === "PAIR_KIOSK_BATCH"
             ? await pairMultipleKioskDevices({
+              tenantSlug,
+              count: requestedCount,
+              baseLabel: body.label ? String(body.label) : undefined,
+              mode,
+              screenMode,
+              idleTimeoutSec,
+              exitPin,
+              actor,
+            })
+            : [
+              await pairKioskDevice({
                 tenantSlug,
-                count: requestedCount,
-                baseLabel: body.label ? String(body.label) : undefined,
+                label: String(
+                  body.label ||
+                  (screenMode === "GOODS_REGISTRATION_SCREEN"
+                    ? "شاشة تسجيل طلبات بضاعة"
+                    : "شاشة عملاء حضورية")
+                ),
                 mode,
                 screenMode,
                 idleTimeoutSec,
                 exitPin,
                 actor,
-              })
-            : [
-                await pairKioskDevice({
-                  tenantSlug,
-                  label: String(
-                    body.label ||
-                      (screenMode === "GOODS_REGISTRATION_SCREEN"
-                        ? "شاشة تسجيل طلبات بضاعة"
-                        : "شاشة عملاء حضورية")
-                  ),
-                  mode,
-                  screenMode,
-                  idleTimeoutSec,
-                  exitPin,
-                  actor,
-                }),
-              ];
+              }),
+            ];
 
         const pairedScreens = pairedList.map(buildPairingResponseItem);
         const first = pairedScreens[0];
@@ -204,6 +238,128 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           actor,
         });
         return NextResponse.json({ success: true, device });
+      }
+
+      // --- Staff After-Sale Control Plane (RBAC Enforced) ---
+      if (action === "AFTER_SALE_DELETE_DRAFT") {
+        const draftId = String(body.draftId || "").trim();
+        if (!draftId) return jsonError("معرف المسودة مطلوب.", 400);
+        const deleted = await deleteDraftSalesInvoice({
+          tenantSlug,
+          draftId,
+          actor,
+        });
+        return NextResponse.json({ success: true, ...deleted });
+      }
+
+      if (action === "AFTER_SALE_REJECT") {
+        const requestId = String(body.requestId || "").trim();
+        if (!requestId) return jsonError("معرف طلب ما بعد البيع مطلوب.", 400);
+        const rejected = await rejectAfterSaleRequest({
+          tenantSlug,
+          requestId,
+          reason: body.reason ? String(body.reason) : undefined,
+          actor,
+        });
+        return NextResponse.json({ success: true, request: rejected });
+      }
+
+      if (
+        action === "AFTER_SALE_PARTIAL_RETURN" ||
+        action === "AFTER_SALE_FULL_VOID" ||
+        action === "AFTER_SALE_EDIT_REISSUE"
+      ) {
+        const allowedPostedRoles = [
+          "SUPER_ADMIN",
+          "ADMIN",
+          "OWNER",
+          "CHIEF_ACCOUNTANT",
+          "ACCOUNTANT",
+          "SALES_MANAGER",
+        ];
+        const canMutatePosted =
+          canManageUsers(auth.actor.user || auth.actor.userRole) ||
+          allowedPostedRoles.includes(String(auth.actor.userRole || "").toUpperCase());
+        if (!canMutatePosted) {
+          return forbiddenError(
+            "⛔ تعديل أو استرداد أو إلغاء الفواتير المرحلة محصور بمدير المبيعات أو المحاسب المخوّل."
+          );
+        }
+
+        const invoiceId = String(body.invoiceId || "").trim();
+        if (!invoiceId) return jsonError("معرف الفاتورة المرحلة مطلوب.", 400);
+
+        if (action === "AFTER_SALE_FULL_VOID") {
+          const res = await executeFullRefundAndVoid({
+            tenantSlug,
+            invoiceId,
+            requestId: body.requestId ? String(body.requestId).trim() : null,
+            reason: String(body.reason || "استرداد وإلغاء كامل للفاتورة"),
+            date: body.date ? String(body.date).trim() : undefined,
+            actor,
+          });
+          return NextResponse.json({ success: true, ...res });
+        }
+
+        const rawItems = Array.isArray(body.items)
+          ? (body.items as Array<Record<string, unknown>>)
+          : [];
+        const mappedItems = rawItems.map((l) => ({
+          invoiceItemId: l.invoiceItemId ? String(l.invoiceItemId).trim() : null,
+          itemId: l.itemId ? String(l.itemId).trim() : null,
+          description: String(l.description || "").trim(),
+          unitId: l.unitId ? String(l.unitId).trim() : null,
+          unitCode: l.unitCode ? String(l.unitCode).trim() : null,
+          unitLabel: l.unitLabel ? String(l.unitLabel).trim() : null,
+          factorToBase: l.factorToBase !== undefined ? Number(l.factorToBase) : undefined,
+          quantity: Number(l.quantity) || 0,
+          unitPrice: Number(l.unitPrice) || 0,
+          warehouseId: l.warehouseId ? String(l.warehouseId).trim() : null,
+        }));
+
+        if (action === "AFTER_SALE_PARTIAL_RETURN") {
+          const res = await executePartialReturnAndRefund({
+            tenantSlug,
+            invoiceId,
+            requestId: body.requestId ? String(body.requestId).trim() : null,
+            reason: String(body.reason || "مرتجع جزئي معتمد"),
+            date: body.date ? String(body.date).trim() : undefined,
+            treasuryAccountId: body.treasuryAccountId
+              ? String(body.treasuryAccountId).trim()
+              : null,
+            refundCashAmount:
+              body.refundCashAmount !== undefined &&
+                body.refundCashAmount !== null &&
+                body.refundCashAmount !== ""
+                ? Number(body.refundCashAmount)
+                : undefined,
+            items: mappedItems,
+            actor,
+          });
+          return NextResponse.json({ success: true, ...res }, { status: 201 });
+        }
+
+        const res = await executeEditPostedInvoice({
+          tenantSlug,
+          invoiceId,
+          requestId: body.requestId ? String(body.requestId).trim() : null,
+          reason: String(body.reason || "تعديل فاتورة مرحلة (عكس وإعادة إصدار)"),
+          date: body.date ? String(body.date).trim() : undefined,
+          treasuryAccountId: body.treasuryAccountId
+            ? String(body.treasuryAccountId).trim()
+            : null,
+          fulfillmentMode:
+            String(body.fulfillmentMode || "").trim().toUpperCase() === "QUEUE_OUTBOUND_PICK"
+              ? "QUEUE_OUTBOUND_PICK"
+              : "DIRECT_COUNTER_DISPATCH",
+          creditPaid:
+            body.creditPaid !== undefined && body.creditPaid !== null && body.creditPaid !== ""
+              ? Number(body.creditPaid)
+              : undefined,
+          items: mappedItems,
+          actor,
+        });
+        return NextResponse.json({ success: true, ...res }, { status: 201 });
       }
 
       // --- Chained Visit Session Batch / Merged Draft Handoff ---
