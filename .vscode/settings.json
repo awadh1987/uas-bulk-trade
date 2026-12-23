@@ -11,13 +11,14 @@
   "typescript.enablePromptUseWorkspaceTsdk": true,
   "typescript.tsserver.maxTsServerMemory": 3072,
   "java.jdt.ls.java.home": "/usr/lib/jvm/java-21-openjdk-amd64",
+  "java.import.gradle.enabled": false,
+  "java.import.maven.enabled": false,
   "java.import.gradle.java.home": "/usr/lib/jvm/java-21-openjdk-amd64",
   "java.import.gradle.wrapper.enabled": true,
   "java.import.gradle.version": "8.14.3",
-  "gradle.nestedProjects": [
-    "android"
-  ],
-  "java.configuration.updateBuildConfiguration": "automatic",
+  "gradle.autoDetect": "off",
+  "gradle.nestedProjects": false,
+  "java.configuration.updateBuildConfiguration": "disabled",
   "java.compile.nullAnalysis.mode": "disabled",
   "java.import.exclusions": [
     "**/node_modules/**",
@@ -29,7 +30,8 @@
     "**/out/**",
     "**/dist/**",
     "**/.cache/**",
-    "**/src-tauri/**"
+    "**/src-tauri/**",
+    "**/android/**"
   ],
   "files.watcherExclude": {
     "**/.cache/**": true,
