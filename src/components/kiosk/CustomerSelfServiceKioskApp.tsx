@@ -1419,30 +1419,33 @@ export function CustomerSelfServiceKioskApp() {
   return (
     <div
       dir={dir}
+      data-kiosk-theme={catalogTheme}
+      data-kiosk-hc={highContrast ? "1" : "0"}
       data-testid="kiosk-active-app"
       className={`min-h-screen flex flex-col transition-colors duration-300 ${styles.pageBg}`}
     >
       {/* Clean Branded Kiosk Header (ZERO admin/staff navigation links!) */}
       <header
-        style={{ borderBottomColor: branding.primaryColor }}
+        style={{ borderBottomColor: "var(--kiosk-accent)" }}
         className={`border-b-4 px-4 py-3 shadow-xs sticky top-0 z-20 backdrop-blur-md transition-colors ${styles.modalSurface}`}
       >
         <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             {branding.logoUrl && (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={branding.logoUrl}
                 alt={branding.tenantNameAr}
-                className="w-11 h-11 rounded-xl object-contain border border-slate-200 p-1 bg-white"
+                className="w-11 h-11 rounded-xl object-contain border p-1 bg-white shrink-0"
+                style={{ borderColor: "var(--kiosk-border)" }}
               />
             )}
-            <div>
-              <h1 className="text-base sm:text-lg font-black leading-tight">
+            <div className="min-w-0">
+              <h1 className={`text-base sm:text-lg font-black leading-tight truncate ${styles.heading}`}>
                 {branding.tenantNameAr}
               </h1>
-              <div className="text-[11px] font-bold text-slate-500 flex flex-wrap items-center gap-1.5">
-                <span>
+              <div className={`text-[11px] font-bold flex flex-wrap items-center gap-1.5 ${styles.muted}`}>
+                <span className="truncate">
                   {isDirectGoodsRegScreen
                     ? "شاشة تسجيل طلبات البضاعة"
                     : "بوابة الخدمة الذاتية للعملاء"}{" "}
@@ -1450,11 +1453,7 @@ export function CustomerSelfServiceKioskApp() {
                 </span>
                 <span
                   data-testid="kiosk-screen-mode-badge"
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                    isDirectGoodsRegScreen
-                      ? "bg-indigo-100 text-indigo-800"
-                      : "bg-emerald-100 text-emerald-800"
-                  }`}
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${styles.categoryBadge}`}
                 >
                   {isDirectGoodsRegScreen ? "تسجيل بضاعة مباشر" : "بوابة دخول"}
                 </span>
@@ -1462,19 +1461,18 @@ export function CustomerSelfServiceKioskApp() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {atmPhase === "ACTIVE" && sessionTickets.length > 0 && (
               <span
                 data-testid="kiosk-session-chain-badge"
-                className="px-2.5 py-1 rounded-xl bg-indigo-100 text-indigo-800 text-[11px] font-black"
+                className={`px-2.5 py-1 rounded-xl text-[11px] font-black ${styles.categoryBadge}`}
               >
                 جلسة حالية • طلب #{sessionTickets.length + (activeTicket ? 0 : 1)}
               </span>
             )}
             {activeTicket && (
               <span
-                style={{ backgroundColor: branding.primaryColor }}
-                className="px-3 py-1.5 rounded-xl text-white font-mono font-black text-sm shadow-xs"
+                className={`px-3 py-1.5 rounded-xl font-mono font-black text-sm shadow-xs ${styles.ctaBtn}`}
               >
                 دور: {activeTicket.queueToken}
               </span>
@@ -1484,7 +1482,7 @@ export function CustomerSelfServiceKioskApp() {
                 type="button"
                 data-testid="kiosk-header-finish-btn"
                 onClick={() => resetCustomerSession("تم إنهاء الجلسة والعودة للشاشة الرئيسية")}
-                className="px-2.5 py-1.5 rounded-xl border border-rose-300 text-rose-700 text-[11px] font-extrabold inline-flex items-center gap-1"
+                className="px-2.5 py-1.5 rounded-xl border border-rose-400/60 bg-rose-500/10 text-rose-600 dark:text-rose-300 text-[11px] font-extrabold inline-flex items-center gap-1 transition hover:bg-rose-500/20"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>إنهاء</span>
@@ -1495,7 +1493,7 @@ export function CustomerSelfServiceKioskApp() {
                 type="button"
                 data-testid="kiosk-locked-tab-pin-btn"
                 onClick={() => setExitPinModalOpen(true)}
-                className="px-2.5 py-1.5 rounded-xl border border-slate-300 text-slate-700 text-[11px] font-bold inline-flex items-center gap-1"
+                className={`px-2.5 py-1.5 rounded-xl text-[11px] inline-flex items-center gap-1 ${styles.secondaryBtn}`}
               >
                 <Lock className="w-3.5 h-3.5" />
                 <span>تبويب مقفل</span>
@@ -1879,9 +1877,9 @@ export function CustomerSelfServiceKioskApp() {
                 <span>ابدأ طلب أصناف</span>
               </button>
 
-              <div className="pt-2 flex flex-wrap items-center justify-center gap-3 text-xs font-bold text-slate-500">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 text-slate-700">
-                  <ScanBarcode className="w-4 h-4 text-emerald-600" />
+              <div className="pt-2 flex flex-wrap items-center justify-center gap-3 text-xs font-bold">
+                <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full ${styles.toolbarSurface}`}>
+                  <ScanBarcode className="w-4 h-4 shrink-0" style={{ color: "var(--kiosk-accent)" }} />
                   <span>
                     {isDirectGoodsRegScreen
                       ? "أو امسح باركود أي صنف مباشرة للبدء الفوري"
@@ -1895,7 +1893,7 @@ export function CustomerSelfServiceKioskApp() {
                       startNewAtmSession();
                       void toggleCameraScanner();
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-extrabold"
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full ${styles.secondaryBtn}`}
                   >
                     <Camera className="w-3.5 h-3.5" />
                     <span>فتح كاميرا الباركود</span>
@@ -1951,7 +1949,7 @@ export function CustomerSelfServiceKioskApp() {
 
             <form onSubmit={handleRequestEntry} className="space-y-3.5 text-sm">
               <div>
-                <label htmlFor={`${uid}-cname`} className="block text-xs font-extrabold mb-1">
+                <label htmlFor={`${uid}-cname`} className={`block text-xs font-extrabold mb-1 ${styles.heading}`}>
                   اسم العميل أو المحل (اختياري)
                 </label>
                 <input
@@ -1961,11 +1959,11 @@ export function CustomerSelfServiceKioskApp() {
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
                   placeholder="اختياري — اتركه فارغاً للبيع النقدي المباشر"
-                  className="w-full rounded-2xl border border-slate-300 px-4 py-3 font-bold"
+                  className={`w-full rounded-2xl px-4 py-3 font-bold kiosk-themed-input ${styles.modalInput}`}
                 />
               </div>
               <div>
-                <label htmlFor={`${uid}-cphone`} className="block text-xs font-extrabold mb-1">
+                <label htmlFor={`${uid}-cphone`} className={`block text-xs font-extrabold mb-1 ${styles.heading}`}>
                   رقم الجوال (اختياري — لمطابقة حسابك السابق تلقائياً)
                 </label>
                 <input
@@ -1976,15 +1974,15 @@ export function CustomerSelfServiceKioskApp() {
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
                   placeholder="77xxxxxxx (اختياري)"
-                  className="w-full rounded-2xl border border-slate-300 px-4 py-3 font-mono font-bold text-right"
+                  className={`w-full rounded-2xl px-4 py-3 font-mono font-bold text-right kiosk-themed-input ${styles.modalInput}`}
                 />
               </div>
               <div>
-                <label htmlFor={`${uid}-ccard`} className="block text-xs font-extrabold mb-1">
+                <label htmlFor={`${uid}-ccard`} className={`block text-xs font-extrabold mb-1 ${styles.heading}`}>
                   أو رمز بطاقة العميل / QR (اختياري)
                 </label>
                 <div className="relative">
-                  <QrCode className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
+                  <QrCode className="w-4 h-4 opacity-50 absolute right-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     id={`${uid}-ccard`}
                     type="text"
@@ -1992,7 +1990,7 @@ export function CustomerSelfServiceKioskApp() {
                     value={customerCardCode}
                     onChange={(e) => setCustomerCardCode(e.target.value)}
                     placeholder="CUST-0001"
-                    className="w-full rounded-2xl border border-slate-300 pr-10 pl-4 py-2.5 font-mono text-xs"
+                    className={`w-full rounded-2xl pr-10 pl-4 py-2.5 font-mono text-xs text-right kiosk-themed-input ${styles.modalInput}`}
                   />
                 </div>
               </div>
@@ -2000,8 +1998,7 @@ export function CustomerSelfServiceKioskApp() {
                 type="submit"
                 disabled={busy}
                 data-testid="kiosk-request-entry-btn"
-                style={{ backgroundColor: branding.primaryColor }}
-                className="w-full py-3.5 rounded-2xl text-white font-black text-base shadow-md disabled:opacity-45"
+                className={`w-full py-3.5 rounded-2xl font-black text-base shadow-md disabled:opacity-45 ${styles.ctaBtn}`}
               >
                 {busy ? "جاري إصدار رقم الدور..." : "طلب الدخول وإصدار رقم الدور"}
               </button>
@@ -2015,22 +2012,19 @@ export function CustomerSelfServiceKioskApp() {
           activeTicket.gateState === "PENDING_ENTRY_APPROVAL" && (
           <div
             data-testid="kiosk-waiting-approval-step"
-            className="max-w-lg mx-auto mt-6 bg-white rounded-3xl border-2 border-amber-300 shadow-xl p-8 text-center space-y-4"
+            className={`kiosk-panoramic-stage max-w-lg mx-auto mt-6 rounded-3xl p-8 text-center space-y-4 ${styles.modalSurface}`}
           >
-            <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-amber-100 text-amber-700 animate-pulse">
+            <div className={`inline-flex items-center justify-center w-16 h-16 rounded-full animate-pulse ${styles.availBadgeLimited}`}>
               <Clock className="w-8 h-8" />
             </div>
-            <div className="text-xs font-bold text-slate-500">رقم دورك الحالي</div>
-            <div
-              style={{ color: branding.primaryColor }}
-              className="text-5xl font-mono font-black tracking-wider"
-            >
+            <div className={`text-xs font-bold ${styles.muted}`}>رقم دورك الحالي</div>
+            <div className={`text-5xl font-mono font-black tracking-wider ${styles.priceText}`}>
               {activeTicket.queueToken}
             </div>
-            <h2 className="text-lg font-black text-amber-900">
+            <h2 className={`text-lg font-black ${styles.heading}`}>
               بانتظار موافقة الموظف للدخول
             </h2>
-            <p className="text-xs text-slate-600 font-bold">
+            <p className={`text-xs font-bold ${styles.muted}`}>
               مرحباً <strong>{activeTicket.customerName}</strong>
               {activeTicket.isReturningCustomer ? " (تم التعرف على حسابك السابق)" : ""}.
               ستُفتح شاشة تسجيل الأصناف تلقائياً فور موافقة الموظف.
@@ -2039,7 +2033,7 @@ export function CustomerSelfServiceKioskApp() {
               <button
                 type="button"
                 onClick={() => void refreshStatus()}
-                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold inline-flex items-center gap-1.5"
+                className={`px-4 py-2 rounded-xl text-xs inline-flex items-center gap-1.5 ${styles.secondaryBtn}`}
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>تحديث الحالة</span>
@@ -2047,7 +2041,7 @@ export function CustomerSelfServiceKioskApp() {
               <button
                 type="button"
                 onClick={() => resetCustomerSession()}
-                className="px-4 py-2 rounded-xl border border-rose-300 text-rose-700 text-xs font-bold"
+                className="px-4 py-2 rounded-xl border border-rose-400/60 bg-rose-500/10 text-rose-600 dark:text-rose-300 text-xs font-bold"
               >
                 إلغاء والبدء من جديد
               </button>
@@ -2113,14 +2107,14 @@ export function CustomerSelfServiceKioskApp() {
             {isDirectGoodsRegScreen && !activeTicket && (
               <div
                 data-testid="kiosk-direct-goods-customer-bar"
-                className="bg-white rounded-3xl border-2 border-indigo-200 p-4 shadow-xs space-y-2"
+                className={`rounded-3xl p-4 shadow-xs space-y-2.5 transition-colors ${styles.boardShell}`}
               >
-                <div className="font-black text-sm text-indigo-900 flex flex-wrap items-center justify-between gap-2">
+                <div className={`font-black text-sm flex flex-wrap items-center justify-between gap-2 ${styles.heading}`}>
                   <span className="flex items-center gap-1.5">
-                    <UserCheck className="w-4 h-4 text-indigo-600" />
+                    <UserCheck className="w-4 h-4 shrink-0" style={{ color: "var(--kiosk-accent)" }} />
                     <span>تسجيل طلب بضاعة مباشر — اختر الأصناف وأرسل طلبك فوراً</span>
                   </span>
-                  <span className="text-[11px] font-bold text-slate-500">
+                  <span className={`text-[11px] font-bold ${styles.muted}`}>
                     بيانات العميل اختيارية للبيع النقدي المباشر
                   </span>
                 </div>
@@ -2131,7 +2125,7 @@ export function CustomerSelfServiceKioskApp() {
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
                     placeholder="اسم العميل أو المحل (اختياري)"
-                    className="rounded-xl border border-slate-300 px-3 py-2 font-bold"
+                    className={`rounded-xl px-3 py-2 font-bold kiosk-themed-input ${styles.modalInput}`}
                   />
                   <input
                     type="tel"
@@ -2140,7 +2134,7 @@ export function CustomerSelfServiceKioskApp() {
                     value={customerPhone}
                     onChange={(e) => setCustomerPhone(e.target.value)}
                     placeholder="رقم الجوال — اختياري (77xxxxxxx)"
-                    className="rounded-xl border border-slate-300 px-3 py-2 font-mono font-bold text-right"
+                    className={`rounded-xl px-3 py-2 font-mono font-bold text-right kiosk-themed-input ${styles.modalInput}`}
                   />
                   <input
                     type="text"
@@ -2148,20 +2142,18 @@ export function CustomerSelfServiceKioskApp() {
                     value={customerCardCode}
                     onChange={(e) => setCustomerCardCode(e.target.value)}
                     placeholder="أو بطاقة العميل / QR (اختياري)"
-                    className="rounded-xl border border-slate-300 px-3 py-2 font-mono"
+                    className={`rounded-xl px-3 py-2 font-mono text-right kiosk-themed-input ${styles.modalInput}`}
                   />
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-extrabold text-slate-600">توجيه التجهيز لهذا الطلب:</span>
+                    <span className={`font-extrabold ${styles.muted}`}>توجيه التجهيز لهذا الطلب:</span>
                     <button
                       type="button"
                       data-testid="kiosk-staging-counter-btn"
                       onClick={() => setStagingHint("COUNTER_PICKUP")}
-                      className={`px-2.5 py-1 rounded-xl border font-extrabold inline-flex items-center gap-1 ${
-                        stagingHint === "COUNTER_PICKUP"
-                          ? "bg-emerald-600 text-white border-transparent"
-                          : "bg-slate-50 border-slate-300 text-slate-700"
+                      className={`px-2.5 py-1 rounded-xl font-extrabold inline-flex items-center gap-1 transition ${
+                        stagingHint === "COUNTER_PICKUP" ? styles.chipActive : styles.chipIdle
                       }`}
                     >
                       <Receipt className="w-3.5 h-3.5" />
@@ -2171,10 +2163,8 @@ export function CustomerSelfServiceKioskApp() {
                       type="button"
                       data-testid="kiosk-staging-warehouse-btn"
                       onClick={() => setStagingHint("WAREHOUSE_STAGING")}
-                      className={`px-2.5 py-1 rounded-xl border font-extrabold inline-flex items-center gap-1 ${
-                        stagingHint === "WAREHOUSE_STAGING"
-                          ? "bg-indigo-600 text-white border-transparent"
-                          : "bg-slate-50 border-slate-300 text-slate-700"
+                      className={`px-2.5 py-1 rounded-xl font-extrabold inline-flex items-center gap-1 transition ${
+                        stagingHint === "WAREHOUSE_STAGING" ? styles.chipActive : styles.chipIdle
                       }`}
                     >
                       <Warehouse className="w-3.5 h-3.5" />
@@ -2182,7 +2172,7 @@ export function CustomerSelfServiceKioskApp() {
                     </button>
                   </div>
                   {sessionTickets.length > 0 && (
-                    <div className="font-bold text-indigo-700">
+                    <div className={`font-bold ${styles.priceText}`}>
                       طلباتك السابقة في هذه الجلسة:{" "}
                       <span className="font-mono">
                         {sessionTickets.map((t) => t.queueToken).join(" ، ")}
@@ -2194,18 +2184,18 @@ export function CustomerSelfServiceKioskApp() {
             )}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             {/* Catalog Browser (7 cols) styled with Commercial Portal Theme & 5-Mode View Density */}
-            <div className={`lg:col-span-7 rounded-3xl p-4 space-y-3 shadow-xs transition-colors ${styles.boardShell}`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className={`font-black text-sm flex flex-wrap items-center gap-1.5 ${styles.heading}`}>
-                  <Package className="w-4 h-4 text-emerald-600" />
-                  <span>قائمة أسعار اليوم ({fmtNum(catalogMeta.totalCatalogCount)} صنف)</span>
+            <div className={`lg:col-span-7 min-w-0 rounded-3xl p-4 space-y-3 shadow-xs transition-colors ${styles.boardShell}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                <div className={`font-black text-sm flex flex-wrap items-center gap-1.5 min-w-0 ${styles.heading}`}>
+                  <Package className="w-4 h-4 shrink-0" style={{ color: "var(--kiosk-accent)" }} />
+                  <span className="truncate">قائمة أسعار اليوم ({fmtNum(catalogMeta.totalCatalogCount)} صنف)</span>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     data-testid="kiosk-catalog-refresh-btn"
                     onClick={() => setCatalogRefreshTick((n) => n + 1)}
-                    className={`px-2.5 py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1 ${styles.input}`}
+                    className={`px-2.5 py-1.5 rounded-xl text-xs inline-flex items-center gap-1 ${styles.secondaryBtn}`}
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${catalogLoading ? "animate-spin" : ""}`} />
                     <span>تحديث</span>
@@ -2213,10 +2203,8 @@ export function CustomerSelfServiceKioskApp() {
                   <button
                     type="button"
                     onClick={() => void toggleCameraScanner()}
-                    className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1 ${
-                      cameraOpen
-                        ? "border-sky-500 bg-sky-50 text-sky-800"
-                        : styles.input
+                    className={`px-3 py-1.5 rounded-xl text-xs inline-flex items-center gap-1 ${
+                      cameraOpen ? styles.chipActive : styles.secondaryBtn
                     }`}
                   >
                     {cameraOpen ? <CameraOff className="w-3.5 h-3.5" /> : <Camera className="w-3.5 h-3.5" />}
@@ -2226,7 +2214,9 @@ export function CustomerSelfServiceKioskApp() {
                     type="button"
                     data-testid="kiosk-toggle-custom-item-btn"
                     onClick={() => setShowCustomForm((v) => !v)}
-                    className="px-3 py-1.5 rounded-xl border border-emerald-400 bg-emerald-50 text-emerald-800 text-xs font-extrabold inline-flex items-center gap-1"
+                    className={`px-3 py-1.5 rounded-xl text-xs inline-flex items-center gap-1 ${
+                      showCustomForm ? styles.chipActive : styles.secondaryBtn
+                    }`}
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>صنف غير مدرج</span>
@@ -2245,9 +2235,9 @@ export function CustomerSelfServiceKioskApp() {
               {showCustomForm && (
                 <form
                   onSubmit={handleAddCustomItem}
-                  className="p-3 rounded-2xl bg-amber-50 border border-amber-300 space-y-2 text-xs"
+                  className={`p-3 rounded-2xl space-y-2 text-xs ${styles.toolbarSurface}`}
                 >
-                  <div className="font-black text-amber-900">إضافة صنف خاص / غير مدرج في القائمة</div>
+                  <div className={`font-black ${styles.heading}`}>إضافة صنف خاص / غير مدرج في القائمة</div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <input
                       type="text"
@@ -2255,7 +2245,7 @@ export function CustomerSelfServiceKioskApp() {
                       value={customItemName}
                       onChange={(e) => setCustomItemName(e.target.value)}
                       placeholder="اسم الصنف المطلوب..."
-                      className="sm:col-span-2 rounded-xl border border-amber-300 bg-white px-3 py-2 font-bold"
+                      className={`sm:col-span-2 rounded-xl px-3 py-2 font-bold kiosk-themed-input ${styles.modalInput}`}
                     />
                     <input
                       type="number"
@@ -2264,7 +2254,7 @@ export function CustomerSelfServiceKioskApp() {
                       value={customItemQty}
                       onChange={(e) => setCustomItemQty(e.target.value)}
                       placeholder="الكمية"
-                      className="rounded-xl border border-amber-300 bg-white px-3 py-2 font-mono font-bold text-center"
+                      className={`rounded-xl px-3 py-2 font-mono font-bold text-center kiosk-themed-input ${styles.modalInput}`}
                     />
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -2272,7 +2262,7 @@ export function CustomerSelfServiceKioskApp() {
                       aria-label="وحدة الصنف الخاص"
                       value={customItemUnitCode}
                       onChange={(e) => setCustomItemUnitCode(e.target.value)}
-                      className="rounded-xl border border-amber-300 bg-white px-3 py-2 font-bold"
+                      className={`rounded-xl px-3 py-2 font-bold kiosk-themed-input ${styles.modalInput}`}
                     >
                       {unitOptions.map((u) => (
                         <option key={u.code} value={u.code}>
@@ -2287,7 +2277,7 @@ export function CustomerSelfServiceKioskApp() {
                         value={customItemUnitCustom}
                         onChange={(e) => setCustomItemUnitCustom(e.target.value)}
                         placeholder="اكتب اسم الوحدة..."
-                        className="rounded-xl border border-emerald-400 bg-white px-3 py-2 font-bold"
+                        className={`rounded-xl px-3 py-2 font-bold kiosk-themed-input ${styles.modalInput}`}
                       />
                     ) : (
                       <input
@@ -2295,7 +2285,7 @@ export function CustomerSelfServiceKioskApp() {
                         value={customItemNotes}
                         onChange={(e) => setCustomItemNotes(e.target.value)}
                         placeholder="ملاحظة / مواصفات إضافية..."
-                        className="rounded-xl border border-amber-300 bg-white px-3 py-2"
+                        className={`rounded-xl px-3 py-2 kiosk-themed-input ${styles.modalInput}`}
                       />
                     )}
                   </div>
@@ -2303,14 +2293,13 @@ export function CustomerSelfServiceKioskApp() {
                     <button
                       type="button"
                       onClick={() => setShowCustomForm(false)}
-                      className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white font-bold"
+                      className={`px-3 py-1.5 rounded-xl ${styles.secondaryBtn}`}
                     >
                       إلغاء
                     </button>
                     <button
                       type="submit"
-                      style={{ backgroundColor: branding.primaryColor }}
-                      className="px-4 py-1.5 rounded-xl text-white font-black"
+                      className={`px-4 py-1.5 rounded-xl font-black ${styles.ctaBtn}`}
                     >
                       إضافة للطلب
                     </button>
@@ -2320,7 +2309,7 @@ export function CustomerSelfServiceKioskApp() {
 
               {/* 1-Letter Normalized Search Box */}
               <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 opacity-50 absolute right-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   data-testid="kiosk-catalog-search-input"
@@ -2330,17 +2319,17 @@ export function CustomerSelfServiceKioskApp() {
                     setCatalogPage(1);
                   }}
                   placeholder="ابحث بحرف واحد أو أكثر (اسم الصنف، علامة، SKU، أو امسح الباركود)..."
-                  className="w-full rounded-2xl border border-emerald-400 pr-10 pl-9 py-2.5 text-xs font-bold"
+                  className={`w-full rounded-2xl pr-10 pl-9 py-2.5 text-xs font-bold kiosk-themed-input ${styles.modalInput}`}
                 />
                 {catalogLoading ? (
-                  <RefreshCw className="w-4 h-4 animate-spin text-emerald-600 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <RefreshCw className="w-4 h-4 animate-spin absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "var(--kiosk-accent)" }} />
                 ) : (
-                  <ScanBarcode className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <ScanBarcode className="w-4 h-4 opacity-50 absolute left-3 top-1/2 -translate-y-1/2" />
                 )}
               </div>
 
               {/* 7-Template Commercial Category Tabs with Live Counts */}
-              <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="تصنيفات الكتالوج">
+              <div className="flex flex-wrap gap-1.5 min-w-0" role="tablist" aria-label="تصنيفات الكتالوج">
                 <button
                   type="button"
                   onClick={() => {
@@ -2348,10 +2337,8 @@ export function CustomerSelfServiceKioskApp() {
                     setSelectedCategory("ALL");
                     setCatalogPage(1);
                   }}
-                  className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition inline-flex items-center gap-1 ${
-                    selectedTemplate === "ALL"
-                      ? "bg-emerald-600 text-white border-transparent"
-                      : "bg-slate-50 border-slate-200 text-slate-700"
+                  className={`px-3 py-1.5 rounded-xl text-[11px] transition inline-flex items-center gap-1 shrink-0 ${
+                    selectedTemplate === "ALL" ? styles.chipActive : styles.chipIdle
                   }`}
                 >
                   <span>الكل</span>
@@ -2372,10 +2359,8 @@ export function CustomerSelfServiceKioskApp() {
                         setSelectedCategory("ALL");
                         setCatalogPage(1);
                       }}
-                      className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition inline-flex items-center gap-1 ${
-                        selectedTemplate === tpl.templateKey
-                          ? "bg-emerald-600 text-white border-transparent"
-                          : "bg-slate-50 border-slate-200 text-slate-700"
+                      className={`px-3 py-1.5 rounded-xl text-[11px] transition inline-flex items-center gap-1 shrink-0 ${
+                        selectedTemplate === tpl.templateKey ? styles.chipActive : styles.chipIdle
                       }`}
                     >
                       <span>{tpl.shortAr}</span>
@@ -2387,108 +2372,116 @@ export function CustomerSelfServiceKioskApp() {
                 })}
               </div>
 
-              {/* Sub-Category Chips + Availability & Unit Filters (Full Parity with /client/portal/commercial) */}
+              {/* Sub-Category Chips Row (Isolated full-width scroller with min-w-0 & shrink-0 so chips never clip or collide) */}
               {visibleSubCategories.length > 0 && (
-                <div
-                  data-testid="kiosk-subcategory-chips"
-                  className="flex items-center gap-1.5 overflow-x-auto pb-1"
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedCategory("ALL");
-                      setCatalogPage(1);
-                    }}
-                    className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-extrabold border ${
-                      selectedCategory === "ALL"
-                        ? "bg-slate-900 text-white border-transparent"
-                        : "bg-white border-slate-200 text-slate-600"
-                    }`}
+                <div className="min-w-0 w-full overflow-hidden">
+                  <div
+                    data-testid="kiosk-subcategory-chips"
+                    className="flex items-center gap-1.5 overflow-x-auto pb-1.5 min-w-0"
                   >
-                    كل الأقسام الفرعية
-                  </button>
-                  {visibleSubCategories.map((cat) => (
                     <button
-                      key={cat.category}
                       type="button"
                       onClick={() => {
-                        setSelectedCategory(cat.category);
+                        setSelectedCategory("ALL");
                         setCatalogPage(1);
                       }}
-                      className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-extrabold border inline-flex items-center gap-1 ${
-                        selectedCategory === cat.category
-                          ? "bg-indigo-600 text-white border-transparent"
-                          : "bg-white border-slate-200 text-slate-700"
+                      className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-full text-[10px] transition ${
+                        selectedCategory === "ALL" ? styles.chipActive : styles.chipIdle
                       }`}
                     >
-                      <span>{cat.category}</span>
-                      <span className="font-mono opacity-75">({fmtNum(cat.count)})</span>
+                      كل الأقسام الفرعية
                     </button>
-                  ))}
+                    {visibleSubCategories.map((cat) => (
+                      <button
+                        key={cat.category}
+                        type="button"
+                        onClick={() => {
+                          setSelectedCategory(cat.category);
+                          setCatalogPage(1);
+                        }}
+                        className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-full text-[10px] inline-flex items-center gap-1 transition ${
+                          selectedCategory === cat.category ? styles.chipActive : styles.chipIdle
+                        }`}
+                      >
+                        <span>{cat.category}</span>
+                        <span className="font-mono opacity-80">({fmtNum(cat.count)})</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <select
-                    aria-label="تصفية التوفر"
-                    data-testid="kiosk-availability-filter"
-                    value={availabilityFilter}
-                    onChange={(e) => {
-                      setAvailabilityFilter(e.target.value);
-                      setCatalogPage(1);
-                    }}
-                    className="rounded-xl border border-slate-300 bg-white px-2.5 py-1 font-bold"
-                  >
-                    <option value="ALL">كل حالات التوفر</option>
-                    <option value="AVAILABLE">متوفر الآن</option>
-                    <option value="LIMITED">كمية محدودة</option>
-                  </select>
-                  {availableUnits.length > 0 && (
+              {/* Dedicated Filters & Match Counter Row (prevents overlap between sub-category chips & match counter) */}
+              <div className={`pt-2 border-t flex flex-col gap-2 text-[11px] min-w-0 ${styles.divider}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                     <select
-                      aria-label="تصفية الوحدة"
-                      data-testid="kiosk-unit-filter"
-                      value={unitFilter}
+                      aria-label="تصفية التوفر"
+                      data-testid="kiosk-availability-filter"
+                      value={availabilityFilter}
                       onChange={(e) => {
-                        setUnitFilter(e.target.value);
+                        setAvailabilityFilter(e.target.value);
                         setCatalogPage(1);
                       }}
-                      className="rounded-xl border border-slate-300 bg-white px-2.5 py-1 font-bold"
+                      className={`rounded-xl px-2.5 py-1.5 font-bold kiosk-themed-input ${styles.modalInput}`}
                     >
-                      <option value="ALL">كل الوحدات</option>
-                      {availableUnits.map((u) => (
-                        <option key={u.unitCode} value={u.unitCode}>
-                          {u.displayUnitLabel}
-                        </option>
-                      ))}
+                      <option value="ALL">كل حالات التوفر</option>
+                      <option value="AVAILABLE">متوفر الآن</option>
+                      <option value="LIMITED">كمية محدودة</option>
                     </select>
-                  )}
-                  {hasActiveCatalogFilters && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedTemplate("ALL");
-                        setSelectedCategory("ALL");
-                        setAvailabilityFilter("ALL");
-                        setUnitFilter("ALL");
-                        setCatalogSearch("");
-                        setCatalogPage(1);
-                      }}
-                      className="px-2.5 py-1 rounded-xl border border-rose-300 text-rose-700 font-bold"
-                    >
-                      مسح الفلاتر
-                    </button>
-                  )}
-                </div>
-                <div className="font-bold text-slate-500">
-                  المطابق: <span className="font-mono text-slate-900">{fmtNum(catalogMeta.totalMatches)}</span> صنف
+                    {availableUnits.length > 0 && (
+                      <select
+                        aria-label="تصفية الوحدة"
+                        data-testid="kiosk-unit-filter"
+                        value={unitFilter}
+                        onChange={(e) => {
+                          setUnitFilter(e.target.value);
+                          setCatalogPage(1);
+                        }}
+                        className={`rounded-xl px-2.5 py-1.5 font-bold kiosk-themed-input ${styles.modalInput}`}
+                      >
+                        <option value="ALL">كل الوحدات</option>
+                        {availableUnits.map((u) => (
+                          <option key={u.unitCode} value={u.unitCode}>
+                            {u.displayUnitLabel}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    {hasActiveCatalogFilters && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedTemplate("ALL");
+                          setSelectedCategory("ALL");
+                          setAvailabilityFilter("ALL");
+                          setUnitFilter("ALL");
+                          setCatalogSearch("");
+                          setCatalogPage(1);
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl border border-rose-400/60 bg-rose-500/10 text-rose-600 dark:text-rose-300 font-bold shrink-0"
+                      >
+                        مسح الفلاتر
+                      </button>
+                    )}
+                  </div>
+                  <div
+                    data-testid="kiosk-match-counter"
+                    className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-xl font-bold ${styles.toolbarSurface}`}
+                  >
+                    المطابق:{" "}
+                    <span className={`font-mono font-black ${styles.priceText}`}>
+                      {fmtNum(catalogMeta.totalMatches)}
+                    </span>{" "}
+                    صنف
+                  </div>
                 </div>
               </div>
 
-              {/* Touch-Friendly Catalog Grid (5-Mode View Density + Theme Styles) */}
+              {/* Touch-Friendly Catalog Grid (5-Mode View Density + Harmonized Price/Unit Badges) */}
               <div className={`${catalogGridClass} max-h-[480px] overflow-y-auto pr-0.5`}>
                 {catalogItems.length === 0 && !catalogLoading ? (
-                  <div className="col-span-full p-8 text-center text-xs opacity-70 border border-dashed rounded-2xl">
+                  <div className={`col-span-full p-8 text-center text-xs border border-dashed rounded-2xl ${styles.divider} ${styles.muted}`}>
                     لا توجد أصناف مطابقة — جرّب كلمة أخرى أو اضغط &quot;صنف غير مدرج&quot;.
                   </div>
                 ) : (
@@ -2511,17 +2504,17 @@ export function CustomerSelfServiceKioskApp() {
                           <div className={`font-black leading-snug ${viewMode === "large_icons" ? "text-sm" : "text-xs"} ${styles.heading}`}>
                             {it.nameAr}
                           </div>
-                          <div className={`text-[10px] font-mono ${styles.muted}`}>
+                          <div className={`text-[10px] font-mono truncate ${styles.muted}`}>
                             {it.sku} {it.brand ? `· ${it.brand}` : ""} {it.categoryLabel ? `· ${it.categoryLabel}` : ""}
                           </div>
                         </div>
                         <span
                           className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
                             it.availabilityStatus === "LIMITED"
-                              ? "bg-amber-100 text-amber-800"
+                              ? styles.availBadgeLimited
                               : it.inStock
-                                ? "bg-emerald-100 text-emerald-800"
-                                : "bg-slate-200 text-slate-700"
+                                ? styles.availBadgeOk
+                                : styles.availBadgeOut
                           }`}
                         >
                           {it.availabilityStatus === "LIMITED"
@@ -2537,9 +2530,9 @@ export function CustomerSelfServiceKioskApp() {
                             key={`${it.id}-${tier.unitCode}`}
                             type="button"
                             onClick={() => addCatalogItemToCart(it, tier.unitCode)}
-                            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold inline-flex items-center gap-1 transition ${styles.ctaBtn}`}
+                            className={`px-2.5 py-1.5 rounded-xl text-[11px] inline-flex items-center gap-1 transition ${styles.unitTierBtn}`}
                           >
-                            <Plus className="w-3 h-3" />
+                            <Plus className="w-3 h-3 shrink-0" />
                             <span>{tier.unitLabel}</span>
                             {tier.multiplierToBase > 1 && (
                               <span className="font-mono opacity-80">×{tier.multiplierToBase}</span>
@@ -2557,26 +2550,26 @@ export function CustomerSelfServiceKioskApp() {
               {catalogPagination.totalPages > 1 && (
                 <div
                   data-testid="kiosk-catalog-pagination"
-                  className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200 text-[11px]"
+                  className={`flex items-center justify-between gap-2 pt-2 border-t text-[11px] ${styles.divider}`}
                 >
                   <button
                     type="button"
                     disabled={catalogPage <= 1 || catalogLoading}
                     onClick={() => setCatalogPage((p) => Math.max(1, p - 1))}
-                    className="px-3 py-1.5 rounded-xl border border-slate-300 font-bold disabled:opacity-40"
+                    className={`px-3 py-1.5 rounded-xl disabled:opacity-40 ${styles.secondaryBtn}`}
                   >
                     السابق
                   </button>
-                  <span className="font-bold text-slate-600">
-                    صفحة <span className="font-mono text-slate-900">{catalogPagination.page}</span> من{" "}
-                    <span className="font-mono text-slate-900">{catalogPagination.totalPages}</span>{" "}
+                  <span className={`font-bold ${styles.muted}`}>
+                    صفحة <span className={`font-mono ${styles.heading}`}>{catalogPagination.page}</span> من{" "}
+                    <span className={`font-mono ${styles.heading}`}>{catalogPagination.totalPages}</span>{" "}
                     ({fmtNum(catalogItems.length)} / {fmtNum(catalogPagination.filteredTotalCount)})
                   </span>
                   <button
                     type="button"
                     disabled={!catalogPagination.hasMore || catalogLoading}
                     onClick={() => setCatalogPage((p) => p + 1)}
-                    className="px-3 py-1.5 rounded-xl border border-slate-300 font-bold disabled:opacity-40"
+                    className={`px-3 py-1.5 rounded-xl disabled:opacity-40 ${styles.secondaryBtn}`}
                   >
                     التالي
                   </button>
@@ -2584,22 +2577,22 @@ export function CustomerSelfServiceKioskApp() {
               )}
             </div>
 
-            {/* Cart & Submit Panel (5 cols) */}
+            {/* Cart & Submit Panel (5 cols — 100% Theme-Aware Inputs & Surfaces) */}
             <div
               ref={cartSectionRef}
-              className={`lg:col-span-5 rounded-3xl p-4 flex flex-col justify-between space-y-3 shadow-xs ${styles.boardShell}`}
+              className={`lg:col-span-5 min-w-0 rounded-3xl p-4 flex flex-col justify-between space-y-3 shadow-xs ${styles.boardShell}`}
             >
               <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="font-black text-sm flex items-center gap-1.5">
-                    <ShoppingCart className="w-4 h-4 text-emerald-600" />
+                <div className="flex items-center justify-between gap-2">
+                  <div className={`font-black text-sm flex items-center gap-1.5 ${styles.heading}`}>
+                    <ShoppingCart className="w-4 h-4 shrink-0" style={{ color: "var(--kiosk-accent)" }} />
                     <span>سلة طلبك ({cart.length})</span>
                   </div>
                   {cart.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setCart([])}
-                      className="text-[11px] text-rose-600 font-bold"
+                      className="text-[11px] text-rose-500 hover:text-rose-600 font-extrabold"
                     >
                       تفريغ السلة
                     </button>
@@ -2607,7 +2600,7 @@ export function CustomerSelfServiceKioskApp() {
                 </div>
 
                 {cart.length === 0 ? (
-                  <div className="p-8 rounded-2xl border border-dashed border-slate-300 text-center text-xs text-slate-500">
+                  <div className={`p-8 rounded-2xl border border-dashed text-center text-xs ${styles.divider} ${styles.muted}`}>
                     اختر الأصناف من القائمة أو امسح الباركود لإضافتها إلى طلبك.
                   </div>
                 ) : (
@@ -2615,13 +2608,13 @@ export function CustomerSelfServiceKioskApp() {
                     {cart.map((line) => (
                       <div
                         key={line.key}
-                        className="p-2.5 rounded-2xl border border-slate-200 bg-slate-50/60 space-y-2 text-xs"
+                        className={`p-2.5 rounded-2xl space-y-2 text-xs kiosk-themed-surface ${styles.cartRow}`}
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <div className="font-black leading-snug">
+                          <div className={`font-black leading-snug ${styles.heading}`}>
                             {line.description}
                             {line.isUnlistedCustom && (
-                              <span className="mr-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px]">
+                              <span className={`mr-1.5 px-1.5 py-0.5 rounded text-[10px] ${styles.availBadgeLimited}`}>
                                 طلب خاص
                               </span>
                             )}
@@ -2629,7 +2622,7 @@ export function CustomerSelfServiceKioskApp() {
                           <button
                             type="button"
                             onClick={() => setCart((prev) => prev.filter((l) => l.key !== line.key))}
-                            className="text-rose-600 p-1"
+                            className="text-rose-500 hover:text-rose-600 p-1 shrink-0"
                             aria-label="حذف الصنف"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -2664,7 +2657,7 @@ export function CustomerSelfServiceKioskApp() {
                                 )
                               );
                             }}
-                            className="rounded-xl border border-slate-300 bg-white px-2 py-1.5 font-bold text-[11px]"
+                            className={`rounded-xl px-2 py-1.5 font-bold text-[11px] kiosk-themed-input ${styles.modalInput}`}
                           >
                             {line.unitTiers.map((t) => (
                               <option key={t.unitCode} value={t.unitCode}>
@@ -2698,7 +2691,7 @@ export function CustomerSelfServiceKioskApp() {
                                   )
                                 )
                               }
-                              className="w-7 h-7 rounded-lg border border-slate-300 bg-white font-black"
+                              className={`w-7 h-7 rounded-lg font-black ${styles.secondaryBtn}`}
                             >
                               -
                             </button>
@@ -2716,7 +2709,7 @@ export function CustomerSelfServiceKioskApp() {
                                   )
                                 )
                               }
-                              className="w-12 rounded-lg border border-slate-300 bg-white py-1 text-center font-mono font-black"
+                              className={`w-12 rounded-lg py-1 text-center font-mono font-black kiosk-themed-input ${styles.modalInput}`}
                             />
                             <button
                               type="button"
@@ -2727,13 +2720,13 @@ export function CustomerSelfServiceKioskApp() {
                                   )
                                 )
                               }
-                              className="w-7 h-7 rounded-lg border border-slate-300 bg-white font-black"
+                              className={`w-7 h-7 rounded-lg font-black ${styles.secondaryBtn}`}
                             >
                               +
                             </button>
                           </div>
 
-                          <div className="text-left font-mono font-black text-emerald-700">
+                          <div className={`text-left font-mono font-black ${styles.priceText}`}>
                             {line.unitPrice > 0
                               ? fmtNum(line.quantity * line.unitPrice)
                               : "عند الكاشير"}
@@ -2758,7 +2751,7 @@ export function CustomerSelfServiceKioskApp() {
                               )
                             }
                             placeholder="اكتب اسم الوحدة المخصصة..."
-                            className="w-full rounded-xl border border-emerald-400 bg-white px-2.5 py-1.5 text-[11px] font-bold"
+                            className={`w-full rounded-xl px-2.5 py-1.5 text-[11px] font-bold kiosk-themed-input ${styles.modalInput}`}
                           />
                         )}
                       </div>
@@ -2767,17 +2760,18 @@ export function CustomerSelfServiceKioskApp() {
                 )}
               </div>
 
-              <div className="space-y-2.5 pt-2 border-t border-slate-200">
+              <div className={`space-y-2.5 pt-2.5 border-t ${styles.divider}`}>
                 <input
                   type="text"
+                  data-testid="kiosk-cart-notes-input"
                   value={cartNotes}
                   onChange={(e) => setCartNotes(e.target.value)}
                   placeholder="ملاحظات إضافية للبائع (اختياري)..."
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  className={`w-full rounded-xl px-3 py-2 text-xs font-bold kiosk-themed-input ${styles.modalInput}`}
                 />
-                <div className="flex justify-between items-center text-sm font-black px-1">
+                <div className={`flex justify-between items-center text-sm font-black px-1 ${styles.heading}`}>
                   <span>الإجمالي التقديري:</span>
-                  <span className="font-mono text-lg text-emerald-700">
+                  <span className={`font-mono text-lg ${styles.priceText}`}>
                     {formatMoney(cartTotal, activeTicket?.currency || "YER")}
                   </span>
                 </div>
@@ -2786,8 +2780,7 @@ export function CustomerSelfServiceKioskApp() {
                   disabled={busy || cart.length === 0}
                   data-testid="kiosk-submit-goods-btn"
                   onClick={() => void handleSubmitGoods()}
-                  style={{ backgroundColor: branding.primaryColor }}
-                  className="w-full py-3.5 rounded-2xl text-white font-black text-sm shadow-md disabled:opacity-45"
+                  className={`w-full py-3.5 rounded-2xl font-black text-sm shadow-md disabled:opacity-45 ${styles.ctaBtn}`}
                 >
                   {busy
                     ? "جاري إرسال الطلب..."
@@ -2799,28 +2792,28 @@ export function CustomerSelfServiceKioskApp() {
             </div>
           </div>
 
-          {/* Sticky Mobile/Tablet Continue Order Bar (matches /client/portal/commercial) */}
+          {/* Sticky Theme-Aware Continue Order Dock (eliminates hardcoded dark slate-900 dock) */}
           {cart.length > 0 && (
             <div
               data-testid="kiosk-sticky-continue-bar"
-              className="sticky bottom-3 z-20 rounded-2xl bg-slate-900 text-white px-4 py-3 shadow-xl flex flex-wrap items-center justify-between gap-3"
+              className={`sticky bottom-3 z-20 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 kiosk-themed-dock ${styles.dockSurface}`}
             >
-              <div className="text-xs font-bold flex flex-wrap items-center gap-3">
-                <span className="inline-flex items-center gap-1.5 font-black">
-                  <ShoppingCart className="w-4 h-4 text-emerald-400" />
+              <div className="text-xs font-bold flex flex-wrap items-center gap-3 min-w-0">
+                <span className={`inline-flex items-center gap-1.5 font-black ${styles.heading}`}>
+                  <ShoppingCart className="w-4 h-4 shrink-0" style={{ color: "var(--kiosk-accent)" }} />
                   <span>{fmtNum(cart.length)} أصناف محددة</span>
                 </span>
-                <span className="font-mono text-emerald-300 font-black">
+                <span className={`font-mono font-black ${styles.priceText}`}>
                   {formatMoney(cartTotal, activeTicket?.currency || "YER")}
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() =>
                     cartSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
                   }
-                  className="px-3 py-1.5 rounded-xl border border-slate-600 text-xs font-extrabold"
+                  className={`px-3 py-1.5 rounded-xl text-xs ${styles.secondaryBtn}`}
                 >
                   مراجعة السلة
                 </button>
@@ -2828,8 +2821,7 @@ export function CustomerSelfServiceKioskApp() {
                   type="button"
                   disabled={busy}
                   onClick={() => void handleSubmitGoods()}
-                  style={{ backgroundColor: branding.primaryColor }}
-                  className="px-4 py-1.5 rounded-xl text-white font-black text-xs shadow-sm"
+                  className={`px-4 py-1.5 rounded-xl font-black text-xs shadow-sm ${styles.ctaBtn}`}
                 >
                   استكمال تسجيل طلب ({cart.length})
                 </button>
@@ -2846,30 +2838,27 @@ export function CustomerSelfServiceKioskApp() {
               data-testid="kiosk-waiting-payment-step"
               className={`kiosk-panoramic-stage max-w-xl mx-auto mt-4 rounded-3xl p-6 space-y-5 text-center ${styles.modalSurface}`}
             >
-              <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-emerald-100 text-emerald-700">
+              <div className={`inline-flex items-center justify-center w-16 h-16 rounded-full ${styles.availBadgeOk}`}>
                 <CheckCircle2 className="w-9 h-9" />
               </div>
               <div>
-                <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-bold text-slate-500">
+                <div className={`flex flex-wrap items-center justify-center gap-2 text-xs font-bold ${styles.muted}`}>
                   <span>رقم الدور</span>
-                  <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[11px] font-extrabold">
+                  <span className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${styles.categoryBadge}`}>
                     طلب #{activeTicket.sessionSequence || sessionTickets.length + 1} في هذه الجلسة
                   </span>
                   {activeTicket.stagingHint === "WAREHOUSE_STAGING" && (
-                    <span className="px-2 py-0.5 rounded-full bg-cyan-100 text-cyan-800 text-[11px] font-extrabold">
+                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${styles.packagingBadge}`}>
                       تجهيز مستودع
                     </span>
                   )}
                 </div>
-                <div
-                  style={{ color: branding.primaryColor }}
-                  className="text-5xl font-mono font-black tracking-wider mt-1"
-                >
+                <div className={`text-5xl font-mono font-black tracking-wider mt-1 ${styles.priceText}`}>
                   {activeTicket.queueToken}
                 </div>
               </div>
 
-              <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 font-black text-emerald-900 text-sm">
+              <div className={`p-3 rounded-2xl font-black text-sm ${styles.toolbarSurface}`}>
                 {STATE_LABEL_AR[activeTicket.gateState]}
               </div>
 
@@ -2895,9 +2884,7 @@ export function CustomerSelfServiceKioskApp() {
                     <div
                       key={st.key}
                       className={`py-2 px-1 rounded-xl border ${
-                        reached
-                          ? "bg-emerald-600 text-white border-transparent"
-                          : "bg-slate-50 text-slate-400 border-slate-200"
+                        reached ? styles.chipActive : styles.chipIdle
                       }`}
                     >
                       {st.label}
@@ -2906,12 +2893,12 @@ export function CustomerSelfServiceKioskApp() {
                 })}
               </div>
 
-              <div className="text-right rounded-2xl border border-slate-200 p-3 space-y-1.5 text-xs">
-                <div className="flex justify-between font-bold">
+              <div className={`text-right rounded-2xl p-3 space-y-1.5 text-xs ${styles.cartRow}`}>
+                <div className={`flex justify-between font-bold ${styles.heading}`}>
                   <span>العميل: {activeTicket.customerName}</span>
                   <span>الأصناف: {activeTicket.lines.length}</span>
                 </div>
-                <div className="flex justify-between font-black text-emerald-700">
+                <div className={`flex justify-between font-black ${styles.priceText}`}>
                   <span>الإجمالي:</span>
                   <span className="font-mono">
                     {formatMoney(
@@ -2921,7 +2908,7 @@ export function CustomerSelfServiceKioskApp() {
                   </span>
                 </div>
                 {sessionTickets.length > 0 && (
-                  <div className="text-[11px] font-bold text-indigo-700 pt-1 border-t border-slate-100">
+                  <div className={`text-[11px] font-bold pt-1 border-t ${styles.divider} ${styles.priceText}`}>
                     كل تذاكر هذه الجلسة:{" "}
                     <span className="font-mono">
                       {[...sessionTickets.map((t) => t.queueToken), activeTicket.queueToken].join(" ، ")}
@@ -2929,7 +2916,7 @@ export function CustomerSelfServiceKioskApp() {
                   </div>
                 )}
                 {activeTicket.invoiceNumber && (
-                  <div className="font-mono text-[11px] text-slate-600">
+                  <div className={`font-mono text-[11px] ${styles.muted}`}>
                     فاتورة: {activeTicket.invoiceNumber}
                     {activeTicket.receiptVoucherNumber
                       ? ` • سند قبض: ${activeTicket.receiptVoucherNumber}`
@@ -2944,8 +2931,7 @@ export function CustomerSelfServiceKioskApp() {
                   type="button"
                   data-testid="kiosk-atm-chain-another-btn"
                   onClick={chainAnotherRequestInSession}
-                  style={{ backgroundColor: branding.primaryColor }}
-                  className="w-full py-3.5 px-4 rounded-2xl text-white font-black text-sm shadow-md inline-flex items-center justify-center gap-2"
+                  className={`w-full py-3.5 px-4 rounded-2xl font-black text-sm shadow-md inline-flex items-center justify-center gap-2 ${styles.ctaBtn}`}
                 >
                   <Plus className="w-5 h-5" />
                   <span>إضافة طلب أصناف آخر (ضمن نفس الجلسة)</span>
@@ -2955,7 +2941,7 @@ export function CustomerSelfServiceKioskApp() {
                   <button
                     type="button"
                     onClick={() => printProformaSlip(activeTicket, "THERMAL_80MM")}
-                    className="px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-slate-50 font-black text-xs inline-flex items-center gap-1.5"
+                    className={`px-3.5 py-2.5 rounded-2xl text-xs inline-flex items-center gap-1.5 ${styles.secondaryBtn}`}
                   >
                     <Receipt className="w-4 h-4" />
                     <span>طباعة 80mm</span>
@@ -2963,7 +2949,7 @@ export function CustomerSelfServiceKioskApp() {
                   <button
                     type="button"
                     onClick={() => printProformaSlip(activeTicket, "A4_PORTRAIT")}
-                    className="px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-slate-50 font-black text-xs inline-flex items-center gap-1.5"
+                    className={`px-3.5 py-2.5 rounded-2xl text-xs inline-flex items-center gap-1.5 ${styles.secondaryBtn}`}
                   >
                     <Printer className="w-4 h-4" />
                     <span>طباعة A4 PDF</span>
@@ -2971,7 +2957,7 @@ export function CustomerSelfServiceKioskApp() {
                   <button
                     type="button"
                     onClick={() => shareProformaWhatsApp(activeTicket)}
-                    className="px-3.5 py-2.5 rounded-2xl bg-emerald-600 text-white font-black text-xs inline-flex items-center gap-1.5"
+                    className={`px-3.5 py-2.5 rounded-2xl text-xs inline-flex items-center gap-1.5 ${styles.ctaBtn}`}
                   >
                     <Send className="w-4 h-4" />
                     <span>مشاركة الإيصال</span>
@@ -2984,7 +2970,7 @@ export function CustomerSelfServiceKioskApp() {
                   onClick={() =>
                     resetCustomerSession("تم إنهاء الجلسة والعودة للشاشة الرئيسية للعميل التالي")
                   }
-                  className="w-full py-3 px-4 rounded-2xl border-2 border-slate-300 text-slate-800 hover:bg-slate-100 font-black text-sm inline-flex items-center justify-center gap-2"
+                  className={`w-full py-3 px-4 rounded-2xl font-black text-sm inline-flex items-center justify-center gap-2 ${styles.secondaryBtn}`}
                 >
                   <RotateCcw className="w-4 h-4" />
                   <span>إنهاء والعودة للرئيسية</span>

@@ -886,6 +886,79 @@ body.mobile-simulator-active #erpAppFrame {
   animation-delay: calc(var(--stagger-index, 0) * 24ms);
 }
 
+/* Unified Kiosk Theme Tokens (4 Presets + High-Contrast Support) */
+[data-kiosk-theme="emerald"] {
+  --kiosk-surface: #ffffff;
+  --kiosk-surface-subtle: #f2faf6;
+  --kiosk-input-bg: #f6fcf9;
+  --kiosk-border: #a7f3d0;
+  --kiosk-accent: #059669;
+  --kiosk-accent-contrast: #ffffff;
+  --kiosk-text: #0f172a;
+  --kiosk-muted: #475569;
+}
+
+[data-kiosk-theme="light"] {
+  --kiosk-surface: #ffffff;
+  --kiosk-surface-subtle: #f8fafc;
+  --kiosk-input-bg: #f8fafc;
+  --kiosk-border: #cbd5e1;
+  --kiosk-accent: #0284c7;
+  --kiosk-accent-contrast: #ffffff;
+  --kiosk-text: #0f172a;
+  --kiosk-muted: #475569;
+}
+
+[data-kiosk-theme="dark"] {
+  --kiosk-surface: #0f172a;
+  --kiosk-surface-subtle: #1e293b;
+  --kiosk-input-bg: #1e293b;
+  --kiosk-border: #334155;
+  --kiosk-accent: #10b981;
+  --kiosk-accent-contrast: #022c22;
+  --kiosk-text: #f8fafc;
+  --kiosk-muted: #94a3b8;
+}
+
+[data-kiosk-theme="sand"] {
+  --kiosk-surface: #fffdf9;
+  --kiosk-surface-subtle: #f5ebd8;
+  --kiosk-input-bg: #fbf6ec;
+  --kiosk-border: #dec9a8;
+  --kiosk-accent: #b45309;
+  --kiosk-accent-contrast: #ffffff;
+  --kiosk-text: #271e14;
+  --kiosk-muted: #6e5840;
+}
+
+[data-kiosk-theme][data-kiosk-hc="1"] {
+  --kiosk-border: currentColor;
+}
+
+.kiosk-themed-dock {
+  background-color: var(--kiosk-surface);
+  color: var(--kiosk-text);
+  border: 1px solid var(--kiosk-border);
+}
+
+.kiosk-themed-input {
+  background-color: var(--kiosk-input-bg);
+  color: var(--kiosk-text);
+  border: 1px solid var(--kiosk-border);
+}
+
+.kiosk-themed-input:focus {
+  border-color: var(--kiosk-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--kiosk-accent) 28%, transparent);
+  outline: none;
+}
+
+.kiosk-themed-surface {
+  background-color: var(--kiosk-surface-subtle);
+  color: var(--kiosk-text);
+  border: 1px solid var(--kiosk-border);
+}
+
 [data-motion-mode="calm"] .sm-modal-pop,
 [data-motion-mode="calm"] .kiosk-panoramic-stage,
 [data-motion-mode="calm"] .kiosk-card-stagger {

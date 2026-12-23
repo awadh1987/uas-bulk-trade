@@ -142,6 +142,14 @@ export interface CatalogThemeSurfaceStyles {
   modalSurface: string;
   modalInput: string;
   secondaryBtn: string;
+  dockSurface: string;
+  cartRow: string;
+  chipActive: string;
+  chipIdle: string;
+  unitTierBtn: string;
+  availBadgeOk: string;
+  availBadgeLimited: string;
+  availBadgeOut: string;
   card: string;
   cardOut: string;
   heading: string;
@@ -178,6 +186,21 @@ export function getCatalogThemeStyles(
         : "bg-slate-800/90 text-slate-100 placeholder:text-slate-400 border border-slate-600 focus:border-emerald-400 focus:ring-2 focus:ring-emerald-400/30 outline-none",
       secondaryBtn:
         "bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-extrabold transition",
+      dockSurface: highContrast
+        ? "bg-slate-900 text-white border-2 border-emerald-400 shadow-2xl"
+        : "bg-slate-900/95 text-slate-100 border border-slate-700 shadow-2xl backdrop-blur-md",
+      cartRow: highContrast
+        ? "bg-slate-950 text-white border-2 border-slate-500"
+        : "bg-slate-800/70 text-slate-100 border border-slate-700/80",
+      chipActive: "bg-emerald-500 text-slate-950 border-transparent font-black shadow-xs",
+      chipIdle:
+        "bg-slate-800/80 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold",
+      unitTierBtn: highContrast
+        ? "bg-emerald-500 hover:bg-emerald-400 text-slate-950 border-2 border-white font-black"
+        : "bg-emerald-500/15 hover:bg-emerald-500 text-emerald-200 hover:text-slate-950 border border-emerald-500/45 font-extrabold",
+      availBadgeOk: "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40",
+      availBadgeLimited: "bg-amber-500/20 text-amber-300 border border-amber-500/40",
+      availBadgeOut: "bg-slate-800 text-slate-300 border border-slate-600",
       card: highContrast
         ? "bg-slate-900 text-white border-2 border-slate-400 hover:border-emerald-400 shadow-md"
         : "bg-slate-900/90 text-slate-100 border border-slate-700/80 hover:border-emerald-400/80 hover:shadow-lg hover:shadow-emerald-950/30",
@@ -218,6 +241,21 @@ export function getCatalogThemeStyles(
         : "bg-[#fbf6ec] text-[#271e14] placeholder:text-[#826a50] border border-[#d6c2a3] focus:border-[#b45309] focus:ring-2 focus:ring-amber-500/25 outline-none",
       secondaryBtn:
         "bg-[#f4ead7] hover:bg-[#ead9bc] text-[#271e14] border border-[#d6c2a3] font-extrabold transition",
+      dockSurface: highContrast
+        ? "bg-[#fffdf9] text-[#1c130a] border-2 border-[#78532a] shadow-2xl"
+        : "bg-[#fffdf9]/95 text-[#271e14] border-2 border-[#d6c2a3] shadow-xl backdrop-blur-md",
+      cartRow: highContrast
+        ? "bg-[#f5ebd8] text-[#1c130a] border-2 border-[#78532a]"
+        : "bg-[#f6efe2] text-[#271e14] border border-[#e3d2b7]",
+      chipActive: "bg-[#b45309] text-white border-transparent font-black shadow-xs",
+      chipIdle:
+        "bg-[#fffdf9] hover:bg-[#f4ead7] text-[#4a3723] border border-[#dec9a8] font-bold",
+      unitTierBtn: highContrast
+        ? "bg-[#b45309] hover:bg-[#92400e] text-white border-2 border-[#78532a] font-black"
+        : "bg-[#f5ebd8] hover:bg-[#b45309] text-[#78350f] hover:text-white border border-[#d6b384] font-extrabold",
+      availBadgeOk: "bg-emerald-100 text-emerald-900 border border-emerald-300",
+      availBadgeLimited: "bg-amber-100 text-amber-950 border border-amber-300",
+      availBadgeOut: "bg-[#efe4d0] text-[#5e4933] border border-[#d6c2a3]",
       card: highContrast
         ? "bg-[#fffdf9] text-[#1c130a] border-2 border-[#78532a] hover:border-[#b45309] shadow-sm"
         : "bg-[#fffdf9] text-[#271e14] border border-[#e4d4bc] hover:border-[#d97706] hover:shadow-md hover:shadow-amber-900/10",
@@ -258,6 +296,21 @@ export function getCatalogThemeStyles(
         : "bg-slate-50 text-slate-900 placeholder:text-slate-500 border border-slate-300 focus:bg-white focus:border-sky-500 focus:ring-2 focus:ring-sky-500/25 outline-none",
       secondaryBtn:
         "bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-extrabold transition",
+      dockSurface: highContrast
+        ? "bg-white text-slate-950 border-2 border-slate-900 shadow-2xl"
+        : "bg-white/95 text-slate-900 border-2 border-sky-200 shadow-xl backdrop-blur-md",
+      cartRow: highContrast
+        ? "bg-slate-100 text-slate-950 border-2 border-slate-800"
+        : "bg-slate-50 text-slate-900 border border-slate-200",
+      chipActive: "bg-sky-600 text-white border-transparent font-black shadow-xs",
+      chipIdle:
+        "bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold",
+      unitTierBtn: highContrast
+        ? "bg-sky-700 hover:bg-sky-800 text-white border-2 border-slate-900 font-black"
+        : "bg-sky-50 hover:bg-sky-600 text-sky-900 hover:text-white border border-sky-300 font-extrabold",
+      availBadgeOk: "bg-emerald-50 text-emerald-800 border border-emerald-200",
+      availBadgeLimited: "bg-amber-50 text-amber-900 border border-amber-200",
+      availBadgeOut: "bg-slate-100 text-slate-600 border border-slate-300",
       card: highContrast
         ? "bg-white text-slate-950 border-2 border-slate-800 hover:border-sky-700 shadow-sm"
         : "bg-white text-slate-900 border border-slate-200/90 hover:border-sky-500 hover:shadow-md hover:shadow-slate-200/70",
@@ -297,6 +350,21 @@ export function getCatalogThemeStyles(
       : "bg-emerald-50/40 text-slate-900 placeholder:text-slate-500 border border-emerald-300/80 focus:bg-white focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/25 outline-none",
     secondaryBtn:
       "bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 font-extrabold transition",
+    dockSurface: highContrast
+      ? "bg-white text-slate-950 border-2 border-emerald-800 shadow-2xl"
+      : "bg-white/95 text-slate-900 border-2 border-emerald-300 shadow-xl backdrop-blur-md",
+    cartRow: highContrast
+      ? "bg-emerald-50 text-slate-950 border-2 border-emerald-700"
+      : "bg-emerald-50/45 text-slate-900 border border-emerald-200/80",
+    chipActive: "bg-emerald-600 text-white border-transparent font-black shadow-xs",
+    chipIdle:
+      "bg-white hover:bg-emerald-50 text-slate-700 border border-emerald-200 font-bold",
+    unitTierBtn: highContrast
+      ? "bg-emerald-700 hover:bg-emerald-800 text-white border-2 border-emerald-950 font-black"
+      : "bg-emerald-50 hover:bg-emerald-600 text-emerald-900 hover:text-white border border-emerald-300 font-extrabold",
+    availBadgeOk: "bg-emerald-100 text-emerald-900 border border-emerald-200",
+    availBadgeLimited: "bg-amber-100 text-amber-900 border border-amber-200",
+    availBadgeOut: "bg-slate-100 text-slate-600 border border-slate-300",
     card: highContrast
       ? "bg-white dark:bg-slate-900 text-slate-950 dark:text-white border-2 border-emerald-700 dark:border-emerald-400 hover:border-emerald-800 shadow-sm"
       : "bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-emerald-200/75 dark:border-slate-700 hover:border-emerald-500 hover:shadow-md hover:shadow-emerald-900/10",
