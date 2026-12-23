@@ -22,13 +22,101 @@ import { dAdd, dMul, round2Decimal, round4Decimal } from "@/lib/decimalMath";
 
 export type KioskLiveStatus = "online" | "idle" | "stalled" | "in_takeover";
 export type KioskLiveStep = "catalog" | "cart" | "checkout" | "receipt";
+export type KioskVisualFeedMode = "OFF" | "CANVAS_SNAPSHOT" | "WEBRTC";
 
 export const DEFAULT_TAKEOVER_LEASE_TTL_SEC = 45;
 export const MIN_TAKEOVER_LEASE_TTL_SEC = 2;
 export const MAX_TAKEOVER_LEASE_TTL_SEC = 180;
+export const MAX_VISUAL_FRAME_DATA_URL_LEN = 140_000;
+export const MAX_WEBRTC_SDP_LEN = 32_000;
 const SHADOW_VIEWER_TTL_MS = 25_000;
+const VISUAL_FRAME_TTL_MS = 18_000;
+const POINTER_TTL_MS = 12_000;
+const WEBRTC_SIGNAL_TTL_MS = 45_000;
 const STALLED_THRESHOLD_SEC = 45;
 const ONLINE_HEARTBEAT_WINDOW_SEC = 45;
+
+export interface KioskClickRipple {
+  seq: number;
+  xRatio: number;
+  yRatio: number;
+  at: string;
+}
+
+export interface KioskPointerState {
+  xRatio: number;
+  yRatio: number;
+  scrollYRatio: number;
+  scrollTopPx: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  visible: boolean;
+  updatedAt: string;
+  updatedAtMs: number;
+  clickRipple: KioskClickRipple | null;
+}
+
+export interface PublicKioskPointerView {
+  xRatio: number;
+  yRatio: number;
+  scrollYRatio: number;
+  scrollTopPx: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  visible: boolean;
+  updatedAt: string;
+  clickRipple: KioskClickRipple | null;
+  staffDisplay?: string | null;
+}
+
+export interface KioskWebRtcIceCandidate {
+  candidate: string;
+  sdpMid?: string | null;
+  sdpMLineIndex?: number | null;
+}
+
+interface StoredVisualFeedState {
+  optIn: boolean;
+  mode: KioskVisualFeedMode;
+  frameDataUrl: string | null;
+  frameWidth: number;
+  frameHeight: number;
+  frameSeq: number;
+  capturedAt: string | null;
+  capturedAtMs: number;
+  piiMasked: boolean;
+  bytesApprox: number;
+  webrtc: {
+    sessionId: string;
+    viewerUserId: string;
+    kioskOfferSdp: string | null;
+    staffAnswerSdp: string | null;
+    kioskIce: KioskWebRtcIceCandidate[];
+    staffIce: KioskWebRtcIceCandidate[];
+    updatedAtMs: number;
+  } | null;
+}
+
+export interface PublicKioskVisualFeedView {
+  optIn: boolean;
+  mode: KioskVisualFeedMode;
+  streamActive: boolean;
+  frameDataUrl: string | null;
+  frameWidth: number;
+  frameHeight: number;
+  frameSeq: number;
+  capturedAt: string | null;
+  piiMasked: boolean;
+  piiRedactedBlocked: boolean;
+  bytesApprox: number;
+  webrtc: {
+    sessionId: string;
+    kioskOfferSdp: string | null;
+    staffAnswerSdp: string | null;
+    kioskIce: KioskWebRtcIceCandidate[];
+    staffIce: KioskWebRtcIceCandidate[];
+  } | null;
+}
 
 export interface KioskLiveCartLine {
   key: string;
@@ -64,15 +152,18 @@ export interface KioskTakeoverLease {
   acquiredAt: string;
   expiresAt: string;
   expiresAtMs: number;
+  hasStaffCartPatch: boolean;
 }
 
 interface ShadowViewerEntry {
   userId: string;
   userDisplay: string;
   expiresAtMs: number;
+  visualRequested: boolean;
 }
 
 interface StoredLiveKioskSession {
+  serverSessionToken: string;
   tenantSlug: string;
   deviceId: string;
   deviceLabel: string;
@@ -99,6 +190,7 @@ interface StoredLiveKioskSession {
   lastHeartbeatMs: number;
   revision: number;
   remotePatchRevision: number;
+  lastAcceptedClientSeq: number;
   remoteSubmittedTicket: {
     id: string;
     requestNumber: string;
@@ -107,6 +199,9 @@ interface StoredLiveKioskSession {
   } | null;
   takeover: KioskTakeoverLease | null;
   shadowViewers: Map<string, ShadowViewerEntry>;
+  kioskPointer: KioskPointerState | null;
+  staffPointer: (KioskPointerState & { staffUserId: string; staffDisplay: string }) | null;
+  visualFeed: StoredVisualFeedState;
 }
 
 export interface PublicKioskLiveTileView {
@@ -138,6 +233,9 @@ export interface PublicKioskLiveTileView {
   secondsSinceLastTouch: number;
   revision: number;
   shadowViewersCount: number;
+  kioskPointer: PublicKioskPointerView | null;
+  staffPointer: PublicKioskPointerView | null;
+  visualFeed: PublicKioskVisualFeedView;
   takeover: {
     active: boolean;
     staffDisplay: string;
@@ -150,12 +248,22 @@ export interface PublicKioskLiveTileView {
 }
 
 export interface KioskDeviceMirrorResponse {
+  serverSessionToken: string;
   shadowViewing: boolean;
   shadowViewersCount: number;
   takeoverActive: boolean;
   takeoverStaffDisplay: string | null;
+  visualStreamRequested: boolean;
+  requirePiiMask: boolean;
   revision: number;
   remotePatchRevision: number;
+  staffPointer: PublicKioskPointerView | null;
+  webrtcSignal: {
+    sessionId: string;
+    staffAnswerSdp: string | null;
+    staffIce: KioskWebRtcIceCandidate[];
+    viewerRequested: boolean;
+  } | null;
   remoteState: {
     atmPhase: "ATTRACT" | "ACTIVE";
     searchQuery: string;
@@ -189,7 +297,13 @@ export class KioskLeaseConflictError extends Error {
 }
 
 type LiveSubscriber = (event: {
-  type: "snapshot_update" | "lease_changed" | "takeover_submitted";
+  type:
+    | "snapshot_update"
+    | "lease_changed"
+    | "takeover_submitted"
+    | "pointer_update"
+    | "visual_frame"
+    | "webrtc_signal";
   tenantSlug: string;
   deviceId: string;
   at: string;
@@ -221,7 +335,13 @@ function sessionKey(tenantSlug: string, deviceId: string): string {
 function notifyTenantSubscribers(
   tenantSlug: string,
   deviceId: string,
-  type: "snapshot_update" | "lease_changed" | "takeover_submitted"
+  type:
+    | "snapshot_update"
+    | "lease_changed"
+    | "takeover_submitted"
+    | "pointer_update"
+    | "visual_frame"
+    | "webrtc_signal"
 ) {
   const subs = getStore().subscribersByTenant.get(tenantSlug.trim().toLowerCase());
   if (!subs || subs.size === 0) return;
@@ -363,14 +483,149 @@ function sanitizeCartLines(rawLines: unknown): { lines: KioskLiveCartLine[]; tot
   return { lines, total };
 }
 
+function clampRatio(val: unknown, fallback = 0): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(1, Math.round(n * 10000) / 10000));
+}
+
+function createEmptyVisualFeed(): StoredVisualFeedState {
+  return {
+    optIn: false,
+    mode: "OFF",
+    frameDataUrl: null,
+    frameWidth: 0,
+    frameHeight: 0,
+    frameSeq: 0,
+    capturedAt: null,
+    capturedAtMs: 0,
+    piiMasked: true,
+    bytesApprox: 0,
+    webrtc: null,
+  };
+}
+
+function sanitizeIceCandidates(raw: unknown): KioskWebRtcIceCandidate[] {
+  if (!Array.isArray(raw)) return [];
+  const out: KioskWebRtcIceCandidate[] = [];
+  for (let i = 0; i < Math.min(25, raw.length); i++) {
+    const item = raw[i] as Record<string, unknown> | null;
+    if (!item || typeof item !== "object") continue;
+    const candidate = String(item.candidate || "").trim().slice(0, 1200);
+    if (!candidate) continue;
+    out.push({
+      candidate,
+      sdpMid: item.sdpMid !== undefined && item.sdpMid !== null ? String(item.sdpMid).slice(0, 64) : null,
+      sdpMLineIndex:
+        item.sdpMLineIndex !== undefined &&
+        item.sdpMLineIndex !== null &&
+        Number.isFinite(Number(item.sdpMLineIndex))
+          ? Math.max(0, Math.min(32, Math.floor(Number(item.sdpMLineIndex))))
+          : null,
+    });
+  }
+  return out;
+}
+
+function sanitizePointerInput(
+  raw: unknown,
+  now: Date,
+  prev: KioskPointerState | null
+): KioskPointerState | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  const nowMs = now.getTime();
+  let clickRipple = prev?.clickRipple ?? null;
+  if (obj.clickRipple && typeof obj.clickRipple === "object") {
+    const cr = obj.clickRipple as Record<string, unknown>;
+    const seq = Math.max(1, Math.floor(Number(cr.seq) || (prev?.clickRipple?.seq || 0) + 1));
+    clickRipple = {
+      seq,
+      xRatio: clampRatio(cr.xRatio, clampRatio(obj.xRatio, 0.5)),
+      yRatio: clampRatio(cr.yRatio, clampRatio(obj.yRatio, 0.5)),
+      at: now.toISOString(),
+    };
+  }
+  return {
+    xRatio: clampRatio(obj.xRatio, prev?.xRatio ?? 0.5),
+    yRatio: clampRatio(obj.yRatio, prev?.yRatio ?? 0.5),
+    scrollYRatio: clampRatio(obj.scrollYRatio, prev?.scrollYRatio ?? 0),
+    scrollTopPx: Math.max(0, Math.min(200_000, Math.floor(Number(obj.scrollTopPx) || 0))),
+    viewportWidth: Math.max(100, Math.min(8192, Math.floor(Number(obj.viewportWidth) || 1024))),
+    viewportHeight: Math.max(100, Math.min(8192, Math.floor(Number(obj.viewportHeight) || 640))),
+    visible: obj.visible !== false,
+    updatedAt: now.toISOString(),
+    updatedAtMs: nowMs,
+    clickRipple,
+  };
+}
+
+function sanitizeVisualFrameDataUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_VISUAL_FRAME_DATA_URL_LEN) return null;
+  if (!/^data:image\/(jpeg|webp|png);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
+function serializePointerView(
+  ptr: (KioskPointerState & { staffDisplay?: string }) | null,
+  nowMs: number
+): PublicKioskPointerView | null {
+  if (!ptr || nowMs - ptr.updatedAtMs > POINTER_TTL_MS) return null;
+  return {
+    xRatio: ptr.xRatio,
+    yRatio: ptr.yRatio,
+    scrollYRatio: ptr.scrollYRatio,
+    scrollTopPx: ptr.scrollTopPx,
+    viewportWidth: ptr.viewportWidth,
+    viewportHeight: ptr.viewportHeight,
+    visible: ptr.visible,
+    updatedAt: ptr.updatedAt,
+    clickRipple: ptr.clickRipple,
+    ...(ptr.staffDisplay ? { staffDisplay: ptr.staffDisplay } : {}),
+  };
+}
+
+function hasAnyVisualSubscriber(rec: StoredLiveKioskSession): boolean {
+  if (rec.takeover) return true;
+  for (const v of rec.shadowViewers.values()) {
+    if (v.visualRequested) return true;
+  }
+  return false;
+}
+
 function pruneExpiredState(rec: StoredLiveKioskSession, nowMs: number) {
   if (rec.takeover && rec.takeover.expiresAtMs <= nowMs) {
     rec.takeover = null;
+    rec.staffPointer = null;
   }
   for (const [uid, viewer] of rec.shadowViewers.entries()) {
     if (viewer.expiresAtMs <= nowMs) {
       rec.shadowViewers.delete(uid);
     }
+  }
+  if (rec.kioskPointer && nowMs - rec.kioskPointer.updatedAtMs > POINTER_TTL_MS) {
+    rec.kioskPointer = null;
+  }
+  if (rec.staffPointer && nowMs - rec.staffPointer.updatedAtMs > POINTER_TTL_MS) {
+    rec.staffPointer = null;
+  }
+  if (rec.visualFeed.frameDataUrl && nowMs - rec.visualFeed.capturedAtMs > VISUAL_FRAME_TTL_MS) {
+    rec.visualFeed.frameDataUrl = null;
+    rec.visualFeed.bytesApprox = 0;
+  }
+  if (rec.visualFeed.webrtc && nowMs - rec.visualFeed.webrtc.updatedAtMs > WEBRTC_SIGNAL_TTL_MS) {
+    rec.visualFeed.webrtc = null;
+  }
+  // Privacy auto-pause: wipe buffered visual frame & WebRTC signaling immediately when no authorized staff viewer remains
+  if (rec.shadowViewers.size === 0 && !rec.takeover) {
+    rec.visualFeed.frameDataUrl = null;
+    rec.visualFeed.bytesApprox = 0;
+    rec.visualFeed.webrtc = null;
+    rec.staffPointer = null;
   }
 }
 
@@ -410,6 +665,7 @@ function ensureSessionRecord(params: {
   const now = new Date();
   if (!rec) {
     rec = {
+      serverSessionToken: `kst_${crypto.randomBytes(8).toString("hex")}`,
       tenantSlug: slug,
       deviceId: params.deviceId,
       deviceLabel: params.deviceLabel || params.deviceId,
@@ -439,9 +695,13 @@ function ensureSessionRecord(params: {
       lastHeartbeatMs: now.getTime(),
       revision: 1,
       remotePatchRevision: 0,
+      lastAcceptedClientSeq: 0,
       remoteSubmittedTicket: null,
       takeover: null,
       shadowViewers: new Map(),
+      kioskPointer: null,
+      staffPointer: null,
+      visualFeed: createEmptyVisualFeed(),
     };
     store.sessions.set(key, rec);
   } else {
@@ -463,6 +723,32 @@ function serializeLiveTileForStaff(
     rec.takeover && viewerUserId && rec.takeover.staffUserId === viewerUserId
   );
   const secondsSinceLastTouch = Math.max(0, Math.floor((nowMs - rec.lastInteractionMs) / 1000));
+
+  const isViewingSession = Boolean(
+    isTakeoverOwner || (viewerUserId && rec.shadowViewers.has(viewerUserId))
+  );
+  const canSeeVisualFrame = isViewingSession && rec.visualFeed.optIn;
+  // Server-side privacy guard: read-only shadow viewers NEVER receive an unmasked visual frame
+  const piiRedactedBlocked = Boolean(
+    canSeeVisualFrame &&
+      !isTakeoverOwner &&
+      rec.visualFeed.frameDataUrl &&
+      !rec.visualFeed.piiMasked
+  );
+  const exposedFrameDataUrl =
+    canSeeVisualFrame && !piiRedactedBlocked ? rec.visualFeed.frameDataUrl : null;
+  const exposedWebrtc =
+    canSeeVisualFrame &&
+    rec.visualFeed.webrtc &&
+    (!viewerUserId || rec.visualFeed.webrtc.viewerUserId === viewerUserId)
+      ? {
+          sessionId: rec.visualFeed.webrtc.sessionId,
+          kioskOfferSdp: rec.visualFeed.webrtc.kioskOfferSdp,
+          staffAnswerSdp: rec.visualFeed.webrtc.staffAnswerSdp,
+          kioskIce: rec.visualFeed.webrtc.kioskIce,
+          staffIce: rec.visualFeed.webrtc.staffIce,
+        }
+      : null;
 
   return {
     tenantSlug: rec.tenantSlug,
@@ -497,6 +783,26 @@ function serializeLiveTileForStaff(
     secondsSinceLastTouch,
     revision: rec.revision,
     shadowViewersCount: rec.shadowViewers.size,
+    kioskPointer: serializePointerView(rec.kioskPointer, nowMs),
+    staffPointer: serializePointerView(rec.staffPointer, nowMs),
+    visualFeed: {
+      optIn: rec.visualFeed.optIn,
+      mode: rec.visualFeed.optIn ? rec.visualFeed.mode : "OFF",
+      streamActive: Boolean(
+        rec.visualFeed.optIn &&
+          hasAnyVisualSubscriber(rec) &&
+          (Boolean(exposedFrameDataUrl) || Boolean(rec.visualFeed.webrtc?.kioskOfferSdp))
+      ),
+      frameDataUrl: exposedFrameDataUrl,
+      frameWidth: rec.visualFeed.frameWidth,
+      frameHeight: rec.visualFeed.frameHeight,
+      frameSeq: rec.visualFeed.frameSeq,
+      capturedAt: rec.visualFeed.capturedAt,
+      piiMasked: rec.visualFeed.piiMasked,
+      piiRedactedBlocked,
+      bytesApprox: exposedFrameDataUrl ? rec.visualFeed.bytesApprox : 0,
+      webrtc: exposedWebrtc,
+    },
     takeover: rec.takeover
       ? {
           active: true,
@@ -541,6 +847,20 @@ export function ingestKioskTelemetryHeartbeat(params: {
   activeQueueToken?: string | null;
   lastInteractionAt?: string | null;
   clientAppliedPatchRevision?: number | null;
+  serverSessionToken?: string | null;
+  clientStateSeq?: number | null;
+  kioskPointer?: unknown;
+  visualMirror?: {
+    optIn?: boolean;
+    mode?: string | null;
+    frameDataUrl?: string | null;
+    frameWidth?: number | null;
+    frameHeight?: number | null;
+    piiMasked?: boolean;
+    webrtcSessionId?: string | null;
+    webrtcOfferSdp?: string | null;
+    webrtcIceCandidates?: unknown;
+  } | null;
 }): KioskDeviceMirrorResponse {
   const now = new Date();
   const nowMs = now.getTime();
@@ -570,20 +890,48 @@ export function ingestKioskTelemetryHeartbeat(params: {
     }
   }
 
-  const clientAppliedRev = Math.max(0, Math.floor(Number(params.clientAppliedPatchRevision) || 0));
+  const rawClientAppliedRev = Math.max(0, Math.floor(Number(params.clientAppliedPatchRevision) || 0));
+  // Guard against stale revisions across server restarts using serverSessionToken
+  const effectiveClientAppliedRev =
+    !params.serverSessionToken || params.serverSessionToken === rec.serverSessionToken
+      ? rawClientAppliedRev
+      : 0;
+  const incomingClientSeq = Math.max(0, Math.floor(Number(params.clientStateSeq) || 0));
+  const hasPendingRemotePatch = rec.remotePatchRevision > effectiveClientAppliedRev;
 
-  // Only accept kiosk local state mutations when NO staff takeover lease is currently holding the screen
-  if (!rec.takeover) {
+  // Co-browsing & race-free cart sync:
+  // Accept kiosk state when NO takeover is held, OR when the kiosk has already applied all staff patches
+  // and either has a newer customer mutation (co-browsing) or hydrates a pre-takeover cart before staff edits.
+  const incomingSanitizedCart =
+    params.cartLines !== undefined ? sanitizeCartLines(params.cartLines) : null;
+  const shouldHydrateDuringTakeover = Boolean(
+    rec.takeover &&
+      !hasPendingRemotePatch &&
+      (incomingClientSeq > rec.lastAcceptedClientSeq ||
+        (!rec.takeover.hasStaffCartPatch &&
+          rec.cartLines.length === 0 &&
+          incomingSanitizedCart !== null &&
+          incomingSanitizedCart.lines.length > 0))
+  );
+
+  let stateMutated = false;
+
+  if (!rec.takeover || shouldHydrateDuringTakeover) {
+    if (incomingClientSeq > rec.lastAcceptedClientSeq) {
+      rec.lastAcceptedClientSeq = incomingClientSeq;
+    }
     if (params.atmPhase !== undefined) {
       rec.atmPhase = String(params.atmPhase || "").toUpperCase() === "ACTIVE" ? "ACTIVE" : "ATTRACT";
     }
     if (params.activeStep !== undefined) {
       rec.activeStep = normalizeStep(params.activeStep);
     }
-    if (params.cartLines !== undefined) {
-      const { lines, total } = sanitizeCartLines(params.cartLines);
-      rec.cartLines = lines;
-      rec.cartTotal = total;
+    if (incomingSanitizedCart !== null) {
+      rec.cartLines = incomingSanitizedCart.lines;
+      rec.cartTotal = incomingSanitizedCart.total;
+      if (rec.activeStep === "catalog" && rec.cartLines.length > 0) {
+        rec.activeStep = rec.paymentChoice.methodId ? "checkout" : "cart";
+      }
     }
     if (params.searchQuery !== undefined) {
       rec.searchQuery = String(params.searchQuery || "").trim().slice(0, 120);
@@ -625,44 +973,165 @@ export function ingestKioskTelemetryHeartbeat(params: {
       rec.activeQueueToken = params.activeQueueToken ? String(params.activeQueueToken).trim() : null;
     }
     rec.revision += 1;
+    stateMutated = true;
 
     // Clear remoteSubmittedTicket once kiosk acknowledged it or reset to ATTRACT
     if (
       rec.remoteSubmittedTicket &&
-      (clientAppliedRev >= rec.remoteSubmittedTicket.revision || rec.atmPhase === "ATTRACT")
+      (effectiveClientAppliedRev >= rec.remoteSubmittedTicket.revision || rec.atmPhase === "ATTRACT")
     ) {
       rec.remoteSubmittedTicket = null;
     }
   }
 
-  notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "snapshot_update");
+  // Update customer pointer telemetry when at least one staff member is viewing or assisting
+  const visualStreamRequested =
+    hasAnyVisualSubscriber(rec) &&
+    (rec.atmPhase === "ACTIVE" ||
+      Boolean(rec.takeover) ||
+      nowMs - rec.lastInteractionMs <= 60_000);
 
-  const hasNewRemotePatch = rec.remotePatchRevision > clientAppliedRev;
+  if (params.kioskPointer && (rec.shadowViewers.size > 0 || Boolean(rec.takeover))) {
+    const nextPtr = sanitizePointerInput(params.kioskPointer, now, rec.kioskPointer);
+    if (nextPtr) {
+      rec.kioskPointer = nextPtr;
+      if (!stateMutated) {
+        notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "pointer_update");
+      }
+    }
+  }
+
+  // Opt-in visual mirror ingest (strictly active ONLY while authorized staff has shadow/takeover open)
+  let visualUpdated = false;
+  if (params.visualMirror && typeof params.visualMirror === "object") {
+    const vm = params.visualMirror;
+    if (typeof vm.optIn === "boolean") {
+      rec.visualFeed.optIn = vm.optIn;
+      if (!vm.optIn) {
+        rec.visualFeed.mode = "OFF";
+        rec.visualFeed.frameDataUrl = null;
+        rec.visualFeed.bytesApprox = 0;
+        rec.visualFeed.webrtc = null;
+      }
+    }
+    if (rec.visualFeed.optIn && visualStreamRequested) {
+      const modeRaw = String(vm.mode || "").toUpperCase();
+      if (modeRaw === "WEBRTC" || modeRaw === "CANVAS_SNAPSHOT" || modeRaw === "OFF") {
+        rec.visualFeed.mode = modeRaw;
+      }
+      const cleanFrame = sanitizeVisualFrameDataUrl(vm.frameDataUrl);
+      if (cleanFrame) {
+        rec.visualFeed.frameDataUrl = cleanFrame;
+        rec.visualFeed.frameWidth = Math.max(
+          160,
+          Math.min(1280, Math.floor(Number(vm.frameWidth) || 640))
+        );
+        rec.visualFeed.frameHeight = Math.max(
+          120,
+          Math.min(960, Math.floor(Number(vm.frameHeight) || 400))
+        );
+        rec.visualFeed.frameSeq += 1;
+        rec.visualFeed.capturedAt = now.toISOString();
+        rec.visualFeed.capturedAtMs = nowMs;
+        rec.visualFeed.piiMasked = vm.piiMasked !== false;
+        rec.visualFeed.bytesApprox = Math.round((cleanFrame.length * 3) / 4);
+        if (rec.visualFeed.mode === "OFF") rec.visualFeed.mode = "CANVAS_SNAPSHOT";
+        visualUpdated = true;
+      }
+
+      // Optional WebRTC SDP Offer + ICE candidates from kiosk
+      if (vm.webrtcOfferSdp && typeof vm.webrtcOfferSdp === "string") {
+        const cleanSdp = vm.webrtcOfferSdp.trim().slice(0, MAX_WEBRTC_SDP_LEN);
+        const sessId =
+          String(vm.webrtcSessionId || "").trim().slice(0, 64) ||
+          rec.visualFeed.webrtc?.sessionId ||
+          `wrtc_${crypto.randomBytes(8).toString("hex")}`;
+        const primaryViewerId =
+          rec.takeover?.staffUserId ||
+          Array.from(rec.shadowViewers.values()).find((v) => v.visualRequested)?.userId ||
+          "";
+        if (primaryViewerId) {
+          const sameSession = rec.visualFeed.webrtc?.sessionId === sessId;
+          rec.visualFeed.webrtc = {
+            sessionId: sessId,
+            viewerUserId: primaryViewerId,
+            kioskOfferSdp: cleanSdp,
+            staffAnswerSdp: sameSession ? rec.visualFeed.webrtc?.staffAnswerSdp ?? null : null,
+            kioskIce: sameSession ? rec.visualFeed.webrtc?.kioskIce ?? [] : [],
+            staffIce: sameSession ? rec.visualFeed.webrtc?.staffIce ?? [] : [],
+            updatedAtMs: nowMs,
+          };
+          rec.visualFeed.mode = "WEBRTC";
+          visualUpdated = true;
+        }
+      }
+      if (vm.webrtcIceCandidates && rec.visualFeed.webrtc) {
+        const added = sanitizeIceCandidates(vm.webrtcIceCandidates);
+        if (added.length > 0) {
+          const existingSet = new Set(rec.visualFeed.webrtc.kioskIce.map((c) => c.candidate));
+          for (const c of added) {
+            if (!existingSet.has(c.candidate) && rec.visualFeed.webrtc.kioskIce.length < 30) {
+              rec.visualFeed.webrtc.kioskIce.push(c);
+              existingSet.add(c.candidate);
+            }
+          }
+          rec.visualFeed.webrtc.updatedAtMs = nowMs;
+          visualUpdated = true;
+        }
+      }
+    } else if (!visualStreamRequested) {
+      rec.visualFeed.frameDataUrl = null;
+      rec.visualFeed.bytesApprox = 0;
+      rec.visualFeed.webrtc = null;
+    }
+  }
+
+  if (stateMutated) {
+    notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "snapshot_update");
+  } else if (visualUpdated) {
+    notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "visual_frame");
+  }
+
+  const hasNewRemotePatch = rec.remotePatchRevision > effectiveClientAppliedRev;
   const hasUnseenSubmit = Boolean(
-    rec.remoteSubmittedTicket && rec.remoteSubmittedTicket.revision > clientAppliedRev
+    rec.remoteSubmittedTicket && rec.remoteSubmittedTicket.revision > effectiveClientAppliedRev
   );
+  // Require PII masking on visual frames whenever any read-only shadow viewer (non-takeover) is active
+  const requirePiiMask = !rec.takeover || rec.shadowViewers.size > 1;
 
   return {
+    serverSessionToken: rec.serverSessionToken,
     shadowViewing: rec.shadowViewers.size > 0,
     shadowViewersCount: rec.shadowViewers.size,
     takeoverActive: Boolean(rec.takeover),
     takeoverStaffDisplay: rec.takeover?.staffDisplay ?? null,
+    visualStreamRequested,
+    requirePiiMask,
     revision: rec.revision,
     remotePatchRevision: rec.remotePatchRevision,
-    remoteState:
-      hasNewRemotePatch || Boolean(rec.takeover)
+    staffPointer: rec.takeover ? serializePointerView(rec.staffPointer, nowMs) : null,
+    webrtcSignal:
+      visualStreamRequested && rec.visualFeed.optIn
         ? {
-            atmPhase: rec.atmPhase,
-            searchQuery: rec.searchQuery,
-            selectedCategory: rec.selectedCategory,
-            cartLines: rec.cartLines,
-            paymentChoice: rec.paymentChoice,
-            stagingHint: rec.stagingHint,
-            customerName: rec.customerName,
-            customerPhone: rec.customerPhone,
-            notes: rec.notes,
+            sessionId: rec.visualFeed.webrtc?.sessionId || "",
+            staffAnswerSdp: rec.visualFeed.webrtc?.staffAnswerSdp ?? null,
+            staffIce: rec.visualFeed.webrtc?.staffIce ?? [],
+            viewerRequested: true,
           }
         : null,
+    remoteState: hasNewRemotePatch
+      ? {
+          atmPhase: rec.atmPhase,
+          searchQuery: rec.searchQuery,
+          selectedCategory: rec.selectedCategory,
+          cartLines: rec.cartLines,
+          paymentChoice: rec.paymentChoice,
+          stagingHint: rec.stagingHint,
+          customerName: rec.customerName,
+          customerPhone: rec.customerPhone,
+          notes: rec.notes,
+        }
+      : null,
     remoteSubmittedTicket: hasUnseenSubmit ? rec.remoteSubmittedTicket : null,
   };
 }
@@ -691,6 +1160,7 @@ export async function listTenantLiveKioskTiles(params: {
       const seenMs = new Date(d.lastSeenAt).getTime();
       const safeSeenMs = Number.isFinite(seenMs) ? seenMs : 0;
       rec = {
+        serverSessionToken: "idle",
         tenantSlug: slug,
         deviceId: d.deviceId,
         deviceLabel: d.label,
@@ -717,9 +1187,13 @@ export async function listTenantLiveKioskTiles(params: {
         lastHeartbeatMs: safeSeenMs,
         revision: 0,
         remotePatchRevision: 0,
+        lastAcceptedClientSeq: 0,
         remoteSubmittedTicket: null,
         takeover: null,
         shadowViewers: new Map(),
+        kioskPointer: null,
+        staffPointer: null,
+        visualFeed: createEmptyVisualFeed(),
       };
     } else {
       rec.deviceLabel = d.label;
@@ -747,6 +1221,7 @@ export async function openOrHeartbeatKioskShadow(params: {
   tenantSlug: string;
   deviceId: string;
   isInitialOpen: boolean;
+  visualRequested?: boolean;
   actor: WalkInActor;
 }): Promise<PublicKioskLiveTileView> {
   const device = await assertTenantActiveKioskDevice(params.tenantSlug, params.deviceId);
@@ -760,11 +1235,17 @@ export async function openOrHeartbeatKioskShadow(params: {
   pruneExpiredState(rec, nowMs);
 
   const viewerKey = params.actor.userId || params.actor.userDisplay;
-  const wasAlreadyViewing = rec.shadowViewers.has(viewerKey);
+  const existingViewer = rec.shadowViewers.get(viewerKey);
+  const wasAlreadyViewing = Boolean(existingViewer);
+  const nextVisualRequested =
+    params.visualRequested !== undefined
+      ? Boolean(params.visualRequested)
+      : existingViewer?.visualRequested ?? true;
   rec.shadowViewers.set(viewerKey, {
     userId: viewerKey,
     userDisplay: params.actor.userDisplay,
     expiresAtMs: nowMs + SHADOW_VIEWER_TTL_MS,
+    visualRequested: nextVisualRequested,
   });
 
   if (params.isInitialOpen || !wasAlreadyViewing) {
@@ -792,6 +1273,10 @@ export async function closeKioskShadow(params: {
   if (!rec) return;
   const viewerKey = params.actor.userId || params.actor.userDisplay;
   rec.shadowViewers.delete(viewerKey);
+  if (rec.visualFeed.webrtc?.viewerUserId === viewerKey) {
+    rec.visualFeed.webrtc = null;
+  }
+  pruneExpiredState(rec, Date.now());
   notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "snapshot_update");
 }
 
@@ -848,7 +1333,15 @@ export async function acquireKioskTakeoverLease(params: {
     acquiredAt: isRenewal ? rec.takeover!.acquiredAt : now.toISOString(),
     expiresAt,
     expiresAtMs,
+    hasStaffCartPatch: isRenewal ? rec.takeover!.hasStaffCartPatch : false,
   };
+  // Ensure takeover owner is also registered as active shadow viewer so visual feed stays active
+  rec.shadowViewers.set(params.actor.userId, {
+    userId: params.actor.userId,
+    userDisplay: params.actor.userDisplay,
+    expiresAtMs: nowMs + SHADOW_VIEWER_TTL_MS,
+    visualRequested: true,
+  });
   rec.atmPhase = "ACTIVE";
   rec.lastInteractionAt = now.toISOString();
   rec.lastInteractionMs = nowMs;
@@ -982,7 +1475,8 @@ export async function applyKioskTakeoverPatch(params: {
     const { lines, total } = sanitizeCartLines(params.cartLines);
     rec.cartLines = lines;
     rec.cartTotal = total;
-    rec.activeStep = lines.length > 0 ? "cart" : "catalog";
+    rec.activeStep = lines.length > 0 ? (rec.paymentChoice.methodId ? "checkout" : "cart") : "catalog";
+    rec.takeover!.hasStaffCartPatch = true;
   }
   if (params.paymentChoice !== undefined) {
     rec.paymentChoice = {
@@ -1065,6 +1559,8 @@ export async function releaseKioskTakeoverLease(params: {
 
   const endedLeaseId = rec.takeover.sessionLeaseId;
   rec.takeover = null;
+  rec.staffPointer = null;
+  pruneExpiredState(rec, nowMs);
 
   await prisma.$transaction((tx) =>
     appendAuditLogTx(tx, {
@@ -1077,6 +1573,150 @@ export async function releaseKioskTakeoverLease(params: {
 
   notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "lease_changed");
   return { released: true, tile: serializeLiveTileForStaff(rec, params.actor.userId) };
+}
+
+/**
+ * Streams normalized staff co-pilot cursor coordinates, scroll offset, and click ripples
+ * to the live kiosk screen. Strictly requires holding the active optimistic takeover lease (`409 LEASE_HELD`).
+ */
+export async function updateKioskTakeoverPointer(params: {
+  tenantSlug: string;
+  deviceId: string;
+  sessionLeaseId: string;
+  pointer: {
+    xRatio: number;
+    yRatio: number;
+    scrollYRatio?: number;
+    scrollTopPx?: number;
+    viewportWidth?: number;
+    viewportHeight?: number;
+    visible?: boolean;
+    clickRipple?: { seq?: number; xRatio?: number; yRatio?: number } | null;
+  };
+  actor: WalkInActor;
+}): Promise<{ staffPointer: PublicKioskPointerView | null }> {
+  if (!params.actor.userId) {
+    throw new Error("STAFF_AUTH_REQUIRED");
+  }
+  const device = await assertTenantActiveKioskDevice(params.tenantSlug, params.deviceId);
+  const rec = ensureSessionRecord({
+    tenantSlug: params.tenantSlug,
+    deviceId: device.deviceId,
+    deviceLabel: device.label,
+    screenMode: device.screenMode,
+  });
+
+  assertHeldLeaseOrThrow(rec, params.sessionLeaseId, params.actor.userId);
+
+  const now = new Date();
+  const nowMs = now.getTime();
+  // Keep lease alive while actively guiding with pointer
+  rec.takeover!.expiresAtMs = Math.max(
+    rec.takeover!.expiresAtMs,
+    nowMs + DEFAULT_TAKEOVER_LEASE_TTL_SEC * 1000
+  );
+  rec.takeover!.expiresAt = new Date(rec.takeover!.expiresAtMs).toISOString();
+
+  const sanitized = sanitizePointerInput(params.pointer, now, rec.staffPointer);
+  if (sanitized) {
+    rec.staffPointer = {
+      ...sanitized,
+      staffUserId: params.actor.userId,
+      staffDisplay: params.actor.userDisplay,
+    };
+    notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "pointer_update");
+  }
+  return { staffPointer: serializePointerView(rec.staffPointer, nowMs) };
+}
+
+/**
+ * Relays staff-side visual mirror toggle & WebRTC SDP Answer / ICE candidates (tenant-isolated, RBAC-gated).
+ * Writes tamper-evident `KIOSK_VISUAL_MIRROR_START` / `KIOSK_VISUAL_MIRROR_STOP` audit entries when toggled.
+ */
+export async function relayKioskVisualSignal(params: {
+  tenantSlug: string;
+  deviceId: string;
+  visualRequested?: boolean;
+  webrtcSessionId?: string | null;
+  staffAnswerSdp?: string | null;
+  staffIceCandidates?: unknown;
+  resetWebrtc?: boolean;
+  actor: WalkInActor;
+}): Promise<PublicKioskLiveTileView> {
+  if (!params.actor.userId) {
+    throw new Error("STAFF_AUTH_REQUIRED");
+  }
+  const device = await assertTenantActiveKioskDevice(params.tenantSlug, params.deviceId);
+  const rec = ensureSessionRecord({
+    tenantSlug: params.tenantSlug,
+    deviceId: device.deviceId,
+    deviceLabel: device.label,
+    screenMode: device.screenMode,
+  });
+
+  const nowMs = Date.now();
+  pruneExpiredState(rec, nowMs);
+
+  const viewerKey = params.actor.userId;
+  const existingViewer = rec.shadowViewers.get(viewerKey);
+  const prevRequested = existingViewer?.visualRequested ?? false;
+  const nextRequested =
+    params.visualRequested !== undefined ? Boolean(params.visualRequested) : prevRequested || true;
+
+  rec.shadowViewers.set(viewerKey, {
+    userId: viewerKey,
+    userDisplay: params.actor.userDisplay,
+    expiresAtMs: nowMs + SHADOW_VIEWER_TTL_MS,
+    visualRequested: nextRequested,
+  });
+
+  if (params.visualRequested !== undefined && params.visualRequested !== prevRequested) {
+    await prisma.$transaction((tx) =>
+      appendAuditLogTx(tx, {
+        ...params.actor,
+        actionType: nextRequested ? "KIOSK_VISUAL_MIRROR_START" : "KIOSK_VISUAL_MIRROR_STOP",
+        entityReference: `KioskDevice:${device.deviceId}`,
+        details: `[tenant:${rec.tenantSlug}] [device:${device.deviceId}] ${
+          nextRequested ? "تشغيل" : "إيقاف"
+        } البث المرئي المباشر لشاشة الكشك (${device.label})`,
+      })
+    );
+  }
+
+  if (params.resetWebrtc) {
+    rec.visualFeed.webrtc = null;
+  } else if (rec.visualFeed.webrtc) {
+    const sessMatches =
+      !params.webrtcSessionId || rec.visualFeed.webrtc.sessionId === params.webrtcSessionId;
+    if (sessMatches && rec.visualFeed.webrtc.viewerUserId === viewerKey) {
+      if (params.staffAnswerSdp && typeof params.staffAnswerSdp === "string") {
+        rec.visualFeed.webrtc.staffAnswerSdp = params.staffAnswerSdp
+          .trim()
+          .slice(0, MAX_WEBRTC_SDP_LEN);
+        rec.visualFeed.webrtc.updatedAtMs = nowMs;
+      }
+      if (params.staffIceCandidates) {
+        const added = sanitizeIceCandidates(params.staffIceCandidates);
+        const existingSet = new Set(rec.visualFeed.webrtc.staffIce.map((c) => c.candidate));
+        for (const c of added) {
+          if (!existingSet.has(c.candidate) && rec.visualFeed.webrtc.staffIce.length < 30) {
+            rec.visualFeed.webrtc.staffIce.push(c);
+            existingSet.add(c.candidate);
+          }
+        }
+        rec.visualFeed.webrtc.updatedAtMs = nowMs;
+      }
+    }
+  }
+
+  if (!hasAnyVisualSubscriber(rec)) {
+    rec.visualFeed.frameDataUrl = null;
+    rec.visualFeed.bytesApprox = 0;
+    rec.visualFeed.webrtc = null;
+  }
+
+  notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "webrtc_signal");
+  return serializeLiveTileForStaff(rec, viewerKey);
 }
 
 /**
@@ -1149,6 +1789,7 @@ export async function submitKioskTakeoverOrder(params: {
     revision: rec.revision,
   };
   rec.takeover = null;
+  rec.staffPointer = null;
 
   await prisma.$transaction(async (tx) => {
     await appendAuditLogTx(tx, {

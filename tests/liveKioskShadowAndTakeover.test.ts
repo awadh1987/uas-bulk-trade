@@ -546,9 +546,329 @@ test("Live Kiosk Shadow View, RBAC (401/403), tenant isolation, optimistic takeo
     })
   );
   assert.equal(staff2AfterExpiry.status, 200);
+  const staff2Lease = (await staff2AfterExpiry.json()) as { sessionLeaseId: string };
+
+  // Clean release of Staff 2 lease before visual/cursor tests
+  await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: staff2Headers,
+      body: JSON.stringify({
+        action: "TAKEOVER_RELEASE",
+        deviceId: pairedDefault.device.deviceId,
+        sessionLeaseId: staff2Lease.sessionLeaseId,
+      }),
+    })
+  );
+
+  // 10) Race-free live cart sync in Takeover (NO 0-item/0-total drift!)
+  resetKioskLiveStoreForTests("default");
+  // Staff acquires Take Over FIRST while server has 0 items
+  const earlyTakeoverRes = await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: staff1Headers,
+      body: JSON.stringify({
+        action: "TAKEOVER_ACQUIRE",
+        deviceId: pairedDefault.device.deviceId,
+      }),
+    })
+  );
+  assert.equal(earlyTakeoverRes.status, 200);
+  const earlyLease = (await earlyTakeoverRes.json()) as {
+    sessionLeaseId: string;
+    tile: { cartCount: number; cartTotal: number };
+  };
+  assert.equal(earlyLease.tile.cartCount, 0);
+
+  // Kiosk sends its pre-existing live cart (2 lines: 2x1000 + AMOUNT 1500 = 3500) right after takeover started
+  const hydrateHbRes = await kioskApiPost(
+    new NextRequest("http://localhost:3010/api/portal/kiosk", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-kiosk-device-id": pairedDefault.device.deviceId,
+        "x-kiosk-token": pairedDefault.pairingToken,
+      },
+      body: JSON.stringify({
+        action: "TELEMETRY_HEARTBEAT",
+        atmPhase: "ACTIVE",
+        activeStep: "cart",
+        clientStateSeq: 1,
+        cartLines: [
+          {
+            key: "k-sync-1",
+            itemId: item.id,
+            sku: item.sku,
+            description: item.nameAr,
+            unitCode: "KG",
+            unitLabel: "كجم",
+            factorToBase: 1,
+            pricingMode: "QTY",
+            quantity: 2,
+            unitPrice: 1000,
+          },
+          {
+            key: "k-sync-2",
+            itemId: item.id,
+            sku: item.sku,
+            description: item.nameAr,
+            unitCode: "KG",
+            unitLabel: "كجم",
+            factorToBase: 1,
+            pricingMode: "AMOUNT",
+            requestedAmount: 1500,
+            quantity: 1.5,
+            unitPrice: 1000,
+          },
+        ],
+      }),
+    })
+  );
+  assert.equal(hydrateHbRes.status, 200);
+  const hydrateMirror = (await hydrateHbRes.json()) as {
+    mirror: { serverSessionToken: string; visualStreamRequested: boolean; takeoverActive: boolean };
+  };
+  assert.equal(hydrateMirror.mirror.takeoverActive, true);
+  assert.equal(hydrateMirror.mirror.visualStreamRequested, true);
+
+  // Verify Staff 1 immediately sees exact 2 items & 3500 total (ZERO 0-item/0-total drift!)
+  const afterHydrateGet = await kioskLiveGet(
+    new NextRequest(
+      `http://localhost:3010/api/sales/kiosk-live?deviceId=${encodeURIComponent(pairedDefault.device.deviceId)}`,
+      { headers: staff1Headers }
+    )
+  );
+  assert.equal(afterHydrateGet.status, 200);
+  const afterHydrateTile = (await afterHydrateGet.json()) as {
+    tile: { cartCount: number; cartTotal: number; activeStep: string; cartLines: Array<{ unitPrice: number }> };
+  };
+  assert.equal(afterHydrateTile.tile.cartCount, 2);
+  assert.equal(afterHydrateTile.tile.cartTotal, 3500);
+  assert.equal(afterHydrateTile.tile.activeStep, "cart");
+  assert.equal(afterHydrateTile.tile.cartLines[0].unitPrice, 1000);
+
+  // 11) Shared Cursor & Click Ripple (`TAKEOVER_POINTER`): RBAC + 409 LEASE_HELD + Mirroring
+  const viewerPtrRes = await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: auditorHeaders,
+      body: JSON.stringify({
+        action: "TAKEOVER_POINTER",
+        deviceId: pairedDefault.device.deviceId,
+        sessionLeaseId: earlyLease.sessionLeaseId,
+        pointer: { xRatio: 0.4, yRatio: 0.5 },
+      }),
+    })
+  );
+  assert.equal(viewerPtrRes.status, 403, "Read-only viewer must receive 403 on TAKEOVER_POINTER");
+
+  const staff2PtrRes = await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: staff2Headers,
+      body: JSON.stringify({
+        action: "TAKEOVER_POINTER",
+        deviceId: pairedDefault.device.deviceId,
+        sessionLeaseId: earlyLease.sessionLeaseId,
+        pointer: { xRatio: 0.4, yRatio: 0.5 },
+      }),
+    })
+  );
+  assert.equal(staff2PtrRes.status, 409, "Non-owner staff must receive 409 LEASE_HELD on TAKEOVER_POINTER");
+
+  const staff1PtrRes = await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: staff1Headers,
+      body: JSON.stringify({
+        action: "TAKEOVER_POINTER",
+        deviceId: pairedDefault.device.deviceId,
+        sessionLeaseId: earlyLease.sessionLeaseId,
+        pointer: {
+          xRatio: 0.62,
+          yRatio: 0.38,
+          scrollYRatio: 0.45,
+          visible: true,
+          clickRipple: { seq: 7, xRatio: 0.62, yRatio: 0.38 },
+        },
+      }),
+    })
+  );
+  assert.equal(staff1PtrRes.status, 200);
+
+  // 12) Opt-In Visual Mirror (Canvas fallback + PII masking guard + WebRTC signaling + auto-pause)
+  const tinyValidJpeg = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA==";
+  const kioskVisualHbRes = await kioskApiPost(
+    new NextRequest("http://localhost:3010/api/portal/kiosk", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-kiosk-device-id": pairedDefault.device.deviceId,
+        "x-kiosk-token": pairedDefault.pairingToken,
+      },
+      body: JSON.stringify({
+        action: "TELEMETRY_HEARTBEAT",
+        serverSessionToken: hydrateMirror.mirror.serverSessionToken,
+        clientStateSeq: 1,
+        kioskPointer: { xRatio: 0.25, yRatio: 0.75, scrollYRatio: 0.2, visible: true },
+        visualMirror: {
+          optIn: true,
+          mode: "CANVAS_SNAPSHOT",
+          frameDataUrl: tinyValidJpeg,
+          frameWidth: 640,
+          frameHeight: 400,
+          piiMasked: false, // Intentionally unmasked to verify server blocks read-only viewer
+        },
+      }),
+    })
+  );
+  assert.equal(kioskVisualHbRes.status, 200);
+  const kioskVisualMirror = (await kioskVisualHbRes.json()) as {
+    mirror: {
+      staffPointer: { xRatio: number; yRatio: number; scrollYRatio: number; clickRipple: { seq: number } | null } | null;
+    };
+  };
+  assert.ok(kioskVisualMirror.mirror.staffPointer);
+  assert.equal(kioskVisualMirror.mirror.staffPointer!.xRatio, 0.62);
+  assert.equal(kioskVisualMirror.mirror.staffPointer!.yRatio, 0.38);
+  assert.equal(kioskVisualMirror.mirror.staffPointer!.scrollYRatio, 0.45);
+  assert.equal(kioskVisualMirror.mirror.staffPointer!.clickRipple?.seq, 7);
+
+  // Read-only viewer opens shadow -> MUST NOT see unmasked frame (piiRedactedBlocked === true)
+  const viewerVisualOpen = await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: auditorHeaders,
+      body: JSON.stringify({
+        action: "SHADOW_OPEN",
+        deviceId: pairedDefault.device.deviceId,
+        visualRequested: true,
+      }),
+    })
+  );
+  assert.equal(viewerVisualOpen.status, 200);
+  const viewerVisualJson = (await viewerVisualOpen.json()) as {
+    tile: { visualFeed: { frameDataUrl: string | null; piiRedactedBlocked: boolean } };
+  };
+  assert.equal(viewerVisualJson.tile.visualFeed.frameDataUrl, null);
+  assert.equal(viewerVisualJson.tile.visualFeed.piiRedactedBlocked, true);
+
+  // Kiosk uploads PII-masked snapshot + WebRTC offer -> authorized viewer receives both cleanly
+  const maskedHbRes = await kioskApiPost(
+    new NextRequest("http://localhost:3010/api/portal/kiosk", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-kiosk-device-id": pairedDefault.device.deviceId,
+        "x-kiosk-token": pairedDefault.pairingToken,
+      },
+      body: JSON.stringify({
+        action: "TELEMETRY_HEARTBEAT",
+        serverSessionToken: hydrateMirror.mirror.serverSessionToken,
+        clientStateSeq: 1,
+        visualMirror: {
+          optIn: true,
+          mode: "CANVAS_SNAPSHOT",
+          frameDataUrl: tinyValidJpeg,
+          frameWidth: 640,
+          frameHeight: 400,
+          piiMasked: true,
+          webrtcSessionId: "wrtc_test_sess_1",
+          webrtcOfferSdp: "v=0\r\no=- 12345 2 IN IP4 127.0.0.1\r\ns=kiosk\r\n",
+        },
+      }),
+    })
+  );
+  assert.equal(maskedHbRes.status, 200);
+
+  const viewerMaskedGet = await kioskLiveGet(
+    new NextRequest(
+      `http://localhost:3010/api/sales/kiosk-live?deviceId=${encodeURIComponent(pairedDefault.device.deviceId)}`,
+      { headers: auditorHeaders }
+    )
+  );
+  assert.equal(viewerMaskedGet.status, 200);
+  const viewerMaskedTile = (await viewerMaskedGet.json()) as {
+    tile: { visualFeed: { frameDataUrl: string | null; piiMasked: boolean; streamActive: boolean } };
+  };
+  assert.equal(viewerMaskedTile.tile.visualFeed.frameDataUrl, tinyValidJpeg);
+  assert.equal(viewerMaskedTile.tile.visualFeed.piiMasked, true);
+  assert.equal(viewerMaskedTile.tile.visualFeed.streamActive, true);
+
+  // Staff 1 relays WebRTC answer + stops visual mirror -> writes KIOSK_VISUAL_MIRROR_STOP audit
+  const visualStopRes = await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: staff1Headers,
+      body: JSON.stringify({
+        action: "VISUAL_SIGNAL",
+        deviceId: pairedDefault.device.deviceId,
+        visualRequested: false,
+        resetWebrtc: true,
+      }),
+    })
+  );
+  assert.equal(visualStopRes.status, 200);
+  const visualStopAudit = await prisma.immutableAuditLog.findFirst({
+    where: {
+      actionType: "KIOSK_VISUAL_MIRROR_STOP",
+      entityReference: `KioskDevice:${pairedDefault.device.deviceId}`,
+    },
+  });
+  assert.ok(visualStopAudit, "Expected KIOSK_VISUAL_MIRROR_STOP in ImmutableAuditLog");
+
+  // Release takeover + close both shadow viewers -> server auto-pauses visual stream & clears pointer
+  await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: staff1Headers,
+      body: JSON.stringify({
+        action: "TAKEOVER_RELEASE",
+        deviceId: pairedDefault.device.deviceId,
+        sessionLeaseId: earlyLease.sessionLeaseId,
+      }),
+    })
+  );
+  await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: staff1Headers,
+      body: JSON.stringify({ action: "SHADOW_CLOSE", deviceId: pairedDefault.device.deviceId }),
+    })
+  );
+  await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: auditorHeaders,
+      body: JSON.stringify({ action: "SHADOW_CLOSE", deviceId: pairedDefault.device.deviceId }),
+    })
+  );
+
+  const afterCloseHb = await kioskApiPost(
+    new NextRequest("http://localhost:3010/api/portal/kiosk", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-kiosk-device-id": pairedDefault.device.deviceId,
+        "x-kiosk-token": pairedDefault.pairingToken,
+      },
+      body: JSON.stringify({
+        action: "TELEMETRY_HEARTBEAT",
+        serverSessionToken: hydrateMirror.mirror.serverSessionToken,
+        clientStateSeq: 1,
+      }),
+    })
+  );
+  assert.equal(afterCloseHb.status, 200);
+  const afterCloseMirror = (await afterCloseHb.json()) as {
+    mirror: { visualStreamRequested: boolean; staffPointer: unknown };
+  };
+  assert.equal(afterCloseMirror.mirror.visualStreamRequested, false);
+  assert.equal(afterCloseMirror.mirror.staffPointer, null);
 });
 
-test("UI guardrails: kiosk shadow/takeover banners, credentials: omit preserved, and CCTV wall actions present", () => {
+test("UI guardrails: kiosk shadow/takeover banners, shared cursor, visual mirror opt-in, credentials: omit preserved, and CCTV wall actions present", () => {
   const root = process.cwd();
   const kioskSrc = fs.readFileSync(
     path.join(root, "src/components/kiosk/CustomerSelfServiceKioskApp.tsx"),
@@ -557,6 +877,8 @@ test("UI guardrails: kiosk shadow/takeover banners, credentials: omit preserved,
   assert.ok(kioskSrc.includes("الموظف يتابع الشاشة الآن"));
   assert.ok(kioskSrc.includes("الموظف يساعدك في إكمال الطلب"));
   assert.ok(kioskSrc.includes('credentials: "omit"'));
+  assert.ok(kioskSrc.includes("kiosk-staff-remote-cursor"));
+  assert.ok(kioskSrc.includes("kiosk-visual-mirror-optin-toggle"));
 
   const wallSrc = fs.readFileSync(
     path.join(root, "src/components/sales/LiveKioskShadowWall.tsx"),
@@ -565,4 +887,6 @@ test("UI guardrails: kiosk shadow/takeover banners, credentials: omit preserved,
   assert.ok(wallSrc.includes("شاشات الكشك المباشرة"));
   assert.ok(wallSrc.includes("التحكم ومساعدة العميل (Take Over)"));
   assert.ok(wallSrc.includes("نسخ إلى فاتورة بيع مباشر"));
+  assert.ok(wallSrc.includes("kiosk-visual-mirror-stage"));
+  assert.ok(wallSrc.includes("TAKEOVER_POINTER"));
 });

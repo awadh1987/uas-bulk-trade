@@ -781,6 +781,44 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             body.clientAppliedPatchRevision !== undefined
               ? Number(body.clientAppliedPatchRevision)
               : 0,
+          serverSessionToken:
+            body.serverSessionToken !== undefined && body.serverSessionToken !== null
+              ? String(body.serverSessionToken)
+              : undefined,
+          clientStateSeq:
+            body.clientStateSeq !== undefined && body.clientStateSeq !== null
+              ? Number(body.clientStateSeq)
+              : undefined,
+          kioskPointer:
+            body.kioskPointer && typeof body.kioskPointer === "object"
+              ? body.kioskPointer
+              : undefined,
+          visualMirror:
+            body.visualMirror && typeof body.visualMirror === "object"
+              ? (() => {
+                  const vm = body.visualMirror as Record<string, unknown>;
+                  return {
+                    optIn: typeof vm.optIn === "boolean" ? vm.optIn : undefined,
+                    mode: vm.mode !== undefined && vm.mode !== null ? String(vm.mode) : undefined,
+                    frameDataUrl:
+                      vm.frameDataUrl !== undefined && vm.frameDataUrl !== null
+                        ? String(vm.frameDataUrl)
+                        : undefined,
+                    frameWidth: vm.frameWidth !== undefined ? Number(vm.frameWidth) : undefined,
+                    frameHeight: vm.frameHeight !== undefined ? Number(vm.frameHeight) : undefined,
+                    piiMasked: typeof vm.piiMasked === "boolean" ? vm.piiMasked : undefined,
+                    webrtcSessionId:
+                      vm.webrtcSessionId !== undefined && vm.webrtcSessionId !== null
+                        ? String(vm.webrtcSessionId)
+                        : undefined,
+                    webrtcOfferSdp:
+                      vm.webrtcOfferSdp !== undefined && vm.webrtcOfferSdp !== null
+                        ? String(vm.webrtcOfferSdp)
+                        : undefined,
+                    webrtcIceCandidates: vm.webrtcIceCandidates,
+                  };
+                })()
+              : undefined,
         });
         return NextResponse.json({ success: true, mirror });
       }

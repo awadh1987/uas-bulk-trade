@@ -13,9 +13,11 @@ import {
   heartbeatKioskTakeoverLease,
   listTenantLiveKioskTiles,
   openOrHeartbeatKioskShadow,
+  relayKioskVisualSignal,
   releaseKioskTakeoverLease,
   submitKioskTakeoverOrder,
   subscribeTenantKioskLive,
+  updateKioskTakeoverPointer,
 } from "@/lib/kiosk/kioskLiveSessionEngine";
 
 export const dynamic = "force-dynamic";
@@ -154,7 +156,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const action = String(body.action || "").trim().toUpperCase();
 
     const isReadOnlyShadowAction =
-      action === "SHADOW_OPEN" || action === "SHADOW_HEARTBEAT" || action === "SHADOW_CLOSE";
+      action === "SHADOW_OPEN" ||
+      action === "SHADOW_HEARTBEAT" ||
+      action === "SHADOW_CLOSE" ||
+      action === "VISUAL_SIGNAL";
 
     const auth = await authorizeApiAction(body, req, {
       moduleId: "sales",
@@ -179,9 +184,71 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         tenantSlug,
         deviceId,
         isInitialOpen: action === "SHADOW_OPEN",
+        visualRequested:
+          typeof body.visualRequested === "boolean" ? body.visualRequested : undefined,
         actor,
       });
       return NextResponse.json({ success: true, tile });
+    }
+
+    if (action === "VISUAL_SIGNAL") {
+      const tile = await relayKioskVisualSignal({
+        tenantSlug,
+        deviceId,
+        visualRequested:
+          typeof body.visualRequested === "boolean" ? body.visualRequested : undefined,
+        webrtcSessionId: body.webrtcSessionId ? String(body.webrtcSessionId).trim() : null,
+        staffAnswerSdp: body.staffAnswerSdp ? String(body.staffAnswerSdp) : null,
+        staffIceCandidates: body.staffIceCandidates,
+        resetWebrtc: Boolean(body.resetWebrtc),
+        actor,
+      });
+      return NextResponse.json({ success: true, tile });
+    }
+
+    if (action === "TAKEOVER_POINTER") {
+      const sessionLeaseId = String(body.sessionLeaseId || "").trim();
+      if (!sessionLeaseId) return jsonError("معرف جلسة التحكم (sessionLeaseId) مطلوب.", 400);
+      const ptrRaw =
+        body.pointer && typeof body.pointer === "object"
+          ? (body.pointer as Record<string, unknown>)
+          : body;
+      const res = await updateKioskTakeoverPointer({
+        tenantSlug,
+        deviceId,
+        sessionLeaseId,
+        pointer: {
+          xRatio: Number(ptrRaw.xRatio ?? 0.5),
+          yRatio: Number(ptrRaw.yRatio ?? 0.5),
+          scrollYRatio:
+            ptrRaw.scrollYRatio !== undefined ? Number(ptrRaw.scrollYRatio) : undefined,
+          scrollTopPx: ptrRaw.scrollTopPx !== undefined ? Number(ptrRaw.scrollTopPx) : undefined,
+          viewportWidth:
+            ptrRaw.viewportWidth !== undefined ? Number(ptrRaw.viewportWidth) : undefined,
+          viewportHeight:
+            ptrRaw.viewportHeight !== undefined ? Number(ptrRaw.viewportHeight) : undefined,
+          visible: ptrRaw.visible !== false,
+          clickRipple:
+            ptrRaw.clickRipple && typeof ptrRaw.clickRipple === "object"
+              ? {
+                  seq:
+                    (ptrRaw.clickRipple as Record<string, unknown>).seq !== undefined
+                      ? Number((ptrRaw.clickRipple as Record<string, unknown>).seq)
+                      : undefined,
+                  xRatio:
+                    (ptrRaw.clickRipple as Record<string, unknown>).xRatio !== undefined
+                      ? Number((ptrRaw.clickRipple as Record<string, unknown>).xRatio)
+                      : undefined,
+                  yRatio:
+                    (ptrRaw.clickRipple as Record<string, unknown>).yRatio !== undefined
+                      ? Number((ptrRaw.clickRipple as Record<string, unknown>).yRatio)
+                      : undefined,
+                }
+              : null,
+        },
+        actor,
+      });
+      return NextResponse.json({ success: true, ...res });
     }
 
     if (action === "SHADOW_CLOSE") {

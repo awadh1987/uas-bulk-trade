@@ -7,7 +7,9 @@ import {
   CopyPlus,
   Eye,
   Hand,
+  Lock,
   Monitor,
+  MousePointer2,
   Plus,
   Radio,
   RefreshCw,
@@ -17,12 +19,15 @@ import {
   ShoppingCart,
   Trash2,
   Unlock,
+  Video,
+  VideoOff,
   X,
 } from "lucide-react";
 import type {
   KioskLiveCartLine,
   KioskLiveStatus,
   KioskLiveStep,
+  KioskWebRtcIceCandidate,
   PublicKioskLiveTileView,
 } from "@/lib/kiosk/kioskLiveSessionEngine";
 import type { CatalogTypeaheadItem } from "@/lib/catalog/catalogSearchEngine";
@@ -100,6 +105,19 @@ export function LiveKioskShadowWall({
   const [leaseExpiresAt, setLeaseExpiresAt] = useState<string | null>(null);
   const [leaseConflictMsg, setLeaseConflictMsg] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [visualMirrorEnabled, setVisualMirrorEnabled] = useState<boolean>(true);
+  const [webrtcConnected, setWebrtcConnected] = useState<boolean>(false);
+  const [localStaffCursor, setLocalStaffCursor] = useState<{
+    xRatio: number;
+    yRatio: number;
+    visible: boolean;
+  }>({ xRatio: 0.5, yRatio: 0.5, visible: false });
+  const [localRipple, setLocalRipple] = useState<{
+    seq: number;
+    xRatio: number;
+    yRatio: number;
+  } | null>(null);
+  const [mirrorScrollRatio, setMirrorScrollRatio] = useState<number>(0);
 
   // Co-pilot inline editing draft state while staff holds the takeover lease
   const [editLines, setEditLines] = useState<KioskLiveCartLine[]>([]);
@@ -115,10 +133,173 @@ export function LiveKioskShadowWall({
     deviceId: null,
     leaseId: null,
   });
+  const lastSyncedTileRevRef = useRef<number>(-1);
+  const pendingPatchCountRef = useRef<number>(0);
+  const localCartEditedRef = useRef<boolean>(false);
+  const lastPointerSentMsRef = useRef<number>(0);
+  const staffClickSeqRef = useRef<number>(0);
+  const visualEnabledRef = useRef<boolean>(true);
+  const webrtcVideoRef = useRef<HTMLVideoElement | null>(null);
+  const webrtcReceiverRef = useRef<{
+    sessionId: string;
+    pc: RTCPeerConnection;
+    appliedKioskIce: Set<string>;
+  } | null>(null);
 
   useEffect(() => {
     activeLeaseRef.current = { deviceId: selectedDeviceId, leaseId: activeLeaseId };
   }, [selectedDeviceId, activeLeaseId]);
+
+  useEffect(() => {
+    visualEnabledRef.current = visualMirrorEnabled;
+  }, [visualMirrorEnabled]);
+
+  const teardownWebRtcReceiver = useCallback(() => {
+    if (webrtcReceiverRef.current) {
+      try {
+        webrtcReceiverRef.current.pc.close();
+      } catch {
+        // ignore
+      }
+      webrtcReceiverRef.current = null;
+    }
+    if (webrtcVideoRef.current) {
+      webrtcVideoRef.current.srcObject = null;
+    }
+    setWebrtcConnected(false);
+  }, []);
+
+  // Sync live mirror into local editor state cleanly without overwriting in-flight staff edits
+  const hydrateEditorFromTile = useCallback((tile: PublicKioskLiveTileView, force = false) => {
+    if (!force && pendingPatchCountRef.current > 0) return;
+    if (!force && tile.revision <= lastSyncedTileRevRef.current) return;
+    lastSyncedTileRevRef.current = tile.revision;
+    setEditLines(tile.cartLines);
+    setEditCustomerName(tile.customerName);
+    setEditCustomerPhone(tile.customerPhone);
+    setEditNotes(tile.notes);
+    setEditStagingHint(tile.stagingHint);
+    if (tile.kioskPointer) {
+      setMirrorScrollRatio(tile.kioskPointer.scrollYRatio);
+    }
+  }, []);
+
+  const syncWebRtcFromTile = useCallback(
+    async (tile: PublicKioskLiveTileView) => {
+      const webrtc = tile.visualFeed.webrtc;
+      if (
+        !visualEnabledRef.current ||
+        !tile.visualFeed.optIn ||
+        tile.visualFeed.mode !== "WEBRTC" ||
+        !webrtc?.kioskOfferSdp ||
+        typeof window === "undefined" ||
+        typeof RTCPeerConnection === "undefined"
+      ) {
+        if (webrtcReceiverRef.current) teardownWebRtcReceiver();
+        return;
+      }
+
+      let holder = webrtcReceiverRef.current;
+      if (!holder || holder.sessionId !== webrtc.sessionId) {
+        teardownWebRtcReceiver();
+        const pc = new RTCPeerConnection({
+          iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+        });
+        const nextHolder = {
+          sessionId: webrtc.sessionId,
+          pc,
+          appliedKioskIce: new Set<string>(),
+        };
+        webrtcReceiverRef.current = nextHolder;
+        holder = nextHolder;
+
+        pc.ontrack = (evt) => {
+          const stream = evt.streams[0];
+          if (webrtcVideoRef.current && stream) {
+            webrtcVideoRef.current.srcObject = stream;
+            setWebrtcConnected(true);
+          }
+        };
+        pc.onconnectionstatechange = () => {
+          if (pc.connectionState === "failed" || pc.connectionState === "closed" || pc.connectionState === "disconnected") {
+            setWebrtcConnected(false);
+          }
+        };
+        const iceQueue: KioskWebRtcIceCandidate[] = [];
+        let iceFlushTimer: number | null = null;
+        pc.onicecandidate = (evt) => {
+          if (evt.candidate?.candidate) {
+            iceQueue.push({
+              candidate: evt.candidate.candidate,
+              sdpMid: evt.candidate.sdpMid ?? null,
+              sdpMLineIndex: evt.candidate.sdpMLineIndex ?? null,
+            });
+            if (iceFlushTimer === null) {
+              iceFlushTimer = window.setTimeout(() => {
+                iceFlushTimer = null;
+                const batch = iceQueue.splice(0, 15);
+                if (batch.length === 0) return;
+                void fetch("/api/sales/kiosk-live", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    action: "VISUAL_SIGNAL",
+                    deviceId: tile.deviceId,
+                    webrtcSessionId: webrtc.sessionId,
+                    staffIceCandidates: batch,
+                  }),
+                }).catch(() => null);
+              }, 250);
+            }
+          }
+        };
+
+        try {
+          await pc.setRemoteDescription({ type: "offer", sdp: webrtc.kioskOfferSdp });
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          if (answer.sdp) {
+            await fetch("/api/sales/kiosk-live", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                action: "VISUAL_SIGNAL",
+                deviceId: tile.deviceId,
+                visualRequested: true,
+                webrtcSessionId: webrtc.sessionId,
+                staffAnswerSdp: answer.sdp,
+              }),
+            }).catch(() => null);
+          }
+        } catch {
+          teardownWebRtcReceiver();
+          return;
+        }
+      }
+
+      for (const cand of webrtc.kioskIce || []) {
+        if (cand.candidate && !holder.appliedKioskIce.has(cand.candidate)) {
+          holder.appliedKioskIce.add(cand.candidate);
+          void holder.pc.addIceCandidate(cand).catch(() => null);
+        }
+      }
+    },
+    [teardownWebRtcReceiver]
+  );
+
+  const applyIncomingTiles = useCallback(
+    (incomingTiles: PublicKioskLiveTileView[]) => {
+      setTiles(incomingTiles);
+      const curDevId = activeLeaseRef.current.deviceId;
+      if (!curDevId) return;
+      const matched = incomingTiles.find((t) => t.deviceId === curDevId);
+      if (!matched) return;
+      // Continuously mirror exact live cart items, counts, totals, and step (zero 0-item/0-total drift!)
+      hydrateEditorFromTile(matched, false);
+      void syncWebRtcFromTile(matched);
+    },
+    [hydrateEditorFromTile, syncWebRtcFromTile]
+  );
 
   const fetchTilesSnapshot = useCallback(async () => {
     setLoading(true);
@@ -129,12 +310,12 @@ export function LiveKioskShadowWall({
         tiles?: PublicKioskLiveTileView[];
         canTakeOver?: boolean;
       } | null;
-      if (Array.isArray(d?.tiles)) setTiles(d.tiles);
+      if (Array.isArray(d?.tiles)) applyIncomingTiles(d.tiles);
       if (typeof d?.canTakeOver === "boolean") setCanTakeOver(d.canTakeOver);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [applyIncomingTiles]);
 
   // Connect to tenant-scoped SSE live stream with automatic polling fallback
   useEffect(() => {
@@ -157,7 +338,7 @@ export function LiveKioskShadowWall({
               tiles?: PublicKioskLiveTileView[];
               canTakeOver?: boolean;
             };
-            if (Array.isArray(parsed.tiles)) setTiles(parsed.tiles);
+            if (Array.isArray(parsed.tiles)) applyIncomingTiles(parsed.tiles);
             if (typeof parsed.canTakeOver === "boolean") setCanTakeOver(parsed.canTakeOver);
           } catch {
             // ignore malformed event
@@ -181,28 +362,29 @@ export function LiveKioskShadowWall({
       es?.close();
       window.clearInterval(pollId);
     };
-  }, [fetchTilesSnapshot]);
+  }, [fetchTilesSnapshot, applyIncomingTiles]);
+
+  useEffect(() => {
+    return () => {
+      teardownWebRtcReceiver();
+    };
+  }, [teardownWebRtcReceiver]);
 
   const selectedTile = useMemo(
     () => (selectedDeviceId ? tiles.find((t) => t.deviceId === selectedDeviceId) || null : null),
     [tiles, selectedDeviceId]
   );
 
-  // Sync read-only mirror into local editor state when opening a tile or before takeover
-  const hydrateEditorFromTile = useCallback((tile: PublicKioskLiveTileView) => {
-    setEditLines(tile.cartLines);
-    setEditCustomerName(tile.customerName);
-    setEditCustomerPhone(tile.customerPhone);
-    setEditNotes(tile.notes);
-    setEditStagingHint(tile.stagingHint);
-  }, []);
-
   // Open camera-like Shadow View (logs KIOSK_SHADOW_OPEN & starts viewer presence heartbeat)
   const handleOpenShadowTile = useCallback(
     async (tile: PublicKioskLiveTileView) => {
+      teardownWebRtcReceiver();
       setSelectedDeviceId(tile.deviceId);
       setLeaseConflictMsg(null);
-      hydrateEditorFromTile(tile);
+      setVisualMirrorEnabled(true);
+      localCartEditedRef.current = false;
+      lastSyncedTileRevRef.current = -1;
+      hydrateEditorFromTile(tile, true);
       if (tile.takeover?.isMine && tile.takeover.sessionLeaseId) {
         setActiveLeaseId(tile.takeover.sessionLeaseId);
         setLeaseExpiresAt(tile.takeover.expiresAt);
@@ -214,28 +396,38 @@ export function LiveKioskShadowWall({
       const res = await fetch("/api/sales/kiosk-live", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "SHADOW_OPEN", deviceId: tile.deviceId }),
+        body: JSON.stringify({
+          action: "SHADOW_OPEN",
+          deviceId: tile.deviceId,
+          visualRequested: true,
+        }),
       }).catch(() => null);
       if (res?.ok) {
         const d = (await res.json().catch(() => null)) as { tile?: PublicKioskLiveTileView } | null;
         if (d?.tile) {
           setTiles((prev) => prev.map((x) => (x.deviceId === d.tile!.deviceId ? d.tile! : x)));
-          hydrateEditorFromTile(d.tile);
+          hydrateEditorFromTile(d.tile, true);
+          void syncWebRtcFromTile(d.tile);
         }
       }
     },
-    [hydrateEditorFromTile]
+    [hydrateEditorFromTile, syncWebRtcFromTile, teardownWebRtcReceiver]
   );
 
   const handleCloseShadowPanel = useCallback(async () => {
     const devId = selectedDeviceId;
     const leaseId = activeLeaseId;
+    teardownWebRtcReceiver();
     setSelectedDeviceId(null);
     setActiveLeaseId(null);
     setLeaseExpiresAt(null);
     setLeaseConflictMsg(null);
     setCatalogQuery("");
     setCatalogHits([]);
+    setLocalStaffCursor({ xRatio: 0.5, yRatio: 0.5, visible: false });
+    setLocalRipple(null);
+    localCartEditedRef.current = false;
+    lastSyncedTileRevRef.current = -1;
 
     if (devId && leaseId) {
       await fetch("/api/sales/kiosk-live", {
@@ -257,7 +449,30 @@ export function LiveKioskShadowWall({
       }).catch(() => null);
     }
     void fetchTilesSnapshot();
-  }, [selectedDeviceId, activeLeaseId, fetchTilesSnapshot]);
+  }, [selectedDeviceId, activeLeaseId, fetchTilesSnapshot, teardownWebRtcReceiver]);
+
+  const handleToggleVisualMirror = useCallback(async () => {
+    if (!selectedDeviceId) return;
+    const next = !visualMirrorEnabled;
+    setVisualMirrorEnabled(next);
+    if (!next) teardownWebRtcReceiver();
+    const res = await fetch("/api/sales/kiosk-live", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "VISUAL_SIGNAL",
+        deviceId: selectedDeviceId,
+        visualRequested: next,
+        resetWebrtc: !next,
+      }),
+    }).catch(() => null);
+    if (res?.ok) {
+      const d = (await res.json().catch(() => null)) as { tile?: PublicKioskLiveTileView } | null;
+      if (d?.tile) {
+        setTiles((prev) => prev.map((x) => (x.deviceId === d.tile!.deviceId ? d.tile! : x)));
+      }
+    }
+  }, [selectedDeviceId, visualMirrorEnabled, teardownWebRtcReceiver]);
 
   // Keep shadow viewer presence & active takeover lease alive with 15s heartbeats
   useEffect(() => {
@@ -266,7 +481,11 @@ export function LiveKioskShadowWall({
       void fetch("/api/sales/kiosk-live", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "SHADOW_HEARTBEAT", deviceId: selectedDeviceId }),
+        body: JSON.stringify({
+          action: "SHADOW_HEARTBEAT",
+          deviceId: selectedDeviceId,
+          visualRequested: visualEnabledRef.current,
+        }),
       }).catch(() => null);
 
       const curLease = activeLeaseRef.current.leaseId;
@@ -322,9 +541,11 @@ export function LiveKioskShadowWall({
       }
       setActiveLeaseId(d.sessionLeaseId);
       setLeaseExpiresAt(d.expiresAt || null);
+      localCartEditedRef.current = false;
       if (d.tile) {
         setTiles((prev) => prev.map((x) => (x.deviceId === d.tile!.deviceId ? d.tile! : x)));
-        hydrateEditorFromTile(d.tile);
+        hydrateEditorFromTile(d.tile, true);
+        void syncWebRtcFromTile(d.tile);
       }
       onToast(`✅ تم تفعيل التحكم ومساعدة العميل على ${selectedTile.deviceLabel}`);
     } finally {
@@ -332,7 +553,7 @@ export function LiveKioskShadowWall({
     }
   }
 
-  // Push co-pilot state patch to server & live kiosk screen
+  // Push co-pilot state patch to server & live kiosk screen (tracks pending count so SSE never clobbers in-flight edits)
   async function pushTakeoverPatch(next: {
     cartLines?: KioskLiveCartLine[];
     customerName?: string;
@@ -341,31 +562,99 @@ export function LiveKioskShadowWall({
     stagingHint?: "COUNTER_PICKUP" | "WAREHOUSE_STAGING";
   }) {
     if (!selectedTile || !activeLeaseId) return;
-    const res = await fetch("/api/sales/kiosk-live", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "TAKEOVER_PATCH",
-        deviceId: selectedTile.deviceId,
-        sessionLeaseId: activeLeaseId,
-        ...next,
-      }),
-    }).catch(() => null);
-    if (!res) return;
-    const d = (await res.json().catch(() => ({}))) as {
-      code?: string;
-      error?: string;
-      tile?: PublicKioskLiveTileView;
-    };
-    if (res.status === 409 || d.code === "LEASE_HELD") {
-      setActiveLeaseId(null);
-      setLeaseConflictMsg(d.error || "انتهت جلسة التحكم أو استحوذ عليها موظف آخر.");
-      return;
-    }
-    if (d.tile) {
-      setTiles((prev) => prev.map((x) => (x.deviceId === d.tile!.deviceId ? d.tile! : x)));
+    if (next.cartLines !== undefined) localCartEditedRef.current = true;
+    pendingPatchCountRef.current += 1;
+    try {
+      const res = await fetch("/api/sales/kiosk-live", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "TAKEOVER_PATCH",
+          deviceId: selectedTile.deviceId,
+          sessionLeaseId: activeLeaseId,
+          ...next,
+        }),
+      }).catch(() => null);
+      if (!res) return;
+      const d = (await res.json().catch(() => ({}))) as {
+        code?: string;
+        error?: string;
+        tile?: PublicKioskLiveTileView;
+      };
+      if (res.status === 409 || d.code === "LEASE_HELD") {
+        setActiveLeaseId(null);
+        setLeaseConflictMsg(d.error || "انتهت جلسة التحكم أو استحوذ عليها موظف آخر.");
+        return;
+      }
+      if (d.tile) {
+        setTiles((prev) => prev.map((x) => (x.deviceId === d.tile!.deviceId ? d.tile! : x)));
+        if (pendingPatchCountRef.current <= 1) {
+          lastSyncedTileRevRef.current = d.tile.revision;
+          setEditLines(d.tile.cartLines);
+        }
+      }
+    } finally {
+      pendingPatchCountRef.current = Math.max(0, pendingPatchCountRef.current - 1);
     }
   }
+
+  // Stream staff co-pilot cursor coordinates, scroll offset, and click ripples during active Take Over
+  const sendStaffPointer = useCallback(
+    async (opts: {
+      xRatio: number;
+      yRatio: number;
+      scrollYRatio?: number;
+      visible?: boolean;
+      click?: boolean;
+    }) => {
+      const devId = activeLeaseRef.current.deviceId;
+      const leaseId = activeLeaseRef.current.leaseId;
+      if (!devId || !leaseId) return;
+
+      const nowMs = Date.now();
+      if (!opts.click && opts.visible !== false && nowMs - lastPointerSentMsRef.current < 190) {
+        return;
+      }
+      lastPointerSentMsRef.current = nowMs;
+
+      let clickRipple: { seq: number; xRatio: number; yRatio: number } | null = null;
+      if (opts.click) {
+        staffClickSeqRef.current += 1;
+        clickRipple = {
+          seq: staffClickSeqRef.current,
+          xRatio: opts.xRatio,
+          yRatio: opts.yRatio,
+        };
+        setLocalRipple(clickRipple);
+        const rippleSeq = clickRipple.seq;
+        window.setTimeout(() => {
+          setLocalRipple((cur) => (cur?.seq === rippleSeq ? null : cur));
+        }, 850);
+      }
+
+      const res = await fetch("/api/sales/kiosk-live", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "TAKEOVER_POINTER",
+          deviceId: devId,
+          sessionLeaseId: leaseId,
+          pointer: {
+            xRatio: opts.xRatio,
+            yRatio: opts.yRatio,
+            scrollYRatio: opts.scrollYRatio ?? mirrorScrollRatio,
+            visible: opts.visible !== false,
+            clickRipple,
+          },
+        }),
+      }).catch(() => null);
+      if (res?.status === 409) {
+        setActiveLeaseId(null);
+        setLeaseConflictMsg("انتهت جلسة التحكم أو استحوذ عليها موظف آخر (409 LEASE_HELD).");
+      }
+    },
+    [mirrorScrollRatio]
+  );
 
   async function handleReleaseTakeover() {
     if (!selectedTile || !activeLeaseId || busyAction) return;
@@ -384,8 +673,11 @@ export function LiveKioskShadowWall({
       const d = (await res.json().catch(() => ({}))) as { tile?: PublicKioskLiveTileView };
       setActiveLeaseId(null);
       setLeaseExpiresAt(null);
+      setLocalStaffCursor({ xRatio: 0.5, yRatio: 0.5, visible: false });
+      localCartEditedRef.current = false;
       if (d.tile) {
         setTiles((prev) => prev.map((x) => (x.deviceId === d.tile!.deviceId ? d.tile! : x)));
+        hydrateEditorFromTile(d.tile, true);
       }
       onToast("تم إنهاء التحكم وإعادة الشاشة للعميل");
     } finally {
@@ -397,9 +689,11 @@ export function LiveKioskShadowWall({
     if (!selectedTile || !activeLeaseId || busyAction) return;
     setBusyAction("takeover_submit");
     try {
-      // Flush latest edits before submitting
+      // Flush latest edits before submitting (never overwrite non-empty server cart with stale empty state)
+      const effectiveLines =
+        localCartEditedRef.current || editLines.length > 0 ? editLines : selectedTile.cartLines;
       await pushTakeoverPatch({
-        cartLines: editLines,
+        cartLines: effectiveLines,
         customerName: editCustomerName,
         customerPhone: editCustomerPhone,
         notes: editNotes,
@@ -432,8 +726,10 @@ export function LiveKioskShadowWall({
       }
       setActiveLeaseId(null);
       setLeaseExpiresAt(null);
+      localCartEditedRef.current = false;
       if (d.tile) {
         setTiles((prev) => prev.map((x) => (x.deviceId === d.tile!.deviceId ? d.tile! : x)));
+        hydrateEditorFromTile(d.tile, true);
       }
       onToast(`✅ تم إرسال الطلب (${d.ticket?.queueToken || ""}) نيابةً عن العميل وعرض الإيصال على شاشة الكشك`);
       await onRefreshQueue?.();
@@ -446,7 +742,7 @@ export function LiveKioskShadowWall({
     if (!selectedTile || busyAction) return;
     setBusyAction("clone_direct");
     try {
-      if (activeLeaseId) {
+      if (activeLeaseId && (localCartEditedRef.current || editLines.length > 0)) {
         await pushTakeoverPatch({
           cartLines: editLines,
           customerName: editCustomerName,
@@ -544,9 +840,13 @@ export function LiveKioskShadowWall({
     void pushTakeoverPatch({ cartLines: nextLines });
   }
 
-  const displayedLines = activeLeaseId ? editLines : selectedTile?.cartLines || [];
+  const displayedLines = activeLeaseId
+    ? editLines
+    : selectedTile?.cartLines || [];
+  const displayedCount = displayedLines.length;
   const displayedTotal = displayedLines.reduce(
-    (s, l) => s + Math.round(l.quantity * l.unitPrice * 100) / 100,
+    (s, l) =>
+      s + (l.lineTotal > 0 ? l.lineTotal : Math.round(l.quantity * l.unitPrice * 100) / 100),
     0
   );
 
@@ -683,8 +983,31 @@ export function LiveKioskShadowWall({
               <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${STATUS_META[selectedTile.status].badgeCls}`}>
                 {STATUS_META[selectedTile.status].labelAr} · {STEP_LABEL_AR[selectedTile.activeStep]}
               </span>
+              <span
+                data-testid="kiosk-shadow-live-cart-summary"
+                className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200 text-[10px] font-mono font-black"
+              >
+                {displayedCount} صنف · {formatMoney(displayedTotal, selectedTile.currency)}
+              </span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="kiosk-shadow-visual-toggle-btn"
+                onClick={() => void handleToggleVisualMirror()}
+                className={`px-2.5 py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1 ${
+                  visualMirrorEnabled
+                    ? "border-sky-400 bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-200"
+                    : "border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                }`}
+              >
+                {visualMirrorEnabled ? (
+                  <Video className="w-3.5 h-3.5" />
+                ) : (
+                  <VideoOff className="w-3.5 h-3.5" />
+                )}
+                <span>{visualMirrorEnabled ? "البث المرئي: مفعل" : "البث المرئي: متوقف"}</span>
+              </button>
               {!readOnly && canTakeOver && !activeLeaseId && (
                 <button
                   type="button"
@@ -749,6 +1072,212 @@ export function LiveKioskShadowWall({
               <span>{leaseConflictMsg}</span>
             </div>
           )}
+
+          {/* Camera-Like Opt-In Visual Mirror + Shared Cursor Stage */}
+          <div
+            data-testid="kiosk-visual-mirror-stage"
+            className="rounded-2xl border border-slate-300 dark:border-slate-700 bg-slate-950 text-white overflow-hidden"
+          >
+            <div className="px-3 py-1.5 bg-slate-900/95 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[10px]">
+              <div className="flex flex-wrap items-center gap-2 font-extrabold">
+                <span className="inline-flex items-center gap-1 text-emerald-400">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      visualMirrorEnabled && selectedTile.visualFeed.optIn
+                        ? "bg-emerald-400 animate-pulse"
+                        : "bg-slate-500"
+                    }`}
+                  />
+                  <span>
+                    {!visualMirrorEnabled
+                      ? "البث المرئي متوقف مؤقتاً"
+                      : webrtcConnected
+                        ? "WEBRTC LIVE"
+                        : selectedTile.visualFeed.frameDataUrl
+                          ? `SNAPSHOT · #${selectedTile.visualFeed.frameSeq}`
+                          : selectedTile.visualFeed.optIn
+                            ? "بانتظار الإطار التالي..."
+                            : "معاينة هيكلية (البث المرئي اختياري)"}
+                  </span>
+                </span>
+                {selectedTile.visualFeed.bytesApprox > 0 && (
+                  <span className="font-mono text-slate-400">
+                    ~{Math.max(1, Math.round(selectedTile.visualFeed.bytesApprox / 1024))} KB
+                  </span>
+                )}
+                {(selectedTile.visualFeed.piiMasked || !activeLeaseId) && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-900/80 text-sky-200 font-bold">
+                    <Lock className="w-2.5 h-2.5" />
+                    <span>PII Masked</span>
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2 text-slate-300">
+                {activeLeaseId ? (
+                  <span className="text-emerald-300 font-bold">
+                    حرّك المؤشر أو انقر على الشاشة لإظهار مؤشر الموظف على الكشك
+                  </span>
+                ) : (
+                  <span className="text-slate-400">وضع المشاهدة فقط (Read-Only)</span>
+                )}
+              </div>
+            </div>
+
+            <div
+              data-testid="kiosk-visual-mirror-surface"
+              onPointerMove={(e) => {
+                if (!activeLeaseId) return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                if (rect.width <= 0 || rect.height <= 0) return;
+                const xRatio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                const yRatio = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+                setLocalStaffCursor({ xRatio, yRatio, visible: true });
+                void sendStaffPointer({ xRatio, yRatio, visible: true });
+              }}
+              onPointerLeave={() => {
+                if (!activeLeaseId) return;
+                setLocalStaffCursor((prev) => ({ ...prev, visible: false }));
+                void sendStaffPointer({
+                  xRatio: localStaffCursor.xRatio,
+                  yRatio: localStaffCursor.yRatio,
+                  visible: false,
+                });
+              }}
+              onClick={(e) => {
+                if (!activeLeaseId) return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                if (rect.width <= 0 || rect.height <= 0) return;
+                const xRatio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                const yRatio = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+                setLocalStaffCursor({ xRatio, yRatio, visible: true });
+                void sendStaffPointer({ xRatio, yRatio, visible: true, click: true });
+              }}
+              className={`relative w-full aspect-[16/10] max-h-[300px] bg-slate-900 select-none overflow-hidden flex items-center justify-center ${
+                activeLeaseId ? "cursor-crosshair" : "cursor-default"
+              }`}
+            >
+              {/* WebRTC Video Track (shown when connected) */}
+              <video
+                ref={webrtcVideoRef}
+                autoPlay
+                playsInline
+                muted
+                className={`w-full h-full object-contain ${webrtcConnected ? "block" : "hidden"}`}
+              />
+
+              {/* Privacy-Safe Low-FPS Masked Snapshot Fallback */}
+              {!webrtcConnected && visualMirrorEnabled && selectedTile.visualFeed.frameDataUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  data-testid="kiosk-visual-mirror-img"
+                  src={selectedTile.visualFeed.frameDataUrl}
+                  alt={`شاشة الكشك ${selectedTile.deviceLabel}`}
+                  className="w-full h-full object-contain pointer-events-none"
+                />
+              ) : !webrtcConnected ? (
+                /* Structured Live Fallback Preview when Kiosk Visual Opt-In is OFF or Paused */
+                <div className="w-full h-full p-4 flex flex-col justify-between text-right bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/50">
+                  <div className="flex items-center justify-between gap-2 text-[11px] border-b border-slate-800 pb-2">
+                    <span className="font-black text-emerald-300">
+                      {selectedTile.deviceLabel} · {STEP_LABEL_AR[selectedTile.activeStep]}
+                    </span>
+                    <span className="font-mono text-slate-400">
+                      {selectedTile.searchQuery ? `بحث: ${selectedTile.searchQuery}` : selectedTile.selectedCategory}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 my-auto text-xs">
+                    <div className="rounded-xl bg-slate-800/70 border border-slate-700 p-3 space-y-1">
+                      <div className="text-[10px] text-slate-400">حالة سلة الكشك الحية</div>
+                      <div className="font-black text-lg text-emerald-400 font-mono">
+                        {displayedCount} صنف
+                      </div>
+                      <div className="font-mono font-bold text-slate-200">
+                        {formatMoney(displayedTotal, selectedTile.currency)}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-slate-800/70 border border-slate-700 p-3 space-y-1">
+                      <div className="text-[10px] text-slate-400">البث المرئي (Opt-In)</div>
+                      <div className="text-[11px] text-slate-300 leading-relaxed">
+                        {selectedTile.visualFeed.piiRedactedBlocked
+                          ? "تم حجب الإطار غير المقنّع تلقائياً لحماية خصوصية العميل."
+                          : "لتشغيل الكاميرا المرئية أو WebRTC، فعّل زر «مشاركة الشاشة» على شاشة الكشك."}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-[10px] text-slate-400 flex items-center justify-between">
+                    <span>الخصوصية: يتوقف البث تلقائياً عند إغلاق هذه اللوحة</span>
+                    <span className="font-mono">rev #{selectedTile.revision}</span>
+                  </div>
+                </div>
+              ) : null}
+
+              {/* Customer Live Pointer Overlay (Sky Blue) */}
+              {selectedTile.kioskPointer?.visible && (
+                <div
+                  data-testid="kiosk-customer-mirror-pointer"
+                  className="absolute pointer-events-none transition-all duration-200"
+                  style={{
+                    left: `${Math.round(selectedTile.kioskPointer.xRatio * 1000) / 10}%`,
+                    top: `${Math.round(selectedTile.kioskPointer.yRatio * 1000) / 10}%`,
+                    transform: "translate(-50%, -50%)",
+                  }}
+                >
+                  <div className="w-3.5 h-3.5 rounded-full bg-sky-400/90 border-2 border-white shadow-md" />
+                </div>
+              )}
+
+              {/* Staff Co-Pilot Pointer & Click Ripple Overlay (Emerald) */}
+              {activeLeaseId && localStaffCursor.visible && (
+                <div
+                  className="absolute pointer-events-none transition-all duration-75"
+                  style={{
+                    left: `${Math.round(localStaffCursor.xRatio * 1000) / 10}%`,
+                    top: `${Math.round(localStaffCursor.yRatio * 1000) / 10}%`,
+                    transform: "translate(-4px, -4px)",
+                  }}
+                >
+                  <MousePointer2 className="w-5 h-5 text-emerald-400 fill-emerald-500 drop-shadow" />
+                </div>
+              )}
+              {activeLeaseId && localRipple && (
+                <div
+                  key={localRipple.seq}
+                  className="absolute pointer-events-none w-10 h-10 rounded-full border-2 border-emerald-400 bg-emerald-400/25 animate-ping"
+                  style={{
+                    left: `${Math.round(localRipple.xRatio * 1000) / 10}%`,
+                    top: `${Math.round(localRipple.yRatio * 1000) / 10}%`,
+                    transform: "translate(-50%, -50%)",
+                  }}
+                />
+              )}
+            </div>
+
+            {activeLeaseId && (
+              <div className="px-3 py-1.5 bg-slate-900 border-t border-slate-800 flex items-center justify-between gap-3 text-[10px]">
+                <label className="flex items-center gap-2 text-slate-300 font-bold flex-1">
+                  <span className="shrink-0">تمرير شاشة الكشك:</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={Math.round(mirrorScrollRatio * 100)}
+                    onChange={(e) => {
+                      const nextRatio = Math.max(0, Math.min(1, Number(e.target.value) / 100));
+                      setMirrorScrollRatio(nextRatio);
+                      void sendStaffPointer({
+                        xRatio: localStaffCursor.xRatio,
+                        yRatio: localStaffCursor.yRatio,
+                        scrollYRatio: nextRatio,
+                        visible: true,
+                      });
+                    }}
+                    className="w-full accent-emerald-500"
+                  />
+                  <span className="font-mono w-8 text-left">{Math.round(mirrorScrollRatio * 100)}%</span>
+                </label>
+              </div>
+            )}
+          </div>
 
           {/* Mirrored Context Telemetry Row */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
