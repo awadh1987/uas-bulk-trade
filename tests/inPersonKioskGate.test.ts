@@ -33,8 +33,11 @@ import {
   executeEditPostedInvoice,
   executeFullRefundAndVoid,
   executePartialReturnAndRefund,
+  getClientPortalInvoiceLines,
   listAfterSaleControlData,
+  listClientPortalAfterSaleRequests,
   rejectAfterSaleRequest,
+  submitClientPortalAfterSaleRequest,
 } from "../src/lib/sales/afterSaleControlEngine";
 import {
   GET as kioskApiGet,
@@ -1595,4 +1598,244 @@ test("After-Sale Control Plane: unpaired 401 isolation, zero cost leak lookup, r
     const log = await prisma.immutableAuditLog.findFirst({ where: { actionType } });
     assert.ok(log, `Expected ImmutableAuditLog entry for ${actionType}`);
   }
+});
+
+test("Client Portal After-Sale Control Plane: ownership enforcement, request-only CLIENT_PORTAL submission, unified staff queue badge, cumulative return cap, active CN void guard, client history status, and global Σ DR = Σ CR", async () => {
+  const { wh, item, existingCustomer, treasury } = await seedKioskTestMasters();
+
+  await prisma.systemSettings.upsert({
+    where: { id: "default" },
+    update: { periodLockDate: "2025-12-31" },
+    create: { id: "default", periodLockDate: "2025-12-31" },
+  });
+
+  // Create two distinct ClientPortalAccounts (Client A owns existingCustomer; Client B owns a different Customer)
+  const otherCustomer = await prisma.$transaction((tx) =>
+    ensureCustomerWithAccountTx(tx, {
+      name: "عميل آخر مستقل",
+      phone: "967778999000",
+      tenantSlug: "default",
+    })
+  );
+
+  const portalAccA = await prisma.clientPortalAccount.create({
+    data: {
+      tenantSlug: "default",
+      fullName: existingCustomer.nameAr,
+      phone: existingCustomer.phone,
+      normalizedPhone: existingCustomer.phone,
+      email: "client-a-asr@test.local",
+      normalizedEmail: "client-a-asr@test.local",
+      passwordHash: "hash-a",
+      clientType: "DIRECT_CLIENT",
+      sectorMode: "COMMERCIAL_ONLY",
+      status: "ACTIVE",
+      customerId: existingCustomer.id,
+    },
+  });
+
+  const portalAccB = await prisma.clientPortalAccount.create({
+    data: {
+      tenantSlug: "default",
+      fullName: "عميل آخر مستقل",
+      phone: "967778999000",
+      normalizedPhone: "967778999000",
+      email: "client-b-asr@test.local",
+      normalizedEmail: "client-b-asr@test.local",
+      passwordHash: "hash-b",
+      clientType: "DIRECT_CLIENT",
+      sectorMode: "COMMERCIAL_ONLY",
+      status: "ACTIVE",
+      customerId: otherCustomer.id,
+    },
+  });
+
+  // Issue a paid invoice for Client A (4 pieces = 720 YER)
+  const screen = await pairKioskDevice({
+    tenantSlug: "default",
+    label: "شاشة الاختبار الموحّد",
+    mode: "PAIRED_KIOSK",
+    screenMode: "GOODS_REGISTRATION_SCREEN",
+    idleTimeoutSec: 90,
+    actor: ADMIN_ACTOR,
+  });
+  const regRes = await kioskApiPost(
+    new NextRequest("http://localhost:3010/api/portal/kiosk", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Kiosk-Device-Id": screen.device.deviceId,
+        "X-Kiosk-Token": screen.pairingToken,
+      },
+      body: JSON.stringify({
+        action: "DIRECT_REGISTER_GOODS",
+        customerName: existingCustomer.nameAr,
+        customerPhone: existingCustomer.phone,
+        items: [{ itemId: item.id, description: item.nameAr, unitCode: "PIECE", quantity: 4 }],
+      }),
+    })
+  );
+  const regJson = (await regRes.json()) as { ticket: { id: string } };
+  const paidA = await collectAndPayWalkInTicket({
+    tenantSlug: "default",
+    ticketId: regJson.ticket.id,
+    warehouseId: wh.id,
+    treasuryAccountId: treasury.id,
+    fulfillmentMode: "DIRECT_COUNTER_DISPATCH",
+    creditPaid: 720,
+    tenderedCash: 720,
+    currency: "YER",
+    date: "2026-07-25",
+    skipApprovalCheck: true,
+    actor: ADMIN_ACTOR,
+  });
+
+  // 1) Cross-client ownership check: Client B CANNOT view Client A's invoice lines or submit a request on Client A's bill
+  const forbiddenLines = await getClientPortalInvoiceLines({
+    tenantSlug: "default",
+    customerId: portalAccB.customerId,
+    invoiceId: paidA.invoice.id,
+  });
+  assert.equal(forbiddenLines, null, "Client B must NEVER view Client A's invoice lines");
+
+  await assert.rejects(
+    () =>
+      submitClientPortalAfterSaleRequest({
+        tenantSlug: "default",
+        clientAccountId: portalAccB.id,
+        customerId: portalAccB.customerId,
+        clientDisplayName: portalAccB.fullName,
+        invoiceId: paidA.invoice.id,
+        requestType: "FULL_REFUND",
+        reason: "محاولة وصول غير مصرح بها",
+      }),
+    /INVOICE_NOT_OWNED_BY_CLIENT/
+  );
+
+  // 2) Client A fetches their own invoice lines (zero cost/margin fields) & submits request-only PARTIAL_RETURN (1 piece)
+  const ownLines = await getClientPortalInvoiceLines({
+    tenantSlug: "default",
+    customerId: portalAccA.customerId,
+    invoiceId: paidA.invoice.id,
+  });
+  assert.ok(ownLines && ownLines.lines.length === 1);
+  assert.equal("purchasePrice" in (ownLines.lines[0] as unknown as Record<string, unknown>), false);
+  assert.equal("costOfGoodsSold" in (ownLines.lines[0] as unknown as Record<string, unknown>), false);
+
+  const jeBeforePortalReq = await prisma.journalEntry.count();
+  const portalReq = await submitClientPortalAfterSaleRequest({
+    tenantSlug: "default",
+    clientAccountId: portalAccA.id,
+    customerId: portalAccA.customerId,
+    clientDisplayName: portalAccA.fullName,
+    clientPhone: portalAccA.phone,
+    invoiceId: paidA.invoice.id,
+    requestType: "PARTIAL_RETURN",
+    reason: "إرجاع قطعة واحدة عبر بوابة العملاء",
+    requestedLines: [{ invoiceItemId: ownLines.lines[0].id, quantity: 1 }],
+  });
+  assert.equal(portalReq.sourceChannel, "CLIENT_PORTAL");
+  assert.equal(portalReq.requestStatus, "PENDING_STAFF_APPROVAL");
+  assert.equal(await prisma.journalEntry.count(), jeBeforePortalReq, "Portal request must NOT mutate GL directly");
+
+  // 3) Unified Staff Control Panel shows the CLIENT_PORTAL request with origin metadata
+  const staffSnap = await listAfterSaleControlData({ tenantSlug: "default" });
+  const foundStaffReq = staffSnap.requests.find((r) => r.id === portalReq.id);
+  assert.ok(foundStaffReq && foundStaffReq.sourceChannel === "CLIENT_PORTAL");
+
+  // 4) Staff approves & executes partial return (1 piece = 180 YER)
+  const execRet = await executePartialReturnAndRefund({
+    tenantSlug: "default",
+    invoiceId: paidA.invoice.id,
+    requestId: portalReq.id,
+    reason: "اعتماد طلب العميل من البوابة",
+    date: "2026-07-25",
+    treasuryAccountId: treasury.id,
+    refundCashAmount: 180,
+    items: [
+      {
+        invoiceItemId: ownLines.lines[0].id,
+        itemId: item.id,
+        description: item.nameAr,
+        unitCode: "PIECE",
+        unitLabel: "حبة",
+        factorToBase: 1,
+        quantity: 1,
+        unitPrice: 180,
+        warehouseId: wh.id,
+      },
+    ],
+    actor: ADMIN_ACTOR,
+  });
+  assert.equal(execRet.creditNote.totalAmount, 180);
+
+  // 5) Cross-department safety guards:
+  //    a) Cumulative return > original total (trying to return 4 more after already returning 1) MUST be rejected!
+  await assert.rejects(
+    () =>
+      executePartialReturnAndRefund({
+        tenantSlug: "default",
+        invoiceId: paidA.invoice.id,
+        reason: "تجاوز الكمية المفوترة",
+        date: "2026-07-25",
+        items: [
+          {
+            invoiceItemId: ownLines.lines[0].id,
+            itemId: item.id,
+            description: item.nameAr,
+            unitCode: "PIECE",
+            unitLabel: "حبة",
+            factorToBase: 1,
+            quantity: 4,
+            unitPrice: 180,
+            warehouseId: wh.id,
+          },
+        ],
+        actor: ADMIN_ACTOR,
+      }),
+    /RETURN_EXCEEDS_INVOICE/
+  );
+
+  //    b) Full void on an invoice with an active Credit Note MUST be blocked to prevent double stock restoration!
+  await assert.rejects(
+    () =>
+      executeFullRefundAndVoid({
+        tenantSlug: "default",
+        invoiceId: paidA.invoice.id,
+        reason: "محاولة إلغاء بعد إشعار دائن",
+        date: "2026-07-25",
+        actor: ADMIN_ACTOR,
+      }),
+    /ACTIVE_CREDIT_NOTE_EXISTS/
+  );
+
+  // 6) Client Portal history surfaces APPROVED_EXECUTED + linked credit note number to Client A (and NOT to Client B)
+  const histA = await listClientPortalAfterSaleRequests({
+    tenantSlug: "default",
+    clientAccountId: portalAccA.id,
+    customerId: portalAccA.customerId,
+  });
+  const histEntryA = histA.find((r) => r.id === portalReq.id);
+  assert.ok(histEntryA);
+  assert.equal(histEntryA.requestStatus, "APPROVED_EXECUTED");
+  assert.equal(histEntryA.executedDocumentNumber, execRet.creditNote.invoiceNumber);
+
+  const histB = await listClientPortalAfterSaleRequests({
+    tenantSlug: "default",
+    clientAccountId: portalAccB.id,
+    customerId: portalAccB.customerId,
+  });
+  assert.equal(histB.some((r) => r.id === portalReq.id), false);
+
+  // 7) Global Accounting Integrity Check: Σ baseDebit === Σ baseCredit across all posted GL lines!
+  const allGlLines = await prisma.journalEntryLine.findMany({
+    where: { journalEntry: { status: "POSTED" } },
+    select: { baseDebit: true, baseCredit: true },
+  });
+  const totalDr = allGlLines.reduce((s, l) => s + Number(l.baseDebit || 0), 0);
+  const totalCr = allGlLines.reduce((s, l) => s + Number(l.baseCredit || 0), 0);
+  assert.ok(
+    Math.abs(totalDr - totalCr) < 0.01,
+    `Expected balanced GL (Σ DR=${totalDr}, Σ CR=${totalCr})`
+  );
 });

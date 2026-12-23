@@ -7,6 +7,13 @@ import {
   getClientPortalFinancialSnapshot,
   getClientPortalNotifications,
 } from "@/lib/clientPortal/portalService";
+import {
+  getClientPortalInvoiceLines,
+  listClientPortalAfterSaleRequests,
+  normalizeAfterSaleRequestType,
+  submitClientPortalAfterSaleRequest,
+} from "@/lib/sales/afterSaleControlEngine";
+import { withIdempotency } from "@/lib/idempotencyGuard";
 
 export const dynamic = "force-dynamic";
 
@@ -30,19 +37,39 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     }
 
     const { searchParams } = new URL(req.url);
+    const actionParam = (searchParams.get("action") || "").trim().toLowerCase();
+    if (actionParam === "invoice_lines") {
+      const invoiceId = (searchParams.get("invoiceId") || "").trim();
+      if (!invoiceId) return jsonError("معرف الفاتورة مطلوب.", 400);
+      const detail = await getClientPortalInvoiceLines({
+        tenantSlug: auth.scope.tenantSlug,
+        customerId: auth.account.customerId,
+        invoiceId,
+      });
+      if (!detail) {
+        return jsonError("الفاتورة غير موجودة أو غير مصرح بعرضها.", 404);
+      }
+      return NextResponse.json({ success: true, invoice: detail });
+    }
+
     const fromDate = (searchParams.get("fromDate") || "").trim() || undefined;
     const toDate = (searchParams.get("toDate") || "").trim() || undefined;
     const search = (searchParams.get("search") || searchParams.get("q") || "").trim().toLowerCase();
     const page = searchParams.get("page") ? Math.max(1, Number.parseInt(searchParams.get("page") || "1", 10) || 1) : null;
     const pageSize = Math.min(200, Math.max(1, Number.parseInt(searchParams.get("pageSize") || "50", 10) || 50));
 
-    const [snapshot, notifications] = await Promise.all([
+    const [snapshot, notifications, afterSaleRequests] = await Promise.all([
       getClientPortalFinancialSnapshot({
         customerId: auth.account.customerId,
         fromDate,
         toDate,
       }),
       getClientPortalNotifications(auth.account.id),
+      listClientPortalAfterSaleRequests({
+        tenantSlug: auth.scope.tenantSlug,
+        clientAccountId: auth.account.id,
+        customerId: auth.account.customerId,
+      }),
     ]);
 
     const filteredBills = search
@@ -82,9 +109,68 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         totalPagesRows: Math.max(1, Math.ceil(filteredRows.length / pageSize)),
       },
       notifications,
+      afterSaleRequests,
     });
   } catch (err) {
     console.error("GET /api/client-portal/statement error:", err);
     return jsonError("تعذر تحميل كشف الحساب والفواتير", 500);
   }
+});
+
+/**
+ * POST /api/client-portal/statement
+ * Authenticated Client Portal Request-Only After-Sale submission (PARTIAL_RETURN / FULL_REFUND / EDIT_INVOICE).
+ * Strictly validates invoice ownership and NEVER mutates GL, stock, or treasury directly.
+ */
+export const POST = withTenantRoute(async function POST(req: NextRequest) {
+  return withIdempotency(req, async (r) => {
+    try {
+      await ensurePortalSchemaReady();
+      const auth = await resolveAuthenticatedClient(r);
+      if (!auth.ok) return jsonError(auth.error, auth.status);
+      if (auth.account.status !== "ACTIVE") {
+        return jsonError("حسابك قيد المراجعة — لا يمكن تقديم طلبات ما بعد البيع قبل التفعيل", 403);
+      }
+
+      const body = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+      const action = String(body.action || "SUBMIT_AFTER_SALE_REQUEST").trim().toUpperCase();
+      if (action !== "SUBMIT_AFTER_SALE_REQUEST") {
+        return jsonError("إجراء غير معروف في كشف الحساب", 400);
+      }
+
+      const invoiceId = String(body.invoiceId || "").trim();
+      if (!invoiceId) return jsonError("معرف الفاتورة مطلوب.", 400);
+      const rawLines = Array.isArray(body.requestedLines)
+        ? (body.requestedLines as Array<Record<string, unknown>>)
+        : [];
+
+      const created = await submitClientPortalAfterSaleRequest({
+        tenantSlug: auth.scope.tenantSlug,
+        clientAccountId: auth.account.id,
+        customerId: auth.account.customerId,
+        clientDisplayName: auth.account.tradeName || auth.account.fullName,
+        clientPhone: auth.account.phone,
+        invoiceId,
+        requestType: normalizeAfterSaleRequestType(body.requestType),
+        reason: String(body.reason || ""),
+        customerNote: body.customerNote ? String(body.customerNote) : undefined,
+        requestedLines: rawLines.map((l) => ({
+          invoiceItemId: l.invoiceItemId ? String(l.invoiceItemId).trim() : null,
+          quantity: Number(l.quantity) || 0,
+        })),
+      });
+
+      return NextResponse.json(
+        {
+          success: true,
+          request: created,
+        },
+        { status: 201 }
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "تعذر إرسال طلب ما بعد البيع";
+      const status = msg.includes("INVOICE_NOT_OWNED") ? 403 : 400;
+      return jsonError(msg, status);
+    }
+  });
 });

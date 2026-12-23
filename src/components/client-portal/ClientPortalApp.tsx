@@ -72,6 +72,11 @@ import {
   ClientCatalogPricingBoard,
   type CatalogBoardQueryParams,
 } from "@/components/client-portal/ClientCatalogPricingBoard";
+import {
+  ClientPortalAfterSaleHistory,
+  ClientPortalAfterSaleModal,
+} from "@/components/client-portal/ClientPortalAfterSalePanel";
+import type { AfterSaleRequestView } from "@/lib/sales/afterSaleControlEngine";
 import type {
   CatalogCategoryFacet,
   CatalogPaginationMeta,
@@ -693,6 +698,11 @@ export function ClientPortalApp({
   const [billsList, setBillsList] = useState<ClientBillView[]>([]);
   const [receiptsList, setReceiptsList] = useState<ClientReceiptView[]>([]);
   const [notificationsList, setNotificationsList] = useState<ClientNotificationView[]>([]);
+  const [afterSaleRequests, setAfterSaleRequests] = useState<AfterSaleRequestView[]>([]);
+  const [afterSaleTargetBill, setAfterSaleTargetBill] = useState<{
+    id: string;
+    invoiceNumber: string;
+  } | null>(null);
   const [statementRows, setStatementRows] = useState<StatementRowView[]>([]);
   const [stmtFrom, setStmtFrom] = useState("");
   const [stmtTo, setStmtTo] = useState("");
@@ -1116,12 +1126,14 @@ export function ClientPortalApp({
           receipts?: ClientReceiptView[];
           statementRows?: StatementRowView[];
           notifications?: ClientNotificationView[];
+          afterSaleRequests?: AfterSaleRequestView[];
         };
         if (data.summary) setStmtSummary(data.summary);
         setBillsList(data.bills || []);
         setReceiptsList(data.receipts || []);
         setStatementRows(data.statementRows || []);
         setNotificationsList(data.notifications || []);
+        setAfterSaleRequests(data.afterSaleRequests || []);
         setStmtRefreshedAt(new Date().toISOString());
         if (manual) showNotice("✅ تم تحديث الفواتير وسندات القبض وكشف الحساب");
       }
@@ -4798,12 +4810,40 @@ export function ClientPortalApp({
                                       <RotateCcw className="w-3 h-3" />
                                       <span>إعادة طلب</span>
                                     </button>
+                                    <button
+                                      type="button"
+                                      data-testid={`portal-bill-after-sale-${b.id}`}
+                                      onClick={() =>
+                                        setAfterSaleTargetBill({
+                                          id: b.id,
+                                          invoiceNumber: b.invoiceNumber,
+                                        })
+                                      }
+                                      className="px-2 py-1 rounded-lg border border-indigo-400 text-indigo-700 dark:text-indigo-300 font-bold inline-flex items-center gap-1 hover:bg-indigo-50 dark:hover:bg-indigo-950/30"
+                                    >
+                                      <span>مرتجع / تعديل</span>
+                                    </button>
                                   </td>
                                 </tr>
                               ))}
                           </tbody>
                         </table>
                       </div>
+                      <ClientPortalAfterSaleHistory requests={afterSaleRequests} />
+                      {afterSaleTargetBill && (
+                        <ClientPortalAfterSaleModal
+                          invoiceId={afterSaleTargetBill.id}
+                          invoiceNumber={afterSaleTargetBill.invoiceNumber}
+                          portalTheme={portalTheme}
+                          apiUrl={apiUrl}
+                          resolveHeaders={resolveClientHeaders}
+                          onClose={() => setAfterSaleTargetBill(null)}
+                          onSubmitted={async (reqNo) => {
+                            showNotice(`✅ تم إرسال طلب ما بعد البيع (${reqNo}) بانتظار اعتماد الإدارة`);
+                            await loadStatement(false);
+                          }}
+                        />
+                      )}
                     </div>
                   ) : stmtTab === "receipts" ? (
                     <div className="overflow-x-auto">

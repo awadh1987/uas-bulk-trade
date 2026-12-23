@@ -407,6 +407,20 @@ export function StaffAfterSaleControlPanel({
                           <span className="font-mono text-indigo-700 dark:text-indigo-300">
                             {r.requestNumber}
                           </span>
+                          <span
+                            data-testid={`after-sale-origin-badge-${r.requestNumber}`}
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                              r.sourceChannel === "CLIENT_PORTAL"
+                                ? "bg-sky-100 text-sky-900 dark:bg-sky-950 dark:text-sky-200"
+                                : "bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200"
+                            }`}
+                          >
+                            {r.sourceChannel === "CLIENT_PORTAL"
+                              ? "بوابة عملاء"
+                              : r.sourceChannel === "KIOSK"
+                                ? "كشك حضوري"
+                                : "داخلي"}
+                          </span>
                           <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 text-[10px] font-extrabold">
                             {REQUEST_TYPE_LABEL[r.requestType]}
                           </span>

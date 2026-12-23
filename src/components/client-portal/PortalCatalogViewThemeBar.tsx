@@ -136,8 +136,12 @@ export function normalizeCatalogTheme(raw?: string | null): PortalCatalogThemeId
 }
 
 export interface CatalogThemeSurfaceStyles {
+  pageBg: string;
   boardShell: string;
   toolbarSurface: string;
+  modalSurface: string;
+  modalInput: string;
+  secondaryBtn: string;
   card: string;
   cardOut: string;
   heading: string;
@@ -159,12 +163,21 @@ export function getCatalogThemeStyles(
 ): CatalogThemeSurfaceStyles {
   if (theme === "dark") {
     return {
+      pageBg: "bg-slate-950 text-slate-100",
       boardShell: highContrast
         ? "bg-slate-950 text-white border-2 border-slate-400"
         : "bg-slate-900/95 text-slate-100 border border-slate-700/90",
       toolbarSurface: highContrast
         ? "bg-slate-900 border-2 border-slate-500 text-white"
         : "bg-slate-950/70 border border-slate-800 text-slate-200",
+      modalSurface: highContrast
+        ? "bg-slate-900 text-white border-2 border-slate-400 shadow-2xl"
+        : "bg-slate-900 text-slate-100 border border-slate-700 shadow-2xl",
+      modalInput: highContrast
+        ? "bg-slate-950 text-white placeholder:text-slate-300 border-2 border-slate-400 focus:border-emerald-400 focus:ring-2 focus:ring-emerald-400/35 outline-none"
+        : "bg-slate-800/90 text-slate-100 placeholder:text-slate-400 border border-slate-600 focus:border-emerald-400 focus:ring-2 focus:ring-emerald-400/30 outline-none",
+      secondaryBtn:
+        "bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-extrabold transition",
       card: highContrast
         ? "bg-slate-900 text-white border-2 border-slate-400 hover:border-emerald-400 shadow-md"
         : "bg-slate-900/90 text-slate-100 border border-slate-700/80 hover:border-emerald-400/80 hover:shadow-lg hover:shadow-emerald-950/30",
@@ -190,12 +203,21 @@ export function getCatalogThemeStyles(
 
   if (theme === "sand") {
     return {
+      pageBg: "bg-[#f6efe2] text-[#271e14]",
       boardShell: highContrast
         ? "bg-[#fdf8ee] text-[#1c130a] border-2 border-[#78532a]"
         : "bg-[#fbf6ec] text-[#271e14] border border-[#e3d2b7]",
       toolbarSurface: highContrast
         ? "bg-[#f5ebd8] border-2 border-[#78532a] text-[#1c130a]"
         : "bg-[#f4ead7]/85 border border-[#dec9a8] text-[#3a2c1d]",
+      modalSurface: highContrast
+        ? "bg-[#fffdf9] text-[#1c130a] border-2 border-[#78532a] shadow-2xl"
+        : "bg-[#fffdf9] text-[#271e14] border border-[#dec9a8] shadow-2xl",
+      modalInput: highContrast
+        ? "bg-white text-[#1c130a] placeholder:text-[#6b563e] border-2 border-[#78532a] focus:border-[#b45309] focus:ring-2 focus:ring-amber-500/30 outline-none"
+        : "bg-[#fbf6ec] text-[#271e14] placeholder:text-[#826a50] border border-[#d6c2a3] focus:border-[#b45309] focus:ring-2 focus:ring-amber-500/25 outline-none",
+      secondaryBtn:
+        "bg-[#f4ead7] hover:bg-[#ead9bc] text-[#271e14] border border-[#d6c2a3] font-extrabold transition",
       card: highContrast
         ? "bg-[#fffdf9] text-[#1c130a] border-2 border-[#78532a] hover:border-[#b45309] shadow-sm"
         : "bg-[#fffdf9] text-[#271e14] border border-[#e4d4bc] hover:border-[#d97706] hover:shadow-md hover:shadow-amber-900/10",
@@ -221,12 +243,21 @@ export function getCatalogThemeStyles(
 
   if (theme === "light") {
     return {
+      pageBg: "bg-slate-100 text-slate-900",
       boardShell: highContrast
         ? "bg-white text-slate-950 border-2 border-slate-900"
         : "bg-white text-slate-900 border border-slate-200/90",
       toolbarSurface: highContrast
         ? "bg-slate-100 border-2 border-slate-800 text-slate-950"
         : "bg-slate-50/90 border border-slate-200 text-slate-700",
+      modalSurface: highContrast
+        ? "bg-white text-slate-950 border-2 border-slate-900 shadow-2xl"
+        : "bg-white text-slate-900 border border-slate-200 shadow-2xl",
+      modalInput: highContrast
+        ? "bg-white text-slate-950 placeholder:text-slate-600 border-2 border-slate-800 focus:border-sky-600 focus:ring-2 focus:ring-sky-500/30 outline-none"
+        : "bg-slate-50 text-slate-900 placeholder:text-slate-500 border border-slate-300 focus:bg-white focus:border-sky-500 focus:ring-2 focus:ring-sky-500/25 outline-none",
+      secondaryBtn:
+        "bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-extrabold transition",
       card: highContrast
         ? "bg-white text-slate-950 border-2 border-slate-800 hover:border-sky-700 shadow-sm"
         : "bg-white text-slate-900 border border-slate-200/90 hover:border-sky-500 hover:shadow-md hover:shadow-slate-200/70",
@@ -251,12 +282,21 @@ export function getCatalogThemeStyles(
 
   // Default: "emerald" (Emerald / Trading Pro)
   return {
+    pageBg: "bg-[#eef7f4] text-slate-900",
     boardShell: highContrast
       ? "bg-white dark:bg-slate-950 text-slate-950 dark:text-white border-2 border-emerald-700 dark:border-emerald-400"
       : "bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-emerald-200/80 dark:border-emerald-900/60",
     toolbarSurface: highContrast
       ? "bg-emerald-50 dark:bg-emerald-950/60 border-2 border-emerald-700 text-slate-950 dark:text-white"
       : "bg-emerald-50/60 dark:bg-emerald-950/25 border border-emerald-200/80 dark:border-emerald-900/60 text-slate-800 dark:text-slate-200",
+    modalSurface: highContrast
+      ? "bg-white text-slate-950 border-2 border-emerald-700 shadow-2xl"
+      : "bg-white text-slate-900 border border-emerald-200 shadow-2xl",
+    modalInput: highContrast
+      ? "bg-white text-slate-950 placeholder:text-slate-600 border-2 border-emerald-700 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/30 outline-none"
+      : "bg-emerald-50/40 text-slate-900 placeholder:text-slate-500 border border-emerald-300/80 focus:bg-white focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/25 outline-none",
+    secondaryBtn:
+      "bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 font-extrabold transition",
     card: highContrast
       ? "bg-white dark:bg-slate-900 text-slate-950 dark:text-white border-2 border-emerald-700 dark:border-emerald-400 hover:border-emerald-800 shadow-sm"
       : "bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-emerald-200/75 dark:border-slate-700 hover:border-emerald-500 hover:shadow-md hover:shadow-emerald-900/10",
@@ -294,38 +334,54 @@ export function usePortalCatalogPreferences(options?: {
   const [dir, setDirState] = useState<"rtl" | "ltr">("rtl");
   const [highContrast, setHighContrastState] = useState(false);
 
+  const externalThemeProp = options?.externalTheme;
+
   useEffect(() => {
     if (typeof window === "undefined") return;
-    try {
-      const savedView = window.localStorage.getItem(CATALOG_VIEW_STORAGE_KEY);
-      if (savedView) setViewModeState(normalizeCatalogView(savedView));
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      try {
+        const savedView = window.localStorage.getItem(CATALOG_VIEW_STORAGE_KEY);
+        if (savedView) setViewModeState(normalizeCatalogView(savedView));
 
-      const savedTheme =
-        window.localStorage.getItem(CATALOG_THEME_STORAGE_KEY) ||
-        readStoredThemePreset(PORTAL_THEME_STORAGE_KEY, "emerald");
-      if (savedTheme) setCatalogThemeState(normalizeCatalogTheme(savedTheme));
+        const savedTheme =
+          window.localStorage.getItem(CATALOG_THEME_STORAGE_KEY) ||
+          readStoredThemePreset(PORTAL_THEME_STORAGE_KEY, "emerald");
+        if (savedTheme) setCatalogThemeState(normalizeCatalogTheme(savedTheme));
 
-      const savedDir = window.localStorage.getItem(CATALOG_DIR_STORAGE_KEY);
-      if (savedDir === "ltr" || savedDir === "rtl") setDirState(savedDir);
+        const savedDir = window.localStorage.getItem(CATALOG_DIR_STORAGE_KEY);
+        if (savedDir === "ltr" || savedDir === "rtl") setDirState(savedDir);
 
-      const savedHc = window.localStorage.getItem(CATALOG_HC_STORAGE_KEY);
-      if (savedHc === "1") setHighContrastState(true);
-    } catch {
-      // ignore storage restriction
-    }
+        const savedHc = window.localStorage.getItem(CATALOG_HC_STORAGE_KEY);
+        if (savedHc === "1") setHighContrastState(true);
+      } catch {
+        // ignore storage restriction
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
-    if (!options?.externalTheme) return;
+    if (!externalThemeProp) return;
     if (
-      options.externalTheme === "dark" ||
-      options.externalTheme === "light" ||
-      options.externalTheme === "emerald" ||
-      options.externalTheme === "sand"
+      externalThemeProp === "dark" ||
+      externalThemeProp === "light" ||
+      externalThemeProp === "emerald" ||
+      externalThemeProp === "sand"
     ) {
-      setCatalogThemeState(options.externalTheme);
+      let active = true;
+      Promise.resolve().then(() => {
+        if (active) setCatalogThemeState(externalThemeProp);
+      });
+      return () => {
+        active = false;
+      };
     }
-  }, [options?.externalTheme]);
+    return undefined;
+  }, [externalThemeProp]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;

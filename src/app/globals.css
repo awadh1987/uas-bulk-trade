@@ -839,8 +839,57 @@ body.mobile-simulator-active #erpAppFrame {
   animation: sm-modal-3d-pop 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-[data-motion-mode="calm"] .sm-modal-pop {
-  animation: none;
+/* Panoramic / Slide-Deck Transitions for Kiosk & Commercial Portal */
+@keyframes kiosk-panoramic-slide-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(24px, 10px, 0) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes kiosk-panoramic-slide-in-ltr {
+  0% {
+    opacity: 0;
+    transform: translate3d(-24px, 10px, 0) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes kiosk-card-rise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.kiosk-panoramic-stage {
+  animation: kiosk-panoramic-slide-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+[dir="ltr"] .kiosk-panoramic-stage {
+  animation-name: kiosk-panoramic-slide-in-ltr;
+}
+
+.kiosk-card-stagger {
+  animation: kiosk-card-rise 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--stagger-index, 0) * 24ms);
+}
+
+[data-motion-mode="calm"] .sm-modal-pop,
+[data-motion-mode="calm"] .kiosk-panoramic-stage,
+[data-motion-mode="calm"] .kiosk-card-stagger {
+  animation: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -857,7 +906,9 @@ body.mobile-simulator-active #erpAppFrame {
     transform: none !important;
     transition: none !important;
   }
-  .sm-modal-pop {
+  .sm-modal-pop,
+  .kiosk-panoramic-stage,
+  .kiosk-card-stagger {
     animation: none !important;
   }
 }

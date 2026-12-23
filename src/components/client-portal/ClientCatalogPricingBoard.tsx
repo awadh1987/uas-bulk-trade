@@ -903,7 +903,11 @@ export function ClientCatalogPricingBoard({
           /* ================================================================
              1. LIST VIEW: Compact horizontal trading rows
              ================================================================ */
-          <div className="space-y-2" data-testid="portal-catalog-grid-list">
+          <div
+            key={`list-${page}-${templateFilter}-${categoryFilter}`}
+            className="kiosk-panoramic-stage space-y-2"
+            data-testid="portal-catalog-grid-list"
+          >
             {filteredItems.map((it, idx) => {
               const qtyVal = Math.max(0.5, Number(qtyByItem[it.id] ?? "1") || 1);
               const { totalAmount: estTotal } = computeSaleTotals(qtyVal, it.unitPrice, 0);
@@ -917,7 +921,8 @@ export function ClientCatalogPricingBoard({
                 <div
                   key={it.id}
                   data-testid={`portal-catalog-item-${it.id}`}
-                  className={`p-3 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-3 transition-all ${
+                  style={{ "--stagger-index": Math.min(idx, 12) } as React.CSSProperties}
+                  className={`kiosk-card-stagger p-3 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-3 transition-all ${
                     isOut ? styles.cardOut : styles.card
                   }`}
                 >

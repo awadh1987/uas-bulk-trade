@@ -57,7 +57,7 @@ export interface AfterSaleRequestMetadata {
   invoicePaid: number;
   reason: string;
   customerNote: string;
-  sourceChannel: "KIOSK" | "STAFF";
+  sourceChannel: "KIOSK" | "CLIENT_PORTAL" | "STAFF";
   deviceId: string | null;
   deviceLabel: string | null;
   requestedLines: AfterSaleRequestedLine[];
@@ -83,7 +83,7 @@ export interface AfterSaleRequestView {
   invoicePaid: number;
   reason: string;
   customerNote: string;
-  sourceChannel: "KIOSK" | "STAFF";
+  sourceChannel: "KIOSK" | "CLIENT_PORTAL" | "STAFF";
   deviceLabel: string | null;
   requestedLines: AfterSaleRequestedLine[];
   reviewedByName: string | null;
@@ -187,7 +187,12 @@ function parseAfterSaleMeta(raw: string | null | undefined): AfterSaleRequestMet
       invoicePaid: round2Decimal(Number(parsed.invoicePaid) || 0),
       reason: String(parsed.reason || ""),
       customerNote: String(parsed.customerNote || ""),
-      sourceChannel: parsed.sourceChannel === "STAFF" ? "STAFF" : "KIOSK",
+      sourceChannel:
+        parsed.sourceChannel === "CLIENT_PORTAL"
+          ? "CLIENT_PORTAL"
+          : parsed.sourceChannel === "STAFF"
+            ? "STAFF"
+            : "KIOSK",
       deviceId: parsed.deviceId ? String(parsed.deviceId) : null,
       deviceLabel: parsed.deviceLabel ? String(parsed.deviceLabel) : null,
       requestedLines: Array.isArray(parsed.requestedLines)
@@ -571,7 +576,7 @@ export async function submitKioskAfterSaleRequest(params: {
       userDisplay: `كشك: ${params.deviceLabel}`,
       actionType: "AFTER_SALE_REQUEST_SUBMITTED",
       entityReference: `${requestNumber} -> ${invRow.invoiceNumber}`,
-      details: `[tenant:${params.tenantSlug}] طلب ما بعد البيع (${reqType}) على الفاتورة ${invRow.invoiceNumber} من شاشة ${params.deviceLabel} — السبب: ${cleanReason} (بانتظار اعتماد الموظف، بدون أي تعديل مباشر)`,
+      details: `[tenant:${params.tenantSlug}] [source:KIOSK] طلب ما بعد البيع (${reqType}) على الفاتورة ${invRow.invoiceNumber} من شاشة ${params.deviceLabel} — السبب: ${cleanReason} (بانتظار اعتماد الموظف، بدون أي تعديل مباشر)`,
     });
 
     return {
@@ -582,6 +587,347 @@ export async function submitKioskAfterSaleRequest(params: {
       createdAt: created.createdAt.toISOString(),
     };
   });
+}
+
+/**
+ * Authenticated Client Portal Request-Only after-sale submission.
+ * Strictly enforces invoice ownership (`inv.customerId === params.customerId`) so clients can ONLY
+ * request PARTIAL_RETURN / FULL_REFUND / EDIT_INVOICE on their own posted invoices.
+ * NEVER mutates SalesInvoice, JournalEntry, StockBalance, or TreasuryAccount directly.
+ */
+export async function submitClientPortalAfterSaleRequest(params: {
+  tenantSlug: string;
+  clientAccountId: string;
+  customerId: string | null;
+  clientDisplayName: string;
+  clientPhone?: string | null;
+  invoiceId: string;
+  requestType: AfterSaleRequestType;
+  reason: string;
+  customerNote?: string;
+  requestedLines?: Array<{
+    invoiceItemId?: string | null;
+    quantity: number;
+  }>;
+}): Promise<AfterSaleRequestView> {
+  const cleanReason = String(params.reason || "").trim();
+  if (!cleanReason || cleanReason.length < 3) {
+    throw new Error("AFTER_SALE_REASON_REQUIRED: يرجى توضيح سبب طلب المرتجع أو التعديل.");
+  }
+  if (!params.customerId) {
+    throw new Error("CLIENT_CUSTOMER_NOT_LINKED: حساب البوابة غير مرتبط بسجل عميل بعد.");
+  }
+
+  const inv = await prisma.salesInvoice.findFirst({
+    where: {
+      id: params.invoiceId,
+      tenantSlug: params.tenantSlug,
+      customerId: params.customerId,
+      invoiceType: "INVOICE",
+      status: { notIn: ["DRAFT", "VOIDED"] },
+      documentStatus: { notIn: ["DRAFT", "VOIDED"] },
+    },
+    include: {
+      customer: { select: { id: true, nameAr: true, phone: true } },
+      items: true,
+    },
+  });
+  if (!inv) {
+    throw new Error(
+      "INVOICE_NOT_OWNED_BY_CLIENT: الفاتورة غير موجودة أو غير مصرح بتقديم طلب عليها."
+    );
+  }
+
+  const unitIds = Array.from(
+    new Set(inv.items.map((l) => l.unitId).filter((u): u is string => Boolean(u)))
+  );
+  const itemIds = Array.from(
+    new Set(inv.items.map((l) => l.itemId).filter((id): id is string => Boolean(id)))
+  );
+  const [uomRows, itemMetaRows] = await Promise.all([
+    unitIds.length > 0
+      ? prisma.unitOfMeasure.findMany({
+          where: { id: { in: unitIds } },
+          select: { id: true, code: true, nameAr: true },
+        })
+      : Promise.resolve([]),
+    itemIds.length > 0
+      ? prisma.inventoryItem.findMany({
+          where: { id: { in: itemIds } },
+          select: {
+            id: true,
+            baseUnit: { select: { code: true, nameAr: true } },
+            conversions: {
+              where: { isActive: true },
+              select: {
+                unitId: true,
+                unitCode: true,
+                unitName: true,
+                factorToBase: true,
+                multiplierToBase: true,
+              },
+            },
+          },
+        })
+      : Promise.resolve([]),
+  ]);
+  const uomById = new Map(uomRows.map((u) => [u.id, u]));
+  const itemById = new Map(itemMetaRows.map((it) => [it.id, it]));
+
+  const resolvedInvLines = inv.items.map((l) => {
+    const itMeta = l.itemId ? itemById.get(l.itemId) : undefined;
+    const uomMeta = l.unitId ? uomById.get(l.unitId) : undefined;
+    const conv = itMeta?.conversions.find((c) => l.unitId && c.unitId === l.unitId);
+    const factor = conv
+      ? Math.max(0.0001, Number(conv.multiplierToBase || conv.factorToBase || 1))
+      : 1;
+    return {
+      id: l.id,
+      itemId: l.itemId ?? null,
+      description: l.description,
+      unitId: l.unitId ?? null,
+      unitCode: String(
+        conv?.unitCode || uomMeta?.code || itMeta?.baseUnit?.code || "PIECE"
+      ).toUpperCase(),
+      unitLabel: conv?.unitName || uomMeta?.nameAr || itMeta?.baseUnit?.nameAr || "حبة",
+      factorToBase: factor,
+      quantity: round4Decimal(Number(l.quantity || 0)),
+      unitPrice: round2Decimal(Number(l.unitPrice || 0)),
+    };
+  });
+
+  const reqType = normalizeAfterSaleRequestType(params.requestType);
+  let selectedLines: AfterSaleRequestedLine[] = [];
+  if (reqType === "PARTIAL_RETURN" || reqType === "EDIT_INVOICE") {
+    const reqLineMap = new Map<string, number>();
+    for (const rl of params.requestedLines || []) {
+      const key = String(rl.invoiceItemId || "").trim();
+      const qty = round4Decimal(Number(rl.quantity) || 0);
+      if (key && qty > 0) reqLineMap.set(key, qty);
+    }
+    for (const line of resolvedInvLines) {
+      const wantedQty = reqLineMap.get(line.id);
+      if (wantedQty && wantedQty > 0) {
+        selectedLines.push({
+          invoiceItemId: line.id,
+          itemId: line.itemId,
+          description: line.description,
+          unitId: line.unitId,
+          unitCode: line.unitCode,
+          unitLabel: line.unitLabel,
+          factorToBase: line.factorToBase,
+          quantity: reqType === "PARTIAL_RETURN" ? Math.min(line.quantity, wantedQty) : wantedQty,
+          unitPrice: line.unitPrice,
+        });
+      }
+    }
+    // If client portal UI sent PARTIAL_RETURN without explicit line selection, default to all lines capped to 1..qty or reject cleanly
+    if (reqType === "PARTIAL_RETURN" && selectedLines.length === 0) {
+      throw new Error("RETURN_LINES_REQUIRED: يرجى تحديد صنف واحد على الأقل للمرتجع الجزئي.");
+    }
+  } else {
+    selectedLines = resolvedInvLines.map((line) => ({
+      invoiceItemId: line.id,
+      itemId: line.itemId,
+      description: line.description,
+      unitId: line.unitId,
+      unitCode: line.unitCode,
+      unitLabel: line.unitLabel,
+      factorToBase: line.factorToBase,
+      quantity: line.quantity,
+      unitPrice: line.unitPrice,
+    }));
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const dateCompact = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    const requestNumber = `ASR-${dateCompact}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+    const estimatedVal = round2Decimal(
+      selectedLines.reduce((s, l) => dAdd(s, dMul(l.quantity, l.unitPrice, 4), 4), 0)
+    );
+
+    const meta: AfterSaleRequestMetadata = {
+      __kind: AFTER_SALE_META_KIND,
+      requestType: reqType,
+      requestStatus: "PENDING_STAFF_APPROVAL",
+      invoiceId: inv.id,
+      invoiceNumber: inv.invoiceNumber,
+      customerName: inv.customer?.nameAr || params.clientDisplayName,
+      customerPhone: inv.customer?.phone || String(params.clientPhone || ""),
+      currency: inv.currency || "YER",
+      invoiceTotal: round2Decimal(Number(inv.totalAmount || 0)),
+      invoicePaid: round2Decimal(Number(inv.paidAmount || 0)),
+      reason: cleanReason,
+      customerNote: String(params.customerNote || "").trim(),
+      sourceChannel: "CLIENT_PORTAL",
+      deviceId: null,
+      deviceLabel: "بوابة العملاء الإلكترونية",
+      requestedLines: selectedLines,
+      reviewedByName: null,
+      reviewedAt: null,
+      reviewNotes: null,
+      executedDocumentNumber: null,
+      executedRefundAmount: 0,
+    };
+
+    const created = await tx.clientGoodsRequest.create({
+      data: {
+        tenantSlug: params.tenantSlug,
+        requestNumber,
+        clientAccountId: params.clientAccountId,
+        customerId: inv.customerId,
+        linkedInvoiceId: inv.id,
+        status: "PENDING_REVIEW",
+        pickupType: "BRANCH",
+        pickupLocation: "طلب ما بعد البيع — بوابة العملاء الإلكترونية",
+        pickupNotes: cleanReason,
+        customDataJson: JSON.stringify(meta),
+        sectorType: "COMMERCIAL",
+        submissionType: "portal_after_sale_request",
+        fulfillmentPreference: "branch_pickup",
+        lifecycleStatus: "submitted",
+        totalEstimated: estimatedVal,
+        totalConfirmed: estimatedVal,
+        submittedAt: new Date(),
+        currency: inv.currency || "YER",
+      },
+    });
+
+    await appendAuditLogTx(tx, {
+      userId: null,
+      userRole: "CLIENT_PORTAL",
+      userDisplay: `عميل البوابة: ${params.clientDisplayName}`,
+      actionType: "AFTER_SALE_REQUEST_SUBMITTED",
+      entityReference: `${requestNumber} -> ${inv.invoiceNumber}`,
+      details: `[tenant:${params.tenantSlug}] [source:CLIENT_PORTAL] طلب ما بعد البيع (${reqType}) على الفاتورة ${inv.invoiceNumber} من بوابة العملاء — السبب: ${cleanReason} (بانتظار اعتماد الموظف، بدون أي تعديل مباشر)`,
+    });
+
+    return {
+      id: created.id,
+      requestNumber: created.requestNumber,
+      tenantSlug: created.tenantSlug,
+      ...meta,
+      createdAt: created.createdAt.toISOString(),
+    };
+  });
+}
+
+/**
+ * Lists ONLY the authenticated portal client's own after-sale requests (zero cost/margin leakage).
+ */
+export async function listClientPortalAfterSaleRequests(params: {
+  tenantSlug: string;
+  clientAccountId: string;
+  customerId: string | null;
+}): Promise<AfterSaleRequestView[]> {
+  const rows = await prisma.clientGoodsRequest.findMany({
+    where: {
+      tenantSlug: params.tenantSlug,
+      customDataJson: { contains: AFTER_SALE_META_KIND },
+      OR: [
+        { clientAccountId: params.clientAccountId },
+        ...(params.customerId ? [{ customerId: params.customerId }] : []),
+      ],
+    },
+    orderBy: { createdAt: "desc" },
+    take: 50,
+  });
+
+  const out: AfterSaleRequestView[] = [];
+  for (const r of rows) {
+    const meta = parseAfterSaleMeta(r.customDataJson);
+    if (!meta) continue;
+    out.push({
+      id: r.id,
+      requestNumber: r.requestNumber,
+      tenantSlug: r.tenantSlug,
+      ...meta,
+      createdAt: r.createdAt.toISOString(),
+    });
+  }
+  return out;
+}
+
+/**
+ * Loads safe line items for a portal client's own invoice (zero internal cost/COGS/margin leakage).
+ */
+export async function getClientPortalInvoiceLines(params: {
+  tenantSlug: string;
+  customerId: string | null;
+  invoiceId: string;
+}): Promise<KioskSafeInvoiceLookupView | null> {
+  if (!params.customerId || !params.invoiceId) return null;
+  const inv = await prisma.salesInvoice.findFirst({
+    where: {
+      id: params.invoiceId,
+      tenantSlug: params.tenantSlug,
+      customerId: params.customerId,
+      invoiceType: "INVOICE",
+      status: { notIn: ["DRAFT", "VOIDED"] },
+      documentStatus: { notIn: ["DRAFT", "VOIDED"] },
+    },
+    select: {
+      id: true,
+      invoiceNumber: true,
+      date: true,
+      currency: true,
+      status: true,
+      totalAmount: true,
+      paidAmount: true,
+      balanceDue: true,
+      customer: { select: { nameAr: true } },
+      items: {
+        select: {
+          id: true,
+          itemId: true,
+          description: true,
+          unitId: true,
+          quantity: true,
+          unitPrice: true,
+          totalAmount: true,
+        },
+      },
+    },
+  });
+  if (!inv) return null;
+  const unitIds = Array.from(
+    new Set(inv.items.map((l) => l.unitId).filter((u): u is string => Boolean(u)))
+  );
+  const uomRows =
+    unitIds.length > 0
+      ? await prisma.unitOfMeasure.findMany({
+          where: { id: { in: unitIds } },
+          select: { id: true, code: true, nameAr: true },
+        })
+      : [];
+  const uomById = new Map(uomRows.map((u) => [u.id, u]));
+
+  return {
+    invoiceId: inv.id,
+    invoiceNumber: inv.invoiceNumber,
+    date: inv.date.toISOString().slice(0, 10),
+    currency: inv.currency || "YER",
+    status: inv.status,
+    customerName: inv.customer?.nameAr || "عميل",
+    totalAmount: round2Decimal(Number(inv.totalAmount || 0)),
+    paidAmount: round2Decimal(Number(inv.paidAmount || 0)),
+    balanceDue: round2Decimal(Number(inv.balanceDue || 0)),
+    lines: inv.items.map((l) => {
+      const uom = l.unitId ? uomById.get(l.unitId) : undefined;
+      return {
+        id: l.id,
+        itemId: l.itemId ?? null,
+        description: l.description,
+        unitId: l.unitId ?? null,
+        unitCode: String(uom?.code || "PIECE").toUpperCase(),
+        unitLabel: uom?.nameAr || "حبة",
+        factorToBase: 1,
+        quantity: round4Decimal(Number(l.quantity || 0)),
+        unitPrice: round2Decimal(Number(l.unitPrice || 0)),
+        lineTotal: round2Decimal(Number(l.totalAmount || 0)),
+      };
+    }),
+  };
 }
 
 /**
@@ -931,9 +1277,22 @@ export async function executePartialReturnAndRefund(params: {
       returnItems.reduce((s, l) => dAdd(s, dMul(l.quantity, l.unitPrice, 4), 4), 0)
     );
     const origTotal = round2Decimal(Number(orig.totalAmount || 0));
-    if (returnTotal > origTotal + 0.01) {
+    const priorCreditNotes = await tx.salesInvoice.findMany({
+      where: {
+        tenantSlug: params.tenantSlug,
+        originalInvoiceId: orig.id,
+        invoiceType: "CREDIT_NOTE",
+        status: { not: "VOIDED" },
+        documentStatus: { not: "VOIDED" },
+      },
+      select: { totalAmount: true },
+    });
+    const priorReturnedTotal = round2Decimal(
+      priorCreditNotes.reduce((s, cn) => dAdd(s, Number(cn.totalAmount || 0), 2), 0)
+    );
+    if (dAdd(priorReturnedTotal, returnTotal, 2) > origTotal + 0.01) {
       throw new Error(
-        `RETURN_EXCEEDS_INVOICE: قيمة المرتجع (${returnTotal}) تتجاوز إجمالي الفاتورة (${origTotal}).`
+        `RETURN_EXCEEDS_INVOICE: إجمالي المرتجعات (${dAdd(priorReturnedTotal, returnTotal, 2)}) يتجاوز إجمالي الفاتورة (${origTotal}).`
       );
     }
 
@@ -1085,6 +1444,23 @@ async function reversePostedSalesInvoiceAtomicallyTx(
 
   await assertCommercialPostingDateOpenTx(tx, orig.date);
   await assertCommercialPostingDateOpenTx(tx, params.date);
+
+  // Prevent double stock restoration if active partial Credit Notes already exist on this invoice
+  const activeCreditNotes = await tx.salesInvoice.findMany({
+    where: {
+      tenantSlug: params.tenantSlug,
+      originalInvoiceId: orig.id,
+      invoiceType: "CREDIT_NOTE",
+      status: { not: "VOIDED" },
+      documentStatus: { not: "VOIDED" },
+    },
+    select: { invoiceNumber: true },
+  });
+  if (activeCreditNotes.length > 0) {
+    throw new Error(
+      `ACTIVE_CREDIT_NOTE_EXISTS: يوجد إشعار دائن نشط (${activeCreditNotes[0].invoiceNumber}) على هذه الفاتورة — يرجى استخدام مرتجع جزئي للكمية المتبقية بدلاً من الإلغاء الكامل.`
+    );
+  }
 
   // 1) Find and atomically reverse ALL active ReceiptVouchers linked to this invoice (Treasury + AR reversal)
   const activeReceipts = await tx.receiptVoucher.findMany({
