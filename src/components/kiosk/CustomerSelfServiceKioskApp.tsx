@@ -71,6 +71,7 @@ import type {
   KioskWebRtcIceCandidate,
   PublicKioskPointerView,
 } from "@/lib/kiosk/kioskLiveSessionEngine";
+import type { KioskAiCatalogSuggestion } from "@/lib/kiosk/kioskCustomerAiEngine";
 import {
   renderMaskedKioskSnapshotFrame,
   startKioskWebRtcScreenSender,
@@ -109,6 +110,7 @@ interface KioskDeviceInfo {
   maintenanceReason?: string | null;
   allowVisualMirror?: boolean;
   allowStaffTakeover?: boolean;
+  allowKioskAi?: boolean;
   warehouseId?: string | null;
   warehouseName?: string | null;
   reloadCommandSeq?: number;
@@ -526,6 +528,7 @@ export function CustomerSelfServiceKioskApp() {
     maintenanceMode: boolean;
     maintenanceReason: string | null;
     allowVisualMirror: boolean;
+    allowKioskAi: boolean;
   }>({
     shadowViewing: false,
     takeoverActive: false,
@@ -536,7 +539,17 @@ export function CustomerSelfServiceKioskApp() {
     maintenanceMode: false,
     maintenanceReason: null,
     allowVisualMirror: true,
+    allowKioskAi: true,
   });
+  const [aiHelperOpen, setAiHelperOpen] = useState(false);
+  const [aiQuery, setAiQuery] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiReply, setAiReply] = useState<string | null>(null);
+  const [aiSource, setAiSource] = useState<"GEMINI" | "LOCAL_DETERMINISTIC" | null>(null);
+  const [aiSuggestions, setAiSuggestions] = useState<KioskAiCatalogSuggestion[]>([]);
+  const [aiHandoffSummary, setAiHandoffSummary] = useState<string>("");
+  const [aiEscalated, setAiEscalated] = useState(false);
+  const [aiEscalateBusy, setAiEscalateBusy] = useState(false);
   const [visualMirrorOptIn, setVisualMirrorOptIn] = useState<boolean>(false);
   const [webrtcActive, setWebrtcActive] = useState<boolean>(false);
   const [activeClickRipple, setActiveClickRipple] = useState<{
@@ -749,6 +762,13 @@ export function CustomerSelfServiceKioskApp() {
       setAfterSaleSubmittedNo(null);
       setIdleRemainingSec(null);
       setAssistedStaff(null);
+      setAiHelperOpen(false);
+      setAiQuery("");
+      setAiReply(null);
+      setAiSource(null);
+      setAiSuggestions([]);
+      setAiHandoffSummary("");
+      setAiEscalated(false);
       cameraRef.current?.stop();
       setCameraOpen(false);
       if (toastMsg) showToast(toastMsg);
@@ -982,6 +1002,7 @@ export function CustomerSelfServiceKioskApp() {
           maintenanceMode: Boolean(data.device!.maintenanceMode),
           maintenanceReason: data.device!.maintenanceReason ?? null,
           allowVisualMirror: data.device!.allowVisualMirror !== false,
+          allowKioskAi: data.device!.allowKioskAi !== false,
         }));
       }
     }
@@ -1417,6 +1438,7 @@ export function CustomerSelfServiceKioskApp() {
         maintenanceMode: Boolean(mirror.maintenanceMode),
         maintenanceReason: mirror.maintenanceReason ?? null,
         allowVisualMirror: mirror.allowVisualMirror !== false,
+        allowKioskAi: mirror.allowKioskAi !== false,
       });
 
       // Apply staff co-pilot remote edits smoothly when a newer remote patch revision arrives
@@ -2294,6 +2316,118 @@ export function CustomerSelfServiceKioskApp() {
     }
   }
 
+  async function handleAskKioskAi(e?: React.FormEvent, presetQuestion?: string) {
+    e?.preventDefault();
+    const q = (presetQuestion ?? aiQuery).trim();
+    if (!q || aiBusy) return;
+    setAiBusy(true);
+    setAiEscalated(false);
+    try {
+      const res = await kioskFetch("/api/portal/kiosk", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "AI_ASSIST",
+          message: q,
+          lang: dir === "ltr" ? "en" : "ar",
+          currency: activeTicket?.currency || "YER",
+        }),
+      });
+      if (!res) return;
+      const d = (await res.json().catch(() => ({}))) as {
+        reply?: string;
+        source?: "GEMINI" | "LOCAL_DETERMINISTIC";
+        suggestedItems?: KioskAiCatalogSuggestion[];
+        handoffSummary?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        setAiReply(d.error || "تعذر تشغيل المساعد الذكي حالياً — يمكنك طلب مساعدة موظف.");
+        return;
+      }
+      setAiReply(d.reply || null);
+      setAiSource(d.source || "LOCAL_DETERMINISTIC");
+      setAiSuggestions(Array.isArray(d.suggestedItems) ? d.suggestedItems : []);
+      setAiHandoffSummary(d.handoffSummary || q);
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
+  async function handleEscalateKioskAiToStaff() {
+    if (aiEscalateBusy) return;
+    setAiEscalateBusy(true);
+    try {
+      const res = await kioskFetch("/api/portal/kiosk", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "AI_ESCALATE",
+          customerQuestion: aiQuery.trim() || "طلب مساعدة موظف من شاشة الكشك",
+          summary:
+            aiHandoffSummary ||
+            aiQuery.trim() ||
+            "العميل يطلب مساعدة موظف في البحث عن الأصناف أو إكمال السلة.",
+          suggestedItems: aiSuggestions.slice(0, 4).map((s) => s.nameAr),
+        }),
+      });
+      if (!res?.ok) {
+        showToast("تعذر إرسال طلب المساعدة للموظف حالياً");
+        return;
+      }
+      setAiEscalated(true);
+      showToast("✅ تم إشعار الموظف بملخص طلبك — سيساعدك على الشاشة الآن");
+    } finally {
+      setAiEscalateBusy(false);
+    }
+  }
+
+  function addAiSuggestionToKioskCart(sug: KioskAiCatalogSuggestion) {
+    if (atmPhase === "ATTRACT") {
+      startNewAtmSession();
+    }
+    const qty =
+      sug.pricingMode === "AMOUNT" && sug.derivedQty && sug.derivedQty > 0
+        ? sug.derivedQty
+        : sug.minOrderQty || 1;
+    setCart((prev) => [
+      ...prev,
+      {
+        key: `kai-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        itemId: sug.itemId,
+        sku: sug.sku,
+        description: sug.nameAr,
+        unitCode: sug.unitCode,
+        unitLabel: sug.unitLabel,
+        customUnitLabel: "",
+        factorToBase: sug.factorToBase || 1,
+        pricingMode: sug.pricingMode,
+        requestedAmount: sug.pricingMode === "AMOUNT" ? sug.requestedAmount : null,
+        allowPartial: sug.allowPartial,
+        stepQty: sug.stepQty,
+        minOrderQty: sug.minOrderQty,
+        quantity: qty,
+        unitPrice: sug.unitPrice,
+        isUnlistedCustom: false,
+        notes: "",
+        unitTiers: [
+          {
+            unitCode: sug.unitCode,
+            unitLabel: sug.unitLabel,
+            multiplierToBase: sug.factorToBase || 1,
+            unitPrice: sug.unitPrice,
+            allowPartial: sug.allowPartial,
+            stepQty: sug.stepQty,
+            minOrderQty: sug.minOrderQty,
+          },
+        ],
+      },
+    ]);
+    showToast(
+      sug.pricingMode === "AMOUNT" && sug.requestedAmount
+        ? `✅ تمت إضافة ${sug.nameAr} بمبلغ ${fmtNum(sug.requestedAmount)} ${sug.currency} (≈ ${fmtNum(qty)} ${sug.unitLabel})`
+        : `✅ تمت إضافة ${sug.nameAr} (${sug.unitLabel}) للسلة`
+    );
+  }
+
   async function handleVerifyExitPin(e: React.FormEvent) {
     e.preventDefault();
     setExitPinError(null);
@@ -2536,6 +2670,19 @@ export function CustomerSelfServiceKioskApp() {
               >
                 دور: {activeTicket.queueToken}
               </span>
+            )}
+            {shadowMirror.allowKioskAi && !shadowMirror.maintenanceMode && (
+              <button
+                type="button"
+                data-testid="kiosk-ai-helper-toggle"
+                onClick={() => setAiHelperOpen((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold inline-flex items-center gap-1 transition ${
+                  aiHelperOpen ? styles.chipActive : styles.secondaryBtn
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>مساعد ذكي</span>
+              </button>
             )}
             <button
               type="button"
@@ -4500,6 +4647,134 @@ export function CustomerSelfServiceKioskApp() {
           </div>
         )}
       </main>
+
+      {/* Customer-Facing Kiosk AI Helper Drawer (4-Theme Harmonized, credentials: "omit", zero cost leakage) */}
+      {aiHelperOpen && shadowMirror.allowKioskAi && !shadowMirror.maintenanceMode && (
+        <div
+          data-testid="kiosk-ai-helper-drawer"
+          dir={dir}
+          className="fixed bottom-4 left-4 right-4 sm:right-auto sm:w-[400px] z-[60]"
+        >
+          <div
+            className={`rounded-3xl p-4 shadow-2xl space-y-3 border ${styles.modalSurface}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className={`font-black text-xs flex items-center gap-1.5 ${styles.heading}`}>
+                <Sparkles className="w-4 h-4 text-emerald-500" />
+                <span>مساعد الكشك الذكي — بحث الأصناف وحساب المبلغ</span>
+              </div>
+              <button
+                type="button"
+                aria-label="إغلاق المساعد الذكي"
+                onClick={() => setAiHelperOpen(false)}
+                className={`p-1 rounded-lg ${styles.secondaryBtn}`}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { label: "شراء بمبلغ 1500", prompt: "أريد شراء بمبلغ 1500 ريال" },
+                { label: "ابحث عن أرز", prompt: "ابحث عن أرز" },
+                { label: "ابحث عن سكر", prompt: "بكم سكر بمبلغ 1000 ريال" },
+              ].map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  onClick={() => {
+                    setAiQuery(chip.prompt);
+                    void handleAskKioskAi(undefined, chip.prompt);
+                  }}
+                  className={`px-2 py-1 rounded-xl text-[10px] font-bold ${styles.secondaryBtn}`}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+
+            <form onSubmit={(e) => void handleAskKioskAi(e)} className="flex items-center gap-1.5">
+              <input
+                type="text"
+                data-testid="kiosk-ai-helper-input"
+                value={aiQuery}
+                onChange={(e) => setAiQuery(e.target.value)}
+                placeholder="مثال: أريد سكر بمبلغ 1500 ريال..."
+                className={`flex-1 rounded-xl px-3 py-2 text-xs font-bold kiosk-themed-input ${styles.modalInput}`}
+              />
+              <button
+                type="submit"
+                data-testid="kiosk-ai-helper-submit"
+                disabled={aiBusy || !aiQuery.trim()}
+                className={`px-3 py-2 rounded-xl text-xs font-black disabled:opacity-45 ${styles.ctaBtn}`}
+              >
+                {aiBusy ? "..." : "اسأل"}
+              </button>
+            </form>
+
+            {aiReply && (
+              <div
+                data-testid="kiosk-ai-helper-reply"
+                className={`p-2.5 rounded-2xl text-xs whitespace-pre-line leading-relaxed border ${styles.toolbarSurface} ${styles.heading}`}
+              >
+                {aiReply}
+                {aiSource === "LOCAL_DETERMINISTIC" && (
+                  <div className={`mt-1 text-[9px] font-bold ${styles.muted}`}>
+                    حساب مباشر من كتالوج المنشأة
+                  </div>
+                )}
+              </div>
+            )}
+
+            {aiSuggestions.length > 0 && (
+              <div className="max-h-40 overflow-y-auto space-y-1.5">
+                {aiSuggestions.map((sug) => (
+                  <div
+                    key={`${sug.itemId}-${sug.unitCode}`}
+                    className={`p-2 rounded-xl border flex items-center justify-between gap-2 text-[11px] ${styles.toolbarSurface}`}
+                  >
+                    <div className="min-w-0">
+                      <div className={`font-black truncate ${styles.heading}`}>{sug.nameAr}</div>
+                      <div className={`text-[10px] font-mono ${styles.muted}`}>
+                        {fmtNum(sug.unitPrice)} {sug.currency} / {sug.unitLabel}
+                        {sug.pricingMode === "AMOUNT" && sug.derivedQty !== null && sug.requestedAmount
+                          ? ` • ${fmtNum(sug.requestedAmount)} ≈ ${fmtNum(sug.derivedQty)}`
+                          : ""}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => addAiSuggestionToKioskCart(sug)}
+                      className={`shrink-0 px-2.5 py-1 rounded-xl text-[10px] font-black ${styles.ctaBtn}`}
+                    >
+                      + أضف للسلة
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="pt-1 border-t flex items-center justify-between gap-2">
+              <button
+                type="button"
+                data-testid="kiosk-ai-escalate-btn"
+                disabled={aiEscalateBusy || aiEscalated}
+                onClick={() => void handleEscalateKioskAiToStaff()}
+                className="w-full py-2 px-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-black text-xs inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+              >
+                <UserCheck className="w-3.5 h-3.5" />
+                <span>
+                  {aiEscalated
+                    ? "✅ تم إشعار الموظف بملخص طلبك"
+                    : aiEscalateBusy
+                      ? "جاري إرسال طلب المساعدة..."
+                      : "طلب مساعدة موظف"}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Remote Maintenance Mode Overlay (4-Theme Harmonized; pauses customer input while keeping staff telemetry live) */}
       {shadowMirror.maintenanceMode && (

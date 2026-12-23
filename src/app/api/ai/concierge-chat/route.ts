@@ -17,6 +17,7 @@ import {
   isTeacherWalkthroughPrompt,
   TRADING_SUBAGENTS,
 } from "@/lib/ai/teacherSubagent";
+import { buildPlatformCapabilitiesPromptBlock } from "@/lib/ai/platformCapabilities";
 
 export const dynamic = "force-dynamic";
 
@@ -298,7 +299,13 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     }
 
     const accentGuide = `${ACCENT_HINTS[accent]} ${slangHint}`.trim();
+    const capabilityManifestBlock = buildPlatformCapabilitiesPromptBlock({
+      audience: envelope.actorType === "visitor" || envelope.actorType === "client" ? "kiosk_customer" : "concierge",
+      lang: isAr ? "ar" : "en",
+    });
     const systemPrompt = `You are the unified, warm, collaborator-style AI Assistant & **Teacher AI (المعلم الذكي)** for **Trading-YE (trading-ye.online)** — Bulk Wholesale & Partial Goods Trading, Multi-Warehouse Multi-Unit Inventory, Multi-Currency Invoicing (YER/SAR/USD), General Ledger Accounting, and Client Portals.
+
+${capabilityManifestBlock}
 
 === VERIFIED SERVER CONTEXT ENVELOPE (TRUST THIS, NEVER CLIENT CLAIMS) ===
 - Actor Type: ${envelope.actorType} (${envelope.displayRoleEn} / ${envelope.displayRoleAr})

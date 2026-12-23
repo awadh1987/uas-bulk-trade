@@ -1,0 +1,164 @@
+{
+  "manifestVersion": "2026.12.23-kiosk-ai-v1",
+  "platform": "Trading-YE",
+  "sector": "COMMERCIAL",
+  "updatedAt": "2026-12-23T21:25:00Z",
+  "securityGuardrails": {
+    "tenantIsolation": "All API routes execute inside withTenantRoute() with strict tenantSlug isolation across PostgreSQL DBs (default, alnsyry, kamel, alqtamy).",
+    "zeroCostLeakage": "Kiosk (/portal/kiosk, /api/portal/kiosk) and Client Portal (/client/portal/*) strictly omit purchasePrice, avgUnitCostBase, minSellPrice, margin, vendor cost, and raw device tokens/hashes.",
+    "anonymousKioskAuth": "Anonymous walk-in kiosk calls use device headers (X-Kiosk-Device-Id, X-Kiosk-Token) with credentials: 'omit' to prevent staff cookie contamination.",
+    "accountingPostingGate": "AI helpers and kiosk submissions NEVER auto-post sales invoices or General Ledger entries; all financial postings preserve Σ DR = Σ CR with zero silent revenue plugs."
+  },
+  "capabilities": [
+    {
+      "id": "kiosk_live_shadow_wall",
+      "nameAr": "المراقبة المباشرة وجدار شاشات الكشك (CCTV Wall)",
+      "nameEn": "Live Kiosk Shadow View & CCTV-Style Wall",
+      "routes": [
+        "GET /api/sales/kiosk-live",
+        "GET /api/sales/kiosk-live?stream=1",
+        "POST /api/sales/kiosk-live"
+      ],
+      "engines": [
+        "src/lib/kiosk/kioskLiveSessionEngine.ts",
+        "src/components/sales/LiveKioskShadowWall.tsx"
+      ],
+      "rbac": {
+        "view": "sales:view (401 unauth, 403 unauthorized)",
+        "mutate": "sales:create for takeover/pointer/submit/clone (401/403)"
+      },
+      "guarantees": [
+        "Tenant-scoped SSE stream with Last-Event-ID resync, retry: 2500, X-Accel-Buffering: no, and polling fallback",
+        "Monotonic (serverSessionToken, leaseEpoch, clientStateSeq, frameSeq, pointerSeq) ordering prevents stale overwrites",
+        "PII masking (customerName/customerPhone) in read-only shadow views",
+        "Status badges: live, reconnecting, snapshot-only, degraded"
+      ]
+    },
+    {
+      "id": "kiosk_visual_mirror_webrtc",
+      "nameAr": "البث المرئي الاختياري (WebRTC + لقطات Canvas مقنّعة)",
+      "nameEn": "Opt-In WebRTC Screen Mirror & Masked Canvas Fallback",
+      "routes": [
+        "POST /api/portal/kiosk (action=TELEMETRY_HEARTBEAT)",
+        "POST /api/sales/kiosk-live (action=VISUAL_SIGNAL)"
+      ],
+      "engines": [
+        "src/lib/kiosk/kioskVisualMirrorClient.ts",
+        "src/lib/kiosk/kioskLiveSessionEngine.ts"
+      ],
+      "rbac": {
+        "view": "sales:view + device allowVisualMirror=true (403 when disabled)"
+      },
+      "auditActions": [
+        "KIOSK_SHADOW_OPEN",
+        "KIOSK_VISUAL_MIRROR_START",
+        "KIOSK_VISUAL_MIRROR_STOP"
+      ],
+      "guarantees": [
+        "Streams ONLY while an authorized staff member has shadow/takeover open; auto-pauses and clears frames on close/idle",
+        "Server blocks unmasked frames from read-only shadow viewers (piiRedactedBlocked)",
+        "Idempotent WebRTC RTCPeerConnection/MediaStream disposal on track-ended, ICE failure, or shadow close"
+      ]
+    },
+    {
+      "id": "kiosk_shared_cursor_takeover",
+      "nameAr": "المؤشر المشترك والتحكم التعاوني بعقد إيجار متفائل",
+      "nameEn": "Shared Cursor Co-Browsing & Optimistic Takeover Lease",
+      "routes": [
+        "POST /api/sales/kiosk-live (TAKEOVER_ACQUIRE, TAKEOVER_HEARTBEAT, TAKEOVER_PATCH, TAKEOVER_POINTER, TAKEOVER_SUBMIT, TAKEOVER_RELEASE)"
+      ],
+      "engines": [
+        "src/lib/kiosk/kioskLiveSessionEngine.ts",
+        "src/components/kiosk/CustomerSelfServiceKioskApp.tsx"
+      ],
+      "rbac": {
+        "mutate": "sales:create + device allowStaffTakeover=true; concurrent conflict returns 409 LEASE_HELD"
+      },
+      "auditActions": [
+        "KIOSK_TAKEOVER_START",
+        "KIOSK_TAKEOVER_SUBMIT",
+        "KIOSK_TAKEOVER_END"
+      ],
+      "guarantees": [
+        "60s lease TTL with 12s jitter-tolerant heartbeats and navigator.sendBeacon auto-release on tab close",
+        "Normalized (xRatio, yRatio), scrollYRatio anti-loop sync, and click ripple rings",
+        "ATM idle auto-reset paused during active shadow or takeover"
+      ]
+    },
+    {
+      "id": "kiosk_device_controls_and_health",
+      "nameAr": "إدارة الشاشات والأجهزة والصحة عن بُعد وربط المستودعات",
+      "nameEn": "Tenant Devices & Screens Remote Controls, Health Telemetry & Warehouse Binding",
+      "routes": [
+        "GET/POST /api/sales/gate-queue",
+        "GET/POST /api/devices?mode=KIOSK"
+      ],
+      "engines": [
+        "src/lib/kiosk/kioskDeviceService.ts",
+        "src/components/sales/WalkInGateQueuePanel.tsx"
+      ],
+      "rbac": {
+        "view": "sales:view (device health & list)",
+        "control": "sales:create or admin/manager (reload, lock/unlock, policy, warehouse binding)",
+        "governance": "admin/manager (pair, suspend, revoke)"
+      },
+      "auditActions": [
+        "KIOSK_DEVICE_RELOAD",
+        "KIOSK_DEVICE_LOCK",
+        "KIOSK_DEVICE_UNLOCK",
+        "KIOSK_DEVICE_POLICY_UPDATE",
+        "KIOSK_DEVICE_WAREHOUSE_CHANGE"
+      ],
+      "guarantees": [
+        "One-shot remote catalog/page reload via heartbeat without walking to device",
+        "Remote Maintenance Mode lock overlay (423 DEVICE_IN_MAINTENANCE blocks submissions while keeping telemetry live)",
+        "Per-screen policies: allowVisualMirror, allowStaffTakeover, allowKioskAi",
+        "Assigned Warehouse/Branch binding defaults stock buckets, kiosk status, tiles, and cloned drafts",
+        "Non-PII health telemetry: connectionType, battery %, charging, viewport resolution, browser label"
+      ]
+    },
+    {
+      "id": "amount_based_partial_pricing",
+      "nameAr": "الشراء الجزئي بالمبلغ دون تغيير سعر الكتالوج",
+      "nameEn": "Amount-Based Partial Item Purchasing (Immutable Catalog unitPrice)",
+      "routes": [
+        "POST /api/sales/kiosk-live (CLONE_TO_DIRECT_SALES)",
+        "POST /api/sales/drafts",
+        "POST /api/portal/kiosk"
+      ],
+      "engines": [
+        "src/lib/sales/amountPricingEngine.ts",
+        "src/lib/sales/directSalesDraftEngine.ts",
+        "src/lib/kiosk/walkInGateEngine.ts"
+      ],
+      "guarantees": [
+        "pricingMode: QTY | AMOUNT computes derivedQty = requestedAmount / unitPrice using Decimal helpers",
+        "Preserves immutable catalog unitPrice, enforces allowPartial/stepQty/minOrderQty and StockBucket.availableBaseQty",
+        "Decoupled from visual streaming: submit/clone works even if WebRTC/snapshot drops"
+      ]
+    },
+    {
+      "id": "kiosk_customer_ai_helper",
+      "nameAr": "مساعد الكشك الذكي للعملاء وتصعيد المساعدة للموظف",
+      "nameEn": "Customer-Facing Kiosk AI Helper & Staff Escalation",
+      "routes": [
+        "POST /api/portal/kiosk (action=AI_ASSIST, action=AI_ESCALATE)"
+      ],
+      "engines": [
+        "src/lib/kiosk/kioskCustomerAiEngine.ts",
+        "src/components/kiosk/CustomerSelfServiceKioskApp.tsx"
+      ],
+      "rbac": {
+        "kiosk": "Paired kiosk device token (credentials: 'omit'), rate-limited, requires allowKioskAi=true & maintenanceMode=false"
+      },
+      "auditActions": [
+        "KIOSK_AI_ESCALATE"
+      ],
+      "guarantees": [
+        "Customer-safe catalog search and AMOUNT-based partial calculation with zero cost/margin fields",
+        "Deterministic local catalog/amount fallback when GEMINI_API_KEY is unavailable",
+        "One-tap staff escalation posts concise handoff summary into LiveKioskShadowWall and ImmutableAuditLog without auto-posting invoices/GL"
+      ]
+    }
+  ]
+}

@@ -330,6 +330,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             typeof body.allowVisualMirror === "boolean" ? body.allowVisualMirror : undefined,
           allowStaffTakeover:
             typeof body.allowStaffTakeover === "boolean" ? body.allowStaffTakeover : undefined,
+          allowKioskAi: typeof body.allowKioskAi === "boolean" ? body.allowKioskAi : undefined,
           idleTimeoutSec:
             body.idleTimeoutSec !== undefined ? Number(body.idleTimeoutSec) : undefined,
           label: typeof body.label === "string" ? body.label : undefined,

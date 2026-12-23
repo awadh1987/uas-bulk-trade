@@ -170,6 +170,14 @@ interface ShadowViewerEntry {
   visualRequested: boolean;
 }
 
+export interface KioskAiEscalationView {
+  active: boolean;
+  summary: string;
+  customerQuestion: string;
+  suggestedItems: string[];
+  requestedAt: string;
+}
+
 interface StoredLiveKioskSession {
   serverSessionToken: string;
   tenantSlug: string;
@@ -183,6 +191,8 @@ interface StoredLiveKioskSession {
   maintenanceReason: string | null;
   allowVisualMirror: boolean;
   allowStaffTakeover: boolean;
+  allowKioskAi: boolean;
+  aiEscalation: KioskAiEscalationView | null;
   health: KioskDeviceHealthTelemetry | null;
   atmPhase: "ATTRACT" | "ACTIVE";
   activeStep: KioskLiveStep;
@@ -232,6 +242,8 @@ export interface PublicKioskLiveTileView {
   maintenanceReason: string | null;
   allowVisualMirror: boolean;
   allowStaffTakeover: boolean;
+  allowKioskAi: boolean;
+  aiEscalation: KioskAiEscalationView | null;
   health: KioskDeviceHealthTelemetry | null;
   status: KioskLiveStatus;
   atmPhase: "ATTRACT" | "ACTIVE";
@@ -285,6 +297,7 @@ export interface KioskDeviceMirrorResponse {
   maintenanceReason: string | null;
   allowVisualMirror: boolean;
   allowStaffTakeover: boolean;
+  allowKioskAi: boolean;
   warehouseId: string | null;
   warehouseName: string | null;
   remoteCommand: {
@@ -798,6 +811,7 @@ export function notifyKioskDeviceControlUpdate(
     rec.maintenanceReason = device.maintenanceReason;
     rec.allowVisualMirror = device.allowVisualMirror;
     rec.allowStaffTakeover = device.allowStaffTakeover;
+    rec.allowKioskAi = device.allowKioskAi;
     rec.warehouseId = device.warehouseId;
     if (device.warehouseName) rec.warehouse = device.warehouseName;
     if (device.branchName) rec.branch = device.branchName;
@@ -828,6 +842,7 @@ function ensureSessionRecord(params: {
   maintenanceReason?: string | null;
   allowVisualMirror?: boolean;
   allowStaffTakeover?: boolean;
+  allowKioskAi?: boolean;
 }): StoredLiveKioskSession {
   const slug = params.tenantSlug.trim().toLowerCase() || "default";
   const key = sessionKey(slug, params.deviceId);
@@ -851,6 +866,8 @@ function ensureSessionRecord(params: {
       maintenanceReason: params.maintenanceReason ?? null,
       allowVisualMirror: params.allowVisualMirror !== false,
       allowStaffTakeover: params.allowStaffTakeover !== false,
+      allowKioskAi: params.allowKioskAi !== false,
+      aiEscalation: null,
       health: null,
       atmPhase: "ATTRACT",
       activeStep: "catalog",
@@ -892,8 +909,74 @@ function ensureSessionRecord(params: {
     if (params.maintenanceReason !== undefined) rec.maintenanceReason = params.maintenanceReason;
     if (params.allowVisualMirror !== undefined) rec.allowVisualMirror = params.allowVisualMirror;
     if (params.allowStaffTakeover !== undefined) rec.allowStaffTakeover = params.allowStaffTakeover;
+    if (params.allowKioskAi !== undefined) rec.allowKioskAi = params.allowKioskAi;
   }
   return rec;
+}
+
+/**
+ * Records a customer-initiated AI escalation handoff summary into the live kiosk session
+ * (visible immediately in `LiveKioskShadowWall`) and appends `KIOSK_AI_ESCALATE` to `ImmutableAuditLog`.
+ * Strictly zero invoice or GL auto-posting.
+ */
+export async function recordKioskAiEscalation(params: {
+  tenantSlug: string;
+  device: PublicKioskDeviceView;
+  customerQuestion: string;
+  summary: string;
+  suggestedItems?: string[];
+}): Promise<KioskAiEscalationView> {
+  const now = new Date();
+  const cleanSummary = String(params.summary || "").trim().slice(0, 400);
+  const cleanQuestion = String(params.customerQuestion || "").trim().slice(0, 240);
+  const cleanItems = Array.isArray(params.suggestedItems)
+    ? params.suggestedItems.map((s) => String(s || "").trim().slice(0, 80)).filter(Boolean).slice(0, 6)
+    : [];
+
+  const escalation: KioskAiEscalationView = {
+    active: true,
+    summary:
+      cleanSummary ||
+      cleanQuestion ||
+      "طلب العميل مساعدة موظف من شاشة الكشك لإكمال اختيار الأصناف.",
+    customerQuestion: cleanQuestion,
+    suggestedItems: cleanItems,
+    requestedAt: now.toISOString(),
+  };
+
+  const rec = ensureSessionRecord({
+    tenantSlug: params.tenantSlug,
+    deviceId: params.device.deviceId,
+    deviceLabel: params.device.label,
+    screenMode: params.device.screenMode,
+    branch: params.device.branchName ?? undefined,
+    warehouseId: params.device.warehouseId,
+    warehouse: params.device.warehouseName ?? undefined,
+    maintenanceMode: params.device.maintenanceMode,
+    maintenanceReason: params.device.maintenanceReason,
+    allowVisualMirror: params.device.allowVisualMirror,
+    allowStaffTakeover: params.device.allowStaffTakeover,
+    allowKioskAi: params.device.allowKioskAi,
+  });
+  rec.aiEscalation = escalation;
+  rec.atmPhase = "ACTIVE";
+  rec.lastInteractionAt = now.toISOString();
+  rec.lastInteractionMs = now.getTime();
+  rec.revision += 1;
+
+  await prisma.$transaction((tx) =>
+    appendAuditLogTx(tx, {
+      userId: null,
+      userRole: "KIOSK",
+      userDisplay: `كشك: ${params.device.label}`,
+      actionType: "KIOSK_AI_ESCALATE",
+      entityReference: `TenantDevice:${params.device.deviceId}`,
+      details: `[tenant:${rec.tenantSlug}] [device:${params.device.deviceId}] تصعيد طلب مساعدة من مساعد الكشك الذكي إلى الموظفين: ${escalation.summary}${cleanItems.length > 0 ? ` | أصناف مقترحة: ${cleanItems.join("، ")}` : ""}`,
+    })
+  );
+
+  notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "snapshot_update");
+  return escalation;
 }
 
 function serializeLiveTileForStaff(
@@ -946,6 +1029,8 @@ function serializeLiveTileForStaff(
     maintenanceReason: rec.maintenanceReason,
     allowVisualMirror: rec.allowVisualMirror,
     allowStaffTakeover: rec.allowStaffTakeover,
+    allowKioskAi: rec.allowKioskAi,
+    aiEscalation: rec.aiEscalation,
     health: rec.health,
     status,
     atmPhase: rec.atmPhase,
@@ -1027,6 +1112,7 @@ export function ingestKioskTelemetryHeartbeat(params: {
         | "maintenanceReason"
         | "allowVisualMirror"
         | "allowStaffTakeover"
+        | "allowKioskAi"
         | "warehouseId"
         | "warehouseName"
         | "branchName"
@@ -1089,6 +1175,7 @@ export function ingestKioskTelemetryHeartbeat(params: {
     maintenanceReason: params.device.maintenanceReason ?? null,
     allowVisualMirror: params.device.allowVisualMirror !== false,
     allowStaffTakeover: params.device.allowStaffTakeover !== false,
+    allowKioskAi: params.device.allowKioskAi !== false,
   });
 
   pruneExpiredState(rec, nowMs);
@@ -1355,6 +1442,7 @@ export function ingestKioskTelemetryHeartbeat(params: {
     maintenanceReason: rec.maintenanceReason,
     allowVisualMirror: rec.allowVisualMirror,
     allowStaffTakeover: rec.allowStaffTakeover,
+    allowKioskAi: rec.allowKioskAi,
     warehouseId: rec.warehouseId,
     warehouseName: rec.warehouse,
     remoteCommand: {
@@ -1427,6 +1515,8 @@ export async function listTenantLiveKioskTiles(params: {
         maintenanceReason: d.maintenanceReason,
         allowVisualMirror: d.allowVisualMirror,
         allowStaffTakeover: d.allowStaffTakeover,
+        allowKioskAi: d.allowKioskAi,
+        aiEscalation: null,
         health: null,
         atmPhase: "ATTRACT",
         activeStep: "catalog",
@@ -1464,6 +1554,7 @@ export async function listTenantLiveKioskTiles(params: {
       rec.maintenanceReason = d.maintenanceReason;
       rec.allowVisualMirror = d.allowVisualMirror;
       rec.allowStaffTakeover = d.allowStaffTakeover;
+      rec.allowKioskAi = d.allowKioskAi;
       rec.warehouseId = d.warehouseId ?? null;
       rec.warehouse = d.warehouseName || rec.warehouse || defaultWarehouseName;
       if (d.branchName) rec.branch = d.branchName;
@@ -1631,6 +1722,7 @@ export async function acquireKioskTakeoverLease(params: {
     visualRequested: true,
   });
   rec.atmPhase = "ACTIVE";
+  rec.aiEscalation = null;
   rec.lastInteractionAt = now.toISOString();
   rec.lastInteractionMs = nowMs;
 
@@ -1810,6 +1902,7 @@ export async function applyKioskTakeoverPatch(params: {
   }
 
   rec.atmPhase = "ACTIVE";
+  rec.aiEscalation = null;
   rec.lastInteractionAt = now.toISOString();
   rec.lastInteractionMs = nowMs;
   rec.revision += 1;

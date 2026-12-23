@@ -24,6 +24,7 @@ import {
   RefreshCw,
   Send,
   ShieldCheck,
+  Sparkles,
   Terminal,
   Unlock,
   UserCheck,
@@ -1512,6 +1513,29 @@ export function WalkInGateQueuePanel({
                                   >
                                     <Hand className="w-2.5 h-2.5" />
                                     <span>تحكم</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`kiosk-policy-ai-${d.deviceId}`}
+                                    disabled={!canMutateThis || busyId === d.deviceId}
+                                    onClick={() =>
+                                      void handleKioskControlMutation(
+                                        d.deviceId,
+                                        "KIOSK_DEVICE_POLICY_UPDATE",
+                                        { allowKioskAi: !d.allowKioskAi },
+                                        d.allowKioskAi
+                                          ? `تم تعطيل مساعد الكشك الذكي على ${d.label}`
+                                          : `تم تفعيل مساعد الكشك الذكي على ${d.label}`
+                                      )
+                                    }
+                                    className={`px-1.5 py-0.5 rounded-lg text-[9px] font-extrabold inline-flex items-center gap-0.5 border disabled:opacity-50 ${
+                                      d.allowKioskAi
+                                        ? "border-emerald-400 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200"
+                                        : "border-slate-300 text-slate-500 line-through"
+                                    }`}
+                                  >
+                                    <Sparkles className="w-2.5 h-2.5" />
+                                    <span>مساعد AI</span>
                                   </button>
                                 </div>
                               </td>

@@ -29,7 +29,14 @@ import {
   transitionWalkInGateStatus,
   type WalkInGateTicketView,
 } from "@/lib/kiosk/walkInGateEngine";
-import { ingestKioskTelemetryHeartbeat } from "@/lib/kiosk/kioskLiveSessionEngine";
+import {
+  ingestKioskTelemetryHeartbeat,
+  recordKioskAiEscalation,
+} from "@/lib/kiosk/kioskLiveSessionEngine";
+import {
+  checkKioskAiRateLimit,
+  runKioskCustomerAiAssist,
+} from "@/lib/kiosk/kioskCustomerAiEngine";
 import {
   lookupKioskInvoiceForAfterSale,
   normalizeAfterSaleRequestType,
@@ -830,12 +837,13 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         return NextResponse.json({ success: true, mirror });
       }
 
-      // Pause new customer self-service submissions while screen is in Remote Maintenance Lock
+      // Pause new customer self-service submissions & AI assist while screen is in Remote Maintenance Lock
       if (
         verify.device.maintenanceMode &&
         (action === "DIRECT_REGISTER_GOODS" ||
           action === "REQUEST_ENTRY" ||
-          action === "REGISTER_GOODS")
+          action === "REGISTER_GOODS" ||
+          action === "AI_ASSIST")
       ) {
         return NextResponse.json(
           {
@@ -848,6 +856,71 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           },
           { status: 423 }
         );
+      }
+
+      if (action === "AI_ASSIST") {
+        if (!verify.device.allowKioskAi) {
+          return NextResponse.json(
+            {
+              success: false,
+              code: "KIOSK_AI_DISABLED",
+              error: "المساعد الذكي معطّل حالياً بسياسة هذه الشاشة.",
+            },
+            { status: 403 }
+          );
+        }
+        const rate = checkKioskAiRateLimit(scope.tenantSlug, verify.device.deviceId);
+        if (!rate.allowed) {
+          return NextResponse.json(
+            {
+              success: false,
+              code: "RATE_LIMITED",
+              error: "تم تجاوز حد استخدام المساعد الذكي مؤقتاً — يمكنك طلب مساعدة موظف مباشرة.",
+            },
+            { status: 429 }
+          );
+        }
+        const message = String(body.message || "").trim();
+        if (!message) {
+          return jsonError("يرجى كتابة سؤالك أو اسم الصنف المطلوب.", 400);
+        }
+        const result = await runKioskCustomerAiAssist({
+          tenantSlug: scope.tenantSlug,
+          deviceLabel: verify.device.label,
+          warehouseName: verify.device.warehouseName,
+          message,
+          lang: body.lang === "en" ? "en" : "ar",
+          currency: body.currency ? String(body.currency) : "YER",
+          disableGemini: body.disableGemini === true && process.env.NODE_ENV === "test",
+        });
+        return NextResponse.json({
+          success: true,
+          ...result,
+          rateRemaining: rate.remaining,
+        });
+      }
+
+      if (action === "AI_ESCALATE") {
+        if (!verify.device.allowKioskAi) {
+          return NextResponse.json(
+            {
+              success: false,
+              code: "KIOSK_AI_DISABLED",
+              error: "المساعد الذكي معطّل حالياً بسياسة هذه الشاشة.",
+            },
+            { status: 403 }
+          );
+        }
+        const escalation = await recordKioskAiEscalation({
+          tenantSlug: scope.tenantSlug,
+          device: verify.device,
+          customerQuestion: String(body.customerQuestion || body.message || ""),
+          summary: String(body.summary || body.handoffSummary || ""),
+          suggestedItems: Array.isArray(body.suggestedItems)
+            ? body.suggestedItems.map((s) => String(s))
+            : [],
+        });
+        return NextResponse.json({ success: true, escalation }, { status: 201 });
       }
 
       if (action === "VERIFY_EXIT_PIN") {

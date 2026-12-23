@@ -44,6 +44,7 @@ interface StoredKioskConfig {
   maintenanceReason: string | null;
   allowVisualMirror: boolean;
   allowStaffTakeover: boolean;
+  allowKioskAi: boolean;
   warehouseId: string | null;
   warehouseName: string | null;
   branchName: string | null;
@@ -67,6 +68,7 @@ export interface PublicKioskDeviceView {
   maintenanceReason: string | null;
   allowVisualMirror: boolean;
   allowStaffTakeover: boolean;
+  allowKioskAi: boolean;
   warehouseId: string | null;
   warehouseName: string | null;
   branchName: string | null;
@@ -148,6 +150,7 @@ export function parseStoredKioskConfig(raw: string | null | undefined): StoredKi
       maintenanceReason: parsed.maintenanceReason ? String(parsed.maintenanceReason).slice(0, 200) : null,
       allowVisualMirror: parsed.allowVisualMirror !== false,
       allowStaffTakeover: parsed.allowStaffTakeover !== false,
+      allowKioskAi: parsed.allowKioskAi !== false,
       warehouseId: parsed.warehouseId ? String(parsed.warehouseId).trim() : null,
       warehouseName: parsed.warehouseName ? String(parsed.warehouseName).trim().slice(0, 120) : null,
       branchName: parsed.branchName ? String(parsed.branchName).trim().slice(0, 120) : null,
@@ -211,6 +214,7 @@ function toPublicKioskView(row: {
     maintenanceReason: cfg?.maintenanceReason ?? null,
     allowVisualMirror: cfg ? cfg.allowVisualMirror : true,
     allowStaffTakeover: cfg ? cfg.allowStaffTakeover : true,
+    allowKioskAi: cfg ? cfg.allowKioskAi : true,
     warehouseId: cfg?.warehouseId ?? null,
     warehouseName: cfg?.warehouseName ?? null,
     branchName: cfg?.branchName ?? null,
@@ -336,6 +340,7 @@ export async function pairKioskDevice(input: {
     maintenanceReason: null,
     allowVisualMirror: true,
     allowStaffTakeover: true,
+    allowKioskAi: true,
     warehouseId: boundWarehouseId,
     warehouseName: boundWarehouseName,
     branchName: input.branchName ? String(input.branchName).trim().slice(0, 120) : null,
@@ -593,6 +598,7 @@ export async function updateKioskDevicePolicy(input: {
   deviceId: string;
   allowVisualMirror?: boolean;
   allowStaffTakeover?: boolean;
+  allowKioskAi?: boolean;
   idleTimeoutSec?: number;
   label?: string;
   actor: { userId?: string | null; userDisplay: string; userRole: string };
@@ -610,6 +616,8 @@ export async function updateKioskDevicePolicy(input: {
     input.allowStaffTakeover !== undefined
       ? Boolean(input.allowStaffTakeover)
       : cfg.allowStaffTakeover;
+  const nextAllowKioskAi =
+    input.allowKioskAi !== undefined ? Boolean(input.allowKioskAi) : cfg.allowKioskAi;
   const nextIdle =
     input.idleTimeoutSec !== undefined
       ? Math.min(
@@ -626,6 +634,7 @@ export async function updateKioskDevicePolicy(input: {
     ...cfg,
     allowVisualMirror: nextAllowVisual,
     allowStaffTakeover: nextAllowTakeover,
+    allowKioskAi: nextAllowKioskAi,
     idleTimeoutSec: nextIdle,
   };
 
@@ -643,7 +652,7 @@ export async function updateKioskDevicePolicy(input: {
       userRole: input.actor.userRole,
       actionType: "KIOSK_DEVICE_POLICY_UPDATE",
       entityReference: `TenantDevice:${row.deviceId}`,
-      details: `[tenant:${tenantSlug}] [device:${row.deviceId}] تحديث سياسات الشاشة (${nextLabel}): البث المرئي=${nextAllowVisual ? "مسموح" : "معطّل"}، التحكم عن بُعد=${nextAllowTakeover ? "مسموح" : "معطّل"}، مهلة الخمول=${nextIdle}ث`,
+      details: `[tenant:${tenantSlug}] [device:${row.deviceId}] تحديث سياسات الشاشة (${nextLabel}): البث المرئي=${nextAllowVisual ? "مسموح" : "معطّل"}، التحكم عن بُعد=${nextAllowTakeover ? "مسموح" : "معطّل"}، مساعد الكشك الذكي=${nextAllowKioskAi ? "مسموح" : "معطّل"}، مهلة الخمول=${nextIdle}ث`,
     });
     return u;
   });

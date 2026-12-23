@@ -9,6 +9,7 @@
  *  5. client_portal        — Scoped orders, statements, payment proofs & client walkthroughs
  */
 import type { TabId } from "@/types/uas";
+import { PLATFORM_CAPABILITIES_MANIFEST } from "./platformCapabilities";
 import type {
   ArabicAccentId,
   TradingSubagentId,
@@ -381,6 +382,10 @@ export function buildTeacherWalkthrough(
   envelope: UnifiedContextEnvelope
 ): TeacherPlanResult {
   const lower = (message || "").toLowerCase();
+  const isKioskOps =
+    /كشك|شاشات|شاشة\s+الكشك|مراقبة\s+مباشر|بث\s+مرئي|webrtc|تحكم\s+عن\s+ب|مؤشر\s+مشترك|صيانة\s+الشاش|الشراء\s+بالمبلغ|kiosk|shadow|takeover|shared\s+cursor|maintenance\s+mode|warehouse\s+binding|amount[- ]based/.test(
+      lower
+    );
   const isMedia = /صور|معرض|فيديو|5\s*ميجا|15\s*ثان|gallery|video|media|5\s*mb|15s/.test(lower);
   const isImport = /استيراد|أصناف|صنف|وحدات|كرتون|مستودع|import|sku|unit|warehouse/.test(lower);
   const isInvoice = /فاتور|بيع|جملة|تجزئة|ائتمان|بوابة\s+تأكيد|سند|invoice|credit|posting|order/.test(lower);
@@ -436,6 +441,40 @@ export function buildTeacherWalkthrough(
         safetyTier: "guided_walkthrough",
         identityScope: `${envelope.displayRoleEn} (${envelope.actorType})`,
         workspaceScope: `${envelope.workspaceLabel} · client-portal`,
+      },
+    };
+  }
+
+  if (isKioskOps && envelope.actorType !== "client") {
+    const ver = PLATFORM_CAPABILITIES_MANIFEST.manifestVersion;
+    const replyAr = `${openerAr}\n\n**دليل قدرات الكشك المباشرة والتحكم عن بُعد (\`${ver}\`):**\n1. **جدار الشاشات والمراقبة المباشرة (\`/api/sales/kiosk-live\`):** افتح **المبيعات ← بوابة العملاء الحضورية** لعرض شريط **شاشات الكشك المباشرة** عبر بث SSE فوري مع تقنيع بيانات العميل (PII) في وضع المشاهدة.\n2. **البث المرئي (WebRTC / لقطات Canvas مقنّعة) والمؤشر المشترك:** يعمل اختيارياً (Opt-In) فقط أثناء فتح اللوحة، ويسمح بعقد استحواذ متفائل (\`409 LEASE_HELD\` عند التعارض) مع مؤشر الموظف وحلقات النقر.\n3. **إدارة الشاشات والصحة والمستودعات (\`/api/sales/gate-queue\`):** يدعم تحديث الكتالوج عن بُعد (\`KIOSK_DEVICE_RELOAD\`)، قفل الصيانة (\`KIOSK_DEVICE_LOCK\`)، سياسات البث/التحكم/الذكاء الاصطناعي (\`KIOSK_DEVICE_POLICY_UPDATE\`)، وربط كل شاشة بمستودعها (\`KIOSK_DEVICE_WAREHOUSE_CHANGE\`).\n4. **الشراء الجزئي بالمبلغ (\`AMOUNT\`):** يحسب الكمية المشتقة دون تغيير سعر الكتالوج ويسمح بنسخ السلة لمسودة بيع مباشر (\`CLONE_TO_DIRECT_SALES\`) مع فحص \`StockBucket.availableBaseQty\`.`;
+    const replyEn = `Here is the live Kiosk & Screens Operations guide (\`${ver}\`):\n\n1. **CCTV Kiosk Wall & Live Shadow (\`/api/sales/kiosk-live\`):** Open **Sales → Walk-In Gate Queue** to monitor live kiosks over tenant-scoped SSE with PII masking in read-only shadow.\n2. **Opt-In Visual Mirror (WebRTC / Masked Canvas) & Shared Cursor:** Streams only while authorized staff view the screen, with optimistic takeover leases (\`409 LEASE_HELD\` on conflict) and live pointer/click ripples.\n3. **Screen Controls, Health & Warehouse Binding (\`/api/sales/gate-queue\`):** Supports remote catalog/page reload (\`KIOSK_DEVICE_RELOAD\`), maintenance lock (\`KIOSK_DEVICE_LOCK\`), per-screen policies (\`allowVisualMirror\`, \`allowStaffTakeover\`, \`allowKioskAi\`), and warehouse binding (\`KIOSK_DEVICE_WAREHOUSE_CHANGE\`).\n4. **Amount-Based Partial Purchasing (\`AMOUNT\`):** Derives quantity while preserving immutable catalog \`unitPrice\` and supports decoupled \`CLONE_TO_DIRECT_SALES\` handoff.`;
+    return {
+      handled: true,
+      subagent: "teacher_ai",
+      replyAr,
+      replyEn,
+      followUpChips: buildContextGroundedChips({ ...envelope, activeScreen: "sales" }, envelope.dialect).followUpChips,
+      actionChips: [
+        {
+          id: "t_open_sales_kiosk",
+          kind: "open_screen",
+          labelAr: "فتح بوابة العملاء والشاشات",
+          labelEn: "Open Sales & Kiosk Wall",
+          targetTab: "sales",
+          targetRoute: "/sales",
+        },
+      ],
+      executionTrace: {
+        intent: "teacher_kiosk_operations_guide",
+        subagent: "teacher_ai",
+        subagentLabelAr: TRADING_SUBAGENTS.teacher_ai.labelAr,
+        subagentLabelEn: TRADING_SUBAGENTS.teacher_ai.labelEn,
+        targetRouteOrModal: "/sales",
+        parameters: { manifestVersion: ver, topic: "kiosk_live_shadow_and_controls" },
+        safetyTier: "guided_walkthrough",
+        identityScope: `${envelope.displayRoleEn} (${envelope.actorType})`,
+        workspaceScope: `${envelope.workspaceLabel} · sales`,
       },
     };
   }

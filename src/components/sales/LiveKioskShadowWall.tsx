@@ -19,6 +19,7 @@ import {
   Send,
   ShieldCheck,
   ShoppingCart,
+  Sparkles,
   Trash2,
   Unlock,
   Video,
@@ -1156,6 +1157,16 @@ export function LiveKioskShadowWall({
                 </div>
               )}
 
+              {tile.aiEscalation?.active && (
+                <div
+                  data-testid={`kiosk-tile-ai-escalation-${tile.deviceId}`}
+                  className="px-2 py-1 rounded-xl bg-amber-100 dark:bg-amber-950/60 border border-amber-400 text-amber-950 dark:text-amber-100 text-[10px] font-extrabold flex items-center gap-1.5"
+                >
+                  <Sparkles className="w-3 h-3 text-amber-600 shrink-0 animate-pulse" />
+                  <span className="truncate">طلب مساعدة موظف: {tile.aiEscalation.summary}</span>
+                </div>
+              )}
+
               <div className="flex items-center justify-between gap-2 text-[11px] pt-1 border-t border-slate-100 dark:border-slate-800">
                 <span className="inline-flex items-center gap-1 font-bold text-slate-600 dark:text-slate-300">
                   <ShoppingCart className="w-3 h-3 text-emerald-600" />
@@ -1307,6 +1318,24 @@ export function LiveKioskShadowWall({
             >
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>{leaseConflictMsg}</span>
+            </div>
+          )}
+
+          {selectedTile.aiEscalation?.active && (
+            <div
+              data-testid="kiosk-shadow-ai-handoff-card"
+              className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-400 text-amber-950 dark:text-amber-100 text-xs space-y-1"
+            >
+              <div className="font-black flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>ملخص تصعيد مساعد الكشك الذكي (العميل يطلب مساعدة موظف):</span>
+              </div>
+              <div className="font-bold">{selectedTile.aiEscalation.summary}</div>
+              {selectedTile.aiEscalation.suggestedItems.length > 0 && (
+                <div className="text-[11px] text-amber-800 dark:text-amber-200">
+                  أصناف مقترحة: {selectedTile.aiEscalation.suggestedItems.join(" · ")}
+                </div>
+              )}
             </div>
           )}
 
