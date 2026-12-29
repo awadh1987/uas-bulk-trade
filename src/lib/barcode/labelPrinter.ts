@@ -133,6 +133,7 @@ export interface LabelItemSpec {
 export interface LabelVisibilityOptions {
   showCompanyName?: boolean;
   companyName?: string;
+  logoUrl?: string | null;
   showSku?: boolean;
   showUnitTier?: boolean;
   showWholesalePrice?: boolean;
@@ -193,40 +194,49 @@ export function buildPrintableLabelsHtml(
     const cur = item.currency || "YER";
     const priceBits: string[] = [];
     if (visibility.showWholesalePrice && item.wholesalePrice !== null && item.wholesalePrice !== undefined) {
-      priceBits.push(`جملة: ${Number(item.wholesalePrice).toLocaleString("en-US")} ${cur}`);
+      priceBits.push(`جملة: <bdi dir="ltr">${escapeHtml(Number(item.wholesalePrice).toLocaleString("en-US"))} ${escapeHtml(cur)}</bdi>`);
     }
     if (visibility.showRetailPrice && item.retailPrice !== null && item.retailPrice !== undefined) {
-      priceBits.push(`تجزئة: ${Number(item.retailPrice).toLocaleString("en-US")} ${cur}`);
+      priceBits.push(`تجزئة: <bdi dir="ltr">${escapeHtml(Number(item.retailPrice).toLocaleString("en-US"))} ${escapeHtml(cur)}</bdi>`);
     }
     if (allowCost && item.internalCost !== null && item.internalCost !== undefined) {
-      priceBits.push(`C:${Number(item.internalCost).toLocaleString("en-US")}`);
+      priceBits.push(`<bdi dir="ltr">C:${escapeHtml(Number(item.internalCost).toLocaleString("en-US"))}</bdi>`);
     }
     const metaBits: string[] = [];
-    if (visibility.showSku !== false) metaBits.push(`SKU: ${item.sku}`);
+    if (visibility.showSku !== false) metaBits.push(`<bdi dir="ltr">SKU: ${escapeHtml(item.sku)}</bdi>`);
     if (visibility.showUnitTier !== false && item.unitLabel) {
       metaBits.push(
         item.multiplierToBase && item.multiplierToBase > 1
-          ? `${item.unitLabel} (×${item.multiplierToBase})`
-          : item.unitLabel
+          ? `${escapeHtml(item.unitLabel)} <bdi dir="ltr">(×${escapeHtml(String(item.multiplierToBase))})</bdi>`
+          : escapeHtml(item.unitLabel)
       );
     }
     const lotBits: string[] = [];
     if (visibility.showBatchAndExpiry) {
-      if (item.batchCode) lotBits.push(`LOT: ${item.batchCode}`);
-      if (item.expiresAt) lotBits.push(`EXP: ${item.expiresAt}`);
+      if (item.batchCode) lotBits.push(`<bdi dir="ltr">LOT: ${escapeHtml(item.batchCode)}</bdi>`);
+      if (item.expiresAt) lotBits.push(`<bdi dir="ltr">EXP: ${escapeHtml(item.expiresAt)}</bdi>`);
     }
     if (visibility.showLocation && item.locationPath) {
-      lotBits.push(item.locationPath);
+      lotBits.push(`<bdi dir="ltr">${escapeHtml(item.locationPath)}</bdi>`);
     }
 
+    const headerHtml =
+      visibility.showCompanyName && (visibility.companyName || visibility.logoUrl)
+        ? `<div class="co-row">${
+            visibility.logoUrl
+              ? `<img src="${escapeHtml(visibility.logoUrl)}" alt="" class="co-logo" />`
+              : ""
+          }${visibility.companyName ? `<span class="co">${escapeHtml(visibility.companyName)}</span>` : ""}</div>`
+        : "";
+
     return `<div class="lbl">
-      ${visibility.showCompanyName && visibility.companyName ? `<div class="co">${escapeHtml(visibility.companyName)}</div>` : ""}
+      ${headerHtml}
       <div class="title">${escapeHtml(item.nameAr)}</div>
-      ${metaBits.length > 0 ? `<div class="meta">${escapeHtml(metaBits.join(" • "))}</div>` : ""}
+      ${metaBits.length > 0 ? `<div class="meta">${metaBits.join(" • ")}</div>` : ""}
       <div class="bc">${svg}</div>
-      ${sym === "QR" ? `<div class="qr-code">${escapeHtml(item.barcode)}</div>` : ""}
-      ${priceBits.length > 0 ? `<div class="price">${escapeHtml(priceBits.join(" | "))}</div>` : ""}
-      ${lotBits.length > 0 ? `<div class="lot">${escapeHtml(lotBits.join(" • "))}</div>` : ""}
+      ${sym === "QR" ? `<div class="qr-code"><bdi dir="ltr">${escapeHtml(item.barcode)}</bdi></div>` : ""}
+      ${priceBits.length > 0 ? `<div class="price">${priceBits.join(" | ")}</div>` : ""}
+      ${lotBits.length > 0 ? `<div class="lot">${lotBits.join(" • ")}</div>` : ""}
     </div>`;
   };
 
@@ -257,6 +267,8 @@ export function buildPrintableLabelsHtml(
     text-align: center;
     background: #fff;
   }
+  .co-row { display: inline-flex; align-items: center; justify-content: center; gap: 3px; max-width: 100%; }
+  .co-logo { height: 10pt; width: auto; max-width: 18pt; object-fit: contain; background: transparent; }
   .co { font-size: 6.5pt; font-weight: 700; color: #475569; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
   .title { font-size: ${preset.heightMm <= 30 ? "7.5pt" : "8.5pt"}; font-weight: 800; line-height: 1.15; max-height: 2.3em; overflow: hidden; width: 100%; }
   .meta { font-size: 6.2pt; color: #334155; font-family: monospace; direction: ltr; }

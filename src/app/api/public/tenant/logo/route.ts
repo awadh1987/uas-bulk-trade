@@ -63,13 +63,15 @@ export async function GET(req: NextRequest) {
       }
 
       if (customLogo.startsWith("/api/public/tenant/")) {
-        const file = readTenantBrandAssetFile(tenantKey, "logo");
+        const file =
+          readTenantBrandAssetFile(tenantKey, "logo") ||
+          readTenantBrandAssetFile(tenantKey, "logo-light");
         if (file) {
           return new NextResponse(new Uint8Array(file.buffer), {
             status: 200,
             headers: {
               "Content-Type": file.contentType,
-              "Cache-Control": "public, max-age=60, must-revalidate",
+              "Cache-Control": "public, max-age=0, must-revalidate",
               ...tenantHeaders,
             },
           });

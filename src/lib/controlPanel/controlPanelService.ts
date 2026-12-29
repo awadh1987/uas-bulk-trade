@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { prisma } from "@/lib/prisma";
 import { appendAuditLogTx, hashPassword } from "@/lib/serverBootstrap";
+import { readTenantBrandAssetFile } from "@/lib/brandingAssets";
+import { resolveCustomLogoUrl } from "@/lib/branding";
 import {
   canonicalizeLicensePayload,
   validateLicenseStructure,
@@ -78,6 +80,8 @@ export interface ControlPanelTenantSummary extends SuperadminTenantLicenseRow {
   userCount: number;
   activeUserCount: number;
   allowedModes: RuntimeMode[];
+  logoUrl: string | null;
+  hasCustomLogo: boolean;
 }
 
 export interface ControlPanelDeviceView {
@@ -216,35 +220,54 @@ function computeEffectiveStatus(
   };
 }
 
-async function getTenantCountsSafe(tenantId: string): Promise<{
+async function getTenantCountsSafe(tenantId: string, slug: string): Promise<{
   deviceCount: number;
   activeDeviceCount: number;
   userCount: number;
   activeUserCount: number;
+  logoUrl: string | null;
+  hasCustomLogo: boolean;
 }> {
+  const hasDiskLogo = Boolean(
+    readTenantBrandAssetFile(slug, "logo") || readTenantBrandAssetFile(slug, "logo-light")
+  );
+  const diskFallbackUrl = hasDiskLogo
+    ? `/api/public/tenant/logo?slug=${encodeURIComponent(slug)}`
+    : null;
   try {
     return await runWithTenant(tenantId, async () => {
-      const [devices, bindings, users] = await Promise.all([
+      const [devices, bindings, users, profile] = await Promise.all([
         prisma.tenantDevice.findMany({ select: { status: true } }),
         prisma.licenseDeviceBinding.findMany({ where: { active: true }, select: { id: true } }),
         prisma.user.findMany({
           where: { archivedAt: null },
           select: { active: true, isActive: true },
         }),
+        prisma.enterpriseProfile.findUnique({ where: { id: "default" } }),
       ]);
       const activeDevices = devices.filter((d) => d.status === "ACTIVE").length;
       const totalDevices = Math.max(devices.length, bindings.length);
       const activeTotalDevices = Math.max(activeDevices, bindings.length);
       const activeUsers = users.filter((u) => u.active && u.isActive).length;
+      const customLogo = resolveCustomLogoUrl(profile) || diskFallbackUrl;
       return {
         deviceCount: totalDevices,
         activeDeviceCount: activeTotalDevices,
         userCount: users.length,
         activeUserCount: activeUsers,
+        logoUrl: customLogo,
+        hasCustomLogo: Boolean(customLogo),
       };
     });
   } catch {
-    return { deviceCount: 0, activeDeviceCount: 0, userCount: 0, activeUserCount: 0 };
+    return {
+      deviceCount: 0,
+      activeDeviceCount: 0,
+      userCount: 0,
+      activeUserCount: 0,
+      logoUrl: diskFallbackUrl,
+      hasCustomLogo: hasDiskLogo,
+    };
   }
 }
 
@@ -285,8 +308,15 @@ export async function listControlPanelTenants(filters?: {
       const rotated = listRotatedLicenseKeys(row.slug);
       const counts =
         !meta || row.provisioned === false
-          ? { deviceCount: 0, activeDeviceCount: 0, userCount: 0, activeUserCount: 0 }
-          : await getTenantCountsSafe(row.tenantId);
+          ? {
+              deviceCount: 0,
+              activeDeviceCount: 0,
+              userCount: 0,
+              activeUserCount: 0,
+              logoUrl: null,
+              hasCustomLogo: false,
+            }
+          : await getTenantCountsSafe(row.tenantId, row.slug);
       const allowedModes: RuntimeMode[] =
         Array.isArray(meta?.allowedModes) && meta.allowedModes.length > 0
           ? meta.allowedModes

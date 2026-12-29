@@ -72,6 +72,8 @@ export interface ControlPanelTenantItem {
   allowedModes: string[];
   hasUasFile: boolean;
   hasTxtFile: boolean;
+  logoUrl?: string | null;
+  hasCustomLogo?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -300,6 +302,7 @@ export function PlatformControlPanel({
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<"lifecycle" | "devices" | "users" | "history">("lifecycle");
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
   const [detailTenant, setDetailTenant] = useState<ControlPanelTenantItem | null>(null);
   const [devices, setDevices] = useState<ControlPanelDeviceItem[]>([]);
   const [users, setUsers] = useState<ControlPanelUserItem[]>([]);
@@ -1062,10 +1065,20 @@ export function PlatformControlPanel({
                     className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-3"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="font-black text-sm truncate">{t.companyName}</div>
-                        <div dir="ltr" className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400 truncate">
-                          {t.workspaceUrl?.replace(/^https?:\/\//i, "") || `${t.slug}.${rootDomain}`}
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex items-center justify-center overflow-hidden shrink-0">
+                          {t.logoUrl ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={t.logoUrl} alt={t.companyName} className="w-full h-full object-contain p-0.5" />
+                          ) : (
+                            <Building2 className="w-4 h-4 text-emerald-600" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-black text-sm truncate">{t.companyName}</div>
+                          <div dir="ltr" className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400 truncate">
+                            {t.workspaceUrl?.replace(/^https?:\/\//i, "") || `${t.slug}.${rootDomain}`}
+                          </div>
                         </div>
                       </div>
                       <StatusBadge status={t.effectiveStatus} isAr={isAr} />
@@ -1119,9 +1132,21 @@ export function PlatformControlPanel({
                     {filteredTenants.map((t) => (
                       <tr key={t.slug} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                         <td className="py-3 px-3">
-                          <div className="font-bold">{t.companyName}</div>
-                          <div dir="ltr" className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
-                            {t.workspaceUrl?.replace(/^https?:\/\//i, "") || `${t.slug}.${rootDomain}`}
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex items-center justify-center overflow-hidden shrink-0">
+                              {t.logoUrl ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img src={t.logoUrl} alt={t.companyName} className="w-full h-full object-contain p-0.5" />
+                              ) : (
+                                <Building2 className="w-4 h-4 text-emerald-600" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-bold">{t.companyName}</div>
+                              <div dir="ltr" className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
+                                {t.workspaceUrl?.replace(/^https?:\/\//i, "") || `${t.slug}.${rootDomain}`}
+                              </div>
+                            </div>
                           </div>
                         </td>
                         <td className="py-3 px-3">
@@ -1234,26 +1259,72 @@ export function PlatformControlPanel({
             <>
               {/* Tenant Banner */}
               <div className="card-surface rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div>
-                  <h2 className="text-base font-black">{detailTenant.companyName}</h2>
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-1">
-                    <span dir="ltr" className="font-mono text-emerald-600 dark:text-emerald-400">
-                      {detailTenant.workspaceUrl}
-                    </span>
-                    <span>·</span>
-                    <span dir="ltr" className="font-mono">{detailTenant.licenseId || "NO-LICENSE"}</span>
-                    <span>·</span>
-                    <span>{isAr ? `ينتهي ${formatDateShort(detailTenant.expiresAt)}` : `Expires ${formatDateShort(detailTenant.expiresAt)}`}</span>
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="w-12 h-12 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex items-center justify-center overflow-hidden shrink-0">
+                    {detailTenant.logoUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={detailTenant.logoUrl} alt={detailTenant.companyName} className="w-full h-full object-contain p-1" />
+                    ) : (
+                      <Building2 className="w-6 h-6 text-emerald-600" />
+                    )}
                   </div>
-                  {detailTenant.governanceReason && (
-                    <div className="text-[11px] text-amber-700 dark:text-amber-300 mt-1">
-                      {isAr ? "سبب الحالة:" : "Reason:"} {detailTenant.governanceReason}
+                  <div className="min-w-0">
+                    <h2 className="text-base font-black truncate">{detailTenant.companyName}</h2>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-1">
+                      <span dir="ltr" className="font-mono text-emerald-600 dark:text-emerald-400">
+                        {detailTenant.workspaceUrl}
+                      </span>
+                      <span>·</span>
+                      <span dir="ltr" className="font-mono">{detailTenant.licenseId || "NO-LICENSE"}</span>
+                      <span>·</span>
+                      <span>{isAr ? `ينتهي ${formatDateShort(detailTenant.expiresAt)}` : `Expires ${formatDateShort(detailTenant.expiresAt)}`}</span>
                     </div>
-                  )}
+                    {detailTenant.governanceReason && (
+                      <div className="text-[11px] text-amber-700 dark:text-amber-300 mt-1">
+                        {isAr ? "سبب الحالة:" : "Reason:"} {detailTenant.governanceReason}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
-                {/* Quick Lifecycle Action Buttons */}
+                {/* Quick Lifecycle Action Buttons + Super-Admin Logo Upload */}
                 <div className="flex flex-wrap items-center gap-2">
+                  <label className="min-h-[38px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
+                    {uploadingLogo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                    <span>{isAr ? "رفع شعار المنشأة" : "Upload Logo"}</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                      className="hidden"
+                      disabled={uploadingLogo}
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!file || !detailTenant) return;
+                        setUploadingLogo(true);
+                        try {
+                          const fd = new FormData();
+                          fd.append("file", file);
+                          const token = getStoredSessionToken();
+                          const res = await fetch(`/api/control-panel/tenants/${encodeURIComponent(detailTenant.slug)}/logo`, {
+                            method: "POST",
+                            body: fd,
+                            credentials: "same-origin",
+                            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+                          });
+                          const data = await res.json().catch(() => ({}));
+                          if (!res.ok) throw new Error(data.error || "Upload failed");
+                          onToast?.(isAr ? "✅ تم تحديث شعار المنشأة بنجاح" : "✅ Tenant logo updated");
+                          await loadTenantDetail(detailTenant.slug);
+                          await loadTenants();
+                        } catch (err) {
+                          onToast?.(err instanceof Error ? err.message : (isAr ? "تعذر رفع الشعار" : "Failed to upload logo"));
+                        } finally {
+                          setUploadingLogo(false);
+                        }
+                      }}
+                    />
+                  </label>
                   {detailTenant.effectiveStatus !== "active" && (
                     <button
                       type="button"

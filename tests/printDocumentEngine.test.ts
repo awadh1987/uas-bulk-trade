@@ -2,9 +2,14 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildUasPrintHtml,
+  formatRtlLabelValue,
+  formatRtlTextWithBalancedCodes,
+  humanizeDocumentCellHtml,
   isolateBdi,
+  renderBilingualPill,
   resolveLetterheadFromProfile,
 } from "../src/lib/print/uasDocumentPrinter";
+import { resolveTenantLogoDataUri } from "../src/lib/brandingAssets";
 
 describe("Phase 3 — Enterprise PDF & Print Document Engine (Letterhead + Dual UAS Branding)", () => {
   it("(a) renders full Company Letterhead metadata, monogram/logo, signature blocks and Dual UAS footer", () => {
@@ -131,5 +136,53 @@ describe("Phase 3 — Enterprise PDF & Print Document Engine (Letterhead + Dual 
     });
     assert.ok(posHtml.includes("size: 80mm auto"), "80mm Thermal POS @page rule applied");
     assert.ok(posHtml.includes('data-format="THERMAL_80MM"'));
+  });
+
+  it("(e) enforces the 3 RTL/Bidi typography fixes, enum humanization, deterministic table letterhead, and base64 logo resolution", () => {
+    // 1. Balanced parentheses around LTR codes in RTL text
+    const balanced = formatRtlTextWithBalancedCodes("المستودع الرئيسي (WH-101) - صنف (SKU-550)");
+    assert.ok(balanced.includes('<bdi dir="ltr">(WH-101)</bdi>'));
+    assert.ok(balanced.includes('<bdi dir="ltr">(SKU-550)</bdi>'));
+
+    // 2. Non-splitting bilingual pill badge
+    const pill = renderBilingualPill("قيد الاعتماد", "PENDING APPROVAL");
+    assert.equal(pill, '<bdi dir="rtl">قيد الاعتماد</bdi> &nbsp;•&nbsp; <bdi dir="ltr">PENDING APPROVAL</bdi>');
+
+    // 3. Proper RTL label-before-value timestamp & code order
+    const ts = formatRtlLabelValue("تاريخ الإصدار", "2026-12-28 23:39 UTC");
+    assert.equal(ts, '<span dir="rtl">تاريخ الإصدار: <bdi dir="ltr">2026-12-28 23:39 UTC</bdi></span>');
+
+    // Enum humanization
+    const humanized = humanizeDocumentCellHtml("PARTIAL_SALE");
+    assert.ok(humanized.includes("بيع جزئي"));
+    assert.ok(humanized.includes("Partial Sale"));
+    assert.ok(!humanized.includes("PARTIAL_SALE"));
+
+    // Deterministic table letterhead + transparent uploaded logo styling
+    const html = buildUasPrintHtml({
+      titleAr: "فاتورة مبيعات (WH-101)",
+      titleEn: "Sales Invoice",
+      status: "PENDING_APPROVAL",
+      tables: [
+        {
+          columns: [
+            { key: "kind", labelAr: "النوع", labelEn: "Type" },
+            { key: "item", labelAr: "الصنف", labelEn: "Item" },
+          ],
+          rows: [{ kind: "PARTIAL_SALE", item: "أرز بسمتي (SKU-101)" }],
+        },
+      ],
+    });
+    assert.ok(html.includes("display: table;"), "Deterministic table letterhead layout");
+    assert.ok(html.includes("padding-left: 16pt;"), "Minimum 16pt separation in letterhead");
+    assert.ok(html.includes('<bdi dir="rtl">قيد الاعتماد</bdi> &nbsp;•&nbsp; <bdi dir="ltr">PENDING APPROVAL</bdi>'));
+    assert.ok(html.includes('<bdi dir="ltr">(SKU-101)</bdi>'));
+    assert.ok(html.includes('<bdi dir="ltr">(WH-101)</bdi>'));
+
+    // Universal base64 logo resolver works against real alnsyry disk logo when present
+    const resolvedAlnsyry = resolveTenantLogoDataUri("alnsyry", "/api/public/tenant/logo?slug=alnsyry");
+    if (resolvedAlnsyry) {
+      assert.ok(resolvedAlnsyry.startsWith("data:image/"), "Resolved real alnsyry logo as base64 data URI");
+    }
   });
 });

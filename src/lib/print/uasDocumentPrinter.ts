@@ -162,6 +162,123 @@ export function isolateBdi(raw: string | number | null | undefined, className = 
   return `<bdi dir="auto"${cls}>${safe}</bdi>`;
 }
 
+/**
+ * Strictly isolates LTR codes, SKUs, timestamps, phone numbers, FX rates, and
+ * parenthesized codes inside `<bdi dir="ltr">`.
+ */
+export function isolateLtr(raw: string | number | null | undefined, className = ""): string {
+  const safe = escapeHtml(raw);
+  const cls = className ? ` class="${className}"` : "";
+  return `<bdi dir="ltr"${cls}>${safe}</bdi>`;
+}
+
+/**
+ * RTL/Bidi Fix #1: Balanced Parentheses Around LTR Codes in RTL Text.
+ * Wraps the ENTIRE parenthesized LTR code—including BOTH `(` and `)`—inside
+ * `<bdi dir="ltr">(CODE-101)</bdi>` so RTL mirroring never flips `)` into `(`.
+ */
+export function formatRtlTextWithBalancedCodes(raw: string | number | null | undefined): string {
+  const text = String(raw ?? "");
+  const parts: string[] = [];
+  const parenCodeRe = /\(([A-Za-z0-9×x+\-._/:,\s]{1,48})\)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = parenCodeRe.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(escapeHtml(text.slice(lastIndex, match.index)));
+    }
+    const inner = match[1];
+    if (/[A-Za-z0-9]/.test(inner)) {
+      parts.push(`<bdi dir="ltr">${escapeHtml(match[0])}</bdi>`);
+    } else {
+      parts.push(escapeHtml(match[0]));
+    }
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < text.length) {
+    parts.push(escapeHtml(text.slice(lastIndex)));
+  }
+  return parts.join("");
+}
+
+/**
+ * RTL/Bidi Fix #2: Non-Splitting Bilingual Pill Badges.
+ * Isolates the Arabic phrase and English phrase each inside its own `<bdi>` span
+ * so multi-word English labels never split onto opposite ends of the Arabic phrase.
+ */
+export function renderBilingualPill(labelAr: string, labelEn: string): string {
+  return `<bdi dir="rtl">${escapeHtml(labelAr)}</bdi> &nbsp;•&nbsp; <bdi dir="ltr">${escapeHtml(labelEn)}</bdi>`;
+}
+
+/**
+ * RTL/Bidi Fix #3: Proper RTL Label-Before-Value Timestamp & Code Order.
+ * Ensures the Arabic label appears FIRST on the right, followed by colon,
+ * followed by the LTR value on the left inside an explicit `dir="rtl"` span.
+ */
+export function formatRtlLabelValue(
+  labelAr: string,
+  value: string | number | null | undefined,
+  valueClass = ""
+): string {
+  return `<span dir="rtl">${escapeHtml(labelAr)}: ${isolateLtr(value, valueClass)}</span>`;
+}
+
+const HUMANIZED_ENUM_LABELS: Record<string, { ar: string; en: string }> = {
+  POSTED: { ar: "معتمد ومرحل", en: "Posted" },
+  DRAFT: { ar: "مسودة", en: "Draft" },
+  PENDING_APPROVAL: { ar: "قيد الاعتماد", en: "Pending Approval" },
+  PENDING: { ar: "قيد الانتظار", en: "Pending" },
+  APPROVED: { ar: "معتمد", en: "Approved" },
+  REJECTED: { ar: "مرفوض", en: "Rejected" },
+  VOID: { ar: "ملغي", en: "Void" },
+  CANCELLED: { ar: "ملغي", en: "Cancelled" },
+  PARTIAL_SALE: { ar: "بيع جزئي", en: "Partial Sale" },
+  BULK_SALE: { ar: "بيع جملة", en: "Bulk Sale" },
+  WHOLESALE: { ar: "جملة", en: "Wholesale" },
+  BULK_WHOLESALE: { ar: "جملة كبرى", en: "Bulk Wholesale" },
+  PARTIAL_RETAIL: { ar: "تجزئة / مفرد", en: "Partial Retail" },
+  RETAIL: { ar: "تجزئة", en: "Retail" },
+  IN_TRANSIT: { ar: "قيد النقل", en: "In Transit" },
+  DELIVERED: { ar: "تم التسليم", en: "Delivered" },
+  RETURNED: { ar: "مرتجع", en: "Returned" },
+  RECEIPT_VOUCHER: { ar: "سند قبض", en: "Receipt Voucher" },
+  PAYMENT_VOUCHER: { ar: "سند صرف", en: "Payment Voucher" },
+  JOURNAL_VOUCHER: { ar: "قيد يومية", en: "Journal Voucher" },
+  SALES_INVOICE: { ar: "فاتورة مبيعات", en: "Sales Invoice" },
+  PURCHASE_INVOICE: { ar: "فاتورة مشتريات", en: "Purchase Invoice" },
+  CREDIT_NOTE: { ar: "إشعار دائن", en: "Credit Note" },
+  DEBIT_NOTE: { ar: "إشعار مدين", en: "Debit Note" },
+  ACTIVE: { ar: "نشط", en: "Active" },
+  INACTIVE: { ar: "غير نشط", en: "Inactive" },
+  SUSPENDED: { ar: "معلق", en: "Suspended" },
+  CLEAR: { ar: "خالص", en: "Clear" },
+  PAID: { ar: "مدفوع", en: "Paid" },
+  UNPAID: { ar: "غير مدفوع", en: "Unpaid" },
+  PARTIAL: { ar: "مدفوع جزئياً", en: "Partial" },
+  OVERDUE: { ar: "متأخر", en: "Overdue" },
+  CASH: { ar: "نقدي", en: "Cash" },
+  CREDIT: { ar: "آجل", en: "Credit" },
+  BANK_TRANSFER: { ar: "حوالة بنكية", en: "Bank Transfer" },
+  MOBILE_WALLET: { ar: "محفظة إلكترونية", en: "Mobile Wallet" },
+  CHEQUE: { ar: "شيك", en: "Cheque" },
+};
+
+export function humanizeDocumentCellHtml(raw: string | number | null | undefined, numeric?: boolean): string {
+  if (raw === null || raw === undefined || raw === "") return "—";
+  const str = String(raw).trim();
+  if (numeric) {
+    return isolateLtr(str, "uas-num");
+  }
+  if (/^[A-Z][A-Z0-9_]{2,}$/.test(str) && HUMANIZED_ENUM_LABELS[str]) {
+    const lbl = HUMANIZED_ENUM_LABELS[str];
+    return renderBilingualPill(lbl.ar, lbl.en);
+  }
+  if (/[\u0600-\u06FF]/.test(str)) {
+    return formatRtlTextWithBalancedCodes(str);
+  }
+  return isolateBdi(str);
+}
+
 let activePrintProfile: UasEnterpriseProfile | null = null;
 
 export function setActivePrintEnterpriseProfile(profile?: UasEnterpriseProfile | null): void {
@@ -276,8 +393,13 @@ function buildPageCss(format: PrintPaperFormat): string {
     return `
       @page { size: 80mm auto; margin: 3mm; }
       .uas-doc { width: 74mm; max-width: 74mm; margin: 0 auto; padding: 2mm; font-size: 10px; }
-      .uas-letterhead { flex-direction: column; align-items: center; text-align: center; gap: 6px; }
+      .uas-letterhead { display: block; text-align: center; }
+      .uas-lh-cell { display: block; width: 100% !important; text-align: center !important; padding: 0 0 6px 0 !important; }
+      .uas-brand-table { display: block; text-align: center; }
+      .uas-brand-logo-cell, .uas-brand-text-cell { display: block; padding: 0 !important; text-align: center; }
+      .uas-logo-img, .uas-logo-monogram { margin: 0 auto 4px auto; }
       .uas-meta-grid { grid-template-columns: 1fr; }
+      .uas-meta-item { border-left: none !important; padding-left: 0 !important; border-bottom: 1px solid #E2E8F0; padding-bottom: 4px; }
       .uas-cards { grid-template-columns: 1fr; }
       .uas-signatures { grid-template-columns: 1fr; gap: 8px; }
     `;
@@ -306,42 +428,54 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
   const format: PrintPaperFormat = spec.format ?? "A4_PORTRAIT";
   const status: DocumentStatusBadge = spec.status ?? "POSTED";
   const st = STATUS_META[status];
-  const defaultResolved = !spec.letterhead
-    ? resolveLetterheadFromProfile(activePrintProfile)
-    : null;
+  const defaultResolved = resolveLetterheadFromProfile(activePrintProfile);
+  const hasExplicitLetterhead = Boolean(spec.letterhead);
+  const isSameTenantAsActive =
+    !spec.letterhead ||
+    (spec.letterhead.tenantSlug &&
+      activePrintProfile?.tenantSlug &&
+      spec.letterhead.tenantSlug === activePrintProfile.tenantSlug) ||
+    (!spec.letterhead.companyNameAr && !spec.letterhead.companyNameEn) ||
+    (Boolean(activePrintProfile) &&
+      stripDefaultSuffix(spec.letterhead.companyNameAr) === defaultResolved.companyNameAr);
+  const effectiveDefault = isSameTenantAsActive ? defaultResolved : null;
   const whiteLabelEnabled = Boolean(
     spec.letterhead?.whiteLabelEnabled ??
-      defaultResolved?.whiteLabelEnabled ??
+      effectiveDefault?.whiteLabelEnabled ??
       activePrintProfile?.whiteLabelEnabled
   );
   const brandShortMark =
-    spec.letterhead?.brandShortMark ?? defaultResolved?.brandShortMark;
+    spec.letterhead?.brandShortMark ?? effectiveDefault?.brandShortMark;
   const rawCompanyAr = stripDefaultSuffix(
     spec.letterhead?.companyNameAr ||
-      defaultResolved?.companyNameAr ||
+      effectiveDefault?.companyNameAr ||
       (whiteLabelEnabled ? brandShortMark || "بوابة الأعمال" : "النظام المحاسبي الموحد")
   );
   const rawCompanyEn = stripDefaultSuffix(
     spec.letterhead?.companyNameEn ??
-      defaultResolved?.companyNameEn ??
+      (hasExplicitLetterhead ? undefined : effectiveDefault?.companyNameEn) ??
       (whiteLabelEnabled ? brandShortMark || "Enterprise Portal" : "Unified Accounting System")
   );
   const resolvedPrimaryColor = /^#[0-9a-fA-F]{6}$/.test(
-    String(spec.letterhead?.primaryColor ?? defaultResolved?.primaryColor ?? "").trim()
+    String(spec.letterhead?.primaryColor ?? effectiveDefault?.primaryColor ?? "").trim()
   )
-    ? String(spec.letterhead?.primaryColor ?? defaultResolved?.primaryColor).trim()
+    ? String(spec.letterhead?.primaryColor ?? effectiveDefault?.primaryColor).trim()
     : "#0F172A";
   const resolvedAccentColor = /^#[0-9a-fA-F]{6}$/.test(
-    String(spec.letterhead?.accentColor ?? defaultResolved?.accentColor ?? "").trim()
+    String(spec.letterhead?.accentColor ?? effectiveDefault?.accentColor ?? "").trim()
   )
-    ? String(spec.letterhead?.accentColor ?? defaultResolved?.accentColor).trim()
+    ? String(spec.letterhead?.accentColor ?? effectiveDefault?.accentColor).trim()
     : whiteLabelEnabled
     ? resolvedPrimaryColor
     : "#059669";
 
+  const activeCustomTenantLogo =
+    activePrintProfile && !isDefaultUasAssetUrl(defaultResolved?.logoUrl)
+      ? defaultResolved.logoUrl
+      : null;
   const candidateLogoUrl =
     spec.letterhead !== undefined
-      ? spec.letterhead.logoUrl ?? null
+      ? spec.letterhead.logoUrl ?? (isSameTenantAsActive ? activeCustomTenantLogo : null)
       : defaultResolved?.logoUrl || (whiteLabelEnabled ? null : DEFAULT_UAS_LOGO_URL);
   const safeLogoUrl =
     whiteLabelEnabled && isDefaultUasAssetUrl(candidateLogoUrl)
@@ -404,18 +538,18 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
 
   const taglineDisplay = (lh.taglineAr || lh.slogan || "").trim();
   const companyDetailsParts: string[] = [];
-  if (lh.branchName) companyDetailsParts.push(`الفرع: ${isolateBdi(lh.branchName)}`);
-  if (lh.crNumber) companyDetailsParts.push(`س.ت / CR: ${isolateBdi(lh.crNumber)}`);
-  if (lh.taxNumber) companyDetailsParts.push(`الرقم الضريبي / Tax: ${isolateBdi(lh.taxNumber)}`);
-  if (lh.phone) companyDetailsParts.push(`هاتف: ${isolateBdi(lh.phone)}`);
-  if (lh.address) companyDetailsParts.push(`العنوان: ${escapeHtml(lh.address)}`);
-  if (lh.tenantUrl) companyDetailsParts.push(`${isolateBdi(lh.tenantUrl)}`);
+  if (lh.branchName) companyDetailsParts.push(`الفرع: ${formatRtlTextWithBalancedCodes(lh.branchName)}`);
+  if (lh.crNumber) companyDetailsParts.push(formatRtlLabelValue("س.ت / CR", lh.crNumber));
+  if (lh.taxNumber) companyDetailsParts.push(formatRtlLabelValue("الرقم الضريبي", lh.taxNumber));
+  if (lh.phone) companyDetailsParts.push(formatRtlLabelValue("هاتف", lh.phone));
+  if (lh.address) companyDetailsParts.push(`العنوان: ${formatRtlTextWithBalancedCodes(lh.address)}`);
+  if (lh.tenantUrl) companyDetailsParts.push(`${isolateLtr(lh.tenantUrl)}`);
 
-  const docMetaItems: PrintKeyValue[] = [
-    { labelAr: "رقم المستند", labelEn: "Doc No", value: docNumber },
+  const docMetaItems: Array<PrintKeyValue & { isAutoCode?: boolean; isTimestamp?: boolean }> = [
+    { labelAr: "رقم المستند", labelEn: "Doc No", value: docNumber, isAutoCode: true },
     { labelAr: "السنة المالية", labelEn: "Fiscal Year", value: fiscalYear },
-    { labelAr: "تاريخ الإصدار", labelEn: "Issue Date", value: issueDate },
-    { labelAr: "العملة", labelEn: "Currency", value: currency },
+    { labelAr: "تاريخ الإصدار", labelEn: "Issue Date", value: issueDate, isTimestamp: true },
+    { labelAr: "العملة", labelEn: "Currency", value: currency, isAutoCode: true },
     ...(spec.costCenter ? [{ labelAr: "مركز التكلفة", labelEn: "Cost Center", value: spec.costCenter }] : []),
     ...(spec.metadata || []),
   ];
@@ -423,9 +557,15 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
   const metaHtml = docMetaItems
     .map(
       (m) => `
-      <div class="uas-meta-item">
-        <span class="uas-meta-label">${escapeHtml(m.labelAr)}${m.labelEn ? ` <span class="uas-en">(${isolateBdi(m.labelEn)})</span>` : ""}</span>
-        <span class="uas-meta-value">${isolateBdi(m.value)}</span>
+      <div class="uas-meta-item" dir="rtl">
+        <span class="uas-meta-label">${escapeHtml(m.labelAr)}${m.labelEn ? ` <bdi dir="ltr" class="uas-en">(${escapeHtml(m.labelEn)})</bdi>` : ""}</span>
+        <span class="uas-meta-value">${
+          m.isAutoCode
+            ? isolateBdi(m.value)
+            : m.isTimestamp
+            ? isolateLtr(m.value)
+            : humanizeDocumentCellHtml(m.value)
+        }</span>
       </div>`
     )
     .join("");
@@ -435,9 +575,9 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
       ? `<div class="uas-cards">${spec.summaryCards
           .map(
             (c) => `
-          <div class="uas-card uas-tone-${c.tone || "neutral"}">
-            <div class="uas-card-label">${escapeHtml(c.labelAr)}${c.labelEn ? ` <span class="uas-en">(${isolateBdi(c.labelEn)})</span>` : ""}</div>
-            <div class="uas-card-value">${isolateBdi(c.value)}</div>
+          <div class="uas-card uas-tone-${c.tone || "neutral"}" dir="rtl">
+            <div class="uas-card-label">${escapeHtml(c.labelAr)}${c.labelEn ? ` <bdi dir="ltr" class="uas-en">(${escapeHtml(c.labelEn)})</bdi>` : ""}</div>
+            <div class="uas-card-value">${isolateLtr(c.value)}</div>
           </div>`
           )
           .join("")}</div>`
@@ -446,7 +586,7 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
   const tablesHtml = (spec.tables || [])
     .map((tbl) => {
       const heading = tbl.headingAr
-        ? `<div class="uas-section-title">${escapeHtml(tbl.headingAr)}${tbl.headingEn ? ` <span class="uas-en">— ${isolateBdi(tbl.headingEn)}</span>` : ""}</div>`
+        ? `<div class="uas-section-title">${formatRtlTextWithBalancedCodes(tbl.headingAr)}${tbl.headingEn ? ` <span class="uas-en">— ${isolateBdi(tbl.headingEn)}</span>` : ""}</div>`
         : "";
       const thead = `<thead><tr>${tbl.columns
         .map(
@@ -463,7 +603,7 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
                   `<tr>${tbl.columns
                     .map((col) => {
                       const val = row[col.key];
-                      const rendered = col.numeric ? isolateBdi(val ?? "0", "uas-num") : isolateBdi(val ?? "—");
+                      const rendered = humanizeDocumentCellHtml(val, col.numeric);
                       return `<td style="text-align:${col.align || "right"}">${rendered}</td>`;
                     })
                     .join("")}</tr>`
@@ -475,7 +615,7 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
         ? `<tfoot><tr>${tbl.columns
             .map((col) => {
               const val = tbl.totalsRow?.[col.key];
-              return `<td style="text-align:${col.align || "right"}">${val !== undefined && val !== null ? isolateBdi(val, col.numeric ? "uas-num" : "") : ""}</td>`;
+              return `<td style="text-align:${col.align || "right"}">${val !== undefined && val !== null ? humanizeDocumentCellHtml(val, col.numeric) : ""}</td>`;
             })
             .join("")}</tr></tfoot>`
         : "";
@@ -485,11 +625,11 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
     .join("");
 
   const notesHtml = spec.notes
-    ? `<div class="uas-notes"><strong>ملاحظات / ${isolateBdi("Notes")}:</strong> ${escapeHtml(spec.notes)}</div>`
+    ? `<div class="uas-notes" dir="rtl"><strong>ملاحظات / ${isolateLtr("Notes")}:</strong> ${formatRtlTextWithBalancedCodes(spec.notes)}</div>`
     : "";
 
   const qrHtml = spec.qrHash
-    ? `<div class="uas-qr-strip"><span>رمز التحقق المحاسبي (${isolateBdi("Verification Hash")}):</span> <code>${isolateBdi(spec.qrHash)}</code></div>`
+    ? `<div class="uas-qr-strip" dir="rtl"><span>رمز التحقق المحاسبي <bdi dir="ltr">(Verification Hash)</bdi>:</span> <code>${isolateLtr(spec.qrHash)}</code></div>`
     : "";
 
   const titleEnHtml = spec.titleEn
@@ -548,20 +688,54 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
 
     .uas-content { position: relative; z-index: 1; }
 
-    /* Official Company Letterhead Band */
+    /* Official Company Letterhead Band — Deterministic RTL Table Layout (min 16pt separation) */
     .uas-letterhead {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 14px;
+      display: table;
+      width: 100%;
+      table-layout: auto;
+      border-collapse: separate;
       border-bottom: 2.5px solid ${resolvedPrimaryColor};
       padding-bottom: 10px;
       margin-bottom: 12px;
+      break-inside: avoid;
+      page-break-inside: avoid;
     }
-    .uas-brand-block { display: flex; align-items: center; gap: 12px; }
+    .uas-lh-cell {
+      display: table-cell;
+      vertical-align: middle;
+    }
+    .uas-lh-brand {
+      width: 68%;
+      padding-left: 16pt;
+    }
+    .uas-lh-doc {
+      width: 32%;
+      text-align: left;
+      padding-right: 16pt;
+    }
+    .uas-brand-table {
+      display: table;
+      border-collapse: separate;
+    }
+    .uas-brand-logo-cell {
+      display: table-cell;
+      vertical-align: middle;
+      padding-left: 14pt;
+    }
+    .uas-brand-text-cell {
+      display: table-cell;
+      vertical-align: middle;
+    }
     .uas-logo-img {
-      width: 54px; height: 54px; object-fit: contain;
-      border: 1px solid #cbd5e1; border-radius: 10px; padding: 3px; background: #ffffff;
+      display: block;
+      max-width: 72px;
+      max-height: 56px;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      background: transparent;
+      border: none;
+      padding: 0;
     }
     .uas-logo-monogram {
       width: 54px; height: 54px; border-radius: 10px;
@@ -570,10 +744,10 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
       display: flex; align-items: center; justify-content: center;
       font-size: 20px; font-weight: 900; letter-spacing: 1px;
     }
-    .uas-company-ar { font-size: 16px; font-weight: 900; color: #0F172A; line-height: 1.25; }
+    .uas-company-ar { font-size: 16px; font-weight: 900; color: #0F172A; line-height: 1.3; }
     .uas-company-en { font-size: 11px; font-weight: 700; color: #475569; margin-top: 2px; }
     .uas-company-tagline { font-size: 10px; font-weight: 600; color: #334155; margin-top: 2px; }
-    .uas-company-details { font-size: 9.5px; color: #334155; margin-top: 4px; display: flex; flex-wrap: wrap; gap: 10px; }
+    .uas-company-details { font-size: 9.5px; color: #334155; margin-top: 5px; display: flex; flex-wrap: wrap; gap: 4px 12px; }
 
     .uas-doc-header-right { text-align: left; }
     .uas-doc-title-ar { font-size: 15px; font-weight: 900; color: #0F172A; }
@@ -581,27 +755,39 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
     .uas-status-pill {
       display: inline-block;
       margin-top: 6px;
-      padding: 2px 10px;
+      padding: 3px 11px;
       border-radius: 999px;
       font-size: 10px;
       font-weight: 800;
+      white-space: nowrap;
       color: ${st.color};
       background: ${st.bg};
       border: 1px solid ${st.border};
     }
 
-    /* Metadata Grid */
+    /* Metadata Grid with Clean Dividers */
     .uas-meta-grid {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 6px;
+      gap: 8px 10px;
       margin-bottom: 12px;
       background: #F8FAFC;
       border: 1px solid #CBD5E1;
       border-radius: 8px;
       padding: 8px 10px;
     }
-    .uas-meta-item { display: flex; flex-direction: column; gap: 2px; }
+    .uas-meta-item {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding-left: 10px;
+      border-left: 1px solid #E2E8F0;
+    }
+    .uas-meta-item:nth-child(4n),
+    .uas-meta-item:last-child {
+      border-left: none;
+      padding-left: 0;
+    }
     .uas-meta-label { font-size: 9px; font-weight: 700; color: #475569; }
     .uas-meta-value { font-size: 10.5px; font-weight: 800; color: #0F172A; }
     .uas-en { font-size: 9px; color: #64748B; font-weight: 600; }
@@ -778,19 +964,21 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
     <div class="uas-watermark" aria-hidden="true">${isolateBdi(st.watermark)}</div>
     <div class="uas-content">
       <header class="uas-letterhead">
-        <div class="uas-brand-block">
-          ${logoHtml}
-          <div>
-            <div class="uas-company-ar">${escapeHtml(lh.companyNameAr)}</div>
-            ${lh.companyNameEn ? `<div class="uas-company-en">${isolateBdi(lh.companyNameEn)}</div>` : ""}
-            ${taglineDisplay ? `<div class="uas-company-tagline">${escapeHtml(taglineDisplay)}</div>` : ""}
-            ${companyDetailsParts.length > 0 ? `<div class="uas-company-details">${companyDetailsParts.map((p) => `<span>${p}</span>`).join("")}</div>` : ""}
+        <div class="uas-lh-cell uas-lh-brand">
+          <div class="uas-brand-table">
+            <div class="uas-brand-logo-cell">${logoHtml}</div>
+            <div class="uas-brand-text-cell">
+              <div class="uas-company-ar">${formatRtlTextWithBalancedCodes(lh.companyNameAr)}</div>
+              ${lh.companyNameEn ? `<div class="uas-company-en">${isolateBdi(lh.companyNameEn)}</div>` : ""}
+              ${taglineDisplay ? `<div class="uas-company-tagline">${formatRtlTextWithBalancedCodes(taglineDisplay)}</div>` : ""}
+              ${companyDetailsParts.length > 0 ? `<div class="uas-company-details">${companyDetailsParts.map((p) => `<span>${p}</span>`).join("")}</div>` : ""}
+            </div>
           </div>
         </div>
-        <div class="uas-doc-header-right">
-          <div class="uas-doc-title-ar">${escapeHtml(spec.titleAr)}</div>
+        <div class="uas-lh-cell uas-lh-doc uas-doc-header-right">
+          <div class="uas-doc-title-ar">${formatRtlTextWithBalancedCodes(spec.titleAr)}</div>
           ${titleEnHtml}
-          <div class="uas-status-pill">${escapeHtml(st.ar)} / ${isolateBdi(st.en)}</div>
+          <div class="uas-status-pill">${renderBilingualPill(st.ar, st.en)}</div>
         </div>
       </header>
 
@@ -816,24 +1004,24 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
           </div>
         </div>
 
-        <div class="uas-export-issuer" data-testid="uas-export-signature-block">
-          <span>مُصدِر المستند / ${isolateBdi("Exported By")}: <strong>${escapeHtml(sig.displayName)}</strong> (${isolateBdi(sig.username)})</span>
-          <span>الصفة / ${isolateBdi("Title")}: <strong>${escapeHtml(sig.titleAr)}</strong> — ${isolateBdi(sig.titleEn)}</span>
-          <span>مساحة العمل / ${isolateBdi("Workspace")}: <strong>${escapeHtml(sig.tenantName)}</strong> (${isolateBdi(sig.tenantSlug)})</span>
-          <span>تاريخ التصدير: ${isolateBdi(sig.exportedAtDisplay)}</span>
+        <div class="uas-export-issuer" dir="rtl" data-testid="uas-export-signature-block">
+          <span dir="rtl">مُصدِر المستند / ${isolateLtr("Exported By")}: <strong>${escapeHtml(sig.displayName)}</strong> <bdi dir="ltr">(${escapeHtml(sig.username)})</bdi></span>
+          <span dir="rtl">الصفة / ${isolateLtr("Title")}: <strong>${escapeHtml(sig.titleAr)}</strong> — ${isolateLtr(sig.titleEn)}</span>
+          <span dir="rtl">مساحة العمل / ${isolateLtr("Workspace")}: <strong>${escapeHtml(sig.tenantName)}</strong> <bdi dir="ltr">(${escapeHtml(sig.tenantSlug)})</bdi></span>
+          ${formatRtlLabelValue("تاريخ التصدير", sig.exportedAtDisplay)}
         </div>
 
         ${
           lh.documentFooterNoteAr || lh.documentFooterNoteEn
             ? `<div class="uas-doc-footer-note" data-testid="document-footer-note">
-                ${lh.documentFooterNoteAr ? `<div>${escapeHtml(lh.documentFooterNoteAr)}</div>` : ""}
+                ${lh.documentFooterNoteAr ? `<div>${formatRtlTextWithBalancedCodes(lh.documentFooterNoteAr)}</div>` : ""}
                 ${lh.documentFooterNoteEn ? `<div dir="ltr">${escapeHtml(lh.documentFooterNoteEn)}</div>` : ""}
               </div>`
             : ""
         }
 
-        <div class="uas-audit-strip">
-          <span>طُبع بواسطة: <strong>${escapeHtml(printedBy)}</strong> • ${escapeHtml(sig.titleAr)} • ${isolateBdi(printedAt)}</span>
+        <div class="uas-audit-strip" dir="rtl">
+          <span dir="rtl">طُبع بواسطة: <strong>${formatRtlTextWithBalancedCodes(printedBy)}</strong> • ${escapeHtml(sig.titleAr)} • ${formatRtlLabelValue("تاريخ الطباعة", printedAt)}</span>
           <span class="uas-page-num">صفحة ${isolateBdi("1")} من ${isolateBdi("1")}</span>
           <span class="uas-powered-badge">
             <span class="uas-powered-dot"></span>
@@ -890,6 +1078,56 @@ export function buildUasPrintJobTitle(spec: UasPrintDocumentSpec): string {
   return `${slugPart}-${titlePart}-${docPart}-${datePart}`.slice(0, 96);
 }
 
+const clientLogoDataUriCache = new Map<string, string>();
+
+/**
+ * Inlines a tenant logo URL as a `data:image/...;base64,...` URI before rendering
+ * into an isolated print iframe or downloadable HTML snapshot so the logo is
+ * guaranteed to render instantaneously without network/auth race conditions.
+ */
+async function resolveClientInlineLogoUrl(logoUrl?: string | null): Promise<string | null> {
+  const clean = String(logoUrl || "").trim();
+  if (!clean) return null;
+  if (clean.startsWith("data:image/")) return clean;
+  if (typeof window === "undefined" || typeof fetch === "undefined") return clean;
+  const cached = clientLogoDataUriCache.get(clean);
+  if (cached) return cached;
+  try {
+    const res = await fetch(clean, { credentials: "same-origin", cache: "no-cache" });
+    if (!res.ok) return clean;
+    const blob = await res.blob();
+    if (!blob.type.startsWith("image/") || blob.size === 0) return clean;
+    const dataUri = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(String(reader.result || ""));
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+    if (dataUri.startsWith("data:image/")) {
+      clientLogoDataUriCache.set(clean, dataUri);
+      return dataUri;
+    }
+    return clean;
+  } catch {
+    return clean;
+  }
+}
+
+async function prepareSpecWithEmbeddedLogo(spec: UasPrintDocumentSpec): Promise<UasPrintDocumentSpec> {
+  const fallbackLh = resolveLetterheadFromProfile(activePrintProfile);
+  const rawLogo = spec.letterhead?.logoUrl ?? fallbackLh.logoUrl ?? null;
+  if (!rawLogo || rawLogo.startsWith("data:image/")) return spec;
+  const embedded = await resolveClientInlineLogoUrl(rawLogo);
+  if (!embedded || embedded === rawLogo) return spec;
+  return {
+    ...spec,
+    letterhead: {
+      ...(spec.letterhead || fallbackLh),
+      logoUrl: embedded,
+    },
+  };
+}
+
 /**
  * Downloads a standalone Arabic RTL light-mode printable HTML snapshot (for archive or Save-as-PDF
  * in browsers/devices where popups or native spoolers need a fallback).
@@ -900,8 +1138,9 @@ export async function downloadUasDocumentHtml(
   if (typeof window === "undefined" || typeof document === "undefined") {
     return { ok: false, filename: "" };
   }
-  const html = buildUasPrintHtml(spec);
-  const filename = `${buildUasPrintJobTitle(spec)}.html`;
+  const enrichedSpec = await prepareSpecWithEmbeddedLogo(spec);
+  const html = buildUasPrintHtml(enrichedSpec);
+  const filename = `${buildUasPrintJobTitle(enrichedSpec)}.html`;
   try {
     const blob = new Blob(["\ufeff", html], { type: "text/html;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -929,8 +1168,9 @@ export async function printUasDocument(spec: UasPrintDocumentSpec): Promise<{ ok
     return { ok: false, method: "ssr_noop" };
   }
 
-  const html = buildUasPrintHtml(spec);
-  const jobTitle = buildUasPrintJobTitle(spec);
+  const enrichedSpec = await prepareSpecWithEmbeddedLogo(spec);
+  const html = buildUasPrintHtml(enrichedSpec);
+  const jobTitle = buildUasPrintJobTitle(enrichedSpec);
 
   // Android Capacitor APK: inject an isolated light-mode print portal so Android PrintManager
   // captures ONLY the pure light-mode accounting document (never dark UI or AI Copilot).

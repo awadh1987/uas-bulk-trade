@@ -605,6 +605,24 @@ export function CustomerSelfServiceKioskApp() {
   const appliedStaffAnswerRef = useRef<string>("");
   const appliedStaffIceSetRef = useRef<Set<string>>(new Set());
 
+  // Sync dynamic browser favicon to active tenant logo/favicon in Kiosk mode
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const fav = (branding.logoUrl || "").trim();
+    if (!fav) return;
+    for (const rel of ["icon", "shortcut icon", "apple-touch-icon"]) {
+      let link = document.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
+      if (!link) {
+        link = document.createElement("link");
+        link.rel = rel;
+        document.head.appendChild(link);
+      }
+      if (link.getAttribute("href") !== fav) {
+        link.setAttribute("href", fav);
+      }
+    }
+  }, [branding.logoUrl]);
+
   // Hydrate persisted opt-in visual mirror preference per kiosk host + non-PII Battery Status API
   useEffect(() => {
     let active = true;
