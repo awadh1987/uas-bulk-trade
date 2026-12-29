@@ -1183,7 +1183,7 @@ export function TeamChatPanel({
 
             {/* Quick Toolbar */}
             <div className="flex flex-wrap items-center gap-1.5">
-              <input
+              <input aria-label="رفع ملف / Upload file"
                 ref={docFileInputRef}
                 id={`${uid}-doc-upload`}
                 name="chatDocumentUpload"
@@ -1205,7 +1205,7 @@ export function TeamChatPanel({
                 <span>{isAr ? "PDF / CSV" : "Upload PDF/CSV"}</span>
               </button>
 
-              <input
+              <input aria-label="رفع ملف / Upload file"
                 ref={photoInputRef}
                 id={`${uid}-photo-upload`}
                 name="chatPhotoUpload"
@@ -1227,7 +1227,7 @@ export function TeamChatPanel({
                 <span>{isAr ? "صورة" : "Upload Photo"}</span>
               </button>
 
-              <input
+              <input aria-label="رفع ملف / Upload file"
                 ref={cameraCaptureInputRef}
                 id={`${uid}-cam-capture`}
                 name="chatCameraCapture"

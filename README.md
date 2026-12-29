@@ -1,8 +1,8 @@
-# Unified Accounting System (UAS) — النظام المحاسبي الموحد
+# Trading-YE — منصة التجارة الموحدة (Unified Accounting System)
 
-A bilingual (Arabic RTL / English LTR), mobile-first, offline-capable agricultural project accounting system built with **Next.js 16 (App Router, TypeScript, Tailwind CSS)**, **Prisma ORM**, **IndexedDB (`Dexie.js`) + PWA**, and **Capacitor (Android & iOS)**.
+A bilingual (Arabic RTL / English LTR), mobile-first, offline-capable commercial wholesale & retail trading ERP built with **Next.js 16 (App Router, TypeScript, Tailwind CSS)**, **Prisma ORM (PostgreSQL / SQLite)**, **IndexedDB (`Dexie.js`) + PWA**, **Capacitor (Android & iOS)**, and **Tauri Desktop**.
 
-Grounded in the domain model and formulas from [UAS.xlsx](./UAS.xlsx), [uas_coding_agent_prompt.md](./uas_coding_agent_prompt.md), and [unified_accounting_system_uas.html](./unified_accounting_system_uas.html).
+Production domain: `https://trading-ye.online` | Admin portal: `https://adminportal.trading-ye.online/control-panel`.
 
 ---
 

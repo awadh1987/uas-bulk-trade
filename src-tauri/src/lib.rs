@@ -61,6 +61,23 @@ fn get_portal_info(app: tauri::AppHandle) -> Result<PortalInfo, String> {
     Ok(build_portal_info(&local_data_dir, &sqlite_dir, &config_dir))
 }
 
+fn is_allowed_portal_url(raw: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw.trim()) else {
+        return false;
+    };
+    if parsed.username() != "" || parsed.password().is_some() {
+        return false;
+    }
+    let Some(host) = parsed.host_str().map(|h| h.to_ascii_lowercase()) else {
+        return false;
+    };
+    match parsed.scheme() {
+        "https" => host == "trading-ye.online" || host.ends_with(".trading-ye.online"),
+        "http" => host == "127.0.0.1" || host == "localhost",
+        _ => false,
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -83,7 +100,7 @@ pub fn run() {
                     if let Ok(parsed) = serde_json::from_str::<PortalConfig>(&raw) {
                         if let Some(candidate) = parsed.server_url {
                             let trimmed = candidate.trim().to_string();
-                            if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+                            if is_allowed_portal_url(&trimmed) {
                                 override_url = Some(trimmed);
                             }
                         }

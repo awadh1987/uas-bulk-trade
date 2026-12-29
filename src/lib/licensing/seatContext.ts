@@ -131,7 +131,8 @@ export async function resolveTenantSeatActor(
     let effectiveRole: string | null = callerRole;
     let unlimitedDevices = callerIsAdmin;
 
-    if (normalizedTargetEmail && normalizedTargetEmail !== callerEmail) {
+    // Only verified tenant admins may resolve effectiveRole/unlimitedDevices for another user's email.
+    if (callerIsAdmin && normalizedTargetEmail && normalizedTargetEmail !== callerEmail) {
       if (targetIsActive && targetDbUser) {
         effectiveRole = targetDbUser.role;
         unlimitedDevices = isTenantAdminRole(targetDbUser.role);
@@ -159,7 +160,25 @@ export async function resolveTenantSeatActor(
     };
   }
 
-  // Fallback for local desktop / unit tests without a signed session token (strictly within active tenant DB).
+  // Strictly disallow unauthenticated x-uas-user-id / body.actor.userId spoofing.
+  // Synthetic fallback is impossible in production and disabled by default even in tests.
+  const allowSyntheticTestActor =
+    process.env.NODE_ENV === "test" && process.env.UAS_TEST_ALLOW_SYNTHETIC_SEAT_ACTOR === "1";
+
+  if (!allowSyntheticTestActor) {
+    return {
+      authenticated: false,
+      isTenantAdmin: false,
+      unlimitedDevices: false,
+      tenantMismatch: false,
+      invalidToken: false,
+      spoofAttempt: false,
+      deviceRevoked: false,
+      actor: null,
+      effectiveRole: null,
+    };
+  }
+
   const bodyActor = (body.actor as { userId?: unknown } | undefined) || {};
   const headerUserId = String(req.headers.get("x-uas-user-id") || bodyActor.userId || "").trim();
   let callerDbUser: {
@@ -231,22 +250,38 @@ export async function resolveTenantSeatActor(
 }
 
 /**
- * Requires an active tenant admin (`ADMIN` or tenant-confined `SUPER_ADMIN`).
- * Cross-tenant tokens (`tid` != active tenant) and non-admins are strictly rejected.
+ * Requires an authenticated active tenant admin (`ADMIN` or tenant-confined `SUPER_ADMIN`).
+ * Unauthenticated callers, cross-tenant tokens (`tid` != active tenant), and non-admins are strictly rejected.
  */
 export async function requireTenantSeatAdmin(
   req: NextRequest,
   body: Record<string, unknown> = {}
-): Promise<{ ok: true; actor: SuperAdminActor } | { ok: false; tenantMismatch?: boolean; spoofAttempt?: boolean }> {
+): Promise<
+  | { ok: true; actor: SuperAdminActor }
+  | {
+      ok: false;
+      unauthenticated?: boolean;
+      tenantMismatch?: boolean;
+      spoofAttempt?: boolean;
+      deviceRevoked?: boolean;
+    }
+> {
   const resolved = await resolveTenantSeatActor(req, body);
   if (resolved.tenantMismatch || resolved.invalidToken || resolved.spoofAttempt || resolved.deviceRevoked) {
     return {
       ok: false,
       tenantMismatch: resolved.tenantMismatch,
       spoofAttempt: resolved.spoofAttempt,
+      deviceRevoked: resolved.deviceRevoked,
+      unauthenticated: Boolean(
+        resolved.invalidToken && !resolved.tenantMismatch && !resolved.spoofAttempt && !resolved.deviceRevoked
+      ),
     };
   }
-  if (!resolved.isTenantAdmin || !resolved.actor) {
+  if (!resolved.authenticated || !resolved.actor) {
+    return { ok: false, unauthenticated: true };
+  }
+  if (!resolved.isTenantAdmin) {
     return { ok: false };
   }
   return { ok: true, actor: resolved.actor };

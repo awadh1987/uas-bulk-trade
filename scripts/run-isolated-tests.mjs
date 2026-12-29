@@ -1,5 +1,5 @@
-import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -68,6 +68,15 @@ function runSingleTestProcess(relFile, dbUrl, tmpDataDir) {
 }
 
 async function main() {
+  if (
+    fs.existsSync("/etc/systemd/system/trading-ye.service") &&
+    process.env.ALLOW_LIVE_HOST_ISOLATED_TESTS !== "1"
+  ) {
+    console.error(
+      "[isolated-tests] REFUSED: Detected live production host (/etc/systemd/system/trading-ye.service). Set ALLOW_LIVE_HOST_ISOLATED_TESTS=1 only during an approved maintenance window."
+    );
+    process.exit(1);
+  }
   const filters = process.argv.slice(2).filter(Boolean);
   const testFiles = discoverTestFiles(filters);
   if (testFiles.length === 0) {

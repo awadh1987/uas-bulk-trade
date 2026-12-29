@@ -39,6 +39,11 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const projectId = searchParams.get("projectId");
     const vendorId = searchParams.get("vendorId");
     const includeVoided = searchParams.get("includeVoided") === "true";
+    const rawTake = Number(searchParams.get("limit") || searchParams.get("take") || 200);
+    const take = Number.isFinite(rawTake) && rawTake > 0 ? Math.min(500, Math.floor(rawTake)) : 200;
+    const rawSkip = Number(searchParams.get("offset") || searchParams.get("skip") || 0);
+    const skip = Number.isFinite(rawSkip) && rawSkip >= 0 ? Math.floor(rawSkip) : 0;
+    const cursor = (searchParams.get("cursor") || "").trim() || null;
 
     const bills = await prisma.vendorBill.findMany({
       where: {
@@ -57,10 +62,15 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         },
         paymentVouchers: true,
       },
-      orderBy: { date: "desc" },
+      orderBy: [{ date: "desc" }, { id: "desc" }],
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : { skip }),
+      take: take + 1,
     });
+    const hasMore = bills.length > take;
+    const pageRows = hasMore ? bills.slice(0, take) : bills;
+    const nextCursor = hasMore && pageRows.length > 0 ? pageRows[pageRows.length - 1].id : null;
 
-    const mapped = bills.map((b) => {
+    const mapped = pageRows.map((b) => {
       const poTotal = b.purchaseOrder ? Number(b.purchaseOrder.grandTotal) : null;
       const grnTotal = b.purchaseOrder
         ? b.purchaseOrder.goodsReceipts.reduce((s, g) => s + Number(g.receivedTotal), 0)
@@ -100,7 +110,10 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       };
     });
 
-    return NextResponse.json({ bills: mapped });
+    return NextResponse.json({
+      bills: mapped,
+      pagination: { take, skip: cursor ? 0 : skip, hasMore, nextCursor },
+    });
   } catch (error) {
     console.error("GET /api/procurement/bills error:", error);
     return jsonError("تعذر تحميل فواتير الموردين", 500);

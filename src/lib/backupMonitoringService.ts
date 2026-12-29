@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { logStructured } from "@/lib/observability/structuredLog";
 import path from "node:path";
 import { prisma, defaultPrisma } from "@/lib/prisma";
 import {
@@ -9,6 +10,7 @@ import {
   createScheduledAutoBackupForActiveTenant,
   normalizeBackupTenantSlug,
   pruneTenantBackups,
+  resolveConfiguredBackupsDirectoryPath,
   type PruneTenantBackupsResult,
 } from "@/lib/backupService";
 import { resolveEffectiveDiskThresholdPercent } from "@/lib/accountingSettings";
@@ -93,6 +95,7 @@ export interface ScheduledBackupRunSummary {
   disk: DiskUsageSnapshot;
   alertsTriggered: BackupMonitoringAlertRecord[];
   tenantResults: ScheduledBackupTenantResult[];
+  fatalError?: string;
 }
 
 export interface BackupAlertsState {
@@ -121,9 +124,15 @@ export function getBackupAlertsStateFilePath(): string {
     );
   }
   const backupsEnv = (process.env.UAS_BACKUPS_DIR || process.env.BACKUP_DIR || "").trim();
-  const baseDir = backupsEnv
-    ? getBackupsDirectory()
-    : path.join(/*turbopackIgnore: true*/ getAppRootDir(), "data");
+  let baseDir = path.join(/*turbopackIgnore: true*/ getAppRootDir(), "data");
+  if (backupsEnv) {
+    try {
+      baseDir = getBackupsDirectory();
+    } catch (err) {
+      logStructured("warn", "backup_dir_resolution_fallback", { error: err });
+      baseDir = path.join(/*turbopackIgnore: true*/ getAppRootDir(), "data");
+    }
+  }
   return path.resolve(/*turbopackIgnore: true*/ baseDir, "backup-alerts-state.json");
 }
 
@@ -145,8 +154,8 @@ export function loadBackupAlertsState(): BackupAlertsState {
         recentAlerts: Array.isArray(parsed.recentAlerts) ? parsed.recentAlerts : [],
       };
     }
-  } catch {
-    // Fallback to empty state
+  } catch (err) {
+    logStructured("warn", "backup_alerts_state_load_failed", { filePath, error: err });
   }
   return {
     version: 1,
@@ -177,7 +186,7 @@ export function saveBackupAlertsState(state: BackupAlertsState): void {
 
 export function inspectDiskUsage(targetPaths?: string[]): DiskUsageSnapshot {
   const appRoot = getAppRootDir();
-  const backupsDir = getBackupsDirectory();
+  const backupsDir = resolveConfiguredBackupsDirectoryPath();
   const candidates =
     targetPaths && targetPaths.length > 0
       ? targetPaths
@@ -486,6 +495,83 @@ export function filterActiveTenantsForScheduledBackup(
   });
 }
 
+export async function recordFatalScheduledBackupFailure(
+  err: unknown,
+  opts?: { now?: Date; cooldownMs?: number }
+): Promise<ScheduledBackupRunSummary> {
+  const now = opts?.now ?? new Date();
+  const errMsg = err instanceof Error ? err.message : String(err);
+  let diskSnapshot: DiskUsageSnapshot;
+  try {
+    diskSnapshot = inspectDiskUsage();
+  } catch {
+    diskSnapshot = {
+      checkedAt: now.toISOString(),
+      primaryPath: resolveConfiguredBackupsDirectoryPath(),
+      usagePercent: 0,
+      totalBytes: 0,
+      usedBytes: 0,
+      availBytes: 0,
+      totalFormatted: "0 B",
+      usedFormatted: "0 B",
+      availFormatted: "0 B",
+      mounts: [],
+    };
+  }
+
+  const alertsTriggered: BackupMonitoringAlertRecord[] = [];
+  const alertParams = {
+    tenantId: "default",
+    tenantSlug: "default",
+    kind: "BACKUP_FAILED" as const,
+    titleAr: "🚨 فشل حرج في تشغيل مجدول النسخ الاحتياطي",
+    titleEn: "🚨 Scheduled Backup Runner Fatal Failure",
+    messageAr: `تعذر بدء أو إتمام النسخ الاحتياطي التلقائي اليومي: ${errMsg}`,
+    messageEn: `Automated daily backup runner failed fatally before completing tenant backups: ${errMsg}`,
+    diskUsagePercent: diskSnapshot.usagePercent,
+    thresholdPercent: resolveEffectiveDiskThresholdPercent(null),
+    now,
+    cooldownMs: opts?.cooldownMs,
+  };
+  try {
+    const alertRes = await dispatchBackupOrDiskAlert(alertParams);
+    if (alertRes.record) alertsTriggered.push(alertRes.record);
+  } catch {
+    try {
+      const fallbackRes = await dispatchBackupOrDiskAlert({
+        ...alertParams,
+        skipDbNotification: true,
+      });
+      if (fallbackRes.record) alertsTriggered.push(fallbackRes.record);
+    } catch {
+      // Proceed to persist fatal FAILED run summary regardless of alert dispatch failure
+    }
+  }
+
+  const summary: ScheduledBackupRunSummary = {
+    ok: false,
+    ranAt: now.toISOString(),
+    status: "FAILED",
+    tenantsProcessed: 0,
+    succeededCount: 0,
+    failedCount: 1,
+    disk: diskSnapshot,
+    alertsTriggered,
+    tenantResults: [],
+    fatalError: errMsg,
+  };
+
+  try {
+    const latestState = loadBackupAlertsState();
+    latestState.lastScheduledRun = summary;
+    saveBackupAlertsState(latestState);
+  } catch (persistErr) {
+    console.warn("[BackupMonitoring] Could not persist fatal backup failure state:", persistErr);
+  }
+
+  return summary;
+}
+
 export async function runScheduledBackupsAndMonitoring(opts?: {
   now?: Date;
   tenants?: TenantMetadata[];
@@ -500,169 +586,179 @@ export async function runScheduledBackupsAndMonitoring(opts?: {
   }>;
 }): Promise<ScheduledBackupRunSummary> {
   const now = opts?.now ?? new Date();
-  let existingPgDbs: Set<string> | undefined;
-  let existingPgSchemas: Set<string> | undefined;
+  try {
+    // Verify configured backups directory is writable before entering per-tenant loop
+    getBackupsDirectory();
 
-  if (!opts?.tenants && isPostgresRuntime()) {
-    try {
-      const rows = await defaultPrisma.$queryRawUnsafe<Array<{ datname: string }>>(
-        `SELECT datname FROM pg_database;`
-      );
-      existingPgDbs = new Set((rows || []).map((r) => r.datname));
-    } catch {
-      existingPgDbs = undefined;
+    let existingPgDbs: Set<string> | undefined;
+    let existingPgSchemas: Set<string> | undefined;
+
+    if (!opts?.tenants && isPostgresRuntime()) {
+      try {
+        const rows = await defaultPrisma.$queryRawUnsafe<Array<{ datname: string }>>(
+          `SELECT datname FROM pg_database;`
+        );
+        existingPgDbs = new Set((rows || []).map((r) => r.datname));
+      } catch {
+        existingPgDbs = undefined;
+      }
+      try {
+        const schemaRows = await defaultPrisma.$queryRawUnsafe<Array<{ nspname: string }>>(
+          `SELECT nspname FROM pg_namespace;`
+        );
+        existingPgSchemas = new Set((schemaRows || []).map((r) => r.nspname));
+      } catch {
+        existingPgSchemas = undefined;
+      }
     }
-    try {
-      const schemaRows = await defaultPrisma.$queryRawUnsafe<Array<{ nspname: string }>>(
-        `SELECT nspname FROM pg_namespace;`
-      );
-      existingPgSchemas = new Set((schemaRows || []).map((r) => r.nspname));
-    } catch {
-      existingPgSchemas = undefined;
-    }
-  }
 
-  const targetTenants = opts?.tenants
-    ? opts.tenants
-    : filterActiveTenantsForScheduledBackup(listRegisteredTenants(), existingPgDbs, existingPgSchemas);
+    const targetTenants = opts?.tenants
+      ? opts.tenants
+      : filterActiveTenantsForScheduledBackup(listRegisteredTenants(), existingPgDbs, existingPgSchemas);
 
-  const realDisk = inspectDiskUsage();
-  const effectiveDiskUsagePercent =
-    typeof opts?.mockDiskUsagePercent === "number" && Number.isFinite(opts.mockDiskUsagePercent)
-      ? opts.mockDiskUsagePercent
-      : realDisk.usagePercent;
-  const diskSnapshot: DiskUsageSnapshot = {
-    ...realDisk,
-    usagePercent: effectiveDiskUsagePercent,
-  };
+    const realDisk = inspectDiskUsage();
+    const effectiveDiskUsagePercent =
+      typeof opts?.mockDiskUsagePercent === "number" && Number.isFinite(opts.mockDiskUsagePercent)
+        ? opts.mockDiskUsagePercent
+        : realDisk.usagePercent;
+    const diskSnapshot: DiskUsageSnapshot = {
+      ...realDisk,
+      usagePercent: effectiveDiskUsagePercent,
+    };
 
-  const tenantResults: ScheduledBackupTenantResult[] = [];
-  const alertsTriggered: BackupMonitoringAlertRecord[] = [];
-  const state = loadBackupAlertsState();
+    const tenantResults: ScheduledBackupTenantResult[] = [];
+    const alertsTriggered: BackupMonitoringAlertRecord[] = [];
+    const state = loadBackupAlertsState();
 
-  for (const tenant of targetTenants) {
-    const tenantId = tenant.tenantId || "default";
-    const tenantSlug = normalizeBackupTenantSlug(tenant.slug || tenantId);
-    const engine: "postgresql" | "sqlite" = isSqliteRuntime() ? "sqlite" : "postgresql";
-    let thresholdPercent = resolveEffectiveDiskThresholdPercent(null);
+    for (const tenant of targetTenants) {
+      const tenantId = tenant.tenantId || "default";
+      const tenantSlug = normalizeBackupTenantSlug(tenant.slug || tenantId);
+      const engine: "postgresql" | "sqlite" = isSqliteRuntime() ? "sqlite" : "postgresql";
+      let thresholdPercent = resolveEffectiveDiskThresholdPercent(null);
 
-    try {
-      const settingsAndBackup = async () => {
-        const settingsRow = await prisma.systemSettings
-          .findUnique({ where: { id: "default" } })
-          .catch(() => null);
-        thresholdPercent = resolveEffectiveDiskThresholdPercent(settingsRow);
-        if (opts?.backupTenantFn) {
-          return await opts.backupTenantFn(tenant, now);
+      try {
+        const settingsAndBackup = async () => {
+          const settingsRow = await prisma.systemSettings
+            .findUnique({ where: { id: "default" } })
+            .catch(() => null);
+          thresholdPercent = resolveEffectiveDiskThresholdPercent(settingsRow);
+          if (opts?.backupTenantFn) {
+            return await opts.backupTenantFn(tenant, now);
+          }
+          return await createScheduledAutoBackupForActiveTenant(now);
+        };
+
+        const backupOut = await runWithTenant(tenantId, settingsAndBackup);
+        const pruned = pruneTenantBackups({ tenantSlug, now });
+
+        const diskExceeded = effectiveDiskUsagePercent >= thresholdPercent;
+        let alertSent = false;
+        let alertSuppressedByCooldown = false;
+
+        if (diskExceeded) {
+          const alertRes = await dispatchBackupOrDiskAlert({
+            tenantId,
+            tenantSlug,
+            kind: "DISK_THRESHOLD_EXCEEDED",
+            titleAr: `⚠️ تنبيه امتلاء القرص (${effectiveDiskUsagePercent}% >= ${thresholdPercent}%)`,
+            titleEn: `⚠️ Disk Usage Threshold Exceeded (${effectiveDiskUsagePercent}% >= ${thresholdPercent}%)`,
+            messageAr: `بلغت نسبة امتلاء مساحة التخزين ${effectiveDiskUsagePercent}% وتجاوزت الحد المعتمد (${thresholdPercent}%) في نطاق المنشأة (${tenantSlug}).`,
+            messageEn: `Filesystem disk usage reached ${effectiveDiskUsagePercent}% (configured alert threshold: ${thresholdPercent}%) for tenant ${tenantSlug}.`,
+            diskUsagePercent: effectiveDiskUsagePercent,
+            thresholdPercent,
+            now,
+            cooldownMs: opts?.cooldownMs,
+          });
+          alertSent = alertRes.sent;
+          alertSuppressedByCooldown = alertRes.suppressedByCooldown;
+          if (alertRes.record) alertsTriggered.push(alertRes.record);
         }
-        return await createScheduledAutoBackupForActiveTenant(now);
-      };
 
-      const backupOut = await runWithTenant(tenantId, settingsAndBackup);
-      const pruned = pruneTenantBackups({ tenantSlug, now });
-
-      const diskExceeded = effectiveDiskUsagePercent >= thresholdPercent;
-      let alertSent = false;
-      let alertSuppressedByCooldown = false;
-
-      if (diskExceeded) {
+        const tResult: ScheduledBackupTenantResult = {
+          tenantId,
+          tenantSlug,
+          engine: backupOut.engine,
+          ok: true,
+          ranAt: now.toISOString(),
+          filename: backupOut.filename,
+          sha256: backupOut.sha256,
+          sizeBytes: backupOut.sizeBytes,
+          thresholdPercent,
+          diskUsagePercent: effectiveDiskUsagePercent,
+          diskExceeded,
+          pruned,
+          alertSent,
+          alertSuppressedByCooldown,
+        };
+        tenantResults.push(tResult);
+        state.lastTenantRuns[tenantSlug] = tResult;
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
         const alertRes = await dispatchBackupOrDiskAlert({
           tenantId,
           tenantSlug,
-          kind: "DISK_THRESHOLD_EXCEEDED",
-          titleAr: `⚠️ تنبيه امتلاء القرص (${effectiveDiskUsagePercent}% >= ${thresholdPercent}%)`,
-          titleEn: `⚠️ Disk Usage Threshold Exceeded (${effectiveDiskUsagePercent}% >= ${thresholdPercent}%)`,
-          messageAr: `بلغت نسبة امتلاء مساحة التخزين ${effectiveDiskUsagePercent}% وتجاوزت الحد المعتمد (${thresholdPercent}%) في نطاق المنشأة (${tenantSlug}).`,
-          messageEn: `Filesystem disk usage reached ${effectiveDiskUsagePercent}% (configured alert threshold: ${thresholdPercent}%) for tenant ${tenantSlug}.`,
+          kind: "BACKUP_FAILED",
+          titleAr: `🚨 فشل النسخ الاحتياطي المجدول للمنشأة (${tenantSlug})`,
+          titleEn: `🚨 Scheduled Daily Backup Failed (${tenantSlug})`,
+          messageAr: `تعذر إتمام النسخ الاحتياطي التلقائي اليومي للمنشأة (${tenantSlug}): ${errMsg}`,
+          messageEn: `Automated daily backup failed for tenant ${tenantSlug}: ${errMsg}`,
           diskUsagePercent: effectiveDiskUsagePercent,
           thresholdPercent,
           now,
           cooldownMs: opts?.cooldownMs,
         });
-        alertSent = alertRes.sent;
-        alertSuppressedByCooldown = alertRes.suppressedByCooldown;
         if (alertRes.record) alertsTriggered.push(alertRes.record);
+
+        const failRes: ScheduledBackupTenantResult = {
+          tenantId,
+          tenantSlug,
+          engine,
+          ok: false,
+          ranAt: now.toISOString(),
+          thresholdPercent,
+          diskUsagePercent: effectiveDiskUsagePercent,
+          diskExceeded: effectiveDiskUsagePercent >= thresholdPercent,
+          alertSent: alertRes.sent,
+          alertSuppressedByCooldown: alertRes.suppressedByCooldown,
+          error: errMsg,
+        };
+        tenantResults.push(failRes);
+        state.lastTenantRuns[tenantSlug] = failRes;
       }
-
-      const tResult: ScheduledBackupTenantResult = {
-        tenantId,
-        tenantSlug,
-        engine: backupOut.engine,
-        ok: true,
-        ranAt: now.toISOString(),
-        filename: backupOut.filename,
-        sha256: backupOut.sha256,
-        sizeBytes: backupOut.sizeBytes,
-        thresholdPercent,
-        diskUsagePercent: effectiveDiskUsagePercent,
-        diskExceeded,
-        pruned,
-        alertSent,
-        alertSuppressedByCooldown,
-      };
-      tenantResults.push(tResult);
-      state.lastTenantRuns[tenantSlug] = tResult;
-    } catch (err) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      const alertRes = await dispatchBackupOrDiskAlert({
-        tenantId,
-        tenantSlug,
-        kind: "BACKUP_FAILED",
-        titleAr: `🚨 فشل النسخ الاحتياطي المجدول للمنشأة (${tenantSlug})`,
-        titleEn: `🚨 Scheduled Daily Backup Failed (${tenantSlug})`,
-        messageAr: `تعذر إتمام النسخ الاحتياطي التلقائي اليومي للمنشأة (${tenantSlug}): ${errMsg}`,
-        messageEn: `Automated daily backup failed for tenant ${tenantSlug}: ${errMsg}`,
-        diskUsagePercent: effectiveDiskUsagePercent,
-        thresholdPercent,
-        now,
-        cooldownMs: opts?.cooldownMs,
-      });
-      if (alertRes.record) alertsTriggered.push(alertRes.record);
-
-      const failRes: ScheduledBackupTenantResult = {
-        tenantId,
-        tenantSlug,
-        engine,
-        ok: false,
-        ranAt: now.toISOString(),
-        thresholdPercent,
-        diskUsagePercent: effectiveDiskUsagePercent,
-        diskExceeded: effectiveDiskUsagePercent >= thresholdPercent,
-        alertSent: alertRes.sent,
-        alertSuppressedByCooldown: alertRes.suppressedByCooldown,
-        error: errMsg,
-      };
-      tenantResults.push(failRes);
-      state.lastTenantRuns[tenantSlug] = failRes;
     }
+
+    const succeededCount = tenantResults.filter((r) => r.ok).length;
+    const failedCount = tenantResults.length - succeededCount;
+    const status: ScheduledBackupRunSummary["status"] =
+      failedCount === 0 ? "SUCCESS" : succeededCount > 0 ? "PARTIAL_FAILURE" : "FAILED";
+
+    const summary: ScheduledBackupRunSummary = {
+      ok: failedCount === 0,
+      ranAt: now.toISOString(),
+      status,
+      tenantsProcessed: tenantResults.length,
+      succeededCount,
+      failedCount,
+      disk: diskSnapshot,
+      alertsTriggered,
+      tenantResults,
+    };
+
+    // Reload state in case alerts updated cooldowns/recentAlerts during loop
+    const latestState = loadBackupAlertsState();
+    latestState.lastScheduledRun = summary;
+    for (const tr of tenantResults) {
+      latestState.lastTenantRuns[tr.tenantSlug] = tr;
+    }
+    saveBackupAlertsState(latestState);
+
+    return summary;
+  } catch (fatalErr) {
+    return await recordFatalScheduledBackupFailure(fatalErr, {
+      now,
+      cooldownMs: opts?.cooldownMs,
+    });
   }
-
-  const succeededCount = tenantResults.filter((r) => r.ok).length;
-  const failedCount = tenantResults.length - succeededCount;
-  const status: ScheduledBackupRunSummary["status"] =
-    failedCount === 0 ? "SUCCESS" : succeededCount > 0 ? "PARTIAL_FAILURE" : "FAILED";
-
-  const summary: ScheduledBackupRunSummary = {
-    ok: failedCount === 0,
-    ranAt: now.toISOString(),
-    status,
-    tenantsProcessed: tenantResults.length,
-    succeededCount,
-    failedCount,
-    disk: diskSnapshot,
-    alertsTriggered,
-    tenantResults,
-  };
-
-  // Reload state in case alerts updated cooldowns/recentAlerts during loop
-  const latestState = loadBackupAlertsState();
-  latestState.lastScheduledRun = summary;
-  for (const tr of tenantResults) {
-    latestState.lastTenantRuns[tr.tenantSlug] = tr;
-  }
-  saveBackupAlertsState(latestState);
-
-  return summary;
 }
 
 export interface TenantBackupHealthSummary {
@@ -707,8 +803,13 @@ export async function getTenantBackupHealthSummary(
   const alertsState = loadBackupAlertsState();
   const tenantLast = alertsState.lastTenantRuns?.[tenantSlug] ?? null;
 
-  const tenantBackupsDir = getTenantBackupsDirectory(tenantSlug);
-  const tenantBackupsBytes = computeDirectorySizeBytes(tenantBackupsDir);
+  let tenantBackupsBytes = 0;
+  try {
+    const tenantBackupsDir = getTenantBackupsDirectory(tenantSlug);
+    tenantBackupsBytes = computeDirectorySizeBytes(tenantBackupsDir);
+  } catch {
+    tenantBackupsBytes = 0;
+  }
 
   const appRoot = getAppRootDir();
   const attachmentsCount = attachmentRows.length;

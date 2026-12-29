@@ -3047,7 +3047,7 @@ export function UasAiCopilot({
               >
                 <Palette className="w-3.5 h-3.5" />
               </button>
-              <select
+              <select id="fld-uasaicopilot-1" name="fld_uasaicopilot_2"
                 data-testid="uas-ai-accent-select"
                 value={selectedAccent}
                 onChange={(e) => handleSelectAccent(e.target.value as ArabicAccentId)}

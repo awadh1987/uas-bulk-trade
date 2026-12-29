@@ -512,7 +512,7 @@ export function StaffAfterSaleControlPanel({
         <div className="space-y-3">
           <div className="relative max-w-md">
             <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
-            <input
+            <input id="fld-staffaftersalecontrolpanel-1" name="fld_staffaftersalecontrolpanel_2" aria-label="بحث برقم الفاتورة أو اسم العميل أو الجوال..."
               type="text"
               value={invoiceQuery}
               onChange={(e) => setInvoiceQuery(e.target.value)}
@@ -702,10 +702,10 @@ export function StaffAfterSaleControlPanel({
                       </div>
                     </div>
                     <div className="col-span-3">
-                      <label className="block text-[10px] text-slate-500">
+                      <label htmlFor={`fld-staffaftersalecontrolpanel-3-${idx}`} className="block text-[10px] text-slate-500">
                         {modalMode === "PARTIAL_RETURN" ? "كمية المرتجع" : "الكمية المعدّلة"}
                       </label>
-                      <input
+                      <input id={`fld-staffaftersalecontrolpanel-3-${idx}`} name="fld_staffaftersalecontrolpanel_4" aria-label="قيمة رقمية / Number"
                         type="number"
                         min="0"
                         max={modalMode === "PARTIAL_RETURN" ? l.maxQty : undefined}
@@ -722,8 +722,8 @@ export function StaffAfterSaleControlPanel({
                       />
                     </div>
                     <div className="col-span-3">
-                      <label className="block text-[10px] text-slate-500">السعر</label>
-                      <input
+                      <label htmlFor={`fld-staffaftersalecontrolpanel-5-${idx}`} className="block text-[10px] text-slate-500">السعر</label>
+                      <input id={`fld-staffaftersalecontrolpanel-5-${idx}`} name="fld_staffaftersalecontrolpanel_6" aria-label="قيمة رقمية / Number"
                         type="number"
                         min="0"
                         step="any"
@@ -747,12 +747,12 @@ export function StaffAfterSaleControlPanel({
             {modalMode !== "FULL_VOID" && (
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block font-bold mb-1">
+                  <label htmlFor="fld-staffaftersalecontrolpanel-7" className="block font-bold mb-1">
                     {modalMode === "PARTIAL_RETURN"
                       ? "المبلغ المسترد نقداً للعميل"
                       : "المبلغ المدفوع على الفاتورة المعدّلة"}
                   </label>
-                  <input
+                  <input id="fld-staffaftersalecontrolpanel-7" name="fld_staffaftersalecontrolpanel_8" aria-label="قيمة رقمية / Number"
                     type="number"
                     min="0"
                     step="any"
@@ -762,8 +762,8 @@ export function StaffAfterSaleControlPanel({
                   />
                 </div>
                 <div>
-                  <label className="block font-bold mb-1">الخزينة / البنك</label>
-                  <select
+                  <label htmlFor="fld-staffaftersalecontrolpanel-9" className="block font-bold mb-1">الخزينة / البنك</label>
+                  <select id="fld-staffaftersalecontrolpanel-9" name="fld_staffaftersalecontrolpanel_10" aria-label="اختيار / Select"
                     value={modalTreasuryId}
                     onChange={(e) => setModalTreasuryId(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
@@ -779,8 +779,8 @@ export function StaffAfterSaleControlPanel({
             )}
 
             <div>
-              <label className="block font-bold mb-1">سبب الإجراء (يُسجّل في سجل التدقيق) *</label>
-              <input
+              <label htmlFor="fld-staffaftersalecontrolpanel-11" className="block font-bold mb-1">سبب الإجراء (يُسجّل في سجل التدقيق) *</label>
+              <input id="fld-staffaftersalecontrolpanel-11" name="fld_staffaftersalecontrolpanel_12" aria-label="مثال: استبدال صنف / مرتجع جزئي بموافقة المدير..."
                 type="text"
                 required
                 value={modalReason}

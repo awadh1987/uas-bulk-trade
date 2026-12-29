@@ -40,6 +40,13 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     if (!auth.ok) return auth.response;
 
     const tenantSlug = getActiveTenantSlug();
+    const { searchParams } = new URL(req.url);
+    const rawTake = Number(searchParams.get("limit") || searchParams.get("take") || 200);
+    const take = Number.isFinite(rawTake) && rawTake > 0 ? Math.min(500, Math.floor(rawTake)) : 200;
+    const rawSkip = Number(searchParams.get("offset") || searchParams.get("skip") || 0);
+    const skip = Number.isFinite(rawSkip) && rawSkip >= 0 ? Math.floor(rawSkip) : 0;
+    const cursor = (searchParams.get("cursor") || "").trim() || null;
+
     const receipts = await prisma.receiptVoucher.findMany({
       where: { tenantSlug, documentStatus: { not: "VOIDED" } },
       include: {
@@ -48,13 +55,19 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         treasury: { select: { id: true, code: true, nameAr: true, currency: true } },
         subProject: { select: { id: true, code: true, nameAr: true } },
       },
-      orderBy: { date: "desc" },
+      orderBy: [{ date: "desc" }, { id: "desc" }],
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : { skip }),
+      take: take + 1,
     });
+    const hasMore = receipts.length > take;
+    const pageRows = hasMore ? receipts.slice(0, take) : receipts;
+    const nextCursor = hasMore && pageRows.length > 0 ? pageRows[pageRows.length - 1].id : null;
     return NextResponse.json({
-      receipts: receipts.map((r) => ({
+      receipts: pageRows.map((r) => ({
         ...r,
         amount: Number(r.amount),
       })),
+      pagination: { take, skip: cursor ? 0 : skip, hasMore, nextCursor },
     });
   } catch (error) {
     console.error("GET /api/sales/receipts error:", error);

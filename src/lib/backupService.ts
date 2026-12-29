@@ -29,6 +29,40 @@ import { emitNotification } from "@/lib/notifications/notificationService";
 
 const execFileAsync = promisify(execFile);
 
+const UASBAK_ENC_PREFIX = Buffer.from("UASBAK_ENC_V1:", "utf8");
+
+export function encryptBackupPayloadIfConfigured(plain: Buffer): Buffer {
+  const rawKey = (process.env.UAS_BACKUP_ENCRYPTION_KEY || "").trim();
+  if (rawKey.length < 16) return plain;
+  const key = crypto.createHash("sha256").update(rawKey, "utf8").digest();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const ct = Buffer.concat([cipher.update(plain), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.concat([UASBAK_ENC_PREFIX, iv, tag, ct]);
+}
+
+export function decryptBackupPayloadIfEncrypted(input: Buffer): Buffer {
+  if (
+    input.length < UASBAK_ENC_PREFIX.length + 28 ||
+    !input.subarray(0, UASBAK_ENC_PREFIX.length).equals(UASBAK_ENC_PREFIX)
+  ) {
+    return input;
+  }
+  const rawKey = (process.env.UAS_BACKUP_ENCRYPTION_KEY || "").trim();
+  if (rawKey.length < 16) {
+    throw new Error("BACKUP_DECRYPTION_KEY_MISSING: Encrypted .uasbak requires UAS_BACKUP_ENCRYPTION_KEY.");
+  }
+  const key = crypto.createHash("sha256").update(rawKey, "utf8").digest();
+  const offset = UASBAK_ENC_PREFIX.length;
+  const iv = input.subarray(offset, offset + 12);
+  const tag = input.subarray(offset + 12, offset + 28);
+  const ct = input.subarray(offset + 28);
+  const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ct), decipher.final()]);
+}
+
 export const UAS_BACKUP_SCHEMA_VERSION = "uas-schema-v3.1";
 
 export const GFS_RETENTION_POLICY = {
@@ -67,6 +101,7 @@ export const FULL_SCHEMA_TABLE_ORDER = [
   "user",
   "licenseState",
   "licenseDeviceBinding",
+  "licenseSeatDeviceRequest",
   // 2. Chart of Accounts, Warehouses, Treasury, Parties & Projects
   "account",
   "warehouse",
@@ -80,6 +115,7 @@ export const FULL_SCHEMA_TABLE_ORDER = [
   "harvestCycle",
   // 3. Intensive Commercial Catalogue, Multi-Unit Tiers & Stock Buckets
   "inventoryItem",
+  "barcodeAlias",
   "itemUnitConversion",
   "itemOptionGroup",
   "itemOptionValue",
@@ -321,6 +357,27 @@ const PGDUMP_HEADER = Buffer.from("PGDMP", "ascii");
 export function hasValidPgDumpHeader(buffer: Buffer): boolean {
   if (!buffer || buffer.length < PGDUMP_HEADER.length) return false;
   return buffer.subarray(0, PGDUMP_HEADER.length).equals(PGDUMP_HEADER);
+}
+
+export function resolveConfiguredBackupsDirectoryPath(): string {
+  const customDir = (process.env.UAS_BACKUPS_DIR || process.env.BACKUP_DIR || "").trim();
+  if (customDir) {
+    return path.resolve(/*turbopackIgnore: true*/ customDir);
+  }
+
+  // Windows Desktop standard directory
+  if (process.platform === "win32") {
+    return "C:\\UAS-Data\\backups";
+  }
+
+  const envDataDir = (process.env.UAS_DATA_DIR || "").trim();
+  if (envDataDir) {
+    return path.join(/*turbopackIgnore: true*/ path.resolve(/*turbopackIgnore: true*/ envDataDir), "backups");
+  }
+
+  const dbPath = isSqliteRuntime() ? resolveSqliteFilePath() : null;
+  const parentDir = dbPath ? path.dirname(dbPath) : resolveAppProjectRoot();
+  return path.join(/*turbopackIgnore: true*/ parentDir, "backups");
 }
 
 export function getBackupsDirectory(): string {
@@ -819,9 +876,17 @@ export function resolvePostgresPgToolConnection(tenantId?: string): PostgresTool
     url.searchParams.get("schema") ||
     (hasDedicatedDb || activeTenant === "default" ? "public" : resolveTenantSchemaName(activeTenant));
 
+  const rawHost = url.hostname || "127.0.0.1";
+  const rawPort = url.port || "5432";
+  // Bypass PgBouncer (:6432) for pg_dump/pg_restore direct connections on loopback
+  const directPort =
+    rawPort === "6432" && (rawHost === "127.0.0.1" || rawHost === "localhost")
+      ? (process.env.PG_DIRECT_PORT || "5432").trim()
+      : rawPort;
+
   return {
-    host: url.hostname || "127.0.0.1",
-    port: url.port || "5432",
+    host: rawHost,
+    port: directPort,
     user: decodeURIComponent(url.username || "trading_ye_user"),
     password: decodeURIComponent(url.password || ""),
     database: database || "trading_ye_prod",
@@ -880,10 +945,17 @@ export async function createPostgresPgDumpSnapshot(params?: {
       maxBuffer: 32 * 1024 * 1024,
     });
 
-    const buffer = fs.readFileSync(tmpDumpPath);
-    if (!hasValidPgDumpHeader(buffer)) {
+    // Post-write archive verification via pg_restore --list
+    await execFileAsync("pg_restore", ["--list", tmpDumpPath], {
+      maxBuffer: 16 * 1024 * 1024,
+      timeout: 60_000,
+    });
+
+    const plainBuffer = fs.readFileSync(tmpDumpPath);
+    if (!hasValidPgDumpHeader(plainBuffer)) {
       throw new Error("Generated pg_dump archive failed PGDMP header verification");
     }
+    const buffer = encryptBackupPayloadIfConfigured(plainBuffer);
 
     const sha256 = crypto.createHash("sha256").update(buffer).digest("hex");
     const sizeBytes = buffer.length;
@@ -1536,11 +1608,13 @@ export async function restorePostgresFromPgDumpBuffer(
   if (isSqliteRuntime()) {
     throw new Error("pg_restore is only applicable on PostgreSQL runtime");
   }
-  if (!hasValidPgDumpHeader(buffer)) {
+  const decryptedBuffer = decryptBackupPayloadIfEncrypted(buffer);
+  if (!hasValidPgDumpHeader(decryptedBuffer)) {
     throw new Error(
       "ملف الاستعادة لا يحمل ترويسة pg_dump الصالحة (Invalid PGDMP header)."
     );
   }
+  buffer = decryptedBuffer;
   if (opts?.expectedSha256) {
     const actualSha = crypto.createHash("sha256").update(buffer).digest("hex");
     if (actualSha !== opts.expectedSha256) {

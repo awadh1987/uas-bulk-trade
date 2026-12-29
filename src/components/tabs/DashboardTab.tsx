@@ -687,7 +687,7 @@ export function DashboardTab({
           <label htmlFor={`${formUid}-wh`} className="block text-[11px] font-bold text-slate-500 mb-1">
             {isAr ? "المستودع / الفرع" : "Warehouse / Branch"}
           </label>
-          <select
+          <select name="fld_dashboardtab_1"
             id={`${formUid}-wh`}
             value={warehouseId}
             onChange={(e) => setWarehouseId(e.target.value)}
@@ -706,7 +706,7 @@ export function DashboardTab({
           <label htmlFor={`${formUid}-cc`} className="block text-[11px] font-bold text-slate-500 mb-1">
             {isAr ? "مركز التكلفة (Cost Center)" : "Cost Center"}
           </label>
-          <select
+          <select name="fld_dashboardtab_2"
             id={`${formUid}-cc`}
             value={costCenterId}
             onChange={(e) => setCostCenterId(e.target.value)}
@@ -725,7 +725,7 @@ export function DashboardTab({
           <label htmlFor={`${formUid}-period`} className="block text-[11px] font-bold text-slate-500 mb-1">
             {isAr ? "الفترة الزمنية" : "Active Period"}
           </label>
-          <select
+          <select name="fld_dashboardtab_3"
             id={`${formUid}-period`}
             value={period}
             onChange={(e) => setPeriod(e.target.value)}
@@ -744,7 +744,7 @@ export function DashboardTab({
           <label htmlFor={`${formUid}-batch`} className="block text-[11px] font-bold text-slate-500 mb-1">
             {isAr ? "دفعة استيراد الكتالوج" : "Catalog Import Batch"}
           </label>
-          <select
+          <select name="fld_dashboardtab_4"
             id={`${formUid}-batch`}
             value={importBatchId}
             onChange={(e) => setImportBatchId(e.target.value)}
@@ -1164,7 +1164,7 @@ export function DashboardTab({
             <h3 className="text-sm font-bold">
               {isAr ? "أرصدة المستودعات التجارية (Stock Buckets)" : "Commercial Warehouse Stock Buckets"}
             </h3>
-            <input
+            <input name="fld_dashboardtab_5"
               id={`${formUid}-search`}
               aria-label={isAr ? "ابحث باسم المستودع أو مركز التكلفة..." : "Search warehouse or cost center..."}
               value={searchVal}

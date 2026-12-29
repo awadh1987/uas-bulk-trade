@@ -728,7 +728,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
                       <label htmlFor={`${uid}-direct-plan`} className={labelCls}>
                         {isAr ? "الباقة" : "Plan tier"}
                       </label>
-                      <select
+                      <select name="fld_subscriptionsignup_1"
                         id={`${uid}-direct-plan`}
                         value={plan}
                         onChange={(e) => setPlan(e.target.value as PlanId)}
@@ -753,7 +753,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
                       <label htmlFor={`${uid}-direct-cycle`} className={labelCls}>
                         {isAr ? "دورة الفوترة" : "Billing cycle"}
                       </label>
-                      <select
+                      <select name="fld_subscriptionsignup_2"
                         id={`${uid}-direct-cycle`}
                         value={cycle}
                         onChange={(e) => setCycle(e.target.value as BillingCycle)}
@@ -768,7 +768,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
                       <label htmlFor={`${uid}-direct-currency`} className={labelCls}>
                         {isAr ? "العملة" : "Currency"}
                       </label>
-                      <select
+                      <select name="fld_subscriptionsignup_3"
                         id={`${uid}-direct-currency`}
                         value={currency}
                         onChange={(e) => handleCurrencyChange(e.target.value as CurrencyCode)}

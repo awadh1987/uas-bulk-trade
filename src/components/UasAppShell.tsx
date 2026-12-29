@@ -1,43 +1,48 @@
 "use client";
 
 import { useId, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import dynamic from "next/dynamic";
 import { Eye, Globe, Lock, Receipt, Users } from "lucide-react";
 import { useProcessing } from "@/components/processing/ProcessingOverlayProvider";
-import { CoaTreeTab } from "@/components/CoaTreeTab";
-import { CommercialSectorWorkspace } from "@/components/CommercialSectorWorkspace";
 import { CommandSearchModal } from "@/components/CommandSearchModal";
-import { FinancialReportsTab } from "@/components/FinancialReportsTab";
 import { ForcePasswordChangeModal } from "@/components/ForcePasswordChangeModal";
-import { GeneralLedgerTab } from "@/components/GeneralLedgerTab";
 import { LandingPage } from "@/components/LandingPage";
 import { LicenseActivationModal, type LicenseStatusData } from "@/components/LicenseActivationModal";
 import { LoginView } from "@/components/LoginView";
 import { MobileBottomNav } from "@/components/MobileBottomNav";
-import { ProcurementTab } from "@/components/ProcurementTab";
-import { ProjectsManagerTab } from "@/components/ProjectsManagerTab";
 import { SidebarNav } from "@/components/SidebarNav";
 import { TopCommandBar } from "@/components/TopCommandBar";
-import { SharedDraftsCenterDrawer } from "@/components/SharedDraftsCenterDrawer";
-import { ApprovalsCenter, APPROVALS_CHANGED_EVENT } from "@/components/ApprovalsCenter";
-import { DRAFTS_CHANGED_EVENT } from "@/hooks/useFormDraft";
-import { UasAiCopilot } from "@/components/UasAiCopilot";
 import { UserProfileDrawer } from "@/components/UserProfileDrawer";
 import { NotificationCenterDrawer } from "@/components/NotificationCenterDrawer";
-import { TeamChatPanel } from "@/components/chat/TeamChatPanel";
 import { VoucherModal } from "@/components/VoucherModal";
-import { AuditTab } from "@/components/tabs/AuditTab";
-import { CustomersTab } from "@/components/tabs/CustomersTab";
 import { DashboardTab } from "@/components/tabs/DashboardTab";
-import { ExpensesTab } from "@/components/tabs/ExpensesTab";
-import { InventoryTab } from "@/components/tabs/InventoryTab";
 import { MobileTab } from "@/components/tabs/MobileTab";
 import { PromptTab } from "@/components/tabs/PromptTab";
-import { SalesTab } from "@/components/tabs/SalesTab";
-import { SystemTab } from "@/components/tabs/SystemTab";
-import { TreasuryTab } from "@/components/tabs/TreasuryTab";
-import { WorkersTab } from "@/components/tabs/WorkersTab";
 import { TabErrorBoundary } from "@/components/TabErrorBoundary";
-import { ClientPortalApp } from "@/components/client-portal/ClientPortalApp";
+import { clearAllOfflineCaches } from "@/lib/offlineDb";
+
+const APPROVALS_CHANGED_EVENT = "uas:approvals-changed";
+
+const CoaTreeTab = dynamic(() => import("@/components/CoaTreeTab").then((m) => m.CoaTreeTab), { ssr: false });
+const CommercialSectorWorkspace = dynamic(() => import("@/components/CommercialSectorWorkspace").then((m) => m.CommercialSectorWorkspace), { ssr: false });
+const FinancialReportsTab = dynamic(() => import("@/components/FinancialReportsTab").then((m) => m.FinancialReportsTab), { ssr: false });
+const GeneralLedgerTab = dynamic(() => import("@/components/GeneralLedgerTab").then((m) => m.GeneralLedgerTab), { ssr: false });
+const ProcurementTab = dynamic(() => import("@/components/ProcurementTab").then((m) => m.ProcurementTab), { ssr: false });
+const ProjectsManagerTab = dynamic(() => import("@/components/ProjectsManagerTab").then((m) => m.ProjectsManagerTab), { ssr: false });
+const SharedDraftsCenterDrawer = dynamic(() => import("@/components/SharedDraftsCenterDrawer").then((m) => m.SharedDraftsCenterDrawer), { ssr: false });
+const ApprovalsCenter = dynamic(() => import("@/components/ApprovalsCenter").then((m) => m.ApprovalsCenter), { ssr: false });
+const UasAiCopilot = dynamic(() => import("@/components/UasAiCopilot").then((m) => m.UasAiCopilot), { ssr: false });
+const TeamChatPanel = dynamic(() => import("@/components/chat/TeamChatPanel").then((m) => m.TeamChatPanel), { ssr: false });
+const AuditTab = dynamic(() => import("@/components/tabs/AuditTab").then((m) => m.AuditTab), { ssr: false });
+const CustomersTab = dynamic(() => import("@/components/tabs/CustomersTab").then((m) => m.CustomersTab), { ssr: false });
+const ExpensesTab = dynamic(() => import("@/components/tabs/ExpensesTab").then((m) => m.ExpensesTab), { ssr: false });
+const InventoryTab = dynamic(() => import("@/components/tabs/InventoryTab").then((m) => m.InventoryTab), { ssr: false });
+const SalesTab = dynamic(() => import("@/components/tabs/SalesTab").then((m) => m.SalesTab), { ssr: false });
+const SystemTab = dynamic(() => import("@/components/tabs/SystemTab").then((m) => m.SystemTab), { ssr: false });
+const TreasuryTab = dynamic(() => import("@/components/tabs/TreasuryTab").then((m) => m.TreasuryTab), { ssr: false });
+const WorkersTab = dynamic(() => import("@/components/tabs/WorkersTab").then((m) => m.WorkersTab), { ssr: false });
+const ClientPortalApp = dynamic(() => import("@/components/client-portal/ClientPortalApp").then((m) => m.ClientPortalApp), { ssr: false });
+import { DRAFTS_CHANGED_EVENT } from "@/hooks/useFormDraft";
 import { resolveCanonicalPortalPath } from "@/lib/clientPortal/portalRoutes";
 import {
   resolveCanonicalWorkspacePath,
@@ -1619,6 +1624,13 @@ export function UasAppShell() {
         window.localStorage.removeItem(key);
         window.sessionStorage.removeItem(key);
       }
+      // Purge tenant-scoped offline snapshots and Service Worker caches on logout (TYE-HIGH-007)
+      void clearAllOfflineCaches();
+      try {
+        navigator.serviceWorker?.controller?.postMessage({ type: "PURGE_AUTH_CACHES" });
+      } catch {
+        // Non-fatal
+      }
     }
 
     setProfileDrawerOpen(false);
@@ -2875,6 +2887,9 @@ export function UasAppShell() {
           onToast={showToast}
         />
       )}
+      <div aria-live="polite" aria-atomic="true" className="sr-only">
+        {toastMsg ?? ""}
+      </div>
     </div>
   );
 }

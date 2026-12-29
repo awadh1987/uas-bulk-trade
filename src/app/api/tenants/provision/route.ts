@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { isPlatformAdminSurfaceEnabled } from "@/lib/buildTarget";
+import { isAdminPortalEnforced, isAdminPortalRequestHeaders } from "@/lib/licensing/adminPortalHost";
+import { consumeSlidingRateLimit, extractTrustedClientIp } from "@/lib/security/clientIp";
 import {
   buildTenantWorkspaceUrl,
   ensureTenantRegistered,
@@ -43,6 +45,14 @@ export async function OPTIONS(req: NextRequest) {
  */
 export async function GET(req: NextRequest) {
   try {
+    const clientIp = extractTrustedClientIp(req, "unknown");
+    const rate = consumeSlidingRateLimit(`tenant-slug-preview:${clientIp}`, 60, 60 * 1000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { success: false, code: "RATE_LIMITED", error: "تم تجاوز الحد المسموح للاستعلامات" },
+        { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } }
+      );
+    }
     const { searchParams } = new URL(req.url, "http://localhost");
     const name = (searchParams.get("name") || searchParams.get("companyName") || "").trim();
     const preferredSlug = (searchParams.get("preferredSlug") || searchParams.get("slug") || "").trim();
@@ -58,11 +68,11 @@ export async function GET(req: NextRequest) {
       preferredSlug: explicitValidation?.valid ? explicitValidation.normalized : undefined,
     });
 
+    // Return minimized response (omit internal collision enumeration details)
     return NextResponse.json({
       success: true,
       slug: generated.slug,
       tenantUrl: generated.url,
-      collisionAdjusted: generated.collisionAdjusted,
       validation: explicitValidation || validateTenantSlug(generated.slug),
     });
   } catch (err) {
@@ -81,6 +91,10 @@ export async function POST(req: NextRequest) {
       return forbiddenError(
         "⛔ تجهيز مساحات المنشآت متاح في المنصة السحابية الرئيسية فقط / Tenant provisioning is restricted to the cloud platform"
       );
+    }
+    const hasBearerToken = Boolean((req.headers.get("authorization") || "").trim());
+    if (!hasBearerToken && isAdminPortalEnforced() && !isAdminPortalRequestHeaders(req.headers)) {
+      return forbiddenError("⛔ تجهيز المنشآت عبر المتصفح محصور ببوابة الإدارة");
     }
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const adminToken = (process.env.UAS_VENDOR_ADMIN_TOKEN || "").trim();

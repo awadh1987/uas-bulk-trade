@@ -1,6 +1,7 @@
 import type { Account } from "@prisma/client";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { isSqliteRuntime } from "@/lib/sqliteBootstrap";
 import {
   computeOperatingExpenseTotal,
   computeQrVerificationCode,
@@ -1055,7 +1056,8 @@ export async function postJournalEntry(input: PostJournalEntryInput) {
       }
     }
 
-    if (Math.abs(dSub(totalDebitBase, totalCreditBase, 4)) > 0.005) {
+    const balanceTol = hasNonYerCurrency ? 0.005 : 0.0001;
+    if (Math.abs(dSub(totalDebitBase, totalCreditBase, 4)) > balanceTol) {
       throw new Error(
         `UNBALANCED_JOURNAL_ENTRY: Sum(Debits)=${totalDebitBase} !== Sum(Credits)=${totalCreditBase}`
       );
@@ -1181,10 +1183,13 @@ export async function postJournalEntry(input: PostJournalEntryInput) {
       "SAAS_SUBSCRIPTION",
       "SAAS_REVENUE_RECOGNITION",
       "POS_SHIFT",
+      "POS_Z_REPORT",
       "PAYROLL_ACCRUAL",
+      "PAYROLL_RUN",
       "PAYROLL_PAYOUT",
       "EOSB_ACCRUAL",
       "EOSB_SETTLEMENT",
+      "RECEIPT_VOUCHER",
       "INTERCOMPANY",
       "OVERHEAD_ALLOCATION",
       "YEAR_END_CLOSING",
@@ -1321,10 +1326,13 @@ export async function reverseJournalEntry(input: {
       "SAAS_SUBSCRIPTION",
       "SAAS_REVENUE_RECOGNITION",
       "POS_SHIFT",
+      "POS_Z_REPORT",
       "PAYROLL_ACCRUAL",
+      "PAYROLL_RUN",
       "PAYROLL_PAYOUT",
       "EOSB_ACCRUAL",
       "EOSB_SETTLEMENT",
+      "RECEIPT_VOUCHER",
       "EXPENSE",
       "WORKER_ACCRUAL",
       "WORKER_PAYOUT",
@@ -2079,6 +2087,12 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
     const vendor = await tx.vendor.findUnique({ where: { id: input.vendorId } });
     if (!vendor) throw new Error("VENDOR_NOT_FOUND");
 
+    if (!isSqliteRuntime()) {
+      await tx.$queryRawUnsafe(
+        `SELECT id FROM "TreasuryAccount" WHERE id = $1 FOR UPDATE`,
+        input.treasuryId
+      );
+    }
     const treasury = await tx.treasuryAccount.findUnique({ where: { id: input.treasuryId } });
     if (!treasury) throw new Error("TREASURY_NOT_FOUND");
 
@@ -2151,9 +2165,36 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
         );
       }
 
+      const sortedBillIds = allocList.map((a) => a.billId).sort();
+      if (!isSqliteRuntime() && sortedBillIds.length > 0) {
+        for (const bid of sortedBillIds) {
+          await tx.$queryRawUnsafe(`SELECT id FROM "VendorBill" WHERE id = $1 FOR UPDATE`, bid);
+        }
+      }
+      // Batch-fetch bills & their AP line exchange rates to eliminate N+1 loop queries
+      const billsBatch = await tx.vendorBill.findMany({
+        where: { id: { in: sortedBillIds } },
+      });
+      const billById = new Map(billsBatch.map((b) => [b.id, b]));
+      const billJeIds = Array.from(
+        new Set(billsBatch.map((b) => b.journalEntryId).filter((id): id is string => Boolean(id)))
+      );
+      const billApLines =
+        billJeIds.length > 0
+          ? await tx.journalEntryLine.findMany({
+              where: { journalEntryId: { in: billJeIds }, accountId: vendor.accountId },
+              select: { journalEntryId: true, exchangeRate: true },
+            })
+          : [];
+      const billApRateByJeId = new Map<string, number>();
+      for (const ln of billApLines) {
+        if (!billApRateByJeId.has(ln.journalEntryId) && toNum(ln.exchangeRate) > 0) {
+          billApRateByJeId.set(ln.journalEntryId, toNum(ln.exchangeRate));
+        }
+      }
       let primaryProcessed = false;
       for (const alloc of allocList) {
-        const bill = await tx.vendorBill.findUnique({ where: { id: alloc.billId } });
+        const bill = billById.get(alloc.billId);
         if (!bill) throw new Error(`BILL_NOT_FOUND:${alloc.billId}`);
         if (bill.vendorId !== vendor.id) throw new Error(`BILL_VENDOR_MISMATCH:${bill.billNumber}`);
         if (bill.status === "VOIDED" || bill.documentStatus === "VOIDED" || bill.billType === "CREDIT_NOTE") {
@@ -2178,12 +2219,9 @@ export async function postVendorPayment(input: PostVendorPaymentInput) {
 
         let billBookedRate = toNum(bill.exchangeRate) > 0 && bCurr !== "YER" ? toNum(bill.exchangeRate) : currentBillSpotRate;
         if (bill.journalEntryId) {
-          const billApLine = await tx.journalEntryLine.findFirst({
-            where: { journalEntryId: bill.journalEntryId, accountId: vendor.accountId },
-            select: { exchangeRate: true },
-          });
-          if (billApLine && toNum(billApLine.exchangeRate) > 0) {
-            billBookedRate = toNum(billApLine.exchangeRate);
+          const batchedRate = billApRateByJeId.get(bill.journalEntryId);
+          if (batchedRate && batchedRate > 0) {
+            billBookedRate = batchedRate;
           }
         }
         if (!primaryProcessed) {
@@ -3400,6 +3438,12 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
     const customer = await tx.customer.findUnique({ where: { id: input.customerId } });
     if (!customer) throw new Error("CUSTOMER_NOT_FOUND");
 
+    if (!isSqliteRuntime()) {
+      await tx.$queryRawUnsafe(
+        `SELECT id FROM "TreasuryAccount" WHERE id = $1 FOR UPDATE`,
+        input.treasuryId
+      );
+    }
     const treasury = await tx.treasuryAccount.findUnique({ where: { id: input.treasuryId } });
     if (!treasury) throw new Error("TREASURY_NOT_FOUND");
 
@@ -3478,9 +3522,36 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
         );
       }
 
+      const sortedInvIds = allocList.map((a) => a.invoiceId).sort();
+      if (!isSqliteRuntime() && sortedInvIds.length > 0) {
+        for (const iid of sortedInvIds) {
+          await tx.$queryRawUnsafe(`SELECT id FROM "SalesInvoice" WHERE id = $1 FOR UPDATE`, iid);
+        }
+      }
+      // Batch-fetch invoices & their AR line exchange rates to eliminate N+1 loop queries
+      const invsBatch = await tx.salesInvoice.findMany({
+        where: { id: { in: sortedInvIds } },
+      });
+      const invById = new Map(invsBatch.map((i) => [i.id, i]));
+      const invJeIds = Array.from(
+        new Set(invsBatch.map((i) => i.journalEntryId).filter((id): id is string => Boolean(id)))
+      );
+      const invArLines =
+        invJeIds.length > 0
+          ? await tx.journalEntryLine.findMany({
+              where: { journalEntryId: { in: invJeIds }, accountId: customer.accountId },
+              select: { journalEntryId: true, exchangeRate: true },
+            })
+          : [];
+      const invArRateByJeId = new Map<string, number>();
+      for (const ln of invArLines) {
+        if (!invArRateByJeId.has(ln.journalEntryId) && toNum(ln.exchangeRate) > 0) {
+          invArRateByJeId.set(ln.journalEntryId, toNum(ln.exchangeRate));
+        }
+      }
       let primaryProcessed = false;
       for (const alloc of allocList) {
-        const inv = await tx.salesInvoice.findUnique({ where: { id: alloc.invoiceId } });
+        const inv = invById.get(alloc.invoiceId);
         if (!inv) throw new Error(`INVOICE_NOT_FOUND:${alloc.invoiceId}`);
         if (inv.customerId !== customer.id) throw new Error(`INVOICE_CUSTOMER_MISMATCH:${inv.invoiceNumber}`);
         if (inv.status === "VOIDED" || inv.documentStatus === "VOIDED" || inv.invoiceType === "CREDIT_NOTE") {
@@ -3505,12 +3576,9 @@ export async function postCustomerReceipt(input: PostCustomerReceiptInput) {
 
         let invBookedRate = toNum(inv.exchangeRate) > 0 && iCurr !== "YER" ? toNum(inv.exchangeRate) : currentInvSpotRate;
         if (inv.journalEntryId) {
-          const invArLine = await tx.journalEntryLine.findFirst({
-            where: { journalEntryId: inv.journalEntryId, accountId: customer.accountId },
-            select: { exchangeRate: true },
-          });
-          if (invArLine && toNum(invArLine.exchangeRate) > 0) {
-            invBookedRate = toNum(invArLine.exchangeRate);
+          const batchedRate = invArRateByJeId.get(inv.journalEntryId);
+          if (batchedRate && batchedRate > 0) {
+            invBookedRate = batchedRate;
           }
         }
         if (!primaryProcessed) {
@@ -5945,8 +6013,40 @@ export async function updateJournalEntry(input: {
         costCenterId: string | null;
       }> = [];
 
+      const controlAccounts = await getControlAccountsTx(tx);
+      const explicitCcIds = new Set<string>();
       for (const line of input.lines) {
+        if (line.costCenterId) explicitCcIds.add(line.costCenterId);
         const account = await resolvePostingAccount(tx, line);
+        const isDirectManualOrAi =
+          existing.sourceType === "MANUAL" ||
+          existing.sourceType === "RECURRING_JOURNAL" ||
+          existing.sourceType === "AI_DOCUMENT_EXTRACT" ||
+          (existing.sourceType || "").startsWith("AI_COPILOT_");
+        if (isDirectManualOrAi && !input.allowLockedAdjustment) {
+          const code = String(account.code || "").trim();
+          const subType = String(account.subLedgerType || "NONE").toUpperCase();
+          const whtRecCode = controlAccounts.whtReceivableAccount || "114401";
+          const isProtectedControl =
+            code.startsWith("1121") ||
+            code.startsWith("2111") ||
+            code.startsWith("113") ||
+            code === "215101" ||
+            code === "114301" ||
+            code === "114401" ||
+            code === whtRecCode ||
+            code === "214101" ||
+            code === "214201" ||
+            subType === "CUSTOMER" ||
+            subType === "VENDOR" ||
+            subType === "INVENTORY" ||
+            subType === "TAX";
+          if (isProtectedControl) {
+            throw new Error(
+              `CONTROL_ACCOUNT_MANUAL_POSTING_FORBIDDEN: Account ${code} (${account.nameAr}) is a protected sub-ledger control account and cannot be posted to via ${existing.sourceType} journal entry.`
+            );
+          }
+        }
         const debit = round4(Number(line.debit) || 0);
         const credit = round4(Number(line.credit) || 0);
         if (debit < 0 || credit < 0) throw new Error("NEGATIVE_LINE_AMOUNT");
@@ -5992,7 +6092,35 @@ export async function updateJournalEntry(input: {
         });
       }
 
-      if (Math.abs(dSub(totalDebitBase, totalCreditBase, 4)) > 0.005) {
+      const allResolvedCcIds = new Set<string>(explicitCcIds);
+      for (const pl of preparedLines) {
+        if (pl.costCenterId) allResolvedCcIds.add(pl.costCenterId);
+      }
+      if (allResolvedCcIds.size > 0) {
+        const ccRows = await tx.costCenter.findMany({
+          where: { id: { in: Array.from(allResolvedCcIds) } },
+          select: { id: true, code: true, isActive: true, archivedAt: true },
+        });
+        const ccById = new Map(ccRows.map((c) => [c.id, c]));
+        for (const ccId of explicitCcIds) {
+          const row = ccById.get(ccId);
+          if (!row || !row.isActive || row.archivedAt !== null) {
+            throw new Error(`COST_CENTER_INACTIVE_OR_NOT_FOUND:${ccId}`);
+          }
+        }
+        for (const pl of preparedLines) {
+          if (pl.costCenterId) {
+            const row = ccById.get(pl.costCenterId);
+            if (!row || !row.isActive || row.archivedAt !== null) {
+              pl.costCenterId = null;
+            }
+          }
+        }
+      }
+
+      const isSingleBaseCurrency = preparedLines.every((l) => l.currency === "YER");
+      const balanceTol = isSingleBaseCurrency ? 0.0001 : 0.005;
+      if (Math.abs(dSub(totalDebitBase, totalCreditBase, 4)) > balanceTol) {
         throw new Error(
           `UNBALANCED_JOURNAL_ENTRY: Sum(Debits)=${totalDebitBase} !== Sum(Credits)=${totalCreditBase}`
         );

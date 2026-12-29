@@ -33,9 +33,13 @@ import androidx.core.content.FileProvider;
 import com.getcapacitor.BridgeActivity;
 import java.io.File;
 import java.io.FileOutputStream;
+import android.os.Looper;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class MainActivity extends BridgeActivity {
     private static final int REQ_CODE_RECORD_AUDIO = 4101;
@@ -192,8 +196,62 @@ public class MainActivity extends BridgeActivity {
         bridgeRegistered = true;
     }
 
+    private boolean isTrustedOrigin(final Uri uri) {
+        if (uri == null) return false;
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+        if (scheme == null || host == null) return false;
+        if (!"https".equalsIgnoreCase(scheme)) return false;
+        String lowerHost = host.trim().toLowerCase(Locale.ROOT);
+        if ("trading-ye.online".equals(lowerHost) || lowerHost.endsWith(".trading-ye.online")) {
+            return true;
+        }
+        try {
+            if (BuildConfig.DEFAULT_SERVER_URL != null && !BuildConfig.DEFAULT_SERVER_URL.isEmpty()) {
+                Uri defaultUri = Uri.parse(BuildConfig.DEFAULT_SERVER_URL);
+                if ("https".equalsIgnoreCase(defaultUri.getScheme()) && defaultUri.getHost() != null) {
+                    return lowerHost.equals(defaultUri.getHost().trim().toLowerCase(Locale.ROOT));
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    private boolean isCurrentWebViewOriginTrusted(final WebView wv) {
+        if (wv == null) return false;
+        try {
+            String url;
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                url = wv.getUrl();
+            } else {
+                final AtomicReference<String> ref = new AtomicReference<>(null);
+                final CountDownLatch latch = new CountDownLatch(1);
+                runOnUiThread(() -> {
+                    try {
+                        ref.set(wv.getUrl());
+                    } finally {
+                        latch.countDown();
+                    }
+                });
+                if (!latch.await(1500, TimeUnit.MILLISECONDS)) {
+                    return false;
+                }
+                url = ref.get();
+            }
+            if (url == null || url.trim().isEmpty()) return false;
+            return isTrustedOrigin(Uri.parse(url.trim()));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private void handleWebViewPermissionRequest(final PermissionRequest request) {
         if (request == null) return;
+        if (!isTrustedOrigin(request.getOrigin())) {
+            request.deny();
+            return;
+        }
         String[] resources = request.getResources();
         if (resources == null) {
             request.deny();
@@ -205,12 +263,12 @@ public class MainActivity extends BridgeActivity {
         for (String r : resources) {
             if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) {
                 needsAudio = true;
+                grantable.add(r);
             }
-            grantable.add(r);
         }
 
-        if (!needsAudio) {
-            request.grant(grantable.toArray(new String[0]));
+        if (!needsAudio || grantable.isEmpty()) {
+            request.deny();
             return;
         }
 
@@ -372,6 +430,7 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public boolean openAppSettings() {
+            if (!activity.isCurrentWebViewOriginTrusted(webView)) return false;
             try {
                 Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
                 intent.setData(Uri.fromParts("package", activity.getPackageName(), null));
@@ -385,6 +444,7 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public boolean openUnusedAppSettings() {
+            if (!activity.isCurrentWebViewOriginTrusted(webView)) return false;
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     Intent intent = new Intent("android.intent.action.AUTO_REVOKE_PERMISSIONS");
@@ -411,6 +471,7 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public boolean requestNotificationPermission() {
+            if (!activity.isCurrentWebViewOriginTrusted(webView)) return false;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 boolean granted = ContextCompat.checkSelfPermission(
                     activity,
@@ -435,6 +496,7 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public boolean showLocalNotification(final String channelId, final String title, final String body) {
+            if (!activity.isCurrentWebViewOriginTrusted(webView)) return false;
             try {
                 if (!checkNotificationPermission()) {
                     return false;
@@ -459,6 +521,7 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public boolean printCurrentPage(final String jobName) {
+            if (!activity.isCurrentWebViewOriginTrusted(webView)) return false;
             final String safeTitle = (jobName != null && !jobName.trim().isEmpty())
                 ? jobName.trim()
                 : "UAS-Accounting-Document";
@@ -482,6 +545,8 @@ public class MainActivity extends BridgeActivity {
             final String base64Data,
             final String title
         ) {
+            if (!activity.isCurrentWebViewOriginTrusted(webView)) return false;
+            if (base64Data == null || base64Data.length() > 20 * 1024 * 1024) return false;
             try {
                 String cleanName = (filename != null && !filename.trim().isEmpty())
                     ? filename.trim().replaceAll("[^a-zA-Z0-9._\\-\u0600-\u06FF]", "_")
@@ -491,7 +556,17 @@ public class MainActivity extends BridgeActivity {
                     : "application/octet-stream";
 
                 byte[] bytes = Base64.decode(base64Data, Base64.DEFAULT);
-                File outFile = new File(activity.getCacheDir(), cleanName);
+                if (bytes.length > 15 * 1024 * 1024) return false;
+                File cacheDir = activity.getCacheDir().getCanonicalFile();
+                File exportsDir = new File(cacheDir, "exports");
+                if (!exportsDir.exists() && !exportsDir.mkdirs()) {
+                    return false;
+                }
+                File exportsCanonical = exportsDir.getCanonicalFile();
+                File outFile = new File(exportsCanonical, cleanName).getCanonicalFile();
+                if (!outFile.getPath().startsWith(exportsCanonical.getPath() + File.separator)) {
+                    return false;
+                }
                 try (FileOutputStream fos = new FileOutputStream(outFile)) {
                     fos.write(bytes);
                     fos.flush();
@@ -538,6 +613,7 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public boolean speakText(final String text, final String langTag, final float rate, final boolean queue) {
+            if (!activity.isCurrentWebViewOriginTrusted(webView)) return false;
             activity.ensureTts();
             if (text == null || text.trim().isEmpty()) return false;
             for (int i = 0; i < 20 && !activity.ttsReady && !activity.ttsInitFailed; i++) {
@@ -585,9 +661,20 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public boolean openExternalUrl(final String url) {
+            if (!activity.isCurrentWebViewOriginTrusted(webView)) return false;
             if (url == null || url.trim().isEmpty()) return false;
             try {
-                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url.trim()));
+                Uri parsed = Uri.parse(url.trim());
+                String scheme = parsed.getScheme();
+                if (scheme == null) return false;
+                String lowerScheme = scheme.trim().toLowerCase(Locale.ROOT);
+                if (!"https".equals(lowerScheme)
+                    && !"mailto".equals(lowerScheme)
+                    && !"tel".equals(lowerScheme)
+                    && !"whatsapp".equals(lowerScheme)) {
+                    return false;
+                }
+                Intent intent = new Intent(Intent.ACTION_VIEW, parsed);
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 activity.startActivity(intent);
                 return true;

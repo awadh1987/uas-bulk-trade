@@ -1764,14 +1764,14 @@ export function ProcurementTab({
                 اختيار صنف من الكتالوج الموحد (اختياري)
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                <input
+                <input id="fld-procurementtab-1" name="fld_procurementtab_2" aria-label="بحث باسم الصنف / SKU / الباركود..."
                   type="text"
                   value={poCatalogQuery}
                   onChange={(e) => setPoCatalogQuery(e.target.value)}
                   placeholder="بحث باسم الصنف / SKU / الباركود..."
                   className="rounded-xl border border-slate-300 bg-white dark:bg-slate-900 px-2.5 py-1.5"
                 />
-                <select
+                <select name="fld_procurementtab_3"
                   id={`${formUid}-po-cat`}
                   value={poItemId}
                   onChange={(e) => {
@@ -1950,7 +1950,7 @@ export function ProcurementTab({
                 <label htmlFor={`${formUid}-bill-cat`} className="block font-bold text-emerald-900 dark:text-emerald-200 mb-1">
                   صنف من الكتالوج الموحد (اختياري)
                 </label>
-                <select
+                <select name="fld_procurementtab_4"
                   id={`${formUid}-bill-cat`}
                   value={billItemId}
                   onChange={(e) => {
@@ -1976,7 +1976,7 @@ export function ProcurementTab({
               </div>
               <div>
                 <label htmlFor={`${formUid}-bill-qty`} className="block font-bold mb-1">الكمية</label>
-                <input
+                <input name="fld_procurementtab_5"
                   id={`${formUid}-bill-qty`}
                   type="number"
                   min="1"

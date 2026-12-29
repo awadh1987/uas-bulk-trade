@@ -326,20 +326,20 @@ export function resolveLetterheadFromProfile(
   const companyNameAr = whiteLabelEnabled
     ? brand.brandDisplayNameAr || (rawAr && !isGenericUasName(rawAr, undefined) ? rawAr : "بوابة الأعمال")
     : rawAr && rawAr !== "اسم المنشأة"
-    ? rawAr
-    : "النظام المحاسبي الموحد";
+      ? rawAr
+      : "النظام المحاسبي الموحد";
   const companyNameEn = whiteLabelEnabled
     ? brand.brandDisplayNameEn || (rawEn && !isGenericUasName(undefined, rawEn) ? rawEn : "Enterprise Portal")
     : rawEn && rawEn !== "Enterprise Name"
-    ? rawEn
-    : "Unified Accounting System";
+      ? rawEn
+      : "Unified Accounting System";
 
   const hasSlug = Boolean(profile?.tenantSlug && profile.tenantSlug !== "default");
   const isCustomTenantBrand = Boolean(
     whiteLabelEnabled ||
-      brand.hasCustomBrand ||
-      hasSlug ||
-      (profile?.isConfigured && !isGenericUasName(companyNameAr, companyNameEn))
+    brand.hasCustomBrand ||
+    hasSlug ||
+    (profile?.isConfigured && !isGenericUasName(companyNameAr, companyNameEn))
   );
 
   const taglineAr =
@@ -364,9 +364,9 @@ export function resolveLetterheadFromProfile(
     slogan: taglineAr || undefined,
     tenantUrl: hasSlug
       ? resolveTenantCloudUrl(
-          profile!.tenantSlug,
-          typeof window !== "undefined" ? window.location.origin : undefined
-        )
+        profile!.tenantSlug,
+        typeof window !== "undefined" ? window.location.origin : undefined
+      )
       : undefined,
     tenantSlug: hasSlug ? profile!.tenantSlug : "default",
     isCustomTenantBrand,
@@ -441,20 +441,20 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
   const effectiveDefault = isSameTenantAsActive ? defaultResolved : null;
   const whiteLabelEnabled = Boolean(
     spec.letterhead?.whiteLabelEnabled ??
-      effectiveDefault?.whiteLabelEnabled ??
-      activePrintProfile?.whiteLabelEnabled
+    effectiveDefault?.whiteLabelEnabled ??
+    activePrintProfile?.whiteLabelEnabled
   );
   const brandShortMark =
     spec.letterhead?.brandShortMark ?? effectiveDefault?.brandShortMark;
   const rawCompanyAr = stripDefaultSuffix(
     spec.letterhead?.companyNameAr ||
-      effectiveDefault?.companyNameAr ||
-      (whiteLabelEnabled ? brandShortMark || "بوابة الأعمال" : "النظام المحاسبي الموحد")
+    effectiveDefault?.companyNameAr ||
+    (whiteLabelEnabled ? brandShortMark || "بوابة الأعمال" : "النظام المحاسبي الموحد")
   );
   const rawCompanyEn = stripDefaultSuffix(
     spec.letterhead?.companyNameEn ??
-      (hasExplicitLetterhead ? undefined : effectiveDefault?.companyNameEn) ??
-      (whiteLabelEnabled ? brandShortMark || "Enterprise Portal" : "Unified Accounting System")
+    (hasExplicitLetterhead ? undefined : effectiveDefault?.companyNameEn) ??
+    (whiteLabelEnabled ? brandShortMark || "Enterprise Portal" : "Unified Accounting System")
   );
   const resolvedPrimaryColor = /^#[0-9a-fA-F]{6}$/.test(
     String(spec.letterhead?.primaryColor ?? effectiveDefault?.primaryColor ?? "").trim()
@@ -466,8 +466,8 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
   )
     ? String(spec.letterhead?.accentColor ?? effectiveDefault?.accentColor).trim()
     : whiteLabelEnabled
-    ? resolvedPrimaryColor
-    : "#059669";
+      ? resolvedPrimaryColor
+      : "#059669";
 
   const activeCustomTenantLogo =
     activePrintProfile && !isDefaultUasAssetUrl(defaultResolved?.logoUrl)
@@ -531,8 +531,8 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
   const logoHtml = lh.logoUrl
     ? `<img src="${escapeHtml(lh.logoUrl)}" alt="${escapeHtml(lh.companyNameAr)}" class="uas-logo-img" />`
     : !lh.whiteLabelEnabled && isGenericUasName(lh.companyNameAr, lh.companyNameEn)
-    ? `<img src="${DEFAULT_UAS_LOGO_URL}" alt="UAS" class="uas-logo-img" />`
-    : `<div class="uas-logo-monogram">${escapeHtml(
+      ? `<img src="${DEFAULT_UAS_LOGO_URL}" alt="UAS" class="uas-logo-img" />`
+      : `<div class="uas-logo-monogram">${escapeHtml(
         (lh.brandShortMark || "").trim() || buildMonogram(lh.companyNameAr, lh.companyNameEn)
       )}</div>`;
 
@@ -559,10 +559,9 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
       (m) => `
       <div class="uas-meta-item" dir="rtl">
         <span class="uas-meta-label">${escapeHtml(m.labelAr)}${m.labelEn ? ` <bdi dir="ltr" class="uas-en">(${escapeHtml(m.labelEn)})</bdi>` : ""}</span>
-        <span class="uas-meta-value">${
-          m.isAutoCode
-            ? isolateBdi(m.value)
-            : m.isTimestamp
+        <span class="uas-meta-value">${m.isAutoCode
+          ? isolateBdi(m.value)
+          : m.isTimestamp
             ? isolateLtr(m.value)
             : humanizeDocumentCellHtml(m.value)
         }</span>
@@ -573,14 +572,14 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
   const cardsHtml =
     spec.summaryCards && spec.summaryCards.length > 0
       ? `<div class="uas-cards">${spec.summaryCards
-          .map(
-            (c) => `
+        .map(
+          (c) => `
           <div class="uas-card uas-tone-${c.tone || "neutral"}" dir="rtl">
             <div class="uas-card-label">${escapeHtml(c.labelAr)}${c.labelEn ? ` <bdi dir="ltr" class="uas-en">(${escapeHtml(c.labelEn)})</bdi>` : ""}</div>
             <div class="uas-card-value">${isolateLtr(c.value)}</div>
           </div>`
-          )
-          .join("")}</div>`
+        )
+        .join("")}</div>`
       : "";
 
   const tablesHtml = (spec.tables || [])
@@ -598,26 +597,26 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
       const tbody =
         tbl.rows.length > 0
           ? `<tbody>${tbl.rows
-              .map(
-                (row) =>
-                  `<tr>${tbl.columns
-                    .map((col) => {
-                      const val = row[col.key];
-                      const rendered = humanizeDocumentCellHtml(val, col.numeric);
-                      return `<td style="text-align:${col.align || "right"}">${rendered}</td>`;
-                    })
-                    .join("")}</tr>`
-              )
-              .join("")}</tbody>`
+            .map(
+              (row) =>
+                `<tr>${tbl.columns
+                  .map((col) => {
+                    const val = row[col.key];
+                    const rendered = humanizeDocumentCellHtml(val, col.numeric);
+                    return `<td style="text-align:${col.align || "right"}">${rendered}</td>`;
+                  })
+                  .join("")}</tr>`
+            )
+            .join("")}</tbody>`
           : `<tbody><tr><td colspan="${tbl.columns.length}" class="uas-empty">لا توجد بيانات مطابقة / ${isolateBdi("No matching records")}</td></tr></tbody>`;
 
       const tfoot = tbl.totalsRow
         ? `<tfoot><tr>${tbl.columns
-            .map((col) => {
-              const val = tbl.totalsRow?.[col.key];
-              return `<td style="text-align:${col.align || "right"}">${val !== undefined && val !== null ? humanizeDocumentCellHtml(val, col.numeric) : ""}</td>`;
-            })
-            .join("")}</tr></tfoot>`
+          .map((col) => {
+            const val = tbl.totalsRow?.[col.key];
+            return `<td style="text-align:${col.align || "right"}">${val !== undefined && val !== null ? humanizeDocumentCellHtml(val, col.numeric) : ""}</td>`;
+          })
+          .join("")}</tr></tfoot>`
         : "";
 
       return `<section class="uas-table-section">${heading}<table class="uas-table">${thead}${tbody}${tfoot}</table></section>`;
@@ -1011,31 +1010,28 @@ export function buildUasPrintHtml(spec: UasPrintDocumentSpec): string {
           ${formatRtlLabelValue("تاريخ التصدير", sig.exportedAtDisplay)}
         </div>
 
-        ${
-          lh.documentFooterNoteAr || lh.documentFooterNoteEn
-            ? `<div class="uas-doc-footer-note" data-testid="document-footer-note">
+        ${lh.documentFooterNoteAr || lh.documentFooterNoteEn
+      ? `<div class="uas-doc-footer-note" data-testid="document-footer-note">
                 ${lh.documentFooterNoteAr ? `<div>${formatRtlTextWithBalancedCodes(lh.documentFooterNoteAr)}</div>` : ""}
                 ${lh.documentFooterNoteEn ? `<div dir="ltr">${escapeHtml(lh.documentFooterNoteEn)}</div>` : ""}
               </div>`
-            : ""
-        }
+      : ""
+    }
 
         <div class="uas-audit-strip" dir="rtl">
           <span dir="rtl">طُبع بواسطة: <strong>${formatRtlTextWithBalancedCodes(printedBy)}</strong> • ${escapeHtml(sig.titleAr)} • ${formatRtlLabelValue("تاريخ الطباعة", printedAt)}</span>
           <span class="uas-page-num">صفحة ${isolateBdi("1")} من ${isolateBdi("1")}</span>
           <span class="uas-powered-badge">
             <span class="uas-powered-dot"></span>
-            ${
-              lh.whiteLabelEnabled || lh.isCustomTenantBrand
-                ? `<span>${escapeHtml(lh.companyNameAr)}${
-                    lh.tenantUrl
-                      ? ` • ${isolateBdi(lh.tenantUrl)}`
-                      : lh.companyNameEn
-                      ? ` • ${isolateBdi(lh.companyNameEn)}`
-                      : ""
-                  }</span>`
-                : `<span>${isolateBdi("Powered by UAS")} • النظام المحاسبي الموحد</span>`
-            }
+            ${lh.whiteLabelEnabled || lh.isCustomTenantBrand
+      ? `<span>${escapeHtml(lh.companyNameAr)}${lh.tenantUrl
+        ? ` • ${isolateBdi(lh.tenantUrl)}`
+        : lh.companyNameEn
+          ? ` • ${isolateBdi(lh.companyNameEn)}`
+          : ""
+      }</span>`
+      : `<span>${isolateBdi("Powered by UAS")} • النظام المحاسبي الموحد</span>`
+    }
           </span>
         </div>
       </footer>
@@ -1199,14 +1195,28 @@ export async function printUasDocument(spec: UasPrintDocumentSpec): Promise<{ ok
     document.body.appendChild(portal);
 
     const res = await triggerNativePrint({ title: jobTitle });
-    setTimeout(() => {
+    // Avoid brittle 2.5s Android race: clean up on afterprint/visibilitychange or 15s fallback
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      window.removeEventListener("afterprint", cleanup);
+      document.removeEventListener("visibilitychange", onVis);
       document.getElementById(portalId)?.remove();
       document.getElementById(styleId)?.remove();
-    }, 2500);
+    };
+    const onVis = () => {
+      if (document.visibilityState === "visible") {
+        setTimeout(cleanup, 1000);
+      }
+    };
+    window.addEventListener("afterprint", cleanup, { once: true });
+    document.addEventListener("visibilitychange", onVis);
+    setTimeout(cleanup, 15_000);
     return { ok: res.ok, method: res.method };
   }
 
-  // Windows Desktop (UAS.exe) & Web (qat.world): isolated hidden iframe print
+  // Windows Desktop (UAS.exe) & Web (trading-ye.online): isolated hidden iframe print
   return new Promise((resolve) => {
     const iframe = document.createElement("iframe");
     iframe.setAttribute("aria-hidden", "true");

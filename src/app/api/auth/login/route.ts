@@ -4,6 +4,7 @@ import { getActiveTenantId, getTenantMetadata } from "@/lib/tenant";
 import { ensureSqliteDatabaseReady, isSqliteRuntime } from "@/lib/sqliteBootstrap";
 import {
   authenticateAndBuildSessionTx,
+  hashPassword,
   verifyPassword,
 } from "@/lib/serverBootstrap";
 import { attachSessionCookie } from "@/lib/authSession";
@@ -13,6 +14,27 @@ import {
 } from "@/lib/controlPanel/governanceStore";
 import { isTenantAdminRole } from "@/lib/licensing/seatContext";
 import { jsonError } from "@/lib/apiHelpers";
+import {
+  consumeSlidingRateLimit,
+  extractTrustedClientIp,
+} from "@/lib/security/clientIp";
+
+const DUMMY_LOGIN_HASH = hashPassword("trading-ye-dummy-timing-guard-v1");
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_IP_LIMIT = 30;
+const LOGIN_ACCOUNT_LIMIT = 10;
+
+function invalidCredentialsResponse() {
+  return NextResponse.json(
+    { error: "بيانات الدخول غير صحيحة" },
+    {
+      status: 401,
+      headers: {
+        "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0",
+      },
+    }
+  );
+}
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
   try {
@@ -31,6 +53,37 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
     if ((!userId && !identifier) || !password) {
       return jsonError("يرجى إدخال اسم المستخدم أو البريد الإلكتروني وكلمة المرور", 400);
+    }
+
+    const activeTenantId = getActiveTenantId();
+    const clientIp = extractTrustedClientIp(req, "unknown");
+    const accountKey = (userId || identifier).toLowerCase().slice(0, 160);
+
+    const ipRate = consumeSlidingRateLimit(
+      `erp-login:ip:${activeTenantId}:${clientIp}`,
+      LOGIN_IP_LIMIT,
+      LOGIN_WINDOW_MS
+    );
+    const acctRate = consumeSlidingRateLimit(
+      `erp-login:acct:${activeTenantId}:${accountKey}`,
+      LOGIN_ACCOUNT_LIMIT,
+      LOGIN_WINDOW_MS
+    );
+    if (!ipRate.allowed || !acctRate.allowed) {
+      const retryAfter = Math.max(ipRate.retryAfterSec, acctRate.retryAfterSec);
+      return NextResponse.json(
+        {
+          error: "تم تجاوز الحد المسموح لمحاولات تسجيل الدخول. يرجى المحاولة لاحقاً",
+          code: "RATE_LIMITED",
+        },
+        {
+          status: 429,
+          headers: {
+            "Retry-After": String(retryAfter),
+            "Cache-Control": "no-store",
+          },
+        }
+      );
     }
 
     const cleanId = identifier.trim();
@@ -58,10 +111,17 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           },
         });
 
+    // Constant-time anti-enumeration: always run scrypt verification before returning 401
     if (!user) {
-      return jsonError("اسم المستخدم أو البريد الإلكتروني غير صحيح", 404);
+      verifyPassword(password, DUMMY_LOGIN_HASH);
+      return invalidCredentialsResponse();
     }
 
+    if (!verifyPassword(password, user.passwordHash)) {
+      return invalidCredentialsResponse();
+    }
+
+    // Only disclose account/license/device status AFTER password verification succeeds
     if (user.active === false || user.isActive === false) {
       return NextResponse.json(
         {
@@ -72,7 +132,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       );
     }
 
-    const activeTenantId = getActiveTenantId();
     const userRevocation = getUserSessionRevocation(activeTenantId, user.id);
     if (userRevocation?.blockSignIn) {
       return NextResponse.json(
@@ -100,10 +159,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           { status: 403 }
         );
       }
-    }
-
-    if (!verifyPassword(password, user.passwordHash)) {
-      return jsonError("كلمة المرور غير صحيحة", 401);
     }
 
     const isAdminUser = isTenantAdminRole(user.role);

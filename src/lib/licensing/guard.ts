@@ -109,6 +109,15 @@ export async function checkLicenseAndClock(
       }
     } catch (err) {
       console.error("[Licensing Guard] Company lock check warning:", err);
+      if (process.env.NODE_ENV === "production") {
+        return {
+          allowed: false,
+          status: "INVALID_SIGNATURE",
+          code: "COMPANY_LOCK_CHECK_FAILED",
+          error: "تعذر التحقق من تطابق المنشأة مع الترخيص / Company lock verification failed.",
+          license,
+        };
+      }
     }
   }
 
@@ -121,6 +130,15 @@ export async function checkLicenseAndClock(
     });
   } catch (err) {
     console.error("[Licensing Guard] DB check warning:", err);
+    if (process.env.NODE_ENV === "production") {
+      return {
+        allowed: false,
+        status: "UNLICENSED",
+        code: "LICENSE_DB_UNAVAILABLE",
+        error: "تعذر قراءة حالة الترخيص من قاعدة البيانات / License state DB unavailable.",
+        license,
+      };
+    }
   }
 
   if (dbState) {
@@ -176,55 +194,47 @@ export async function checkLicenseAndClock(
   const maxLanSeats = license.max_lan_seats || 5;
 
   if (mode === "lan" && seatToken) {
-    let registry: ActiveSeatRecord[] = [];
-    if (dbState?.seatRegistryJson) {
-      try {
-        const parsed = JSON.parse(dbState.seatRegistryJson);
-        if (Array.isArray(parsed)) registry = parsed;
-      } catch {
-        registry = [];
+    const lanSeatResult = await prisma.$transaction(async (tx) => {
+      if (!isSqliteRuntime()) {
+        await tx.$queryRawUnsafe(`SELECT id FROM "LicenseState" WHERE id = 'active' FOR UPDATE`).catch(() => {});
       }
-    }
-
-    // Prune stale seats (> 15 minutes inactive)
-    const nowMs = now.getTime();
-    registry = registry.filter(
-      (s) => nowMs - new Date(s.lastSeenUtc).getTime() < SEAT_EXPIRY_MS
-    );
-
-    const existingIndex = registry.findIndex((s) => s.token === seatToken);
-    if (existingIndex >= 0) {
-      // Seat already allocated: refresh timestamp
-      registry[existingIndex].lastSeenUtc = now.toISOString();
-      if (clientIp) registry[existingIndex].ip = clientIp;
-      if (deviceName) registry[existingIndex].deviceName = deviceName;
-    } else {
-      // New seat attempting to connect
-      if (registry.length >= maxLanSeats) {
-        return {
-          allowed: false,
-          status: "SEAT_LIMIT_REACHED",
-          code: "LICENSE_SEAT_LIMIT",
-          error: `تم الوصول للحد الأقصى لعدد الأجهزة المتصلة بالشبكة المحلية (${maxLanSeats} أجهزة). يرجى ترقية الترخيص أو فصل أحد الأجهزة. / Maximum LAN seats (${maxLanSeats}) reached. Please upgrade your license or disconnect an inactive device.`,
-          license,
-          activeSeatsCount: registry.length,
-          maxLanSeats,
-        };
+      const lockedState = await tx.licenseState.findUnique({ where: { id: "active" } });
+      let registry: ActiveSeatRecord[] = [];
+      if (lockedState?.seatRegistryJson) {
+        try {
+          const parsed = JSON.parse(lockedState.seatRegistryJson);
+          if (Array.isArray(parsed)) registry = parsed;
+        } catch {
+          registry = [];
+        }
       }
-      // Register new seat
-      registry.push({
-        token: seatToken,
-        deviceName: deviceName || "Workstation",
-        ip: clientIp || "LAN-Client",
-        lastSeenUtc: now.toISOString(),
-      });
-    }
 
-    activeSeatsCount = registry.length;
+      const nowMs = now.getTime();
+      registry = registry.filter(
+        (s) => nowMs - new Date(s.lastSeenUtc).getTime() < SEAT_EXPIRY_MS
+      );
 
-    // Persist updated seats and timestamp
-    try {
-      await prisma.licenseState.upsert({
+      const existingIndex = registry.findIndex((s) => s.token === seatToken);
+      if (existingIndex >= 0) {
+        registry[existingIndex].lastSeenUtc = now.toISOString();
+        if (clientIp) registry[existingIndex].ip = clientIp;
+        if (deviceName) registry[existingIndex].deviceName = deviceName;
+      } else {
+        if (registry.length >= maxLanSeats) {
+          return {
+            ok: false as const,
+            count: registry.length,
+          };
+        }
+        registry.push({
+          token: seatToken,
+          deviceName: deviceName || "Workstation",
+          ip: clientIp || "LAN-Client",
+          lastSeenUtc: now.toISOString(),
+        });
+      }
+
+      await tx.licenseState.upsert({
         where: { id: "active" },
         update: {
           licenseId: license.license_id,
@@ -246,9 +256,26 @@ export async function checkLicenseAndClock(
           licenseDataJson: JSON.stringify(license),
         },
       });
-    } catch (e) {
-      console.error("[Licensing Guard] Failed to update license state:", e);
+      return { ok: true as const, count: registry.length };
+    }).catch((e) => {
+      console.error("[Licensing Guard] Failed to update LAN seat state:", e);
+      return process.env.NODE_ENV === "production"
+        ? { ok: false as const, count: maxLanSeats, dbError: true as const }
+        : { ok: true as const, count: 1 };
+    });
+
+    if (!lanSeatResult.ok) {
+      return {
+        allowed: false,
+        status: "SEAT_LIMIT_REACHED",
+        code: "dbError" in lanSeatResult ? "LICENSE_DB_UNAVAILABLE" : "LICENSE_SEAT_LIMIT",
+        error: `تم الوصول للحد الأقصى لعدد الأجهزة المتصلة بالشبكة المحلية (${maxLanSeats} أجهزة). يرجى ترقية الترخيص أو فصل أحد الأجهزة. / Maximum LAN seats (${maxLanSeats}) reached. Please upgrade your license or disconnect an inactive device.`,
+        license,
+        activeSeatsCount: lanSeatResult.count,
+        maxLanSeats,
+      };
     }
+    activeSeatsCount = lanSeatResult.count;
   } else {
     // Local / Cloud mode - persist heartbeat
     try {

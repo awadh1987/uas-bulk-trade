@@ -291,7 +291,7 @@ export function ClientPortalPaymentMethodsCard({
               <label htmlFor={`${uid}-ref`} className="block font-bold mb-1">
                 رقم المرجع / الحوالة {selectedMethod.requiresReference ? "*" : "(اختياري)"}
               </label>
-              <input
+              <input name="fld_clientportalpaymentmethodscard_1"
                 id={`${uid}-ref`}
                 type="text"
                 dir="ltr"
@@ -308,7 +308,7 @@ export function ClientPortalPaymentMethodsCard({
               <label htmlFor={`${uid}-amt`} className="block font-bold mb-1">
                 المبلغ التقديري ({selectedMethod.currencies[0] || "YER"})
               </label>
-              <input
+              <input name="fld_clientportalpaymentmethodscard_2"
                 id={`${uid}-amt`}
                 type="number"
                 step="any"
@@ -325,7 +325,7 @@ export function ClientPortalPaymentMethodsCard({
               <label htmlFor={`${uid}-inv`} className="block font-bold mb-1">
                 ربط بفاتورة مفتوحة (اختياري)
               </label>
-              <select
+              <select name="fld_clientportalpaymentmethodscard_3"
                 id={`${uid}-inv`}
                 value={invoiceId}
                 onChange={(e) => {
@@ -351,7 +351,7 @@ export function ClientPortalPaymentMethodsCard({
               <label htmlFor={`${uid}-note`} className="block font-bold mb-1">
                 ملاحظة للمحاسب (اختياري)
               </label>
-              <input
+              <input name="fld_clientportalpaymentmethodscard_4"
                 id={`${uid}-note`}
                 type="text"
                 data-testid="portal-decl-note-input"

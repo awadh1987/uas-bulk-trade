@@ -87,11 +87,11 @@ export async function synthesizeGeminiSpeechAudio(params: {
       ? "ar"
       : "en";
   const dialect: CopilotDialectMode = params.dialect === "msa" ? "msa" : "yemeni";
-  const chunks = splitTextForSequentialSpeech(sanitized, {
+  const chunks = splitTextForSequentialSpeech(sanitized.slice(0, 4000), {
     lang,
     dialect,
     maxChunkChars: 900,
-  });
+  }).slice(0, 6);
   if (chunks.length === 0) {
     return { ok: false, reason: "EMPTY_SPOKEN_TEXT" };
   }
@@ -117,18 +117,24 @@ export async function synthesizeGeminiSpeechAudio(params: {
       let allSucceeded = true;
 
       for (const chunkText of chunks) {
-        const response = await ai.models.generateContent({
-          model,
-          contents: chunkText,
-          config: {
-            responseModalities: ["AUDIO"],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName },
+        const response = await Promise.race([
+          ai.models.generateContent({
+            model,
+            contents: chunkText,
+            config: {
+              responseModalities: ["AUDIO"],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName },
+                },
               },
+              httpOptions: { timeout: 20_000 },
             },
-          },
-        });
+          }),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error("GEMINI_TTS_TIMEOUT_20S")), 20_000)
+          ),
+        ]);
         const audioPart = response.candidates?.[0]?.content?.parts?.find(
           (p) => Boolean(p.inlineData?.data)
         );

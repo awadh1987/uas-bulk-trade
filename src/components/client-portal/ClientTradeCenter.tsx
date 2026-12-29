@@ -1236,7 +1236,7 @@ export function ClientTradeCenter({
                       : `Page ${catalogPagination.page} of ${catalogPagination.totalPages} (${fmtNum(catalogPagination.filteredTotalCount)} items)`}
                   </span>
                   <div className="flex items-center gap-1.5">
-                    <select
+                    <select id="fld-clienttradecenter-1" name="fld_clienttradecenter_2"
                       aria-label="حجم الصفحة"
                       value={String(catalogLimit)}
                       onChange={(e) => {

@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { DEFAULT_CONTROL_ACCOUNTS, parseAccountingSettings } from "@/lib/accountingSettings";
 import { dAdd, dDiv, dMul, dSub, round4Decimal, toDecimalNumber, type DecimalLike } from "@/lib/decimalMath";
@@ -10,6 +11,30 @@ import {
   type JournalLineInput,
 } from "@/lib/accounting/ledgerService";
 import { consumeStockLayersOutTx, recordStockLayerInTx } from "@/lib/inventoryGlBridge";
+import { convertToBaseQty } from "@/lib/multiUnitInventoryEngine";
+import { isSqliteRuntime } from "@/lib/sqliteBootstrap";
+
+export async function resolvePosUnitFactorTx(
+  tx: Prisma.TransactionClient,
+  params: { itemId: string; unitId?: string | null }
+): Promise<{ factorToBase: number; enteredUnitId: string }> {
+  const item = await tx.inventoryItem.findUnique({
+    where: { id: params.itemId },
+    include: { conversions: { where: { isActive: true } } },
+  });
+  if (!item) throw new Error("POS_ITEM_NOT_FOUND");
+  if (!params.unitId || params.unitId === item.baseUnitId) {
+    return { factorToBase: 1, enteredUnitId: item.baseUnitId };
+  }
+  const conv = item.conversions.find(
+    (c) => c.unitId === params.unitId || c.id === params.unitId || c.unitCode === params.unitId
+  );
+  const factor = Number(conv?.multiplierToBase || conv?.factorToBase || 0);
+  if (!conv || !Number.isFinite(factor) || factor <= 0) {
+    throw new Error(`INVALID_POS_UNIT_CONVERSION:${params.unitId}`);
+  }
+  return { factorToBase: factor, enteredUnitId: conv.unitId };
+}
 
 function toNum(v: unknown, fallback = 0): number {
   if (v === null || v === undefined) return fallback;
@@ -106,6 +131,12 @@ export async function recordPosShiftTransaction(input: {
   const paymentMethod = (input.paymentMethod || "CASH").toUpperCase();
 
   return prisma.$transaction(async (tx) => {
+    if (!isSqliteRuntime() && typeof tx.$queryRawUnsafe === "function") {
+      await tx.$queryRawUnsafe(
+        `SELECT "id" FROM "PosShift" WHERE "id" = $1 FOR UPDATE`,
+        input.shiftId
+      );
+    }
     const shift = await tx.posShift.findUnique({ where: { id: input.shiftId } });
     if (!shift) throw new Error("POS_SHIFT_NOT_FOUND");
     if (shift.status !== "OPEN") throw new Error("POS_SHIFT_ALREADY_CLOSED");
@@ -121,14 +152,21 @@ export async function recordPosShiftTransaction(input: {
     const totalBase = round4(dAdd(subTotalBase, taxBase, 4));
 
     let cogsBase = 0;
+    let resolvedEnteredUnitId: string | null = input.unitId || null;
     if (input.txType === "SALE" && input.itemId) {
+      const { factorToBase, enteredUnitId } = await resolvePosUnitFactorTx(tx, {
+        itemId: input.itemId,
+        unitId: input.unitId,
+      });
+      resolvedEnteredUnitId = enteredUnitId;
+      const qtyBase = convertToBaseQty(qty, factorToBase);
       const consumed = await consumeStockLayersOutTx(tx, {
         itemId: input.itemId,
         warehouseId: shift.warehouseId,
         enteredQty: qty,
-        enteredUnitId: input.unitId || undefined,
-        factorToBase: 1,
-        qtyBase: qty,
+        enteredUnitId,
+        factorToBase,
+        qtyBase,
         movementType: "SALE_OUT",
         referenceType: "POS_SHIFT",
         referenceId: shift.shiftNumber,
@@ -138,17 +176,24 @@ export async function recordPosShiftTransaction(input: {
       });
       cogsBase = round4(consumed.totalCost);
     } else if (input.txType === "RETURN" && input.itemId) {
+      const { factorToBase, enteredUnitId } = await resolvePosUnitFactorTx(tx, {
+        itemId: input.itemId,
+        unitId: input.unitId,
+      });
+      resolvedEnteredUnitId = enteredUnitId;
+      const qtyBase = convertToBaseQty(qty, factorToBase);
       const sb = await tx.stockBalance.findUnique({
         where: { itemId_warehouseId: { itemId: input.itemId, warehouseId: shift.warehouseId } },
       });
-      const restoreUnitCost = toNum(sb?.avgUnitCostBase, unitPrice);
+      const fallbackPerBase = dDiv(unitPrice, factorToBase, 4);
+      const restoreUnitCost = toNum(sb?.avgUnitCostBase, fallbackPerBase);
       const restored = await recordStockLayerInTx(tx, {
         itemId: input.itemId,
         warehouseId: shift.warehouseId,
         enteredQty: qty,
-        enteredUnitId: input.unitId || undefined,
-        factorToBase: 1,
-        qtyBase: qty,
+        enteredUnitId,
+        factorToBase,
+        qtyBase,
         unitCostBase: restoreUnitCost,
         movementType: "RETURN_IN",
         referenceType: "POS_SHIFT",
@@ -171,7 +216,7 @@ export async function recordPosShiftTransaction(input: {
         txType: input.txType,
         paymentMethod,
         itemId: input.itemId || null,
-        unitId: input.unitId || null,
+        unitId: resolvedEnteredUnitId,
         quantity: qty,
         subTotalBase,
         taxBase,
@@ -195,7 +240,11 @@ export async function recordPosShiftTransaction(input: {
       taxTotalBase = dAdd(taxTotalBase, taxBase, 4);
       cogsTotalBase = dAdd(cogsTotalBase, Math.max(0, cogsBase), 4);
     } else if (input.txType === "RETURN") {
-      cashReturnsBase = dAdd(cashReturnsBase, totalBase, 4);
+      if (paymentMethod === "CASH") {
+        cashReturnsBase = dAdd(cashReturnsBase, totalBase, 4);
+      } else {
+        cardSalesBase = dSub(cardSalesBase, totalBase, 4);
+      }
       taxTotalBase = dSub(taxTotalBase, taxBase, 4);
       cogsTotalBase = dSub(cogsTotalBase, Math.abs(cogsBase), 4);
     } else if (input.txType === "CASH_IN") {
@@ -242,6 +291,12 @@ export async function closePosShiftAndPostZReport(input: {
   if (countedCash < 0) throw new Error("COUNTED_CASH_NEGATIVE");
 
   return prisma.$transaction(async (tx) => {
+    if (!isSqliteRuntime() && typeof tx.$queryRawUnsafe === "function") {
+      await tx.$queryRawUnsafe(
+        `SELECT "id" FROM "PosShift" WHERE "id" = $1 FOR UPDATE`,
+        input.shiftId
+      );
+    }
     const shift = await tx.posShift.findUnique({
       where: { id: input.shiftId },
       include: { transactions: true },
@@ -257,6 +312,21 @@ export async function closePosShiftAndPostZReport(input: {
     const expectedCash = toNum(shift.expectedCashBase);
     const overShortBase = round4(dSub(countedCash, expectedCash, 4));
     const netDrawerCashDelta = round4(dSub(countedCash, openingFloat, 4));
+
+    const closedAt = new Date();
+    const claimed = await tx.posShift.updateMany({
+      where: { id: shift.id, status: "OPEN" },
+      data: {
+        status: "CLOSED",
+        countedCashBase: countedCash,
+        overShortBase,
+        closedAt,
+        notes: input.notes?.trim() || shift.notes,
+      },
+    });
+    if (claimed.count === 0) {
+      throw new Error("POS_SHIFT_ALREADY_CLOSED");
+    }
 
     let grossSalesExTax = 0;
     let grossReturnsExTax = 0;
@@ -296,7 +366,7 @@ export async function closePosShiftAndPostZReport(input: {
       });
     }
 
-    // Card / Wallet clearing
+    // Card / Wallet clearing (credit bank clearing if net card/wallet returns exceed sales)
     if (cardSales > 0.0001) {
       const bankAcc = await ensureStandardCoaAccountTx(
         tx,
@@ -308,6 +378,18 @@ export async function closePosShiftAndPostZReport(input: {
         projectId: shift.projectId,
         costCenterId: shift.costCenterId,
         memo: `مبيعات البطاقة والمحافظ الإلكترونية (${shift.shiftNumber})`,
+      });
+    } else if (cardSales < -0.0001) {
+      const bankAcc = await ensureStandardCoaAccountTx(
+        tx,
+        input.cardClearingAccountCode || "111201"
+      );
+      lines.push({
+        accountId: bankAcc.id,
+        credit: Math.abs(cardSales),
+        projectId: shift.projectId,
+        costCenterId: shift.costCenterId,
+        memo: `مرتجعات البطاقة والمحافظ الإلكترونية (${shift.shiftNumber})`,
       });
     }
 
@@ -402,7 +484,7 @@ export async function closePosShiftAndPostZReport(input: {
       });
     }
 
-    // COGS & Inventory
+    // COGS & Inventory (reverses cleanly when shift returns exceed sales)
     if (netCogs > 0.0001) {
       const cogsAcc = await ensureStandardCoaAccountTx(tx, ctrl.cogsInventoryAccount || "512201");
       const invAcc = await ensureStandardCoaAccountTx(tx, ctrl.inventoryAssetAccount || "113101");
@@ -422,18 +504,37 @@ export async function closePosShiftAndPostZReport(input: {
           memo: `تخفيض المخزون Z-Report (${shift.shiftNumber})`,
         }
       );
+    } else if (netCogs < -0.0001) {
+      const cogsAcc = await ensureStandardCoaAccountTx(tx, ctrl.cogsInventoryAccount || "512201");
+      const invAcc = await ensureStandardCoaAccountTx(tx, ctrl.inventoryAssetAccount || "113101");
+      const absCogs = Math.abs(netCogs);
+      lines.push(
+        {
+          accountId: invAcc.id,
+          debit: absCogs,
+          projectId: shift.projectId,
+          costCenterId: shift.costCenterId,
+          memo: `استرداد مخزون مرتجعات Z-Report (${shift.shiftNumber})`,
+        },
+        {
+          accountId: cogsAcc.id,
+          credit: absCogs,
+          projectId: shift.projectId,
+          costCenterId: shift.costCenterId,
+          memo: `عكس تكلفة البضاعة المباعة Z-Report (${shift.shiftNumber})`,
+        }
+      );
     }
 
     let journalEntry: { id: string; entryNumber: string } | null = null;
     if (lines.length >= 2) {
-      const closedAt = new Date();
       journalEntry = await postJournalEntry({
         tx,
         date: closedAt,
         reference: shift.shiftNumber,
         narrationAr: `تقرير إقفال وردية نقطة البيع Z-Report (${shift.shiftNumber} / ${shift.registerCode})`,
         narrationEn: `POS Shift Z-Report (${shift.shiftNumber} / ${shift.registerCode})`,
-        sourceType: "POS_Z_REPORT",
+        sourceType: "POS_SHIFT",
         sourceId: shift.id,
         projectId: shift.projectId,
         costCenterId: shift.costCenterId,
@@ -447,12 +548,7 @@ export async function closePosShiftAndPostZReport(input: {
     const closedShift = await tx.posShift.update({
       where: { id: shift.id },
       data: {
-        status: "CLOSED",
-        countedCashBase: countedCash,
-        overShortBase,
-        closedAt: new Date(),
         zReportJournalEntryId: journalEntry?.id || null,
-        notes: input.notes?.trim() || shift.notes,
       },
       include: { transactions: true },
     });

@@ -550,13 +550,13 @@ export function BarcodeControlPanel({
       {activeTab === "workbench" && (
         <div className="card-surface rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-3">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-2">
-            <input
+            <input id="fld-barcodecontrolpanel-1" name="fld_barcodecontrolpanel_2" aria-label="بحث بالاسم، SKU، الباركود، البديل، أو رقم التشغيلة..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="بحث بالاسم، SKU، الباركود، البديل، أو رقم التشغيلة..."
               className="md:col-span-5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
             />
-            <select
+            <select id="fld-barcodecontrolpanel-3" name="fld_barcodecontrolpanel_4"
               aria-label="تصفية حالة الباركود"
               value={filter}
               onChange={(e) => setFilter(e.target.value as BarcodeWorkbenchFilter)}
@@ -568,7 +568,7 @@ export function BarcodeControlPanel({
               <option value="NEAR_EXPIRY">قرب انتهاء الصلاحية / منتهي FEFO ({stats.nearExpiryCount})</option>
               <option value="BATCH_TRACKED">أصناف متتبعة بالتشغيلة ({stats.batchTrackedCount})</option>
             </select>
-            <select
+            <select id="fld-barcodecontrolpanel-5" name="fld_barcodecontrolpanel_6"
               aria-label="تصفية المستودع"
               value={warehouseId}
               onChange={(e) => setWarehouseId(e.target.value)}
@@ -601,7 +601,7 @@ export function BarcodeControlPanel({
                   return (
                     <tr key={item.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
                       <td className="p-2 text-center">
-                        <input
+                        <input id={String("fld-barcodecontrolpanel-7")} name="fld_barcodecontrolpanel_8" aria-label="تحديد / Checkbox"
                           type="checkbox"
                           checked={checked}
                           disabled={!item.barcode}
@@ -798,7 +798,7 @@ export function BarcodeControlPanel({
               <label htmlFor={`${uid}-preset`} className="block text-[10px] font-bold text-slate-500 mb-1">
                 قالب المقاس / الورقة
               </label>
-              <select
+              <select name="fld_barcodecontrolpanel_9"
                 id={`${uid}-preset`}
                 value={presetId}
                 onChange={(e) => setPresetId(e.target.value as LabelPresetId)}
@@ -815,7 +815,7 @@ export function BarcodeControlPanel({
               <label htmlFor={`${uid}-copies`} className="block text-[10px] font-bold text-slate-500 mb-1">
                 عدد النسخ لكل صنف
               </label>
-              <input
+              <input name="fld_barcodecontrolpanel_10"
                 id={`${uid}-copies`}
                 type="number"
                 min={1}
@@ -829,7 +829,7 @@ export function BarcodeControlPanel({
               <label htmlFor={`${uid}-lan`} className="block text-[10px] font-bold text-slate-500 mb-1">
                 مرحّل الطباعة الشبكي (LAN Print Relay URL — اختياري)
               </label>
-              <input
+              <input name="fld_barcodecontrolpanel_11"
                 id={`${uid}-lan`}
                 value={lanPrinterRelayUrl}
                 onChange={(e) => setLanPrinterRelayUrl(e.target.value)}
@@ -843,16 +843,16 @@ export function BarcodeControlPanel({
           {/* RBAC-Gated Field Toggles */}
           <div className="flex flex-wrap items-center gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
             <label className="inline-flex items-center gap-1.5 font-bold">
-              <input type="checkbox" checked={showWholesale} onChange={(e) => setShowWholesale(e.target.checked)} />
+              <input id="fld-barcodecontrolpanel-12" name="fld_barcodecontrolpanel_13" type="checkbox" checked={showWholesale} onChange={(e) => setShowWholesale(e.target.checked)} />
               <span>إظهار سعر الجملة</span>
             </label>
             <label className="inline-flex items-center gap-1.5 font-bold">
-              <input type="checkbox" checked={showRetail} onChange={(e) => setShowRetail(e.target.checked)} />
+              <input id="fld-barcodecontrolpanel-14" name="fld_barcodecontrolpanel_15" type="checkbox" checked={showRetail} onChange={(e) => setShowRetail(e.target.checked)} />
               <span>إظهار سعر التجزئة</span>
             </label>
             {canViewCost ? (
               <label className="inline-flex items-center gap-1.5 font-bold text-amber-700 dark:text-amber-300">
-                <input type="checkbox" checked={showCost} onChange={(e) => setShowCost(e.target.checked)} />
+                <input id="fld-barcodecontrolpanel-16" name="fld_barcodecontrolpanel_17" type="checkbox" checked={showCost} onChange={(e) => setShowCost(e.target.checked)} />
                 <span>إظهار التكلفة الداخلية (RBAC مخوّل)</span>
               </label>
             ) : (
@@ -862,11 +862,11 @@ export function BarcodeControlPanel({
               </span>
             )}
             <label className="inline-flex items-center gap-1.5 font-bold">
-              <input type="checkbox" checked={showBatchExp} onChange={(e) => setShowBatchExp(e.target.checked)} />
+              <input id="fld-barcodecontrolpanel-18" name="fld_barcodecontrolpanel_19" type="checkbox" checked={showBatchExp} onChange={(e) => setShowBatchExp(e.target.checked)} />
               <span>التشغيلة والصلاحية (FEFO)</span>
             </label>
             <label className="inline-flex items-center gap-1.5 font-bold">
-              <input type="checkbox" checked={showLocation} onChange={(e) => setShowLocation(e.target.checked)} />
+              <input id="fld-barcodecontrolpanel-20" name="fld_barcodecontrolpanel_21" type="checkbox" checked={showLocation} onChange={(e) => setShowLocation(e.target.checked)} />
               <span>الموقع المخزني</span>
             </label>
           </div>
@@ -1151,8 +1151,8 @@ export function BarcodeControlPanel({
               )}
             </div>
             <div>
-              <label className="block text-[10px] font-bold text-slate-500 mb-1">نظام الترميز (Symbology)</label>
-              <select
+              <label htmlFor="fld-barcodecontrolpanel-22" className="block text-[10px] font-bold text-slate-500 mb-1">نظام الترميز (Symbology)</label>
+              <select id="fld-barcodecontrolpanel-22" name="fld_barcodecontrolpanel_23" aria-label="اختيار / Select"
                 value={recodeSymbology}
                 onChange={(e) => setRecodeSymbology(e.target.value as BarcodeSymbology)}
                 className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
@@ -1165,10 +1165,10 @@ export function BarcodeControlPanel({
               </select>
             </div>
             <div>
-              <label className="block text-[10px] font-bold text-slate-500 mb-1">
+              <label htmlFor="fld-barcodecontrolpanel-24" className="block text-[10px] font-bold text-slate-500 mb-1">
                 الباركود الجديد (اتركه فارغاً للتوليد التلقائي مع رقم تحقق صحيح)
               </label>
-              <input
+              <input id="fld-barcodecontrolpanel-24" name="fld_barcodecontrolpanel_25" aria-label="توليد تلقائي فريد..."
                 value={recodeValue}
                 onChange={(e) => setRecodeValue(e.target.value)}
                 placeholder="توليد تلقائي فريد..."
@@ -1177,10 +1177,10 @@ export function BarcodeControlPanel({
               />
             </div>
             <div>
-              <label className="block text-[10px] font-bold text-slate-500 mb-1">
+              <label htmlFor="fld-barcodecontrolpanel-26" className="block text-[10px] font-bold text-slate-500 mb-1">
                 سبب الإصدار / إعادة الترميز (إلزامي للتدقيق)
               </label>
-              <input
+              <input id="fld-barcodecontrolpanel-26" name="fld_barcodecontrolpanel_27" aria-label="مثال: تعارض باركود مورد / تحديث عبوة كرتون جديدة"
                 required
                 value={recodeReason}
                 onChange={(e) => setRecodeReason(e.target.value)}
@@ -1190,7 +1190,7 @@ export function BarcodeControlPanel({
             </div>
             {recodeTarget.currentBarcode && (
               <label className="inline-flex items-center gap-2 font-bold text-[11px]">
-                <input
+                <input id="fld-barcodecontrolpanel-28" name="fld_barcodecontrolpanel_29"
                   type="checkbox"
                   checked={preserveAlias}
                   onChange={(e) => setPreserveAlias(e.target.checked)}
@@ -1238,8 +1238,8 @@ export function BarcodeControlPanel({
               {aliasTargetItem.nameAr} (<bdi dir="ltr" className="font-mono">{aliasTargetItem.sku}</bdi>)
             </div>
             <div>
-              <label className="block text-[10px] font-bold text-slate-500 mb-1">قيمة الباركود البديل</label>
-              <input
+              <label htmlFor="fld-barcodecontrolpanel-30" className="block text-[10px] font-bold text-slate-500 mb-1">قيمة الباركود البديل</label>
+              <input id="fld-barcodecontrolpanel-30" name="fld_barcodecontrolpanel_31" aria-label="6291001001011"
                 required
                 value={aliasCode}
                 onChange={(e) => setAliasCode(e.target.value)}
@@ -1250,8 +1250,8 @@ export function BarcodeControlPanel({
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-[10px] font-bold text-slate-500 mb-1">نوع البديل</label>
-                <select
+                <label htmlFor="fld-barcodecontrolpanel-32" className="block text-[10px] font-bold text-slate-500 mb-1">نوع البديل</label>
+                <select id="fld-barcodecontrolpanel-32" name="fld_barcodecontrolpanel_33" aria-label="اختيار / Select"
                   value={aliasType}
                   onChange={(e) => setAliasType(e.target.value as BarcodeAliasType)}
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
@@ -1264,8 +1264,8 @@ export function BarcodeControlPanel({
                 </select>
               </div>
               <div>
-                <label className="block text-[10px] font-bold text-slate-500 mb-1">ربط بوحدة تعبئة</label>
-                <select
+                <label htmlFor="fld-barcodecontrolpanel-34" className="block text-[10px] font-bold text-slate-500 mb-1">ربط بوحدة تعبئة</label>
+                <select id="fld-barcodecontrolpanel-34" name="fld_barcodecontrolpanel_35" aria-label="اختيار / Select"
                   value={aliasConversionId}
                   onChange={(e) => setAliasConversionId(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
@@ -1280,8 +1280,8 @@ export function BarcodeControlPanel({
               </div>
             </div>
             <div>
-              <label className="block text-[10px] font-bold text-slate-500 mb-1">ملاحظة</label>
-              <input
+              <label htmlFor="fld-barcodecontrolpanel-36" className="block text-[10px] font-bold text-slate-500 mb-1">ملاحظة</label>
+              <input id="fld-barcodecontrolpanel-36" name="fld_barcodecontrolpanel_37" aria-label="مثال: باركود المورد الرئيسي / كرتون دفعة 2026"
                 value={aliasNote}
                 onChange={(e) => setAliasNote(e.target.value)}
                 placeholder="مثال: باركود المورد الرئيسي / كرتون دفعة 2026"

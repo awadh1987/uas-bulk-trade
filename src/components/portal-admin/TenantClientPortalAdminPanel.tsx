@@ -2282,7 +2282,7 @@ export function TenantClientPortalAdminPanel({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <input
+                      <input id={String("fld-tenantclientportaladminpanel-1")} name="fld_tenantclientportaladminpanel_2"
                         type="email"
                         dir="ltr"
                         aria-label={`البريد الإلكتروني للعميل ${uc.nameAr}`}

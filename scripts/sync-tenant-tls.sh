@@ -19,7 +19,10 @@ const fs = require("fs");
 const reg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
 const tenants = Array.isArray(reg) ? reg : Array.isArray(reg.tenants) ? reg.tenants : [];
 const domains = new Set(["trading-ye.online", "www.trading-ye.online"]);
+const INACTIVE = new Set(["SUSPENDED", "REVOKED", "DELETED", "ARCHIVED", "INACTIVE", "EXPIRED"]);
 for (const t of tenants) {
+  const status = String(t.status || "ACTIVE").trim().toUpperCase();
+  if (INACTIVE.has(status)) continue;
   const slug = String(t.slug || "").trim().toLowerCase();
   if (slug && slug !== "default" && /^[a-z0-9-]+$/.test(slug)) {
     domains.add(`${slug}.trading-ye.online`);

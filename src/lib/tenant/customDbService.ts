@@ -1,4 +1,7 @@
+import dns from "node:dns/promises";
 import net from "node:net";
+import { isForbiddenIp } from "@/lib/security/ssrfGuard";
+import { assertNotProdDatabaseInTest } from "@/lib/testDbGuard";
 import { PrismaClient, type TenantDatabaseConfig } from "@prisma/client";
 import { ensureCentralPostgresRegistryReady } from "@/lib/clientPortal/ensurePortalSchema";
 import { ensureSqliteDatabaseReady, isSqliteRuntime } from "@/lib/sqliteBootstrap";
@@ -454,6 +457,40 @@ export function validateCustomPostgresTarget(input: CustomPostgresTargetInput): 
   };
 }
 
+export async function assertSafeResolvedCustomDbHost(
+  host: string,
+  options: { allowLocalInTest?: boolean } = {}
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const cleanHost = String(host || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!cleanHost) {
+    return { ok: false, error: "SSRF_BLOCKED: Empty database host" };
+  }
+  const allowLocal = options.allowLocalInTest === true && process.env.NODE_ENV === "test";
+  if (net.isIP(cleanHost)) {
+    if (isForbiddenIp(cleanHost) && !allowLocal) {
+      return { ok: false, error: `SSRF_BLOCKED: Forbidden database IP ${cleanHost}` };
+    }
+    return { ok: true };
+  }
+  try {
+    const records = await dns.lookup(cleanHost, { all: true, verbatim: true });
+    if (!records || records.length === 0) {
+      return { ok: false, error: `SSRF_BLOCKED: Unable to resolve database host ${cleanHost}` };
+    }
+    for (const rec of records) {
+      if (isForbiddenIp(rec.address) && !allowLocal) {
+        return {
+          ok: false,
+          error: `SSRF_BLOCKED: Database host ${cleanHost} resolved to forbidden IP ${rec.address}`,
+        };
+      }
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: `SSRF_BLOCKED: DNS lookup failed for database host ${cleanHost}` };
+  }
+}
+
 export function buildCustomPostgresConnectionUrl(params: {
   host: string;
   port: number;
@@ -866,6 +903,15 @@ export async function testTenantDatabaseConnection(params: {
     return { ok: false, status: 400, code: "INVALID_CUSTOM_DB_TARGET", error: resolved.error };
   }
 
+  const dnsCheck = await assertSafeResolvedCustomDbHost(
+    new URL(resolved.url).hostname,
+    { allowLocalInTest: Boolean(process.env.UAS_EPHEMERAL_PG_TEST_PORT) }
+  );
+  if (!dnsCheck.ok) {
+    return { ok: false, status: 400, code: "SSRF_BLOCKED", error: dnsCheck.error };
+  }
+
+  assertNotProdDatabaseInTest(resolved.url);
   const client = new PrismaClient({
     datasources: { db: { url: resolved.url } },
     log: ["error"],
@@ -1027,6 +1073,7 @@ export async function provisionTenantCustomDatabase(params: {
     connectionLimit: 2,
   });
 
+  assertNotProdDatabaseInTest(targetUrl);
   const targetClient = new PrismaClient({
     datasources: { db: { url: targetUrl } },
     log: ["error"],

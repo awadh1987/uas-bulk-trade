@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
-import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
+import { ensureSqliteDatabaseReady, isSqliteRuntime } from "@/lib/sqliteBootstrap";
 import {
   ensureDefaultCategoriesSeeded,
   ensureDefaultUomsSeeded,
@@ -64,7 +64,6 @@ import {
 } from "@/lib/catalog/catalogImportEngine";
 import { ensureCommercialTenantDefaults } from "@/lib/tenant/commercialBootstrapDefaults";
 import {
-  normalizeCatalogSearchText,
   searchTenantCatalogTypeahead,
 } from "@/lib/catalog/catalogSearchEngine";
 
@@ -270,58 +269,36 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const rawPageSize = req.nextUrl.searchParams.get("pageSize");
     const pageSize =
       rawPageSize && Number.isFinite(Number(rawPageSize)) && Number(rawPageSize) > 0
-        ? Math.min(2000, Math.max(50, Math.floor(Number(rawPageSize))))
-        : null;
+        ? Math.min(2000, Math.max(10, Math.floor(Number(rawPageSize))))
+        : 200;
     const skipMeta = req.nextUrl.searchParams.get("skipMeta") === "true" || Boolean(cursor);
 
-    let normalizedMatchIds: string[] | null = null;
-    if (search) {
-      const normQ = normalizeCatalogSearchText(search);
-      const tokens = normQ ? normQ.split(" ").filter(Boolean) : [];
-      const lightRows = await prisma.inventoryItem.findMany({
-        where: {
-          tenantSlug,
-          ...(statusFilter ? { status: statusFilter } : {}),
-        },
-        select: {
-          id: true,
-          sku: true,
-          barcode: true,
-          nameAr: true,
-          nameEn: true,
-          brand: true,
-          tagsJson: true,
-          conversions: { where: { isActive: true }, select: { barcode: true } },
-          barcodeAliases: { where: { isActive: true }, select: { barcode: true } },
-        },
-      });
-      normalizedMatchIds = lightRows
-        .filter((row) => {
-          const blob = normalizeCatalogSearchText(
-            [
-              row.sku,
-              row.barcode,
-              row.nameAr,
-              row.nameEn,
-              row.brand,
-              parseTagsJson(row.tagsJson).join(" "),
-              ...row.conversions.map((c) => c.barcode || ""),
-              ...row.barcodeAliases.map((a) => a.barcode || ""),
-            ]
-              .filter(Boolean)
-              .join(" ")
-          );
-          if (!normQ) return true;
-          if (blob.includes(normQ)) return true;
-          return tokens.length > 1 && tokens.every((t) => blob.includes(t));
-        })
-        .map((r) => r.id);
-    }
+    const searchMode = !isSqliteRuntime() ? { mode: "insensitive" as const } : {};
+    const searchOrClauses = search
+      ? [
+          { sku: { contains: search, ...searchMode } },
+          { barcode: { contains: search, ...searchMode } },
+          { nameAr: { contains: search, ...searchMode } },
+          { nameEn: { contains: search, ...searchMode } },
+          { brand: { contains: search, ...searchMode } },
+          { tagsJson: { contains: search, ...searchMode } },
+          {
+            conversions: {
+              some: { isActive: true, barcode: { contains: search, ...searchMode } },
+            },
+          },
+          {
+            barcodeAliases: {
+              some: { isActive: true, barcode: { contains: search, ...searchMode } },
+            },
+          },
+        ]
+      : null;
 
     const itemsWhere = {
       tenantSlug,
       ...(statusFilter ? { status: statusFilter } : {}),
-      ...(normalizedMatchIds !== null ? { id: { in: normalizedMatchIds } } : {}),
+      ...(searchOrClauses ? { OR: searchOrClauses } : {}),
     };
 
     const [items, totalCount, archivedCount, units, categories, warehouses, publishedCards, importBatches] = await Promise.all([
@@ -329,7 +306,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         where: itemsWhere,
         orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
         ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-        ...(pageSize ? { take: pageSize + 1 } : {}),
+        take: pageSize + 1,
         include: {
           category: true,
           baseUnit: true,
@@ -361,6 +338,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       prisma.portalCatalogBoardItem.findMany({
         where: { isPublished: true, inventoryItemId: { not: null } },
         select: { inventoryItemId: true },
+        take: 5000,
       }),
       skipMeta
         ? Promise.resolve([])

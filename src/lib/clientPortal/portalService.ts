@@ -1,5 +1,8 @@
 import crypto from "node:crypto";
+import { safeOutboundFetch } from "@/lib/security/ssrfGuard";
 import { Prisma } from "@prisma/client";
+
+const DUMMY_CLIENT_PASSWORD_HASH = hashPassword("trading-ye-portal-dummy-timing-guard-v1");
 import { prisma } from "@/lib/prisma";
 import { appendAuditLogTx, hashPassword, verifyPassword } from "@/lib/serverBootstrap";
 import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
@@ -481,6 +484,8 @@ export async function authenticateClientPortalAccount(params: {
   const effectiveSlug = (params.tenantSlug || getActiveTenantSlug() || "default").trim().toLowerCase();
   const account = await findClientAccountByIdentifier(idRaw, effectiveSlug);
   if (!account) {
+    // Timing-hardened dummy scrypt check using valid format so unknown vs known identifiers take similar time
+    verifyPassword(password, DUMMY_CLIENT_PASSWORD_HASH);
     throw new Error("بيانات الدخول غير صحيحة");
   }
 
@@ -497,6 +502,7 @@ export async function authenticateClientPortalAccount(params: {
     throw new Error("بيانات الدخول غير صحيحة");
   }
 
+  // Disclose account status only after password verification
   if (account.status === "REJECTED") {
     throw new Error(account.rejectedReason || "تم رفض هذا الحساب من قبل المنشأة");
   }
@@ -4857,9 +4863,11 @@ async function dispatchOptionalResetEmailWebhook(params: {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     const token = (process.env.UAS_ALERT_EMAIL_WEBHOOK_TOKEN || "").trim();
     if (token) headers["Authorization"] = `Bearer ${token}`;
-    const res = await fetch(emailWebhookUrl, {
+    const res = await safeOutboundFetch(emailWebhookUrl, {
       method: "POST",
       headers,
+      timeoutMs: 8_000,
+      circuitKey: "client-portal-reset-webhook",
       body: JSON.stringify({
         kind: "CLIENT_PASSWORD_RESET",
         tenantSlug: params.tenantSlug,

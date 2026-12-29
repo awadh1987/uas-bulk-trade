@@ -36,18 +36,18 @@ function getWindowsHardwareDetails(): { boardUuid: string; cpuId: string; machin
   try {
     const wmicBoard = execSync("wmic csproduct get uuid", { encoding: "utf8", timeout: 4000, stdio: ["ignore", "pipe", "ignore"] });
     boardUuid = wmicBoard.replace(/UUID/i, "").trim();
-  } catch {}
+  } catch { }
 
   try {
     const wmicCpu = execSync("wmic cpu get processorid", { encoding: "utf8", timeout: 4000, stdio: ["ignore", "pipe", "ignore"] });
     cpuId = wmicCpu.replace(/ProcessorId/i, "").trim();
-  } catch {}
+  } catch { }
 
   try {
     const regOut = execSync('reg query "HKLM\\SOFTWARE\\Microsoft\\Cryptography" /v MachineGuid', { encoding: "utf8", timeout: 4000, stdio: ["ignore", "pipe", "ignore"] });
     const match = regOut.match(/MachineGuid\s+REG_SZ\s+([^\r\n]+)/i);
     if (match && match[1]) machineGuid = match[1].trim();
-  } catch {}
+  } catch { }
 
   return { boardUuid, cpuId, machineGuid };
 }
@@ -64,7 +64,7 @@ function getLinuxMachineId(): string {
         const id = fs.readFileSync(/*turbopackIgnore: true*/ p, "utf8").trim();
         if (id && id.length > 5) return id;
       }
-    } catch {}
+    } catch { }
   }
   return "";
 }
@@ -87,11 +87,22 @@ export function computeHwid(): { hwid: string; requestCode: string } {
   } else {
     machineGuid = getLinuxMachineId();
     try {
-      boardUuid = execSync("cat /sys/class/dmi/id/product_uuid", { encoding: "utf8" }).trim();
-    } catch {}
+      const dmiPath = "/sys/class/dmi/id/product_uuid";
+      if (fs.existsSync(/*turbopackIgnore: true*/ dmiPath)) {
+        boardUuid = fs.readFileSync(/*turbopackIgnore: true*/ dmiPath, "utf8").trim();
+      }
+    } catch {
+      // Non-root service users cannot read product_uuid (0400 root:root); rely on machine-id + cpuinfo silently
+    }
     try {
-      cpuId = execSync("lscpu | grep 'Model name' | head -1", { encoding: "utf8" }).trim();
-    } catch {}
+      if (fs.existsSync(/*turbopackIgnore: true*/ "/proc/cpuinfo")) {
+        const cpuInfo = fs.readFileSync(/*turbopackIgnore: true*/ "/proc/cpuinfo", "utf8");
+        const modelLine = cpuInfo.split("\n").find((l) => /^model name\s*:/i.test(l));
+        if (modelLine) cpuId = modelLine.trim();
+      }
+    } catch {
+      // Ignore unreadable /proc/cpuinfo
+    }
   }
 
   // Consistent machine identity

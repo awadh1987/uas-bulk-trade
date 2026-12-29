@@ -366,7 +366,7 @@ export function ClientCatalogPricingBoard({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <select
+          <select id="fld-clientcatalogpricingboard-1" name="fld_clientcatalogpricingboard_2"
             aria-label={isAr ? "عدد الأصناف في الصفحة" : "Items per page"}
             value={String(pageSize)}
             onChange={(e) => {
@@ -393,7 +393,7 @@ export function ClientCatalogPricingBoard({
           </button>
 
           {effectiveTotalPages > 1 && (
-            <select
+            <select id="fld-clientcatalogpricingboard-3" name="fld_clientcatalogpricingboard_4"
               aria-label={isAr ? "انتقال إلى صفحة" : "Jump to page"}
               value={String(effectivePage)}
               onChange={(e) => setPage(Math.max(1, Number(e.target.value) || 1))}

@@ -123,7 +123,16 @@ for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     process.exit(1);
   });
 }
+process.on("uncaughtException", (err) => {
+  console.error("[build-commercial-release] uncaughtException — restoring platform dirs:", err);
+  restoreDesktopPlatformDirs();
+  process.exit(1);
+});
 process.on("exit", () => restoreDesktopPlatformDirs());
+if (fs.existsSync("/etc/systemd/system/trading-ye.service") && process.env.ALLOW_DESTRUCTIVE_LIVE_BUILD !== "1") {
+  console.error("[build-commercial-release] REFUSED: Detected live production host. Run from an isolated checkout or set ALLOW_DESTRUCTIVE_LIVE_BUILD=1.");
+  process.exit(1);
+}
 
 // Recover any leftover stashed dirs before checking build state
 restoreDesktopPlatformDirs();

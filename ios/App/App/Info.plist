@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-        <string>UAS Accounting</string>
+        <string>Trading-YE</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -66,5 +66,22 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Used to scan barcodes and capture payment or invoice receipts.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Used for Arabic and English voice commands in Trading-YE AI Copilot.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Used to transcribe voice commands inside Trading-YE.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Used to import customer or vendor phone numbers when you choose to.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Used to attach payment proofs, receipts, and product images.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Used to save exported invoices and financial reports to your photo library.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<false/>
+	</dict>
 </dict>
 </plist>

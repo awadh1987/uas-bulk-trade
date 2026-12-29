@@ -24,6 +24,7 @@ import {
 import { syncPublishedCatalogStockTx } from "@/lib/clientPortal/catalogStockSync";
 import { normalizeClientPhone } from "@/lib/clientPortal/clientAuth";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
+import { isSqliteRuntime } from "@/lib/sqliteBootstrap";
 import { dAdd, dMul, dSub, round2Decimal, round4Decimal } from "@/lib/decimalMath";
 
 export const AFTER_SALE_META_KIND = "AFTER_SALE_REQUEST_V1";
@@ -1176,8 +1177,12 @@ async function markAfterSaleRequestExecutedTx(
     executedDocumentNumber: params.executedDocumentNumber,
     executedRefundAmount: round2Decimal(params.executedRefundAmount),
   };
-  await tx.clientGoodsRequest.update({
-    where: { id: row.id },
+  const claimed = await tx.clientGoodsRequest.updateMany({
+    where: {
+      id: row.id,
+      tenantSlug: params.tenantSlug,
+      status: { notIn: ["COMPLETED", "CANCELLED"] },
+    },
     data: {
       status: "COMPLETED",
       lifecycleStatus: "delivered",
@@ -1188,6 +1193,53 @@ async function markAfterSaleRequestExecutedTx(
       customDataJson: JSON.stringify(nextMeta),
     },
   });
+  if (claimed.count === 0) {
+    throw new Error("AFTER_SALE_ALREADY_PROCESSED: تمت معالجة الطلب مسبقاً.");
+  }
+}
+
+export function computePartialReturnRefundSettlement(input: {
+  totalAmount: number;
+  refreshedPaidAmount: number;
+  creditNoteUnappliedAmount: number;
+  actualRefund: number;
+}): {
+  unappliedSettledByRefund: number;
+  nextCreditNoteUnapplied: number;
+  refundReducingOrigPaid: number;
+  nextPaid: number;
+  nextDue: number;
+  nextStatus: "PAID" | "PARTIALLY_PAID" | "POSTED";
+} {
+  const cnUnapplied = Math.max(0, round2Decimal(Number(input.creditNoteUnappliedAmount || 0)));
+  const refund = Math.max(0, round2Decimal(Number(input.actualRefund || 0)));
+  const unappliedSettledByRefund = round2Decimal(Math.min(refund, cnUnapplied));
+  const nextCreditNoteUnapplied = Math.max(
+    0,
+    round2Decimal(dSub(cnUnapplied, unappliedSettledByRefund, 2))
+  );
+  const refundReducingOrigPaid = Math.max(
+    0,
+    round2Decimal(dSub(refund, unappliedSettledByRefund, 2))
+  );
+  const nextPaid = Math.max(
+    0,
+    round2Decimal(dSub(Number(input.refreshedPaidAmount || 0), refundReducingOrigPaid, 2))
+  );
+  const nextDue = Math.max(
+    0,
+    round2Decimal(dSub(Number(input.totalAmount || 0), nextPaid, 2))
+  );
+  const nextStatus: "PAID" | "PARTIALLY_PAID" | "POSTED" =
+    nextDue <= 0.005 ? "PAID" : nextPaid > 0.005 ? "PARTIALLY_PAID" : "POSTED";
+  return {
+    unappliedSettledByRefund,
+    nextCreditNoteUnapplied,
+    refundReducingOrigPaid,
+    nextPaid,
+    nextDue,
+    nextStatus,
+  };
 }
 
 /**
@@ -1224,6 +1276,44 @@ export async function executePartialReturnAndRefund(params: {
   }
 
   return prisma.$transaction(async (tx) => {
+    if (!isSqliteRuntime() && typeof tx.$queryRawUnsafe === "function") {
+      await tx.$queryRawUnsafe(
+        'SELECT "id" FROM "SalesInvoice" WHERE "id" = $1 FOR UPDATE',
+        params.invoiceId
+      );
+      if (params.requestId) {
+        await tx.$queryRawUnsafe(
+          'SELECT "id" FROM "ClientGoodsRequest" WHERE "id" = $1 FOR UPDATE',
+          params.requestId
+        );
+      }
+    }
+
+    if (params.requestId) {
+      const reqRow = await tx.clientGoodsRequest.findFirst({
+        where: { id: params.requestId, tenantSlug: params.tenantSlug },
+      });
+      if (!reqRow) {
+        throw new Error("AFTER_SALE_REQUEST_NOT_FOUND: طلب ما بعد البيع غير موجود.");
+      }
+      const reqMeta = parseAfterSaleMeta(reqRow.customDataJson);
+      if (!reqMeta) {
+        throw new Error("AFTER_SALE_REQUEST_NOT_FOUND: طلب ما بعد البيع غير موجود.");
+      }
+      if (
+        reqRow.status === "COMPLETED" ||
+        reqRow.status === "CANCELLED" ||
+        reqMeta.requestStatus !== "PENDING_STAFF_APPROVAL"
+      ) {
+        throw new Error(
+          `AFTER_SALE_ALREADY_PROCESSED: تمت معالجة الطلب مسبقاً (${reqMeta.requestStatus}).`
+        );
+      }
+      if (reqMeta.invoiceId && reqMeta.invoiceId !== params.invoiceId) {
+        throw new Error("AFTER_SALE_INVOICE_MISMATCH: الطلب لا يطابق الفاتورة المحددة.");
+      }
+    }
+
     const orig = await tx.salesInvoice.findFirst({
       where: { id: params.invoiceId, tenantSlug: params.tenantSlug },
       include: {
@@ -1252,6 +1342,11 @@ export async function executePartialReturnAndRefund(params: {
       .map((l) => {
         const origLine = l.invoiceItemId ? origItemById.get(l.invoiceItemId) : undefined;
         const qty = round4Decimal(Number(l.quantity) || 0);
+        if (origLine && qty > round4Decimal(Number(origLine.quantity || 0)) + 0.0001) {
+          throw new Error(
+            "RETURN_EXCEEDS_INVOICE: كمية المرتجع تتجاوز الكمية الأصلية للصنف."
+          );
+        }
         const unitPrice = round2Decimal(
           l.unitPrice !== undefined ? Number(l.unitPrice) : Number(origLine?.unitPrice || 0)
         );
@@ -1285,7 +1380,7 @@ export async function executePartialReturnAndRefund(params: {
         status: { not: "VOIDED" },
         documentStatus: { not: "VOIDED" },
       },
-      select: { totalAmount: true },
+      select: { totalAmount: true, unappliedAmount: true },
     });
     const priorReturnedTotal = round2Decimal(
       priorCreditNotes.reduce((s, cn) => dAdd(s, Number(cn.totalAmount || 0), 2), 0)
@@ -1295,6 +1390,23 @@ export async function executePartialReturnAndRefund(params: {
         `RETURN_EXCEEDS_INVOICE: إجمالي المرتجعات (${dAdd(priorReturnedTotal, returnTotal, 2)}) يتجاوز إجمالي الفاتورة (${origTotal}).`
       );
     }
+
+    const priorSettledByCreditNotes = round2Decimal(
+      priorCreditNotes.reduce(
+        (s, cn) =>
+          dAdd(
+            s,
+            Math.max(0, dSub(Number(cn.totalAmount || 0), Number(cn.unappliedAmount || 0), 2)),
+            2
+          ),
+        0
+      )
+    );
+    const origPaidBeforeReturn = round2Decimal(Number(orig.paidAmount || 0));
+    const netCashRefundable = Math.max(
+      0,
+      round2Decimal(dSub(origPaidBeforeReturn, priorSettledByCreditNotes, 2))
+    );
 
     // 1) Post canonical Sales CREDIT_NOTE -> restores stock via RETURN_IN + DR Inventory / CR COGS + DR Revenue / CR AR
     const cnRes = await postSalesInvoice({
@@ -1313,12 +1425,11 @@ export async function executePartialReturnAndRefund(params: {
     });
 
     // 2) Optional cash refund from TreasuryAccount for paid portion (balanced DR Customer AR / CR Treasury GL)
-    const origPaid = round2Decimal(Number(orig.paidAmount || 0));
     const wantedRefund =
       params.refundCashAmount !== undefined
         ? Math.max(0, round2Decimal(Number(params.refundCashAmount) || 0))
-        : Math.min(returnTotal, origPaid);
-    const actualRefund = round2Decimal(Math.min(wantedRefund, returnTotal, origPaid));
+        : Math.min(returnTotal, netCashRefundable);
+    const actualRefund = round2Decimal(Math.min(wantedRefund, returnTotal, netCashRefundable));
     let refundJournalEntryId: string | null = null;
 
     if (actualRefund > 0.005) {
@@ -1338,7 +1449,9 @@ export async function executePartialReturnAndRefund(params: {
         reference: `REFUND-${cnRes.invoice.invoiceNumber}`,
         narrationAr: `رد مبلغ نقدي للعميل (${orig.customer.nameAr}) عن مرتجع جزئي ${cnRes.invoice.invoiceNumber} / ${orig.invoiceNumber}`,
         narrationEn: `Cash Refund for Sales Credit Note ${cnRes.invoice.invoiceNumber}`,
-        sourceType: "RECEIPT_VOUCHER",
+        sourceType: "CUSTOMER_RECEIPT",
+        sourceId: cnRes.invoice.id,
+        skipApprovalCheck: true,
         createdById: params.actor.userId ?? undefined,
         lines: [
           {
@@ -1359,19 +1472,28 @@ export async function executePartialReturnAndRefund(params: {
       });
       refundJournalEntryId = refundJe.id;
 
-      // Update original invoice paid/balance cleanly after cash refund
+      // Update original invoice paid/balance cleanly after cash refund (single-counted against CREDIT_NOTE)
       const refreshedOrig = await tx.salesInvoice.findUniqueOrThrow({ where: { id: orig.id } });
-      const nextPaid = Math.max(0, round2Decimal(dSub(Number(refreshedOrig.paidAmount || 0), actualRefund, 2)));
-      const nextDue = Math.max(
-        0,
-        round2Decimal(dSub(Number(refreshedOrig.totalAmount || 0), dAdd(nextPaid, returnTotal, 2), 2))
-      );
+      const settlement = computePartialReturnRefundSettlement({
+        totalAmount: Number(refreshedOrig.totalAmount || 0),
+        refreshedPaidAmount: Number(refreshedOrig.paidAmount || 0),
+        creditNoteUnappliedAmount: Number(cnRes.invoice.unappliedAmount || 0),
+        actualRefund,
+      });
+
+      if (settlement.unappliedSettledByRefund > 0.005) {
+        await tx.salesInvoice.update({
+          where: { id: cnRes.invoice.id },
+          data: { unappliedAmount: settlement.nextCreditNoteUnapplied },
+        });
+      }
+
       await tx.salesInvoice.update({
         where: { id: orig.id },
         data: {
-          paidAmount: nextPaid,
-          balanceDue: nextDue,
-          status: nextDue <= 0.005 ? "PAID" : nextPaid > 0 ? "PARTIALLY_PAID" : "POSTED",
+          paidAmount: settlement.nextPaid,
+          balanceDue: settlement.nextDue,
+          status: settlement.nextStatus,
         },
       });
 

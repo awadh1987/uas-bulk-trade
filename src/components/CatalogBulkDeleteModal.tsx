@@ -119,7 +119,7 @@ export function CatalogBulkDeleteModal({
                   : "border-slate-200 hover:bg-slate-50"
               }`}
             >
-              <input
+              <input id="fld-catalogbulkdeletemodal-1"
                 type="radio"
                 name="catalog-bulk-delete-policy"
                 checked={referencedPolicy === "ARCHIVE"}
@@ -143,7 +143,7 @@ export function CatalogBulkDeleteModal({
                   : "border-slate-200 hover:bg-slate-50"
               }`}
             >
-              <input
+              <input id="fld-catalogbulkdeletemodal-2"
                 type="radio"
                 name="catalog-bulk-delete-policy"
                 checked={referencedPolicy === "SKIP"}

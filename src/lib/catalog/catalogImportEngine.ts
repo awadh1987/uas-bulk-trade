@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import * as XLSX from "xlsx";
+import { safeReadWorkbook, sanitizeSpreadsheetMatrix } from "@/lib/security/safeXlsx";
 import type { Prisma } from "@prisma/client";
 import { assertCommercialPostingDateOpenTx } from "@/lib/accounting/periodEngine";
 import { parseAccountingSettings } from "@/lib/accountingSettings";
@@ -863,26 +864,32 @@ export function parseCatalogImportInput(params: {
   if (params.buffer) {
     if (isBinaryExcelBuffer(params.buffer, params.fileName)) {
       detectedFormat = "XLSX";
-      wb = XLSX.read(params.buffer, { type: "buffer" });
+      wb = safeReadWorkbook(params.buffer, { maxBytes: 15 * 1024 * 1024, maxRows: 25_000 });
     } else {
       detectedFormat = "CSV";
       const decodedCsv = decodeCsvBufferToText(params.buffer);
-      wb = XLSX.read(decodedCsv, { type: "string", raw: true });
+      wb = safeReadWorkbook(decodedCsv, { raw: true, maxBytes: 15 * 1024 * 1024, maxRows: 25_000 });
     }
   } else {
     detectedFormat = "CSV";
-    wb = XLSX.read((params.csvText || "").replace(/^\uFEFF/, ""), { type: "string", raw: true });
+    wb = safeReadWorkbook((params.csvText || "").replace(/^\uFEFF/, ""), {
+      raw: true,
+      maxBytes: 15 * 1024 * 1024,
+      maxRows: 25_000,
+    });
   }
   const firstSheetName = wb.SheetNames[0];
   if (!firstSheetName) {
     return { rawRows: [], detectedMapping: {}, fileFormat: detectedFormat };
   }
   const sheet = wb.Sheets[firstSheetName];
-  const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
-    header: 1,
-    defval: "",
-    raw: true,
-  });
+  const matrix = sanitizeSpreadsheetMatrix(
+    XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+      header: 1,
+      defval: "",
+      raw: true,
+    })
+  );
 
   // Scan top 15 rows to locate the true header row (skipping leading blank/title/banner rows and shifted columns)
   let headerRowIdx = 0;

@@ -609,9 +609,9 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
       const activeMeta = getTenantMetadata(targetTenantId);
 
-      // 4. Optional Auto-Login when verified license embeds admin_credentials
+      // 4. Optional Auto-Login when verified license embeds admin_credentials (FIRST ACTIVATION ONLY)
       let autoLoginPayload: Awaited<ReturnType<typeof authenticateAndBuildSessionTx>> | null = null;
-      if (licenseObj.admin_credentials) {
+      if (licenseObj.admin_credentials && isFirstActivation) {
         try {
           const cred = licenseObj.admin_credentials;
           const credEmail = cred.email.trim().toLowerCase();

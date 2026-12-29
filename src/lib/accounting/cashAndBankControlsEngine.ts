@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { isSqliteRuntime } from "@/lib/sqliteBootstrap";
 import { provisionEntityGen6AccountAndCostCenter } from "@/lib/accountingCoreEngine";
 import { DEFAULT_CONTROL_ACCOUNTS, parseAccountingSettings } from "@/lib/accountingSettings";
 import { dAdd, dDiv, dMul, dSub, round4Decimal, toDecimalNumber, type DecimalLike } from "@/lib/decimalMath";
@@ -380,14 +381,14 @@ export async function autoMatchBankReconciliationStatement(input: {
 
       let chosen = refLower
         ? candidates.find((bl) => {
-            const d = dispatchByJeId.get(bl.journalEntry.id);
-            return (
-              bl.journalEntry.entryNumber.toLowerCase() === refLower ||
-              (bl.journalEntry.reference && bl.journalEntry.reference.toLowerCase() === refLower) ||
-              (d?.externalReferenceId && d.externalReferenceId.toLowerCase() === refLower) ||
-              (d?.dispatchNumber && d.dispatchNumber.toLowerCase() === refLower)
-            );
-          })
+          const d = dispatchByJeId.get(bl.journalEntry.id);
+          return (
+            bl.journalEntry.entryNumber.toLowerCase() === refLower ||
+            (bl.journalEntry.reference && bl.journalEntry.reference.toLowerCase() === refLower) ||
+            (d?.externalReferenceId && d.externalReferenceId.toLowerCase() === refLower) ||
+            (d?.dispatchNumber && d.dispatchNumber.toLowerCase() === refLower)
+          );
+        })
         : undefined;
 
       if (!chosen) {
@@ -457,13 +458,13 @@ export async function postBankReconciliationAdjustment(input: {
 
     const lines: JournalLineInput[] = isFee
       ? [
-          { accountId: feeAcc.id, debit: amt, memo: desc, costCenterId: input.costCenterId ?? null },
-          { accountId: treasury.accountId, credit: amt, memo: desc },
-        ]
+        { accountId: feeAcc.id, debit: amt, memo: desc, costCenterId: input.costCenterId ?? null },
+        { accountId: treasury.accountId, credit: amt, memo: desc },
+      ]
       : [
-          { accountId: treasury.accountId, debit: amt, memo: desc },
-          { accountId: intAcc.id, credit: amt, memo: desc, costCenterId: input.costCenterId ?? null },
-        ];
+        { accountId: treasury.accountId, debit: amt, memo: desc },
+        { accountId: intAcc.id, credit: amt, memo: desc, costCenterId: input.costCenterId ?? null },
+      ];
 
     const je = await postJournalEntry({
       tx,
@@ -889,6 +890,10 @@ export async function clearPostDatedCheque(input: {
   tx?: Prisma.TransactionClient;
 }) {
   return runAtomic(input.tx, async (tx) => {
+    if (!isSqliteRuntime()) {
+      await tx.$queryRawUnsafe(`SELECT id FROM "PostDatedCheque" WHERE id = $1 FOR UPDATE`, input.pdcId);
+      await tx.$queryRawUnsafe(`SELECT id FROM "TreasuryAccount" WHERE id = $1 FOR UPDATE`, input.treasuryId);
+    }
     const pdc = await tx.postDatedCheque.findUnique({ where: { id: input.pdcId } });
     if (!pdc) throw new Error("PDC_NOT_FOUND");
     if (pdc.status === "CLEARED" || pdc.status === "BOUNCED" || pdc.status === "CANCELLED") {
@@ -983,8 +988,8 @@ export async function clearPostDatedCheque(input: {
 
     await syncTreasuryBalancesFromGlTx(tx);
 
-    const updated = await tx.postDatedCheque.update({
-      where: { id: pdc.id },
+    const transition = await tx.postDatedCheque.updateMany({
+      where: { id: pdc.id, status: { notIn: ["CLEARED", "BOUNCED", "CANCELLED"] } },
       data: {
         status: "CLEARED",
         treasuryId: treasury.id,
@@ -992,6 +997,10 @@ export async function clearPostDatedCheque(input: {
         clearedAt: clearDate,
       },
     });
+    if (transition.count === 0) {
+      throw new Error("PDC_ALREADY_TRANSITIONED:concurrent_clear_rejected");
+    }
+    const updated = await tx.postDatedCheque.findUniqueOrThrow({ where: { id: pdc.id } });
     return { pdc: updated, journalEntry: je };
   });
 }
@@ -1006,6 +1015,9 @@ export async function bouncePostDatedCheque(input: {
   tx?: Prisma.TransactionClient;
 }) {
   return runAtomic(input.tx, async (tx) => {
+    if (!isSqliteRuntime()) {
+      await tx.$queryRawUnsafe(`SELECT id FROM "PostDatedCheque" WHERE id = $1 FOR UPDATE`, input.pdcId);
+    }
     const pdc = await tx.postDatedCheque.findUnique({ where: { id: input.pdcId } });
     if (!pdc) throw new Error("PDC_NOT_FOUND");
     if (pdc.status === "BOUNCED" || pdc.status === "CANCELLED") {
@@ -1029,6 +1041,9 @@ export async function bouncePostDatedCheque(input: {
       const restoreAmt = round4(toNum(alloc.settledDocAmt ?? alloc.amount));
       if (restoreAmt <= 0) continue;
       if (pdc.direction === "RECEIVABLE" && alloc.invoiceId) {
+        if (!isSqliteRuntime()) {
+          await tx.$queryRawUnsafe(`SELECT id FROM "SalesInvoice" WHERE id = $1 FOR UPDATE`, alloc.invoiceId);
+        }
         const inv = await tx.salesInvoice.findUnique({ where: { id: alloc.invoiceId } });
         if (inv) {
           const nextPaid = Math.max(0, round4(dSub(toNum(inv.paidAmount), restoreAmt, 4)));
@@ -1043,6 +1058,9 @@ export async function bouncePostDatedCheque(input: {
           });
         }
       } else if (pdc.direction === "PAYABLE" && alloc.billId) {
+        if (!isSqliteRuntime()) {
+          await tx.$queryRawUnsafe(`SELECT id FROM "VendorBill" WHERE id = $1 FOR UPDATE`, alloc.billId);
+        }
         const bill = await tx.vendorBill.findUnique({ where: { id: alloc.billId } });
         if (bill) {
           const nextPaid = Math.max(0, round4(dSub(toNum(bill.paidAmount), restoreAmt, 4)));
@@ -1521,27 +1539,27 @@ export async function reconcilePettyCashCount(input: {
       const lines: JournalLineInput[] =
         variance < 0
           ? [
-              {
-                accountId: (await ensureStandardCoaAccountTx(tx, ctrl.cashShortAccount || "531301")).id,
-                debit: Math.abs(variance),
-                currency: cur,
-                exchangeRate: rate,
-                memo: desc,
-                costCenterId: fund.costCenterId,
-              },
-              { accountId: fund.accountId, credit: Math.abs(variance), currency: cur, exchangeRate: rate, memo: desc },
-            ]
+            {
+              accountId: (await ensureStandardCoaAccountTx(tx, ctrl.cashShortAccount || "531301")).id,
+              debit: Math.abs(variance),
+              currency: cur,
+              exchangeRate: rate,
+              memo: desc,
+              costCenterId: fund.costCenterId,
+            },
+            { accountId: fund.accountId, credit: Math.abs(variance), currency: cur, exchangeRate: rate, memo: desc },
+          ]
           : [
-              { accountId: fund.accountId, debit: variance, currency: cur, exchangeRate: rate, memo: desc },
-              {
-                accountId: (await ensureStandardCoaAccountTx(tx, ctrl.cashOverAccount || "423102")).id,
-                credit: variance,
-                currency: cur,
-                exchangeRate: rate,
-                memo: desc,
-                costCenterId: fund.costCenterId,
-              },
-            ];
+            { accountId: fund.accountId, debit: variance, currency: cur, exchangeRate: rate, memo: desc },
+            {
+              accountId: (await ensureStandardCoaAccountTx(tx, ctrl.cashOverAccount || "423102")).id,
+              credit: variance,
+              currency: cur,
+              exchangeRate: rate,
+              memo: desc,
+              costCenterId: fund.costCenterId,
+            },
+          ];
 
       const je = await postJournalEntry({
         tx,

@@ -5,9 +5,10 @@
  * client-portal cookies (NEVER trusting client-spoofed RBAC roles or permissions).
  */
 import type { NextRequest } from "next/server";
-import { extractSessionTokenFromRequest } from "@/lib/authSession";
+import { resolveVerifiedActor } from "@/lib/apiHelpers";
 import { resolveAuthenticatedClient } from "@/lib/clientPortal/clientAuth";
-import { getActiveTenantId, getActiveTenantSlug } from "@/lib/tenant/tenantContext";
+import { isPlatformOwnerIdentity } from "@/lib/licensing/platformOwnerAuth";
+import { getActiveTenantId, getActiveTenantSlug, normalizeTenantId } from "@/lib/tenant/tenantContext";
 import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 import { normalizeRole } from "@/lib/permissions";
 import type { UserRole } from "@/types/uas";
@@ -173,16 +174,37 @@ export async function resolveServerContextEnvelope(
   const currency = String(hints?.currency || "YER").trim().toUpperCase().slice(0, 8) || "YER";
   const units = ["كرتون", "باكت", "حبة", "كيس"];
 
-  // 1. Check verified ERP session cookie / bearer token (never trust client-supplied role!)
-  const erpSession = extractSessionTokenFromRequest(req);
-  if (erpSession.payload) {
-    const normalizedRole = normalizeRole(erpSession.payload.role);
-    const mapped = mapErpRoleToActorType(normalizedRole);
-    const displayName = erpSession.payload.disp || mapped.displayRoleAr;
+  // 1. Check verified ERP session via resolveVerifiedActor (checks tid, revocation, device revocation, active DB user)
+  const erpActor = await resolveVerifiedActor({}, req);
+  if (erpActor.authenticated && erpActor.userId) {
+    const normalizedRole = normalizeRole(erpActor.userRole || "");
+    const activeTenantId = normalizeTenantId(getActiveTenantId());
+    const dbEmail = String(erpActor.user?.email || "").trim().toLowerCase();
+    const dbUsername = String(erpActor.user?.username || "").trim().toLowerCase();
+    const isRootOwner =
+      activeTenantId === "default" &&
+      isPlatformOwnerIdentity({
+        role: normalizedRole,
+        email: dbEmail,
+        username: dbUsername,
+      });
+    // Only root platform owner gets platform_admin; tenant SUPER_ADMIN is scoped as workspace_member/admin
+    const mapped =
+      normalizedRole === "SUPER_ADMIN" && !isRootOwner
+        ? {
+            actorType: "workspace_member" as UnifiedActorType,
+            displayRoleAr: "مدير المنشأة",
+            displayRoleEn: "Workspace Administrator",
+            allowedSubagents: ["teacher_ai", "accounting_ledger", "commercial_invoicing", "inventory_warehouse"] as TradingSubagentId[],
+            canDraftFinancials: true,
+            privacyScope: "workspace_scoped" as const,
+          }
+        : mapErpRoleToActorType(normalizedRole);
+    const displayName = erpActor.userDisplay || mapped.displayRoleAr;
     return {
       platformId: "trading-ye",
       actorType: mapped.actorType,
-      userId: erpSession.payload.uid,
+      userId: erpActor.userId,
       displayName,
       displayRoleAr: mapped.displayRoleAr,
       displayRoleEn: mapped.displayRoleEn,

@@ -132,6 +132,22 @@ export function resolveLineAmountPricing(input: AmountPricingInput): AmountPrici
         error: "ITEM_NOT_DIVISIBLE: هذا الصنف/الوحدة غير قابل للتجزئة — يرجى إدخال كمية صحيحة.",
       };
     }
+    const effectiveQtyStep = !allowPartial ? Math.max(1, Math.round(stepQty)) : stepQty !== 1 ? stepQty : null;
+    if (effectiveQtyStep !== null && !isMultipleOfStep(qty, effectiveQtyStep)) {
+      return {
+        ok: false,
+        code: "STEP_QTY_VIOLATION",
+        error: `STEP_QTY_VIOLATION: الكمية (${qty}) لا تطابق خطوة البيع المسموحة (${effectiveQtyStep}).`,
+      };
+    }
+    const enforceQtyMin = !allowPartial ? minOrderQty : minOrderQty !== 1 ? minOrderQty : 0;
+    if (enforceQtyMin > 0 && dSub(qty, enforceQtyMin, 4) < -1e-4) {
+      return {
+        ok: false,
+        code: "BELOW_MIN_ORDER_QTY",
+        error: `BELOW_MIN_ORDER_QTY: الكمية (${qty}) أقل من الحد الأدنى المسموح (${enforceQtyMin}).`,
+      };
+    }
     const derivedBaseQty = round4Decimal(dMul(qty, factorToBase, 4));
     const effectiveLineTotal = round2Decimal(dMul(qty, unitPrice, 4));
     const exceedsAvailableStock =

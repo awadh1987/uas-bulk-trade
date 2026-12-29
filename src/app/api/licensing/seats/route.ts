@@ -54,6 +54,17 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     if (seatActor.tenantMismatch || seatActor.spoofAttempt) {
       return forbiddenError("⛔ رفض أمني: الرمز غير مصرح لهذه المنشأة / Cross-tenant session denied");
     }
+    if (seatActor.deviceRevoked) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: "DEVICE_REVOKED",
+          clearCredentials: true,
+          error: "🔒 تم إلغاء صلاحية هذا الجهاز نهائياً من قِبل مدير المنشأة / Device revoked by administrator",
+        },
+        { status: 403 }
+      );
+    }
     if (!seatActor.authenticated) {
       return NextResponse.json(
         {
@@ -132,8 +143,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       );
     }
 
-    const userEmail = typeof body.userEmail === "string" ? body.userEmail : "";
-    const seatActor = await resolveTenantSeatActor(req, body, userEmail);
+    const rawBodyEmail = typeof body.userEmail === "string" ? body.userEmail : "";
+    const seatActor = await resolveTenantSeatActor(req, body, rawBodyEmail);
     if (seatActor.tenantMismatch || seatActor.spoofAttempt) {
       return forbiddenError("⛔ رفض أمني: الرمز غير مصرح لهذه المنشأة / Cross-tenant session denied");
     }
@@ -148,6 +159,27 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         { status: 403 }
       );
     }
+    if (!seatActor.authenticated || !seatActor.actor) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: "AUTH_REQUIRED",
+          error: "يجب تسجيل الدخول لربط الجهاز / Authentication required.",
+        },
+        { status: 401 }
+      );
+    }
+
+    const callerEmailNorm = normalizeUserEmail(seatActor.actor.email || "");
+    const requestedEmailNorm = normalizeUserEmail(rawBodyEmail);
+    if (!seatActor.isTenantAdmin) {
+      if (requestedEmailNorm && requestedEmailNorm !== callerEmailNorm) {
+        return forbiddenError("⛔ غير مصرح بربط جهاز لحساب مستخدم آخر / Cannot bind a seat for another user.");
+      }
+    }
+    const userEmail = seatActor.isTenantAdmin
+      ? requestedEmailNorm || callerEmailNorm
+      : callerEmailNorm;
 
     const hwid = resolveSeatHwid(req, platform, body.deviceId, {
       clientType,

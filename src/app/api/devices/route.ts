@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady, isSqliteRuntime } from "@/lib/sqliteBootstrap";
-import { listTenantDevices, registerOrHeartbeatDevice } from "@/lib/devices/deviceService";
+import {
+  DeviceRegistrationError,
+  listTenantDevices,
+  registerOrHeartbeatDevice,
+} from "@/lib/devices/deviceService";
 import {
   buildKioskScreenSummary,
   listKioskDevices,
@@ -12,7 +16,14 @@ import {
 import { getLiveKioskDeviceHealth } from "@/lib/kiosk/kioskLiveSessionEngine";
 import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import { isTenantAdminRole } from "@/lib/licensing/seatContext";
-import { authorizeApiAction, forbiddenError, jsonError, resolveVerifiedActor } from "@/lib/apiHelpers";
+import {
+  authorizeApiAction,
+  forbiddenError,
+  jsonError,
+  resolveVerifiedActor,
+  unauthorizedError,
+} from "@/lib/apiHelpers";
+import { extractSessionTokenFromRequest } from "@/lib/authSession";
 import { canManageUsers } from "@/lib/permissions";
 
 export const dynamic = "force-dynamic";
@@ -24,6 +35,12 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     }
     const auth = await authorizeApiAction({}, req, { moduleId: "system" });
     if (!auth.ok) return auth.response;
+
+    if (!canManageUsers(auth.actor.user || auth.actor.userRole)) {
+      return forbiddenError(
+        "⛔ عرض سجل أجهزة المنشأة محصور بمدير النظام / Listing tenant devices requires admin permission"
+      );
+    }
 
     const modeFilter = (req.nextUrl.searchParams.get("mode") || "").trim().toUpperCase();
     if (modeFilter === "KIOSK") {
@@ -63,6 +80,31 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     }
     if (actor.tenantMismatch) {
       return forbiddenError("⛔ رفض أمني: الرمز غير مصرح لهذه المنشأة / Cross-tenant session denied");
+    }
+    if (actor.deviceRevoked) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "🔒 تم إلغاء صلاحية هذا الجهاز نهائياً — يرجى إعادة التفعيل أو مراجعة مدير النظام / Device revoked by administrator",
+          code: "DEVICE_REVOKED",
+          clearCredentials: true,
+        },
+        { status: 403 }
+      );
+    }
+    if (actor.sessionRevoked) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "🔒 تم إنهاء الجلسة وإلغاء صلاحية الدخول لهذا الحساب / Session revoked by administrator",
+          code: "SESSION_REVOKED",
+        },
+        { status: 401 }
+      );
+    }
+    if (actor.inactive) {
+      return forbiddenError("🔒 الحساب موقوف أو مؤرشف — لا يمكن تنفيذ الإجراء المطلوب");
     }
 
     const bodyAction = String(body.action || "").trim().toUpperCase();
@@ -117,6 +159,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       });
       return NextResponse.json({ success: true, ...paired, pairedScreens: [paired] }, { status: 201 });
     }
+    if (!actor.authenticated || !actor.userId || !actor.user) {
+      return unauthorizedError();
+    }
+
+    const actorIsTenantAdmin = isTenantAdminRole(actor.user.role || actor.userRole);
+
     const deviceId =
       (typeof body.deviceId === "string" ? body.deviceId : "") ||
       req.headers.get("x-uas-device-id") ||
@@ -124,6 +172,20 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
     if (!deviceId.trim()) {
       return jsonError("deviceId مطلوب لتسجيل الجهاز / deviceId is required", 400);
+    }
+
+    const rawTokenSession = extractSessionTokenFromRequest(req);
+    const boundSessionDeviceId = rawTokenSession.payload?.did?.trim() || null;
+    if (!actorIsTenantAdmin && boundSessionDeviceId && boundSessionDeviceId !== deviceId.trim()) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "⛔ رفض أمني: لا يمكن تسجيل أو تحديث جهاز مختلف عن جهاز الجلسة المصرح به / Device ID does not match authenticated session device",
+          code: "DEVICE_BINDING_MISMATCH",
+        },
+        { status: 403 }
+      );
     }
 
     const ipAddress =
@@ -154,13 +216,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         (typeof body.deviceLabel === "string" ? body.deviceLabel : "") ||
         req.headers.get("x-uas-device-name") ||
         "",
-      userId: typeof body.userId === "string" ? body.userId : actor.userId,
-      userEmail: typeof body.userEmail === "string" ? body.userEmail : undefined,
-      userDisplay:
-        (typeof body.userDisplay === "string" ? body.userDisplay : "") || actor.userDisplay,
+      userId: actor.userId,
+      userEmail: actor.user.email || undefined,
+      userDisplay: actor.user.displayName || actor.user.name || actor.userDisplay,
       ipAddress,
       userAgent: req.headers.get("user-agent") || null,
-      isTenantAdmin: actor.authenticated ? isTenantAdminRole(actor.user?.role || actor.userRole) : false,
+      isTenantAdmin: actorIsTenantAdmin,
       pendingQueueCount:
         body.pendingQueueCount !== undefined ? Number(body.pendingQueueCount) : undefined,
       lastCursor: body.lastCursor !== undefined ? Number(body.lastCursor) : undefined,
@@ -177,6 +238,14 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       result.device.status === "SUSPENDED" ||
       result.device.status === "REJECTED";
     const status = isBlocked ? 403 : 200;
+    const responseDevice = actorIsTenantAdmin
+      ? result.device
+      : {
+          ...result.device,
+          activationKey: null,
+          licenseKey: null,
+          workspaceLicenseKey: null,
+        };
     return NextResponse.json(
       {
         success: status === 200,
@@ -192,11 +261,22 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
                   ? "PENDING_APPROVAL"
                   : undefined,
         clearCredentials: result.device.status === "REVOKED" || result.device.status === "REJECTED",
-        ...result,
+        device: responseDevice,
+        latestCursor: result.latestCursor,
       },
       { status }
     );
   } catch (err) {
+    if (err instanceof DeviceRegistrationError) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: err.message,
+          code: err.code,
+        },
+        { status: err.status }
+      );
+    }
     console.error("POST /api/devices error:", err);
     return jsonError("تعذر تسجيل أو تحديث الجهاز / Failed to register device", 500);
   }

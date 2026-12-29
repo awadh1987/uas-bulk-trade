@@ -28,12 +28,33 @@ const STATIC_ROOT_ICON_SPECS: ReadonlyArray<{ route: string; file: string; conte
 ];
 
 const staticIconCache = new Map<string, StaticIconEntry>();
-const tenantIconCache = new Map<string, StaticIconEntry | null>();
+const tenantIconCache = new Map<string, { entry: StaticIconEntry | null; cachedAt: number }>();
+const TENANT_ICON_CACHE_MAX = 128;
+const TENANT_ICON_CACHE_TTL_MS = 10 * 60 * 1000;
+
+function setBoundedTenantIconCache(slug: string, entry: StaticIconEntry | null): void {
+  const now = Date.now();
+  if (tenantIconCache.size >= TENANT_ICON_CACHE_MAX) {
+    for (const [k, v] of tenantIconCache.entries()) {
+      if (now - v.cachedAt > TENANT_ICON_CACHE_TTL_MS) {
+        tenantIconCache.delete(k);
+      }
+    }
+    if (tenantIconCache.size >= TENANT_ICON_CACHE_MAX) {
+      const oldestKey = tenantIconCache.keys().next().value;
+      if (oldestKey) tenantIconCache.delete(oldestKey);
+    }
+  }
+  tenantIconCache.set(slug, { entry, cachedAt: now });
+}
 
 function loadTenantStaticIcon(slug: string): StaticIconEntry | null {
   const safeSlug = slug.trim().toLowerCase().replace(/[^a-z0-9-]/g, "");
   if (!safeSlug || safeSlug === "default") return null;
-  if (tenantIconCache.has(safeSlug)) return tenantIconCache.get(safeSlug) ?? null;
+  const cached = tenantIconCache.get(safeSlug);
+  if (cached && Date.now() - cached.cachedAt <= TENANT_ICON_CACHE_TTL_MS) {
+    return cached.entry;
+  }
 
   const candidateDirs = [
     path.join(/*turbopackIgnore: true*/ process.cwd(), "public", "og", safeSlug),
@@ -51,7 +72,7 @@ function loadTenantStaticIcon(slug: string): StaticIconEntry | null {
             contentType: "image/png",
             etag,
           };
-          tenantIconCache.set(safeSlug, entry);
+          setBoundedTenantIconCache(safeSlug, entry);
           return entry;
         }
       }
@@ -59,7 +80,7 @@ function loadTenantStaticIcon(slug: string): StaticIconEntry | null {
       // Try next candidate directory
     }
   }
-  tenantIconCache.set(safeSlug, null);
+  setBoundedTenantIconCache(safeSlug, null);
   return null;
 }
 
@@ -205,10 +226,10 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(dest, 307);
   }
 
-  const corsHeaders = isApiRoute ? buildCorsHeaders(request.headers.get("origin")) : {};
   const forwardedHost = request.headers.get("x-forwarded-host");
   const hostHeader = request.headers.get("host");
   const effectiveHost = forwardedHost || hostHeader;
+  const corsHeaders = isApiRoute ? buildCorsHeaders(request.headers.get("origin"), effectiveHost) : {};
   const customDomainSlug =
     resolveActiveCustomDomainSlugSync(forwardedHost) ||
     resolveActiveCustomDomainSlugSync(hostHeader);
@@ -221,14 +242,75 @@ export function proxy(request: NextRequest) {
     return new NextResponse(null, { status: 204, headers: corsHeaders });
   }
 
+  // CSRF defense-in-depth for browser cookie-authenticated mutating API requests
+  if (
+    isApiRoute &&
+    ["POST", "PUT", "PATCH", "DELETE"].includes(request.method.toUpperCase())
+  ) {
+    const hasAuthCookie = Boolean(
+      request.cookies.get(SESSION_COOKIE_NAME)?.value ||
+      request.cookies.get("uas_client_session")?.value
+    );
+    const hasNonCookieAuth = Boolean(
+      request.headers.get("authorization") ||
+      request.headers.get("x-uas-session-token") ||
+      request.headers.get("x-uas-client-token") ||
+      request.headers.get("x-trading-ye-gate-token") ||
+      request.headers.get("x-platform-signature")
+    );
+    if (hasAuthCookie && !hasNonCookieAuth) {
+      const origin = request.headers.get("origin");
+      const referer = request.headers.get("referer");
+      const secFetchSite = (request.headers.get("sec-fetch-site") || "").trim().toLowerCase();
+      let crossSiteBlocked = false;
+      if (secFetchSite === "cross-site") {
+        crossSiteBlocked = true;
+      } else {
+        const expectedHost = String(effectiveHost || "").split(",")[0]?.trim().toLowerCase() || "";
+        const sourceRaw = origin || referer;
+        if (sourceRaw && expectedHost) {
+          try {
+            const sourceUrl = new URL(sourceRaw);
+            const sourceHost = sourceUrl.host.toLowerCase();
+            const isCapacitorOrLocal =
+              sourceRaw === "capacitor://localhost" ||
+              sourceRaw === "https://localhost" ||
+              sourceRaw === "http://localhost";
+            if (sourceHost !== expectedHost && !isCapacitorOrLocal) {
+              crossSiteBlocked = true;
+            }
+          } catch {
+            crossSiteBlocked = true;
+          }
+        }
+      }
+      if (crossSiteBlocked) {
+        return new NextResponse(
+          JSON.stringify({
+            success: false,
+            code: "CSRF_ORIGIN_MISMATCH",
+            error: "تم رفض الطلب لحماية CSRF (مصدر غير مطابق) / Cross-site request blocked",
+          }),
+          {
+            status: 403,
+            headers: {
+              "Content-Type": "application/json",
+              "Cache-Control": "no-store",
+            },
+          }
+        );
+      }
+    }
+  }
+
   if (!resolvedSlug && isUnboundExternalCustomHost(effectiveHost)) {
     return new NextResponse(
       isApiRoute
         ? JSON.stringify({
-            success: false,
-            code: "CUSTOM_DOMAIN_NOT_ACTIVE",
-            error: "Domain is not bound to an active tenant workspace",
-          })
+          success: false,
+          code: "CUSTOM_DOMAIN_NOT_ACTIVE",
+          error: "Domain is not bound to an active tenant workspace",
+        })
         : "Not Found",
       {
         status: 404,
@@ -268,6 +350,19 @@ export function proxy(request: NextRequest) {
   Object.entries(corsHeaders).forEach(([key, value]) => {
     response.headers.set(key, value);
   });
+  response.headers.set("X-Content-Type-Options", "nosniff");
+  response.headers.set("X-Frame-Options", "SAMEORIGIN");
+  response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  response.headers.set(
+    "Permissions-Policy",
+    "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()"
+  );
+  if (!response.headers.get("Content-Security-Policy")) {
+    response.headers.set(
+      "Content-Security-Policy",
+      "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data: https:; connect-src 'self' https: wss:; media-src 'self' blob: data:; frame-ancestors 'self'; base-uri 'self'; object-src 'none';"
+    );
+  }
   response.headers.append("Vary", "Host, X-Forwarded-Host");
   if (resolvedSlug) {
     response.headers.set("x-uas-tenant-slug", resolvedSlug);
@@ -289,8 +384,8 @@ export function proxy(request: NextRequest) {
     );
     const mismatchTenantCookie = Boolean(
       tenantCookie &&
-        tenantCookie !== "default" &&
-        tenantCookie.replace(/_/g, "-") !== expectedSlug
+      tenantCookie !== "default" &&
+      tenantCookie.replace(/_/g, "-") !== expectedSlug
     );
     if (
       (shouldEnforceApexDefault && (mismatchSession || mismatchTenantCookie)) ||

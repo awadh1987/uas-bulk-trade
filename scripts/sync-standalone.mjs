@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const rootDir = process.cwd();
+const rootDir = process.env.SYNC_ROOT_DIR ? path.resolve(process.env.SYNC_ROOT_DIR) : process.cwd();
 const nextDir = path.join(rootDir, ".next");
 const standaloneDir = path.join(nextDir, "standalone");
 
@@ -16,13 +16,45 @@ function copyDirClean(src, dest) {
   fs.cpSync(src, dest, { recursive: true, force: true });
 }
 
-function mergeMissingFiles(src, dest) {
+function copyMissingOnly(src, dest) {
   if (!fs.existsSync(src)) return;
-  fs.mkdirSync(dest, { recursive: true });
-  fs.cpSync(src, dest, { recursive: true, force: false, errorOnExist: false });
+  const stat = fs.statSync(src);
+  if (stat.isDirectory()) {
+    fs.mkdirSync(dest, { recursive: true });
+    for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+      copyMissingOnly(path.join(src, entry.name), path.join(dest, entry.name));
+    }
+    return;
+  }
+  if (!fs.existsSync(dest)) {
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(src, dest);
+  }
 }
 
-// Preserve any runtime-uploaded assets and runtime governance/billing/license state inside standalone/data before syncing rootDir/data -> standalone/data
+function copyMissingOrNewer(src, dest) {
+  if (!fs.existsSync(src)) return;
+  const srcStat = fs.statSync(src);
+  if (srcStat.isDirectory()) {
+    fs.mkdirSync(dest, { recursive: true });
+    for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+      copyMissingOrNewer(path.join(src, entry.name), path.join(dest, entry.name));
+    }
+    return;
+  }
+  if (!fs.existsSync(dest)) {
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(src, dest);
+    return;
+  }
+  const dstStat = fs.statSync(dest);
+  if (srcStat.mtimeMs > dstStat.mtimeMs) {
+    fs.copyFileSync(src, dest);
+  }
+}
+
+// Preserve any runtime-uploaded assets and runtime governance/billing/license state inside standalone/data.
+// Never destructively overwrite standalone/data with stale copies from rootDir/data!
 const PERSISTENT_DATA_SUBDIRS = [
   "branding",
   "item-images",
@@ -38,26 +70,26 @@ const PERSISTENT_DATA_SUBDIRS = [
   "tenants",
 ];
 
+// 1) Pull any missing or strictly newer runtime files from standalone/data -> rootDir/data
+copyMissingOrNewer(path.join(standaloneDir, "data"), path.join(rootDir, "data"));
+
+// 2) Seed ONLY missing files from rootDir/data -> standalone/data (existing standalone/data files are NEVER overwritten)
+copyMissingOnly(path.join(rootDir, "data"), path.join(standaloneDir, "data"));
+
 for (const persistentSubdir of PERSISTENT_DATA_SUBDIRS) {
-  mergeMissingFiles(
-    path.join(standaloneDir, "data", persistentSubdir),
-    path.join(rootDir, "data", persistentSubdir)
-  );
   fs.mkdirSync(path.join(rootDir, "data", persistentSubdir), { recursive: true });
+  fs.mkdirSync(path.join(standaloneDir, "data", persistentSubdir), { recursive: true });
 }
 
 copyDirClean(path.join(nextDir, "static"), path.join(standaloneDir, ".next", "static"));
 copyDirClean(path.join(rootDir, "public"), path.join(standaloneDir, "public"));
-copyDirClean(path.join(rootDir, "data"), path.join(standaloneDir, "data"));
-for (const persistentSubdir of PERSISTENT_DATA_SUBDIRS) {
-  fs.mkdirSync(path.join(standaloneDir, "data", persistentSubdir), { recursive: true });
-}
 
-for (const fileName of [".env.production", "tenants_registry.json"]) {
-  const srcFile = path.join(rootDir, fileName);
-  if (fs.existsSync(srcFile)) {
-    fs.copyFileSync(srcFile, path.join(standaloneDir, fileName));
-  }
+// Do NOT duplicate .env.production into standalone/ (systemd EnvironmentFile= loads /var/www/trading-ye/.env.production directly).
+// For tenants_registry.json, only copy if missing or strictly newer than standalone copy.
+const rootRegistry = path.join(rootDir, "tenants_registry.json");
+const standaloneRegistry = path.join(standaloneDir, "tenants_registry.json");
+if (fs.existsSync(rootRegistry)) {
+  copyMissingOrNewer(rootRegistry, standaloneRegistry);
 }
 
 const sqliteSrc = path.join(rootDir, "prisma", "dev.db");

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { extractTrustedClientIp } from "@/lib/security/clientIp";
 import { defaultPrisma, prisma } from "@/lib/prisma";
 import { getActiveTenantId, normalizeTenantId } from "@/lib/tenant/tenantContext";
 import {
@@ -530,8 +531,7 @@ export async function authorizeApiAction(
     try {
       const runtimeConfig = getRuntimeConfig();
       const seatToken = req.headers.get("x-uas-seat-token") || undefined;
-      const clientIp =
-        req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "local";
+      const clientIp = extractTrustedClientIp(req, "local");
       const deviceName = req.headers.get("x-uas-device-name") || undefined;
       const guard = await checkLicenseAndClock(runtimeConfig.mode, seatToken, clientIp, deviceName);
       if (!guard.allowed) {
@@ -563,8 +563,15 @@ export async function authorizeApiAction(
   }
 
   const target = actor.user;
+  const httpMethod = req ? req.method.toUpperCase() : "GET";
+  const isMutatingMethod = ["POST", "PUT", "PATCH", "DELETE"].includes(httpMethod);
 
-  if (check.action && check.action !== "view" && isReadOnly(target)) {
+  // Fail closed: read-only roles (e.g. EXTERNAL_AUDITOR) cannot perform any mutating HTTP request
+  // even when a caller invokes authorizeApiAction(body, req, {}) without an explicit check.action.
+  if (
+    ((check.action && check.action !== "view") || (!check.action && isMutatingMethod)) &&
+    isReadOnly(target)
+  ) {
     return {
       ok: false,
       response: forbiddenError("🔒 حساب المدقق المالي للقراءة فقط — لا يمكن إجراء تعديلات أو إضافات"),
@@ -636,6 +643,59 @@ export async function authorizeApiAction(
 
 export function jsonError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
+}
+
+const INTERNAL_ERROR_LEAK_RE =
+  /(prisma|sqlstate|postgres|sqlite|syntax error|unique constraint|foreign key constraint|stack\s*trace|at\s+\S+\s*\(|\/var\/www\/|\/srv\/|\/opt\/|passwordhash|sessionsecret)/i;
+
+/**
+ * Strips raw Prisma/SQL/stack/path internals from 5xx messages while preserving safe domain errors.
+ */
+export function sanitizeApiErrorMessage(
+  err: unknown,
+  fallback = "حدث خطأ داخلي في الخادم / Internal server error"
+): string {
+  const raw = err instanceof Error ? err.message : String(err || "");
+  if (!raw.trim()) return fallback;
+  if (raw.includes("\n    at ") || INTERNAL_ERROR_LEAK_RE.test(raw)) {
+    return fallback;
+  }
+  return raw.slice(0, 300);
+}
+
+export function safeJsonError(
+  err: unknown,
+  fallback = "حدث خطأ داخلي في الخادم / Internal server error",
+  status = 500
+) {
+  const message = sanitizeApiErrorMessage(err, fallback);
+  return NextResponse.json({ error: message, code: "INTERNAL_ERROR" }, { status });
+}
+
+export function requireNonEmptyString(
+  value: unknown,
+  fieldName: string,
+  maxLength = 500
+): string {
+  if (typeof value !== "string") {
+    throw new Error(`VALIDATION_ERROR: ${fieldName} must be a string`);
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    throw new Error(`VALIDATION_ERROR: ${fieldName} is required`);
+  }
+  if (trimmed.length > maxLength) {
+    throw new Error(`VALIDATION_ERROR: ${fieldName} exceeds max length ${maxLength}`);
+  }
+  return trimmed;
+}
+
+export function requireFinitePositiveNumber(value: unknown, fieldName: string): number {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) {
+    throw new Error(`VALIDATION_ERROR: ${fieldName} must be a finite positive number`);
+  }
+  return n;
 }
 
 export function unauthorizedError(

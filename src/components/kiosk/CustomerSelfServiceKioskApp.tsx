@@ -2561,7 +2561,7 @@ export function CustomerSelfServiceKioskApp() {
               <label htmlFor={`${uid}-quick`} className="block font-bold mb-1">
                 لصق رابط الإقران أو بيانات QR (إقران بضغطة واحدة)
               </label>
-              <input
+              <input name="fld_customerselfservicekioskapp_1"
                 id={`${uid}-quick`}
                 dir="ltr"
                 value={quickPairingPaste}
@@ -2575,7 +2575,7 @@ export function CustomerSelfServiceKioskApp() {
               <label htmlFor={`${uid}-dev`} className="block font-bold mb-1">
                 معرف جهاز الكشك (Device ID)
               </label>
-              <input
+              <input name="fld_customerselfservicekioskapp_2"
                 id={`${uid}-dev`}
                 dir="ltr"
                 value={manualDeviceId}
@@ -2588,7 +2588,7 @@ export function CustomerSelfServiceKioskApp() {
               <label htmlFor={`${uid}-tok`} className="block font-bold mb-1">
                 رمز الإقران (Pairing Token)
               </label>
-              <input
+              <input name="fld_customerselfservicekioskapp_3"
                 id={`${uid}-tok`}
                 type="password"
                 dir="ltr"
@@ -2990,7 +2990,7 @@ export function CustomerSelfServiceKioskApp() {
                       <label htmlFor={`${uid}-asr-inv`} className={`block text-[11px] font-extrabold ${styles.heading}`}>
                         رقم الفاتورة
                       </label>
-                      <input
+                      <input name="fld_customerselfservicekioskapp_4"
                         id={`${uid}-asr-inv`}
                         type="text"
                         dir={dir}
@@ -3006,7 +3006,7 @@ export function CustomerSelfServiceKioskApp() {
                       <label htmlFor={`${uid}-asr-ver`} className={`block text-[11px] font-extrabold ${styles.heading}`}>
                         رمز التحقق QR أو رقم الجوال
                       </label>
-                      <input
+                      <input name="fld_customerselfservicekioskapp_5"
                         id={`${uid}-asr-ver`}
                         type="text"
                         dir={dir}
@@ -3090,7 +3090,7 @@ export function CustomerSelfServiceKioskApp() {
                                 المفوتر: {fmtNum(l.quantity)} {l.unitLabel} × {fmtNum(l.unitPrice)}
                               </div>
                             </div>
-                            <input
+                            <input id={String("fld-customerselfservicekioskapp-6")} name="fld_customerselfservicekioskapp_7" aria-label="قيمة رقمية / Number"
                               type="number"
                               min="0"
                               max={afterSaleType === "PARTIAL_RETURN" ? l.quantity : undefined}
@@ -3106,7 +3106,7 @@ export function CustomerSelfServiceKioskApp() {
                       </div>
                     )}
 
-                    <textarea
+                    <textarea id="fld-customerselfservicekioskapp-8" name="fld_customerselfservicekioskapp_9" aria-label="اكتب سبب الطلب (مطلوب للمراجعة والاعتماد)..."
                       required
                       rows={2}
                       dir={dir}
@@ -3151,7 +3151,7 @@ export function CustomerSelfServiceKioskApp() {
               </button>
             </div>
             <form onSubmit={handleVerifyExitPin} className="space-y-3 text-xs">
-              <input
+              <input id="fld-customerselfservicekioskapp-10" name="fld_customerselfservicekioskapp_11" aria-label="أدخل رمز الخروج (4 أرقام)"
                 type="password"
                 inputMode="numeric"
                 maxLength={6}
@@ -3308,7 +3308,7 @@ export function CustomerSelfServiceKioskApp() {
                 <label htmlFor={`${uid}-cname`} className={`block text-xs font-extrabold mb-1 ${styles.heading}`}>
                   اسم العميل أو المحل (اختياري)
                 </label>
-                <input
+                <input name="fld_customerselfservicekioskapp_12"
                   id={`${uid}-cname`}
                   data-testid="kiosk-customer-name-input"
                   type="text"
@@ -3322,7 +3322,7 @@ export function CustomerSelfServiceKioskApp() {
                 <label htmlFor={`${uid}-cphone`} className={`block text-xs font-extrabold mb-1 ${styles.heading}`}>
                   رقم الجوال (اختياري — لمطابقة حسابك السابق تلقائياً)
                 </label>
-                <input
+                <input name="fld_customerselfservicekioskapp_13"
                   id={`${uid}-cphone`}
                   data-testid="kiosk-customer-phone-input"
                   type="tel"
@@ -3339,7 +3339,7 @@ export function CustomerSelfServiceKioskApp() {
                 </label>
                 <div className="relative">
                   <QrCode className="w-4 h-4 opacity-50 absolute right-3.5 top-1/2 -translate-y-1/2" />
-                  <input
+                  <input name="fld_customerselfservicekioskapp_14"
                     id={`${uid}-ccard`}
                     type="text"
                     dir="ltr"
@@ -3353,7 +3353,7 @@ export function CustomerSelfServiceKioskApp() {
               <label
                 className={`flex items-start gap-2 p-2.5 rounded-2xl text-xs font-bold cursor-pointer ${styles.toolbarSurface}`}
               >
-                <input
+                <input id="fld-customerselfservicekioskapp-15" name="fld_customerselfservicekioskapp_16"
                   type="checkbox"
                   data-testid="kiosk-entry-portal-optin-checkbox"
                   checked={requestPortalAccountOptIn}
@@ -3493,7 +3493,7 @@ export function CustomerSelfServiceKioskApp() {
                   </span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                  <input
+                  <input id="fld-customerselfservicekioskapp-17" name="fld_customerselfservicekioskapp_18" aria-label="اسم العميل أو المحل (اختياري)"
                     type="text"
                     data-testid="kiosk-direct-customer-name"
                     value={customerName}
@@ -3501,7 +3501,7 @@ export function CustomerSelfServiceKioskApp() {
                     placeholder="اسم العميل أو المحل (اختياري)"
                     className={`rounded-xl px-3 py-2 font-bold kiosk-themed-input ${styles.modalInput}`}
                   />
-                  <input
+                  <input id="fld-customerselfservicekioskapp-19" name="fld_customerselfservicekioskapp_20" aria-label="رقم الجوال — اختياري (77xxxxxxx)"
                     type="tel"
                     dir="ltr"
                     data-testid="kiosk-direct-customer-phone"
@@ -3510,7 +3510,7 @@ export function CustomerSelfServiceKioskApp() {
                     placeholder="رقم الجوال — اختياري (77xxxxxxx)"
                     className={`rounded-xl px-3 py-2 font-mono font-bold text-right kiosk-themed-input ${styles.modalInput}`}
                   />
-                  <input
+                  <input id="fld-customerselfservicekioskapp-21" name="fld_customerselfservicekioskapp_22" aria-label="أو بطاقة العميل / QR (اختياري)"
                     type="text"
                     dir="ltr"
                     value={customerCardCode}
@@ -3544,7 +3544,7 @@ export function CustomerSelfServiceKioskApp() {
                     </button>
                   </div>
                   <label className="inline-flex items-center gap-1.5 font-bold cursor-pointer">
-                    <input
+                    <input id="fld-customerselfservicekioskapp-23" name="fld_customerselfservicekioskapp_24"
                       type="checkbox"
                       data-testid="kiosk-direct-portal-optin-checkbox"
                       checked={requestPortalAccountOptIn}
@@ -3618,7 +3618,7 @@ export function CustomerSelfServiceKioskApp() {
                   >
                     <div className={`font-black ${styles.heading}`}>إضافة صنف خاص / غير مدرج في القائمة</div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <input
+                      <input id="fld-customerselfservicekioskapp-25" name="fld_customerselfservicekioskapp_26" aria-label="اسم الصنف المطلوب..."
                         type="text"
                         required
                         value={customItemName}
@@ -3626,7 +3626,7 @@ export function CustomerSelfServiceKioskApp() {
                         placeholder="اسم الصنف المطلوب..."
                         className={`sm:col-span-2 rounded-xl px-3 py-2 font-bold kiosk-themed-input ${styles.modalInput}`}
                       />
-                      <input
+                      <input id="fld-customerselfservicekioskapp-27" name="fld_customerselfservicekioskapp_28" aria-label="الكمية"
                         type="number"
                         min="0.01"
                         step="any"
@@ -3637,7 +3637,7 @@ export function CustomerSelfServiceKioskApp() {
                       />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <select
+                      <select id="fld-customerselfservicekioskapp-29" name="fld_customerselfservicekioskapp_30"
                         aria-label="وحدة الصنف الخاص"
                         value={customItemUnitCode}
                         onChange={(e) => setCustomItemUnitCode(e.target.value)}
@@ -3650,7 +3650,7 @@ export function CustomerSelfServiceKioskApp() {
                         ))}
                       </select>
                       {customItemUnitCode === "OTHER" ? (
-                        <input
+                        <input id="fld-customerselfservicekioskapp-31" name="fld_customerselfservicekioskapp_32" aria-label="اكتب اسم الوحدة..."
                           type="text"
                           required
                           value={customItemUnitCustom}
@@ -3659,7 +3659,7 @@ export function CustomerSelfServiceKioskApp() {
                           className={`rounded-xl px-3 py-2 font-bold kiosk-themed-input ${styles.modalInput}`}
                         />
                       ) : (
-                        <input
+                        <input id="fld-customerselfservicekioskapp-33" name="fld_customerselfservicekioskapp_34" aria-label="ملاحظة / مواصفات إضافية..."
                           type="text"
                           value={customItemNotes}
                           onChange={(e) => setCustomItemNotes(e.target.value)}
@@ -3689,7 +3689,7 @@ export function CustomerSelfServiceKioskApp() {
                 {/* 1-Letter Normalized Search Box */}
                 <div className="relative">
                   <Search className="w-4 h-4 opacity-50 absolute right-3 top-1/2 -translate-y-1/2" />
-                  <input
+                  <input id="fld-customerselfservicekioskapp-35" name="fld_customerselfservicekioskapp_36" aria-label="ابحث بحرف واحد أو أكثر (اسم الصنف، علامة، SKU، أو امسح البار"
                     type="text"
                     data-testid="kiosk-catalog-search-input"
                     value={catalogSearch}
@@ -3790,7 +3790,7 @@ export function CustomerSelfServiceKioskApp() {
                 <div className={`pt-2 border-t flex flex-col gap-2 text-[11px] min-w-0 ${styles.divider}`}>
                   <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                      <select
+                      <select id="fld-customerselfservicekioskapp-37" name="fld_customerselfservicekioskapp_38"
                         aria-label="تصفية التوفر"
                         data-testid="kiosk-availability-filter"
                         value={availabilityFilter}
@@ -3805,7 +3805,7 @@ export function CustomerSelfServiceKioskApp() {
                         <option value="LIMITED">كمية محدودة</option>
                       </select>
                       {availableUnits.length > 0 && (
-                        <select
+                        <select id="fld-customerselfservicekioskapp-39" name="fld_customerselfservicekioskapp_40"
                           aria-label="تصفية الوحدة"
                           data-testid="kiosk-unit-filter"
                           value={unitFilter}
@@ -4003,7 +4003,7 @@ export function CustomerSelfServiceKioskApp() {
                           </div>
 
                           <div className="grid grid-cols-3 gap-1.5 items-center">
-                            <select
+                            <select id={String("fld-customerselfservicekioskapp-41")} name="fld_customerselfservicekioskapp_42"
                               aria-label="الوحدة"
                               value={line.unitCode}
                               onChange={(e) => {
@@ -4136,7 +4136,7 @@ export function CustomerSelfServiceKioskApp() {
                               )}
                               {line.pricingMode === "AMOUNT" ? (
                                 <div className="flex flex-col items-center gap-0.5 w-full">
-                                  <input
+                                  <input id={String("fld-customerselfservicekioskapp-43")} name="fld_customerselfservicekioskapp_44" aria-label="المبلغ"
                                     type="number"
                                     min="0.01"
                                     step="any"
@@ -4190,7 +4190,7 @@ export function CustomerSelfServiceKioskApp() {
                                   >
                                     -
                                   </button>
-                                  <input
+                                  <input id={String("fld-customerselfservicekioskapp-45")} name="fld_customerselfservicekioskapp_46" aria-label="قيمة رقمية / Number"
                                     type="number"
                                     min="0.01"
                                     step="any"
@@ -4231,7 +4231,7 @@ export function CustomerSelfServiceKioskApp() {
                           </div>
 
                           {line.unitCode === "OTHER" && (
-                            <input
+                            <input id={String("fld-customerselfservicekioskapp-47")} name="fld_customerselfservicekioskapp_48" aria-label="اكتب اسم الوحدة المخصصة..."
                               type="text"
                               value={line.customUnitLabel}
                               onChange={(e) =>
@@ -4332,7 +4332,7 @@ export function CustomerSelfServiceKioskApp() {
                             selectedMethod.channelType === "BANK_TRANSFER" ||
                             selectedMethod.channelType === "WALLET" ||
                             selectedMethod.channelType === "QR") && (
-                            <input
+                            <input id="fld-customerselfservicekioskapp-49" name="fld_customerselfservicekioskapp_50" aria-label="رقم الحوالة / المرجع (اختياري إن تم التحويل مسبقاً)..."
                               type="text"
                               dir="ltr"
                               data-testid="kiosk-payment-reference-input"
@@ -4346,7 +4346,7 @@ export function CustomerSelfServiceKioskApp() {
                     );
                   })()}
 
-                  <input
+                  <input id="fld-customerselfservicekioskapp-51" name="fld_customerselfservicekioskapp_52" aria-label="ملاحظات إضافية للبائع (اختياري)..."
                     type="text"
                     data-testid="kiosk-cart-notes-input"
                     value={cartNotes}
@@ -4597,7 +4597,7 @@ export function CustomerSelfServiceKioskApp() {
                     </button>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <input
+                    <input id="fld-customerselfservicekioskapp-53" name="fld_customerselfservicekioskapp_54" aria-label="الاسم الكامل / اسم المحل"
                       type="text"
                       required
                       data-testid="kiosk-portal-req-name"
@@ -4606,7 +4606,7 @@ export function CustomerSelfServiceKioskApp() {
                       placeholder="الاسم الكامل / اسم المحل"
                       className={`rounded-xl px-3 py-2 font-bold kiosk-themed-input ${styles.modalInput}`}
                     />
-                    <input
+                    <input id="fld-customerselfservicekioskapp-55" name="fld_customerselfservicekioskapp_56" aria-label="رقم الجوال (77xxxxxxx)"
                       type="tel"
                       dir="ltr"
                       required
@@ -4617,7 +4617,7 @@ export function CustomerSelfServiceKioskApp() {
                       className={`rounded-xl px-3 py-2 font-mono font-bold text-right kiosk-themed-input ${styles.modalInput}`}
                     />
                   </div>
-                  <input
+                  <input id="fld-customerselfservicekioskapp-57" name="fld_customerselfservicekioskapp_58" aria-label="البريد الإلكتروني (اختياري)"
                     type="email"
                     dir="ltr"
                     value={portalReqEmail}
@@ -4715,7 +4715,7 @@ export function CustomerSelfServiceKioskApp() {
             </div>
 
             <form onSubmit={(e) => void handleAskKioskAi(e)} className="flex items-center gap-1.5">
-              <input
+              <input id="fld-customerselfservicekioskapp-59" name="fld_customerselfservicekioskapp_60" aria-label="مثال: أريد سكر بمبلغ 1500 ريال..."
                 type="text"
                 data-testid="kiosk-ai-helper-input"
                 value={aiQuery}

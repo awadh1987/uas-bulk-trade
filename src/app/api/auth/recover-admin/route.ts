@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { extractTrustedClientIp } from "@/lib/security/clientIp";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
 import {
@@ -71,10 +72,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
   try {
     await ensureSqliteDatabaseReady();
 
-    const clientIp =
-      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-      req.headers.get("x-real-ip") ||
-      "127.0.0.1";
+    const clientIp = extractTrustedClientIp(req, "127.0.0.1");
 
     // 1. Rate Limit Check
     const rateCheck = checkRateLimit(clientIp);

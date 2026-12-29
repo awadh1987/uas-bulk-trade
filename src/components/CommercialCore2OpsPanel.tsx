@@ -622,7 +622,7 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
             </div>
             <div>
               <label htmlFor={`${formUid}-cat`} className="block font-bold mb-1">الكتالوج الموحد</label>
-              <select
+              <select name="fld_commercialcore2opspanel_1"
                 id={`${formUid}-cat`}
                 value={poItemId}
                 onChange={(e) => {

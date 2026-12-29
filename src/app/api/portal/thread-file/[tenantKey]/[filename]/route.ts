@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { withTenantRoute } from "@/lib/prisma";
+import { prisma, withTenantRoute } from "@/lib/prisma";
 import { forbiddenError, resolveVerifiedActor, unauthorizedError } from "@/lib/apiHelpers";
 import { resolveAuthenticatedClient } from "@/lib/clientPortal/clientAuth";
 import { readThreadAttachmentFile } from "@/lib/clientPortal/threadAttachmentStorage";
@@ -44,6 +44,34 @@ export const GET = withTenantRoute(async function GET(
     const clientTid = normalizeTenantId(clientAuth.scope.tenantId);
     if (requestedTenant !== clientSlug && requestedTenant !== clientTid) {
       return forbiddenError("⛔ المرفق تابع لمساحة منشأة أخرى");
+    }
+
+    // Intra-tenant horizontal IDOR guard: only the owning client account may read this attachment
+    const safeFile = String(filename || "").trim();
+    if (!safeFile || safeFile.includes("/") || safeFile.includes("\\") || safeFile.includes("..")) {
+      return new NextResponse("Not Found", { status: 404 });
+    }
+    const tenantCandidates = Array.from(new Set([clientSlug, clientTid, requestedTenant].filter(Boolean)));
+    const [threadHit, requestHit] = await Promise.all([
+      prisma.clientPortalThreadMessage.findFirst({
+        where: {
+          tenantSlug: { in: tenantCandidates },
+          clientAccountId: clientAuth.account.id,
+          attachmentsJson: { contains: safeFile },
+        },
+        select: { id: true },
+      }),
+      prisma.clientGoodsRequest.findFirst({
+        where: {
+          tenantSlug: { in: tenantCandidates },
+          clientAccountId: clientAuth.account.id,
+          customDataJson: { contains: safeFile },
+        },
+        select: { id: true },
+      }),
+    ]);
+    if (!threadHit && !requestHit) {
+      return forbiddenError("⛔ لا تملك صلاحية الوصول إلى هذا المرفق");
     }
   }
 

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -96,7 +97,26 @@ export async function createPlatformDataSnapshot(): Promise<SnapshotInfo> {
     ["-czf", target, "--exclude=billing/.secret", "-C", dataDir, ...entries],
     { timeout: 120_000, maxBuffer: 1024 * 1024 }
   );
-  fs.chmodSync(/*turbopackIgnore: true*/ target, 0o600);
+  // Post-write archive integrity verification
+  await execFileAsync("tar", ["-tzf", target], {
+    timeout: 60_000,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  // Optional AES-256-GCM encryption at rest when UAS_BACKUP_ENCRYPTION_KEY is configured
+  const encKeyRaw = (process.env.UAS_BACKUP_ENCRYPTION_KEY || "").trim();
+  let finalTarget = target;
+  if (encKeyRaw.length >= 16) {
+    const plain = fs.readFileSync(/*turbopackIgnore: true*/ target);
+    const key = crypto.createHash("sha256").update(encKeyRaw, "utf8").digest();
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+    const ct = Buffer.concat([cipher.update(plain), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    const encBuf = Buffer.concat([Buffer.from("TYBAK_ENC_V1:", "utf8"), iv, tag, ct]);
+    fs.writeFileSync(/*turbopackIgnore: true*/ target, encBuf, { mode: 0o600 });
+    finalTarget = target;
+  }
+  fs.chmodSync(/*turbopackIgnore: true*/ finalTarget, 0o600);
 
   const all = listSnapshots(dir);
   for (const old of all.slice(PLATFORM_SNAPSHOT_RETENTION)) {

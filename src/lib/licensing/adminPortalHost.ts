@@ -27,6 +27,14 @@ export function normalizeHostname(rawHost?: string | null): string {
   return first.split(":")[0]?.trim() || "";
 }
 
+/** True only for strict loopback hosts (used for internal sidecar calls to localhost). */
+export function isLoopbackHost(rawHost?: string | null): boolean {
+  const first = String(rawHost || "").split(",")[0]?.trim().toLowerCase() || "";
+  if (first === "::1" || first === "[::1]" || first.startsWith("[::1]:")) return true;
+  const hostname = normalizeHostname(first);
+  return hostname === "127.0.0.1" || hostname === "localhost";
+}
+
 /** True only for `adminportal.<supported-root>` (or `adminportal.localhost` for local dev). */
 export function isAdminPortalHost(rawHost?: string | null): boolean {
   const hostname = normalizeHostname(rawHost);
@@ -47,7 +55,10 @@ export function isAdminPortalRequestHeaders(headers: { get(name: string): string
 /** When true, platform-admin APIs are reachable ONLY through the admin portal host. */
 export function isAdminPortalEnforced(): boolean {
   const flag = String(process.env.UAS_ADMIN_PORTAL_ENFORCE || "").trim().toLowerCase();
-  return flag === "1" || flag === "true" || flag === "yes";
+  if (flag === "0" || flag === "false" || flag === "no") return false;
+  if (flag === "1" || flag === "true" || flag === "yes") return true;
+  // Default to enforced in production cloud builds unless explicitly opted out
+  return process.env.NODE_ENV === "production" && process.env.UAS_BUILD_TARGET === "cloud";
 }
 
 const ADMIN_PORTAL_ALLOWED_PREFIXES = [
@@ -64,6 +75,9 @@ const ADMIN_PORTAL_ALLOWED_PREFIXES = [
   "/api/users/me/profile",
   "/api/users/me/password",
   "/api/public/avatar",
+  // Platform ADK Voice Gate console & API (root platform owner only).
+  "/api/voice-gate",
+  "/voice-console.html",
 ];
 
 /** Paths served on the admin portal host; everything else is 404 so tenant workspaces stay isolated. */

@@ -272,20 +272,21 @@ export async function updateAccountingPeriodStatus(input: {
       existing.fiscalYear?.status === "CLOSED"
         ? existing.fiscalYear
         : await tx.fiscalYear.findFirst({
-            where: {
-              status: "CLOSED",
-              startDate: { lte: existing.endDate },
-              endDate: { gte: existing.startDate },
-            },
-            select: { code: true, status: true },
-          });
+          where: {
+            status: "CLOSED",
+            startDate: { lte: existing.endDate },
+            endDate: { gte: existing.startDate },
+          },
+          select: { code: true, status: true },
+        });
     if (coveringClosedFy) {
       throw new Error(
         `CLOSED_FISCAL_YEAR_REOPEN_FORBIDDEN: لا يمكن تعديل أو فتح الفترة (${existing.code}) لانتمائها إلى سنة مالية مقفلة نهائياً (${coveringClosedFy.code}).`
       );
     }
-    if (existing.status === "HARD_CLOSED" && input.status !== "HARD_CLOSED" && input.actorRole) {
-      if (input.actorRole !== "SUPER_ADMIN") {
+    if (existing.status === "HARD_CLOSED" && input.status !== "HARD_CLOSED") {
+      // Fail closed: require explicit SUPER_ADMIN role AND a documented reason
+      if (!input.actorRole || input.actorRole.trim().toUpperCase() !== "SUPER_ADMIN") {
         throw new Error(
           "HARD_CLOSE_REOPEN_FORBIDDEN: إعادة فتح فترة مقفلة إقفالاً نهائياً تقتصر على مدير النظام الأعلى فقط."
         );

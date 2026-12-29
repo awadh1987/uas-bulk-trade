@@ -1,8 +1,8 @@
 import crypto from "crypto";
-import dns from "dns/promises";
-import net from "net";
 import { NextResponse } from "next/server";
+import { assertSafeOutboundUrl, isForbiddenIp as sharedIsForbiddenIp } from "@/lib/security/ssrfGuard";
 import { prisma } from "@/lib/prisma";
+import net from "net";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { getActiveTenantSlug } from "@/lib/tenant";
 
@@ -80,36 +80,6 @@ export function generateWebhookSecret(): string {
   return `whsec_${crypto.randomBytes(24).toString("hex")}`;
 }
 
-function isForbiddenIpv4(ip: string): boolean {
-  const parts = ip.split(".").map((p) => Number(p));
-  if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) return true;
-  const [a, b] = parts;
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 169 && b === 254) return true; // link-local & cloud metadata
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
-  if (a >= 224) return true; // multicast / reserved
-  return false;
-}
-
-function isForbiddenIp(rawIp: string): boolean {
-  const clean = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, "").split("%")[0];
-  const ver = net.isIP(clean);
-  if (ver === 4) return isForbiddenIpv4(clean);
-  if (ver === 6) {
-    if (clean === "::1" || clean === "::") return true;
-    if (clean.startsWith("fe80:") || clean.startsWith("fc") || clean.startsWith("fd") || clean.startsWith("ff")) {
-      return true;
-    }
-    if (clean.startsWith("::ffff:")) {
-      return isForbiddenIpv4(clean.slice(7));
-    }
-    return false;
-  }
-  return false;
-}
-
 export async function validateWebhookTargetUrl(rawUrl: string): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
   const trimmed = String(rawUrl || "").trim();
   if (!trimmed || trimmed.length > 512) {
@@ -141,7 +111,7 @@ export async function validateWebhookTargetUrl(rawUrl: string): Promise<{ ok: tr
     };
   }
   if (net.isIP(host)) {
-    if (isForbiddenIp(host)) {
+    if (sharedIsForbiddenIp(host)) {
       return {
         ok: false,
         error: "حماية SSRF: يتم رفض عناوين IP الخاصة أو المحلية / SSRF guardrail: private/loopback IP targets are rejected.",
@@ -150,22 +120,27 @@ export async function validateWebhookTargetUrl(rawUrl: string): Promise<{ ok: tr
     return { ok: true, url: trimmed };
   }
   try {
-    const records = await dns.lookup(host, { all: true });
-    for (const rec of records) {
-      if (isForbiddenIp(rec.address)) {
-        return {
-          ok: false,
-          error: "حماية SSRF: النطاق يشير إلى عنوان IP خاص أو محلي / SSRF guardrail: hostname resolves to a private/loopback IP.",
-        };
-      }
-    }
-  } catch {
-    // Allow unresolvable external hostnames at save time; dispatch will still re-check DNS
+    await assertSafeOutboundUrl(trimmed, {
+      allowHttp: false,
+      allowLocalInTest: false,
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? `حماية SSRF: ${err.message}`
+          : "حماية SSRF: يتم رفض رابط الوجهة / SSRF guardrail blocked destination URL.",
+    };
   }
   return { ok: true, url: trimmed };
 }
 
+const initializedWebhookTenants = new Set<string>();
+
 export async function ensureWorkspaceWebhookTables(): Promise<void> {
+  const key = (getActiveTenantSlug() || "default").trim().toLowerCase() || "default";
+  if (initializedWebhookTenants.has(key)) return;
   await prisma.$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS workspace_webhooks (
       id TEXT PRIMARY KEY,
@@ -201,6 +176,7 @@ export async function ensureWorkspaceWebhookTables(): Promise<void> {
       created_at TEXT NOT NULL
     )
   `);
+  initializedWebhookTenants.add(key);
 }
 
 export function serializeWebhookRow(row: Record<string, unknown>, plainSecret?: string): WorkspaceWebhookPublic {
@@ -267,6 +243,7 @@ export async function dispatchSignedWebhook(params: {
   try {
     const res = await fetch(check.url, {
       method: "POST",
+      redirect: "error",
       headers: {
         "Content-Type": "application/json; charset=utf-8",
         "User-Agent": "TradingYE-Webhook-Dispatcher/1.0",

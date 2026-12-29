@@ -27,6 +27,24 @@ export interface ServerBriefingInputs {
 }
 
 const DAILY_BRIEFING_CACHE = new Map<string, ExecutiveBriefingReport>();
+const DAILY_BRIEFING_CACHE_MAX = 64;
+const DAILY_BRIEFING_CACHE_TTL_MS = 60 * 60 * 1000;
+
+function setBoundedBriefingCache(key: string, report: ExecutiveBriefingReport): void {
+  const now = Date.now();
+  if (DAILY_BRIEFING_CACHE.size >= DAILY_BRIEFING_CACHE_MAX) {
+    for (const [k, v] of DAILY_BRIEFING_CACHE.entries()) {
+      if (now - Date.parse(v.generatedAt) > DAILY_BRIEFING_CACHE_TTL_MS) {
+        DAILY_BRIEFING_CACHE.delete(k);
+      }
+    }
+    if (DAILY_BRIEFING_CACHE.size >= DAILY_BRIEFING_CACHE_MAX) {
+      const oldestKey = DAILY_BRIEFING_CACHE.keys().next().value;
+      if (oldestKey) DAILY_BRIEFING_CACHE.delete(oldestKey);
+    }
+  }
+  DAILY_BRIEFING_CACHE.set(key, report);
+}
 
 export async function collectServerBriefingInputs(
   explicitTenantSlug?: string | null
@@ -160,6 +178,6 @@ export async function buildServerExecutiveBriefing(params: {
     sector: "COMMERCIAL",
   });
 
-  DAILY_BRIEFING_CACHE.set(cacheKey, report);
+  setBoundedBriefingCache(cacheKey, report);
   return report;
 }

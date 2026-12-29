@@ -888,7 +888,7 @@ export function ItemMediaManager({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <input
+          <input id="fld-itemmediamanager-1" name="fld_itemmediamanager_2" aria-label="رفع ملف / Upload file"
             ref={imgInputRef}
             type="file"
             multiple
@@ -896,21 +896,21 @@ export function ItemMediaManager({
             className="hidden"
             onChange={(e) => void handleUploadImages(e.target.files)}
           />
-          <input
+          <input id="fld-itemmediamanager-3" name="fld_itemmediamanager_4" aria-label="رفع ملف / Upload file"
             ref={replaceImgInputRef}
             type="file"
             accept="image/jpeg,image/png,image/webp"
             className="hidden"
             onChange={(e) => void handleReplaceImageFile(e.target.files)}
           />
-          <input
+          <input id="fld-itemmediamanager-5" name="fld_itemmediamanager_6" aria-label="رفع ملف / Upload file"
             ref={vidInputRef}
             type="file"
             accept="video/mp4,video/webm"
             className="hidden"
             onChange={(e) => void handleUploadVideo(e.target.files)}
           />
-          <input
+          <input id="fld-itemmediamanager-7" name="fld_itemmediamanager_8" aria-label="رفع ملف / Upload file"
             ref={posterInputRef}
             type="file"
             accept="image/jpeg,image/png,image/webp"
@@ -1661,7 +1661,7 @@ export function SkuMediaBatchMatcher({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <input
+          <input id="fld-itemmediamanager-9" name="fld_itemmediamanager_10" aria-label="رفع ملف / Upload file"
             ref={inputRef}
             type="file"
             multiple
@@ -1669,7 +1669,7 @@ export function SkuMediaBatchMatcher({
             className="hidden"
             onChange={(e) => void handleSelectFiles(e.target.files)}
           />
-          <input
+          <input id="fld-itemmediamanager-11" name="fld_itemmediamanager_12" aria-label="رفع ملف / Upload file"
             ref={zipInputRef}
             type="file"
             multiple

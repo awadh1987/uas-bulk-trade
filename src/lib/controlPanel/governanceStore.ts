@@ -129,14 +129,24 @@ function loadState(): GovernanceStateFile {
   return cachedState;
 }
 
+function writeFileAtomic(targetPath: string, content: string): void {
+  const dir = path.dirname(targetPath);
+  if (!fs.existsSync(/*turbopackIgnore: true*/ dir)) {
+    fs.mkdirSync(/*turbopackIgnore: true*/ dir, { recursive: true, mode: 0o700 });
+  }
+  const tmpPath = path.join(
+    /*turbopackIgnore: true*/ dir,
+    `.${path.basename(targetPath)}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`
+  );
+  fs.writeFileSync(/*turbopackIgnore: true*/ tmpPath, content, { encoding: "utf8", mode: 0o600 });
+  fs.renameSync(/*turbopackIgnore: true*/ tmpPath, targetPath);
+}
+
 function saveState(state: GovernanceStateFile): void {
   const filePath = getGovernanceFilePath();
   const dir = path.dirname(filePath);
-  if (!fs.existsSync(/*turbopackIgnore: true*/ dir)) {
-    fs.mkdirSync(/*turbopackIgnore: true*/ dir, { recursive: true });
-  }
   const serialized = JSON.stringify(state, null, 2);
-  fs.writeFileSync(/*turbopackIgnore: true*/ filePath, serialized, "utf8");
+  writeFileAtomic(filePath, serialized);
   cachedState = state;
   cachedFilePath = filePath;
   try {
@@ -161,8 +171,7 @@ function saveState(state: GovernanceStateFile): void {
         fs.existsSync(path.join(/*turbopackIgnore: true*/ projectRoot, ".next", "standalone")) &&
         path.resolve(standalonePath) !== path.resolve(filePath)
       ) {
-        fs.mkdirSync(path.dirname(standalonePath), { recursive: true });
-        fs.writeFileSync(/*turbopackIgnore: true*/ standalonePath, serialized, "utf8");
+        writeFileAtomic(standalonePath, serialized);
       }
     } catch {
       // Non-fatal mirror

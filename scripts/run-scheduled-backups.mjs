@@ -28,7 +28,7 @@ async function main() {
   loadEnvFileIfPresent(path.join(rootDir, ".env.production"));
   loadEnvFileIfPresent(path.join(rootDir, ".env"));
 
-  const { runScheduledBackupsAndMonitoring } = await import(
+  const { recordFatalScheduledBackupFailure, runScheduledBackupsAndMonitoring } = await import(
     "../src/lib/backupMonitoringService"
   );
   const { resetTenantClientsForTests } = await import("../src/lib/tenant");
@@ -48,6 +48,7 @@ async function main() {
           diskUsagePercent: summary.disk.usagePercent,
           diskAvail: summary.disk.availFormatted,
           alertsTriggeredCount: summary.alertsTriggered.length,
+          fatalError: summary.fatalError,
           tenants: summary.tenantResults.map((t) => ({
             slug: t.tenantSlug,
             engine: t.engine,
@@ -69,6 +70,7 @@ async function main() {
     }
   } catch (err) {
     console.error("[run-scheduled-backups] Fatal error:", err);
+    await recordFatalScheduledBackupFailure(err).catch(() => {});
     await resetTenantClientsForTests().catch(() => {});
     process.exitCode = 1;
   }

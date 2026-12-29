@@ -360,8 +360,8 @@ export function WorkspaceWebhooksPanel({ lang, readOnly = false, onToast }: Work
           {!readOnly && (
             <form onSubmit={handleSave} className="grid grid-cols-1 md:grid-cols-12 gap-3 p-3.5 rounded-xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800">
               <div className="md:col-span-4">
-                <label className="block font-bold mb-1">{isAr ? "اسم النقطة" : "Endpoint Name"}</label>
-                <input
+                <label htmlFor="fld-workspacewebhookspanel-1" className="block font-bold mb-1">{isAr ? "اسم النقطة" : "Endpoint Name"}</label>
+                <input id="fld-workspacewebhookspanel-1" name="fld_workspacewebhookspanel_2" aria-label="حقل إدخال / Input"
                   type="text"
                   dir="auto"
                   required
@@ -372,8 +372,8 @@ export function WorkspaceWebhooksPanel({ lang, readOnly = false, onToast }: Work
                 />
               </div>
               <div className="md:col-span-5">
-                <label className="block font-bold mb-1">{isAr ? "رابط الاستقبال (HTTPS)" : "Target URL (Public HTTPS)"}</label>
-                <input
+                <label htmlFor="fld-workspacewebhookspanel-3" className="block font-bold mb-1">{isAr ? "رابط الاستقبال (HTTPS)" : "Target URL (Public HTTPS)"}</label>
+                <input id="fld-workspacewebhookspanel-3" name="fld_workspacewebhookspanel_4" aria-label="https://hooks.example.com/trading"
                   type="url"
                   dir="ltr"
                   required
@@ -384,8 +384,8 @@ export function WorkspaceWebhooksPanel({ lang, readOnly = false, onToast }: Work
                 />
               </div>
               <div className="md:col-span-3">
-                <label className="block font-bold mb-1">{isAr ? "الوصف" : "Description"}</label>
-                <input
+                <label htmlFor="fld-workspacewebhookspanel-5" className="block font-bold mb-1">{isAr ? "الوصف" : "Description"}</label>
+                <input id="fld-workspacewebhookspanel-5" name="fld_workspacewebhookspanel_6" aria-label="حقل إدخال / Input"
                   type="text"
                   dir="auto"
                   value={description}
@@ -418,7 +418,7 @@ export function WorkspaceWebhooksPanel({ lang, readOnly = false, onToast }: Work
               </div>
               <div className="md:col-span-12 flex flex-wrap items-center justify-between gap-2 pt-1">
                 <label className="inline-flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={isEnabled} onChange={(e) => setIsEnabled(e.target.checked)} />
+                  <input id="fld-workspacewebhookspanel-7" name="fld_workspacewebhookspanel_8" type="checkbox" checked={isEnabled} onChange={(e) => setIsEnabled(e.target.checked)} />
                   <span>{isAr ? "تفعيل النقطة" : "Enabled"}</span>
                 </label>
                 <div className="flex items-center gap-2">

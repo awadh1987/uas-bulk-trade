@@ -37,6 +37,11 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const vendorId = searchParams.get("vendorId");
     const includeVoided = searchParams.get("includeVoided") === "true";
+    const rawTake = Number(searchParams.get("limit") || searchParams.get("take") || 200);
+    const take = Number.isFinite(rawTake) && rawTake > 0 ? Math.min(500, Math.floor(rawTake)) : 200;
+    const rawSkip = Number(searchParams.get("offset") || searchParams.get("skip") || 0);
+    const skip = Number.isFinite(rawSkip) && rawSkip >= 0 ? Math.floor(rawSkip) : 0;
+    const cursor = (searchParams.get("cursor") || "").trim() || null;
 
     const payments = await prisma.paymentVoucher.findMany({
       where: {
@@ -49,11 +54,16 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         treasury: { select: { id: true, code: true, nameAr: true, nameEn: true, currency: true } },
         subProject: { select: { id: true, code: true, nameAr: true } },
       },
-      orderBy: { date: "desc" },
+      orderBy: [{ date: "desc" }, { id: "desc" }],
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : { skip }),
+      take: take + 1,
     });
+    const hasMore = payments.length > take;
+    const pageRows = hasMore ? payments.slice(0, take) : payments;
+    const nextCursor = hasMore && pageRows.length > 0 ? pageRows[pageRows.length - 1].id : null;
 
     return NextResponse.json({
-      payments: payments.map((p) => ({
+      payments: pageRows.map((p) => ({
         id: p.id,
         voucherNumber: p.voucherNumber,
         date: p.date.toISOString(),
@@ -82,6 +92,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         journalEntryId: p.journalEntryId,
         qrVerificationHash: p.qrVerificationHash,
       })),
+      pagination: { take, skip: cursor ? 0 : skip, hasMore, nextCursor },
     });
   } catch (error) {
     console.error("GET /api/procurement/payments error:", error);

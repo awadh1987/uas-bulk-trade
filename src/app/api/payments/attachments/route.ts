@@ -36,7 +36,7 @@ export async function OPTIONS(req: NextRequest) {
  */
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
   try {
-    const auth = await authorizeApiAction({}, req, {});
+    const auth = await authorizeApiAction({}, req, { action: "create" });
     if (!auth.ok) return auth.response;
     const { file, fields } = await readUpload(req);
     const scope = scopeOf(fields.scope);
@@ -70,7 +70,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
-    const auth = await authorizeApiAction({}, req, {});
+    const auth = await authorizeApiAction({}, req, { action: "create" });
     if (!auth.ok) return auth.response;
     const sp = req.nextUrl.searchParams;
     const scope = scopeOf(sp.get("scope"));
@@ -95,7 +95,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {
   try {
     const body = (await req.json().catch(() => ({}))) as { scope?: string; ownerId?: string; ids?: unknown };
-    const auth = await authorizeApiAction(body as Record<string, unknown>, req, {});
+    const auth = await authorizeApiAction(body as Record<string, unknown>, req, { action: "edit" });
     if (!auth.ok) return auth.response;
     const scope = scopeOf(body.scope);
     if (!scope || !body.ownerId || !Array.isArray(body.ids)) return jsonError("scope, ownerId and ids[] are required", 400);

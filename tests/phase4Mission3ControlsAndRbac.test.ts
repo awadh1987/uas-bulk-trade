@@ -38,7 +38,7 @@ describe("Phase 4: Granular RBAC Permissions & System Invariants", () => {
     assert.equal(hasGranularPermission(chief, "accounting.close_year"), true);
     assert.equal(hasGranularPermission(chief, "accounting.fx_revalue"), true);
     assert.equal(hasGranularPermission(chief, "approvals.decide"), true);
-    assert.equal(hasGranularPermission(chief, "approvals.configure"), true);
+    assert.equal(hasGranularPermission(chief, "approvals.configure"), false);
     assert.equal(hasGranularPermission(chief, "drafts.manage_all"), true);
     assert.equal(hasGranularPermission(chief, "inventory.custom_uom"), true);
     assert.equal(hasGranularPermission(chief, "records.archive_delete"), true);

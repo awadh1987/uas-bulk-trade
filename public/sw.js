@@ -1,4 +1,4 @@
-const CACHE_NAME = "uas-pwa-cache-v9";
+const CACHE_NAME = "uas-pwa-cache-v10";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",
@@ -79,6 +79,8 @@ function offlineAssetFallback() {
 
 async function safeCachePut(request, response) {
   if (!(response instanceof Response) || !response.ok) return;
+  const cc = (response.headers.get("Cache-Control") || "").toLowerCase();
+  if (cc.includes("no-store") || cc.includes("private")) return;
   try {
     const cache = await caches.open(CACHE_NAME);
     await cache.put(request, response.clone());
@@ -122,6 +124,17 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
+self.addEventListener("message", (event) => {
+  if (event?.data?.type === "PURGE_AUTH_CACHES") {
+    event.waitUntil(
+      caches
+        .keys()
+        .then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
+        .catch(() => undefined)
+    );
+  }
+});
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (!request || request.method !== "GET") return;
@@ -136,28 +149,7 @@ self.addEventListener("fetch", (event) => {
   if (url.protocol !== "http:" && url.protocol !== "https:") return;
   if (url.origin !== self.location.origin) return;
 
-  // Network-first for API bootstrap so fresh DB state is always preferred when online
-  if (url.pathname.startsWith("/api/bootstrap")) {
-    event.respondWith(
-      (async () => {
-        try {
-          const response = await fetch(request);
-          if (response instanceof Response) {
-            if (response.ok) {
-              void safeCachePut(request, response);
-            }
-            return response;
-          }
-        } catch {
-          // Fallback to cached response or deterministic offline JSON Response
-        }
-        return (await safeCacheMatch(request)) || offlineJsonFallback(503);
-      })()
-    );
-    return;
-  }
-
-  // Never intercept other /api routes or direct binary /downloads/ routes
+  // Never cache authenticated API routes (including /api/bootstrap) or direct binary /downloads/
   if (url.pathname.startsWith("/api/")) return;
   if (url.pathname.startsWith("/downloads/")) return;
 

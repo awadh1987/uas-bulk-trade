@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { canManageUsers, normalizeRole, ROLE_DEFINITIONS } from "@/lib/permissions";
@@ -38,7 +39,13 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const role = normalizeRole(String(body.role || "FIELD_ACCOUNTANT").trim());
     const department =
       String(body.department || "").trim() || ROLE_DEFINITIONS[role].departmentAr;
-    const password = String(body.password || "123456");
+    const rawPassword = typeof body.password === "string" ? body.password : "";
+    const passwordTrimmed = rawPassword.trim();
+    if (passwordTrimmed && passwordTrimmed.length < 8) {
+      return jsonError("يجب أن تتكون كلمة المرور من 8 أحرف على الأقل / Password must be at least 8 characters", 400);
+    }
+    const generatedTempPassword = !passwordTrimmed;
+    const password = passwordTrimmed || crypto.randomBytes(12).toString("base64url");
     const assignedProjects = Array.isArray(body.assignedProjects)
       ? JSON.stringify(body.assignedProjects.map(String))
       : JSON.stringify(["p1", "p2", "p3"]);
@@ -67,6 +74,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           fullName: String(body.fullName || `${name} - ${ROLE_DEFINITIONS[role].labelAr}`),
           email: uniqueEmail,
           passwordHash: hashPassword(password),
+          mustChangePassword: generatedTempPassword || body.mustChangePassword === true,
           role,
           department,
           active: true,
@@ -84,7 +92,13 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     });
 
     const state = await getBootstrapState();
-    return NextResponse.json({ state }, { status: 201 });
+    return NextResponse.json(
+      {
+        state,
+        ...(generatedTempPassword ? { temporaryPassword: password } : {}),
+      },
+      { status: 201 }
+    );
   } catch (error) {
     console.error("POST /api/users error:", error);
     return jsonError("تعذر إضافة المستخدم", 500);

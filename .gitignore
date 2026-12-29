@@ -65,3 +65,5 @@ scripts/trading_ye_gate_server.py
 scripts/trading_ye_voice_hooks.py
 .config/gcloud/
 tmp/
+/COMPREHENSIVE-SYSTEM-AUDIT/
+*.bak

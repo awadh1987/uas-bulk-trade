@@ -1466,7 +1466,7 @@ export function CommercialCatalogControlPanel({
             />
             <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300">
               <span>حجم الدفعة:</span>
-              <select
+              <select id="fld-commercialcatalogcontrolpanel-1" name="fld_commercialcatalogcontrolpanel_2"
                 aria-label="حجم الدفعة الفرعية"
                 data-testid="catalog-import-chunk-size"
                 value={importChunkPreset}
@@ -1486,7 +1486,7 @@ export function CommercialCatalogControlPanel({
               </select>
             </label>
             {importChunkPreset === "CUSTOM" && (
-              <input
+              <input id="fld-commercialcatalogcontrolpanel-3" name="fld_commercialcatalogcontrolpanel_4"
                 type="number"
                 min={25}
                 max={1000}
@@ -1500,7 +1500,7 @@ export function CommercialCatalogControlPanel({
             )}
             <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300">
               <span>عند تكرار SKU:</span>
-              <select
+              <select id="fld-commercialcatalogcontrolpanel-5" name="fld_commercialcatalogcontrolpanel_6"
                 aria-label="سياسة تكرار رمز الصنف"
                 value={importDuplicatePolicy}
                 disabled={importing}
@@ -1513,7 +1513,7 @@ export function CommercialCatalogControlPanel({
             </label>
             <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300">
               <span>سياسة الباركود:</span>
-              <select
+              <select id="fld-commercialcatalogcontrolpanel-7" name="fld_commercialcatalogcontrolpanel_8"
                 aria-label="سياسة تكرار الباركود"
                 data-testid="catalog-import-barcode-policy"
                 value={importBarcodePolicy}
@@ -1536,7 +1536,7 @@ export function CommercialCatalogControlPanel({
               </select>
             </label>
             <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer">
-              <input
+              <input id="fld-commercialcatalogcontrolpanel-9" name="fld_commercialcatalogcontrolpanel_10"
                 type="checkbox"
                 checked={importCommitValidOnly}
                 disabled={importing}

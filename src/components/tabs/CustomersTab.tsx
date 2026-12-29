@@ -659,8 +659,8 @@ export function CustomersTab({
             </div>
 
             <div>
-              <label className="block font-bold mb-1">البريد الإلكتروني (اختياري)</label>
-              <input
+              <label htmlFor="fld-customerstab-1" className="block font-bold mb-1">البريد الإلكتروني (اختياري)</label>
+              <input id="fld-customerstab-1" name="fld_customerstab_2" aria-label="اتركه فارغاً لتوليد بريد افتراضي تلقائياً"
                 type="email"
                 dir="ltr"
                 value={portalLinkEmail}
@@ -671,8 +671,8 @@ export function CustomersTab({
             </div>
 
             <div>
-              <label className="block font-bold mb-1">كلمة مرور مؤقتة (اختياري)</label>
-              <input
+              <label htmlFor="fld-customerstab-3" className="block font-bold mb-1">كلمة مرور مؤقتة (اختياري)</label>
+              <input id="fld-customerstab-3" name="fld_customerstab_4" aria-label="اتركه فارغاً لتوليد كلمة مرور مؤقتة تلقائياً"
                 type="text"
                 dir="ltr"
                 value={portalLinkTempPass}

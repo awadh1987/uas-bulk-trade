@@ -1292,7 +1292,7 @@ export function PlatformControlPanel({
                   <label className="min-h-[38px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
                     {uploadingLogo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
                     <span>{isAr ? "رفع شعار المنشأة" : "Upload Logo"}</span>
-                    <input
+                    <input id="fld-platformcontrolpanel-1" name="fld_platformcontrolpanel_2"
                       type="file"
                       accept="image/png,image/jpeg,image/webp,image/svg+xml"
                       className="hidden"

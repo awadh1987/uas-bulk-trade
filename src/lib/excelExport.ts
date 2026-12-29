@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { safeReadWorkbook, sanitizeSpreadsheetRow } from "@/lib/security/safeXlsx";
 import { computeNetOperatingProfit } from "@/lib/formulas";
 import { reconcileHarvestInventory } from "@/lib/harvestReconciliation";
 import { type TradingSectorMode } from "@/lib/sectorTerminology";
@@ -588,8 +589,8 @@ export function buildFinancialStatementsWorkbook(
   const totalExpensesVal =
     pl.totalExpenses ??
     (Number(pl.totalCogs) || 0) +
-      (Number(pl.totalOperatingExpenses) || 0) +
-      (Number(totalOtherVal) || 0);
+    (Number(pl.totalOperatingExpenses) || 0) +
+    (Number(totalOtherVal) || 0);
 
   const plStatementAoa: unknown[][] = [
     ["القسم / Section", "رقم الحساب / Code", "البيان / Account", amtCol],
@@ -857,13 +858,13 @@ export async function exportUasModuleTemplate(
   let sampleRows: Record<string, unknown>[] = [];
   const filename = wl
     ? buildTenantExportFilename({
-        tenantSlug: options?.tenantSlug ?? actor?.tenantSlug,
-        module: `Template-${module.toUpperCase()}`,
-        ext: "xlsx",
-        whiteLabelEnabled: true,
-        brandShortMark: shortMark,
-        brandName: tenantName,
-      })
+      tenantSlug: options?.tenantSlug ?? actor?.tenantSlug,
+      module: `Template-${module.toUpperCase()}`,
+      ext: "xlsx",
+      whiteLabelEnabled: true,
+      brandShortMark: shortMark,
+      brandName: tenantName,
+    })
     : `UAS_Template_${module.toUpperCase()}.xlsx`;
 
   if (module === "sales") {
@@ -1065,11 +1066,14 @@ export function parseExcelImport<T = Record<string, unknown>>(
   moduleName?: string
 ): T[] {
   if (moduleName === "__validate_only__" && fileBuffer.byteLength === 0) return [];
-  const wb = XLSX.read(fileBuffer, { type: "array" });
+  const buf = fileBuffer instanceof Uint8Array ? fileBuffer : new Uint8Array(fileBuffer);
+  const wb = safeReadWorkbook(buf, { maxRows: 25_000 });
   const sheetName = wb.SheetNames[0];
   if (!sheetName) return [];
   const ws = wb.Sheets[sheetName];
-  const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: "" });
+  const rawRows = XLSX.utils
+    .sheet_to_json<Record<string, unknown>>(ws, { defval: "" })
+    .map((r) => sanitizeSpreadsheetRow(r));
   return rawRows.map((r) => normalizeExcelRow(r) as T);
 }
 

@@ -26,6 +26,11 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const projectId = searchParams.get("projectId");
     const status = searchParams.get("status");
+    const rawTake = Number(searchParams.get("limit") || searchParams.get("take") || 200);
+    const take = Number.isFinite(rawTake) && rawTake > 0 ? Math.min(500, Math.floor(rawTake)) : 200;
+    const rawSkip = Number(searchParams.get("offset") || searchParams.get("skip") || 0);
+    const skip = Number.isFinite(rawSkip) && rawSkip >= 0 ? Math.floor(rawSkip) : 0;
+    const cursor = (searchParams.get("cursor") || "").trim() || null;
 
     const pos = await prisma.purchaseOrder.findMany({
       where: {
@@ -40,10 +45,15 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         goodsReceipts: { orderBy: { receivedDate: "desc" } },
         bills: { select: { id: true, billNumber: true, totalAmount: true, status: true } },
       },
-      orderBy: { date: "desc" },
+      orderBy: [{ date: "desc" }, { id: "desc" }],
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : { skip }),
+      take: take + 1,
     });
+    const hasMore = pos.length > take;
+    const pageRows = hasMore ? pos.slice(0, take) : pos;
+    const nextCursor = hasMore && pageRows.length > 0 ? pageRows[pageRows.length - 1].id : null;
 
-    const mapped = pos.map((po) => {
+    const mapped = pageRows.map((po) => {
       const grandTotal = Number(po.grandTotal);
       const receivedTotal = po.goodsReceipts.reduce((s, g) => s + Number(g.receivedTotal), 0);
       const billedTotal = po.bills.reduce((s, b) => s + Number(b.totalAmount), 0);
@@ -136,7 +146,10 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       };
     });
 
-    return NextResponse.json({ purchaseOrders: mapped });
+    return NextResponse.json({
+      purchaseOrders: mapped,
+      pagination: { take, skip: cursor ? 0 : skip, hasMore, nextCursor },
+    });
   } catch (error) {
     console.error("GET /api/procurement/pos error:", error);
     return jsonError("تعذر تحميل أوامر الشراء", 500);

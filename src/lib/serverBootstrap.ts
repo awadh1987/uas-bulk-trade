@@ -565,6 +565,19 @@ export async function getBootstrapState(): Promise<UasBootstrapState> {
     }
   }
 
+  const BOOTSTRAP_HISTORY_LIMIT = Math.min(
+    2000,
+    Math.max(100, Number(process.env.UAS_BOOTSTRAP_HISTORY_LIMIT) || 500)
+  );
+  const BOOTSTRAP_AUDIT_LIMIT = Math.min(
+    1000,
+    Math.max(50, Number(process.env.UAS_BOOTSTRAP_AUDIT_LIMIT) || 200)
+  );
+  const BOOTSTRAP_PROJECTS_LIMIT = Math.min(
+    500,
+    Math.max(50, Number(process.env.UAS_BOOTSTRAP_PROJECTS_LIMIT) || 200)
+  );
+
   const [
     settingsRow,
     rates,
@@ -576,9 +589,18 @@ export async function getBootstrapState(): Promise<UasBootstrapState> {
     prisma.systemSettings.findUnique({ where: { id: "default" } }),
     prisma.currencyRate.findMany(),
     prisma.treasuryAccount.findMany({ orderBy: { id: "asc" } }),
-    prisma.installmentVoucher.findMany({ orderBy: { createdAt: "desc" } }),
-    prisma.harvestInventoryBatch.findMany({ orderBy: { createdAt: "asc" } }),
-    prisma.immutableAuditLog.findMany({ orderBy: { createdAt: "desc" } }),
+    prisma.installmentVoucher.findMany({
+      orderBy: { createdAt: "desc" },
+      take: BOOTSTRAP_HISTORY_LIMIT,
+    }),
+    prisma.harvestInventoryBatch.findMany({
+      orderBy: { createdAt: "desc" },
+      take: BOOTSTRAP_HISTORY_LIMIT,
+    }),
+    prisma.immutableAuditLog.findMany({
+      orderBy: { createdAt: "desc" },
+      take: BOOTSTRAP_AUDIT_LIMIT,
+    }),
   ]);
 
   const [usersQuery, projects, expenses, workers, sales] = await Promise.all([
@@ -615,6 +637,7 @@ export async function getBootstrapState(): Promise<UasBootstrapState> {
     }),
     prisma.project.findMany({
       orderBy: { createdAt: "asc" },
+      take: BOOTSTRAP_PROJECTS_LIMIT,
       include: {
         harvestCycles: {
           orderBy: { sortOrder: "asc" },
@@ -635,9 +658,18 @@ export async function getBootstrapState(): Promise<UasBootstrapState> {
         },
       },
     }),
-    prisma.operatingExpense.findMany({ orderBy: { createdAt: "asc" } }),
-    prisma.workerWageEntry.findMany({ orderBy: { createdAt: "asc" } }),
-    prisma.saleTransaction.findMany({ orderBy: { createdAt: "asc" } }),
+    prisma.operatingExpense.findMany({
+      orderBy: { createdAt: "desc" },
+      take: BOOTSTRAP_HISTORY_LIMIT,
+    }),
+    prisma.workerWageEntry.findMany({
+      orderBy: { createdAt: "desc" },
+      take: BOOTSTRAP_HISTORY_LIMIT,
+    }),
+    prisma.saleTransaction.findMany({
+      orderBy: { createdAt: "desc" },
+      take: BOOTSTRAP_HISTORY_LIMIT,
+    }),
   ]);
 
   let users = usersQuery;

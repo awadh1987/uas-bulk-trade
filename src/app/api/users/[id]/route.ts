@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { recordUserSessionRevocation } from "@/lib/controlPanel/governanceStore";
+import { getActiveTenantId } from "@/lib/tenant";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { canManageUsers, normalizeRole } from "@/lib/permissions";
 import { appendAuditLogTx, getBootstrapState, hashPassword, parseAssignedProjects } from "@/lib/serverBootstrap";
@@ -117,6 +119,9 @@ export const PATCH = withTenantRoute(async function PATCH(
           : existing.mustChangePassword;
 
       const newPassword = body.newPassword ? String(body.newPassword) : "";
+      if (newPassword && newPassword.trim().length < 8) {
+        throw new Error("PASSWORD_TOO_SHORT: يجب أن تتكون كلمة المرور من 8 أحرف على الأقل / Password must be at least 8 characters");
+      }
 
       const beforeSnapshot = {
         role: existing.role,
@@ -166,6 +171,21 @@ export const PATCH = withTenantRoute(async function PATCH(
           ...(newPassword ? { passwordHash: hashPassword(newPassword), passwordUpdatedAt: new Date() } : {}),
         },
       });
+
+      const securityStateChanged =
+        Boolean(newPassword) ||
+        nextRole !== existing.role ||
+        nextActive !== (existing.active && existing.isActive) ||
+        nextUseCustom !== existing.useCustomPermissions ||
+        nextCustomAllowed !== existing.customAllowedGroups ||
+        nextCustomPerms !== existing.customPermissionsJson;
+      if (securityStateChanged) {
+        recordUserSessionRevocation(getActiveTenantId(), existing.id, {
+          blockSignIn: !nextActive,
+          reason: !nextActive ? "USER_DEACTIVATED" : newPassword ? "PASSWORD_CHANGED" : "ROLE_OR_PERMISSIONS_CHANGED",
+          updatedBy: actor.userId || "admin",
+        });
+      }
 
       await appendAuditLogTx(tx, {
         ...actor,
@@ -242,6 +262,9 @@ export const PATCH = withTenantRoute(async function PATCH(
     const state = await getBootstrapState();
     return NextResponse.json({ user: result.updated, diff: result.diff, state });
   } catch (error) {
+    if (error instanceof Error && error.message.startsWith("PASSWORD_TOO_SHORT:")) {
+      return jsonError(error.message.replace(/^PASSWORD_TOO_SHORT:\s*/, ""), 400);
+    }
     console.error("PATCH /api/users/[id] error:", error);
     return jsonError("تعذر تحديث بيانات وصلاحيات المستخدم", 500);
   }

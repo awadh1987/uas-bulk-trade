@@ -9,6 +9,14 @@ import {
   resolveRequestTenantScope,
 } from "@/lib/clientPortal/clientAuth";
 import { authenticateClientPortalAccount, resolveClientSectorAccess } from "@/lib/clientPortal/portalService";
+import {
+  consumeSlidingRateLimit,
+  extractTrustedClientIp,
+} from "@/lib/security/clientIp";
+
+const PORTAL_LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const PORTAL_LOGIN_IP_LIMIT = 30;
+const PORTAL_LOGIN_ACCOUNT_LIMIT = 10;
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +33,35 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const password = String(body.password || "");
     if (!identifier.trim() || !password) {
       return jsonError("يرجى إدخال رقم الجوال أو البريد الإلكتروني وكلمة المرور", 400);
+    }
+
+    const clientIp = extractTrustedClientIp(req, "unknown");
+    const acctKey = identifier.trim().toLowerCase().slice(0, 160);
+    const ipRate = consumeSlidingRateLimit(
+      `portal-login:ip:${scope.tenantSlug}:${clientIp}`,
+      PORTAL_LOGIN_IP_LIMIT,
+      PORTAL_LOGIN_WINDOW_MS
+    );
+    const acctRate = consumeSlidingRateLimit(
+      `portal-login:acct:${scope.tenantSlug}:${acctKey}`,
+      PORTAL_LOGIN_ACCOUNT_LIMIT,
+      PORTAL_LOGIN_WINDOW_MS
+    );
+    if (!ipRate.allowed || !acctRate.allowed) {
+      const retryAfter = Math.max(ipRate.retryAfterSec, acctRate.retryAfterSec);
+      return NextResponse.json(
+        {
+          error: "تم تجاوز الحد المسموح لمحاولات تسجيل الدخول. يرجى المحاولة لاحقاً",
+          code: "RATE_LIMITED",
+        },
+        {
+          status: 429,
+          headers: {
+            "Retry-After": String(retryAfter),
+            "Cache-Control": "no-store",
+          },
+        }
+      );
     }
 
     const { sessionVersion, ...baseAccount } = await authenticateClientPortalAccount({

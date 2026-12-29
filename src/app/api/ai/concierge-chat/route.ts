@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { extractTrustedClientIp } from "@/lib/security/clientIp";
 import { withTenantRoute } from "@/lib/prisma";
 import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import {
@@ -170,10 +171,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           : undefined,
     });
 
-    const clientIp =
-      req.headers.get("x-real-ip")?.trim() ||
-      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-      "unknown";
+    const clientIp = extractTrustedClientIp(req, "unknown");
     const rateLimitMax =
       envelope.actorType === "visitor" ? VISITOR_CHAT_MAX_REQUESTS : AUTH_CHAT_MAX_REQUESTS;
     const rateKey = `${getActiveTenantSlug()}:${envelope.actorType}:${clientIp}`;

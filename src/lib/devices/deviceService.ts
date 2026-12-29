@@ -258,6 +258,48 @@ export async function getLatestSyncCursor(): Promise<number> {
   }
 }
 
+export class DeviceRegistrationError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(message: string, status: number, code: string) {
+    super(message);
+    this.name = "DeviceRegistrationError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function isProtectedKioskDeviceRow(row: {
+  platform?: string | null;
+  osVersion?: string | null;
+}): boolean {
+  if (String(row.platform || "").trim().toLowerCase() === "kiosk") {
+    return true;
+  }
+  return /KIOSK_CONFIG|tokenHash|exitPinHash/i.test(String(row.osVersion || ""));
+}
+
+export function sanitizeHeartbeatOsVersion(raw?: string | null): string {
+  if (raw === undefined || raw === null) return "";
+  const trimmed = String(raw).trim();
+  if (!trimmed) return "";
+  if (
+    trimmed.length > 120 ||
+    /[\r\n\0]/.test(trimmed) ||
+    trimmed.startsWith("{") ||
+    trimmed.startsWith("[") ||
+    /KIOSK_CONFIG|tokenHash|exitPinHash|pairedAt|screenMode/i.test(trimmed)
+  ) {
+    throw new DeviceRegistrationError(
+      "⛔ قيمة osVersion غير صالحة / Invalid osVersion format",
+      400,
+      "INVALID_OS_VERSION"
+    );
+  }
+  return trimmed;
+}
+
 export interface RegisterDeviceInput {
   deviceId: string;
   activationKey?: string | null;
@@ -286,6 +328,26 @@ export async function registerOrHeartbeatDevice(
     throw new Error("deviceId is required");
   }
 
+  const rawPlat = String(input.platform || "web").trim().toLowerCase();
+  if (rawPlat === "kiosk") {
+    throw new DeviceRegistrationError(
+      "⛔ رفض أمني: لا يمكن تسجيل شاشة كشك عبر نبضة الأجهزة؛ استخدم إقران الكشك للمدير فقط / Kiosk devices cannot be registered via device heartbeat",
+      403,
+      "KIOSK_PLATFORM_FORBIDDEN"
+    );
+  }
+  const platform: DevicePlatformType =
+    rawPlat === "android"
+      ? "android"
+      : rawPlat === "windows"
+        ? "windows"
+        : rawPlat === "ios"
+          ? "ios"
+          : "web";
+
+  const validatedOsVersion =
+    input.osVersion !== undefined ? sanitizeHeartbeatOsVersion(input.osVersion) : undefined;
+
   await ensureTenantDeviceColumns();
   const ctx = resolveWorkspaceActivationInfo();
 
@@ -295,17 +357,20 @@ export async function registerOrHeartbeatDevice(
     getLatestSyncCursor(),
   ]);
 
-  const rawPlat = String(input.platform || "web").trim().toLowerCase();
-  const platform: DevicePlatformType =
-    rawPlat === "android"
-      ? "android"
-      : rawPlat === "windows"
-        ? "windows"
-        : rawPlat === "ios"
-          ? "ios"
-          : rawPlat === "kiosk"
-            ? "kiosk"
-            : "web";
+  if (existing && isProtectedKioskDeviceRow(existing)) {
+    throw new DeviceRegistrationError(
+      "⛔ رفض أمني: لا يمكن تعديل أو استبدال جهاز كشك عبر نبضة الأجهزة / Kiosk devices cannot be overwritten via device heartbeat",
+      403,
+      "KIOSK_DEVICE_PROTECTED"
+    );
+  }
+  if (existing && existing.tenantSlug && existing.tenantSlug !== ctx.tenantSlug) {
+    throw new DeviceRegistrationError(
+      "⛔ رفض أمني: لا يمكن تعديل جهاز تابع لمنشأة أخرى / Cross-tenant device heartbeat denied",
+      403,
+      "FORBIDDEN_CROSS_TENANT"
+    );
+  }
 
   const incomingKey = sanitizeActivationKey(input.activationKey || input.licenseKey);
   const resolvedActivationKey =
@@ -335,7 +400,7 @@ export async function registerOrHeartbeatDevice(
           : {}),
         platform,
         ...(input.appVersion ? { appVersion: input.appVersion } : {}),
-        ...(input.osVersion !== undefined ? { osVersion: input.osVersion } : {}),
+        ...(validatedOsVersion !== undefined ? { osVersion: validatedOsVersion } : {}),
         ...(input.deviceLabel ? { deviceLabel: input.deviceLabel } : {}),
         ...(input.userId !== undefined ? { userId: input.userId } : {}),
         ...(input.userEmail !== undefined ? { userEmail: input.userEmail } : {}),
@@ -358,7 +423,7 @@ export async function registerOrHeartbeatDevice(
         activationKey: resolvedActivationKey,
         platform,
         appVersion: input.appVersion || "1.0.0",
-        osVersion: input.osVersion || "",
+        osVersion: validatedOsVersion ?? "",
         deviceLabel: input.deviceLabel || `${platform.toUpperCase()} Device`,
         userId: input.userId ?? null,
         userEmail: input.userEmail ?? null,

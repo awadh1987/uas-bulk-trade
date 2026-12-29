@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import * as XLSX from "xlsx";
+import { safeReadWorkbook, sanitizeSpreadsheetRow } from "@/lib/security/safeXlsx";
 import { withTenantRoute } from "@/lib/prisma";
 import { authorizeApiAction } from "@/lib/apiHelpers";
 import { autoReconcileStatementRows, StatementRowInput } from "@/lib/treasury/bankWalletGateway";
@@ -37,10 +38,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       }));
     } else if (body.base64File) {
       const buffer = Buffer.from(String(body.base64File), "base64");
-      const workbook = XLSX.read(buffer, { type: "buffer" });
+      const workbook = safeReadWorkbook(buffer, { maxRows: 10_000 });
       const firstSheetName = workbook.SheetNames[0];
       const sheet = workbook.Sheets[firstSheetName];
-      const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet);
+      const rawRows = XLSX.utils
+        .sheet_to_json<Record<string, unknown>>(sheet, { defval: "" })
+        .map((row) => sanitizeSpreadsheetRow(row));
 
       statementRows = rawRows.map((r) => {
         // Find date, ref, desc, debit, credit

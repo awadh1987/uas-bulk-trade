@@ -16,6 +16,7 @@ import { getEndpointSyncPriority } from "@/lib/offlineAndroidStore";
 import {
   getOfflineQueue,
   getSyncMeta,
+  loadOfflineSnapshot,
   removeOfflineQueueItem,
   saveSyncMeta,
   updateOfflineQueueItem,
@@ -382,6 +383,27 @@ export async function performManualSyncNow(currentUser: UasUser): Promise<Client
     },
     tenantId
   );
+
+  // Reuse cached offline snapshot when delta pull returned zero changes and zero mutations were pushed
+  if (syncedCount === 0 && pulledChangesCount === 0) {
+    const cachedSnap = await loadOfflineSnapshot(tenantId).catch(() => null);
+    if (cachedSnap) {
+      return {
+        ok: failedCount === 0,
+        syncedCount,
+        duplicateCount,
+        conflictCount,
+        failedCount,
+        pulledChangesCount,
+        latestCursor,
+        pendingConflicts,
+        remainingQueue: 0,
+        state: cachedSnap,
+        deviceStatus,
+        syncMode,
+      };
+    }
+  }
 
   const refreshed = await fetchBootstrapState();
   return {

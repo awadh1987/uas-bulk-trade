@@ -8,6 +8,67 @@ import {
   sortLotsForFefoPick,
 } from "@/lib/multiUnitInventoryEngine";
 import { dAdd, dDiv, dMul, dSub, round4Decimal } from "@/lib/decimalMath";
+import { isSqliteRuntime } from "@/lib/sqliteBootstrap";
+
+export function sortStockLockPairs(
+  pairs: Array<{ itemId: string; warehouseId: string }>
+): Array<{ itemId: string; warehouseId: string }> {
+  const seen = new Set<string>();
+  const unique: Array<{ itemId: string; warehouseId: string }> = [];
+  for (const p of pairs) {
+    const key = `${p.warehouseId}\0${p.itemId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push({ itemId: p.itemId, warehouseId: p.warehouseId });
+  }
+  return unique.sort(
+    (a, b) => a.warehouseId.localeCompare(b.warehouseId) || a.itemId.localeCompare(b.itemId)
+  );
+}
+
+/**
+ * Conflict-safely seeds a missing `StockBalance` row and acquires PostgreSQL
+ * `FOR UPDATE` row locks on `StockBalance` (and optionally open `InventoryLot`
+ * rows in deterministic FEFO/FIFO order). No-op on SQLite (single-writer lock).
+ */
+export async function lockStockBalanceAndLotsTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    tenantSlug: string;
+    itemId: string;
+    warehouseId: string;
+    seedIfMissing?: boolean;
+    lockLots?: boolean;
+  }
+): Promise<void> {
+  if (isSqliteRuntime() || typeof tx.$queryRawUnsafe !== "function") return;
+  if (params.seedIfMissing !== false && typeof tx.$executeRawUnsafe === "function") {
+    await tx.$executeRawUnsafe(
+      `INSERT INTO "StockBalance" ("id", "tenantSlug", "itemId", "warehouseId", "qtyOnHandBase", "onHandBaseQty", "reservedBaseQty", "outboundStagedBaseQty", "availableBaseQty", "avgUnitCostBase", "updatedAt")
+       VALUES ($1, $2, $3, $4, 0, 0, 0, 0, 0, 0, NOW())
+       ON CONFLICT ("itemId", "warehouseId") DO NOTHING`,
+      crypto.randomUUID(),
+      params.tenantSlug || "default",
+      params.itemId,
+      params.warehouseId
+    );
+  }
+  await tx.$queryRawUnsafe(
+    `SELECT "id" FROM "StockBalance" WHERE "itemId" = $1 AND "warehouseId" = $2 FOR UPDATE`,
+    params.itemId,
+    params.warehouseId
+  );
+  if (params.lockLots) {
+    await tx.$queryRawUnsafe(
+      `SELECT "id" FROM "InventoryLot"
+       WHERE "itemId" = $1 AND "warehouseId" = $2 AND "currentQuantity" > 0
+       ORDER BY "expiresAt" ASC NULLS LAST, "receivedDate" ASC, "createdAt" ASC, "id" ASC
+       FOR UPDATE`,
+      params.itemId,
+      params.warehouseId
+    );
+  }
+}
 
 export interface StockPostJournalFn {
   (input: {
@@ -101,6 +162,13 @@ export async function recordStockLayerInTx(
   }
 ) {
   const item = await tx.inventoryItem.findUniqueOrThrow({ where: { id: params.itemId } });
+  await lockStockBalanceAndLotsTx(tx, {
+    tenantSlug: item.tenantSlug || "default",
+    itemId: item.id,
+    warehouseId: params.warehouseId,
+    seedIfMissing: true,
+    lockLots: false,
+  });
   const existingBalance = await tx.stockBalance.findUnique({
     where: { itemId_warehouseId: { itemId: item.id, warehouseId: params.warehouseId } },
   });
@@ -297,6 +365,13 @@ export async function consumeStockLayersOutTx(
   const settings = parseAccountingSettings(settingsRow);
 
   const item = await tx.inventoryItem.findUniqueOrThrow({ where: { id: params.itemId } });
+  await lockStockBalanceAndLotsTx(tx, {
+    tenantSlug: item.tenantSlug || "default",
+    itemId: item.id,
+    warehouseId: params.warehouseId,
+    seedIfMissing: true,
+    lockLots: true,
+  });
   const existingBalance = await tx.stockBalance.findUnique({
     where: { itemId_warehouseId: { itemId: item.id, warehouseId: params.warehouseId } },
   });
@@ -500,8 +575,11 @@ export async function reverseSalesInvoiceStockTx(
     return { restoredCount: 0 };
   }
 
+  const orderedMovements = [...movements].sort(
+    (a, b) => a.warehouseId.localeCompare(b.warehouseId) || a.itemId.localeCompare(b.itemId)
+  );
   let restoredCount = 0;
-  for (const mv of movements) {
+  for (const mv of orderedMovements) {
     const qtyBase = Math.abs(Number(mv.baseQtyDelta) || 0);
     if (qtyBase <= 0.0001) continue;
     await recordStockLayerInTx(tx, {
@@ -555,8 +633,11 @@ export async function reverseVendorBillStockTx(
     return { reversedCount: 0 };
   }
 
+  const orderedMovements = [...movements].sort(
+    (a, b) => a.warehouseId.localeCompare(b.warehouseId) || a.itemId.localeCompare(b.itemId)
+  );
   let reversedCount = 0;
-  for (const mv of movements) {
+  for (const mv of orderedMovements) {
     const qtyBase = Math.abs(Number(mv.baseQtyDelta) || 0);
     if (qtyBase <= 0.0001) continue;
     await consumeStockLayersOutTx(tx, {

@@ -5,6 +5,7 @@ import type { UasBootstrapState } from "@/types/uas";
 
 export interface OfflineMutationItem {
   id?: number;
+  tenantId?: string;
   endpoint: string;
   method: "POST" | "PATCH" | "DELETE";
   payload: Record<string, unknown>;
@@ -69,12 +70,30 @@ function generateOfflineKey(): string {
   return `off-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export async function saveOfflineSnapshot(state: UasBootstrapState): Promise<void> {
+function normalizeTenantKey(tenantId?: string | null): string {
+  const clean = String(tenantId || "default").trim().toLowerCase();
+  return clean || "default";
+}
+
+function snapshotKeyForTenant(tenantId?: string | null): string {
+  return `${normalizeTenantKey(tenantId)}:latest`;
+}
+
+export async function saveOfflineSnapshot(
+  state: UasBootstrapState,
+  tenantId?: string | null
+): Promise<void> {
   const db = getDb();
   if (!db) return;
   try {
+    const inferredTenant =
+      tenantId ||
+      (state as unknown as { tenant?: { slug?: string; id?: string } })?.tenant?.slug ||
+      (state as unknown as { tenant?: { id?: string } })?.tenant?.id ||
+      (typeof window !== "undefined" ? window.localStorage.getItem("uas_tenant_id") : null) ||
+      "default";
     await db.snapshots.put({
-      key: "latest",
+      key: snapshotKeyForTenant(inferredTenant),
       state,
       updatedAt: new Date().toISOString(),
     });
@@ -83,15 +102,47 @@ export async function saveOfflineSnapshot(state: UasBootstrapState): Promise<voi
   }
 }
 
-export async function loadOfflineSnapshot(): Promise<UasBootstrapState | null> {
+export async function loadOfflineSnapshot(
+  tenantId?: string | null
+): Promise<UasBootstrapState | null> {
   const db = getDb();
   if (!db) return null;
   try {
-    const row = await db.snapshots.get("latest");
+    const effectiveTenant =
+      tenantId ||
+      (typeof window !== "undefined" ? window.localStorage.getItem("uas_tenant_id") : null) ||
+      "default";
+    const row = await db.snapshots.get(snapshotKeyForTenant(effectiveTenant));
     return row?.state ?? null;
   } catch (err) {
     console.warn("IndexedDB snapshot load skipped:", err);
     return null;
+  }
+}
+
+export async function clearTenantOfflineCaches(tenantId?: string | null): Promise<void> {
+  const db = getDb();
+  if (!db) return;
+  const key = normalizeTenantKey(tenantId);
+  try {
+    await db.snapshots.delete(snapshotKeyForTenant(key));
+    const rows = await db.queue.toArray();
+    const toDelete = rows
+      .filter((r) => normalizeTenantKey(r.tenantId) === key && typeof r.id === "number")
+      .map((r) => r.id as number);
+    if (toDelete.length > 0) await db.queue.bulkDelete(toDelete);
+  } catch (err) {
+    console.warn("IndexedDB tenant purge skipped:", err);
+  }
+}
+
+export async function clearAllOfflineCaches(): Promise<void> {
+  const db = getDb();
+  if (!db) return;
+  try {
+    await Promise.all([db.snapshots.clear(), db.queue.clear(), db.syncMeta.clear()]);
+  } catch (err) {
+    console.warn("IndexedDB full purge skipped:", err);
   }
 }
 
@@ -100,8 +151,13 @@ export async function enqueueOfflineMutation(
 ): Promise<number> {
   const db = getDb();
   if (!db) return 0;
+  const effectiveTenant =
+    item.tenantId ||
+    (typeof window !== "undefined" ? window.localStorage.getItem("uas_tenant_id") : null) ||
+    "default";
   await db.queue.add({
     ...item,
+    tenantId: normalizeTenantKey(effectiveTenant),
     idempotencyKey: item.idempotencyKey || generateOfflineKey(),
     status: item.status || "QUEUED",
     createdAt: new Date().toISOString(),
@@ -109,10 +165,13 @@ export async function enqueueOfflineMutation(
   return db.queue.count();
 }
 
-export async function getOfflineQueue(): Promise<OfflineMutationItem[]> {
+export async function getOfflineQueue(tenantId?: string | null): Promise<OfflineMutationItem[]> {
   const db = getDb();
   if (!db) return [];
-  return db.queue.orderBy("id").toArray();
+  const all = await db.queue.orderBy("id").toArray();
+  if (!tenantId) return all;
+  const target = normalizeTenantKey(tenantId);
+  return all.filter((r) => normalizeTenantKey(r.tenantId) === target);
 }
 
 export async function getOfflineQueueCount(): Promise<number> {

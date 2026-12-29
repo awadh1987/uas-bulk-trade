@@ -61,6 +61,11 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const fromDate = searchParams.get("fromDate");
     const toDate = searchParams.get("toDate");
     const search = searchParams.get("search")?.trim();
+    const rawTake = Number(searchParams.get("limit") || searchParams.get("take") || 200);
+    const take = Number.isFinite(rawTake) && rawTake > 0 ? Math.min(500, Math.floor(rawTake)) : 200;
+    const rawSkip = Number(searchParams.get("offset") || searchParams.get("skip") || 0);
+    const skip = Number.isFinite(rawSkip) && rawSkip >= 0 ? Math.floor(rawSkip) : 0;
+    const cursor = (searchParams.get("cursor") || "").trim() || null;
 
     const dateFilter: { gte?: Date; lte?: Date } = {};
     if (fromDate) dateFilter.gte = new Date(fromDate);
@@ -110,13 +115,19 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           },
         },
       },
-      orderBy: [{ date: "desc" }, { entryNumber: "desc" }],
+      orderBy: [{ date: "desc" }, { entryNumber: "desc" }, { id: "desc" }],
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : { skip }),
+      take: take + 1,
     });
+
+    const hasMore = entries.length > take;
+    const pageRows = hasMore ? entries.slice(0, take) : entries;
+    const nextCursor = hasMore && pageRows.length > 0 ? pageRows[pageRows.length - 1].id : null;
 
     let totalDebitAll = 0;
     let totalCreditAll = 0;
 
-    const mapped = entries.map((e) => {
+    const mapped = pageRows.map((e) => {
       const dr = e.lines.reduce((s, l) => s + Number(l.debitBase), 0);
       const cr = e.lines.reduce((s, l) => s + Number(l.creditBase), 0);
       if (e.status === "POSTED") {
@@ -174,6 +185,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         totalCreditBase: totalCreditAll,
         isLedgerBalanced: Math.abs(totalDebitAll - totalCreditAll) <= 0.005,
       },
+      pagination: { take, skip: cursor ? 0 : skip, hasMore, nextCursor },
     });
   } catch (error) {
     console.error("GET /api/accounting/journal error:", error);

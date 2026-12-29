@@ -847,7 +847,7 @@ export function TradingAiConciergeWidget() {
                 >
                   <Palette className="w-3.5 h-3.5" />
                 </button>
-                <select
+                <select id="fld-tradingaiconciergewidget-1" name="fld_tradingaiconciergewidget_2"
                   value={selectedAccent}
                   onChange={(e) => setSelectedAccent(e.target.value as ArabicAccentId)}
                   aria-label={isAr ? "اللهجة الصوتية" : "Voice accent"}
@@ -1225,7 +1225,7 @@ export function TradingAiConciergeWidget() {
 
           {/* Composer + Disclaimer */}
           <div className="p-2.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1.5 shrink-0">
-            <input
+            <input id="fld-tradingaiconciergewidget-3" name="fld_tradingaiconciergewidget_4" aria-label="رفع ملف / Upload file"
               ref={fileInputRef}
               type="file"
               accept="image/jpeg,image/png,image/webp,application/pdf"
@@ -1245,7 +1245,7 @@ export function TradingAiConciergeWidget() {
               >
                 <Paperclip className="w-4 h-4" />
               </button>
-              <input
+              <input id="fld-tradingaiconciergewidget-5" name="fld_tradingaiconciergewidget_6" aria-label="حقل إدخال / Input"
                 type="text"
                 dir="auto"
                 value={input}

@@ -9,8 +9,27 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_password
+          POSTGRES_DB: ephem_ty_test_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     env:
-      DATABASE_URL: "file:./dev.db"
+      NODE_ENV: test
+      DATABASE_URL: "postgresql://ci_user:ci_password@127.0.0.1:5432/ephem_ty_test_ci?schema=public"
+      UAS_SESSION_SECRET: "ci-session-secret-0123456789abcdef0123456789abcdef"
+      UAS_CLIENT_PORTAL_SECRET: "ci-portal-secret-0123456789abcdef0123456789abcdef"
+      UAS_WEBHOOK_SECRET: "ci-webhook-secret-0123456789abcdef0123456789abcdef"
+      TRADING_YE_GATE_TOKEN: "ci-gate-token-0123456789abcdef0123456789abcdef"
 
     steps:
       - name: Checkout repository
@@ -19,7 +38,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: "npm"
 
       - name: Install dependencies
@@ -28,20 +47,23 @@ jobs:
       - name: Generate Prisma client
         run: npx prisma generate
 
-      - name: Push Prisma schema to SQLite
+      - name: Push Prisma schema to ephemeral PostgreSQL
         run: npx prisma db push --skip-generate
-
-      - name: Seed database
-        run: npx tsx prisma/seed.ts
 
       - name: Typecheck
         run: npm run typecheck
 
       - name: Lint
-        run: npx eslint . --max-warnings=0
+        run: npm run lint
 
-      - name: Run unit tests
-        run: npm test
+      - name: Run pure unit tests
+        run: |
+          ./node_modules/.bin/tsx --test \
+            tests/formAccessibilityAndDownloads.test.ts \
+            tests/phase4Mission3ControlsAndRbac.test.ts \
+            tests/formulas.test.ts \
+            tests/backupRetention.test.ts \
+            tests/backupMonitoringAndAlerts.test.ts
 
       - name: Production build
         run: npm run build

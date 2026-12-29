@@ -1,7 +1,7 @@
-// Auto-generated from prisma/schema.prisma
+// Auto-generated from prisma/schema.prisma (full model parity, TYE-HIGH-010)
 // Pinned to Prisma 6.19.3 SQLite DDL — used as zero-dependency fallback for pure-runtime self-healing.
 
-export const INITIAL_MIGRATION_NAME = "20261117000000_init";
+export const INITIAL_MIGRATION_NAME = "20261229200000_sqlite_full_parity";
 
 export const EMBEDDED_SQLITE_MIGRATION_SQL = `-- CreateTable
 CREATE TABLE "Account" (
@@ -50,6 +50,10 @@ CREATE TABLE "JournalEntry" (
     "revisionNumber" INTEGER NOT NULL DEFAULT 1,
     "isReversed" BOOLEAN NOT NULL DEFAULT false,
     "reversedByEntryId" TEXT,
+    "autoReverseNextPeriod" BOOLEAN NOT NULL DEFAULT false,
+    "autoReverseDate" DATETIME,
+    "autoReversedByEntryId" TEXT,
+    "recurringScheduleId" TEXT,
     CONSTRAINT "JournalEntry_fiscalYearId_fkey" FOREIGN KEY ("fiscalYearId") REFERENCES "FiscalYear" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "JournalEntry_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "JournalEntry_subProjectId_fkey" FOREIGN KEY ("subProjectId") REFERENCES "SubProject" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
@@ -117,16 +121,16 @@ CREATE TABLE "EnterpriseProfile" (
     "uasLogoStyle" TEXT NOT NULL DEFAULT 'official-brand',
     "uasLogoCustomUrl" TEXT,
     "showEnterpriseLogo" BOOLEAN NOT NULL DEFAULT false,
-    "enterpriseLogoStyle" TEXT NOT NULL DEFAULT 'agri-leaf',
+    "enterpriseLogoStyle" TEXT NOT NULL DEFAULT 'official-brand',
     "enterpriseLogoCustomUrl" TEXT,
-    "heroBadgeAr" TEXT NOT NULL DEFAULT 'منصة محاسبة وتخطيط موارد المؤسسات الزراعية | UAS ERP 2026',
-    "heroBadgeEn" TEXT NOT NULL DEFAULT 'Enterprise Agricultural Accounting & ERP | UAS 2026',
-    "heroTitleAr" TEXT NOT NULL DEFAULT 'النظام المحاسبي الموحد لإدارة تجارة الجملة والتجزئة والمشاريع والمخزون',
-    "heroTitleEn" TEXT NOT NULL DEFAULT 'Unified Accounting System for Agricultural Projects, Harvests & Supply Chain',
-    "heroSubtitleAr" TEXT NOT NULL DEFAULT 'دفتر يومية مزدوج القيد، شجرة حسابات خماسية، متابعة المشتريات والموردين، وإدارة الخزينة والبنوك والمحافظ الإلكترونية بدقة لحظية.',
-    "heroSubtitleEn" TEXT NOT NULL DEFAULT 'Double-entry General Ledger, 5-tier COA, procurement & 3-way matching, and multi-currency vaults, banks & digital wallets.',
-    "aboutMissionAr" TEXT NOT NULL DEFAULT 'تمكين المؤسسات الزراعية والتجارية من إدارة مشاريعها وقطفاتها ومستحقات الموردين والعملاء بشفافية مالية كاملة وتقارير فورية.',
-    "aboutMissionEn" TEXT NOT NULL DEFAULT 'Empowering agricultural enterprises with full financial transparency, harvest-cycle control, and audit-ready reporting.',
+    "heroBadgeAr" TEXT NOT NULL DEFAULT 'منصة تجارة الجملة والتجزئة وإدارة المستودعات | UAS Trading',
+    "heroBadgeEn" TEXT NOT NULL DEFAULT 'Wholesale & Partial Goods Trading Platform | UAS ERP',
+    "heroTitleAr" TEXT NOT NULL DEFAULT 'المنصة المتكاملة لتجارة الجملة والتجزئة وإدارة المستودعات وبوابات العملاء',
+    "heroTitleEn" TEXT NOT NULL DEFAULT 'Unified Platform for Wholesale & Partial Goods Trading, Warehouses & Client Portals',
+    "heroSubtitleAr" TEXT NOT NULL DEFAULT 'كتالوج أصناف متعدد الوحدات (جملة ومجزأ)، إدارة الفروع والمستودعات ورحلات التوصيل، بوابة عملاء ذاتية لطلبات الشراء وكشوف الحساب، ومحاسبة قيد مزدوج لحظية.',
+    "heroSubtitleEn" TEXT NOT NULL DEFAULT 'Multi-unit bulk & partial catalog, multi-warehouse & branch fulfillment, dispatch & POD tracking, self-service client portals, and real-time double-entry accounting.',
+    "aboutMissionAr" TEXT NOT NULL DEFAULT 'تمكين المنشآت التجارية وتجار الجملة والتجزئة من إدارة الفروع والمستودعات وطلبات العملاء والموردين بشفافية مالية كاملة وتقارير فورية.',
+    "aboutMissionEn" TEXT NOT NULL DEFAULT 'Empowering wholesale and partial-goods merchants with multi-warehouse control, self-service client portals, and audit-ready financial reporting.',
     "contactPhone" TEXT NOT NULL DEFAULT '',
     "contactWhatsApp" TEXT NOT NULL DEFAULT '',
     "contactAddress" TEXT NOT NULL DEFAULT 'الجمهورية اليمنية - صنعاء',
@@ -162,7 +166,7 @@ CREATE TABLE "EnterpriseProfile" (
 -- CreateTable
 CREATE TABLE "SystemSettings" (
     "id" TEXT NOT NULL PRIMARY KEY DEFAULT 'default',
-    "orgName" TEXT NOT NULL DEFAULT 'شركة الجبري الزراعية للتنمية والاستثمار | UAS',
+    "orgName" TEXT NOT NULL DEFAULT 'منصة تجارة الجملة والتجزئة الموحدة | UAS',
     "logoText" TEXT NOT NULL DEFAULT 'UAS',
     "defaultLang" TEXT NOT NULL DEFAULT 'ar',
     "defaultTheme" TEXT NOT NULL DEFAULT 'emerald',
@@ -385,6 +389,19 @@ CREATE TABLE "GoodsReceipt" (
     "postedAt" DATETIME,
     "receivedTotal" DECIMAL NOT NULL DEFAULT 0,
     "hasVariance" BOOLEAN NOT NULL DEFAULT false,
+    "orderedTotalQty" DECIMAL,
+    "receivedTotalQty" DECIMAL,
+    "invoicedTotalQty" DECIMAL,
+    "qtyVariance" DECIMAL,
+    "deliveryNoteRef" TEXT,
+    "shipmentRef" TEXT,
+    "grossWeightKg" DECIMAL,
+    "volumeCbm" DECIMAL,
+    "palletCount" INTEGER,
+    "cartonCount" INTEGER,
+    "whZone" TEXT,
+    "zoneLocation" TEXT,
+    "zoneBin" TEXT,
     "itemsSummary" TEXT,
     "itemsJson" TEXT,
     "warehouseNotes" TEXT,
@@ -428,6 +445,9 @@ CREATE TABLE "VendorBill" (
     "costCenterId" TEXT,
     "documentStatus" TEXT NOT NULL DEFAULT 'POSTED',
     "revisionNumber" INTEGER NOT NULL DEFAULT 1,
+    "supplierInvoiceNumber" TEXT,
+    "duplicateOverrideById" TEXT,
+    "duplicateOverrideReason" TEXT,
     CONSTRAINT "VendorBill_vendorId_fkey" FOREIGN KEY ("vendorId") REFERENCES "Vendor" ("id") ON DELETE RESTRICT ON UPDATE CASCADE,
     CONSTRAINT "VendorBill_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project" ("id") ON DELETE RESTRICT ON UPDATE CASCADE,
     CONSTRAINT "VendorBill_subProjectId_fkey" FOREIGN KEY ("subProjectId") REFERENCES "SubProject" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
@@ -483,6 +503,7 @@ CREATE TABLE "PaymentVoucher" (
     "costCenterId" TEXT,
     "documentStatus" TEXT NOT NULL DEFAULT 'POSTED',
     "revisionNumber" INTEGER NOT NULL DEFAULT 1,
+    "unappliedAccountCode" TEXT,
     CONSTRAINT "PaymentVoucher_vendorId_fkey" FOREIGN KEY ("vendorId") REFERENCES "Vendor" ("id") ON DELETE RESTRICT ON UPDATE CASCADE,
     CONSTRAINT "PaymentVoucher_billId_fkey" FOREIGN KEY ("billId") REFERENCES "VendorBill" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "PaymentVoucher_treasuryId_fkey" FOREIGN KEY ("treasuryId") REFERENCES "TreasuryAccount" ("id") ON DELETE RESTRICT ON UPDATE CASCADE,
@@ -525,7 +546,7 @@ CREATE TABLE "SalesInvoice" (
     "allocationsJson" TEXT,
     "unappliedAmount" DECIMAL NOT NULL DEFAULT 0,
     "customerId" TEXT NOT NULL,
-    "projectId" TEXT NOT NULL,
+    "projectId" TEXT,
     "subProjectId" TEXT,
     "harvestCycleId" TEXT,
     "sequenceNumber" TEXT,
@@ -556,8 +577,9 @@ CREATE TABLE "SalesInvoice" (
     "costCenterId" TEXT,
     "documentStatus" TEXT NOT NULL DEFAULT 'POSTED',
     "revisionNumber" INTEGER NOT NULL DEFAULT 1,
+    "writtenOffAmount" DECIMAL NOT NULL DEFAULT 0,
     CONSTRAINT "SalesInvoice_customerId_fkey" FOREIGN KEY ("customerId") REFERENCES "Customer" ("id") ON DELETE RESTRICT ON UPDATE CASCADE,
-    CONSTRAINT "SalesInvoice_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project" ("id") ON DELETE RESTRICT ON UPDATE CASCADE,
+    CONSTRAINT "SalesInvoice_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "SalesInvoice_subProjectId_fkey" FOREIGN KEY ("subProjectId") REFERENCES "SubProject" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "SalesInvoice_harvestCycleId_fkey" FOREIGN KEY ("harvestCycleId") REFERENCES "HarvestCycle" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "SalesInvoice_treasuryAccountId_fkey" FOREIGN KEY ("treasuryAccountId") REFERENCES "TreasuryAccount" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
@@ -610,6 +632,7 @@ CREATE TABLE "ReceiptVoucher" (
     "costCenterId" TEXT,
     "documentStatus" TEXT NOT NULL DEFAULT 'POSTED',
     "revisionNumber" INTEGER NOT NULL DEFAULT 1,
+    "unappliedAccountCode" TEXT,
     CONSTRAINT "ReceiptVoucher_customerId_fkey" FOREIGN KEY ("customerId") REFERENCES "Customer" ("id") ON DELETE RESTRICT ON UPDATE CASCADE,
     CONSTRAINT "ReceiptVoucher_invoiceId_fkey" FOREIGN KEY ("invoiceId") REFERENCES "SalesInvoice" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "ReceiptVoucher_treasuryId_fkey" FOREIGN KEY ("treasuryId") REFERENCES "TreasuryAccount" ("id") ON DELETE RESTRICT ON UPDATE CASCADE,
@@ -630,6 +653,14 @@ CREATE TABLE "InventoryLot" (
     "currentQuantity" DECIMAL NOT NULL,
     "shrinkageCount" DECIMAL NOT NULL DEFAULT 0,
     "unitCost" DECIMAL NOT NULL DEFAULT 0,
+    "batchCode" TEXT,
+    "supplierBatchCode" TEXT,
+    "manufacturedAt" TEXT,
+    "expiresAt" TEXT,
+    "whZone" TEXT,
+    "zoneLocation" TEXT,
+    "zoneBin" TEXT,
+    "shipmentRef" TEXT,
     "receivedDate" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT "InventoryLot_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
@@ -767,7 +798,7 @@ CREATE TABLE "SaleTransaction" (
     "salesOfficerTitle" TEXT,
     "revenueAccountCode" TEXT NOT NULL DEFAULT '411101',
     "treasuryAccountId" TEXT,
-    "projectId" TEXT NOT NULL,
+    "projectId" TEXT,
     "subProjectId" TEXT,
     "harvestCycleId" TEXT,
     "harvestName" TEXT NOT NULL,
@@ -787,7 +818,7 @@ CREATE TABLE "SaleTransaction" (
     "journalEntryId" TEXT,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT "SaleTransaction_treasuryAccountId_fkey" FOREIGN KEY ("treasuryAccountId") REFERENCES "TreasuryAccount" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
-    CONSTRAINT "SaleTransaction_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "SaleTransaction_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "SaleTransaction_subProjectId_fkey" FOREIGN KEY ("subProjectId") REFERENCES "SubProject" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "SaleTransaction_harvestCycleId_fkey" FOREIGN KEY ("harvestCycleId") REFERENCES "HarvestCycle" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "SaleTransaction_customerId_fkey" FOREIGN KEY ("customerId") REFERENCES "Customer" ("id") ON DELETE CASCADE ON UPDATE CASCADE
@@ -917,6 +948,25 @@ CREATE TABLE "LicenseDeviceBinding" (
 );
 
 -- CreateTable
+CREATE TABLE "LicenseSeatDeviceRequest" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "licenseId" TEXT NOT NULL,
+    "userEmail" TEXT NOT NULL,
+    "deviceId" TEXT NOT NULL,
+    "hwid" TEXT NOT NULL,
+    "deviceName" TEXT NOT NULL DEFAULT '',
+    "platform" TEXT NOT NULL,
+    "userAgent" TEXT NOT NULL DEFAULT '',
+    "ipAddress" TEXT NOT NULL DEFAULT '',
+    "requestedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "lastSeenAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "status" TEXT NOT NULL DEFAULT 'PENDING_APPROVAL',
+    "reviewedBy" TEXT,
+    "reviewedAt" DATETIME,
+    "reviewNote" TEXT
+);
+
+-- CreateTable
 CREATE TABLE "TreasuryTransaction" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "treasuryId" TEXT NOT NULL,
@@ -996,6 +1046,14 @@ CREATE TABLE "InventoryItem" (
     "expiryDate" TEXT,
     "trackBatchOrLot" BOOLEAN NOT NULL DEFAULT false,
     "trackExpiry" BOOLEAN NOT NULL DEFAULT false,
+    "imageUrl" TEXT,
+    "mediaGalleryJson" TEXT NOT NULL DEFAULT '[]',
+    "shortVideoUrl" TEXT,
+    "videoPosterUrl" TEXT,
+    "videoDurationSec" REAL,
+    "whZone" TEXT,
+    "zoneLocation" TEXT,
+    "zoneBin" TEXT,
     "status" TEXT NOT NULL DEFAULT 'ACTIVE',
     "baseUnitId" TEXT NOT NULL,
     "defaultWarehouseId" TEXT,
@@ -1051,6 +1109,26 @@ CREATE TABLE "ItemUnitConversion" (
 );
 
 -- CreateTable
+CREATE TABLE "BarcodeAlias" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "itemId" TEXT NOT NULL,
+    "conversionId" TEXT,
+    "variantId" TEXT,
+    "barcode" TEXT NOT NULL,
+    "symbology" TEXT NOT NULL DEFAULT 'CODE128',
+    "aliasType" TEXT NOT NULL DEFAULT 'LEGACY',
+    "note" TEXT,
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "createdById" TEXT,
+    "createdByName" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL,
+    CONSTRAINT "BarcodeAlias_itemId_fkey" FOREIGN KEY ("itemId") REFERENCES "InventoryItem" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "BarcodeAlias_conversionId_fkey" FOREIGN KEY ("conversionId") REFERENCES "ItemUnitConversion" ("id") ON DELETE SET NULL ON UPDATE CASCADE
+);
+
+-- CreateTable
 CREATE TABLE "StockBalance" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "tenantSlug" TEXT NOT NULL DEFAULT 'default',
@@ -1062,6 +1140,9 @@ CREATE TABLE "StockBalance" (
     "outboundStagedBaseQty" DECIMAL NOT NULL DEFAULT 0,
     "availableBaseQty" DECIMAL NOT NULL DEFAULT 0,
     "avgUnitCostBase" DECIMAL NOT NULL DEFAULT 0,
+    "whZone" TEXT,
+    "zoneLocation" TEXT,
+    "zoneBin" TEXT,
     "updatedAt" DATETIME NOT NULL,
     CONSTRAINT "StockBalance_itemId_fkey" FOREIGN KEY ("itemId") REFERENCES "InventoryItem" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "StockBalance_warehouseId_fkey" FOREIGN KEY ("warehouseId") REFERENCES "Warehouse" ("id") ON DELETE CASCADE ON UPDATE CASCADE
@@ -1080,6 +1161,16 @@ CREATE TABLE "StockMovement" (
     "unitCostBase" DECIMAL NOT NULL DEFAULT 0,
     "referenceType" TEXT,
     "referenceId" TEXT,
+    "batchCode" TEXT,
+    "expiresAt" TEXT,
+    "whZone" TEXT,
+    "zoneLocation" TEXT,
+    "zoneBin" TEXT,
+    "shipmentRef" TEXT,
+    "deliveryNoteRef" TEXT,
+    "orderedQty" DECIMAL,
+    "receivedQty" DECIMAL,
+    "qtyVariance" DECIMAL,
     "notes" TEXT,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "costCenterId" TEXT,
@@ -1593,7 +1684,7 @@ CREATE TABLE "ClientGoodsRequest" (
     "clientResponseStatus" TEXT,
     "clientResponseNote" TEXT,
     "clientRespondedAt" DATETIME,
-    "sectorType" TEXT NOT NULL DEFAULT 'HARVEST',
+    "sectorType" TEXT NOT NULL DEFAULT 'COMMERCIAL',
     "submissionType" TEXT NOT NULL DEFAULT 'catalog_order',
     "fulfillmentPreference" TEXT NOT NULL DEFAULT 'branch_pickup',
     "requestedDeliveryDate" TEXT,
@@ -1645,6 +1736,7 @@ CREATE TABLE "ClientGoodsRequestLine" (
     "discountTotal" DECIMAL NOT NULL DEFAULT 0,
     "bonusQty" DECIMAL NOT NULL DEFAULT 0,
     "deliveredQty" DECIMAL,
+    "referenceImageUrl" TEXT,
     CONSTRAINT "ClientGoodsRequestLine_requestId_fkey" FOREIGN KEY ("requestId") REFERENCES "ClientGoodsRequest" ("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
 
@@ -1826,6 +1918,11 @@ CREATE TABLE "PortalCatalogBoardItem" (
     "countryOfOrigin" TEXT,
     "productionDate" TEXT,
     "expiryDate" TEXT,
+    "imageUrl" TEXT,
+    "mediaGalleryJson" TEXT NOT NULL DEFAULT '[]',
+    "shortVideoUrl" TEXT,
+    "videoPosterUrl" TEXT,
+    "videoDurationSec" REAL,
     "taxRate" DECIMAL NOT NULL DEFAULT 0,
     "unitCode" TEXT NOT NULL DEFAULT 'CARTON',
     "unitLabel" TEXT NOT NULL DEFAULT 'كرتون',
@@ -1897,6 +1994,13 @@ CREATE TABLE "tenants" (
     "allowedModesJson" TEXT NOT NULL DEFAULT '["local","lan","cloud"]',
     "maxSeats" INTEGER NOT NULL DEFAULT 10,
     "status" TEXT NOT NULL DEFAULT 'ACTIVE',
+    "subscriptionStatus" TEXT NOT NULL DEFAULT 'ACTIVE',
+    "trialStartedAt" DATETIME,
+    "trialEndsAt" DATETIME,
+    "trialUsedAt" DATETIME,
+    "selectedPlan" TEXT,
+    "suspendedAt" DATETIME,
+    "suspensionReason" TEXT,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" DATETIME NOT NULL
 );
@@ -1914,7 +2018,7 @@ CREATE TABLE "TenantCustomDomain" (
     "verifiedAt" DATETIME,
     "lastError" TEXT,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    "updatedAt" DATETIME NOT NULL
 );
 
 -- CreateTable
@@ -1934,7 +2038,7 @@ CREATE TABLE "TenantDatabaseConfig" (
     "lastHealthAt" DATETIME,
     "lastError" TEXT,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    "updatedAt" DATETIME NOT NULL
 );
 
 -- CreateTable
@@ -1966,7 +2070,6 @@ CREATE TABLE "GlobalClientMembership" (
     "normalizedEmail" TEXT NOT NULL,
     "status" TEXT NOT NULL DEFAULT 'PENDING_APPROVAL',
     "creditLimit" DECIMAL NOT NULL DEFAULT 0,
-    "pricingTier" TEXT NOT NULL DEFAULT 'WHOLESALE',
     "balance" DECIMAL NOT NULL DEFAULT 0,
     "deviceLimit" INTEGER NOT NULL DEFAULT 3,
     "lastSyncedAt" DATETIME,
@@ -2090,11 +2193,645 @@ CREATE TABLE "FixedAssetDepreciation" (
     CONSTRAINT "FixedAssetDepreciation_assetId_fkey" FOREIGN KEY ("assetId") REFERENCES "FixedAsset" ("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
 
+-- CreateTable
+CREATE TABLE "BankReconciliationStatement" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "statementNumber" TEXT NOT NULL,
+    "treasuryId" TEXT NOT NULL,
+    "statementDate" DATETIME NOT NULL,
+    "openingBalance" DECIMAL NOT NULL DEFAULT 0,
+    "closingBalance" DECIMAL NOT NULL DEFAULT 0,
+    "glBookBalance" DECIMAL NOT NULL DEFAULT 0,
+    "depositsInTransitTotal" DECIMAL NOT NULL DEFAULT 0,
+    "outstandingChequesTotal" DECIMAL NOT NULL DEFAULT 0,
+    "adjustedBankBalance" DECIMAL NOT NULL DEFAULT 0,
+    "unreconciledDifference" DECIMAL NOT NULL DEFAULT 0,
+    "status" TEXT NOT NULL DEFAULT 'DRAFT',
+    "notes" TEXT,
+    "createdById" TEXT,
+    "finalizedById" TEXT,
+    "finalizedAt" DATETIME,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL
+);
+
+-- CreateTable
+CREATE TABLE "BankReconciliationLine" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "statementId" TEXT NOT NULL,
+    "lineType" TEXT NOT NULL DEFAULT 'STATEMENT_ROW',
+    "lineDate" DATETIME NOT NULL,
+    "reference" TEXT,
+    "description" TEXT NOT NULL,
+    "debit" DECIMAL NOT NULL DEFAULT 0,
+    "credit" DECIMAL NOT NULL DEFAULT 0,
+    "signedAmount" DECIMAL NOT NULL DEFAULT 0,
+    "matchStatus" TEXT NOT NULL DEFAULT 'UNMATCHED_BANK',
+    "matchedJournalLineId" TEXT,
+    "matchedJournalEntryId" TEXT,
+    "matchedDispatchId" TEXT,
+    "adjustmentJournalEntryId" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL,
+    CONSTRAINT "BankReconciliationLine_statementId_fkey" FOREIGN KEY ("statementId") REFERENCES "BankReconciliationStatement" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "PostDatedCheque" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "pdcNumber" TEXT NOT NULL,
+    "direction" TEXT NOT NULL,
+    "chequeNumber" TEXT NOT NULL,
+    "bankName" TEXT NOT NULL,
+    "issueDate" DATETIME NOT NULL,
+    "maturityDate" DATETIME NOT NULL,
+    "customerId" TEXT,
+    "vendorId" TEXT,
+    "treasuryId" TEXT,
+    "amount" DECIMAL NOT NULL,
+    "currencyCode" TEXT NOT NULL DEFAULT 'YER',
+    "exchangeRate" DECIMAL NOT NULL DEFAULT 1.0,
+    "baseAmount" DECIMAL NOT NULL,
+    "allocationsJson" TEXT,
+    "unappliedAmount" DECIMAL NOT NULL DEFAULT 0,
+    "status" TEXT NOT NULL DEFAULT 'RECEIVED',
+    "issueJournalEntryId" TEXT,
+    "clearJournalEntryId" TEXT,
+    "bounceJournalEntryId" TEXT,
+    "clearedAt" DATETIME,
+    "bouncedAt" DATETIME,
+    "bounceReason" TEXT,
+    "notes" TEXT,
+    "createdById" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL
+);
+
+-- CreateTable
+CREATE TABLE "PettyCashFund" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "code" TEXT NOT NULL,
+    "nameAr" TEXT NOT NULL,
+    "nameEn" TEXT NOT NULL DEFAULT '',
+    "custodianUserId" TEXT,
+    "custodianName" TEXT NOT NULL,
+    "treasuryAccountId" TEXT NOT NULL,
+    "accountId" TEXT NOT NULL,
+    "imprestLimit" DECIMAL NOT NULL,
+    "singleExpenseLimit" DECIMAL NOT NULL DEFAULT 0,
+    "currentBalance" DECIMAL NOT NULL DEFAULT 0,
+    "currencyCode" TEXT NOT NULL DEFAULT 'YER',
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "costCenterId" TEXT,
+    "notes" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL
+);
+
+-- CreateTable
+CREATE TABLE "PettyCashVoucher" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "voucherNumber" TEXT NOT NULL,
+    "fundId" TEXT NOT NULL,
+    "voucherType" TEXT NOT NULL,
+    "date" DATETIME NOT NULL,
+    "amount" DECIMAL NOT NULL,
+    "countedAmount" DECIMAL,
+    "varianceAmount" DECIMAL DEFAULT 0,
+    "expenseAccountId" TEXT,
+    "sourceTreasuryId" TEXT,
+    "costCenterId" TEXT,
+    "projectId" TEXT,
+    "description" TEXT NOT NULL,
+    "receiptRef" TEXT,
+    "status" TEXT NOT NULL DEFAULT 'POSTED',
+    "journalEntryId" TEXT,
+    "createdById" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL,
+    CONSTRAINT "PettyCashVoucher_fundId_fkey" FOREIGN KEY ("fundId") REFERENCES "PettyCashFund" ("id") ON DELETE RESTRICT ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "BadDebtProvisionRun" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "runNumber" TEXT NOT NULL,
+    "asOfDate" DATETIME NOT NULL,
+    "bucketRatesJson" TEXT NOT NULL,
+    "totalArExposedBase" DECIMAL NOT NULL DEFAULT 0,
+    "requiredAllowance" DECIMAL NOT NULL DEFAULT 0,
+    "previousAllowance" DECIMAL NOT NULL DEFAULT 0,
+    "adjustmentDeltaBase" DECIMAL NOT NULL DEFAULT 0,
+    "journalEntryId" TEXT,
+    "notes" TEXT,
+    "createdById" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL
+);
+
+-- CreateTable
+CREATE TABLE "BadDebtWriteOff" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "writeOffNumber" TEXT NOT NULL,
+    "actionType" TEXT NOT NULL DEFAULT 'WRITE_OFF',
+    "customerId" TEXT NOT NULL,
+    "invoiceId" TEXT NOT NULL,
+    "date" DATETIME NOT NULL,
+    "amountBase" DECIMAL NOT NULL,
+    "allowanceUsed" DECIMAL NOT NULL DEFAULT 0,
+    "directExpense" DECIMAL NOT NULL DEFAULT 0,
+    "treasuryId" TEXT,
+    "reason" TEXT NOT NULL,
+    "journalEntryId" TEXT,
+    "createdById" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL
+);
+
+-- CreateTable
+CREATE TABLE "LandedCostAllocation" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "allocationNumber" TEXT NOT NULL,
+    "date" DATETIME NOT NULL,
+    "allocationMethod" TEXT NOT NULL DEFAULT 'VALUE',
+    "fundingSource" TEXT NOT NULL DEFAULT 'CLEARING',
+    "vendorId" TEXT,
+    "vendorBillId" TEXT,
+    "treasuryId" TEXT,
+    "freightBase" DECIMAL NOT NULL DEFAULT 0,
+    "customsBase" DECIMAL NOT NULL DEFAULT 0,
+    "clearanceBase" DECIMAL NOT NULL DEFAULT 0,
+    "handlingBase" DECIMAL NOT NULL DEFAULT 0,
+    "totalLandedCostBase" DECIMAL NOT NULL DEFAULT 0,
+    "capitalizedInventoryBase" DECIMAL NOT NULL DEFAULT 0,
+    "cogsExpensedBase" DECIMAL NOT NULL DEFAULT 0,
+    "status" TEXT NOT NULL DEFAULT 'POSTED',
+    "journalEntryId" TEXT,
+    "notes" TEXT,
+    "createdById" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL
+);
+
+-- CreateTable
+CREATE TABLE "LandedCostAllocationLine" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "allocationId" TEXT NOT NULL,
+    "lotId" TEXT NOT NULL,
+    "itemId" TEXT NOT NULL,
+    "warehouseId" TEXT NOT NULL,
+    "basisWeight" DECIMAL NOT NULL DEFAULT 0,
+    "allocatedCostBase" DECIMAL NOT NULL DEFAULT 0,
+    "capitalizedBase" DECIMAL NOT NULL DEFAULT 0,
+    "cogsExpensedBase" DECIMAL NOT NULL DEFAULT 0,
+    "qtyOnHandAtAlloc" DECIMAL NOT NULL DEFAULT 0,
+    "qtyInitial" DECIMAL NOT NULL DEFAULT 0,
+    "unitCostBefore" DECIMAL NOT NULL DEFAULT 0,
+    "unitCostAfter" DECIMAL NOT NULL DEFAULT 0,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL,
+    CONSTRAINT "LandedCostAllocationLine_allocationId_fkey" FOREIGN KEY ("allocationId") REFERENCES "LandedCostAllocation" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "InventoryNrvValuation" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "valuationNumber" TEXT NOT NULL,
+    "asOfDate" DATETIME NOT NULL,
+    "itemId" TEXT NOT NULL,
+    "warehouseId" TEXT NOT NULL,
+    "lotId" TEXT,
+    "qtyOnHandBase" DECIMAL NOT NULL DEFAULT 0,
+    "costPerUnitBase" DECIMAL NOT NULL DEFAULT 0,
+    "nrvPerUnitBase" DECIMAL NOT NULL DEFAULT 0,
+    "requiredWriteDown" DECIMAL NOT NULL DEFAULT 0,
+    "previousWriteDown" DECIMAL NOT NULL DEFAULT 0,
+    "adjustmentDeltaBase" DECIMAL NOT NULL DEFAULT 0,
+    "status" TEXT NOT NULL DEFAULT 'POSTED',
+    "journalEntryId" TEXT,
+    "notes" TEXT,
+    "createdById" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL
+);
+
+-- CreateTable
+CREATE TABLE "BudgetHeader" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "budgetCode" TEXT NOT NULL,
+    "nameAr" TEXT NOT NULL,
+    "nameEn" TEXT NOT NULL DEFAULT '',
+    "fiscalYearCode" TEXT NOT NULL,
+    "status" TEXT NOT NULL DEFAULT 'DRAFT',
+    "controlPolicy" TEXT NOT NULL DEFAULT 'WARN',
+    "revisionNumber" INTEGER NOT NULL DEFAULT 1,
+    "totalBudgetBase" DECIMAL NOT NULL DEFAULT 0,
+    "approvedById" TEXT,
+    "approvedAt" DATETIME,
+    "notes" TEXT,
+    "createdById" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL
+);
+
+-- CreateTable
+CREATE TABLE "BudgetLine" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "budgetId" TEXT NOT NULL,
+    "accountId" TEXT NOT NULL,
+    "costCenterId" TEXT,
+    "projectId" TEXT,
+    "month" INTEGER NOT NULL,
+    "periodCode" TEXT NOT NULL,
+    "budgetedAmount" DECIMAL NOT NULL DEFAULT 0,
+    "notes" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL,
+    CONSTRAINT "BudgetLine_budgetId_fkey" FOREIGN KEY ("budgetId") REFERENCES "BudgetHeader" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "RecurringJournalSchedule" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "scheduleCode" TEXT NOT NULL,
+    "nameAr" TEXT NOT NULL,
+    "nameEn" TEXT NOT NULL DEFAULT '',
+    "frequency" TEXT NOT NULL,
+    "startDate" DATETIME NOT NULL,
+    "nextRunDate" DATETIME NOT NULL,
+    "endDate" DATETIME,
+    "lastRunAt" DATETIME,
+    "lastRunEntryId" TEXT,
+    "status" TEXT NOT NULL DEFAULT 'ACTIVE',
+    "autoPost" BOOLEAN NOT NULL DEFAULT true,
+    "autoReverseNext" BOOLEAN NOT NULL DEFAULT false,
+    "linesJson" TEXT NOT NULL,
+    "runCount" INTEGER NOT NULL DEFAULT 0,
+    "createdById" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL
+);
+
+-- CreateTable
+CREATE TABLE "SaasSubscriptionRevenueSchedule" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "orderId" TEXT NOT NULL,
+    "orderNumber" TEXT NOT NULL,
+    "customerTenantSlug" TEXT,
+    "planId" TEXT NOT NULL,
+    "billingCycle" TEXT NOT NULL,
+    "currencyCode" TEXT NOT NULL DEFAULT 'USD',
+    "exchangeRate" DECIMAL NOT NULL DEFAULT 1,
+    "grossForeignAmount" DECIMAL NOT NULL DEFAULT 0,
+    "totalBaseAmount" DECIMAL NOT NULL DEFAULT 0,
+    "recognizedBaseAmount" DECIMAL NOT NULL DEFAULT 0,
+    "deferredBaseBalance" DECIMAL NOT NULL DEFAULT 0,
+    "serviceStartDate" DATETIME NOT NULL,
+    "serviceEndDate" DATETIME NOT NULL,
+    "validityDays" INTEGER NOT NULL DEFAULT 30,
+    "collectionJournalId" TEXT,
+    "status" TEXT NOT NULL DEFAULT 'ACTIVE',
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL
+);
+
+-- CreateTable
+CREATE TABLE "SaasRevenueRecognitionLog" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "scheduleId" TEXT NOT NULL,
+    "periodCode" TEXT NOT NULL,
+    "recognizedDate" DATETIME NOT NULL,
+    "amountBase" DECIMAL NOT NULL,
+    "journalEntryId" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL,
+    CONSTRAINT "SaasRevenueRecognitionLog_scheduleId_fkey" FOREIGN KEY ("scheduleId") REFERENCES "SaasSubscriptionRevenueSchedule" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "ConsolidationGroup" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "groupCode" TEXT NOT NULL,
+    "nameAr" TEXT NOT NULL,
+    "nameEn" TEXT NOT NULL DEFAULT '',
+    "parentTenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "reportingCurrency" TEXT NOT NULL DEFAULT 'YER',
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "createdById" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL
+);
+
+-- CreateTable
+CREATE TABLE "ConsolidationEntity" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "groupId" TEXT NOT NULL,
+    "entityCode" TEXT NOT NULL,
+    "entityNameAr" TEXT NOT NULL,
+    "entityNameEn" TEXT NOT NULL DEFAULT '',
+    "memberTenantSlug" TEXT,
+    "functionalCurrency" TEXT NOT NULL DEFAULT 'YER',
+    "ownershipPct" DECIMAL NOT NULL DEFAULT 100,
+    "consolidationMethod" TEXT NOT NULL DEFAULT 'FULL',
+    "isParent" BOOLEAN NOT NULL DEFAULT false,
+    "closingRateOverride" DECIMAL,
+    "averageRateOverride" DECIMAL,
+    "externalTrialBalanceJson" TEXT,
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL,
+    CONSTRAINT "ConsolidationEntity_groupId_fkey" FOREIGN KEY ("groupId") REFERENCES "ConsolidationGroup" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "IntercompanyEliminationRule" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "groupId" TEXT NOT NULL,
+    "ruleType" TEXT NOT NULL,
+    "sourceEntityCode" TEXT NOT NULL,
+    "targetEntityCode" TEXT NOT NULL,
+    "debitAccountCode" TEXT NOT NULL,
+    "creditAccountCode" TEXT NOT NULL,
+    "eliminationAmountBase" DECIMAL NOT NULL DEFAULT 0,
+    "description" TEXT NOT NULL,
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL,
+    CONSTRAINT "IntercompanyEliminationRule_groupId_fkey" FOREIGN KEY ("groupId") REFERENCES "ConsolidationGroup" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "ConsolidationRun" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "groupId" TEXT NOT NULL,
+    "runNumber" TEXT NOT NULL,
+    "asOfDate" DATETIME NOT NULL,
+    "summaryJson" TEXT NOT NULL,
+    "isBalanced" BOOLEAN NOT NULL DEFAULT true,
+    "ctaAmountBase" DECIMAL NOT NULL DEFAULT 0,
+    "nciEquityBase" DECIMAL NOT NULL DEFAULT 0,
+    "eliminationsTotal" DECIMAL NOT NULL DEFAULT 0,
+    "createdById" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL,
+    CONSTRAINT "ConsolidationRun_groupId_fkey" FOREIGN KEY ("groupId") REFERENCES "ConsolidationGroup" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "PosShift" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "shiftNumber" TEXT NOT NULL,
+    "registerCode" TEXT NOT NULL DEFAULT 'POS-01',
+    "warehouseId" TEXT NOT NULL,
+    "treasuryId" TEXT NOT NULL,
+    "projectId" TEXT NOT NULL,
+    "costCenterId" TEXT,
+    "cashierUserId" TEXT NOT NULL,
+    "cashierName" TEXT NOT NULL,
+    "status" TEXT NOT NULL DEFAULT 'OPEN',
+    "openingFloatBase" DECIMAL NOT NULL DEFAULT 0,
+    "cashSalesBase" DECIMAL NOT NULL DEFAULT 0,
+    "cardSalesBase" DECIMAL NOT NULL DEFAULT 0,
+    "cashReturnsBase" DECIMAL NOT NULL DEFAULT 0,
+    "cashInBase" DECIMAL NOT NULL DEFAULT 0,
+    "cashOutBase" DECIMAL NOT NULL DEFAULT 0,
+    "taxTotalBase" DECIMAL NOT NULL DEFAULT 0,
+    "cogsTotalBase" DECIMAL NOT NULL DEFAULT 0,
+    "expectedCashBase" DECIMAL NOT NULL DEFAULT 0,
+    "countedCashBase" DECIMAL,
+    "overShortBase" DECIMAL NOT NULL DEFAULT 0,
+    "openedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "closedAt" DATETIME,
+    "zReportJournalEntryId" TEXT,
+    "notes" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL
+);
+
+-- CreateTable
+CREATE TABLE "PosShiftTransaction" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "shiftId" TEXT NOT NULL,
+    "txNumber" TEXT NOT NULL,
+    "txType" TEXT NOT NULL,
+    "paymentMethod" TEXT NOT NULL DEFAULT 'CASH',
+    "itemId" TEXT,
+    "unitId" TEXT,
+    "quantity" DECIMAL NOT NULL DEFAULT 1,
+    "subTotalBase" DECIMAL NOT NULL DEFAULT 0,
+    "taxBase" DECIMAL NOT NULL DEFAULT 0,
+    "totalBase" DECIMAL NOT NULL DEFAULT 0,
+    "cogsBase" DECIMAL NOT NULL DEFAULT 0,
+    "description" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL,
+    CONSTRAINT "PosShiftTransaction_shiftId_fkey" FOREIGN KEY ("shiftId") REFERENCES "PosShift" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "HrEmployee" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "employeeCode" TEXT NOT NULL,
+    "fullNameAr" TEXT NOT NULL,
+    "fullNameEn" TEXT NOT NULL DEFAULT '',
+    "jobTitle" TEXT NOT NULL DEFAULT '',
+    "department" TEXT NOT NULL DEFAULT '',
+    "hireDate" DATETIME NOT NULL,
+    "terminationDate" DATETIME,
+    "status" TEXT NOT NULL DEFAULT 'ACTIVE',
+    "basicSalaryBase" DECIMAL NOT NULL DEFAULT 0,
+    "housingAllowance" DECIMAL NOT NULL DEFAULT 0,
+    "transportAllowance" DECIMAL NOT NULL DEFAULT 0,
+    "otherAllowances" DECIMAL NOT NULL DEFAULT 0,
+    "monthlyLeaveDays" DECIMAL NOT NULL DEFAULT 2.5,
+    "eosbMonthsPerYear" DECIMAL NOT NULL DEFAULT 1.0,
+    "accumulatedEosbBase" DECIMAL NOT NULL DEFAULT 0,
+    "accumulatedLeaveBase" DECIMAL NOT NULL DEFAULT 0,
+    "advanceBalanceBase" DECIMAL NOT NULL DEFAULT 0,
+    "costCenterId" TEXT,
+    "salaryExpenseAccountCode" TEXT NOT NULL DEFAULT '535101',
+    "notes" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL
+);
+
+-- CreateTable
+CREATE TABLE "PayrollRun" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "runNumber" TEXT NOT NULL,
+    "periodCode" TEXT NOT NULL,
+    "payDate" DATETIME NOT NULL,
+    "status" TEXT NOT NULL DEFAULT 'POSTED',
+    "totalGrossBase" DECIMAL NOT NULL DEFAULT 0,
+    "totalDeductionsBase" DECIMAL NOT NULL DEFAULT 0,
+    "totalTaxWithheldBase" DECIMAL NOT NULL DEFAULT 0,
+    "totalNetPayBase" DECIMAL NOT NULL DEFAULT 0,
+    "totalLeaveAccrualBase" DECIMAL NOT NULL DEFAULT 0,
+    "totalEosbAccrualBase" DECIMAL NOT NULL DEFAULT 0,
+    "accrualJournalEntryId" TEXT,
+    "payoutJournalEntryId" TEXT,
+    "treasuryId" TEXT,
+    "notes" TEXT,
+    "createdById" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL
+);
+
+-- CreateTable
+CREATE TABLE "PayrollSlip" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "payrollRunId" TEXT NOT NULL,
+    "employeeId" TEXT NOT NULL,
+    "basicSalaryBase" DECIMAL NOT NULL DEFAULT 0,
+    "allowancesBase" DECIMAL NOT NULL DEFAULT 0,
+    "grossPayBase" DECIMAL NOT NULL DEFAULT 0,
+    "absenceDeduction" DECIMAL NOT NULL DEFAULT 0,
+    "advanceDeduction" DECIMAL NOT NULL DEFAULT 0,
+    "taxWithheldBase" DECIMAL NOT NULL DEFAULT 0,
+    "netPayBase" DECIMAL NOT NULL DEFAULT 0,
+    "leaveAccrualBase" DECIMAL NOT NULL DEFAULT 0,
+    "eosbAccrualBase" DECIMAL NOT NULL DEFAULT 0,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL,
+    CONSTRAINT "PayrollSlip_payrollRunId_fkey" FOREIGN KEY ("payrollRunId") REFERENCES "PayrollRun" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "PayrollSlip_employeeId_fkey" FOREIGN KEY ("employeeId") REFERENCES "HrEmployee" ("id") ON DELETE RESTRICT ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "EosbAccrualEntry" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "employeeId" TEXT NOT NULL,
+    "entryType" TEXT NOT NULL,
+    "periodCode" TEXT NOT NULL,
+    "date" DATETIME NOT NULL,
+    "amountBase" DECIMAL NOT NULL,
+    "journalEntryId" TEXT,
+    "notes" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL,
+    CONSTRAINT "EosbAccrualEntry_employeeId_fkey" FOREIGN KEY ("employeeId") REFERENCES "HrEmployee" ("id") ON DELETE RESTRICT ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "TeamChatChannel" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "code" TEXT NOT NULL,
+    "nameAr" TEXT NOT NULL,
+    "nameEn" TEXT NOT NULL,
+    "channelType" TEXT NOT NULL DEFAULT 'PUBLIC',
+    "linkedEntityType" TEXT,
+    "linkedEntityId" TEXT,
+    "linkedEntityRef" TEXT,
+    "createdById" TEXT,
+    "isArchived" BOOLEAN NOT NULL DEFAULT false,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL
+);
+
+-- CreateTable
+CREATE TABLE "TeamChatMember" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "channelId" TEXT NOT NULL,
+    "userId" TEXT NOT NULL,
+    "role" TEXT NOT NULL DEFAULT 'MEMBER',
+    "lastReadAt" DATETIME,
+    "muted" BOOLEAN NOT NULL DEFAULT false,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL,
+    CONSTRAINT "TeamChatMember_channelId_fkey" FOREIGN KEY ("channelId") REFERENCES "TeamChatChannel" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "TeamChatMessage" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "channelId" TEXT NOT NULL,
+    "senderId" TEXT NOT NULL,
+    "senderName" TEXT NOT NULL DEFAULT '',
+    "senderRole" TEXT NOT NULL DEFAULT '',
+    "body" TEXT NOT NULL,
+    "mentionsJson" TEXT,
+    "linkedEntityType" TEXT,
+    "linkedEntityId" TEXT,
+    "linkedEntityRef" TEXT,
+    "replyToMessageId" TEXT,
+    "editedAt" DATETIME,
+    "deletedAt" DATETIME,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL,
+    CONSTRAINT "TeamChatMessage_channelId_fkey" FOREIGN KEY ("channelId") REFERENCES "TeamChatChannel" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "TeamChatAttachment" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT 'default',
+    "channelId" TEXT,
+    "messageId" TEXT,
+    "fileName" TEXT NOT NULL,
+    "storedPath" TEXT NOT NULL,
+    "mimeType" TEXT NOT NULL,
+    "fileSizeBytes" INTEGER NOT NULL,
+    "attachmentKind" TEXT NOT NULL DEFAULT 'PDF',
+    "sha256" TEXT NOT NULL,
+    "summaryJson" TEXT,
+    "uploadedById" TEXT NOT NULL,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "TeamChatAttachment_messageId_fkey" FOREIGN KEY ("messageId") REFERENCES "TeamChatMessage" ("id") ON DELETE SET NULL ON UPDATE CASCADE
+);
+
 -- CreateIndex
 CREATE UNIQUE INDEX "Account_code_key" ON "Account"("code");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "JournalEntry_entryNumber_key" ON "JournalEntry"("entryNumber");
+
+-- CreateIndex
+CREATE INDEX "JournalEntry_date_status_idx" ON "JournalEntry"("date", "status");
+
+-- CreateIndex
+CREATE INDEX "JournalEntry_sourceType_sourceId_idx" ON "JournalEntry"("sourceType", "sourceId");
+
+-- CreateIndex
+CREATE INDEX "JournalEntry_fiscalYearId_idx" ON "JournalEntry"("fiscalYearId");
+
+-- CreateIndex
+CREATE INDEX "JournalEntry_autoReverseNextPeriod_autoReverseDate_idx" ON "JournalEntry"("autoReverseNextPeriod", "autoReverseDate");
+
+-- CreateIndex
+CREATE INDEX "JournalEntryLine_journalEntryId_idx" ON "JournalEntryLine"("journalEntryId");
+
+-- CreateIndex
+CREATE INDEX "JournalEntryLine_accountId_idx" ON "JournalEntryLine"("accountId");
+
+-- CreateIndex
+CREATE INDEX "JournalEntryLine_costCenterId_idx" ON "JournalEntryLine"("costCenterId");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "Currency_code_key" ON "Currency"("code");
@@ -2137,6 +2874,9 @@ CREATE UNIQUE INDEX "VendorBill_billNumber_key" ON "VendorBill"("billNumber");
 
 -- CreateIndex
 CREATE INDEX "VendorBill_tenantSlug_vendorId_date_idx" ON "VendorBill"("tenantSlug", "vendorId", "date");
+
+-- CreateIndex
+CREATE INDEX "VendorBill_tenantSlug_vendorId_supplierInvoiceNumber_idx" ON "VendorBill"("tenantSlug", "vendorId", "supplierInvoiceNumber");
 
 -- CreateIndex
 CREATE INDEX "VendorBillItem_billId_idx" ON "VendorBillItem"("billId");
@@ -2199,6 +2939,9 @@ CREATE UNIQUE INDEX "InventoryLot_lotNumber_key" ON "InventoryLot"("lotNumber");
 CREATE INDEX "InventoryLot_itemId_warehouseId_receivedDate_idx" ON "InventoryLot"("itemId", "warehouseId", "receivedDate");
 
 -- CreateIndex
+CREATE INDEX "InventoryLot_itemId_warehouseId_expiresAt_idx" ON "InventoryLot"("itemId", "warehouseId", "expiresAt");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "TreasuryAccount_code_key" ON "TreasuryAccount"("code");
 
 -- CreateIndex
@@ -2217,10 +2960,31 @@ CREATE UNIQUE INDEX "User_username_key" ON "User"("username");
 CREATE UNIQUE INDEX "User_email_key" ON "User"("email");
 
 -- CreateIndex
+CREATE INDEX "AuditLog_timestamp_idx" ON "AuditLog"("timestamp");
+
+-- CreateIndex
+CREATE INDEX "AuditLog_userId_idx" ON "AuditLog"("userId");
+
+-- CreateIndex
+CREATE INDEX "AuditLog_entity_entityId_idx" ON "AuditLog"("entity", "entityId");
+
+-- CreateIndex
+CREATE INDEX "ImmutableAuditLog_createdAt_idx" ON "ImmutableAuditLog"("createdAt");
+
+-- CreateIndex
+CREATE INDEX "ImmutableAuditLog_actionType_idx" ON "ImmutableAuditLog"("actionType");
+
+-- CreateIndex
 CREATE INDEX "LicenseDeviceBinding_licenseId_idx" ON "LicenseDeviceBinding"("licenseId");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "LicenseDeviceBinding_licenseId_userEmail_platform_key" ON "LicenseDeviceBinding"("licenseId", "userEmail", "platform");
+
+-- CreateIndex
+CREATE INDEX "LicenseSeatDeviceRequest_licenseId_status_idx" ON "LicenseSeatDeviceRequest"("licenseId", "status");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "LicenseSeatDeviceRequest_licenseId_userEmail_platform_hwid_key" ON "LicenseSeatDeviceRequest"("licenseId", "userEmail", "platform", "hwid");
 
 -- CreateIndex
 CREATE INDEX "TreasuryTransaction_treasuryId_date_idx" ON "TreasuryTransaction"("treasuryId", "date");
@@ -2250,7 +3014,19 @@ CREATE INDEX "InventoryItem_tenantSlug_status_idx" ON "InventoryItem"("tenantSlu
 CREATE INDEX "InventoryItem_tenantSlug_barcode_idx" ON "InventoryItem"("tenantSlug", "barcode");
 
 -- CreateIndex
+CREATE INDEX "ItemUnitConversion_barcode_idx" ON "ItemUnitConversion"("barcode");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "ItemUnitConversion_itemId_unitId_key" ON "ItemUnitConversion"("itemId", "unitId");
+
+-- CreateIndex
+CREATE INDEX "BarcodeAlias_tenantSlug_barcode_idx" ON "BarcodeAlias"("tenantSlug", "barcode");
+
+-- CreateIndex
+CREATE INDEX "BarcodeAlias_tenantSlug_itemId_isActive_idx" ON "BarcodeAlias"("tenantSlug", "itemId", "isActive");
+
+-- CreateIndex
+CREATE INDEX "BarcodeAlias_conversionId_idx" ON "BarcodeAlias"("conversionId");
 
 -- CreateIndex
 CREATE INDEX "StockBalance_tenantSlug_itemId_warehouseId_idx" ON "StockBalance"("tenantSlug", "itemId", "warehouseId");
@@ -2550,13 +3326,13 @@ CREATE UNIQUE INDEX "TenantCustomDomain_domain_key" ON "TenantCustomDomain"("dom
 CREATE INDEX "TenantCustomDomain_tenantSlug_status_idx" ON "TenantCustomDomain"("tenantSlug", "status");
 
 -- CreateIndex
+CREATE INDEX "TenantCustomDomain_status_updatedAt_idx" ON "TenantCustomDomain"("status", "updatedAt");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "TenantDatabaseConfig_tenantSlug_key" ON "TenantDatabaseConfig"("tenantSlug");
 
 -- CreateIndex
 CREATE INDEX "TenantDatabaseConfig_dbMode_connectionStatus_idx" ON "TenantDatabaseConfig"("dbMode", "connectionStatus");
-
--- CreateIndex
-CREATE INDEX "TenantCustomDomain_status_updatedAt_idx" ON "TenantCustomDomain"("status", "updatedAt");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "GlobalClientIdentity_normalizedPhone_key" ON "GlobalClientIdentity"("normalizedPhone");
@@ -2618,131 +3394,212 @@ CREATE INDEX "FixedAssetDepreciation_tenantSlug_periodCode_idx" ON "FixedAssetDe
 -- CreateIndex
 CREATE UNIQUE INDEX "FixedAssetDepreciation_assetId_periodCode_key" ON "FixedAssetDepreciation"("assetId", "periodCode");
 
-CREATE TABLE IF NOT EXISTS "LicenseSeatDeviceRequest" (
-    "id" TEXT NOT NULL PRIMARY KEY,
-    "licenseId" TEXT NOT NULL,
-    "userEmail" TEXT NOT NULL,
-    "deviceId" TEXT NOT NULL,
-    "hwid" TEXT NOT NULL,
-    "deviceName" TEXT NOT NULL DEFAULT '',
-    "platform" TEXT NOT NULL,
-    "userAgent" TEXT NOT NULL DEFAULT '',
-    "ipAddress" TEXT NOT NULL DEFAULT '',
-    "requestedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "lastSeenAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "status" TEXT NOT NULL DEFAULT 'PENDING_APPROVAL',
-    "reviewedBy" TEXT,
-    "reviewedAt" DATETIME,
-    "reviewNote" TEXT
-);
+-- CreateIndex
+CREATE UNIQUE INDEX "BankReconciliationStatement_statementNumber_key" ON "BankReconciliationStatement"("statementNumber");
 
-CREATE UNIQUE INDEX IF NOT EXISTS "LicenseSeatDeviceRequest_licenseId_userEmail_platform_hwid_key" ON "LicenseSeatDeviceRequest"("licenseId", "userEmail", "platform", "hwid");
+-- CreateIndex
+CREATE INDEX "BankReconciliationStatement_tenantSlug_treasuryId_statementDate_idx" ON "BankReconciliationStatement"("tenantSlug", "treasuryId", "statementDate");
 
-CREATE INDEX IF NOT EXISTS "LicenseSeatDeviceRequest_licenseId_status_idx" ON "LicenseSeatDeviceRequest"("licenseId", "status");
+-- CreateIndex
+CREATE INDEX "BankReconciliationStatement_tenantSlug_status_idx" ON "BankReconciliationStatement"("tenantSlug", "status");
 
-CREATE TABLE IF NOT EXISTS "TeamChatChannel" (
-  "id" TEXT NOT NULL PRIMARY KEY,
-  "tenantSlug" TEXT NOT NULL DEFAULT 'default',
-  "code" TEXT NOT NULL,
-  "nameAr" TEXT NOT NULL,
-  "nameEn" TEXT NOT NULL,
-  "channelType" TEXT NOT NULL DEFAULT 'PUBLIC',
-  "linkedEntityType" TEXT,
-  "linkedEntityId" TEXT,
-  "linkedEntityRef" TEXT,
-  "createdById" TEXT,
-  "isArchived" BOOLEAN NOT NULL DEFAULT false,
-  "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
+-- CreateIndex
+CREATE INDEX "BankReconciliationLine_statementId_matchStatus_idx" ON "BankReconciliationLine"("statementId", "matchStatus");
 
-CREATE UNIQUE INDEX IF NOT EXISTS "TeamChatChannel_tenantSlug_code_key" ON "TeamChatChannel"("tenantSlug", "code");
-CREATE INDEX IF NOT EXISTS "TeamChatChannel_tenantSlug_channelType_isArchived_idx" ON "TeamChatChannel"("tenantSlug", "channelType", "isArchived");
-CREATE INDEX IF NOT EXISTS "TeamChatChannel_tenantSlug_linkedEntityType_linkedEntityId_idx" ON "TeamChatChannel"("tenantSlug", "linkedEntityType", "linkedEntityId");
+-- CreateIndex
+CREATE INDEX "BankReconciliationLine_matchedJournalLineId_idx" ON "BankReconciliationLine"("matchedJournalLineId");
 
-CREATE TABLE IF NOT EXISTS "TeamChatMember" (
-  "id" TEXT NOT NULL PRIMARY KEY,
-  "channelId" TEXT NOT NULL,
-  "userId" TEXT NOT NULL,
-  "role" TEXT NOT NULL DEFAULT 'MEMBER',
-  "lastReadAt" DATETIME,
-  "muted" BOOLEAN NOT NULL DEFAULT false,
-  "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  CONSTRAINT "TeamChatMember_channelId_fkey" FOREIGN KEY ("channelId") REFERENCES "TeamChatChannel"("id") ON DELETE CASCADE ON UPDATE CASCADE
-);
+-- CreateIndex
+CREATE INDEX "BankReconciliationLine_matchedJournalEntryId_idx" ON "BankReconciliationLine"("matchedJournalEntryId");
 
-CREATE UNIQUE INDEX IF NOT EXISTS "TeamChatMember_channelId_userId_key" ON "TeamChatMember"("channelId", "userId");
-CREATE INDEX IF NOT EXISTS "TeamChatMember_userId_muted_idx" ON "TeamChatMember"("userId", "muted");
+-- CreateIndex
+CREATE UNIQUE INDEX "PostDatedCheque_pdcNumber_key" ON "PostDatedCheque"("pdcNumber");
 
-CREATE TABLE IF NOT EXISTS "TeamChatMessage" (
-  "id" TEXT NOT NULL PRIMARY KEY,
-  "tenantSlug" TEXT NOT NULL DEFAULT 'default',
-  "channelId" TEXT NOT NULL,
-  "senderId" TEXT NOT NULL,
-  "senderName" TEXT NOT NULL DEFAULT '',
-  "senderRole" TEXT NOT NULL DEFAULT '',
-  "body" TEXT NOT NULL,
-  "mentionsJson" TEXT,
-  "linkedEntityType" TEXT,
-  "linkedEntityId" TEXT,
-  "linkedEntityRef" TEXT,
-  "replyToMessageId" TEXT,
-  "editedAt" DATETIME,
-  "deletedAt" DATETIME,
-  "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  CONSTRAINT "TeamChatMessage_channelId_fkey" FOREIGN KEY ("channelId") REFERENCES "TeamChatChannel"("id") ON DELETE CASCADE ON UPDATE CASCADE
-);
+-- CreateIndex
+CREATE INDEX "PostDatedCheque_tenantSlug_direction_status_maturityDate_idx" ON "PostDatedCheque"("tenantSlug", "direction", "status", "maturityDate");
 
-CREATE INDEX IF NOT EXISTS "TeamChatMessage_channelId_createdAt_idx" ON "TeamChatMessage"("channelId", "createdAt");
-CREATE INDEX IF NOT EXISTS "TeamChatMessage_tenantSlug_linkedEntityType_linkedEntityId_idx" ON "TeamChatMessage"("tenantSlug", "linkedEntityType", "linkedEntityId");
-CREATE INDEX IF NOT EXISTS "TeamChatMessage_senderId_createdAt_idx" ON "TeamChatMessage"("senderId", "createdAt");
+-- CreateIndex
+CREATE INDEX "PostDatedCheque_customerId_status_idx" ON "PostDatedCheque"("customerId", "status");
 
-CREATE TABLE IF NOT EXISTS "TeamChatAttachment" (
-  "id" TEXT NOT NULL PRIMARY KEY,
-  "tenantSlug" TEXT NOT NULL DEFAULT 'default',
-  "channelId" TEXT,
-  "messageId" TEXT,
-  "fileName" TEXT NOT NULL,
-  "storedPath" TEXT NOT NULL,
-  "mimeType" TEXT NOT NULL,
-  "fileSizeBytes" INTEGER NOT NULL,
-  "attachmentKind" TEXT NOT NULL DEFAULT 'PDF',
-  "sha256" TEXT NOT NULL,
-  "summaryJson" TEXT,
-  "uploadedById" TEXT NOT NULL,
-  "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  CONSTRAINT "TeamChatAttachment_messageId_fkey" FOREIGN KEY ("messageId") REFERENCES "TeamChatMessage"("id") ON DELETE SET NULL ON UPDATE CASCADE
-);
+-- CreateIndex
+CREATE INDEX "PostDatedCheque_vendorId_status_idx" ON "PostDatedCheque"("vendorId", "status");
 
-CREATE INDEX IF NOT EXISTS "TeamChatAttachment_tenantSlug_channelId_createdAt_idx" ON "TeamChatAttachment"("tenantSlug", "channelId", "createdAt");
-CREATE INDEX IF NOT EXISTS "TeamChatAttachment_messageId_idx" ON "TeamChatAttachment"("messageId");
-CREATE INDEX IF NOT EXISTS "TeamChatAttachment_uploadedById_createdAt_idx" ON "TeamChatAttachment"("uploadedById", "createdAt");
+-- CreateIndex
+CREATE UNIQUE INDEX "PettyCashFund_code_key" ON "PettyCashFund"("code");
 
-CREATE INDEX IF NOT EXISTS "ItemUnitConversion_barcode_idx" ON "ItemUnitConversion"("barcode");
+-- CreateIndex
+CREATE UNIQUE INDEX "PettyCashFund_treasuryAccountId_key" ON "PettyCashFund"("treasuryAccountId");
 
-CREATE TABLE IF NOT EXISTS "BarcodeAlias" (
-  "id" TEXT NOT NULL PRIMARY KEY,
-  "tenantSlug" TEXT NOT NULL DEFAULT 'default',
-  "itemId" TEXT NOT NULL,
-  "conversionId" TEXT,
-  "variantId" TEXT,
-  "barcode" TEXT NOT NULL,
-  "symbology" TEXT NOT NULL DEFAULT 'CODE128',
-  "aliasType" TEXT NOT NULL DEFAULT 'LEGACY',
-  "note" TEXT,
-  "isActive" BOOLEAN NOT NULL DEFAULT 1,
-  "createdById" TEXT,
-  "createdByName" TEXT,
-  "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  CONSTRAINT "BarcodeAlias_itemId_fkey" FOREIGN KEY ("itemId") REFERENCES "InventoryItem"("id") ON DELETE CASCADE ON UPDATE CASCADE,
-  CONSTRAINT "BarcodeAlias_conversionId_fkey" FOREIGN KEY ("conversionId") REFERENCES "ItemUnitConversion"("id") ON DELETE SET NULL ON UPDATE CASCADE
-);
+-- CreateIndex
+CREATE UNIQUE INDEX "PettyCashFund_accountId_key" ON "PettyCashFund"("accountId");
 
-CREATE INDEX IF NOT EXISTS "BarcodeAlias_tenantSlug_barcode_idx" ON "BarcodeAlias"("tenantSlug", "barcode");
-CREATE INDEX IF NOT EXISTS "BarcodeAlias_tenantSlug_itemId_isActive_idx" ON "BarcodeAlias"("tenantSlug", "itemId", "isActive");
-CREATE INDEX IF NOT EXISTS "BarcodeAlias_conversionId_idx" ON "BarcodeAlias"("conversionId");
+-- CreateIndex
+CREATE INDEX "PettyCashFund_tenantSlug_isActive_idx" ON "PettyCashFund"("tenantSlug", "isActive");
 
-`;
+-- CreateIndex
+CREATE UNIQUE INDEX "PettyCashVoucher_voucherNumber_key" ON "PettyCashVoucher"("voucherNumber");
+
+-- CreateIndex
+CREATE INDEX "PettyCashVoucher_tenantSlug_fundId_date_idx" ON "PettyCashVoucher"("tenantSlug", "fundId", "date");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "BadDebtProvisionRun_runNumber_key" ON "BadDebtProvisionRun"("runNumber");
+
+-- CreateIndex
+CREATE INDEX "BadDebtProvisionRun_tenantSlug_asOfDate_idx" ON "BadDebtProvisionRun"("tenantSlug", "asOfDate");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "BadDebtWriteOff_writeOffNumber_key" ON "BadDebtWriteOff"("writeOffNumber");
+
+-- CreateIndex
+CREATE INDEX "BadDebtWriteOff_tenantSlug_customerId_date_idx" ON "BadDebtWriteOff"("tenantSlug", "customerId", "date");
+
+-- CreateIndex
+CREATE INDEX "BadDebtWriteOff_invoiceId_date_idx" ON "BadDebtWriteOff"("invoiceId", "date");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "LandedCostAllocation_allocationNumber_key" ON "LandedCostAllocation"("allocationNumber");
+
+-- CreateIndex
+CREATE INDEX "LandedCostAllocation_tenantSlug_date_status_idx" ON "LandedCostAllocation"("tenantSlug", "date", "status");
+
+-- CreateIndex
+CREATE INDEX "LandedCostAllocationLine_allocationId_idx" ON "LandedCostAllocationLine"("allocationId");
+
+-- CreateIndex
+CREATE INDEX "LandedCostAllocationLine_lotId_idx" ON "LandedCostAllocationLine"("lotId");
+
+-- CreateIndex
+CREATE INDEX "LandedCostAllocationLine_itemId_warehouseId_idx" ON "LandedCostAllocationLine"("itemId", "warehouseId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "InventoryNrvValuation_valuationNumber_key" ON "InventoryNrvValuation"("valuationNumber");
+
+-- CreateIndex
+CREATE INDEX "InventoryNrvValuation_tenantSlug_itemId_warehouseId_asOfDate_idx" ON "InventoryNrvValuation"("tenantSlug", "itemId", "warehouseId", "asOfDate");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "BudgetHeader_budgetCode_key" ON "BudgetHeader"("budgetCode");
+
+-- CreateIndex
+CREATE INDEX "BudgetHeader_tenantSlug_fiscalYearCode_status_idx" ON "BudgetHeader"("tenantSlug", "fiscalYearCode", "status");
+
+-- CreateIndex
+CREATE INDEX "BudgetLine_tenantSlug_periodCode_accountId_idx" ON "BudgetLine"("tenantSlug", "periodCode", "accountId");
+
+-- CreateIndex
+CREATE INDEX "BudgetLine_costCenterId_periodCode_idx" ON "BudgetLine"("costCenterId", "periodCode");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "BudgetLine_budgetId_accountId_costCenterId_projectId_month_key" ON "BudgetLine"("budgetId", "accountId", "costCenterId", "projectId", "month");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "RecurringJournalSchedule_scheduleCode_key" ON "RecurringJournalSchedule"("scheduleCode");
+
+-- CreateIndex
+CREATE INDEX "RecurringJournalSchedule_tenantSlug_status_nextRunDate_idx" ON "RecurringJournalSchedule"("tenantSlug", "status", "nextRunDate");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "SaasSubscriptionRevenueSchedule_orderId_key" ON "SaasSubscriptionRevenueSchedule"("orderId");
+
+-- CreateIndex
+CREATE INDEX "SaasSubscriptionRevenueSchedule_status_serviceEndDate_idx" ON "SaasSubscriptionRevenueSchedule"("status", "serviceEndDate");
+
+-- CreateIndex
+CREATE INDEX "SaasRevenueRecognitionLog_periodCode_idx" ON "SaasRevenueRecognitionLog"("periodCode");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "SaasRevenueRecognitionLog_scheduleId_periodCode_key" ON "SaasRevenueRecognitionLog"("scheduleId", "periodCode");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "ConsolidationGroup_groupCode_key" ON "ConsolidationGroup"("groupCode");
+
+-- CreateIndex
+CREATE INDEX "ConsolidationGroup_tenantSlug_isActive_idx" ON "ConsolidationGroup"("tenantSlug", "isActive");
+
+-- CreateIndex
+CREATE INDEX "ConsolidationEntity_groupId_isActive_idx" ON "ConsolidationEntity"("groupId", "isActive");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "ConsolidationEntity_groupId_entityCode_key" ON "ConsolidationEntity"("groupId", "entityCode");
+
+-- CreateIndex
+CREATE INDEX "IntercompanyEliminationRule_groupId_isActive_idx" ON "IntercompanyEliminationRule"("groupId", "isActive");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "ConsolidationRun_runNumber_key" ON "ConsolidationRun"("runNumber");
+
+-- CreateIndex
+CREATE INDEX "ConsolidationRun_groupId_asOfDate_idx" ON "ConsolidationRun"("groupId", "asOfDate");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "PosShift_shiftNumber_key" ON "PosShift"("shiftNumber");
+
+-- CreateIndex
+CREATE INDEX "PosShift_tenantSlug_registerCode_status_idx" ON "PosShift"("tenantSlug", "registerCode", "status");
+
+-- CreateIndex
+CREATE INDEX "PosShift_cashierUserId_status_idx" ON "PosShift"("cashierUserId", "status");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "PosShiftTransaction_txNumber_key" ON "PosShiftTransaction"("txNumber");
+
+-- CreateIndex
+CREATE INDEX "PosShiftTransaction_shiftId_txType_idx" ON "PosShiftTransaction"("shiftId", "txType");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "HrEmployee_employeeCode_key" ON "HrEmployee"("employeeCode");
+
+-- CreateIndex
+CREATE INDEX "HrEmployee_tenantSlug_status_idx" ON "HrEmployee"("tenantSlug", "status");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "PayrollRun_runNumber_key" ON "PayrollRun"("runNumber");
+
+-- CreateIndex
+CREATE INDEX "PayrollRun_tenantSlug_status_idx" ON "PayrollRun"("tenantSlug", "status");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "PayrollRun_tenantSlug_periodCode_key" ON "PayrollRun"("tenantSlug", "periodCode");
+
+-- CreateIndex
+CREATE INDEX "PayrollSlip_employeeId_idx" ON "PayrollSlip"("employeeId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "PayrollSlip_payrollRunId_employeeId_key" ON "PayrollSlip"("payrollRunId", "employeeId");
+
+-- CreateIndex
+CREATE INDEX "EosbAccrualEntry_employeeId_periodCode_idx" ON "EosbAccrualEntry"("employeeId", "periodCode");
+
+-- CreateIndex
+CREATE INDEX "TeamChatChannel_tenantSlug_channelType_isArchived_idx" ON "TeamChatChannel"("tenantSlug", "channelType", "isArchived");
+
+-- CreateIndex
+CREATE INDEX "TeamChatChannel_tenantSlug_linkedEntityType_linkedEntityId_idx" ON "TeamChatChannel"("tenantSlug", "linkedEntityType", "linkedEntityId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "TeamChatChannel_tenantSlug_code_key" ON "TeamChatChannel"("tenantSlug", "code");
+
+-- CreateIndex
+CREATE INDEX "TeamChatMember_userId_muted_idx" ON "TeamChatMember"("userId", "muted");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "TeamChatMember_channelId_userId_key" ON "TeamChatMember"("channelId", "userId");
+
+-- CreateIndex
+CREATE INDEX "TeamChatMessage_channelId_createdAt_idx" ON "TeamChatMessage"("channelId", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "TeamChatMessage_tenantSlug_linkedEntityType_linkedEntityId_idx" ON "TeamChatMessage"("tenantSlug", "linkedEntityType", "linkedEntityId");
+
+-- CreateIndex
+CREATE INDEX "TeamChatMessage_senderId_createdAt_idx" ON "TeamChatMessage"("senderId", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "TeamChatAttachment_tenantSlug_channelId_createdAt_idx" ON "TeamChatAttachment"("tenantSlug", "channelId", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "TeamChatAttachment_messageId_idx" ON "TeamChatAttachment"("messageId");
+
+-- CreateIndex
+CREATE INDEX "TeamChatAttachment_uploadedById_createdAt_idx" ON "TeamChatAttachment"("uploadedById", "createdAt");`;

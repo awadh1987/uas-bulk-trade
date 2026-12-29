@@ -2565,7 +2565,7 @@ export function DirectSalesInvoiceComposer({
                     <label htmlFor={`${formUid}-walkin-name`} className="block font-bold mb-1 text-[11px]">
                       اسم المشتري {requiresCreditPromotion ? "(مطلوب للآجل)" : "(اختياري للنقدي)"}
                     </label>
-                    <input
+                    <input name="fld_directsalesinvoicecomposer_1"
                       id={`${formUid}-walkin-name`}
                       data-testid="direct-walkin-name-input"
                       type="text"
@@ -2586,7 +2586,7 @@ export function DirectSalesInvoiceComposer({
                     </label>
                     <div className="relative">
                       <Phone className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
-                      <input
+                      <input name="fld_directsalesinvoicecomposer_2"
                         id={`${formUid}-walkin-phone`}
                         data-testid="direct-walkin-phone-input"
                         type="tel"
@@ -2707,7 +2707,7 @@ export function DirectSalesInvoiceComposer({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div className="relative">
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
-                    <input
+                    <input name="fld_directsalesinvoicecomposer_3" aria-label="بحث باسم العميل أو الجوال أو COA..."
                       id={`${formUid}-cust-search`}
                       type="text"
                       value={activeTicket.customerSearch}
@@ -2718,7 +2718,7 @@ export function DirectSalesInvoiceComposer({
                       className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent pr-8 pl-3 py-2"
                     />
                   </div>
-                  <select
+                  <select name="fld_directsalesinvoicecomposer_4"
                     id={`${formUid}-cust-select`}
                     aria-label="اختيار العميل"
                     data-testid="direct-composer-customer-select"
@@ -2870,7 +2870,7 @@ export function DirectSalesInvoiceComposer({
             <div ref={typeaheadContainerRef} className="relative space-y-1.5">
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
-                <input
+                <input name="fld_directsalesinvoicecomposer_5" aria-label="ابدأ الكتابة (حرف واحد على الأقل) أو امسح باركود — البحث في "
                   ref={typeaheadInputRef}
                   id={`${formUid}-item-search`}
                   data-testid="direct-catalog-typeahead-input"
@@ -3051,7 +3051,7 @@ export function DirectSalesInvoiceComposer({
                       return (
                         <tr key={line.key} className="align-top">
                           <td className="p-1.5 min-w-[170px]">
-                            <input
+                            <input id={String("fld-directsalesinvoicecomposer-6")} name="fld_directsalesinvoicecomposer_7" aria-label="وصف الصنف"
                               type="text"
                               value={line.description}
                               onChange={(e) =>
@@ -3091,7 +3091,7 @@ export function DirectSalesInvoiceComposer({
                           </td>
                           <td className="p-1.5 min-w-[148px]">
                             <div className="space-y-1">
-                              <select
+                              <select id={String("fld-directsalesinvoicecomposer-8")} name="fld_directsalesinvoicecomposer_9"
                                 aria-label="وحدة الصنف"
                                 data-testid={`line-unit-select-${line.key}`}
                                 value={isKnownInSelect ? line.unitCode.toUpperCase() : "OTHER"}
@@ -3171,7 +3171,7 @@ export function DirectSalesInvoiceComposer({
                                   data-testid={`line-custom-unit-box-${line.key}`}
                                   className="p-2 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50/40 dark:bg-emerald-950/25 space-y-1.5"
                                 >
-                                  <input
+                                  <input id={String("fld-directsalesinvoicecomposer-10")} name="fld_directsalesinvoicecomposer_11" aria-label="اسم الوحدة (مثال: بكت 6 حبات)"
                                     type="text"
                                     data-testid={`line-custom-unit-input-${line.key}`}
                                     value={line.customUnitLabel || ""}
@@ -3198,7 +3198,7 @@ export function DirectSalesInvoiceComposer({
                                       <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 shrink-0">
                                         × {baseUnitLabel}:
                                       </span>
-                                      <input
+                                      <input id={String("fld-directsalesinvoicecomposer-12")} name="fld_directsalesinvoicecomposer_13" aria-label="قيمة رقمية / Number"
                                         type="number"
                                         min="0.0001"
                                         step="any"
@@ -3233,7 +3233,7 @@ export function DirectSalesInvoiceComposer({
                                   )}
                                   <div className="flex items-center justify-between gap-1.5 pt-0.5">
                                     <label className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 dark:text-emerald-300 cursor-pointer">
-                                      <input
+                                      <input id={String("fld-directsalesinvoicecomposer-14")} name="fld_directsalesinvoicecomposer_15"
                                         type="checkbox"
                                         checked={Boolean(saveUnitToDirByLine[line.key])}
                                         onChange={(e) =>
@@ -3332,7 +3332,7 @@ export function DirectSalesInvoiceComposer({
 
                                   {isAmountMode ? (
                                     <div className="space-y-0.5">
-                                      <input
+                                      <input id={String("fld-directsalesinvoicecomposer-16")} name="fld_directsalesinvoicecomposer_17" aria-label="قيمة رقمية / Number"
                                         type="number"
                                         min="0.01"
                                         step="any"
@@ -3407,7 +3407,7 @@ export function DirectSalesInvoiceComposer({
                                       )}
                                     </div>
                                   ) : (
-                                    <input
+                                    <input id={String("fld-directsalesinvoicecomposer-18")} name="fld_directsalesinvoicecomposer_19" aria-label="قيمة رقمية / Number"
                                       type="number"
                                       min="0.01"
                                       step="any"
@@ -3450,7 +3450,7 @@ export function DirectSalesInvoiceComposer({
                             })()}
                           </td>
                           <td className="p-1.5 w-28">
-                            <input
+                            <input id={String("fld-directsalesinvoicecomposer-20")} name="fld_directsalesinvoicecomposer_21" aria-label="قيمة رقمية / Number"
                               type="number"
                               min="0"
                               step="any"
@@ -3520,7 +3520,7 @@ export function DirectSalesInvoiceComposer({
               <label htmlFor={`${formUid}-wh`} className="block font-bold mb-1">
                 المستودع
               </label>
-              <select
+              <select name="fld_directsalesinvoicecomposer_22"
                 id={`${formUid}-wh`}
                 value={activeTicket.warehouseId}
                 onChange={(e) =>
@@ -3592,7 +3592,7 @@ export function DirectSalesInvoiceComposer({
             <div className="p-2.5 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/40 dark:bg-amber-950/20 space-y-1.5">
               <label className="flex items-center justify-between gap-2 font-bold cursor-pointer">
                 <span className="inline-flex items-center gap-1.5">
-                  <input
+                  <input id="fld-directsalesinvoicecomposer-23" name="fld_directsalesinvoicecomposer_24"
                     type="checkbox"
                     checked={activeTicket.softHoldEnabled}
                     onChange={(e) =>
@@ -3605,7 +3605,7 @@ export function DirectSalesInvoiceComposer({
                   <span>حجز مبدئي للمخزون عند حفظ المسودة</span>
                 </span>
                 {activeTicket.softHoldEnabled && (
-                  <select
+                  <select id="fld-directsalesinvoicecomposer-25" name="fld_directsalesinvoicecomposer_26"
                     aria-label="مدة الحجز المبدئي"
                     value={activeTicket.softHoldTtlMinutes}
                     onChange={(e) =>
@@ -3693,7 +3693,7 @@ export function DirectSalesInvoiceComposer({
                 <label htmlFor={`${formUid}-split-paid`} className="block font-bold mb-1">
                   المبلغ المحصل نقداً الآن ({activeTicket.currency})
                 </label>
-                <input
+                <input name="fld_directsalesinvoicecomposer_27"
                   id={`${formUid}-split-paid`}
                   type="number"
                   min="0"
@@ -3715,7 +3715,7 @@ export function DirectSalesInvoiceComposer({
                 <label htmlFor={`${formUid}-tendered`} className="block font-bold text-emerald-900 dark:text-emerald-200">
                   المبلغ المستلم من العميل — حساب الباقي ({activeTicket.currency})
                 </label>
-                <input
+                <input name="fld_directsalesinvoicecomposer_28"
                   id={`${formUid}-tendered`}
                   data-testid="direct-tendered-cash-input"
                   type="number"
@@ -3777,7 +3777,7 @@ export function DirectSalesInvoiceComposer({
                 <label htmlFor={`${formUid}-treasury`} className="block font-bold mb-1">
                   الخزينة / البنك
                 </label>
-                <select
+                <select name="fld_directsalesinvoicecomposer_29"
                   id={`${formUid}-treasury`}
                   value={activeTicket.treasuryAccountId}
                   onChange={(e) =>
@@ -3796,7 +3796,7 @@ export function DirectSalesInvoiceComposer({
                 <label htmlFor={`${formUid}-curr`} className="block font-bold mb-1">
                   العملة
                 </label>
-                <select
+                <select name="fld_directsalesinvoicecomposer_30"
                   id={`${formUid}-curr`}
                   value={activeTicket.currency}
                   onChange={(e) =>
@@ -3815,7 +3815,7 @@ export function DirectSalesInvoiceComposer({
             </div>
 
             <div>
-              <label className="block font-bold mb-1">تاريخ الفاتورة</label>
+              <span className="block font-bold mb-1">تاريخ الفاتورة</span>
               <UasDateInput
                 value={activeTicket.saleDate}
                 onChange={(nextDate) =>
@@ -3829,7 +3829,7 @@ export function DirectSalesInvoiceComposer({
               <label htmlFor={`${formUid}-notes`} className="block font-bold mb-1">
                 ملاحظات الفاتورة
               </label>
-              <input
+              <input name="fld_directsalesinvoicecomposer_31"
                 id={`${formUid}-notes`}
                 type="text"
                 value={activeTicket.notes}
@@ -3881,7 +3881,7 @@ export function DirectSalesInvoiceComposer({
                 {canOverrideCredit && (
                   <div className="space-y-1.5 pt-1">
                     <label className="inline-flex items-center gap-1.5 font-bold cursor-pointer">
-                      <input
+                      <input id="fld-directsalesinvoicecomposer-32" name="fld_directsalesinvoicecomposer_33"
                         type="checkbox"
                         checked={activeTicket.overrideCreditLimit}
                         onChange={(e) =>
@@ -3894,7 +3894,7 @@ export function DirectSalesInvoiceComposer({
                       <span>تجاوز حد الائتمان بصلاحية المدير / رئيس الحسابات</span>
                     </label>
                     {activeTicket.overrideCreditLimit && (
-                      <input
+                      <input id="fld-directsalesinvoicecomposer-34" name="fld_directsalesinvoicecomposer_35" aria-label="سبب تجاوز حد الائتمان (يوثّق في سجل التدقيق)..."
                         type="text"
                         value={activeTicket.creditOverrideReason}
                         onChange={(e) =>

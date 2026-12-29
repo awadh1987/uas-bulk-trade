@@ -562,7 +562,7 @@ export function ItemMediaControl({
   return (
     <>
       {canUpload && (
-        <input
+        <input name="fld_itemmediacontrol_1"
           ref={fileInputRef}
           id={`${uid}-file`}
           type="file"

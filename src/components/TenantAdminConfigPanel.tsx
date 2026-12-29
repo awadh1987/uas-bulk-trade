@@ -1365,7 +1365,7 @@ export function TenantAdminConfigPanel({
 
           <div className="flex items-center gap-3">
             <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-black cursor-pointer">
-              <input
+              <input name="fld_tenantadminconfigpanel_1"
                 id={`${formUid}-wl-enabled`}
                 data-testid="whitelabel-enabled-toggle"
                 type="checkbox"
@@ -1406,7 +1406,7 @@ export function TenantAdminConfigPanel({
                 <label htmlFor={`${formUid}-wl-name-ar`} className="block font-bold mb-1">
                   {isAr ? "اسم العلامة التجارية (عربي)" : "Brand Display Name (AR)"}
                 </label>
-                <input
+                <input name="fld_tenantadminconfigpanel_2"
                   id={`${formUid}-wl-name-ar`}
                   type="text"
                   value={config.brandDisplayNameAr ?? ""}
@@ -1422,7 +1422,7 @@ export function TenantAdminConfigPanel({
                 <label htmlFor={`${formUid}-wl-name-en`} className="block font-bold mb-1">
                   {isAr ? "اسم العلامة التجارية (إنجليزي)" : "Brand Display Name (EN)"}
                 </label>
-                <input
+                <input name="fld_tenantadminconfigpanel_3"
                   id={`${formUid}-wl-name-en`}
                   type="text"
                   value={config.brandDisplayNameEn ?? ""}
@@ -1439,7 +1439,7 @@ export function TenantAdminConfigPanel({
                 <label htmlFor={`${formUid}-wl-short`} className="block font-bold mb-1">
                   {isAr ? "الرمز المختصر للمنشأة" : "Brand Short Mark"}
                 </label>
-                <input
+                <input name="fld_tenantadminconfigpanel_4"
                   id={`${formUid}-wl-short`}
                   type="text"
                   maxLength={6}
@@ -1461,7 +1461,7 @@ export function TenantAdminConfigPanel({
                   {isAr ? "اللون الأساسي" : "Primary Color"}
                 </label>
                 <div className="flex items-center gap-2">
-                  <input
+                  <input name="fld_tenantadminconfigpanel_5"
                     id={`${formUid}-wl-primary`}
                     type="color"
                     value={
@@ -1481,7 +1481,7 @@ export function TenantAdminConfigPanel({
                     disabled={readOnly}
                     className="h-9 w-11 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent p-0.5 cursor-pointer"
                   />
-                  <input
+                  <input id="fld-tenantadminconfigpanel-6" name="fld_tenantadminconfigpanel_7" aria-label="#059669"
                     type="text"
                     value={config.primaryColor ?? ""}
                     onChange={(e) =>
@@ -1500,7 +1500,7 @@ export function TenantAdminConfigPanel({
                   {isAr ? "اللون المساند" : "Accent Color"}
                 </label>
                 <div className="flex items-center gap-2">
-                  <input
+                  <input name="fld_tenantadminconfigpanel_8"
                     id={`${formUid}-wl-accent`}
                     type="color"
                     value={
@@ -1514,7 +1514,7 @@ export function TenantAdminConfigPanel({
                     disabled={readOnly}
                     className="h-9 w-11 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent p-0.5 cursor-pointer"
                   />
-                  <input
+                  <input id="fld-tenantadminconfigpanel-9" name="fld_tenantadminconfigpanel_10" aria-label="#0ea5e9"
                     type="text"
                     value={config.accentColor ?? ""}
                     onChange={(e) =>
@@ -1532,7 +1532,7 @@ export function TenantAdminConfigPanel({
                 <label htmlFor={`${formUid}-wl-theme`} className="block font-bold mb-1">
                   {isAr ? "المظهر الافتراضي" : "Default Surface Theme"}
                 </label>
-                <select
+                <select name="fld_tenantadminconfigpanel_11"
                   id={`${formUid}-wl-theme`}
                   value={config.surfaceThemeDefault ?? ""}
                   onChange={(e) =>
@@ -1607,7 +1607,7 @@ export function TenantAdminConfigPanel({
                         <label className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 font-bold cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1">
                           <Upload className="w-3 h-3" />
                           <span>{isAr ? "رفع" : "Upload"}</span>
-                          <input
+                          <input id={String("fld-tenantadminconfigpanel-12")} name="fld_tenantadminconfigpanel_13"
                             type="file"
                             accept={slot.accept}
                             className="hidden"
@@ -1638,7 +1638,7 @@ export function TenantAdminConfigPanel({
                 <label htmlFor={`${formUid}-wl-hl-ar`} className="block font-bold mb-1">
                   {isAr ? "عنوان صفحة الدخول (عربي)" : "Login Headline (AR)"}
                 </label>
-                <input
+                <input name="fld_tenantadminconfigpanel_14"
                   id={`${formUid}-wl-hl-ar`}
                   type="text"
                   value={config.loginHeadlineAr ?? ""}
@@ -1653,7 +1653,7 @@ export function TenantAdminConfigPanel({
                 <label htmlFor={`${formUid}-wl-hl-en`} className="block font-bold mb-1">
                   {isAr ? "عنوان صفحة الدخول (إنجليزي)" : "Login Headline (EN)"}
                 </label>
-                <input
+                <input name="fld_tenantadminconfigpanel_15"
                   id={`${formUid}-wl-hl-en`}
                   type="text"
                   value={config.loginHeadlineEn ?? ""}
@@ -1669,7 +1669,7 @@ export function TenantAdminConfigPanel({
                 <label htmlFor={`${formUid}-wl-sub-ar`} className="block font-bold mb-1">
                   {isAr ? "نص صفحة الدخول الفرعي (عربي)" : "Login Subtitle (AR)"}
                 </label>
-                <input
+                <input name="fld_tenantadminconfigpanel_16"
                   id={`${formUid}-wl-sub-ar`}
                   type="text"
                   value={config.loginSubtitleAr ?? ""}
@@ -1684,7 +1684,7 @@ export function TenantAdminConfigPanel({
                 <label htmlFor={`${formUid}-wl-sub-en`} className="block font-bold mb-1">
                   {isAr ? "نص صفحة الدخول الفرعي (إنجليزي)" : "Login Subtitle (EN)"}
                 </label>
-                <input
+                <input name="fld_tenantadminconfigpanel_17"
                   id={`${formUid}-wl-sub-en`}
                   type="text"
                   value={config.loginSubtitleEn ?? ""}
@@ -1700,7 +1700,7 @@ export function TenantAdminConfigPanel({
                 <label htmlFor={`${formUid}-wl-copy-ar`} className="block font-bold mb-1">
                   {isAr ? "تذييل الحقوق (عربي)" : "Footer Copyright (AR)"}
                 </label>
-                <input
+                <input name="fld_tenantadminconfigpanel_18"
                   id={`${formUid}-wl-copy-ar`}
                   type="text"
                   value={config.footerCopyrightAr ?? ""}
@@ -1715,7 +1715,7 @@ export function TenantAdminConfigPanel({
                 <label htmlFor={`${formUid}-wl-copy-en`} className="block font-bold mb-1">
                   {isAr ? "تذييل الحقوق (إنجليزي)" : "Footer Copyright (EN)"}
                 </label>
-                <input
+                <input name="fld_tenantadminconfigpanel_19"
                   id={`${formUid}-wl-copy-en`}
                   type="text"
                   value={config.footerCopyrightEn ?? ""}
@@ -1731,7 +1731,7 @@ export function TenantAdminConfigPanel({
                 <label htmlFor={`${formUid}-wl-doc-ar`} className="block font-bold mb-1">
                   {isAr ? "ملاحظة تذييل المستندات المطبوعة (عربي)" : "Document Footer Note (AR)"}
                 </label>
-                <input
+                <input name="fld_tenantadminconfigpanel_20"
                   id={`${formUid}-wl-doc-ar`}
                   type="text"
                   value={config.documentFooterNoteAr ?? ""}
@@ -1746,7 +1746,7 @@ export function TenantAdminConfigPanel({
                 <label htmlFor={`${formUid}-wl-doc-en`} className="block font-bold mb-1">
                   {isAr ? "ملاحظة تذييل المستندات المطبوعة (إنجليزي)" : "Document Footer Note (EN)"}
                 </label>
-                <input
+                <input name="fld_tenantadminconfigpanel_21"
                   id={`${formUid}-wl-doc-en`}
                   type="text"
                   value={config.documentFooterNoteEn ?? ""}
@@ -2032,7 +2032,7 @@ export function TenantAdminConfigPanel({
         <>
           {!readOnly && (
             <div className="flex flex-wrap items-center gap-2">
-              <input
+              <input name="fld_tenantadminconfigpanel_22" aria-label="erp.your-company.com"
                 id={`${formUid}-custom-domain-input`}
                 type="text"
                 dir="ltr"
@@ -2251,7 +2251,7 @@ export function TenantAdminConfigPanel({
               <span className="font-bold text-slate-600 dark:text-slate-300">
                 {isAr ? "نمط عزل قاعدة البيانات" : "Database Mode"}
               </span>
-              <select
+              <select id="fld-tenantadminconfigpanel-23" name="fld_tenantadminconfigpanel_24"
                 value={dbConfig.dbMode}
                 disabled={readOnly || dbBusy}
                 onChange={(e) =>
@@ -2273,7 +2273,7 @@ export function TenantAdminConfigPanel({
               <span className="font-bold text-slate-600 dark:text-slate-300">
                 {isAr ? "عنوان خادم القاعدة المحلي" : "Local DB Host (localDbHost)"}
               </span>
-              <input
+              <input id="fld-tenantadminconfigpanel-25" name="fld_tenantadminconfigpanel_26"
                 type="text"
                 dir="ltr"
                 data-testid="local-db-host-input"
@@ -2292,7 +2292,7 @@ export function TenantAdminConfigPanel({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-3.5 rounded-xl border border-indigo-200 dark:border-indigo-900/50 bg-indigo-50/40 dark:bg-indigo-950/20" dir="ltr">
               <label className="space-y-1">
                 <span className="font-bold text-slate-600 dark:text-slate-300">PostgreSQL Host</span>
-                <input
+                <input id="fld-tenantadminconfigpanel-27" name="fld_tenantadminconfigpanel_28"
                   type="text"
                   disabled={readOnly || dbBusy}
                   value={dbConfig.host || ""}
@@ -2303,7 +2303,7 @@ export function TenantAdminConfigPanel({
               </label>
               <label className="space-y-1">
                 <span className="font-bold text-slate-600 dark:text-slate-300">Port</span>
-                <input
+                <input id="fld-tenantadminconfigpanel-29" name="fld_tenantadminconfigpanel_30"
                   type="number"
                   disabled={readOnly || dbBusy}
                   value={dbConfig.port}
@@ -2318,7 +2318,7 @@ export function TenantAdminConfigPanel({
               </label>
               <label className="space-y-1">
                 <span className="font-bold text-slate-600 dark:text-slate-300">Database Name</span>
-                <input
+                <input id="fld-tenantadminconfigpanel-31" name="fld_tenantadminconfigpanel_32"
                   type="text"
                   disabled={readOnly || dbBusy}
                   value={dbConfig.database || ""}
@@ -2329,7 +2329,7 @@ export function TenantAdminConfigPanel({
               </label>
               <label className="space-y-1">
                 <span className="font-bold text-slate-600 dark:text-slate-300">Username</span>
-                <input
+                <input id="fld-tenantadminconfigpanel-33" name="fld_tenantadminconfigpanel_34"
                   type="text"
                   disabled={readOnly || dbBusy}
                   value={dbConfig.username || ""}
@@ -2342,7 +2342,7 @@ export function TenantAdminConfigPanel({
                 <span className="font-bold text-slate-600 dark:text-slate-300">
                   Password {dbConfig.hasCredentials ? `(${dbConfig.maskedPassword || "Encrypted"})` : ""}
                 </span>
-                <input
+                <input id="fld-tenantadminconfigpanel-35" name="fld_tenantadminconfigpanel_36"
                   type="password"
                   disabled={readOnly || dbBusy}
                   value={dbPasswordInput}
@@ -2353,7 +2353,7 @@ export function TenantAdminConfigPanel({
               </label>
               <label className="space-y-1">
                 <span className="font-bold text-slate-600 dark:text-slate-300">SSL Mode</span>
-                <select
+                <select id="fld-tenantadminconfigpanel-37" name="fld_tenantadminconfigpanel_38"
                   disabled={readOnly || dbBusy}
                   value={dbConfig.sslMode}
                   onChange={(e) =>

@@ -734,7 +734,7 @@ export function PortalAdminPaymentGateSection({
                 <div className="font-black text-xs">نقداً عند الكاشير (CASH)</div>
                 <div className="flex flex-wrap items-center gap-4">
                   <label className="inline-flex items-center gap-1.5 font-bold cursor-pointer">
-                    <input
+                    <input id="fld-portaladminpaymentgatesection-1" name="fld_portaladminpaymentgatesection_2"
                       type="checkbox"
                       disabled={savingVisibility}
                       checked={visibilityConfig.cashShowInKiosk}
@@ -745,7 +745,7 @@ export function PortalAdminPaymentGateSection({
                     <span>إظهار في الكشك</span>
                   </label>
                   <label className="inline-flex items-center gap-1.5 font-bold cursor-pointer">
-                    <input
+                    <input id="fld-portaladminpaymentgatesection-3" name="fld_portaladminpaymentgatesection_4"
                       type="checkbox"
                       disabled={savingVisibility}
                       checked={visibilityConfig.cashShowInClientPortal}
@@ -761,7 +761,7 @@ export function PortalAdminPaymentGateSection({
                 <div className="font-black text-xs">آجل / على الحساب (CREDIT_ELIGIBLE)</div>
                 <div className="flex flex-wrap items-center gap-4">
                   <label className="inline-flex items-center gap-1.5 font-bold cursor-pointer">
-                    <input
+                    <input id="fld-portaladminpaymentgatesection-5" name="fld_portaladminpaymentgatesection_6"
                       type="checkbox"
                       disabled={savingVisibility}
                       checked={visibilityConfig.creditShowInKiosk}
@@ -772,7 +772,7 @@ export function PortalAdminPaymentGateSection({
                     <span>إظهار في الكشك (للعملاء المعتمدين)</span>
                   </label>
                   <label className="inline-flex items-center gap-1.5 font-bold cursor-pointer">
-                    <input
+                    <input id="fld-portaladminpaymentgatesection-7" name="fld_portaladminpaymentgatesection_8"
                       type="checkbox"
                       disabled={savingVisibility}
                       checked={visibilityConfig.creditShowInClientPortal}

@@ -195,6 +195,15 @@ process.on("exit", () => {
 });
 
 try {
+  // Pre-flight guard: refuse to run if running against live production host without opt-in
+  if (fs.existsSync("/etc/systemd/system/trading-ye.service") && process.env.ALLOW_DESTRUCTIVE_LIVE_BUILD !== "1") {
+    throw new Error("Refused to move live src/app/api on production host. Use a clean build clone or set ALLOW_DESTRUCTIVE_LIVE_BUILD=1.");
+  }
+  process.on("uncaughtException", (err) => {
+    console.error("[build-capacitor] uncaughtException — restoring workspace:", err);
+    restoreWorkspace();
+    process.exit(1);
+  });
   // Recover any leftover stashed/backed-up files from a previously interrupted run
   restoreWorkspace();
 

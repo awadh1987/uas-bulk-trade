@@ -1,4 +1,5 @@
 import { PrismaClient } from "@prisma/client";
+import { assertNotProdDatabaseInTest } from "@/lib/testDbGuard";
 import { normalizeTenantId } from "@/lib/tenant/tenantContext";
 
 export const TRIAL_DURATION_DAYS = 30;
@@ -11,6 +12,7 @@ const globalForTrialPrisma = globalThis as unknown as { __trialLifecyclePrisma?:
 
 function getTrialDb(): PrismaClient {
   if (!globalForTrialPrisma.__trialLifecyclePrisma) {
+    assertNotProdDatabaseInTest(process.env.DATABASE_URL);
     globalForTrialPrisma.__trialLifecyclePrisma = new PrismaClient();
   }
   return globalForTrialPrisma.__trialLifecyclePrisma;

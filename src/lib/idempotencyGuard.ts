@@ -13,8 +13,24 @@ interface InFlightEntry {
   headers: Record<string, string>;
 }
 
-// In-process deduplication tracker scoped by (tenantId, method, endpoint, key)
-const inFlightMap = new Map<string, Promise<InFlightEntry>>();
+// In-process deduplication tracker scoped by (tenantId, method, endpoint, key) with payload hash check
+const inFlightMap = new Map<string, { promise: Promise<InFlightEntry>; requestHash: string }>();
+
+const PRUNE_INTERVAL_MS = 5 * 60 * 1000;
+let lastPruneMs = 0;
+
+async function maybePruneExpiredIdempotencyRecords(): Promise<void> {
+  const nowMs = Date.now();
+  if (nowMs - lastPruneMs < PRUNE_INTERVAL_MS) return;
+  lastPruneMs = nowMs;
+  try {
+    await prisma.idempotencyRecord.deleteMany({
+      where: { expiresAt: { lte: new Date(nowMs) } },
+    });
+  } catch {
+    // Non-fatal background cleanup
+  }
+}
 
 function buildScopedKey(tenantId: string, method: string, endpoint: string, rawKey: string): string {
   return crypto
@@ -80,11 +96,22 @@ export async function withIdempotency(
     }
     const requestHash = hashPayload(rawReqBody);
 
-    // 1. In-process concurrency lock (scoped by tenant+method+endpoint+key)
+    // Opportunistic throttled TTL cleanup sweep (every 5 minutes)
+    void maybePruneExpiredIdempotencyRecords();
+
+    // 1. In-process concurrency lock (scoped by tenant+method+endpoint+key + requestHash)
     const existingInFlight = inFlightMap.get(scopedKey);
     if (existingInFlight) {
+      if (existingInFlight.requestHash !== requestHash) {
+        return new NextResponse(
+          JSON.stringify({
+            error: "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH: Idempotency key reused with a different request payload.",
+          }),
+          { status: 409, headers: { "Content-Type": "application/json" } }
+        );
+      }
       try {
-        const cached = await existingInFlight;
+        const cached = await existingInFlight.promise;
         return new NextResponse(cached.bodyText, {
           status: cached.status,
           headers: {
@@ -211,7 +238,7 @@ export async function withIdempotency(
               return { status, bodyText, headers };
             }) ();
 
-            inFlightMap.set(scopedKey, inFlight);
+            inFlightMap.set(scopedKey, { promise: inFlight, requestHash });
 
             try {
               const entry = await inFlight;
@@ -228,7 +255,10 @@ export async function withIdempotency(
             }
           }
 
-          const inFlightFnMap = new Map<string, Promise<{ statusCode: number; data: unknown; cached: boolean }>>();
+          const inFlightFnMap = new Map<
+            string,
+            { promise: Promise<{ statusCode: number; data: unknown; cached: boolean }>; requestHash: string }
+          >();
 
           /**
            * Functional wrapper for programmatic operations (e.g. within services/actions).
@@ -253,10 +283,17 @@ export async function withIdempotency(
             const scopedKey = buildScopedKey(tenantId, meta.method, meta.endpoint, cleanKey);
             const reqHash = meta.payloadHash || hashPayload(`${meta.method}|${meta.endpoint}|${cleanKey}`);
 
+            void maybePruneExpiredIdempotencyRecords();
+
             const existingInFlight = inFlightFnMap.get(scopedKey);
             if (existingInFlight) {
+              if (existingInFlight.requestHash !== reqHash) {
+                throw new Error(
+                  "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH: Idempotency key reused with a different request payload."
+                );
+              }
               try {
-                const res = await existingInFlight;
+                const res = await existingInFlight.promise;
                 return { statusCode: res.statusCode, data: res.data as T, cached: true };
               } catch {
                 // failed; fall through
@@ -297,6 +334,11 @@ export async function withIdempotency(
                             where: { idempotencyKey: scopedKey, expiresAt: { lte: new Date() } },
                           });
                           continue;
+                        }
+                        if (existing.requestHash && existing.requestHash !== reqHash) {
+                          throw new Error(
+                            "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH: Idempotency key reused with a different request payload."
+                          );
                         }
                         if (existing.statusCode === IN_PROGRESS_STATUS) {
                           throw new Error("IDEMPOTENCY_REQUEST_IN_PROGRESS");
@@ -341,7 +383,7 @@ export async function withIdempotency(
                     return { ...result, cached: false };
                   }) ();
 
-                  inFlightFnMap.set(scopedKey, promise);
+                  inFlightFnMap.set(scopedKey, { promise, requestHash: reqHash });
                   try {
                     return (await promise) as { statusCode: number; data: T; cached: boolean };
                   } finally {

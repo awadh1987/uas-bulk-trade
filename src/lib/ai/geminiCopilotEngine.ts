@@ -420,11 +420,22 @@ async function generateWithModelCascade(params: {
     }
 
     try {
-      const response = await ai.models.generateContent({
-        model: attempt.model,
-        contents,
-        config,
-      });
+      const response = await Promise.race([
+        ai.models.generateContent({
+          model: attempt.model,
+          contents,
+          config: {
+            ...config,
+            httpOptions: {
+              ...((config.httpOptions as Record<string, unknown> | undefined) ?? {}),
+              timeout: 25_000,
+            },
+          },
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error("GEMINI_TIMEOUT_25S")), 25_000)
+        ),
+      ]);
       return {
         response,
         activeModel: attempt.model,

@@ -3,15 +3,15 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: uas
-      POSTGRES_PASSWORD: uas_change_me
-      POSTGRES_DB: uas_accounting
+      POSTGRES_USER: ${POSTGRES_USER:-trading_ye_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_DB: ${POSTGRES_DB:-trading_ye_prod}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - uas_pg_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U uas -d uas_accounting"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-trading_ye_user} -d ${POSTGRES_DB:-trading_ye_prod}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -25,11 +25,10 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: "postgresql://uas:uas_change_me@postgres:5432/uas_accounting?schema=public"
-      NEXT_PUBLIC_APP_NAME: "النظام المحاسبي الموحد (UAS)"
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-trading_ye_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-trading_ye_prod}?schema=public"
+      NEXT_PUBLIC_APP_NAME: "Trading-YE"
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3010:3010"
 
 volumes:
   uas_pg_data:
-

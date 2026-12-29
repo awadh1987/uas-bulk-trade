@@ -69,6 +69,19 @@ function scaledIntToNumber(scaled: bigint, scale = INTERNAL_SCALE): number {
   return Number(numStr);
 }
 
+function roundScaledBigInt(value: bigint, fromScale: number, toScale: number): bigint {
+  if (fromScale === toScale) return value;
+  if (fromScale < toScale) {
+    return value * (BigInt(10) ** BigInt(toScale - fromScale));
+  }
+  const divisor = BigInt(10) ** BigInt(fromScale - toScale);
+  const half = divisor / BigInt(2);
+  const neg = value < BigInt(0);
+  const abs = neg ? -value : value;
+  const rounded = (abs + half) / divisor;
+  return neg ? -rounded : rounded;
+}
+
 export function roundDecimal(value: DecimalLike, decimals = 4): number {
   const num = toDecimalNumber(value, 0);
   if (num === 0) return 0;
@@ -87,13 +100,13 @@ export function round2Decimal(value: DecimalLike): number {
 export function dAdd(a: DecimalLike, b: DecimalLike, decimals = 4): number {
   const sa = parseToScaledInt(a, INTERNAL_SCALE);
   const sb = parseToScaledInt(b, INTERNAL_SCALE);
-  return roundDecimal(scaledIntToNumber(sa + sb, INTERNAL_SCALE), decimals);
+  return scaledIntToNumber(roundScaledBigInt(sa + sb, INTERNAL_SCALE, decimals), decimals);
 }
 
 export function dSub(a: DecimalLike, b: DecimalLike, decimals = 4): number {
   const sa = parseToScaledInt(a, INTERNAL_SCALE);
   const sb = parseToScaledInt(b, INTERNAL_SCALE);
-  return roundDecimal(scaledIntToNumber(sa - sb, INTERNAL_SCALE), decimals);
+  return scaledIntToNumber(roundScaledBigInt(sa - sb, INTERNAL_SCALE, decimals), decimals);
 }
 
 export function dSum(values: DecimalLike[], decimals = 4): number {
@@ -101,26 +114,37 @@ export function dSum(values: DecimalLike[], decimals = 4): number {
   for (const v of values) {
     total += parseToScaledInt(v, INTERNAL_SCALE);
   }
-  return roundDecimal(scaledIntToNumber(total, INTERNAL_SCALE), decimals);
+  return scaledIntToNumber(roundScaledBigInt(total, INTERNAL_SCALE, decimals), decimals);
 }
 
 export function dMul(a: DecimalLike, b: DecimalLike, decimals = 4): number {
   const sa = parseToScaledInt(a, INTERNAL_SCALE);
   const sb = parseToScaledInt(b, INTERNAL_SCALE);
   const prod = sa * sb;
-  const factor = BigInt(10) ** BigInt(INTERNAL_SCALE);
-  const half = factor / BigInt(2);
-  const rounded =
-    prod >= BigInt(0) ? (prod + half) / factor : (prod - half) / factor;
-  return roundDecimal(scaledIntToNumber(rounded, INTERNAL_SCALE), decimals);
+  return scaledIntToNumber(roundScaledBigInt(prod, INTERNAL_SCALE * 2, decimals), decimals);
 }
 
-export function dDiv(a: DecimalLike, b: DecimalLike, decimals = 4): number {
+export function dDiv(
+  a: DecimalLike,
+  b: DecimalLike,
+  decimals = 4,
+  options?: { throwOnZero?: boolean }
+): number {
   const denom = toDecimalNumber(b, 0);
-  if (denom === 0) return 0;
+  if (denom === 0) {
+    if (options?.throwOnZero) {
+      throw new Error("DIVISION_BY_ZERO: Cannot divide by zero in monetary calculation");
+    }
+    return 0;
+  }
   const sa = parseToScaledInt(a, INTERNAL_SCALE);
   const sb = parseToScaledInt(b, INTERNAL_SCALE);
-  if (sb === BigInt(0)) return 0;
+  if (sb === BigInt(0)) {
+    if (options?.throwOnZero) {
+      throw new Error("DIVISION_BY_ZERO: Cannot divide by zero in monetary calculation");
+    }
+    return 0;
+  }
   const extraScale = BigInt(10) ** BigInt(INTERNAL_SCALE);
   const numer = sa * extraScale;
   const absSb = sb < BigInt(0) ? -sb : sb;
@@ -129,7 +153,11 @@ export function dDiv(a: DecimalLike, b: DecimalLike, decimals = 4): number {
   const absNumer = numer < BigInt(0) ? -numer : numer;
   const qAbs = (absNumer + half) / absSb;
   const q = sameSign ? qAbs : -qAbs;
-  return roundDecimal(scaledIntToNumber(q, INTERNAL_SCALE), decimals);
+  return scaledIntToNumber(roundScaledBigInt(q, INTERNAL_SCALE, decimals), decimals);
+}
+
+export function dDivStrict(a: DecimalLike, b: DecimalLike, decimals = 4): number {
+  return dDiv(a, b, decimals, { throwOnZero: true });
 }
 
 export function dAbs(a: DecimalLike, decimals = 4): number {

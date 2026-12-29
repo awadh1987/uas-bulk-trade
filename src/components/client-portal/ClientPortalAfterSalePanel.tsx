@@ -196,7 +196,7 @@ export function ClientPortalAfterSaleModal({
                         المفوتر: {fmtNum(l.quantity)} {l.unitLabel} × {fmtNum(l.unitPrice)}
                       </div>
                     </div>
-                    <input
+                    <input id={String("fld-clientportalaftersalepanel-1")} name="fld_clientportalaftersalepanel_2" aria-label="قيمة رقمية / Number"
                       type="number"
                       min="0"
                       max={requestType === "PARTIAL_RETURN" ? l.quantity : undefined}
@@ -212,7 +212,7 @@ export function ClientPortalAfterSaleModal({
               </div>
             )}
 
-            <textarea
+            <textarea id="fld-clientportalaftersalepanel-3" name="fld_clientportalaftersalepanel_4" aria-label="اكتب سبب الطلب بوضوح للمراجعة والاعتماد..."
               required
               rows={2}
               dir="rtl"

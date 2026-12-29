@@ -19,10 +19,7 @@ export interface SessionPayload {
 }
 
 function getSessionSecret(): string {
-  const configured =
-    process.env.UAS_SESSION_SECRET ||
-    process.env.UAS_VENDOR_ADMIN_TOKEN ||
-    "";
+  const configured = process.env.UAS_SESSION_SECRET || "";
   if (configured.trim().length >= 16) {
     return configured.trim();
   }

@@ -12,6 +12,7 @@ import { dAdd, dDiv, dMul, dSub, round2Decimal, round4Decimal, toDecimalNumber }
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { postJournalEntry, recordAuditDiffTx } from "@/lib/accounting/ledgerService";
 import { isPostgresRuntime } from "@/lib/tenant/tenantDbManager";
+import { isSqliteRuntime } from "@/lib/sqliteBootstrap";
 
 export interface StockBucketActor {
   userId?: string | null;
@@ -49,15 +50,65 @@ export function computeAvailableBaseQty(
 async function lockStockBalanceRowTx(
   tx: Prisma.TransactionClient,
   itemId: string,
-  warehouseId: string
+  warehouseId: string,
+  tenantSlug?: string
 ): Promise<void> {
-  if (!isPostgresRuntime()) return;
+  if (isSqliteRuntime() || !isPostgresRuntime()) return;
   try {
-    await tx.$queryRaw`
-      SELECT id FROM "StockBalance"
-      WHERE "itemId" = ${itemId} AND "warehouseId" = ${warehouseId}
-      FOR UPDATE
-    `;
+    if (typeof tx.$executeRawUnsafe === "function") {
+      await tx.$executeRawUnsafe(
+        `INSERT INTO "StockBalance" ("id", "tenantSlug", "itemId", "warehouseId", "qtyOnHandBase", "onHandBaseQty", "reservedBaseQty", "outboundStagedBaseQty", "availableBaseQty", "avgUnitCostBase", "updatedAt")
+         VALUES ($1, $2, $3, $4, 0, 0, 0, 0, 0, 0, NOW())
+         ON CONFLICT ("itemId", "warehouseId") DO NOTHING`,
+        crypto.randomUUID(),
+        tenantSlug || "default",
+        itemId,
+        warehouseId
+      );
+    }
+    if (typeof tx.$queryRawUnsafe === "function") {
+      await tx.$queryRawUnsafe(
+        `SELECT "id" FROM "StockBalance" WHERE "itemId" = $1 AND "warehouseId" = $2 FOR UPDATE`,
+        itemId,
+        warehouseId
+      );
+    } else {
+      await tx.$queryRaw`
+        SELECT id FROM "StockBalance"
+        WHERE "itemId" = ${itemId} AND "warehouseId" = ${warehouseId}
+        FOR UPDATE
+      `;
+    }
+  } catch {
+    // Non-PostgreSQL or mock transaction clients may not support raw FOR UPDATE
+  }
+}
+
+export async function lockVariantStockBalanceTx(
+  tx: Prisma.TransactionClient,
+  params: { tenantSlug: string; itemId: string; variantId: string; warehouseId: string }
+): Promise<void> {
+  if (isSqliteRuntime() || !isPostgresRuntime()) return;
+  try {
+    if (typeof tx.$executeRawUnsafe === "function") {
+      await tx.$executeRawUnsafe(
+        `INSERT INTO "VariantStockBalance" ("id", "tenantSlug", "itemId", "variantId", "warehouseId", "onHandBaseQty", "reservedBaseQty", "outboundStagedBaseQty", "availableBaseQty", "avgUnitCostBase", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, 0, 0, 0, 0, 0, NOW())
+         ON CONFLICT ("variantId", "warehouseId") DO NOTHING`,
+        crypto.randomUUID(),
+        params.tenantSlug || "default",
+        params.itemId,
+        params.variantId,
+        params.warehouseId
+      );
+    }
+    if (typeof tx.$queryRawUnsafe === "function") {
+      await tx.$queryRawUnsafe(
+        `SELECT "id" FROM "VariantStockBalance" WHERE "variantId" = $1 AND "warehouseId" = $2 FOR UPDATE`,
+        params.variantId,
+        params.warehouseId
+      );
+    }
   } catch {
     // Non-PostgreSQL or mock transaction clients may not support raw FOR UPDATE
   }
@@ -73,7 +124,7 @@ async function ensureStockBalanceTx(
   itemId: string,
   warehouseId: string
 ) {
-  await lockStockBalanceRowTx(tx, itemId, warehouseId);
+  await lockStockBalanceRowTx(tx, itemId, warehouseId, tenantSlug);
   let existing = await tx.stockBalance.findUnique({
     where: { itemId_warehouseId: { itemId, warehouseId } },
   });
@@ -96,7 +147,7 @@ async function ensureStockBalanceTx(
       const code = (err as { code?: string } | null)?.code;
       if (code !== "P2002") throw err;
     }
-    await lockStockBalanceRowTx(tx, itemId, warehouseId);
+    await lockStockBalanceRowTx(tx, itemId, warehouseId, tenantSlug);
     existing = await tx.stockBalance.findUniqueOrThrow({
       where: { itemId_warehouseId: { itemId, warehouseId } },
     });
@@ -125,6 +176,16 @@ export async function computeCustomerCreditExposureTx(
   tx: Prisma.TransactionClient,
   params: { tenantSlug: string; customerId: string }
 ): Promise<{ creditLimit: number; openInvoicesDue: number; pendingOrdersExposure: number; totalExposure: number; remainingCredit: number | null }> {
+  if (!isSqliteRuntime() && isPostgresRuntime() && typeof tx.$queryRawUnsafe === "function") {
+    try {
+      await tx.$queryRawUnsafe(
+        `SELECT "id" FROM "Customer" WHERE "id" = $1 FOR UPDATE`,
+        params.customerId
+      );
+    } catch {
+      // Non-PostgreSQL or mock transaction clients may not support raw FOR UPDATE
+    }
+  }
   const customer = await tx.customer.findFirst({
     where: { id: params.customerId, tenantSlug: params.tenantSlug },
   });
@@ -214,6 +275,12 @@ export async function assertCommercialStockAndCreditGuardsTx(
 
     let effectiveAvail = bal.available;
     if (params.variantId) {
+      await lockVariantStockBalanceTx(tx, {
+        tenantSlug: params.tenantSlug,
+        itemId: params.itemId,
+        variantId: params.variantId,
+        warehouseId: params.warehouseId,
+      });
       const varBal = await tx.variantStockBalance.findUnique({
         where: { variantId_warehouseId: { variantId: params.variantId, warehouseId: params.warehouseId } },
       });
@@ -260,6 +327,12 @@ async function applyVariantDeltaTx(
   }
 ) {
   if (!params.variantId) return;
+  await lockVariantStockBalanceTx(tx, {
+    tenantSlug: params.tenantSlug,
+    itemId: params.itemId,
+    variantId: params.variantId,
+    warehouseId: params.warehouseId,
+  });
   const existing = await tx.variantStockBalance.findUnique({
     where: { variantId_warehouseId: { variantId: params.variantId, warehouseId: params.warehouseId } },
   });

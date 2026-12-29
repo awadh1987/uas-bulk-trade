@@ -77,9 +77,9 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const dateWhere =
       fromDate || toDate
         ? {
-            ...(fromDate ? { gte: fromDate } : {}),
-            ...(toDate ? { lte: toDate } : {}),
-          }
+          ...(fromDate ? { gte: fromDate } : {}),
+          ...(toDate ? { lte: toDate } : {}),
+        }
         : undefined;
 
     // Resolve optional importBatchId SKU/item scope
@@ -112,24 +112,26 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       importBatches,
       settingsRow,
       lockedPeriodsCount,
+      totalActiveSkusCount,
       activeItems,
       publishedPortalSkus,
       stockBalances,
       activeLots,
-      purchaseOrders,
-      goodsReceipts,
-      outboundOrders,
-      dispatchTrips,
-      returnRequests,
+      purchaseOrderGroups,
+      postedGrnAgg,
+      outboundOrderGroups,
+      dispatchTripGroups,
+      returnRequestGroups,
+      totalSalesInvoicesCount,
       salesInvoices,
-      receiptVouchers,
-      portalAccounts,
-      portalRequests,
+      receiptVoucherGroups,
+      portalAccountGroups,
+      portalRequestGroups,
       unreadClientThreadsCount,
       treasuryAccounts,
       unreadNotificationsCount,
       recentNotifications,
-      whatsappRows,
+      whatsappGroups,
       pendingApprovalsCount,
       ccPnl,
       hygiene,
@@ -162,6 +164,14 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         select: { periodLockDate: true, orgName: true, defaultCurrency: true },
       }),
       prisma.accountingPeriod.count({ where: { status: "LOCKED" } }),
+      prisma.inventoryItem.count({
+        where: {
+          tenantSlug: { in: slugVariants },
+          isActive: true,
+          archivedAt: null,
+          ...(batchItemIds ? { id: { in: batchItemIds } } : {}),
+        },
+      }),
       prisma.inventoryItem.findMany({
         where: {
           tenantSlug: { in: slugVariants },
@@ -170,6 +180,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           ...(batchItemIds ? { id: { in: batchItemIds } } : {}),
         },
         select: { id: true, minStockAlert: true },
+        take: 5000,
       }),
       prisma.portalCatalogBoardItem.count({
         where: { isPublished: true },
@@ -191,6 +202,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           avgUnitCostBase: true,
           item: { select: { minStockAlert: true } },
         },
+        take: 5000,
       }),
       prisma.inventoryLot.findMany({
         where: {
@@ -200,46 +212,60 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           ...(batchItemIds ? { itemId: { in: batchItemIds } } : {}),
         },
         select: { itemId: true, expiresAt: true, currentQuantity: true },
+        take: 5000,
       }),
-      prisma.purchaseOrder.findMany({
+      prisma.purchaseOrder.groupBy({
+        by: ["status", "workflowStatus"],
         where: {
           tenantSlug: { in: slugVariants },
           ...(warehouseId ? { warehouseId } : {}),
           ...(dateWhere ? { date: dateWhere } : {}),
         },
-        select: { status: true, workflowStatus: true },
+        _count: { _all: true },
       }),
-      prisma.goodsReceipt.findMany({
+      prisma.goodsReceipt.aggregate({
         where: {
           tenantSlug: { in: slugVariants },
+          status: "grn_posted",
           ...(warehouseId ? { warehouseId } : {}),
           ...(dateWhere ? { receivedDate: dateWhere } : {}),
         },
-        select: { status: true, receivedTotal: true },
+        _count: { _all: true },
+        _sum: { receivedTotal: true },
       }),
-      prisma.commercialOutboundOrder.findMany({
+      prisma.commercialOutboundOrder.groupBy({
+        by: ["status"],
         where: {
           tenantSlug: { in: slugVariants },
           ...(warehouseId ? { warehouseId } : {}),
           ...(dateWhere ? { createdAt: dateWhere } : {}),
         },
-        select: { status: true },
+        _count: { _all: true },
       }),
-      prisma.commercialDispatchTrip.findMany({
+      prisma.commercialDispatchTrip.groupBy({
+        by: ["status"],
         where: {
           tenantSlug: { in: slugVariants },
           ...(warehouseId ? { warehouseId } : {}),
           ...(dateWhere ? { plannedAt: dateWhere } : {}),
         },
-        select: { status: true },
+        _count: { _all: true },
       }),
-      prisma.clientReturnRequest.findMany({
+      prisma.clientReturnRequest.groupBy({
+        by: ["status", "settlementStatus"],
         where: {
           tenantSlug: { in: slugVariants },
           ...(warehouseId ? { warehouseId } : {}),
           ...(dateWhere ? { createdAt: dateWhere } : {}),
         },
-        select: { status: true, settlementStatus: true },
+        _count: { _all: true },
+      }),
+      prisma.salesInvoice.count({
+        where: {
+          status: { notIn: ["VOIDED", "DRAFT"] },
+          ...(costCenterId ? { costCenterId } : {}),
+          ...(dateWhere ? { date: dateWhere } : {}),
+        },
       }),
       prisma.salesInvoice.findMany({
         where: {
@@ -247,6 +273,8 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           ...(costCenterId ? { costCenterId } : {}),
           ...(dateWhere ? { date: dateWhere } : {}),
         },
+        orderBy: { date: "desc" },
+        take: 5000,
         select: {
           totalAmount: true,
           paidAmount: true,
@@ -257,23 +285,27 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           invoiceType: true,
         },
       }),
-      prisma.receiptVoucher.findMany({
+      prisma.receiptVoucher.groupBy({
+        by: ["exchangeRate"],
         where: {
           documentStatus: { not: "VOIDED" },
           ...(dateWhere ? { date: dateWhere } : {}),
         },
-        select: { amount: true, exchangeRate: true },
+        _count: { _all: true },
+        _sum: { amount: true },
       }),
-      prisma.clientPortalAccount.findMany({
+      prisma.clientPortalAccount.groupBy({
+        by: ["status"],
         where: { tenantSlug: { in: slugVariants } },
-        select: { status: true },
+        _count: { _all: true },
       }),
-      prisma.clientGoodsRequest.findMany({
+      prisma.clientGoodsRequest.groupBy({
+        by: ["status"],
         where: {
           tenantSlug: { in: slugVariants },
           ...(dateWhere ? { createdAt: dateWhere } : {}),
         },
-        select: { status: true },
+        _count: { _all: true },
       }),
       prisma.clientPortalThreadMessage.count({
         where: {
@@ -323,10 +355,10 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           createdAt: true,
         },
       }),
-      prisma.whatsAppOutboxMessage.findMany({
+      prisma.whatsAppOutboxMessage.groupBy({
+        by: ["status"],
         where: { tenantSlug: { in: slugVariants } },
-        select: { status: true },
-        take: 1000,
+        _count: { _all: true },
       }),
       prisma.approvalRequest.count({ where: { status: "PENDING" } }),
       costCenterProfitAndLoss({
@@ -431,35 +463,43 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     }
 
     // 2. Core 2 Inbound / Outbound / Dispatch / Returns
-    const openPoCount = purchaseOrders.filter(
-      (po) =>
-        po.status !== "VOIDED" &&
-        po.workflowStatus !== "grn_posted" &&
-        po.workflowStatus !== "cancelled"
-    ).length;
-    const postedGrns = goodsReceipts.filter((g) => g.status === "grn_posted");
-    const grnTotalValueBase = round2Decimal(
-      postedGrns.reduce((s, g) => dAdd(s, toDecimalNumber(g.receivedTotal), 4), 0)
-    );
+    const openPoCount = purchaseOrderGroups
+      .filter(
+        (po) =>
+          po.status !== "VOIDED" &&
+          po.workflowStatus !== "grn_posted" &&
+          po.workflowStatus !== "cancelled"
+      )
+      .reduce((s, g) => s + g._count._all, 0);
+    const grnPostedCount = postedGrnAgg._count._all;
+    const grnTotalValueBase = round2Decimal(toDecimalNumber(postedGrnAgg._sum.receivedTotal));
 
-    const outboundPendingPick = outboundOrders.filter(
-      (o) => o.status === "pending_pick" || o.status === "picking"
-    ).length;
-    const outboundPackedStaged = outboundOrders.filter((o) => o.status === "packed_staged").length;
-    const outboundDispatched = outboundOrders.filter(
-      (o) => o.status === "dispatched" || o.status === "delivered"
-    ).length;
+    const outboundPendingPick = outboundOrderGroups
+      .filter((o) => o.status === "pending_pick" || o.status === "picking")
+      .reduce((s, g) => s + g._count._all, 0);
+    const outboundPackedStaged = outboundOrderGroups
+      .filter((o) => o.status === "packed_staged")
+      .reduce((s, g) => s + g._count._all, 0);
+    const outboundDispatched = outboundOrderGroups
+      .filter((o) => o.status === "dispatched" || o.status === "delivered")
+      .reduce((s, g) => s + g._count._all, 0);
 
-    const tripsPlanned = dispatchTrips.filter((t) => t.status === "trip_planned").length;
-    const tripsInTransit = dispatchTrips.filter((t) => t.status === "in_transit").length;
-    const tripsDelivered = dispatchTrips.filter((t) => t.status === "delivered").length;
+    const tripsPlanned = dispatchTripGroups
+      .filter((t) => t.status === "trip_planned")
+      .reduce((s, g) => s + g._count._all, 0);
+    const tripsInTransit = dispatchTripGroups
+      .filter((t) => t.status === "in_transit")
+      .reduce((s, g) => s + g._count._all, 0);
+    const tripsDelivered = dispatchTripGroups
+      .filter((t) => t.status === "delivered")
+      .reduce((s, g) => s + g._count._all, 0);
 
-    const returnsOpenCount = returnRequests.filter(
-      (r) => !["COMPLETED", "REJECTED", "CANCELLED"].includes(r.status)
-    ).length;
-    const returnsSettledCount = returnRequests.filter(
-      (r) => r.settlementStatus === "SETTLED" || r.status === "COMPLETED"
-    ).length;
+    const returnsOpenCount = returnRequestGroups
+      .filter((r) => !["COMPLETED", "REJECTED", "CANCELLED"].includes(r.status))
+      .reduce((s, g) => s + g._count._all, 0);
+    const returnsSettledCount = returnRequestGroups
+      .filter((r) => r.settlementStatus === "SETTLED" || r.status === "COMPLETED")
+      .reduce((s, g) => s + g._count._all, 0);
 
     // 3. Sales, AR Aging & Client Portal
     let totalInvoicedBase = 0;
@@ -489,22 +529,34 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       }
     }
 
+    const receiptCount = receiptVoucherGroups.reduce((s, g) => s + g._count._all, 0);
     const totalCollectedBase = round2Decimal(
-      receiptVouchers.reduce(
-        (s, rv) => dAdd(s, dMul(toDecimalNumber(rv.amount), toDecimalNumber(rv.exchangeRate, 1) || 1, 4), 4),
+      receiptVoucherGroups.reduce(
+        (s, g) =>
+          dAdd(
+            s,
+            dMul(toDecimalNumber(g._sum.amount), toDecimalNumber(g.exchangeRate, 1) || 1, 4),
+            4
+          ),
         0
       )
     );
 
-    const portalClientsActive = portalAccounts.filter((c) => c.status === "ACTIVE").length;
-    const portalClientsPending = portalAccounts.filter((c) => c.status === "PENDING_APPROVAL").length;
-    const triagePendingCount = portalRequests.filter(
-      (r) => r.status === "PENDING_REVIEW" || r.status === "RETURNED_TO_CLIENT"
-    ).length;
-    const ordersInFulfillmentCount = portalRequests.filter(
-      (r) => r.status === "CONFIRMED" || r.status === "READY_FOR_PICKUP"
-    ).length;
-    const ordersDeliveredCount = portalRequests.filter((r) => r.status === "COMPLETED").length;
+    const portalClientsActive = portalAccountGroups
+      .filter((c) => c.status === "ACTIVE")
+      .reduce((s, g) => s + g._count._all, 0);
+    const portalClientsPending = portalAccountGroups
+      .filter((c) => c.status === "PENDING_APPROVAL")
+      .reduce((s, g) => s + g._count._all, 0);
+    const triagePendingCount = portalRequestGroups
+      .filter((r) => r.status === "PENDING_REVIEW" || r.status === "RETURNED_TO_CLIENT")
+      .reduce((s, g) => s + g._count._all, 0);
+    const ordersInFulfillmentCount = portalRequestGroups
+      .filter((r) => r.status === "CONFIRMED" || r.status === "READY_FOR_PICKUP")
+      .reduce((s, g) => s + g._count._all, 0);
+    const ordersDeliveredCount = portalRequestGroups
+      .filter((r) => r.status === "COMPLETED")
+      .reduce((s, g) => s + g._count._all, 0);
 
     // 4. Treasury Breakdown
     let treasuryTotalYer = 0;
@@ -529,13 +581,14 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 
     // 5. WhatsApp Outbox Summary
     const whatsapp = { pendingApproval: 0, queued: 0, sent: 0, failed: 0, deadLetter: 0 };
-    for (const w of whatsappRows) {
-      if (w.status === "PENDING_APPROVAL") whatsapp.pendingApproval += 1;
-      else if (w.status === "QUEUED") whatsapp.queued += 1;
+    for (const w of whatsappGroups) {
+      const cnt = w._count._all;
+      if (w.status === "PENDING_APPROVAL") whatsapp.pendingApproval += cnt;
+      else if (w.status === "QUEUED") whatsapp.queued += cnt;
       else if (["SENT", "APPROVED_SENT", "DISPATCHED_LINK", "DELIVERED", "READ"].includes(w.status)) {
-        whatsapp.sent += 1;
-      } else if (w.status === "FAILED") whatsapp.failed += 1;
-      else if (w.status === "DEAD_LETTER") whatsapp.deadLetter += 1;
+        whatsapp.sent += cnt;
+      } else if (w.status === "FAILED") whatsapp.failed += cnt;
+      else if (w.status === "DEAD_LETTER") whatsapp.deadLetter += cnt;
     }
 
     return NextResponse.json({
@@ -558,7 +611,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         importBatches,
       },
       catalogAndStock: {
-        totalActiveSkus: activeItems.length,
+        totalActiveSkus: totalActiveSkusCount,
         publishedPortalSkus,
         totalOnHandBase,
         totalAvailableBase,
@@ -584,7 +637,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       },
       core2Ops: {
         openPoCount,
-        grnPostedCount: postedGrns.length,
+        grnPostedCount,
         grnTotalValueBase,
         outboundPendingPick,
         outboundPackedStaged,
@@ -596,11 +649,11 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         returnsSettledCount,
       },
       salesAndPortal: {
-        invoiceCount: salesInvoices.length,
+        invoiceCount: totalSalesInvoicesCount,
         totalInvoicedBase,
         totalPaidBase,
         totalReceivablesBase,
-        receiptCount: receiptVouchers.length,
+        receiptCount,
         totalCollectedBase,
         arAging,
         portalClientsActive,

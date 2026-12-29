@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Optional
 import shutil
 import subprocess
+import threading
 
 
 @dataclass
@@ -37,6 +38,7 @@ class TradingYeVoiceCommandGate:
         self._stt_fn = stt_fn
         self._tts_fn = tts_fn
         self._command_handler = command_handler
+        self._proposal_lock = threading.Lock()
         self.pending_proposal: Optional[PendingActionProposal] = None
         self.last_reasoning: str = ""
         self.last_status: str = ""
@@ -56,10 +58,11 @@ class TradingYeVoiceCommandGate:
 
         for binary in ("spd-say", "espeak-ng", "espeak"):
             if shutil.which(binary):
+                safe_text = cleaned[:1500]
                 args = (
-                    [binary, "-l", "ar" if lang == "ar" else "en", cleaned]
+                    [binary, "-l", "ar" if lang == "ar" else "en", "--", safe_text]
                     if binary != "spd-say"
-                    else [binary, cleaned]
+                    else [binary, "--", safe_text]
                 )
                 try:
                     subprocess.run(args, check=False, timeout=15)
@@ -118,7 +121,8 @@ class TradingYeVoiceCommandGate:
                 candidate_proposal = handler_result
 
         if candidate_proposal is not None:
-            self.pending_proposal = candidate_proposal
+            with self._proposal_lock:
+                self.pending_proposal = candidate_proposal
             title = (
                 candidate_proposal.title_ar
                 if lang == "ar"
@@ -169,11 +173,14 @@ class TradingYeVoiceCommandGate:
 
     def approve_pending(self, locale: Optional[str] = None) -> Dict[str, Any]:
         lang = "en" if (locale or self.locale).lower().startswith("en") else "ar"
-        prop = self.pending_proposal
-        if prop is None:
-            msg = "لا يوجد إجراء بانتظار الاعتماد." if lang == "ar" else "No pending action to approve."
-            self.last_status = msg
-            return {"status": "no_pending", "message": msg}
+        with self._proposal_lock:
+            prop = self.pending_proposal
+            if prop is None:
+                msg = "لا يوجد إجراء بانتظار الاعتماد." if lang == "ar" else "No pending action to approve."
+                self.last_status = msg
+                return {"status": "no_pending", "message": msg}
+            # Clear atomically before executing so concurrent /approve cannot double-execute
+            self.pending_proposal = None
 
         title = prop.title_ar if lang == "ar" else prop.title_en
         start_msg = (
@@ -185,7 +192,6 @@ class TradingYeVoiceCommandGate:
 
         try:
             output = prop.on_approve()
-            self.pending_proposal = None
             done_msg = (
                 output.strip()
                 if isinstance(output, str) and output.strip()
@@ -210,15 +216,16 @@ class TradingYeVoiceCommandGate:
 
     def reject_pending(self, locale: Optional[str] = None) -> Dict[str, Any]:
         lang = "en" if (locale or self.locale).lower().startswith("en") else "ar"
-        prop = self.pending_proposal
-        if prop is None:
-            msg = "لا يوجد إجراء لإلغائه." if lang == "ar" else "No pending action to cancel."
-            self.last_status = msg
-            return {"status": "no_pending", "message": msg}
+        with self._proposal_lock:
+            prop = self.pending_proposal
+            if prop is None:
+                msg = "لا يوجد إجراء لإلغائه." if lang == "ar" else "No pending action to cancel."
+                self.last_status = msg
+                return {"status": "no_pending", "message": msg}
+            self.pending_proposal = None
 
         if prop.on_reject is not None:
             prop.on_reject()
-        self.pending_proposal = None
         cancel_msg = (
             "تم رفض وإلغاء الإجراء ولم يتم إجراء أي تعديل."
             if lang == "ar"

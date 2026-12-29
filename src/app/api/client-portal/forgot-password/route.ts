@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { extractTrustedClientIp } from "@/lib/security/clientIp";
 import { withTenantRoute } from "@/lib/prisma";
 import { corsOptionsResponse, jsonError } from "@/lib/apiHelpers";
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
@@ -52,8 +53,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     }
 
     const portalUrl = `${resolveTenantCloudUrl(scope.tenantSlug)}/portal`;
-    const ipHint =
-      (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "client";
+    const ipHint = extractTrustedClientIp(req, "client");
 
     const result = await requestClientPasswordReset({
       identifier,

@@ -1,4 +1,7 @@
 import crypto from "node:crypto";
+import { isSqliteRuntime } from "@/lib/sqliteBootstrap";
+import { safeOutboundFetch } from "@/lib/security/ssrfGuard";
+import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { prisma } from "@/lib/prisma";
 import { parseAccountingSettings } from "@/lib/accountingSettings";
 import {
@@ -91,17 +94,74 @@ export function verifyWebhookSignature(
   }
 }
 
+function decryptCredentialsPayload(enc: string): string {
+  const trimmed = enc.trim();
+  const isEncryptedFormat =
+    trimmed.startsWith("enc:v1:") || trimmed.startsWith("tdb1$");
+  if (!isEncryptedFormat) return trimmed;
+
+  const rawKey = (
+    process.env.UAS_GATEWAY_CREDENTIALS_KEY ||
+    process.env.UAS_CUSTOM_DB_KEY ||
+    process.env.UAS_CREDENTIALS_KEY ||
+    ""
+  ).trim();
+  if (!rawKey) {
+    throw new Error("GATEWAY_CREDENTIALS_KEY_MISSING: Encrypted gateway credentials require decryption key.");
+  }
+  const key = crypto.createHash("sha256").update(rawKey, "utf8").digest();
+
+  if (trimmed.startsWith("enc:v1:")) {
+    const parts = trimmed.split(":");
+    if (parts.length !== 5) throw new Error("GATEWAY_CREDENTIALS_CORRUPT: Invalid enc:v1 format.");
+    const iv = Buffer.from(parts[2], "base64url");
+    const tag = Buffer.from(parts[3], "base64url");
+    const ct = Buffer.from(parts[4], "base64url");
+    const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(ct), decipher.final()]).toString("utf8");
+  }
+
+  // tdb1$<iv>$<tag>$<ct>
+  const parts = trimmed.split("$");
+  if (parts.length !== 4) throw new Error("GATEWAY_CREDENTIALS_CORRUPT: Invalid tdb1 format.");
+  const iv = Buffer.from(parts[1], "base64url");
+  const tag = Buffer.from(parts[2], "base64url");
+  const ct = Buffer.from(parts[3], "base64url");
+  const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ct), decipher.final()]).toString("utf8");
+}
+
 function resolveSecretFromCredentialsEnc(enc: string | null | undefined): string | null {
   if (!enc || !enc.trim()) return null;
-  const trimmed = enc.trim();
+  let plain: string;
   try {
-    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    plain = decryptCredentialsPayload(enc);
+  } catch {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(plain) as Record<string, unknown>;
     const candidate = parsed.webhookSecret || parsed.hmacSecret || parsed.secret;
     if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
   } catch {
     // Plain secret fallback
   }
-  return trimmed;
+  return plain.trim() || null;
+}
+
+function resolveApiTokenFromCredentialsEnc(enc: string | null | undefined): string | null {
+  if (!enc || !enc.trim()) return null;
+  const plain = decryptCredentialsPayload(enc);
+  try {
+    const parsed = JSON.parse(plain) as Record<string, unknown>;
+    const candidate = parsed.apiToken || parsed.bearerToken || parsed.token || parsed.apiKey;
+    if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+    return null;
+  } catch {
+    return plain.trim() || null;
+  }
 }
 
 export interface StatementRowInput {
@@ -287,8 +347,29 @@ export async function executeBankOrWalletPayout(
     const totalDebitedInTreasuryCur = dDiv(baseTotalDebited, trRate, 4);
     const feeInTreasuryCur = dDiv(dMul(feeAmount, rate, 4), trRate, 4);
 
+    // Serialize concurrent payout reservations on PostgreSQL using row-level lock
+    if (!isSqliteRuntime()) {
+      await tx.$queryRawUnsafe(
+        `SELECT id FROM "TreasuryAccount" WHERE id = $1 FOR UPDATE`,
+        treasuryAccountId
+      );
+    }
+
     const dailyLimit = Number(treasury.dailyLimit) || 0;
-    if (dailyLimit > 0 && dAdd(dailyUsed, amountInTreasuryCur, 4) > dailyLimit) {
+    const queuedRows = await tx.bankPaymentDispatch.findMany({
+      where: {
+        treasuryAccountId,
+        status: "QUEUED",
+      },
+      select: { amount: true, feeAmount: true, baseAmount: true },
+    });
+    const inFlightBase = queuedRows.reduce(
+      (sum, row) => dAdd(sum, Number(row.baseAmount || 0), 4),
+      0
+    );
+    const inFlightInTrCur = trRate > 0 ? dDiv(inFlightBase, trRate, 4) : inFlightBase;
+
+    if (dailyLimit > 0 && dAdd(dAdd(dailyUsed, inFlightInTrCur, 4), amountInTreasuryCur, 4) > dailyLimit) {
       throw new Error(
         `DAILY_LIMIT_EXCEEDED: تجاوز مبلغ التحويل (${amount.toLocaleString()} ${curUpper}) الحد اليومي المسموح به (${dailyLimit.toLocaleString()} ${trCur}).`
       );
@@ -380,7 +461,11 @@ export async function executeBankOrWalletPayout(
       targetDebitAccountId = fallbackAcc.id;
     }
 
-    const requiredBalanceCheck = pvAlreadyPosted ? feeInTreasuryCur : totalDebitedInTreasuryCur;
+    const requiredBalanceCheck = dAdd(
+      pvAlreadyPosted ? feeInTreasuryCur : totalDebitedInTreasuryCur,
+      inFlightInTrCur,
+      4
+    );
     const currentBalance = Number(treasury.balance) || 0;
     if (currentBalance < requiredBalanceCheck) {
       throw new Error(
@@ -478,12 +563,20 @@ export async function executeBankOrWalletPayout(
                   "X-Merchant-Id": prep.treasury.gatewayMerchantId || "",
                 };
                 if (prep.treasury.gatewayCredentialsEnc) {
-                  apiHeaders["Authorization"] = `Bearer ${prep.treasury.gatewayCredentialsEnc}`;
+                  const bearer = resolveApiTokenFromCredentialsEnc(prep.treasury.gatewayCredentialsEnc);
+                  if (!bearer) {
+                    throw new Error("GATEWAY_CREDENTIALS_DECRYPT_FAILED: Unable to resolve API bearer token.");
+                  }
+                  apiHeaders["Authorization"] = `Bearer ${bearer}`;
                 }
 
-                const res = await fetch(prep.treasury.gatewayEndpointUrl, {
+                const res = await safeOutboundFetch(prep.treasury.gatewayEndpointUrl, {
                   method: "POST",
                   headers: apiHeaders,
+                  allowHttp: false,
+                  allowLocalInTest: true,
+                  timeoutMs: 10_000,
+                  circuitKey: `bank-gateway:${prep.provider}`,
                   body: JSON.stringify({
                     action: "PAYOUT",
                     provider: prep.provider,
@@ -495,7 +588,6 @@ export async function executeBankOrWalletPayout(
                     currencyCode: curUpper,
                     idempotencyKey: idempotencyKey.trim(),
                   }),
-                  signal: AbortSignal.timeout(10000),
                 });
                 const data = await res.json().catch(() => ({}));
                 externalReferenceId = data.referenceId || data.transactionId || `${providerMeta.prefix}-LIVE-${Date.now()}`;
@@ -508,10 +600,12 @@ export async function executeBankOrWalletPayout(
                 rawResponseJson = JSON.stringify({ error: errMsg });
               }
             } else {
-              const timeSlice = Date.now().toString().slice(-6);
-              externalReferenceId = `${providerMeta.prefix}-PROD-${timeSlice}`;
-              execStatus = "EXECUTED";
-              rawResponseJson = JSON.stringify({ mode: "OFFLINE_LIVE_SIMULATION", externalReferenceId });
+              // Fail closed: never simulate EXECUTED live payouts when endpoint URL is blank
+              externalReferenceId = `${providerMeta.prefix}-NOCFG-${Date.now()}`;
+              execStatus = "FAILED";
+              rawResponseJson = JSON.stringify({
+                error: "GATEWAY_ENDPOINT_NOT_CONFIGURED: Live bank payout endpoint URL is required.",
+              });
             }
 
             // Phase 3 DB Tx: Persist FAILED or Complete EXECUTED Accounting & Subledger Updates
@@ -525,24 +619,20 @@ export async function executeBankOrWalletPayout(
                     rawResponseJson,
                   },
                 });
-                await tx.immutableAuditLog.create({
-                  data: {
-                    timestamp: new Date().toISOString(),
-                    userId: actor.userId,
-                    userDisplay: actor.userName,
-                    userRole: "TREASURY_OFFICER",
-                    actionType: "DISPATCH_FAILED",
-                    entityReference: `BankPaymentDispatch:${prep.dispatchId}`,
-                    details: JSON.stringify({
-                      dispatchNumber: prep.dispatchNumber,
-                      provider: prep.provider,
-                      amount,
-                      currencyCode: curUpper,
-                      externalReferenceId,
-                      error: rawResponseJson,
-                    }),
-                    sha256Hash: `HASH-${Date.now()}-${prep.dispatchId}`,
-                  },
+                await appendAuditLogTx(tx, {
+                  userId: actor.userId,
+                  userDisplay: actor.userName,
+                  userRole: "TREASURY_OFFICER",
+                  actionType: "DISPATCH_FAILED",
+                  entityReference: `BankPaymentDispatch:${prep.dispatchId}`,
+                  details: JSON.stringify({
+                    dispatchNumber: prep.dispatchNumber,
+                    provider: prep.provider,
+                    amount,
+                    currencyCode: curUpper,
+                    externalReferenceId,
+                    error: rawResponseJson,
+                  }),
                 });
               });
               throw new Error(`GATEWAY_DISPATCH_FAILED: فشل تنفيذ التحويل عبر ${providerMeta.ar}: ${rawResponseJson}`);
@@ -704,7 +794,13 @@ export async function executeBankOrWalletPayout(
                 },
               });
 
-              // 8. Update Treasury Account Balances & Daily Counter
+              // 8. Update Treasury Account Balances & Daily Counter (row-locked on PostgreSQL)
+              if (!isSqliteRuntime()) {
+                await tx.$queryRawUnsafe(
+                  `SELECT id FROM "TreasuryAccount" WHERE id = $1 FOR UPDATE`,
+                  treasuryAccountId
+                );
+              }
               const freshTreasury = await tx.treasuryAccount.findUniqueOrThrow({ where: { id: treasuryAccountId } });
               await tx.treasuryAccount.update({
                 where: { id: treasuryAccountId },
@@ -716,27 +812,23 @@ export async function executeBankOrWalletPayout(
                 },
               });
 
-              // 9. Write Immutable Audit Log Entry
-              await tx.immutableAuditLog.create({
-                data: {
-                  timestamp: new Date().toISOString(),
-                  userId: actor.userId,
-                  userDisplay: actor.userName,
-                  userRole: "TREASURY_OFFICER",
-                  actionType: "DISPATCH_EXECUTED",
-                  entityReference: `BankPaymentDispatch:${dispatch.id}`,
-                  details: JSON.stringify({
-                    dispatchNumber: prep.dispatchNumber,
-                    provider: prep.provider,
-                    amount,
-                    feeAmount: prep.feeAmount,
-                    currencyCode: curUpper,
-                    externalReferenceId,
-                    beneficiary: beneficiaryName,
-                    journalEntryId: postedJournalEntryId,
-                  }),
-                  sha256Hash: `HASH-${Date.now()}-${dispatch.id}`,
-                },
+              // 9. Write Immutable Audit Log Entry with real SHA-256 chain hash
+              await appendAuditLogTx(tx, {
+                userId: actor.userId,
+                userDisplay: actor.userName,
+                userRole: "TREASURY_OFFICER",
+                actionType: "DISPATCH_EXECUTED",
+                entityReference: `BankPaymentDispatch:${dispatch.id}`,
+                details: JSON.stringify({
+                  dispatchNumber: prep.dispatchNumber,
+                  provider: prep.provider,
+                  amount,
+                  feeAmount: prep.feeAmount,
+                  currencyCode: curUpper,
+                  externalReferenceId,
+                  beneficiary: beneficiaryName,
+                  journalEntryId: postedJournalEntryId,
+                }),
               });
 
               return {

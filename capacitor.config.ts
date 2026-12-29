@@ -5,6 +5,12 @@ const isQatFlavor = flavor === "qat";
 
 const defaultPortalUrl = isQatFlavor ? "https://qat.world" : "https://trading-ye.online";
 const serverUrl = process.env.CAPACITOR_SERVER_URL?.trim() || defaultPortalUrl;
+const allowLan = process.env.CAPACITOR_ALLOW_LAN === "1";
+
+const baseAllowedOrigins = isQatFlavor
+  ? ["qat.world", "*.qat.world"]
+  : ["trading-ye.online", "*.trading-ye.online"];
+const lanAllowedOrigins = ["192.168.*.*", "10.*.*.*", "172.*.*.*", "localhost"];
 
 const config: CapacitorConfig = {
   appId: isQatFlavor ? "com.uas.accounting" : "com.uas.accounting.tradingye",
@@ -14,23 +20,13 @@ const config: CapacitorConfig = {
   server: {
     url: serverUrl,
     errorPath: "offline.html",
-    androidScheme: "http",
+    androidScheme: "https",
     iosScheme: "capacitor",
-    cleartext: true,
-    allowNavigation: isQatFlavor
-      ? ["*", "192.168.*.*", "10.*.*.*", "172.*.*.*", "localhost", "qat.world", "*.qat.world"]
-      : [
-          "*",
-          "192.168.*.*",
-          "10.*.*.*",
-          "172.*.*.*",
-          "localhost",
-          "trading-ye.online",
-          "*.trading-ye.online",
-        ],
+    cleartext: allowLan,
+    allowNavigation: allowLan ? [...baseAllowedOrigins, ...lanAllowedOrigins] : baseAllowedOrigins,
   },
   android: {
-    allowMixedContent: true,
+    allowMixedContent: false,
     buildOptions: {
       releaseType: "APK",
     },

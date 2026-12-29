@@ -1577,7 +1577,7 @@ export function LiveKioskShadowWall({
               <div className="px-3 py-1.5 bg-slate-900 border-t border-slate-800 flex items-center justify-between gap-3 text-[10px]">
                 <label className="flex items-center gap-2 text-slate-300 font-bold flex-1">
                   <span className="shrink-0">تمرير شاشة الكشك:</span>
-                  <input
+                  <input id="fld-livekioskshadowwall-1" name="fld_livekioskshadowwall_2"
                     type="range"
                     min={0}
                     max={100}
@@ -1655,7 +1655,7 @@ export function LiveKioskShadowWall({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                <input
+                <input id="fld-livekioskshadowwall-3" name="fld_livekioskshadowwall_4" aria-label="اسم العميل (اختياري)"
                   type="text"
                   value={editCustomerName}
                   onChange={(e) => {
@@ -1665,7 +1665,7 @@ export function LiveKioskShadowWall({
                   placeholder="اسم العميل (اختياري)"
                   className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
                 />
-                <input
+                <input id="fld-livekioskshadowwall-5" name="fld_livekioskshadowwall_6" aria-label="جوال العميل (اختياري)"
                   type="tel"
                   dir="ltr"
                   value={editCustomerPhone}
@@ -1676,7 +1676,7 @@ export function LiveKioskShadowWall({
                   placeholder="جوال العميل (اختياري)"
                   className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-mono text-right font-bold"
                 />
-                <select
+                <select id="fld-livekioskshadowwall-7" name="fld_livekioskshadowwall_8"
                   aria-label="توجيه التجهيز"
                   value={editStagingHint}
                   onChange={(e) => {
@@ -1697,7 +1697,7 @@ export function LiveKioskShadowWall({
               {/* Quick Catalog Search to Add Items into Customer's Kiosk Cart */}
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
-                <input
+                <input id="fld-livekioskshadowwall-9" name="fld_livekioskshadowwall_10" aria-label="أضف صنفاً من الكتالوج مباشرة لسلة العميل على الكشك..."
                   type="text"
                   data-testid="kiosk-takeover-catalog-search"
                   value={catalogQuery}
@@ -1817,7 +1817,7 @@ export function LiveKioskShadowWall({
                               </button>
                             </div>
                             {line.pricingMode === "AMOUNT" ? (
-                              <input
+                              <input id={String("fld-livekioskshadowwall-11")} name="fld_livekioskshadowwall_12" aria-label="قيمة رقمية / Number"
                                 type="number"
                                 min="0.01"
                                 step="any"
@@ -1846,7 +1846,7 @@ export function LiveKioskShadowWall({
                                 className="w-20 rounded-lg border border-emerald-400 bg-transparent px-1.5 py-0.5 font-mono text-center font-bold"
                               />
                             ) : (
-                              <input
+                              <input id={String("fld-livekioskshadowwall-13")} name="fld_livekioskshadowwall_14" aria-label="قيمة رقمية / Number"
                                 type="number"
                                 min="0.01"
                                 step="any"

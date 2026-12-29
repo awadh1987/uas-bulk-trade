@@ -383,9 +383,33 @@ function getStore(): GlobalKioskLiveStore {
   return globalForKioskLive.__uasKioskLiveStore;
 }
 
+const MAX_KIOSK_SESSIONS = 500;
+const STALE_KIOSK_SESSION_MS = 2 * 60 * 60 * 1000;
+
+function evictStaleKioskSessions(store: GlobalKioskLiveStore): void {
+  const now = Date.now();
+  if (store.sessions.size < MAX_KIOSK_SESSIONS) return;
+  for (const [k, v] of store.sessions.entries()) {
+    const updatedMs = Date.parse((v as unknown as { updatedAt?: string }).updatedAt || "");
+    if (!Number.isFinite(updatedMs) || now - updatedMs > STALE_KIOSK_SESSION_MS) {
+      store.sessions.delete(k);
+    }
+  }
+  if (store.sessions.size >= MAX_KIOSK_SESSIONS) {
+    const overflow = store.sessions.size - Math.floor(MAX_KIOSK_SESSIONS * 0.8);
+    let dropped = 0;
+    for (const k of store.sessions.keys()) {
+      store.sessions.delete(k);
+      dropped += 1;
+      if (dropped >= overflow) break;
+    }
+  }
+}
+
 export function getNextTenantStreamSeq(tenantSlug: string): number {
   const slug = tenantSlug.trim().toLowerCase() || "default";
   const store = getStore();
+  evictStaleKioskSessions(store);
   const next = (store.streamSeqByTenant.get(slug) || 0) + 1;
   store.streamSeqByTenant.set(slug, next);
   return next;

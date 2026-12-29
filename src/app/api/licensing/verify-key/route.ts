@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { extractTrustedClientIp } from "@/lib/security/clientIp";
 import { defaultPrisma, withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady, isSqliteRuntime } from "@/lib/sqliteBootstrap";
 import { createPrismaSeatStore } from "@/lib/licensing/prismaSeatStore";
@@ -112,7 +113,7 @@ function normalizeTenantUrlForRootDomain(
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
   try {
-    const ip = (req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "local").split(",")[0].trim();
+    const ip = extractTrustedClientIp(req, "local");
     if (rateLimited(ip)) {
       return NextResponse.json(
         { success: false, code: "RATE_LIMITED", error: "محاولات كثيرة، حاول لاحقاً. / Too many requests, try again later." },
@@ -193,10 +194,10 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             resolvedMeta.tenantId,
             decodedPre.admin_credentials
               ? {
-                  adminEmail: decodedPre.admin_credentials.email,
-                  adminUsername: decodedPre.admin_credentials.username,
-                  adminPassword: decodedPre.admin_credentials.password,
-                }
+                adminEmail: decodedPre.admin_credentials.email,
+                adminUsername: decodedPre.admin_credentials.username,
+                adminPassword: decodedPre.admin_credentials.password,
+              }
               : undefined
           );
         } catch (provErr) {

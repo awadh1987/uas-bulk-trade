@@ -53,6 +53,16 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     }
     const admin = await requireTenantSeatAdmin(req);
     if (!admin.ok) {
+      if (admin.unauthenticated && !admin.tenantMismatch && !admin.spoofAttempt && !admin.deviceRevoked) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: "AUTH_REQUIRED",
+            error: "يجب تسجيل الدخول لإدارة طلبات الأجهزة / Authentication required.",
+          },
+          { status: 401 }
+        );
+      }
       return NextResponse.json(
         {
           success: false,
@@ -93,6 +103,16 @@ async function handleReview(req: NextRequest) {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const admin = await requireTenantSeatAdmin(req, body);
     if (!admin.ok) {
+      if (admin.unauthenticated && !admin.tenantMismatch && !admin.spoofAttempt && !admin.deviceRevoked) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: "AUTH_REQUIRED",
+            error: "يجب تسجيل الدخول لمراجعة طلبات الأجهزة / Authentication required.",
+          },
+          { status: 401 }
+        );
+      }
       return NextResponse.json(
         {
           success: false,

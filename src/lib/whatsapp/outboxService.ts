@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { Prisma } from "@prisma/client";
+import { safeOutboundFetch } from "@/lib/security/ssrfGuard";
 import { prisma } from "@/lib/prisma";
 import { formatWhatsAppUrl, normalizeWhatsAppPhone } from "@/lib/nativeBridge";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
@@ -84,10 +85,14 @@ async function executeGatewayHttpRequest(
   if (customHttpTransportForTests) {
     return customHttpTransportForTests(req);
   }
-  const res = await fetch(req.url, {
+  const res = await safeOutboundFetch(req.url, {
     method: req.method,
     headers: req.headers,
     body: req.body,
+    allowHttp: false,
+    allowLocalInTest: true,
+    timeoutMs: 12_000,
+    circuitKey: "whatsapp-gateway",
   });
   const text = await res.text().catch(() => "");
   return { ok: res.ok, status: res.status, text };
@@ -335,14 +340,14 @@ export async function getTenantWhatsAppSettings(
     maskedWebhookSecret: decryptedWebhookSecret
       ? maskToken(decryptedWebhookSecret)
       : cfg.webhookSecretEnc
-      ? "****"
-      : "",
+        ? "****"
+        : "",
     hasVerifyToken: Boolean(cfg.verifyTokenEnc),
     maskedVerifyToken: decryptedVerifyToken
       ? maskToken(decryptedVerifyToken)
       : cfg.verifyTokenEnc
-      ? "****"
-      : "",
+        ? "****"
+        : "",
     webhookPath: `/api/webhooks/whatsapp/${encodeURIComponent(tenantSlug || "default")}`,
     isActive: provider === "DISABLED" ? false : row?.isActive ?? true,
     autoDraftEvents,
@@ -458,10 +463,10 @@ export async function saveTenantWhatsAppSettings(params: {
     nextProvider === "DISABLED"
       ? false
       : params.isActive !== undefined
-      ? params.isActive
-      : existing?.provider === "DISABLED"
-      ? true
-      : current.isActive;
+        ? params.isActive
+        : existing?.provider === "DISABLED"
+          ? true
+          : current.isActive;
 
   const nextConfig: WhatsAppStoredConfig = {
     ...prevCfg,
@@ -662,10 +667,10 @@ export async function listWhatsAppOutboxDrafts(
   input?:
     | string
     | {
-        statusFilter?: string;
-        directionFilter?: string;
-        tenantSlug?: string;
-      }
+      statusFilter?: string;
+      directionFilter?: string;
+      tenantSlug?: string;
+    }
 ) {
   const opts = typeof input === "string" ? { statusFilter: input } : input || {};
   const statusFilter = (opts.statusFilter || "ALL").trim().toUpperCase();

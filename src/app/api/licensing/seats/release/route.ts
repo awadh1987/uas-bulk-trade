@@ -28,6 +28,16 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
     const admin = await requireTenantSeatAdmin(req, body);
     if (!admin.ok) {
+      if (admin.unauthenticated && !admin.tenantMismatch && !admin.spoofAttempt && !admin.deviceRevoked) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: "AUTH_REQUIRED",
+            error: "يجب تسجيل الدخول لإلغاء ربط الأجهزة / Authentication required.",
+          },
+          { status: 401 }
+        );
+      }
       return NextResponse.json(
         {
           success: false,

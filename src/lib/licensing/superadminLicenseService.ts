@@ -21,10 +21,15 @@ import {
   resolveLicenseDataDirectory,
   resolveWritableProjectRoot,
 } from "@/lib/licensing/verifier";
+import {
+  isDeviceSessionRevoked,
+  isUserSessionRevoked,
+} from "@/lib/controlPanel/governanceStore";
 import { defaultPrisma } from "@/lib/prisma";
 import {
   isAdminPortalEnforced,
   isAdminPortalRequestHeaders,
+  isLoopbackHost,
   resolveEffectiveRequestHost,
 } from "@/lib/licensing/adminPortalHost";
 import { recordAdminPortalAccess } from "@/lib/licensing/adminPortalAudit";
@@ -144,8 +149,14 @@ function getRequestSubdomain(req: NextRequest): string | null {
  * Rejects tenant subdomains (`*.qat.world`), tenant-scoped sessions/headers,
  * unauthenticated requests (`401`), and non-owner accounts (`403`).
  */
+export interface SuperadminRootAuthOptions {
+  /** Allows strict loopback Host (`127.0.0.1` / `localhost` / `::1`) with no external X-Forwarded-Host for internal sidecar callbacks. */
+  allowInternalLoopbackHost?: boolean;
+}
+
 export async function requireSuperadminRootAuth(
-  req: NextRequest
+  req: NextRequest,
+  opts?: SuperadminRootAuthOptions
 ): Promise<{ ok: true; actor: SuperadminActor } | { ok: false; response: NextResponse }> {
   const host = resolveEffectiveRequestHost(req.headers);
   const method = req.method || "GET";
@@ -157,7 +168,7 @@ export async function requireSuperadminRootAuth(
   }
   const ip = (req.headers.get("x-forwarded-for") || "").split(",")[0]?.trim() || null;
 
-  const result = await authorizeSuperadminRoot(req);
+  const result = await authorizeSuperadminRoot(req, opts);
   if (result.ok) {
     recordAdminPortalAccess({
       outcome: "GRANTED",
@@ -182,7 +193,8 @@ export async function requireSuperadminRootAuth(
 }
 
 async function authorizeSuperadminRoot(
-  req: NextRequest
+  req: NextRequest,
+  opts?: SuperadminRootAuthOptions
 ): Promise<{ ok: true; actor: SuperadminActor } | { ok: false; response: NextResponse }> {
   if (!isPlatformAdminSurfaceEnabled()) {
     return {
@@ -195,7 +207,13 @@ async function authorizeSuperadminRoot(
 
   const domain = resolveDefaultCloudDomain();
   const onAdminPortalHost = isAdminPortalRequestHeaders(req.headers);
-  if (isAdminPortalEnforced() && !onAdminPortalHost) {
+  const forwardedHost = (req.headers.get("x-forwarded-host") || "").trim();
+  const hostHeader = (req.headers.get("host") || "").trim();
+  const isInternalLoopbackAllowed =
+    opts?.allowInternalLoopbackHost === true &&
+    isLoopbackHost(hostHeader) &&
+    (!forwardedHost || isLoopbackHost(forwardedHost));
+  if (isAdminPortalEnforced() && !onAdminPortalHost && !isInternalLoopbackAllowed) {
     return {
       ok: false,
       response: forbiddenError(
@@ -238,6 +256,26 @@ async function authorizeSuperadminRoot(
       ok: false,
       response: forbiddenError(
         "⛔ جلسات المنشآت الفرعية غير مخولة للوصول لإدارة التراخيص / Tenant session cannot access platform superadmin APIs"
+      ),
+    };
+  }
+
+  // Enforce server-side session & device revocation on root platform admin calls
+  if (isUserSessionRevoked("default", session.payload.uid, session.payload.iat)) {
+    return {
+      ok: false,
+      response: unauthorizedError(
+        "غير مصرح: تم إلغاء الجلسة، يرجى إعادة تسجيل الدخول / Session has been revoked"
+      ),
+    };
+  }
+  const reqDeviceId = String(req.headers.get("x-uas-device-id") || "").trim();
+  const effectiveDeviceId = reqDeviceId || String(session.payload.did || "").trim();
+  if (effectiveDeviceId && isDeviceSessionRevoked("default", effectiveDeviceId, session.payload.iat)) {
+    return {
+      ok: false,
+      response: unauthorizedError(
+        "غير مصرح: تم إلغاء صلاحية هذا الجهاز / Device session has been revoked"
       ),
     };
   }

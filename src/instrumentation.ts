@@ -1,5 +1,40 @@
+import { logStructured } from "@/lib/observability/structuredLog";
+
+let shutdownHookRegistered = false;
+
+function registerGracefulShutdownHandlers() {
+  if (shutdownHookRegistered) return;
+  shutdownHookRegistered = true;
+
+  let shuttingDown = false;
+  const handleSignal = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logStructured("info", "shutdown_signal_received", { signal });
+    try {
+      const [{ defaultPrisma }, tenantMgr] = await Promise.all([
+        import("@/lib/prisma"),
+        import("@/lib/tenant/tenantDbManager"),
+      ]);
+      await Promise.allSettled([
+        defaultPrisma.$disconnect(),
+        tenantMgr.resetTenantClientsForTests(),
+      ]);
+      logStructured("info", "shutdown_clean_complete", { signal });
+      process.exit(0);
+    } catch (err) {
+      logStructured("error", "shutdown_error", { signal, error: err });
+      process.exit(1);
+    }
+  };
+
+  process.once("SIGTERM", () => void handleSignal("SIGTERM"));
+  process.once("SIGINT", () => void handleSignal("SIGINT"));
+}
+
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
+    registerGracefulShutdownHandlers();
     if (
       process.env.NODE_ENV === "production" &&
       process.env.NEXT_PHASE !== "phase-production-build"
@@ -26,7 +61,7 @@ export async function register() {
       const { ensureSqliteDatabaseReady } = await import("@/lib/sqliteBootstrap");
       await ensureSqliteDatabaseReady();
     } catch (error) {
-      console.error("[UAS Instrumentation] Startup SQLite self-healing check failed:", error);
+      logStructured("error", "startup_sqlite_init_failed", { error });
     }
   }
 }

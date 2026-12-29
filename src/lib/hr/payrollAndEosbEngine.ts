@@ -1,14 +1,76 @@
 import crypto from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { DEFAULT_CONTROL_ACCOUNTS, parseAccountingSettings } from "@/lib/accountingSettings";
 import { dAdd, dDiv, dMul, dSub, round4Decimal, toDecimalNumber, type DecimalLike } from "@/lib/decimalMath";
 import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
 import { ensureStandardCoaAccountTx } from "@/lib/accounting/coaEnsureHelper";
 import {
+  getExchangeRateToYER,
   postJournalEntry,
   syncTreasuryBalancesFromGlTx,
   type JournalLineInput,
 } from "@/lib/accounting/ledgerService";
+
+export function computePayrollSlipAmounts(input: {
+  basicSalaryBase: number;
+  allowancesBase: number;
+  absenceDeduction?: number;
+  advanceBalanceBase?: number;
+  requestedAdvanceDeduction?: number;
+  taxWithheldBase?: number;
+}) {
+  const basic = Math.max(0, round4(toNum(input.basicSalaryBase)));
+  const allowances = Math.max(0, round4(toNum(input.allowancesBase)));
+  const gross = round4(dAdd(basic, allowances, 4));
+  const absenceDed = Math.min(gross, Math.max(0, round4(toNum(input.absenceDeduction))));
+  const recognizedSalaryExp = Math.max(0, round4(dSub(gross, absenceDed, 4)));
+  const tax = Math.min(recognizedSalaryExp, Math.max(0, round4(toNum(input.taxWithheldBase))));
+  const remainingAfterTax = Math.max(0, round4(dSub(recognizedSalaryExp, tax, 4)));
+  const advBal = Math.max(0, round4(toNum(input.advanceBalanceBase)));
+  const requestedAdv =
+    input.requestedAdvanceDeduction !== undefined
+      ? Math.max(0, round4(toNum(input.requestedAdvanceDeduction)))
+      : advBal;
+  const advDed = Math.min(advBal, requestedAdv, remainingAfterTax);
+  const netPay = Math.max(0, round4(dSub(remainingAfterTax, advDed, 4)));
+  const carriedForwardAdvance = Math.max(0, round4(dSub(advBal, advDed, 4)));
+  return {
+    basic,
+    allowances,
+    gross,
+    absenceDed,
+    recognizedSalaryExp,
+    tax,
+    advDed,
+    netPay,
+    carriedForwardAdvance,
+  };
+}
+
+async function resolveTreasuryPayoutFxTx(
+  tx: Prisma.TransactionClient,
+  treasury: { currency?: string | null; balance: unknown },
+  amountBase: number,
+  txDate: Date
+): Promise<{
+  currency: string;
+  exchangeRate: number;
+  amountForeign: number;
+  amountBase: number;
+}> {
+  const curr = (treasury.currency || "YER").trim().toUpperCase() || "YER";
+  const rate = curr === "YER" ? 1 : await getExchangeRateToYER(tx, curr, txDate);
+  if (!Number.isFinite(rate) || rate <= 0) {
+    throw new Error(`EXCHANGE_RATE_MISSING:${curr}`);
+  }
+  const cleanBase = round4(amountBase);
+  const amountForeign = curr === "YER" ? cleanBase : round4(dDiv(cleanBase, rate, 4));
+  if (toNum(treasury.balance) < amountForeign - 0.0001) {
+    throw new Error("INSUFFICIENT_TREASURY_BALANCE");
+  }
+  return { currency: curr, exchangeRate: rate, amountForeign, amountBase: cleanBase };
+}
 
 function toNum(v: unknown, fallback = 0): number {
   if (v === null || v === undefined) return fallback;
@@ -101,7 +163,7 @@ export async function grantEmployeeAdvance(input: {
     if (!emp || emp.status !== "ACTIVE") throw new Error("ACTIVE_EMPLOYEE_NOT_FOUND");
     const treasury = await tx.treasuryAccount.findUnique({ where: { id: input.treasuryId } });
     if (!treasury) throw new Error("TREASURY_NOT_FOUND");
-    if (toNum(treasury.balance) < amt) throw new Error("INSUFFICIENT_TREASURY_BALANCE");
+    const fx = await resolveTreasuryPayoutFxTx(tx, treasury, amt, txDate);
 
     const advAcc = await ensureStandardCoaAccountTx(tx, "114201");
     const je = await postJournalEntry({
@@ -110,7 +172,7 @@ export async function grantEmployeeAdvance(input: {
       reference: `ADV-${emp.employeeCode}`,
       narrationAr: `صرف سلفة موظف: ${emp.fullNameAr} (${emp.employeeCode})`,
       narrationEn: `Employee Advance: ${emp.fullNameEn || emp.fullNameAr}`,
-      sourceType: "PAYROLL_RUN",
+      sourceType: "PAYROLL_PAYOUT",
       sourceId: emp.id,
       costCenterId: emp.costCenterId,
       createdById: input.createdById || undefined,
@@ -118,13 +180,20 @@ export async function grantEmployeeAdvance(input: {
       lines: [
         {
           accountId: advAcc.id,
-          debit: amt,
+          debit: fx.amountBase,
           costCenterId: emp.costCenterId,
           memo: `سلفة موظف: ${emp.fullNameAr}`,
         },
         {
           accountId: treasury.accountId,
-          credit: amt,
+          credit: fx.amountForeign,
+          ...(fx.currency !== "YER"
+            ? {
+              currency: fx.currency,
+              exchangeRate: fx.exchangeRate,
+              baseCredit: fx.amountBase,
+            }
+            : {}),
           costCenterId: emp.costCenterId,
           memo: `صرف سلفة من ${treasury.nameAr}`,
         },
@@ -212,27 +281,35 @@ export async function executeMonthlyPayrollRun(input: {
 
     for (const emp of employees) {
       const adj = adjMap.get(emp.id);
-      const basic = round4(toNum(emp.basicSalaryBase));
-      const allowances = round4(
+      const allowancesSum = round4(
         dAdd(
           dAdd(toNum(emp.housingAllowance), toNum(emp.transportAllowance), 4),
           toNum(emp.otherAllowances),
           4
         )
       );
-      const gross = round4(dAdd(basic, allowances, 4));
-      const absenceDed = Math.min(gross, Math.max(0, round4(toNum(adj?.absenceDeduction))));
-      const advBal = Math.max(0, toNum(emp.advanceBalanceBase));
-      const requestedAdv = adj?.advanceDeduction !== undefined ? toNum(adj.advanceDeduction) : advBal;
-      const advDed = Math.min(advBal, Math.max(0, round4(requestedAdv)));
-      const tax = Math.max(0, round4(toNum(adj?.taxWithheldBase)));
-      const netPay = Math.max(0, round4(dSub(gross, dAdd(dAdd(absenceDed, advDed, 4), tax, 4), 4)));
+      const slipCalc = computePayrollSlipAmounts({
+        basicSalaryBase: toNum(emp.basicSalaryBase),
+        allowancesBase: allowancesSum,
+        absenceDeduction: adj?.absenceDeduction,
+        advanceBalanceBase: toNum(emp.advanceBalanceBase),
+        requestedAdvanceDeduction: adj?.advanceDeduction,
+        taxWithheldBase: adj?.taxWithheldBase,
+      });
+      const {
+        basic,
+        allowances,
+        gross,
+        absenceDed,
+        recognizedSalaryExp,
+        tax,
+        advDed,
+        netPay,
+      } = slipCalc;
 
       // IAS 19 accruals (pro-rata monthly leave & EOSB liability)
       const leaveAccrual = round4(dMul(dDiv(basic, 30, 6), toNum(emp.monthlyLeaveDays, 2.5), 4));
       const eosbAccrual = round4(dDiv(dMul(basic, toNum(emp.eosbMonthsPerYear, 1), 6), 12, 4));
-
-      const recognizedSalaryExp = round4(dSub(gross, absenceDed, 4));
       const accCode = emp.salaryExpenseAccountCode || "535101";
       const sKey = `${accCode}::${emp.costCenterId || ""}`;
       const existingBucket = salaryDebitsByKey.get(sKey) ?? {
@@ -358,7 +435,7 @@ export async function executeMonthlyPayrollRun(input: {
       reference: runNumber,
       narrationAr: `استحقاق مسير الرواتب ومخصصات IAS 19 لشهر ${periodCode}`,
       narrationEn: `Monthly Payroll & IAS 19 Accrual Run ${periodCode}`,
-      sourceType: "PAYROLL_RUN",
+      sourceType: "PAYROLL_ACCRUAL",
       sourceId: run.id,
       createdById: input.createdById || undefined,
       status: "POSTED",
@@ -416,9 +493,7 @@ export async function executeMonthlyPayrollRun(input: {
         include: { account: { select: { defaultCostCenterId: true } } },
       });
       if (!treasury) throw new Error("TREASURY_NOT_FOUND");
-      if (toNum(treasury.balance) < totalNetPayBase) {
-        throw new Error("INSUFFICIENT_TREASURY_BALANCE");
-      }
+      const fx = await resolveTreasuryPayoutFxTx(tx, treasury, totalNetPayBase, payDate);
       const accruedSal = await ensureStandardCoaAccountTx(tx, "212201");
       const payoutCcId = treasury.account?.defaultCostCenterId ?? null;
       payoutJe = await postJournalEntry({
@@ -427,7 +502,7 @@ export async function executeMonthlyPayrollRun(input: {
         reference: `${runNumber}-PAY`,
         narrationAr: `صرف رواتب الموظفين لشهر ${periodCode} من ${treasury.nameAr}`,
         narrationEn: `Payroll Disbursement ${periodCode}`,
-        sourceType: "PAYROLL_RUN",
+        sourceType: "PAYROLL_PAYOUT",
         sourceId: `${run.id}-PAY`,
         costCenterId: payoutCcId,
         createdById: input.createdById || undefined,
@@ -435,13 +510,20 @@ export async function executeMonthlyPayrollRun(input: {
         lines: [
           {
             accountId: accruedSal.id,
-            debit: round4(totalNetPayBase),
+            debit: fx.amountBase,
             costCenterId: payoutCcId,
             memo: `سداد رواتب مستحقة ${periodCode}`,
           },
           {
             accountId: treasury.accountId,
-            credit: round4(totalNetPayBase),
+            credit: fx.amountForeign,
+            ...(fx.currency !== "YER"
+              ? {
+                currency: fx.currency,
+                exchangeRate: fx.exchangeRate,
+                baseCredit: fx.amountBase,
+              }
+              : {}),
             costCenterId: payoutCcId,
             memo: `صرف رواتب من ${treasury.nameAr}`,
           },
@@ -489,7 +571,7 @@ export async function settleEmployeeTerminationEosb(input: {
         ? Math.max(0, round4(toNum(input.finalEosbSettlementBase)))
         : accumulated;
     if (settlementAmt <= 0) throw new Error("EOSB_SETTLEMENT_AMOUNT_MUST_BE_POSITIVE");
-    if (toNum(treasury.balance) < settlementAmt) throw new Error("INSUFFICIENT_TREASURY_BALANCE");
+    const fx = await resolveTreasuryPayoutFxTx(tx, treasury, settlementAmt, termDate);
 
     const eosbLiab = await ensureStandardCoaAccountTx(tx, "221101");
     const eosbExp = await ensureStandardCoaAccountTx(tx, "535301");
@@ -534,7 +616,14 @@ export async function settleEmployeeTerminationEosb(input: {
 
     lines.push({
       accountId: treasury.accountId,
-      credit: settlementAmt,
+      credit: fx.amountForeign,
+      ...(fx.currency !== "YER"
+        ? {
+          currency: fx.currency,
+          exchangeRate: fx.exchangeRate,
+          baseCredit: fx.amountBase,
+        }
+        : {}),
       costCenterId: emp.costCenterId,
       memo: `صرف مستحقات نهاية الخدمة - ${emp.fullNameAr}`,
     });
@@ -546,7 +635,7 @@ export async function settleEmployeeTerminationEosb(input: {
       reference: `EOSB-${emp.employeeCode}`,
       narrationAr: `تسوية وصرف مستحقات نهاية الخدمة IAS 19: ${emp.fullNameAr}`,
       narrationEn: `IAS 19 EOSB Termination Settlement: ${emp.fullNameEn || emp.fullNameAr}`,
-      sourceType: "EOSB_ACCRUAL",
+      sourceType: "EOSB_SETTLEMENT",
       sourceId: emp.id,
       costCenterId: emp.costCenterId,
       createdById: input.createdById || undefined,

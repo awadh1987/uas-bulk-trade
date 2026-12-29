@@ -1143,7 +1143,7 @@ export function SalesTab({
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <input
+                  <input name="fld_salestab_1" aria-label="بحث بالاسم أو SKU أو الباركود..."
                     id={`${formUid}-cat-search`}
                     type="text"
                     value={catalogSearch}
@@ -1151,7 +1151,7 @@ export function SalesTab({
                     placeholder="بحث بالاسم أو SKU أو الباركود..."
                     className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5"
                   />
-                  <select
+                  <select name="fld_salestab_2"
                     id={`${formUid}-cat-select`}
                     aria-label="اختيار صنف من الكتالوج الموحد"
                     value={selectedCatalogItemId}

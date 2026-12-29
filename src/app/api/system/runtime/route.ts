@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
-import { authorizeApiAction } from "@/lib/apiHelpers";
+import { authorizeApiAction, forbiddenError } from "@/lib/apiHelpers";
+import { canManageSettings, canManageUsers } from "@/lib/permissions";
 import {
   getRuntimeConfig,
   saveRuntimeConfig,
@@ -14,7 +15,20 @@ import type { RuntimeMode } from "@/lib/licensing/licenseSchema";
 
 export const dynamic = "force-dynamic";
 
-export const GET = withTenantRoute(async function GET() {
+export const GET = withTenantRoute(async function GET(req: NextRequest) {
+  const auth = await authorizeApiAction({}, req, {
+    moduleId: "system",
+    action: "view",
+  });
+  if (!auth.ok) return auth.response;
+
+  const actorIdentity = auth.actor.user || auth.actor.userRole;
+  if (!canManageUsers(actorIdentity) && !canManageSettings(actorIdentity)) {
+    return forbiddenError(
+      "⛔ عرض إعدادات التشغيل محصور بمدير النظام / Reading runtime configuration requires admin permission"
+    );
+  }
+
   const config = getRuntimeConfig();
   const lanIps = getServerLanIps();
   const lanUrl = getLanServerUrl(config.port);

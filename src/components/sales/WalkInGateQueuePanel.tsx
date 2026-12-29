@@ -992,7 +992,7 @@ export function WalkInGateQueuePanel({
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700 font-bold text-[11px] cursor-pointer">
-                  <input
+                  <input id="fld-walkingatequeuepanel-1" name="fld_walkingatequeuepanel_2"
                     type="checkbox"
                     checked={softHoldOnImport}
                     onChange={(e) => setSoftHoldOnImport(e.target.checked)}
@@ -1071,7 +1071,7 @@ export function WalkInGateQueuePanel({
                     <label htmlFor={`${uid}-plabel`} className="block font-bold mb-1">
                       اسم الشاشة / التبويب
                     </label>
-                    <input
+                    <input name="fld_walkingatequeuepanel_3"
                       id={`${uid}-plabel`}
                       type="text"
                       value={pairLabel}
@@ -1083,7 +1083,7 @@ export function WalkInGateQueuePanel({
                     <label htmlFor={`${uid}-pscreen`} className="block font-bold mb-1">
                       وظيفة الشاشة
                     </label>
-                    <select
+                    <select name="fld_walkingatequeuepanel_4"
                       id={`${uid}-pscreen`}
                       data-testid="gate-pair-screen-mode-select"
                       value={pairScreenMode}
@@ -1108,7 +1108,7 @@ export function WalkInGateQueuePanel({
                     <label htmlFor={`${uid}-pwh`} className="block font-bold mb-1">
                       المستودع المرتبط
                     </label>
-                    <select
+                    <select name="fld_walkingatequeuepanel_5"
                       id={`${uid}-pwh`}
                       data-testid="gate-pair-warehouse-select"
                       value={pairWarehouseId}
@@ -1127,7 +1127,7 @@ export function WalkInGateQueuePanel({
                     <label htmlFor={`${uid}-pmode`} className="block font-bold mb-1">
                       الوضع
                     </label>
-                    <select
+                    <select name="fld_walkingatequeuepanel_6"
                       id={`${uid}-pmode`}
                       value={pairMode}
                       onChange={(e) =>
@@ -1143,7 +1143,7 @@ export function WalkInGateQueuePanel({
                     <label htmlFor={`${uid}-pidle`} className="block font-bold mb-1">
                       خمول (ث)
                     </label>
-                    <select
+                    <select name="fld_walkingatequeuepanel_7"
                       id={`${uid}-pidle`}
                       value={pairIdleSec}
                       onChange={(e) => setPairIdleSec(e.target.value)}
@@ -1158,7 +1158,7 @@ export function WalkInGateQueuePanel({
                     <label htmlFor={`${uid}-ppin`} className="block font-bold mb-1">
                       PIN
                     </label>
-                    <input
+                    <input name="fld_walkingatequeuepanel_8"
                       id={`${uid}-ppin`}
                       type="text"
                       inputMode="numeric"
@@ -1436,7 +1436,7 @@ export function WalkInGateQueuePanel({
                                 {canMutateThis && warehouses.length > 0 ? (
                                   <div className="inline-flex items-center gap-1">
                                     <Warehouse className="w-3 h-3 text-emerald-600 shrink-0" />
-                                    <select
+                                    <select id={String("fld-walkingatequeuepanel-9")} name="fld_walkingatequeuepanel_10"
                                       aria-label={`مستودع الشاشة ${d.label}`}
                                       data-testid={`kiosk-device-wh-select-${d.deviceId}`}
                                       disabled={busyId === d.deviceId}
@@ -1760,8 +1760,8 @@ export function WalkInGateQueuePanel({
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block font-bold mb-1">المبلغ المدفوع الآن</label>
-                    <input
+                    <label htmlFor="fld-walkingatequeuepanel-11" className="block font-bold mb-1">المبلغ المدفوع الآن</label>
+                    <input id="fld-walkingatequeuepanel-11" name="fld_walkingatequeuepanel_12" aria-label="قيمة رقمية / Number"
                       type="number"
                       min="0"
                       step="any"
@@ -1771,8 +1771,8 @@ export function WalkInGateQueuePanel({
                     />
                   </div>
                   <div>
-                    <label className="block font-bold mb-1">المستلم من العميل (للباقي)</label>
-                    <input
+                    <label htmlFor="fld-walkingatequeuepanel-13" className="block font-bold mb-1">المستلم من العميل (للباقي)</label>
+                    <input id="fld-walkingatequeuepanel-13" name="fld_walkingatequeuepanel_14" aria-label="قيمة رقمية / Number"
                       type="number"
                       min="0"
                       step="any"
@@ -1797,8 +1797,8 @@ export function WalkInGateQueuePanel({
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block font-bold mb-1">الخزينة / البنك</label>
-                    <select
+                    <label htmlFor="fld-walkingatequeuepanel-15" className="block font-bold mb-1">الخزينة / البنك</label>
+                    <select id="fld-walkingatequeuepanel-15" name="fld_walkingatequeuepanel_16" aria-label="اختيار / Select"
                       value={payTreasuryId}
                       onChange={(e) => setPayTreasuryId(e.target.value)}
                       className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 font-bold"
@@ -1811,8 +1811,8 @@ export function WalkInGateQueuePanel({
                     </select>
                   </div>
                   <div>
-                    <label className="block font-bold mb-1">الصرف المخزني</label>
-                    <select
+                    <label htmlFor="fld-walkingatequeuepanel-17" className="block font-bold mb-1">الصرف المخزني</label>
+                    <select id="fld-walkingatequeuepanel-17" name="fld_walkingatequeuepanel_18" aria-label="اختيار / Select"
                       value={payFulfillmentMode}
                       onChange={(e) =>
                         setPayFulfillmentMode(

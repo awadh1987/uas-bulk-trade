@@ -89,6 +89,12 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       });
     }
 
+    const rawTake = Number(searchParams.get("limit") || searchParams.get("take") || 200);
+    const take = Number.isFinite(rawTake) && rawTake > 0 ? Math.min(500, Math.floor(rawTake)) : 200;
+    const rawSkip = Number(searchParams.get("offset") || searchParams.get("skip") || 0);
+    const skip = Number.isFinite(rawSkip) && rawSkip >= 0 ? Math.floor(rawSkip) : 0;
+    const cursor = (searchParams.get("cursor") || "").trim() || null;
+
     const projectId = searchParams.get("projectId");
     const includeVoided = searchParams.get("includeVoided") === "true";
     const includeDrafts = searchParams.get("includeDrafts") === "true";
@@ -110,10 +116,15 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         subProject: { select: { id: true, code: true, nameAr: true } },
         harvestCycle: { select: { id: true, name: true } },
       },
-      orderBy: { date: "desc" },
+      orderBy: [{ date: "desc" }, { id: "desc" }],
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : { skip }),
+      take: take + 1,
     });
+    const hasMore = invoices.length > take;
+    const pageRows = hasMore ? invoices.slice(0, take) : invoices;
+    const nextCursor = hasMore && pageRows.length > 0 ? pageRows[pageRows.length - 1].id : null;
     return NextResponse.json({
-      invoices: invoices.map((inv) => ({
+      invoices: pageRows.map((inv) => ({
         ...inv,
         totalAmount: Number(inv.totalAmount),
         paidAmount: Number(inv.paidAmount),
@@ -122,6 +133,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         walkInBuyer: parsePersistedInvoiceWalkInBuyer(inv.allocationsJson),
         isWalkInCashGuest: inv.customer?.code === WALKIN_CASH_GUEST_CODE,
       })),
+      pagination: { take, skip: cursor ? 0 : skip, hasMore, nextCursor },
     });
   } catch (error) {
     console.error("GET /api/sales/invoices error:", error);

@@ -493,7 +493,7 @@ export function BarcodeScannerControl({
           <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 font-bold cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
             <ImageIcon className="w-3.5 h-3.5" />
             <span>صورة / PDF</span>
-            <input
+            <input id="fld-barcodescannercontrol-1" name="fld_barcodescannercontrol_2"
               type="file"
               accept="image/*,.pdf"
               onChange={(e) => void handleImagePdfUpload(e)}
@@ -564,7 +564,7 @@ export function BarcodeScannerControl({
           )}
         </span>
         {!compact && (
-          <input
+          <input id="fld-barcodescannercontrol-3" name="fld_barcodescannercontrol_4" aria-label="اختياري: ws://127.0.0.1:9100 لمرحّل القاعدة/LAN"
             type="text"
             value={relayUrl}
             onChange={(e) => setRelayUrl(e.target.value)}
@@ -581,7 +581,7 @@ export function BarcodeScannerControl({
           <label htmlFor={`${uid}-mode`} className="block text-[10px] font-bold text-slate-500 mb-0.5">
             وضع التشغيل المرتبط
           </label>
-          <select
+          <select name="fld_barcodescannercontrol_5"
             id={`${uid}-mode`}
             value={mode}
             onChange={(e) => setMode(e.target.value as BarcodeScanOperationMode)}
@@ -598,7 +598,7 @@ export function BarcodeScannerControl({
           <label htmlFor={`${uid}-code`} className="block text-[10px] font-bold text-slate-500 mb-0.5">
             الباركود / GS1-128 / QR / SKU
           </label>
-          <input
+          <input name="fld_barcodescannercontrol_6"
             id={`${uid}-code`}
             data-barcode-scanner-input="true"
             value={manualCode}
@@ -612,7 +612,7 @@ export function BarcodeScannerControl({
           <label htmlFor={`${uid}-qty`} className="block text-[10px] font-bold text-slate-500 mb-0.5">
             الكمية
           </label>
-          <input
+          <input name="fld_barcodescannercontrol_7"
             id={`${uid}-qty`}
             type="number"
             min="0.0001"
@@ -635,19 +635,19 @@ export function BarcodeScannerControl({
 
         {mode !== "LOOKUP_ONLY" && mode !== "POS_SALE_LOOKUP" && (
           <div className="md:col-span-12 grid grid-cols-1 sm:grid-cols-4 gap-2 pt-1">
-            <input
+            <input id="fld-barcodescannercontrol-8" name="fld_barcodescannercontrol_9" aria-label="مرجع السند / GRN / الفاتورة..."
               value={refInput}
               onChange={(e) => setRefInput(e.target.value)}
               placeholder="مرجع السند / GRN / الفاتورة..."
               className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5"
             />
-            <input
+            <input id="fld-barcodescannercontrol-10" name="fld_barcodescannercontrol_11" aria-label="رقم التشغيلة (أو تلقائي من GS1)"
               value={batchInput}
               onChange={(e) => setBatchInput(e.target.value)}
               placeholder="رقم التشغيلة (أو تلقائي من GS1)"
               className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5"
             />
-            <input
+            <input id="fld-barcodescannercontrol-12" name="fld_barcodescannercontrol_13" aria-label="انتهاء الصلاحية YYYY-MM-DD"
               value={expiryInput}
               onChange={(e) => setExpiryInput(e.target.value)}
               placeholder="انتهاء الصلاحية YYYY-MM-DD"
@@ -655,7 +655,7 @@ export function BarcodeScannerControl({
               className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 font-mono"
             />
             <label className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 font-bold">
-              <input
+              <input id="fld-barcodescannercontrol-14" name="fld_barcodescannercontrol_15"
                 type="checkbox"
                 checked={postGl}
                 onChange={(e) => setPostGl(e.target.checked)}

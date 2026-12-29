@@ -241,7 +241,7 @@ export function UnknownBarcodeQuickModal({
           <form onSubmit={handleBindAlias} className="space-y-3">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
-              <input
+              <input name="fld_unknownbarcodequickmodal_1" aria-label="ابحث بحرف واحد أو أكثر عن الصنف لربط الباركود به..."
                 id={`${uid}-alias-search`}
                 type="text"
                 value={search}
@@ -300,7 +300,7 @@ export function UnknownBarcodeQuickModal({
                     <label htmlFor={`${uid}-conv`} className="block text-[11px] font-bold mb-1">
                       وحدة التعبئة المرتبطة بهذا الباركود
                     </label>
-                    <select
+                    <select name="fld_unknownbarcodequickmodal_2"
                       id={`${uid}-conv`}
                       value={selectedConversionId}
                       onChange={(e) => setSelectedConversionId(e.target.value)}
@@ -340,7 +340,7 @@ export function UnknownBarcodeQuickModal({
               <label htmlFor={`${uid}-name`} className="block font-bold mb-1">
                 اسم الصنف التجاري *
               </label>
-              <input
+              <input name="fld_unknownbarcodequickmodal_3"
                 id={`${uid}-name`}
                 type="text"
                 required
@@ -355,7 +355,7 @@ export function UnknownBarcodeQuickModal({
                 <label htmlFor={`${uid}-sku`} className="block font-bold mb-1">
                   رمز SKU (اختياري)
                 </label>
-                <input
+                <input name="fld_unknownbarcodequickmodal_4"
                   id={`${uid}-sku`}
                   type="text"
                   dir="ltr"
@@ -369,7 +369,7 @@ export function UnknownBarcodeQuickModal({
                 <label htmlFor={`${uid}-wp`} className="block font-bold mb-1">
                   سعر الجملة ({currency})
                 </label>
-                <input
+                <input name="fld_unknownbarcodequickmodal_5"
                   id={`${uid}-wp`}
                   type="number"
                   min="0"
@@ -384,7 +384,7 @@ export function UnknownBarcodeQuickModal({
                 <label htmlFor={`${uid}-rp`} className="block font-bold mb-1">
                   سعر التجزئة ({currency})
                 </label>
-                <input
+                <input name="fld_unknownbarcodequickmodal_6"
                   id={`${uid}-rp`}
                   type="number"
                   min="0"
