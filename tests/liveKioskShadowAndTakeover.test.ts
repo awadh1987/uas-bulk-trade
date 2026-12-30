@@ -595,6 +595,8 @@ test("Live Kiosk Shadow View, RBAC (401/403), tenant isolation, optimistic takeo
         atmPhase: "ACTIVE",
         activeStep: "cart",
         clientStateSeq: 1,
+        customerName: "أحمد السقاف",
+        customerPhone: "771234567",
         cartLines: [
           {
             key: "k-sync-1",
@@ -711,6 +713,8 @@ test("Live Kiosk Shadow View, RBAC (401/403), tenant isolation, optimistic takeo
         action: "TELEMETRY_HEARTBEAT",
         serverSessionToken: hydrateMirror.mirror.serverSessionToken,
         clientStateSeq: 1,
+        customerName: "أحمد السقاف",
+        customerPhone: "771234567",
         kioskPointer: { xRatio: 0.25, yRatio: 0.75, scrollYRatio: 0.2, visible: true },
         visualMirror: {
           optIn: true,
@@ -735,7 +739,8 @@ test("Live Kiosk Shadow View, RBAC (401/403), tenant isolation, optimistic takeo
   assert.equal(kioskVisualMirror.mirror.staffPointer!.scrollYRatio, 0.45);
   assert.equal(kioskVisualMirror.mirror.staffPointer!.clickRipple?.seq, 7);
 
-  // Read-only viewer opens shadow -> MUST NOT see unmasked frame (piiRedactedBlocked === true)
+  // Read-only viewer opens shadow -> receives live frame immediately (never blocked by piiRedactedBlocked),
+  // while customer PII fields remain masked for read-only observers.
   const viewerVisualOpen = await kioskLivePost(
     new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
       method: "POST",
@@ -749,10 +754,16 @@ test("Live Kiosk Shadow View, RBAC (401/403), tenant isolation, optimistic takeo
   );
   assert.equal(viewerVisualOpen.status, 200);
   const viewerVisualJson = (await viewerVisualOpen.json()) as {
-    tile: { visualFeed: { frameDataUrl: string | null; piiRedactedBlocked: boolean } };
+    tile: {
+      customerMasked: boolean;
+      visualFeed: { frameDataUrl: string | null; piiRedactedBlocked: boolean };
+    };
   };
-  assert.equal(viewerVisualJson.tile.visualFeed.frameDataUrl, null);
-  assert.equal(viewerVisualJson.tile.visualFeed.piiRedactedBlocked, true);
+  assert.equal(viewerVisualJson.tile.visualFeed.frameDataUrl, tinyValidJpeg);
+  assert.equal(viewerVisualJson.tile.visualFeed.piiRedactedBlocked, false);
+  // Read-only observer strictly sees masked customer PII fields while takeover owner sees unmasked
+  assert.equal(viewerVisualJson.tile.customerMasked, true);
+  assert.ok(viewerVisualJson.tile.customerPhone.includes("***"));
 
   // Kiosk uploads PII-masked snapshot + WebRTC offer -> authorized viewer receives both cleanly
   const maskedHbRes = await kioskApiPost(
@@ -1223,6 +1234,269 @@ test("Soak test: two-session SSE reconnect + Last-Event-ID, monotonic out-of-ord
   assert.equal(beaconJson.tile.takeover, null);
 });
 
+test("Remote Control Pro: lockCustomerInput, remote key/barcode relay, quick banners, HELP_REQUEST, minSellPrice guard, and auto-reset on submit", async () => {
+  resetKioskLiveStoreForTests();
+  const tag = `PRO${Date.now().toString(36)}`;
+  const { item, staff1, staff2, auditor } = await seedLiveShadowWorld(tag);
+
+  const paired = await pairKioskDevice({
+    tenantSlug: "default",
+    label: "شاشة التحكم الاحترافي",
+    mode: "PAIRED_KIOSK",
+    screenMode: "GOODS_REGISTRATION_SCREEN",
+    actor: { userId: staff1.id, userRole: staff1.role, userDisplay: staff1.name },
+  });
+
+  const staff1Tok = issueSessionToken({
+    userId: staff1.id,
+    userRole: staff1.role,
+    userDisplay: staff1.name,
+    tenantId: "default",
+  });
+  const staff2Tok = issueSessionToken({
+    userId: staff2.id,
+    userRole: staff2.role,
+    userDisplay: staff2.name,
+    tenantId: "default",
+  });
+  const auditorTok = issueSessionToken({
+    userId: auditor.id,
+    userRole: auditor.role,
+    userDisplay: auditor.name,
+    tenantId: "default",
+  });
+
+  const staff1Headers = {
+    "content-type": "application/json",
+    cookie: `uas_session=${encodeURIComponent(staff1Tok)}`,
+  };
+  const staff2Headers = {
+    "content-type": "application/json",
+    cookie: `uas_session=${encodeURIComponent(staff2Tok)}`,
+  };
+  const auditorHeaders = {
+    "content-type": "application/json",
+    cookie: `uas_session=${encodeURIComponent(auditorTok)}`,
+  };
+  const kioskHeaders = {
+    "content-type": "application/json",
+    "x-kiosk-device-id": paired.device.deviceId,
+    "x-kiosk-token": paired.pairingToken,
+  };
+
+  // 1) Customer taps header HELP_REQUEST -> surfaces aiEscalation immediately
+  const helpRes = await kioskApiPost(
+    new NextRequest("http://localhost:3010/api/portal/kiosk", {
+      method: "POST",
+      headers: kioskHeaders,
+      body: JSON.stringify({
+        action: "HELP_REQUEST",
+        summary: "العميل يحتاج مساعدة فورية عند شاشة الكاشير",
+      }),
+    })
+  );
+  assert.equal(helpRes.status, 201);
+
+  // 2) Staff 1 acquires takeover lease
+  const acq = await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: staff1Headers,
+      body: JSON.stringify({ action: "TAKEOVER_ACQUIRE", deviceId: paired.device.deviceId }),
+    })
+  );
+  assert.equal(acq.status, 200);
+  const acqJson = (await acq.json()) as {
+    sessionLeaseId: string;
+    leaseEpoch: number;
+    tile: { aiEscalation: unknown };
+  };
+  assert.equal(acqJson.tile.aiEscalation, null, "Escalation clears on instant pickup");
+
+  // 3) Exclusive Customer Touch-Lock (RBAC 403 for auditor, 409 for staff2, 200 + audit for staff1)
+  const auditorLock = await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: auditorHeaders,
+      body: JSON.stringify({
+        action: "TAKEOVER_LOCK_INPUT",
+        deviceId: paired.device.deviceId,
+        sessionLeaseId: acqJson.sessionLeaseId,
+        locked: true,
+      }),
+    })
+  );
+  assert.equal(auditorLock.status, 403);
+
+  const staff2Lock = await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: staff2Headers,
+      body: JSON.stringify({
+        action: "TAKEOVER_LOCK_INPUT",
+        deviceId: paired.device.deviceId,
+        sessionLeaseId: acqJson.sessionLeaseId,
+        locked: true,
+      }),
+    })
+  );
+  assert.equal(staff2Lock.status, 409);
+
+  const lockOn = await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: staff1Headers,
+      body: JSON.stringify({
+        action: "TAKEOVER_LOCK_INPUT",
+        deviceId: paired.device.deviceId,
+        sessionLeaseId: acqJson.sessionLeaseId,
+        leaseEpoch: acqJson.leaseEpoch,
+        locked: true,
+      }),
+    })
+  );
+  assert.equal(lockOn.status, 200);
+  const lockOnJson = (await lockOn.json()) as { lockCustomerInput: boolean };
+  assert.equal(lockOnJson.lockCustomerInput, true);
+
+  const lockAudit = await prisma.immutableAuditLog.findFirst({
+    where: {
+      actionType: "KIOSK_TOUCH_LOCK_TOGGLE",
+      entityReference: `KioskDevice:${paired.device.deviceId}`,
+    },
+  });
+  assert.ok(lockAudit, "Expected KIOSK_TOUCH_LOCK_TOGGLE in ImmutableAuditLog");
+
+  // 4) Remote keyboard / barcode relay
+  const keyRes = await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: staff1Headers,
+      body: JSON.stringify({
+        action: "TAKEOVER_KEY",
+        deviceId: paired.device.deviceId,
+        sessionLeaseId: acqJson.sessionLeaseId,
+        key: "Text",
+        text: "أرز بسمتي",
+        target: "search",
+        replace: true,
+      }),
+    })
+  );
+  assert.equal(keyRes.status, 200);
+  const keyJson = (await keyRes.json()) as { remoteKeySeq: number };
+  assert.equal(keyJson.remoteKeySeq, 1);
+
+  // 5) Quick-Prompt Banner (RBAC 403 for auditor, 200 + audit for staff1)
+  const bannerRes = await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: staff1Headers,
+      body: JSON.stringify({
+        action: "QUICK_BANNER",
+        deviceId: paired.device.deviceId,
+        text: "يرجى التوجه إلى كاشير رقم 2",
+        tone: "success",
+      }),
+    })
+  );
+  assert.equal(bannerRes.status, 200);
+  const bannerAudit = await prisma.immutableAuditLog.findFirst({
+    where: {
+      actionType: "KIOSK_QUICK_BANNER",
+      entityReference: `KioskDevice:${paired.device.deviceId}`,
+    },
+  });
+  assert.ok(bannerAudit, "Expected KIOSK_QUICK_BANNER in ImmutableAuditLog");
+
+  // Kiosk heartbeat receives lockCustomerInput, quickBanner, and remoteKeyEvents
+  const hbPro = await kioskApiPost(
+    new NextRequest("http://localhost:3010/api/portal/kiosk", {
+      method: "POST",
+      headers: kioskHeaders,
+      body: JSON.stringify({ action: "TELEMETRY_HEARTBEAT" }),
+    })
+  );
+  assert.equal(hbPro.status, 200);
+  const hbProJson = (await hbPro.json()) as {
+    mirror: {
+      lockCustomerInput: boolean;
+      quickBanner: { text: string; tone: string } | null;
+      remoteKeyEvents: Array<{ seq: number; text?: string; target: string }>;
+    };
+  };
+  assert.equal(hbProJson.mirror.lockCustomerInput, true);
+  assert.equal(hbProJson.mirror.quickBanner?.text, "يرجى التوجه إلى كاشير رقم 2");
+  assert.equal(hbProJson.mirror.remoteKeyEvents.length, 1);
+  assert.equal(hbProJson.mirror.remoteKeyEvents[0].text, "أرز بسمتي");
+
+  // Acknowledge key seq=1 -> drained on next heartbeat
+  const hbAck = await kioskApiPost(
+    new NextRequest("http://localhost:3010/api/portal/kiosk", {
+      method: "POST",
+      headers: kioskHeaders,
+      body: JSON.stringify({ action: "TELEMETRY_HEARTBEAT", clientAckedKeySeq: 1 }),
+    })
+  );
+  const hbAckJson = (await hbAck.json()) as { mirror: { remoteKeyEvents: unknown[] } };
+  assert.equal(hbAckJson.mirror.remoteKeyEvents.length, 0);
+
+  // 6) minSellPrice safeguard rejects under-priced takeover patch with 422
+  const belowMinRes = await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: staff1Headers,
+      body: JSON.stringify({
+        action: "TAKEOVER_PATCH",
+        deviceId: paired.device.deviceId,
+        sessionLeaseId: acqJson.sessionLeaseId,
+        cartLines: [
+          {
+            key: "low-1",
+            itemId: item.id,
+            sku: item.sku,
+            description: item.nameAr,
+            unitCode: "KG",
+            unitLabel: "كجم",
+            factorToBase: 1,
+            pricingMode: "QTY",
+            quantity: 1,
+            unitPrice: 500, // below minSellPrice 850
+          },
+        ],
+      }),
+    })
+  );
+  assert.equal(belowMinRes.status, 422);
+
+  // 7) Valid patch + release clears lockCustomerInput cleanly
+  await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: staff1Headers,
+      body: JSON.stringify({
+        action: "QUICK_BANNER_CLEAR",
+        deviceId: paired.device.deviceId,
+      }),
+    })
+  );
+  const relRes = await kioskLivePost(
+    new NextRequest("http://localhost:3010/api/sales/kiosk-live", {
+      method: "POST",
+      headers: staff1Headers,
+      body: JSON.stringify({
+        action: "TAKEOVER_RELEASE",
+        deviceId: paired.device.deviceId,
+        sessionLeaseId: acqJson.sessionLeaseId,
+      }),
+    })
+  );
+  assert.equal(relRes.status, 200);
+  const relJson = (await relRes.json()) as { tile: { lockCustomerInput: boolean; quickBanner: unknown } };
+  assert.equal(relJson.tile.lockCustomerInput, false);
+  assert.equal(relJson.tile.quickBanner, null);
+});
+
 test("UI guardrails: kiosk shadow/takeover banners, shared cursor, visual mirror opt-in, credentials: omit preserved, and CCTV wall actions present", () => {
   const root = process.cwd();
   const kioskSrc = fs.readFileSync(
@@ -1231,9 +1505,12 @@ test("UI guardrails: kiosk shadow/takeover banners, shared cursor, visual mirror
   );
   assert.ok(kioskSrc.includes("الموظف يتابع الشاشة الآن"));
   assert.ok(kioskSrc.includes("الموظف يساعدك في إكمال الطلب"));
+  assert.ok(kioskSrc.includes("الموظف يقوم بمساعدتك الآن في إكمال طلبك"));
   assert.ok(kioskSrc.includes('credentials: "omit"'));
   assert.ok(kioskSrc.includes("kiosk-staff-remote-cursor"));
   assert.ok(kioskSrc.includes("kiosk-visual-mirror-optin-toggle"));
+  assert.ok(kioskSrc.includes("kiosk-customer-touch-lock-overlay"));
+  assert.ok(kioskSrc.includes("kiosk-quick-prompt-banner"));
   assert.ok(kioskSrc.includes("shadowMirror.takeoverActive || shadowMirror.shadowViewing"));
 
   const wallSrc = fs.readFileSync(
@@ -1245,6 +1522,9 @@ test("UI guardrails: kiosk shadow/takeover banners, shared cursor, visual mirror
   assert.ok(wallSrc.includes("نسخ إلى فاتورة بيع مباشر"));
   assert.ok(wallSrc.includes("kiosk-visual-mirror-stage"));
   assert.ok(wallSrc.includes("kiosk-stream-health-badge"));
+  assert.ok(wallSrc.includes("kiosk-split-wall-toggle"));
+  assert.ok(wallSrc.includes("kiosk-pip-floating-window"));
+  assert.ok(wallSrc.includes("kiosk-intercom-toggle-btn"));
   assert.ok(wallSrc.includes("TAKEOVER_POINTER"));
 
   const mirrorClientSrc = fs.readFileSync(
@@ -1256,4 +1536,15 @@ test("UI guardrails: kiosk shadow/takeover banners, shared cursor, visual mirror
     false,
     "kioskVisualMirrorClient.ts must not carry 'use client' directive (avoids ts(71007))"
   );
+  assert.equal(
+    mirrorClientSrc.includes("<foreignObject"),
+    false,
+    "kioskVisualMirrorClient.ts must NEVER use SVG foreignObject (strict zero-taint rule)"
+  );
+  assert.equal(
+    mirrorClientSrc.includes("XMLSerializer"),
+    false,
+    "kioskVisualMirrorClient.ts must NEVER use XMLSerializer (strict zero-taint rule)"
+  );
+  assert.ok(mirrorClientSrc.includes("captureStream(30)"));
 });

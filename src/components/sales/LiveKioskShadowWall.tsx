@@ -5,16 +5,23 @@ import {
   AlertTriangle,
   Battery,
   BatteryCharging,
+  BellRing,
   Clock,
   CopyPlus,
   Eye,
   Hand,
+  LayoutGrid,
   Lock,
+  MessageSquare,
+  Mic,
+  MicOff,
   Monitor,
   MousePointer2,
+  PictureInPicture2,
   Plus,
   Radio,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   ShieldCheck,
@@ -25,6 +32,7 @@ import {
   Video,
   VideoOff,
   Wifi,
+  Wrench,
   X,
 } from "lucide-react";
 import type {
@@ -34,6 +42,7 @@ import type {
   KioskWebRtcIceCandidate,
   PublicKioskLiveTileView,
 } from "@/lib/kiosk/kioskLiveSessionEngine";
+import { playStaffHelpRequestChime } from "@/lib/kiosk/kioskVisualMirrorClient";
 import type { CatalogTypeaheadItem } from "@/lib/catalog/catalogSearchEngine";
 import { resolveLineAmountPricing } from "@/lib/sales/amountPricingEngine";
 import { fmtNum } from "@/lib/formulas";
@@ -141,6 +150,19 @@ export function LiveKioskShadowWall({
   const [visualMirrorEnabled, setVisualMirrorEnabled] = useState<boolean>(true);
   const [remoteKioskSearch, setRemoteKioskSearch] = useState<string>("");
   const [webrtcConnected, setWebrtcConnected] = useState<boolean>(false);
+  const [lockCustomerInput, setLockCustomerInput] = useState<boolean>(false);
+  const [splitWallMode, setSplitWallMode] = useState<boolean>(false);
+  const [dockedDeviceIds, setDockedDeviceIds] = useState<string[]>([]);
+  const [pipDeviceId, setPipDeviceId] = useState<string | null>(null);
+  const [customBannerText, setCustomBannerText] = useState<string>("");
+  const [intercomActive, setIntercomActive] = useState<boolean>(false);
+  const [intercomBusy, setIntercomBusy] = useState<boolean>(false);
+  const [telemetryFps, setTelemetryFps] = useState<number>(0);
+  const [telemetryLatencyMs, setTelemetryLatencyMs] = useState<number | null>(null);
+  const [paymentMethods, setPaymentMethods] = useState<
+    Array<{ id: string; labelAr: string; channelType: string }>
+  >([]);
+  const [editPaymentMethodId, setEditPaymentMethodId] = useState<string>("");
   const [localStaffCursor, setLocalStaffCursor] = useState<{
     xRatio: number;
     yRatio: number;
@@ -188,9 +210,19 @@ export function LiveKioskShadowWall({
   const webrtcReceiverRef = useRef<{
     sessionId: string;
     pc: RTCPeerConnection;
+    dc: RTCDataChannel | null;
     appliedKioskIce: Set<string>;
     iceFlushTimer: number | null;
   } | null>(null);
+  const intercomSenderRef = useRef<{
+    sessionId: string;
+    pc: RTCPeerConnection;
+    stream: MediaStream;
+    appliedKioskIce: Set<string>;
+  } | null>(null);
+  const seenEscalationIdsRef = useRef<Set<string>>(new Set());
+  const frameTimestampsRef = useRef<number[]>([]);
+  const lastMeasuredFrameSeqRef = useRef<number>(0);
 
   useEffect(() => {
     activeLeaseRef.current = {
@@ -206,12 +238,18 @@ export function LiveKioskShadowWall({
 
   const teardownWebRtcReceiver = useCallback(() => {
     if (webrtcReceiverRef.current) {
-      const { pc, iceFlushTimer } = webrtcReceiverRef.current;
+      const { pc, dc, iceFlushTimer } = webrtcReceiverRef.current;
       if (iceFlushTimer !== null) {
         window.clearTimeout(iceFlushTimer);
       }
       try {
+        dc?.close();
+      } catch {
+        // ignore
+      }
+      try {
         pc.ontrack = null;
+        pc.ondatachannel = null;
         pc.onicecandidate = null;
         pc.onconnectionstatechange = null;
         pc.oniceconnectionstatechange = null;
@@ -250,6 +288,8 @@ export function LiveKioskShadowWall({
     setEditCustomerPhone(tile.customerPhone);
     setEditNotes(tile.notes);
     setEditStagingHint(tile.stagingHint);
+    setLockCustomerInput(Boolean(tile.lockCustomerInput));
+    setEditPaymentMethodId(tile.paymentChoice?.methodId || "");
     // Avoid scroll feedback loop while staff recently dragged the mirror scroll slider
     if (tile.kioskPointer && Date.now() - lastStaffScrollDragMsRef.current > 1500) {
       setMirrorScrollRatio(tile.kioskPointer.scrollYRatio);
@@ -280,11 +320,18 @@ export function LiveKioskShadowWall({
         const nextHolder = {
           sessionId: webrtc.sessionId,
           pc,
+          dc: null as RTCDataChannel | null,
           appliedKioskIce: new Set<string>(),
           iceFlushTimer: null as number | null,
         };
         webrtcReceiverRef.current = nextHolder;
         holder = nextHolder;
+
+        pc.ondatachannel = (evt) => {
+          if (evt.channel?.label === "kiosk-control") {
+            nextHolder.dc = evt.channel;
+          }
+        };
 
         pc.ontrack = (evt) => {
           const stream = evt.streams[0];
@@ -412,13 +459,59 @@ export function LiveKioskShadowWall({
       });
 
       const target = mergedSelected || incomingTiles.find((t) => t.deviceId === curDevId) || null;
+      // Trigger WebAudio counter chime on brand-new customer help request escalation
+      for (const t of incomingTiles) {
+        const key = t.aiEscalation?.active ? `${t.deviceId}:${t.aiEscalation.requestedAt}` : "";
+        if (key && !seenEscalationIdsRef.current.has(key)) {
+          seenEscalationIdsRef.current.add(key);
+          playStaffHelpRequestChime();
+          onToast(`🔔 طلب مساعدة فوري من شاشة: ${t.deviceLabel}`);
+        }
+      }
       if (target) {
+        // Compute live FPS & latency from frame sequence arrivals
+        const fSeq = target.visualFeed.frameSeq || 0;
+        if (fSeq > lastMeasuredFrameSeqRef.current) {
+          lastMeasuredFrameSeqRef.current = fSeq;
+          const now = Date.now();
+          const stamps = frameTimestampsRef.current;
+          stamps.push(now);
+          while (stamps.length > 10 || (stamps.length > 1 && now - stamps[0] > 5000)) {
+            stamps.shift();
+          }
+          if (stamps.length >= 2) {
+            const spanSec = Math.max(0.2, (stamps[stamps.length - 1] - stamps[0]) / 1000);
+            setTelemetryFps(Math.round(((stamps.length - 1) / spanSec) * 10) / 10);
+          }
+          if (target.visualFeed.capturedAt) {
+            const capMs = Date.parse(target.visualFeed.capturedAt);
+            if (Number.isFinite(capMs)) {
+              setTelemetryLatencyMs(Math.max(12, Math.min(9999, now - capMs)));
+            }
+          }
+        }
+        // Apply kiosk-side WebRTC intercom answer / ICE if intercom call is active
+        const ic = target.intercom;
+        if (ic && intercomSenderRef.current && intercomSenderRef.current.sessionId === ic.sessionId) {
+          const pc = intercomSenderRef.current.pc;
+          if (ic.kioskAnswerSdp && pc.signalingState === "have-local-offer") {
+            void pc
+              .setRemoteDescription({ type: "answer", sdp: ic.kioskAnswerSdp })
+              .catch(() => null);
+          }
+          for (const cand of ic.kioskIce || []) {
+            if (cand.candidate && !intercomSenderRef.current.appliedKioskIce.has(cand.candidate)) {
+              intercomSenderRef.current.appliedKioskIce.add(cand.candidate);
+              void pc.addIceCandidate(cand).catch(() => null);
+            }
+          }
+        }
         // Continuously mirror exact live cart items, counts, totals, and step (zero 0-item/0-total drift!)
         hydrateEditorFromTile(target, false);
         void syncWebRtcFromTile(target);
       }
     },
-    [hydrateEditorFromTile, syncWebRtcFromTile]
+    [hydrateEditorFromTile, syncWebRtcFromTile, onToast]
   );
 
   const fetchTilesSnapshot = useCallback(async () => {
@@ -573,6 +666,11 @@ export function LiveKioskShadowWall({
     [tiles, selectedDeviceId]
   );
 
+  const pipTile = useMemo(
+    () => (pipDeviceId ? tiles.find((t) => t.deviceId === pipDeviceId) || null : null),
+    [tiles, pipDeviceId]
+  );
+
   // Open camera-like Shadow View (logs KIOSK_SHADOW_OPEN & starts viewer presence heartbeat)
   const handleOpenShadowTile = useCallback(
     async (tile: PublicKioskLiveTileView) => {
@@ -612,9 +710,52 @@ export function LiveKioskShadowWall({
     [hydrateEditorFromTile, syncWebRtcFromTile, teardownWebRtcReceiver]
   );
 
+  const teardownIntercom = useCallback(async () => {
+    const devId = activeLeaseRef.current.deviceId;
+    if (intercomSenderRef.current) {
+      const { pc, stream } = intercomSenderRef.current;
+      try {
+        for (const t of stream.getTracks()) t.stop();
+      } catch {
+        // ignore
+      }
+      try {
+        pc.close();
+      } catch {
+        // ignore
+      }
+      intercomSenderRef.current = null;
+    }
+    setIntercomActive(false);
+    if (devId) {
+      await fetch("/api/sales/kiosk-live", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "INTERCOM_SIGNAL", deviceId: devId, active: false }),
+      }).catch(() => null);
+    }
+  }, []);
+
+  // Load tenant payment methods once for remote POS dock selector
+  useEffect(() => {
+    let active = true;
+    fetch("/api/sales/gate-queue?action=status", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { paymentMethods?: Array<{ id: string; labelAr: string; channelType: string }> } | null) => {
+        if (active && Array.isArray(d?.paymentMethods)) {
+          setPaymentMethods(d.paymentMethods);
+        }
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const handleCloseShadowPanel = useCallback(async () => {
     const devId = selectedDeviceId;
     const leaseId = activeLeaseId;
+    void teardownIntercom();
     teardownWebRtcReceiver();
     setSelectedDeviceId(null);
     setActiveLeaseId(null);
@@ -622,8 +763,13 @@ export function LiveKioskShadowWall({
     setLeaseConflictMsg(null);
     setCatalogQuery("");
     setCatalogHits([]);
+    setLockCustomerInput(false);
     setLocalStaffCursor({ xRatio: 0.5, yRatio: 0.5, visible: false });
     setLocalRipple(null);
+    frameTimestampsRef.current = [];
+    lastMeasuredFrameSeqRef.current = 0;
+    setTelemetryFps(0);
+    setTelemetryLatencyMs(null);
     localCartEditedRef.current = false;
     lastSyncedTileRevRef.current = -1;
 
@@ -647,7 +793,266 @@ export function LiveKioskShadowWall({
       }).catch(() => null);
     }
     void fetchTilesSnapshot();
-  }, [selectedDeviceId, activeLeaseId, fetchTilesSnapshot, teardownWebRtcReceiver]);
+  }, [selectedDeviceId, activeLeaseId, fetchTilesSnapshot, teardownWebRtcReceiver, teardownIntercom]);
+
+  // 1-click pickup: opens live stream AND acquires Takeover immediately (zero customer permission prompt)
+  const handleInstantPickup = useCallback(
+    async (tile: PublicKioskLiveTileView) => {
+      await handleOpenShadowTile(tile);
+      if (readOnly || !canTakeOver || !tile.allowStaffTakeover) return;
+      const res = await fetch("/api/sales/kiosk-live", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "TAKEOVER_ACQUIRE", deviceId: tile.deviceId }),
+      }).catch(() => null);
+      if (!res) return;
+      const d = (await res.json().catch(() => ({}))) as {
+        code?: string;
+        error?: string;
+        sessionLeaseId?: string;
+        leaseEpoch?: number;
+        expiresAt?: string;
+        tile?: PublicKioskLiveTileView;
+      };
+      if (res.status === 409 || d.code === "LEASE_HELD") {
+        setLeaseConflictMsg(d.error || "الشاشة قيد المساعدة حالياً من قِبل موظف آخر.");
+        return;
+      }
+      if (res.ok && d.sessionLeaseId) {
+        activeLeaseRef.current.leaseEpoch = typeof d.leaseEpoch === "number" ? d.leaseEpoch : null;
+        setActiveLeaseId(d.sessionLeaseId);
+        setLeaseExpiresAt(d.expiresAt || null);
+        if (d.tile) {
+          setTiles((prev) => prev.map((x) => (x.deviceId === d.tile!.deviceId ? d.tile! : x)));
+          hydrateEditorFromTile(d.tile, true);
+        }
+        onToast(`⚡ تم استلام شاشة (${tile.deviceLabel}) والتحكم بها فوراً`);
+      }
+    },
+    [handleOpenShadowTile, readOnly, canTakeOver, hydrateEditorFromTile, onToast]
+  );
+
+  const handleToggleCustomerTouchLock = useCallback(async () => {
+    if (!selectedDeviceId || !activeLeaseId) return;
+    const nextLocked = !lockCustomerInput;
+    setLockCustomerInput(nextLocked);
+    const res = await fetch("/api/sales/kiosk-live", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "TAKEOVER_LOCK_INPUT",
+        deviceId: selectedDeviceId,
+        sessionLeaseId: activeLeaseId,
+        ...(activeLeaseRef.current.leaseEpoch ? { leaseEpoch: activeLeaseRef.current.leaseEpoch } : {}),
+        locked: nextLocked,
+      }),
+    }).catch(() => null);
+    if (res?.ok) {
+      onToast(nextLocked ? "🔒 تم قفل لمس العميل مؤقتاً أثناء تعديل السلة" : "🔓 تم السماح للعميل بالتفاعل مجدداً");
+    } else {
+      setLockCustomerInput(!nextLocked);
+    }
+  }, [selectedDeviceId, activeLeaseId, lockCustomerInput, onToast]);
+
+  const handleSendRemoteKey = useCallback(
+    async (opts: {
+      key: string;
+      text?: string;
+      target?: "active" | "search" | "barcode";
+      replace?: boolean;
+      submit?: boolean;
+    }) => {
+      const devId = activeLeaseRef.current.deviceId;
+      const leaseId = activeLeaseRef.current.leaseId;
+      if (!devId || !leaseId) return;
+      const dc = webrtcReceiverRef.current?.dc;
+      const seq = Date.now();
+      if (dc && dc.readyState === "open") {
+        try {
+          dc.send(JSON.stringify({ type: "key", event: { seq, ...opts, at: new Date().toISOString() } }));
+        } catch {
+          // fallback to HTTP below
+        }
+      }
+      await fetch("/api/sales/kiosk-live", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "TAKEOVER_KEY",
+          deviceId: devId,
+          sessionLeaseId: leaseId,
+          ...(activeLeaseRef.current.leaseEpoch ? { leaseEpoch: activeLeaseRef.current.leaseEpoch } : {}),
+          ...opts,
+        }),
+      }).catch(() => null);
+    },
+    []
+  );
+
+  const handleSendQuickBanner = useCallback(
+    async (text: string, tone: "info" | "success" | "warning" = "info") => {
+      if (!selectedDeviceId || !text.trim()) return;
+      const res = await fetch("/api/sales/kiosk-live", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "QUICK_BANNER",
+          deviceId: selectedDeviceId,
+          text: text.trim(),
+          tone,
+          ttlSec: 45,
+        }),
+      }).catch(() => null);
+      if (res?.ok) {
+        setCustomBannerText("");
+        onToast(`📢 تم عرض الرسالة على شاشة الكشك: ${text.trim()}`);
+      }
+    },
+    [selectedDeviceId, onToast]
+  );
+
+  const handleClearQuickBanner = useCallback(async () => {
+    if (!selectedDeviceId) return;
+    await fetch("/api/sales/kiosk-live", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "QUICK_BANNER_CLEAR", deviceId: selectedDeviceId }),
+    }).catch(() => null);
+  }, [selectedDeviceId]);
+
+  const handleToggleIntercom = useCallback(async () => {
+    if (!selectedDeviceId) return;
+    if (intercomActive) {
+      await teardownIntercom();
+      onToast("تم إنهاء النداء الصوتي");
+      return;
+    }
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getUserMedia !== "function" ||
+      typeof RTCPeerConnection === "undefined"
+    ) {
+      onToast("النداء الصوتي غير مدعوم على هذا المتصفح — استخدم الرسائل الفورية للكشك.");
+      return;
+    }
+    setIntercomBusy(true);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      const sessionId = `icm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      const pc = new RTCPeerConnection({
+        iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+      });
+      stream.getAudioTracks().forEach((track) => pc.addTrack(track, stream));
+      intercomSenderRef.current = { sessionId, pc, stream, appliedKioskIce: new Set() };
+
+      pc.onicecandidate = (evt) => {
+        if (evt.candidate?.candidate && intercomSenderRef.current?.sessionId === sessionId) {
+          void fetch("/api/sales/kiosk-live", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "INTERCOM_SIGNAL",
+              deviceId: selectedDeviceId,
+              sessionId,
+              active: true,
+              staffIceCandidates: [
+                {
+                  candidate: evt.candidate.candidate,
+                  sdpMid: evt.candidate.sdpMid ?? null,
+                  sdpMLineIndex: evt.candidate.sdpMLineIndex ?? null,
+                },
+              ],
+            }),
+          }).catch(() => null);
+        }
+      };
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await fetch("/api/sales/kiosk-live", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "INTERCOM_SIGNAL",
+          deviceId: selectedDeviceId,
+          sessionId,
+          active: true,
+          staffOfferSdp: offer.sdp,
+        }),
+      });
+      setIntercomActive(true);
+      onToast("🎙️ النداء الصوتي المباشر مع شاشة الكشك نشط الآن");
+    } catch {
+      onToast("تعذر الوصول للميكروفون — يمكنك استخدام أزرار الرسائل الفورية للكشك.");
+    } finally {
+      setIntercomBusy(false);
+    }
+  }, [selectedDeviceId, intercomActive, teardownIntercom, onToast]);
+
+  const handleRemoteRecovery = useCallback(
+    async (kind: "RELOAD_CATALOG" | "RELOAD_PAGE" | "MAINTENANCE_ON" | "MAINTENANCE_OFF") => {
+      if (!selectedDeviceId || busyAction) return;
+      setBusyAction(`recovery_${kind}`);
+      try {
+        const res = await fetch("/api/sales/kiosk-live", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "REMOTE_RECOVERY", deviceId: selectedDeviceId, kind }),
+        });
+        if (res.ok) {
+          const msg =
+            kind === "MAINTENANCE_ON"
+              ? "🔒 تم تفعيل قفل الصيانة على شاشة الكشك"
+              : kind === "MAINTENANCE_OFF"
+                ? "✅ تم إلغاء قفل الصيانة واستئناف عمل الشاشة"
+                : "🔄 تم إرسال أمر تحديث شاشة الكشك عن بُعد";
+          onToast(msg);
+          void fetchTilesSnapshot();
+        }
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [selectedDeviceId, busyAction, fetchTilesSnapshot, onToast]
+  );
+
+  const handleRemoteCartReset = useCallback(async () => {
+    if (!selectedDeviceId || busyAction) return;
+    setBusyAction("reset_cart");
+    try {
+      const res = await fetch("/api/sales/kiosk-live", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "REMOTE_CART_RESET",
+          deviceId: selectedDeviceId,
+          returnToAttract: true,
+        }),
+      });
+      const d = (await res.json().catch(() => ({}))) as { tile?: PublicKioskLiveTileView; error?: string };
+      if (!res.ok) {
+        onToast(d.error || "تعذر إعادة ضبط السلة");
+        return;
+      }
+      if (d.tile) {
+        setTiles((prev) => prev.map((x) => (x.deviceId === d.tile!.deviceId ? d.tile! : x)));
+        hydrateEditorFromTile(d.tile, true);
+      }
+      onToast("🧹 تم مسح السلة وإعادة شاشة الكشك لوضع الاستعداد");
+    } finally {
+      setBusyAction(null);
+    }
+  }, [selectedDeviceId, busyAction, hydrateEditorFromTile, onToast]);
+
+  const toggleDockedDevice = useCallback((deviceId: string) => {
+    setDockedDeviceIds((prev) => {
+      if (prev.includes(deviceId)) return prev.filter((id) => id !== deviceId);
+      if (prev.length >= 4) return [...prev.slice(1), deviceId];
+      return [...prev, deviceId];
+    });
+    setSplitWallMode(true);
+  }, []);
 
   const handleToggleVisualMirror = useCallback(async () => {
     if (!selectedDeviceId) return;
@@ -788,6 +1193,12 @@ export function LiveKioskShadowWall({
     customerPhone?: string;
     notes?: string;
     stagingHint?: "COUNTER_PICKUP" | "WAREHOUSE_STAGING";
+    paymentChoice?: {
+      methodId: string | null;
+      labelAr: string | null;
+      channelType: string | null;
+      reference: string | null;
+    };
   }) {
     if (!selectedTile || !activeLeaseId) return;
     if (next.cartLines !== undefined) localCartEditedRef.current = true;
@@ -843,7 +1254,7 @@ export function LiveKioskShadowWall({
       if (!devId || !leaseId) return;
 
       const nowMs = Date.now();
-      if (!opts.click && opts.visible !== false && nowMs - lastPointerSentMsRef.current < 190) {
+      if (!opts.click && opts.visible !== false && nowMs - lastPointerSentMsRef.current < 120) {
         return;
       }
       lastPointerSentMsRef.current = nowMs;
@@ -861,6 +1272,25 @@ export function LiveKioskShadowWall({
         window.setTimeout(() => {
           setLocalRipple((cur) => (cur?.seq === rippleSeq ? null : cur));
         }, 850);
+      }
+
+      // Instant sub-50ms echo over WebRTC DataChannel when connected
+      const dc = webrtcReceiverRef.current?.dc;
+      if (dc && dc.readyState === "open") {
+        try {
+          dc.send(
+            JSON.stringify({
+              type: "pointer",
+              xRatio: opts.xRatio,
+              yRatio: opts.yRatio,
+              scrollYRatio: opts.scrollYRatio ?? mirrorScrollRatio,
+              visible: opts.visible !== false,
+              clickRipple,
+            })
+          );
+        } catch {
+          // continue to HTTP fallback below
+        }
       }
 
       staffPointerSeqRef.current += 1;
@@ -1135,16 +1565,102 @@ export function LiveKioskShadowWall({
             خامل: {counts.idle}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={() => void fetchTilesSnapshot()}
-          disabled={loading}
-          className="px-2.5 py-1 rounded-xl border border-slate-300 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1"
-        >
-          <RefreshCw className={`w-3 h-3 ${loading ? "animate-spin" : ""}`} />
-          <span>تحديث البث</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="kiosk-split-wall-toggle"
+            onClick={() => {
+              setSplitWallMode((v) => !v);
+              if (dockedDeviceIds.length === 0) {
+                setDockedDeviceIds(tiles.slice(0, 4).map((t) => t.deviceId));
+              }
+            }}
+            className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 ${
+              splitWallMode
+                ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200"
+                : "border-slate-300 dark:border-slate-700"
+            }`}
+          >
+            <LayoutGrid className="w-3 h-3" />
+            <span>وضع تعدد الشاشات ({Math.min(4, dockedDeviceIds.length || tiles.length)})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void fetchTilesSnapshot()}
+            disabled={loading}
+            className="px-2.5 py-1 rounded-xl border border-slate-300 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1"
+          >
+            <RefreshCw className={`w-3 h-3 ${loading ? "animate-spin" : ""}`} />
+            <span>تحديث البث</span>
+          </button>
+        </div>
       </div>
+
+      {/* Multi-Kiosk Split-Screen Wall (up to 4 live streams side-by-side) */}
+      {splitWallMode && (
+        <div
+          data-testid="kiosk-split-screen-wall"
+          className="grid grid-cols-1 md:grid-cols-2 gap-2.5 p-2.5 rounded-2xl bg-slate-950 border border-slate-800"
+        >
+          {(dockedDeviceIds.length > 0
+            ? dockedDeviceIds
+                .map((id) => tiles.find((t) => t.deviceId === id))
+                .filter((t): t is PublicKioskLiveTileView => Boolean(t))
+            : tiles.slice(0, 4)
+          ).slice(0, 4).map((tile) => (
+            <div
+              key={tile.deviceId}
+              className="rounded-xl border border-slate-800 bg-slate-900 overflow-hidden flex flex-col"
+            >
+              <div className="px-2.5 py-1.5 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-2 text-[10px] text-white">
+                <span className="font-black truncate flex items-center gap-1.5">
+                  <span className={`w-1.5 h-1.5 rounded-full ${STATUS_META[tile.status].dotCls}`} />
+                  {tile.deviceLabel}
+                </span>
+                <div className="flex items-center gap-1">
+                  <span className="font-mono text-emerald-300 font-bold">
+                    {formatMoney(tile.cartTotal, tile.currency)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleInstantPickup(tile)}
+                    className="px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold"
+                  >
+                    استلام
+                  </button>
+                  <button
+                    type="button"
+                    title="نافذة عائمة"
+                    onClick={() => setPipDeviceId(tile.deviceId)}
+                    className="p-0.5 rounded hover:bg-slate-800 text-slate-300"
+                  >
+                    <PictureInPicture2 className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+              <div className="aspect-[16/10] bg-slate-950 flex items-center justify-center relative">
+                {tile.visualFeed.frameDataUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={tile.visualFeed.frameDataUrl}
+                    alt={tile.deviceLabel}
+                    className="w-full h-full object-contain"
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenShadowTile(tile)}
+                    className="text-[11px] text-slate-400 hover:text-emerald-300 font-bold flex items-center gap-1.5"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>فتح البث المباشر</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Compact CCTV-Style Kiosk Tiles Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
@@ -1216,10 +1732,30 @@ export function LiveKioskShadowWall({
               {tile.aiEscalation?.active && (
                 <div
                   data-testid={`kiosk-tile-ai-escalation-${tile.deviceId}`}
-                  className="px-2 py-1 rounded-xl bg-amber-100 dark:bg-amber-950/60 border border-amber-400 text-amber-950 dark:text-amber-100 text-[10px] font-extrabold flex items-center gap-1.5"
+                  className="px-2 py-1.5 rounded-xl bg-amber-100 dark:bg-amber-950/70 border border-amber-500 text-amber-950 dark:text-amber-100 text-[10px] font-extrabold space-y-1.5"
                 >
-                  <Sparkles className="w-3 h-3 text-amber-600 shrink-0 animate-pulse" />
-                  <span className="truncate">طلب مساعدة موظف: {tile.aiEscalation.summary}</span>
+                  <div className="flex items-center gap-1.5">
+                    <BellRing className="w-3.5 h-3.5 text-amber-600 shrink-0 animate-bounce" />
+                    <span className="truncate">طلب مساعدة فوري: {tile.aiEscalation.summary}</span>
+                  </div>
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    data-testid={`kiosk-tile-instant-pickup-${tile.deviceId}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleInstantPickup(tile);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.stopPropagation();
+                        void handleInstantPickup(tile);
+                      }
+                    }}
+                    className="w-full py-1 px-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-center font-black cursor-pointer"
+                  >
+                    استلام الشاشة فوراً
+                  </div>
                 </div>
               )}
 
@@ -1358,6 +1894,23 @@ export function LiveKioskShadowWall({
               )}
               <button
                 type="button"
+                title="تثبيت في جدار الشاشات المتعددة"
+                onClick={() => toggleDockedDevice(selectedTile.deviceId)}
+                className="p-1.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-800"
+              >
+                <LayoutGrid className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                title="فتح في نافذة عائمة (PiP)"
+                data-testid="kiosk-shadow-pip-btn"
+                onClick={() => setPipDeviceId(selectedTile.deviceId)}
+                className="p-1.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-800"
+              >
+                <PictureInPicture2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
                 aria-label="إغلاق عرض المراقبة"
                 onClick={() => void handleCloseShadowPanel()}
                 className="p-1.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-800"
@@ -1417,11 +1970,24 @@ export function LiveKioskShadowWall({
                         ? "WEBRTC LIVE"
                         : selectedTile.visualFeed.frameDataUrl
                           ? `LIVE STREAM · #${selectedTile.visualFeed.frameSeq}`
-                          : selectedTile.visualFeed.optIn
-                            ? "بانتظار الإطار التالي..."
-                            : "معاينة هيكلية (البث المرئي اختياري)"}
+                          : "جاري الاتصال بالبث المباشر..."}
                   </span>
                 </span>
+                {telemetryFps > 0 && (
+                  <span className="font-mono px-1.5 py-0.5 rounded bg-emerald-900/70 text-emerald-200">
+                    {telemetryFps} FPS
+                  </span>
+                )}
+                {telemetryLatencyMs !== null && (
+                  <span className="font-mono px-1.5 py-0.5 rounded bg-slate-800 text-sky-300">
+                    {telemetryLatencyMs} ms
+                  </span>
+                )}
+                {selectedTile.visualFeed.frameWidth > 0 && (
+                  <span className="font-mono text-slate-400">
+                    {selectedTile.visualFeed.frameWidth}×{selectedTile.visualFeed.frameHeight}
+                  </span>
+                )}
                 {selectedTile.visualFeed.bytesApprox > 0 && (
                   <span className="font-mono text-slate-400">
                     ~{Math.max(1, Math.round(selectedTile.visualFeed.bytesApprox / 1024))} KB
@@ -1434,26 +2000,136 @@ export function LiveKioskShadowWall({
                   </span>
                 )}
               </div>
-              <div className="flex items-center gap-2 text-slate-300">
-                {activeLeaseId ? (
-                  <span className="text-emerald-300 font-bold">
-                    حرّك المؤشر أو انقر على الشاشة لإظهار مؤشر الموظف على الكشك
-                  </span>
-                ) : (
-                  <span className="text-slate-400">وضع المشاهدة فقط (Read-Only)</span>
-                )}
+              <div className="flex flex-wrap items-center gap-1.5 text-slate-300">
+                <button
+                  type="button"
+                  data-testid="kiosk-recovery-reload-btn"
+                  disabled={Boolean(busyAction) || readOnly}
+                  onClick={() => void handleRemoteRecovery("RELOAD_CATALOG")}
+                  className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold inline-flex items-center gap-1"
+                  title="تحديث شاشة الكشك والكتالوج عن بُعد"
+                >
+                  <RefreshCw className="w-2.5 h-2.5" />
+                  <span>تحديث الشاشة عن بُعد</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="kiosk-recovery-maintenance-btn"
+                  disabled={Boolean(busyAction) || readOnly}
+                  onClick={() =>
+                    void handleRemoteRecovery(
+                      selectedTile.maintenanceMode ? "MAINTENANCE_OFF" : "MAINTENANCE_ON"
+                    )
+                  }
+                  className={`px-2 py-0.5 rounded font-bold inline-flex items-center gap-1 ${
+                    selectedTile.maintenanceMode
+                      ? "bg-amber-500 text-slate-950"
+                      : "bg-slate-800 hover:bg-slate-700 text-amber-300"
+                  }`}
+                >
+                  <Wrench className="w-2.5 h-2.5" />
+                  <span>{selectedTile.maintenanceMode ? "إلغاء الصيانة" : "قفل صيانة"}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="kiosk-recovery-reset-cart-btn"
+                  disabled={Boolean(busyAction) || readOnly}
+                  onClick={() => void handleRemoteCartReset()}
+                  className="px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-900/70 text-rose-300 font-bold inline-flex items-center gap-1"
+                >
+                  <RotateCcw className="w-2.5 h-2.5" />
+                  <span>إعادة ضبط السلة</span>
+                </button>
               </div>
             </div>
 
-            {activeLeaseId && (
-              <div className="px-3 py-2 bg-slate-900 border-b border-slate-800 flex flex-wrap items-center gap-2 text-[11px]">
-                <span className="font-extrabold text-emerald-300">تحكم مباشر بشاشة العميل:</span>
+            {/* 2-Way Counter Intercom & Quick-Prompt Banners Dock */}
+            {!readOnly && canTakeOver && (
+              <div className="px-3 py-1.5 bg-slate-900/90 border-b border-slate-800 flex flex-wrap items-center gap-1.5 text-[10px]">
+                <button
+                  type="button"
+                  data-testid="kiosk-intercom-toggle-btn"
+                  disabled={intercomBusy}
+                  onClick={() => void handleToggleIntercom()}
+                  className={`px-2.5 py-1 rounded-lg font-extrabold inline-flex items-center gap-1 ${
+                    intercomActive
+                      ? "bg-rose-600 text-white animate-pulse"
+                      : "bg-indigo-600 hover:bg-indigo-500 text-white"
+                  }`}
+                >
+                  {intercomActive ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
+                  <span>{intercomActive ? "إيقاف النداء الصوتي" : "تحدث مع العميل"}</span>
+                </button>
+                <span className="text-slate-500 mx-0.5">|</span>
+                {[
+                  { text: "يرجى التوجه إلى كاشير رقم 2", tone: "info" as const },
+                  { text: "تم تجهيز طلبك بالكامل", tone: "success" as const },
+                  { text: "يرجى تأكيد الكمية المطلوبة", tone: "warning" as const },
+                ].map((preset) => (
+                  <button
+                    key={preset.text}
+                    type="button"
+                    onClick={() => void handleSendQuickBanner(preset.text, preset.tone)}
+                    className="px-2 py-1 rounded-lg border border-slate-700 bg-slate-800 hover:border-emerald-500 text-slate-200 font-bold inline-flex items-center gap-1"
+                  >
+                    <MessageSquare className="w-2.5 h-2.5 text-emerald-400" />
+                    <span>{preset.text}</span>
+                  </button>
+                ))}
                 <input
                   type="text"
+                  value={customBannerText}
+                  onChange={(e) => setCustomBannerText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && customBannerText.trim()) {
+                      void handleSendQuickBanner(customBannerText, "info");
+                    }
+                  }}
+                  placeholder="رسالة سريعة..."
+                  className="min-w-[130px] flex-1 max-w-[200px] rounded-lg border border-slate-700 bg-slate-950 px-2 py-0.5 text-white placeholder:text-slate-500"
+                />
+                {selectedTile.quickBanner && (
+                  <button
+                    type="button"
+                    onClick={() => void handleClearQuickBanner()}
+                    className="px-1.5 py-0.5 rounded bg-rose-900/60 text-rose-200 font-bold"
+                  >
+                    إخفاء الرسالة
+                  </button>
+                )}
+              </div>
+            )}
+
+            {activeLeaseId && (
+              <div className="px-3 py-2 bg-slate-900 border-b border-slate-800 flex flex-wrap items-center gap-2 text-[11px]">
+                <span className="font-extrabold text-emerald-300">شريط الأوامر والباركود:</span>
+                <button
+                  type="button"
+                  data-testid="kiosk-touch-lock-toggle-btn"
+                  onClick={() => void handleToggleCustomerTouchLock()}
+                  className={`px-2.5 py-1 rounded-lg font-extrabold inline-flex items-center gap-1 ${
+                    lockCustomerInput
+                      ? "bg-indigo-600 text-white"
+                      : "border border-slate-700 bg-slate-800 text-slate-200 hover:border-indigo-400"
+                  }`}
+                >
+                  {lockCustomerInput ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                  <span>{lockCustomerInput ? "لمس العميل مقفل" : "قفل لمس العميل مؤقتاً"}</span>
+                </button>
+                <input
+                  type="text"
+                  data-testid="kiosk-remote-command-input"
                   value={remoteKioskSearch}
                   onChange={(e) => setRemoteKioskSearch(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && selectedDeviceId && activeLeaseId) {
+                      void handleSendRemoteKey({
+                        key: "Enter",
+                        text: remoteKioskSearch.trim(),
+                        target: "barcode",
+                        replace: true,
+                        submit: true,
+                      });
                       void fetch("/api/sales/kiosk-live", {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
@@ -1474,6 +2150,12 @@ export function LiveKioskShadowWall({
                   type="button"
                   onClick={() => {
                     if (!selectedDeviceId || !activeLeaseId) return;
+                    void handleSendRemoteKey({
+                      key: "Text",
+                      text: remoteKioskSearch.trim(),
+                      target: "search",
+                      replace: true,
+                    });
                     void fetch("/api/sales/kiosk-live", {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
@@ -1495,6 +2177,12 @@ export function LiveKioskShadowWall({
                   onClick={() => {
                     setRemoteKioskSearch("");
                     if (!selectedDeviceId || !activeLeaseId) return;
+                    void handleSendRemoteKey({
+                      key: "Escape",
+                      text: "",
+                      target: "search",
+                      replace: true,
+                    });
                     void fetch("/api/sales/kiosk-live", {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
@@ -1515,6 +2203,32 @@ export function LiveKioskShadowWall({
 
             <div
               data-testid="kiosk-visual-mirror-surface"
+              tabIndex={activeLeaseId ? 0 : -1}
+              onKeyDown={(e) => {
+                if (!activeLeaseId) return;
+                if (e.ctrlKey || e.metaKey || e.altKey) return;
+                if (e.key === "Backspace" || e.key === "Enter" || e.key === "Escape") {
+                  e.preventDefault();
+                  void handleSendRemoteKey({ key: e.key, target: "active" });
+                } else if (e.key.length === 1) {
+                  e.preventDefault();
+                  void handleSendRemoteKey({ key: e.key, text: e.key, target: "active" });
+                }
+              }}
+              onWheel={(e) => {
+                if (!activeLeaseId) return;
+                const delta = e.deltaY > 0 ? 0.08 : -0.08;
+                const nextRatio = Math.max(0, Math.min(1, mirrorScrollRatio + delta));
+                if (nextRatio === mirrorScrollRatio) return;
+                lastStaffScrollDragMsRef.current = Date.now();
+                setMirrorScrollRatio(nextRatio);
+                void sendStaffPointer({
+                  xRatio: localStaffCursor.xRatio,
+                  yRatio: localStaffCursor.yRatio,
+                  scrollYRatio: nextRatio,
+                  visible: true,
+                });
+              }}
               onPointerMove={(e) => {
                 if (!activeLeaseId) return;
                 const rect = e.currentTarget.getBoundingClientRect();
@@ -1535,6 +2249,7 @@ export function LiveKioskShadowWall({
               }}
               onClick={(e) => {
                 if (!activeLeaseId) return;
+                e.currentTarget.focus();
                 const rect = e.currentTarget.getBoundingClientRect();
                 if (rect.width <= 0 || rect.height <= 0) return;
                 const xRatio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
@@ -1542,7 +2257,7 @@ export function LiveKioskShadowWall({
                 setLocalStaffCursor({ xRatio, yRatio, visible: true });
                 void sendStaffPointer({ xRatio, yRatio, visible: true, click: true });
               }}
-              className={`relative w-full aspect-[16/10] max-h-[300px] bg-slate-900 select-none overflow-hidden flex items-center justify-center ${
+              className={`relative w-full aspect-[16/10] max-h-[420px] bg-slate-900 select-none overflow-hidden flex items-center justify-center focus:outline-none focus:ring-2 focus:ring-emerald-500/60 ${
                 activeLeaseId ? "cursor-crosshair" : "cursor-default"
               }`}
             >
@@ -1555,7 +2270,7 @@ export function LiveKioskShadowWall({
                 className={`w-full h-full object-contain ${webrtcConnected ? "block" : "hidden"}`}
               />
 
-              {/* Privacy-Safe Low-FPS Masked Snapshot Fallback */}
+              {/* Zero-Taint High-Fidelity Live Viewport Stream */}
               {!webrtcConnected && visualMirrorEnabled && selectedTile.visualFeed.frameDataUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
@@ -1565,38 +2280,15 @@ export function LiveKioskShadowWall({
                   className="w-full h-full object-contain pointer-events-none"
                 />
               ) : !webrtcConnected ? (
-                /* Structured Live Fallback Preview when Kiosk Visual Opt-In is OFF or Paused */
-                <div className="w-full h-full p-4 flex flex-col justify-between text-right bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/50">
-                  <div className="flex items-center justify-between gap-2 text-[11px] border-b border-slate-800 pb-2">
-                    <span className="font-black text-emerald-300">
-                      {selectedTile.deviceLabel} · {STEP_LABEL_AR[selectedTile.activeStep]}
-                    </span>
-                    <span className="font-mono text-slate-400">
-                      {selectedTile.searchQuery ? `بحث: ${selectedTile.searchQuery}` : selectedTile.selectedCategory}
-                    </span>
+                <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-slate-300 bg-slate-950">
+                  <RefreshCw className="w-6 h-6 text-emerald-400 animate-spin" />
+                  <div className="text-xs font-extrabold">
+                    {!visualMirrorEnabled
+                      ? "تم إيقاف البث المرئي مؤقتاً — اضغط «البث المرئي» للاستئناف"
+                      : "جاري استقبال البث الحي من شاشة الكشك..."}
                   </div>
-                  <div className="grid grid-cols-2 gap-3 my-auto text-xs">
-                    <div className="rounded-xl bg-slate-800/70 border border-slate-700 p-3 space-y-1">
-                      <div className="text-[10px] text-slate-400">حالة سلة الكشك الحية</div>
-                      <div className="font-black text-lg text-emerald-400 font-mono">
-                        {displayedCount} صنف
-                      </div>
-                      <div className="font-mono font-bold text-slate-200">
-                        {formatMoney(displayedTotal, selectedTile.currency)}
-                      </div>
-                    </div>
-                    <div className="rounded-xl bg-slate-800/70 border border-slate-700 p-3 space-y-1">
-                      <div className="text-[10px] text-slate-400">البث المرئي (Opt-In)</div>
-                      <div className="text-[11px] text-slate-300 leading-relaxed">
-                        {selectedTile.visualFeed.piiRedactedBlocked
-                          ? "تم حجب الإطار غير المقنّع تلقائياً لحماية خصوصية العميل."
-                          : "لتشغيل الكاميرا المرئية أو WebRTC، فعّل زر «مشاركة الشاشة» على شاشة الكشك."}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="text-[10px] text-slate-400 flex items-center justify-between">
-                    <span>الخصوصية: يتوقف البث تلقائياً عند إغلاق هذه اللوحة</span>
-                    <span className="font-mono">rev #{selectedTile.revision}</span>
+                  <div className="text-[10px] font-mono text-slate-500">
+                    {selectedTile.deviceLabel} · rev #{selectedTile.revision}
                   </div>
                 </div>
               ) : null}
@@ -1723,7 +2415,7 @@ export function LiveKioskShadowWall({
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
                 <input id="fld-livekioskshadowwall-3" name="fld_livekioskshadowwall_4" aria-label="اسم العميل (اختياري)"
                   type="text"
                   value={editCustomerName}
@@ -1745,6 +2437,31 @@ export function LiveKioskShadowWall({
                   placeholder="جوال العميل (اختياري)"
                   className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-mono text-right font-bold"
                 />
+                <select
+                  aria-label="طريقة الدفع المفضلة"
+                  value={editPaymentMethodId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setEditPaymentMethodId(nextId);
+                    const pm = paymentMethods.find((m) => m.id === nextId);
+                    void pushTakeoverPatch({
+                      paymentChoice: {
+                        methodId: nextId || null,
+                        labelAr: pm?.labelAr ?? null,
+                        channelType: pm?.channelType ?? null,
+                        reference: null,
+                      },
+                    });
+                  }}
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-bold"
+                >
+                  <option value="">طريقة الدفع (افتراضي)</option>
+                  {paymentMethods.map((pm) => (
+                    <option key={pm.id} value={pm.id}>
+                      {pm.labelAr}
+                    </option>
+                  ))}
+                </select>
                 <select id="fld-livekioskshadowwall-7" name="fld_livekioskshadowwall_8"
                   aria-label="توجيه التجهيز"
                   value={editStagingHint}
@@ -1832,7 +2549,43 @@ export function LiveKioskShadowWall({
                           </span>
                         )}
                       </td>
-                      <td className="p-2 text-slate-600 dark:text-slate-300">{line.unitLabel}</td>
+                      <td className="p-2 text-slate-600 dark:text-slate-300">
+                        {activeLeaseId ? (
+                          <select
+                            aria-label="تغيير الوحدة"
+                            value={line.unitCode}
+                            onChange={(e) => {
+                              const nextCode = e.target.value;
+                              const labelMap: Record<string, string> = {
+                                CARTON: "كرتون",
+                                PACK: "شدة",
+                                PIECE: "حبة",
+                                KG: "كيلوجرام",
+                              };
+                              const nextLines = editLines.map((l) =>
+                                l.key === line.key
+                                  ? {
+                                      ...l,
+                                      unitCode: nextCode,
+                                      unitLabel: labelMap[nextCode] || nextCode,
+                                    }
+                                  : l
+                              );
+                              setEditLines(nextLines);
+                              void pushTakeoverPatch({ cartLines: nextLines });
+                            }}
+                            className="rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-1.5 py-0.5 text-[11px] font-bold"
+                          >
+                            <option value={line.unitCode}>{line.unitLabel}</option>
+                            {line.unitCode !== "CARTON" && <option value="CARTON">كرتون</option>}
+                            {line.unitCode !== "PACK" && <option value="PACK">شدة</option>}
+                            {line.unitCode !== "PIECE" && <option value="PIECE">حبة</option>}
+                            {line.unitCode !== "KG" && <option value="KG">كيلوجرام</option>}
+                          </select>
+                        ) : (
+                          line.unitLabel
+                        )}
+                      </td>
                       <td className="p-2">
                         {activeLeaseId ? (
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -2006,6 +2759,56 @@ export function LiveKioskShadowWall({
                 </span>
               </button>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Floating Resizable Picture-in-Picture (PiP) Window */}
+      {pipTile && (
+        <div
+          data-testid="kiosk-pip-floating-window"
+          className="fixed bottom-4 left-4 z-[80] w-[340px] min-w-[260px] max-w-[90vw] resize overflow-hidden rounded-2xl border-2 border-emerald-500 bg-slate-950 text-white shadow-2xl"
+        >
+          <div className="px-2.5 py-1.5 bg-slate-900 border-b border-slate-800 flex items-center justify-between gap-2 text-[11px]">
+            <span className="font-black truncate flex items-center gap-1.5">
+              <span className={`w-2 h-2 rounded-full ${STATUS_META[pipTile.status].dotCls}`} />
+              {pipTile.deviceLabel}
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => void handleInstantPickup(pipTile)}
+                className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold"
+              >
+                تحكم
+              </button>
+              <button
+                type="button"
+                aria-label="إغلاق النافذة العائمة"
+                onClick={() => setPipDeviceId(null)}
+                className="p-0.5 rounded hover:bg-slate-800"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+          <div className="aspect-[16/10] bg-slate-950 flex items-center justify-center">
+            {pipTile.visualFeed.frameDataUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={pipTile.visualFeed.frameDataUrl}
+                alt={pipTile.deviceLabel}
+                className="w-full h-full object-contain"
+              />
+            ) : (
+              <span className="text-[11px] text-slate-400">جاري استقبال البث الحي...</span>
+            )}
+          </div>
+          <div className="px-2.5 py-1 bg-slate-900/95 border-t border-slate-800 flex items-center justify-between text-[10px]">
+            <span>{pipTile.cartCount} صنف</span>
+            <span className="font-mono font-bold text-emerald-300">
+              {formatMoney(pipTile.cartTotal, pipTile.currency)}
+            </span>
           </div>
         </div>
       )}

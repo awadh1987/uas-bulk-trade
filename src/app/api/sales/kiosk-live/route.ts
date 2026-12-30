@@ -8,16 +8,23 @@ import {
   KioskLeaseConflictError,
   acquireKioskTakeoverLease,
   applyKioskTakeoverPatch,
+  clearKioskQuickBanner,
   cloneLiveKioskToDirectSalesDraft,
   closeKioskShadow,
+  enqueueKioskRemoteKeyEvent,
   getNextTenantStreamSeq,
   heartbeatKioskTakeoverLease,
   listTenantLiveKioskTiles,
   openOrHeartbeatKioskShadow,
+  relayKioskIntercomSignal,
   relayKioskVisualSignal,
   releaseKioskTakeoverLease,
+  resetKioskCartRemotely,
+  sendKioskQuickBanner,
+  setKioskCustomerTouchLock,
   submitKioskTakeoverOrder,
   subscribeTenantKioskLive,
+  triggerKioskRemoteRecovery,
   updateKioskTakeoverPointer,
 } from "@/lib/kiosk/kioskLiveSessionEngine";
 
@@ -422,6 +429,104 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, ...res }, { status: 201 });
     }
 
+    if (action === "TAKEOVER_LOCK_INPUT") {
+      const sessionLeaseId = String(body.sessionLeaseId || "").trim();
+      if (!sessionLeaseId) return jsonError("معرف جلسة التحكم (sessionLeaseId) مطلوب.", 400);
+      const res = await setKioskCustomerTouchLock({
+        tenantSlug,
+        deviceId,
+        sessionLeaseId,
+        expectedLeaseEpoch:
+          body.leaseEpoch !== undefined && body.leaseEpoch !== null
+            ? Number(body.leaseEpoch)
+            : undefined,
+        locked: Boolean(body.locked),
+        actor,
+      });
+      return NextResponse.json({ success: true, ...res });
+    }
+
+    if (action === "TAKEOVER_KEY") {
+      const sessionLeaseId = String(body.sessionLeaseId || "").trim();
+      if (!sessionLeaseId) return jsonError("معرف جلسة التحكم (sessionLeaseId) مطلوب.", 400);
+      const res = await enqueueKioskRemoteKeyEvent({
+        tenantSlug,
+        deviceId,
+        sessionLeaseId,
+        expectedLeaseEpoch:
+          body.leaseEpoch !== undefined && body.leaseEpoch !== null
+            ? Number(body.leaseEpoch)
+            : undefined,
+        key: String(body.key || "Text"),
+        text: body.text !== undefined ? String(body.text) : undefined,
+        target:
+          body.target === "search" || body.target === "barcode" ? body.target : "active",
+        replace: Boolean(body.replace),
+        submit: Boolean(body.submit),
+        actor,
+      });
+      return NextResponse.json({ success: true, ...res });
+    }
+
+    if (action === "QUICK_BANNER") {
+      const res = await sendKioskQuickBanner({
+        tenantSlug,
+        deviceId,
+        text: String(body.text || ""),
+        tone:
+          body.tone === "success" || body.tone === "warning" ? body.tone : "info",
+        ttlSec: body.ttlSec !== undefined ? Number(body.ttlSec) : undefined,
+        actor,
+      });
+      return NextResponse.json({ success: true, ...res });
+    }
+
+    if (action === "QUICK_BANNER_CLEAR") {
+      const res = await clearKioskQuickBanner({ tenantSlug, deviceId, actor });
+      return NextResponse.json({ success: true, ...res });
+    }
+
+    if (action === "REMOTE_CART_RESET") {
+      const res = await resetKioskCartRemotely({
+        tenantSlug,
+        deviceId,
+        returnToAttract: body.returnToAttract !== false,
+        actor,
+      });
+      return NextResponse.json({ success: true, ...res });
+    }
+
+    if (action === "INTERCOM_SIGNAL") {
+      const res = await relayKioskIntercomSignal({
+        tenantSlug,
+        deviceId,
+        sessionId: body.sessionId ? String(body.sessionId) : null,
+        active: body.active !== false,
+        staffOfferSdp: body.staffOfferSdp ? String(body.staffOfferSdp) : null,
+        staffIceCandidates: body.staffIceCandidates,
+        actor,
+      });
+      return NextResponse.json({ success: true, ...res });
+    }
+
+    if (action === "REMOTE_RECOVERY") {
+      const kindRaw = String(body.kind || "RELOAD_CATALOG").trim().toUpperCase();
+      const kind =
+        kindRaw === "RELOAD_PAGE" ||
+        kindRaw === "MAINTENANCE_ON" ||
+        kindRaw === "MAINTENANCE_OFF"
+          ? kindRaw
+          : "RELOAD_CATALOG";
+      const res = await triggerKioskRemoteRecovery({
+        tenantSlug,
+        deviceId,
+        kind,
+        reason: body.reason ? String(body.reason) : undefined,
+        actor,
+      });
+      return NextResponse.json({ success: true, ...res });
+    }
+
     if (action === "TAKEOVER_RELEASE") {
       const res = await releaseKioskTakeoverLease({
         tenantSlug,
@@ -477,6 +582,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           : msg.includes("ITEM_NOT_DIVISIBLE") ||
               msg.includes("STEP_QTY_VIOLATION") ||
               msg.includes("BELOW_MIN_ORDER_QTY") ||
+              msg.includes("BELOW_MIN_SELL_PRICE") ||
               msg.includes("AMOUNT_MODE_REQUIRES_UNIT_PRICE")
             ? 422
             : 400;

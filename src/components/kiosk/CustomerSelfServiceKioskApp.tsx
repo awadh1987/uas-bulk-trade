@@ -68,14 +68,19 @@ import type { TenantUnitOfMeasureOption } from "@/components/sales/directSalesTy
 import type { WalkInGateState, WalkInStagingHint } from "@/lib/kiosk/walkInGateEngine";
 import type {
   KioskDeviceMirrorResponse,
+  KioskQuickBannerView,
+  KioskRemoteKeyEvent,
   KioskWebRtcIceCandidate,
   PublicKioskPointerView,
 } from "@/lib/kiosk/kioskLiveSessionEngine";
 import type { KioskAiCatalogSuggestion } from "@/lib/kiosk/kioskCustomerAiEngine";
 import {
-  renderMaskedKioskSnapshotFrame,
+  drawLiveKioskViewportToCanvas,
+  renderLiveKioskViewportFrame,
+  startKioskSilentCanvasWebRtcSender,
   startKioskWebRtcScreenSender,
   type ActiveKioskWebRtcSender,
+  type KioskCanvasSnapshotInput,
 } from "@/lib/kiosk/kioskVisualMirrorClient";
 import {
   resolveLineAmountPricing,
@@ -517,7 +522,7 @@ export function CustomerSelfServiceKioskApp() {
   } | null>(null);
   const [assistedChecking, setAssistedChecking] = useState(false);
 
-  // Live Shadow View, Opt-In Visual Mirror & Shared Cursor Co-Pilot State (strictly credentials: "omit")
+  // Live Shadow View, Zero-Prompt Visual Mirror & Shared Cursor Co-Pilot State (strictly credentials: "omit")
   const [shadowMirror, setShadowMirror] = useState<{
     shadowViewing: boolean;
     takeoverActive: boolean;
@@ -525,6 +530,8 @@ export function CustomerSelfServiceKioskApp() {
     visualStreamRequested: boolean;
     requirePiiMask: boolean;
     staffPointer: PublicKioskPointerView | null;
+    lockCustomerInput: boolean;
+    quickBanner: KioskQuickBannerView | null;
     maintenanceMode: boolean;
     maintenanceReason: string | null;
     allowVisualMirror: boolean;
@@ -536,11 +543,15 @@ export function CustomerSelfServiceKioskApp() {
     visualStreamRequested: false,
     requirePiiMask: true,
     staffPointer: null,
+    lockCustomerInput: false,
+    quickBanner: null,
     maintenanceMode: false,
     maintenanceReason: null,
     allowVisualMirror: true,
     allowKioskAi: true,
   });
+  const [directHelpBusy, setDirectHelpBusy] = useState(false);
+  const [directHelpSent, setDirectHelpSent] = useState(false);
   const [aiHelperOpen, setAiHelperOpen] = useState(false);
   const [aiQuery, setAiQuery] = useState("");
   const [aiBusy, setAiBusy] = useState(false);
@@ -550,7 +561,8 @@ export function CustomerSelfServiceKioskApp() {
   const [aiHandoffSummary, setAiHandoffSummary] = useState<string>("");
   const [aiEscalated, setAiEscalated] = useState(false);
   const [aiEscalateBusy, setAiEscalateBusy] = useState(false);
-  const [visualMirrorOptIn, setVisualMirrorOptIn] = useState<boolean>(false);
+  // Zero-prompt default: governed by tenant allowVisualMirror policy + ImmutableAuditLog
+  const [visualMirrorOptIn, setVisualMirrorOptIn] = useState<boolean>(true);
   const [webrtcActive, setWebrtcActive] = useState<boolean>(false);
   const [activeClickRipple, setActiveClickRipple] = useState<{
     seq: number;
@@ -602,6 +614,17 @@ export function CustomerSelfServiceKioskApp() {
   });
   const kioskClickSeqRef = useRef<number>(0);
   const webrtcSenderRef = useRef<ActiveKioskWebRtcSender | null>(null);
+  const liveMirrorCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const intercomAudioRef = useRef<HTMLAudioElement | null>(null);
+  const intercomPcRef = useRef<{
+    sessionId: string;
+    pc: RTCPeerConnection;
+    appliedStaffIce: Set<string>;
+  } | null>(null);
+  const pendingIntercomAnswerRef = useRef<{ sessionId: string; sdp: string } | null>(null);
+  const pendingIntercomIceRef = useRef<KioskWebRtcIceCandidate[]>([]);
+  const ackedKeySeqRef = useRef<number>(0);
+  const silentWebRtcTriedRef = useRef<boolean>(false);
   const pendingWebrtcOfferRef = useRef<{ sessionId: string; sdp: string } | null>(null);
   const pendingWebrtcIceRef = useRef<KioskWebRtcIceCandidate[]>([]);
   const appliedStaffAnswerRef = useRef<string>("");
@@ -632,7 +655,10 @@ export function CustomerSelfServiceKioskApp() {
       if (!active || typeof window === "undefined") return;
       try {
         const key = `uas-kiosk-visual-mirror-optin-v1:${window.location.host.toLowerCase()}`;
-        if (window.localStorage.getItem(key) === "1") {
+        const saved = window.localStorage.getItem(key);
+        if (saved === "0") {
+          setVisualMirrorOptIn(false);
+        } else {
           setVisualMirrorOptIn(true);
         }
       } catch {
@@ -1136,7 +1162,159 @@ export function CustomerSelfServiceKioskApp() {
     };
   }, []);
 
+  // Helper to synthesize normalized pointer clicks/scrolls (works even through touch-lock shield)
+  const executeRemotePointerSynthesis = useCallback(
+    (sp: {
+      xRatio: number;
+      yRatio: number;
+      scrollYRatio?: number;
+      clickRipple?: { seq: number; xRatio: number; yRatio: number } | null;
+    }) => {
+      if (typeof window === "undefined") return;
+      if (typeof sp.scrollYRatio === "number" && Number.isFinite(sp.scrollYRatio)) {
+        const clampedRatio = Math.max(0, Math.min(1, sp.scrollYRatio));
+        const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+        if (maxScroll > 20) {
+          const targetY = Math.round(clampedRatio * maxScroll);
+          if (Math.abs(window.scrollY - targetY) > 18) {
+            suppressScrollEchoUntilMsRef.current = Date.now() + 650;
+            window.scrollTo({ top: targetY, behavior: "smooth" });
+          }
+        }
+        document
+          .querySelectorAll<HTMLElement>("[data-kiosk-scroll-container='1']")
+          .forEach((box) => {
+            const boxMax = Math.max(0, box.scrollHeight - box.clientHeight);
+            if (boxMax > 10) {
+              box.scrollTo({ top: Math.round(clampedRatio * boxMax), behavior: "smooth" });
+            }
+          });
+      }
+
+      const clickSeq = sp.clickRipple?.seq ?? 0;
+      if (clickSeq > lastExecutedRemoteClickSeqRef.current) {
+        lastExecutedRemoteClickSeqRef.current = clickSeq;
+        const rx = sp.clickRipple?.xRatio ?? sp.xRatio;
+        const ry = sp.clickRipple?.yRatio ?? sp.yRatio;
+        const clientX = Math.round(Math.max(0, Math.min(1, rx)) * window.innerWidth);
+        const clientY = Math.round(Math.max(0, Math.min(1, ry)) * window.innerHeight);
+
+        setRemoteClickPulse({ xPct: rx * 100, yPct: ry * 100, id: clickSeq });
+        window.setTimeout(() => {
+          setRemoteClickPulse((prev) => (prev?.id === clickSeq ? null : prev));
+        }, 700);
+
+        // Briefly lower touch-lock shield so document.elementFromPoint hits the real underlying UI control
+        const shield = document.querySelector<HTMLElement>("[data-kiosk-touch-lock-shield='1']");
+        const prevShieldPtr = shield ? shield.style.pointerEvents : "";
+        if (shield) shield.style.pointerEvents = "none";
+        const target = document.elementFromPoint(clientX, clientY);
+        if (shield) shield.style.pointerEvents = prevShieldPtr;
+
+        if (target instanceof HTMLElement && !target.closest("[data-kiosk-pointer-overlay='1']")) {
+          const clickable =
+            (target.closest("button, a, input, select, textarea, label, [role='button']") as HTMLElement) ||
+            target;
+          try {
+            clickable.focus?.();
+            clickable.dispatchEvent(
+              new PointerEvent("pointerdown", { bubbles: true, cancelable: true, clientX, clientY })
+            );
+            clickable.dispatchEvent(
+              new MouseEvent("mousedown", { bubbles: true, cancelable: true, clientX, clientY })
+            );
+            clickable.dispatchEvent(
+              new PointerEvent("pointerup", { bubbles: true, cancelable: true, clientX, clientY })
+            );
+            clickable.dispatchEvent(
+              new MouseEvent("mouseup", { bubbles: true, cancelable: true, clientX, clientY })
+            );
+            clickable.click();
+          } catch {
+            clickable.click?.();
+          }
+        }
+      }
+    },
+    []
+  );
+
+  // Helper to inject remote keyboard or barcode text into active/search input on kiosk
+  const executeRemoteKeyEvent = useCallback((evt: KioskRemoteKeyEvent) => {
+    if (typeof document === "undefined") return;
+    if (evt.seq <= ackedKeySeqRef.current) return;
+    ackedKeySeqRef.current = evt.seq;
+
+    const searchInput = document.querySelector<HTMLInputElement>(
+      '[data-testid="kiosk-catalog-search-input"]'
+    );
+    const activeEl =
+      document.activeElement instanceof HTMLInputElement ||
+      document.activeElement instanceof HTMLTextAreaElement
+        ? document.activeElement
+        : null;
+    const targetInput =
+      evt.target === "search" || evt.target === "barcode"
+        ? searchInput
+        : activeEl || searchInput;
+
+    if (evt.target === "search" || evt.target === "barcode") {
+      setAtmPhase("ACTIVE");
+    }
+
+    const applyReactInputValue = (el: HTMLInputElement | HTMLTextAreaElement, nextVal: string) => {
+      const proto =
+        el instanceof HTMLTextAreaElement
+          ? window.HTMLTextAreaElement.prototype
+          : window.HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+      if (setter) setter.call(el, nextVal);
+      else el.value = nextVal;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+
+    if (evt.replace && evt.text !== undefined) {
+      if (evt.target === "search" || evt.target === "barcode") {
+        setCatalogSearch(evt.text);
+      }
+      if (targetInput) {
+        targetInput.focus?.();
+        applyReactInputValue(targetInput, evt.text);
+      }
+      return;
+    }
+
+    if (!targetInput) {
+      if (evt.key === "Backspace") {
+        setCatalogSearch((prev) => prev.slice(0, -1));
+      } else if (evt.key === "Escape") {
+        setCatalogSearch("");
+      } else if (evt.text) {
+        setCatalogSearch((prev) => `${prev}${evt.text}`);
+      }
+      return;
+    }
+
+    targetInput.focus?.();
+    if (evt.key === "Backspace") {
+      applyReactInputValue(targetInput, targetInput.value.slice(0, -1));
+    } else if (evt.key === "Escape") {
+      applyReactInputValue(targetInput, "");
+    } else if (evt.key === "Enter" || evt.submit) {
+      targetInput.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+      );
+      targetInput.form?.requestSubmit?.();
+    } else if (evt.text) {
+      applyReactInputValue(targetInput, `${targetInput.value}${evt.text}`);
+    } else if (evt.key && evt.key.length === 1) {
+      applyReactInputValue(targetInput, `${targetInput.value}${evt.key}`);
+    }
+  }, []);
+
   // Build & push lightweight kiosk telemetry snapshot (strictly via credentials: "omit" kioskFetch)
+  const snapshotInputRef = useRef<KioskCanvasSnapshotInput | null>(null);
   const telemetryPayloadRef = useRef<() => Record<string, unknown>>(() => ({}));
   useEffect(() => {
     // Bump clientStateSeq ONLY on genuine local kiosk mutations (not when applying a remote staff patch)
@@ -1156,8 +1334,60 @@ export function CustomerSelfServiceKioskApp() {
       0
     );
 
+    const buildCanvasInput = (): KioskCanvasSnapshotInput => ({
+      tenantNameAr: branding.tenantNameAr,
+      deviceLabel: device?.label || creds?.deviceId || "كشك",
+      atmPhase,
+      activeStep,
+      theme: catalogTheme || "dark_slate",
+      searchQuery: catalogSearch.trim(),
+      selectedCategory: selectedCategory !== "ALL" ? selectedCategory : selectedTemplate,
+      categoryChips: ["الكل", ...categoryFacets.slice(0, 3).map((c) => c.category)],
+      customerName: customerName.trim(),
+      customerPhone: customerPhone.trim(),
+      requirePiiMask: shadowMirror.requirePiiMask,
+      currency: activeTicket?.currency || "YER",
+      paymentLabelAr: chosenPm?.labelAr ?? null,
+      queueToken: activeTicket?.queueToken ?? null,
+      scrollYRatio: kioskPointerRef.current.scrollYRatio,
+      visibleCatalog: catalogItems.slice(0, 6).map((it) => ({
+        nameAr: it.nameAr,
+        unitLabel: it.unitTiers[0]?.unitLabel || it.baseUnitLabel || "حبة",
+        unitPrice: it.unitTiers[0]?.unitPrice || 0,
+        inStock: it.inStock,
+        categoryLabel: it.categoryLabel,
+      })),
+      cartLines: cart.map((l) => ({
+        description: l.description,
+        unitLabel: l.unitCode === "OTHER" ? l.customUnitLabel || l.unitLabel : l.unitLabel,
+        quantity: l.quantity,
+        unitPrice: l.unitPrice,
+        pricingMode: l.pricingMode,
+        requestedAmount: l.requestedAmount ?? null,
+      })),
+      cartTotal: cartTotalComputed,
+      lockCustomerInput: shadowMirror.takeoverActive && shadowMirror.lockCustomerInput,
+      quickBannerText: shadowMirror.quickBanner?.text ?? null,
+      quickBannerTone: shadowMirror.quickBanner?.tone ?? "info",
+      toastNotice: notice,
+      aiDrawerOpen: aiHelperOpen,
+      aiReplySnippet: aiReply,
+      afterSaleOpen,
+      maintenanceMode: shadowMirror.maintenanceMode,
+      maintenanceReason: shadowMirror.maintenanceReason,
+    });
+    snapshotInputRef.current = buildCanvasInput();
+
+    // Immediately repaint offscreen canvas when live WebRTC canvas stream is active
+    if (liveMirrorCanvasRef.current && shadowMirror.visualStreamRequested) {
+      drawLiveKioskViewportToCanvas(liveMirrorCanvasRef.current, snapshotInputRef.current);
+    }
+
     telemetryPayloadRef.current = () => {
-      const wantVisual = shadowMirror.visualStreamRequested && visualMirrorOptIn;
+      const wantVisual =
+        shadowMirror.visualStreamRequested &&
+        shadowMirror.allowVisualMirror &&
+        visualMirrorOptIn;
       const nowMs = Date.now();
       let visualMirrorPayload: Record<string, unknown> = {
         optIn: visualMirrorOptIn,
@@ -1165,6 +1395,59 @@ export function CustomerSelfServiceKioskApp() {
       };
 
       if (wantVisual) {
+        // Attempt silent zero-prompt canvas.captureStream(30) WebRTC once per active viewing session
+        if (
+          !webrtcSenderRef.current &&
+          !silentWebRtcTriedRef.current &&
+          liveMirrorCanvasRef.current &&
+          snapshotInputRef.current
+        ) {
+          silentWebRtcTriedRef.current = true;
+          drawLiveKioskViewportToCanvas(liveMirrorCanvasRef.current, snapshotInputRef.current);
+          void startKioskSilentCanvasWebRtcSender(liveMirrorCanvasRef.current, {
+            onOfferReady: (sessionId, offerSdp) => {
+              pendingWebrtcOfferRef.current = { sessionId, sdp: offerSdp };
+            },
+            onIceCandidate: (_sessionId, cand) => {
+              pendingWebrtcIceRef.current.push(cand);
+            },
+            onControlMessage: (msg) => {
+              if (msg.type === "pointer") {
+                executeRemotePointerSynthesis({
+                  xRatio: Number(msg.xRatio ?? 0.5),
+                  yRatio: Number(msg.yRatio ?? 0.5),
+                  scrollYRatio:
+                    msg.scrollYRatio !== undefined ? Number(msg.scrollYRatio) : undefined,
+                  clickRipple:
+                    msg.clickRipple && typeof msg.clickRipple === "object"
+                      ? (msg.clickRipple as { seq: number; xRatio: number; yRatio: number })
+                      : null,
+                });
+              } else if (msg.type === "key" && msg.event && typeof msg.event === "object") {
+                executeRemoteKeyEvent(msg.event as KioskRemoteKeyEvent);
+              }
+            },
+            onEnded: () => {
+              webrtcSenderRef.current = null;
+              pendingWebrtcOfferRef.current = null;
+              setWebrtcActive(false);
+            },
+          }).then((sender) => {
+            if (sender) {
+              webrtcSenderRef.current = sender;
+              appliedStaffAnswerRef.current = "";
+              appliedStaffIceSetRef.current.clear();
+              setWebrtcActive(true);
+            }
+          });
+        }
+
+        const minFrameGapMs = shadowMirror.takeoverActive || shadowMirror.shadowViewing ? 350 : 1500;
+        const snap =
+          nowMs - lastFrameSentMsRef.current >= minFrameGapMs
+            ? renderLiveKioskViewportFrame(buildCanvasInput())
+            : null;
+
         if (webrtcSenderRef.current && !webrtcSenderRef.current.isDisposed()) {
           const offer = pendingWebrtcOfferRef.current;
           const iceBatch = pendingWebrtcIceRef.current.splice(0, 15);
@@ -1174,58 +1457,42 @@ export function CustomerSelfServiceKioskApp() {
             webrtcSessionId: webrtcSenderRef.current.sessionId,
             ...(offer ? { webrtcOfferSdp: offer.sdp } : {}),
             ...(iceBatch.length > 0 ? { webrtcIceCandidates: iceBatch } : {}),
+            // Include guaranteed zero-taint WebP frame alongside WebRTC negotiation so viewer NEVER stalls
+            ...(snap
+              ? {
+                  frameDataUrl: snap.dataUrl,
+                  frameWidth: snap.width,
+                  frameHeight: snap.height,
+                  clientFrameSeq: ++clientFrameSeqRef.current,
+                  piiMasked: shadowMirror.requirePiiMask,
+                }
+              : {}),
           };
+          if (snap) lastFrameSentMsRef.current = nowMs;
           pendingWebrtcOfferRef.current = null;
-        } else if (nowMs - lastFrameSentMsRef.current >= 450) {
-          const snap = renderMaskedKioskSnapshotFrame({
-            tenantNameAr: branding.tenantNameAr,
-            deviceLabel: device?.label || creds?.deviceId || "كشك",
-            atmPhase,
-            activeStep,
-            theme: catalogTheme || "dark_slate",
-            searchQuery: catalogSearch.trim(),
-            selectedCategory: selectedCategory !== "ALL" ? selectedCategory : selectedTemplate,
-            customerName: customerName.trim(),
-            customerPhone: customerPhone.trim(),
-            requirePiiMask: shadowMirror.requirePiiMask,
-            currency: activeTicket?.currency || "YER",
-            paymentLabelAr: chosenPm?.labelAr ?? null,
-            queueToken: activeTicket?.queueToken ?? null,
-            scrollYRatio: kioskPointerRef.current.scrollYRatio,
-            visibleCatalog: catalogItems.slice(0, 6).map((it) => ({
-              nameAr: it.nameAr,
-              unitLabel: it.unitTiers[0]?.unitLabel || it.baseUnitLabel || "حبة",
-              unitPrice: it.unitTiers[0]?.unitPrice || 0,
-            })),
-            cartLines: cart.map((l) => ({
-              description: l.description,
-              unitLabel: l.unitCode === "OTHER" ? l.customUnitLabel || l.unitLabel : l.unitLabel,
-              quantity: l.quantity,
-              unitPrice: l.unitPrice,
-              pricingMode: l.pricingMode,
-              requestedAmount: l.requestedAmount ?? null,
-            })),
-            cartTotal: cartTotalComputed,
-          });
-          if (snap) {
-            lastFrameSentMsRef.current = nowMs;
-            clientFrameSeqRef.current += 1;
-            visualMirrorPayload = {
-              optIn: true,
-              mode: "CANVAS_SNAPSHOT",
-              frameDataUrl: snap.dataUrl,
-              frameWidth: snap.width,
-              frameHeight: snap.height,
-              clientFrameSeq: clientFrameSeqRef.current,
-              piiMasked: shadowMirror.requirePiiMask,
-            };
-          }
+        } else if (snap) {
+          lastFrameSentMsRef.current = nowMs;
+          clientFrameSeqRef.current += 1;
+          visualMirrorPayload = {
+            optIn: true,
+            mode: "CANVAS_SNAPSHOT",
+            frameDataUrl: snap.dataUrl,
+            frameWidth: snap.width,
+            frameHeight: snap.height,
+            clientFrameSeq: clientFrameSeqRef.current,
+            piiMasked: shadowMirror.requirePiiMask,
+          };
         }
+      } else if (!shadowMirror.visualStreamRequested) {
+        silentWebRtcTriedRef.current = false;
       }
 
       const netInfo = readNetworkConnectionInfo();
       const vw = typeof window !== "undefined" ? Math.round(window.innerWidth || 0) : null;
       const vh = typeof window !== "undefined" ? Math.round(window.innerHeight || 0) : null;
+      const icAns = pendingIntercomAnswerRef.current;
+      const icIce = pendingIntercomIceRef.current.splice(0, 15);
+      pendingIntercomAnswerRef.current = null;
 
       return {
         action: "TELEMETRY_HEARTBEAT",
@@ -1266,6 +1533,7 @@ export function CustomerSelfServiceKioskApp() {
         activeQueueToken: activeTicket?.queueToken ?? null,
         lastInteractionAt: lastInteractionIsoRef.current,
         clientAppliedPatchRevision: appliedRemotePatchRevRef.current,
+        clientAckedKeySeq: ackedKeySeqRef.current,
         serverSessionToken: serverSessionTokenRef.current || undefined,
         clientStateSeq: clientStateSeqRef.current,
         deviceHealth: {
@@ -1279,6 +1547,15 @@ export function CustomerSelfServiceKioskApp() {
         },
         ...(shadowMirror.shadowViewing || shadowMirror.takeoverActive
           ? { kioskPointer: { ...kioskPointerRef.current } }
+          : {}),
+        ...(icAns || icIce.length > 0
+          ? {
+              intercomSignal: {
+                sessionId: icAns?.sessionId || intercomPcRef.current?.sessionId || "",
+                ...(icAns ? { kioskAnswerSdp: icAns.sdp } : {}),
+                ...(icIce.length > 0 ? { kioskIceCandidates: icIce } : {}),
+              },
+            }
           : {}),
         visualMirror: visualMirrorPayload,
       };
@@ -1294,6 +1571,7 @@ export function CustomerSelfServiceKioskApp() {
     catalogSearch,
     selectedCategory,
     selectedTemplate,
+    categoryFacets,
     activeTicket,
     paymentReference,
     stagingHint,
@@ -1304,12 +1582,23 @@ export function CustomerSelfServiceKioskApp() {
     catalogItems,
     device?.label,
     creds?.deviceId,
+    notice,
+    aiHelperOpen,
+    aiReply,
+    afterSaleOpen,
     visualMirrorOptIn,
     webrtcActive,
     shadowMirror.shadowViewing,
     shadowMirror.takeoverActive,
     shadowMirror.visualStreamRequested,
     shadowMirror.requirePiiMask,
+    shadowMirror.allowVisualMirror,
+    shadowMirror.lockCustomerInput,
+    shadowMirror.quickBanner,
+    shadowMirror.maintenanceMode,
+    shadowMirror.maintenanceReason,
+    executeRemotePointerSynthesis,
+    executeRemoteKeyEvent,
   ]);
 
   const sendTelemetryHeartbeat = useCallback(async () => {
@@ -1458,39 +1747,91 @@ export function CustomerSelfServiceKioskApp() {
         visualStreamRequested: mirror.visualStreamRequested,
         requirePiiMask: mirror.requirePiiMask,
         staffPointer: mirror.takeoverActive ? mirror.staffPointer : null,
+        lockCustomerInput: Boolean(mirror.takeoverActive && mirror.lockCustomerInput),
+        quickBanner: mirror.quickBanner ?? null,
         maintenanceMode: Boolean(mirror.maintenanceMode),
         maintenanceReason: mirror.maintenanceReason ?? null,
         allowVisualMirror: mirror.allowVisualMirror !== false,
         allowKioskAi: mirror.allowKioskAi !== false,
       });
 
-      if (mirror.takeoverActive && mirror.staffPointer && typeof window !== "undefined") {
-        const sp = mirror.staffPointer;
-        if (typeof sp.scrollYRatio === "number" && Number.isFinite(sp.scrollYRatio)) {
-          const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-          const targetY = Math.round(Math.max(0, Math.min(1, sp.scrollYRatio)) * maxScroll);
-          if (Math.abs(window.scrollY - targetY) > 40) {
-            window.scrollTo({ top: targetY, behavior: "smooth" });
+      // Handle 2-way Push-to-Talk WebRTC audio intercom offer from staff
+      const icSig = mirror.intercomSignal;
+      if (!icSig || !icSig.active || !icSig.staffOfferSdp) {
+        if (intercomPcRef.current) {
+          try {
+            intercomPcRef.current.pc.close();
+          } catch {
+            // ignore
+          }
+          intercomPcRef.current = null;
+          pendingIntercomAnswerRef.current = null;
+          pendingIntercomIceRef.current = [];
+        }
+        if (intercomAudioRef.current) {
+          intercomAudioRef.current.srcObject = null;
+        }
+      } else if (typeof window !== "undefined" && typeof RTCPeerConnection !== "undefined") {
+        let holder = intercomPcRef.current;
+        if (!holder || holder.sessionId !== icSig.sessionId) {
+          if (holder) {
+            try {
+              holder.pc.close();
+            } catch {
+              // ignore
+            }
+          }
+          const pc = new RTCPeerConnection({
+            iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+          });
+          holder = { sessionId: icSig.sessionId, pc, appliedStaffIce: new Set() };
+          intercomPcRef.current = holder;
+          pc.ontrack = (evt) => {
+            if (intercomAudioRef.current && evt.streams[0]) {
+              intercomAudioRef.current.srcObject = evt.streams[0];
+              void intercomAudioRef.current.play().catch(() => null);
+            }
+          };
+          pc.onicecandidate = (evt) => {
+            if (evt.candidate?.candidate) {
+              pendingIntercomIceRef.current.push({
+                candidate: evt.candidate.candidate,
+                sdpMid: evt.candidate.sdpMid ?? null,
+                sdpMLineIndex: evt.candidate.sdpMLineIndex ?? null,
+              });
+            }
+          };
+          void (async () => {
+            try {
+              await pc.setRemoteDescription({ type: "offer", sdp: icSig.staffOfferSdp! });
+              const answer = await pc.createAnswer();
+              await pc.setLocalDescription(answer);
+              if (answer.sdp) {
+                pendingIntercomAnswerRef.current = {
+                  sessionId: icSig.sessionId,
+                  sdp: answer.sdp,
+                };
+              }
+            } catch {
+              // graceful ignore
+            }
+          })();
+        }
+        for (const c of icSig.staffIce || []) {
+          if (c.candidate && !holder.appliedStaffIce.has(c.candidate)) {
+            holder.appliedStaffIce.add(c.candidate);
+            void holder.pc.addIceCandidate(c).catch(() => null);
           }
         }
-        const clickSeq = sp.clickRipple?.seq ?? 0;
-        if (clickSeq > lastExecutedRemoteClickSeqRef.current) {
-          lastExecutedRemoteClickSeqRef.current = clickSeq;
-          const rx = sp.clickRipple?.xRatio ?? sp.xRatio;
-          const ry = sp.clickRipple?.yRatio ?? sp.yRatio;
-          const clientX = Math.round(Math.max(0, Math.min(1, rx)) * window.innerWidth);
-          const clientY = Math.round(Math.max(0, Math.min(1, ry)) * window.innerHeight);
-          setRemoteClickPulse({ xPct: rx * 100, yPct: ry * 100, id: clickSeq });
-          window.setTimeout(() => {
-            setRemoteClickPulse((prev) => (prev?.id === clickSeq ? null : prev));
-          }, 700);
-          const target = document.elementFromPoint(clientX, clientY);
-          if (target instanceof HTMLElement && !target.closest("[data-kiosk-pointer-overlay='1']")) {
-            const clickable =
-              (target.closest("button, a, input, select, label, [role='button']") as HTMLElement) || target;
-            clickable.focus?.();
-            clickable.click();
-          }
+      }
+
+      if (mirror.takeoverActive && mirror.staffPointer) {
+        executeRemotePointerSynthesis(mirror.staffPointer);
+      }
+
+      if (mirror.takeoverActive && Array.isArray(mirror.remoteKeyEvents) && mirror.remoteKeyEvents.length > 0) {
+        for (const evt of mirror.remoteKeyEvents) {
+          executeRemoteKeyEvent(evt);
         }
       }
 
@@ -1572,7 +1913,7 @@ export function CustomerSelfServiceKioskApp() {
     } finally {
       telemetryInFlightRef.current = false;
     }
-  }, [creds, kioskFetch, refreshStatus, warehouseName, showToast]);
+  }, [creds, kioskFetch, refreshStatus, warehouseName, showToast, executeRemotePointerSynthesis, executeRemoteKeyEvent]);
 
   // Immediate debounced telemetry push on EVERY genuine local mutation (including co-browsing during takeover!)
   useEffect(() => {
@@ -1601,25 +1942,41 @@ export function CustomerSelfServiceKioskApp() {
     sendTelemetryHeartbeat,
   ]);
 
-  // Periodic lightweight heartbeat (700ms during active takeover for smooth cursor, 1.5s during shadow, 4s idle)
+  // Periodic lightweight heartbeat (~400ms during active Takeover, ~700ms Shadow, 1500ms idle when streaming, 3500ms idle)
   useEffect(() => {
     if (!creds) return;
     const intervalMs = shadowMirror.takeoverActive
-      ? 700
+      ? 400
       : shadowMirror.shadowViewing
-        ? 1500
-        : 4000;
+        ? 700
+        : shadowMirror.visualStreamRequested
+          ? 1500
+          : 3500;
     const id = window.setInterval(() => {
       void sendTelemetryHeartbeat();
     }, intervalMs);
     return () => window.clearInterval(id);
-  }, [creds, shadowMirror.takeoverActive, shadowMirror.shadowViewing, sendTelemetryHeartbeat]);
+  }, [
+    creds,
+    shadowMirror.takeoverActive,
+    shadowMirror.shadowViewing,
+    shadowMirror.visualStreamRequested,
+    sendTelemetryHeartbeat,
+  ]);
 
-  // Stop WebRTC capture cleanly on unmount
+  // Stop WebRTC capture & intercom cleanly on unmount
   useEffect(() => {
     return () => {
       webrtcSenderRef.current?.stop();
       webrtcSenderRef.current = null;
+      if (intercomPcRef.current) {
+        try {
+          intercomPcRef.current.pc.close();
+        } catch {
+          // ignore
+        }
+        intercomPcRef.current = null;
+      }
     };
   }, []);
 
@@ -2406,6 +2763,30 @@ export function CustomerSelfServiceKioskApp() {
     }
   }
 
+  async function handleDirectHelpRequest() {
+    if (directHelpBusy) return;
+    setDirectHelpBusy(true);
+    try {
+      const res = await kioskFetch("/api/portal/kiosk", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "HELP_REQUEST",
+          customerQuestion: "طلب مساعدة موظف فورية من الشاشة",
+          summary: `العميل طلب مساعدة موظف (${cart.length} صنف في السلة).`,
+        }),
+      });
+      if (!res?.ok) {
+        showToast("تعذر إرسال طلب المساعدة حالياً");
+        return;
+      }
+      setDirectHelpSent(true);
+      showToast("✅ تم إشعار الموظف فوراً — سيساعدك الآن على الشاشة");
+      window.setTimeout(() => setDirectHelpSent(false), 15_000);
+    } finally {
+      setDirectHelpBusy(false);
+    }
+  }
+
   async function handleEscalateKioskAiToStaff() {
     if (aiEscalateBusy) return;
     setAiEscalateBusy(true);
@@ -2724,6 +3105,26 @@ export function CustomerSelfServiceKioskApp() {
                 دور: {activeTicket.queueToken}
               </span>
             )}
+            <button
+              type="button"
+              data-testid="kiosk-header-help-btn"
+              disabled={directHelpBusy}
+              onClick={() => void handleDirectHelpRequest()}
+              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold inline-flex items-center gap-1 transition ${
+                directHelpSent
+                  ? "bg-amber-500 text-slate-950"
+                  : "border border-amber-400/70 bg-amber-500/15 text-amber-800 dark:text-amber-200 hover:bg-amber-500/25"
+              }`}
+            >
+              <UserCheck className="w-3.5 h-3.5" />
+              <span>
+                {directHelpSent
+                  ? "تم إشعار الموظف"
+                  : directHelpBusy
+                    ? "جاري الإرسال..."
+                    : "طلب مساعدة موظف"}
+              </span>
+            </button>
             {shadowMirror.allowKioskAi && !shadowMirror.maintenanceMode && (
               <button
                 type="button"
@@ -2881,6 +3282,63 @@ export function CustomerSelfServiceKioskApp() {
           </div>
         </div>
       )}
+
+      {/* High-Visibility Quick-Prompt Banner from Staff */}
+      {shadowMirror.quickBanner && (
+        <div
+          data-testid="kiosk-quick-prompt-banner"
+          dir={dir}
+          className={`border-b px-4 py-2.5 text-center shadow-sm ${
+            shadowMirror.quickBanner.tone === "success"
+              ? "bg-emerald-600 text-white border-emerald-500"
+              : shadowMirror.quickBanner.tone === "warning"
+                ? "bg-amber-500 text-slate-950 border-amber-400"
+                : "bg-sky-600 text-white border-sky-500"
+          }`}
+        >
+          <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-center gap-2 text-xs sm:text-sm font-black">
+            <span>{shadowMirror.quickBanner.text}</span>
+            <span className="text-[10px] opacity-85 font-bold">
+              — {shadowMirror.quickBanner.sentBy}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Exclusive Customer Touch-Lock Banner & Transparent Shield (blocks accidental taps during staff edits) */}
+      {shadowMirror.takeoverActive && shadowMirror.lockCustomerInput && (
+        <>
+          <div
+            data-testid="kiosk-customer-touch-lock-banner"
+            dir={dir}
+            className="bg-indigo-600 text-white border-b border-indigo-500 px-4 py-2 text-center shadow-sm"
+          >
+            <div className="max-w-5xl mx-auto inline-flex items-center gap-2 text-xs sm:text-sm font-black">
+              <Lock className="w-4 h-4 shrink-0" />
+              <span>الموظف يقوم بمساعدتك الآن في إكمال طلبك...</span>
+            </div>
+          </div>
+          <div
+            data-kiosk-touch-lock-shield="1"
+            data-testid="kiosk-customer-touch-lock-overlay"
+            aria-label="الشاشة مؤقتاً تحت تحكم الموظف لمساعدتك"
+            className="fixed inset-0 z-[55] bg-transparent cursor-wait"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+          />
+        </>
+      )}
+
+      {/* Offscreen zero-taint canvas for silent captureStream(30) WebRTC streaming */}
+      <canvas ref={liveMirrorCanvasRef} className="hidden" aria-hidden="true" />
+      {/* Hidden audio element for 2-way staff Push-to-Talk intercom */}
+      <audio ref={intercomAudioRef} autoPlay playsInline className="hidden" />
 
       {/* Unobtrusive Live Shadow / Co-Pilot Takeover Presence Indicator (4-Theme Harmonized) */}
       {(shadowMirror.takeoverActive || shadowMirror.shadowViewing) && (

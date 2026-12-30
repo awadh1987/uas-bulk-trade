@@ -3,6 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import {
   listKioskDevices,
+  setKioskDeviceMaintenanceMode,
+  triggerKioskDeviceReload,
   type KioskDeviceHealthTelemetry,
   type KioskReloadCommandType,
   type PublicKioskDeviceView,
@@ -32,14 +34,55 @@ export type KioskVisualFeedMode = "OFF" | "CANVAS_SNAPSHOT" | "WEBRTC";
 export const DEFAULT_TAKEOVER_LEASE_TTL_SEC = 60;
 export const MIN_TAKEOVER_LEASE_TTL_SEC = 2;
 export const MAX_TAKEOVER_LEASE_TTL_SEC = 180;
-export const MAX_VISUAL_FRAME_DATA_URL_LEN = 140_000;
+export const MAX_VISUAL_FRAME_DATA_URL_LEN = 260_000;
 export const MAX_WEBRTC_SDP_LEN = 32_000;
 const SHADOW_VIEWER_TTL_MS = 35_000;
 const VISUAL_FRAME_TTL_MS = 20_000;
 const POINTER_TTL_MS = 14_000;
 const WEBRTC_SIGNAL_TTL_MS = 45_000;
+const INTERCOM_SIGNAL_TTL_MS = 45_000;
+const QUICK_BANNER_DEFAULT_TTL_MS = 45_000;
+const MAX_REMOTE_KEY_QUEUE = 24;
 const STALLED_THRESHOLD_SEC = 45;
 const ONLINE_HEARTBEAT_WINDOW_SEC = 45;
+
+export interface KioskQuickBannerView {
+  id: string;
+  text: string;
+  tone: "info" | "success" | "warning";
+  sentBy: string;
+  sentAt: string;
+  expiresAt: string;
+}
+
+interface StoredQuickBanner extends KioskQuickBannerView {
+  expiresAtMs: number;
+}
+
+export interface KioskRemoteKeyEvent {
+  seq: number;
+  key: string;
+  text?: string;
+  target: "active" | "search" | "barcode";
+  replace?: boolean;
+  submit?: boolean;
+  at: string;
+}
+
+export interface KioskIntercomSignalView {
+  sessionId: string;
+  active: boolean;
+  staffOfferSdp: string | null;
+  kioskAnswerSdp: string | null;
+  staffIce: KioskWebRtcIceCandidate[];
+  kioskIce: KioskWebRtcIceCandidate[];
+  staffDisplay: string | null;
+}
+
+interface StoredIntercomState extends KioskIntercomSignalView {
+  staffUserId: string;
+  updatedAtMs: number;
+}
 
 export interface KioskClickRipple {
   seq: number;
@@ -223,6 +266,12 @@ interface StoredLiveKioskSession {
     revision: number;
   } | null;
   takeover: KioskTakeoverLease | null;
+  lockCustomerInput: boolean;
+  quickBanner: StoredQuickBanner | null;
+  remoteKeySeq: number;
+  remoteKeyQueue: KioskRemoteKeyEvent[];
+  lastAckedKeySeq: number;
+  intercom: StoredIntercomState | null;
   shadowViewers: Map<string, ShadowViewerEntry>;
   kioskPointer: KioskPointerState | null;
   staffPointer: (KioskPointerState & { staffUserId: string; staffDisplay: string }) | null;
@@ -272,6 +321,10 @@ export interface PublicKioskLiveTileView {
   kioskPointer: PublicKioskPointerView | null;
   staffPointer: PublicKioskPointerView | null;
   visualFeed: PublicKioskVisualFeedView;
+  lockCustomerInput: boolean;
+  quickBanner: KioskQuickBannerView | null;
+  intercom: KioskIntercomSignalView | null;
+  remoteKeySeq: number;
   takeover: {
     active: boolean;
     staffDisplay: string;
@@ -308,6 +361,10 @@ export interface KioskDeviceMirrorResponse {
   revision: number;
   remotePatchRevision: number;
   staffPointer: PublicKioskPointerView | null;
+  lockCustomerInput: boolean;
+  quickBanner: KioskQuickBannerView | null;
+  remoteKeyEvents: KioskRemoteKeyEvent[];
+  intercomSignal: KioskIntercomSignalView | null;
   webrtcSignal: {
     sessionId: string;
     staffAnswerSdp: string | null;
@@ -353,7 +410,10 @@ type LiveSubscriber = (event: {
     | "takeover_submitted"
     | "pointer_update"
     | "visual_frame"
-    | "webrtc_signal";
+    | "webrtc_signal"
+    | "remote_key"
+    | "quick_banner"
+    | "intercom_signal";
   tenantSlug: string;
   deviceId: string;
   at: string;
@@ -429,6 +489,9 @@ function notifyTenantSubscribers(
     | "pointer_update"
     | "visual_frame"
     | "webrtc_signal"
+    | "remote_key"
+    | "quick_banner"
+    | "intercom_signal"
 ) {
   const subs = getStore().subscribersByTenant.get(tenantSlug.trim().toLowerCase());
   if (!subs || subs.size === 0) return;
@@ -705,9 +768,18 @@ function hasAnyVisualSubscriber(rec: StoredLiveKioskSession): boolean {
 function pruneExpiredState(rec: StoredLiveKioskSession, nowMs: number) {
   if (rec.takeover && rec.takeover.expiresAtMs <= nowMs) {
     rec.takeover = null;
+    rec.lockCustomerInput = false;
     rec.staffPointer = null;
+    rec.remoteKeyQueue = [];
+    rec.intercom = null;
     rec.leaseEpoch += 1;
     rec.revision += 1;
+  }
+  if (rec.quickBanner && rec.quickBanner.expiresAtMs <= nowMs) {
+    rec.quickBanner = null;
+  }
+  if (rec.intercom && nowMs - rec.intercom.updatedAtMs > INTERCOM_SIGNAL_TTL_MS) {
+    rec.intercom = null;
   }
   for (const [uid, viewer] of rec.shadowViewers.entries()) {
     if (viewer.expiresAtMs <= nowMs) {
@@ -732,6 +804,9 @@ function pruneExpiredState(rec: StoredLiveKioskSession, nowMs: number) {
     rec.visualFeed.frameDataUrl = null;
     rec.visualFeed.bytesApprox = 0;
     rec.visualFeed.webrtc = null;
+    rec.intercom = null;
+    rec.lockCustomerInput = false;
+    rec.remoteKeyQueue = [];
     rec.staffPointer = null;
   }
 }
@@ -917,6 +992,12 @@ function ensureSessionRecord(params: {
       lastAcceptedClientSeq: 0,
       remoteSubmittedTicket: null,
       takeover: null,
+      lockCustomerInput: false,
+      quickBanner: null,
+      remoteKeySeq: 0,
+      remoteKeyQueue: [],
+      lastAckedKeySeq: 0,
+      intercom: null,
       shadowViewers: new Map(),
       kioskPointer: null,
       staffPointer: null,
@@ -1017,16 +1098,11 @@ function serializeLiveTileForStaff(
   const isViewingSession = Boolean(
     isTakeoverOwner || (viewerUserId && rec.shadowViewers.has(viewerUserId))
   );
-  const canSeeVisualFrame = isViewingSession && rec.visualFeed.optIn;
-  // Server-side privacy guard: read-only shadow viewers NEVER receive an unmasked visual frame
-  const piiRedactedBlocked = Boolean(
-    canSeeVisualFrame &&
-      !isTakeoverOwner &&
-      rec.visualFeed.frameDataUrl &&
-      !rec.visualFeed.piiMasked
-  );
-  const exposedFrameDataUrl =
-    canSeeVisualFrame && !piiRedactedBlocked ? rec.visualFeed.frameDataUrl : null;
+  // Expose live zero-taint viewport frames immediately to authorized staff with Shadow or Takeover open
+  // (never stall on piiRedactedBlocked); mask customer phone/ID fields only for read-only observers.
+  const canSeeVisualFrame = isViewingSession && rec.allowVisualMirror;
+  const piiRedactedBlocked = false;
+  const exposedFrameDataUrl = canSeeVisualFrame ? rec.visualFeed.frameDataUrl : null;
   const exposedWebrtc =
     canSeeVisualFrame &&
     rec.visualFeed.webrtc &&
@@ -1086,11 +1162,34 @@ function serializeLiveTileForStaff(
     shadowViewersCount: rec.shadowViewers.size,
     kioskPointer: serializePointerView(rec.kioskPointer, nowMs),
     staffPointer: serializePointerView(rec.staffPointer, nowMs),
+    lockCustomerInput: Boolean(rec.takeover && rec.lockCustomerInput),
+    quickBanner: rec.quickBanner
+      ? {
+          id: rec.quickBanner.id,
+          text: rec.quickBanner.text,
+          tone: rec.quickBanner.tone,
+          sentBy: rec.quickBanner.sentBy,
+          sentAt: rec.quickBanner.sentAt,
+          expiresAt: rec.quickBanner.expiresAt,
+        }
+      : null,
+    intercom: rec.intercom
+      ? {
+          sessionId: rec.intercom.sessionId,
+          active: rec.intercom.active,
+          staffOfferSdp: rec.intercom.staffOfferSdp,
+          kioskAnswerSdp: rec.intercom.kioskAnswerSdp,
+          staffIce: rec.intercom.staffIce,
+          kioskIce: rec.intercom.kioskIce,
+          staffDisplay: rec.intercom.staffDisplay,
+        }
+      : null,
+    remoteKeySeq: rec.remoteKeySeq,
     visualFeed: {
-      optIn: rec.visualFeed.optIn,
-      mode: rec.visualFeed.optIn ? rec.visualFeed.mode : "OFF",
+      optIn: rec.visualFeed.optIn || Boolean(canSeeVisualFrame && rec.allowVisualMirror),
+      mode: rec.visualFeed.optIn || (canSeeVisualFrame && rec.allowVisualMirror) ? rec.visualFeed.mode : "OFF",
       streamActive: Boolean(
-        rec.visualFeed.optIn &&
+        canSeeVisualFrame &&
           hasAnyVisualSubscriber(rec) &&
           (Boolean(exposedFrameDataUrl) || Boolean(rec.visualFeed.webrtc?.kioskOfferSdp))
       ),
@@ -1167,10 +1266,16 @@ export function ingestKioskTelemetryHeartbeat(params: {
   activeQueueToken?: string | null;
   lastInteractionAt?: string | null;
   clientAppliedPatchRevision?: number | null;
+  clientAckedKeySeq?: number | null;
   serverSessionToken?: string | null;
   clientStateSeq?: number | null;
   kioskPointer?: unknown;
   deviceHealth?: unknown;
+  intercomSignal?: {
+    sessionId?: string | null;
+    kioskAnswerSdp?: string | null;
+    kioskIceCandidates?: unknown;
+  } | null;
   visualMirror?: {
     optIn?: boolean;
     mode?: string | null;
@@ -1326,13 +1431,42 @@ export function ingestKioskTelemetryHeartbeat(params: {
     }
   }
 
-  // Update customer pointer telemetry when at least one staff member is viewing or assisting
-  const visualStreamRequested =
-    rec.allowVisualMirror &&
-    hasAnyVisualSubscriber(rec) &&
-    (rec.atmPhase === "ACTIVE" ||
-      Boolean(rec.takeover) ||
-      nowMs - rec.lastInteractionMs <= 60_000);
+  // Acknowledge delivered remote keyboard events
+  const incomingAckKeySeq = Math.max(0, Math.floor(Number(params.clientAckedKeySeq) || 0));
+  if (incomingAckKeySeq > rec.lastAckedKeySeq) {
+    rec.lastAckedKeySeq = incomingAckKeySeq;
+    rec.remoteKeyQueue = rec.remoteKeyQueue.filter((e) => e.seq > incomingAckKeySeq);
+  }
+
+  // Handle kiosk-side WebRTC 2-way intercom answer / ICE candidates
+  if (params.intercomSignal && rec.intercom) {
+    const ic = params.intercomSignal;
+    const sessOk = !ic.sessionId || ic.sessionId === rec.intercom.sessionId;
+    if (sessOk) {
+      if (typeof ic.kioskAnswerSdp === "string" && ic.kioskAnswerSdp.trim()) {
+        rec.intercom.kioskAnswerSdp = ic.kioskAnswerSdp.trim().slice(0, MAX_WEBRTC_SDP_LEN);
+        rec.intercom.updatedAtMs = nowMs;
+        notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "intercom_signal");
+      }
+      if (ic.kioskIceCandidates) {
+        const added = sanitizeIceCandidates(ic.kioskIceCandidates);
+        if (added.length > 0) {
+          const existing = new Set(rec.intercom.kioskIce.map((c) => c.candidate));
+          for (const c of added) {
+            if (!existing.has(c.candidate) && rec.intercom.kioskIce.length < 30) {
+              rec.intercom.kioskIce.push(c);
+              existing.add(c.candidate);
+            }
+          }
+          rec.intercom.updatedAtMs = nowMs;
+          notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "intercom_signal");
+        }
+      }
+    }
+  }
+
+  // Visual stream is requested IMMEDIATELY whenever authorized staff has Shadow or Takeover open (even in ATTRACT)
+  const visualStreamRequested = rec.allowVisualMirror && hasAnyVisualSubscriber(rec);
 
   if (params.kioskPointer && (rec.shadowViewers.size > 0 || Boolean(rec.takeover))) {
     const nextPtr = sanitizePointerInput(params.kioskPointer, now, rec.kioskPointer);
@@ -1344,7 +1478,7 @@ export function ingestKioskTelemetryHeartbeat(params: {
     }
   }
 
-  // Opt-in visual mirror ingest (strictly active ONLY while authorized staff has shadow/takeover open)
+  // Zero-prompt live visual mirror ingest (strictly active ONLY while authorized staff has shadow/takeover open)
   let visualUpdated = false;
   if (params.visualMirror && typeof params.visualMirror === "object") {
     const vm = params.visualMirror;
@@ -1356,8 +1490,10 @@ export function ingestKioskTelemetryHeartbeat(params: {
         rec.visualFeed.bytesApprox = 0;
         rec.visualFeed.webrtc = null;
       }
+    } else if (visualStreamRequested && vm.frameDataUrl) {
+      rec.visualFeed.optIn = true;
     }
-    if (rec.visualFeed.optIn && visualStreamRequested) {
+    if ((rec.visualFeed.optIn || vm.optIn !== false) && visualStreamRequested) {
       const modeRaw = String(vm.mode || "").toUpperCase();
       if (modeRaw === "WEBRTC" || modeRaw === "CANVAS_SNAPSHOT" || modeRaw === "OFF") {
         rec.visualFeed.mode = modeRaw;
@@ -1477,8 +1613,31 @@ export function ingestKioskTelemetryHeartbeat(params: {
     revision: rec.revision,
     remotePatchRevision: rec.remotePatchRevision,
     staffPointer: rec.takeover ? serializePointerView(rec.staffPointer, nowMs) : null,
+    lockCustomerInput: Boolean(rec.takeover && rec.lockCustomerInput),
+    quickBanner: rec.quickBanner
+      ? {
+          id: rec.quickBanner.id,
+          text: rec.quickBanner.text,
+          tone: rec.quickBanner.tone,
+          sentBy: rec.quickBanner.sentBy,
+          sentAt: rec.quickBanner.sentAt,
+          expiresAt: rec.quickBanner.expiresAt,
+        }
+      : null,
+    remoteKeyEvents: rec.takeover ? rec.remoteKeyQueue.filter((e) => e.seq > rec.lastAckedKeySeq) : [],
+    intercomSignal: rec.intercom
+      ? {
+          sessionId: rec.intercom.sessionId,
+          active: rec.intercom.active,
+          staffOfferSdp: rec.intercom.staffOfferSdp,
+          kioskAnswerSdp: rec.intercom.kioskAnswerSdp,
+          staffIce: rec.intercom.staffIce,
+          kioskIce: rec.intercom.kioskIce,
+          staffDisplay: rec.intercom.staffDisplay,
+        }
+      : null,
     webrtcSignal:
-      visualStreamRequested && rec.visualFeed.optIn
+      visualStreamRequested && rec.allowVisualMirror
         ? {
             sessionId: rec.visualFeed.webrtc?.sessionId || "",
             staffAnswerSdp: rec.visualFeed.webrtc?.staffAnswerSdp ?? null,
@@ -1566,6 +1725,12 @@ export async function listTenantLiveKioskTiles(params: {
         lastAcceptedClientSeq: 0,
         remoteSubmittedTicket: null,
         takeover: null,
+        lockCustomerInput: false,
+        quickBanner: null,
+        remoteKeySeq: 0,
+        remoteKeyQueue: [],
+        lastAckedKeySeq: 0,
+        intercom: null,
         shadowViewers: new Map(),
         kioskPointer: null,
         staffPointer: null,
@@ -1918,6 +2083,63 @@ export async function applyKioskTakeoverPatch(params: {
   }
   if (params.cartLines !== undefined) {
     const { lines, total } = sanitizeCartLines(params.cartLines);
+    // Commercial safeguard: verify catalog minSellPrice and stock availability on remote edits
+    const catalogIds = Array.from(
+      new Set(lines.map((l) => l.itemId).filter((id): id is string => Boolean(id)))
+    );
+    if (catalogIds.length > 0) {
+      const [settings, dbItems, buckets] = await Promise.all([
+        prisma.systemSettings.findUnique({ where: { id: "default" }, select: { negativeStockPolicy: true } }).catch(() => null),
+        prisma.inventoryItem.findMany({
+          where: { id: { in: catalogIds } },
+          select: { id: true, itemType: true, minSellPrice: true, nameAr: true },
+        }),
+        prisma.stockBalance.findMany({
+          where: {
+            itemId: { in: catalogIds },
+            ...(device.warehouseId ? { warehouseId: device.warehouseId } : {}),
+          },
+          select: { itemId: true, availableBaseQty: true },
+        }),
+      ]);
+      const dbById = new Map(dbItems.map((it) => [it.id, it]));
+      const availById = new Map<string, number>();
+      for (const b of buckets) {
+        availById.set(b.itemId, (availById.get(b.itemId) || 0) + Number(b.availableBaseQty || 0));
+      }
+      const reqBaseById = new Map<string, number>();
+      for (const line of lines) {
+        if (!line.itemId) continue;
+        const dbItem = dbById.get(line.itemId);
+        if (!dbItem) continue;
+        const minP = Number(dbItem.minSellPrice || 0);
+        if (minP > 0 && line.unitPrice > 0) {
+          const unitPriceBase = line.unitPrice / Math.max(0.0001, line.factorToBase || 1);
+          if (unitPriceBase + 0.01 < minP) {
+            throw new Error(
+              `BELOW_MIN_SELL_PRICE: سعر الصنف (${dbItem.nameAr}) أقل من الحد الأدنى المسموح للبيع.`
+            );
+          }
+        }
+        if (dbItem.itemType === "STOCKABLE") {
+          reqBaseById.set(
+            line.itemId,
+            (reqBaseById.get(line.itemId) || 0) + line.quantity * Math.max(0.0001, line.factorToBase || 1)
+          );
+        }
+      }
+      if (settings?.negativeStockPolicy === "BLOCK") {
+        for (const [itemId, reqBase] of reqBaseById.entries()) {
+          const avail = availById.get(itemId);
+          if (avail !== undefined && reqBase > avail + 0.0001) {
+            const dbItem = dbById.get(itemId);
+            throw new Error(
+              `INSUFFICIENT_AVAILABLE_STOCK: الرصيد المتاح للصنف (${dbItem?.nameAr || itemId}) لا يكفي للكمية المطلوبة.`
+            );
+          }
+        }
+      }
+    }
     rec.cartLines = lines;
     rec.cartTotal = total;
     rec.activeStep = lines.length > 0 ? (rec.paymentChoice.methodId ? "checkout" : "cart") : "catalog";
@@ -2005,6 +2227,9 @@ export async function releaseKioskTakeoverLease(params: {
 
   const endedLeaseId = rec.takeover.sessionLeaseId;
   rec.takeover = null;
+  rec.lockCustomerInput = false;
+  rec.remoteKeyQueue = [];
+  rec.intercom = null;
   rec.staffPointer = null;
   rec.leaseEpoch += 1;
   rec.revision += 1;
@@ -2256,8 +2481,21 @@ export async function submitKioskTakeoverOrder(params: {
     queueToken: ticket.queueToken,
     revision: rec.revision,
   };
+  // Automatically terminate active stream, release takeover lease, clear touch-lock, and reset cart state
+  rec.cartLines = [];
+  rec.cartTotal = 0;
+  rec.searchQuery = "";
+  rec.customerName = "";
+  rec.customerPhone = "";
+  rec.notes = "";
   rec.takeover = null;
+  rec.lockCustomerInput = false;
+  rec.remoteKeyQueue = [];
+  rec.intercom = null;
   rec.staffPointer = null;
+  rec.visualFeed.frameDataUrl = null;
+  rec.visualFeed.bytesApprox = 0;
+  rec.visualFeed.webrtc = null;
   rec.leaseEpoch += 1;
 
   await prisma.$transaction(async (tx) => {
@@ -2347,6 +2585,379 @@ export async function cloneLiveKioskToDirectSalesDraft(params: {
 
   return {
     draft,
+    tile: serializeLiveTileForStaff(rec, params.actor.userId ?? null),
+  };
+}
+
+/**
+ * Toggles exclusive customer touch-lock (`lockCustomerInput`) during an active staff takeover lease.
+ * Writes `KIOSK_TOUCH_LOCK_TOGGLE` to `ImmutableAuditLog`.
+ */
+export async function setKioskCustomerTouchLock(params: {
+  tenantSlug: string;
+  deviceId: string;
+  sessionLeaseId: string;
+  expectedLeaseEpoch?: number | null;
+  locked: boolean;
+  actor: WalkInActor;
+}): Promise<{ lockCustomerInput: boolean; tile: PublicKioskLiveTileView }> {
+  if (!params.actor.userId) {
+    throw new Error("STAFF_AUTH_REQUIRED");
+  }
+  const device = await assertTenantActiveKioskDevice(params.tenantSlug, params.deviceId);
+  const rec = ensureSessionRecord({
+    tenantSlug: params.tenantSlug,
+    deviceId: device.deviceId,
+    deviceLabel: device.label,
+    screenMode: device.screenMode,
+  });
+
+  assertHeldLeaseOrThrow(rec, params.sessionLeaseId, params.actor.userId, params.expectedLeaseEpoch);
+  rec.lockCustomerInput = Boolean(params.locked);
+  rec.revision += 1;
+
+  await prisma.$transaction((tx) =>
+    appendAuditLogTx(tx, {
+      ...params.actor,
+      actionType: "KIOSK_TOUCH_LOCK_TOGGLE",
+      entityReference: `KioskDevice:${device.deviceId}`,
+      details: `[tenant:${rec.tenantSlug}] [device:${device.deviceId}] [lease:${params.sessionLeaseId}] ${
+        rec.lockCustomerInput ? "تفعيل" : "إلغاء"
+      } قفل لمس العميل مؤقتاً أثناء مساعدة الموظف`,
+    })
+  );
+
+  notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "snapshot_update");
+  return {
+    lockCustomerInput: rec.lockCustomerInput,
+    tile: serializeLiveTileForStaff(rec, params.actor.userId),
+  };
+}
+
+/**
+ * Enqueues a remote keyboard or barcode event for live injection on the paired kiosk terminal.
+ */
+export async function enqueueKioskRemoteKeyEvent(params: {
+  tenantSlug: string;
+  deviceId: string;
+  sessionLeaseId: string;
+  expectedLeaseEpoch?: number | null;
+  key: string;
+  text?: string;
+  target?: "active" | "search" | "barcode";
+  replace?: boolean;
+  submit?: boolean;
+  actor: WalkInActor;
+}): Promise<{ event: KioskRemoteKeyEvent; remoteKeySeq: number }> {
+  if (!params.actor.userId) {
+    throw new Error("STAFF_AUTH_REQUIRED");
+  }
+  const device = await assertTenantActiveKioskDevice(params.tenantSlug, params.deviceId);
+  const rec = ensureSessionRecord({
+    tenantSlug: params.tenantSlug,
+    deviceId: device.deviceId,
+    deviceLabel: device.label,
+    screenMode: device.screenMode,
+  });
+
+  assertHeldLeaseOrThrow(rec, params.sessionLeaseId, params.actor.userId, params.expectedLeaseEpoch);
+
+  const cleanKey = String(params.key || "").slice(0, 32) || "Text";
+  const cleanText =
+    params.text !== undefined ? String(params.text).slice(0, 160) : undefined;
+  const target: KioskRemoteKeyEvent["target"] =
+    params.target === "search" || params.target === "barcode" ? params.target : "active";
+
+  rec.remoteKeySeq += 1;
+  const event: KioskRemoteKeyEvent = {
+    seq: rec.remoteKeySeq,
+    key: cleanKey,
+    ...(cleanText !== undefined ? { text: cleanText } : {}),
+    target,
+    ...(params.replace ? { replace: true } : {}),
+    ...(params.submit ? { submit: true } : {}),
+    at: new Date().toISOString(),
+  };
+  rec.remoteKeyQueue.push(event);
+  if (rec.remoteKeyQueue.length > MAX_REMOTE_KEY_QUEUE) {
+    rec.remoteKeyQueue = rec.remoteKeyQueue.slice(-MAX_REMOTE_KEY_QUEUE);
+  }
+
+  // Mirror direct search/barcode replacements into server searchQuery immediately
+  if ((target === "search" || target === "barcode") && params.replace && cleanText !== undefined) {
+    rec.searchQuery = cleanText.trim().slice(0, 120);
+    rec.atmPhase = "ACTIVE";
+    rec.revision += 1;
+  }
+
+  notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "remote_key");
+  return { event, remoteKeySeq: rec.remoteKeySeq };
+}
+
+/**
+ * Displays a high-visibility Arabic quick-prompt banner on the customer's kiosk screen.
+ * Logged to `ImmutableAuditLog` (`KIOSK_QUICK_BANNER`).
+ */
+export async function sendKioskQuickBanner(params: {
+  tenantSlug: string;
+  deviceId: string;
+  text: string;
+  tone?: "info" | "success" | "warning";
+  ttlSec?: number;
+  actor: WalkInActor;
+}): Promise<{ quickBanner: KioskQuickBannerView; tile: PublicKioskLiveTileView }> {
+  if (!params.actor.userId) {
+    throw new Error("STAFF_AUTH_REQUIRED");
+  }
+  const cleanText = String(params.text || "").trim().slice(0, 220);
+  if (!cleanText) {
+    throw new Error("EMPTY_BANNER_TEXT: نص الرسالة السريعة مطلوب.");
+  }
+  const device = await assertTenantActiveKioskDevice(params.tenantSlug, params.deviceId);
+  const rec = ensureSessionRecord({
+    tenantSlug: params.tenantSlug,
+    deviceId: device.deviceId,
+    deviceLabel: device.label,
+    screenMode: device.screenMode,
+  });
+
+  const now = new Date();
+  const ttlMs = Math.min(
+    180_000,
+    Math.max(5_000, Math.floor((Number(params.ttlSec) || 45) * 1000) || QUICK_BANNER_DEFAULT_TTL_MS)
+  );
+  const tone: KioskQuickBannerView["tone"] =
+    params.tone === "success" || params.tone === "warning" ? params.tone : "info";
+  const banner: StoredQuickBanner = {
+    id: `kbn_${crypto.randomBytes(6).toString("hex")}`,
+    text: cleanText,
+    tone,
+    sentBy: params.actor.userDisplay,
+    sentAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + ttlMs).toISOString(),
+    expiresAtMs: now.getTime() + ttlMs,
+  };
+  rec.quickBanner = banner;
+  rec.revision += 1;
+
+  await prisma.$transaction((tx) =>
+    appendAuditLogTx(tx, {
+      ...params.actor,
+      actionType: "KIOSK_QUICK_BANNER",
+      entityReference: `KioskDevice:${device.deviceId}`,
+      details: `[tenant:${rec.tenantSlug}] [device:${device.deviceId}] إرسال رسالة فورية لشاشة الكشك (${device.label}): ${cleanText}`,
+    })
+  );
+
+  notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "quick_banner");
+  return {
+    quickBanner: {
+      id: banner.id,
+      text: banner.text,
+      tone: banner.tone,
+      sentBy: banner.sentBy,
+      sentAt: banner.sentAt,
+      expiresAt: banner.expiresAt,
+    },
+    tile: serializeLiveTileForStaff(rec, params.actor.userId),
+  };
+}
+
+export async function clearKioskQuickBanner(params: {
+  tenantSlug: string;
+  deviceId: string;
+  actor: WalkInActor;
+}): Promise<{ tile: PublicKioskLiveTileView }> {
+  const device = await assertTenantActiveKioskDevice(params.tenantSlug, params.deviceId);
+  const rec = ensureSessionRecord({
+    tenantSlug: params.tenantSlug,
+    deviceId: device.deviceId,
+    deviceLabel: device.label,
+    screenMode: device.screenMode,
+  });
+  rec.quickBanner = null;
+  rec.revision += 1;
+  notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "quick_banner");
+  return { tile: serializeLiveTileForStaff(rec, params.actor.userId ?? null) };
+}
+
+/**
+ * Remotely clears the kiosk cart & customer inputs and returns it to ATTRACT/clean state.
+ */
+export async function resetKioskCartRemotely(params: {
+  tenantSlug: string;
+  deviceId: string;
+  returnToAttract?: boolean;
+  actor: WalkInActor;
+}): Promise<{ tile: PublicKioskLiveTileView }> {
+  if (!params.actor.userId) {
+    throw new Error("STAFF_AUTH_REQUIRED");
+  }
+  const device = await assertTenantActiveKioskDevice(params.tenantSlug, params.deviceId);
+  const rec = ensureSessionRecord({
+    tenantSlug: params.tenantSlug,
+    deviceId: device.deviceId,
+    deviceLabel: device.label,
+    screenMode: device.screenMode,
+  });
+
+  if (rec.takeover && rec.takeover.staffUserId !== params.actor.userId) {
+    throw new KioskLeaseConflictError(
+      `LEASE_HELD: الشاشة قيد المساعدة حالياً من قِبل (${rec.takeover.staffDisplay}).`,
+      rec.takeover.staffDisplay,
+      rec.takeover.expiresAt
+    );
+  }
+
+  rec.cartLines = [];
+  rec.cartTotal = 0;
+  rec.searchQuery = "";
+  rec.selectedCategory = "ALL";
+  rec.customerName = "";
+  rec.customerPhone = "";
+  rec.notes = "";
+  rec.activeStep = "catalog";
+  rec.aiEscalation = null;
+  if (params.returnToAttract !== false) {
+    rec.atmPhase = "ATTRACT";
+  }
+  rec.revision += 1;
+  rec.remotePatchRevision = rec.revision;
+
+  await prisma.$transaction((tx) =>
+    appendAuditLogTx(tx, {
+      ...params.actor,
+      actionType: "KIOSK_REMOTE_CART_RESET",
+      entityReference: `KioskDevice:${device.deviceId}`,
+      details: `[tenant:${rec.tenantSlug}] [device:${device.deviceId}] إعادة ضبط سلة شاشة الكشك عن بُعد (${device.label})`,
+    })
+  );
+
+  notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "snapshot_update");
+  return { tile: serializeLiveTileForStaff(rec, params.actor.userId) };
+}
+
+/**
+ * Relays staff-side Push-to-Talk WebRTC audio intercom signaling (Offer + ICE or hangup).
+ */
+export async function relayKioskIntercomSignal(params: {
+  tenantSlug: string;
+  deviceId: string;
+  sessionId?: string | null;
+  active: boolean;
+  staffOfferSdp?: string | null;
+  staffIceCandidates?: unknown;
+  actor: WalkInActor;
+}): Promise<{ intercom: KioskIntercomSignalView | null; tile: PublicKioskLiveTileView }> {
+  if (!params.actor.userId) {
+    throw new Error("STAFF_AUTH_REQUIRED");
+  }
+  const device = await assertTenantActiveKioskDevice(params.tenantSlug, params.deviceId);
+  const rec = ensureSessionRecord({
+    tenantSlug: params.tenantSlug,
+    deviceId: device.deviceId,
+    deviceLabel: device.label,
+    screenMode: device.screenMode,
+  });
+
+  const nowMs = Date.now();
+  if (!params.active) {
+    rec.intercom = null;
+  } else {
+    const sessId =
+      String(params.sessionId || "").trim().slice(0, 64) ||
+      rec.intercom?.sessionId ||
+      `icm_${crypto.randomBytes(6).toString("hex")}`;
+    const sameSess = rec.intercom?.sessionId === sessId;
+    const prev: StoredIntercomState = sameSess && rec.intercom
+      ? rec.intercom
+      : {
+          sessionId: sessId,
+          active: true,
+          staffUserId: params.actor.userId,
+          staffDisplay: params.actor.userDisplay,
+          staffOfferSdp: null,
+          kioskAnswerSdp: null,
+          staffIce: [],
+          kioskIce: [],
+          updatedAtMs: nowMs,
+        };
+    prev.active = true;
+    prev.updatedAtMs = nowMs;
+    if (typeof params.staffOfferSdp === "string" && params.staffOfferSdp.trim()) {
+      prev.staffOfferSdp = params.staffOfferSdp.trim().slice(0, MAX_WEBRTC_SDP_LEN);
+    }
+    if (params.staffIceCandidates) {
+      const added = sanitizeIceCandidates(params.staffIceCandidates);
+      const existing = new Set(prev.staffIce.map((c) => c.candidate));
+      for (const c of added) {
+        if (!existing.has(c.candidate) && prev.staffIce.length < 30) {
+          prev.staffIce.push(c);
+          existing.add(c.candidate);
+        }
+      }
+    }
+    rec.intercom = prev;
+  }
+
+  notifyTenantSubscribers(rec.tenantSlug, rec.deviceId, "intercom_signal");
+  return {
+    intercom: rec.intercom
+      ? {
+          sessionId: rec.intercom.sessionId,
+          active: rec.intercom.active,
+          staffOfferSdp: rec.intercom.staffOfferSdp,
+          kioskAnswerSdp: rec.intercom.kioskAnswerSdp,
+          staffIce: rec.intercom.staffIce,
+          kioskIce: rec.intercom.kioskIce,
+          staffDisplay: rec.intercom.staffDisplay,
+        }
+      : null,
+    tile: serializeLiveTileForStaff(rec, params.actor.userId),
+  };
+}
+
+/**
+ * Convenience wrapper for remote recovery buttons inside the Live Shadow Wall telemetry strip.
+ * Reuses `triggerKioskDeviceReload` / `setKioskDeviceMaintenanceMode` from `kioskDeviceService.ts`.
+ */
+export async function triggerKioskRemoteRecovery(params: {
+  tenantSlug: string;
+  deviceId: string;
+  kind: "RELOAD_CATALOG" | "RELOAD_PAGE" | "MAINTENANCE_ON" | "MAINTENANCE_OFF";
+  reason?: string;
+  actor: WalkInActor;
+}): Promise<{ device: PublicKioskDeviceView; tile: PublicKioskLiveTileView }> {
+  let updated: PublicKioskDeviceView;
+  if (params.kind === "RELOAD_CATALOG" || params.kind === "RELOAD_PAGE") {
+    updated = await triggerKioskDeviceReload({
+      tenantSlug: params.tenantSlug,
+      deviceId: params.deviceId,
+      reloadType: params.kind === "RELOAD_PAGE" ? "PAGE" : "CATALOG",
+      actor: params.actor,
+    });
+  } else {
+    updated = await setKioskDeviceMaintenanceMode({
+      tenantSlug: params.tenantSlug,
+      deviceId: params.deviceId,
+      maintenanceMode: params.kind === "MAINTENANCE_ON",
+      reason:
+        params.reason ||
+        (params.kind === "MAINTENANCE_ON"
+          ? "صيانة عن بُعد من شاشة المراقبة المباشرة"
+          : undefined),
+      actor: params.actor,
+    });
+  }
+  notifyKioskDeviceControlUpdate(params.tenantSlug, updated);
+  const rec = ensureSessionRecord({
+    tenantSlug: params.tenantSlug,
+    deviceId: updated.deviceId,
+    deviceLabel: updated.label,
+    screenMode: updated.screenMode,
+  });
+  return {
+    device: updated,
     tile: serializeLiveTileForStaff(rec, params.actor.userId ?? null),
   };
 }

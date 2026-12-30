@@ -789,6 +789,22 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             body.clientAppliedPatchRevision !== undefined
               ? Number(body.clientAppliedPatchRevision)
               : 0,
+          clientAckedKeySeq:
+            body.clientAckedKeySeq !== undefined && body.clientAckedKeySeq !== null
+              ? Number(body.clientAckedKeySeq)
+              : 0,
+          intercomSignal:
+            body.intercomSignal && typeof body.intercomSignal === "object"
+              ? {
+                  sessionId: (body.intercomSignal as Record<string, unknown>).sessionId
+                    ? String((body.intercomSignal as Record<string, unknown>).sessionId)
+                    : null,
+                  kioskAnswerSdp: (body.intercomSignal as Record<string, unknown>).kioskAnswerSdp
+                    ? String((body.intercomSignal as Record<string, unknown>).kioskAnswerSdp)
+                    : null,
+                  kioskIceCandidates: (body.intercomSignal as Record<string, unknown>).kioskIceCandidates,
+                }
+              : null,
           serverSessionToken:
             body.serverSessionToken !== undefined && body.serverSessionToken !== null
               ? String(body.serverSessionToken)
@@ -898,6 +914,21 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           ...result,
           rateRemaining: rate.remaining,
         });
+      }
+
+      if (action === "HELP_REQUEST") {
+        const escalation = await recordKioskAiEscalation({
+          tenantSlug: scope.tenantSlug,
+          device: verify.device,
+          customerQuestion: String(body.customerQuestion || body.message || "طلب مساعدة موظف فورية"),
+          summary: String(
+            body.summary || "العميل ضغط زر «طلب مساعدة موظف» من شاشة الكشك."
+          ),
+          suggestedItems: Array.isArray(body.suggestedItems)
+            ? body.suggestedItems.map((s) => String(s))
+            : [],
+        });
+        return NextResponse.json({ success: true, escalation }, { status: 201 });
       }
 
       if (action === "AI_ESCALATE") {
