@@ -581,7 +581,7 @@ export async function startKioskWebRtcScreenSender(
       // ignore
     }
     if (notifyEnded) {
-      params.onEnded(reason);
+      if (reason) params.onEnded?.(reason);
     }
   };
 
