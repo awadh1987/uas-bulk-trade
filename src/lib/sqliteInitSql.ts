@@ -3633,10 +3633,65 @@ CREATE TABLE IF NOT EXISTS "PlatformMasterSettings" (
     "sovereigntyBadgeTitleEn" TEXT NOT NULL DEFAULT 'Data Sovereignty & Infrastructure Security',
     "sovereigntyBadgeTextAr" TEXT NOT NULL DEFAULT 'تُحفظ بيانات المنشآت والدفاتر المحاسبية ضمن بيئات معزولة مع تشفير النقل والتخزين وسجلات تدقيق كاملة.',
     "sovereigntyBadgeTextEn" TEXT NOT NULL DEFAULT 'Tenant accounting ledgers and operational records remain strictly isolated with encrypted storage and full audit trails.',
+    "emailRecoveryEnabled" BOOLEAN NOT NULL DEFAULT true,
+    "smsRecoveryEnabled" BOOLEAN NOT NULL DEFAULT true,
+    "emailHeaderHtml" TEXT NOT NULL DEFAULT '',
+    "emailFooterHtml" TEXT NOT NULL DEFAULT '',
+    "emailFromNameAr" TEXT NOT NULL DEFAULT 'منصة تجارة الجملة والتجزئة الموحدة',
+    "emailFromNameEn" TEXT NOT NULL DEFAULT 'UAS | Trading Online',
+    "dataResidencyRegion" TEXT NOT NULL DEFAULT 'YE-SANAA',
+    "auditRetentionDays" INTEGER NOT NULL DEFAULT 365,
+    "enforceTenantIsolation" BOOLEAN NOT NULL DEFAULT true,
+    "allowTenantCustomDomains" BOOLEAN NOT NULL DEFAULT true,
     "metadataJson" TEXT NOT NULL DEFAULT '{}',
     "updatedBy" TEXT,
     "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- CreateTable
+CREATE TABLE IF NOT EXISTS "CommunicationGatewaySetting" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "scope" TEXT NOT NULL DEFAULT 'PLATFORM',
+    "tenantId" TEXT,
+    "channel" TEXT NOT NULL,
+    "provider" TEXT NOT NULL DEFAULT 'smtp',
+    "senderIdentity" TEXT NOT NULL,
+    "hostOrUrl" TEXT NOT NULL DEFAULT '',
+    "port" INTEGER,
+    "username" TEXT NOT NULL DEFAULT '',
+    "useTls" BOOLEAN NOT NULL DEFAULT true,
+    "configJson" TEXT NOT NULL DEFAULT '{}',
+    "secretEncrypted" TEXT,
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "lastTestAt" DATETIME,
+    "lastTestStatus" TEXT,
+    "lastTestSummary" TEXT,
+    "createdBy" TEXT,
+    "updatedBy" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- CreateTable
+CREATE TABLE IF NOT EXISTS "EmailTemplate" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "scope" TEXT NOT NULL DEFAULT 'PLATFORM',
+    "tenantId" TEXT NOT NULL DEFAULT '',
+    "templateKey" TEXT NOT NULL,
+    "subjectAr" TEXT NOT NULL,
+    "subjectEn" TEXT NOT NULL,
+    "bodyHtmlAr" TEXT NOT NULL,
+    "bodyHtmlEn" TEXT NOT NULL,
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "updatedBy" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS "CommunicationGatewaySetting_scope_channel_isActive_idx" ON "CommunicationGatewaySetting"("scope", "channel", "isActive");
+CREATE INDEX IF NOT EXISTS "CommunicationGatewaySetting_tenantId_channel_idx" ON "CommunicationGatewaySetting"("tenantId", "channel");
+CREATE UNIQUE INDEX IF NOT EXISTS "EmailTemplate_scope_tenantId_templateKey_key" ON "EmailTemplate"("scope", "tenantId", "templateKey");
+CREATE INDEX IF NOT EXISTS "EmailTemplate_scope_isActive_idx" ON "EmailTemplate"("scope", "isActive");
 
 -- CreateTable
 CREATE TABLE IF NOT EXISTS "CmsLandingSection" (

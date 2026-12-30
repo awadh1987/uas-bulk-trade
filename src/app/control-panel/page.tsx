@@ -153,10 +153,10 @@ export default function ControlPanelPage() {
       <>
         <PlatformConsoleShell
           lang={lang}
-          onLangChange={setLang}
+          onLangChangeAction={setLang}
           actorEmail={actorEmail}
-          onSignOut={() => void handleSignOut()}
-          onToast={showToast}
+          onSignOutAction={() => void handleSignOut()}
+          onToastAction={showToast}
         />
         {toast && (
           <div role="status" className="fixed bottom-4 inset-x-4 sm:inset-x-auto sm:end-6 z-50 max-w-md rounded-xl bg-slate-900 text-white px-4 py-3 text-xs font-bold shadow-xl border border-slate-700">

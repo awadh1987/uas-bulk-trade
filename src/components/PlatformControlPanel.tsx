@@ -142,7 +142,7 @@ export interface ControlPanelAuditItem {
   actorRole: string;
   actionType: string;
   targetTenantSlug: string | null;
-  targetEntityType: "TENANT" | "LICENSE" | "DEVICE" | "USER" | "PLATFORM" | "POLICY" | "BROADCAST";
+  targetEntityType: "TENANT" | "LICENSE" | "DEVICE" | "USER" | "PLATFORM" | "POLICY" | "BROADCAST" | "COMMUNICATIONS";
   targetEntityId: string;
   details: string;
 }
@@ -1005,7 +1005,7 @@ export function PlatformControlPanel({
       )}
 
       {mainTab === "cms" && (
-        <CmsMasterSettingsSection lang={lang} onToast={onToast} />
+        <CmsMasterSettingsSection lang={lang} onToastAction={onToast} />
       )}
 
       {/* TAB 1: TENANTS LIST OR TENANT DETAIL */}

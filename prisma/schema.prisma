@@ -3287,11 +3287,65 @@ model PlatformMasterSettings {
   enableSovereigntyBadge  Boolean  @default(true)
   sovereigntyBadgeTitleAr String   @default("سياسة سيادة البيانات وأمن البنية التحتية")
   sovereigntyBadgeTitleEn String   @default("Data Sovereignty & Infrastructure Security")
-  sovereigntyBadgeTextAr  String   @default("تُحفظ بيانات المنشآت والدفاتر المحاسبية ضمن بيئات معزولة مع تشفير النقل والتخزين وسجلات تدقيق كاملة.")
-  sovereigntyBadgeTextEn  String   @default("Tenant accounting ledgers and operational records remain strictly isolated with encrypted storage and full audit trails.")
-  metadataJson            String   @default("{}")
-  updatedBy               String?
-  updatedAt               DateTime @updatedAt
+  sovereigntyBadgeTextAr   String   @default("تُحفظ بيانات المنشآت والدفاتر المحاسبية ضمن بيئات معزولة مع تشفير النقل والتخزين وسجلات تدقيق كاملة.")
+  sovereigntyBadgeTextEn   String   @default("Tenant accounting ledgers and operational records remain strictly isolated with encrypted storage and full audit trails.")
+  emailRecoveryEnabled     Boolean  @default(true)
+  smsRecoveryEnabled       Boolean  @default(true)
+  emailHeaderHtml          String   @default("")
+  emailFooterHtml          String   @default("")
+  emailFromNameAr          String   @default("منصة تجارة الجملة والتجزئة الموحدة")
+  emailFromNameEn          String   @default("UAS | Trading Online")
+  dataResidencyRegion      String   @default("YE-SANAA")
+  auditRetentionDays       Int      @default(365)
+  enforceTenantIsolation   Boolean  @default(true)
+  allowTenantCustomDomains Boolean  @default(true)
+  metadataJson             String   @default("{}")
+  updatedBy                String?
+  updatedAt                DateTime @updatedAt
+}
+
+model CommunicationGatewaySetting {
+  id              String    @id @default(cuid())
+  scope           String    @default("PLATFORM") // PLATFORM | TENANT
+  tenantId        String?
+  channel         String // SMTP | SMS
+  provider        String    @default("smtp") // smtp | sendgrid | twilio | unifonic | taqnyat | custom_http
+  senderIdentity  String
+  hostOrUrl       String    @default("")
+  port            Int?
+  username        String    @default("")
+  useTls          Boolean   @default(true)
+  configJson      String    @default("{}")
+  secretEncrypted String?
+  isActive        Boolean   @default(true)
+  lastTestAt      DateTime?
+  lastTestStatus  String? // success | failed
+  lastTestSummary String?
+  createdBy       String?
+  updatedBy       String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([scope, channel, isActive])
+  @@index([tenantId, channel])
+}
+
+model EmailTemplate {
+  id          String   @id @default(cuid())
+  scope       String   @default("PLATFORM") // PLATFORM | TENANT
+  tenantId    String   @default("") // "" for platform default so unique constraint works on PG & SQLite
+  templateKey String
+  subjectAr   String
+  subjectEn   String
+  bodyHtmlAr  String
+  bodyHtmlEn  String
+  isActive    Boolean  @default(true)
+  updatedBy   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([scope, tenantId, templateKey])
+  @@index([scope, isActive])
 }
 
 model CmsLandingSection {

@@ -32,6 +32,16 @@ export interface PlatformMasterSettingsDto {
   sovereigntyBadgeTitleEn: string;
   sovereigntyBadgeTextAr: string;
   sovereigntyBadgeTextEn: string;
+  emailRecoveryEnabled: boolean;
+  smsRecoveryEnabled: boolean;
+  emailHeaderHtml: string;
+  emailFooterHtml: string;
+  emailFromNameAr: string;
+  emailFromNameEn: string;
+  dataResidencyRegion: string;
+  auditRetentionDays: number;
+  enforceTenantIsolation: boolean;
+  allowTenantCustomDomains: boolean;
   metadata: Record<string, unknown>;
   updatedBy: string | null;
   updatedAt: string;
@@ -94,4 +104,58 @@ export interface SystemBroadcastDto {
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export type CommsScope = "PLATFORM" | "TENANT";
+export type CommsChannel = "SMTP" | "SMS";
+export type CommsProvider = "smtp" | "sendgrid" | "twilio" | "unifonic" | "taqnyat" | "custom_http";
+
+export interface CommunicationGatewaySettingDto {
+  id: string;
+  scope: CommsScope;
+  tenantId: string | null;
+  channel: CommsChannel;
+  provider: CommsProvider;
+  senderIdentity: string;
+  hostOrUrl: string;
+  port: number | null;
+  username: string;
+  useTls: boolean;
+  config: Record<string, unknown>;
+  hasSecret: boolean;
+  secretMask: string | null;
+  isActive: boolean;
+  lastTestAt: string | null;
+  lastTestStatus: "success" | "failed" | null;
+  lastTestSummary: string | null;
+  createdBy: string | null;
+  updatedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EmailTemplateDto {
+  id: string;
+  scope: CommsScope;
+  tenantId: string;
+  templateKey: string;
+  subjectAr: string;
+  subjectEn: string;
+  bodyHtmlAr: string;
+  bodyHtmlEn: string;
+  isActive: boolean;
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+export interface EmailBrandingDto {
+  emailHeaderHtml: string;
+  emailFooterHtml: string;
+  emailFromNameAr: string;
+  emailFromNameEn: string;
+}
+
+export interface RecoveryChannelsDto {
+  emailRecoveryEnabled: boolean;
+  smsRecoveryEnabled: boolean;
 }

@@ -8,16 +8,19 @@ import {
   Globe,
   LayoutTemplate,
   Loader2,
+  Mail,
   Megaphone,
   Plus,
   RefreshCw,
   RotateCcw,
   Save,
+  Scale,
   ShieldCheck,
   Trash2,
   Upload,
 } from "lucide-react";
 import { safeFetchJson } from "@/lib/apiClient";
+import { CommunicationsConsolePanel } from "./CommunicationsConsolePanel";
 import {
   consoleBtnGhost,
   consoleBtnPrimary,
@@ -36,16 +39,22 @@ import type {
   SystemBroadcastDto,
 } from "@/lib/cms/cmsTypes";
 
-type CmsTab = "master" | "landing" | "policies" | "broadcasts";
+type CmsTab =
+  | "master"
+  | "broadcasts"
+  | "compliance"
+  | "communications"
+  | "landing"
+  | "policies";
 
 const SECTION_KEYS = ["hero", "features", "metrics", "faq", "footer", "about"] as const;
 
 export function CmsMasterSettingsSection({
   lang = "ar",
-  onToast,
+  onToastAction,
 }: {
   lang?: "ar" | "en";
-  onToast?: (msg: string) => void;
+  onToastAction?: (msg: string) => void;
 }) {
   const isAr = lang === "ar";
   const [tab, setTab] = useState<CmsTab>("master");
@@ -86,41 +95,62 @@ export function CmsMasterSettingsSection({
 
   const notify = useCallback(
     (msg: string) => {
-      if (onToast) onToast(msg);
+      if (onToastAction) onToastAction(msg);
     },
-    [onToast]
+    [onToastAction]
   );
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [msRes, secRes, polRes, bRes] = await Promise.all([
-        safeFetchJson<{ success?: boolean; settings?: PlatformMasterSettingsDto }>(
-          "/api/control-panel/master-settings",
-          { cache: "no-store", credentials: "include" }
-        ),
-        safeFetchJson<{ success?: boolean; sections?: CmsLandingSectionDto[] }>(
-          "/api/control-panel/landing/sections",
-          { cache: "no-store", credentials: "include" }
-        ),
-        safeFetchJson<{ success?: boolean; policies?: CmsPolicyPageDto[] }>(
-          "/api/control-panel/policies",
-          { cache: "no-store", credentials: "include" }
-        ),
-        safeFetchJson<{ success?: boolean; broadcasts?: SystemBroadcastDto[] }>(
-          "/api/control-panel/broadcasts",
-          { cache: "no-store", credentials: "include" }
-        ),
-      ]);
+  const applySectionDraft = useCallback(
+    (key: string, locale: CmsLocale, list: CmsLandingSectionDto[]) => {
+      const match = list.find((s) => s.sectionKey === key && s.locale === locale);
+      setSecTitle(match?.title || "");
+      setSecSubtitle(match?.subtitle || "");
+      setSecSortOrder(match?.sortOrder ?? 1);
+      setSecVisible(match?.isVisible ?? true);
+      setSecContentJson(JSON.stringify(match?.content || {}, null, 2));
+    },
+    []
+  );
 
+  const fetchAllCmsData = useCallback(async () => {
+    const [msRes, secRes, polRes, bRes] = await Promise.all([
+      safeFetchJson<{ success?: boolean; settings?: PlatformMasterSettingsDto }>(
+        "/api/control-panel/master-settings",
+        { cache: "no-store", credentials: "include" }
+      ),
+      safeFetchJson<{ success?: boolean; sections?: CmsLandingSectionDto[] }>(
+        "/api/control-panel/landing/sections",
+        { cache: "no-store", credentials: "include" }
+      ),
+      safeFetchJson<{ success?: boolean; policies?: CmsPolicyPageDto[] }>(
+        "/api/control-panel/policies",
+        { cache: "no-store", credentials: "include" }
+      ),
+      safeFetchJson<{ success?: boolean; broadcasts?: SystemBroadcastDto[] }>(
+        "/api/control-panel/broadcasts",
+        { cache: "no-store", credentials: "include" }
+      ),
+    ]);
+    return { msRes, secRes, polRes, bRes };
+  }, []);
+
+  const applyFetchedData = useCallback(
+    (
+      data: Awaited<ReturnType<typeof fetchAllCmsData>>,
+      targetSectionKey: string,
+      targetLocale: CmsLocale,
+      targetPolicySlug: string
+    ) => {
+      const { msRes, secRes, polRes, bRes } = data;
       if (msRes.ok && msRes.data?.settings) setSettings(msRes.data.settings);
       if (secRes.ok && Array.isArray(secRes.data?.sections)) {
         setSections(secRes.data.sections);
+        applySectionDraft(targetSectionKey, targetLocale, secRes.data.sections);
       }
       if (polRes.ok && Array.isArray(polRes.data?.policies)) {
         setPolicies(polRes.data.policies);
         const match =
-          polRes.data.policies.find((p) => p.slug === activePolicySlug) ||
+          polRes.data.policies.find((p) => p.slug === targetPolicySlug) ||
           polRes.data.policies[0] ||
           null;
         if (match) {
@@ -131,26 +161,35 @@ export function CmsMasterSettingsSection({
       if (bRes.ok && Array.isArray(bRes.data?.broadcasts)) {
         setBroadcasts(bRes.data.broadcasts);
       }
+    },
+    [applySectionDraft]
+  );
+
+  const handleRefresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await fetchAllCmsData();
+      applyFetchedData(data, selectedSectionKey, selectedLocale, activePolicySlug);
     } finally {
       setLoading(false);
     }
-  }, [activePolicySlug]);
+  }, [fetchAllCmsData, applyFetchedData, selectedSectionKey, selectedLocale, activePolicySlug]);
 
   useEffect(() => {
-    void loadAll();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    const match = sections.find(
-      (s) => s.sectionKey === selectedSectionKey && s.locale === selectedLocale
-    );
-    setSecTitle(match?.title || "");
-    setSecSubtitle(match?.subtitle || "");
-    setSecSortOrder(match?.sortOrder ?? 1);
-    setSecVisible(match?.isVisible ?? true);
-    setSecContentJson(JSON.stringify(match?.content || {}, null, 2));
-  }, [sections, selectedSectionKey, selectedLocale]);
+    let cancelled = false;
+    void (async () => {
+      try {
+        const data = await fetchAllCmsData();
+        if (cancelled) return;
+        applyFetchedData(data, "hero", "ar", "privacy");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchAllCmsData, applyFetchedData]);
 
   async function saveMasterSettings() {
     if (!settings) return;
@@ -268,6 +307,7 @@ export function CmsMasterSettingsSection({
       });
       if (res.ok && Array.isArray(res.data?.sections)) {
         setSections(res.data.sections);
+        applySectionDraft(selectedSectionKey, selectedLocale, res.data.sections);
         notify(isAr ? "تمت استعادة أقسام الواجهة الافتراضية" : "Landing sections reset to defaults");
       } else {
         notify(res.data?.error || (isAr ? "تعذر الاستعادة" : "Reset failed"));
@@ -414,10 +454,12 @@ export function CmsMasterSettingsSection({
   }
 
   const tabs: Array<{ id: CmsTab; labelAr: string; labelEn: string; icon: React.ReactNode }> = [
-    { id: "master", labelAr: "الإعدادات الرئيسية والهوية", labelEn: "Master Settings & Branding", icon: <ShieldCheck className="w-4 h-4" /> },
-    { id: "landing", labelAr: "محرر الواجهة الرئيسية", labelEn: "Landing Editor", icon: <LayoutTemplate className="w-4 h-4" /> },
-    { id: "policies", labelAr: "السياسات والصفحات القانونية", labelEn: "Policies & Legal", icon: <FileText className="w-4 h-4" /> },
-    { id: "broadcasts", labelAr: "التنبيهات العامة", labelEn: "System Broadcasts", icon: <Megaphone className="w-4 h-4" /> },
+    { id: "master", labelAr: "1. الهوية والعلامة التجارية", labelEn: "1. Identity & Branding", icon: <ShieldCheck className="w-4 h-4" /> },
+    { id: "broadcasts", labelAr: "2. التنبيهات العامة", labelEn: "2. System Broadcasts", icon: <Megaphone className="w-4 h-4" /> },
+    { id: "compliance", labelAr: "3. التعددية والامتثال", labelEn: "3. Multi-Tenant & Compliance", icon: <Scale className="w-4 h-4" /> },
+    { id: "communications", labelAr: "4. قوالب البريد و SMTP", labelEn: "4. Email Templates & SMTP", icon: <Mail className="w-4 h-4" /> },
+    { id: "landing", labelAr: "5. محرر الواجهة الرئيسية", labelEn: "5. Landing Editor", icon: <LayoutTemplate className="w-4 h-4" /> },
+    { id: "policies", labelAr: "6. السياسات والقانونية", labelEn: "6. Policies & Legal", icon: <FileText className="w-4 h-4" /> },
   ];
 
   return (
@@ -440,7 +482,7 @@ export function CmsMasterSettingsSection({
             </button>
           ))}
         </div>
-        <button type="button" className={consoleBtnGhost} onClick={() => void loadAll()}>
+        <button type="button" className={consoleBtnGhost} onClick={() => void handleRefresh()}>
           <RefreshCw className="w-4 h-4" />
           <span>{isAr ? "تحديث" : "Refresh"}</span>
         </button>
@@ -666,6 +708,128 @@ export function CmsMasterSettingsSection({
         </div>
       )}
 
+      {/* TAB 3: MULTI-TENANT & COMPLIANCE */}
+      {tab === "compliance" && settings && (
+        <div className={`${consoleCard} space-y-5`} data-testid="compliance-settings-panel">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+            <div>
+              <h2 className="text-sm font-black">
+                {isAr ? "سياسات التعددية والامتثال وسيادة البيانات" : "Multi-Tenant & Regulatory Compliance"}
+              </h2>
+              <p className="text-[11px] text-slate-500">
+                {isAr
+                  ? "ضوابط عزل المنشآت، النطاقات المخصصة، الاحتفاظ بسجلات التدقيق، وشارة سيادة البيانات."
+                  : "Tenant isolation controls, custom domain policy, audit retention, and sovereignty disclosure."}
+              </p>
+            </div>
+            <button
+              type="button"
+              className={consoleBtnPrimary}
+              disabled={saving}
+              onClick={() => void saveMasterSettings()}
+            >
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+              <span>{isAr ? "حفظ سياسات الامتثال" : "Save Compliance Settings"}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label className={consoleLabel}>{isAr ? "منطقة استضافة البيانات" : "Data Residency Region"}</label>
+              <input
+                className={consoleInput}
+                dir="ltr"
+                value={settings.dataResidencyRegion}
+                onChange={(e) => setSettings({ ...settings, dataResidencyRegion: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className={consoleLabel}>{isAr ? "مدة الاحتفاظ بسجل التدقيق (يوم)" : "Audit Retention (days)"}</label>
+              <input
+                type="number"
+                min={30}
+                max={3650}
+                className={consoleInput}
+                dir="ltr"
+                value={settings.auditRetentionDays}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    auditRetentionDays: Number(e.target.value) || 365,
+                  })
+                }
+              />
+            </div>
+            <div>
+              <label className={consoleLabel}>{isAr ? "رابط شروط الاستخدام" : "Terms of Service URL"}</label>
+              <input
+                className={consoleInput}
+                dir="ltr"
+                value={settings.legalTermsUrl}
+                onChange={(e) => setSettings({ ...settings, legalTermsUrl: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className={consoleLabel}>{isAr ? "رابط سياسة الخصوصية" : "Privacy Policy URL"}</label>
+              <input
+                className={consoleInput}
+                dir="ltr"
+                value={settings.privacyPolicyUrl}
+                onChange={(e) => setSettings({ ...settings, privacyPolicyUrl: e.target.value })}
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-4 pt-1 text-xs font-bold">
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.enforceTenantIsolation}
+                onChange={(e) =>
+                  setSettings({ ...settings, enforceTenantIsolation: e.target.checked })
+                }
+              />
+              <span>{isAr ? "فرض العزل الصارم بين المنشآت" : "Enforce strict tenant isolation"}</span>
+            </label>
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.allowTenantCustomDomains}
+                onChange={(e) =>
+                  setSettings({ ...settings, allowTenantCustomDomains: e.target.checked })
+                }
+              />
+              <span>{isAr ? "السماح بالنطاقات المخصصة للمنشآت" : "Allow tenant custom domains"}</span>
+            </label>
+          </div>
+
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+            <h3 className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
+              {isAr ? "معاينة بطاقة سيادة البيانات" : "Sovereignty Policy Card Preview"}
+            </h3>
+            <div className="rounded-2xl border border-emerald-300/70 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 p-4 flex items-start gap-3">
+              <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+              <div className="space-y-1 text-xs">
+                <div className="font-black text-emerald-900 dark:text-emerald-200">
+                  {isAr ? settings.sovereigntyBadgeTitleAr : settings.sovereigntyBadgeTitleEn}
+                </div>
+                <p className="text-emerald-800/90 dark:text-emerald-300/90 leading-relaxed">
+                  {isAr ? settings.sovereigntyBadgeTextAr : settings.sovereigntyBadgeTextEn}
+                </p>
+                <div className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400" dir="ltr">
+                  Region: {settings.dataResidencyRegion} • Audit retention: {settings.auditRetentionDays}d
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: EMAIL TEMPLATES & SMTP / COMMUNICATIONS */}
+      {tab === "communications" && (
+        <CommunicationsConsolePanel lang={lang} onToastAction={onToastAction} />
+      )}
+
       {/* TAB 2: LANDING EDITOR */}
       {tab === "landing" && (
         <div className={`${consoleCard} space-y-4`}>
@@ -690,7 +854,10 @@ export function CmsMasterSettingsSection({
               <button
                 key={k}
                 type="button"
-                onClick={() => setSelectedSectionKey(k)}
+                onClick={() => {
+                  setSelectedSectionKey(k);
+                  applySectionDraft(k, selectedLocale, sections);
+                }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${
                   selectedSectionKey === k
                     ? "bg-slate-900 text-white border-slate-900 dark:bg-emerald-600 dark:border-emerald-600"
@@ -705,7 +872,10 @@ export function CmsMasterSettingsSection({
                 <button
                   key={loc}
                   type="button"
-                  onClick={() => setSelectedLocale(loc)}
+                  onClick={() => {
+                    setSelectedLocale(loc);
+                    applySectionDraft(selectedSectionKey, loc, sections);
+                  }}
                   className={`px-3 py-1.5 text-xs font-black flex items-center gap-1 ${
                     selectedLocale === loc ? "bg-emerald-700 text-white" : ""
                   }`}

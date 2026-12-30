@@ -77,16 +77,16 @@ const getServerConsoleThemeSnapshot = (): ThemeName => "emerald";
 /** Platform super-admin console: collapsible sidebar, top bar, KPI cards and dedicated sections. */
 export function PlatformConsoleShell({
   lang,
-  onLangChange,
+  onLangChangeAction,
   actorEmail,
-  onSignOut,
-  onToast,
+  onSignOutAction,
+  onToastAction,
 }: {
   lang: "ar" | "en";
-  onLangChange: (lang: "ar" | "en") => void;
+  onLangChangeAction: (lang: "ar" | "en") => void;
   actorEmail: string;
-  onSignOut: () => void;
-  onToast: (msg: string) => void;
+  onSignOutAction: () => void;
+  onToastAction: (msg: string) => void;
 }) {
   const uid = useId();
   const isAr = lang === "ar";
@@ -238,7 +238,7 @@ export function PlatformConsoleShell({
             <KeyRound className="w-4 h-4" aria-hidden="true" />
             <span className="hidden sm:inline">{isAr ? "مولد التراخيص" : "License generator"}</span>
           </button>
-          <button type="button" className={consoleBtnGhost} onClick={() => onLangChange(isAr ? "en" : "ar")} aria-label={isAr ? "Switch to English" : "التبديل إلى العربية"} data-testid="console-lang-toggle">
+          <button type="button" className={consoleBtnGhost} onClick={() => onLangChangeAction(isAr ? "en" : "ar")} aria-label={isAr ? "Switch to English" : "التبديل إلى العربية"} data-testid="console-lang-toggle">
             <Globe className="w-4 h-4" aria-hidden="true" />
             <span>{isAr ? "EN" : "عربي"}</span>
           </button>
@@ -252,7 +252,7 @@ export function PlatformConsoleShell({
               applyThemeToDocument(next, null, THEME_STORAGE_KEY);
             }}
           />
-          <button type="button" className={consoleBtnGhost} onClick={onSignOut} aria-label={isAr ? "تسجيل الخروج" : "Sign out"} data-testid="console-sign-out">
+          <button type="button" className={consoleBtnGhost} onClick={onSignOutAction} aria-label={isAr ? "تسجيل الخروج" : "Sign out"} data-testid="console-sign-out">
             <LogOut className="w-4 h-4" aria-hidden="true" />
             <span className="hidden sm:inline">{isAr ? "خروج" : "Sign out"}</span>
           </button>
@@ -304,16 +304,16 @@ export function PlatformConsoleShell({
               </div>
             </section>
           )}
-          {section === "workspaces" && <PlatformControlPanel key="ws" embedded section="tenants" lang={lang} onToast={onToast} showStandaloneLinks={false} />}
+          {section === "workspaces" && <PlatformControlPanel key="ws" embedded section="tenants" lang={lang} onToast={onToastAction} showStandaloneLinks={false} />}
           {section === "governance" && <PlatformBillingPanel isAr={isAr} parts={{ pricing: false, override: true, orders: true }} />}
-          {section === "users" && <UsersSessionsSection isAr={isAr} onToast={onToast} />}
+          {section === "users" && <UsersSessionsSection isAr={isAr} onToast={onToastAction} />}
           {section === "billing" && <PlatformBillingPanel isAr={isAr} parts={{ pricing: true, override: false, orders: false }} />}
-          {section === "cms" && <CmsMasterSettingsSection lang={lang} onToast={onToast} />}
-          {section === "generator" && <PlatformControlPanel key="gen" embedded section="issue" lang={lang} onToast={onToast} showStandaloneLinks={false} />}
-          {section === "license" && <PlatformControlPanel key="lic" embedded section="license" lang={lang} onToast={onToast} showStandaloneLinks={false} />}
-          {section === "backups" && <BackupsSection isAr={isAr} onToast={onToast} />}
-          {section === "audit" && <PlatformControlPanel key="aud" embedded section="audit" lang={lang} onToast={onToast} showStandaloneLinks={false} />}
-          {section === "profile" && <ProfileSecuritySection isAr={isAr} onToast={onToast} onLangChange={onLangChange} />}
+          {section === "cms" && <CmsMasterSettingsSection lang={lang} onToastAction={onToastAction} />}
+          {section === "generator" && <PlatformControlPanel key="gen" embedded section="issue" lang={lang} onToast={onToastAction} showStandaloneLinks={false} />}
+          {section === "license" && <PlatformControlPanel key="lic" embedded section="license" lang={lang} onToast={onToastAction} showStandaloneLinks={false} />}
+          {section === "backups" && <BackupsSection isAr={isAr} onToast={onToastAction} />}
+          {section === "audit" && <PlatformControlPanel key="aud" embedded section="audit" lang={lang} onToast={onToastAction} showStandaloneLinks={false} />}
+          {section === "profile" && <ProfileSecuritySection isAr={isAr} onToast={onToastAction} onLangChange={onLangChangeAction} />}
         </main>
       </div>
     </div>

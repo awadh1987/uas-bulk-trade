@@ -8,6 +8,7 @@ import {
   isValidPolicySlug,
   sanitizePlainText,
 } from "@/lib/security/safeUrl";
+import { sanitizeEmailHtml } from "./emailTemplateEngine";
 import {
   DEFAULT_LANDING_SECTIONS,
   DEFAULT_MASTER_SETTINGS,
@@ -146,6 +147,16 @@ function mapMasterSettings(row: {
   sovereigntyBadgeTitleEn: string;
   sovereigntyBadgeTextAr: string;
   sovereigntyBadgeTextEn: string;
+  emailRecoveryEnabled: boolean;
+  smsRecoveryEnabled: boolean;
+  emailHeaderHtml: string;
+  emailFooterHtml: string;
+  emailFromNameAr: string;
+  emailFromNameEn: string;
+  dataResidencyRegion: string;
+  auditRetentionDays: number;
+  enforceTenantIsolation: boolean;
+  allowTenantCustomDomains: boolean;
   metadataJson: string;
   updatedBy: string | null;
   updatedAt: Date;
@@ -178,6 +189,16 @@ function mapMasterSettings(row: {
     sovereigntyBadgeTitleEn: row.sovereigntyBadgeTitleEn,
     sovereigntyBadgeTextAr: row.sovereigntyBadgeTextAr,
     sovereigntyBadgeTextEn: row.sovereigntyBadgeTextEn,
+    emailRecoveryEnabled: row.emailRecoveryEnabled,
+    smsRecoveryEnabled: row.smsRecoveryEnabled,
+    emailHeaderHtml: row.emailHeaderHtml,
+    emailFooterHtml: row.emailFooterHtml,
+    emailFromNameAr: row.emailFromNameAr,
+    emailFromNameEn: row.emailFromNameEn,
+    dataResidencyRegion: row.dataResidencyRegion,
+    auditRetentionDays: row.auditRetentionDays,
+    enforceTenantIsolation: row.enforceTenantIsolation,
+    allowTenantCustomDomains: row.allowTenantCustomDomains,
     metadata: safeJsonParse<Record<string, unknown>>(row.metadataJson, {}),
     updatedBy: row.updatedBy,
     updatedAt: row.updatedAt.toISOString(),
@@ -416,6 +437,39 @@ export async function updateMasterSettings(
 
   if (body.enableSovereigntyBadge !== undefined) {
     data.enableSovereigntyBadge = Boolean(body.enableSovereigntyBadge);
+  }
+  if (body.emailRecoveryEnabled !== undefined) {
+    data.emailRecoveryEnabled = Boolean(body.emailRecoveryEnabled);
+  }
+  if (body.smsRecoveryEnabled !== undefined) {
+    data.smsRecoveryEnabled = Boolean(body.smsRecoveryEnabled);
+  }
+  if (body.enforceTenantIsolation !== undefined) {
+    data.enforceTenantIsolation = Boolean(body.enforceTenantIsolation);
+  }
+  if (body.allowTenantCustomDomains !== undefined) {
+    data.allowTenantCustomDomains = Boolean(body.allowTenantCustomDomains);
+  }
+  if (body.dataResidencyRegion !== undefined) {
+    data.dataResidencyRegion = sanitizePlainText(body.dataResidencyRegion, 64) || "YE-SANAA";
+  }
+  if (body.auditRetentionDays !== undefined) {
+    const days = Math.floor(Number(body.auditRetentionDays));
+    if (Number.isFinite(days) && days >= 30 && days <= 3650) {
+      data.auditRetentionDays = days;
+    }
+  }
+  if (body.emailFromNameAr !== undefined) {
+    data.emailFromNameAr = sanitizePlainText(body.emailFromNameAr, 160);
+  }
+  if (body.emailFromNameEn !== undefined) {
+    data.emailFromNameEn = sanitizePlainText(body.emailFromNameEn, 160);
+  }
+  if (body.emailHeaderHtml !== undefined) {
+    data.emailHeaderHtml = sanitizeEmailHtml(String(body.emailHeaderHtml ?? ""), 10_000);
+  }
+  if (body.emailFooterHtml !== undefined) {
+    data.emailFooterHtml = sanitizeEmailHtml(String(body.emailFooterHtml ?? ""), 10_000);
   }
 
   if (body.metadata !== undefined && typeof body.metadata === "object" && body.metadata !== null) {
