@@ -198,10 +198,11 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       if (!clientId || !fullName || !rawPhone) {
         return jsonError("معرف العميل والاسم الكامل ورقم الجوال مطلوبة", 400);
       }
-      const normalizedPhone = normalizeClientPhone(rawPhone);
-      if (!normalizedPhone || normalizedPhone.length < 7) {
-        return jsonError("رقم الجوال غير صالح", 400);
+      const phoneParsed = normalizeClientPhone(rawPhone);
+      if (!phoneParsed.valid || !phoneParsed.normalized) {
+        return jsonError(phoneParsed.error || "رقم الجوال غير صالح", 400);
       }
+      const normalizedPhone = phoneParsed.normalized;
 
       const tenantFilter =
         scope.tenantSlug && scope.tenantSlug !== "default" ? { tenantSlug: scope.tenantSlug } : {};
@@ -258,23 +259,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         }
 
         await appendAuditLogTx(tx, {
-          actorId: auth.actor.userId,
-          actorRole: auth.actor.userRole,
-          actorDisplay: auth.actor.userDisplay || "مسؤول النظام",
-          action: "PORTAL_CLIENT_PROFILE_UPDATED",
-          entityType: "ClientPortalAccount",
-          entityId: clientId,
-          summaryAr: `تعديل الاسم والجوال لحساب العميل: ${fullName} (${rawPhone})`,
-          beforeJson: JSON.stringify({
-            fullName: existing.fullName,
-            tradeName: existing.tradeName,
-            phone: existing.phone,
-          }),
-          afterJson: JSON.stringify({
-            fullName: nextAcc.fullName,
-            tradeName: nextAcc.tradeName,
-            phone: nextAcc.phone,
-          }),
+          userId: auth.actor.userId,
+          userRole: auth.actor.userRole,
+          userDisplay: auth.actor.userDisplay || "مسؤول النظام",
+          actionType: "PORTAL_CLIENT_PROFILE_UPDATED",
+          entityReference: `ClientPortalAccount:${clientId}`,
+          details: `تعديل الاسم والجوال لحساب العميل: ${existing.fullName} (${existing.phone}) -> ${fullName} (${rawPhone})`,
         });
 
         return nextAcc;
