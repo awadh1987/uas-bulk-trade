@@ -337,6 +337,119 @@ export function TenantClientPortalAdminPanel({
   >([]);
   const [provisionEmailByCust, setProvisionEmailByCust] = useState<Record<string, string>>({});
   const [provisionBusyCustId, setProvisionBusyCustId] = useState<string | null>(null);
+  const [editingUnlinkedCustId, setEditingUnlinkedCustId] = useState<string | null>(null);
+  const [unlinkedCustDraft, setUnlinkedCustDraft] = useState<{
+    nameAr: string;
+    phone: string;
+    creditLimit: string;
+  }>({ nameAr: "", phone: "", creditLimit: "0" });
+  const [unlinkedLifecycleBusyId, setUnlinkedLifecycleBusyId] = useState<string | null>(null);
+
+  const startEditUnlinkedCustomer = (uc: {
+    id: string;
+    nameAr: string;
+    phone: string;
+    creditLimit: number;
+  }) => {
+    setEditingUnlinkedCustId(uc.id);
+    setUnlinkedCustDraft({
+      nameAr: uc.nameAr || "",
+      phone: uc.phone || "",
+      creditLimit: String(uc.creditLimit ?? 0),
+    });
+  };
+
+  const handleSaveUnlinkedCustomer = async (uc: {
+    id: string;
+    code: string;
+  }) => {
+    const cleanName = unlinkedCustDraft.nameAr.trim();
+    if (!cleanName) {
+      onToast?.("يرجى إدخال اسم العميل", "error");
+      return;
+    }
+    setUnlinkedLifecycleBusyId(uc.id);
+    try {
+      const res = await fetch("/api/sales/customers", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...(staffSignature ? { "x-uas-signature": staffSignature } : {}),
+        },
+        body: JSON.stringify({
+          id: uc.id,
+          nameAr: cleanName,
+          phone: unlinkedCustDraft.phone.trim(),
+          creditLimit: Math.max(0, Number(unlinkedCustDraft.creditLimit || 0)),
+        }),
+      });
+      const data = (await res.json()) as { success?: boolean; error?: string };
+      if (!res.ok || !data.success) {
+        onToast?.(data.error || "تعذر تعديل بيانات العميل", "error");
+        return;
+      }
+      onToast?.(`تم تحديث بيانات العميل (${uc.code}) في دليل الحسابات`, "success");
+      setEditingUnlinkedCustId(null);
+      await loadAll(false);
+    } catch {
+      onToast?.("خطأ في الاتصال أثناء تعديل بيانات العميل", "error");
+    } finally {
+      setUnlinkedLifecycleBusyId(null);
+    }
+  };
+
+  const handleDeleteOrArchiveUnlinkedCustomer = async (
+    uc: { id: string; code: string; nameAr: string },
+    mode: "SAFE_DELETE" | "ARCHIVE"
+  ) => {
+    const confirmed =
+      typeof window === "undefined"
+        ? true
+        : window.confirm(
+            mode === "ARCHIVE"
+              ? `هل تريد أرشفة العميل "${uc.nameAr}" (${uc.code}) وإيقاف الترحيل على حساب الأستاذ المرتبط؟`
+              : `هل تريد حذف العميل "${uc.nameAr}" (${uc.code})؟ (سيتم الحذف النهائي إذا لم تكن هناك فواتير أو قيود، أو الأرشفة تلقائياً لحماية السجلات المحاسبية)`
+          );
+    if (!confirmed) return;
+
+    setUnlinkedLifecycleBusyId(uc.id);
+    try {
+      const res = await fetch(
+        `/api/sales/customers?id=${encodeURIComponent(uc.id)}&action=${mode}`,
+        {
+          method: "DELETE",
+          headers: {
+            "Content-Type": "application/json",
+            ...(staffSignature ? { "x-uas-signature": staffSignature } : {}),
+          },
+          body: JSON.stringify({ id: uc.id, action: mode }),
+        }
+      );
+      const data = (await res.json()) as {
+        success?: boolean;
+        actionTaken?: string;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.success) {
+        onToast?.(data.error || "تعذر تنفيذ العملية على العميل", "error");
+        return;
+      }
+      onToast?.(
+        data.message ||
+          (mode === "ARCHIVE"
+            ? `تمت أرشفة العميل (${uc.code})`
+            : `تم حذف / أرشفة العميل (${uc.code}) بنجاح`),
+        "success"
+      );
+      if (editingUnlinkedCustId === uc.id) setEditingUnlinkedCustId(null);
+      await loadAll(false);
+    } catch {
+      onToast?.("خطأ في الاتصال أثناء حذف/أرشفة العميل", "error");
+    } finally {
+      setUnlinkedLifecycleBusyId(null);
+    }
+  };
   const [syncBusyKey, setSyncBusyKey] = useState<string | null>(null);
   const [unifiedClients, setUnifiedClients] = useState<UnifiedClientOption[]>([]);
   const [creditEdits, setCreditEdits] = useState<Record<string, string>>({});
@@ -2299,7 +2412,7 @@ export function TenantClientPortalAdminPanel({
                       <button
                         type="button"
                         data-testid={`portal-admin-provision-${uc.code}`}
-                        disabled={provisionBusyCustId === uc.id}
+                        disabled={provisionBusyCustId === uc.id || unlinkedLifecycleBusyId === uc.id}
                         onClick={() => void handleProvisionFromCustomer(uc)}
                         className="px-3 py-1.5 rounded-xl accent-bg font-extrabold inline-flex items-center gap-1 disabled:opacity-50"
                       >
@@ -2310,7 +2423,89 @@ export function TenantClientPortalAdminPanel({
                             : "ربط / مزامنة حساب العميل"}
                         </span>
                       </button>
+                      <button
+                        type="button"
+                        data-testid={`portal-admin-edit-unlinked-${uc.code}`}
+                        disabled={unlinkedLifecycleBusyId === uc.id}
+                        onClick={() =>
+                          editingUnlinkedCustId === uc.id
+                            ? setEditingUnlinkedCustId(null)
+                            : startEditUnlinkedCustomer(uc)
+                        }
+                        className="px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold text-[11px] disabled:opacity-50"
+                      >
+                        {editingUnlinkedCustId === uc.id ? "إلغاء التعديل" : "تعديل"}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`portal-admin-archive-unlinked-${uc.code}`}
+                        disabled={unlinkedLifecycleBusyId === uc.id}
+                        onClick={() => void handleDeleteOrArchiveUnlinkedCustomer(uc, "ARCHIVE")}
+                        className="px-2.5 py-1.5 rounded-xl border border-amber-400/80 text-amber-800 dark:text-amber-200 hover:bg-amber-50 dark:hover:bg-amber-950/40 font-bold text-[11px] disabled:opacity-50"
+                      >
+                        أرشفة
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`portal-admin-delete-unlinked-${uc.code}`}
+                        disabled={unlinkedLifecycleBusyId === uc.id}
+                        onClick={() => void handleDeleteOrArchiveUnlinkedCustomer(uc, "SAFE_DELETE")}
+                        className="px-2.5 py-1.5 rounded-xl border border-rose-400/80 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-bold text-[11px] disabled:opacity-50"
+                      >
+                        حذف
+                      </button>
                     </div>
+                    {editingUnlinkedCustId === uc.id && (
+                      <div className="w-full pt-2.5 mt-1 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-end gap-2">
+                        <label className="flex flex-col gap-1 text-[11px] font-bold">
+                          <span>اسم العميل</span>
+                          <input
+                            type="text"
+                            value={unlinkedCustDraft.nameAr}
+                            onChange={(e) =>
+                              setUnlinkedCustDraft((prev) => ({ ...prev, nameAr: e.target.value }))
+                            }
+                            className="w-56 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 text-xs"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1 text-[11px] font-bold">
+                          <span>رقم الجوال</span>
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={unlinkedCustDraft.phone}
+                            onChange={(e) =>
+                              setUnlinkedCustDraft((prev) => ({ ...prev, phone: e.target.value }))
+                            }
+                            className="w-40 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 text-xs"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1 text-[11px] font-bold">
+                          <span>الحد الائتماني</span>
+                          <input
+                            type="number"
+                            min={0}
+                            dir="ltr"
+                            value={unlinkedCustDraft.creditLimit}
+                            onChange={(e) =>
+                              setUnlinkedCustDraft((prev) => ({
+                                ...prev,
+                                creditLimit: e.target.value,
+                              }))
+                            }
+                            className="w-32 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 text-xs"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          disabled={unlinkedLifecycleBusyId === uc.id}
+                          onClick={() => void handleSaveUnlinkedCustomer(uc)}
+                          className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-extrabold text-[11px] disabled:opacity-50"
+                        >
+                          {unlinkedLifecycleBusyId === uc.id ? "جاري الحفظ..." : "حفظ التعديلات"}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
