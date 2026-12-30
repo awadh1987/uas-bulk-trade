@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { enforceCmsRateLimit, getOrSeedMasterSettings } from "@/lib/cms/cmsService";
+import {
+  enforceCmsRateLimit,
+  getOrSeedMasterSettings,
+  toPublicMasterSettings,
+} from "@/lib/cms/cmsService";
 
 export const dynamic = "force-dynamic";
 
@@ -12,7 +16,7 @@ export async function GET(req: NextRequest) {
   const limited = enforceCmsRateLimit(req, "pub-settings", 120, 60_000);
   if (limited) return limited;
 
-  const settings = await getOrSeedMasterSettings();
+  const settings = toPublicMasterSettings(await getOrSeedMasterSettings());
   return NextResponse.json(
     {
       success: true,

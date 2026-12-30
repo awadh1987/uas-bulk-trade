@@ -24,10 +24,13 @@ export async function GET(
     );
   }
 
+  const publicPolicy = { ...policy } as Record<string, unknown>;
+  delete publicPolicy.updatedBy;
+
   return NextResponse.json(
     {
       success: true,
-      policy,
+      policy: publicPolicy,
     },
     { headers: PUBLIC_CACHE_HEADERS }
   );

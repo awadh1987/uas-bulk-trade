@@ -6,6 +6,7 @@ import {
   listActiveBroadcasts,
   listPolicyPages,
   toPolicySummary,
+  toPublicMasterSettings,
 } from "@/lib/cms/cmsService";
 import { PLATFORM_TENANT_SLUG, type CmsLocale } from "@/lib/cms/cmsTypes";
 
@@ -30,17 +31,24 @@ export async function GET(req: NextRequest) {
     listActiveBroadcasts("public"),
   ]);
 
-  const sectionsMap: Record<string, (typeof sections)[number]> = {};
-  for (const sec of sections) {
+  const publicSections = sections.map((sec) => {
+    const rest = { ...sec } as Record<string, unknown>;
+    delete rest.updatedBy;
+    return rest;
+  });
+
+  const sectionsMap: Record<string, Record<string, unknown>> = {};
+  for (let i = 0; i < sections.length; i++) {
+    const sec = sections[i];
     const mapKey = locale ? sec.sectionKey : `${sec.sectionKey}:${sec.locale}`;
-    sectionsMap[mapKey] = sec;
+    sectionsMap[mapKey] = publicSections[i];
   }
 
   return NextResponse.json(
     {
       success: true,
-      settings,
-      sections: sections.filter((s) => s.isVisible),
+      settings: toPublicMasterSettings(settings),
+      sections: publicSections.filter((s) => Boolean(s.isVisible)),
       sectionsMap,
       policies: policies.map(toPolicySummary),
       broadcasts,

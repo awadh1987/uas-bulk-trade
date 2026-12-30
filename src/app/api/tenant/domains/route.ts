@@ -17,6 +17,7 @@ import {
   serializeCustomDomainForApi,
 } from "@/lib/tenant";
 import { emitWorkspaceWebhookEventBackground } from "@/lib/workspaceWebhooks";
+import { getOrSeedMasterSettings } from "@/lib/cms/cmsService";
 
 export const dynamic = "force-dynamic";
 
@@ -38,12 +39,17 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 
     await ensureCentralDomainSchema();
     const tenantSlug = getActiveTenantSlug();
-    const rows = tenantSlug === "default" ? [] : await listTenantCustomDomains(tenantSlug);
+    const [rows, master] = await Promise.all([
+      tenantSlug === "default" ? Promise.resolve([]) : listTenantCustomDomains(tenantSlug),
+      getOrSeedMasterSettings(),
+    ]);
+    const platformCustomDomainsEnabled = master.allowTenantCustomDomains;
 
     return NextResponse.json({
       success: true,
       tenantSlug,
-      canConfigureCustomDomains: tenantSlug !== "default",
+      platformCustomDomainsEnabled,
+      canConfigureCustomDomains: tenantSlug !== "default" && platformCustomDomainsEnabled,
       dnsDefaults: {
         cnameTarget: getDefaultCnameTarget(),
         serverIp: getDefaultServerIp(),
@@ -87,6 +93,18 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
               code: "DEFAULT_TENANT_CANNOT_CLAIM_CUSTOM_DOMAIN",
             },
             { status: 400 }
+          );
+        }
+
+        const master = await getOrSeedMasterSettings();
+        if (!master.allowTenantCustomDomains) {
+          return NextResponse.json(
+            {
+              error:
+                "النطاقات المخصصة معطلة على مستوى المنصة / Tenant custom domains are disabled by platform policy",
+              code: "CUSTOM_DOMAINS_DISABLED",
+            },
+            { status: 403 }
           );
         }
 

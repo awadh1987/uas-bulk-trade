@@ -7,6 +7,8 @@ import {
 } from "@/lib/branding";
 import { resolvePublicFilePath } from "@/lib/brandingAssets";
 import { normalizeCommercialLandingCopy } from "@/lib/commercialLandingCopy";
+import { getOrSeedMasterSettings } from "@/lib/cms/cmsService";
+import { isSafeMediaUrl } from "@/lib/security/safeUrl";
 import {
   extractSubdomainSlugFromHost,
   findTenantBySlug,
@@ -174,6 +176,40 @@ export async function buildTenantPageMetadata(options?: {
             shortcut: [{ url: brand.effectiveFaviconUrl, type: "image/png" }],
             apple: [{ url: brand.effectiveFaviconUrl, type: "image/png" }],
           };
+        }
+
+        // On root platform host, let Master Settings supply SEO defaults when profile is generic
+        if (effectiveSlug === "default") {
+          try {
+            const cms = await getOrSeedMasterSettings();
+            if (cms.platformNameAr?.trim()) {
+              siteName = cms.platformNameAr.trim();
+              if (routeKind === "root" || routeKind === "workspace") {
+                title = `${cms.platformNameAr.trim()}${cms.platformNameEn?.trim() ? ` | ${cms.platformNameEn.trim()}` : ""}`;
+              } else if (routeKind === "portal") {
+                title = `بوابة العملاء | ${cms.platformNameAr.trim()}`;
+              } else if (routeKind === "commercial") {
+                title = `العمليات التجارية والمخزون | ${cms.platformNameAr.trim()}`;
+              }
+            }
+            if (cms.taglineAr?.trim()) {
+              description = truncateDescription(cms.taglineAr.trim());
+            }
+            if (
+              !brand.hasCustomBrand &&
+              cms.faviconUrl &&
+              isSafeMediaUrl(cms.faviconUrl) &&
+              !/\.svg(\?|$)/i.test(cms.faviconUrl)
+            ) {
+              icons = {
+                icon: [{ url: cms.faviconUrl }],
+                shortcut: [{ url: cms.faviconUrl }],
+                apple: [{ url: cms.faviconUrl }],
+              };
+            }
+          } catch {
+            // Keep existing defaults if CMS settings are unavailable
+          }
         }
       }
     } catch {

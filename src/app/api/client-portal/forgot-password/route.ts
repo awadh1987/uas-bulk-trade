@@ -12,6 +12,7 @@ import {
   requestClientPasswordReset,
 } from "@/lib/clientPortal/portalService";
 import { resolveTenantCloudUrl } from "@/lib/serverConnection";
+import { getOrSeedMasterSettings } from "@/lib/cms/cmsService";
 
 export const dynamic = "force-dynamic";
 
@@ -50,6 +51,42 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         message: "✅ تم تحديث كلمة المرور بنجاح، يمكنك الآن تسجيل الدخول بكلمتك الجديدة",
       });
       return clearClientSessionCookie(res, req);
+    }
+
+    const master = await getOrSeedMasterSettings();
+    if (!master.emailRecoveryEnabled && !master.smsRecoveryEnabled) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: "RECOVERY_DISABLED",
+          error:
+            "تم تعطيل قنوات استعادة كلمة المرور من إدارة المنصة / Password recovery channels are disabled by platform policy",
+        },
+        { status: 403 }
+      );
+    }
+    const isEmailIdentifier = identifier.includes("@");
+    if (isEmailIdentifier && !master.emailRecoveryEnabled) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: "RECOVERY_CHANNEL_DISABLED",
+          error:
+            "تم تعطيل استعادة كلمة المرور عبر البريد الإلكتروني / Email password recovery is disabled by platform policy",
+        },
+        { status: 403 }
+      );
+    }
+    if (!isEmailIdentifier && !master.smsRecoveryEnabled) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: "RECOVERY_CHANNEL_DISABLED",
+          error:
+            "تم تعطيل استعادة كلمة المرور عبر الرسائل النصية (SMS) / SMS password recovery is disabled by platform policy",
+        },
+        { status: 403 }
+      );
     }
 
     const portalUrl = `${resolveTenantCloudUrl(scope.tenantSlug)}/portal`;

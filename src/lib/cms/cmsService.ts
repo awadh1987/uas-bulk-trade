@@ -23,9 +23,49 @@ import {
   type CmsPolicyPageDto,
   type CmsPolicyPageSummaryDto,
   type PlatformMasterSettingsDto,
+  type PublicMasterSettingsDto,
   type PolicySectionBlock,
   type SystemBroadcastDto,
 } from "./cmsTypes";
+
+const PROTECTED_POLICY_SLUGS = new Set(["privacy", "terms"]);
+
+export function toPublicMasterSettings(
+  s: PlatformMasterSettingsDto
+): PublicMasterSettingsDto {
+  return {
+    platformNameAr: s.platformNameAr,
+    platformNameEn: s.platformNameEn,
+    taglineAr: s.taglineAr,
+    taglineEn: s.taglineEn,
+    logoLightUrl: s.logoLightUrl,
+    logoDarkUrl: s.logoDarkUrl,
+    faviconUrl: s.faviconUrl,
+    loginBannerUrl: s.loginBannerUrl,
+    primaryColor: s.primaryColor,
+    secondaryColor: s.secondaryColor,
+    accentColor: s.accentColor,
+    defaultTheme: s.defaultTheme,
+    supportEmail: s.supportEmail,
+    supportPhone: s.supportPhone,
+    supportWhatsApp: s.supportWhatsApp,
+    footerLocationAr: s.footerLocationAr,
+    footerLocationEn: s.footerLocationEn,
+    footerCopyrightAr: s.footerCopyrightAr,
+    footerCopyrightEn: s.footerCopyrightEn,
+    legalTermsUrl: isSafeActionUrl(s.legalTermsUrl) ? s.legalTermsUrl : "/terms",
+    privacyPolicyUrl: isSafeActionUrl(s.privacyPolicyUrl) ? s.privacyPolicyUrl : "/privacy",
+    enableSovereigntyBadge: s.enableSovereigntyBadge,
+    sovereigntyBadgeTitleAr: s.sovereigntyBadgeTitleAr,
+    sovereigntyBadgeTitleEn: s.sovereigntyBadgeTitleEn,
+    sovereigntyBadgeTextAr: s.sovereigntyBadgeTextAr,
+    sovereigntyBadgeTextEn: s.sovereigntyBadgeTextEn,
+    dataResidencyRegion: s.dataResidencyRegion,
+    emailRecoveryEnabled: s.emailRecoveryEnabled,
+    smsRecoveryEnabled: s.smsRecoveryEnabled,
+    updatedAt: s.updatedAt,
+  };
+}
 
 const ALLOWED_SECTION_KEYS = new Set([
   "hero",
@@ -454,10 +494,16 @@ export async function updateMasterSettings(
     data.dataResidencyRegion = sanitizePlainText(body.dataResidencyRegion, 64) || "YE-SANAA";
   }
   if (body.auditRetentionDays !== undefined) {
-    const days = Math.floor(Number(body.auditRetentionDays));
-    if (Number.isFinite(days) && days >= 30 && days <= 3650) {
-      data.auditRetentionDays = days;
+    const rawDays = Number(body.auditRetentionDays);
+    const days = Math.floor(rawDays);
+    if (!Number.isFinite(rawDays) || days < 30 || days > 3650) {
+      throw new CmsValidationError(
+        "auditRetentionDays must be an integer between 30 and 3650.",
+        400,
+        "INVALID_AUDIT_RETENTION"
+      );
     }
+    data.auditRetentionDays = days;
   }
   if (body.emailFromNameAr !== undefined) {
     data.emailFromNameAr = sanitizePlainText(body.emailFromNameAr, 160);
@@ -736,6 +782,13 @@ export async function deletePolicyPage(
   const slug = String(rawSlug || "").trim().toLowerCase();
   if (!isValidPolicySlug(slug)) {
     throw new CmsValidationError("Invalid policy slug.", 400, "INVALID_POLICY_SLUG");
+  }
+  if (PROTECTED_POLICY_SLUGS.has(slug)) {
+    throw new CmsValidationError(
+      "Core legal policy pages ('privacy', 'terms') cannot be deleted.",
+      409,
+      "PROTECTED_POLICY_SLUG"
+    );
   }
   const res = await defaultPrisma.cmsPolicyPage.deleteMany({
     where: { tenantSlug, slug },

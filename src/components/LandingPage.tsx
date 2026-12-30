@@ -42,11 +42,11 @@ import {
 import { fmtNum } from "@/lib/formulas";
 import { openExternalOrWhatsApp } from "@/lib/nativeBridge";
 import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
-import { isSafeActionUrl } from "@/lib/security/safeUrl";
+import { isSafeActionUrl, isSafeMediaUrl } from "@/lib/security/safeUrl";
 import type {
   CmsLandingSectionDto,
   CmsPolicyPageSummaryDto,
-  PlatformMasterSettingsDto,
+  PublicMasterSettingsDto,
   SystemBroadcastDto,
 } from "@/lib/cms/cmsTypes";
 import type {
@@ -175,7 +175,7 @@ export function LandingPage({
   const [verifyResult, setVerifyResult] = useState<VerifyResult | null>(null);
   const [publicMetrics, setPublicMetrics] = useState<PublicSummary | null>(null);
   const [publicProfile, setPublicProfile] = useState<Partial<UasEnterpriseProfile> | null>(null);
-  const [cmsSettings, setCmsSettings] = useState<PlatformMasterSettingsDto | null>(null);
+  const [cmsSettings, setCmsSettings] = useState<PublicMasterSettingsDto | null>(null);
   const [cmsSections, setCmsSections] = useState<CmsLandingSectionDto[]>([]);
   const [cmsPolicies, setCmsPolicies] = useState<CmsPolicyPageSummaryDto[]>([]);
   const [activeBroadcasts, setActiveBroadcasts] = useState<SystemBroadcastDto[]>([]);
@@ -314,11 +314,11 @@ export function LandingPage({
       })
       .catch(() => null);
 
-    fetch("/api/public/landing")
+    fetch("/api/public/landing", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (!active || !data) return;
-        if (data.settings) setCmsSettings(data.settings as PlatformMasterSettingsDto);
+        if (data.settings) setCmsSettings(data.settings as PublicMasterSettingsDto);
         if (Array.isArray(data.sections)) setCmsSections(data.sections as CmsLandingSectionDto[]);
         if (Array.isArray(data.policies)) setCmsPolicies(data.policies as CmsPolicyPageSummaryDto[]);
         if (Array.isArray(data.broadcasts)) setActiveBroadcasts(data.broadcasts as SystemBroadcastDto[]);
@@ -356,15 +356,35 @@ export function LandingPage({
     await runVerifyLookup(query);
   }
 
-  const effectiveProfile = normalizeCommercialLandingCopy(
+  const baseEffectiveProfile = normalizeCommercialLandingCopy(
     publicProfile ? { ...profile, ...publicProfile } : profile
   );
-  const isWhiteLabel = Boolean(effectiveProfile?.whiteLabelEnabled);
+  const isWhiteLabel = Boolean(baseEffectiveProfile?.whiteLabelEnabled);
   const isTenantBranded = Boolean(
     isWhiteLabel ||
     tenantPortalInfo?.isTenantWorkspace ||
-    (effectiveProfile?.tenantSlug && effectiveProfile.tenantSlug !== "default")
+    (baseEffectiveProfile?.tenantSlug && baseEffectiveProfile.tenantSlug !== "default")
   );
+  const effectiveProfile =
+    !isTenantBranded && cmsSettings
+      ? {
+          ...baseEffectiveProfile,
+          ...(
+            !baseEffectiveProfile?.logoLightUrl &&
+            cmsSettings.logoLightUrl &&
+            isSafeMediaUrl(cmsSettings.logoLightUrl)
+              ? { logoLightUrl: cmsSettings.logoLightUrl }
+              : {}
+          ),
+          ...(
+            !baseEffectiveProfile?.logoDarkUrl &&
+            cmsSettings.logoDarkUrl &&
+            isSafeMediaUrl(cmsSettings.logoDarkUrl)
+              ? { logoDarkUrl: cmsSettings.logoDarkUrl }
+              : {}
+          ),
+        }
+      : baseEffectiveProfile;
   const displayRootDomain = resolveDisplayRootDomain();
   const activeTenantSlug = tenantPortalInfo?.tenantSlug || effectiveProfile?.tenantSlug || null;
   const activeTenantUrl =
@@ -374,7 +394,23 @@ export function LandingPage({
     ? tenantPortalInfo?.welcomeNoticeAr || effectiveProfile?.welcomeNoticeAr || ""
     : tenantPortalInfo?.welcomeNoticeEn || effectiveProfile?.welcomeNoticeEn || "";
   const supportEmail =
-    tenantPortalInfo?.supportEmail || effectiveProfile?.supportEmail || effectiveProfile?.email || "";
+    tenantPortalInfo?.supportEmail ||
+    effectiveProfile?.supportEmail ||
+    effectiveProfile?.email ||
+    (!isTenantBranded ? cmsSettings?.supportEmail || "" : "");
+  const effectiveContactPhone =
+    profile?.contactPhone ||
+    profile?.phone ||
+    (!isTenantBranded ? cmsSettings?.supportPhone || "" : "");
+  const effectiveContactWhatsApp =
+    profile?.contactWhatsApp ||
+    (!isTenantBranded ? cmsSettings?.supportWhatsApp || "" : "");
+  const effectiveFooterLocation =
+    profile?.contactAddress ||
+    profile?.address ||
+    (!isTenantBranded
+      ? (isAr ? cmsSettings?.footerLocationAr : cmsSettings?.footerLocationEn) || ""
+      : "");
 
   const isRootPlaceholderName =
     !isTenantBranded &&
@@ -386,21 +422,92 @@ export function LandingPage({
     ? resolveBrandDisplayName(effectiveProfile, isAr ? "ar" : "en", activeTenantSlug)
     : isRootPlaceholderName
       ? isAr
-        ? COMMERCIAL_ROOT_NAME_AR
-        : COMMERCIAL_ROOT_NAME_EN
+        ? cmsSettings?.platformNameAr?.trim() || COMMERCIAL_ROOT_NAME_AR
+        : cmsSettings?.platformNameEn?.trim() || COMMERCIAL_ROOT_NAME_EN
       : isAr
         ? effectiveProfile?.legalNameAr?.trim() || COMMERCIAL_ROOT_NAME_AR
         : effectiveProfile?.legalNameEn?.trim() || COMMERCIAL_ROOT_NAME_EN;
-  const activePrimaryColor = effectiveProfile?.primaryColor || effectiveProfile?.brandColor;
-  const activeAccentColor = effectiveProfile?.accentColor || activePrimaryColor;
+  const activePrimaryColor =
+    effectiveProfile?.primaryColor ||
+    effectiveProfile?.brandColor ||
+    (!isTenantBranded ? cmsSettings?.primaryColor : undefined);
+  const activeAccentColor =
+    effectiveProfile?.accentColor ||
+    (!isTenantBranded ? cmsSettings?.accentColor : undefined) ||
+    activePrimaryColor;
+  const activeLocale = isAr ? "ar" : "en";
   const cmsHero = !isTenantBranded
-    ? cmsSections.find((s) => s.sectionKey === "hero" && s.locale === (isAr ? "ar" : "en") && s.isVisible)
+    ? cmsSections.find((s) => s.sectionKey === "hero" && s.locale === activeLocale && s.isVisible)
     : undefined;
+  const cmsFooter = !isTenantBranded
+    ? cmsSections.find((s) => s.sectionKey === "footer" && s.locale === activeLocale && s.isVisible)
+    : undefined;
+  const cmsAbout = !isTenantBranded
+    ? cmsSections.find((s) => s.sectionKey === "about" && s.locale === activeLocale && s.isVisible)
+    : undefined;
+  const cmsBodySections = !isTenantBranded
+    ? cmsSections
+        .filter(
+          (s) =>
+            s.locale === activeLocale &&
+            s.isVisible &&
+            s.sectionKey !== "hero" &&
+            s.sectionKey !== "footer" &&
+            s.sectionKey !== "about"
+        )
+        .sort((a, b) => a.sortOrder - b.sortOrder)
+    : [];
   const cmsHeroBadge =
     cmsHero && typeof cmsHero.content?.badge === "string" ? cmsHero.content.badge.trim() : "";
+  const cmsHeroPrimaryCta =
+    cmsHero &&
+    typeof cmsHero.content?.ctaPrimaryLabel === "string" &&
+    typeof cmsHero.content?.ctaPrimaryUrl === "string" &&
+    cmsHero.content.ctaPrimaryLabel.trim() &&
+    isSafeActionUrl(cmsHero.content.ctaPrimaryUrl.trim())
+      ? {
+          label: cmsHero.content.ctaPrimaryLabel.trim(),
+          url: cmsHero.content.ctaPrimaryUrl.trim(),
+        }
+      : null;
+  const cmsHeroSecondaryCta =
+    cmsHero &&
+    typeof cmsHero.content?.ctaSecondaryLabel === "string" &&
+    typeof cmsHero.content?.ctaSecondaryUrl === "string" &&
+    cmsHero.content.ctaSecondaryLabel.trim() &&
+    isSafeActionUrl(cmsHero.content.ctaSecondaryUrl.trim())
+      ? {
+          label: cmsHero.content.ctaSecondaryLabel.trim(),
+          url: cmsHero.content.ctaSecondaryUrl.trim(),
+        }
+      : null;
   const footerCopyright = isAr
     ? (effectiveProfile?.footerCopyrightAr || cmsSettings?.footerCopyrightAr || "").trim()
     : (effectiveProfile?.footerCopyrightEn || cmsSettings?.footerCopyrightEn || "").trim();
+  const buildPolicyHref = (rawUrl: string | undefined, fallbackPath: string) => {
+    const candidate = (rawUrl || fallbackPath).trim();
+    const safe = isSafeActionUrl(candidate) ? candidate : fallbackPath;
+    if (safe === "/privacy" || safe === "/terms" || safe.startsWith("/policies/")) {
+      return `${safe}${safe.includes("?") ? "&" : "?"}lang=${activeLocale}`;
+    }
+    return safe;
+  };
+  const privacyHref = buildPolicyHref(cmsSettings?.privacyPolicyUrl, "/privacy");
+  const termsHref = buildPolicyHref(cmsSettings?.legalTermsUrl, "/terms");
+  const cmsFooterLinks = Array.isArray(cmsFooter?.content?.links)
+    ? (cmsFooter!.content.links as Array<{ label?: unknown; url?: unknown }>)
+        .filter(
+          (lnk) =>
+            typeof lnk?.label === "string" &&
+            typeof lnk?.url === "string" &&
+            lnk.label.trim() &&
+            isSafeActionUrl(lnk.url.trim())
+        )
+        .map((lnk) => ({
+          label: String(lnk.label).trim(),
+          url: String(lnk.url).trim(),
+        }))
+    : [];
   const rawHeroBadgeAr =
     cmsHeroBadge || effectiveProfile?.heroBadgeAr || "منصة تجارة الجملة والتجزئة وإدارة المستودعات | UAS Trading";
   const rawHeroBadgeEn =
@@ -427,8 +534,8 @@ export function LandingPage({
     )
     : !isTenantBranded
       ? isAr
-        ? COMMERCIAL_TAGLINE_AR
-        : COMMERCIAL_TAGLINE_EN
+        ? cmsSettings?.taglineAr?.trim() || COMMERCIAL_TAGLINE_AR
+        : cmsSettings?.taglineEn?.trim() || COMMERCIAL_TAGLINE_EN
       : resolveEffectiveTagline(
         {
           taglineAr: effectiveProfile?.taglineAr || tenantPortalInfo?.taglineAr || "",
@@ -693,6 +800,27 @@ export function LandingPage({
               </SlideIn>
             )}
 
+            {(cmsHeroPrimaryCta || cmsHeroSecondaryCta) && (
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                {cmsHeroPrimaryCta && (
+                  <Link
+                    href={cmsHeroPrimaryCta.url}
+                    className="px-5 py-2.5 rounded-2xl accent-bg text-xs sm:text-sm font-black shadow-md hover:opacity-95 transition"
+                  >
+                    {cmsHeroPrimaryCta.label}
+                  </Link>
+                )}
+                {cmsHeroSecondaryCta && (
+                  <Link
+                    href={cmsHeroSecondaryCta.url}
+                    className="px-5 py-2.5 rounded-2xl border border-emerald-500/40 bg-white/80 dark:bg-slate-900/70 text-emerald-800 dark:text-emerald-200 text-xs sm:text-sm font-extrabold hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition"
+                  >
+                    {cmsHeroSecondaryCta.label}
+                  </Link>
+                )}
+              </div>
+            )}
+
           </div>
 
           {/* Clean Public Voucher QR Verification Box */}
@@ -790,38 +918,6 @@ export function LandingPage({
         </section>
 
         {/* Prominent Tenant Client Portal Card Above Feature/KPI/Portfolio Sections */}
-        {activeBroadcasts
-        .filter((b) => !dismissedBroadcastIds.includes(b.id))
-        .slice(0, 2)
-        .map((b) => {
-          const barClass =
-            b.severity === "critical"
-              ? "bg-rose-700 text-white"
-              : b.severity === "warning"
-              ? "bg-amber-600 text-white"
-              : b.severity === "maintenance"
-              ? "bg-indigo-700 text-white"
-              : "bg-sky-700 text-white";
-          return (
-            <div
-              key={b.id}
-              data-testid={`landing-broadcast-${b.id}`}
-              className={`px-4 py-2 text-center text-xs font-bold flex flex-wrap items-center justify-center gap-2 ${barClass}`}
-            >
-              <span className="font-black">{isAr ? b.titleAr : b.titleEn}</span>
-              <span className="opacity-95">{isAr ? b.messageAr : b.messageEn}</span>
-              {b.isDismissible && (
-                <button
-                  type="button"
-                  onClick={() => setDismissedBroadcastIds((prev) => [...prev, b.id])}
-                  className="ms-2 px-2 py-0.5 rounded bg-black/20 hover:bg-black/30 text-[11px] font-black"
-                >
-                  {isAr ? "إغلاق" : "Dismiss"}
-                </button>
-              )}
-            </div>
-          );
-        })}
       {isTenantBranded && (
           <section
             id="tenant-client-portal"
@@ -1324,50 +1420,129 @@ export function LandingPage({
           </section>
         )}
 
+        {/* Dynamic Root CMS Sections (features, metrics, faq, etc.) ordered by sortOrder */}
+        {!isTenantBranded && cmsBodySections.length > 0 && (
+          <div className="max-w-7xl mx-auto px-4 sm:px-8 space-y-8 pb-6" data-testid="landing-cms-sections">
+            {cmsBodySections.map((sec) => {
+              const items = Array.isArray(sec.content?.items)
+                ? (sec.content.items as Array<Record<string, unknown>>)
+                : [];
+              return (
+                <section
+                  key={`${sec.sectionKey}-${sec.locale}`}
+                  data-testid={`landing-cms-section-${sec.sectionKey}`}
+                  className="card-surface rounded-3xl p-6 sm:p-7 border border-slate-200 dark:border-slate-800 space-y-4"
+                >
+                  <div className="space-y-1">
+                    {sec.title && <h3 className="text-lg sm:text-xl font-black">{sec.title}</h3>}
+                    {sec.subtitle && (
+                      <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+                        {sec.subtitle}
+                      </p>
+                    )}
+                  </div>
+                  {items.length > 0 && sec.sectionKey === "metrics" && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      {items.map((item, idx) => (
+                        <div
+                          key={idx}
+                          className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 p-4 text-center"
+                        >
+                          <div className="text-lg font-black text-emerald-700 dark:text-emerald-400">
+                            {String(item.value ?? "")}
+                          </div>
+                          <div className="text-xs font-bold text-slate-600 dark:text-slate-300 mt-1">
+                            {String(item.label ?? "")}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {items.length > 0 && sec.sectionKey === "faq" && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {items.map((item, idx) => (
+                        <div
+                          key={idx}
+                          className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 p-4 space-y-1.5"
+                        >
+                          <h4 className="text-xs sm:text-sm font-black">
+                            {String(item.question ?? "")}
+                          </h4>
+                          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                            {String(item.answer ?? "")}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {items.length > 0 && sec.sectionKey !== "metrics" && sec.sectionKey !== "faq" && (
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      {items.map((item, idx) => (
+                        <div
+                          key={idx}
+                          className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 p-4 space-y-1.5"
+                        >
+                          <h4 className="text-xs sm:text-sm font-black text-emerald-700 dark:text-emerald-400">
+                            {String(item.title ?? "")}
+                          </h4>
+                          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                            {String(item.description ?? "")}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              );
+            })}
+          </div>
+        )}
+
         {/* Corporate Information Section */}
         <section className="max-w-7xl mx-auto px-4 sm:px-8 py-10 border-t border-slate-200/80 dark:border-slate-800">
           <SlideIn direction="perspective-rise" durationMs={680}>
             <div className="card-surface rounded-3xl p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center border border-slate-200 dark:border-slate-800">
               <SlideIn direction="from-left" delayMs={60} className="lg:col-span-7 space-y-2.5">
                 <div className="text-xs font-black text-emerald-600 uppercase tracking-wider">
-                  {isAr ? "عن المؤسسة والمنهج المالي" : "Governance & Enterprise Standards"}
+                  {cmsAbout?.title || (isAr ? "عن المؤسسة والمنهج المالي" : "Governance & Enterprise Standards")}
                 </div>
                 <h3 className="text-xl font-black">
                   {legalName}
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                  {isAr
-                    ? effectiveProfile?.aboutMissionAr ||
-                    "منظومة محاسبية وتخطيط موارد مؤسسية متقدمة تلتزم بأعلى معايير الرقابة والشفافية وتكامل العمليات المالية."
-                    : effectiveProfile?.aboutMissionEn ||
-                    "Enterprise Resource Planning platform dedicated to rigorous financial governance, transparency, and operational excellence."}
+                  {cmsAbout?.subtitle ||
+                    (isAr
+                      ? effectiveProfile?.aboutMissionAr ||
+                      "منظومة محاسبية وتخطيط موارد مؤسسية متقدمة تلتزم بأعلى معايير الرقابة والشفافية وتكامل العمليات المالية."
+                      : effectiveProfile?.aboutMissionEn ||
+                      "Enterprise Resource Planning platform dedicated to rigorous financial governance, transparency, and operational excellence.")}
                 </p>
               </SlideIn>
 
               <SlideIn direction="from-right" delayMs={140} className="lg:col-span-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5 text-xs">
-              {(profile?.contactPhone || profile?.phone) && (
+              {effectiveContactPhone && (
                 <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl bg-slate-100/70 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
                   <Phone className="w-4 h-4 text-emerald-600 shrink-0" />
                   <span className="font-bold font-mono" dir="ltr">
-                    {profile?.contactPhone || profile?.phone}
+                    {effectiveContactPhone}
                   </span>
                 </div>
               )}
-              {profile?.contactWhatsApp && (
+              {effectiveContactWhatsApp && (
                 <button
                   type="button"
-                  onClick={() => openExternalOrWhatsApp({ phone: profile.contactWhatsApp })}
+                  onClick={() => openExternalOrWhatsApp({ phone: effectiveContactWhatsApp })}
                   className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 font-bold hover:bg-emerald-500/20 transition"
                 >
                   <MessageCircle className="w-4 h-4 shrink-0" />
                   <span>{isAr ? "التواصل المباشر مع المؤسسة" : "Direct Contact"}</span>
                 </button>
               )}
-              {(profile?.contactAddress || profile?.address) && (
+              {effectiveFooterLocation && (
                 <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl bg-slate-100/70 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
                   <MapPin className="w-4 h-4 text-indigo-600 shrink-0" />
                   <span className="font-medium text-slate-700 dark:text-slate-300">
-                    {profile?.contactAddress || profile?.address}
+                    {effectiveFooterLocation}
                   </span>
                 </div>
               )}
@@ -1383,24 +1558,38 @@ export function LandingPage({
       {/* Corporate Footer */}
       <footer className="border-t border-slate-200 dark:border-slate-800 pt-6 pb-24 sm:pb-6 px-4 text-center text-xs text-slate-500 dark:text-slate-400 space-y-2.5">
         {cmsSettings?.enableSovereigntyBadge && !isTenantBranded && (
-          <div className="max-w-3xl mx-auto inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border border-emerald-300/60 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-[11px] font-bold text-emerald-900 dark:text-emerald-200">
-            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>
-              {isAr ? cmsSettings.sovereigntyBadgeTitleAr : cmsSettings.sovereigntyBadgeTitleEn}
-            </span>
+          <div className="max-w-3xl mx-auto rounded-2xl border border-emerald-300/60 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 px-4 py-3 text-start flex items-start gap-2.5 text-[11px] text-emerald-900 dark:text-emerald-200">
+            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <div className="font-black flex flex-wrap items-center gap-2">
+                <span>
+                  {isAr ? cmsSettings.sovereigntyBadgeTitleAr : cmsSettings.sovereigntyBadgeTitleEn}
+                </span>
+                {cmsSettings.dataResidencyRegion && (
+                  <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-emerald-600/15 text-emerald-800 dark:text-emerald-300" dir="ltr">
+                    {cmsSettings.dataResidencyRegion}
+                  </span>
+                )}
+              </div>
+              {(isAr ? cmsSettings.sovereigntyBadgeTextAr : cmsSettings.sovereigntyBadgeTextEn) && (
+                <p className="opacity-90 leading-relaxed">
+                  {isAr ? cmsSettings.sovereigntyBadgeTextAr : cmsSettings.sovereigntyBadgeTextEn}
+                </p>
+              )}
+            </div>
           </div>
         )}
         <nav className="flex flex-wrap items-center justify-center gap-4 text-xs font-bold">
-          <Link href="/privacy" className="hover:text-emerald-600 hover:underline">
+          <Link href={privacyHref} className="hover:text-emerald-600 hover:underline">
             {isAr ? "سياسة الخصوصية" : "Privacy Policy"}
           </Link>
-          <Link href="/terms" className="hover:text-emerald-600 hover:underline">
+          <Link href={termsHref} className="hover:text-emerald-600 hover:underline">
             {isAr ? "شروط الاستخدام" : "Terms of Service"}
           </Link>
           {cmsPolicies
             .filter((p) => p.slug !== "privacy" && p.slug !== "terms")
             .map((p) => {
-              const href = `/policies/${encodeURIComponent(p.slug)}`;
+              const href = `/policies/${encodeURIComponent(p.slug)}?lang=${activeLocale}`;
               if (!isSafeActionUrl(href)) return null;
               return (
                 <Link key={p.slug} href={href} className="hover:text-emerald-600 hover:underline">
@@ -1408,14 +1597,27 @@ export function LandingPage({
                 </Link>
               );
             })}
+          {cmsFooterLinks
+            .filter(
+              (lnk) =>
+                lnk.url !== "/privacy" &&
+                lnk.url !== "/terms" &&
+                lnk.url !== cmsSettings?.privacyPolicyUrl &&
+                lnk.url !== cmsSettings?.legalTermsUrl
+            )
+            .map((lnk, idx) => (
+              <Link key={`cms-fl-${idx}`} href={lnk.url} className="hover:text-emerald-600 hover:underline">
+                {lnk.label}
+              </Link>
+            ))}
         </nav>
         <p>
           {footerCopyright ||
             (isWhiteLabel
               ? `© ${footerYear} ${legalName}`
               : `${legalName} — Unified Accounting System (UAS Enterprise ERP)`)}
-          {(profile?.contactAddress || profile?.address) ? ` • ${profile?.contactAddress || profile?.address}` : ""}
-          {profile?.email ? ` • ${profile.email}` : ""}
+          {effectiveFooterLocation ? ` • ${effectiveFooterLocation}` : ""}
+          {supportEmail ? ` • ${supportEmail}` : ""}
         </p>
         <p className="text-[11px] text-slate-400">
           {[

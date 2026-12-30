@@ -163,7 +163,7 @@ interface PlatformControlPanelProps {
   /** Hide the built-in header/KPIs/tab bar (used inside the Platform Console shell). */
   embedded?: boolean;
   /** Controlled section when embedded. */
-  section?: "tenants" | "issue" | "audit" | "license" | "billing" | "cms";
+  section?: "tenants" | "issue" | "audit" | "license" | "billing" | "master-settings" | "landing-cms" | "cms";
 }
 
 function formatDateShort(raw?: string | null): string {
@@ -288,7 +288,7 @@ export function PlatformControlPanel({
   const dir = isAr ? "rtl" : "ltr";
 
   const [rootDomain, setRootDomain] = useState<string>(() => resolveDefaultCloudDomain());
-  const [mainTabState, setMainTab] = useState<"tenants" | "issue" | "audit" | "license" | "billing" | "cms">("tenants");
+  const [mainTabState, setMainTab] = useState<"tenants" | "issue" | "audit" | "license" | "billing" | "master-settings" | "landing-cms" | "cms">("tenants");
   // When embedded in the Platform Console shell, the sidebar controls which section is shown.
   const mainTab = section ?? mainTabState;
   const [tenants, setTenants] = useState<ControlPanelTenantItem[]>([]);
@@ -988,24 +988,40 @@ export function PlatformControlPanel({
         </button>
         <button
           type="button"
-          onClick={() => setMainTab("cms")}
-          data-testid="control-panel-cms-tab"
+          onClick={() => setMainTab("master-settings")}
+          data-testid="control-panel-master-settings-tab"
           className={`min-h-[40px] px-4 rounded-xl font-extrabold text-xs inline-flex items-center gap-2 transition ${
-            mainTab === "cms"
+            mainTab === "master-settings" || mainTab === "cms"
+              ? "bg-emerald-600 text-white shadow-xs"
+              : "card-surface border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+          }`}
+        >
+          <Sliders className="w-4 h-4" />
+          <span>{isAr ? "الإعدادات الرئيسية للمنصة" : "Master Settings"}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMainTab("landing-cms")}
+          data-testid="control-panel-landing-cms-tab"
+          className={`min-h-[40px] px-4 rounded-xl font-extrabold text-xs inline-flex items-center gap-2 transition ${
+            mainTab === "landing-cms"
               ? "bg-emerald-600 text-white shadow-xs"
               : "card-surface border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
           }`}
         >
           <Globe className="w-4 h-4" />
-          <span>{isAr ? "إدارة المحتوى والسياسات" : "CMS & Policies"}</span>
+          <span>{isAr ? "استوديو الواجهة والسياسات" : "Landing CMS Studio"}</span>
         </button>
       </div>
 
       </>
       )}
 
-      {mainTab === "cms" && (
-        <CmsMasterSettingsSection lang={lang} onToastAction={onToast} />
+      {(mainTab === "master-settings" || mainTab === "cms") && (
+        <CmsMasterSettingsSection key="cp-ms" mode="master-settings" lang={lang} onToastAction={onToast} />
+      )}
+      {mainTab === "landing-cms" && (
+        <CmsMasterSettingsSection key="cp-lcms" mode="landing-cms" lang={lang} onToastAction={onToast} />
       )}
 
       {/* TAB 1: TENANTS LIST OR TENANT DETAIL */}

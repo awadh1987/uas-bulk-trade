@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { corsOptionsResponse } from "@/lib/apiHelpers";
 import { requireSuperadminRootAuth } from "@/lib/licensing/superadminLicenseService";
 import { appendControlPanelAudit } from "@/lib/controlPanel/governanceStore";
@@ -42,6 +43,16 @@ async function handleSave(req: NextRequest) {
 
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const policy = await upsertPolicyPage(body, auth.actor.email);
+
+    try {
+      revalidatePath("/");
+      revalidatePath("/privacy");
+      revalidatePath("/terms");
+      revalidatePath("/policies/[slug]", "page");
+      revalidatePath(`/policies/${policy.slug}`);
+    } catch {
+      // ignore outside Next request context
+    }
 
     appendControlPanelAudit({
       actorEmail: auth.actor.email,
@@ -88,6 +99,16 @@ export async function DELETE(req: NextRequest) {
         { success: false, code: "POLICY_NOT_FOUND", error: "Policy page not found" },
         { status: 404, headers: NO_STORE_HEADERS }
       );
+    }
+
+    try {
+      revalidatePath("/");
+      revalidatePath("/privacy");
+      revalidatePath("/terms");
+      revalidatePath("/policies/[slug]", "page");
+      revalidatePath(`/policies/${slug}`);
+    } catch {
+      // ignore outside Next request context
     }
 
     appendControlPanelAudit({

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { corsOptionsResponse } from "@/lib/apiHelpers";
 import { requireSuperadminRootAuth } from "@/lib/licensing/superadminLicenseService";
 import { appendControlPanelAudit } from "@/lib/controlPanel/governanceStore";
@@ -120,6 +121,15 @@ export async function POST(req: NextRequest) {
         : { logoLightUrl: saved.publicUrl };
 
     const settings = await updateMasterSettings(patchField, auth.actor.email);
+
+    try {
+      revalidatePath("/");
+      revalidatePath("/privacy");
+      revalidatePath("/terms");
+      revalidatePath("/policies/[slug]", "page");
+    } catch {
+      // ignore outside Next request context
+    }
 
     appendControlPanelAudit({
       actorEmail: auth.actor.email,

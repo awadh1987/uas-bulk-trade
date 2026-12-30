@@ -47,6 +47,45 @@ export interface PlatformMasterSettingsDto {
   updatedAt: string;
 }
 
+/**
+ * Strict allowlist projection safe for unauthenticated public responses
+ * (`/api/public/settings`, `/api/public/landing`, policy pages, login view).
+ * Excludes admin/internal fields such as email HTML headers/footers, sender names,
+ * audit retention, isolation/domain flags, metadata, and updatedBy.
+ */
+export interface PublicMasterSettingsDto {
+  platformNameAr: string;
+  platformNameEn: string;
+  taglineAr: string;
+  taglineEn: string;
+  logoLightUrl: string | null;
+  logoDarkUrl: string | null;
+  faviconUrl: string | null;
+  loginBannerUrl: string | null;
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  defaultTheme: string;
+  supportEmail: string;
+  supportPhone: string;
+  supportWhatsApp: string;
+  footerLocationAr: string;
+  footerLocationEn: string;
+  footerCopyrightAr: string;
+  footerCopyrightEn: string;
+  legalTermsUrl: string;
+  privacyPolicyUrl: string;
+  enableSovereigntyBadge: boolean;
+  sovereigntyBadgeTitleAr: string;
+  sovereigntyBadgeTitleEn: string;
+  sovereigntyBadgeTextAr: string;
+  sovereigntyBadgeTextEn: string;
+  dataResidencyRegion: string;
+  emailRecoveryEnabled: boolean;
+  smsRecoveryEnabled: boolean;
+  updatedAt: string;
+}
+
 export interface CmsLandingSectionDto {
   id: string;
   tenantSlug: string;

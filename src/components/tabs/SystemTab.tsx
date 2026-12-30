@@ -37,6 +37,7 @@ import {
   AlertTriangle,
   Archive,
   FileText,
+  Info,
   MessageSquare,
   RotateCcw,
   Trash2,
@@ -3215,13 +3216,13 @@ export function SystemTab({
               <div>
                 <h3 className="text-sm font-extrabold">
                   {isAr
-                    ? "الشعار المزدوج ومحتوى الصفحة الترحيبية للمنشأة"
-                    : "Enterprise Dual Logo & Public Landing Studio"}
+                    ? "تخصيص الشعار المزدوج والنصوص العامة (اختياري)"
+                    : "Enterprise Dual-Badge & Public Copy Overrides (Optional)"}
                 </h3>
                 <p className="text-xs text-slate-500">
                   {isAr
-                    ? "تخصيص شعار النظام وشعار المؤسسة (SVG أو رفع صورة) والتحكم بمحتوى البوابة العامة"
-                    : "Customize dual SVG/image logos, brand theme color, and bilingual public landing portal content"}
+                    ? "صور نقطية فقط (PNG, JPEG, WebP) — يُمنع رفع ملفات SVG لدواعي الأمان."
+                    : "Raster images only (PNG, JPEG, WebP). SVG uploads are blocked for security."}
                 </p>
               </div>
             </div>
@@ -3269,6 +3270,15 @@ export function SystemTab({
                 </span>
               </button>
             </div>
+          </div>
+
+          <div className="flex items-center gap-2 p-3 rounded-xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800/40 text-sky-900 dark:text-sky-200 font-semibold">
+            <Info className="w-4 h-4 shrink-0" />
+            <span>
+              {isAr
+                ? "إعدادات الهوية الأساسية (الشعار الفاتح/الداكن، الأيقونة، بانر الدخول، والألوان) تُدار من لوحة إعدادات المنشأة أعلاه؛ هذا القسم مخصص لتخصيص الشعار المزدوج ونصوص البوابة العامة."
+                : "Primary branding assets (light/dark logo, favicon, login banner, and colors) are managed in the Tenant Config panel above; use this section for optional dual-badge presets and public copy overrides."}
+            </span>
           </div>
 
           {!canManageCms && (
@@ -3421,7 +3431,7 @@ export function SystemTab({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
-                <input id={`${formUid}-f49`} name="text_field_49" aria-label={isAr ? "رابط شعار المؤسسة أو رفع ملف..." : "Enterprise image/SVG URL..."}
+                <input id={`${formUid}-f49`} name="text_field_49" aria-label={isAr ? "رابط شعار المؤسسة أو رفع صورة..." : "Enterprise raster image URL..."}
                   type="text"
                   value={cmsDraft.enterpriseLogoCustomUrl ?? ""}
                   disabled={readOnly || !canManageCms}
@@ -3432,7 +3442,7 @@ export function SystemTab({
                       enterpriseLogoStyle: e.target.value.trim() ? "custom" : prev.enterpriseLogoStyle || "agri-leaf",
                     }))
                   }
-                  placeholder={isAr ? "رابط شعار المؤسسة أو رفع ملف..." : "Enterprise image/SVG URL..."}
+                  placeholder={isAr ? "رابط شعار المؤسسة (PNG/JPEG/WebP)..." : "Enterprise raster image URL (PNG/JPEG/WebP)..."}
                   className="flex-1 min-w-[180px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
                 />
                 <label className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5">

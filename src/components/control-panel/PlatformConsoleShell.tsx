@@ -16,6 +16,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   ShieldCheck,
+  SlidersHorizontal,
   UserCog,
   Users,
 } from "lucide-react";
@@ -44,7 +45,8 @@ const NAV: NavItem[] = [
   { id: "governance", icon: <ClipboardCheck className="w-4 h-4" aria-hidden="true" />, labelAr: "الحوكمة وطابور الاعتماد", labelEn: "Governance & approvals" },
   { id: "users", icon: <Users className="w-4 h-4" aria-hidden="true" />, labelAr: "المستخدمون والجلسات", labelEn: "Users & sessions" },
   { id: "billing", icon: <Banknote className="w-4 h-4" aria-hidden="true" />, labelAr: "الفوترة والأسعار والعملات", labelEn: "Billing, pricing & currencies" },
-  { id: "cms", icon: <LayoutTemplate className="w-4 h-4" aria-hidden="true" />, labelAr: "إدارة المحتوى والسياسات", labelEn: "CMS, Branding & Policies" },
+  { id: "master-settings", icon: <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />, labelAr: "الإعدادات الرئيسية للمنصة", labelEn: "Master Settings" },
+  { id: "landing-cms", icon: <LayoutTemplate className="w-4 h-4" aria-hidden="true" />, labelAr: "استوديو الواجهة والسياسات", labelEn: "Landing CMS Studio" },
   { id: "generator", icon: <KeyRound className="w-4 h-4" aria-hidden="true" />, labelAr: "مولد التراخيص", labelEn: "License generator" },
   { id: "license", icon: <ShieldCheck className="w-4 h-4" aria-hidden="true" />, labelAr: "حالة وتفعيل الترخيص", labelEn: "License status" },
   { id: "backups", icon: <DatabaseBackup className="w-4 h-4" aria-hidden="true" />, labelAr: "النسخ الاحتياطي والاستعادة", labelEn: "Backups & recovery" },
@@ -285,7 +287,7 @@ export function PlatformConsoleShell({
               <div className={`${consoleCard} space-y-2 text-xs`}>
                 <h2 className="font-black text-sm">{isAr ? "إجراءات سريعة" : "Quick actions"}</h2>
                 <div className="flex flex-wrap gap-2">
-                  {(["governance", "workspaces", "billing", "backups"] as ConsoleSection[]).map((id) => {
+                  {(["governance", "workspaces", "billing", "master-settings", "landing-cms", "backups"] as ConsoleSection[]).map((id) => {
                     const n = NAV.find((x) => x.id === id)!;
                     return (
                       <button key={id} type="button" className={consoleBtnGhost} onClick={() => go(id)}>
@@ -308,7 +310,8 @@ export function PlatformConsoleShell({
           {section === "governance" && <PlatformBillingPanel isAr={isAr} parts={{ pricing: false, override: true, orders: true }} />}
           {section === "users" && <UsersSessionsSection isAr={isAr} onToast={onToastAction} />}
           {section === "billing" && <PlatformBillingPanel isAr={isAr} parts={{ pricing: true, override: false, orders: false }} />}
-          {section === "cms" && <CmsMasterSettingsSection lang={lang} onToastAction={onToastAction} />}
+          {section === "master-settings" && <CmsMasterSettingsSection key="ms" mode="master-settings" lang={lang} onToastAction={onToastAction} />}
+          {section === "landing-cms" && <CmsMasterSettingsSection key="lcms" mode="landing-cms" lang={lang} onToastAction={onToastAction} />}
           {section === "generator" && <PlatformControlPanel key="gen" embedded section="issue" lang={lang} onToast={onToastAction} showStandaloneLinks={false} />}
           {section === "license" && <PlatformControlPanel key="lic" embedded section="license" lang={lang} onToast={onToastAction} showStandaloneLinks={false} />}
           {section === "backups" && <BackupsSection isAr={isAr} onToast={onToastAction} />}

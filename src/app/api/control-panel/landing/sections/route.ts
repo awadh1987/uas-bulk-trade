@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { corsOptionsResponse } from "@/lib/apiHelpers";
 import { requireSuperadminRootAuth } from "@/lib/licensing/superadminLicenseService";
 import { appendControlPanelAudit } from "@/lib/controlPanel/governanceStore";
@@ -45,6 +46,11 @@ async function handleWrite(req: NextRequest) {
 
     if (body.action === "reset") {
       const sections = await resetLandingSections(auth.actor.email, PLATFORM_TENANT_SLUG);
+      try {
+        revalidatePath("/");
+      } catch {
+        // ignore outside Next request context
+      }
       appendControlPanelAudit({
         actorEmail: auth.actor.email,
         actorRole: auth.actor.role,
@@ -58,6 +64,11 @@ async function handleWrite(req: NextRequest) {
     }
 
     const section = await upsertLandingSection(body, auth.actor.email, PLATFORM_TENANT_SLUG);
+    try {
+      revalidatePath("/");
+    } catch {
+      // ignore outside Next request context
+    }
     appendControlPanelAudit({
       actorEmail: auth.actor.email,
       actorRole: auth.actor.role,

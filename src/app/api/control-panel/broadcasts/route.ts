@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { corsOptionsResponse } from "@/lib/apiHelpers";
 import { requireSuperadminRootAuth } from "@/lib/licensing/superadminLicenseService";
 import { appendControlPanelAudit } from "@/lib/controlPanel/governanceStore";
@@ -44,6 +45,12 @@ export async function POST(req: NextRequest) {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const broadcast = await createBroadcast(body, auth.actor.email);
 
+    try {
+      revalidatePath("/");
+    } catch {
+      // ignore outside Next request context
+    }
+
     appendControlPanelAudit({
       actorEmail: auth.actor.email,
       actorRole: auth.actor.role,
@@ -77,6 +84,12 @@ export async function PATCH(req: NextRequest) {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const id = String(body.id || "").trim();
     const broadcast = await updateBroadcast(id, body);
+
+    try {
+      revalidatePath("/");
+    } catch {
+      // ignore outside Next request context
+    }
 
     appendControlPanelAudit({
       actorEmail: auth.actor.email,
@@ -115,6 +128,12 @@ export async function DELETE(req: NextRequest) {
         { success: false, code: "BROADCAST_NOT_FOUND", error: "Broadcast not found" },
         { status: 404, headers: NO_STORE_HEADERS }
       );
+    }
+
+    try {
+      revalidatePath("/");
+    } catch {
+      // ignore outside Next request context
     }
 
     appendControlPanelAudit({

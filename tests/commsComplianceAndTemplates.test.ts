@@ -12,7 +12,17 @@ import {
   renderSafeEmailTemplate,
   sanitizeEmailHtml,
 } from "../src/lib/cms/emailTemplateEngine";
-import { assertSafeSmtpHost } from "../src/lib/cms/commsService";
+import {
+  CmsValidationError,
+  deletePolicyPage,
+  toPublicMasterSettings,
+  updateMasterSettings,
+} from "../src/lib/cms/cmsService";
+import { DEFAULT_MASTER_SETTINGS } from "../src/lib/cms/cmsDefaults";
+import {
+  assertSafeSmtpHost,
+  createGatewaySetting,
+} from "../src/lib/cms/commsService";
 import { resetRateLimitsForTests } from "../src/lib/security/clientIp";
 import { GET as commsSettingsGET } from "../src/app/api/control-panel/communications/settings/route";
 import { POST as commsTestPOST } from "../src/app/api/control-panel/communications/settings/test/route";
@@ -104,4 +114,101 @@ test("unauthenticated communications admin endpoints return 401/403", async () =
     const r = await p;
     assert.ok(r.status === 401 || r.status === 403, `Expected 401/403, got ${r.status}`);
   }
+});
+
+test("toPublicMasterSettings omits all internal/admin-only fields", () => {
+  const pub = toPublicMasterSettings({
+    ...DEFAULT_MASTER_SETTINGS,
+    emailHeaderHtml: "<div>SECRET_HEADER</div>",
+    emailFooterHtml: "<div>SECRET_FOOTER</div>",
+    emailFromNameAr: "Internal AR",
+    emailFromNameEn: "Internal EN",
+    auditRetentionDays: 730,
+    enforceTenantIsolation: true,
+    allowTenantCustomDomains: false,
+    updatedBy: "superadmin@internal",
+    metadata: { internalFlag: true },
+  }) as unknown as Record<string, unknown>;
+
+  for (const forbidden of [
+    "emailHeaderHtml",
+    "emailFooterHtml",
+    "emailFromNameAr",
+    "emailFromNameEn",
+    "auditRetentionDays",
+    "enforceTenantIsolation",
+    "allowTenantCustomDomains",
+    "updatedBy",
+    "metadata",
+  ]) {
+    assert.equal(forbidden in pub, false, `Expected '${forbidden}' to be omitted`);
+  }
+  assert.equal(pub.platformNameEn, DEFAULT_MASTER_SETTINGS.platformNameEn);
+});
+
+test("deletePolicyPage protects core legal slugs privacy and terms", async () => {
+  for (const slug of ["privacy", "terms"]) {
+    await assert.rejects(
+      () => deletePolicyPage(slug),
+      (err: unknown) =>
+        err instanceof CmsValidationError &&
+        err.status === 409 &&
+        err.code === "PROTECTED_POLICY_SLUG"
+    );
+  }
+});
+
+test("updateMasterSettings rejects out-of-range auditRetentionDays", async () => {
+  await assert.rejects(
+    () => updateMasterSettings({ auditRetentionDays: 5 }, "admin@test"),
+    (err: unknown) =>
+      err instanceof CmsValidationError &&
+      err.status === 400 &&
+      err.code === "INVALID_AUDIT_RETENTION"
+  );
+  await assert.rejects(
+    () => updateMasterSettings({ auditRetentionDays: 99999 }, "admin@test"),
+    (err: unknown) =>
+      err instanceof CmsValidationError &&
+      err.status === 400 &&
+      err.code === "INVALID_AUDIT_RETENTION"
+  );
+});
+
+test("createGatewaySetting enforces save-time SSRF checks for all SMTP and SMS providers", async () => {
+  await assert.rejects(
+    () =>
+      createGatewaySetting(
+        {
+          scope: "PLATFORM",
+          channel: "SMTP",
+          provider: "sendgrid",
+          senderIdentity: "noreply@example.com",
+          hostOrUrl: "127.0.0.1",
+        },
+        "admin@test"
+      ),
+    (err: unknown) =>
+      err instanceof CmsValidationError &&
+      err.status === 400 &&
+      err.code === "SSRF_BLOCKED"
+  );
+
+  await assert.rejects(
+    () =>
+      createGatewaySetting(
+        {
+          scope: "PLATFORM",
+          channel: "SMS",
+          provider: "custom_http",
+          senderIdentity: "UAS",
+          hostOrUrl: "http://127.0.0.1/sms",
+        },
+        "admin@test"
+      ),
+    (err: unknown) =>
+      err instanceof CmsValidationError &&
+      err.status === 400 &&
+      err.code === "SSRF_BLOCKED"
+  );
 });

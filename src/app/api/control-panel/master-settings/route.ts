@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { corsOptionsResponse } from "@/lib/apiHelpers";
 import { requireSuperadminRootAuth } from "@/lib/licensing/superadminLicenseService";
 import { appendControlPanelAudit } from "@/lib/controlPanel/governanceStore";
@@ -41,6 +42,15 @@ async function handleSave(req: NextRequest) {
 
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const settings = await updateMasterSettings(body, auth.actor.email);
+
+    try {
+      revalidatePath("/");
+      revalidatePath("/privacy");
+      revalidatePath("/terms");
+      revalidatePath("/policies/[slug]", "page");
+    } catch {
+      // ignore outside Next request context (unit tests)
+    }
 
     appendControlPanelAudit({
       actorEmail: auth.actor.email,

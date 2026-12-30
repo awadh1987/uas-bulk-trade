@@ -257,9 +257,34 @@ export async function createGatewaySetting(
 
   const hostOrUrl = String(body.hostOrUrl || "").trim().slice(0, 500);
   if (hostOrUrl) {
-    if (channel === "SMTP" && rawProvider === "smtp") {
-      await assertSafeSmtpHost(hostOrUrl);
-    } else if (/^https?:\/\//i.test(hostOrUrl)) {
+    if (channel === "SMTP") {
+      if (/^https:\/\//i.test(hostOrUrl)) {
+        try {
+          await assertSafeOutboundUrl(hostOrUrl, { allowHttp: false });
+        } catch (err) {
+          throw new CmsValidationError(
+            err instanceof Error ? err.message : "SSRF_BLOCKED",
+            400,
+            "SSRF_BLOCKED"
+          );
+        }
+      } else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(hostOrUrl)) {
+        throw new CmsValidationError(
+          "SSRF_BLOCKED: Non-HTTPS URL schemes are not allowed for SMTP gateways.",
+          400,
+          "SSRF_BLOCKED"
+        );
+      } else {
+        await assertSafeSmtpHost(hostOrUrl);
+      }
+    } else {
+      if (!/^https:\/\//i.test(hostOrUrl)) {
+        throw new CmsValidationError(
+          "SSRF_BLOCKED: SMS gateway endpoints must use a valid public https:// URL.",
+          400,
+          "SSRF_BLOCKED"
+        );
+      }
       try {
         await assertSafeOutboundUrl(hostOrUrl, { allowHttp: false });
       } catch (err) {
@@ -341,9 +366,34 @@ export async function updateGatewaySetting(
   if (body.hostOrUrl !== undefined) {
     const hostOrUrl = String(body.hostOrUrl || "").trim().slice(0, 500);
     if (hostOrUrl) {
-      if (channel === "SMTP" && existing.provider === "smtp") {
-        await assertSafeSmtpHost(hostOrUrl);
-      } else if (/^https?:\/\//i.test(hostOrUrl)) {
+      if (channel === "SMTP") {
+        if (/^https:\/\//i.test(hostOrUrl)) {
+          try {
+            await assertSafeOutboundUrl(hostOrUrl, { allowHttp: false });
+          } catch (err) {
+            throw new CmsValidationError(
+              err instanceof Error ? err.message : "SSRF_BLOCKED",
+              400,
+              "SSRF_BLOCKED"
+            );
+          }
+        } else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(hostOrUrl)) {
+          throw new CmsValidationError(
+            "SSRF_BLOCKED: Non-HTTPS URL schemes are not allowed for SMTP gateways.",
+            400,
+            "SSRF_BLOCKED"
+          );
+        } else {
+          await assertSafeSmtpHost(hostOrUrl);
+        }
+      } else {
+        if (!/^https:\/\//i.test(hostOrUrl)) {
+          throw new CmsValidationError(
+            "SSRF_BLOCKED: SMS gateway endpoints must use a valid public https:// URL.",
+            400,
+            "SSRF_BLOCKED"
+          );
+        }
         try {
           await assertSafeOutboundUrl(hostOrUrl, { allowHttp: false });
         } catch (err) {

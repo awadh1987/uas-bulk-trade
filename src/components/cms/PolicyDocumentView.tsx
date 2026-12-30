@@ -6,14 +6,15 @@ import { ArrowLeft, ArrowRight, FileText, Globe, ShieldCheck } from "lucide-reac
 import type {
   CmsPolicyPageDto,
   CmsPolicyPageSummaryDto,
-  PlatformMasterSettingsDto,
+  PublicMasterSettingsDto,
 } from "@/lib/cms/cmsTypes";
 import { isSafeActionUrl } from "@/lib/security/safeUrl";
 
 interface PolicyDocumentViewProps {
   policy: CmsPolicyPageDto;
   allPolicies: CmsPolicyPageSummaryDto[];
-  settings: PlatformMasterSettingsDto;
+  settings: PublicMasterSettingsDto;
+  initialLang?: "ar" | "en";
 }
 
 /**
@@ -24,8 +25,9 @@ export function PolicyDocumentView({
   policy,
   allPolicies,
   settings,
+  initialLang = "ar",
 }: PolicyDocumentViewProps) {
-  const [lang, setLang] = useState<"ar" | "en">("ar");
+  const [lang, setLang] = useState<"ar" | "en">(initialLang);
   const isAr = lang === "ar";
   const dir = isAr ? "rtl" : "ltr";
 
@@ -147,8 +149,8 @@ export function PolicyDocumentView({
             {allPolicies.map((item) => {
               const href =
                 item.slug === "privacy" || item.slug === "terms"
-                  ? `/${item.slug}`
-                  : `/policies/${encodeURIComponent(item.slug)}`;
+                  ? `/${item.slug}?lang=${lang}`
+                  : `/policies/${encodeURIComponent(item.slug)}?lang=${lang}`;
               if (!isSafeActionUrl(href)) return null;
               return (
                 <Link

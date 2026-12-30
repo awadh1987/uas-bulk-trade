@@ -45,6 +45,8 @@ import {
   resolveTenantCloudUrl,
 } from "@/lib/serverConnection";
 import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
+import { isSafeMediaUrl } from "@/lib/security/safeUrl";
+import type { PublicMasterSettingsDto } from "@/lib/cms/cmsTypes";
 import type { LicenseStatusData } from "@/components/LicenseActivationModal";
 import type { LanguageCode, ThemeName, UasEnterpriseProfile, UasUser } from "@/types/uas";
 
@@ -138,6 +140,25 @@ export function LoginView({
   const [rememberDevice, setRememberDevice] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [cmsSettings, setCmsSettings] = useState<PublicMasterSettingsDto | null>(null);
+
+  useEffect(() => {
+    const hostSlug =
+      typeof window !== "undefined" ? extractSubdomainSlugFromHost(window.location.host) : null;
+    if (enterpriseProfile?.whiteLabelEnabled || (hostSlug && hostSlug !== "default")) return;
+    let active = true;
+    fetch("/api/public/settings", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active && data?.settings) {
+          setCmsSettings(data.settings as PublicMasterSettingsDto);
+        }
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, [enterpriseProfile?.whiteLabelEnabled]);
 
   // Server Connection Switcher (LAN / Cloud)
   const [serverDrawerOpen, setServerDrawerOpen] = useState(false);
@@ -474,13 +495,24 @@ export function LoginView({
   }
 
   const isWhiteLabel = Boolean(enterpriseProfile?.whiteLabelEnabled);
+  const hostSlug =
+    typeof window !== "undefined" ? extractSubdomainSlugFromHost(window.location.host) : null;
+  const tenantSlug = hostSlug || enterpriseProfile?.tenantSlug || null;
+  const isRootLogin = !isWhiteLabel && (!tenantSlug || tenantSlug === "default");
   const legalName = isWhiteLabel
     ? resolveBrandDisplayName(enterpriseProfile, isAr ? "ar" : "en")
     : isAr
-      ? enterpriseProfile?.legalNameAr?.trim() || "منظومة تخطيط الموارد المحاسبية"
-      : enterpriseProfile?.legalNameEn?.trim() || "Enterprise Resource Planning";
-  const tagline = resolveEffectiveTagline(enterpriseProfile, lang);
-  const loginBannerUrl = (enterpriseProfile?.loginBannerUrl || "").trim() || null;
+      ? enterpriseProfile?.legalNameAr?.trim() || cmsSettings?.platformNameAr?.trim() || "منظومة تخطيط الموارد المحاسبية"
+      : enterpriseProfile?.legalNameEn?.trim() || cmsSettings?.platformNameEn?.trim() || "Enterprise Resource Planning";
+  const baseTagline = resolveEffectiveTagline(enterpriseProfile, lang);
+  const tagline =
+    isRootLogin && !(isAr ? enterpriseProfile?.taglineAr?.trim() : enterpriseProfile?.taglineEn?.trim())
+      ? (isAr ? cmsSettings?.taglineAr : cmsSettings?.taglineEn)?.trim() || baseTagline
+      : baseTagline;
+  const rawLoginBanner =
+    (enterpriseProfile?.loginBannerUrl || "").trim() ||
+    (isRootLogin ? (cmsSettings?.loginBannerUrl || "").trim() : "");
+  const loginBannerUrl = rawLoginBanner && isSafeMediaUrl(rawLoginBanner) ? rawLoginBanner : null;
   const loginHeadline = isAr
     ? (enterpriseProfile?.loginHeadlineAr || "").trim()
     : (enterpriseProfile?.loginHeadlineEn || "").trim();
@@ -488,13 +520,16 @@ export function LoginView({
     ? (enterpriseProfile?.loginSubtitleAr || "").trim()
     : (enterpriseProfile?.loginSubtitleEn || "").trim();
   const footerCopyright = isAr
-    ? (enterpriseProfile?.footerCopyrightAr || "").trim()
-    : (enterpriseProfile?.footerCopyrightEn || "").trim();
-  const activeBrandColor = enterpriseProfile?.primaryColor || enterpriseProfile?.brandColor;
-  const activeAccentColor = enterpriseProfile?.accentColor || activeBrandColor;
-  const hostSlug =
-    typeof window !== "undefined" ? extractSubdomainSlugFromHost(window.location.host) : null;
-  const tenantSlug = hostSlug || enterpriseProfile?.tenantSlug || null;
+    ? (enterpriseProfile?.footerCopyrightAr || (isRootLogin ? cmsSettings?.footerCopyrightAr : "") || "").trim()
+    : (enterpriseProfile?.footerCopyrightEn || (isRootLogin ? cmsSettings?.footerCopyrightEn : "") || "").trim();
+  const activeBrandColor =
+    enterpriseProfile?.primaryColor ||
+    enterpriseProfile?.brandColor ||
+    (isRootLogin ? cmsSettings?.primaryColor : undefined);
+  const activeAccentColor =
+    enterpriseProfile?.accentColor ||
+    (isRootLogin ? cmsSettings?.accentColor : undefined) ||
+    activeBrandColor;
   const tenantUrl =
     tenantSlug && tenantSlug !== "default"
       ? resolveTenantCloudUrl(
