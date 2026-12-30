@@ -101,10 +101,125 @@ function drawRoundedRect(
  * Renders a bandwidth-capped, privacy-safe low-FPS visual snapshot of the live kiosk viewport.
  * Strictly masks PII customer name/phone into redaction blocks whenever `requirePiiMask` is true.
  */
+
+let domMirrorBusy = false;
+let lastDomFrameCache: { dataUrl: string; width: number; height: number; at: number } | null = null;
+
+function inlineCloneStyles(srcEl: Element, dstEl: Element) {
+  if (!(srcEl instanceof HTMLElement) || !(dstEl instanceof HTMLElement)) return;
+  const cs = window.getComputedStyle(srcEl);
+  const props = [
+    "display", "position", "top", "right", "bottom", "left", "inset",
+    "width", "height", "min-width", "max-width", "min-height", "max-height",
+    "margin", "padding", "box-sizing", "overflow", "overflow-x", "overflow-y",
+    "flex", "flex-direction", "flex-wrap", "justify-content", "align-items", "gap",
+    "grid-template-columns", "grid-template-rows",
+    "background", "background-color", "color", "border", "border-radius",
+    "font-family", "font-size", "font-weight", "line-height", "text-align", "direction",
+    "opacity", "visibility", "z-index", "box-shadow", "transform",
+  ];
+  let styleStr = "";
+  for (const p of props) {
+    const v = cs.getPropertyValue(p);
+    if (v) styleStr += `${p}:${v};`;
+  }
+  dstEl.setAttribute("style", styleStr);
+
+  if (srcEl instanceof HTMLInputElement || srcEl instanceof HTMLTextAreaElement) {
+    dstEl.setAttribute("value", srcEl.value || "");
+    if (dstEl instanceof HTMLTextAreaElement) dstEl.textContent = srcEl.value || "";
+  }
+  if (srcEl instanceof HTMLSelectElement && dstEl instanceof HTMLSelectElement) {
+    dstEl.selectedIndex = srcEl.selectedIndex;
+  }
+
+  const srcKids = srcEl.children;
+  const dstKids = dstEl.children;
+  const len = Math.min(srcKids.length, dstKids.length);
+  for (let i = 0; i < len; i++) {
+    inlineCloneStyles(srcKids[i], dstKids[i]);
+  }
+}
+
+export function triggerLiveKioskDomCapture(requirePiiMask: boolean): void {
+  if (typeof document === "undefined" || typeof window === "undefined") return;
+  if (domMirrorBusy) return;
+  const now = Date.now();
+  if (lastDomFrameCache && now - lastDomFrameCache.at < 350) return;
+
+  domMirrorBusy = true;
+  try {
+    const vw = Math.max(640, Math.min(1440, window.innerWidth || 1280));
+    const vh = Math.max(400, Math.min(900, window.innerHeight || 720));
+    const outW = 960;
+    const outH = Math.round((outW * vh) / vw);
+
+    const root = document.getElementById("kiosk-live-viewport-root") || document.body;
+    const clone = root.cloneNode(true) as HTMLElement;
+    inlineCloneStyles(root, clone);
+
+    // Strip scripts, canvases, videos, and fixed overlays that might taint SVG foreignObject
+    clone.querySelectorAll("script, iframe, video, canvas, [data-kiosk-pointer-overlay='1']").forEach((n) => n.remove());
+
+    if (requirePiiMask) {
+      clone.querySelectorAll("input[type='tel'], input[name*='phone'], input[name*='name'], [data-kiosk-pii='1']").forEach((el) => {
+        if (el instanceof HTMLInputElement) {
+          el.setAttribute("value", "██████");
+        } else {
+          el.textContent = "██████";
+        }
+      });
+    }
+
+    clone.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
+    clone.style.width = `${vw}px`;
+    clone.style.height = `${vh}px`;
+    clone.style.margin = "0";
+    clone.style.overflow = "hidden";
+
+    const serialized = new XMLSerializer().serializeToString(clone);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${vw}" height="${vh}"><foreignObject x="0" y="0" width="100%" height="100%">${serialized}</foreignObject></svg>`;
+    const svgUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = outW;
+        canvas.height = outH;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, outW, outH);
+          const dataUrl = canvas.toDataURL("image/webp", 0.72);
+          if (dataUrl && dataUrl.startsWith("data:image/")) {
+            lastDomFrameCache = { dataUrl, width: outW, height: outH, at: Date.now() };
+          }
+        }
+      } finally {
+        domMirrorBusy = false;
+      }
+    };
+    img.onerror = () => {
+      domMirrorBusy = false;
+    };
+    img.src = svgUrl;
+  } catch {
+    domMirrorBusy = false;
+  }
+}
+
 export function renderMaskedKioskSnapshotFrame(
   input: KioskCanvasSnapshotInput
 ): { dataUrl: string; width: number; height: number } | null {
   if (typeof document === "undefined") return null;
+  triggerLiveKioskDomCapture(input.requirePiiMask);
+  if (lastDomFrameCache && Date.now() - lastDomFrameCache.at < 4000) {
+    return {
+      dataUrl: lastDomFrameCache.dataUrl,
+      width: lastDomFrameCache.width,
+      height: lastDomFrameCache.height,
+    };
+  }
   const width = 640;
   const height = 400;
   const canvas = document.createElement("canvas");

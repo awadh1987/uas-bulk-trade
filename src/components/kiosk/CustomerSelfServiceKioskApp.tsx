@@ -575,6 +575,8 @@ export function CustomerSelfServiceKioskApp() {
   const applyingRemotePatchRef = useRef<boolean>(false);
   const telemetryInFlightRef = useRef<boolean>(false);
   const lastFrameSentMsRef = useRef<number>(0);
+  const lastExecutedRemoteClickSeqRef = useRef<number>(0);
+  const [remoteClickPulse, setRemoteClickPulse] = useState<{ xPct: number; yPct: number; id: number } | null>(null);
   const lastStaffRippleSeqRef = useRef<number>(0);
   const lastStaffScrollRatioRef = useRef<number>(-1);
   const kioskPointerRef = useRef<{
@@ -1174,7 +1176,7 @@ export function CustomerSelfServiceKioskApp() {
             ...(iceBatch.length > 0 ? { webrtcIceCandidates: iceBatch } : {}),
           };
           pendingWebrtcOfferRef.current = null;
-        } else if (nowMs - lastFrameSentMsRef.current >= 1200) {
+        } else if (nowMs - lastFrameSentMsRef.current >= 450) {
           const snap = renderMaskedKioskSnapshotFrame({
             tenantNameAr: branding.tenantNameAr,
             deviceLabel: device?.label || creds?.deviceId || "كشك",

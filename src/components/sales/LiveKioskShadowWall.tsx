@@ -139,6 +139,7 @@ export function LiveKioskShadowWall({
   const [leaseConflictMsg, setLeaseConflictMsg] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [visualMirrorEnabled, setVisualMirrorEnabled] = useState<boolean>(true);
+  const [remoteKioskSearch, setRemoteKioskSearch] = useState<string>("");
   const [webrtcConnected, setWebrtcConnected] = useState<boolean>(false);
   const [localStaffCursor, setLocalStaffCursor] = useState<{
     xRatio: number;
@@ -1415,7 +1416,7 @@ export function LiveKioskShadowWall({
                       : webrtcConnected
                         ? "WEBRTC LIVE"
                         : selectedTile.visualFeed.frameDataUrl
-                          ? `SNAPSHOT · #${selectedTile.visualFeed.frameSeq}`
+                          ? `LIVE STREAM · #${selectedTile.visualFeed.frameSeq}`
                           : selectedTile.visualFeed.optIn
                             ? "بانتظار الإطار التالي..."
                             : "معاينة هيكلية (البث المرئي اختياري)"}
