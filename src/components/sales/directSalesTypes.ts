@@ -34,6 +34,7 @@ export interface DirectCustomerOption {
   pricingTier?: string;
   totalReceivable: number;
   overdueBalance?: number;
+  overdueInvoiceCount?: number;
   isWalkInCashGuest?: boolean;
   account?: { id: string; code: string; nameAr: string } | null;
   portalAccount?: {

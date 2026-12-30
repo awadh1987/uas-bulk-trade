@@ -118,6 +118,7 @@ export type CatalogImportField =
   | "partialUnitPrice"
   | "sellPrice"
   | "purchasePrice"
+  | "minSellPrice"
   | "dispatchCost"
   | "taxRate"
   | "minOrderQty"
@@ -205,6 +206,7 @@ export const CATALOG_TEMPLATE_COLUMNS: CatalogTemplateColumn[] = [
   { key: "bulkUnitPrice", headerEn: "bulkUnitPrice", headerAr: "سعر الجملة", aliases: ["bulkunitprice", "bulk_price", "bulk_sell_price", "bulk_selling_price", "wholesale", "wholesaleprice", "wholesale_price", "wholesale_sell_price", "wholesale_selling_price", "wholesale_unit_price", "price_wholesale", "سعر الجملة", "سعر_الجملة", "سعر جملة", "سعر_البيع_جملة", "سعر البيع جملة", "سعر بيع جملة", "سعر بيع الجملة", "سعر_البيع_بالجملة", "سعر البيع بالجملة", "سعر بيع بالجملة", "سعر_البيع_جملة_ريال_يمني", "سعر البيع جملة ريال يمني", "سعر الجملة ريال يمني", "سعر الجملة للوحدة", "سعر الجملة للوحدة الكبرى", "سعر وحدة الجملة", "سعر الوحدة جملة", "سعر الكرتون", "بيع جملة"] },
   { key: "partialUnitPrice", headerEn: "partialUnitPrice", headerAr: "سعر التجزئة للوحدة الأساسية", aliases: ["partialunitprice", "partial_price", "partial_sell_price", "partial_selling_price", "retail", "retailprice", "retail_price", "retail_sell_price", "retail_selling_price", "retail_unit_price", "price_retail", "consumer_price", "سعر التجزئة", "سعر_التجزئة", "سعر تجزئة", "سعر_البيع_تجزئة", "سعر البيع تجزئة", "سعر بيع تجزئة", "سعر بيع التجزئة", "سعر_البيع_بالتجزئة", "سعر البيع بالتجزئة", "سعر بيع بالتجزئة", "سعر_البيع_تجزئة_ريال_يمني", "سعر البيع تجزئة ريال يمني", "سعر التجزئة ريال يمني", "سعر التجزئة للوحدة", "سعر الوحدة تجزئة", "سعر المفرد", "سعر البيع مفرد", "سعر بيع مفرد", "سعر القطعة", "سعر الحبة", "سعر المستهلك", "بيع تجزئة"] },
   { key: "purchasePrice", headerEn: "purchasePrice", headerAr: "سعر التكلفة الأساسي (داخلي)", aliases: ["purchaseprice", "purchase_price", "purchase_cost", "buying_price", "buy_price", "cost_price", "unit_cost", "supplier_price", "cost", "التكلفة", "سعر التكلفة", "سعر_التكلفة", "سعر تكلفة", "سعر التكلفة الأساسي", "سعر التكلفة ريال يمني", "سعر الشراء", "سعر_الشراء", "سعر شراء", "سعر_الشراء_ريال_يمني", "سعر الشراء ريال يمني", "تكلفة الوحدة", "تكلفة الشراء", "تكلفة الصنف", "سعر المورد", "شراء"] },
+  { key: "minSellPrice", headerEn: "minSellPrice", headerAr: "الحد الأدنى لسعر البيع", aliases: ["minsellprice", "min_sell_price", "min_sale_price", "floor_price", "أقل سعر بيع", "الحد الأدنى لسعر البيع", "ادنى سعر بيع", "أدنى سعر بيع"] },
   { key: "minOrderQty", headerEn: "minOrderQty", headerAr: "الحد الأدنى للطلب", aliases: ["minorderqty", "min_qty", "الحد الأدنى", "الحد الأدنى للطلب"] },
   { key: "stepQty", headerEn: "stepQty", headerAr: "خطوة الطلب", aliases: ["stepqty", "step_qty", "الزيادة", "خطوة الطلب"] },
   { key: "minStockAlert", headerEn: "minStockAlert", headerAr: "حد إعادة الطلب", aliases: ["minstockalert", "reorderpoint", "reorder_level", "min_stock", "minimum_stock", "low_stock_threshold", "حد التنبيه", "الحد الأدنى للمخزون", "الحد_الأدنى_للمخزون", "حد المخزون الأدنى"] },
@@ -393,6 +395,7 @@ export interface NormalizedImportRow {
   bulkUnitPrice: number | null;
   partialUnitPrice: number | null;
   purchasePrice: number;
+  minSellPrice: number;
   dispatchCost?: number;
   taxRate?: number;
   minOrderQty: number;
@@ -424,7 +427,7 @@ export interface NormalizedImportRow {
     sourceHint: string;
     requiresConfirmation: boolean;
   } | null;
-  pricingFlags?: Array<"ZERO_SPREAD" | "NEGATIVE_MARGIN">;
+  pricingFlags?: Array<"ZERO_SPREAD" | "NEGATIVE_MARGIN" | "BELOW_MIN_SELL_PRICE">;
   sharedBarcodeOwnerSku?: string | null;
   originalBarcodeBeforeRecode?: string | null;
   status: string;
@@ -1610,6 +1613,7 @@ export async function validateCatalogImportRows(
         ? parseNumericCell(m.openingQtyBase)
         : 0;
     const purchasePrice = m.purchasePrice !== "" && m.purchasePrice !== undefined ? parseNumericCell(m.purchasePrice) : 0;
+    const minSellPrice = m.minSellPrice !== "" && m.minSellPrice !== undefined ? parseNumericCell(m.minSellPrice) : 0;
     const dispatchCost = m.dispatchCost !== "" && m.dispatchCost !== undefined ? parseNumericCell(m.dispatchCost) : 0;
     const taxRate = m.taxRate !== "" && m.taxRate !== undefined ? parseNumericCell(m.taxRate) : 0;
     const offerDiscountPct = m.offerDiscountPct !== "" && m.offerDiscountPct !== undefined ? parseNumericCell(m.offerDiscountPct) : 0;
@@ -1678,12 +1682,13 @@ export async function validateCatalogImportRows(
     const resolvedZoneBin = (m.zoneBin ? String(m.zoneBin).trim() : "") || storageParsed.zoneBin;
 
     const cleanPurchase = Math.max(0, round2Decimal(Number.isFinite(purchasePrice) ? purchasePrice : 0));
+    const cleanMinSell = Math.max(0, round2Decimal(Number.isFinite(minSellPrice) ? minSellPrice : 0));
     const cleanBulk = bulkPriceNum !== null ? round2Decimal(bulkPriceNum) : null;
     const cleanPartial = partialPriceNum !== null ? round2Decimal(partialPriceNum) : null;
     const wholesaleBaseEq =
       cleanBulk !== null && multRaw > 0 ? round2Decimal(cleanBulk / multRaw) : cleanPartial;
 
-    const pricingFlags: Array<"ZERO_SPREAD" | "NEGATIVE_MARGIN"> = [];
+    const pricingFlags: Array<"ZERO_SPREAD" | "NEGATIVE_MARGIN" | "BELOW_MIN_SELL_PRICE"> = [];
     if (cleanPurchase > 0) {
       const compareTargets = [
         ...(allowBulk && wholesaleBaseEq !== null ? [{ label: "الجملة", price: wholesaleBaseEq }] : []),
@@ -1698,6 +1703,26 @@ export async function validateCatalogImportRows(
           if (!pricingFlags.includes("NEGATIVE_MARGIN")) pricingFlags.push("NEGATIVE_MARGIN");
           warnCodes.push("NEGATIVE_MARGIN_PRICING");
           warnMessages.push(`سعر ${t.label} (${t.price}) أقل من التكلفة (${cleanPurchase}) للصنف ${sku}`);
+        }
+      }
+    }
+    if (cleanMinSell > 0) {
+      const floorTargets = [
+        ...(allowBulk && wholesaleBaseEq !== null ? [{ label: "الجملة الأساسي", price: wholesaleBaseEq }] : []),
+        ...(allowPartial && cleanPartial !== null ? [{ label: "التجزئة", price: cleanPartial }] : []),
+        ...(allowBulk && cleanBulk !== null && multRaw > 1
+          ? [{ label: "الجملة للعبوة", price: round2Decimal(cleanBulk / multRaw) }]
+          : []),
+      ];
+      for (const t of floorTargets) {
+        if (t.price < cleanMinSell - 0.005) {
+          if (!pricingFlags.includes("BELOW_MIN_SELL_PRICE")) {
+            pricingFlags.push("BELOW_MIN_SELL_PRICE");
+          }
+          warnCodes.push("BELOW_MIN_SELL_PRICE");
+          warnMessages.push(
+            `سعر ${t.label} (${t.price}) أقل من الحد الأدنى لسعر البيع (${cleanMinSell}) للصنف ${sku}`
+          );
         }
       }
     }
@@ -1799,6 +1824,7 @@ export async function validateCatalogImportRows(
       bulkUnitPrice: normBulkPrice,
       partialUnitPrice: normPartialPrice,
       purchasePrice: normPurchasePrice,
+      minSellPrice: cleanMinSell,
       dispatchCost: Math.max(0, round2Decimal(Number.isFinite(dispatchCost) ? dispatchCost : 0)),
       taxRate: Math.min(100, Math.max(0, round2Decimal(Number.isFinite(taxRate) ? taxRate : 0))),
       minOrderQty: normMinOrderQty,
@@ -2009,6 +2035,7 @@ async function applyImportedCatalogRowsTx(
       taxRate: row.taxRate ?? 0,
       wholesalePrice: wholesaleBaseEquivalent,
       retailPrice: row.partialUnitPrice ?? wholesaleBaseEquivalent,
+      minSellPrice: row.minSellPrice ?? 0,
       minOrderQty: row.minOrderQty,
       stepQty: row.stepQty,
       allowBulk: row.allowBulk,

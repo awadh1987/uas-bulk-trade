@@ -75,6 +75,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
             body.explicitPoolAmountBase !== undefined
               ? Number(body.explicitPoolAmountBase)
               : undefined,
+          dryRun: Boolean(body.dryRun),
           createdById: auth.actor.userId ?? undefined,
         });
         return NextResponse.json({ success: true, allocation: result });

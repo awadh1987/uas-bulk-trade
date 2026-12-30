@@ -153,6 +153,24 @@ export const COMMERCIAL_SECTOR_PRESETS: CommercialSectorPreset[] = [
     ],
   },
   {
+    code: "ELECTRONICS_ACCESSORIES",
+    nameAr: "الإلكترونيات والإكسسوارات",
+    nameEn: "Electronics & Accessories",
+    defaultCategoryCode: "ELECTRONICS_ACCESSORIES",
+    defaultCategoryAr: "الإلكترونيات والإكسسوارات",
+    defaultCategoryEn: "Electronics & Accessories",
+    defaultSubCategory: "شواحن وكابلات وإكسسوارات",
+    recommendedBaseUnitCode: "PIECE",
+    recommendedPackUnits: [
+      { unitCode: "BOX", unitNameAr: "صندوق 12", unitNameEn: "Box 12", multiplierToBase: 12, allowBulk: true, allowPartial: false },
+      { unitCode: "DOZEN", unitNameAr: "درزن 12", unitNameEn: "Dozen 12", multiplierToBase: 12, allowBulk: true, allowPartial: true },
+      { unitCode: "PIECE", unitNameAr: "حبة", unitNameEn: "Piece", multiplierToBase: 1, allowBulk: false, allowPartial: true },
+    ],
+    sampleOptionGroups: [
+      { code: "COLOR", nameAr: "اللون", nameEn: "Color", values: ["أسود", "أبيض", "فضي"] },
+    ],
+  },
+  {
     code: "BLANK_CUSTOM",
     nameAr: "نشاط تجاري مخصص (قالب مرن)",
     nameEn: "Custom Commercial Workspace",

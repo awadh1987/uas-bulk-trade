@@ -57,6 +57,10 @@ export interface TenantFormConfig {
   allowCustomPickup: boolean;
   allowUnlistedItems: boolean;
   defaultReserveStock: boolean;
+  /** Opt-in hard-block on portal order submit when customer exceeds creditLimit (default false = advisory warning). */
+  blockPortalOrdersOnCreditLimit: boolean;
+  /** Opt-in hard-block on portal order submit when customer has overdue unpaid invoices (default false = advisory warning). */
+  blockPortalOrdersOnOverdueInvoices: boolean;
   /** Tenant default sector visibility for clients (BOTH | HARVEST_ONLY | COMMERCIAL_ONLY). */
   defaultSectorMode: SectorMode;
   /** Let clients pick their preferred sector during self-registration. */
@@ -100,6 +104,8 @@ export const DEFAULT_TENANT_FORM_CONFIG: TenantFormConfig = {
   allowCustomPickup: true,
   allowUnlistedItems: true,
   defaultReserveStock: false,
+  blockPortalOrdersOnCreditLimit: false,
+  blockPortalOrdersOnOverdueInvoices: false,
   defaultSectorMode: "COMMERCIAL_ONLY",
   allowSectorPreferenceOnRegister: false,
   pickupOptions: [
@@ -255,6 +261,8 @@ export function normalizeTenantFormConfig(raw: unknown): TenantFormConfig {
     allowCustomPickup: obj.allowCustomPickup === undefined ? true : Boolean(obj.allowCustomPickup),
     allowUnlistedItems: obj.allowUnlistedItems === undefined ? true : Boolean(obj.allowUnlistedItems),
     defaultReserveStock: Boolean(obj.defaultReserveStock),
+    blockPortalOrdersOnCreditLimit: Boolean(obj.blockPortalOrdersOnCreditLimit),
+    blockPortalOrdersOnOverdueInvoices: Boolean(obj.blockPortalOrdersOnOverdueInvoices),
     defaultSectorMode: normalizeSectorMode(obj.defaultSectorMode, "BOTH"),
     allowSectorPreferenceOnRegister: Boolean(obj.allowSectorPreferenceOnRegister),
     pickupOptions: sanitizePickupOptions(obj.pickupOptions),

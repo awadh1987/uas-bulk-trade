@@ -951,6 +951,9 @@ export function DirectSalesInvoiceComposer({
       effectiveBalanceDue > 0.005 &&
       projectedReceivable > selectedCustomer.creditLimit + 0.01
   );
+  const hasOverdueBalance = Boolean(
+    selectedCustomer && (selectedCustomer.overdueBalance || 0) > 0.01
+  );
 
   const overriddenLines = useMemo(
     () =>
@@ -3867,6 +3870,27 @@ export function DirectSalesInvoiceComposer({
                 </div>
               )}
             </div>
+
+            {hasOverdueBalance && (
+              <div
+                data-testid="composer-overdue-warning-banner"
+                className="p-3 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 space-y-1 text-[11px]"
+              >
+                <div className="font-black flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>تنبيه رصيد متأخر السداد (Overdue Balance Warning)</span>
+                </div>
+                <div>
+                  يوجد على العميل ({selectedCustomer?.nameAr}){" "}
+                  <strong>{selectedCustomer?.overdueInvoiceCount || 1}</strong> فاتورة متأخرة السداد
+                  بإجمالي{" "}
+                  <strong>
+                    {formatMoney(selectedCustomer?.overdueBalance || 0, activeTicket.currency)}
+                  </strong>
+                  .
+                </div>
+              </div>
+            )}
 
             {creditLimitExceeded && (
               <div className="p-3 rounded-xl border border-rose-300 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 space-y-1.5 text-[11px]">

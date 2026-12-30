@@ -25,6 +25,11 @@ import {
   resolveOrCreateCustomWarehouseTx,
 } from "@/lib/catalog/intensiveCatalogEngine";
 import {
+  buildGoldenSectorLibraryWorkbookBuffer,
+  getGoldenSectorLibrary,
+  seedGoldenSectorLibraryTx,
+} from "@/lib/catalog/goldenSectorLibraries";
+import {
   isSafeItemMediaUrl,
   normalizeItemMedia,
   normalizeMediaGallery,
@@ -204,6 +209,29 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 
     const tenantSlug = getActiveTenantSlug();
     await ensureCommercialTenantDefaults(undefined, { tenantSlug, reconcileCatalog: true });
+    const downloadGoldenPreset = (req.nextUrl.searchParams.get("downloadGoldenPreset") || "").trim();
+    if (downloadGoldenPreset) {
+      const { fileName, buffer } = buildGoldenSectorLibraryWorkbookBuffer(downloadGoldenPreset);
+      return new NextResponse(new Uint8Array(buffer), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "Content-Disposition": `attachment; filename="${fileName}"`,
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+
+    const previewGoldenPreset = (req.nextUrl.searchParams.get("previewGoldenPreset") || "").trim();
+    if (previewGoldenPreset) {
+      const items = getGoldenSectorLibrary(previewGoldenPreset);
+      return NextResponse.json({
+        success: true,
+        presetCode: previewGoldenPreset.toUpperCase(),
+        items,
+      });
+    }
+
     const itemId = (req.nextUrl.searchParams.get("itemId") || "").trim();
 
     if (itemId) {
@@ -659,6 +687,14 @@ async function handlePost(req: NextRequest) {
         return { preset, category: cat, units: uoms };
       });
 
+      return NextResponse.json({ success: true, ...seeded }, { status: 201 });
+    }
+
+    if (action === "SEED_GOLDEN_SECTOR_LIBRARY") {
+      const presetCode = String(body.presetCode || "FOOD_GROCERY").trim().toUpperCase();
+      const seeded = await prisma.$transaction((tx) =>
+        seedGoldenSectorLibraryTx(tx, { presetCode, actor })
+      );
       return NextResponse.json({ success: true, ...seeded }, { status: 201 });
     }
 

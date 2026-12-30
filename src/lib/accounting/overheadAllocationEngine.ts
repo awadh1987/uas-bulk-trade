@@ -201,6 +201,7 @@ export async function runOverheadAllocation(
     toDate?: string | Date;
     postingDate?: string | Date;
     explicitPoolAmountBase?: number;
+    dryRun?: boolean;
     createdById?: string;
     tx?: Prisma.TransactionClient;
   }
@@ -385,6 +386,21 @@ export async function runOverheadAllocation(
     }
 
     const sourceCc = ccById.get(rule.sourceCostCenterId)!;
+    if (params.dryRun) {
+      return {
+        ruleId: rule.id,
+        ruleNameAr: rule.nameAr,
+        sourceCostCenterId: sourceCc.id,
+        driver: rule.driver,
+        poolAmountBase,
+        skipped: false,
+        reason: "DRY_RUN_PREVIEW",
+        journalEntryId: null,
+        entryNumber: null,
+        allocations,
+      };
+    }
+
     const postingDate = params.postingDate
       ? new Date(params.postingDate)
       : params.toDate

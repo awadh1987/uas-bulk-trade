@@ -401,6 +401,7 @@ async function handleImportPost(req: NextRequest) {
             warningCount: validation.warnings.length,
             rowWarnings: validation.warnings,
             zeroSpreadCount: validation.validRows.filter((r) => r.pricingFlags?.includes("ZERO_SPREAD")).length,
+            belowMinSellPriceCount: validation.validRows.filter((r) => r.pricingFlags?.includes("BELOW_MIN_SELL_PRICE")).length,
             proposedUomCount: validation.validRows.filter((r) => Boolean(r.proposedUnitConversion)).length,
             referenceSource: referenceSourceLabel,
             diffSummary: validation.diffSummary,

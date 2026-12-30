@@ -2774,7 +2774,7 @@ export function TenantClientPortalAdminPanel({
                 />
                 <span>السماح بإدخال موقع استلام مخصص (أخرى)</span>
               </label>
-              <label className="inline-flex items-center gap-2 cursor-pointer font-bold">
+              <label htmlFor={`${formUid}-f33`} className="inline-flex items-center gap-2 cursor-pointer font-bold">
                 <input id={`${formUid}-f33`} name="checkbox_field_33"
                   type="checkbox"
                   checked={formCfg.allowUnlistedItems}
@@ -2782,6 +2782,45 @@ export function TenantClientPortalAdminPanel({
                 />
                 <span>السماح بطلب أصناف غير مدرجة بالكتالوج</span>
               </label>
+              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                <div className="font-bold text-rose-700 dark:text-rose-300">
+                  ضوابط الائتمان والمتأخرات في بوابة العملاء / Portal Credit &amp; Overdue Controls
+                </div>
+                <label
+                  htmlFor={`${formUid}-block-credit-limit`}
+                  className="flex items-center gap-2 cursor-pointer font-bold"
+                >
+                  <input
+                    id={`${formUid}-block-credit-limit`}
+                    name="blockPortalOrdersOnCreditLimit"
+                    type="checkbox"
+                    checked={Boolean(formCfg.blockPortalOrdersOnCreditLimit)}
+                    onChange={(e) =>
+                      setFormCfg({ ...formCfg, blockPortalOrdersOnCreditLimit: e.target.checked })
+                    }
+                  />
+                  <span>
+                    منع إرسال طلبات البوابة عند تجاوز الحد الائتماني للعميل (Block orders on credit limit exceeded)
+                  </span>
+                </label>
+                <label
+                  htmlFor={`${formUid}-block-overdue-invoices`}
+                  className="flex items-center gap-2 cursor-pointer font-bold"
+                >
+                  <input
+                    id={`${formUid}-block-overdue-invoices`}
+                    name="blockPortalOrdersOnOverdueInvoices"
+                    type="checkbox"
+                    checked={Boolean(formCfg.blockPortalOrdersOnOverdueInvoices)}
+                    onChange={(e) =>
+                      setFormCfg({ ...formCfg, blockPortalOrdersOnOverdueInvoices: e.target.checked })
+                    }
+                  />
+                  <span>
+                    منع إرسال طلبات البوابة عند وجود فواتير متأخرة السداد (Block orders on overdue invoices)
+                  </span>
+                </label>
+              </div>
               <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
                 <div className="font-bold">تسعير الوحدات الافتراضي في البوابة (اختياري)</div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

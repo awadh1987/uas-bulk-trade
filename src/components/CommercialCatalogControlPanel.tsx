@@ -381,6 +381,21 @@ export function CommercialCatalogControlPanel({
   const formUid = useId();
   const [items, setItems] = useState<ControlItem[]>([]);
   const [presets, setPresets] = useState<PresetDef[]>([]);
+  const [goldenPreviewOpen, setGoldenPreviewOpen] = useState(false);
+  const [goldenPreviewItems, setGoldenPreviewItems] = useState<
+    Array<{
+      sku: string;
+      nameAr: string;
+      nameEn: string;
+      categoryAr: string;
+      baseUnitAr: string;
+      wholesalePrice: number;
+      retailPrice: number;
+      minSellPrice: number;
+      conversions: Array<{ unitNameAr: string; multiplierToBase: number }>;
+    }>
+  >([]);
+  const [goldenBusy, setGoldenBusy] = useState(false);
   const [warehouses, setWarehouses] = useState<Array<{ id: string; nameAr: string }>>([]);
   const [search, setSearch] = useState("");
   const [showArchived, setShowArchived] = useState(false);
@@ -661,6 +676,58 @@ export function CommercialCatalogControlPanel({
     }
     onToast?.("✅ تم تجهيز تصنيفات ووحدات القالب التجاري بنجاح");
     await loadControl(false);
+  };
+
+  const handleOpenGoldenPreview = async () => {
+    setGoldenBusy(true);
+    try {
+      const res = await fetch(
+        `/api/ops/inventory/control?previewGoldenPreset=${encodeURIComponent(selectedPreset)}`,
+        { cache: "no-store" }
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        items?: typeof goldenPreviewItems;
+        error?: string;
+      };
+      if (!res.ok || !Array.isArray(data.items)) {
+        onToast?.(data.error || "تعذر تحميل معاينة المكتبة القطاعية");
+        return;
+      }
+      setGoldenPreviewItems(data.items);
+      setGoldenPreviewOpen(true);
+    } finally {
+      setGoldenBusy(false);
+    }
+  };
+
+  const handleSeedGoldenLibrary = async () => {
+    setGoldenBusy(true);
+    try {
+      const res = await fetch("/api/ops/inventory/control", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "SEED_GOLDEN_SECTOR_LIBRARY",
+          presetCode: selectedPreset,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        createdCount?: number;
+        skippedCount?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        onToast?.(data.error || "تعذر استيراد مكتبة الأصناف القطاعية");
+        return;
+      }
+      onToast?.(
+        `✅ تم استيراد مكتبة الأصناف القطاعية: أُضيف ${data.createdCount ?? 0} صنف، وتخطي ${data.skippedCount ?? 0} موجود مسبقاً`
+      );
+      setGoldenPreviewOpen(false);
+      await Promise.all([loadControl(false), onRefreshParent?.()]);
+    } finally {
+      setGoldenBusy(false);
+    }
   };
 
   const handleCreateFullItem = async (e: React.FormEvent) => {
@@ -1377,6 +1444,15 @@ export function CommercialCatalogControlPanel({
             >
               تجهيز القالب
             </button>
+            <button
+              type="button"
+              disabled={goldenBusy}
+              onClick={() => void handleOpenGoldenPreview()}
+              data-testid="open-golden-library-btn"
+              className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold"
+            >
+              استيراد مكتبة أصناف قطاعية (قالب جاهز)
+            </button>
             {(archivedCount > 0 || showArchived) && (
               <button
                 type="button"
@@ -1392,6 +1468,85 @@ export function CommercialCatalogControlPanel({
           </div>
         </div>
       </div>
+
+      {/* Golden Sector Starter Library Preview & Seed Modal */}
+      {goldenPreviewOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setGoldenPreviewOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-3xl max-h-[85vh] bg-white dark:bg-slate-950 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div>
+                <h4 className="font-black text-sm">
+                  مكتبة الأصناف القطاعية الجاهزة ({selectedPreset})
+                </h4>
+                <p className="text-[11px] text-slate-500">
+                  استيراد اختياري للمنشأة الحالية فقط — يتم تخطي أي SKU موجود مسبقاً مع تكلفة ابتدائية 0 قابلة للتعديل.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGoldenPreviewOpen(false)}
+                className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold"
+              >
+                إغلاق
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                    <th className="py-2 text-start">SKU</th>
+                    <th className="py-2 text-start">الصنف</th>
+                    <th className="py-2 text-start">الوحدات</th>
+                    <th className="py-2 text-start">جملة / تجزئة / أدنى بيع</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {goldenPreviewItems.map((it) => (
+                    <tr key={it.sku}>
+                      <td className="py-2 font-mono font-bold"><bdi dir="ltr">{it.sku}</bdi></td>
+                      <td className="py-2">
+                        <div className="font-bold">{it.nameAr}</div>
+                        <div className="text-[10px] text-slate-400">{it.nameEn}</div>
+                      </td>
+                      <td className="py-2 text-[11px]">
+                        {it.conversions.map((c) => `${c.unitNameAr} (×${c.multiplierToBase})`).join(" • ")}
+                      </td>
+                      <td className="py-2 font-mono text-[11px]">
+                        {it.wholesalePrice} / {it.retailPrice} / {it.minSellPrice}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-50 dark:bg-slate-900/50">
+              <a
+                href={`/api/ops/inventory/control?downloadGoldenPreset=${encodeURIComponent(selectedPreset)}`}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                تحميل كملف Excel (.xlsx)
+              </a>
+              <button
+                type="button"
+                disabled={goldenBusy}
+                onClick={() => void handleSeedGoldenLibrary()}
+                data-testid="confirm-seed-golden-library-btn"
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-black"
+              >
+                {goldenBusy
+                  ? "جاري الاستيراد..."
+                  : `اعتماد واستيراد ${goldenPreviewItems.length} صنف للمنشأة`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Universal Barcode & Label Printing Hub */}
       {showBarcodeHub && (

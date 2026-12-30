@@ -491,3 +491,111 @@ export async function recordWebhookAudit(
     // non-fatal audit write fallback
   }
 }
+
+/**
+ * Asynchronous retry & DLQ processor for failed workspace webhook deliveries.
+ * Re-attempts due `failed` deliveries up to `maxRetries`, transitioning exhausted
+ * deliveries into `dead_letter`.
+ */
+export async function processRetryableWorkspaceWebhooks(params?: {
+  workspaceSlug?: string;
+  limit?: number;
+  maxRetries?: number;
+}): Promise<{
+  processed: number;
+  delivered: number;
+  failed: number;
+  deadLettered: number;
+}> {
+  await ensureWorkspaceWebhookTables();
+  const slug = (params?.workspaceSlug || getActiveTenantSlug() || "default").trim().toLowerCase();
+  const limit = Math.min(100, Math.max(1, Number(params?.limit || 25)));
+  const maxRetries = Math.min(10, Math.max(2, Number(params?.maxRetries || 5)));
+
+  const dueRows = await prisma.$queryRawUnsafe<Array<Record<string, unknown>>>(
+    `SELECT d.id, d.delivery_id, d.webhook_id, d.event_type, d.payload_json, d.attempt_count,
+            w.target_url, w.signing_secret, w.is_enabled
+     FROM workspace_webhook_deliveries d
+     JOIN workspace_webhooks w ON w.id = d.webhook_id
+     WHERE d.workspace_slug = $1
+       AND d.status = 'failed'
+       AND d.attempt_count < $2
+       AND w.is_enabled = 1
+     ORDER BY d.created_at ASC
+     LIMIT $3`,
+    slug,
+    maxRetries,
+    limit
+  ).catch(() => []);
+
+  let processed = 0;
+  let delivered = 0;
+  let failed = 0;
+  let deadLettered = 0;
+
+  for (const row of dueRows) {
+    processed += 1;
+    const rowId = String(row.id || "");
+    const deliveryId = String(row.delivery_id || "");
+    const webhookId = String(row.webhook_id || "");
+    const eventType = String(row.event_type || "webhook.test");
+    const targetUrl = String(row.target_url || "");
+    const secret = String(row.signing_secret || "");
+    const nextAttempt = Number(row.attempt_count || 1) + 1;
+
+    let payload: Record<string, unknown> = {};
+    try {
+      payload = JSON.parse(String(row.payload_json || "{}")) as Record<string, unknown>;
+    } catch {
+      payload = {};
+    }
+
+    const res = await dispatchSignedWebhook({
+      url: targetUrl,
+      secret,
+      eventType,
+      payload,
+      deliveryId,
+    });
+
+    const nextStatus = res.ok
+      ? "delivered"
+      : nextAttempt >= maxRetries
+        ? "dead_letter"
+        : "failed";
+    const errMsg = res.ok
+      ? ""
+      : nextStatus === "dead_letter"
+        ? `[DEAD_LETTER after ${nextAttempt} attempts] ${res.errorMessage}`.slice(0, 300)
+        : res.errorMessage.slice(0, 300);
+
+    await prisma.$executeRawUnsafe(
+      `UPDATE workspace_webhook_deliveries
+       SET status = $1, attempt_count = $2, response_status = $3, latency_ms = $4, error_message = $5
+       WHERE id = $6`,
+      nextStatus,
+      nextAttempt,
+      res.statusCode,
+      res.latencyMs,
+      errMsg,
+      rowId
+    );
+    await prisma.$executeRawUnsafe(
+      `UPDATE workspace_webhooks
+       SET last_status_code = $1, last_latency_ms = $2, last_error = $3, last_triggered_at = $4, updated_at = $5
+       WHERE id = $6`,
+      res.statusCode,
+      res.latencyMs,
+      errMsg,
+      new Date().toISOString(),
+      new Date().toISOString(),
+      webhookId
+    );
+
+    if (nextStatus === "delivered") delivered += 1;
+    else if (nextStatus === "dead_letter") deadLettered += 1;
+    else failed += 1;
+  }
+
+  return { processed, delivered, failed, deadLettered };
+}

@@ -1635,6 +1635,32 @@ export async function createPortalSubmission(ctx: PortalClientContext, input: Po
   const fulfillment = prepareFulfillment(ctx, input, !isDraft);
   const { lines, warnings } = await prepareSubmissionLines(ctx, submissionType, input.lines || []);
   const totalEstimated = lines.reduce((s, l) => dAdd(s, l.lineTotal, 2), 0);
+
+  const creditStatus = await evaluateCustomerCreditStatus(prisma, {
+    tenantSlug: ctx.tenantSlug,
+    customerId: ctx.account.customerId,
+    additionalAmount: totalEstimated,
+    fallbackTier: ctx.account.clientType,
+  }).catch(() => null);
+
+  if (!isDraft && creditStatus) {
+    const portalCfg = await getTenantFormConfig().catch(() => null);
+    if (portalCfg?.blockPortalOrdersOnOverdueInvoices && creditStatus.hasOverdueBalance) {
+      throw new PortalTradeError(
+        "PORTAL_OVERDUE_INVOICES_BLOCK",
+        `⛔ لا يمكن إرسال الطلب لوجود ${creditStatus.overdueInvoiceCount} فاتورة متأخرة السداد بإجمالي ${creditStatus.overdueBalance.toLocaleString("en-US")} YER. يرجى تسوية المتأخرات أولاً.`,
+        409
+      );
+    }
+    if (portalCfg?.blockPortalOrdersOnCreditLimit && creditStatus.exceedsCreditLimit) {
+      throw new PortalTradeError(
+        "PORTAL_CREDIT_LIMIT_EXCEEDED",
+        `⛔ تم إيقاف الطلب لتجاوز الحد الائتماني المسموح (${creditStatus.creditLimit.toLocaleString("en-US")} YER)؛ الرصيد المتوقع (${creditStatus.projectedReceivable.toLocaleString("en-US")} YER).`,
+        409
+      );
+    }
+  }
+
   const prefix = submissionType === "client_goods_registration" ? "CGR" : "CREQ";
   const requestNumber = `${prefix}-${ymdCompact()}-${randomSuffix()}${randomSuffix()}`;
   const now = new Date();
@@ -1673,12 +1699,6 @@ export async function createPortalSubmission(ctx: PortalClientContext, input: Po
     return { created: row, waDraft: draft };
   });
 
-  const creditStatus = await evaluateCustomerCreditStatus(prisma, {
-    tenantSlug: ctx.tenantSlug,
-    customerId: ctx.account.customerId,
-    additionalAmount: totalEstimated,
-    fallbackTier: ctx.account.clientType,
-  }).catch(() => null);
   const combinedWarnings = [
     ...warnings,
     ...(creditStatus?.warnings || []),
@@ -1925,6 +1945,36 @@ export async function submitPortalDraft(ctx: PortalClientContext, requestId: str
     }))
   );
 
+  const totalForSubmit =
+    submissionType === "catalog_order"
+      ? reprice.lines.reduce((s, l) => dAdd(s, l.lineTotal, 2), 0)
+      : toDecimalNumber(existing.totalEstimated, 0);
+
+  const creditStatus = await evaluateCustomerCreditStatus(prisma, {
+    tenantSlug: ctx.tenantSlug,
+    customerId: ctx.account.customerId,
+    additionalAmount: totalForSubmit,
+    fallbackTier: ctx.account.clientType,
+  }).catch(() => null);
+
+  if (creditStatus) {
+    const portalCfg = await getTenantFormConfig().catch(() => null);
+    if (portalCfg?.blockPortalOrdersOnOverdueInvoices && creditStatus.hasOverdueBalance) {
+      throw new PortalTradeError(
+        "PORTAL_OVERDUE_INVOICES_BLOCK",
+        `⛔ لا يمكن إرسال الطلب لوجود ${creditStatus.overdueInvoiceCount} فاتورة متأخرة السداد بإجمالي ${creditStatus.overdueBalance.toLocaleString("en-US")} YER. يرجى تسوية المتأخرات أولاً.`,
+        409
+      );
+    }
+    if (portalCfg?.blockPortalOrdersOnCreditLimit && creditStatus.exceedsCreditLimit) {
+      throw new PortalTradeError(
+        "PORTAL_CREDIT_LIMIT_EXCEEDED",
+        `⛔ تم إيقاف الطلب لتجاوز الحد الائتماني المسموح (${creditStatus.creditLimit.toLocaleString("en-US")} YER)؛ الرصيد المتوقع (${creditStatus.projectedReceivable.toLocaleString("en-US")} YER).`,
+        409
+      );
+    }
+  }
+
   const now = new Date();
   const { updated, waDraft } = await prisma.$transaction(async (tx) => {
     if (submissionType === "catalog_order") {
@@ -1933,17 +1983,13 @@ export async function submitPortalDraft(ctx: PortalClientContext, requestId: str
         data: reprice.lines.map((l) => ({ ...l, requestId: existing.id })),
       });
     }
-    const total =
-      submissionType === "catalog_order"
-        ? reprice.lines.reduce((s, l) => dAdd(s, l.lineTotal, 2), 0)
-        : toDecimalNumber(existing.totalEstimated, 0);
     const row = await tx.clientGoodsRequest.update({
       where: { id: existing.id },
       data: {
         status: "PENDING_REVIEW",
         lifecycleStatus: "submitted",
         submittedAt: now,
-        totalEstimated: total,
+        totalEstimated: totalForSubmit,
       },
       include: SUBMISSION_INCLUDE,
     });
@@ -1954,7 +2000,11 @@ export async function submitPortalDraft(ctx: PortalClientContext, requestId: str
     await triggerAutoWhatsAppAfterCommit(ctx.tenantSlug, waDraft);
   }
   await notifyStaffOfSubmission(ctx, updated).catch(() => null);
-  return { submission: serializePortalSubmission(updated), warnings: reprice.warnings };
+  return {
+    submission: serializePortalSubmission(updated),
+    warnings: [...reprice.warnings, ...(creditStatus?.warnings || [])],
+    creditStatus,
+  };
 }
 
 export async function cancelPortalSubmission(ctx: PortalClientContext, requestId: string, reason?: string) {

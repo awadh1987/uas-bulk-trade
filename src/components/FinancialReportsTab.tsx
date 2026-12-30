@@ -14,6 +14,7 @@ import { Bar } from "react-chartjs-2";
 import { BarChart3, CheckCircle2, FileSpreadsheet, Printer, RefreshCw, Scale, AlertTriangle, X, Eye } from "lucide-react";
 import { exportFinancialStatementsToExcel } from "@/lib/excelExport";
 import { fmtNum } from "@/lib/formulas";
+import { OverheadAllocationPanel } from "@/components/accounting/OverheadAllocationPanel";
 import { UasDateInput } from "@/components/UasDateInput";
 import { formatIsoToDmy, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import {
@@ -1862,6 +1863,7 @@ export function FinancialReportsTab({
                 </tfoot>
               </table>
             </div>
+            <OverheadAllocationPanel />
           </div>
         )}
 
