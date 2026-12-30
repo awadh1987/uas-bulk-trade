@@ -211,7 +211,7 @@ function createIsolatedStageDir() {
     }
   }
 
-  for (const dirName of ["config", "src", "scripts", "deploy", "infra", "android", "src-tauri"]) {
+  for (const dirName of ["config", "docs", "src", "scripts", "deploy", "infra", "android", "src-tauri"]) {
     const src = path.join(PROJECT_ROOT, dirName);
     if (fs.existsSync(src)) {
       fs.cpSync(src, path.join(stageDir, dirName), {

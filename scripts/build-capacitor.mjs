@@ -6,11 +6,17 @@ const rootDir = process.cwd();
 const apiDir = path.join(rootDir, "src", "app", "api");
 const controlPanelPageDir = path.join(rootDir, "src", "app", "control-panel");
 const superadminPageDir = path.join(rootDir, "src", "app", "superadmin");
+const policiesPageDir = path.join(rootDir, "src", "app", "policies");
+const privacyPageDir = path.join(rootDir, "src", "app", "privacy");
+const termsPageDir = path.join(rootDir, "src", "app", "terms");
 const proxyFile = path.join(rootDir, "src", "proxy.ts");
 const backupDir = path.join(rootDir, ".capacitor-api-backup");
 const backupApiDir = path.join(backupDir, "api");
 const backupControlPanelDir = path.join(backupDir, "control-panel");
 const backupSuperadminDir = path.join(backupDir, "superadmin");
+const backupPoliciesDir = path.join(backupDir, "policies");
+const backupPrivacyDir = path.join(backupDir, "privacy");
+const backupTermsDir = path.join(backupDir, "terms");
 const backupProxyFile = path.join(backupDir, "proxy.ts");
 const nextCacheDir = path.join(rootDir, ".next");
 const apkStashDir = path.join(rootDir, ".capacitor-apk-stash");
@@ -44,6 +50,9 @@ const stashedApks = [];
 let movedApi = false;
 let movedControlPanel = false;
 let movedSuperadmin = false;
+let movedPolicies = false;
+let movedPrivacy = false;
+let movedTerms = false;
 let movedProxy = false;
 let isCleaningUp = false;
 
@@ -115,6 +124,18 @@ function restoreWorkspace() {
     if ((movedSuperadmin || !fs.existsSync(superadminPageDir)) && fs.existsSync(backupSuperadminDir)) {
       movePathSafe(backupSuperadminDir, superadminPageDir);
       movedSuperadmin = false;
+    }
+    if ((movedPolicies || !fs.existsSync(policiesPageDir)) && fs.existsSync(backupPoliciesDir)) {
+      movePathSafe(backupPoliciesDir, policiesPageDir);
+      movedPolicies = false;
+    }
+    if ((movedPrivacy || !fs.existsSync(privacyPageDir)) && fs.existsSync(backupPrivacyDir)) {
+      movePathSafe(backupPrivacyDir, privacyPageDir);
+      movedPrivacy = false;
+    }
+    if ((movedTerms || !fs.existsSync(termsPageDir)) && fs.existsSync(backupTermsDir)) {
+      movePathSafe(backupTermsDir, termsPageDir);
+      movedTerms = false;
     }
     if ((movedProxy || !fs.existsSync(proxyFile)) && fs.existsSync(backupProxyFile)) {
       movePathSafe(backupProxyFile, proxyFile);
@@ -222,6 +243,9 @@ try {
   movedApi = movePathSafe(apiDir, backupApiDir);
   movedControlPanel = movePathSafe(controlPanelPageDir, backupControlPanelDir);
   movedSuperadmin = movePathSafe(superadminPageDir, backupSuperadminDir);
+  movedPolicies = movePathSafe(policiesPageDir, backupPoliciesDir);
+  movedPrivacy = movePathSafe(privacyPageDir, backupPrivacyDir);
+  movedTerms = movePathSafe(termsPageDir, backupTermsDir);
   movedProxy = movePathSafe(proxyFile, backupProxyFile);
 
   if (fs.existsSync(nextCacheDir)) {
