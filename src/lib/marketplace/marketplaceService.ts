@@ -168,7 +168,7 @@ async function collectTenantMarketplaceData(
   rootDomain: string
 ): Promise<{ merchant: MarketplaceMerchantDto; items: MarketplaceCatalogItemDto[] } | null> {
   const slug = String(meta.slug || meta.tenantId || "").trim().toLowerCase();
-  if (!slug) return null;
+  if (!slug || slug === "default") return null;
 
   try {
     return await runWithTenant(slug, async () => {
@@ -407,8 +407,8 @@ async function collectTenantMarketplaceData(
         });
       }
 
-      // Fallback for active sellable inventory items if tenant has no published board rows yet
-      if (boardRows.length === 0 && activeItems.length > 0) {
+      // Strictly publish only explicit PortalCatalogBoardItem rows (isPublished = true)
+      if (false && boardRows.length === 0 && activeItems.length > 0) {
         for (const inv of activeItems) {
           if (seenInventoryIds.has(inv.id)) continue;
           const wPrice = toNum(inv.wholesalePrice);

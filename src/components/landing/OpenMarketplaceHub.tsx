@@ -117,6 +117,22 @@ export interface OpenMarketplaceHubProps {
   }>;
 }
 
+function hasErpSessionHint(): boolean {
+  if (typeof document === "undefined" || typeof window === "undefined") return false;
+  try {
+    if (document.cookie.includes("uas_session=") || document.cookie.includes("uas_tenant_id=")) {
+      return true;
+    }
+    return Boolean(
+      window.localStorage.getItem("uas_session_token") ||
+      window.localStorage.getItem("uas_auth_token") ||
+      window.localStorage.getItem("uas_active_user")
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function OpenMarketplaceHub({
   isAr,
   displayRootDomain,
@@ -164,13 +180,15 @@ export function OpenMarketplaceHub({
         }
       }
     });
-    fetch("/api/marketplace/b2b/orders", { cache: "no-store" })
+    if (hasErpSessionHint()) {
+      fetch("/api/marketplace/b2b/orders", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { buyerTenantSlug?: string } | null) => {
         if (!active || !d?.buyerTenantSlug) return;
         setB2bBuyerSlug(d.buyerTenantSlug);
       })
       .catch(() => null);
+    }
     return () => {
       active = false;
     };

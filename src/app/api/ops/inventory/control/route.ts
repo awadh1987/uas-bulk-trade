@@ -1,3 +1,4 @@
+import { invalidateMarketplaceCache } from "@/lib/marketplace/marketplaceService";
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
@@ -225,8 +226,8 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     const previewGoldenPreset = (req.nextUrl.searchParams.get("previewGoldenPreset") || "").trim();
     if (previewGoldenPreset) {
       const items = getGoldenSectorLibrary(previewGoldenPreset);
-      return NextResponse.json({
-        success: true,
+      invalidateMarketplaceCache();
+    return NextResponse.json({ success: true,
         presetCode: previewGoldenPreset.toUpperCase(),
         items,
       });
@@ -260,8 +261,8 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         },
       });
       if (!item) return jsonError("الصنف غير موجود ضمن نطاق المنشأة الحالي.", 404);
-      return NextResponse.json({
-        success: true,
+      invalidateMarketplaceCache();
+    return NextResponse.json({ success: true,
         item: enrichControlItem(item),
       });
     }
@@ -285,8 +286,8 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
         allowEmptyQuery: req.nextUrl.searchParams.get("allowEmpty") === "1",
         includeArchived: statusFilter === "ARCHIVED",
       });
-      return NextResponse.json({
-        success: true,
+      invalidateMarketplaceCache();
+    return NextResponse.json({ success: true,
         tenantSlug,
         mode: "typeahead",
         ...res,
@@ -416,8 +417,8 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       .filter((b) => b.canRollback)
       .slice(0, 12);
 
-    return NextResponse.json({
-      success: true,
+    invalidateMarketplaceCache();
+    return NextResponse.json({ success: true,
       tenantSlug,
       totalCount,
       activeCount: Math.max(0, totalCount - archivedCount),
@@ -624,6 +625,7 @@ async function handlePatch(req: NextRequest) {
       return enrichControlItem(refreshed);
     });
 
+    invalidateMarketplaceCache();
     return NextResponse.json({ success: true, item: result });
   } catch (err) {
     return mapControlError(err, "تعذر تحديث الخلية");
@@ -687,7 +689,8 @@ async function handlePost(req: NextRequest) {
         return { preset, category: cat, units: uoms };
       });
 
-      return NextResponse.json({ success: true, ...seeded }, { status: 201 });
+      invalidateMarketplaceCache();
+    return NextResponse.json({ success: true, ...seeded }, { status: 201 });
     }
 
     if (action === "SEED_GOLDEN_SECTOR_LIBRARY") {
@@ -695,7 +698,8 @@ async function handlePost(req: NextRequest) {
       const seeded = await prisma.$transaction((tx) =>
         seedGoldenSectorLibraryTx(tx, { presetCode, actor })
       );
-      return NextResponse.json({ success: true, ...seeded }, { status: 201 });
+      invalidateMarketplaceCache();
+    return NextResponse.json({ success: true, ...seeded }, { status: 201 });
     }
 
     if (action === "BUCKET_ACTION") {
@@ -969,13 +973,14 @@ async function handlePost(req: NextRequest) {
       });
 
       if (bucketResult && typeof bucketResult === "object" && "requiresApproval" in bucketResult && bucketResult.requiresApproval) {
-        return NextResponse.json({
-          success: true,
+        invalidateMarketplaceCache();
+    return NextResponse.json({ success: true,
           requiresApproval: true,
           approvalRequest: (bucketResult as { approvalRequest?: unknown }).approvalRequest ?? null,
         }, { status: 202 });
       }
-      return NextResponse.json({ success: true, bucket: bucketResult });
+      invalidateMarketplaceCache();
+    return NextResponse.json({ success: true, bucket: bucketResult });
     }
 
     if (action === "UPSERT_OPTION_MATRIX") {
@@ -1112,7 +1117,8 @@ async function handlePost(req: NextRequest) {
         });
       });
 
-      return NextResponse.json({ success: true, item: enrichControlItem(updatedItem) });
+      invalidateMarketplaceCache();
+    return NextResponse.json({ success: true, item: enrichControlItem(updatedItem) });
     }
 
     if (action === "UPSERT_SPECIAL_OFFER") {
@@ -1202,8 +1208,8 @@ async function handlePost(req: NextRequest) {
           approvalRequest: offerApproval.request,
         };
       });
-      return NextResponse.json({
-        success: true,
+      invalidateMarketplaceCache();
+    return NextResponse.json({ success: true,
         offer: offer.offer,
         requiresApproval: offer.requiresApproval,
         approvalRequest: offer.approvalRequest,
@@ -1476,7 +1482,8 @@ async function handlePost(req: NextRequest) {
         return enrichControlItem(full);
       });
 
-      return NextResponse.json({ success: true, item: saved }, { status: body.id ? 200 : 201 });
+      invalidateMarketplaceCache();
+    return NextResponse.json({ success: true, item: saved }, { status: body.id ? 200 : 201 });
     }
 
     if (action === "BULK_CONTROL_ACTION") {
@@ -1529,8 +1536,8 @@ async function handlePost(req: NextRequest) {
             details: `تعيين حالة ${totalUpdated} صنفاً إلى ${nextStatus}`,
           });
         });
-        return NextResponse.json({
-          success: true,
+        invalidateMarketplaceCache();
+    return NextResponse.json({ success: true,
           updatedCount: totalUpdated,
           message: `✅ تم تحديث حالة ${totalUpdated} صنفاً إلى (${nextStatus})`,
         });
@@ -1555,8 +1562,8 @@ async function handlePost(req: NextRequest) {
             details: `${offerActive ? "تفعيل" : "إيقاف"} العروض لعدد ${totalUpdated} عرض`,
           });
         });
-        return NextResponse.json({
-          success: true,
+        invalidateMarketplaceCache();
+    return NextResponse.json({ success: true,
           updatedCount: totalUpdated,
           message: offerActive
             ? `✅ تم تفعيل العروض الخاصة (${totalUpdated})`
@@ -1675,8 +1682,8 @@ async function handlePost(req: NextRequest) {
           });
         }
 
-        return NextResponse.json({
-          success: true,
+        invalidateMarketplaceCache();
+    return NextResponse.json({ success: true,
           updatedCount: totalTouched,
           message: publish
             ? `✅ تم نشر ${totalTouched} صنفاً للعملاء في بوابة العملاء`

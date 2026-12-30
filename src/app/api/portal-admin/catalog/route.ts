@@ -1,3 +1,4 @@
+import { invalidateMarketplaceCache } from "@/lib/marketplace/marketplaceService";
 import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
 import { authorizeApiAction, corsOptionsResponse, jsonError } from "@/lib/apiHelpers";
@@ -56,8 +57,8 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       skipSuggestions,
     });
 
-    return NextResponse.json({
-      success: true,
+    invalidateMarketplaceCache();
+    return NextResponse.json({ success: true,
       tenantSlug: scope.tenantSlug,
       ...data,
     });
@@ -109,8 +110,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         tenantSlug: scope.tenantSlug,
         actor,
       });
-      return NextResponse.json({
-        success: true,
+      invalidateMarketplaceCache();
+    return NextResponse.json({ success: true,
         updatedCount: res.count,
         message:
           action === "PUBLISH"
@@ -134,8 +135,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         tenantSlug: scope.tenantSlug,
         actor,
       });
-      return NextResponse.json({
-        success: true,
+      invalidateMarketplaceCache();
+    return NextResponse.json({ success: true,
         updatedCount: res.count,
         message: `✅ تم تحديث حالة التوفر لعدد ${res.count} صنفاً بنجاح`,
       });
@@ -156,8 +157,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         tenantSlug: scope.tenantSlug,
         actor,
       });
-      return NextResponse.json({
-        success: true,
+      invalidateMarketplaceCache();
+    return NextResponse.json({ success: true,
         deletedCount: res.count,
         permanentlyDeletedCount: res.permanentlyDeletedCount,
         archivedCount: res.archivedCount,
@@ -177,8 +178,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         tenantSlug: scope.tenantSlug,
         actor,
       });
-      return NextResponse.json({
-        success: true,
+      invalidateMarketplaceCache();
+    return NextResponse.json({ success: true,
         syncedCount: synced.syncedCount,
         message: `✅ تم ربط ومزامنة ${synced.syncedCount} دفعة فرز ومخزون مع قائمة الأصناف والأسعار للعملاء`,
       });
@@ -186,8 +187,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
     if (action === "SYNC_STOCK") {
       const res = await syncPublishedCatalogStockTx();
-      return NextResponse.json({
-        success: true,
+      invalidateMarketplaceCache();
+    return NextResponse.json({ success: true,
         updatedCount: res.updatedCount,
         message: `✅ تم تحديث الأرصدة الحية لعدد ${res.updatedCount} صنف في القائمة المنشورة`,
       });
@@ -200,8 +201,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         effectiveDate: body.effectiveDate ? String(body.effectiveDate) : undefined,
         actor,
       });
-      return NextResponse.json({
-        success: true,
+      invalidateMarketplaceCache();
+    return NextResponse.json({ success: true,
         createdCount: seeded.createdCount,
         message:
           seeded.createdCount > 0
@@ -214,8 +215,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       const id = String(body.id || "").trim();
       if (!id) return jsonError("معرف الصنف (id) مطلوب للحذف", 400);
       await deleteStaffCatalogBoardItem({ id, tenantSlug: scope.tenantSlug, actor });
-      return NextResponse.json({
-        success: true,
+      invalidateMarketplaceCache();
+    return NextResponse.json({ success: true,
         message: "✅ تم حذف الصنف من لوحة الأسعار",
       });
     }
@@ -290,8 +291,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       actor,
     });
 
-    return NextResponse.json({
-      success: true,
+    invalidateMarketplaceCache();
+    return NextResponse.json({ success: true,
       item,
       message: item.isPublished
         ? `✅ تم حفظ ونشر (${item.titleAr}) للعملاء بنجاح`

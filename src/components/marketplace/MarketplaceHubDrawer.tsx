@@ -79,6 +79,22 @@ function makeIdempotencyKey(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function hasErpSessionHint(): boolean {
+  if (typeof document === "undefined" || typeof window === "undefined") return false;
+  try {
+    if (document.cookie.includes("uas_session=") || document.cookie.includes("uas_tenant_id=")) {
+      return true;
+    }
+    return Boolean(
+      window.localStorage.getItem("uas_session_token") ||
+      window.localStorage.getItem("uas_auth_token") ||
+      window.localStorage.getItem("uas_active_user")
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function MarketplaceHubDrawer({
   open,
   onClose,
@@ -166,9 +182,11 @@ export function MarketplaceHubDrawer({
       fetch("/api/marketplace/me", { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
-      fetch("/api/marketplace/b2b/orders", { cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null),
+      hasErpSessionHint()
+        ? fetch("/api/marketplace/b2b/orders", { cache: "no-store" })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null)
+        : Promise.resolve(null),
     ]).then(([meData, b2bData]) => {
       if (!active) return;
       if (meData?.buyer) {
