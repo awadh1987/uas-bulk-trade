@@ -365,7 +365,7 @@ export function TenantClientPortalAdminPanel({
   }) => {
     const cleanName = unlinkedCustDraft.nameAr.trim();
     if (!cleanName) {
-      onToast?.("يرجى إدخال اسم العميل", "error");
+      onToast?.({ type: "error", message: "يرجى إدخال اسم العميل" });
       return;
     }
     setUnlinkedLifecycleBusyId(uc.id);
@@ -385,14 +385,14 @@ export function TenantClientPortalAdminPanel({
       });
       const data = (await res.json()) as { success?: boolean; error?: string };
       if (!res.ok || !data.success) {
-        onToast?.(data.error || "تعذر تعديل بيانات العميل", "error");
+        onToast?.({ type: "error", message: data.error || "تعذر تعديل بيانات العميل" });
         return;
       }
-      onToast?.(`تم تحديث بيانات العميل (${uc.code}) في دليل الحسابات`, "success");
+      onToast?.({ type: "success", message: `تم تحديث بيانات العميل (${uc.code}) في دليل الحسابات` });
       setEditingUnlinkedCustId(null);
       await loadAll(false);
     } catch {
-      onToast?.("خطأ في الاتصال أثناء تعديل بيانات العميل", "error");
+      onToast?.({ type: "error", message: "خطأ في الاتصال أثناء تعديل بيانات العميل" });
     } finally {
       setUnlinkedLifecycleBusyId(null);
     }
@@ -432,20 +432,21 @@ export function TenantClientPortalAdminPanel({
         error?: string;
       };
       if (!res.ok || !data.success) {
-        onToast?.(data.error || "تعذر تنفيذ العملية على العميل", "error");
+        onToast?.({ type: "error", message: data.error || "تعذر تنفيذ العملية على العميل" });
         return;
       }
-      onToast?.(
-        data.message ||
+      onToast?.({
+        type: "success",
+        message:
+          data.message ||
           (mode === "ARCHIVE"
             ? `تمت أرشفة العميل (${uc.code})`
             : `تم حذف / أرشفة العميل (${uc.code}) بنجاح`),
-        "success"
-      );
+      });
       if (editingUnlinkedCustId === uc.id) setEditingUnlinkedCustId(null);
       await loadAll(false);
     } catch {
-      onToast?.("خطأ في الاتصال أثناء حذف/أرشفة العميل", "error");
+      onToast?.({ type: "error", message: "خطأ في الاتصال أثناء حذف/أرشفة العميل" });
     } finally {
       setUnlinkedLifecycleBusyId(null);
     }
@@ -603,7 +604,7 @@ export function TenantClientPortalAdminPanel({
     } finally {
       setLoading(false);
     }
-  }, [isSalesDesk, waStatusFilter, showHiddenStaffRequests, clientsPage, clientsDebouncedSearch, requestsPage, requestsDebouncedSearch, onToast]);
+  }, [isSalesDesk, waStatusFilter, showHiddenStaffRequests, clientsPage, clientsDebouncedSearch, requestsPage, requestsDebouncedSearch, onToast, setWaSettings, setFormCfg]);
 
   useEffect(() => {
     let active = true;
