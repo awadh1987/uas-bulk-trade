@@ -1182,7 +1182,7 @@ export function CustomerSelfServiceKioskApp() {
             deviceLabel: device?.label || creds?.deviceId || "كشك",
             atmPhase,
             activeStep,
-            theme: catalogTheme,
+            theme: catalogTheme || "dark_slate",
             searchQuery: catalogSearch.trim(),
             selectedCategory: selectedCategory !== "ALL" ? selectedCategory : selectedTemplate,
             customerName: customerName.trim(),

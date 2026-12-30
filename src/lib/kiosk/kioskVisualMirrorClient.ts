@@ -212,89 +212,73 @@ export function renderMaskedKioskSnapshotFrame(
   input: KioskCanvasSnapshotInput
 ): { dataUrl: string; width: number; height: number } | null {
   if (typeof document === "undefined") return null;
-  triggerLiveKioskDomCapture(input.requirePiiMask);
-  if (lastDomFrameCache && Date.now() - lastDomFrameCache.at < 4000) {
-    return {
-      dataUrl: lastDomFrameCache.dataUrl,
-      width: lastDomFrameCache.width,
-      height: lastDomFrameCache.height,
-    };
-  }
-  const width = 640;
-  const height = 400;
+  const width = 960;
+  const height = 600;
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
 
-  const pal = THEME_PALETTE[input.theme] || THEME_PALETTE.pure_light;
+  const pal = THEME_PALETTE[input.theme] || THEME_PALETTE.dark_slate;
+  const isDark = input.theme === "dark_slate" || !THEME_PALETTE[input.theme];
+  const surface2 = isDark ? "#0b1220" : "#f1f5f9";
+  const pillBg = isDark ? "#134e4a" : "#d1fae5";
+  const pillText = isDark ? "#6ee7b7" : "#065f46";
 
-  // Background
+  ctx.direction = "rtl";
   ctx.fillStyle = pal.bg;
   ctx.fillRect(0, 0, width, height);
 
-  // Header bar
+  // Header Bar
+  drawRoundedRect(ctx, 16, 12, width - 32, 54, 14);
   ctx.fillStyle = pal.card;
-  ctx.fillRect(0, 0, width, 46);
+  ctx.fill();
   ctx.strokeStyle = pal.border;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(0, 46);
-  ctx.lineTo(width, 46);
+  ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  ctx.direction = "rtl";
   ctx.textAlign = "right";
   ctx.fillStyle = pal.text;
-  ctx.font = "bold 15px sans-serif";
-  ctx.fillText(clipText(ctx, input.tenantNameAr || "بوابة العملاء", 280), width - 16, 22);
+  ctx.font = "bold 16px sans-serif";
+  ctx.fillText(clipText(ctx, input.tenantNameAr || "نقطة الخدمة الذاتية", 340), width - 34, 35);
 
   ctx.fillStyle = pal.muted;
-  ctx.font = "11px sans-serif";
-  ctx.fillText(clipText(ctx, input.deviceLabel, 240), width - 16, 38);
-
-  // Step + Privacy Badge on left
-  ctx.textAlign = "left";
-  ctx.fillStyle = pal.accent;
-  drawRoundedRect(ctx, 14, 11, 96, 24, 12);
-  ctx.fill();
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "bold 11px sans-serif";
+  ctx.font = "12px sans-serif";
   const stepLabel =
-    input.atmPhase === "ATTRACT"
-      ? "الشاشة الرئيسية"
-      : input.activeStep === "receipt"
-        ? "الإيصال"
-        : input.activeStep === "checkout"
-          ? "الدفع"
-          : input.activeStep === "cart"
-            ? "السلة"
-            : "الكتالوج";
-  ctx.fillText(stepLabel, 26, 27);
+    input.activeStep === "receipt"
+      ? "إيصال الطلب"
+      : input.activeStep === "checkout"
+        ? "استكمال وتأكيد الطلب"
+        : input.activeStep === "cart"
+          ? "مراجعة السلة"
+          : "تسجيل بضاعة مباشر";
+  ctx.fillText(clipText(ctx, `${input.deviceLabel} • ${stepLabel}`, 360), width - 34, 54);
 
-  if (input.requirePiiMask) {
-    ctx.fillStyle = "#0284c7";
-    drawRoundedRect(ctx, 118, 11, 108, 24, 12);
-    ctx.fill();
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "bold 10px sans-serif";
-    ctx.fillText("PII MASKED 🔒", 128, 27);
-  }
+  drawRoundedRect(ctx, 28, 23, 126, 30, 15);
+  ctx.fillStyle = pillBg;
+  ctx.fill();
+  ctx.textAlign = "center";
+  ctx.fillStyle = pillText;
+  ctx.font = "bold 12px sans-serif";
+  ctx.fillText("بث مرئي مباشر ●", 91, 42);
 
-  // Scrollbar rail on far left
-  ctx.fillStyle = pal.border;
-  drawRoundedRect(ctx, 4, 54, 4, height - 64, 2);
+  const rawCust = input.customerName
+    ? `${input.customerName}${input.customerPhone ? ` (${input.customerPhone})` : ""}`
+    : "زائر نقدي";
+  const displayCust = input.requirePiiMask && input.customerName ? "عميل مسجل (مخفي PII)" : rawCust;
+  drawRoundedRect(ctx, 170, 23, 250, 30, 10);
+  ctx.fillStyle = surface2;
   ctx.fill();
-  const thumbH = 48;
-  const thumbY = 54 + Math.round(Math.max(0, Math.min(1, input.scrollYRatio)) * (height - 64 - thumbH));
-  ctx.fillStyle = pal.accent;
-  drawRoundedRect(ctx, 4, thumbY, 4, thumbH, 2);
-  ctx.fill();
+  ctx.strokeStyle = pal.border;
+  ctx.stroke();
+  ctx.fillStyle = pal.text;
+  ctx.font = "bold 12px sans-serif";
+  ctx.fillText(clipText(ctx, displayCust, 230), 295, 42);
 
   if (input.atmPhase === "ATTRACT") {
+    drawRoundedRect(ctx, 140, 130, width - 280, 320, 24);
     ctx.fillStyle = pal.card;
-    drawRoundedRect(ctx, 90, 110, width - 180, 180, 18);
     ctx.fill();
     ctx.strokeStyle = pal.accent;
     ctx.lineWidth = 2;
@@ -302,179 +286,221 @@ export function renderMaskedKioskSnapshotFrame(
 
     ctx.textAlign = "center";
     ctx.fillStyle = pal.text;
-    ctx.font = "bold 20px sans-serif";
-    ctx.fillText("شاشة الخدمة الذاتية جاهزة", width / 2, 182);
+    ctx.font = "bold 28px sans-serif";
+    ctx.fillText("شاشة الخدمة الذاتية جاهزة", width / 2, 235);
+
     ctx.fillStyle = pal.muted;
-    ctx.font = "13px sans-serif";
-    ctx.fillText("بانتظار لمسة العميل لبدء طلب جديد", width / 2, 214);
+    ctx.font = "16px sans-serif";
+    ctx.fillText("في انتظار العميل للضغط على «ابدأ طلب أصناف»", width / 2, 275);
+
+    drawRoundedRect(ctx, width / 2 - 140, 315, 280, 54, 16);
+    ctx.fillStyle = pal.accent;
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 20px sans-serif";
+    ctx.fillText("ابدأ طلب أصناف", width / 2, 349);
   } else {
-    // Search & Customer PII strip
+    const leftX = 16;
+    const leftW = 340;
+    const rightX = 372;
+    const rightW = width - rightX - 16;
+    const bodyY = 78;
+    const bodyH = height - bodyY - 16;
+
+    // Left Panel: Live Cart
+    drawRoundedRect(ctx, leftX, bodyY, leftW, bodyH, 16);
     ctx.fillStyle = pal.card;
-    drawRoundedRect(ctx, 16, 56, width - 32, 36, 10);
     ctx.fill();
     ctx.strokeStyle = pal.border;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    ctx.textAlign = "right";
-    ctx.fillStyle = pal.text;
-    ctx.font = "bold 12px sans-serif";
-    const searchTxt = input.searchQuery ? `بحث: ${input.searchQuery}` : `تصنيف: ${input.selectedCategory}`;
-    ctx.fillText(clipText(ctx, searchTxt, 280), width - 28, 78);
-
-    // Customer PII block (strictly redacted on read-only shadow)
-    ctx.textAlign = "left";
-    if (input.requirePiiMask) {
-      ctx.fillStyle = pal.muted;
-      ctx.font = "bold 11px sans-serif";
-      const hasCustomer = Boolean(input.customerName || input.customerPhone);
-      ctx.fillText(hasCustomer ? "العميل: ██████ · 77••••••" : "زائر نقدي", 26, 78);
-    } else {
-      ctx.fillStyle = pal.text;
-      ctx.font = "bold 11px sans-serif";
-      const custText = input.customerName
-        ? `${input.customerName}${input.customerPhone ? ` · ${input.customerPhone}` : ""}`
-        : "زائر نقدي";
-      ctx.fillText(clipText(ctx, custText, 250), 26, 78);
-    }
-
-    // Left panel: Live Cart (250px wide)
-    const cartX = 16;
-    const cartW = 248;
-    const bodyY = 102;
-    const bodyH = 284;
-    ctx.fillStyle = pal.card;
-    drawRoundedRect(ctx, cartX, bodyY, cartW, bodyH, 12);
-    ctx.fill();
-    ctx.strokeStyle = pal.accent;
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
     ctx.textAlign = "right";
     ctx.fillStyle = pal.text;
-    ctx.font = "bold 13px sans-serif";
-    ctx.fillText(`سلة الكشك (${input.cartLines.length})`, cartX + cartW - 12, bodyY + 24);
+    ctx.font = "bold 15px sans-serif";
+    ctx.fillText(`سلة طلبك (${input.cartLines.length})`, leftX + leftW - 18, bodyY + 28);
 
+    if (input.queueToken) {
+      drawRoundedRect(ctx, leftX + 16, bodyY + 11, 92, 24, 8);
+      ctx.fillStyle = pillBg;
+      ctx.fill();
+      ctx.textAlign = "center";
+      ctx.fillStyle = pillText;
+      ctx.font = "bold 12px monospace";
+      ctx.fillText(input.queueToken, leftX + 62, bodyY + 27);
+    }
+
+    let lineY = bodyY + 46;
+    const maxCartRows = 5;
     if (input.cartLines.length === 0) {
       ctx.textAlign = "center";
       ctx.fillStyle = pal.muted;
-      ctx.font = "12px sans-serif";
-      ctx.fillText("السلة فارغة", cartX + cartW / 2, bodyY + 130);
+      ctx.font = "13px sans-serif";
+      ctx.fillText("السلة فارغة حالياً", leftX + leftW / 2, bodyY + 180);
     } else {
-      const shownCart = input.cartLines.slice(0, 6);
-      shownCart.forEach((line, idx) => {
-        const y = bodyY + 40 + idx * 32;
-        ctx.fillStyle = pal.bg;
-        drawRoundedRect(ctx, cartX + 8, y, cartW - 16, 27, 6);
-        ctx.fill();
-
-        ctx.textAlign = "right";
-        ctx.fillStyle = pal.text;
-        ctx.font = "bold 11px sans-serif";
-        ctx.fillText(clipText(ctx, line.description, 138), cartX + cartW - 14, y + 17);
-
-        ctx.textAlign = "left";
-        ctx.fillStyle = pal.accent;
-        ctx.font = "bold 10px monospace";
-        const qtyTag =
-          line.pricingMode === "AMOUNT" && line.requestedAmount
-            ? `${line.requestedAmount} (${line.quantity})`
-            : `${line.quantity}×${line.unitPrice}`;
-        ctx.fillText(clipText(ctx, qtyTag, 84), cartX + 14, y + 17);
-      });
-    }
-
-    // Cart Footer Total
-    ctx.fillStyle = pal.accent;
-    drawRoundedRect(ctx, cartX + 10, bodyY + bodyH - 42, cartW - 20, 32, 8);
-    ctx.fill();
-    ctx.textAlign = "center";
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "bold 13px sans-serif";
-    ctx.fillText(
-      `الإجمالي: ${input.cartTotal.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${input.currency}`,
-      cartX + cartW / 2,
-      bodyY + bodyH - 21
-    );
-
-    // Right panel: Live Catalog / Receipt View (352px wide)
-    const catX = 276;
-    const catW = width - catX - 16;
-    ctx.fillStyle = pal.card;
-    drawRoundedRect(ctx, catX, bodyY, catW, bodyH, 12);
-    ctx.fill();
-    ctx.strokeStyle = pal.border;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    if (input.activeStep === "receipt" && input.queueToken) {
-      ctx.textAlign = "center";
-      ctx.fillStyle = pal.accent;
-      ctx.font = "bold 28px monospace";
-      ctx.fillText(input.queueToken, catX + catW / 2, bodyY + 125);
-      ctx.fillStyle = pal.text;
-      ctx.font = "bold 14px sans-serif";
-      ctx.fillText("تم إصدار تذكرة الدور بنجاح", catX + catW / 2, bodyY + 165);
-    } else {
-      ctx.textAlign = "right";
-      ctx.fillStyle = pal.text;
-      ctx.font = "bold 13px sans-serif";
-      ctx.fillText(
-        input.paymentLabelAr ? `الدفع: ${input.paymentLabelAr}` : "الأصناف المعروضة حالياً",
-        catX + catW - 12,
-        bodyY + 24
-      );
-      const shownCat = input.visibleCatalog.slice(0, 6);
-      shownCat.forEach((item, idx) => {
-        const col = idx % 2;
-        const row = Math.floor(idx / 2);
-        const cardW = (catW - 28) / 2;
-        const cardH = 74;
-        const cx = catX + 10 + col * (cardW + 8);
-        const cy = bodyY + 38 + row * (cardH + 8);
-        ctx.fillStyle = pal.bg;
-        drawRoundedRect(ctx, cx, cy, cardW, cardH, 8);
+      for (const line of input.cartLines.slice(0, maxCartRows)) {
+        drawRoundedRect(ctx, leftX + 12, lineY, leftW - 24, 62, 10);
+        ctx.fillStyle = surface2;
         ctx.fill();
         ctx.strokeStyle = pal.border;
         ctx.stroke();
 
         ctx.textAlign = "right";
         ctx.fillStyle = pal.text;
-        ctx.font = "bold 11px sans-serif";
-        ctx.fillText(clipText(ctx, item.nameAr, cardW - 16), cx + cardW - 8, cy + 24);
+        ctx.font = "bold 13px sans-serif";
+        ctx.fillText(clipText(ctx, line.description, leftW - 44), leftX + leftW - 22, lineY + 22);
+
+        const modeTag = line.pricingMode === "AMOUNT" ? "بالمبلغ" : "كمية";
         ctx.fillStyle = pal.muted;
-        ctx.font = "10px sans-serif";
-        ctx.fillText(clipText(ctx, item.unitLabel, cardW - 16), cx + cardW - 8, cy + 42);
-        ctx.fillStyle = pal.accent;
-        ctx.font = "bold 12px monospace";
+        ctx.font = "11px sans-serif";
         ctx.fillText(
-          `${item.unitPrice.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${input.currency}`,
-          cx + cardW - 8,
-          cy + 62
+          clipText(ctx, `${line.unitLabel} • ${modeTag} (${Number(line.quantity.toFixed(2))})`, 180),
+          leftX + leftW - 22,
+          lineY + 44
         );
-      });
+
+        const rowTotal =
+          line.pricingMode === "AMOUNT" && line.requestedAmount
+            ? line.requestedAmount
+            : line.quantity * line.unitPrice;
+        ctx.textAlign = "left";
+        ctx.fillStyle = pal.accent;
+        ctx.font = "bold 13px monospace";
+        ctx.fillText(
+          `${rowTotal.toLocaleString("en-US", { maximumFractionDigits: 2 })}`,
+          leftX + 22,
+          lineY + 44
+        );
+
+        lineY += 70;
+      }
+    }
+
+    if (input.paymentLabelAr) {
+      ctx.textAlign = "right";
+      ctx.fillStyle = pal.muted;
+      ctx.font = "11px sans-serif";
+      ctx.fillText(
+        clipText(ctx, `الدفع المفضل: ${input.paymentLabelAr}`, leftW - 32),
+        leftX + leftW - 16,
+        bodyY + bodyH - 64
+      );
+    }
+
+    drawRoundedRect(ctx, leftX + 12, bodyY + bodyH - 52, leftW - 24, 40, 12);
+    ctx.fillStyle = pal.accent;
+    ctx.fill();
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 14px sans-serif";
+    ctx.fillText(
+      `الإجمالي: ${input.cartTotal.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${input.currency}`,
+      leftX + leftW / 2,
+      bodyY + bodyH - 27
+    );
+
+    // Right Panel: Live Search, Category & Catalog
+    drawRoundedRect(ctx, rightX, bodyY, rightW, bodyH, 16);
+    ctx.fillStyle = pal.card;
+    ctx.fill();
+    ctx.strokeStyle = pal.border;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    drawRoundedRect(ctx, rightX + 14, bodyY + 14, rightW - 28, 38, 12);
+    ctx.fillStyle = surface2;
+    ctx.fill();
+    ctx.strokeStyle = input.searchQuery ? pal.accent : pal.border;
+    ctx.stroke();
+
+    ctx.textAlign = "right";
+    ctx.fillStyle = input.searchQuery ? pal.text : pal.muted;
+    ctx.font = input.searchQuery ? "bold 13px sans-serif" : "12px sans-serif";
+    ctx.fillText(
+      clipText(
+        ctx,
+        input.searchQuery ? `بحث نشط: ${input.searchQuery}` : "ابحث باسم الصنف، SKU، أو امسح الباركود...",
+        rightW - 52
+      ),
+      rightX + rightW - 28,
+      bodyY + 37
+    );
+
+    drawRoundedRect(ctx, rightX + rightW - 184, bodyY + 62, 170, 26, 13);
+    ctx.fillStyle = pal.accent;
+    ctx.fill();
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 11px sans-serif";
+    ctx.fillText(
+      clipText(ctx, `التصنيف: ${input.selectedCategory || "الكل"}`, 154),
+      rightX + rightW - 99,
+      bodyY + 79
+    );
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = pal.muted;
+    ctx.font = "11px monospace";
+    ctx.fillText(`SCROLL ${Math.round((input.scrollYRatio || 0) * 100)}%`, rightX + 18, bodyY + 79);
+
+    let itemY = bodyY + 100;
+    const items = input.visibleCatalog.slice(0, 6);
+    if (items.length === 0) {
+      ctx.textAlign = "center";
+      ctx.fillStyle = pal.muted;
+      ctx.font = "14px sans-serif";
+      ctx.fillText("لا توجد أصناف مطابقة للفلتر الحالي", rightX + rightW / 2, bodyY + 230);
+    } else {
+      for (const it of items) {
+        drawRoundedRect(ctx, rightX + 14, itemY, rightW - 28, 60, 12);
+        ctx.fillStyle = surface2;
+        ctx.fill();
+        ctx.strokeStyle = pal.border;
+        ctx.stroke();
+
+        ctx.textAlign = "right";
+        ctx.fillStyle = pal.text;
+        ctx.font = "bold 14px sans-serif";
+        ctx.fillText(clipText(ctx, it.nameAr, rightW - 210), rightX + rightW - 28, itemY + 26);
+
+        ctx.fillStyle = pal.muted;
+        ctx.font = "11px sans-serif";
+        ctx.fillText(clipText(ctx, `الوحدة: ${it.unitLabel}`, 180), rightX + rightW - 28, itemY + 46);
+
+        drawRoundedRect(ctx, rightX + 26, itemY + 14, 148, 32, 16);
+        ctx.fillStyle = pal.accent;
+        ctx.fill();
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 12px sans-serif";
+        ctx.fillText(
+          clipText(
+            ctx,
+            `+ ${it.unitLabel} ${it.unitPrice.toLocaleString("en-US", { maximumFractionDigits: 2 })}`,
+            136
+          ),
+          rightX + 100,
+          itemY + 34
+        );
+
+        itemY += 68;
+      }
     }
   }
 
-  let dataUrl = "";
   try {
-    dataUrl = canvas.toDataURL("image/webp", 0.56);
-    if (!dataUrl.startsWith("data:image/webp")) {
-      dataUrl = canvas.toDataURL("image/jpeg", 0.58);
+    const webp = canvas.toDataURL("image/webp", 0.78);
+    if (webp && webp.startsWith("data:image/webp")) {
+      return { dataUrl: webp, width, height };
     }
   } catch {
-    dataUrl = canvas.toDataURL("image/jpeg", 0.55);
+    // fallback to jpeg
   }
-  if (dataUrl.length > 130_000) {
-    dataUrl = canvas.toDataURL("image/jpeg", 0.4);
-  }
-  return { dataUrl, width, height };
-}
-
-export interface KioskWebRtcSenderHandlers {
-  readonly onOfferReady: (sessionId: string, offerSdp: string) => void;
-  readonly onIceCandidate: (sessionId: string, candidate: KioskWebRtcIceCandidate) => void;
-  readonly onEnded: (reason?: string) => void;
+  return {
+    dataUrl: canvas.toDataURL("image/jpeg", 0.78),
+    width,
+    height,
+  };
 }
 
 export interface ActiveKioskWebRtcSender {
