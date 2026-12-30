@@ -1445,6 +1445,74 @@ export function LiveKioskShadowWall({
               </div>
             </div>
 
+            {activeLeaseId && (
+              <div className="px-3 py-2 bg-slate-900 border-b border-slate-800 flex flex-wrap items-center gap-2 text-[11px]">
+                <span className="font-extrabold text-emerald-300">تحكم مباشر بشاشة العميل:</span>
+                <input
+                  type="text"
+                  value={remoteKioskSearch}
+                  onChange={(e) => setRemoteKioskSearch(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && selectedDeviceId && activeLeaseId) {
+                      void fetch("/api/sales/kiosk-live", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          action: "TAKEOVER_PATCH",
+                          deviceId: selectedDeviceId,
+                          sessionLeaseId: activeLeaseId,
+                          searchQuery: remoteKioskSearch.trim(),
+                          activeStep: "catalog",
+                        }),
+                      });
+                    }
+                  }}
+                  placeholder="ابحث أو امسح باركود على شاشة العميل مباشرة..."
+                  className="flex-1 min-w-[200px] rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-white placeholder:text-slate-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!selectedDeviceId || !activeLeaseId) return;
+                    void fetch("/api/sales/kiosk-live", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        action: "TAKEOVER_PATCH",
+                        deviceId: selectedDeviceId,
+                        sessionLeaseId: activeLeaseId,
+                        searchQuery: remoteKioskSearch.trim(),
+                        activeStep: "catalog",
+                      }),
+                    });
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold"
+                >
+                  تطبيق البحث على الكشك
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRemoteKioskSearch("");
+                    if (!selectedDeviceId || !activeLeaseId) return;
+                    void fetch("/api/sales/kiosk-live", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        action: "TAKEOVER_PATCH",
+                        deviceId: selectedDeviceId,
+                        sessionLeaseId: activeLeaseId,
+                        searchQuery: "",
+                      }),
+                    });
+                  }}
+                  className="px-2 py-1 rounded-lg border border-slate-700 text-slate-300 hover:bg-slate-800 font-bold"
+                >
+                  مسح الفلتر
+                </button>
+              </div>
+            )}
+
             <div
               data-testid="kiosk-visual-mirror-surface"
               onPointerMove={(e) => {

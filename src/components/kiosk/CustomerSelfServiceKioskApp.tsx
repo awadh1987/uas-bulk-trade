@@ -1464,6 +1464,36 @@ export function CustomerSelfServiceKioskApp() {
         allowKioskAi: mirror.allowKioskAi !== false,
       });
 
+      if (mirror.takeoverActive && mirror.staffPointer && typeof window !== "undefined") {
+        const sp = mirror.staffPointer;
+        if (typeof sp.scrollYRatio === "number" && Number.isFinite(sp.scrollYRatio)) {
+          const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+          const targetY = Math.round(Math.max(0, Math.min(1, sp.scrollYRatio)) * maxScroll);
+          if (Math.abs(window.scrollY - targetY) > 40) {
+            window.scrollTo({ top: targetY, behavior: "smooth" });
+          }
+        }
+        const clickSeq = sp.clickRipple?.seq ?? 0;
+        if (clickSeq > lastExecutedRemoteClickSeqRef.current) {
+          lastExecutedRemoteClickSeqRef.current = clickSeq;
+          const rx = sp.clickRipple?.xRatio ?? sp.xRatio;
+          const ry = sp.clickRipple?.yRatio ?? sp.yRatio;
+          const clientX = Math.round(Math.max(0, Math.min(1, rx)) * window.innerWidth);
+          const clientY = Math.round(Math.max(0, Math.min(1, ry)) * window.innerHeight);
+          setRemoteClickPulse({ xPct: rx * 100, yPct: ry * 100, id: clickSeq });
+          window.setTimeout(() => {
+            setRemoteClickPulse((prev) => (prev?.id === clickSeq ? null : prev));
+          }, 700);
+          const target = document.elementFromPoint(clientX, clientY);
+          if (target instanceof HTMLElement && !target.closest("[data-kiosk-pointer-overlay='1']")) {
+            const clickable =
+              (target.closest("button, a, input, select, label, [role='button']") as HTMLElement) || target;
+            clickable.focus?.();
+            clickable.click();
+          }
+        }
+      }
+
       // Apply staff co-pilot remote edits smoothly when a newer remote patch revision arrives
       if (mirror.remoteState && mirror.remotePatchRevision > appliedRemotePatchRevRef.current) {
         applyingRemotePatchRef.current = true;
@@ -4828,6 +4858,13 @@ export function CustomerSelfServiceKioskApp() {
       )}
 
       {/* Live Co-Pilot Shared Staff Cursor + Click Ripple Overlay (visible ONLY during active Take Over) */}
+      {remoteClickPulse && (
+        <div
+          data-kiosk-pointer-overlay="1"
+          style={{ left: `${remoteClickPulse.xPct}%`, top: `${remoteClickPulse.yPct}%` }}
+          className="fixed z-[95] pointer-events-none -translate-x-1/2 -translate-y-1/2 w-10 h-10 rounded-full border-4 border-emerald-400 bg-emerald-400/20 animate-ping"
+        />
+      )}
       {shadowMirror.takeoverActive && shadowMirror.staffPointer?.visible && (
         <div
           aria-hidden="true"
