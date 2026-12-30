@@ -3,7 +3,7 @@ import { prisma, withTenantRoute } from "@/lib/prisma";
 import { authorizeApiAction, corsOptionsResponse, forbiddenError, jsonError } from "@/lib/apiHelpers";
 import { canApprovePortalClients, canResetPortalClientPassword } from "@/lib/permissions";
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
-import { resolveRequestTenantScope } from "@/lib/clientPortal/clientAuth";
+import { normalizeClientPhone, resolveRequestTenantScope } from "@/lib/clientPortal/clientAuth";
 import { portalErrorStatus, stripPolicyPrefix } from "@/lib/clientPortal/portalPolicy";
 import {
   listUnifiedClientsDirectory,
@@ -16,6 +16,7 @@ import {
   staffSyncAndLinkClientAccount,
 } from "@/lib/clientPortal/portalService";
 import { getActiveTenantId } from "@/lib/tenant/tenantContext";
+import { appendAuditLogTx } from "@/lib/serverBootstrap";
 import { resolveTenantCloudUrl } from "@/lib/serverConnection";
 
 export const dynamic = "force-dynamic";
@@ -182,6 +183,107 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
           : synced.linkedExisting
             ? "✅ تم ربط ومزامنة حساب العميل الموحد بنفس حساب الأستاذ العام (COA) دون تكرار"
             : "✅ تم تفعيل وربط حساب العميل الموحد وتسجيل ذلك في سجل التدقيق",
+      });
+    }
+
+    if (rawAction === "UPDATE_CLIENT_PROFILE") {
+      if (!canApprovePortalClients(auth.actor.user || auth.actor.userRole)) {
+        return forbiddenError("⛔ ليس لديك صلاحية تعديل بيانات حسابات بوابة العملاء");
+      }
+      const scope = resolveRequestTenantScope(req);
+      const clientId = String(body.clientId || body.id || "").trim();
+      const fullName = String(body.fullName || "").trim();
+      const tradeName = body.tradeName !== undefined ? String(body.tradeName || "").trim() : undefined;
+      const rawPhone = String(body.phone || "").trim();
+      if (!clientId || !fullName || !rawPhone) {
+        return jsonError("معرف العميل والاسم الكامل ورقم الجوال مطلوبة", 400);
+      }
+      const normalizedPhone = normalizeClientPhone(rawPhone);
+      if (!normalizedPhone || normalizedPhone.length < 7) {
+        return jsonError("رقم الجوال غير صالح", 400);
+      }
+
+      const tenantFilter =
+        scope.tenantSlug && scope.tenantSlug !== "default" ? { tenantSlug: scope.tenantSlug } : {};
+      const existing = await prisma.clientPortalAccount.findFirst({
+        where: { id: clientId, ...tenantFilter },
+      });
+      if (!existing) {
+        return jsonError("حساب العميل غير موجود", 404);
+      }
+
+      const phoneConflict = await prisma.clientPortalAccount.findFirst({
+        where: {
+          ...tenantFilter,
+          id: { not: clientId },
+          OR: [{ normalizedPhone }, { phone: rawPhone }],
+        },
+        select: { id: true, fullName: true },
+      });
+      if (phoneConflict) {
+        return jsonError(`رقم الجوال مستخدم بالفعل لحساب عميل آخر (${phoneConflict.fullName})`, 409);
+      }
+
+      const updated = await prisma.$transaction(async (tx) => {
+        const nextAcc = await tx.clientPortalAccount.update({
+          where: { id: clientId },
+          data: {
+            fullName,
+            ...(tradeName !== undefined ? { tradeName: tradeName || null } : {}),
+            phone: rawPhone,
+            normalizedPhone,
+          },
+        });
+
+        if (existing.customerId) {
+          const cust = await tx.customer.findUnique({
+            where: { id: existing.customerId },
+            select: { id: true, accountId: true },
+          });
+          if (cust) {
+            await tx.customer.update({
+              where: { id: cust.id },
+              data: {
+                nameAr: fullName,
+                phone: rawPhone,
+              },
+            });
+            if (cust.accountId) {
+              await tx.account.update({
+                where: { id: cust.accountId },
+                data: { nameAr: fullName },
+              });
+            }
+          }
+        }
+
+        await appendAuditLogTx(tx, {
+          actorId: auth.actor.userId,
+          actorRole: auth.actor.userRole,
+          actorDisplay: auth.actor.userDisplay || "مسؤول النظام",
+          action: "PORTAL_CLIENT_PROFILE_UPDATED",
+          entityType: "ClientPortalAccount",
+          entityId: clientId,
+          summaryAr: `تعديل الاسم والجوال لحساب العميل: ${fullName} (${rawPhone})`,
+          beforeJson: JSON.stringify({
+            fullName: existing.fullName,
+            tradeName: existing.tradeName,
+            phone: existing.phone,
+          }),
+          afterJson: JSON.stringify({
+            fullName: nextAcc.fullName,
+            tradeName: nextAcc.tradeName,
+            phone: nextAcc.phone,
+          }),
+        });
+
+        return nextAcc;
+      });
+
+      return NextResponse.json({
+        success: true,
+        client: sanitizeClientAccount(updated),
+        message: "✅ تم تحديث اسم العميل ورقم الجوال ومزامنتهما مع دليل الحسابات",
       });
     }
 

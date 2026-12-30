@@ -344,6 +344,65 @@ export function TenantClientPortalAdminPanel({
     creditLimit: string;
   }>({ nameAr: "", phone: "", creditLimit: "0" });
   const [unlinkedLifecycleBusyId, setUnlinkedLifecycleBusyId] = useState<string | null>(null);
+  const [editingLinkedClientId, setEditingLinkedClientId] = useState<string | null>(null);
+  const [linkedClientDraft, setLinkedClientDraft] = useState<{
+    fullName: string;
+    tradeName: string;
+    phone: string;
+  }>({ fullName: "", tradeName: "", phone: "" });
+  const [linkedClientSaveBusyId, setLinkedClientSaveBusyId] = useState<string | null>(null);
+
+  const startEditLinkedClient = (c: {
+    id: string;
+    fullName: string;
+    tradeName?: string | null;
+    phone: string;
+  }) => {
+    setEditingLinkedClientId(c.id);
+    setLinkedClientDraft({
+      fullName: c.fullName || "",
+      tradeName: c.tradeName || "",
+      phone: c.phone || "",
+    });
+  };
+
+  const handleSaveLinkedClientProfile = async (clientId: string) => {
+    const cleanName = linkedClientDraft.fullName.trim();
+    const cleanPhone = linkedClientDraft.phone.trim();
+    if (!cleanName || !cleanPhone) {
+      onToast?.("⚠️ يرجى إدخال اسم العميل ورقم الجوال");
+      return;
+    }
+    setLinkedClientSaveBusyId(clientId);
+    try {
+      const res = await fetch("/api/portal-admin/clients", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(staffSignature ? { "x-uas-signature": staffSignature } : {}),
+        },
+        body: JSON.stringify({
+          action: "UPDATE_CLIENT_PROFILE",
+          clientId,
+          fullName: cleanName,
+          tradeName: linkedClientDraft.tradeName.trim(),
+          phone: cleanPhone,
+        }),
+      });
+      const data = (await res.json()) as { success?: boolean; message?: string; error?: string };
+      if (!res.ok || !data.success) {
+        onToast?.(`⚠️ ${data.error || "تعذر تحديث بيانات العميل"}`);
+        return;
+      }
+      onToast?.(data.message || "✅ تم تحديث اسم العميل ورقم الجوال");
+      setEditingLinkedClientId(null);
+      await loadAll(false);
+    } catch {
+      onToast?.("⚠️ خطأ في الاتصال أثناء تحديث بيانات العميل");
+    } finally {
+      setLinkedClientSaveBusyId(null);
+    }
+  };
 
   const startEditUnlinkedCustomer = (uc: {
     id: string;
@@ -2642,6 +2701,67 @@ export function TenantClientPortalAdminPanel({
                           : "ربط / مزامنة حساب العميل"}
                       </span>
                     </button>
+                  )}
+                  {c.status !== "REJECTED" && (
+                    <button
+                      type="button"
+                      data-testid={`staff-edit-client-${c.id}`}
+                      disabled={linkedClientSaveBusyId === c.id}
+                      onClick={() =>
+                        editingLinkedClientId === c.id
+                          ? setEditingLinkedClientId(null)
+                          : startEditLinkedClient(c)
+                      }
+                      className="px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                    >
+                      <span>{editingLinkedClientId === c.id ? "إلغاء التعديل" : "تعديل الاسم والجوال"}</span>
+                    </button>
+                  )}
+                  {editingLinkedClientId === c.id && (
+                    <div className="w-full pt-2.5 mt-1 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-end gap-2">
+                      <label className="flex flex-col gap-1 text-[11px] font-bold">
+                        <span>الاسم الكامل</span>
+                        <input
+                          type="text"
+                          value={linkedClientDraft.fullName}
+                          onChange={(e) =>
+                            setLinkedClientDraft((prev) => ({ ...prev, fullName: e.target.value }))
+                          }
+                          className="w-56 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 text-xs"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1 text-[11px] font-bold">
+                        <span>الاسم التجاري (اختياري)</span>
+                        <input
+                          type="text"
+                          value={linkedClientDraft.tradeName}
+                          onChange={(e) =>
+                            setLinkedClientDraft((prev) => ({ ...prev, tradeName: e.target.value }))
+                          }
+                          className="w-44 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 text-xs"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1 text-[11px] font-bold">
+                        <span>رقم الجوال</span>
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={linkedClientDraft.phone}
+                          onChange={(e) =>
+                            setLinkedClientDraft((prev) => ({ ...prev, phone: e.target.value }))
+                          }
+                          className="w-40 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1.5 text-xs"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        disabled={linkedClientSaveBusyId === c.id}
+                        onClick={() => void handleSaveLinkedClientProfile(c.id)}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-extrabold text-[11px] disabled:opacity-50"
+                      >
+                        {linkedClientSaveBusyId === c.id ? "جاري الحفظ..." : "حفظ الاسم والجوال"}
+                      </button>
+                    </div>
                   )}
                   {c.status !== "REJECTED" && (
                     <button
