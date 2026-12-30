@@ -137,16 +137,21 @@ export function validateSafeBrandAssetUrl(
   const trimmed = raw.trim();
   if (!trimmed) return { ok: true, value: null };
 
-  // 1. Validate safe inline image data URLs (SVG checked for scripts/event handlers)
+  // 1. Validate safe inline raster image data URLs (SVG explicitly disallowed)
   if (trimmed.toLowerCase().startsWith("data:")) {
-    const match = trimmed.match(/^data:(image\/(?:png|jpeg|jpg|webp|svg\+xml|x-icon|vnd\.microsoft\.icon|gif))(?:;charset=[^;,]+)?(;base64)?,(.*)$/is);
+    if (/^data:image\/svg/i.test(trimmed)) {
+      return {
+        ok: false,
+        error: "SVG_UPLOAD_DISALLOWED: SVG data URLs are disabled for security. Use PNG, JPEG, WebP, or ICO.",
+      };
+    }
+    const match = trimmed.match(/^data:(image\/(?:png|jpeg|jpg|webp|x-icon|vnd\.microsoft\.icon))(?:;charset=[^;,]+)?(;base64)?,(.*)$/is);
     if (!match) {
       return {
         ok: false,
-        error: "INVALID_ASSET_URL: Unsupported data URL media type.",
+        error: "INVALID_ASSET_URL: Unsupported data URL media type. Allowed: PNG, JPEG, WebP, ICO.",
       };
     }
-    const mime = match[1].toLowerCase();
     const isBase64 = Boolean(match[2]);
     const payload = match[3] || "";
     let bytes: Buffer;
@@ -157,22 +162,8 @@ export function validateSafeBrandAssetUrl(
     } catch {
       return { ok: false, error: "INVALID_ASSET_URL: Malformed data URL payload." };
     }
-    if (bytes.length === 0 || bytes.length > 1024 * 1024) {
-      return { ok: false, error: "INVALID_ASSET_URL: Image payload must be between 1 byte and 1 MB." };
-    }
-    if (mime === "image/svg+xml") {
-      const lowerSvg = bytes.toString("utf8", 0, Math.min(bytes.length, 65536)).toLowerCase();
-      if (
-        lowerSvg.includes("<script") ||
-        lowerSvg.includes("<foreignobject") ||
-        lowerSvg.includes("javascript:") ||
-        /\bon[a-z]+\s*=/.test(lowerSvg)
-      ) {
-        return {
-          ok: false,
-          error: "UNSAFE_SVG_ASSET: SVG asset contains disallowed active scripting content.",
-        };
-      }
+    if (bytes.length === 0 || bytes.length > 2 * 1024 * 1024) {
+      return { ok: false, error: "INVALID_ASSET_URL: Image payload must be between 1 byte and 2 MB." };
     }
     return { ok: true, value: trimmed };
   }

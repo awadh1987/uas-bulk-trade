@@ -9,9 +9,11 @@ import { getActiveTenantId, getTenantMetadata } from "@/lib/tenant";
 import {
   decodeDataUrlAsset,
   deleteTenantBrandAssetFile,
+  isSvgUploadAttempt,
   saveTenantBrandAssetFile,
   type TenantBrandAssetKind,
 } from "@/lib/brandingAssets";
+import { consumeSlidingRateLimit, extractTrustedClientIp } from "@/lib/security/clientIp";
 import {
   validateBrandShortMark,
   validateHexColor,
@@ -58,6 +60,15 @@ function persistInlineDataUrlIfNeeded(
 
 async function handleUpdateBranding(req: NextRequest) {
   try {
+    const clientIp = extractTrustedClientIp(req);
+    const rl = consumeSlidingRateLimit(`brand-update:${clientIp}`, 30, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "تم تجاوز حد الطلبات مؤقتاً / Rate limit exceeded", code: "RATE_LIMITED" },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
+    }
+
     const body = (await req.json()) as Record<string, unknown>;
     const auth = await authorizeApiAction(body, req, {
       moduleId: "system",
@@ -174,6 +185,15 @@ async function handleUpdateBranding(req: NextRequest) {
       rawLoginBannerUrl,
     ]) {
       if (candidate !== undefined) {
+        if (candidate && isSvgUploadAttempt(null, null, candidate)) {
+          return NextResponse.json(
+            {
+              error: "SVG uploads are disabled for security. Use PNG, JPEG, WebP, or ICO.",
+              code: "SVG_UPLOAD_DISALLOWED",
+            },
+            { status: 415 }
+          );
+        }
         const chk = validateSafeBrandAssetUrl(candidate);
         if (!chk.ok) {
           return NextResponse.json({ error: chk.error, code: "INVALID_ASSET_URL" }, { status: 400 });

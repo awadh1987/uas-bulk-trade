@@ -5,10 +5,13 @@ import { requireSuperadminRootAuth } from "@/lib/licensing/superadminLicenseServ
 import {
   decodeDataUrlAsset,
   deleteTenantBrandAssetFile,
-  isSvgBufferSafe,
-  normalizeAssetMimeType,
+  detectRasterImageMagic,
+  isSvgPayload,
+  isSvgUploadAttempt,
+  MAX_BRAND_ASSET_BYTES,
   saveTenantBrandAssetFile,
 } from "@/lib/brandingAssets";
+import { consumeSlidingRateLimit, extractTrustedClientIp } from "@/lib/security/clientIp";
 import {
   ensureRegistryInitialized,
   findTenantBySlug,
@@ -44,6 +47,15 @@ export async function POST(
   context: { params: Promise<{ slug: string }> }
 ) {
   try {
+    const clientIp = extractTrustedClientIp(req);
+    const rl = consumeSlidingRateLimit(`cp-logo-upload:${clientIp}`, 15, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "تم تجاوز حد رفع الشعار مؤقتاً / Rate limit exceeded", code: "RATE_LIMITED" },
+        { status: 429, headers: { ...NO_STORE_HEADERS, "Retry-After": String(rl.retryAfterSec) } }
+      );
+    }
+
     const auth = await requireSuperadminRootAuth(req);
     if (!auth.ok) return auth.response;
 
@@ -58,43 +70,67 @@ export async function POST(
 
     const contentType = (req.headers.get("content-type") || "").toLowerCase();
     let assetBuffer: Buffer | null = null;
-    let mimeInfo: { contentType: string; ext: string } | null = null;
+    let svgAttempt = false;
 
     if (contentType.includes("multipart/form-data")) {
       const formData = await req.formData();
       const fileEntry = formData.get("file") || formData.get("logo");
       if (fileEntry && typeof fileEntry === "object" && "arrayBuffer" in fileEntry) {
         const file = fileEntry as File;
-        mimeInfo = normalizeAssetMimeType(file.type, file.name);
+        svgAttempt = isSvgUploadAttempt(file.type, file.name);
         assetBuffer = Buffer.from(await file.arrayBuffer());
       }
     } else {
       const json = (await req.json().catch(() => ({}))) as Record<string, unknown>;
       const dataUrl = typeof json.dataUrl === "string" ? json.dataUrl : "";
-      const decoded = decodeDataUrlAsset(dataUrl);
-      if (decoded) {
-        assetBuffer = decoded.buffer;
-        mimeInfo = { contentType: decoded.contentType, ext: decoded.ext };
+      if (isSvgUploadAttempt(null, typeof json.fileName === "string" ? json.fileName : null, dataUrl)) {
+        svgAttempt = true;
+      } else {
+        const decoded = decodeDataUrlAsset(dataUrl, MAX_BRAND_ASSET_BYTES);
+        if (decoded) {
+          assetBuffer = decoded.buffer;
+        }
       }
     }
 
-    if (!assetBuffer || !mimeInfo || assetBuffer.length === 0 || assetBuffer.length > 1024 * 1024) {
+    if (svgAttempt || (assetBuffer && isSvgPayload(assetBuffer))) {
       return NextResponse.json(
         {
-          error: "ملف الشعار غير صالح أو يتجاوز 1 ميجابايت / Invalid or oversized logo file (max 1MB)",
+          error: "SVG uploads are disabled for security. Use PNG, JPEG, WebP, or ICO.",
+          code: "SVG_UPLOAD_DISALLOWED",
+        },
+        { status: 415, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    if (!assetBuffer || assetBuffer.length === 0) {
+      return NextResponse.json(
+        {
+          error: "ملف الشعار غير صالح / Invalid or missing logo file",
           code: "INVALID_LOGO_FILE",
         },
         { status: 400, headers: NO_STORE_HEADERS }
       );
     }
 
-    if (mimeInfo.ext === "svg" && !isSvgBufferSafe(assetBuffer)) {
+    if (assetBuffer.length > MAX_BRAND_ASSET_BYTES) {
       return NextResponse.json(
         {
-          error: "UNSAFE_SVG_ASSET: SVG contains disallowed active scripting content",
-          code: "UNSAFE_SVG_ASSET",
+          error: "ملف الشعار يتجاوز 1 ميجابايت / Logo file exceeds 1MB limit",
+          code: "FILE_TOO_LARGE",
         },
-        { status: 400, headers: NO_STORE_HEADERS }
+        { status: 413, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    const detected = detectRasterImageMagic(assetBuffer);
+    if (!detected) {
+      return NextResponse.json(
+        {
+          error: "File magic bytes do not match allowed raster image formats (PNG, JPEG, WebP, ICO).",
+          code: "INVALID_IMAGE_MAGIC_BYTES",
+        },
+        { status: 415, headers: NO_STORE_HEADERS }
       );
     }
 
@@ -102,8 +138,6 @@ export async function POST(
       tenantKey: target.slug,
       kind: "logo",
       buffer: assetBuffer,
-      contentType: mimeInfo.contentType,
-      ext: mimeInfo.ext,
     });
 
     await runWithTenant(target.meta.tenantId, async () => {

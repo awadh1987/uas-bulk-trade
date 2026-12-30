@@ -42,6 +42,13 @@ import {
 import { fmtNum } from "@/lib/formulas";
 import { openExternalOrWhatsApp } from "@/lib/nativeBridge";
 import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
+import { isSafeActionUrl } from "@/lib/security/safeUrl";
+import type {
+  CmsLandingSectionDto,
+  CmsPolicyPageSummaryDto,
+  PlatformMasterSettingsDto,
+  SystemBroadcastDto,
+} from "@/lib/cms/cmsTypes";
 import type {
   LanguageCode,
   TabId,
@@ -168,6 +175,11 @@ export function LandingPage({
   const [verifyResult, setVerifyResult] = useState<VerifyResult | null>(null);
   const [publicMetrics, setPublicMetrics] = useState<PublicSummary | null>(null);
   const [publicProfile, setPublicProfile] = useState<Partial<UasEnterpriseProfile> | null>(null);
+  const [cmsSettings, setCmsSettings] = useState<PlatformMasterSettingsDto | null>(null);
+  const [cmsSections, setCmsSections] = useState<CmsLandingSectionDto[]>([]);
+  const [cmsPolicies, setCmsPolicies] = useState<CmsPolicyPageSummaryDto[]>([]);
+  const [activeBroadcasts, setActiveBroadcasts] = useState<SystemBroadcastDto[]>([]);
+  const [dismissedBroadcastIds, setDismissedBroadcastIds] = useState<string[]>([]);
   const [downloadsAvail, setDownloadsAvail] = useState<{ windows: boolean; android: boolean }>({
     windows: false,
     android: false,
@@ -302,6 +314,17 @@ export function LandingPage({
       })
       .catch(() => null);
 
+    fetch("/api/public/landing")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        if (data.settings) setCmsSettings(data.settings as PlatformMasterSettingsDto);
+        if (Array.isArray(data.sections)) setCmsSections(data.sections as CmsLandingSectionDto[]);
+        if (Array.isArray(data.policies)) setCmsPolicies(data.policies as CmsPolicyPageSummaryDto[]);
+        if (Array.isArray(data.broadcasts)) setActiveBroadcasts(data.broadcasts as SystemBroadcastDto[]);
+      })
+      .catch(() => null);
+
     return () => {
       active = false;
     };
@@ -370,13 +393,18 @@ export function LandingPage({
         : effectiveProfile?.legalNameEn?.trim() || COMMERCIAL_ROOT_NAME_EN;
   const activePrimaryColor = effectiveProfile?.primaryColor || effectiveProfile?.brandColor;
   const activeAccentColor = effectiveProfile?.accentColor || activePrimaryColor;
+  const cmsHero = !isTenantBranded
+    ? cmsSections.find((s) => s.sectionKey === "hero" && s.locale === (isAr ? "ar" : "en") && s.isVisible)
+    : undefined;
+  const cmsHeroBadge =
+    cmsHero && typeof cmsHero.content?.badge === "string" ? cmsHero.content.badge.trim() : "";
   const footerCopyright = isAr
-    ? (effectiveProfile?.footerCopyrightAr || "").trim()
-    : (effectiveProfile?.footerCopyrightEn || "").trim();
+    ? (effectiveProfile?.footerCopyrightAr || cmsSettings?.footerCopyrightAr || "").trim()
+    : (effectiveProfile?.footerCopyrightEn || cmsSettings?.footerCopyrightEn || "").trim();
   const rawHeroBadgeAr =
-    effectiveProfile?.heroBadgeAr || "منصة تجارة الجملة والتجزئة وإدارة المستودعات | UAS Trading";
+    cmsHeroBadge || effectiveProfile?.heroBadgeAr || "منصة تجارة الجملة والتجزئة وإدارة المستودعات | UAS Trading";
   const rawHeroBadgeEn =
-    effectiveProfile?.heroBadgeEn || "Wholesale & Partial Goods Trading Platform | UAS ERP";
+    cmsHeroBadge || effectiveProfile?.heroBadgeEn || "Wholesale & Partial Goods Trading Platform | UAS ERP";
   const heroBadgeText = isAr
     ? isWhiteLabel
       ? rawHeroBadgeAr.replace(/\s*\|\s*UAS.*$/i, "").trim() || legalName
@@ -424,6 +452,38 @@ export function LandingPage({
           : undefined
       }
     >
+      {activeBroadcasts
+        .filter((b) => !dismissedBroadcastIds.includes(b.id))
+        .slice(0, 2)
+        .map((b) => {
+          const barClass =
+            b.severity === "critical"
+              ? "bg-rose-700 text-white"
+              : b.severity === "warning"
+              ? "bg-amber-600 text-white"
+              : b.severity === "maintenance"
+              ? "bg-indigo-700 text-white"
+              : "bg-sky-700 text-white";
+          return (
+            <div
+              key={b.id}
+              data-testid={`landing-broadcast-${b.id}`}
+              className={`px-4 py-2 text-center text-xs font-bold flex flex-wrap items-center justify-center gap-2 ${barClass}`}
+            >
+              <span className="font-black">{isAr ? b.titleAr : b.titleEn}</span>
+              <span className="opacity-95">{isAr ? b.messageAr : b.messageEn}</span>
+              {b.isDismissible && (
+                <button
+                  type="button"
+                  onClick={() => setDismissedBroadcastIds((prev) => [...prev, b.id])}
+                  className="ms-2 px-2 py-0.5 rounded bg-black/20 hover:bg-black/30 text-[11px] font-black"
+                >
+                  {isAr ? "إغلاق" : "Dismiss"}
+                </button>
+              )}
+            </div>
+          );
+        })}
       {isTenantBranded && (
         <div
           className="px-4 py-2 text-center text-[11px] font-bold text-white flex flex-wrap items-center justify-center gap-2"
@@ -607,19 +667,21 @@ export function LandingPage({
 
             <SlideIn direction="curtain-up" immediate delayMs={120} durationMs={680}>
               <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black leading-tight tracking-tight">
-                {isAr
-                  ? effectiveProfile?.heroTitleAr || "المنصة المتكاملة لتجارة الجملة والتجزئة وإدارة المستودعات وبوابات العملاء"
-                  : effectiveProfile?.heroTitleEn || "Unified Platform for Wholesale & Partial Goods Trading, Warehouses & Client Portals"}
+                {cmsHero?.title ||
+                  (isAr
+                    ? effectiveProfile?.heroTitleAr || "المنصة المتكاملة لتجارة الجملة والتجزئة وإدارة المستودعات وبوابات العملاء"
+                    : effectiveProfile?.heroTitleEn || "Unified Platform for Wholesale & Partial Goods Trading, Warehouses & Client Portals")}
               </h2>
             </SlideIn>
 
             <SlideIn direction="blur-rise" immediate delayMs={200} durationMs={660}>
               <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
-                {isAr
-                  ? effectiveProfile?.heroSubtitleAr ||
-                  "كتالوج أصناف متعدد الوحدات (جملة ومجزأ)، إدارة الفروع والمستودعات ورحلات التوصيل، بوابة عملاء ذاتية لطلبات الشراء وكشوف الحساب، ومحاسبة قيد مزدوج لحظية."
-                  : effectiveProfile?.heroSubtitleEn ||
-                  "Multi-unit bulk & partial catalog, multi-warehouse & branch fulfillment, dispatch & POD tracking, self-service client portals, and real-time double-entry accounting."}
+                {cmsHero?.subtitle ||
+                  (isAr
+                    ? effectiveProfile?.heroSubtitleAr ||
+                    "كتالوج أصناف متعدد الوحدات (جملة ومجزأ)، إدارة الفروع والمستودعات ورحلات التوصيل، بوابة عملاء ذاتية لطلبات الشراء وكشوف الحساب، ومحاسبة قيد مزدوج لحظية."
+                    : effectiveProfile?.heroSubtitleEn ||
+                    "Multi-unit bulk & partial catalog, multi-warehouse & branch fulfillment, dispatch & POD tracking, self-service client portals, and real-time double-entry accounting.")}
               </p>
             </SlideIn>
 
@@ -728,7 +790,39 @@ export function LandingPage({
         </section>
 
         {/* Prominent Tenant Client Portal Card Above Feature/KPI/Portfolio Sections */}
-        {isTenantBranded && (
+        {activeBroadcasts
+        .filter((b) => !dismissedBroadcastIds.includes(b.id))
+        .slice(0, 2)
+        .map((b) => {
+          const barClass =
+            b.severity === "critical"
+              ? "bg-rose-700 text-white"
+              : b.severity === "warning"
+              ? "bg-amber-600 text-white"
+              : b.severity === "maintenance"
+              ? "bg-indigo-700 text-white"
+              : "bg-sky-700 text-white";
+          return (
+            <div
+              key={b.id}
+              data-testid={`landing-broadcast-${b.id}`}
+              className={`px-4 py-2 text-center text-xs font-bold flex flex-wrap items-center justify-center gap-2 ${barClass}`}
+            >
+              <span className="font-black">{isAr ? b.titleAr : b.titleEn}</span>
+              <span className="opacity-95">{isAr ? b.messageAr : b.messageEn}</span>
+              {b.isDismissible && (
+                <button
+                  type="button"
+                  onClick={() => setDismissedBroadcastIds((prev) => [...prev, b.id])}
+                  className="ms-2 px-2 py-0.5 rounded bg-black/20 hover:bg-black/30 text-[11px] font-black"
+                >
+                  {isAr ? "إغلاق" : "Dismiss"}
+                </button>
+              )}
+            </div>
+          );
+        })}
+      {isTenantBranded && (
           <section
             id="tenant-client-portal"
             data-testid="tenant-client-portal-card"
@@ -1287,7 +1381,34 @@ export function LandingPage({
       </main>
 
       {/* Corporate Footer */}
-      <footer className="border-t border-slate-200 dark:border-slate-800 pt-6 pb-24 sm:pb-6 px-4 text-center text-xs text-slate-500 dark:text-slate-400 space-y-1">
+      <footer className="border-t border-slate-200 dark:border-slate-800 pt-6 pb-24 sm:pb-6 px-4 text-center text-xs text-slate-500 dark:text-slate-400 space-y-2.5">
+        {cmsSettings?.enableSovereigntyBadge && !isTenantBranded && (
+          <div className="max-w-3xl mx-auto inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border border-emerald-300/60 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-[11px] font-bold text-emerald-900 dark:text-emerald-200">
+            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>
+              {isAr ? cmsSettings.sovereigntyBadgeTitleAr : cmsSettings.sovereigntyBadgeTitleEn}
+            </span>
+          </div>
+        )}
+        <nav className="flex flex-wrap items-center justify-center gap-4 text-xs font-bold">
+          <Link href="/privacy" className="hover:text-emerald-600 hover:underline">
+            {isAr ? "سياسة الخصوصية" : "Privacy Policy"}
+          </Link>
+          <Link href="/terms" className="hover:text-emerald-600 hover:underline">
+            {isAr ? "شروط الاستخدام" : "Terms of Service"}
+          </Link>
+          {cmsPolicies
+            .filter((p) => p.slug !== "privacy" && p.slug !== "terms")
+            .map((p) => {
+              const href = `/policies/${encodeURIComponent(p.slug)}`;
+              if (!isSafeActionUrl(href)) return null;
+              return (
+                <Link key={p.slug} href={href} className="hover:text-emerald-600 hover:underline">
+                  {isAr ? p.titleAr : p.titleEn}
+                </Link>
+              );
+            })}
+        </nav>
         <p>
           {footerCopyright ||
             (isWhiteLabel

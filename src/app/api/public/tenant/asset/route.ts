@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { resolvePublicTenantFromRequest } from "@/lib/publicTenantResolver";
 import {
   readTenantBrandAssetFile,
+  RASTER_ASSET_SECURITY_HEADERS,
   type TenantBrandAssetKind,
 } from "@/lib/brandingAssets";
 
@@ -36,20 +37,12 @@ export async function GET(req: NextRequest) {
       return new NextResponse(null, { status: 404, headers: tenantHeaders });
     }
 
-    const extraSecurityHeaders: Record<string, string> =
-      file.ext === "svg"
-        ? {
-            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
-          }
-        : {};
-
     return new NextResponse(new Uint8Array(file.buffer), {
       status: 200,
       headers: {
         "Content-Type": file.contentType,
         "Cache-Control": "public, max-age=60, must-revalidate",
-        "X-Content-Type-Options": "nosniff",
-        ...extraSecurityHeaders,
+        ...RASTER_ASSET_SECURITY_HEADERS,
         ...tenantHeaders,
       },
     });

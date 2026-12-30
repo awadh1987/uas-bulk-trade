@@ -55,7 +55,7 @@ export interface ControlPanelAuditEntry {
   actorRole: string;
   actionType: string;
   targetTenantSlug: string | null;
-  targetEntityType: "TENANT" | "LICENSE" | "DEVICE" | "USER";
+  targetEntityType: "TENANT" | "LICENSE" | "DEVICE" | "USER" | "PLATFORM" | "POLICY" | "BROADCAST";
   targetEntityId: string;
   details: string;
   metadata?: Record<string, unknown>;

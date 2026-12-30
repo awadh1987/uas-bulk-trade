@@ -10,6 +10,7 @@ import {
   History,
   KeyRound,
   LayoutDashboard,
+  LayoutTemplate,
   LogOut,
   Menu,
   PanelLeftClose,
@@ -25,6 +26,7 @@ import { PlatformBillingPanel } from "@/components/PlatformBillingPanel";
 import { UsersSessionsSection } from "@/components/control-panel/UsersSessionsSection";
 import { BackupsSection } from "@/components/control-panel/BackupsSection";
 import { ProfileSecuritySection } from "@/components/control-panel/ProfileSecuritySection";
+import { CmsMasterSettingsSection } from "@/components/control-panel/CmsMasterSettingsSection";
 import { consoleBtnGhost, consoleCard, type ConsoleSection } from "@/components/control-panel/consoleUi";
 import { applyThemeToDocument, readStoredThemePreset, THEME_STORAGE_KEY } from "@/lib/themeEngine";
 import type { ThemeName } from "@/types/uas";
@@ -42,6 +44,7 @@ const NAV: NavItem[] = [
   { id: "governance", icon: <ClipboardCheck className="w-4 h-4" aria-hidden="true" />, labelAr: "الحوكمة وطابور الاعتماد", labelEn: "Governance & approvals" },
   { id: "users", icon: <Users className="w-4 h-4" aria-hidden="true" />, labelAr: "المستخدمون والجلسات", labelEn: "Users & sessions" },
   { id: "billing", icon: <Banknote className="w-4 h-4" aria-hidden="true" />, labelAr: "الفوترة والأسعار والعملات", labelEn: "Billing, pricing & currencies" },
+  { id: "cms", icon: <LayoutTemplate className="w-4 h-4" aria-hidden="true" />, labelAr: "إدارة المحتوى والسياسات", labelEn: "CMS, Branding & Policies" },
   { id: "generator", icon: <KeyRound className="w-4 h-4" aria-hidden="true" />, labelAr: "مولد التراخيص", labelEn: "License generator" },
   { id: "license", icon: <ShieldCheck className="w-4 h-4" aria-hidden="true" />, labelAr: "حالة وتفعيل الترخيص", labelEn: "License status" },
   { id: "backups", icon: <DatabaseBackup className="w-4 h-4" aria-hidden="true" />, labelAr: "النسخ الاحتياطي والاستعادة", labelEn: "Backups & recovery" },
@@ -305,6 +308,7 @@ export function PlatformConsoleShell({
           {section === "governance" && <PlatformBillingPanel isAr={isAr} parts={{ pricing: false, override: true, orders: true }} />}
           {section === "users" && <UsersSessionsSection isAr={isAr} onToast={onToast} />}
           {section === "billing" && <PlatformBillingPanel isAr={isAr} parts={{ pricing: true, override: false, orders: false }} />}
+          {section === "cms" && <CmsMasterSettingsSection lang={lang} onToast={onToast} />}
           {section === "generator" && <PlatformControlPanel key="gen" embedded section="issue" lang={lang} onToast={onToast} showStandaloneLinks={false} />}
           {section === "license" && <PlatformControlPanel key="lic" embedded section="license" lang={lang} onToast={onToast} showStandaloneLinks={false} />}
           {section === "backups" && <BackupsSection isAr={isAr} onToast={onToast} />}

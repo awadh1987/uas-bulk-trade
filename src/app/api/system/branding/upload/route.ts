@@ -3,11 +3,14 @@ import { prisma, withTenantRoute } from "@/lib/prisma";
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
 import { appendAuditLogTx, getBootstrapState } from "@/lib/serverBootstrap";
 import { getActiveTenantId, getTenantMetadata } from "@/lib/tenant";
+import { consumeSlidingRateLimit, extractTrustedClientIp } from "@/lib/security/clientIp";
 import {
   decodeDataUrlAsset,
   deleteTenantBrandAssetFile,
-  isSvgBufferSafe,
-  normalizeAssetMimeType,
+  detectRasterImageMagic,
+  getMaxBytesForBrandAssetKind,
+  isSvgPayload,
+  isSvgUploadAttempt,
   saveTenantBrandAssetFile,
   type TenantBrandAssetKind,
 } from "@/lib/brandingAssets";
@@ -57,10 +60,19 @@ function buildKindProfilePatch(kind: TenantBrandAssetKind, publicUrl: string) {
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
   try {
+    const clientIp = extractTrustedClientIp(req);
+    const rl = consumeSlidingRateLimit(`brand-upload:${clientIp}`, 15, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "تم تجاوز حد رفع الصور مؤقتاً / Rate limit exceeded", code: "RATE_LIMITED" },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
+    }
+
     const contentType = (req.headers.get("content-type") || "").toLowerCase();
     let kind: TenantBrandAssetKind = "logo";
     let assetBuffer: Buffer | null = null;
-    let mimeInfo: { contentType: string; ext: string } | null = null;
+    let svgAttempt = false;
     let bodyForAuth: Record<string, unknown> = {};
 
     if (contentType.includes("multipart/form-data")) {
@@ -69,7 +81,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       const fileEntry = formData.get("file");
       if (fileEntry && typeof fileEntry === "object" && "arrayBuffer" in fileEntry) {
         const file = fileEntry as File;
-        mimeInfo = normalizeAssetMimeType(file.type, file.name);
+        svgAttempt = isSvgUploadAttempt(file.type, file.name);
         assetBuffer = Buffer.from(await file.arrayBuffer());
       }
       const actorRaw = formData.get("actor");
@@ -85,10 +97,13 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       bodyForAuth = json;
       kind = parseAssetKind(typeof json.kind === "string" ? json.kind : "logo");
       const dataUrl = typeof json.dataUrl === "string" ? json.dataUrl : "";
-      const decoded = decodeDataUrlAsset(dataUrl);
-      if (decoded) {
-        assetBuffer = decoded.buffer;
-        mimeInfo = { contentType: decoded.contentType, ext: decoded.ext };
+      if (isSvgUploadAttempt(null, typeof json.fileName === "string" ? json.fileName : null, dataUrl)) {
+        svgAttempt = true;
+      } else {
+        const decoded = decodeDataUrlAsset(dataUrl, getMaxBytesForBrandAssetKind(kind));
+        if (decoded) {
+          assetBuffer = decoded.buffer;
+        }
       }
     }
 
@@ -98,17 +113,44 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     });
     if (!auth.ok) return auth.response;
 
-    if (!assetBuffer || !mimeInfo || assetBuffer.length === 0 || assetBuffer.length > 1024 * 1024) {
-      return jsonError(
-        "ملف الشعار أو الأيقونة غير صالح أو يتجاوز الحد المسموح (1 ميجابايت) / Invalid or oversized image file (max 1MB)",
-        400
+    if (svgAttempt || (assetBuffer && isSvgPayload(assetBuffer))) {
+      return NextResponse.json(
+        {
+          error:
+            "رفع ملفات SVG غير مسموح لدواعي الأمان؛ يرجى استخدام PNG أو JPEG أو WebP أو ICO / SVG uploads are disabled for security. Use PNG, JPEG, WebP, or ICO.",
+          code: "SVG_UPLOAD_DISALLOWED",
+        },
+        { status: 415 }
       );
     }
 
-    if (mimeInfo.ext === "svg" && !isSvgBufferSafe(assetBuffer)) {
+    const maxBytes = getMaxBytesForBrandAssetKind(kind);
+    if (!assetBuffer || assetBuffer.length === 0) {
       return jsonError(
-        "UNSAFE_SVG_ASSET: ملف SVG يحتوي على وسوم برمجية غير مسموحة / SVG contains disallowed active content",
+        "ملف الشعار أو الأيقونة غير صالح أو مفقود / Invalid or missing image file",
         400
+      );
+    }
+    if (assetBuffer.length > maxBytes) {
+      return NextResponse.json(
+        {
+          error: `حجم الملف يتجاوز الحد المسموح (${Math.round(maxBytes / (1024 * 1024))} ميجابايت) / File exceeds maximum allowed size`,
+          code: "FILE_TOO_LARGE",
+        },
+        { status: 413 }
+      );
+    }
+
+    // Strict binary magic-byte validation (zero extension fallback)
+    const detected = detectRasterImageMagic(assetBuffer);
+    if (!detected) {
+      return NextResponse.json(
+        {
+          error:
+            "محتوى الملف لا يطابق صيغ الصور المسموحة (PNG, JPEG, WebP, ICO) / File magic bytes do not match allowed raster image formats.",
+          code: "INVALID_IMAGE_MAGIC_BYTES",
+        },
+        { status: 415 }
       );
     }
 
@@ -121,8 +163,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       tenantKey,
       kind,
       buffer: assetBuffer,
-      contentType: mimeInfo.contentType,
-      ext: mimeInfo.ext,
     });
 
     const updated = await prisma.$transaction(async (tx) => {
@@ -144,7 +184,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         ...auth.actor,
         actionType: `تحديث أصل الهوية البصرية (${kind})`,
         entityReference: "enterprise_profile",
-        details: `رفع وحفظ أصل الهوية (${kind}) لنطاق المنشأة (${tenantKey})`,
+        details: `رفع وحفظ أصل الهوية (${kind}) بصيغة ${detected.ext.toUpperCase()} لنطاق المنشأة (${tenantKey})`,
       });
 
       return profile;

@@ -333,8 +333,8 @@ describe("Tenant Branding, Custom Favicon/Logo, Editable Tagline & English-Only 
       tenantId: testTenantId,
     });
 
-    // 2. Save custom SVG logo + custom tagline via PUT /api/system/branding
-    const updateRes = await brandingPUT(
+    // 2a. Verify SVG data URL uploads are strictly rejected with HTTP 415
+    const svgRejectRes = await brandingPUT(
       new NextRequest(`https://${testSlug}.qat.world/api/system/branding`, {
         method: "PUT",
         headers: {
@@ -344,6 +344,25 @@ describe("Tenant Branding, Custom Favicon/Logo, Editable Tagline & English-Only 
         },
         body: JSON.stringify({
           enterpriseLogoCustomUrl: SAMPLE_SVG_DATA_URL,
+          enterpriseLogoStyle: "custom",
+          showEnterpriseLogo: true,
+          actor: { userId: "u1", userDisplay: "Admin", userRole: "SUPER_ADMIN" },
+        }),
+      })
+    );
+    assert.equal(svgRejectRes.status, 415);
+
+    // 2b. Save custom PNG logo + custom tagline via PUT /api/system/branding
+    const updateRes = await brandingPUT(
+      new NextRequest(`https://${testSlug}.qat.world/api/system/branding`, {
+        method: "PUT",
+        headers: {
+          host: `${testSlug}.qat.world`,
+          "content-type": "application/json",
+          authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          enterpriseLogoCustomUrl: SAMPLE_PNG_DATA_URL,
           enterpriseLogoStyle: "custom",
           showEnterpriseLogo: true,
           taglineAr: "أجود أنواع القات اليمني الفاخر",
@@ -357,9 +376,9 @@ describe("Tenant Branding, Custom Favicon/Logo, Editable Tagline & English-Only 
     assert.ok(String(updateJson.enterpriseProfile?.enterpriseLogoCustomUrl).startsWith("/api/public/tenant/logo"));
     assert.equal(updateJson.enterpriseProfile?.taglineAr, "أجود أنواع القات اليمني الفاخر");
 
-    // Verify file was written to tenant-scoped directory
+    // Verify hashed raster file was written to tenant-scoped directory
     const brandDir = resolveTenantBrandingDir(testSlug);
-    assert.equal(fs.existsSync(path.join(brandDir, "logo.svg")), true);
+    assert.ok(fs.readdirSync(brandDir).some((f) => f.startsWith("logo-") && f.endsWith(".png")));
 
     // Public tenant payload now reflects custom logo + derived favicon + custom tagline
     const brandedPubRes = await publicTenantGET(
@@ -375,14 +394,17 @@ describe("Tenant Branding, Custom Favicon/Logo, Editable Tagline & English-Only 
     assert.equal(brandedPub.branding?.taglineAr, "أجود أنواع القات اليمني الفاخر");
     assert.equal(brandedPub.branding?.taglineEn, "Finest Yemeni Qat Wholesale");
 
-    // Tenant logo & derived favicon endpoints both serve the custom SVG
+    // Tenant logo & derived favicon endpoints both serve the custom PNG with strict security headers
     const customLogoRes = await publicTenantLogoGET(
       new NextRequest(`https://${testSlug}.qat.world/api/public/tenant/logo`, {
         headers: { host: `${testSlug}.qat.world` },
       })
     );
     assert.equal(customLogoRes.status, 200);
-    assert.equal(customLogoRes.headers.get("content-type"), "image/svg+xml");
+    assert.equal(customLogoRes.headers.get("content-type"), "image/png");
+    assert.equal(customLogoRes.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(customLogoRes.headers.get("content-security-policy"), "default-src 'none'; sandbox");
+    assert.equal(customLogoRes.headers.get("cross-origin-resource-policy"), "same-site");
 
     const derivedFavRes = await publicTenantFaviconGET(
       new NextRequest(`https://${testSlug}.qat.world/api/public/tenant/favicon`, {
@@ -390,7 +412,8 @@ describe("Tenant Branding, Custom Favicon/Logo, Editable Tagline & English-Only 
       })
     );
     assert.equal(derivedFavRes.status, 200);
-    assert.equal(derivedFavRes.headers.get("content-type"), "image/svg+xml");
+    assert.equal(derivedFavRes.headers.get("content-type"), "image/png");
+    assert.equal(derivedFavRes.headers.get("x-content-type-options"), "nosniff");
 
     // 3. Upload explicit PNG favicon via PUT /api/tenant/config
     const cfgRes = await tenantConfigPUT(
@@ -409,7 +432,7 @@ describe("Tenant Branding, Custom Favicon/Logo, Editable Tagline & English-Only 
       })
     );
     assert.equal(cfgRes.status, 200);
-    assert.equal(fs.existsSync(path.join(brandDir, "favicon.png")), true);
+    assert.ok(fs.readdirSync(brandDir).some((f) => f.startsWith("favicon-") && f.endsWith(".png")));
 
     const explicitFavRes = await publicTenantFaviconGET(
       new NextRequest(`https://${testSlug}.qat.world/api/public/tenant/favicon`, {
@@ -430,8 +453,8 @@ describe("Tenant Branding, Custom Favicon/Logo, Editable Tagline & English-Only 
       })
     );
     assert.equal(resetRes.status, 200);
-    assert.equal(fs.existsSync(path.join(brandDir, "logo.svg")), false);
-    assert.equal(fs.existsSync(path.join(brandDir, "favicon.png")), false);
+    assert.equal(fs.readdirSync(brandDir).some((f) => f.startsWith("logo-")), false);
+    assert.equal(fs.readdirSync(brandDir).some((f) => f.startsWith("favicon-")), false);
 
     const afterResetPubRes = await publicTenantGET(
       new NextRequest(`https://${testSlug}.qat.world/api/public/tenant`, {

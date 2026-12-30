@@ -357,7 +357,15 @@ export function proxy(request: NextRequest) {
     "Permissions-Policy",
     "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()"
   );
-  if (!response.headers.get("Content-Security-Policy")) {
+  if (
+    request.nextUrl.pathname === "/api/public/tenant/logo" ||
+    request.nextUrl.pathname === "/api/public/tenant/favicon" ||
+    request.nextUrl.pathname === "/api/public/tenant/asset" ||
+    request.nextUrl.pathname === "/api/public/tenant/og-image"
+  ) {
+    response.headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
+    response.headers.set("Cross-Origin-Resource-Policy", "same-site");
+  } else if (!response.headers.get("Content-Security-Policy")) {
     response.headers.set(
       "Content-Security-Policy",
       "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data: https:; connect-src 'self' https: wss:; media-src 'self' blob: data:; frame-ancestors 'self'; base-uri 'self'; object-src 'none';"

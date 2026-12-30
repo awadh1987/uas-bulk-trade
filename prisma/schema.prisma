@@ -3256,3 +3256,97 @@ model TeamChatAttachment {
   @@index([messageId])
   @@index([uploadedById, createdAt])
 }
+
+// ---------------------------------------------------------
+// CMS, MASTER SETTINGS, LEGAL POLICIES & SYSTEM BROADCASTS
+// ---------------------------------------------------------
+
+model PlatformMasterSettings {
+  id                      String   @id @default("default")
+  platformNameAr          String   @default("منصة تجارة الجملة والتجزئة الموحدة")
+  platformNameEn          String   @default("UAS | Trading Online")
+  taglineAr               String   @default("تجارة الجملة والتجزئة • المستودعات والفروع • بوابات العملاء والمحاسبة")
+  taglineEn               String   @default("Wholesale & Partial Trading • Warehouses & Branches • Client Portals & ERP")
+  logoLightUrl            String?
+  logoDarkUrl             String?
+  faviconUrl              String?
+  loginBannerUrl          String?
+  primaryColor            String   @default("#059669")
+  secondaryColor          String   @default("#0f172a")
+  accentColor             String   @default("#0284c7")
+  defaultTheme            String   @default("emerald")
+  supportEmail            String   @default("support@trading-ye.online")
+  supportPhone            String   @default("")
+  supportWhatsApp         String   @default("")
+  footerLocationAr        String   @default("الجمهورية اليمنية - صنعاء")
+  footerLocationEn        String   @default("Sana'a, Republic of Yemen")
+  footerCopyrightAr       String   @default("© 2026 منصة تجارة الجملة والتجزئة الموحدة. جميع الحقوق محفوظة.")
+  footerCopyrightEn       String   @default("© 2026 UAS Trading Online. All rights reserved.")
+  legalTermsUrl           String   @default("/terms")
+  privacyPolicyUrl        String   @default("/privacy")
+  enableSovereigntyBadge  Boolean  @default(true)
+  sovereigntyBadgeTitleAr String   @default("سياسة سيادة البيانات وأمن البنية التحتية")
+  sovereigntyBadgeTitleEn String   @default("Data Sovereignty & Infrastructure Security")
+  sovereigntyBadgeTextAr  String   @default("تُحفظ بيانات المنشآت والدفاتر المحاسبية ضمن بيئات معزولة مع تشفير النقل والتخزين وسجلات تدقيق كاملة.")
+  sovereigntyBadgeTextEn  String   @default("Tenant accounting ledgers and operational records remain strictly isolated with encrypted storage and full audit trails.")
+  metadataJson            String   @default("{}")
+  updatedBy               String?
+  updatedAt               DateTime @updatedAt
+}
+
+model CmsLandingSection {
+  id          String   @id @default(cuid())
+  tenantSlug  String   @default("__platform__")
+  sectionKey  String
+  locale      String   @default("ar")
+  title       String   @default("")
+  subtitle    String   @default("")
+  contentJson String   @default("{}")
+  sortOrder   Int      @default(0)
+  isVisible   Boolean  @default(true)
+  updatedBy   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([tenantSlug, sectionKey, locale])
+  @@index([tenantSlug, isVisible, sortOrder])
+}
+
+model CmsPolicyPage {
+  id            String   @id @default(cuid())
+  tenantSlug    String   @default("__platform__")
+  slug          String
+  titleAr       String
+  titleEn       String
+  summaryAr     String   @default("")
+  summaryEn     String   @default("")
+  sectionsJson  String   @default("[]")
+  version       String   @default("1.0")
+  effectiveDate String   @default("2026-01-01")
+  isPublished   Boolean  @default(true)
+  updatedBy     String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([tenantSlug, slug])
+  @@index([tenantSlug, isPublished])
+}
+
+model SystemBroadcast {
+  id            String    @id @default(cuid())
+  titleAr       String
+  titleEn       String
+  messageAr     String
+  messageEn     String
+  severity      String    @default("info") // info | warning | critical | maintenance
+  isActive      Boolean   @default(true)
+  startsAt      DateTime  @default(now())
+  expiresAt     DateTime?
+  isDismissible Boolean   @default(true)
+  targetScope   String    @default("all") // all | public | tenants
+  createdBy     String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([isActive, startsAt])
+}

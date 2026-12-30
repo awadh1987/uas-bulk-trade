@@ -13,7 +13,9 @@ import {
   decodeDataUrlAsset,
   readTenantBrandAssetFile,
   resolvePublicFilePath,
+  RASTER_ASSET_SECURITY_HEADERS,
 } from "@/lib/brandingAssets";
+import { isSafeActionUrl } from "@/lib/security/safeUrl";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +31,7 @@ function serveFallbackUasFavicon(headers: Record<string, string>) {
         headers: {
           "Content-Type": contentType,
           "Cache-Control": "public, max-age=60, must-revalidate",
+          ...RASTER_ASSET_SECURITY_HEADERS,
           ...headers,
         },
       });
@@ -53,6 +56,7 @@ function tryServeUrlOrFile(
         headers: {
           "Content-Type": decoded.contentType,
           "Cache-Control": "public, max-age=60, must-revalidate",
+          ...RASTER_ASSET_SECURITY_HEADERS,
           ...headers,
         },
       });
@@ -67,13 +71,14 @@ function tryServeUrlOrFile(
         headers: {
           "Content-Type": file.contentType,
           "Cache-Control": "public, max-age=60, must-revalidate",
+          ...RASTER_ASSET_SECURITY_HEADERS,
           ...headers,
         },
       });
     }
   }
 
-  if (/^https?:\/\//i.test(urlValue)) {
+  if (/^https?:\/\//i.test(urlValue) && isSafeActionUrl(urlValue)) {
     return NextResponse.redirect(urlValue, 302);
   }
 
@@ -86,17 +91,18 @@ function tryServeUrlOrFile(
         ext === "svg"
           ? "image/svg+xml"
           : ext === "ico"
-          ? "image/x-icon"
-          : ext === "webp"
-          ? "image/webp"
-          : ext === "jpg" || ext === "jpeg"
-          ? "image/jpeg"
-          : "image/png";
+            ? "image/x-icon"
+            : ext === "webp"
+              ? "image/webp"
+              : ext === "jpg" || ext === "jpeg"
+                ? "image/jpeg"
+                : "image/png";
       return new NextResponse(buf, {
         status: 200,
         headers: {
           "Content-Type": contentType,
           "Cache-Control": "public, max-age=60, must-revalidate",
+          ...RASTER_ASSET_SECURITY_HEADERS,
           ...headers,
         },
       });
@@ -136,6 +142,7 @@ export async function GET(req: NextRequest) {
           headers: {
             "Content-Type": fromDisk.contentType,
             "Cache-Control": "public, max-age=60, must-revalidate",
+            ...RASTER_ASSET_SECURITY_HEADERS,
             ...tenantHeaders,
           },
         });
@@ -155,8 +162,7 @@ export async function GET(req: NextRequest) {
         headers: {
           "Content-Type": "image/svg+xml; charset=utf-8",
           "Cache-Control": "public, max-age=60, must-revalidate",
-          "X-Content-Type-Options": "nosniff",
-          "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+          ...RASTER_ASSET_SECURITY_HEADERS,
           ...tenantHeaders,
         },
       });

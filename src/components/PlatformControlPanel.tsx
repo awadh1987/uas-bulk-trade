@@ -14,6 +14,7 @@ import {
   Download,
   ExternalLink,
   FileText,
+  Globe,
   History,
   KeyRound,
   Laptop,
@@ -34,6 +35,7 @@ import {
   X,
 } from "lucide-react";
 import { PlatformBillingPanel } from "@/components/PlatformBillingPanel";
+import { CmsMasterSettingsSection } from "@/components/control-panel/CmsMasterSettingsSection";
 import { getStoredSessionToken, safeFetchJson } from "@/lib/apiClient";
 import { resolveDefaultCloudDomain } from "@/lib/serverConnection";
 import {
@@ -140,7 +142,7 @@ export interface ControlPanelAuditItem {
   actorRole: string;
   actionType: string;
   targetTenantSlug: string | null;
-  targetEntityType: "TENANT" | "LICENSE" | "DEVICE" | "USER";
+  targetEntityType: "TENANT" | "LICENSE" | "DEVICE" | "USER" | "PLATFORM" | "POLICY" | "BROADCAST";
   targetEntityId: string;
   details: string;
 }
@@ -161,7 +163,7 @@ interface PlatformControlPanelProps {
   /** Hide the built-in header/KPIs/tab bar (used inside the Platform Console shell). */
   embedded?: boolean;
   /** Controlled section when embedded. */
-  section?: "tenants" | "issue" | "audit" | "license" | "billing";
+  section?: "tenants" | "issue" | "audit" | "license" | "billing" | "cms";
 }
 
 function formatDateShort(raw?: string | null): string {
@@ -286,7 +288,7 @@ export function PlatformControlPanel({
   const dir = isAr ? "rtl" : "ltr";
 
   const [rootDomain, setRootDomain] = useState<string>(() => resolveDefaultCloudDomain());
-  const [mainTabState, setMainTab] = useState<"tenants" | "issue" | "audit" | "license" | "billing">("tenants");
+  const [mainTabState, setMainTab] = useState<"tenants" | "issue" | "audit" | "license" | "billing" | "cms">("tenants");
   // When embedded in the Platform Console shell, the sidebar controls which section is shown.
   const mainTab = section ?? mainTabState;
   const [tenants, setTenants] = useState<ControlPanelTenantItem[]>([]);
@@ -984,9 +986,26 @@ export function PlatformControlPanel({
           <Sliders className="w-4 h-4" />
           <span>{isAr ? "الاشتراكات والأسعار" : "Billing & Pricing"}</span>
         </button>
+        <button
+          type="button"
+          onClick={() => setMainTab("cms")}
+          data-testid="control-panel-cms-tab"
+          className={`min-h-[40px] px-4 rounded-xl font-extrabold text-xs inline-flex items-center gap-2 transition ${
+            mainTab === "cms"
+              ? "bg-emerald-600 text-white shadow-xs"
+              : "card-surface border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+          }`}
+        >
+          <Globe className="w-4 h-4" />
+          <span>{isAr ? "إدارة المحتوى والسياسات" : "CMS & Policies"}</span>
+        </button>
       </div>
 
       </>
+      )}
+
+      {mainTab === "cms" && (
+        <CmsMasterSettingsSection lang={lang} onToast={onToast} />
       )}
 
       {/* TAB 1: TENANTS LIST OR TENANT DETAIL */}
@@ -1294,7 +1313,7 @@ export function PlatformControlPanel({
                     <span>{isAr ? "رفع شعار المنشأة" : "Upload Logo"}</span>
                     <input id="fld-platformcontrolpanel-1" name="fld_platformcontrolpanel_2"
                       type="file"
-                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                      accept="image/png,image/jpeg,image/webp"
                       className="hidden"
                       disabled={uploadingLogo}
                       onChange={async (e) => {

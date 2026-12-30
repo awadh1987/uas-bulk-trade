@@ -14,6 +14,7 @@ export type ConsoleSection =
   | "governance"
   | "users"
   | "billing"
+  | "cms"
   | "generator"
   | "license"
   | "backups"

@@ -4,6 +4,7 @@ import { resolvePublicTenantFromRequest } from "@/lib/publicTenantResolver";
 import {
   readTenantBrandAssetFile,
   resolvePublicFilePath,
+  RASTER_ASSET_SECURITY_HEADERS,
 } from "@/lib/brandingAssets";
 
 export const dynamic = "force-dynamic";
@@ -15,6 +16,7 @@ function servePngBuffer(buf: Buffer, headers: Record<string, string>) {
       "Content-Type": "image/png",
       "Content-Length": String(buf.byteLength),
       "Cache-Control": "public, max-age=300, stale-while-revalidate=3600",
+      ...RASTER_ASSET_SECURITY_HEADERS,
       ...headers,
     },
   });
@@ -55,6 +57,7 @@ export async function GET(req: NextRequest) {
           "Content-Type": diskLogo.contentType,
           "Content-Length": String(diskLogo.buffer.byteLength),
           "Cache-Control": "public, max-age=300, stale-while-revalidate=3600",
+          ...RASTER_ASSET_SECURITY_HEADERS,
           ...tenantHeaders,
         },
       });

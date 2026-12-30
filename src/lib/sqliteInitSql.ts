@@ -3602,4 +3602,96 @@ CREATE INDEX "TeamChatAttachment_tenantSlug_channelId_createdAt_idx" ON "TeamCha
 CREATE INDEX "TeamChatAttachment_messageId_idx" ON "TeamChatAttachment"("messageId");
 
 -- CreateIndex
-CREATE INDEX "TeamChatAttachment_uploadedById_createdAt_idx" ON "TeamChatAttachment"("uploadedById", "createdAt");`;
+CREATE INDEX "TeamChatAttachment_uploadedById_createdAt_idx" ON "TeamChatAttachment"("uploadedById", "createdAt");
+
+-- CreateTable
+CREATE TABLE IF NOT EXISTS "PlatformMasterSettings" (
+    "id" TEXT NOT NULL PRIMARY KEY DEFAULT 'default',
+    "platformNameAr" TEXT NOT NULL DEFAULT 'منصة تجارة الجملة والتجزئة الموحدة',
+    "platformNameEn" TEXT NOT NULL DEFAULT 'UAS | Trading Online',
+    "taglineAr" TEXT NOT NULL DEFAULT 'تجارة الجملة والتجزئة • المستودعات والفروع • بوابات العملاء والمحاسبة',
+    "taglineEn" TEXT NOT NULL DEFAULT 'Wholesale & Partial Trading • Warehouses & Branches • Client Portals & ERP',
+    "logoLightUrl" TEXT,
+    "logoDarkUrl" TEXT,
+    "faviconUrl" TEXT,
+    "loginBannerUrl" TEXT,
+    "primaryColor" TEXT NOT NULL DEFAULT '#059669',
+    "secondaryColor" TEXT NOT NULL DEFAULT '#0f172a',
+    "accentColor" TEXT NOT NULL DEFAULT '#0284c7',
+    "defaultTheme" TEXT NOT NULL DEFAULT 'emerald',
+    "supportEmail" TEXT NOT NULL DEFAULT 'support@trading-ye.online',
+    "supportPhone" TEXT NOT NULL DEFAULT '',
+    "supportWhatsApp" TEXT NOT NULL DEFAULT '',
+    "footerLocationAr" TEXT NOT NULL DEFAULT 'الجمهورية اليمنية - صنعاء',
+    "footerLocationEn" TEXT NOT NULL DEFAULT 'Sana''a, Republic of Yemen',
+    "footerCopyrightAr" TEXT NOT NULL DEFAULT '© 2026 منصة تجارة الجملة والتجزئة الموحدة. جميع الحقوق محفوظة.',
+    "footerCopyrightEn" TEXT NOT NULL DEFAULT '© 2026 UAS Trading Online. All rights reserved.',
+    "legalTermsUrl" TEXT NOT NULL DEFAULT '/terms',
+    "privacyPolicyUrl" TEXT NOT NULL DEFAULT '/privacy',
+    "enableSovereigntyBadge" BOOLEAN NOT NULL DEFAULT true,
+    "sovereigntyBadgeTitleAr" TEXT NOT NULL DEFAULT 'سياسة سيادة البيانات وأمن البنية التحتية',
+    "sovereigntyBadgeTitleEn" TEXT NOT NULL DEFAULT 'Data Sovereignty & Infrastructure Security',
+    "sovereigntyBadgeTextAr" TEXT NOT NULL DEFAULT 'تُحفظ بيانات المنشآت والدفاتر المحاسبية ضمن بيئات معزولة مع تشفير النقل والتخزين وسجلات تدقيق كاملة.',
+    "sovereigntyBadgeTextEn" TEXT NOT NULL DEFAULT 'Tenant accounting ledgers and operational records remain strictly isolated with encrypted storage and full audit trails.',
+    "metadataJson" TEXT NOT NULL DEFAULT '{}',
+    "updatedBy" TEXT,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- CreateTable
+CREATE TABLE IF NOT EXISTS "CmsLandingSection" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT '__platform__',
+    "sectionKey" TEXT NOT NULL,
+    "locale" TEXT NOT NULL DEFAULT 'ar',
+    "title" TEXT NOT NULL DEFAULT '',
+    "subtitle" TEXT NOT NULL DEFAULT '',
+    "contentJson" TEXT NOT NULL DEFAULT '{}',
+    "sortOrder" INTEGER NOT NULL DEFAULT 0,
+    "isVisible" BOOLEAN NOT NULL DEFAULT true,
+    "updatedBy" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- CreateTable
+CREATE TABLE IF NOT EXISTS "CmsPolicyPage" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "tenantSlug" TEXT NOT NULL DEFAULT '__platform__',
+    "slug" TEXT NOT NULL,
+    "titleAr" TEXT NOT NULL,
+    "titleEn" TEXT NOT NULL,
+    "summaryAr" TEXT NOT NULL DEFAULT '',
+    "summaryEn" TEXT NOT NULL DEFAULT '',
+    "sectionsJson" TEXT NOT NULL DEFAULT '[]',
+    "version" TEXT NOT NULL DEFAULT '1.0',
+    "effectiveDate" TEXT NOT NULL DEFAULT '2026-01-01',
+    "isPublished" BOOLEAN NOT NULL DEFAULT true,
+    "updatedBy" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- CreateTable
+CREATE TABLE IF NOT EXISTS "SystemBroadcast" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "titleAr" TEXT NOT NULL,
+    "titleEn" TEXT NOT NULL,
+    "messageAr" TEXT NOT NULL,
+    "messageEn" TEXT NOT NULL,
+    "severity" TEXT NOT NULL DEFAULT 'info',
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "startsAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "expiresAt" DATETIME,
+    "isDismissible" BOOLEAN NOT NULL DEFAULT true,
+    "targetScope" TEXT NOT NULL DEFAULT 'all',
+    "createdBy" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "CmsLandingSection_tenantSlug_sectionKey_locale_key" ON "CmsLandingSection"("tenantSlug", "sectionKey", "locale");
+CREATE INDEX IF NOT EXISTS "CmsLandingSection_tenantSlug_isVisible_sortOrder_idx" ON "CmsLandingSection"("tenantSlug", "isVisible", "sortOrder");
+CREATE UNIQUE INDEX IF NOT EXISTS "CmsPolicyPage_tenantSlug_slug_key" ON "CmsPolicyPage"("tenantSlug", "slug");
+CREATE INDEX IF NOT EXISTS "CmsPolicyPage_tenantSlug_isPublished_idx" ON "CmsPolicyPage"("tenantSlug", "isPublished");
+CREATE INDEX IF NOT EXISTS "SystemBroadcast_isActive_startsAt_idx" ON "SystemBroadcast"("isActive", "startsAt");`;

@@ -1056,7 +1056,7 @@ export function TenantAdminConfigPanel({
                       <span>{isAr ? "رفع شعار المنشأة" : "Upload Logo"}</span>
                       <input id={`${formUid}-f16`} name="file_field_16"
                         type="file"
-                        accept="image/*,.svg"
+                        accept="image/png,image/jpeg,image/webp"
                         className="hidden"
                         onChange={(e) => void handleUploadAsset("logo", e.target.files?.[0])}
                       />
@@ -1066,7 +1066,7 @@ export function TenantAdminConfigPanel({
                       <span>{isAr ? "رفع أيقونة تبويب المتصفح" : "Upload Favicon"}</span>
                       <input id={`${formUid}-f17`} name="file_field_17"
                         type="file"
-                        accept="image/*,.ico,.svg"
+                        accept="image/png,image/x-icon,.ico,image/webp"
                         className="hidden"
                         onChange={(e) => void handleUploadAsset("favicon", e.target.files?.[0])}
                       />
@@ -1563,28 +1563,28 @@ export function TenantAdminConfigPanel({
                     field: "logoLightUrl" as const,
                     labelAr: "شعار الوضع الفاتح",
                     labelEn: "Light Logo",
-                    accept: "image/*,.svg",
+                    accept: "image/png,image/jpeg,image/webp",
                   },
                   {
                     kind: "logo-dark" as const,
                     field: "logoDarkUrl" as const,
                     labelAr: "شعار الوضع الداكن",
                     labelEn: "Dark Logo",
-                    accept: "image/*,.svg",
+                    accept: "image/png,image/jpeg,image/webp",
                   },
                   {
                     kind: "favicon" as const,
                     field: "faviconUrl" as const,
                     labelAr: "أيقونة تبويب المتصفح",
                     labelEn: "Browser Favicon",
-                    accept: "image/*,.ico,.svg",
+                    accept: "image/png,image/x-icon,.ico,image/webp",
                   },
                   {
                     kind: "login-banner" as const,
                     field: "loginBannerUrl" as const,
                     labelAr: "صورة بانر صفحة الدخول",
                     labelEn: "Login Banner",
-                    accept: "image/*,.svg",
+                    accept: "image/png,image/jpeg,image/webp",
                   },
                 ] as const
               ).map((slot) => {

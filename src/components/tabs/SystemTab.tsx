@@ -3336,7 +3336,7 @@ export function SystemTab({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
-                <input id={`${formUid}-f46`} name="text_field_46" aria-label={isAr ? "رابط صورة أو SVG مخصص (اختياري)..." : "Custom image/SVG URL (optional)..."}
+                <input id={`${formUid}-f46`} name="text_field_46" aria-label={isAr ? "رابط صورة مخصص (PNG/JPG/WebP)..." : "Custom raster image URL (optional)..."}
                   type="text"
                   value={cmsDraft.uasLogoCustomUrl ?? ""}
                   disabled={readOnly || !canManageCms}
@@ -3347,7 +3347,7 @@ export function SystemTab({
                       uasLogoStyle: e.target.value.trim() ? "custom" : prev.uasLogoStyle || "emerald-shield",
                     }))
                   }
-                  placeholder={isAr ? "رابط صورة أو SVG مخصص (اختياري)..." : "Custom image/SVG URL (optional)..."}
+                  placeholder={isAr ? "رابط صورة مخصص (PNG/JPG/WebP)..." : "Custom raster image URL (optional)..."}
                   className="flex-1 min-w-[180px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
                 />
                 <label className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5">
@@ -3355,7 +3355,7 @@ export function SystemTab({
                   <span>{isAr ? "رفع صورة" : "Upload"}</span>
                   <input id={`${formUid}-f47`} name="file_field_47"
                     type="file"
-                    accept="image/*,.svg"
+                    accept="image/png,image/jpeg,image/webp"
                     disabled={readOnly || !canManageCms}
                     className="hidden"
                     onChange={(e) =>
@@ -3440,7 +3440,7 @@ export function SystemTab({
                   <span>{isAr ? "رفع صورة" : "Upload"}</span>
                   <input id={`${formUid}-f50`} name="file_field_50"
                     type="file"
-                    accept="image/*,.svg"
+                    accept="image/png,image/jpeg,image/webp"
                     disabled={readOnly || !canManageCms}
                     className="hidden"
                     onChange={(e) =>
@@ -3516,7 +3516,7 @@ export function SystemTab({
                       <span>{isAr ? "رفع أيقونة" : "Upload Icon"}</span>
                       <input id={`${formUid}-f52`} name="file_field_52"
                         type="file"
-                        accept="image/*,.ico,.svg"
+                        accept="image/png,image/x-icon,.ico,image/webp"
                         disabled={readOnly || !canManageCms}
                         className="hidden"
                         onChange={(e) =>

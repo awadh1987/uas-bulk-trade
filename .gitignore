@@ -67,3 +67,4 @@ scripts/trading_ye_voice_hooks.py
 tmp/
 /COMPREHENSIVE-SYSTEM-AUDIT/
 *.bak
+*.dump
