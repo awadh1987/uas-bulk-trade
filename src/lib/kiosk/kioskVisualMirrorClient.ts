@@ -1,4 +1,3 @@
-import type { KioskWebRtcIceCandidate } from "@/lib/kiosk/kioskLiveSessionEngine";
 
 export interface KioskCanvasSnapshotInput {
   tenantNameAr: string;
