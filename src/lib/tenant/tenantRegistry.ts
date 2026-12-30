@@ -35,6 +35,11 @@ export interface TenantMetadata {
   updatedAt: string;
   maxSeats?: number;
   showOnHomepage?: boolean;
+  sector?: string;
+  logoUrl?: string;
+  brandColor?: string;
+  taglineAr?: string;
+  taglineEn?: string;
 }
 
 const inMemoryRegistry = new Map<string, TenantMetadata>();
@@ -291,6 +296,12 @@ function mapDbRowToTenantMetadata(row: {
   allowedModesJson: string;
   maxSeats: number;
   status: string;
+  showOnHomepage?: boolean;
+  sector?: string | null;
+  logoUrl?: string | null;
+  brandColor?: string | null;
+  taglineAr?: string | null;
+  taglineEn?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }): TenantMetadata {
@@ -341,6 +352,12 @@ function mapDbRowToTenantMetadata(row: {
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     maxSeats: row.maxSeats || 10,
+    ...(row.showOnHomepage !== undefined ? { showOnHomepage: row.showOnHomepage } : {}),
+    ...(row.sector ? { sector: row.sector } : {}),
+    ...(row.logoUrl ? { logoUrl: row.logoUrl } : {}),
+    ...(row.brandColor ? { brandColor: row.brandColor } : {}),
+    ...(row.taglineAr ? { taglineAr: row.taglineAr } : {}),
+    ...(row.taglineEn ? { taglineEn: row.taglineEn } : {}),
   };
 }
 
@@ -377,6 +394,12 @@ export async function upsertTenantInCentralDb(meta: TenantMetadata): Promise<voi
         allowedModesJson: JSON.stringify(meta.allowedModes || ["local", "lan", "cloud"]),
         maxSeats: meta.maxSeats ?? 10,
         status: meta.status || "ACTIVE",
+        ...(meta.showOnHomepage !== undefined ? { showOnHomepage: meta.showOnHomepage } : {}),
+        ...(meta.sector !== undefined ? { sector: meta.sector ?? null } : {}),
+        ...(meta.logoUrl !== undefined ? { logoUrl: meta.logoUrl ?? null } : {}),
+        ...(meta.brandColor !== undefined ? { brandColor: meta.brandColor ?? null } : {}),
+        ...(meta.taglineAr !== undefined ? { taglineAr: meta.taglineAr ?? null } : {}),
+        ...(meta.taglineEn !== undefined ? { taglineEn: meta.taglineEn ?? null } : {}),
       },
       create: {
         tenantId: meta.tenantId,
@@ -395,6 +418,12 @@ export async function upsertTenantInCentralDb(meta: TenantMetadata): Promise<voi
         allowedModesJson: JSON.stringify(meta.allowedModes || ["local", "lan", "cloud"]),
         maxSeats: meta.maxSeats ?? 10,
         status: meta.status || "ACTIVE",
+        showOnHomepage: meta.showOnHomepage ?? true,
+        sector: meta.sector ?? null,
+        logoUrl: meta.logoUrl ?? null,
+        brandColor: meta.brandColor ?? null,
+        taglineAr: meta.taglineAr ?? null,
+        taglineEn: meta.taglineEn ?? null,
       },
     });
   } catch {
@@ -582,6 +611,11 @@ export function updateTenantMetadata(
       | "localDbHost"
       | "schemaOrDb"
       | "showOnHomepage"
+      | "sector"
+      | "logoUrl"
+      | "brandColor"
+      | "taglineAr"
+      | "taglineEn"
     >
   >
 ): TenantMetadata | null {
@@ -604,6 +638,11 @@ export function updateTenantMetadata(
     ...(patch.isolationMode !== undefined ? { isolationMode: patch.isolationMode } : {}),
     ...(patch.schemaOrDb !== undefined ? { schemaOrDb: patch.schemaOrDb } : {}),
     ...(patch.showOnHomepage !== undefined ? { showOnHomepage: Boolean(patch.showOnHomepage) } : {}),
+    ...(patch.sector !== undefined ? { sector: patch.sector } : {}),
+    ...(patch.logoUrl !== undefined ? { logoUrl: patch.logoUrl } : {}),
+    ...(patch.brandColor !== undefined ? { brandColor: patch.brandColor } : {}),
+    ...(patch.taglineAr !== undefined ? { taglineAr: patch.taglineAr } : {}),
+    ...(patch.taglineEn !== undefined ? { taglineEn: patch.taglineEn } : {}),
     updatedAt: new Date().toISOString(),
   };
 

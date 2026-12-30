@@ -4,23 +4,27 @@
 CREATE TABLE IF NOT EXISTS "BarcodeAlias" (
     "id" TEXT NOT NULL,
     "tenantSlug" TEXT NOT NULL DEFAULT 'default',
-    "barcode" TEXT NOT NULL,
-    "normalizedBarcode" TEXT NOT NULL,
     "itemId" TEXT NOT NULL,
+    "conversionId" TEXT,
     "variantId" TEXT,
-    "unitId" TEXT,
-    "factorToBase" DECIMAL(18,6) NOT NULL DEFAULT 1,
-    "source" TEXT NOT NULL DEFAULT 'MANUAL',
+    "barcode" TEXT NOT NULL,
+    "symbology" TEXT NOT NULL DEFAULT 'CODE128',
+    "aliasType" TEXT NOT NULL DEFAULT 'LEGACY',
+    "note" TEXT,
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
     "createdById" TEXT,
+    "createdByName" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT "BarcodeAlias_pkey" PRIMARY KEY ("id")
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS "BarcodeAlias_tenantSlug_normalizedBarcode_key"
-    ON "BarcodeAlias"("tenantSlug", "normalizedBarcode");
-CREATE INDEX IF NOT EXISTS "BarcodeAlias_tenantSlug_itemId_idx"
-    ON "BarcodeAlias"("tenantSlug", "itemId");
+CREATE INDEX IF NOT EXISTS "BarcodeAlias_tenantSlug_barcode_idx"
+    ON "BarcodeAlias"("tenantSlug", "barcode");
+CREATE INDEX IF NOT EXISTS "BarcodeAlias_tenantSlug_itemId_isActive_idx"
+    ON "BarcodeAlias"("tenantSlug", "itemId", "isActive");
+CREATE INDEX IF NOT EXISTS "BarcodeAlias_conversionId_idx"
+    ON "BarcodeAlias"("conversionId");
 
 -- 14 columns reconciled across InventoryItem, PortalCatalogBoardItem, and LicenseState
 ALTER TABLE "InventoryItem" ADD COLUMN IF NOT EXISTS "mediaGalleryJson" TEXT;

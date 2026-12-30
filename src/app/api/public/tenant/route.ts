@@ -18,6 +18,7 @@ import {
   LEGACY_CLOUD_DOMAIN,
 } from "@/lib/serverConnection";
 import { jsonError } from "@/lib/apiHelpers";
+import { listMarketplaceMerchantsSummary } from "@/lib/marketplace/marketplaceService";
 
 export const dynamic = "force-dynamic";
 
@@ -166,6 +167,15 @@ export async function GET(req: NextRequest) {
     const effectiveRootDomain = resolvePublicRequestRootDomain(req);
     const defaultRootUrl = `https://${effectiveRootDomain}`;
 
+    const merchantMetricsBySlug = !isTenantWorkspace
+      ? new Map(
+          (await listMarketplaceMerchantsSummary(effectiveRootDomain).catch(() => [])).map((m) => [
+            m.slug,
+            m,
+          ])
+        )
+      : new Map();
+
     const activeTenants = !isTenantWorkspace
       ? listRegisteredTenants()
         .filter(
@@ -186,13 +196,20 @@ export async function GET(req: NextRequest) {
             !rawUrl ||
             (effectiveRootDomain !== LEGACY_CLOUD_DOMAIN && legacyRe.test(rawUrl)) ||
             (effectiveRootDomain !== "trading-ye.online" && /\.trading-ye\.online(\/|$)/i.test(rawUrl));
+          const summary = merchantMetricsBySlug.get(t.slug);
           return {
             slug: t.slug,
-            nameAr: t.nameAr || t.companyName || t.slug,
-            nameEn: t.nameEn || t.companyName || t.slug,
+            nameAr: summary?.nameAr || t.nameAr || t.companyName || t.slug,
+            nameEn: summary?.nameEn || t.nameEn || t.companyName || t.slug,
             tenantUrl: shouldRewriteUrl
               ? buildTenantWorkspaceUrl(t.slug, effectiveRootDomain)
               : rawUrl,
+            logoUrl: summary?.logoUrl ?? t.logoUrl ?? null,
+            brandColor: summary?.brandColor || t.brandColor || "#059669",
+            sector: summary?.sector || t.sector || "GENERAL_TRADING",
+            taglineAr: summary?.taglineAr || t.taglineAr || "",
+            taglineEn: summary?.taglineEn || t.taglineEn || "",
+            publishedItemCount: summary?.publishedItemCount ?? 0,
           };
         })
       : [];

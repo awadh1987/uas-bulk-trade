@@ -4,6 +4,9 @@ const isCapacitorExport = process.env.CAPACITOR_EXPORT === "1";
 
 const nextConfig: NextConfig = {
   ...(isCapacitorExport ? { output: "export" } : { output: "standalone" }),
+  experimental: {
+    webpackMemoryOptimizations: true,
+  },
   typescript: {
     ignoreBuildErrors: process.env.SKIP_NEXT_TYPECHECK === "1",
   },

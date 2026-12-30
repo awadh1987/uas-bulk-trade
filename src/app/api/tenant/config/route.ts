@@ -11,6 +11,7 @@ import {
   getTenantMetadata,
   updateTenantMetadata,
 } from "@/lib/tenant";
+import { invalidateMarketplaceCache } from "@/lib/marketplace/marketplaceService";
 import {
   extractCloudRootDomainFromOriginOrHost,
   LEGACY_CLOUD_DOMAIN,
@@ -605,10 +606,22 @@ async function handleSaveTenantConfig(req: NextRequest) {
         });
 
         const showOnHomepage = boolOpt("showOnHomepage");
-        const updatedMeta =
-          showOnHomepage !== undefined
-            ? updateTenantMetadata(tenantId, { showOnHomepage })
-            : null;
+        const sectorOpt = strOpt("sector");
+        const effectiveLogoForRegistry =
+          profile.logoLightUrl || profile.enterpriseLogoCustomUrl || profile.logoUrl || undefined;
+        const effectiveColorForRegistry =
+          profile.primaryColor || profile.brandColor || undefined;
+        const updatedMeta = updateTenantMetadata(tenantId, {
+          ...(showOnHomepage !== undefined ? { showOnHomepage } : {}),
+          ...(sectorOpt !== undefined ? { sector: sectorOpt || undefined } : {}),
+          ...(profile.legalNameAr ? { nameAr: profile.legalNameAr, companyName: profile.legalNameAr } : {}),
+          ...(profile.legalNameEn ? { nameEn: profile.legalNameEn } : {}),
+          ...(effectiveLogoForRegistry ? { logoUrl: effectiveLogoForRegistry } : {}),
+          ...(effectiveColorForRegistry ? { brandColor: effectiveColorForRegistry } : {}),
+          ...(profile.taglineAr ? { taglineAr: profile.taglineAr } : {}),
+          ...(profile.taglineEn ? { taglineEn: profile.taglineEn } : {}),
+        });
+        invalidateMarketplaceCache();
         const effectiveShowOnHomepage =
           updatedMeta?.showOnHomepage !== undefined
             ? updatedMeta.showOnHomepage

@@ -926,6 +926,16 @@ export function ProcurementTab({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 text-xs w-full md:w-auto">
+            <a
+              href="https://trading-ye.online/?mode=b2b"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="procurement-b2b-marketplace-link"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black shadow-sm transition shrink-0"
+            >
+              <ShoppingCart className="w-3.5 h-3.5" />
+              <span>الشراء من تجار المنصة (B2B)</span>
+            </a>
             {/* Mobile / Narrow Viewport Procurement Sub-Tab Dropdown */}
             <div className="md:hidden flex-1 min-w-[200px]">
               <select id={`${formUid}-f24`} name="procurement-subtab-select"

@@ -27,8 +27,9 @@ import {
 import { DualLogoBadge } from "@/components/DualLogoBadge";
 import { SubscriptionSignup } from "@/components/SubscriptionSignup";
 import { LandingInstallerCards } from "@/components/landing/LandingInstallerCards";
+import { OpenMarketplaceHub } from "@/components/landing/OpenMarketplaceHub";
 import { ThemeSwitcherControl } from "@/components/ThemeSwitcherControl";
-import { MotionModeToggle, SlideIn, Tilt3DCard, type SlideDirection } from "@/components/SlideMotion";
+import { MotionModeToggle, SlideIn, Tilt3DCard } from "@/components/SlideMotion";
 import { buildTenantAccentVars } from "@/lib/themeEngine";
 import { getApiBaseUrl, resetStaleTenantStateOnApexWeb } from "@/lib/apiClient";
 import { resolveBrandDisplayName, resolveEffectiveTagline } from "@/lib/branding";
@@ -184,9 +185,19 @@ export function LandingPage({
     windows: false,
     android: false,
   });
-  const [tenantSearchQuery, setTenantSearchQuery] = useState("");
   const [activeTenants, setActiveTenants] = useState<
-    Array<{ slug: string; nameAr: string; nameEn: string; tenantUrl: string }>
+    Array<{
+      slug: string;
+      nameAr: string;
+      nameEn: string;
+      tenantUrl: string;
+      logoUrl?: string | null;
+      brandColor?: string;
+      sector?: string;
+      taglineAr?: string;
+      taglineEn?: string;
+      publishedItemCount?: number;
+    }>
   >([]);
   const [tenantClientCards, setTenantClientCards] = useState<
     Array<{
@@ -1225,120 +1236,13 @@ export function LandingPage({
           </section>
         )}
 
-        {/* Active Commercial Workspaces Directory (shown when registered production merchants exist) */}
-        {!isTenantBranded && activeTenants.length > 0 && (
-          <section
-            data-testid="root-active-tenants-section"
-            className="max-w-7xl mx-auto px-4 sm:px-8 pb-24 sm:pb-10 space-y-5"
-          >
-            <SlideIn direction="curtain-side" durationMs={600}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="min-w-0">
-                <h3 dir="auto" className="text-xl font-black">
-                  {isAr ? "بوابات المنشآت النشطة (تسجيل الدخول)" : "Active UAS Company Workspaces"}
-                </h3>
-                <p dir="auto" className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  {isAr
-                    ? "اختر منشأتك للدخول المباشر إلى مساحة العمل المستقلة وبوابة العملاء الخاصة بها"
-                    : "Select a registered organization workspace to sign in directly"}
-                </p>
-              </div>
-              <span className="shrink-0 px-3 py-1 rounded-full accent-badge text-[11px] font-black">
-                {activeTenants.length} {isAr ? "منشأة نشطة" : "Active Workspaces"}
-              </span>
-            </div>
-            </SlideIn>
-
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3">
-              <input
-                id={`${formUid}-tenant-search`}
-                name="tenant_search"
-                type="search"
-                dir="auto"
-                value={tenantSearchQuery}
-                onChange={(e) => setTenantSearchQuery(e.target.value)}
-                placeholder={
-                  isAr
-                    ? "ابحث باسم المنشأة أو النطاق الفرعي..."
-                    : "Filter workspaces by name or subdomain..."
-                }
-                aria-label={isAr ? "بحث عن منشأة" : "Filter workspaces"}
-                className="w-full sm:w-80 px-3.5 py-2 rounded-xl text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 focus:outline-none focus:border-emerald-500"
-              />
-                <button
-                  type="button"
-                  data-testid="shuffle-tenants-btn"
-                  onClick={() => setActiveTenants((prev) => shuffleItems(prev))}
-                  className="shrink-0 whitespace-nowrap self-start sm:self-auto px-3.5 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-emerald-500 transition"
-                >
-                  {isAr ? "عشوائي / إعادة ترتيب" : "Shuffle"}
-                </button>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 min-w-0">
-              {activeTenants
-                .filter((t) => {
-                  const q = tenantSearchQuery.trim().toLowerCase();
-                  if (!q) return true;
-                  return (
-                    t.slug.toLowerCase().includes(q) ||
-                    t.nameAr.toLowerCase().includes(q) ||
-                    t.nameEn.toLowerCase().includes(q) ||
-                    t.tenantUrl.toLowerCase().includes(q)
-                  );
-                })
-                .map((tenant, idx) => {
-                  const tenantDirs: SlideDirection[] = [
-                    "from-bottom-left",
-                    "zoom-in",
-                    "from-bottom-right",
-                    "flip-3d-y",
-                    "swivel-3d",
-                    "flip-3d-x",
-                  ];
-                  return (
-                <SlideIn
-                  key={tenant.slug}
-                  direction={tenantDirs[idx % tenantDirs.length]}
-                  delayMs={Math.min(320, (idx % 6) * 55)}
-                  className="h-full min-w-0"
-                >
-                  <Tilt3DCard maxTiltDeg={4.5} className="h-full min-w-0">
-                    <a
-                      href={tenant.tenantUrl}
-                      data-testid={`root-tenant-card-${tenant.slug}`}
-                      className="card-surface rounded-2xl p-5 border border-slate-200 dark:border-slate-800 hover:border-emerald-500/70 hover:shadow-lg transition flex flex-col justify-between gap-4 group uas-light-card h-full min-w-0"
-                    >
-                      <div className="flex items-start justify-between gap-2 min-w-0">
-                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                          <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                            <Building2 className="w-5 h-5" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <h4 dir="auto" className="font-black text-sm truncate group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition">
-                              {isAr ? tenant.nameAr : tenant.nameEn}
-                            </h4>
-                            <div className="text-[11px] font-mono text-slate-500 truncate">
-                              <bdi dir="ltr">{tenant.tenantUrl}</bdi>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                      <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs min-w-0">
-                        <span className="font-mono font-bold text-slate-400 min-w-0 truncate">
-                          <bdi dir="ltr">{tenant.slug}.{displayRootDomain}</bdi>
-                        </span>
-                        <span className="shrink-0 whitespace-nowrap px-3 py-1.5 rounded-xl accent-bg font-black inline-flex items-center gap-1.5">
-                          <Lock className="w-3 h-3 shrink-0" />
-                          <span>{isAr ? "دخول" : "Sign In"}</span>
-                        </span>
-                      </div>
-                    </a>
-                  </Tilt3DCard>
-                </SlideIn>
-                  );
-                })}
-            </div>
-          </section>
+        {/* Open Marketplace Hub: Registered Merchants Directory, Cross-Tenant Catalog & Multi-Tenant Cart */}
+        {!isTenantBranded && (
+          <OpenMarketplaceHub
+            isAr={isAr}
+            displayRootDomain={displayRootDomain}
+            fallbackTenants={activeTenants}
+          />
         )}
 
         {!isTenantBranded && !isInstalledApp && <SubscriptionSignup isAr={isAr} />}
