@@ -1,3 +1,4 @@
+import type { KioskWebRtcIceCandidate } from "@/lib/kiosk/kioskLiveSessionEngine";
 
 export interface KioskCanvasSnapshotInput {
   tenantNameAr: string;
@@ -500,6 +501,12 @@ export function renderMaskedKioskSnapshotFrame(
     width,
     height,
   };
+}
+
+export interface KioskWebRtcSenderHandlers {
+  onOfferReady: (sessionId: string, offerSdp: string) => void;
+  onIceCandidate: (sessionId: string, candidate: KioskWebRtcIceCandidate) => void;
+  onEnded?: (sessionId: string) => void;
 }
 
 export interface ActiveKioskWebRtcSender {
