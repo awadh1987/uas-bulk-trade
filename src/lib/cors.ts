@@ -3,9 +3,9 @@ import { NextResponse } from "next/server";
 import { resolveDefaultCloudUrl } from "@/lib/serverConnection";
 import {
   extractSubdomainSlugFromHost,
+  getActiveCustomDomainSlugFromMemory,
   resolveMarketplaceHostInfo,
-} from "@/lib/tenant/tenantSlug";
-import { resolveActiveCustomDomainSlugSync } from "@/lib/tenant/customDomainService";
+} from "@/lib/tenant/edgeHostRouting";
 
 const ALLOWED_CORS_ORIGINS = new Set([
   "https://localhost",
@@ -58,7 +58,7 @@ export function isAllowedCorsOrigin(origin: string | null, requestHost?: string 
     if (
       (parsed.protocol === "https:" ||
         (process.env.NODE_ENV !== "production" && parsed.protocol === "http:")) &&
-      resolveActiveCustomDomainSlugSync(parsed.host)
+      getActiveCustomDomainSlugFromMemory(parsed.host)
     ) {
       if (requestHost) {
         const cleanReqHost = String(requestHost).split(",")[0]?.trim().toLowerCase() || "";

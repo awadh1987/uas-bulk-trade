@@ -4,9 +4,24 @@ import dnsPromises from "node:dns/promises";
 import fs from "node:fs";
 import path from "node:path";
 import type { Prisma, TenantCustomDomain } from "@prisma/client";
-import { normalizeHostname } from "@/lib/licensing/adminPortalHost";
 import { getDynamicDataDirectory, getTenantMetadata, resolveTenantBySlugAsync } from "./tenantRegistry";
-import { extractSubdomainSlugFromHost, validateTenantSlug } from "./tenantSlug";
+import {
+  clearActiveCustomDomainMemoryCache,
+  extractCleanHostname,
+  isUnboundExternalCustomHost,
+  normalizeAndValidateCustomDomain,
+  removeActiveCustomDomainMemoryEntry,
+  replaceActiveCustomDomainMemoryCache,
+  setActiveCustomDomainMemoryEntry,
+  extractSubdomainSlugFromHost,
+  validateTenantSlug,
+} from "./edgeHostRouting";
+
+export {
+  extractCleanHostname,
+  isUnboundExternalCustomHost,
+  normalizeAndValidateCustomDomain,
+};
 
 export type CustomDomainStatus =
   | "PENDING_DNS"
@@ -67,37 +82,6 @@ export interface CachedCustomDomainEntry {
 
 export const TXT_VERIFY_PREFIX = "_uas-verify";
 
-const STRICT_FQDN_REGEX =
-  /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
-
-const RESERVED_PLATFORM_DOMAINS = new Set<string>([
-  "trading-ye.online",
-  "www.trading-ye.online",
-  "adminportal.trading-ye.online",
-  "tenants.trading-ye.online",
-  "qat.world",
-  "www.qat.world",
-  "events-ye.services",
-  "www.events-ye.services",
-  "localhost",
-  "example.com",
-  "example.org",
-  "example.net",
-  "invalid",
-  "local",
-]);
-
-const RESERVED_SUFFIXES = [
-  ".trading-ye.online",
-  ".qat.world",
-  ".events-ye.services",
-  ".localhost",
-  ".local",
-  ".internal",
-  ".arpa",
-  ".localdomain",
-];
-
 let customDnsResolverOverride: CustomDomainDnsResolver | null = null;
 let customProvisionerOverride: CustomDomainProvisionerHooks | null = null;
 
@@ -114,121 +98,6 @@ export function getDefaultCnameTarget(): string {
 export function getDefaultServerIp(): string {
   const configured = String(process.env.CUSTOM_DOMAIN_SERVER_IP || "").trim();
   return configured || "199.247.0.53";
-}
-
-export function extractCleanHostname(rawHost?: string | null): string {
-  const clean = normalizeHostname(rawHost).replace(/\.+$/, "");
-  return clean;
-}
-
-function getConfiguredPlatformRootDomains(): string[] {
-  const roots = new Set<string>(["trading-ye.online", "qat.world", "events-ye.services"]);
-  for (const raw of [
-    process.env.APP_DOMAIN,
-    process.env.NEXT_PUBLIC_APP_DOMAIN,
-    process.env.UAS_ROOT_DOMAIN,
-  ]) {
-    const clean = String(raw || "")
-      .trim()
-      .toLowerCase()
-      .replace(/^https?:\/\//, "")
-      .split("/")[0]
-      ?.split(":")[0]
-      ?.replace(/^www\./, "")
-      ?.replace(/\.+$/, "");
-    if (clean && clean !== "localhost" && clean.includes(".")) {
-      roots.add(clean);
-    }
-  }
-  return Array.from(roots);
-}
-
-/**
- * Normalizes and strictly validates a tenant-claimed external custom domain.
- * Rejects URL schemes, paths, ports, IP literals, Nginx-unsafe characters, localhost,
- * platform apex domains (`trading-ye.online`, `qat.world`), and any platform subdomains.
- */
-export function normalizeAndValidateCustomDomain(rawDomain?: string | null): {
-  valid: boolean;
-  domain: string;
-  error?: string;
-} {
-  const trimmed = String(rawDomain || "").trim().toLowerCase().replace(/\.+$/, "");
-  if (!trimmed) {
-    return {
-      valid: false,
-      domain: "",
-      error: "اسم النطاق مطلوب / Custom domain is required",
-    };
-  }
-
-  if (
-    /[\s/\\:?#@"'`{};$<>!\r\n\t]/.test(trimmed) ||
-    trimmed.includes("..")
-  ) {
-    return {
-      valid: false,
-      domain: "",
-      error:
-        "يرجى إدخال اسم نطاق صالح بدون بروتوكول أو منفذ أو مسار (مثال: erp.company.com) / Enter a bare FQDN without scheme, port, path, or special characters",
-    };
-  }
-
-  // Block raw IPv4 addresses or IPv6 literals
-  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(trimmed) || trimmed.startsWith("[")) {
-    return {
-      valid: false,
-      domain: "",
-      error: "لا يمكن ربط عنوان IP كنطاق مخصص / IP addresses cannot be claimed as custom domains",
-    };
-  }
-
-  if (!STRICT_FQDN_REGEX.test(trimmed)) {
-    return {
-      valid: false,
-      domain: "",
-      error:
-        "صيغة النطاق غير صالحة؛ يجب أن يكون نطاقاً كاملاً من أحرف إنجليزية صغيرة (مثل erp.example.com) / Invalid FQDN syntax",
-    };
-  }
-
-  const dynamicRoots = getConfiguredPlatformRootDomains();
-  if (
-    RESERVED_PLATFORM_DOMAINS.has(trimmed) ||
-    RESERVED_SUFFIXES.some((suf) => trimmed.endsWith(suf)) ||
-    dynamicRoots.some((root) => trimmed === root || trimmed.endsWith(`.${root}`))
-  ) {
-    return {
-      valid: false,
-      domain: "",
-      error:
-        "لا يمكن حجز نطاقات المنصة أو النطاقات المحلية / Platform or reserved domains cannot be claimed",
-    };
-  }
-
-  return { valid: true, domain: trimmed };
-}
-
-/**
- * Returns true when the incoming Host / X-Forwarded-Host is an external multi-label FQDN
- * (not localhost, not an IP, not single-label internal upstream, and not *.trading-ye.online / *.qat.world).
- */
-export function isUnboundExternalCustomHost(rawHost?: string | null): boolean {
-  const hostname = extractCleanHostname(rawHost);
-  if (!hostname) return false;
-  if (!hostname.includes(".")) return false;
-  if (hostname.startsWith("[") || hostname.includes(":")) return false;
-  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname)) return false;
-  if (hostname === "localhost" || hostname.endsWith(".localhost") || hostname.endsWith(".local")) {
-    return false;
-  }
-  const roots = getConfiguredPlatformRootDomains();
-  for (const root of roots) {
-    if (hostname === root || hostname.endsWith(`.${root}`)) {
-      return false;
-    }
-  }
-  return STRICT_FQDN_REGEX.test(hostname);
 }
 
 function getCustomDomainRegistryFilePath(): string {
@@ -276,6 +145,7 @@ function loadDomainCacheFromDiskIfNeeded(): void {
   } catch {
     // Non-fatal cache read fallback
   }
+  replaceActiveCustomDomainMemoryCache(Array.from(domainCache.values()));
   domainCacheLoadedAtMs = now;
 }
 
@@ -325,20 +195,25 @@ function upsertCacheEntry(row: {
           ? row.updatedAt.toISOString()
           : String(row.updatedAt || new Date().toISOString()),
     });
+    setActiveCustomDomainMemoryEntry(cleanDomain, row.tenantSlug);
   } else {
     domainCache.delete(cleanDomain);
+    removeActiveCustomDomainMemoryEntry(cleanDomain);
   }
   saveDomainCacheToDisk();
 }
 
 function removeCacheEntry(domain: string): void {
   loadDomainCacheFromDiskIfNeeded();
-  domainCache.delete(domain.trim().toLowerCase());
+  const cleanDomain = domain.trim().toLowerCase();
+  domainCache.delete(cleanDomain);
+  removeActiveCustomDomainMemoryEntry(cleanDomain);
   saveDomainCacheToDisk();
 }
 
 export function resetCustomDomainCacheForTests(): void {
   domainCache.clear();
+  clearActiveCustomDomainMemoryCache();
   domainCacheLoadedAtMs = 0;
   domainCacheFileLoaded = "";
   centralDomainsSyncedOnce = false;
@@ -406,6 +281,7 @@ export async function syncCustomDomainsWithDb(force = false): Promise<void> {
       });
     }
     centralDomainsSyncedOnce = true;
+    replaceActiveCustomDomainMemoryCache(Array.from(domainCache.values()));
     saveDomainCacheToDisk();
   } catch {
     // Non-fatal fallback to disk/in-memory cache

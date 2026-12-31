@@ -63,5 +63,11 @@ export async function register() {
     } catch (error) {
       logStructured("error", "startup_sqlite_init_failed", { error });
     }
+    try {
+      const { syncCustomDomainsWithDb } = await import("@/lib/tenant/customDomainService");
+      await syncCustomDomainsWithDb(true);
+    } catch (error) {
+      logStructured("warn", "startup_custom_domains_sync_skipped", { error });
+    }
   }
 }

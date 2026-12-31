@@ -1,10 +1,13 @@
 import crypto from "node:crypto";
 import type { NextRequest, NextResponse } from "next/server";
 import { normalizeRole } from "@/lib/permissions";
+import {
+  AUTH_COOKIE_NAMES,
+  SESSION_COOKIE_NAME,
+} from "@/lib/tenant/edgeHostRouting";
 import type { UserRole } from "@/types/uas";
 
-export const SESSION_COOKIE_NAME = "uas_session";
-export const AUTH_COOKIE_NAMES = ["uas_session", "uas_token", "uas_auth", "uas_user"] as const;
+export { AUTH_COOKIE_NAMES, SESSION_COOKIE_NAME };
 export const SESSION_TOKEN_STORAGE_KEY = "uas_session_token";
 export const DEFAULT_SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
 

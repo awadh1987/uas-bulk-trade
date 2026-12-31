@@ -175,7 +175,7 @@ function resolveStandaloneBrandingDir(tenantKey?: string | null): string | null 
   try {
     if (fs.existsSync(/*turbopackIgnore: true*/ standaloneRoot)) {
       const target = path.join(/*turbopackIgnore: true*/ standaloneRoot, "data", "branding", safeKey);
-      if (path.resolve(target) !== path.resolve(resolveTenantBrandingDir(safeKey))) {
+      if (path.resolve(/*turbopackIgnore: true*/ target) !== path.resolve(/*turbopackIgnore: true*/ resolveTenantBrandingDir(safeKey))) {
         return target;
       }
     }
@@ -197,7 +197,7 @@ export function resolvePublicFilePath(relativePublicPath: string): string | null
     path.resolve(/*turbopackIgnore: true*/ projectRoot, ".next", "standalone", "public"),
   ];
   for (const pubRoot of roots) {
-    const candidate = path.resolve(pubRoot, cleanRel);
+    const candidate = path.resolve(/*turbopackIgnore: true*/ pubRoot, cleanRel);
     if (!candidate.startsWith(pubRoot + path.sep)) continue;
     try {
       if (fs.existsSync(/*turbopackIgnore: true*/ candidate) && fs.statSync(candidate).isFile()) {
@@ -305,7 +305,7 @@ export function saveTenantBrandAssetFile(params: {
     throw new Error("INVALID_IMAGE_MAGIC_BYTES: Only valid PNG, JPEG, WebP, or ICO raster images are allowed.");
   }
 
-  const primaryDir = path.resolve(resolveTenantBrandingDir(safeKey));
+  const primaryDir = path.resolve(/*turbopackIgnore: true*/ resolveTenantBrandingDir(safeKey));
   fs.mkdirSync(/*turbopackIgnore: true*/ primaryDir, { recursive: true });
   removeKindFilesInDir(primaryDir, params.kind);
 
@@ -320,7 +320,7 @@ export function saveTenantBrandAssetFile(params: {
   const standaloneDir = resolveStandaloneBrandingDir(safeKey);
   if (standaloneDir) {
     try {
-      const resolvedStandalone = path.resolve(standaloneDir);
+      const resolvedStandalone = path.resolve(/*turbopackIgnore: true*/ standaloneDir);
       fs.mkdirSync(/*turbopackIgnore: true*/ resolvedStandalone, { recursive: true });
       removeKindFilesInDir(resolvedStandalone, params.kind);
       const standaloneFile = path.resolve(/*turbopackIgnore: true*/ resolvedStandalone, fileName);
@@ -367,7 +367,7 @@ export function readTenantBrandAssetFile(
   );
   for (const dir of dirs) {
     try {
-      const resolvedDir = path.resolve(dir);
+      const resolvedDir = path.resolve(/*turbopackIgnore: true*/ dir);
       if (!fs.existsSync(/*turbopackIgnore: true*/ resolvedDir)) continue;
       const entries = fs.readdirSync(/*turbopackIgnore: true*/ resolvedDir);
       // Match both hashed filenames (`kind-<hash>.<ext>`) and legacy filenames (`kind.<ext>`)
@@ -412,9 +412,9 @@ export function resolveTenantLogoDataUri(
 
   const readConfinedFile = (absPath: string): string | null => {
     try {
-      const resolved = path.resolve(absPath);
-      const projectRoot = path.resolve(resolveProjectRoot());
-      const dataRoot = path.resolve(resolveDataRootDirectory());
+      const resolved = path.resolve(/*turbopackIgnore: true*/ absPath);
+      const projectRoot = path.resolve(/*turbopackIgnore: true*/ resolveProjectRoot());
+      const dataRoot = path.resolve(/*turbopackIgnore: true*/ resolveDataRootDirectory());
       if (
         !resolved.startsWith(projectRoot + path.sep) &&
         !resolved.startsWith(dataRoot + path.sep)
@@ -482,7 +482,7 @@ export function resolveTenantLogoDataUri(
       const encoded = readConfinedFile(pubPath);
       if (encoded) return encoded;
     }
-    const dataCandidate = path.join(resolveDataRootDirectory(), cleanRel);
+    const dataCandidate = path.join(/*turbopackIgnore: true*/ resolveDataRootDirectory(), cleanRel);
     const dataEncoded = readConfinedFile(dataCandidate);
     if (dataEncoded) return dataEncoded;
   }

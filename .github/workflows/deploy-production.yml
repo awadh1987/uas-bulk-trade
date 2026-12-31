@@ -48,13 +48,12 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Build production Next.js bundle (Webpack)
+      - name: Build production Next.js bundle (Turbopack)
         run: |
           NEXT_TELEMETRY_DISABLED=1 \
           UAS_BUILD_TARGET=cloud \
           NEXT_PUBLIC_UAS_BUILD_TARGET=cloud \
-          NODE_OPTIONS="--max-old-space-size=5632" \
-          npx next build --webpack
+          npx next build
 
       - name: Check VPS deploy secrets
         id: secrets_check

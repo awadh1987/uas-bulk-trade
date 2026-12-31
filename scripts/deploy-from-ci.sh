@@ -61,4 +61,4 @@ check_url "https://trading-ye.online/"
 check_url "https://market.trading-ye.online/"
 check_url "https://market-alnsyry.trading-ye.online/"
 
-echo "[deploy-from-ci] Deployment & strict TLS verification succeeded!"
+echo "[deploy-from-ci] Deployment & strict TLS verification (native Turbopack next start) succeeded!"

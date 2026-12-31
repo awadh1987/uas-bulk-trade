@@ -1,154 +1,25 @@
+import { NextRequest, NextResponse } from "next/server";
 import {
   isAdminPortalPathAllowed,
   isAdminPortalRequestHeaders,
 } from "@/lib/licensing/adminPortalHost";
-import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
-import { NextRequest, NextResponse } from "next/server";
-import { extractSubdomainSlugFromHost, resolveMarketplaceHostInfo } from "@/lib/tenant/tenantSlug";
 import {
+  AUTH_COOKIE_NAMES,
+  SESSION_COOKIE_NAME,
+  extractSubdomainSlugFromHost,
+  getActiveCustomDomainSlugFromMemory,
+  isApexCloudHost,
   isUnboundExternalCustomHost,
-  resolveActiveCustomDomainSlugSync,
-} from "@/lib/tenant/customDomainService";
+  readUnverifiedSessionTenantFromCookie,
+  resolveMarketplaceHostInfo,
+} from "@/lib/tenant/edgeHostRouting";
 import { buildCorsHeaders } from "@/lib/cors";
-import { AUTH_COOKIE_NAMES, SESSION_COOKIE_NAME } from "@/lib/authSession";
 
-type StaticIconEntry = {
-  body: Uint8Array;
-  contentType: string;
-  etag: string;
-};
-
-const STATIC_ROOT_ICON_SPECS: ReadonlyArray<{ route: string; file: string; contentType: string }> = [
-  { route: "/favicon-32x32.png", file: "favicon-32x32.png", contentType: "image/png" },
-  { route: "/favicon-16x16.png", file: "favicon-16x16.png", contentType: "image/png" },
-  { route: "/favicon.ico", file: "favicon.ico", contentType: "image/x-icon" },
-  { route: "/apple-touch-icon.png", file: "apple-touch-icon.png", contentType: "image/png" },
-];
-
-const staticIconCache = new Map<string, StaticIconEntry>();
-const tenantIconCache = new Map<string, { entry: StaticIconEntry | null; cachedAt: number }>();
-const TENANT_ICON_CACHE_MAX = 128;
-const TENANT_ICON_CACHE_TTL_MS = 10 * 60 * 1000;
-
-function setBoundedTenantIconCache(slug: string, entry: StaticIconEntry | null): void {
-  const now = Date.now();
-  if (tenantIconCache.size >= TENANT_ICON_CACHE_MAX) {
-    for (const [k, v] of tenantIconCache.entries()) {
-      if (now - v.cachedAt > TENANT_ICON_CACHE_TTL_MS) {
-        tenantIconCache.delete(k);
-      }
-    }
-    if (tenantIconCache.size >= TENANT_ICON_CACHE_MAX) {
-      const oldestKey = tenantIconCache.keys().next().value;
-      if (oldestKey) tenantIconCache.delete(oldestKey);
-    }
-  }
-  tenantIconCache.set(slug, { entry, cachedAt: now });
-}
-
-function loadTenantStaticIcon(slug: string): StaticIconEntry | null {
-  const safeSlug = slug.trim().toLowerCase().replace(/[^a-z0-9-]/g, "");
-  if (!safeSlug || safeSlug === "default") return null;
-  const cached = tenantIconCache.get(safeSlug);
-  if (cached && Date.now() - cached.cachedAt <= TENANT_ICON_CACHE_TTL_MS) {
-    return cached.entry;
-  }
-
-  const candidateDirs = [
-    path.join(/*turbopackIgnore: true*/ process.cwd(), "public", "og", safeSlug),
-    path.join(/*turbopackIgnore: true*/ process.cwd(), "..", "..", "public", "og", safeSlug),
-  ];
-  for (const dir of candidateDirs) {
-    try {
-      const fullPath = path.join(/*turbopackIgnore: true*/ dir, "icon-512.png");
-      if (fs.existsSync(/*turbopackIgnore: true*/ fullPath)) {
-        const buf = fs.readFileSync(/*turbopackIgnore: true*/ fullPath);
-        if (buf.byteLength > 0) {
-          const etag = `"${crypto.createHash("sha1").update(buf).digest("hex")}"`;
-          const entry: StaticIconEntry = {
-            body: new Uint8Array(buf),
-            contentType: "image/png",
-            etag,
-          };
-          setBoundedTenantIconCache(safeSlug, entry);
-          return entry;
-        }
-      }
-    } catch {
-      // Try next candidate directory
-    }
-  }
-  setBoundedTenantIconCache(safeSlug, null);
-  return null;
-}
-
-function loadStaticRootIcon(route: string): StaticIconEntry | null {
-  const cached = staticIconCache.get(route);
-  if (cached) return cached;
-
-  const spec = STATIC_ROOT_ICON_SPECS.find((item) => item.route === route);
-  if (!spec) return null;
-
-  const candidateDirs = [
-    path.join(/*turbopackIgnore: true*/ process.cwd(), "public"),
-    path.join(/*turbopackIgnore: true*/ process.cwd(), "..", "..", "public"),
-  ];
-  for (const dir of candidateDirs) {
-    try {
-      const fullPath = path.join(/*turbopackIgnore: true*/ dir, spec.file);
-      if (fs.existsSync(/*turbopackIgnore: true*/ fullPath)) {
-        const buf = fs.readFileSync(/*turbopackIgnore: true*/ fullPath);
-        if (buf.byteLength > 0) {
-          const etag = `"${crypto.createHash("sha1").update(buf).digest("hex")}"`;
-          const entry: StaticIconEntry = {
-            body: new Uint8Array(buf),
-            contentType: spec.contentType,
-            etag,
-          };
-          staticIconCache.set(route, entry);
-          return entry;
-        }
-      }
-    } catch {
-      // Try next candidate directory
-    }
-  }
-  return null;
-}
-
-for (const spec of STATIC_ROOT_ICON_SPECS) {
-  loadStaticRootIcon(spec.route);
-}
-
-function isApexCloudHost(rawHost: string | null): boolean {
-  const clean = (rawHost || "").split(",")[0].trim().toLowerCase().split(":")[0];
-  return (
-    clean === "trading-ye.online" ||
-    clean === "www.trading-ye.online" ||
-    clean === "qat.world" ||
-    clean === "www.qat.world"
-  );
-}
-
-function readUnverifiedSessionTenantFromCookie(cookieValue?: string | null): string | null {
-  if (!cookieValue || typeof cookieValue !== "string") return null;
-  const dotIdx = cookieValue.indexOf(".");
-  if (dotIdx <= 0) return null;
-  const payloadB64 = cookieValue.slice(0, dotIdx);
-  if (!payloadB64) return null;
-  try {
-    const decoded = JSON.parse(
-      Buffer.from(payloadB64, "base64url").toString("utf8")
-    ) as { tid?: unknown };
-    return typeof decoded?.tid === "string" && decoded.tid.trim()
-      ? decoded.tid.trim().toLowerCase()
-      : null;
-  } catch {
-    return null;
-  }
-}
+const TENANT_FAVICON_ROUTES = new Set<string>([
+  "/apple-touch-icon.png",
+  "/favicon-32x32.png",
+  "/favicon-16x16.png",
+]);
 
 export function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
@@ -165,40 +36,34 @@ export function proxy(request: NextRequest) {
       }
     );
   }
-  if (request.method === "GET" || request.method === "HEAD") {
-    const iconEntry = loadStaticRootIcon(pathname);
-    if (iconEntry) {
-      const forwardedHost = request.headers.get("x-forwarded-host");
-      const hostHeader = request.headers.get("host");
-      const iconSlug =
-        resolveActiveCustomDomainSlugSync(forwardedHost) ||
-        resolveActiveCustomDomainSlugSync(hostHeader) ||
-        resolveMarketplaceHostInfo(forwardedHost).tenantSlug ||
-        resolveMarketplaceHostInfo(hostHeader).tenantSlug ||
-        extractSubdomainSlugFromHost(forwardedHost) ||
-        extractSubdomainSlugFromHost(hostHeader);
-      const tenantOverride =
-        iconSlug && (pathname === "/apple-touch-icon.png" || pathname === "/favicon-32x32.png" || pathname === "/favicon-16x16.png")
-          ? loadTenantStaticIcon(iconSlug)
-          : null;
-      const effectiveIcon = tenantOverride || iconEntry;
-      const cacheHeaders = {
-        ETag: effectiveIcon.etag,
-        "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400",
-        Vary: "Host, X-Forwarded-Host",
-      };
-      if (request.headers.get("if-none-match") === effectiveIcon.etag) {
-        return new NextResponse(null, { status: 304, headers: cacheHeaders });
-      }
-      return new NextResponse(request.method === "HEAD" ? null : Buffer.from(effectiveIcon.body), {
-        status: 200,
-        headers: {
-          "Content-Type": effectiveIcon.contentType,
-          "Content-Length": String(effectiveIcon.body.byteLength),
-          ...cacheHeaders,
-        },
-      });
+
+  // Tenant-specific favicons rewrite cleanly to /api/public/tenant/favicon (zero node:fs / node:crypto in proxy).
+  // Root platform icons (/favicon-32x32.png, /favicon-16x16.png, /favicon.ico, /apple-touch-icon.png) pass through
+  // directly to Next.js static public/ serving.
+  if (
+    (request.method === "GET" || request.method === "HEAD") &&
+    TENANT_FAVICON_ROUTES.has(pathname)
+  ) {
+    const forwardedHost = request.headers.get("x-forwarded-host");
+    const hostHeader = request.headers.get("host");
+    const iconSlug =
+      getActiveCustomDomainSlugFromMemory(forwardedHost) ||
+      getActiveCustomDomainSlugFromMemory(hostHeader) ||
+      resolveMarketplaceHostInfo(forwardedHost).tenantSlug ||
+      resolveMarketplaceHostInfo(hostHeader).tenantSlug ||
+      extractSubdomainSlugFromHost(forwardedHost) ||
+      extractSubdomainSlugFromHost(hostHeader);
+
+    if (iconSlug && iconSlug !== "default") {
+      const favUrl = request.nextUrl.clone();
+      favUrl.protocol = "http:";
+      favUrl.pathname = "/api/public/tenant/favicon";
+      favUrl.searchParams.set("slug", iconSlug);
+      const res = NextResponse.rewrite(favUrl);
+      res.headers.set("Vary", "Host, X-Forwarded-Host");
+      return res;
     }
+    return NextResponse.next();
   }
 
   const isApiRoute = pathname.startsWith("/api/");
@@ -233,8 +98,8 @@ export function proxy(request: NextRequest) {
   const effectiveHost = forwardedHost || hostHeader;
   const corsHeaders = isApiRoute ? buildCorsHeaders(request.headers.get("origin"), effectiveHost) : {};
   const customDomainSlug =
-    resolveActiveCustomDomainSlugSync(forwardedHost) ||
-    resolveActiveCustomDomainSlugSync(hostHeader);
+    getActiveCustomDomainSlugFromMemory(forwardedHost) ||
+    getActiveCustomDomainSlugFromMemory(hostHeader);
   const marketHostInfo = resolveMarketplaceHostInfo(effectiveHost);
   const subSlug = marketHostInfo.isMarketplaceHost
     ? null

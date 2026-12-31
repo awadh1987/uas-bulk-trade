@@ -51,8 +51,8 @@ function computeCachedFileSha256(filePath: string, stat: fs.Stats): string {
 
 function resolveDownloadsDir(): string {
   const candidates = [
-    path.join(process.cwd(), "public", "downloads"),
-    path.join(process.cwd(), ".next", "standalone", "public", "downloads"),
+    path.join(/*turbopackIgnore: true*/ process.cwd(), "public", "downloads"),
+    path.join(/*turbopackIgnore: true*/ process.cwd(), ".next", "standalone", "public", "downloads"),
   ];
   for (const dir of candidates) {
     if (fs.existsSync(/*turbopackIgnore: true*/ dir)) {
