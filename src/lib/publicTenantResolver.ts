@@ -9,6 +9,7 @@ import {
   isReservedOrInfraTenantSlug,
   isUnboundExternalCustomHost,
   resolveActiveCustomDomainSlugAsync,
+  resolveMarketplaceHostInfo,
   resolveTenantBySlugAsync,
   syncTenantRegistryWithDb,
 } from "@/lib/tenant";
@@ -76,10 +77,15 @@ export async function resolvePublicTenantFromRequest(
     req.headers.get("x-forwarded-host") ||
     req.headers.get("host") ||
     new URL(req.url, "http://localhost").host;
+  const marketHostTenant =
+    resolveMarketplaceHostInfo(req.headers.get("x-forwarded-host")).tenantSlug ||
+    resolveMarketplaceHostInfo(req.headers.get("host")).tenantSlug ||
+    resolveMarketplaceHostInfo(new URL(req.url, "http://localhost").host).tenantSlug;
   const hostSubSlug =
     extractSubdomainSlugFromHost(req.headers.get("x-forwarded-host")) ||
     extractSubdomainSlugFromHost(req.headers.get("host")) ||
-    extractSubdomainSlugFromHost(new URL(req.url, "http://localhost").host);
+    extractSubdomainSlugFromHost(new URL(req.url, "http://localhost").host) ||
+    marketHostTenant;
   const customDomainSlug = hostSubSlug
     ? null
     : await resolveActiveCustomDomainSlugAsync(rawHost);

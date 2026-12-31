@@ -76,7 +76,13 @@ export async function generateMetadata(): Promise<Metadata> {
       title,
       robots: { index: false, follow: false },
       ...(branding?.effectiveFaviconUrl
-        ? { icons: { icon: branding.effectiveFaviconUrl } }
+        ? {
+            icons: {
+              icon: [{ url: branding.effectiveFaviconUrl }],
+              shortcut: [{ url: branding.effectiveFaviconUrl }],
+              apple: [{ url: branding.effectiveFaviconUrl }],
+            },
+          }
         : {}),
     };
   }

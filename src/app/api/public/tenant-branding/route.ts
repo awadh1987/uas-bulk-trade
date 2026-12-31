@@ -12,10 +12,12 @@ import {
   extractSubdomainSlugFromHost,
   findTenantBySlug,
   resolveActiveCustomDomainSlugAsync,
+  resolveMarketplaceHostInfo,
   resolveTenantBySlugAsync,
   runWithTenant,
   syncTenantRegistryWithDb,
 } from "@/lib/tenant";
+import { resolveTenantBrand } from "@/lib/tenant/tenantBrandResolver";
 
 export const dynamic = "force-dynamic";
 
@@ -61,9 +63,10 @@ export async function GET(req: NextRequest) {
       })();
 
     const hostname = normalizeHostname(rawHost);
+    const marketHost = resolveMarketplaceHostInfo(rawHost);
     const subSlug = extractSubdomainSlugFromHost(rawHost);
     const customSlug = subSlug ? null : await resolveActiveCustomDomainSlugAsync(rawHost);
-    const hostSlug = subSlug || customSlug;
+    const hostSlug = marketHost.tenantSlug || subSlug || customSlug;
 
     let targetTenantId = "default";
     let effectiveSlug: string | null = null;
@@ -110,6 +113,7 @@ export async function GET(req: NextRequest) {
 
     const normalized = normalizeCommercialLandingCopy(profile) || profile;
     const brand = resolveEffectiveBrandInfo(normalized, effectiveSlug);
+    const canonical = resolveTenantBrand(profile, effectiveSlug);
     const isTenantWorkspace = Boolean(effectiveSlug && effectiveSlug !== "default");
 
     return NextResponse.json(
@@ -119,19 +123,19 @@ export async function GET(req: NextRequest) {
         tenantSlug: effectiveSlug,
         branding: {
           whiteLabelEnabled: brand.whiteLabelEnabled,
-          brandDisplayNameAr: brand.brandDisplayNameAr,
-          brandDisplayNameEn: brand.brandDisplayNameEn,
-          brandShortMark: brand.brandShortMark,
-          primaryColor: brand.primaryColor,
-          accentColor: brand.accentColor,
+          brandDisplayNameAr: canonical.nameAr,
+          brandDisplayNameEn: canonical.nameEn,
+          brandShortMark: canonical.brandShortMark,
+          primaryColor: canonical.primaryColor,
+          accentColor: canonical.accentColor,
           surfaceThemeDefault: brand.surfaceThemeDefault || settings?.defaultTheme || "emerald",
           logoLightUrl: normalized?.logoLightUrl ?? null,
           logoDarkUrl: normalized?.logoDarkUrl ?? null,
-          effectiveLogoUrl: brand.effectiveLogoUrl,
-          effectiveLogoLightUrl: brand.effectiveLogoLightUrl,
+          effectiveLogoUrl: canonical.logoUrl,
+          effectiveLogoLightUrl: canonical.logoUrl,
           effectiveLogoDarkUrl: brand.effectiveLogoDarkUrl,
           faviconUrl: normalized?.faviconUrl ?? null,
-          effectiveFaviconUrl: brand.effectiveFaviconUrl,
+          effectiveFaviconUrl: canonical.faviconUrl,
           loginBannerUrl: normalized?.loginBannerUrl ?? null,
           loginHeadlineAr: normalized?.loginHeadlineAr ?? null,
           loginHeadlineEn: normalized?.loginHeadlineEn ?? null,
@@ -141,14 +145,16 @@ export async function GET(req: NextRequest) {
           footerCopyrightEn: normalized?.footerCopyrightEn ?? null,
           documentFooterNoteAr: normalized?.documentFooterNoteAr ?? null,
           documentFooterNoteEn: normalized?.documentFooterNoteEn ?? null,
-          taglineAr: brand.taglineAr,
-          taglineEn: brand.taglineEn,
+          taglineAr: canonical.taglineAr,
+          taglineEn: canonical.taglineEn,
+          descriptionAr: canonical.descriptionAr,
+          descriptionEn: canonical.descriptionEn,
           welcomeNoticeAr: normalized?.welcomeNoticeAr || "",
           welcomeNoticeEn: normalized?.welcomeNoticeEn || "",
           tabTitleEn: brand.tabTitleEn,
-          hasCustomLogo: brand.hasCustomLogo,
-          hasCustomFavicon: brand.hasCustomFavicon,
-          hasCustomBrand: brand.hasCustomBrand,
+          hasCustomLogo: canonical.hasCustomLogo,
+          hasCustomFavicon: canonical.hasCustomFavicon,
+          hasCustomBrand: brand.hasCustomBrand || canonical.hasCustomLogo || canonical.hasCustomFavicon,
           defaultLang: settings?.defaultLang === "en" ? "en" : "ar",
         },
       },

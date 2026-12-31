@@ -12,9 +12,11 @@ import { isSafeMediaUrl } from "@/lib/security/safeUrl";
 import {
   extractSubdomainSlugFromHost,
   findTenantBySlug,
+  resolveMarketplaceHostInfo,
   resolveTenantBySlugAsync,
   runWithTenant,
 } from "@/lib/tenant";
+import { resolveTenantBrand } from "@/lib/tenant/tenantBrandResolver";
 import { resolveActiveCustomDomainSlugSync } from "@/lib/tenant/customDomainService";
 
 export type TenantMetadataRouteKind = "root" | "portal" | "commercial" | "workspace";
@@ -82,8 +84,10 @@ export async function buildTenantPageMetadata(options?: {
       const rawProto = reqHeaders.get("x-forwarded-proto") || "https";
       origin = normalizeOriginFromHeaders(rawHost, rawProto);
 
+      const marketHost = resolveMarketplaceHostInfo(rawHost);
       const customSlug = resolveActiveCustomDomainSlugSync(rawHost);
-      const hostSlug = customSlug || extractSubdomainSlugFromHost(rawHost);
+      const hostSlug =
+        marketHost.tenantSlug || customSlug || extractSubdomainSlugFromHost(rawHost);
       const matched = hostSlug
         ? (await resolveTenantBySlugAsync(hostSlug)) || findTenantBySlug(hostSlug)
         : null;
@@ -101,16 +105,16 @@ export async function buildTenantPageMetadata(options?: {
         slug = effectiveSlug || "default";
 
         const brand = resolveEffectiveBrandInfo(profile, effectiveSlug === "default" ? null : effectiveSlug);
-        const displayNameAr =
-          profile?.brandDisplayNameAr?.trim() ||
-          profile?.legalNameAr?.trim() ||
-          brand.tabTitleEn;
+        const canonical = resolveTenantBrand(rawProfile, effectiveSlug === "default" ? null : effectiveSlug, matched);
+        const displayNameAr = canonical.nameAr || brand.tabTitleEn;
         siteName = effectiveSlug === "default" ? DEFAULT_TAB_TITLE : displayNameAr;
 
         const baseDescription = truncateDescription(
-          profile?.taglineAr?.trim() ||
-            profile?.heroSubtitleAr?.trim() ||
-            DEFAULT_DESCRIPTION_AR
+          effectiveSlug === "default"
+            ? profile?.taglineAr?.trim() ||
+              profile?.heroSubtitleAr?.trim() ||
+              DEFAULT_DESCRIPTION_AR
+            : canonical.descriptionAr
         );
 
         if (routeKind === "portal") {
@@ -155,13 +159,21 @@ export async function buildTenantPageMetadata(options?: {
           ? `/og/${safeSlug}/og-image.png`
           : `/api/public/tenant/og-image?slug=${encodeURIComponent(safeSlug || "default")}`;
 
-        if (hasStaticIcon) {
+        if (effectiveSlug !== "default") {
+          // Always serve the tenant's live uploaded favicon/logo (or brand monogram SVG) first,
+          // never a stale static /og/<slug>/icon-512.png snapshot or generic UAS icon.
+          icons = {
+            icon: [{ url: canonical.faviconUrl }],
+            shortcut: [{ url: canonical.faviconUrl }],
+            apple: [{ url: canonical.faviconUrl }],
+          };
+        } else if (hasStaticIcon) {
           const staticIconUrl = `/og/${safeSlug}/icon-512.png`;
           icons = {
             icon: [
               { url: staticIconUrl, sizes: "512x512", type: "image/png" },
               ...(brand.hasCustomBrand
-                ? [{ url: brand.effectiveFaviconUrl, type: "image/png" }]
+                ? [{ url: canonical.faviconUrl }]
                 : [
                     { url: "/favicon-32x32.png", sizes: "32x32", type: "image/png" },
                     { url: "/favicon.ico", sizes: "any" },
@@ -172,9 +184,9 @@ export async function buildTenantPageMetadata(options?: {
           };
         } else if (brand.hasCustomBrand) {
           icons = {
-            icon: [{ url: brand.effectiveFaviconUrl, type: "image/png" }],
-            shortcut: [{ url: brand.effectiveFaviconUrl, type: "image/png" }],
-            apple: [{ url: brand.effectiveFaviconUrl, type: "image/png" }],
+            icon: [{ url: canonical.faviconUrl }],
+            shortcut: [{ url: canonical.faviconUrl }],
+            apple: [{ url: canonical.faviconUrl }],
           };
         }
 

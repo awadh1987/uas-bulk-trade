@@ -11,6 +11,7 @@ import {
   type TenantMetadata,
 } from "@/lib/tenant";
 import { resolveEffectiveBrandInfo } from "@/lib/branding";
+import { resolveTenantBrand } from "@/lib/tenant/tenantBrandResolver";
 import { normalizeCommercialLandingCopy } from "@/lib/commercialLandingCopy";
 import { isSyntheticPublicTenant } from "@/lib/testRecordHygiene";
 import { normalizeCatalogSearchText } from "@/lib/catalog/catalogSearchEngine";
@@ -324,26 +325,17 @@ async function collectTenantMarketplaceData(
           .catch(() => []),
       ]);
 
-      const nameAr =
-        (profile?.whiteLabelEnabled ? profile.brandDisplayNameAr : null) ||
-        meta.nameAr ||
-        profile?.legalNameAr ||
-        meta.companyName ||
-        slug;
-      const nameEn =
-        (profile?.whiteLabelEnabled ? profile.brandDisplayNameEn : null) ||
-        meta.nameEn ||
-        profile?.legalNameEn ||
-        meta.companyName ||
-        slug;
+      const resolvedBrand = resolveTenantBrand(profile, slug, meta);
+      const nameAr = resolvedBrand.nameAr;
+      const nameEn = resolvedBrand.nameEn;
       const logoUrl = toSafePublicLogoUrl(
-        meta.logoUrl || profile?.logoLightUrl || profile?.enterpriseLogoCustomUrl || profile?.logoUrl,
+        resolvedBrand.uploadedLogoUrl || resolvedBrand.logoUrl,
         slug
-      );
-      const brandColor = meta.brandColor || profile?.primaryColor || profile?.brandColor || "#059669";
+      ) || resolvedBrand.logoUrl;
+      const brandColor = resolvedBrand.primaryColor;
       const sector = meta.sector || "GENERAL_TRADING";
-      const taglineAr = meta.taglineAr || profile?.taglineAr || "";
-      const taglineEn = meta.taglineEn || profile?.taglineEn || "";
+      const taglineAr = resolvedBrand.taglineAr;
+      const taglineEn = resolvedBrand.taglineEn;
       const rawWa = String(
         profile?.contactWhatsApp || profile?.contactPhone || profile?.phone || ""
       ).replace(/[^\d+]/g, "");
@@ -676,21 +668,10 @@ export async function resolveTenantStorefrontBranding(
       const normalized = normalizeCommercialLandingCopy(rawProfile) || rawProfile;
       const effectiveSlug = meta.slug || cleanSlug;
       const brand = resolveEffectiveBrandInfo(normalized, effectiveSlug);
+      const canonical = resolveTenantBrand(rawProfile, effectiveSlug, meta);
 
-      const rawNameAr =
-        (normalized?.whiteLabelEnabled ? normalized.brandDisplayNameAr : null) ||
-        normalized?.legalNameAr ||
-        meta.nameAr ||
-        meta.companyName ||
-        brand.brandDisplayNameAr ||
-        effectiveSlug;
-      const rawNameEn =
-        (normalized?.whiteLabelEnabled ? normalized.brandDisplayNameEn : null) ||
-        normalized?.legalNameEn ||
-        meta.nameEn ||
-        meta.companyName ||
-        brand.brandDisplayNameEn ||
-        effectiveSlug;
+      const rawNameAr = canonical.nameAr;
+      const rawNameEn = canonical.nameEn;
 
       const rawWa = String(
         normalized?.contactWhatsApp || normalized?.contactPhone || normalized?.phone || ""
@@ -700,16 +681,10 @@ export async function resolveTenantStorefrontBranding(
       const contactAddressRaw = String(normalized?.contactAddress || normalized?.address || "").trim();
       const supportEmailRaw = String(normalized?.supportEmail || normalized?.email || "").trim();
 
-      const taglineAr = String(normalized?.taglineAr || meta.taglineAr || "").trim();
-      const taglineEn = String(normalized?.taglineEn || meta.taglineEn || "").trim();
-      const descriptionAr =
-        taglineAr ||
-        String(normalized?.aboutMissionAr || normalized?.heroSubtitleAr || "").trim() ||
-        `تصفح أصناف وعروض ${rawNameAr} المباشرة مع طلب فوري عبر السلة أو واتساب.`;
-      const descriptionEn =
-        taglineEn ||
-        String(normalized?.aboutMissionEn || normalized?.heroSubtitleEn || "").trim() ||
-        `Shop wholesale & retail catalog directly from ${rawNameEn} with fast cart & WhatsApp ordering.`;
+      const taglineAr = canonical.taglineAr;
+      const taglineEn = canonical.taglineEn;
+      const descriptionAr = canonical.descriptionAr;
+      const descriptionEn = canonical.descriptionEn;
 
       const surfaceTheme = String(normalized?.surfaceThemeDefault || "").trim().toLowerCase();
       const settingsTheme = String(settings?.defaultTheme || "emerald").trim().toLowerCase();
@@ -721,13 +696,9 @@ export async function resolveTenantStorefrontBranding(
           : "emerald";
       const defaultLang: "ar" | "en" = settings?.defaultLang === "en" ? "en" : "ar";
 
-      const safeLogoUrl = toSafePublicLogoUrl(
-        normalized?.logoLightUrl ||
-          normalized?.enterpriseLogoCustomUrl ||
-          normalized?.logoUrl ||
-          meta.logoUrl,
-        effectiveSlug
-      );
+      const safeLogoUrl = canonical.uploadedLogoUrl
+        ? toSafePublicLogoUrl(canonical.uploadedLogoUrl, effectiveSlug)
+        : null;
 
       return {
         tenantSlug: effectiveSlug,
@@ -736,14 +707,14 @@ export async function resolveTenantStorefrontBranding(
         nameEn: rawNameEn,
         legalNameAr: String(normalized?.legalNameAr || rawNameAr),
         legalNameEn: String(normalized?.legalNameEn || rawNameEn),
-        brandShortMark: brand.brandShortMark,
+        brandShortMark: canonical.brandShortMark || brand.brandShortMark,
         logoUrl: safeLogoUrl,
-        effectiveLogoUrl: safeLogoUrl || brand.effectiveLogoUrl,
-        faviconUrl: brand.customFaviconUrl,
-        effectiveFaviconUrl: brand.effectiveFaviconUrl,
-        brandColor: brand.primaryColor || meta.brandColor || "#059669",
-        accentColor: brand.accentColor || brand.primaryColor || "#059669",
-        whiteLabelEnabled: Boolean(normalized?.whiteLabelEnabled),
+        effectiveLogoUrl: safeLogoUrl || canonical.logoUrl,
+        faviconUrl: canonical.uploadedFaviconUrl,
+        effectiveFaviconUrl: canonical.faviconUrl,
+        brandColor: canonical.primaryColor,
+        accentColor: canonical.accentColor,
+        whiteLabelEnabled: canonical.whiteLabelEnabled,
         defaultTheme,
         defaultLang,
         taglineAr,

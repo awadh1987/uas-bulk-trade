@@ -902,7 +902,7 @@ export function PanoramicMarketplaceShowcase({
                   <img
                     src={m.logoUrl}
                     alt={isAr ? m.nameAr : m.nameEn}
-                    className="w-11 h-11 rounded-2xl object-cover border border-[var(--border-color)] bg-white shrink-0"
+                    className="w-11 h-11 rounded-2xl object-contain p-0.5 border border-[var(--border-color)] bg-white shrink-0"
                   />
                 ) : (
                   <div
@@ -1173,7 +1173,7 @@ export function PanoramicMarketplaceShowcase({
                         <img
                           src={activeSlide.tenantLogoUrl}
                           alt=""
-                          className="w-5 h-5 rounded-full object-cover bg-white"
+                          className="w-5 h-5 rounded-full object-contain bg-white p-0.5"
                         />
                       ) : (
                         <span
@@ -1916,7 +1916,7 @@ export function PanoramicMarketplaceShowcase({
                       <img
                         src={m.logoUrl}
                         alt={isAr ? m.nameAr : m.nameEn}
-                        className="w-11 h-11 rounded-2xl object-cover border border-[var(--border-color)] bg-white shrink-0"
+                        className="w-11 h-11 rounded-2xl object-contain p-0.5 border border-[var(--border-color)] bg-white shrink-0"
                       />
                     ) : (
                       <div

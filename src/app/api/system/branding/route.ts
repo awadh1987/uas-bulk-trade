@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { prisma, withTenantRoute } from "@/lib/prisma";
+import { invalidateMarketplaceCache } from "@/lib/marketplace/marketplaceService";
 import { recordAuditDiffTx } from "@/lib/accounting/ledgerService";
 import { appendAuditLogTx, getBootstrapState } from "@/lib/serverBootstrap";
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
@@ -166,6 +168,15 @@ async function handleUpdateBranding(req: NextRequest) {
         return profile;
       });
       const state = await getBootstrapState();
+      invalidateMarketplaceCache();
+      try {
+        revalidatePath("/", "layout");
+        revalidatePath("/marketplace");
+        revalidatePath("/portal");
+        revalidatePath("/admin");
+      } catch {
+        // Ignore outside request store
+      }
       return NextResponse.json({ enterpriseProfile: resetProfile, state });
     }
 
@@ -401,6 +412,15 @@ async function handleUpdateBranding(req: NextRequest) {
     });
 
     const state = await getBootstrapState();
+    invalidateMarketplaceCache();
+    try {
+      revalidatePath("/", "layout");
+      revalidatePath("/marketplace");
+      revalidatePath("/portal");
+      revalidatePath("/admin");
+    } catch {
+      // Ignore outside request store
+    }
     return NextResponse.json({ enterpriseProfile: updated, state });
   } catch (error) {
     console.error("PUT /api/system/branding error:", error);

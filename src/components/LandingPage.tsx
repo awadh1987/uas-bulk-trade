@@ -35,6 +35,7 @@ import { MotionModeToggle, SlideIn, Tilt3DCard } from "@/components/SlideMotion"
 import { buildTenantAccentVars } from "@/lib/themeEngine";
 import { getApiBaseUrl, resetStaleTenantStateOnApexWeb } from "@/lib/apiClient";
 import { resolveBrandDisplayName, resolveEffectiveTagline } from "@/lib/branding";
+import { resolveTenantBrand } from "@/lib/tenant/tenantBrandResolver";
 import {
   COMMERCIAL_ROOT_NAME_AR,
   COMMERCIAL_ROOT_NAME_EN,
@@ -610,13 +611,10 @@ export function LandingPage({
       ? isAr
         ? cmsSettings?.taglineAr?.trim() || COMMERCIAL_TAGLINE_AR
         : cmsSettings?.taglineEn?.trim() || COMMERCIAL_TAGLINE_EN
-      : resolveEffectiveTagline(
-        {
-          taglineAr: effectiveProfile?.taglineAr || tenantPortalInfo?.taglineAr || "",
-          taglineEn: effectiveProfile?.taglineEn || tenantPortalInfo?.taglineEn || "",
-        },
-        lang
-      );
+      : (() => {
+          const tb = resolveTenantBrand(effectiveProfile, activeTenantSlug);
+          return isAr ? tb.taglineAr : tb.taglineEn;
+        })();
 
   const totalSalesFallback = state.sales.reduce((s, x) => s + Number(x.total || 0), 0);
 
@@ -845,11 +843,16 @@ export function LandingPage({
             <SlideIn direction="blur-rise" immediate delayMs={200} durationMs={660}>
               <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
                 {cmsHero?.subtitle ||
-                  (isAr
-                    ? effectiveProfile?.heroSubtitleAr ||
-                    "كتالوج أصناف متعدد الوحدات (جملة ومجزأ)، إدارة الفروع والمستودعات ورحلات التوصيل، بوابة عملاء ذاتية لطلبات الشراء وكشوف الحساب، ومحاسبة قيد مزدوج لحظية."
-                    : effectiveProfile?.heroSubtitleEn ||
-                    "Multi-unit bulk & partial catalog, multi-warehouse & branch fulfillment, dispatch & POD tracking, self-service client portals, and real-time double-entry accounting.")}
+                  (isTenantStoreMode
+                    ? (() => {
+                        const tb = resolveTenantBrand(effectiveProfile, activeTenantSlug);
+                        return isAr ? tb.descriptionAr : tb.descriptionEn;
+                      })()
+                    : isAr
+                      ? effectiveProfile?.heroSubtitleAr ||
+                        "كتالوج أصناف متعدد الوحدات (جملة ومجزأ)، إدارة الفروع والمستودعات ورحلات التوصيل، بوابة عملاء ذاتية لطلبات الشراء وكشوف الحساب، ومحاسبة قيد مزدوج لحظية."
+                      : effectiveProfile?.heroSubtitleEn ||
+                        "Multi-unit bulk & partial catalog, multi-warehouse & branch fulfillment, dispatch & POD tracking, self-service client portals, and real-time double-entry accounting.")}
               </p>
             </SlideIn>
 
@@ -1719,11 +1722,16 @@ export function LandingPage({
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                   {cmsAbout?.subtitle ||
-                    (isAr
-                      ? effectiveProfile?.aboutMissionAr ||
-                      "منظومة محاسبية وتخطيط موارد مؤسسية متقدمة تلتزم بأعلى معايير الرقابة والشفافية وتكامل العمليات المالية."
-                      : effectiveProfile?.aboutMissionEn ||
-                      "Enterprise Resource Planning platform dedicated to rigorous financial governance, transparency, and operational excellence.")}
+                    (isTenantStoreMode
+                      ? (() => {
+                          const tb = resolveTenantBrand(effectiveProfile, activeTenantSlug);
+                          return isAr ? tb.descriptionAr : tb.descriptionEn;
+                        })()
+                      : isAr
+                        ? effectiveProfile?.aboutMissionAr ||
+                          "منظومة محاسبية وتخطيط موارد مؤسسية متقدمة تلتزم بأعلى معايير الرقابة والشفافية وتكامل العمليات المالية."
+                        : effectiveProfile?.aboutMissionEn ||
+                          "Enterprise Resource Planning platform dedicated to rigorous financial governance, transparency, and operational excellence.")}
                 </p>
               </SlideIn>
 

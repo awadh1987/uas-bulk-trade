@@ -188,7 +188,7 @@ export function AdminLoginClient({
                 <img
                   src={tenantBranding.logoUrl}
                   alt={tenantBranding.nameAr}
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-contain p-1 bg-white"
                 />
               ) : isPlatform ? (
                 <ShieldCheck className="w-8 h-8 text-white" />

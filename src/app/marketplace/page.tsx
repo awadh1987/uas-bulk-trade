@@ -146,6 +146,7 @@ export async function generateMetadata({
   const storeIcons = branding
     ? {
         icon: [{ url: branding.effectiveFaviconUrl }],
+        shortcut: [{ url: branding.effectiveFaviconUrl }],
         apple: [{ url: branding.effectiveFaviconUrl }],
       }
     : undefined;

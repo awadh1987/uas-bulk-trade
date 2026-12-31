@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { prisma, withTenantRoute } from "@/lib/prisma";
+import { invalidateMarketplaceCache } from "@/lib/marketplace/marketplaceService";
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
 import { appendAuditLogTx, getBootstrapState } from "@/lib/serverBootstrap";
 import { getActiveTenantId, getTenantMetadata } from "@/lib/tenant";
@@ -191,6 +193,15 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     });
 
     const state = await getBootstrapState();
+    invalidateMarketplaceCache();
+    try {
+      revalidatePath("/", "layout");
+      revalidatePath("/marketplace");
+      revalidatePath("/portal");
+      revalidatePath("/admin");
+    } catch {
+      // Ignore outside request store
+    }
     return NextResponse.json({
       success: true,
       kind,
@@ -296,6 +307,15 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
     });
 
     const state = await getBootstrapState();
+    invalidateMarketplaceCache();
+    try {
+      revalidatePath("/", "layout");
+      revalidatePath("/marketplace");
+      revalidatePath("/portal");
+      revalidatePath("/admin");
+    } catch {
+      // Ignore outside request store
+    }
     return NextResponse.json({
       success: true,
       kind,

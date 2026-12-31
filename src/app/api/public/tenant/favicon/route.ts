@@ -151,17 +151,29 @@ export async function GET(req: NextRequest) {
       if (derived) return derived;
     }
 
-    if (profile?.whiteLabelEnabled) {
+    if (profile?.whiteLabelEnabled || (tenantId && tenantId !== "default")) {
+      const displaySource =
+        profile?.brandShortMark?.trim() ||
+        profile?.brandDisplayNameAr?.trim() ||
+        profile?.legalNameAr?.trim() ||
+        lookup.resolvedSlug ||
+        tenantId;
       const svg = buildSvgMonogramMarkup(
-        resolveBrandMonogram(profile),
-        profile.primaryColor || profile.brandColor,
-        profile.accentColor || profile.brandColor
+        profile?.brandShortMark?.trim()
+          ? resolveBrandMonogram(profile)
+          : displaySource
+              .replace(/^(وكالة|شركة|مؤسسة|متجر|تموينات|محلات)\s+/u, "")
+              .trim()
+              .slice(0, 1) || "T",
+        profile?.primaryColor || profile?.brandColor,
+        profile?.accentColor || profile?.brandColor
       );
       return new NextResponse(svg, {
         status: 200,
         headers: {
           "Content-Type": "image/svg+xml; charset=utf-8",
           "Cache-Control": "public, max-age=60, must-revalidate",
+          "Vary": "Host, X-Forwarded-Host",
           ...RASTER_ASSET_SECURITY_HEADERS,
           ...tenantHeaders,
         },

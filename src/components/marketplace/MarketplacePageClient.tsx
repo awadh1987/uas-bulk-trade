@@ -122,9 +122,14 @@ export function MarketplacePageClient({
         // Ignore storage errors
       }
       if (storefrontBranding?.effectiveFaviconUrl) {
-        const existingIcon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-        if (existingIcon) {
-          existingIcon.href = storefrontBranding.effectiveFaviconUrl;
+        for (const rel of ["icon", "shortcut icon", "apple-touch-icon"]) {
+          let link = document.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
+          if (!link) {
+            link = document.createElement("link");
+            link.rel = rel;
+            document.head.appendChild(link);
+          }
+          link.href = storefrontBranding.effectiveFaviconUrl;
         }
       }
     });
@@ -257,11 +262,11 @@ export function MarketplacePageClient({
                 <img
                   src={storefrontBranding.logoUrl}
                   alt={storefrontBranding.nameAr}
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-contain p-0.5 bg-white"
                 />
               ) : storefrontBranding ? (
                 <span className="text-white font-black text-sm">
-                  {storefrontBranding.brandShortMark || storefrontBranding.nameAr.slice(0, 2)}
+                  {storefrontBranding.brandShortMark || storefrontBranding.nameAr.slice(0, 1)}
                 </span>
               ) : (
                 <span className="w-full h-full accent-bg flex items-center justify-center">
@@ -343,7 +348,8 @@ export function MarketplacePageClient({
             <button
               type="button"
               onClick={() => setOpenCartSignal((s) => s + 1)}
-              className="relative px-3 py-1.5 rounded-xl accent-bg text-[11px] font-black flex items-center gap-1.5 shadow-sm hover:opacity-95 transition"
+              className="relative px-3 py-1.5 rounded-xl text-white text-[11px] font-black flex items-center gap-1.5 shadow-sm hover:opacity-95 transition accent-bg"
+              style={storefrontBranding ? { backgroundColor: storeBrandColor } : undefined}
               data-testid="marketplace-header-cart-btn"
             >
               <ShoppingCart className="w-3.5 h-3.5" />
@@ -397,11 +403,11 @@ export function MarketplacePageClient({
                   <img
                     src={storefrontBranding.logoUrl}
                     alt={storefrontBranding.nameAr}
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-contain p-1 bg-white"
                   />
                 ) : (
                   <span className="text-white font-black text-2xl">
-                    {storefrontBranding.brandShortMark || storefrontBranding.nameAr.slice(0, 2)}
+                    {storefrontBranding.brandShortMark || storefrontBranding.nameAr.slice(0, 1)}
                   </span>
                 )}
               </div>
