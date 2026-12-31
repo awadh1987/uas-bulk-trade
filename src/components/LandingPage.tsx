@@ -797,34 +797,14 @@ export function LandingPage({
             </a>
 
             {!isTenantBranded && (
-              <>
-                {onOpenClientPortal ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpenClientPortal("login", "new_request")}
-                    className="shrink-0 whitespace-nowrap px-2.5 sm:px-3.5 py-2 rounded-xl border border-emerald-500/50 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-xs font-extrabold flex items-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 transition"
-                  >
-                    <Users className="w-3.5 h-3.5 shrink-0" />
-                    <span>{isAr ? "بوابة العملاء" : "Client Portal"}</span>
-                  </button>
-                ) : (
-                  <Link
-                    href="/client/portal/"
-                    className="shrink-0 whitespace-nowrap px-2.5 sm:px-3.5 py-2 rounded-xl border border-emerald-500/50 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-xs font-extrabold flex items-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 transition"
-                  >
-                    <Users className="w-3.5 h-3.5 shrink-0" />
-                    <span>{isAr ? "بوابة العملاء" : "Client Portal"}</span>
-                  </Link>
-                )}
-                <Link
-                  href="/portal/kiosk"
-                  data-testid="landing-nav-kiosk-cta"
-                  className="shrink-0 whitespace-nowrap px-2.5 sm:px-3.5 py-2 rounded-xl border border-indigo-500/50 bg-indigo-50 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-200 text-xs font-extrabold flex items-center gap-1.5 hover:bg-indigo-100 dark:hover:bg-indigo-950/60 transition"
-                >
-                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                  <span>{isAr ? "بوابة الطلب المباشر" : "In-Person Gate"}</span>
-                </Link>
-              </>
+              <a
+                href="#subscribe"
+                data-testid="landing-nav-free-trial-cta"
+                className="shrink-0 whitespace-nowrap px-2.5 sm:px-3.5 py-2 rounded-xl accent-bg text-xs font-black flex items-center gap-1.5 shadow-sm hover:opacity-95 transition"
+              >
+                <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+                <span>{isAr ? "ابدأ مجاناً" : "Start Free Trial"}</span>
+              </a>
             )}
 
             <div className="shrink-0">
@@ -933,33 +913,17 @@ export function LandingPage({
                     <ShoppingBag className="w-4 h-4 shrink-0" />
                     <span>{isAr ? "تصفح السوق التجاري" : "Browse Marketplace"}</span>
                   </a>
-                  {onOpenClientPortal ? (
-                    <button
-                      type="button"
-                      onClick={() => onOpenClientPortal("login", "new_request")}
-                      data-testid="hero-client-portal-cta"
-                      className="px-5 py-3 rounded-2xl border border-emerald-500/40 bg-white/85 dark:bg-slate-900/75 text-emerald-800 dark:text-emerald-200 text-xs sm:text-sm font-extrabold hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition inline-flex items-center gap-2"
-                    >
-                      <Users className="w-4 h-4 shrink-0" />
-                      <span>{isAr ? "بوابة العملاء" : "Client Portal"}</span>
-                    </button>
-                  ) : (
-                    <Link
-                      href="/client/portal/"
-                      data-testid="hero-client-portal-cta"
-                      className="px-5 py-3 rounded-2xl border border-emerald-500/40 bg-white/85 dark:bg-slate-900/75 text-emerald-800 dark:text-emerald-200 text-xs sm:text-sm font-extrabold hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition inline-flex items-center gap-2"
-                    >
-                      <Users className="w-4 h-4 shrink-0" />
-                      <span>{isAr ? "بوابة العملاء" : "Client Portal"}</span>
-                    </Link>
-                  )}
                   <a
                     href="#subscribe"
                     data-testid="hero-free-trial-cta"
                     className="px-5 py-3 rounded-2xl border border-amber-500/45 bg-amber-50/85 dark:bg-amber-950/35 text-amber-800 dark:text-amber-200 text-xs sm:text-sm font-extrabold hover:bg-amber-100 dark:hover:bg-amber-950/60 transition inline-flex items-center gap-2"
                   >
                     <TrendingUp className="w-4 h-4 shrink-0" />
-                    <span>{isAr ? "ابدأ التجربة المجانية" : "Start Free Trial"}</span>
+                    <span>
+                      {isAr
+                        ? "ابدأ التجربة المجانية (30 يوماً)"
+                        : "Start 30-Day Free Trial"}
+                    </span>
                   </a>
                 </>
               )}

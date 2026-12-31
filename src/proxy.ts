@@ -152,6 +152,39 @@ export function proxy(request: NextRequest) {
       extractSubdomainSlugFromHost(hostHeader);
   const resolvedSlug = customDomainSlug || subSlug;
 
+  // Guard platform apex /portal and /portal/kiosk routes against tenant-context leakage
+  if (
+    !isApiRoute &&
+    !onAdminPortalHost &&
+    !resolvedSlug &&
+    !marketHostInfo.isMarketplaceHost &&
+    isApexCloudHost(effectiveHost)
+  ) {
+    if (cleanPathname === "/portal/kiosk" || cleanPathname.startsWith("/portal/kiosk/")) {
+      return NextResponse.redirect(new URL("/", request.url), 307);
+    }
+    const hasExplicitTenantParam = Boolean(
+      (request.nextUrl.searchParams.get("slug") || "").trim() ||
+      (request.nextUrl.searchParams.get("tenant") || "").trim() ||
+      (request.nextUrl.searchParams.get("tenantSlug") || "").trim()
+    );
+    if (
+      !hasExplicitTenantParam &&
+      (cleanPathname === "/portal" ||
+        cleanPathname.startsWith("/portal/") ||
+        cleanPathname === "/client/portal" ||
+        cleanPathname.startsWith("/client/portal/"))
+    ) {
+      const rootDomain =
+        (String(effectiveHost || "").split(",")[0] || "")
+          .trim()
+          .toLowerCase()
+          .split(":")[0]
+          .replace(/^www\./, "") || "trading-ye.online";
+      return NextResponse.redirect(`https://market.${rootDomain}`, 307);
+    }
+  }
+
   if (isApiRoute && request.method === "OPTIONS") {
     return new NextResponse(null, { status: 204, headers: corsHeaders });
   }
