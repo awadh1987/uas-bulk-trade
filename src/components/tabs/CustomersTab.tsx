@@ -84,6 +84,7 @@ interface CustomersTabProps {
   canEditRecords?: boolean;
   onOpenSaleVoucher: (s: UasSaleTransaction) => void;
   onExportCustomerExcel: (customerFilter: string) => void;
+  onSectionChange?: (section: "cards" | "ledger" | "both" | "portal" | "whatsapp") => void;
   onOpenSystemPortalAdmin?: (section?: "catalog" | "settings") => void;
   onRefreshState?: () => Promise<void>;
   onToast?: (msg: string) => void;
@@ -251,6 +252,7 @@ export function CustomersTab({
   canEditRecords = true,
   onOpenSaleVoucher,
   onExportCustomerExcel,
+  onSectionChange,
   onOpenSystemPortalAdmin,
   onRefreshState,
   onToast,
@@ -827,7 +829,10 @@ export function CustomersTab({
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setViewSection(tab.id)}
+                onClick={() => {
+                  setViewSection(tab.id);
+                  onSectionChange?.(tab.id);
+                }}
                 className={`px-3 py-1.5 rounded-lg font-bold transition ${viewSection === tab.id
                   ? "accent-bg shadow-sm"
                   : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -1040,6 +1045,7 @@ export function CustomersTab({
                             onClick: () => {
                               setSelectedCustomer(cName);
                               setViewSection("ledger");
+                              onSectionChange?.("ledger");
                             },
                           },
                           {
@@ -1298,10 +1304,10 @@ export function CustomersTab({
                 canOpenSystemPortalAdmin
                   ? (sec) => {
                     if (onOpenSystemPortalAdmin) {
-                      onOpenSystemPortalAdmin(sec === "settings" ? "settings" : "catalog");
+                      onOpenSystemPortalAdmin(sec === "catalog" ? "catalog" : "settings");
                     } else if (typeof window !== "undefined") {
                       window.sessionStorage.setItem("uas_system_subtab", "client-portal");
-                      window.sessionStorage.setItem("uas_portal_admin_section", sec || "catalog");
+                      window.sessionStorage.setItem("uas_portal_admin_section", sec || "settings");
                       window.location.hash = "#/system/client-portal";
                     }
                   }

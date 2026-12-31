@@ -194,13 +194,15 @@ export type PortalAdminSectionId =
   | "accounts"
   | "settings";
 
-export type PortalAdminPanelMode = "full_admin" | "sales_desk";
+export type PortalAdminPanelMode = "full_admin" | "sales_desk" | "settings_only";
 
 export interface TenantClientPortalAdminPanelProps {
   initialSection?: PortalAdminSectionId;
   mode?: PortalAdminPanelMode;
   canManageSettings?: boolean;
   onOpenFullPortalAdmin?: (targetSection?: PortalAdminSectionId) => void;
+  onOpenPortalHub?: () => void;
+  onOpenCatalogPricing?: () => void;
   staffSignature?: string;
   onRefreshState?: () => Promise<void>;
   onToast: (msg: string) => void;

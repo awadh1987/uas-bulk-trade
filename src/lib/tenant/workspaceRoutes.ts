@@ -74,6 +74,35 @@ export function resolveWorkspaceRouteSection(
   return matched;
 }
 
+export function isHashStaleForWorkspaceRoute(
+  pathname: string,
+  rawHash: string
+): boolean {
+  const hashClean = String(rawHash || "").replace(/^#\/?/, "").trim().toLowerCase();
+  if (!hashClean) return false;
+  const hashRoot = hashClean.split("/")[0] || "";
+  // Team chat overlay hashes are always valid anywhere
+  if (hashRoot === "chat" || hashRoot === "team-chat") return false;
+
+  const route = resolveWorkspaceRouteSection(pathname);
+  if (!route) return false;
+
+  if (route.tab === "customers") {
+    // Clean /sales/portal and /sales/ledgers paths own their section directly; any #/... hash is stale
+    return true;
+  }
+  if (route.tab === "sales") {
+    return true;
+  }
+  if (route.tab === "system") {
+    return hashRoot !== "system";
+  }
+  if (route.tab === "commercial") {
+    return hashRoot !== "commercial";
+  }
+  return hashRoot !== route.tab && hashRoot !== (pathname.toLowerCase().replace(/^\/+|\/+$/g, ""));
+}
+
 export function resolveCanonicalWorkspacePath(params: {
   activeTab: TabId;
   activeTradingSector: SectorType;

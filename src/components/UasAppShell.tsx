@@ -45,6 +45,7 @@ const ClientPortalApp = dynamic(() => import("@/components/client-portal/ClientP
 import { DRAFTS_CHANGED_EVENT } from "@/hooks/useFormDraft";
 import { resolveCanonicalPortalPath } from "@/lib/clientPortal/portalRoutes";
 import {
+  isHashStaleForWorkspaceRoute,
   resolveCanonicalWorkspacePath,
   resolveWorkspaceRouteSection,
 } from "@/lib/tenant/workspaceRoutes";
@@ -518,6 +519,8 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
         savedViewMode = window.localStorage.getItem("uas_view_mode");
 
         const rawHash = window.location.hash.replace(/^#\/?/, "");
+        const pathRoute = resolveWorkspaceRouteSection(window.location.pathname, window.location.search);
+        const hashIsStale = Boolean(pathRoute && isHashStaleForWorkspaceRoute(window.location.pathname, rawHash));
         if (rawHash) {
           const parts = rawHash.split("/");
           if (parts[0] === "chat" || parts[0] === "team-chat") {
@@ -525,25 +528,33 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
             if (parts[1]) {
               setActiveChatChannelId(parts[1]);
             }
-          } else if (parts[0] === "requests") {
-            targetTab = "customers";
-            setCustomersInitialSection("portal");
-            targetSalesView = "customers";
-          } else if (parts[0]) {
-            targetTab = parts[0] as TabId;
-            targetSubTab = parts[1] || null;
-            if (parts[0] === "customers") {
-              if (parts[1] === "requests" || parts[1] === "portal") {
-                setCustomersInitialSection("portal");
-                targetSalesView = "customers";
-              } else if (parts[1] === "cards" || parts[1] === "ledgers") {
-                setCustomersInitialSection("cards");
-                targetSalesView = "customers";
+          } else if (!hashIsStale) {
+            if (parts[0] === "requests") {
+              targetTab = "customers";
+              setCustomersInitialSection("portal");
+              targetSalesView = "customers";
+            } else if (parts[0]) {
+              targetTab = parts[0] as TabId;
+              targetSubTab = parts[1] || null;
+              if (parts[0] === "customers") {
+                if (parts[1] === "requests" || parts[1] === "portal") {
+                  setCustomersInitialSection("portal");
+                  targetSalesView = "customers";
+                } else if (parts[1] === "cards" || parts[1] === "ledgers") {
+                  setCustomersInitialSection("cards");
+                  targetSalesView = "customers";
+                }
               }
+            }
+          } else if (typeof window.history.replaceState === "function") {
+            // Strip stale #/... hash that belongs to another route immediately
+            try {
+              window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+            } catch {
+              // ignore history error
             }
           }
         }
-        const pathRoute = resolveWorkspaceRouteSection(window.location.pathname, window.location.search);
         if (pathRoute) {
           hasPathRoute = true;
           targetTab = pathRoute.tab;
@@ -726,11 +737,9 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
       if (activeTab === "system") {
         const currentSub = window.sessionStorage.getItem("uas_system_subtab") || "branding";
         expectedHash = `#/system/${currentSub}`;
-      } else if (activeTab === "customers") {
-        expectedHash =
-          customersInitialSection === "portal" && window.location.hash === "#/requests"
-            ? "#/requests"
-            : "#/customers";
+      } else if (activeTab === "customers" || activeTab === "sales") {
+        // Clean dedicated paths (/sales/portal, /sales/ledgers, /sales/invoices) own their route; no stale #/... hash
+        expectedHash = "";
       } else if (activeTab === "commercial") {
         expectedHash = resolveCommercialHashForSubTab(commercialSubTab);
       }
@@ -756,7 +765,7 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
             }
           }
         }
-      } else if (window.location.hash !== expectedHash) {
+      } else if (expectedHash && window.location.hash !== expectedHash) {
         window.location.hash = expectedHash;
       }
     } else if (viewMode === "client_portal") {
@@ -837,6 +846,16 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
         return;
       }
       if (!rawHash) return;
+      if (isHashStaleForWorkspaceRoute(window.location.pathname, rawHash)) {
+        if (typeof window.history.replaceState === "function") {
+          try {
+            window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+          } catch {
+            // ignore
+          }
+        }
+        return;
+      }
       const [hTab, hSub] = rawHash.split("/");
       if (hTab === "chat" || hTab === "team-chat") {
         if (hSub) {
@@ -1408,18 +1427,27 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
     [activeUser, currentUser?.mustChangePassword, lang, showToast]
   );
 
-  function openFullClientPortalAdmin(section: "catalog" | "settings" = "catalog") {
+  function openFullClientPortalAdmin(section: "catalog" | "settings" = "settings") {
+    if (section === "catalog") {
+      if (typeof window !== "undefined") {
+        window.sessionStorage.setItem("uas_commercial_subtab", "warehouse");
+      }
+      setCommercialSubTab("warehouse");
+      setActiveTradingSector("COMMERCIAL");
+      setActiveTab("commercial");
+      return;
+    }
     if (!canAccessModule(activeUser, "system")) {
       showToast(
         lang === "ar"
-          ? "ليست لديك صلاحية للوصول إلى إدارة بوابة العملاء في النظام"
-          : "You do not have permission to access System Portal Administration"
+          ? "ليست لديك صلاحية للوصول إلى إعدادات بوابة العملاء في النظام"
+          : "You do not have permission to access System Portal Settings"
       );
       return;
     }
     if (typeof window !== "undefined") {
       window.sessionStorage.setItem("uas_system_subtab", "client-portal");
-      window.sessionStorage.setItem("uas_portal_admin_section", section);
+      window.sessionStorage.setItem("uas_portal_admin_section", "settings");
     }
     setActiveTab("system");
     if (typeof window !== "undefined") {
@@ -1933,6 +1961,8 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
               sidebarCollapsed={!sidebarPinned}
               activeTab={activeTab}
               activeTradingSector={activeTradingSector}
+              customersSection={customersInitialSection}
+              commercialSubTab={commercialSubTab}
               projects={scopedProjects}
               selectedProjectId={selectedProjectId}
               selectedSubProjectId={selectedSubProjectId}
@@ -2060,14 +2090,19 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
                     }
                     setCommercialSubTab(sub);
                   }}
+                  onOpenPortalHub={() => {
+                    setCustomersInitialSection("portal");
+                    setSalesViewMode("customers");
+                    setActiveTab("customers");
+                  }}
                   readOnly={userReadOnly || !canEdit(currentUser, "inventory")}
                   onRefreshState={refreshFromServer}
                   onToast={showToast}
                 />
               ) : (
                 <>
-                  {/* Unified Hub Sub-Tab Bar (only shown when group has > 1 contextual sub-tab) */}
-                  {visibleSubTabs.length > 1 && (
+                  {/* Unified Hub Sub-Tab Bar (hidden on modules that already render their own header/tabs to prevent 3-layer stacking) */}
+                  {visibleSubTabs.length > 1 && activeTab !== "system" && activeTab !== "sales" && (
                     <div className="card-surface rounded-2xl p-2 flex flex-col md:flex-row md:flex-wrap md:items-center md:justify-between gap-2 no-print">
                       {/* Mobile / Narrow Viewport Accessible Sub-Tab Dropdown */}
                       <div className="md:hidden w-full">
@@ -2383,11 +2418,6 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
                           setSalesViewMode("customers");
                           setActiveTab("customers");
                         }}
-                        onOpenSystemPortalAdmin={
-                          canAccessModule(activeUser, "system")
-                            ? openFullClientPortalAdmin
-                            : undefined
-                        }
                         onRefreshState={refreshFromServer}
                         onToast={showToast}
                       />
@@ -2405,6 +2435,9 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
                         readOnly={userReadOnly}
                         canEditRecords={canEdit(currentUser, "customers")}
                         onOpenSaleVoucher={openSaleVoucher}
+                        onSectionChange={(sec) => {
+                          setCustomersInitialSection(sec);
+                        }}
                         onOpenSystemPortalAdmin={
                           canAccessModule(activeUser, "system")
                             ? openFullClientPortalAdmin
@@ -2550,6 +2583,19 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
                           );
                         }}
                         onOpenLogin={() => setViewMode("login")}
+                        onOpenPortalHub={() => {
+                          setCustomersInitialSection("portal");
+                          setSalesViewMode("customers");
+                          setActiveTab("customers");
+                        }}
+                        onOpenCatalogPricing={() => {
+                          if (typeof window !== "undefined") {
+                            window.sessionStorage.setItem("uas_commercial_subtab", "warehouse");
+                          }
+                          setCommercialSubTab("warehouse");
+                          setActiveTradingSector("COMMERCIAL");
+                          setActiveTab("commercial");
+                        }}
                         onToast={showToast}
                       />
                     )}

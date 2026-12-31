@@ -168,25 +168,99 @@ export function resolveEffectiveTab(tab: TabId, user?: UasUser | null): TabId {
   return tab;
 }
 
+export interface BreadcrumbContext {
+  customersSection?: string;
+  commercialSubTab?: CommercialWorkspaceSubTab;
+}
+
 export function getBreadcrumb(
   tab: TabId,
   lang: LanguageCode,
-  sector: TradingSectorMode = "COMMERCIAL"
+  sector: TradingSectorMode = "COMMERCIAL",
+  context?: BreadcrumbContext
 ): { groupLabel: string; subLabel?: string } {
   const isAr = lang === "ar";
+  const normalize = (value?: string) => (value || "").trim().toLowerCase();
+  const dedupe = (groupLabel: string, subLabel?: string) => {
+    if (!subLabel || normalize(subLabel) === normalize(groupLabel)) {
+      return { groupLabel };
+    }
+    return { groupLabel, subLabel };
+  };
+
+  if (tab === "dashboard") {
+    const group = resolveGroupForTab(tab, sector);
+    return dedupe(
+      isAr ? group.labelAr : group.labelEn,
+      isAr ? "لوحة المؤشرات والملخصات" : "Executive Dashboard"
+    );
+  }
+  if (tab === "customers") {
+    const group = resolveGroupForTab(tab, sector);
+    const isPortal = context?.customersSection === "portal";
+    return dedupe(
+      isAr ? group.labelAr : group.labelEn,
+      isPortal
+        ? isAr
+          ? "بوابة الطلبات والمحادثات"
+          : "Client Portal Hub"
+        : isAr
+          ? "حسابات وكشوفات العملاء"
+          : "Client Ledgers"
+    );
+  }
+  if (tab === "sales") {
+    const group = resolveGroupForTab(tab, sector);
+    return dedupe(
+      isAr ? group.labelAr : group.labelEn,
+      isAr ? "فواتير المبيعات ونقاط البيع" : "Sales Invoices & POS"
+    );
+  }
+  if (tab === "commercial") {
+    const subTab = context?.commercialSubTab;
+    if (subTab === "warehouse") {
+      return dedupe(
+        isAr ? "المخزون والمستودعات" : "Inventory & Warehouses",
+        isAr ? "الكتالوج والتسعير" : "Catalog & Pricing"
+      );
+    }
+    if (subTab === "core2") {
+      return dedupe(
+        isAr ? "المخزون والمستودعات" : "Inventory & Warehouses",
+        isAr ? "التجهيز والشحن والمرتجعات" : "Fulfillment & Dispatch"
+      );
+    }
+    return dedupe(
+      isAr ? "المبيعات ونقاط البيع" : "Sales & POS",
+      isAr ? "طلبات القطاع التجاري" : "Commercial Orders"
+    );
+  }
+  if (tab === "inventory") {
+    const group = resolveGroupForTab(tab, sector);
+    return dedupe(
+      isAr ? group.labelAr : group.labelEn,
+      isAr ? "الأصناف والمستودعات" : "Items & Warehouses"
+    );
+  }
+  if (tab === "procurement") {
+    const group = resolveGroupForTab(tab, sector);
+    return dedupe(
+      isAr ? group.labelAr : group.labelEn,
+      isAr ? "أوامر الشراء والفواتير" : "Purchase Orders & Bills"
+    );
+  }
+  if (tab === "projects") {
+    const group = resolveGroupForTab(tab, sector);
+    return dedupe(
+      isAr ? group.labelAr : group.labelEn,
+      isAr ? "المشاريع والفروع" : "Projects & Branches"
+    );
+  }
+
   const group = resolveGroupForTab(tab, sector);
   const groupLabel = isAr ? group.labelAr : group.labelEn;
-  if (tab === "projects") {
-    return {
-      groupLabel,
-      subLabel: isAr ? "المشاريع والفروع" : "Projects & Branches",
-    };
-  }
   const sub = group.subTabs.find((s) => s.id === tab);
-  return {
-    groupLabel,
-    subLabel: sub ? (isAr ? sub.labelAr : sub.labelEn) : undefined,
-  };
+  return dedupe(groupLabel, sub ? (isAr ? sub.labelAr : sub.labelEn) : undefined);
 }
 
 export type CommercialWorkspaceSubTab = "orders" | "catalog" | "warehouse" | "core2";

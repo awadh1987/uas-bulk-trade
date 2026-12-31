@@ -63,6 +63,7 @@ interface CommercialRequestView {
 interface CommercialSectorWorkspaceProps {
   activeSubTab?: CommercialWorkspaceSubTab;
   onSubTabChange?: (subTab: CommercialWorkspaceSubTab) => void;
+  onOpenPortalHub?: () => void;
   readOnly?: boolean;
   onRefreshState?: () => Promise<void>;
   onToast: (msg: string) => void;
@@ -78,6 +79,7 @@ const CATEGORY_LABELS_AR: Record<string, string> = {
 export function CommercialSectorWorkspace({
   activeSubTab,
   onSubTabChange,
+  onOpenPortalHub,
   readOnly = false,
   onRefreshState,
   onToast,
@@ -372,6 +374,16 @@ export function CommercialSectorWorkspace({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {onOpenPortalHub && (
+            <button
+              type="button"
+              data-testid="commercial-goto-portal-hub"
+              onClick={onOpenPortalHub}
+              className="px-3 py-1.5 rounded-xl border border-emerald-400/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-200 font-extrabold hover:bg-emerald-100 dark:hover:bg-emerald-950/50"
+            >
+              بوابة الطلبات والمحادثات الموحدة ←
+            </button>
+          )}
           <button
             type="button"
             onClick={() => selectSubTab("warehouse")}
@@ -443,6 +455,23 @@ export function CommercialSectorWorkspace({
       {/* 1. Core 1 Commercial Requests Triage & Sales Handoff */}
       {subTab === "orders" && (
         <div className="space-y-3">
+          {onOpenPortalHub && (
+            <div
+              data-testid="commercial-orders-single-source-banner"
+              className="card-surface rounded-2xl p-3.5 border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/40 dark:bg-emerald-950/20 flex flex-wrap items-center justify-between gap-2"
+            >
+              <p className="text-[11px] font-bold text-emerald-900 dark:text-emerald-200">
+                المصدر الموحد لطلبات بوابة العملاء والمحادثات والتسجيلات وإيصالات السداد هو <strong>بوابة الطلبات والمحادثات</strong> (/sales/portal). تعرض هذه القائمة ملخصاً تشغيلياً سريعاً للقطاع التجاري فقط.
+              </p>
+              <button
+                type="button"
+                onClick={onOpenPortalHub}
+                className="px-3 py-1.5 rounded-xl accent-bg font-extrabold shrink-0"
+              >
+                فتح بوابة الطلبات والمحادثات ←
+              </button>
+            </div>
+          )}
           {requests.length > 0 && (
             <BulkSelectMasterBar
               visibleCount={requests.length}

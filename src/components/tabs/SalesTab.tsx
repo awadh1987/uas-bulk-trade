@@ -34,7 +34,6 @@ import {
   StickyBulkActionBar,
   useBulkSelection,
 } from "@/components/BulkSelectionActionBar";
-import { TenantClientPortalAdminPanel } from "@/components/portal-admin/TenantClientPortalAdminPanel";
 import { DirectSalesInvoiceComposer } from "@/components/sales/DirectSalesInvoiceComposer";
 import { WalkInGateQueuePanel } from "@/components/sales/WalkInGateQueuePanel";
 import { UasDateInput } from "@/components/UasDateInput";
@@ -139,7 +138,6 @@ interface SalesTabProps {
   onDeleteSale: (id: string) => Promise<void>;
   onOpenSaleVoucher: (s: UasSaleTransaction) => void;
   onOpenClientPortalAdmin?: () => void;
-  onOpenSystemPortalAdmin?: (section?: "catalog" | "settings") => void;
   onRefreshState?: () => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -170,7 +168,6 @@ export function SalesTab({
   onDeleteSale,
   onOpenSaleVoucher,
   onOpenClientPortalAdmin,
-  onOpenSystemPortalAdmin,
   onRefreshState,
   onToast,
 }: SalesTabProps) {
@@ -228,7 +225,7 @@ export function SalesTab({
       : selectedGradePreset;
 
   const [costCenterId, setCostCenterId] = useState("");
-  const [salesSubView, setSalesSubView] = useState<"sales" | "composer" | "gate_queue" | "portal">("sales");
+  const [salesSubView, setSalesSubView] = useState<"sales" | "composer" | "gate_queue">("sales");
   const [pendingDraftIdsForComposer, setPendingDraftIdsForComposer] = useState<string[]>([]);
 
   // Filters
@@ -787,26 +784,16 @@ export function SalesTab({
             <Users className="w-3.5 h-3.5" />
             <span>بوابة العملاء الحضورية (Gate Queue)</span>
           </button>
+        </div>
+        {onOpenClientPortalAdmin && (
           <button
             type="button"
-            data-testid="sales-subview-portal"
-            onClick={() => setSalesSubView("portal")}
-            className={`px-3.5 py-2 rounded-xl transition inline-flex items-center gap-1.5 ${salesSubView === "portal"
-              ? "accent-bg shadow-sm"
-              : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-              }`}
+            data-testid="sales-goto-portal-hub"
+            onClick={onOpenClientPortalAdmin}
+            className="px-3.5 py-2 rounded-xl border border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-xs font-extrabold inline-flex items-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 transition"
           >
             <Users className="w-3.5 h-3.5" />
-            <span>طلبات بوابة العملاء الواردة</span>
-          </button>
-        </div>
-        {onOpenClientPortalAdmin && salesSubView === "portal" && (
-          <button
-            type="button"
-            onClick={onOpenClientPortalAdmin}
-            className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-[11px] font-bold hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            فتح حسابات وكشوفات العملاء
+            <span>بوابة الطلبات والمحادثات ←</span>
           </button>
         )}
       </div>
@@ -840,20 +827,6 @@ export function SalesTab({
           onRefreshState={onRefreshState}
           onToast={onToast}
         />
-      ) : salesSubView === "portal" ? (
-        <div data-testid="sales-embedded-client-portal" className="card-surface rounded-2xl p-5 border border-slate-200 dark:border-slate-800">
-          <TenantClientPortalAdminPanel
-            mode="sales_desk"
-            initialSection="requests"
-            canManageSettings={false}
-            onOpenFullPortalAdmin={
-              onOpenSystemPortalAdmin ? () => onOpenSystemPortalAdmin("catalog") : undefined
-            }
-            staffSignature={currentUser?.name ? `${currentUser.username || currentUser.name}${currentUser.department || currentUser.role ? ` (${currentUser.department || currentUser.role})` : ""}` : undefined}
-            onRefreshState={onRefreshState}
-            onToast={onToast}
-          />
-        </div>
       ) : (
         <>
           {/* 1. Daily Sales Multi-Officer KPI Strip */}
@@ -1755,7 +1728,7 @@ export function SalesTab({
                     <button
                       type="button"
                       data-testid="sales-open-portal-admin"
-                      onClick={() => setSalesSubView("portal")}
+                      onClick={onOpenClientPortalAdmin}
                       className="px-3 py-1.5 rounded-xl border border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-xs font-extrabold inline-flex items-center gap-1 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 transition"
                     >
                       <Users className="w-3.5 h-3.5" />

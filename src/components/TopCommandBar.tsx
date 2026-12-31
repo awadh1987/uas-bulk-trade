@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useEffect, useMemo, useRef, useState } from "react";
+import { useId, useEffect, useRef, useState } from "react";
 import {
   Bell,
   Bot,
@@ -29,7 +29,7 @@ import { ThemeGlassCustomizer } from "@/components/ThemeGlassCustomizer";
 import { LiveStoreLauncher } from "@/components/marketplace/LiveStoreLauncher";
 import { useActiveWarehouseScope } from "@/hooks/useActiveWarehouseScope";
 import { resolveBrandDisplayName } from "@/lib/branding";
-import { getBreadcrumb, resolveGroupForTab } from "@/lib/erpNavigation";
+import { getBreadcrumb, type CommercialWorkspaceSubTab } from "@/lib/erpNavigation";
 import type { CurrencyCode } from "@/lib/formulas";
 import { getDict } from "@/lib/i18n";
 import { getRoleMeta, isReadOnly } from "@/lib/permissions";
@@ -55,6 +55,8 @@ interface TopCommandBarProps {
   sidebarCollapsed: boolean;
   activeTab: TabId;
   activeTradingSector?: TradingSectorMode;
+  customersSection?: string;
+  commercialSubTab?: CommercialWorkspaceSubTab;
   projects: UasProject[];
   selectedProjectId: string;
   selectedSubProjectId?: string;
@@ -102,6 +104,8 @@ export function TopCommandBar({
   sidebarCollapsed,
   activeTab,
   activeTradingSector = "COMMERCIAL",
+  customersSection,
+  commercialSubTab,
   currentUser,
   onToggleSidebarCollapse,
   onOpenMobileSidebar,
@@ -130,9 +134,10 @@ export function TopCommandBar({
   const formUid = useId();
   const isAr = lang === "ar";
   const dict = getDict(lang, activeTradingSector);
-  const breadcrumb = getBreadcrumb(activeTab, lang, activeTradingSector);
-  const activeGroup = resolveGroupForTab(activeTab, activeTradingSector);
-  const activeSub = activeGroup.subTabs.find((s) => s.id === activeTab);
+  const breadcrumb = getBreadcrumb(activeTab, lang, activeTradingSector, {
+    customersSection,
+    commercialSubTab,
+  });
   const roleMeta = getRoleMeta(currentUser);
   const readOnly = isReadOnly(currentUser);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -157,33 +162,6 @@ export function TopCommandBar({
       active = false;
     };
   }, []);
-
-  const localizedModuleBadge = useMemo(() => {
-    const map: Record<string, { ar: string; en: string }> = {
-      dashboard: { ar: "لوحة المؤشرات", en: "Executive Dashboard" },
-      sales: { ar: "المبيعات والعملاء", en: "Sales & Clients" },
-      customers: { ar: "دليل العملاء وكشوفات الحساب", en: "Clients & Ledgers" },
-      procurement: { ar: "المشتريات والتوريدات", en: "Procurement & Vendors" },
-      expenses: { ar: "المصروفات التشغيلية", en: "Operational Expenses" },
-      workers: { ar: "العمال والأجور والعهد", en: "Labor & Payroll" },
-      ledger: { ar: "الأستاذ العام وميزان المراجعة", en: "General Ledger" },
-      coa: { ar: "دليل الحسابات الشجري", en: "Chart of Accounts" },
-      reports: { ar: "التقارير المالية والختامية", en: "Financial Reports" },
-      inventory: { ar: "إدارة المخزون والمستودعات", en: "Multi-Unit Inventory" },
-      projects: { ar: "إدارة المشاريع والقطاعات", en: "Projects & Operations" },
-      system: { ar: "إعدادات النظام والترخيص", en: "System & Governance" },
-      audit: { ar: "سجل الرقابة وإقفال الفترات", en: "Audit & Period Lock" },
-    };
-    const item = map[activeTab];
-    if (item) return isAr ? item.ar : item.en;
-    return activeSub
-      ? isAr
-        ? activeSub.labelAr
-        : activeSub.labelEn
-      : isAr
-        ? activeGroup.labelAr
-        : activeGroup.labelEn;
-  }, [activeTab, activeSub, activeGroup, isAr]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -268,22 +246,19 @@ export function TopCommandBar({
           </div>
         </div>
 
-        {/* Dynamic Breadcrumb Trail (truncates cleanly without crowding right-side controls) */}
+        {/* Dynamic Breadcrumb Trail: cleanly shows Domain / Active Page */}
         <nav aria-label="Breadcrumb" className="hidden sm:flex items-center gap-1.5 text-xs min-w-0 flex-1">
-          <span className="font-extrabold truncate max-w-[130px] lg:max-w-[170px] 2xl:max-w-[210px]">
+          <span className="font-extrabold truncate max-w-[160px] lg:max-w-[220px]">
             <bdi dir="auto">{breadcrumb.groupLabel}</bdi>
           </span>
           {breadcrumb.subLabel && (
             <>
               <span className="text-slate-400 shrink-0">/</span>
-              <span className="font-bold text-emerald-600 dark:text-emerald-400 truncate max-w-[130px] lg:max-w-[170px]">
+              <span className="font-bold text-emerald-600 dark:text-emerald-400 truncate max-w-[160px] lg:max-w-[220px]">
                 <bdi dir="auto">{breadcrumb.subLabel}</bdi>
               </span>
             </>
           )}
-          <span className="hidden 2xl:inline-block shrink-0 px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/50 dark:border-emerald-800/40 text-[10px] font-bold text-emerald-800 dark:text-emerald-300">
-            <bdi dir="auto">{localizedModuleBadge}</bdi>
-          </span>
         </nav>
       </div>
 
