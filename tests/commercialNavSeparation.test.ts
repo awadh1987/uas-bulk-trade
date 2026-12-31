@@ -56,10 +56,10 @@ describe("Commercial Navigation Separation — Overview vs Catalog/Pricing vs Co
     assert.equal(resolveCommercialSubTabFromHash("#/commercial/returns"), "core2");
   });
 
-  it("wires SidebarNav, UasAppShell, and CommercialSectorWorkspace to distinct screens without duplicate views", () => {
+  it("wires SidebarNav, UasAppShell, and InventoryTab to distinct Catalog & Fulfillment screens without retired CommercialSectorWorkspace", () => {
     const sections = getSidebarSectionsForSector("COMMERCIAL");
     const allItemIds = sections.flatMap((s) => s.items.map((i) => i.id));
-    assert.ok(allItemIds.includes("sector_commercial"));
+    assert.ok(allItemIds.includes("inventory"));
     assert.ok(allItemIds.includes("commercial_orders"));
     assert.ok(allItemIds.includes("commercial_dispatch"));
 
@@ -67,37 +67,38 @@ describe("Commercial Navigation Separation — Overview vs Catalog/Pricing vs Co
       path.join(process.cwd(), "src/components/SidebarNav.tsx"),
       "utf8"
     );
-    assert.ok(sidebarSrc.includes("resolveSidebarCommercialItemForSubTab"));
     assert.ok(
       sidebarSrc.includes('case "commercial_orders":') &&
-        sidebarSrc.includes('setCommSubTab("warehouse")'),
-      "الكتالوج والتسعير must open canonical catalog/pricing editor (warehouse)"
+        sidebarSrc.includes('onSelectInventorySection("catalog")'),
+      "الكتالوج والتسعير must open Inventory Catalog & Pricing section"
     );
     assert.ok(
       sidebarSrc.includes('case "commercial_dispatch":') &&
-        sidebarSrc.includes('setCommSubTab("core2")'),
-      "الوارد والصادر والإرساليات (Core 2) must open CommercialCore2OpsPanel (core2)"
+        sidebarSrc.includes('onSelectInventorySection("fulfillment")'),
+      "الوارد والصادر والإرساليات (Core 2) must open Inventory Fulfillment section"
     );
 
     const shellSrc = fs.readFileSync(
       path.join(process.cwd(), "src/components/UasAppShell.tsx"),
       "utf8"
     );
-    assert.ok(shellSrc.includes("resolveCommercialHashForSubTab(commercialSubTab)"));
     assert.equal(
       shellSrc.includes('expectedHash = "#/commercial";'),
       false,
       "UasAppShell must not collapse all commercial screens into a single #/commercial hash"
     );
-    assert.ok(shellSrc.includes("activeCommercialSubTab={commercialSubTab}"));
-    assert.ok(shellSrc.includes("activeSubTab={commercialSubTab}"));
+    assert.ok(shellSrc.includes("inventorySection"));
+    assert.equal(
+      fs.existsSync(path.join(process.cwd(), "src/components/CommercialSectorWorkspace.tsx")),
+      false,
+      "CommercialSectorWorkspace.tsx must remain retired"
+    );
 
-    const workspaceSrc = fs.readFileSync(
-      path.join(process.cwd(), "src/components/CommercialSectorWorkspace.tsx"),
+    const invTabSrc = fs.readFileSync(
+      path.join(process.cwd(), "src/components/tabs/InventoryTab.tsx"),
       "utf8"
     );
-    assert.ok(workspaceSrc.includes('data-testid="commercial-screen-catalog-pricing"'));
-    assert.ok(workspaceSrc.includes('data-testid="commercial-screen-core2"'));
-    assert.ok(workspaceSrc.includes('data-testid="commercial-screen-overview"'));
+    assert.ok(invTabSrc.includes("CommercialCatalogControlPanel"));
+    assert.ok(invTabSrc.includes("CommercialCore2OpsPanel"));
   });
 });

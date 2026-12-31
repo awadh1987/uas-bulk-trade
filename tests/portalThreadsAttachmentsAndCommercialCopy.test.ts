@@ -355,11 +355,13 @@ describe("Commercial Copy Cleanup, 10MB Thread Attachments, Download Panel & Spr
   });
 
   it("1. removes harvest/sorting phrasing from commercial views & replaces طلب استلام with طلب شراء", async () => {
-    const workspace = readSrc("src/components/CommercialSectorWorkspace.tsx");
-    assert.equal(workspace.includes("العودة إلى القطاع الزراعي"), false);
-    assert.equal(workspace.includes("فرز الطلبات"), false);
-    assert.equal(workspace.includes("قيد التجهيز والتعبئة"), true);
-    assert.equal(workspace.includes("معالجة طلبات الشراء"), true);
+    assert.equal(
+      fs.existsSync(path.join(process.cwd(), "src/components/CommercialSectorWorkspace.tsx")),
+      false
+    );
+    const catalog = readSrc("src/components/CommercialCatalogControlPanel.tsx");
+    assert.equal(catalog.includes("العودة إلى القطاع الزراعي"), false);
+    assert.equal(catalog.includes("فرز الطلبات"), false);
 
     const core2 = readSrc("src/components/CommercialCore2OpsPanel.tsx");
     assert.equal(core2.includes("قيد التجهيز والتعبئة"), true);

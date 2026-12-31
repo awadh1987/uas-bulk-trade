@@ -51,6 +51,7 @@ export function DomainsMarketplaceSection({
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<DomainRow | null>(null);
+  const [confirmSuspend, setConfirmSuspend] = useState<DomainRow | null>(null);
 
   const loadData = useCallback(async (refresh = false) => {
     setLoading(true);
@@ -249,7 +250,7 @@ export function DomainsMarketplaceSection({
                             type="button"
                             className={consoleBtnGhost}
                             disabled={busyId !== null}
-                            onClick={() => void runDomainAction(d, "suspend")}
+                            onClick={() => setConfirmSuspend(d)}
                           >
                             <ShieldAlert className="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />
                             <span>{isAr ? "تعليق" : "Suspend"}</span>
@@ -298,6 +299,30 @@ export function DomainsMarketplaceSection({
           onCancel={() => setConfirmDelete(null)}
           onConfirm={() => {
             if (confirmDelete) void runDomainAction(confirmDelete, "delete");
+          }}
+        />
+        <ConfirmActionModal
+          open={Boolean(confirmSuspend)}
+          dir={isAr ? "rtl" : "ltr"}
+          tone="warning"
+          busy={busyId !== null}
+          title={isAr ? "تأكيد تعليق النطاق المخصص" : "Confirm Custom Domain Suspension"}
+          description={
+            confirmSuspend
+              ? isAr
+                ? `سيتم تعليق توجيه النطاق (${confirmSuspend.domain}) للمنشأة (${confirmSuspend.tenantSlug}) مؤقتاً.`
+                : `Temporarily suspend routing for domain (${confirmSuspend.domain}) on tenant (${confirmSuspend.tenantSlug}).`
+              : ""
+          }
+          confirmLabel={isAr ? "تعليق النطاق" : "Suspend Domain"}
+          cancelLabel={isAr ? "إلغاء" : "Cancel"}
+          onCancel={() => setConfirmSuspend(null)}
+          onConfirm={() => {
+            if (confirmSuspend) {
+              const target = confirmSuspend;
+              setConfirmSuspend(null);
+              void runDomainAction(target, "suspend");
+            }
           }}
         />
       </section>

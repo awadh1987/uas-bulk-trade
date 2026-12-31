@@ -40,7 +40,7 @@ export function MobileBottomNav({
   const readOnly = isReadOnly(currentUser);
 
   const isCommercial = ["commercial", "procurement", "sales", "customers", "inventory"].includes(activeTab);
-  const isTreasury = ["accounting", "coa", "ledger", "treasury"].includes(activeTab);
+  const isTreasury = ["accounting", "coa", "ledger", "treasury", "expenses", "workers", "audit"].includes(activeTab);
 
   const navClass = (active: boolean) =>
     `flex flex-col items-center py-1 px-0.5 rounded-xl min-h-[44px] justify-center transition max-w-full overflow-hidden ${
@@ -86,10 +86,18 @@ export function MobileBottomNav({
               </button>
             </div>
             <div className="grid grid-cols-2 gap-2.5 text-xs">
-              {canAccessModule(currentUser, "sales") && (
+              {!readOnly && canAccessModule(currentUser, "sales") && (
                 <button
                   type="button"
-                  onClick={() => onQuickJump("sales", "saleCustomerInput")}
+                  onClick={() => {
+                    onCloseQuickSheet();
+                    onSwitchTab("sales");
+                    if (typeof window !== "undefined") {
+                      window.setTimeout(() => {
+                        window.dispatchEvent(new CustomEvent("uas:quick-action", { detail: "new-sale" }));
+                      }, 80);
+                    }
+                  }}
                   className="p-3 rounded-2xl border border-emerald-200 bg-emerald-50/60 dark:bg-slate-800 text-start space-y-1 hover:border-emerald-500"
                 >
                   <div className="text-lg">💰</div>
@@ -99,7 +107,7 @@ export function MobileBottomNav({
                   </div>
                 </button>
               )}
-              {canAccessModule(currentUser, "treasury") && (
+              {!readOnly && canAccessModule(currentUser, "treasury") && (
                 <button
                   type="button"
                   onClick={() => onQuickJump("treasury", "instAmountInput")}
@@ -110,7 +118,7 @@ export function MobileBottomNav({
                   <div className="text-[10px] text-slate-500">{isAr ? "صندوق / كريمي / جوالي" : "Vault / Bank / Wallet"}</div>
                 </button>
               )}
-              {canAccessModule(currentUser, "expenses") && (
+              {!readOnly && canAccessModule(currentUser, "expenses") && (
                 <button
                   type="button"
                   onClick={() => onQuickJump("expenses", "expSubTypeInput")}
@@ -121,7 +129,7 @@ export function MobileBottomNav({
                   <div className="text-[10px] text-slate-500">{isAr ? "وقود / وجبات / نقل" : "Fuel / Meals / Transport"}</div>
                 </button>
               )}
-              {canAccessModule(currentUser, "workers") && (
+              {!readOnly && canAccessModule(currentUser, "workers") && (
                 <button
                   type="button"
                   onClick={() => onQuickJump("workers", "wrkNameInput")}
@@ -132,7 +140,7 @@ export function MobileBottomNav({
                   <div className="text-[10px] text-slate-500">{isAr ? "أيام عمل + قيد استحقاق" : "Attendance + Accrual"}</div>
                 </button>
               )}
-              {canAccessModule(currentUser, "procurement") && (
+              {!readOnly && canAccessModule(currentUser, "procurement") && (
                 <button
                   type="button"
                   onClick={() => {
@@ -146,7 +154,7 @@ export function MobileBottomNav({
                   <div className="text-[10px] text-slate-500">PO → GRN → Vendor Bill</div>
                 </button>
               )}
-              {canAccessModule(currentUser, "ledger") && (
+              {!readOnly && canAccessModule(currentUser, "ledger") && (
                 <button
                   type="button"
                   onClick={() => {
@@ -240,10 +248,15 @@ export function MobileBottomNav({
                 <Landmark className="w-4 h-4 shrink-0" />
                 <span className="mt-0.5 text-[10px] leading-tight truncate max-w-full">{dict.mNavTreasury}</span>
               </>
-            ) : (
+            ) : canAccessModule(currentUser, "reports") ? (
               <>
                 <BarChart3 className="w-4 h-4 shrink-0" />
                 <span className="mt-0.5 text-[10px] leading-tight truncate max-w-full">{isAr ? "التقارير" : "Reports"}</span>
+              </>
+            ) : (
+              <>
+                <BarChart3 className="w-4 h-4 shrink-0" />
+                <span className="mt-0.5 text-[10px] leading-tight truncate max-w-full">{isAr ? "الرئيسية" : "Home"}</span>
               </>
             )}
           </button>

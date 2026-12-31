@@ -4,6 +4,7 @@ import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
 import { generateFinancialReports } from "@/lib/accounting/ledgerService";
 import { normalizeCommercialLandingCopy } from "@/lib/commercialLandingCopy";
 import { jsonError } from "@/lib/apiHelpers";
+import { consumeSlidingRateLimit, extractTrustedClientIp } from "@/lib/security/clientIp";
 
 export const dynamic = "force-dynamic";
 
@@ -17,9 +18,38 @@ function isValidVerificationHashQuery(q: string): boolean {
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
     await ensureSqliteDatabaseReady();
+    const ip = extractTrustedClientIp(req, "unknown");
+    const rl = consumeSlidingRateLimit(`public-verify:${ip}`, 30, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many verification requests" },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
+    }
+
     const { searchParams } = new URL(req.url);
     const q = searchParams.get("q")?.trim();
-    const profile = await prisma.enterpriseProfile.findUnique({ where: { id: "default" } });
+    const profile = await prisma.enterpriseProfile.findUnique({
+      where: { id: "default" },
+      select: {
+        legalNameAr: true,
+        legalNameEn: true,
+        taglineAr: true,
+        taglineEn: true,
+        ctaPrimaryTextAr: true,
+        ctaPrimaryTextEn: true,
+        brandColor: true,
+        primaryColor: true,
+        logoUrl: true,
+        logoLightUrl: true,
+        logoDarkUrl: true,
+        contactPhone: true,
+        contactAddress: true,
+        showPublicMetrics: true,
+        showPublicVerify: true,
+        updatedAt: true,
+      },
+    });
 
     if (!q) {
       const showPublicMetrics = profile?.showPublicMetrics !== false;

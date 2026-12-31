@@ -1056,7 +1056,7 @@ export async function postJournalEntry(input: PostJournalEntryInput) {
       }
     }
 
-    const balanceTol = hasNonYerCurrency ? 0.005 : 0.0001;
+    const balanceTol = 0.0001;
     if (Math.abs(dSub(totalDebitBase, totalCreditBase, 4)) > balanceTol) {
       throw new Error(
         `UNBALANCED_JOURNAL_ENTRY: Sum(Debits)=${totalDebitBase} !== Sum(Credits)=${totalCreditBase}`
@@ -6128,8 +6128,7 @@ export async function updateJournalEntry(input: {
         }
       }
 
-      const isSingleBaseCurrency = preparedLines.every((l) => l.currency === "YER");
-      const balanceTol = isSingleBaseCurrency ? 0.0001 : 0.005;
+      const balanceTol = 0.0001;
       if (Math.abs(dSub(totalDebitBase, totalCreditBase, 4)) > balanceTol) {
         throw new Error(
           `UNBALANCED_JOURNAL_ENTRY: Sum(Debits)=${totalDebitBase} !== Sum(Credits)=${totalCreditBase}`

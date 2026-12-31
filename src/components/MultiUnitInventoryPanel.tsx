@@ -265,9 +265,12 @@ export function MultiUnitInventoryPanel({
     setLoading(true);
     try {
       const sectorQuery = sectorFilter ? `?sectorType=${sectorFilter}` : "";
-      const movQuery = sectorFilter
-        ? `/api/inventory/movements?limit=50&sectorType=${sectorFilter}`
-        : "/api/inventory/movements?limit=50";
+      const movParams = new URLSearchParams({ limit: "50" });
+      if (sectorFilter) movParams.set("sectorType", sectorFilter);
+      if (movWarehouseId && movWarehouseId !== "ALL" && movWarehouseId !== "OTHER") {
+        movParams.set("warehouseId", movWarehouseId);
+      }
+      const movQuery = `/api/inventory/movements?${movParams.toString()}`;
       const [uRes, cRes, wRes, iRes, mRes] = await Promise.all([
         safeFetchJson<{ units?: UomRecord[] }>("/api/inventory/uom"),
         safeFetchJson<{ categories?: CategoryRecord[] }>("/api/inventory/categories"),
@@ -307,7 +310,7 @@ export function MultiUnitInventoryPanel({
     } finally {
       setLoading(false);
     }
-  }, [sectorFilter, baseUnitId, categoryId, defaultWarehouseId, movItemId]);
+  }, [sectorFilter, baseUnitId, categoryId, defaultWarehouseId, movItemId, movWarehouseId]);
 
   const [showArchivedItems, setShowArchivedItems] = useState(false);
   const [hideTestRecords, setHideTestRecords] = useState(false);

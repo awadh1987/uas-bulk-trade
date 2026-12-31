@@ -212,6 +212,18 @@ export function ProcurementTab({
     window.addEventListener("uas:procurement-subtab", handler);
     return () => window.removeEventListener("uas:procurement-subtab", handler);
   }, []);
+  const selectSubTab = (next: "pos" | "bills" | "payments" | "vendors") => {
+    setSubTab(next);
+    if (typeof window !== "undefined") {
+      try {
+        window.sessionStorage.setItem("uas_procurement_subtab", next);
+      } catch {
+        // ignore storage errors
+      }
+      window.dispatchEvent(new CustomEvent("uas:procurement-subtab", { detail: next }));
+    }
+  };
+
   const [drawerKind, setDrawerKind] = useState<null | "po" | "bill" | "payment" | "vendor">(null);
   const [vendors, setVendors] = useState<VendorItem[]>([]);
   const [pos, setPos] = useState<PurchaseOrderItem[]>([]);
@@ -1038,7 +1050,7 @@ export function ProcurementTab({
                 data-testid="procurement-subtab-select"
                 aria-label="أقسام المشتريات"
                 value={subTab}
-                onChange={(e) => setSubTab(e.target.value as "pos" | "bills" | "payments" | "vendors")}
+                onChange={(e) => selectSubTab(e.target.value as "pos" | "bills" | "payments" | "vendors")}
                 className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-extrabold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
               >
                 <option value="pos">{`أوامر الشراء والاستلام (${visiblePos.length})`}</option>
@@ -1057,7 +1069,7 @@ export function ProcurementTab({
               ].map(({ id, label, Icon }) => (
                 <button
                   key={id}
-                  onClick={() => setSubTab(id)}
+                  onClick={() => selectSubTab(id)}
                   className={`px-3 py-2 rounded-xl font-bold flex items-center gap-1.5 ${subTab === id ? "accent-bg" : "border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
                     }`}
                 >
@@ -1095,7 +1107,7 @@ export function ProcurementTab({
                   id: "toggle-archived-vendors",
                   label: showArchivedVendors ? "إخفاء الموردين المؤرشفين" : "إظهار الموردين المؤرشفين",
                   onClick: () => {
-                    setSubTab("vendors");
+                    selectSubTab("vendors");
                     setShowArchivedVendors((prev) => !prev);
                   },
                 },
@@ -1313,7 +1325,7 @@ export function ProcurementTab({
                                 setBillSubProjectId(po.subProject?.id || "");
                                 setBillPoId(po.id);
                                 setBillAmount(String(po.grandTotal));
-                                setSubTab("bills");
+                                selectSubTab("bills");
                                 setDrawerKind("bill");
                               }}
                               className="px-3 py-1.5 rounded-xl accent-bg font-bold"
@@ -1486,7 +1498,7 @@ export function ProcurementTab({
                                   setPayProjectId(b.projectId);
                                   setPaySubProjectId(b.subProjectId || b.subProject?.id || "");
                                   setPayAmount(String(b.balanceDue));
-                                  setSubTab("payments");
+                                  selectSubTab("payments");
                                   setDrawerKind("payment");
                                 }}
                                 className="px-2.5 py-1 rounded-lg accent-bg font-bold"

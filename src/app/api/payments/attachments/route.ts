@@ -70,7 +70,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
-    const auth = await authorizeApiAction({}, req, { action: "create" });
+    const auth = await authorizeApiAction({}, req, { action: "view" });
     if (!auth.ok) return auth.response;
     const sp = req.nextUrl.searchParams;
     const scope = scopeOf(sp.get("scope"));

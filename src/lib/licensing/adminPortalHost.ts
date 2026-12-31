@@ -79,6 +79,11 @@ const ADMIN_PORTAL_ALLOWED_PREFIXES = [
   // Platform ADK Voice Gate console & API (root platform owner only).
   "/api/voice-gate",
   "/voice-console.html",
+  // Public branding/PWA assets required by admin portal browsers.
+  "/icons/",
+  "/manifest.webmanifest",
+  "/uas-logo.png",
+  "/robots.txt",
 ];
 
 /** Paths served on the admin portal host; everything else is 404 so tenant workspaces stay isolated. */

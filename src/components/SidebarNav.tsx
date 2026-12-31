@@ -177,7 +177,27 @@ export function SidebarNav({
   };
 
   const router = useRouter();
-  const [procSubTab, setProcSubTab] = React.useState<"pos" | "bills" | "payments" | "vendors">("pos");
+  const [procSubTab, setProcSubTab] = React.useState<"pos" | "bills" | "payments" | "vendors">(() => {
+    if (typeof window !== "undefined") {
+      const stored = window.sessionStorage.getItem("uas_procurement_subtab");
+      if (stored === "pos" || stored === "bills" || stored === "payments" || stored === "vendors") {
+        return stored;
+      }
+    }
+    return "pos";
+  });
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      if (detail === "pos" || detail === "bills" || detail === "payments" || detail === "vendors") {
+        setProcSubTab(detail);
+      }
+    };
+    window.addEventListener("uas:procurement-subtab", handler);
+    return () => window.removeEventListener("uas:procurement-subtab", handler);
+  }, []);
 
   const currentContext = `${activeTab}:${activeTradingSector}:${inventorySection}`;
   const [sectionToggles, setSectionToggles] = React.useState<

@@ -157,7 +157,7 @@ export function AdminLoginClient({
         {/* Top bar */}
         <div className="flex items-center justify-between text-xs">
           <Link
-            href="/"
+            href={typeof window !== "undefined" && window.location.hostname.startsWith("adminportal.") ? `https://${window.location.hostname.replace(/^adminportal\./, "")}` : "/"}
             className="inline-flex items-center gap-1.5 text-slate-400 hover:text-white font-bold transition"
           >
             <ArrowRight className={`w-3.5 h-3.5 ${isAr ? "" : "rotate-180"}`} />

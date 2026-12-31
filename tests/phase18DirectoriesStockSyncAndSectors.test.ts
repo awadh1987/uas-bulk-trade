@@ -110,7 +110,11 @@ describe("Phase 18 — Client Monthly Directories, Stock Sync, Sales Relocation 
       path.join(process.cwd(), "src/components/UasAppShell.tsx"),
       "utf8"
     );
-    assert.ok(appShellSrc.includes("CommercialSectorWorkspace"));
+    assert.equal(
+      fs.existsSync(path.join(process.cwd(), "src/components/CommercialSectorWorkspace.tsx")),
+      false
+    );
+    assert.ok(appShellSrc.includes("InventoryTab"));
 
     const sidebarSrc = fs.readFileSync(
       path.join(process.cwd(), "src/components/SidebarNav.tsx"),

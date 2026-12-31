@@ -17,8 +17,14 @@ export async function OPTIONS(req: NextRequest) {
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
     await ensurePortalSchemaReady();
-    const auth = await authorizeApiAction({}, req, { moduleId: "system" });
-    if (!auth.ok) return auth.response;
+    const auth = await authorizeApiAction({}, req, { moduleId: "sales", action: "view" });
+    if (!auth.ok) {
+      const custAuth = await authorizeApiAction({}, req, { moduleId: "customers", action: "view" });
+      if (!custAuth.ok) {
+        const sysAuth = await authorizeApiAction({}, req, { moduleId: "system", action: "view" });
+        if (!sysAuth.ok) return sysAuth.response;
+      }
+    }
 
     const formConfig = await getTenantFormConfig();
     return NextResponse.json({ success: true, formConfig });

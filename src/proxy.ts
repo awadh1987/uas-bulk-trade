@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  isAdminPortalEnforced,
   isAdminPortalPathAllowed,
   isAdminPortalRequestHeaders,
 } from "@/lib/licensing/adminPortalHost";
@@ -39,6 +40,7 @@ const PROTECTED_ERP_PREFIXES = [
   "/commercial",
   "/inbound-outbound",
   "/payments",
+  "/mobile",
 ] as const;
 
 function matchesPathPrefix(pathname: string, prefixes: readonly string[]): boolean {
@@ -278,6 +280,17 @@ export function proxy(request: NextRequest) {
     return applySensitiveAdminHeaders(NextResponse.redirect(`${destOrigin}/admin`, 307));
   }
 
+  // M-10: Redirect market-<tenant>.trading-ye.online/portal* to <tenant>.<rootDomain>/portal* preserving query params
+  if (
+    !isApiRoute &&
+    marketHostInfo.isMarketplaceHost &&
+    marketHostInfo.tenantSlug &&
+    (pathname === "/portal" || pathname.startsWith("/portal/") || pathname === "/client/portal" || pathname.startsWith("/client/portal/"))
+  ) {
+    const dest = `https://${marketHostInfo.tenantSlug}.${marketHostInfo.rootDomain}${pathname}${request.nextUrl.search}`;
+    return NextResponse.redirect(dest, 307);
+  }
+
   const isTenantPlatformAdminAttempt =
     !isApiRoute &&
     Boolean(resolvedSlug) &&
@@ -298,6 +311,24 @@ export function proxy(request: NextRequest) {
   const sessionCookieTid = readUnverifiedSessionTenantFromCookie(sessionCookieVal);
 
   // Unauthenticated access to /control-panel or /superadmin on apex/adminportal -> redirect to /admin
+  // M-8: When admin portal host isolation is enforced and hit on apex, redirect cleanly to adminportal.<rootDomain>.
+  const isApexPlatformConsolePath =
+    !isApiRoute &&
+    !onAdminPortalHost &&
+    !resolvedSlug &&
+    !marketHostInfo.isMarketplaceHost &&
+    isApexCloudHost(effectiveHost) &&
+    (pathname === "/control-panel" ||
+      pathname.startsWith("/control-panel/") ||
+      pathname === "/superadmin" ||
+      pathname.startsWith("/superadmin/"));
+  if (isApexPlatformConsolePath && isAdminPortalEnforced()) {
+    const rootDomain = marketHostInfo.rootDomain || "trading-ye.online";
+    return applySensitiveAdminHeaders(
+      NextResponse.redirect(`https://adminportal.${rootDomain}${pathname}${request.nextUrl.search}`, 307)
+    );
+  }
+
   const isPlatformConsolePath =
     !isApiRoute &&
     (onAdminPortalHost || (!resolvedSlug && !marketHostInfo.isMarketplaceHost && isApexCloudHost(effectiveHost))) &&

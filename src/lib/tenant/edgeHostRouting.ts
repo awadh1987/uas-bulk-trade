@@ -270,6 +270,7 @@ export const RESERVED_TENANT_SLUGS = new Set<string>([
   "platform",
   "superadmin",
   "adminportal",
+  "tenants",
   "market",
   "marketplace",
   "qat",
@@ -915,12 +916,13 @@ export function removeActiveCustomDomainMemoryEntry(domain: string): void {
 }
 
 export function replaceActiveCustomDomainMemoryCache(
-  entries: ReadonlyArray<{ domain: string; tenantSlug: string; status?: string }>
+  entries: ReadonlyArray<{ domain: string; tenantSlug: string; status?: string; tenantStatus?: string }>
 ): void {
   const map = getGlobalCustomDomainsMap();
   map.clear();
   for (const entry of entries) {
     if (entry.status && entry.status !== "ACTIVE") continue;
+    if (entry.tenantStatus && entry.tenantStatus !== "ACTIVE") continue;
     const cleanDomain = String(entry.domain || "").trim().toLowerCase();
     const check = validateTenantSlug(entry.tenantSlug);
     if (cleanDomain && check.valid) {

@@ -34,6 +34,7 @@ export const WORKSPACE_ROUTE_SECTIONS: Record<string, WorkspaceRouteSection> = {
   workers: { tab: "workers" },
   system: { tab: "system" },
   audit: { tab: "audit" },
+  mobile: { tab: "mobile" },
 };
 
 /**
@@ -119,8 +120,14 @@ export function isHashStaleForWorkspaceRoute(
   const hashClean = String(rawHash || "").replace(/^#\/?/, "").trim().toLowerCase();
   if (!hashClean) return false;
   const hashRoot = hashClean.split("/")[0] || "";
-  // Team chat overlay hashes are always valid anywhere
-  if (hashRoot === "chat" || hashRoot === "team-chat") return false;
+  // Team chat & utility tab hashes are always valid anywhere
+  if (hashRoot === "chat" || hashRoot === "team-chat" || hashRoot === "mobile" || hashRoot === "prompt") {
+    return false;
+  }
+  // Never discard legacy redirect hashes before UasAppShell executes them
+  if (hashRoot === "commercial" || hashClean === "system/client-portal") {
+    return false;
+  }
 
   const route = resolveWorkspaceRouteSection(pathname);
   if (!route) return false;
@@ -181,6 +188,8 @@ export function resolveCanonicalWorkspacePath(params: {
       return "/system";
     case "audit":
       return "/audit";
+    case "mobile":
+      return "/mobile";
     case "dashboard":
     default:
       return "/dashboard";

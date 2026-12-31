@@ -191,7 +191,7 @@ export function balanceDualCurrencyLines(
         memo: "فروق تقريب عملات أجنبية / FX rounding adjustment",
         isFxRoundingLine: true,
       });
-      sumBaseCredit = roundMoney(sumBaseCredit + diff, 2);
+      sumBaseCredit = roundMoney(sumBaseCredit + diff, 4);
     } else {
       const absDiff = Math.abs(diff);
       normalized.push({
@@ -205,7 +205,7 @@ export function balanceDualCurrencyLines(
         memo: "فروق تقريب عملات أجنبية / FX rounding adjustment",
         isFxRoundingLine: true,
       });
-      sumBaseDebit = roundMoney(sumBaseDebit + absDiff, 2);
+      sumBaseDebit = roundMoney(sumBaseDebit + absDiff, 4);
     }
   }
 

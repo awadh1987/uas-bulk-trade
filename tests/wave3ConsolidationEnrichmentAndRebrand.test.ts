@@ -44,12 +44,17 @@ describe("Wave 3 — IA Consolidation, Catalog Enrichment (3A), Commercial Rebra
       assert.equal(fs.existsSync(path.join(process.cwd(), deadPath)), false, `${deadPath} must be removed`);
     }
 
-    const cswSrc = fs.readFileSync(
-      path.join(process.cwd(), "src/components/CommercialSectorWorkspace.tsx"),
+    assert.equal(
+      fs.existsSync(path.join(process.cwd(), "src/components/CommercialSectorWorkspace.tsx")),
+      false,
+      "src/components/CommercialSectorWorkspace.tsx must be removed"
+    );
+    const invTabSrc = fs.readFileSync(
+      path.join(process.cwd(), "src/components/tabs/InventoryTab.tsx"),
       "utf8"
     );
-    assert.equal(cswSrc.includes("CREATE_DISPATCH_TRIP"), false);
-    assert.equal(cswSrc.includes("MultiUnitInventoryPanel"), false);
+    assert.ok(invTabSrc.includes("CommercialCatalogControlPanel"));
+    assert.ok(invTabSrc.includes("CommercialCore2OpsPanel"));
 
     const sysSrc = fs.readFileSync(
       path.join(process.cwd(), "src/components/tabs/SystemTab.tsx"),

@@ -133,9 +133,8 @@ async function executeBackupRequest(
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const persistSnapshot = searchParams.get("persist") === "1";
-    return await executeBackupRequest(req, {}, { persistSnapshot, actionMode: "read" });
+    // Disk-persisting backup writes are restricted to POST requests only.
+    return await executeBackupRequest(req, {}, { persistSnapshot: false, actionMode: "read" });
   } catch (error) {
     console.error("GET /api/system/backup error:", error);
     return jsonError(`تعذر إنشاء النسخة الاحتياطية: ${(error as Error).message}`, 500);

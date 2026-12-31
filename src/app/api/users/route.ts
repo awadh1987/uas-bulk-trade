@@ -7,8 +7,11 @@ import { authorizeApiAction, forbiddenError, jsonError } from "@/lib/apiHelpers"
 
 export const GET = withTenantRoute(async function GET(req: NextRequest) {
   try {
-    const auth = await authorizeApiAction({}, req, {});
+    const auth = await authorizeApiAction({}, req, { moduleId: "system", action: "view" });
     if (!auth.ok) return auth.response;
+    if (!canManageUsers(auth.actor.user || auth.actor.userRole)) {
+      return forbiddenError("⛔ عرض إدارة المستخدمين محصور بمدير النظام");
+    }
 
     const includeArchived = req.nextUrl.searchParams.get("includeArchived") === "true";
     const state = await getBootstrapState();

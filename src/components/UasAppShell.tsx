@@ -575,7 +575,16 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
           hasPathRoute = true;
           targetTab = pathRoute.tab;
           if (pathRoute.inventorySection) {
-            setInventorySection(pathRoute.inventorySection);
+            if (pathRoute.tab === "inventory" && pathRoute.inventorySection === "items" && typeof window !== "undefined") {
+              const savedInv = window.sessionStorage.getItem("uas_inventory_section");
+              if (savedInv === "catalog" || savedInv === "fulfillment" || savedInv === "items") {
+                setInventorySection(savedInv);
+              } else {
+                setInventorySection(pathRoute.inventorySection);
+              }
+            } else {
+              setInventorySection(pathRoute.inventorySection);
+            }
           }
           if (pathRoute.customersSection) {
             setCustomersInitialSection(pathRoute.customersSection);
@@ -737,7 +746,7 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
               window.location.hash = "#/login";
             }
           } else if (unauthView === "landing") {
-            if (window.location.hash) {
+            if (window.location.hash && window.location.hash.startsWith("#/")) {
               if (typeof window.history.replaceState === "function") {
                 window.history.replaceState(null, "", window.location.pathname + window.location.search);
               } else {
@@ -836,7 +845,7 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
         window.location.hash = "#/login";
       }
     } else if (viewMode === "landing") {
-      if (window.location.hash && window.location.hash !== "#/") {
+      if (window.location.hash && window.location.hash.startsWith("#/")) {
         if (typeof window.history.replaceState === "function") {
           window.history.replaceState(null, "", window.location.pathname + window.location.search);
         } else {

@@ -321,13 +321,6 @@ export const DELETE = withTenantRoute(async function DELETE(
     });
   } catch (error) {
     console.error("DELETE /api/users/[id] error:", error);
-    const detail = error instanceof Error ? error.message : String(error);
-    return NextResponse.json(
-      {
-        error: `تعذر حذف أو أرشفة المستخدم: ${detail}`,
-        message: `تعذر حذف أو أرشفة المستخدم: ${detail}`,
-      },
-      { status: 500 }
-    );
+    return jsonError("تعذر حذف أو أرشفة المستخدم", 500);
   }
 });

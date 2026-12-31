@@ -489,7 +489,7 @@ export function PortalClientsRegistrationsSection({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <input id={String("fld-tenantclientportaladminpanel-1")} name="fld_tenantclientportaladminpanel_2"
+                      <input id={`${formUid}-unlinked-email-${uc.id}`} name={`unlinked_email_${uc.id}`}
                         type="email"
                         dir="ltr"
                         aria-label={`البريد الإلكتروني للعميل ${uc.nameAr}`}

@@ -348,13 +348,16 @@ describe("Phase 24 — subdomain URL sync, inventory field layout & 4-part separ
     const inv = read("src/components/MultiUnitInventoryPanel.tsx");
     assert.ok(inv.includes("items-end"));
     assert.ok(!inv.includes("sm:col-span-2 lg:col-span-2 w-full min-w-0 truncate"));
-    assert.ok(read("src/components/CommercialSectorWorkspace.tsx").includes("sm:col-span-12 grid"));
+    assert.equal(
+      fs.existsSync(path.join(process.cwd(), "src/components/CommercialSectorWorkspace.tsx")),
+      false
+    );
+    assert.ok(read("src/components/CommercialCatalogControlPanel.tsx").length > 0);
     assert.ok(read("src/app/globals.css").includes("select option,"));
     const shell = read("src/components/UasAppShell.tsx");
     assert.ok(!shell.includes('data-testid="workspace-4part-nav"'));
-    assert.ok(shell.includes('{activeTab === "commercial" ? ('));
     assert.ok(!shell.includes('{activeTradingSector === "COMMERCIAL" ? ('));
-    assert.equal(resolveEffectiveTab("commercial"), "commercial");
+    assert.equal(resolveEffectiveTab("commercial"), "customers");
     assert.equal(
       resolveCanonicalWorkspacePath({
         activeTab: "expenses",

@@ -246,6 +246,20 @@ export function SalesTab({
   const [confirmBulkDeleteOpen, setConfirmBulkDeleteOpen] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onQuick = (ev: Event) => {
+      if ((ev as CustomEvent<string>).detail === "new-sale" && !readOnly) {
+        setDrawerOpen(true);
+        window.setTimeout(() => {
+          document.getElementById("saleCustomerInput")?.focus();
+        }, 120);
+      }
+    };
+    window.addEventListener("uas:quick-action", onQuick);
+    return () => window.removeEventListener("uas:quick-action", onQuick);
+  }, [readOnly]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [clientOptions, setClientOptions] = useState<QuickCustomerOption[]>([]);
   const [quickClientOpen, setQuickClientOpen] = useState(false);
@@ -333,7 +347,8 @@ export function SalesTab({
       })
       .catch(() => null);
 
-    fetch("/api/inventory/items?sectorType=COMMERCIAL", { cache: "no-store" })
+    const whQs = warehouseScope !== "ALL" ? `&warehouseId=${encodeURIComponent(warehouseScope)}` : "";
+    fetch(`/api/inventory/items?sectorType=COMMERCIAL${whQs}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((data: { items?: UnifiedCatalogPickerItem[] } | null) => {
         if (active && Array.isArray(data?.items)) setCatalogItems(data.items);
@@ -343,7 +358,7 @@ export function SalesTab({
     return () => {
       active = false;
     };
-  }, [sales]);
+  }, [sales, warehouseScope]);
 
   const filteredCatalogPickerItems = useMemo(() => {
     const scoped =

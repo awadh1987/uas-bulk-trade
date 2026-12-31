@@ -7,6 +7,7 @@ import {
   syncUnpostedPaidOrdersToGl,
 } from "@/lib/billing/saasBillingGlEngine";
 import { requireSuperadminRootAuth } from "@/lib/licensing/superadminLicenseService";
+import { appendControlPanelAudit } from "@/lib/controlPanel/governanceStore";
 
 export const dynamic = "force-dynamic";
 
@@ -36,6 +37,16 @@ export async function POST(req: NextRequest) {
 
     if (action === "SYNC_ORDERS") {
       const synced = await syncUnpostedPaidOrdersToGl();
+      appendControlPanelAudit({
+        actorEmail: auth.actor.email,
+        actorUserId: auth.actor.id,
+        actorRole: auth.actor.role,
+        actionType: "SAAS_REVENUE_SYNC_ORDERS",
+        targetEntityType: "PLATFORM",
+        targetEntityId: "saas-revenue",
+        targetTenantSlug: null,
+        details: `Synced ${synced.syncedCount ?? 0} paid orders to deferred revenue GL`,
+      });
       const summary = await listSaasRevenueSchedules();
       return billingJson({ success: true, ...synced, ...summary });
     }
@@ -45,6 +56,16 @@ export async function POST(req: NextRequest) {
       asOfDate: body.asOfDate ? String(body.asOfDate) : undefined,
       periodCode: body.periodCode ? String(body.periodCode) : undefined,
       createdById: auth.actor.id,
+    });
+    appendControlPanelAudit({
+      actorEmail: auth.actor.email,
+      actorUserId: auth.actor.id,
+      actorRole: auth.actor.role,
+      actionType: "SAAS_REVENUE_RECOGNIZE",
+      targetEntityType: "PLATFORM",
+      targetEntityId: body.periodCode ? String(body.periodCode) : "saas-revenue",
+      targetTenantSlug: null,
+      details: `IFRS 15 sync=${synced.syncedCount ?? 0}, recognized=${rec.recognizedCount ?? 0}`,
     });
     const summary = await listSaasRevenueSchedules();
 

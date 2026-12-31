@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useId, useState } from "react";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import { Loader2, Save } from "lucide-react";
 import { safeFetchJson } from "@/lib/apiClient";
 import { useProcessing } from "@/components/processing/ProcessingOverlayProvider";
@@ -113,6 +114,7 @@ export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: P
   const [orders, setOrders] = useState<OrderRow[]>([]);
   const [saasSummary, setSaasSummary] = useState<{ totalContractBase: number; recognizedBase: number; deferredBalanceBase: number } | null>(null);
   const [busy, setBusy] = useState(false);
+  const { confirmAction, confirmDialog } = useConfirmAction(isAr ? "rtl" : "ltr");
   const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   const [ovr, setOvr] = useState({
@@ -177,6 +179,28 @@ export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: P
   }
 
   async function decide(orderId: string, decision: "approve" | "reject") {
+    const confirmed = await confirmAction({
+      title:
+        decision === "approve"
+          ? isAr
+            ? "تأكيد اعتماد الدفع وإصدار الترخيص"
+            : "Confirm Payment Approval & License Issuance"
+          : isAr
+            ? "تأكيد رفض طلب الدفع"
+            : "Confirm Payment Rejection",
+      description:
+        decision === "approve"
+          ? isAr
+            ? `سيتم اعتماد الدفع للطلب (${orderId}) وإصدار الترخيص وترحيل الإيراد المؤجل.`
+            : `Approve payment for order (${orderId}), issue license, and post deferred revenue.`
+          : isAr
+            ? `هل أنت متأكد من رفض طلب الدفع (${orderId})؟`
+            : `Are you sure you want to reject payment order (${orderId})?`,
+      confirmLabel: decision === "approve" ? (isAr ? "اعتماد وإصدار" : "Approve & Issue") : (isAr ? "رفض الطلب" : "Reject Order"),
+      cancelLabel: isAr ? "إلغاء" : "Cancel",
+      tone: decision === "approve" ? "warning" : "danger",
+    });
+    if (!confirmed) return;
     setBusy(true);
     const endOverlay = processing.begin(
       decision === "approve"
@@ -540,6 +564,16 @@ export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: P
               type="button"
               disabled={busy}
               onClick={async () => {
+                const confirmed = await confirmAction({
+                  title: isAr ? "تأكيد مزامنة وترحيل الإيرادات المؤجلة (IFRS 15)" : "Confirm IFRS 15 Revenue Recognition",
+                  description: isAr
+                    ? "سيتم مزامنة الطلبات المدفوعة وترحيل قيود الاعتراف بالإيرادات المستحقة إلى دفتر الأستاذ العام."
+                    : "Sync paid orders and post due IFRS 15 deferred revenue recognition journal entries.",
+                  confirmLabel: isAr ? "مزامنة وترحيل" : "Sync & Recognize",
+                  cancelLabel: isAr ? "إلغاء" : "Cancel",
+                  tone: "warning",
+                });
+                if (!confirmed) return;
                 setBusy(true);
                 try {
                   const res = await safeFetchJson<{
@@ -592,6 +626,7 @@ export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: P
           </div>
         </section>
       )}
+      {confirmDialog}
     </div>
   );
 }

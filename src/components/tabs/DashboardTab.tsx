@@ -262,11 +262,12 @@ export function DashboardTab({
       throw new Error(`HTTP ${res.status}`);
     }
     const data = (await res.json()) as DashboardSummaryResponse;
-    if (data?.success) {
-      setSummary(data);
-      setLoadError(null);
-      setLastRefreshedAt(data.generatedAt || new Date().toISOString());
+    if (!data?.success) {
+      throw new Error("تعذر تحميل ملخص المؤشرات");
     }
+    setSummary(data);
+    setLoadError(null);
+    setLastRefreshedAt(data.generatedAt || new Date().toISOString());
   }, [buildSummaryUrl]);
 
   useEffect(() => {

@@ -904,7 +904,7 @@ describe("Phase 21 & 22 — Unlimited Scale (1,000+ Tenants × 1,000+ Clients) &
       "utf8"
     );
     const commercialWsSrc = fs.readFileSync(
-      path.join(process.cwd(), "src/components/CommercialSectorWorkspace.tsx"),
+      path.join(process.cwd(), "src/components/CommercialCore2OpsPanel.tsx"),
       "utf8"
     );
     assert.ok(erpNavSrc.includes("القطاع الزراعي"));

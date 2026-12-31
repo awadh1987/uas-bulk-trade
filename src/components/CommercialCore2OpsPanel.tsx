@@ -308,7 +308,10 @@ export function CommercialCore2OpsPanel({
         };
         setVendors(d.vendors || []);
         setPurchaseOrders(d.purchaseOrders || []);
-        if (!poVendorId && d.vendors?.[0]) setPoVendorId(d.vendors[0].id);
+        if (d.vendors?.[0]) {
+          const firstId = d.vendors[0].id;
+          setPoVendorId((prev) => prev || firstId);
+        }
       }
       if (oRes.ok) {
         const d = (await oRes.json()) as { outboundOrders?: OutboundOrderView[] };
@@ -328,7 +331,7 @@ export function CommercialCore2OpsPanel({
     } finally {
       setLoading(false);
     }
-  }, [onToast, poVendorId]);
+  }, [onToast]);
 
   useEffect(() => {
     let active = true;

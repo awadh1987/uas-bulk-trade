@@ -210,7 +210,7 @@ export default function ControlPanelPage() {
               <span>{isAr ? "EN" : "عربي"}</span>
             </button>
             <Link
-              href="/"
+              href={typeof window !== "undefined" && window.location.hostname.startsWith("adminportal.") ? `https://${window.location.hostname.replace(/^adminportal\./, "")}` : "/"}
               className="min-h-[38px] px-3 rounded-xl bg-slate-900 dark:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-slate-800"
             >
               <ArrowRight className={`w-3.5 h-3.5 ${isAr ? "" : "rotate-180"}`} />

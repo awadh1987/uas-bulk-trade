@@ -30,7 +30,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
   try {
     await ensureSqliteDatabaseReady();
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
-    const auth = await authorizeApiAction(body, req, { action: "approve" });
+    const auth = await authorizeApiAction(body, req, { moduleId: "system", action: "approve" });
     if (!auth.ok) return auth.response;
 
     const conflictId = String(body.conflictId || "").trim();
