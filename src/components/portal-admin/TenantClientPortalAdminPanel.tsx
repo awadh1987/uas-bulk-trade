@@ -52,33 +52,36 @@ export function TenantClientPortalAdminPanel({
     if (isSettingsOnly) {
       return initialSection === "payment_channels" ? "payment_channels" : "settings";
     }
+    if (typeof window !== "undefined") {
+      const pending = window.sessionStorage.getItem("uas_portal_admin_section");
+      if (pending) {
+        if (isSalesDesk) {
+          window.sessionStorage.removeItem("uas_portal_admin_section");
+        }
+        const validSalesDesk =
+          pending === "requests" ||
+          pending === "threads" ||
+          pending === "payments" ||
+          pending === "registrations" ||
+          pending === "accounts" ||
+          pending === "whatsapp" ||
+          ((pending === "payment_channels" || pending === "settings") && canManageSettings);
+        const validFullAdmin =
+          pending === "catalog" || validSalesDesk;
+        if ((isSalesDesk && validSalesDesk) || (!isSalesDesk && validFullAdmin)) {
+          return pending as PortalAdminSectionId;
+        }
+      }
+    }
     if (isSalesDesk) {
       return initialSection === "payments" ||
         initialSection === "whatsapp" ||
         initialSection === "threads" ||
         initialSection === "registrations" ||
-        initialSection === "accounts"
+        initialSection === "accounts" ||
+        ((initialSection === "payment_channels" || initialSection === "settings") && canManageSettings)
         ? initialSection
         : "requests";
-    }
-    if (typeof window !== "undefined") {
-      const pending = window.sessionStorage.getItem("uas_portal_admin_section");
-      if (
-        pending === "registrations" ||
-        pending === "requests" ||
-        pending === "threads" ||
-        pending === "catalog" ||
-        pending === "payments" ||
-        pending === "payment_channels" ||
-        pending === "whatsapp" ||
-        pending === "accounts" ||
-        pending === "settings"
-      ) {
-        if ((pending === "settings" || pending === "payment_channels") && !canManageSettings) {
-          return "requests";
-        }
-        return pending;
-      }
     }
     return initialSection;
   });
@@ -87,15 +90,9 @@ export function TenantClientPortalAdminPanel({
     ? section === "payment_channels"
       ? "payment_channels"
       : "settings"
-    : isSalesDesk
-      ? section === "payments" ||
-        section === "whatsapp" ||
-        section === "threads" ||
-        section === "registrations" ||
-        section === "accounts"
-        ? section
-        : "requests"
-      : !canManageSettings && (section === "settings" || section === "payment_channels")
+    : !canManageSettings && (section === "settings" || section === "payment_channels")
+      ? "requests"
+      : isSalesDesk && section === "catalog"
         ? "requests"
         : section;
 
@@ -263,6 +260,26 @@ export function TenantClientPortalAdminPanel({
   const pendingWaCount = visibleWaDrafts.filter((w) => w.status === "PENDING_APPROVAL").length;
   const totalHiddenTestCount = hiddenRequestsCount + hiddenClientsCount + hiddenWaCount;
 
+  useEffect(() => {
+    if (!isSalesDesk || typeof window === "undefined") return;
+    const handlePortalSectionEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail;
+      if (
+        detail === "requests" ||
+        detail === "threads" ||
+        detail === "payments" ||
+        detail === "registrations" ||
+        detail === "accounts" ||
+        detail === "whatsapp" ||
+        ((detail === "payment_channels" || detail === "settings") && canManageSettings)
+      ) {
+        setSection(detail);
+      }
+    };
+    window.addEventListener("uas:portal-admin-section", handlePortalSectionEvent);
+    return () => window.removeEventListener("uas:portal-admin-section", handlePortalSectionEvent);
+  }, [isSalesDesk, canManageSettings]);
+
   const navItems = isSettingsOnly
     ? canManageSettings
       ? [
@@ -272,12 +289,18 @@ export function TenantClientPortalAdminPanel({
       : []
     : isSalesDesk
       ? [
-          { id: "requests" as const, label: `طلبات العملاء الواردة (${openRequestsCount})`, Icon: PackageCheck },
+          { id: "requests" as const, label: `طلبات العملاء (${openRequestsCount})`, Icon: PackageCheck },
           { id: "threads" as const, label: "المحادثات والمرفقات", Icon: MessageSquare },
-          { id: "registrations" as const, label: `تسجيلات العملاء (${pendingClientsCount})`, Icon: UserCheck },
           { id: "payments" as const, label: `إيصالات السداد (${pendingPaymentsCount})`, Icon: CreditCard },
+          { id: "registrations" as const, label: `تسجيلات العملاء (${pendingClientsCount})`, Icon: UserCheck },
           { id: "accounts" as const, label: "حسابات العملاء", Icon: UserCheck },
           { id: "whatsapp" as const, label: `موافقات واتساب (${pendingWaCount})`, Icon: MessageSquare },
+          ...(canManageSettings
+            ? [
+                { id: "payment_channels" as const, label: "قنوات الدفع", Icon: Wallet },
+                { id: "settings" as const, label: "إعدادات البوابة", Icon: Settings },
+              ]
+            : []),
         ]
       : [
           { id: "catalog" as const, label: "الكتالوج والأسعار", Icon: Globe },
@@ -357,14 +380,25 @@ export function TenantClientPortalAdminPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 shrink-0 ps-2 pe-2">
-          {isSalesDesk && onOpenFullPortalAdmin && (
+          {isSalesDesk && onOpenCatalogPricing && (
+            <button
+              type="button"
+              data-testid="portal-hub-goto-catalog"
+              onClick={onOpenCatalogPricing}
+              className="px-2.5 py-1.5 rounded-xl border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 font-bold inline-flex items-center gap-1 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span>الكتالوج والتسعير</span>
+            </button>
+          )}
+          {!isSalesDesk && onOpenFullPortalAdmin && (
             <button
               type="button"
               onClick={() => onOpenFullPortalAdmin("settings")}
               className="px-2.5 py-1.5 rounded-xl border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 font-bold inline-flex items-center gap-1 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
             >
               <Settings className="w-3.5 h-3.5" />
-              <span>إعدادات البوابة وقنوات الدفع</span>
+              <span>إعدادات البوابة</span>
             </button>
           )}
           {!isSettingsOnly && (
@@ -456,7 +490,7 @@ export function TenantClientPortalAdminPanel({
         <PortalPaymentsChannelsSection
           activeSection={activeSection}
           isSalesDesk={false}
-          canManageSettings={isSettingsOnly || !isSalesDesk ? canManageSettings : false}
+          canManageSettings={canManageSettings}
           visibleWaDrafts={visibleWaDrafts}
           clients={visibleClients}
           waStatusFilter={waStatusFilter}

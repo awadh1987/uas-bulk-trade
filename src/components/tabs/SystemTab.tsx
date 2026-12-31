@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   FileText,
   KeyRound,
-  MessageSquare,
   Palette,
   Shield,
   ShieldCheck,
@@ -14,12 +13,10 @@ import {
 } from "lucide-react";
 import { ConfirmActionModal } from "@/components/ui/ConfirmActionModal";
 import { TenantDevicesPanel } from "@/components/TenantDevicesPanel";
-import { TenantClientPortalAdminPanel } from "@/components/portal-admin/TenantClientPortalAdminPanel";
 import { isPlatformAdminSurfaceEnabled } from "@/lib/buildTarget";
 import { isPlatformOwnerIdentity } from "@/lib/licensing/platformOwnerAuth";
 import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 import { type TradingSectorMode } from "@/lib/sectorTerminology";
-import { canEdit, canManageSettings } from "@/lib/permissions";
 import type {
   LanguageCode,
   ThemeName,
@@ -38,7 +35,6 @@ type SystemSubTabId =
   | "branding"
   | "users"
   | "accounting"
-  | "client-portal"
   | "devices"
   | "security";
 
@@ -73,8 +69,7 @@ interface SystemTabProps {
   onToggleUserStatus: (uid: string) => Promise<void>;
   onRefreshState?: () => Promise<void>;
   onOpenLogin: () => void;
-  onOpenPortalHub?: () => void;
-  onOpenCatalogPricing?: () => void;
+  onOpenPortalSettings?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -100,8 +95,7 @@ export function SystemTab({
   onToggleUserStatus,
   onRefreshState,
   onOpenLogin,
-  onOpenPortalHub,
-  onOpenCatalogPricing,
+  onOpenPortalSettings,
   onToast,
 }: SystemTabProps) {
   const formUid = useId();
@@ -132,7 +126,6 @@ export function SystemTab({
       s === "branding" ||
       s === "users" ||
       s === "accounting" ||
-      s === "client-portal" ||
       s === "devices" ||
       s === "security";
 
@@ -140,12 +133,31 @@ export function SystemTab({
       const rawHash = window.location.hash.replace(/^#\/?/, "");
       const [hTab, rawHSub] = rawHash.split("/");
       const hSub = normalizeSubTab(rawHSub);
+      if (hTab === "system" && hSub === "client-portal") {
+        window.sessionStorage.setItem("uas_system_subtab", "branding");
+        if (onOpenPortalSettings) {
+          onOpenPortalSettings();
+          return;
+        }
+        setActiveSubTab("branding");
+        window.location.hash = "#/system/branding";
+        return;
+      }
       if (hTab === "system" && isValidSubTab(hSub)) {
         setActiveSubTab(hSub);
         window.sessionStorage.setItem("uas_system_subtab", hSub);
         return;
       }
       const saved = normalizeSubTab(window.sessionStorage.getItem("uas_system_subtab"));
+      if (saved === "client-portal") {
+        window.sessionStorage.setItem("uas_system_subtab", "branding");
+        if (onOpenPortalSettings) {
+          onOpenPortalSettings();
+          return;
+        }
+        setActiveSubTab("branding");
+        return;
+      }
       if (isValidSubTab(saved)) {
         setActiveSubTab(saved);
         if (hTab === "system") {
@@ -160,6 +172,11 @@ export function SystemTab({
       const rawHash = window.location.hash.replace(/^#\/?/, "");
       const [hTab, rawHSub] = rawHash.split("/");
       const hSub = normalizeSubTab(rawHSub);
+      if (hTab === "system" && hSub === "client-portal") {
+        window.sessionStorage.setItem("uas_system_subtab", "branding");
+        onOpenPortalSettings?.();
+        return;
+      }
       if (hTab === "system" && isValidSubTab(hSub)) {
         setActiveSubTab(hSub);
         window.sessionStorage.setItem("uas_system_subtab", hSub);
@@ -168,6 +185,11 @@ export function SystemTab({
 
     const handleCustomSubTab = (ev: Event) => {
       const detail = normalizeSubTab((ev as CustomEvent<string>).detail);
+      if (detail === "client-portal") {
+        window.sessionStorage.setItem("uas_system_subtab", "branding");
+        onOpenPortalSettings?.();
+        return;
+      }
       if (isValidSubTab(detail)) {
         setActiveSubTab(detail);
         window.sessionStorage.setItem("uas_system_subtab", detail);
@@ -180,7 +202,7 @@ export function SystemTab({
       window.removeEventListener("hashchange", handleHash);
       window.removeEventListener("uas:system-subtab", handleCustomSubTab);
     };
-  }, [isPlatformSuperadmin]);
+  }, [isPlatformSuperadmin, onOpenPortalSettings]);
 
   function handleSelectSubTab(subTab: SystemSubTabId) {
     setActiveSubTab(subTab);
@@ -211,9 +233,6 @@ export function SystemTab({
             </option>
             <option value="accounting">
               {isAr ? "الإعدادات المحاسبية والتشغيلية" : "Accounting & Operational Settings"}
-            </option>
-            <option value="client-portal">
-              {isAr ? "إعدادات البوابة وقنوات الدفع" : "Portal Settings & Payment Channels"}
             </option>
             <option value="devices">
               {isAr ? "أجهزة المنشأة والمزامنة" : "Devices & Sync"}
@@ -251,15 +270,6 @@ export function SystemTab({
           </button>
           <button
             type="button"
-            data-testid="system-subtab-client-portal"
-            onClick={() => handleSelectSubTab("client-portal")}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 transition ${activeSubTab === "client-portal" ? "accent-bg shadow-sm" : "card-surface hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"}`}
-          >
-            <MessageSquare className="w-4 h-4" />
-            <span>{isAr ? "إعدادات البوابة وقنوات الدفع" : "Portal Settings & Payment Channels"}</span>
-          </button>
-          <button
-            type="button"
             onClick={() => handleSelectSubTab("devices")}
             className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 transition ${activeSubTab === "devices" ? "accent-bg shadow-sm" : "card-surface hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"}`}
           >
@@ -294,33 +304,6 @@ export function SystemTab({
           )}
         </div>
       </div>
-
-      {activeSubTab === "client-portal" && (
-        <TenantClientPortalAdminPanel
-          mode="settings_only"
-          initialSection="settings"
-          canManageSettings={Boolean(
-            !readOnly &&
-              (canManageUsers ||
-                canManageCms ||
-                canManageSettings(currentUser) ||
-                canEdit(currentUser, "system") ||
-                currentUser.role === "SUPER_ADMIN" ||
-                currentUser.role === "CHIEF_ACCOUNTANT")
-          )}
-          onOpenPortalHub={onOpenPortalHub}
-          onOpenCatalogPricing={onOpenCatalogPricing}
-          staffSignature={
-            currentUser.name
-              ? `${currentUser.username || currentUser.name}${currentUser.department || currentUser.role ? ` (${currentUser.department || currentUser.role})` : ""}`
-              : undefined
-          }
-          onRefreshState={async () => {
-            await onRefreshState?.();
-          }}
-          onToast={onToast}
-        />
-      )}
 
       {activeSubTab === "devices" && (
         <TenantDevicesPanel

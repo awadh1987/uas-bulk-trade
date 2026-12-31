@@ -567,6 +567,14 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
             targetSalesView = "sales";
           }
         }
+        if (targetTab === "system" && targetSubTab === "client-portal") {
+          targetTab = "customers";
+          targetSubTab = null;
+          setCustomersInitialSection("portal");
+          targetSalesView = "customers";
+          window.sessionStorage.setItem("uas_portal_admin_section", "settings");
+          window.sessionStorage.setItem("uas_system_subtab", "branding");
+        }
         if (!targetTab) {
           const storedTab = window.sessionStorage.getItem("uas_active_tab");
           if (storedTab) targetTab = storedTab as TabId;
@@ -929,6 +937,16 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
             setSalesViewMode("sales");
           }
           if (hTab === "system" && hSub) {
+            if (hSub === "client-portal") {
+              if (canAccessModule(currentUser, "customers")) {
+                window.sessionStorage.setItem("uas_portal_admin_section", "settings");
+                setCustomersInitialSection("portal");
+                setSalesViewMode("customers");
+                setActiveTab("customers");
+                window.dispatchEvent(new CustomEvent("uas:portal-admin-section", { detail: "settings" }));
+              }
+              return;
+            }
             window.sessionStorage.setItem("uas_system_subtab", hSub);
           }
         }
@@ -1437,22 +1455,21 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
       setActiveTab("commercial");
       return;
     }
-    if (!canAccessModule(activeUser, "system")) {
+    if (!canAccessModule(activeUser, "customers")) {
       showToast(
         lang === "ar"
-          ? "ليست لديك صلاحية للوصول إلى إعدادات بوابة العملاء في النظام"
-          : "You do not have permission to access System Portal Settings"
+          ? "ليست لديك صلاحية للوصول إلى بوابة الطلبات وإعداداتها"
+          : "You do not have permission to access Client Portal settings"
       );
       return;
     }
     if (typeof window !== "undefined") {
-      window.sessionStorage.setItem("uas_system_subtab", "client-portal");
       window.sessionStorage.setItem("uas_portal_admin_section", "settings");
+      window.dispatchEvent(new CustomEvent("uas:portal-admin-section", { detail: "settings" }));
     }
-    setActiveTab("system");
-    if (typeof window !== "undefined") {
-      window.location.hash = "#/system/client-portal";
-    }
+    setCustomersInitialSection("portal");
+    setSalesViewMode("customers");
+    setActiveTab("customers");
   }
 
   function handleQuickJump(tab: TabId, targetId: string) {
@@ -2438,6 +2455,14 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
                         onSectionChange={(sec) => {
                           setCustomersInitialSection(sec);
                         }}
+                        onOpenCatalogPricing={() => {
+                          if (typeof window !== "undefined") {
+                            window.sessionStorage.setItem("uas_commercial_subtab", "warehouse");
+                          }
+                          setCommercialSubTab("warehouse");
+                          setActiveTradingSector("COMMERCIAL");
+                          setActiveTab("commercial");
+                        }}
                         onOpenSystemPortalAdmin={
                           canAccessModule(activeUser, "system")
                             ? openFullClientPortalAdmin
@@ -2583,18 +2608,8 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
                           );
                         }}
                         onOpenLogin={() => setViewMode("login")}
-                        onOpenPortalHub={() => {
-                          setCustomersInitialSection("portal");
-                          setSalesViewMode("customers");
-                          setActiveTab("customers");
-                        }}
-                        onOpenCatalogPricing={() => {
-                          if (typeof window !== "undefined") {
-                            window.sessionStorage.setItem("uas_commercial_subtab", "warehouse");
-                          }
-                          setCommercialSubTab("warehouse");
-                          setActiveTradingSector("COMMERCIAL");
-                          setActiveTab("commercial");
+                        onOpenPortalSettings={() => {
+                          openFullClientPortalAdmin("settings");
                         }}
                         onToast={showToast}
                       />
