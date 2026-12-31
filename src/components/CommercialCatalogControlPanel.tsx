@@ -1,6 +1,10 @@
 "use client";
 
 import React, { useId, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  clearIntentIdempotencyKey,
+  getIntentIdempotencyKey,
+} from "@/lib/idempotencyClient";
 import * as XLSX from "xlsx";
 import {
   AlertTriangle,
@@ -1126,30 +1130,52 @@ export function CommercialCatalogControlPanel({
     }
   };
 
+  const [bucketBusy, setBucketBusy] = useState(false);
+  const intentKeysRef = useRef(new Map<string, string>());
+
   const handleDrawerBucketSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!drawerItem || !bucketWhId) return;
-    const res = await fetch("/api/ops/inventory/control", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "BUCKET_ACTION",
-        bucketAction: bucketOp,
-        itemId: drawerItem.id,
-        warehouseId: bucketWhId,
-        toWarehouseId: bucketOp === "TRANSFER" ? bucketToWhId : undefined,
-        qtyBase: Number(bucketQty || 0),
-        deltaBaseQty: bucketOp === "ADJUST" ? Number(bucketQty || 0) : undefined,
-        notes: bucketNote || undefined,
-      }),
+    if (!drawerItem || !bucketWhId || bucketBusy) return;
+    const bktFp = JSON.stringify({
+      op: bucketOp,
+      item: drawerItem.id,
+      wh: bucketWhId,
+      to: bucketOp === "TRANSFER" ? bucketToWhId : "",
+      q: Number(bucketQty || 0),
+      n: bucketNote || "",
     });
-    const data = (await res.json()) as { error?: string };
-    if (!res.ok) {
-      onToast?.(data.error || "تعذر تنفيذ حركة المخزون");
-      return;
+    setBucketBusy(true);
+    try {
+      const res = await fetch("/api/ops/inventory/control", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": getIntentIdempotencyKey(intentKeysRef.current, bktFp, "bkt"),
+        },
+        body: JSON.stringify({
+          action: "BUCKET_ACTION",
+          bucketAction: bucketOp,
+          itemId: drawerItem.id,
+          warehouseId: bucketWhId,
+          toWarehouseId: bucketOp === "TRANSFER" ? bucketToWhId : undefined,
+          qtyBase: Number(bucketQty || 0),
+          deltaBaseQty: bucketOp === "ADJUST" ? Number(bucketQty || 0) : undefined,
+          notes: bucketNote || undefined,
+        }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        onToast?.(data.error || "تعذر تنفيذ حركة المخزون");
+        return;
+      }
+      clearIntentIdempotencyKey(intentKeysRef.current, bktFp);
+      onToast?.("✅ تم تحديث أرصدة المخزن بنجاح");
+      await Promise.all([openItemDrawer(drawerItem.id, "stock"), loadControl(false), onRefreshParent?.()]);
+    } catch {
+      onToast?.("⚠️ خطأ في الاتصال أثناء تنفيذ حركة المخزون");
+    } finally {
+      setBucketBusy(false);
     }
-    onToast?.("✅ تم تحديث أرصدة المخزن بنجاح");
-    await Promise.all([openItemDrawer(drawerItem.id, "stock"), loadControl(false), onRefreshParent?.()]);
   };
 
   const handleDrawerSaveOptions = async (e: React.FormEvent) => {

@@ -1,6 +1,11 @@
 "use client";
 
-import { useId, useCallback, useEffect, useMemo, useState } from "react";
+import { useId, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
+import {
+  clearIntentIdempotencyKey,
+  getIntentIdempotencyKey,
+} from "@/lib/idempotencyClient";
 import {
   Boxes,
   CheckCircle2,
@@ -187,6 +192,9 @@ export function CommercialCore2OpsPanel({
   onRefreshState,
 }: Core2OpsPanelProps) {
   const formUid = useId();
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
+  const intentKeysRef = useRef(new Map<string, string>());
+  const [opsBusy, setOpsBusy] = useState(false);
   const [showScanner, setShowScanner] = useState(false);
   const [tab, setTab] = useState<Core2SubTab>(() => {
     if (typeof window !== "undefined") {
@@ -333,18 +341,29 @@ export function CommercialCore2OpsPanel({
   }, [loadCore2]);
 
   const callOps = async (url: string, method: "POST" | "PATCH", body: Record<string, unknown>) => {
-    const res = await fetch(url, {
-      method,
-      headers: {
-        "Content-Type": "application/json",
-        "X-Idempotency-Key": nextCore2IdempotencyKey(),
-      },
-      body: JSON.stringify(body),
-    });
-    const data = (await res.json()) as { message?: string; error?: string };
-    onToast(res.ok ? data.message || "✅ تم التنفيذ" : data.error || "تعذر تنفيذ العملية");
-    if (res.ok) {
-      await Promise.all([loadCore2(false), onRefreshState?.()]);
+    if (opsBusy) return;
+    const opFp = JSON.stringify({ url, method, body });
+    const idempKey = getIntentIdempotencyKey(intentKeysRef.current, opFp, "c2");
+    setOpsBusy(true);
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": idempKey,
+        },
+        body: JSON.stringify(body),
+      });
+      const data = (await res.json()) as { message?: string; error?: string };
+      onToast(res.ok ? data.message || "✅ تم التنفيذ" : data.error || "تعذر تنفيذ العملية");
+      if (res.ok) {
+        clearIntentIdempotencyKey(intentKeysRef.current, opFp);
+        await Promise.all([loadCore2(false), onRefreshState?.()]);
+      }
+    } catch {
+      onToast("⚠️ خطأ في الاتصال أثناء تنفيذ العملية");
+    } finally {
+      setOpsBusy(false);
     }
   };
 
@@ -1210,8 +1229,19 @@ export function CommercialCore2OpsPanel({
                 {["SUBMITTED", "UNDER_REVIEW"].includes(r.status) && (
                   <button
                     type="button"
-                    onClick={() => void callOps("/api/ops/returns", "PATCH", { action: "APPROVE_AND_SETTLE", returnId: r.id })}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-bold"
+                    disabled={opsBusy}
+                    onClick={async () => {
+                      const confirmed = await confirmAction({
+                        title: "تأكيد اعتماد وتسوية المرتجع",
+                        description: `سيتم اعتماد وتسوية طلب المرتجع بمبلغ ${fmtNum(r.approvedAmount || r.totalRequested)} ${r.currency} (${r.settlementPreference}) وترحيل الأثر المالي والمخزني.`,
+                        confirmLabel: "اعتماد وتسوية",
+                        cancelLabel: "إلغاء",
+                        tone: "danger",
+                      });
+                      if (!confirmed) return;
+                      void callOps("/api/ops/returns", "PATCH", { action: "APPROVE_AND_SETTLE", returnId: r.id });
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-bold disabled:opacity-50"
                   >
                     اعتماد وتسوية ({r.settlementPreference})
                   </button>
@@ -1221,6 +1251,7 @@ export function CommercialCore2OpsPanel({
           ))}
         </div>
       )}
+      {confirmDialog}
     </div>
   );
 }

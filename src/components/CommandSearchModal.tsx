@@ -91,17 +91,26 @@ export function CommandSearchModal({
     if (!open) return;
     let active = true;
 
+    const canCoa = canAccessModule(currentUser, "coa");
+    const canVendors = canAccessModule(currentUser, "procurement");
+
     Promise.all([
-      fetch("/api/accounting/coa", { cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null),
-      fetch("/api/procurement/vendors", { cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null),
+      canCoa
+        ? fetch("/api/accounting/coa", { cache: "no-store" })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null)
+        : Promise.resolve(null),
+      canVendors
+        ? fetch("/api/procurement/vendors", { cache: "no-store" })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null)
+        : Promise.resolve(null),
     ]).then(([coaData, vendorData]) => {
       if (!active) return;
-      if (coaData?.flat) setCoaItems(coaData.flat as RemoteCoaItem[]);
-      if (vendorData?.vendors) setVendorItems(vendorData.vendors as RemoteVendorItem[]);
+      if (canCoa && coaData?.flat) setCoaItems(coaData.flat as RemoteCoaItem[]);
+      else setCoaItems([]);
+      if (canVendors && vendorData?.vendors) setVendorItems(vendorData.vendors as RemoteVendorItem[]);
+      else setVendorItems([]);
     });
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -112,7 +121,7 @@ export function CommandSearchModal({
       active = false;
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, handleClose]);
+  }, [open, handleClose, currentUser]);
 
   const results = useMemo<SearchResultItem[]>(() => {
     const q = query.trim().toLowerCase();
@@ -299,72 +308,50 @@ export function CommandSearchModal({
       }
     }
 
-    // Projects
-    for (const p of state.projects) {
-      if (
-        !q ||
-        p.name.toLowerCase().includes(q) ||
-        (p.code || "").toLowerCase().includes(q) ||
-        (p.nameEn || "").toLowerCase().includes(q)
-      ) {
-        items.push({
-          id: `proj-${p.id}`,
-          category: isAr ? "المشاريع" : "Projects",
-          title: p.nameAr || p.name,
-          subtitle: `${p.code || p.id} • ${fmtNum(p.budgetTotal ?? p.estimatedValue)} YER`,
-          badge: p.type,
-          icon: "project",
-          onSelect: () => {
-            onSelectProject(p.id);
-            if (canAccessModule(currentUser, "projects")) onNavigate("projects");
-            onClose();
-          },
-        });
-      }
-    }
-
-    if (q.length >= 1) {
-      // Vouchers / Installments
-      for (const inst of state.installments) {
+    // Projects (RBAC gated)
+    if (canAccessModule(currentUser, "projects")) {
+      for (const p of state.projects) {
         if (
-          inst.voucherNo.toLowerCase().includes(q) ||
-          inst.targetName.toLowerCase().includes(q) ||
-          inst.notes.toLowerCase().includes(q)
+          !q ||
+          p.name.toLowerCase().includes(q) ||
+          (p.code || "").toLowerCase().includes(q) ||
+          (p.nameEn || "").toLowerCase().includes(q)
         ) {
           items.push({
-            id: `inst-${inst.id}`,
-            category: isAr ? "السندات والدفعات" : "Vouchers",
-            title: `${inst.voucherNo} — ${inst.targetName}`,
-            subtitle: `${fmtNum(inst.amount)} YER • ${inst.date}`,
-            badge: inst.type === "CUSTOMER_RECEIPT" ? (isAr ? "قبض" : "Receipt") : isAr ? "صرف" : "Payout",
-            icon: "voucher",
+            id: `proj-${p.id}`,
+            category: isAr ? "المشاريع" : "Projects",
+            title: p.nameAr || p.name,
+            subtitle: `${p.code || p.id} • ${fmtNum(p.budgetTotal ?? p.estimatedValue)} YER`,
+            badge: p.type,
+            icon: "project",
             onSelect: () => {
-              onNavigate("treasury");
+              onSelectProject(p.id);
+              onNavigate("projects");
               onClose();
             },
           });
         }
       }
+    }
 
-      // Sales & Customers
-      const seenCustomers = new Set<string>();
-      for (const s of state.sales) {
-        if (
-          s.customer.toLowerCase().includes(q) ||
-          s.voucherNo.toLowerCase().includes(q) ||
-          s.batch.toLowerCase().includes(q)
-        ) {
-          if (!seenCustomers.has(s.customer)) {
-            seenCustomers.add(s.customer);
+    if (q.length >= 1) {
+      // Vouchers / Installments (RBAC gated)
+      if (canAccessModule(currentUser, "treasury")) {
+        for (const inst of state.installments) {
+          if (
+            inst.voucherNo.toLowerCase().includes(q) ||
+            inst.targetName.toLowerCase().includes(q) ||
+            inst.notes.toLowerCase().includes(q)
+          ) {
             items.push({
-              id: `cust-${s.id}`,
-              category: isAr ? "العملاء والمبيعات" : "Clients & Sales",
-              title: s.customer,
-              subtitle: `${s.voucherNo} • ${fmtNum(s.total)} YER (${s.harvest})`,
-              badge: s.phone,
-              icon: "client",
+              id: `inst-${inst.id}`,
+              category: isAr ? "السندات والدفعات" : "Vouchers",
+              title: `${inst.voucherNo} — ${inst.targetName}`,
+              subtitle: `${fmtNum(inst.amount)} YER • ${inst.date}`,
+              badge: inst.type === "CUSTOMER_RECEIPT" ? (isAr ? "قبض" : "Receipt") : isAr ? "صرف" : "Payout",
+              icon: "voucher",
               onSelect: () => {
-                onNavigate("sales");
+                onNavigate("treasury");
                 onClose();
               },
             });
@@ -372,43 +359,75 @@ export function CommandSearchModal({
         }
       }
 
-      // Vendors
-      for (const v of vendorItems) {
-        if (v.nameAr.toLowerCase().includes(q) || v.code.toLowerCase().includes(q) || v.phone.includes(q)) {
-          items.push({
-            id: `vnd-${v.id}`,
-            category: isAr ? "الموردون" : "Vendors",
-            title: v.nameAr,
-            subtitle: `${v.code} • ${v.phone}`,
-            badge: "VENDOR",
-            icon: "vendor",
-            onSelect: () => {
-              onNavigate("procurement");
-              onClose();
-            },
-          });
+      // Sales & Customers (RBAC gated)
+      if (canAccessModule(currentUser, "sales")) {
+        const seenCustomers = new Set<string>();
+        for (const s of state.sales) {
+          if (
+            s.customer.toLowerCase().includes(q) ||
+            s.voucherNo.toLowerCase().includes(q) ||
+            s.batch.toLowerCase().includes(q)
+          ) {
+            if (!seenCustomers.has(s.customer)) {
+              seenCustomers.add(s.customer);
+              items.push({
+                id: `cust-${s.id}`,
+                category: isAr ? "العملاء والمبيعات" : "Clients & Sales",
+                title: s.customer,
+                subtitle: `${s.voucherNo} • ${fmtNum(s.total)} YER (${s.harvest})`,
+                badge: s.phone,
+                icon: "client",
+                onSelect: () => {
+                  onNavigate("sales");
+                  onClose();
+                },
+              });
+            }
+          }
         }
       }
 
-      // COA Accounts
-      for (const acc of coaItems) {
-        if (
-          acc.code.toLowerCase().includes(q) ||
-          acc.nameAr.toLowerCase().includes(q) ||
-          acc.nameEn.toLowerCase().includes(q)
-        ) {
-          items.push({
-            id: `coa-${acc.id}`,
-            category: isAr ? "شجرة الحسابات" : "Chart of Accounts",
-            title: `${acc.code} — ${isAr ? acc.nameAr : acc.nameEn}`,
-            subtitle: `Tier ${acc.level}`,
-            badge: `L${acc.level}`,
-            icon: "account",
-            onSelect: () => {
-              onNavigate(canAccessModule(currentUser, "coa") ? "coa" : "dashboard");
-              onClose();
-            },
-          });
+      // Vendors (RBAC gated)
+      if (canAccessModule(currentUser, "procurement")) {
+        for (const v of vendorItems) {
+          if (v.nameAr.toLowerCase().includes(q) || v.code.toLowerCase().includes(q) || v.phone.includes(q)) {
+            items.push({
+              id: `vnd-${v.id}`,
+              category: isAr ? "الموردون" : "Vendors",
+              title: v.nameAr,
+              subtitle: `${v.code} • ${v.phone}`,
+              badge: "VENDOR",
+              icon: "vendor",
+              onSelect: () => {
+                onNavigate("procurement");
+                onClose();
+              },
+            });
+          }
+        }
+      }
+
+      // COA Accounts (RBAC gated)
+      if (canAccessModule(currentUser, "coa")) {
+        for (const acc of coaItems) {
+          if (
+            acc.code.toLowerCase().includes(q) ||
+            acc.nameAr.toLowerCase().includes(q) ||
+            acc.nameEn.toLowerCase().includes(q)
+          ) {
+            items.push({
+              id: `coa-${acc.id}`,
+              category: isAr ? "شجرة الحسابات" : "Chart of Accounts",
+              title: `${acc.code} — ${isAr ? acc.nameAr : acc.nameEn}`,
+              subtitle: `Tier ${acc.level}`,
+              badge: `L${acc.level}`,
+              icon: "account",
+              onSelect: () => {
+                onNavigate("coa");
+                onClose();
+              },
+            });
+          }
         }
       }
     }

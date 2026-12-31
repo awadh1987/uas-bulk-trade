@@ -1836,7 +1836,9 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
         onSyncNow={handleSyncQueue}
         onSelectProject={(pid) => {
           handleProjectFilterChange(pid);
-          navigateToTab("projects");
+          if (canAccessModule(activeUser, "projects")) {
+            navigateToTab("projects");
+          }
         }}
       />
 

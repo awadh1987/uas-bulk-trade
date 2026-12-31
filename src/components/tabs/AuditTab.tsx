@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useId, useEffect, useMemo, useState } from "react";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import type { UasAuditLog, UasProject } from "@/types/uas";
 import { EmptyState } from "@/components/EmptyState";
 import { type TradingSectorMode } from "@/lib/sectorTerminology";
@@ -97,6 +98,7 @@ export function AuditTab({
   onToast,
 }: AuditTabProps) {
   const formUid = useId();
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
   const pairs = useMemo(() => {
     const list: Array<{ key: string; label: string }> = [];
     projects.forEach((p) => {
@@ -268,7 +270,19 @@ export function AuditTab({
                     </div>
                   </div>
                   <button
-                    onClick={() => onTogglePeriodLock(pair.key)}
+                    onClick={async () => {
+                      const confirmed = await confirmAction({
+                        title: locked ? "إعادة فتح الفترة المالية" : "إغلاق الفترة المالية",
+                        description: locked
+                          ? `هل تريد إعادة فتح الفترة "${pair.label}" والسماح بالترحيل والتعديل عليها؟`
+                          : `هل تريد إغلاق الفترة "${pair.label}" ومنع أي ترحيل أو تعديل عليها إلا بقيد تسوية معتمد؟`,
+                        confirmLabel: locked ? "إعادة الفتح" : "إغلاق الفترة",
+                        cancelLabel: "إلغاء",
+                        tone: locked ? "warning" : "danger",
+                      });
+                      if (!confirmed) return;
+                      onTogglePeriodLock(pair.key);
+                    }}
                     disabled={readOnly || !canLock}
                     title={readOnly || !canLock ? "وضع القراءة فقط أو بدون صلاحية إقفال" : undefined}
                     className={`px-3 py-1 rounded-lg text-xs font-bold shrink-0 disabled:opacity-50 ${locked ? "bg-slate-200 text-slate-800" : "bg-rose-600 text-white"
@@ -596,6 +610,7 @@ export function AuditTab({
           )}
         </div>
       </div>
+      {confirmDialog}
     </section>
   );
 }

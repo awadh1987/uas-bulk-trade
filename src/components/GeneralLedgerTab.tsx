@@ -5,6 +5,7 @@ import {
   clearIntentIdempotencyKey,
   getIntentIdempotencyKey,
 } from "@/lib/idempotencyClient";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import { CostCenterSelector } from "@/components/CostCenterSelector";
 import { FiscalYearClosingModal } from "@/components/FiscalYearClosingModal";
 import {
@@ -110,6 +111,7 @@ export function GeneralLedgerTab({
   onToast,
 }: GeneralLedgerTabProps) {
   const formUid = useId();
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
   const intentKeysRef = useRef(new Map<string, string>());
   const [entries, setEntries] = useState<JournalEntryRecord[]>([]);
   const [postingAccounts, setPostingAccounts] = useState<AccountOption[]>([]);
@@ -444,6 +446,14 @@ export function GeneralLedgerTab({
   }
 
   async function handleReverse(entryId: string, entryNumber: string) {
+    const confirmed = await confirmAction({
+      title: "تأكيد إنشاء قيد عكسي",
+      description: `هل أنت متأكد من عكس القيد المحاسبي (${entryNumber})؟ سيتم توليد قيد عكسي جديد لإلغاء أثره مع حفظ سجل التاريخ.`,
+      confirmLabel: "إنشاء قيد عكسي",
+      cancelLabel: "إلغاء",
+      tone: "danger",
+    });
+    if (!confirmed) return;
     const revFp = `rev:${entryId}`;
     const revKey = getIntentIdempotencyKey(intentKeysRef.current, revFp, "rev");
     try {
@@ -1200,6 +1210,7 @@ export function GeneralLedgerTab({
           </div>
         )}
       </div>
+      {confirmDialog}
     </section>
   );
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useId, useCallback, useEffect, useState } from "react";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import {
   Building2,
   CheckCircle2,
@@ -69,6 +70,7 @@ export function PortalAdminPaymentGateSection({
   onChanged,
 }: PortalAdminPaymentGateSectionProps) {
   const formUid = useId();
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
   // Verification Queue State
   const [payments, setPayments] = useState<AdminPaymentReceiptView[]>([]);
   const [paymentsPagination, setPaymentsPagination] = useState<PaymentPaginationMeta>({
@@ -342,6 +344,16 @@ export function PortalAdminPaymentGateSection({
   }
 
   async function handleToggleOrDeleteChannel(ch: ClientPaymentChannelView, remove: boolean) {
+    if (remove) {
+      const confirmed = await confirmAction({
+        title: "حذف قناة الدفع",
+        description: `هل أنت متأكد من حذف قناة الدفع "${ch.displayNameAr}" نهائياً من بوابة العملاء؟`,
+        confirmLabel: "حذف القناة",
+        cancelLabel: "إلغاء",
+        tone: "danger",
+      });
+      if (!confirmed) return;
+    }
     const res = await fetch("/api/portal-admin/payment-channels", {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
@@ -1030,6 +1042,7 @@ export function PortalAdminPaymentGateSection({
           </div>
         </div>
       )}
+      {confirmDialog}
     </div>
   );
 }

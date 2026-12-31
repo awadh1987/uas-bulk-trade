@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import {
   Activity,
   AlertTriangle,
@@ -159,6 +160,7 @@ export function BarcodeControlPanel({
   const [recodeReason, setRecodeReason] = useState("");
   const [preserveAlias, setPreserveAlias] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
 
   // Alias add modal state
   const [aliasTargetItem, setAliasTargetItem] = useState<BarcodeOverviewItem | null>(null);
@@ -344,14 +346,30 @@ export function BarcodeControlPanel({
   };
 
   const handleDeactivateAlias = async (aliasId: string) => {
-    const res = await fetch("/api/ops/inventory/barcodes", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "DEACTIVATE_ALIAS", aliasId }),
+    if (submitting) return;
+    const confirmed = await confirmAction({
+      title: "تعطيل الباركود البديل",
+      description: "هل أنت متأكد من تعطيل رمز الباركود البديل هذا؟",
+      confirmLabel: "تعطيل",
+      cancelLabel: "إلغاء",
+      tone: "warning",
     });
-    const data = (await res.json()) as { message?: string; error?: string };
-    onToast?.(res.ok ? data.message || "✅ تم التعطيل" : data.error || "تعذر التعطيل");
-    if (res.ok) await loadOverview(false);
+    if (!confirmed) return;
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/ops/inventory/barcodes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "DEACTIVATE_ALIAS", aliasId }),
+      });
+      const data = (await res.json()) as { message?: string; error?: string };
+      onToast?.(res.ok ? data.message || "✅ تم التعطيل" : data.error || "تعذر التعطيل");
+      if (res.ok) await loadOverview(false);
+    } catch {
+      onToast?.("⚠️ خطأ في الاتصال أثناء تعطيل الباركود البديل");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const selectedLabelSpecs = useMemo<LabelItemSpec[]>(() => {
@@ -1307,6 +1325,7 @@ export function BarcodeControlPanel({
           </form>
         </div>
       )}
+      {confirmDialog}
     </section>
   );
 }

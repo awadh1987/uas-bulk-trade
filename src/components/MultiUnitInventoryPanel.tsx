@@ -5,7 +5,11 @@ import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import { CostCenterSelector } from "@/components/CostCenterSelector";
 import { SaveDraftButton } from "@/components/SaveDraftButton";
 
-import React, { useId, useCallback, useEffect, useMemo, useState } from "react";
+import React, { useId, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  clearIntentIdempotencyKey,
+  getIntentIdempotencyKey,
+} from "@/lib/idempotencyClient";
 import { Archive, ArrowDownUp, Boxes, Download, EyeOff, ImagePlus, Layers, MapPin, Pencil, Plus, RefreshCw, RotateCcw, Send, Trash2 } from "lucide-react";
 import {
   getStoredSessionToken,
@@ -255,6 +259,7 @@ export function MultiUnitInventoryPanel({
   const [zoneFilter, setZoneFilter] = useState("ALL");
   const [expiryFilter, setExpiryFilter] = useState("ALL");
   const [savingMov, setSavingMov] = useState(false);
+  const movIntentKeysRef = useRef(new Map<string, string>());
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -783,7 +788,16 @@ export function MultiUnitInventoryPanel({
 
   async function handleRecordMovement(e: React.FormEvent) {
     e.preventDefault();
-    if (!movItemId) return;
+    if (!movItemId || savingMov) return;
+    const movFp = JSON.stringify({
+      i: movItemId,
+      w: movWarehouseId,
+      t: movType,
+      u: movUnitId || activeMovItem?.baseUnitId,
+      q: Number(movQty) || 0,
+      c: Number(movUnitCost) || 0,
+      r: movReference.trim(),
+    });
     setSavingMov(true);
     try {
       const res = await safeFetchJson<{
@@ -793,7 +807,10 @@ export function MultiUnitInventoryPanel({
         error?: string;
       }>("/api/inventory/movements", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": getIntentIdempotencyKey(movIntentKeysRef.current, movFp, "mov"),
+        },
         body: JSON.stringify({
           itemId: movItemId,
           warehouseId: movWarehouseId,
@@ -823,6 +840,7 @@ export function MultiUnitInventoryPanel({
         notify(res.data?.error || (isAr ? "تعذر تسجيل الحركة المخزنية" : "Failed to record movement"));
         return;
       }
+      clearIntentIdempotencyKey(movIntentKeysRef.current, movFp);
       notify(
         res.data.warning ||
         (isAr
@@ -839,6 +857,8 @@ export function MultiUnitInventoryPanel({
       setMovOrderedQty("");
       setMovImageUrl("");
       await loadAll();
+    } catch {
+      notify(isAr ? "⚠️ خطأ في الاتصال أثناء تسجيل الحركة المخزنية" : "Network error recording movement");
     } finally {
       setSavingMov(false);
     }

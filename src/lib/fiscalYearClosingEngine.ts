@@ -14,6 +14,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { DEFAULT_CONTROL_ACCOUNTS, parseAccountingSettings } from "@/lib/accountingSettings";
+import { dAbs, dAdd, dDiv, dMul, dSub, round4Decimal } from "@/lib/decimalMath";
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -66,7 +67,7 @@ function toNum(v: Prisma.Decimal | number | string | null | undefined): number {
 }
 
 function round4(n: number): number {
-  return Math.round((n + Number.EPSILON) * 10000) / 10000;
+  return round4Decimal(n);
 }
 
 function lineBaseDebit(l: {
@@ -76,10 +77,10 @@ function lineBaseDebit(l: {
   exchangeRate?: Prisma.Decimal | number | null;
 }): number {
   const bd = toNum(l.baseDebit);
-  if (bd > 0) return bd;
+  if (bd > 0) return round4Decimal(bd);
   const db = toNum(l.debitBase);
-  if (db > 0) return db;
-  return round4(toNum(l.debit) * (toNum(l.exchangeRate) || 1));
+  if (db > 0) return round4Decimal(db);
+  return dMul(toNum(l.debit), toNum(l.exchangeRate) || 1, 4);
 }
 
 function lineBaseCredit(l: {
@@ -89,10 +90,10 @@ function lineBaseCredit(l: {
   exchangeRate?: Prisma.Decimal | number | null;
 }): number {
   const bc = toNum(l.baseCredit);
-  if (bc > 0) return bc;
+  if (bc > 0) return round4Decimal(bc);
   const cb = toNum(l.creditBase);
-  if (cb > 0) return cb;
-  return round4(toNum(l.credit) * (toNum(l.exchangeRate) || 1));
+  if (cb > 0) return round4Decimal(cb);
+  return dMul(toNum(l.credit), toNum(l.exchangeRate) || 1, 4);
 }
 
 function lineForeignDebit(l: {
@@ -577,7 +578,11 @@ export async function executeFiscalYearCloseAndRollover(
         costCenterId: l.costCenterId ?? null,
         netCreditMinusDebit: 0,
       };
-      cur.netCreditMinusDebit = round4(cur.netCreditMinusDebit + (lineBaseCredit(l) - lineBaseDebit(l)));
+      cur.netCreditMinusDebit = dAdd(
+        cur.netCreditMinusDebit,
+        dSub(lineBaseCredit(l), lineBaseDebit(l), 4),
+        4
+      );
       pnlByKey.set(key, cur);
     }
 
@@ -600,11 +605,11 @@ export async function executeFiscalYearCloseAndRollover(
 
     let netProfitLossBase = 0;
     for (const grp of pnlByKey.values()) {
-      if (Math.abs(grp.netCreditMinusDebit) < 0.005) continue;
-      netProfitLossBase = round4(netProfitLossBase + grp.netCreditMinusDebit);
+      if (dAbs(grp.netCreditMinusDebit, 4) < 0.0001) continue;
+      netProfitLossBase = dAdd(netProfitLossBase, grp.netCreditMinusDebit, 4);
       // To zero out a net-credit balance (Revenue), we DEBIT it. To zero out a net-debit balance (Expense), we CREDIT it.
-      const dr = grp.netCreditMinusDebit > 0 ? round4(grp.netCreditMinusDebit) : 0;
-      const cr = grp.netCreditMinusDebit < 0 ? round4(Math.abs(grp.netCreditMinusDebit)) : 0;
+      const dr = grp.netCreditMinusDebit > 0 ? round4Decimal(grp.netCreditMinusDebit) : 0;
+      const cr = grp.netCreditMinusDebit < 0 ? dAbs(grp.netCreditMinusDebit, 4) : 0;
       closingLinesData.push({
         accountId: grp.accountId,
         debit: dr,
@@ -625,9 +630,9 @@ export async function executeFiscalYearCloseAndRollover(
 
     let closingJournalEntryId: string | null = null;
     if (closingLinesData.length > 0) {
-      if (Math.abs(netProfitLossBase) >= 0.005) {
-        const reDr = netProfitLossBase < 0 ? round4(Math.abs(netProfitLossBase)) : 0;
-        const reCr = netProfitLossBase > 0 ? round4(netProfitLossBase) : 0;
+      if (dAbs(netProfitLossBase, 4) >= 0.0001) {
+        const reDr = netProfitLossBase < 0 ? dAbs(netProfitLossBase, 4) : 0;
+        const reCr = netProfitLossBase > 0 ? round4Decimal(netProfitLossBase) : 0;
         closingLinesData.push({
           accountId: reAccount.id,
           debit: reDr,
@@ -647,6 +652,19 @@ export async function executeFiscalYearCloseAndRollover(
               : `ترحيل صافي خسارة السنة المالية ${fy.code} إلى الأرباح المحتجزة`,
           costCenterId: null,
         });
+      }
+
+      let closeDrTotal = 0;
+      let closeCrTotal = 0;
+      for (const line of closingLinesData) {
+        closeDrTotal = dAdd(closeDrTotal, line.baseDebit, 4);
+        closeCrTotal = dAdd(closeCrTotal, line.baseCredit, 4);
+      }
+      const closeDiff = dSub(closeDrTotal, closeCrTotal, 4);
+      if (closingLinesData.length < 2 || dAbs(closeDiff, 4) !== 0) {
+        throw new Error(
+          `UNBALANCED_CLOSING_ENTRY: Year-end closing entry is not balanced (Debit=${closeDrTotal}, Credit=${closeCrTotal}, Diff=${closeDiff})`
+        );
       }
 
       const closingEntryNumber = `YEC-${fy.code}-${Date.now().toString().slice(-4)}`;
@@ -758,8 +776,8 @@ export async function executeFiscalYearCloseAndRollover(
         netBase: 0,
         netForeign: 0,
       };
-      grp.netBase = round4(grp.netBase + (lineBaseDebit(l) - lineBaseCredit(l)));
-      grp.netForeign = round4(grp.netForeign + (lineForeignDebit(l) - lineForeignCredit(l)));
+      grp.netBase = dAdd(grp.netBase, dSub(lineBaseDebit(l), lineBaseCredit(l), 4), 4);
+      grp.netForeign = dAdd(grp.netForeign, dSub(lineForeignDebit(l), lineForeignCredit(l), 4), 4);
       bsGrouped.set(key, grp);
     }
 
@@ -784,29 +802,30 @@ export async function executeFiscalYearCloseAndRollover(
     let openTotalBaseCr = 0;
 
     for (const grp of bsGrouped.values()) {
-      if (Math.abs(grp.netBase) < 0.005 && Math.abs(grp.netForeign) < 0.005) continue;
+      if (dAbs(grp.netBase, 4) < 0.0001 && dAbs(grp.netForeign, 4) < 0.0001) continue;
       const isDebit = grp.netBase >= 0;
-      const baseAmt = round4(Math.abs(grp.netBase));
+      const baseAmt = dAbs(grp.netBase, 4);
+      const absForeign = dAbs(grp.netForeign, 4);
       const spotRate =
         grp.currencyCode === "YER"
           ? 1
           : (await resolveClosingSpotRate(tx, grp.currencyCode, fy.endDate)) ??
-            (Math.abs(grp.netForeign) > 0 ? round4(baseAmt / Math.abs(grp.netForeign)) : 1);
+            (absForeign > 0 ? dDiv(baseAmt, absForeign, 4) : 1);
       const foreignAmt =
         grp.currencyCode === "YER"
           ? baseAmt
-          : Math.abs(grp.netForeign) >= 0.0001
-          ? round4(Math.abs(grp.netForeign))
-          : round4(baseAmt / spotRate);
-      const effectiveRate = foreignAmt > 0 ? round4(baseAmt / foreignAmt) : spotRate;
+          : absForeign >= 0.0001
+          ? absForeign
+          : dDiv(baseAmt, spotRate, 4);
+      const effectiveRate = foreignAmt > 0 ? dDiv(baseAmt, foreignAmt, 4) : spotRate;
 
       const drFor = isDebit ? foreignAmt : 0;
       const crFor = isDebit ? 0 : foreignAmt;
       const drBase = isDebit ? baseAmt : 0;
       const crBase = isDebit ? 0 : baseAmt;
 
-      openTotalBaseDr = round4(openTotalBaseDr + drBase);
-      openTotalBaseCr = round4(openTotalBaseCr + crBase);
+      openTotalBaseDr = dAdd(openTotalBaseDr, drBase, 4);
+      openTotalBaseCr = dAdd(openTotalBaseCr, crBase, 4);
 
       openingLinesData.push({
         accountId: grp.accountId,
@@ -826,11 +845,11 @@ export async function executeFiscalYearCloseAndRollover(
       });
     }
 
-    // Sub-unit rounding guard so Opening Entry is 100% strictly balanced
-    const openDiff = round4(openTotalBaseDr - openTotalBaseCr);
-    if (Math.abs(openDiff) >= 0.005 && openingLinesData.length > 0) {
-      const drAdj = openDiff < 0 ? round4(Math.abs(openDiff)) : 0;
-      const crAdj = openDiff > 0 ? round4(openDiff) : 0;
+    // Strict decimal balance guard (threshold 0.0001) so Opening Entry is 100% balanced
+    const openDiff = dSub(openTotalBaseDr, openTotalBaseCr, 4);
+    if (dAbs(openDiff, 4) >= 0.0001 && openingLinesData.length > 0) {
+      const drAdj = openDiff < 0 ? dAbs(openDiff, 4) : 0;
+      const crAdj = openDiff > 0 ? round4Decimal(openDiff) : 0;
       openingLinesData.push({
         accountId: reAccount.id,
         debit: drAdj,
@@ -851,6 +870,18 @@ export async function executeFiscalYearCloseAndRollover(
 
     let openingJournalEntryId: string | null = null;
     if (openingLinesData.length >= 2) {
+      let openCheckDr = 0;
+      let openCheckCr = 0;
+      for (const line of openingLinesData) {
+        openCheckDr = dAdd(openCheckDr, line.baseDebit, 4);
+        openCheckCr = dAdd(openCheckCr, line.baseCredit, 4);
+      }
+      const openCheckDiff = dSub(openCheckDr, openCheckCr, 4);
+      if (dAbs(openCheckDiff, 4) !== 0) {
+        throw new Error(
+          `UNBALANCED_OPENING_ENTRY: Opening balance entry is not balanced (Debit=${openCheckDr}, Credit=${openCheckCr}, Diff=${openCheckDiff})`
+        );
+      }
       const openingEntryNumber = `OPN-${nextFy.code}-${Date.now().toString().slice(-4)}`;
       const openingEntry = await tx.journalEntry.create({
         data: {

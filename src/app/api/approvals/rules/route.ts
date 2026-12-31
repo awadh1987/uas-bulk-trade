@@ -64,15 +64,19 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         isActive: body.isActive !== undefined ? Boolean(body.isActive) : true,
       });
       if (auth.actor.userId) {
-        await prisma.auditLog.create({
-          data: {
-            userId: auth.actor.userId,
-            action: "CREATE",
-            entity: "ApprovalRule",
-            entityId: rule.id,
-            details: { module: rule.module, actionType: rule.actionType, requiredRole: rule.requiredRole, allowSelfApproval: rule.allowSelfApproval },
-          },
-        }).catch(() => { });
+        try {
+          await prisma.auditLog.create({
+            data: {
+              userId: auth.actor.userId,
+              action: "CREATE",
+              entity: "ApprovalRule",
+              entityId: rule.id,
+              details: { module: rule.module, actionType: rule.actionType, requiredRole: rule.requiredRole, allowSelfApproval: rule.allowSelfApproval },
+            },
+          });
+        } catch (auditErr) {
+          console.error("[ApprovalRule:CREATE] AuditLog write failed:", auditErr);
+        }
       }
       return NextResponse.json({ success: true, rule }, { status: 201 });
     } catch (error) {
@@ -108,15 +112,19 @@ export const PUT = withTenantRoute(async function PUT(req: NextRequest) {
         isActive: body.isActive !== undefined ? Boolean(body.isActive) : undefined,
       });
       if (auth.actor.userId) {
-        await prisma.auditLog.create({
-          data: {
-            userId: auth.actor.userId,
-            action: "UPDATE",
-            entity: "ApprovalRule",
-            entityId: rule.id,
-            details: { module: rule.module, actionType: rule.actionType, requiredRole: rule.requiredRole, allowSelfApproval: rule.allowSelfApproval, isActive: rule.isActive },
-          },
-        }).catch(() => { });
+        try {
+          await prisma.auditLog.create({
+            data: {
+              userId: auth.actor.userId,
+              action: "UPDATE",
+              entity: "ApprovalRule",
+              entityId: rule.id,
+              details: { module: rule.module, actionType: rule.actionType, requiredRole: rule.requiredRole, allowSelfApproval: rule.allowSelfApproval, isActive: rule.isActive },
+            },
+          });
+        } catch (auditErr) {
+          console.error("[ApprovalRule:UPDATE] AuditLog write failed:", auditErr);
+        }
       }
       return NextResponse.json({ success: true, rule });
     } catch (error) {
@@ -146,15 +154,19 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
       if (!id) return jsonError("id is required", 400);
       await deleteApprovalRule(id);
       if (auth.actor.userId) {
-        await prisma.auditLog.create({
-          data: {
-            userId: auth.actor.userId,
-            action: "DELETE",
-            entity: "ApprovalRule",
-            entityId: id,
-            details: { deleted: true },
-          },
-        }).catch(() => { });
+        try {
+          await prisma.auditLog.create({
+            data: {
+              userId: auth.actor.userId,
+              action: "DELETE",
+              entity: "ApprovalRule",
+              entityId: id,
+              details: { deleted: true },
+            },
+          });
+        } catch (auditErr) {
+          console.error("[ApprovalRule:DELETE] AuditLog write failed:", auditErr);
+        }
       }
       return NextResponse.json({ success: true, deleted: true });
     } catch (error) {

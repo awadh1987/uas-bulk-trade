@@ -5,6 +5,7 @@ import {
   clearIntentIdempotencyKey,
   getIntentIdempotencyKey,
 } from "@/lib/idempotencyClient";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import type { UasTreasuryAccount } from "@/types/uas";
 import { fmtNum } from "@/lib/formulas";
 
@@ -52,15 +53,25 @@ export function TreasuryControlsSubPanel({
   readOnly,
   canManageTreasury,
   onToast,
+  onToastAction,
   onRefreshState,
+  onRefreshStateAction,
 }: {
   treasuryAccounts: UasTreasuryAccount[];
   readOnly?: boolean;
   canManageTreasury?: boolean;
-  onToast: (msg: string) => void;
+  onToast?: (msg: string) => void;
+  onToastAction?: (msg: string) => void;
   onRefreshState?: () => Promise<void>;
+  onRefreshStateAction?: () => Promise<void>;
 }) {
+  const notify = useCallback(
+    (msg: string) => (onToastAction ?? onToast)?.(msg),
+    [onToastAction, onToast]
+  );
+  const refreshState = onRefreshStateAction ?? onRefreshState;
   const uid = useId();
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
   const [activeSubTab, setActiveSubTab] = useState<"RECON" | "PDC" | "PETTY">("RECON");
   const [statements, setStatements] = useState<BankReconStatementRow[]>([]);
   const [pdcs, setPdcs] = useState<PdcRow[]>([]);
@@ -143,11 +154,11 @@ export function TreasuryControlsSubPanel({
       });
       const json = (await res.json()) as { error?: string };
       if (!res.ok) {
-        onToast(json.error || "تعذر إنشاء كشف المطابقة");
+        notify(json.error || "تعذر إنشاء كشف المطابقة");
         return;
       }
       clearIntentIdempotencyKey(intentKeysRef.current, stmtFp);
-      onToast("✅ تم حفظ كشف المطابقة البنكية");
+      notify("✅ تم حفظ كشف المطابقة البنكية");
       await loadData();
     } finally {
       setBusy(false);
@@ -169,11 +180,11 @@ export function TreasuryControlsSubPanel({
       });
       const json = (await res.json()) as { error?: string; matchedCount?: number };
       if (!res.ok) {
-        onToast(json.error || "تعذر تنفيذ الإجراء");
+        notify(json.error || "تعذر تنفيذ الإجراء");
         return;
       }
       clearIntentIdempotencyKey(intentKeysRef.current, actFp);
-      onToast(
+      notify(
         action === "AUTO_MATCH"
           ? `✅ تمت المطابقة الآلية مع قيود الأستاذ (${json.matchedCount || 0} بنود)`
           : "✅ تم اعتماد وإقفال كشف التسوية البنكية"
@@ -186,6 +197,17 @@ export function TreasuryControlsSubPanel({
 
   async function handlePdcAction(pdcId: string, action: "CLEAR" | "BOUNCE") {
     if (readOnly || !canManageTreasury) return;
+    const confirmed = await confirmAction({
+      title: action === "CLEAR" ? "تأكيد تحصيل / صرف الشيك الآجل" : "تأكيد إثبات ارتداد الشيك",
+      description:
+        action === "CLEAR"
+          ? "سيتم ترحيل قيد التحصيل/الصرف وتحديث رصيد الخزينة والبنك."
+          : "سيتم إثبات ارتداد الشيك وعكس الأثر المحاسبي المرتبط.",
+      confirmLabel: action === "CLEAR" ? "تأكيد التحصيل/الصرف" : "إثبات المرتجع",
+      cancelLabel: "إلغاء",
+      tone: action === "CLEAR" ? "warning" : "danger",
+    });
+    if (!confirmed) return;
     setBusy(true);
     const pdcFp = `pdc:${action}:${pdcId}:${reconTrId || treasuryAccounts[0]?.id || ""}`;
     try {
@@ -204,13 +226,13 @@ export function TreasuryControlsSubPanel({
       });
       const json = (await res.json()) as { error?: string };
       if (!res.ok) {
-        onToast(json.error || "تعذر تحديث حالة الشيك");
+        notify(json.error || "تعذر تحديث حالة الشيك");
         return;
       }
       clearIntentIdempotencyKey(intentKeysRef.current, pdcFp);
-      onToast(action === "CLEAR" ? "✅ تم تحصيل/صرف الشيك وترحيل القيد" : "⚠️ تم إثبات ارتداد الشيك وعكس الأثر");
+      notify(action === "CLEAR" ? "✅ تم تحصيل/صرف الشيك وترحيل القيد" : "⚠️ تم إثبات ارتداد الشيك وعكس الأثر");
       await loadData();
-      if (onRefreshState) await onRefreshState();
+      if (refreshState) await refreshState();
     } finally {
       setBusy(false);
     }
@@ -242,13 +264,13 @@ export function TreasuryControlsSubPanel({
       });
       const json = (await res.json()) as { error?: string };
       if (!res.ok) {
-        onToast(json.error || "تعذر إنشاء صندوق العهدة");
+        notify(json.error || "تعذر إنشاء صندوق العهدة");
         return;
       }
       clearIntentIdempotencyKey(intentKeysRef.current, pcFp);
       setPcFundName("");
       setPcCustodian("");
-      onToast("✅ تم إنشاء صندوق العهدة النثرية");
+      notify("✅ تم إنشاء صندوق العهدة النثرية");
       await loadData();
       if (onRefreshState) await onRefreshState();
     } finally {
@@ -490,6 +512,7 @@ export function TreasuryControlsSubPanel({
           )}
         </div>
       )}
+      {confirmDialog}
     </div>
   );
 }

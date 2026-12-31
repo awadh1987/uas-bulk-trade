@@ -3,6 +3,7 @@
 import { useId, useCallback, useEffect, useState } from "react";
 import { Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { fmtNum } from "@/lib/formulas";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
 
 interface ApprovalRuleRow {
   id: string;
@@ -36,6 +37,7 @@ const ROLES = ["SUPER_ADMIN", "CHIEF_ACCOUNTANT", "PROJECT_MANAGER", "AUDITOR"];
  */
 export function ApprovalRulesMatrixPanel({ readOnly = false, onToast }: ApprovalRulesMatrixPanelProps) {
   const formUid = useId();
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
   const [rules, setRules] = useState<ApprovalRuleRow[]>([]);
   const [mod, setMod] = useState("ACCOUNTING");
   const [actionType, setActionType] = useState("AMEND_POSTED_RECORD");
@@ -103,6 +105,14 @@ export function ApprovalRulesMatrixPanel({ readOnly = false, onToast }: Approval
   }
 
   async function handleDelete(id: string) {
+    const confirmed = await confirmAction({
+      title: "حذف قاعدة الاعتماد",
+      description: "هل أنت متأكد من حذف قاعدة الاعتماد والحوكمة هذه؟ لن تُطبق على العمليات المستقبلية بعد الحذف.",
+      confirmLabel: "حذف القاعدة",
+      cancelLabel: "إلغاء",
+      tone: "danger",
+    });
+    if (!confirmed) return;
     await fetch(`/api/approvals/rules?id=${encodeURIComponent(id)}`, { method: "DELETE" });
     onToast("تم حذف قاعدة الاعتماد");
     await loadRules();
@@ -190,6 +200,7 @@ export function ApprovalRulesMatrixPanel({ readOnly = false, onToast }: Approval
           </tbody>
         </table>
       </div>
+      {confirmDialog}
     </div>
   );
 }

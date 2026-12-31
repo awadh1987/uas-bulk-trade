@@ -45,7 +45,14 @@ export function recordAdminPortalAccess(input: AdminPortalAuditInput): void {
       details: `${input.method} ${input.pathname}${input.reason ? ` — ${input.reason}` : ""}`,
       metadata: { host: input.host, ip: input.ip || null },
     });
-  } catch {
-    // Audit must never break request handling.
+  } catch (err) {
+    // Audit failure must never break request handling, but must emit structured error telemetry.
+    console.error("[AdminPortalAudit] Failed to record access event:", {
+      outcome: input.outcome,
+      method: input.method,
+      pathname: input.pathname,
+      actorEmail: input.actorEmail,
+      error: err instanceof Error ? err.message : String(err),
+    });
   }
 }

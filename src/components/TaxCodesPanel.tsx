@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useId, useState } from "react";
 import { safeFetchJson } from "@/lib/apiClient";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import { CheckCircle2, ChevronDown, ChevronUp, Edit3, Percent, Plus, RefreshCw, ShieldAlert, Trash2 } from "lucide-react";
 
 interface TaxRateRow {
@@ -43,6 +44,7 @@ interface TaxCodesPanelProps {
 
 export function TaxCodesPanel({ lang = "ar", readOnly = false, onToast }: TaxCodesPanelProps) {
   const formUid = useId();
+  const { confirmAction, confirmDialog } = useConfirmAction(lang === "ar" ? "rtl" : "ltr");
   const isAr = lang === "ar";
   const [taxCodes, setTaxCodes] = useState<TaxCodeRow[]>([]);
   const [accounts, setAccounts] = useState<FlatAccountOption[]>([]);
@@ -173,6 +175,16 @@ export function TaxCodesPanel({ lang = "ar", readOnly = false, onToast }: TaxCod
   }
 
   async function handleDeactivate(tc: TaxCodeRow) {
+    const confirmed = await confirmAction({
+      title: isAr ? "تعطيل كود الضريبة" : "Deactivate Tax Code",
+      description: isAr
+        ? `هل أنت متأكد من تعطيل كود الضريبة (${tc.code})؟ لن يكون متاحاً للفواتير الجديدة.`
+        : `Are you sure you want to deactivate tax code (${tc.code})?`,
+      confirmLabel: isAr ? "تعطيل" : "Deactivate",
+      cancelLabel: isAr ? "إلغاء" : "Cancel",
+      tone: "warning",
+    });
+    if (!confirmed) return;
     setSaving(true);
     try {
       const res = await safeFetchJson<{ success?: boolean; error?: string }>(
@@ -577,6 +589,7 @@ export function TaxCodesPanel({ lang = "ar", readOnly = false, onToast }: TaxCod
           </tbody>
         </table>
       </div>
+      {confirmDialog}
     </div>
   );
 }

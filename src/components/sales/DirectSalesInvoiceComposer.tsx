@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -119,6 +120,8 @@ export function DirectSalesInvoiceComposer({
   onToast,
 }: DirectSalesInvoiceComposerProps) {
   const formUid = useId();
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
+  const [draftActionBusyId, setDraftActionBusyId] = useState<string | null>(null);
   const tenantSlug = enterpriseProfile?.tenantSlug || "default";
   const defaultTreasuryId = treasuryAccounts[0]?.id || "t1";
 
@@ -1311,23 +1314,39 @@ export function DirectSalesInvoiceComposer({
   }
 
   async function handleDeleteParkedDraft(draftId: string) {
-    const res = await fetch(`/api/sales/invoices?id=${encodeURIComponent(draftId)}`, {
-      method: "DELETE",
+    if (draftActionBusyId) return;
+    const confirmed = await confirmAction({
+      title: "حذف المسودة المعلقة",
+      description: "هل أنت متأكد من حذف هذه المسودة المعلقة وفك أي حجز مخزون مرتبط بها؟",
+      confirmLabel: "حذف المسودة",
+      cancelLabel: "إلغاء",
+      tone: "danger",
     });
-    const data = (await res.json()) as { error?: string; invoiceNumber?: string };
-    if (!res.ok) {
-      onToast(data.error || "تعذر حذف المسودة");
-      return;
+    if (!confirmed) return;
+    setDraftActionBusyId(draftId);
+    try {
+      const res = await fetch(`/api/sales/invoices?id=${encodeURIComponent(draftId)}`, {
+        method: "DELETE",
+      });
+      const data = (await res.json()) as { error?: string; invoiceNumber?: string };
+      if (!res.ok) {
+        onToast(data.error || "تعذر حذف المسودة");
+        return;
+      }
+      setTickets((prev) =>
+        prev.map((t) =>
+          t.serverDraftId === draftId
+            ? { ...t, serverDraftId: null, draftNumber: null, softHoldEnabled: false, softHoldExpiresAt: null }
+            : t
+        )
+      );
+      onToast(`🗑️ تم حذف المسودة ${data.invoiceNumber || ""} وفك أي حجز مرتبط`);
+      await loadParkedDrafts();
+    } catch {
+      onToast("⚠️ خطأ في الاتصال أثناء حذف المسودة");
+    } finally {
+      setDraftActionBusyId(null);
     }
-    setTickets((prev) =>
-      prev.map((t) =>
-        t.serverDraftId === draftId
-          ? { ...t, serverDraftId: null, draftNumber: null, softHoldEnabled: false, softHoldExpiresAt: null }
-          : t
-      )
-    );
-    onToast(`🗑️ تم حذف المسودة ${data.invoiceNumber || ""} وفك أي حجز مرتبط`);
-    await loadParkedDrafts();
   }
 
   // Print Helpers (Thermal 80mm / A4 RTL PDF / Draft Preview / Drawer X-Summary)
@@ -2276,9 +2295,10 @@ export function DirectSalesInvoiceComposer({
                       )}
                       <button
                         type="button"
+                        disabled={draftActionBusyId === d.id}
                         onClick={() => void handleDeleteParkedDraft(d.id)}
                         aria-label={`حذف المسودة ${d.invoiceNumber}`}
-                        className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                        className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-50"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -3987,6 +4007,7 @@ export function DirectSalesInvoiceComposer({
           </div>
         </div>
       </form>
+      {confirmDialog}
     </div>
   );
 }

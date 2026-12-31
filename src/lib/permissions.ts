@@ -1,4 +1,5 @@
 import type { ErpGroupId, TabId, UasProject, UasUser, UasUserCustomOverrides, UserRole } from "@/types/uas";
+import { MODULE_TO_ERP_GROUP } from "@/lib/erpModuleGroups";
 
 export const ALL_USER_ROLES: UserRole[] = [
   "SUPER_ADMIN",
@@ -96,28 +97,7 @@ export const ROLE_DEFINITIONS: Record<UserRole, RoleDefinition> = {
 
 export type ModuleIdentifier = ErpGroupId | TabId;
 
-const MODULE_TO_GROUP: Record<TabId, ErpGroupId> = {
-  dashboard: "public",
-  projects: "projects",
-  commercial: "commercial",
-  procurement: "commercial",
-  sales: "commercial",
-  customers: "commercial",
-  inventory: "inventory",
-  operations: "operations",
-  expenses: "operations",
-  workers: "operations",
-  finance: "finance",
-  accounting: "finance",
-  coa: "finance",
-  ledger: "finance",
-  treasury: "finance",
-  reports: "intelligence",
-  audit: "intelligence",
-  system: "admin",
-  mobile: "admin",
-  prompt: "admin",
-};
+const MODULE_TO_GROUP: Record<TabId, ErpGroupId> = MODULE_TO_ERP_GROUP;
 
 const ROLE_GROUP_ACCESS: Record<UserRole, ErpGroupId[]> = {
   SUPER_ADMIN: ["public", "projects", "commercial", "inventory", "operations", "finance", "intelligence", "admin"],

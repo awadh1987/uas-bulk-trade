@@ -166,8 +166,13 @@ export function persistAuditLogToDbAsync(entry: ControlPanelAuditEntry): void {
           metadataJson: entry.metadata ? JSON.stringify(entry.metadata) : null,
         },
       });
-    } catch {
-      // Non-fatal async mirror when running without central PG
+    } catch (err) {
+      console.error("[PlatformAuditLog] Failed to persist audit entry:", {
+        entryId: entry.id,
+        action: entry.actionType,
+        actorEmail: entry.actorEmail,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   })();
 }

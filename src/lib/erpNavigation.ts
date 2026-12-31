@@ -1,6 +1,9 @@
 import type { ErpGroupId, LanguageCode, TabId, UasUser } from "../types/uas";
+import { MODULE_TO_ERP_GROUP } from "./erpModuleGroups";
 import { canAccessModule } from "./permissions";
 import type { TradingSectorMode } from "./sectorTerminology";
+
+export { MODULE_TO_ERP_GROUP };
 
 export interface ErpSubTabDef {
   id: TabId;

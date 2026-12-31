@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import {
   Ban,
   Banknote,
@@ -172,6 +173,7 @@ export function WalkInGateQueuePanel({
   const [panelTab, setPanelTab] = useState<"queue" | "after_sale" | "portal_requests">("queue");
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
   const [filterKey, setFilterKey] = useState<QueueFilterKey>("ALL");
   const [softHoldOnImport, setSoftHoldOnImport] = useState(true);
 
@@ -530,6 +532,16 @@ export function WalkInGateQueuePanel({
     deviceId: string,
     action: "ACTIVATE_KIOSK" | "SUSPEND_KIOSK" | "REVOKE_KIOSK"
   ) {
+    if (action === "REVOKE_KIOSK") {
+      const confirmed = await confirmAction({
+        title: "إلغاء صلاحية جهاز الكشك نهائياً",
+        description: "سيتم إيقاف هذا الجهاز فوراً وسحب صلاحية الوصول (403 DEVICE_REVOKED). هل تريد المتابعة؟",
+        confirmLabel: "إلغاء الصلاحية",
+        cancelLabel: "تراجع",
+        tone: "danger",
+      });
+      if (!confirmed) return;
+    }
     setBusyId(deviceId);
     try {
       const res = await fetch("/api/sales/gate-queue", {
@@ -550,6 +562,8 @@ export function WalkInGateQueuePanel({
             : "✅ تم تفعيل جهاز الكشك"
       );
       await loadGateQueue();
+    } catch {
+      onToast("⚠️ خطأ في الاتصال أثناء تحديث حالة جهاز الكشك");
     } finally {
       setBusyId(null);
     }
@@ -593,6 +607,16 @@ export function WalkInGateQueuePanel({
     action: "APPROVE_ENTRY" | "CONFIRM_TO_DRAFT" | "UPDATE_STATUS",
     nextState?: "PREPARING" | "READY_FOR_PAYMENT" | "EXITED" | "CANCELLED"
   ) {
+    if (nextState === "CANCELLED") {
+      const confirmed = await confirmAction({
+        title: "إلغاء تذكرة الطابور الحضوري",
+        description: `هل أنت متأكد من إلغاء التذكرة (${ticket.queueToken}) للعميل "${ticket.customerName}"؟`,
+        confirmLabel: "إلغاء التذكرة",
+        cancelLabel: "تراجع",
+        tone: "danger",
+      });
+      if (!confirmed) return;
+    }
     setBusyId(ticket.id);
     try {
       const res = await fetch("/api/sales/gate-queue", {
@@ -2174,6 +2198,7 @@ export function WalkInGateQueuePanel({
           )}
         </>
       )}
+      {confirmDialog}
     </div>
   );
 }
