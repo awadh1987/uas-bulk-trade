@@ -676,16 +676,28 @@ export function SystemBrandingSection({
               <div className="flex items-center gap-2">
                 <input id={`${formUid}-f21`} name="color_field_21"
                   type="color"
-                  value={cmsDraft.brandColor || "#059669"}
+                  value={cmsDraft.primaryColor || cmsDraft.brandColor || "#059669"}
                   disabled={readOnly || !canManageCms}
-                  onChange={(e) => updateCmsDraft((p) => ({ ...p, brandColor: e.target.value }))}
+                  onChange={(e) =>
+                    updateCmsDraft((p) => ({
+                      ...p,
+                      brandColor: e.target.value,
+                      primaryColor: e.target.value,
+                    }))
+                  }
                   className="w-10 h-9 rounded-lg border border-slate-300 bg-transparent p-0.5 cursor-pointer"
                 />
                 <input id={`${formUid}-f53`} name="brand_color_hex" aria-label={isAr ? "رمز اللون الأساسي للعلامة التجارية (Hex)" : "Brand Color Hex"}
                   type="text"
-                  value={cmsDraft.brandColor || "#059669"}
+                  value={cmsDraft.primaryColor || cmsDraft.brandColor || "#059669"}
                   disabled={readOnly || !canManageCms}
-                  onChange={(e) => updateCmsDraft((p) => ({ ...p, brandColor: e.target.value }))}
+                  onChange={(e) =>
+                    updateCmsDraft((p) => ({
+                      ...p,
+                      brandColor: e.target.value,
+                      primaryColor: e.target.value,
+                    }))
+                  }
                   className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-2 font-mono"
                 />
               </div>
@@ -874,7 +886,7 @@ export function SystemBrandingSection({
             const storeUrl = hasDedicatedStore
               ? `https://market-${slug}.trading-ye.online`
               : "https://market.trading-ye.online";
-            const storePrimary = cmsDraft.brandColor || "#059669";
+            const storePrimary = cmsDraft.primaryColor || cmsDraft.brandColor || "#059669";
             const storeTagline = isAr
               ? cmsDraft.taglineAr || "متجر جملة وتجزئة معتمد • طلب سريع وواتساب"
               : cmsDraft.taglineEn || "Verified wholesale & retail storefront • Fast cart & WhatsApp";
@@ -929,7 +941,11 @@ export function SystemBrandingSection({
                         value={/^#[0-9a-f]{6}$/i.test(storePrimary) ? storePrimary : "#059669"}
                         disabled={readOnly || !canManageCms}
                         onChange={(e) =>
-                          updateCmsDraft((p) => ({ ...p, brandColor: e.target.value }))
+                          updateCmsDraft((p) => ({
+                            ...p,
+                            brandColor: e.target.value,
+                            primaryColor: e.target.value,
+                          }))
                         }
                         className="w-10 h-9 rounded-lg border border-slate-300 dark:border-slate-700 cursor-pointer bg-transparent"
                       />
@@ -940,7 +956,11 @@ export function SystemBrandingSection({
                         value={storePrimary}
                         disabled={readOnly || !canManageCms}
                         onChange={(e) =>
-                          updateCmsDraft((p) => ({ ...p, brandColor: e.target.value }))
+                          updateCmsDraft((p) => ({
+                            ...p,
+                            brandColor: e.target.value,
+                            primaryColor: e.target.value,
+                          }))
                         }
                         className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 font-mono"
                       />

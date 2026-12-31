@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
+import { withIdempotency } from "@/lib/idempotencyGuard";
 import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
 import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
 import { runSubLedgerReconciliation } from "@/lib/accounting/reconciliationEngine";
@@ -34,6 +35,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 });
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
+  return withIdempotency(req, async (req) => {
   try {
     await ensureSqliteDatabaseReady();
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -60,4 +62,5 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const msg = error instanceof Error ? error.message : "تعذر تنفيذ مزامنة المطابقة";
     return jsonError(msg, 400);
   }
+  });
 });

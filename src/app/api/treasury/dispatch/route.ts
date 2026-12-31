@@ -70,5 +70,5 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         { status }
       );
     }
-  });
+  }, { failClosed: true });
 });

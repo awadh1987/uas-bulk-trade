@@ -874,11 +874,11 @@ async function handleInvoiceUpdate(req: NextRequest) {
 }
 
 export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {
-  return handleInvoiceUpdate(req);
+  return withIdempotency(req, (r) => handleInvoiceUpdate(r), { failClosed: true });
 });
 
 export const PUT = withTenantRoute(async function PUT(req: NextRequest) {
-  return handleInvoiceUpdate(req);
+  return withIdempotency(req, (r) => handleInvoiceUpdate(r), { failClosed: true });
 });
 
 export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {

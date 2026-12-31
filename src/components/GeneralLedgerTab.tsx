@@ -1,6 +1,10 @@
 "use client";
 
-import React, { useId, useCallback, useEffect, useMemo, useState } from "react";
+import React, { useId, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  clearIntentIdempotencyKey,
+  getIntentIdempotencyKey,
+} from "@/lib/idempotencyClient";
 import { CostCenterSelector } from "@/components/CostCenterSelector";
 import { FiscalYearClosingModal } from "@/components/FiscalYearClosingModal";
 import {
@@ -106,6 +110,7 @@ export function GeneralLedgerTab({
   onToast,
 }: GeneralLedgerTabProps) {
   const formUid = useId();
+  const intentKeysRef = useRef(new Map<string, string>());
   const [entries, setEntries] = useState<JournalEntryRecord[]>([]);
   const [postingAccounts, setPostingAccounts] = useState<AccountOption[]>([]);
   const [summary, setSummary] = useState({ count: 0, totalDebitBase: 0, totalCreditBase: 0, isLedgerBalanced: true });
@@ -354,9 +359,23 @@ export function GeneralLedgerTab({
     setSubmitting(true);
     try {
       const isEdit = Boolean(editingEntryId);
+      const jeFp = JSON.stringify({
+        isEdit,
+        id: editingEntryId || "",
+        date,
+        ref: reference.trim(),
+        narr: narrationAr.trim(),
+        cc: costCenterId,
+        ar: autoReverseNextPeriod,
+        lines: draftLines.map((l) => [l.accountId, Number(l.debit) || 0, Number(l.credit) || 0, l.currency]),
+      });
+      const jeKey = getIntentIdempotencyKey(intentKeysRef.current, jeFp, "je");
       const res = await fetch("/api/accounting/journal", {
         method: isEdit ? "PATCH" : "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-idempotency-key": jeKey,
+        },
         body: JSON.stringify({
           ...(isEdit ? { id: editingEntryId } : {}),
           date,
@@ -393,6 +412,19 @@ export function GeneralLedgerTab({
         onToast(data.error || (isEdit ? "تعذر تعديل القيد" : "فشل ترحيل القيد"));
         return;
       }
+      clearIntentIdempotencyKey(
+        intentKeysRef.current,
+        JSON.stringify({
+          isEdit,
+          id: editingEntryId || "",
+          date,
+          ref: reference.trim(),
+          narr: narrationAr.trim(),
+          cc: costCenterId,
+          ar: autoReverseNextPeriod,
+          lines: draftLines.map((l) => [l.accountId, Number(l.debit) || 0, Number(l.credit) || 0, l.currency]),
+        })
+      );
       onToast(
         isEdit
           ? "✅ تم تعديل القيد المحاسبي وإعادة احتساب الأرصدة وتوثيق التغيير"
@@ -412,27 +444,37 @@ export function GeneralLedgerTab({
   }
 
   async function handleReverse(entryId: string, entryNumber: string) {
-    const res = await fetch("/api/accounting/journal", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "REVERSE",
-        journalEntryId: entryId,
-        reason: `عكس القيد ${entryNumber} بناءً على مراجعة المحاسب`,
-        actor: {
-          userId: currentUser.id,
-          userDisplay: `${currentUser.name} (${currentUser.role})`,
-          userRole: currentUser.role,
+    const revFp = `rev:${entryId}`;
+    const revKey = getIntentIdempotencyKey(intentKeysRef.current, revFp, "rev");
+    try {
+      const res = await fetch("/api/accounting/journal", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-idempotency-key": revKey,
         },
-      }),
-    });
-    const data = (await res.json()) as { error?: string };
-    if (!res.ok) {
-      onToast(data.error || "تعذر عكس القيد");
-      return;
+        body: JSON.stringify({
+          action: "REVERSE",
+          journalEntryId: entryId,
+          reason: `عكس القيد ${entryNumber} بناءً على مراجعة المحاسب`,
+          actor: {
+            userId: currentUser.id,
+            userDisplay: `${currentUser.name} (${currentUser.role})`,
+            userRole: currentUser.role,
+          },
+        }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        onToast(data.error || "تعذر عكس القيد");
+        return;
+      }
+      clearIntentIdempotencyKey(intentKeysRef.current, revFp);
+      onToast(`✅ تم إنشاء قيد عكسي وإلغاء أثر القيد ${entryNumber} دون مساس بسجل التاريخ`);
+      await loadData();
+    } catch {
+      onToast("⚠️ خطأ في الاتصال أثناء عكس القيد");
     }
-    onToast(`✅ تم إنشاء قيد عكسي وإلغاء أثر القيد ${entryNumber} دون مساس بسجل التاريخ`);
-    await loadData();
   }
 
   return (
@@ -499,23 +541,44 @@ export function GeneralLedgerTab({
                   disabled={runningRecurring}
                   onClick={async () => {
                     setRunningRecurring(true);
+                    const recDay = new Date().toISOString().slice(0, 10);
+                    const dueFp = `rec-due:${recDay}`;
+                    const revFp = `rec-rev:${recDay}`;
                     try {
-                      const [r1, r2] = await Promise.all([
+                      const [res1, res2] = await Promise.all([
                         fetch("/api/accounting/recurring-journals", {
                           method: "POST",
-                          headers: { "Content-Type": "application/json" },
+                          headers: {
+                            "Content-Type": "application/json",
+                            "x-idempotency-key": getIntentIdempotencyKey(intentKeysRef.current, dueFp, "recd"),
+                          },
                           body: JSON.stringify({ action: "RUN_DUE" }),
-                        }).then((r) => r.json() as Promise<{ postedCount?: number }>),
+                        }),
                         fetch("/api/accounting/recurring-journals", {
                           method: "POST",
-                          headers: { "Content-Type": "application/json" },
+                          headers: {
+                            "Content-Type": "application/json",
+                            "x-idempotency-key": getIntentIdempotencyKey(intentKeysRef.current, revFp, "recr"),
+                          },
                           body: JSON.stringify({ action: "RUN_AUTO_REVERSALS" }),
-                        }).then((r) => r.json() as Promise<{ reversedCount?: number }>),
+                        }),
                       ]);
+                      const [r1, r2] = await Promise.all([
+                        res1.json().catch(() => ({})) as Promise<{ postedCount?: number; error?: string }>,
+                        res2.json().catch(() => ({})) as Promise<{ reversedCount?: number; error?: string }>,
+                      ]);
+                      if (!res1.ok || !res2.ok) {
+                        onToast(r1.error || r2.error || "تعذر تشغيل القيود الدورية والعكسية");
+                        return;
+                      }
+                      clearIntentIdempotencyKey(intentKeysRef.current, dueFp);
+                      clearIntentIdempotencyKey(intentKeysRef.current, revFp);
                       onToast(
                         `✅ القيود الدورية والعكسية: تم ترحيل ${r1.postedCount || 0} قيد دوري وعكس ${r2.reversedCount || 0} مستحق`
                       );
                       await loadData();
+                    } catch {
+                      onToast("⚠️ خطأ في الاتصال أثناء تشغيل القيود الدورية");
                     } finally {
                       setRunningRecurring(false);
                     }

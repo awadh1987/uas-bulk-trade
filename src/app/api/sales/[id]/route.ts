@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
+import { withIdempotency } from "@/lib/idempotencyGuard";
 import {
   syncTreasuryBalancesFromGlTx,
   updateSaleTransactionAtomic,
@@ -82,20 +83,21 @@ export const PATCH = withTenantRoute(async function PATCH(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  return handleSaleByIdUpdate(req, context);
+  return withIdempotency(req, (r) => handleSaleByIdUpdate(r, context));
 });
 
 export const PUT = withTenantRoute(async function PUT(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  return handleSaleByIdUpdate(req, context);
+  return withIdempotency(req, (r) => handleSaleByIdUpdate(r, context));
 });
 
 export const DELETE = withTenantRoute(async function DELETE(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  return withIdempotency(req, async (req) => {
   try {
     const { id } = await context.params;
     let body: Record<string, unknown> = {};
@@ -271,4 +273,5 @@ export const DELETE = withTenantRoute(async function DELETE(
     if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     return jsonError(msg, 400);
   }
+  }, { failClosed: true });
 });

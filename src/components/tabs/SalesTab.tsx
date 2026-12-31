@@ -1,6 +1,10 @@
 "use client";
 
-import React, { useId, useEffect, useMemo, useState } from "react";
+import React, { useId, useEffect, useMemo, useRef, useState } from "react";
+import {
+  clearIntentIdempotencyKey,
+  getIntentIdempotencyKey,
+} from "@/lib/idempotencyClient";
 import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import {
   CheckCircle2,
@@ -172,6 +176,7 @@ export function SalesTab({
   onToast,
 }: SalesTabProps) {
   const formUid = useId();
+  const intentKeysRef = useRef(new Map<string, string>());
   const { confirmAction, confirmDialog } = useConfirmAction("rtl");
   const terms = getSectorTerms(sector, "ar");
   const isHarvestMode = sector === "HARVEST";
@@ -615,10 +620,20 @@ export function SalesTab({
       .filter((x): x is string => Boolean(x));
     if (reqIds.length === 0) return;
     setBulkSalesBusy(true);
+    const bulkFp = JSON.stringify({
+      a: "BULK_HANDOVER",
+      ids: [...reqIds].sort(),
+      p: projectId || "",
+      t: treasuryAccountId || "",
+    });
+    const bulkIdempKey = getIntentIdempotencyKey(intentKeysRef.current, bulkFp, "hnd-bulk");
     try {
       const res = await fetch("/api/portal-admin/requests", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": bulkIdempKey,
+        },
         body: JSON.stringify({
           action: "BULK_WORKFLOW",
           workflowAction: "HANDOVER",
@@ -632,10 +647,14 @@ export function SalesTab({
         onToast(out.error || "تعذر إتمام التسليم للمحدد");
         return;
       }
+      clearIntentIdempotencyKey(intentKeysRef.current, bulkFp);
+      const removedIds = new Set(draftBulk.selectedSet);
       onToast(out.message || `✅ تم إتمام التسليم وترحيل ${out.processedCount ?? reqIds.length} طلب`);
       draftBulk.clearSelection();
-      setPortalDraftOrders((prev) => prev.filter((d) => !draftBulk.selectedSet.has(d.id)));
+      setPortalDraftOrders((prev) => prev.filter((d) => !removedIds.has(d.id)));
       await onRefreshState?.();
+    } catch {
+      onToast("⚠️ خطأ في الاتصال أثناء إتمام التسليم الجماعي");
     } finally {
       setBulkSalesBusy(false);
     }
@@ -1011,11 +1030,22 @@ export function SalesTab({
                           type="button"
                           disabled={handingOverDraftId === d.id}
                           onClick={async () => {
+                            const hndFp = JSON.stringify({
+                              a: "HANDOVER",
+                              id: d.payload.portalRequestId,
+                              p: (d.payload.projectId || projectId) || "",
+                              t: d.payload.treasuryAccountId || treasuryAccountId || "",
+                              paid: Number(d.payload.credit || 0),
+                            });
+                            const hndKey = getIntentIdempotencyKey(intentKeysRef.current, hndFp, "hnd");
                             setHandingOverDraftId(d.id);
                             try {
                               const res = await fetch("/api/portal-admin/requests", {
                                 method: "POST",
-                                headers: { "Content-Type": "application/json" },
+                                headers: {
+                                  "Content-Type": "application/json",
+                                  "X-Idempotency-Key": hndKey,
+                                },
                                 body: JSON.stringify({
                                   requestId: d.payload.portalRequestId,
                                   action: "HANDOVER",
@@ -1029,9 +1059,12 @@ export function SalesTab({
                                 onToast(out.error || "تعذر إتمام التسليم");
                                 return;
                               }
+                              clearIntentIdempotencyKey(intentKeysRef.current, hndFp);
                               onToast(out.message || "✅ تم إتمام التسليم وترحيل عملية البيع");
                               setPortalDraftOrders((prev) => prev.filter((x) => x.id !== d.id));
                               await onRefreshState?.();
+                            } catch {
+                              onToast("⚠️ خطأ في الاتصال أثناء إتمام التسليم");
                             } finally {
                               setHandingOverDraftId(null);
                             }

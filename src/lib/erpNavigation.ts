@@ -157,7 +157,7 @@ export function resolveEffectiveTab(tab: TabId, user?: UasUser | null): TabId {
     return "dashboard";
   }
   if (tab === "commercial") {
-    return "commercial";
+    return "customers";
   }
   const group = ERP_GROUPS.find((g) => g.id === tab);
   if (group && group.subTabs.length > 0) {

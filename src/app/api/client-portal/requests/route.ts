@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
+import { withIdempotency } from "@/lib/idempotencyGuard";
 import { corsOptionsResponse, jsonError } from "@/lib/apiHelpers";
 import { isSectorAllowed, portalErrorStatus, stripPolicyPrefix } from "@/lib/clientPortal/portalPolicy";
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
@@ -104,6 +105,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 });
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
+  return withIdempotency(req, async (req) => {
   try {
     await ensurePortalSchemaReady();
     const auth = await resolveAuthenticatedClient(req);
@@ -170,9 +172,11 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const msg = err instanceof Error ? err.message : "تعذر إرسال الطلب";
     return jsonError(stripPolicyPrefix(msg), portalErrorStatus(err));
   }
+  }, { failClosed: true });
 });
 
 export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {
+  return withIdempotency(req, async (req) => {
   try {
     await ensurePortalSchemaReady();
     const auth = await resolveAuthenticatedClient(req);
@@ -208,4 +212,5 @@ export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {
     const msg = err instanceof Error ? err.message : "تعذر تنفيذ الإخفاء الجماعي";
     return jsonError(msg, 400);
   }
+  }, { failClosed: true });
 });

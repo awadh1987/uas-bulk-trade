@@ -87,6 +87,7 @@ export const PATCH = withTenantRoute(async function PATCH(req: NextRequest, cont
 
 /** DELETE /api/portal/orders/[id] — delete own draft only. */
 export const DELETE = withTenantRoute(async function DELETE(req: NextRequest, context: Ctx) {
+  return withIdempotency(req, async (req) => {
   try {
     const auth = await requirePortalClient(req);
     if (!auth.ok) return auth.response;
@@ -96,4 +97,5 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest, co
   } catch (err) {
     return portalErrorResponse(err, "تعذر حذف المسودة");
   }
+  });
 });

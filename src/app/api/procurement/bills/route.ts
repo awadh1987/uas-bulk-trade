@@ -656,11 +656,11 @@ async function handleBillUpdate(req: NextRequest) {
 }
 
 export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {
-  return handleBillUpdate(req);
+  return withIdempotency(req, (r) => handleBillUpdate(r), { failClosed: true });
 });
 
 export const PUT = withTenantRoute(async function PUT(req: NextRequest) {
-  return handleBillUpdate(req);
+  return withIdempotency(req, (r) => handleBillUpdate(r), { failClosed: true });
 });
 
 export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {

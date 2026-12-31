@@ -2,12 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 import { safeReadWorkbook, sanitizeSpreadsheetRow } from "@/lib/security/safeXlsx";
 import { withTenantRoute } from "@/lib/prisma";
+import { withIdempotency } from "@/lib/idempotencyGuard";
 import { authorizeApiAction } from "@/lib/apiHelpers";
 import { autoReconcileStatementRows, StatementRowInput } from "@/lib/treasury/bankWalletGateway";
 
 export const dynamic = "force-dynamic";
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
+  return withIdempotency(req, async (req) => {
   try {
     const body = (await req.json()) as Record<string, unknown>;
     const auth = await authorizeApiAction(body, req, {
@@ -85,4 +87,5 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
+  });
 });

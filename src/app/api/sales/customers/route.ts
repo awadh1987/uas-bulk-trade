@@ -424,7 +424,7 @@ async function handleUpdateCustomer(req: NextRequest) {
       return updated;
     });
 
-    return NextResponse.json({ customer });
+    return NextResponse.json({ success: true, customer });
   } catch (error) {
     console.error("PATCH /api/sales/customers error:", error);
     return jsonError("تعذر تحديث بيانات العميل", 500);
@@ -477,7 +477,7 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
       result = await safeDeleteOrArchiveMasterRecord("Customer", id, actor);
     }
 
-    return NextResponse.json(result, { status: result.status });
+    return NextResponse.json({ ...result, success: result.ok }, { status: result.status });
   } catch (error) {
     console.error("DELETE /api/sales/customers error:", error);
     return jsonError("تعذر حذف أو أرشفة العميل", 500);

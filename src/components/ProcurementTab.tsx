@@ -1,6 +1,10 @@
 "use client";
 
 import { useConfirmAction } from "@/components/ui/useConfirmAction";
+import {
+  clearIntentIdempotencyKey,
+  getIntentIdempotencyKey,
+} from "@/lib/idempotencyClient";
 
 import { CostCenterSelector } from "@/components/CostCenterSelector";
 import { SaveDraftButton } from "@/components/SaveDraftButton";
@@ -214,6 +218,9 @@ export function ProcurementTab({
   const [bills, setBills] = useState<VendorBillItem[]>([]);
   const [payments, setPayments] = useState<PaymentVoucherItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [procSubmitting, setProcSubmitting] = useState(false);
+  const [grnBusyPoId, setGrnBusyPoId] = useState<string | null>(null);
+  const intentKeysRef = useRef(new Map<string, string>());
 
   // Bank Payout Execution state
   const [payoutModalOpen, setPayoutModalOpen] = useState(false);
@@ -344,7 +351,7 @@ export function ProcurementTab({
       if (bundle.bd) setBills(bundle.bd.bills || []);
       if (bundle.pyd) setPayments(bundle.pyd.payments || []);
     },
-    []
+    [setPoVendorId, setBillVendorId, setPayVendorId]
   );
 
   const loadAll = useCallback(async () => {
@@ -477,39 +484,51 @@ export function ProcurementTab({
 
   async function handleCreateVendor(e: React.FormEvent) {
     e.preventDefault();
-    if (!vNameAr.trim()) return;
+    if (!vNameAr.trim() || procSubmitting) return;
     const isEdit = Boolean(editingVendorId);
-    const res = await fetch("/api/procurement/vendors", {
-      method: isEdit ? "PATCH" : "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ...(isEdit ? { id: editingVendorId } : {}),
-        nameAr: vNameAr.trim(),
-        nameEn: vNameEn.trim() || undefined,
-        phone: vPhone.trim() || undefined,
-        taxRegistration: vTax.trim() || undefined,
-        costCenterId: vCostCenterId || undefined,
-        actor: actorPayload,
-      }),
-    });
-    const data = (await res.json()) as { error?: string };
-    if (!res.ok) {
-      onToast(data.error || "تعذر حفظ بيانات المورد");
-      return;
+    const vFp = JSON.stringify({ isEdit, id: editingVendorId || "", n: vNameAr.trim(), p: vPhone.trim(), t: vTax.trim() });
+    setProcSubmitting(true);
+    try {
+      const res = await fetch("/api/procurement/vendors", {
+        method: isEdit ? "PATCH" : "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": getIntentIdempotencyKey(intentKeysRef.current, vFp, "vnd"),
+        },
+        body: JSON.stringify({
+          ...(isEdit ? { id: editingVendorId } : {}),
+          nameAr: vNameAr.trim(),
+          nameEn: vNameEn.trim() || undefined,
+          phone: vPhone.trim() || undefined,
+          taxRegistration: vTax.trim() || undefined,
+          costCenterId: vCostCenterId || undefined,
+          actor: actorPayload,
+        }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        onToast(data.error || "تعذر حفظ بيانات المورد");
+        return;
+      }
+      clearIntentIdempotencyKey(intentKeysRef.current, vFp);
+      setEditingVendorId(null);
+      setVNameAr("");
+      setVNameEn("");
+      setVPhone("");
+      setVTax("");
+      setVCostCenterId("");
+      setDrawerKind(null);
+      onToast(
+        isEdit
+          ? "✅ تم تحديث بيانات المورد وحسابه المرتبط"
+          : "✅ تم إضافة المورد وربطه بحساب ذمم دائنة من المستوى الخامس (2111xx)"
+      );
+      await loadAll();
+    } catch {
+      onToast("⚠️ خطأ في الاتصال أثناء حفظ بيانات المورد");
+    } finally {
+      setProcSubmitting(false);
     }
-    setEditingVendorId(null);
-    setVNameAr("");
-    setVNameEn("");
-    setVPhone("");
-    setVTax("");
-    setVCostCenterId("");
-    setDrawerKind(null);
-    onToast(
-      isEdit
-        ? "✅ تم تحديث بيانات المورد وحسابه المرتبط"
-        : "✅ تم إضافة المورد وربطه بحساب ذمم دائنة من المستوى الخامس (2111xx)"
-    );
-    await loadAll();
   }
 
   async function handleCreatePo(e: React.FormEvent) {
@@ -545,86 +564,111 @@ export function ProcurementTab({
       }
     }
 
-    const res = await fetch("/api/procurement/pos", {
-      method: isEdit ? "PATCH" : "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ...(isEdit ? { id: editingPoId } : {}),
-        vendorId: poVendorId,
-        projectId: poProjectId || undefined,
-        subProjectId: poSubProjectId || (isEdit ? null : undefined),
-        date: poDate,
-        currency: poCurrency,
-        notes: poNotes.trim() || (isEdit ? null : undefined),
-        actor: actorPayload,
-        items: [
-          {
-            ...(poItemId ? { itemId: poItemId } : {}),
-            description: poDesc.trim(),
-            unit: poUnit.trim() || "وحدة",
-            quantity: Number(poQty) || 1,
-            unitPrice: Number(poUnitPrice) || 0,
-          },
-        ],
-      }),
-    });
-    const data = (await res.json()) as { error?: string };
-    if (!res.ok) {
-      onToast(data.error || (isEdit ? "تعذر تعديل أمر الشراء" : "تعذر إنشاء أمر الشراء"));
-      return;
+    const poFp = JSON.stringify({ isEdit, id: editingPoId || "", v: poVendorId, p: poProjectId, d: poDate, desc: poDesc.trim(), q: Number(poQty) || 1, u: Number(poUnitPrice) || 0, c: poCurrency });
+    setProcSubmitting(true);
+    try {
+      const res = await fetch("/api/procurement/pos", {
+        method: isEdit ? "PATCH" : "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": getIntentIdempotencyKey(intentKeysRef.current, poFp, "po"),
+        },
+        body: JSON.stringify({
+          ...(isEdit ? { id: editingPoId } : {}),
+          vendorId: poVendorId,
+          projectId: poProjectId || undefined,
+          subProjectId: poSubProjectId || (isEdit ? null : undefined),
+          date: poDate,
+          currency: poCurrency,
+          notes: poNotes.trim() || (isEdit ? null : undefined),
+          actor: actorPayload,
+          items: [
+            {
+              ...(poItemId ? { itemId: poItemId } : {}),
+              description: poDesc.trim(),
+              unit: poUnit.trim() || "وحدة",
+              quantity: Number(poQty) || 1,
+              unitPrice: Number(poUnitPrice) || 0,
+            },
+          ],
+        }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        onToast(data.error || (isEdit ? "تعذر تعديل أمر الشراء" : "تعذر إنشاء أمر الشراء"));
+        return;
+      }
+      clearIntentIdempotencyKey(intentKeysRef.current, poFp);
+      setEditingPoId(null);
+      setPoItemId("");
+      setPoCatalogQuery("");
+      setPoDesc("");
+      setPoNotes("");
+      setDrawerKind(null);
+      onToast(isEdit ? "✅ تم حفظ تعديلات أمر الشراء (PO)" : "✅ تم إصدار أمر الشراء (PO) بنجاح");
+      await loadAll();
+    } catch {
+      onToast("⚠️ خطأ في الاتصال أثناء حفظ أمر الشراء");
+    } finally {
+      setProcSubmitting(false);
     }
-    setEditingPoId(null);
-    setPoItemId("");
-    setPoCatalogQuery("");
-    setPoDesc("");
-    setPoNotes("");
-    setDrawerKind(null);
-    onToast(isEdit ? "✅ تم حفظ تعديلات أمر الشراء (PO)" : "✅ تم إصدار أمر الشراء (PO) بنجاح");
-    await loadAll();
   }
 
   async function handleReceiveGrn(po: PurchaseOrderItem) {
+    if (grnBusyPoId) return;
     const isCustomOpen = activeGrnPoId === po.id;
-    const res = await fetch("/api/procurement/pos", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "CREATE_GRN",
-        purchaseOrderId: po.id,
-        receivedTotal: po.grandTotal,
-        ...(isCustomOpen
-          ? {
-            receivedTotalQty: grnReceivedTotalQty.trim() ? Number(grnReceivedTotalQty) : undefined,
-            deliveryNoteRef: grnDeliveryNoteRef.trim() || undefined,
-            shipmentRef: grnShipmentRef.trim() || undefined,
-            palletCount: grnPalletCount.trim() ? Number(grnPalletCount) : undefined,
-            cartonCount: grnCartonCount.trim() ? Number(grnCartonCount) : undefined,
-            whZone: grnWhZone.trim() || undefined,
-            zoneLocation: grnZoneLocation.trim() || undefined,
-            zoneBin: grnZoneBin.trim() || undefined,
-            warehouseNotes: grnWarehouseNotes.trim() || undefined,
-          }
-          : {
-            warehouseNotes: `استلام مخزني مطابق لأمر الشراء ${po.poNumber}`,
-          }),
-      }),
-    });
-    if (!res.ok) {
-      onToast("تعذر تسجيل إشعار الاستلام المخزني");
-      return;
+    const grnFp = `grn:${po.id}:${isCustomOpen ? grnReceivedTotalQty.trim() : "full"}:${grnDeliveryNoteRef.trim()}`;
+    setGrnBusyPoId(po.id);
+    try {
+      const res = await fetch("/api/procurement/pos", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": getIntentIdempotencyKey(intentKeysRef.current, grnFp, "grn"),
+        },
+        body: JSON.stringify({
+          action: "CREATE_GRN",
+          purchaseOrderId: po.id,
+          receivedTotal: po.grandTotal,
+          ...(isCustomOpen
+            ? {
+              receivedTotalQty: grnReceivedTotalQty.trim() ? Number(grnReceivedTotalQty) : undefined,
+              deliveryNoteRef: grnDeliveryNoteRef.trim() || undefined,
+              shipmentRef: grnShipmentRef.trim() || undefined,
+              palletCount: grnPalletCount.trim() ? Number(grnPalletCount) : undefined,
+              cartonCount: grnCartonCount.trim() ? Number(grnCartonCount) : undefined,
+              whZone: grnWhZone.trim() || undefined,
+              zoneLocation: grnZoneLocation.trim() || undefined,
+              zoneBin: grnZoneBin.trim() || undefined,
+              warehouseNotes: grnWarehouseNotes.trim() || undefined,
+            }
+            : {
+              warehouseNotes: `استلام مخزني مطابق لأمر الشراء ${po.poNumber}`,
+            }),
+        }),
+      });
+      if (!res.ok) {
+        onToast("تعذر تسجيل إشعار الاستلام المخزني");
+        return;
+      }
+      clearIntentIdempotencyKey(intentKeysRef.current, grnFp);
+      setActiveGrnPoId(null);
+      setGrnReceivedTotalQty("");
+      setGrnDeliveryNoteRef("");
+      setGrnShipmentRef("");
+      setGrnPalletCount("");
+      setGrnCartonCount("");
+      setGrnWhZone("");
+      setGrnZoneLocation("");
+      setGrnZoneBin("");
+      setGrnWarehouseNotes("");
+      onToast(`✅ تم إصدار محضر استلام مخزني (GRN) لأمر الشراء ${po.poNumber}`);
+      await loadAll();
+    } catch {
+      onToast("⚠️ خطأ في الاتصال أثناء تسجيل إشعار الاستلام المخزني");
+    } finally {
+      setGrnBusyPoId(null);
     }
-    setActiveGrnPoId(null);
-    setGrnReceivedTotalQty("");
-    setGrnDeliveryNoteRef("");
-    setGrnShipmentRef("");
-    setGrnPalletCount("");
-    setGrnCartonCount("");
-    setGrnWhZone("");
-    setGrnZoneLocation("");
-    setGrnZoneBin("");
-    setGrnWarehouseNotes("");
-    onToast(`✅ تم إصدار محضر استلام مخزني (GRN) لأمر الشراء ${po.poNumber}`);
-    await loadAll();
   }
 
   async function handleCreateBill(e: React.FormEvent) {
@@ -656,65 +700,77 @@ export function ProcurementTab({
       }
     }
 
-    const res = await fetch("/api/procurement/bills", {
-      method: isEdit ? "PATCH" : "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(
+    const billFp = JSON.stringify({ isEdit, id: editingBillId || "", v: billVendorId, po: billPoId, d: billDate, amt: numericAmt, n: billNotes.trim() });
+    setProcSubmitting(true);
+    try {
+      const res = await fetch("/api/procurement/bills", {
+        method: isEdit ? "PATCH" : "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": getIntentIdempotencyKey(intentKeysRef.current, billFp, "bill"),
+        },
+        body: JSON.stringify(
+          isEdit
+            ? {
+              id: editingBillId,
+              projectId: billProjectId,
+              subProjectId: billSubProjectId || null,
+              date: billDate,
+              totalAmount: numericAmt,
+              notes: billNotes.trim() || null,
+              actor: actorPayload,
+            }
+            : {
+              vendorId: billVendorId,
+              projectId: billProjectId || undefined,
+              subProjectId: billSubProjectId || undefined,
+              purchaseOrderId: billPoId || undefined,
+              date: billDate,
+              totalAmount: numericAmt,
+              isInventory: billIsInventory,
+              ...(billItemId
+                ? {
+                  items: [
+                    {
+                      itemId: billItemId,
+                      description:
+                        catalogItems.find((c) => c.id === billItemId)?.nameAr || "بضاعة مخزنية",
+                      quantity: Math.max(1, Number(billItemQty) || 1),
+                      unitPrice: numericAmt / Math.max(1, Number(billItemQty) || 1),
+                    },
+                  ],
+                }
+                : {}),
+              debitAccountCode: billDebitCode || undefined,
+              debitAccountId: billDebitAccountId || undefined,
+              customAccount: billCustomAccount || undefined,
+              notes: billNotes.trim() || undefined,
+              costCenterId: billCostCenterId || undefined,
+              actor: actorPayload,
+            }
+        ),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        onToast(data.error || (isEdit ? "تعذر تعديل فاتورة المورد" : "تعذر ترحيل فاتورة المورد"));
+        return;
+      }
+      clearIntentIdempotencyKey(intentKeysRef.current, billFp);
+      setEditingBillId(null);
+      setBillAmount("");
+      setBillNotes("");
+      setDrawerKind(null);
+      onToast(
         isEdit
-          ? {
-            id: editingBillId,
-            projectId: billProjectId,
-            subProjectId: billSubProjectId || null,
-            date: billDate,
-            totalAmount: numericAmt,
-            notes: billNotes.trim() || null,
-            actor: actorPayload,
-          }
-          : {
-            vendorId: billVendorId,
-            projectId: billProjectId || undefined,
-            subProjectId: billSubProjectId || undefined,
-            purchaseOrderId: billPoId || undefined,
-            date: billDate,
-            totalAmount: numericAmt,
-            isInventory: billIsInventory,
-            ...(billItemId
-              ? {
-                items: [
-                  {
-                    itemId: billItemId,
-                    description:
-                      catalogItems.find((c) => c.id === billItemId)?.nameAr || "بضاعة مخزنية",
-                    quantity: Math.max(1, Number(billItemQty) || 1),
-                    unitPrice: numericAmt / Math.max(1, Number(billItemQty) || 1),
-                  },
-                ],
-              }
-              : {}),
-            debitAccountCode: billDebitCode || undefined,
-            debitAccountId: billDebitAccountId || undefined,
-            customAccount: billCustomAccount || undefined,
-            notes: billNotes.trim() || undefined,
-            costCenterId: billCostCenterId || undefined,
-            actor: actorPayload,
-          }
-      ),
-    });
-    const data = (await res.json()) as { error?: string };
-    if (!res.ok) {
-      onToast(data.error || (isEdit ? "تعذر تعديل فاتورة المورد" : "تعذر ترحيل فاتورة المورد"));
-      return;
+          ? "✅ تم تعديل فاتورة المورد وعكس وإعادة ترحيل القيد المحاسبي"
+          : "✅ تم ترحيل فاتورة المورد وتوليد قيد اليومية المزدوج تلقائياً"
+      );
+      await Promise.all([loadAll(), onRefreshState()]);
+    } catch {
+      onToast("⚠️ خطأ في الاتصال أثناء ترحيل فاتورة المورد");
+    } finally {
+      setProcSubmitting(false);
     }
-    setEditingBillId(null);
-    setBillAmount("");
-    setBillNotes("");
-    setDrawerKind(null);
-    onToast(
-      isEdit
-        ? "✅ تم تعديل فاتورة المورد وعكس وإعادة ترحيل القيد المحاسبي"
-        : "✅ تم ترحيل فاتورة المورد وتوليد قيد اليومية المزدوج تلقائياً"
-    );
-    await Promise.all([loadAll(), onRefreshState()]);
   }
 
   async function processPaymentProof(file: File) {
@@ -776,63 +832,75 @@ export function ProcurementTab({
       }
     }
 
-    const res = await fetch("/api/procurement/payments", {
-      method: isEdit ? "PATCH" : "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(
+    const payFp = JSON.stringify({ isEdit, id: editingPaymentId || "", v: payVendorId, b: payBillId, t: payTreasuryId, d: payDate, amt, r: payRef.trim() });
+    setProcSubmitting(true);
+    try {
+      const res = await fetch("/api/procurement/payments", {
+        method: isEdit ? "PATCH" : "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": getIntentIdempotencyKey(intentKeysRef.current, payFp, "pay"),
+        },
+        body: JSON.stringify(
+          isEdit
+            ? {
+              id: editingPaymentId,
+              treasuryId: payTreasuryId,
+              date: payDate,
+              amount: amt,
+              projectId: payProjectId || null,
+              subProjectId: paySubProjectId || null,
+              referenceNumber: payRef.trim() || null,
+              notes: payNotes.trim() || null,
+              actor: actorPayload,
+            }
+            : {
+              vendorId: payVendorId,
+              billId: payBillId || undefined,
+              projectId: payProjectId || undefined,
+              subProjectId: paySubProjectId || undefined,
+              treasuryId: payTreasuryId,
+              date: payDate,
+              amount: amt,
+              referenceNumber: payRef.trim() || undefined,
+              notes: payNotes.trim() || undefined,
+              costCenterId: payCostCenterId || undefined,
+              actor: actorPayload,
+            }
+        ),
+      });
+      const data = (await res.json()) as { error?: string; payment?: { id?: string } };
+      if (!res.ok) {
+        onToast(data.error || (isEdit ? "تعذر تعديل سند الصرف" : "تعذر إصدار سند الصرف"));
+        return;
+      }
+      clearIntentIdempotencyKey(intentKeysRef.current, payFp);
+      const savedPaymentId = isEdit ? editingPaymentId : data.payment?.id;
+      if (savedPaymentId && payAttachmentIds.length > 0) {
+        await fetch("/api/payments/attachments", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ scope: "PAYMENT_VOUCHER", ownerId: savedPaymentId, ids: payAttachmentIds, actor: actorPayload }),
+        }).catch(() => null);
+      }
+      setPayAttachmentIds([]);
+      payEditedFields.current = new Set();
+      setEditingPaymentId(null);
+      setPayAmount("");
+      setPayRef("");
+      setPayNotes("");
+      setDrawerKind(null);
+      onToast(
         isEdit
-          ? {
-            id: editingPaymentId,
-            treasuryId: payTreasuryId,
-            date: payDate,
-            amount: amt,
-            projectId: payProjectId || null,
-            subProjectId: paySubProjectId || null,
-            referenceNumber: payRef.trim() || null,
-            notes: payNotes.trim() || null,
-            actor: actorPayload,
-          }
-          : {
-            vendorId: payVendorId,
-            billId: payBillId || undefined,
-            projectId: payProjectId || undefined,
-            subProjectId: paySubProjectId || undefined,
-            treasuryId: payTreasuryId,
-            date: payDate,
-            amount: amt,
-            referenceNumber: payRef.trim() || undefined,
-            notes: payNotes.trim() || undefined,
-            costCenterId: payCostCenterId || undefined,
-            actor: actorPayload,
-          }
-      ),
-    });
-    const data = (await res.json()) as { error?: string; payment?: { id?: string } };
-    if (!res.ok) {
-      onToast(data.error || (isEdit ? "تعذر تعديل سند الصرف" : "تعذر إصدار سند الصرف"));
-      return;
+          ? "✅ تم تعديل سند الصرف وتحديث الخزينة والقيد المحاسبي"
+          : "✅ تم إصدار سند صرف المورد وتخفيض رصيد الخزينة وترحيل القيد المزدوج"
+      );
+      await Promise.all([loadAll(), onRefreshState()]);
+    } catch {
+      onToast("⚠️ خطأ في الاتصال أثناء إصدار سند الصرف");
+    } finally {
+      setProcSubmitting(false);
     }
-    const savedPaymentId = isEdit ? editingPaymentId : data.payment?.id;
-    if (savedPaymentId && payAttachmentIds.length > 0) {
-      await fetch("/api/payments/attachments", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scope: "PAYMENT_VOUCHER", ownerId: savedPaymentId, ids: payAttachmentIds, actor: actorPayload }),
-      }).catch(() => null);
-    }
-    setPayAttachmentIds([]);
-    payEditedFields.current = new Set();
-    setEditingPaymentId(null);
-    setPayAmount("");
-    setPayRef("");
-    setPayNotes("");
-    setDrawerKind(null);
-    onToast(
-      isEdit
-        ? "✅ تم تعديل سند الصرف وتحديث الخزينة والقيد المحاسبي"
-        : "✅ تم إصدار سند صرف المورد وتخفيض رصيد الخزينة وترحيل القيد المزدوج"
-    );
-    await Promise.all([loadAll(), onRefreshState()]);
   }
 
   function printPaymentVoucher(p: PaymentVoucherItem) {
@@ -1226,8 +1294,9 @@ export function ProcurementTab({
                                 {activeGrnPoId === po.id ? "إغلاق نموذج الشحنة" : "تخصيص الاستلام والموقع"}
                               </button>
                               <button
+                                disabled={grnBusyPoId === po.id}
                                 onClick={() => handleReceiveGrn(po)}
-                                className="px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-bold flex items-center gap-1"
+                                className="px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-bold flex items-center gap-1 disabled:opacity-50"
                               >
                                 <PackageCheck className="w-3.5 h-3.5" />
                                 <span>إصدار إشعار استلام (GRN)</span>

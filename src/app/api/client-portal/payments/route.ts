@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
+import { withIdempotency } from "@/lib/idempotencyGuard";
 import { corsOptionsResponse, jsonError } from "@/lib/apiHelpers";
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
 import { resolveAuthenticatedClient } from "@/lib/clientPortal/clientAuth";
@@ -163,6 +164,7 @@ function parseIdArrayField(val: unknown): string[] {
 }
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
+  return withIdempotency(req, async (req) => {
   try {
     const auth = await resolveAuthenticatedClient(req);
     if (!auth.ok) return jsonError(auth.error, auth.status);
@@ -198,9 +200,11 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const status = msg.includes("DUPLICATE_TRANSFER_REFERENCE") ? 409 : 400;
     return jsonError(msg, status);
   }
+  }, { failClosed: true });
 });
 
 export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {
+  return withIdempotency(req, async (req) => {
   try {
     const auth = await resolveAuthenticatedClient(req);
     if (!auth.ok) return jsonError(auth.error, auth.status);
@@ -232,4 +236,5 @@ export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {
     const status = msg.startsWith("NOT_FOUND:") ? 404 : msg.includes("DUPLICATE_TRANSFER_REFERENCE") ? 409 : 400;
     return jsonError(msg.replace(/^NOT_FOUND:\s*/, ""), status);
   }
+  }, { failClosed: true });
 });

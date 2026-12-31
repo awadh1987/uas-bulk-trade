@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
+import { withIdempotency } from "@/lib/idempotencyGuard";
 import { authorizeApiAction, corsOptionsResponse, forbiddenError, jsonError } from "@/lib/apiHelpers";
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
 import { resolveRequestTenantScope } from "@/lib/clientPortal/clientAuth";
@@ -48,6 +49,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 });
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
+  return withIdempotency(req, async (req) => {
   try {
     const scope = resolveRequestTenantScope(req);
     await ensurePortalSchemaReady(scope.tenantSlug);
@@ -115,4 +117,5 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const status = msg.startsWith("NOT_FOUND:") ? 404 : 400;
     return jsonError(msg.replace(/^NOT_FOUND:\s*/, ""), status);
   }
+  }, { failClosed: true });
 });

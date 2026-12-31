@@ -349,10 +349,10 @@ async function handleJournalUpdate(req: NextRequest) {
 }
 
 export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {
-  return handleJournalUpdate(req);
+  return withIdempotency(req, (r) => handleJournalUpdate(r), { failClosed: true });
 });
 
 export const PUT = withTenantRoute(async function PUT(req: NextRequest) {
-  return handleJournalUpdate(req);
+  return withIdempotency(req, (r) => handleJournalUpdate(r), { failClosed: true });
 });
 

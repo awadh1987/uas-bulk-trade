@@ -102,7 +102,7 @@ export function resolveWorkspaceRouteSection(
           return { ...matched, sector: sec };
         }
         return sec === "COMMERCIAL"
-          ? { tab: "commercial", sector: "COMMERCIAL" }
+          ? { tab: "customers", customersSection: "portal", sector: "COMMERCIAL" }
           : { tab: "projects", sector: "HARVEST" };
       }
     } catch {

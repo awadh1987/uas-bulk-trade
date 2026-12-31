@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useId, useState, useEffect, useMemo } from "react";
+import React, { useId, useState, useEffect, useMemo, useRef } from "react";
 import {
   CheckCircle2,
   Loader2,
@@ -9,6 +9,11 @@ import {
 } from "lucide-react";
 import { fmtNum } from "@/lib/formulas";
 import { PhoneContactInput } from "@/components/PhoneContactInput";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
+import {
+  clearIntentIdempotencyKey,
+  getIntentIdempotencyKey,
+} from "@/lib/idempotencyClient";
 import type { UasTreasuryAccount, UasUser } from "@/types/uas";
 
 export interface PayoutInitialData {
@@ -64,6 +69,8 @@ export function BankPayoutModal({
   onToast,
 }: BankPayoutModalProps) {
   const formUid = useId();
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
+  const intentKeysRef = useRef(new Map<string, string>());
   const [selectedTreasuryId, setSelectedTreasuryId] = useState("");
   const [beneficiaryName, setBeneficiaryName] = useState("");
   const [beneficiaryAccountOrPhone, setBeneficiaryAccountOrPhone] = useState("");
@@ -83,6 +90,7 @@ export function BankPayoutModal({
   useEffect(() => {
     if (!isOpen) return;
     let active = true;
+    intentKeysRef.current.clear();
     Promise.resolve().then(() => {
       if (!active) return;
       setReceiptResult(null);
@@ -134,6 +142,27 @@ export function BankPayoutModal({
       return;
     }
 
+    const confirmed = await confirmAction({
+      title: isApiGateway ? "تأكيد تنفيذ تحويل بنكي / محفظة فوري" : "تأكيد تنفيذ أمر التحويل",
+      description: `سيتم تحويل مبلغ ${fmtNum(numAmount)} ${currencyCode}${estimatedFee > 0 ? ` (عمولة مقدرة ${fmtNum(estimatedFee)} ${currencyCode})` : ""} إلى المستفيد "${beneficiaryName.trim()}" (${beneficiaryAccountOrPhone.trim()}). هل ترغب في المتابعة؟`,
+      confirmLabel: "تأكيد وتحويل الآن",
+      cancelLabel: "إلغاء",
+      tone: isApiGateway ? "danger" : "warning",
+    });
+    if (!confirmed) return;
+
+    const fingerprint = JSON.stringify({
+      t: selectedTreasuryId,
+      st: initialData?.sourceVoucherType || "PAYMENT_VOUCHER",
+      sv: initialData?.sourceVoucherId || "",
+      bn: beneficiaryName.trim(),
+      ba: beneficiaryAccountOrPhone.trim(),
+      a: numAmount,
+      c: currencyCode,
+      n: notes.trim(),
+    });
+    const idempotencyKey = getIntentIdempotencyKey(intentKeysRef.current, fingerprint, "dsp");
+
     setLoading(true);
     try {
       const actor = currentUser
@@ -146,26 +175,35 @@ export function BankPayoutModal({
 
       const res = await fetch("/api/treasury/dispatch", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": idempotencyKey,
+        },
         body: JSON.stringify({
           treasuryAccountId: selectedTreasuryId,
           sourceVoucherType: initialData?.sourceVoucherType || "PAYMENT_VOUCHER",
-          sourceVoucherId: initialData?.sourceVoucherId || `MANUAL-${Date.now()}`,
+          sourceVoucherId: initialData?.sourceVoucherId || idempotencyKey,
           beneficiaryName: beneficiaryName.trim(),
           beneficiaryAccountOrPhone: beneficiaryAccountOrPhone.trim(),
           amount: numAmount,
           currencyCode,
+          idempotencyKey,
           notes: notes.trim() || undefined,
           actor,
         }),
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        onToast(data.error || "فشل تنفيذ عملية التحويل البنكي");
+      const data = (await res.json()) as {
+        dispatch?: BankPayoutReceipt;
+        messageAr?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.dispatch) {
+        onToast(data.messageAr || data.error || "فشل تنفيذ عملية التحويل البنكي");
         return;
       }
 
+      clearIntentIdempotencyKey(intentKeysRef.current, fingerprint);
       setReceiptResult(data.dispatch);
       onToast("✅ تم تنفيذ أمر التحويل وتوليد سند الصرف والقيد المحاسبي بنجاح");
       onSuccess?.(data.dispatch);
@@ -428,6 +466,7 @@ export function BankPayoutModal({
           )}
         </div>
       </div>
+      {confirmDialog}
     </div>
   );
 }

@@ -15,6 +15,7 @@ import {
 import { getEndpointSyncPriority } from "@/lib/offlineAndroidStore";
 import {
   getOfflineQueue,
+  clearAllOfflineCaches,
   normalizeTenantKey,
   getSyncMeta,
   loadOfflineSnapshot,
@@ -73,6 +74,10 @@ function dispatchDeviceRevoked(detail?: unknown): void {
   try {
     window.localStorage.removeItem("uas_user");
     window.localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+    void clearAllOfflineCaches();
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker?.controller?.postMessage({ type: "PURGE_AUTH_CACHES" });
+    }
     window.dispatchEvent(new CustomEvent("uas:device-revoked", { detail }));
   } catch {
     // Ignore storage error

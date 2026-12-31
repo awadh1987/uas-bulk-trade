@@ -296,7 +296,8 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 });
 
 export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
-  try {
+  return withIdempotency(req, async () => {
+    try {
     const { searchParams } = new URL(req.url);
     let id = searchParams.get("id");
     let body: Record<string, unknown> = {};
@@ -403,4 +404,5 @@ export const DELETE = withTenantRoute(async function DELETE(req: NextRequest) {
     if (isCommercialPeriodLockError(msg)) return periodLockedError(msg);
     return jsonError(msg, 400);
   }
+  }, { failClosed: true });
 });

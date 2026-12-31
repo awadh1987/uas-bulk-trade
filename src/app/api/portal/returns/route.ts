@@ -75,6 +75,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
 /** PATCH /api/portal/returns { action: "CANCEL", returnId } — cancel own SUBMITTED request. */
 export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {
+  return withIdempotency(req, async (req) => {
   try {
     const auth = await requirePortalClient(req);
     if (!auth.ok) return auth.response;
@@ -87,4 +88,5 @@ export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {
   } catch (err) {
     return portalErrorResponse(err, "تعذر إلغاء طلب الإرجاع");
   }
+  });
 });

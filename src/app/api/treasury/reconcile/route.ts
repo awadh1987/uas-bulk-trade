@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
+import { withIdempotency } from "@/lib/idempotencyGuard";
 import {
   getTreasuryLedgerAndReconcile,
   reconcileTreasuryAccount,
@@ -62,10 +63,10 @@ async function handleReconcile(req: NextRequest) {
 }
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
-  return handleReconcile(req);
+  return withIdempotency(req, (r) => handleReconcile(r));
 });
 
 export const PATCH = withTenantRoute(async function PATCH(req: NextRequest) {
-  return handleReconcile(req);
+  return withIdempotency(req, (r) => handleReconcile(r));
 });
 

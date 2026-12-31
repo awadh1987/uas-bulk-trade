@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { authorizeApiAction, corsOptionsResponse, jsonError } from "@/lib/apiHelpers";
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
+import { withIdempotency } from "@/lib/idempotencyGuard";
 import { resolveRequestTenantScope } from "@/lib/clientPortal/clientAuth";
 import {
   bulkHideClientGoodsRequests,
@@ -115,11 +116,12 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
 });
 
 export const POST = withTenantRoute(async function POST(req: NextRequest) {
+  return withIdempotency(req, async (guardedReq) => {
   try {
     await ensurePortalSchemaReady();
-    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const body = (await guardedReq.json().catch(() => ({}))) as Record<string, unknown>;
     const actionRaw = String(body.action || "").trim().toUpperCase();
-    const scope = resolveRequestTenantScope(req);
+    const scope = resolveRequestTenantScope(guardedReq);
 
     if (actionRaw === "BULK_WORKFLOW") {
       const workflowAction = String(body.workflowAction || "").trim().toUpperCase();
@@ -127,7 +129,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       if (!allowedWorkflow.has(workflowAction)) {
         return jsonError("الإجراء الجماعي غير مدعوم", 400);
       }
-      const auth = await authorizeApiAction(body, req, {
+      const auth = await authorizeApiAction(body, guardedReq, {
         moduleId: "sales",
         action: workflowAction === "HANDOVER" ? "create" : "edit",
       });
@@ -194,7 +196,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     }
 
     if (actionRaw === "BULK_HIDE" || actionRaw === "HIDE_COMPLETED") {
-      const auth = await authorizeApiAction(body, req, { moduleId: "sales", action: "edit" });
+      const auth = await authorizeApiAction(body, guardedReq, { moduleId: "sales", action: "edit" });
       if (!auth.ok) return auth.response;
 
       const requestIds = Array.isArray(body.requestIds)
@@ -223,7 +225,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       actionRaw === "UNHIDE" ||
       actionRaw === "DELETE"
     ) {
-      const auth = await authorizeApiAction(body, req, {
+      const auth = await authorizeApiAction(body, guardedReq, {
         moduleId: "sales",
         action: actionRaw === "DELETE" ? "delete" : "edit",
       });
@@ -271,7 +273,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         ? actionRaw
         : null;
 
-    const auth = await authorizeApiAction(body, req, {
+    const auth = await authorizeApiAction(body, guardedReq, {
       moduleId: "sales",
       action: action === "HANDOVER" ? "create" : "edit",
     });
@@ -357,4 +359,5 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const msg = err instanceof Error ? err.message : "تعذر معالجة طلب العميل";
     return jsonError(stripPolicyPrefix(msg), portalErrorStatus(err));
   }
+  }, { failClosed: true });
 });

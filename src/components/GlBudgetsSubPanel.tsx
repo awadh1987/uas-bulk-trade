@@ -1,6 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  clearIntentIdempotencyKey,
+  getIntentIdempotencyKey,
+} from "@/lib/idempotencyClient";
 import { fmtNum } from "@/lib/formulas";
 
 interface BudgetSummaryRow {
@@ -28,6 +32,7 @@ export function GlBudgetsSubPanel({
   const [totals, setTotals] = useState({ budgetedTotal: 0, actualTotal: 0, varianceTotal: 0 });
   const [fyFilter, setFyFilter] = useState("");
   const [busy, setBusy] = useState(false);
+  const intentKeysRef = useRef(new Map<string, string>());
 
   const loadBudgets = useCallback(async () => {
     try {
@@ -59,18 +64,25 @@ export function GlBudgetsSubPanel({
 
   async function handleApproveBudget(budgetId: string) {
     setBusy(true);
+    const bdgFp = `bdg-approve:${budgetId}`;
     try {
       const res = await fetch("/api/accounting/budgets", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-idempotency-key": getIntentIdempotencyKey(intentKeysRef.current, bdgFp, "bdg"),
+        },
         body: JSON.stringify({ action: "APPROVE", budgetId }),
       });
       if (!res.ok) {
         onToast?.("تعذر اعتماد الموازنة");
         return;
       }
+      clearIntentIdempotencyKey(intentKeysRef.current, bdgFp);
       onToast?.("✅ تم اعتماد الموازنة الشهرية بنجاح");
       await loadBudgets();
+    } catch {
+      onToast?.("⚠️ خطأ في الاتصال أثناء اعتماد الموازنة");
     } finally {
       setBusy(false);
     }

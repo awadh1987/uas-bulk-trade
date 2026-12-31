@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getActiveTenantSlug } from "@/lib/tenant/tenantContext";
+import { getActiveTenantId, getActiveTenantSlug } from "@/lib/tenant/tenantContext";
+import { buildScopedIdempotencyKey } from "@/lib/idempotencyGuard";
 import { assertNotInLockedPeriod } from "@/lib/accountingSettings";
 import { computeOperatingExpenseTotal, computeSaleTotals, computeWorkerWageTotals } from "@/lib/formulas";
 import { appendAuditLogTx } from "@/lib/serverBootstrap";
@@ -839,8 +840,28 @@ export async function pushClientMutations(input: {
       continue;
     }
 
-    const existingIdemp = await prisma.idempotencyRecord.findUnique({
-      where: { idempotencyKey },
+    const tenantId = getActiveTenantId();
+    const entityEndpointMap: Record<string, { method: string; endpoint: string }> = {
+      Sale: { method: "POST", endpoint: "/api/sales" },
+      SalesInvoice: { method: "POST", endpoint: "/api/sales/invoices" },
+      ReceiptVoucher: { method: "POST", endpoint: "/api/sales/receipts" },
+      VendorBill: { method: "POST", endpoint: "/api/procurement/bills" },
+      PaymentVoucher: { method: "POST", endpoint: "/api/procurement/payments" },
+      PurchaseOrder: { method: "POST", endpoint: "/api/procurement/pos" },
+      JournalEntry: { method: "POST", endpoint: "/api/accounting/journal" },
+      Expense: { method: "POST", endpoint: "/api/expenses" },
+      WorkerWage: { method: "POST", endpoint: "/api/workers" },
+      InstallmentVoucher: { method: "POST", endpoint: "/api/installments" },
+    };
+    const mapped = entityEndpointMap[entityType];
+    const scopedIdempKeys = [
+      buildScopedIdempotencyKey(tenantId, "POST", "/api/sync/push", idempotencyKey),
+      ...(mapped
+        ? [buildScopedIdempotencyKey(tenantId, mapped.method, mapped.endpoint, idempotencyKey)]
+        : []),
+    ];
+    const existingIdemp = await prisma.idempotencyRecord.findFirst({
+      where: { idempotencyKey: { in: scopedIdempKeys } },
     });
     if (existingIdemp) {
       duplicateCount++;

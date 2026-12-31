@@ -16,6 +16,7 @@ import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
 import { ClientAccountsControlPanel } from "@/components/portal-admin/ClientAccountsControlPanel";
 import { SvgAvatar } from "@/components/SvgAvatar";
 import { useConfirmAction } from "@/components/ui/useConfirmAction";
+import { sanitizeHeaderValue } from "@/lib/apiClient";
 import { formatMoney } from "@/lib/uiFormatters";
 import type { PaymentPaginationMeta } from "@/components/client-portal/ClientPaymentsSection";
 import type {
@@ -109,7 +110,7 @@ export function PortalClientsRegistrationsSection({
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...(staffSignature ? { "x-uas-signature": staffSignature } : {}),
+          ...(staffSignature ? { "x-uas-signature": sanitizeHeaderValue(staffSignature) } : {}),
         },
         body: JSON.stringify({
           action: "UPDATE_CLIENT_PROFILE",
@@ -163,7 +164,7 @@ export function PortalClientsRegistrationsSection({
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          ...(staffSignature ? { "x-uas-signature": staffSignature } : {}),
+          ...(staffSignature ? { "x-uas-signature": sanitizeHeaderValue(staffSignature) } : {}),
         },
         body: JSON.stringify({
           id: uc.id,
@@ -172,8 +173,8 @@ export function PortalClientsRegistrationsSection({
           creditLimit: Math.max(0, Number(unlinkedCustDraft.creditLimit || 0)),
         }),
       });
-      const data = (await res.json()) as { success?: boolean; error?: string };
-      if (!res.ok || !data.success) {
+      const data = (await res.json()) as { success?: boolean; ok?: boolean; error?: string };
+      if (!res.ok || !(data.success || data.ok)) {
         onToast?.(`⚠️ ${data.error || "تعذر تعديل بيانات العميل"}`);
         return;
       }
@@ -214,18 +215,19 @@ export function PortalClientsRegistrationsSection({
           method: "DELETE",
           headers: {
             "Content-Type": "application/json",
-            ...(staffSignature ? { "x-uas-signature": staffSignature } : {}),
+            ...(staffSignature ? { "x-uas-signature": sanitizeHeaderValue(staffSignature) } : {}),
           },
           body: JSON.stringify({ id: uc.id, action: mode }),
         }
       );
       const data = (await res.json()) as {
         success?: boolean;
+        ok?: boolean;
         actionTaken?: string;
         message?: string;
         error?: string;
       };
-      if (!res.ok || !data.success) {
+      if (!res.ok || !(data.success || data.ok)) {
         onToast?.(`⚠️ ${data.error || "تعذر تنفيذ العملية على العميل"}`);
         return;
       }

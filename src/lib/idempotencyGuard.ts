@@ -32,11 +32,20 @@ async function maybePruneExpiredIdempotencyRecords(): Promise<void> {
   }
 }
 
-function buildScopedKey(tenantId: string, method: string, endpoint: string, rawKey: string): string {
+export function buildScopedIdempotencyKey(
+  tenantId: string,
+  method: string,
+  endpoint: string,
+  rawKey: string
+): string {
   return crypto
     .createHash("sha256")
     .update(`${tenantId.toLowerCase()}|${method.toUpperCase()}|${endpoint}|${rawKey}`, "utf8")
     .digest("hex");
+}
+
+function buildScopedKey(tenantId: string, method: string, endpoint: string, rawKey: string): string {
+  return buildScopedIdempotencyKey(tenantId, method, endpoint, rawKey);
 }
 
 function hashPayload(raw: string): string {
@@ -72,6 +81,8 @@ export async function withIdempotency(
   handler: (req: NextRequest) => Promise<NextResponse>,
   opts?: {
     userId?: string | null;
+    required?: boolean;
+    failClosed?: boolean;
   }
 ): Promise<NextResponse> {
   const method = req.method.toUpperCase();
@@ -81,6 +92,15 @@ export async function withIdempotency(
 
   const key = extractIdempotencyKey(req);
   if (!key) {
+    if (opts?.required) {
+      return NextResponse.json(
+        {
+          error:
+            "IDEMPOTENCY_KEY_REQUIRED: X-Idempotency-Key header is required for this financial mutation.",
+        },
+        { status: 400 }
+      );
+    }
     return handler(req);
   }
 
@@ -148,6 +168,17 @@ export async function withIdempotency(
               break;
             } catch (claimErr) {
               if (!isUniqueViolation(claimErr)) {
+                if (opts?.failClosed) {
+                  console.error("[idempotencyGuard] DB claim error (fail-closed):", claimErr);
+                  return {
+                    status: 503,
+                    bodyText: JSON.stringify({
+                      error:
+                        "IDEMPOTENCY_STORE_UNAVAILABLE: Unable to verify idempotency key; please retry.",
+                    }),
+                    headers: { "Content-Type": "application/json" },
+                  };
+                }
                 console.warn("[idempotencyGuard] DB claim error, proceeding with in-process lock:", claimErr);
                 break;
               }

@@ -1,6 +1,10 @@
 "use client";
 
-import React, { useCallback, useEffect, useId, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  clearIntentIdempotencyKey,
+  getIntentIdempotencyKey,
+} from "@/lib/idempotencyClient";
 import type { UasTreasuryAccount } from "@/types/uas";
 import { fmtNum } from "@/lib/formulas";
 
@@ -63,6 +67,7 @@ export function TreasuryControlsSubPanel({
   const [pdcAlerts, setPdcAlerts] = useState<PdcRow[]>([]);
   const [funds, setFunds] = useState<PettyCashFundRow[]>([]);
   const [busy, setBusy] = useState(false);
+  const intentKeysRef = useRef(new Map<string, string>());
 
   // Bank recon create form
   const [reconTrId, setReconTrId] = useState(treasuryAccounts[0]?.id || "");
@@ -114,10 +119,20 @@ export function TreasuryControlsSubPanel({
     e.preventDefault();
     if (!reconTrId || readOnly || !canManageTreasury) return;
     setBusy(true);
+    const stmtFp = JSON.stringify({
+      a: "CREATE_OR_UPDATE",
+      t: reconTrId,
+      d: reconDate,
+      o: Number(reconOpenBal) || 0,
+      c: Number(reconCloseBal) || 0,
+    });
     try {
       const res = await fetch("/api/treasury/bank-reconciliation", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-idempotency-key": getIntentIdempotencyKey(intentKeysRef.current, stmtFp, "brec"),
+        },
         body: JSON.stringify({
           action: "CREATE_OR_UPDATE",
           treasuryId: reconTrId,
@@ -131,6 +146,7 @@ export function TreasuryControlsSubPanel({
         onToast(json.error || "تعذر إنشاء كشف المطابقة");
         return;
       }
+      clearIntentIdempotencyKey(intentKeysRef.current, stmtFp);
       onToast("✅ تم حفظ كشف المطابقة البنكية");
       await loadData();
     } finally {
@@ -141,10 +157,14 @@ export function TreasuryControlsSubPanel({
   async function handleStatementAction(statementId: string, action: "AUTO_MATCH" | "FINALIZE") {
     if (readOnly || !canManageTreasury) return;
     setBusy(true);
+    const actFp = `stmt:${action}:${statementId}`;
     try {
       const res = await fetch("/api/treasury/bank-reconciliation", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-idempotency-key": getIntentIdempotencyKey(intentKeysRef.current, actFp, "bsa"),
+        },
         body: JSON.stringify({ action, statementId }),
       });
       const json = (await res.json()) as { error?: string; matchedCount?: number };
@@ -152,6 +172,7 @@ export function TreasuryControlsSubPanel({
         onToast(json.error || "تعذر تنفيذ الإجراء");
         return;
       }
+      clearIntentIdempotencyKey(intentKeysRef.current, actFp);
       onToast(
         action === "AUTO_MATCH"
           ? `✅ تمت المطابقة الآلية مع قيود الأستاذ (${json.matchedCount || 0} بنود)`
@@ -166,10 +187,14 @@ export function TreasuryControlsSubPanel({
   async function handlePdcAction(pdcId: string, action: "CLEAR" | "BOUNCE") {
     if (readOnly || !canManageTreasury) return;
     setBusy(true);
+    const pdcFp = `pdc:${action}:${pdcId}:${reconTrId || treasuryAccounts[0]?.id || ""}`;
     try {
       const res = await fetch("/api/treasury/pdc", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-idempotency-key": getIntentIdempotencyKey(intentKeysRef.current, pdcFp, "pdc"),
+        },
         body: JSON.stringify({
           action,
           pdcId,
@@ -182,6 +207,7 @@ export function TreasuryControlsSubPanel({
         onToast(json.error || "تعذر تحديث حالة الشيك");
         return;
       }
+      clearIntentIdempotencyKey(intentKeysRef.current, pdcFp);
       onToast(action === "CLEAR" ? "✅ تم تحصيل/صرف الشيك وترحيل القيد" : "⚠️ تم إثبات ارتداد الشيك وعكس الأثر");
       await loadData();
       if (onRefreshState) await onRefreshState();
@@ -194,10 +220,19 @@ export function TreasuryControlsSubPanel({
     e.preventDefault();
     if (!pcFundName.trim() || !pcCustodian.trim() || readOnly || !canManageTreasury) return;
     setBusy(true);
+    const pcFp = JSON.stringify({
+      a: "CREATE_FUND",
+      n: pcFundName.trim(),
+      c: pcCustodian.trim(),
+      l: Number(pcLimit) || 50000,
+    });
     try {
       const res = await fetch("/api/treasury/petty-cash", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-idempotency-key": getIntentIdempotencyKey(intentKeysRef.current, pcFp, "pcf"),
+        },
         body: JSON.stringify({
           action: "CREATE_FUND",
           nameAr: pcFundName.trim(),
@@ -210,6 +245,7 @@ export function TreasuryControlsSubPanel({
         onToast(json.error || "تعذر إنشاء صندوق العهدة");
         return;
       }
+      clearIntentIdempotencyKey(intentKeysRef.current, pcFp);
       setPcFundName("");
       setPcCustodian("");
       onToast("✅ تم إنشاء صندوق العهدة النثرية");

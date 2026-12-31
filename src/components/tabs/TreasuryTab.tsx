@@ -1,6 +1,10 @@
 "use client";
 
 import React, { useId, useRef, useState } from "react";
+import {
+  clearIntentIdempotencyKey,
+  getIntentIdempotencyKey,
+} from "@/lib/idempotencyClient";
 import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import { PaymentAttachmentField } from "@/components/payments/PaymentAttachmentField";
 import { applySuggestionsToForm, type PaymentFieldSuggestions } from "@/lib/attachments/paymentAttachment";
@@ -167,6 +171,7 @@ export function TreasuryTab({
   onToast,
 }: TreasuryTabProps) {
   const formUid = useId();
+  const intentKeysRef = useRef(new Map<string, string>());
   const { confirmAction, confirmDialog } = useConfirmAction("rtl");
   // Installment voucher drawer state
   const [type, setType] = useState<"CUSTOMER_RECEIPT" | "WORKER_PAYOUT">("CUSTOMER_RECEIPT");
@@ -404,11 +409,23 @@ export function TreasuryTab({
       return;
     }
     setSavingTreasury(true);
+    const trFp = JSON.stringify({
+      id: editingTreasuryId || "",
+      type: tType,
+      name: tNameAr.trim(),
+      cur: tCurrency,
+      acc: tAccountNo.trim(),
+      open: Number(tOpeningBalance) || 0,
+    });
+    const trKey = getIntentIdempotencyKey(intentKeysRef.current, trFp, "trs");
     try {
       const isEdit = Boolean(editingTreasuryId);
       const res = await fetch("/api/treasury", {
         method: isEdit ? "PATCH" : "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-idempotency-key": trKey,
+        },
         body: JSON.stringify({
           ...(isEdit ? { id: editingTreasuryId } : {}),
           type: tType,
@@ -446,6 +463,7 @@ export function TreasuryTab({
         onToast(data.error || "تعذر حفظ بيانات الخزينة");
         return;
       }
+      clearIntentIdempotencyKey(intentKeysRef.current, trFp);
       onToast(
         isEdit
           ? `✅ تم تحديث بيانات الخزينة (${tNameAr.trim()}) بنجاح`
@@ -522,10 +540,23 @@ export function TreasuryTab({
       return;
     }
     setSubmittingTransfer(true);
+    const txFp = JSON.stringify({
+      fromId,
+      toId,
+      amt,
+      fee: txFeeAmount.trim(),
+      rate: txRateOverride.trim(),
+      date: txDate || new Date().toISOString().slice(0, 10),
+      ref: txReference.trim(),
+    });
+    const txKey = getIntentIdempotencyKey(intentKeysRef.current, txFp, "txf");
     try {
       const res = await fetch("/api/treasury/transfer", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-idempotency-key": txKey,
+        },
         body: JSON.stringify({
           fromTreasuryId: fromId,
           toTreasuryId: toId,
@@ -545,6 +576,7 @@ export function TreasuryTab({
         onToast(data.error || "تعذر تنفيذ التحويل بين الخزائن");
         return;
       }
+      clearIntentIdempotencyKey(intentKeysRef.current, txFp);
       onToast("✅ تم تنفيذ التحويل المالي وترحيل القيد المزدوج وفروق/رسوم التحويل للـ GL");
       setTransferDrawerOpen(false);
       setTxReference("");
@@ -637,15 +669,17 @@ export function TreasuryTab({
     if (!reconcileData) return;
     setExportingBatch(true);
     try {
-      // Build items from ledger entries or draft payouts
-      const items = reconcileData.entries.map((e, idx) => ({
-        beneficiaryName: e.narrationAr || `دفعة بنكية #${idx + 1}`,
-        accountOrPhone: e.reference || "N/A",
-        amount: Math.abs(e.creditBase || e.credit || e.debitBase || e.debit || 1000),
-        currencyCode: reconcileData.treasury.currency || "YER",
-        reference: e.entryNumber || `DSP-${idx + 1}`,
-        notes: e.narrationAr || "تسديد بنكي معتمد",
-      }));
+      // Build items from non-zero ledger entries only (never fabricate fallback amounts)
+      const items = reconcileData.entries
+        .map((e, idx) => ({
+          beneficiaryName: e.narrationAr || `دفعة بنكية #${idx + 1}`,
+          accountOrPhone: e.reference || "N/A",
+          amount: Math.abs(e.creditBase || e.credit || e.debitBase || e.debit || 0),
+          currencyCode: reconcileData.treasury.currency || "YER",
+          reference: e.entryNumber || `DSP-${idx + 1}`,
+          notes: e.narrationAr || "تسديد بنكي معتمد",
+        }))
+        .filter((item) => Number.isFinite(item.amount) && item.amount > 0);
 
       if (items.length === 0) {
         onToast("⚠️ لا توجد حركات أو حوالات في الكشف لتصديرها");
