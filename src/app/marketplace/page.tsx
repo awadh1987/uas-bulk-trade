@@ -68,6 +68,7 @@ async function resolveMarketContext() {
   const isMarketSubdomain =
     marketHostInfo.isMarketplaceHost ||
     hostNoPort.startsWith("market.") ||
+    hostNoPort.startsWith("market-") ||
     reqHeaders.get("x-uas-market-host") === "1";
 
   const headerMarketTenant = normalizeTenantSlug(reqHeaders.get("x-uas-market-tenant"));
@@ -82,7 +83,7 @@ async function resolveMarketContext() {
   const origin = isLocalHost
     ? `http://${rawHost || "127.0.0.1:3010"}`
     : isMarketSubdomain && hostLockedTenant
-      ? `https://market.${hostLockedTenant}.${rootDomain}`
+      ? `https://market-${hostLockedTenant}.${rootDomain}`
       : isMarketSubdomain
         ? `https://market.${rootDomain}`
         : hostSubSlug

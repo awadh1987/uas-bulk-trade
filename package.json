@@ -5,8 +5,8 @@
   "description": "Unified Accounting System (UAS) — النظام المحاسبي الموحد",
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
-    "build:cloud": "NEXT_TELEMETRY_DISABLED=1 NEXT_PRIVATE_BUILD_WORKER=1 UAS_BUILD_TARGET=cloud NEXT_PUBLIC_UAS_BUILD_TARGET=cloud NODE_OPTIONS='--max-old-space-size=3072' next build --webpack && node scripts/sync-standalone.mjs",
+    "build": "NEXT_TELEMETRY_DISABLED=1 UAS_BUILD_TARGET=cloud NEXT_PUBLIC_UAS_BUILD_TARGET=cloud NODE_OPTIONS='--max-old-space-size=5632' next build --webpack",
+    "build:cloud": "NEXT_TELEMETRY_DISABLED=1 UAS_BUILD_TARGET=cloud NEXT_PUBLIC_UAS_BUILD_TARGET=cloud NODE_OPTIONS='--max-old-space-size=5632' next build --webpack",
     "deploy:sync": "node scripts/sync-standalone.mjs",
     "start": "next start",
     "lint": "eslint .",

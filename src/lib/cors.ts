@@ -1,7 +1,10 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { resolveDefaultCloudUrl } from "@/lib/serverConnection";
-import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
+import {
+  extractSubdomainSlugFromHost,
+  resolveMarketplaceHostInfo,
+} from "@/lib/tenant/tenantSlug";
 import { resolveActiveCustomDomainSlugSync } from "@/lib/tenant/customDomainService";
 
 const ALLOWED_CORS_ORIGINS = new Set([
@@ -44,7 +47,7 @@ export function isAllowedCorsOrigin(origin: string | null, requestHost?: string 
       parsed.protocol === "https:" &&
       (host.endsWith(".trading-ye.online") || host.endsWith(".qat.world"))
     ) {
-      const isMarketSub = host.startsWith("market.");
+      const isMarketSub = resolveMarketplaceHostInfo(host).isMarketplaceHost;
       if (!isMarketSub && !extractSubdomainSlugFromHost(parsed.host)) return false;
       if (requestHost) {
         const cleanReqHost = String(requestHost).split(",")[0]?.trim().toLowerCase() || "";

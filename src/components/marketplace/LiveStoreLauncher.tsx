@@ -129,7 +129,7 @@ export function LiveStoreLauncher({
       previewUrl: isLocal ? localHref : prodUrl,
       shareUrl: isLocal ? `${origin}${localHref}` : prodUrl,
       displayLabel: effectiveSlug
-        ? `market.${effectiveSlug}.${rootDomain}`
+        ? `market-${effectiveSlug}.${rootDomain}`
         : `market.${rootDomain}`,
     };
   }, [effectiveSlug, isHydrated]);

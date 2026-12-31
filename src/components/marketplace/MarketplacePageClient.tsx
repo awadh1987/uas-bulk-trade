@@ -190,7 +190,7 @@ export function MarketplacePageClient({
       : "Direct wholesale & retail from verified merchants • Fast checkout & WhatsApp";
 
   const storeHostLabel = storefrontBranding
-    ? `market.${storefrontBranding.tenantSlug}.${displayRootDomain}`
+    ? `market-${storefrontBranding.tenantSlug}.${displayRootDomain}`
     : `market.${displayRootDomain}`;
 
   const storeWhatsAppHref = storefrontBranding?.whatsappPhone

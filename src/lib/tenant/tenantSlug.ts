@@ -524,7 +524,7 @@ export function buildTenantMarketplaceUrl(
   }
   const cleanQuery = options?.extraQuery ? options.extraQuery.replace(/^\?/, "") : "";
   const suffix = cleanQuery ? `?${cleanQuery}` : "";
-  return `https://market.${cleanSlug}.${cleanRoot}${suffix}`;
+  return `https://market-${cleanSlug}.${cleanRoot}${suffix}`;
 }
 
 function resolveSupportedRootDomains(explicitRootDomain?: string): string[] {
@@ -605,8 +605,9 @@ export function extractSubdomainSlugFromHost(
     return null;
   }
 
-  // The isolated platform admin portal host is never a tenant workspace.
-  if (candidate === "adminportal") {
+  // The isolated platform admin portal host and single-level market-<tenant> storefront hosts
+  // are never regular tenant ERP workspaces.
+  if (candidate === "adminportal" || candidate.startsWith("market-")) {
     return null;
   }
 
@@ -619,7 +620,8 @@ export function extractSubdomainSlugFromHost(
  * commercial marketplace subdomain:
  * - market.<rootDomain> (e.g. market.trading-ye.online)
  * - market.localhost[:port]
- * - market.<tenantSlug>.<rootDomain> (tenant-scoped marketplace view)
+ * - market-<tenantSlug>.<rootDomain> (single-level wildcard TLS storefront)
+ * - market.<tenantSlug>.<rootDomain> (two-level tenant-scoped storefront alias)
  */
 export function resolveMarketplaceHostInfo(
   hostHeader?: string | null,
@@ -645,6 +647,15 @@ export function resolveMarketplaceHostInfo(
       return { isMarketplaceHost: true, tenantSlug: null, rootDomain: cleanRoot };
     }
     const suffix = `.${cleanRoot}`;
+    if (hostname.startsWith("market-") && hostname.endsWith(suffix)) {
+      const middle = hostname.slice("market-".length, -suffix.length);
+      if (middle && !middle.includes(".")) {
+        const check = validateTenantSlug(middle);
+        if (check.valid) {
+          return { isMarketplaceHost: true, tenantSlug: check.normalized, rootDomain: cleanRoot };
+        }
+      }
+    }
     if (hostname.startsWith("market.") && hostname.endsWith(suffix)) {
       const middle = hostname.slice("market.".length, -suffix.length);
       if (middle && !middle.includes(".")) {
@@ -658,6 +669,15 @@ export function resolveMarketplaceHostInfo(
 
   if (hostname === "market.localhost") {
     return { isMarketplaceHost: true, tenantSlug: null, rootDomain: "localhost" };
+  }
+  if (hostname.startsWith("market-") && hostname.endsWith(".localhost")) {
+    const middle = hostname.slice("market-".length, -".localhost".length);
+    if (middle && !middle.includes(".")) {
+      const check = validateTenantSlug(middle);
+      if (check.valid) {
+        return { isMarketplaceHost: true, tenantSlug: check.normalized, rootDomain: "localhost" };
+      }
+    }
   }
   if (hostname.startsWith("market.") && hostname.endsWith(".localhost")) {
     const middle = hostname.slice("market.".length, -".localhost".length);

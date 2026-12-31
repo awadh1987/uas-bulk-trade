@@ -254,10 +254,16 @@ function buildDeepLinkUrl(
 ): string {
   if (typeof window !== "undefined") {
     const url = new URL(window.location.href);
-    url.pathname = url.hostname.startsWith("market.") ? "/" : "/marketplace";
+    url.pathname =
+      url.hostname.startsWith("market.") || url.hostname.startsWith("market-")
+        ? "/"
+        : "/marketplace";
     url.searchParams.set("item", item.sku || item.itemId);
     if (lockedTenantSlug) {
-      if (url.hostname.startsWith(`market.${lockedTenantSlug}.`)) {
+      if (
+        url.hostname.startsWith(`market-${lockedTenantSlug}.`) ||
+        url.hostname.startsWith(`market.${lockedTenantSlug}.`)
+      ) {
         url.searchParams.delete("tenant");
       } else {
         url.searchParams.set("tenant", lockedTenantSlug);
@@ -911,7 +917,7 @@ export function PanoramicMarketplaceShowcase({
                     </span>
                     <span>•</span>
                     <span className="font-mono truncate" dir="ltr">
-                      market.{m.slug}
+                      market-{m.slug}
                     </span>
                   </div>
                 </div>

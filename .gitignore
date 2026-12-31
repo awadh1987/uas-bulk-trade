@@ -68,3 +68,4 @@ tmp/
 /COMPREHENSIVE-SYSTEM-AUDIT/
 *.bak
 *.dump
+.ci-hashes/
