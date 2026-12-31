@@ -3817,32 +3817,39 @@ export function DirectSalesInvoiceComposer({
               </div>
             </div>
 
-            <div>
-              <span className="block font-bold mb-1">تاريخ الفاتورة</span>
-              <UasDateInput
-                value={activeTicket.saleDate}
-                onChange={(nextDate) =>
-                  patchActiveTicket((prev) => ({ ...prev, saleDate: nextDate }))
-                }
-                disabled={!canEditDate}
-              />
-            </div>
+            <details className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 p-2.5">
+              <summary className="cursor-pointer select-none text-[11px] font-extrabold text-slate-700 dark:text-slate-200">
+                خيارات محاسبية ومتقدمة (التاريخ والملاحظات)
+              </summary>
+              <div className="pt-2.5 space-y-2.5">
+                <div>
+                  <span className="block font-bold mb-1">تاريخ الفاتورة</span>
+                  <UasDateInput
+                    value={activeTicket.saleDate}
+                    onChange={(nextDate) =>
+                      patchActiveTicket((prev) => ({ ...prev, saleDate: nextDate }))
+                    }
+                    disabled={!canEditDate}
+                  />
+                </div>
 
-            <div>
-              <label htmlFor={`${formUid}-notes`} className="block font-bold mb-1">
-                ملاحظات الفاتورة
-              </label>
-              <input name="fld_directsalesinvoicecomposer_31"
-                id={`${formUid}-notes`}
-                type="text"
-                value={activeTicket.notes}
-                onChange={(e) =>
-                  patchActiveTicket((prev) => ({ ...prev, notes: e.target.value }))
-                }
-                placeholder="ملاحظات اختيارية..."
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2"
-              />
-            </div>
+                <div>
+                  <label htmlFor={`${formUid}-notes`} className="block font-bold mb-1">
+                    ملاحظات الفاتورة
+                  </label>
+                  <input name="invoice_notes"
+                    id={`${formUid}-notes`}
+                    type="text"
+                    value={activeTicket.notes}
+                    onChange={(e) =>
+                      patchActiveTicket((prev) => ({ ...prev, notes: e.target.value }))
+                    }
+                    placeholder="ملاحظات اختيارية..."
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2"
+                  />
+                </div>
+              </div>
+            </details>
 
             {/* Totals Summary */}
             <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 space-y-1.5 font-bold">

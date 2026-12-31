@@ -2020,33 +2020,9 @@ export function ProcurementTab({
               ))}
             </select>
           </div>
-          <AccountingDirectionSelector
-            label="التوجيه المحاسبي (الطرف المدين)"
-            value={{
-              accountId: billDebitAccountId,
-              accountCode: billDebitCode,
-              isCustom: Boolean(billCustomAccount),
-              customAccount: billCustomAccount,
-            }}
-            onChange={(val) => {
-              if (val.isCustom) {
-                setBillCustomAccount(val.customAccount);
-                setBillDebitAccountId(undefined);
-                setBillDebitCode(val.customAccount?.code || "");
-                setBillIsInventory(false);
-              } else {
-                setBillCustomAccount(undefined);
-                setBillDebitAccountId(val.accountId);
-                setBillDebitCode(val.accountCode || "");
-                setBillIsInventory(Boolean(val.accountCode?.startsWith("113")));
-              }
-            }}
-            allowedTypes={["ASSET", "EXPENSE"]}
-            defaultParentCode="113200"
-          />
           <div>
             <label htmlFor={`${formUid}-f15`} className="block font-semibold mb-1">إجمالي الفاتورة (YER) *</label>
-            <input id={`${formUid}-f15`} name="number_field_15"
+            <input id={`${formUid}-f15`} name="bill_total_amount"
               type="number"
               value={billAmount}
               onChange={(e) => setBillAmount(e.target.value)}
@@ -2054,7 +2030,44 @@ export function ProcurementTab({
               className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2 tabular-nums"
             />
           </div>
-          <CostCenterSelector id={`${formUid}-f26`} name="costcenterselector_field_26" value={billCostCenterId} onChange={setBillCostCenterId} />
+          <details className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 p-3">
+            <summary className="cursor-pointer select-none text-[11px] font-extrabold text-slate-700 dark:text-slate-200">
+              خيارات محاسبية ومتقدمة (التوجيه، مركز التكلفة، الملاحظات)
+            </summary>
+            <div className="pt-3 space-y-3">
+              <AccountingDirectionSelector
+                label="التوجيه المحاسبي (الطرف المدين)"
+                value={{
+                  accountId: billDebitAccountId,
+                  accountCode: billDebitCode,
+                  isCustom: Boolean(billCustomAccount),
+                  customAccount: billCustomAccount,
+                }}
+                onChange={(val) => {
+                  if (val.isCustom) {
+                    setBillCustomAccount(val.customAccount);
+                    setBillDebitAccountId(undefined);
+                    setBillDebitCode(val.customAccount?.code || "");
+                    setBillIsInventory(false);
+                  } else {
+                    setBillCustomAccount(undefined);
+                    setBillDebitAccountId(val.accountId);
+                    setBillDebitCode(val.accountCode || "");
+                    setBillIsInventory(Boolean(val.accountCode?.startsWith("113")));
+                  }
+                }}
+                allowedTypes={["ASSET", "EXPENSE"]}
+                defaultParentCode="113200"
+              />
+              <CostCenterSelector id={`${formUid}-f26`} name="bill_cost_center" value={billCostCenterId} onChange={setBillCostCenterId} />
+              <input id={`${formUid}-f27`} name="bill_notes" aria-label="ملاحظات / رقم فاتورة المورد"
+                value={billNotes}
+                onChange={(e) => setBillNotes(e.target.value)}
+                placeholder="ملاحظات / رقم فاتورة المورد..."
+                className="w-full rounded-xl border border-slate-300 bg-white dark:bg-slate-900 px-3 py-2"
+              />
+            </div>
+          </details>
           <SaveDraftButton
             module="PROCUREMENT"
             formType="PURCHASE_BILL"
@@ -2065,12 +2078,6 @@ export function ProcurementTab({
             actor={actorPayload}
             onToast={onToast}
             className="w-full"
-          />
-          <input id={`${formUid}-f27`} name="input_field_27" aria-label="ملاحظات / رقم فاتورة المورد"
-            value={billNotes}
-            onChange={(e) => setBillNotes(e.target.value)}
-            placeholder="ملاحظات / رقم فاتورة المورد..."
-            className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2"
           />
           <button type="submit" className="w-full py-2.5 rounded-xl accent-bg font-extrabold">
             {editingBillId ? "حفظ تعديلات الفاتورة وإعادة الترحيل" : "اعتماد وترحيل الفاتورة للـ GL"}

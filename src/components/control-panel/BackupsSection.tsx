@@ -26,14 +26,14 @@ interface BackupStatus {
   };
 }
 
-function fmtBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+function fmtBytes(byteCount: number): string {
+  if (byteCount < 1024) return `${byteCount} B`;
+  if (byteCount < 1024 * 1024) return `${(byteCount / 1024).toFixed(1)} KB`;
+  return `${(byteCount / 1024 / 1024).toFixed(1)} MB`;
 }
 
 /** Platform `data/` config snapshots (with download + SHA-256 verify) and read-only DB backup status. */
-export function BackupsSection({ isAr, onToast }: { isAr: boolean; onToast: (m: string) => void }) {
+export function BackupsSection({ isAr, onToast }: Readonly<{ isAr: boolean; onToast: (_message: string) => void }>) {
   const uid = useId();
   const processing = useProcessing();
   const [status, setStatus] = useState<BackupStatus | null>(null);

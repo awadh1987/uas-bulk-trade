@@ -20,6 +20,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
+import { ConfirmActionModal } from "@/components/ui/ConfirmActionModal";
 import { safeFetchJson, sanitizeHeaderValue } from "@/lib/apiClient";
 import {
   extractCloudRootDomainFromOriginOrHost,
@@ -177,6 +178,7 @@ export function TenantAdminConfigPanel({
   const [domains, setDomains] = useState<TenantCustomDomainItem[]>([]);
   const [domainsLoading, setDomainsLoading] = useState(false);
   const [domainBusyId, setDomainBusyId] = useState<string | null>(null);
+  const [confirmDeleteDomain, setConfirmDeleteDomain] = useState<{ id: string; domainName: string } | null>(null);
   const [newDomainInput, setNewDomainInput] = useState("");
   const [canConfigureCustomDomains, setCanConfigureCustomDomains] = useState(true);
   const [dnsDefaults, setDnsDefaults] = useState<{
@@ -689,18 +691,13 @@ export function TenantAdminConfigPanel({
     }
   }
 
-  async function handleDeleteDomain(id: string, domainName: string) {
+  function handleDeleteDomain(id: string, domainName: string) {
     if (readOnly) return;
-    if (
-      typeof window !== "undefined" &&
-      !window.confirm(
-        isAr
-          ? `هل أنت متأكد من فك ربط النطاق المخصص "${domainName}" والعودة إلى النطاق الفرعي الافتراضي؟`
-          : `Are you sure you want to unlink custom domain "${domainName}" and fall back to your default subdomain?`
-      )
-    ) {
-      return;
-    }
+    setConfirmDeleteDomain({ id, domainName });
+  }
+
+  async function executeDeleteDomain(id: string, domainName: string) {
+    void domainName;
     setDomainBusyId(id);
     try {
       const res = await safeFetchJson<{ success?: boolean; error?: string }>(
@@ -1090,7 +1087,7 @@ export function TenantAdminConfigPanel({
                   disabled={readOnly}
                   className="h-9 w-12 rounded-lg border border-slate-300 cursor-pointer"
                 />
-                <input id={`${formUid}-f18`} name="text_field_18" aria-label="حقل إدخال"
+                <input id={`${formUid}-f18`} name="tenant_brand_color_hex" aria-label={isAr ? "رمز اللون الأساسي (Hex)" : "Brand Color Hex"}
                   type="text"
                   value={config.brandColor}
                   onChange={(e) => setConfig({ ...config, brandColor: e.target.value })}
@@ -2711,6 +2708,28 @@ export function TenantAdminConfigPanel({
           )}
         </div>
       )}
+      <ConfirmActionModal
+        open={Boolean(confirmDeleteDomain)}
+        dir={isAr ? "rtl" : "ltr"}
+        tone="danger"
+        busy={domainBusyId !== null}
+        title={isAr ? "فك ربط النطاق المخصص" : "Unlink Custom Domain"}
+        description={
+          confirmDeleteDomain
+            ? isAr
+              ? `هل أنت متأكد من فك ربط النطاق المخصص "${confirmDeleteDomain.domainName}" والعودة إلى النطاق الفرعي الافتراضي؟`
+              : `Are you sure you want to unlink custom domain "${confirmDeleteDomain.domainName}" and fall back to your default subdomain?`
+            : ""
+        }
+        confirmLabel={isAr ? "فك الربط" : "Unlink"}
+        cancelLabel={isAr ? "إلغاء" : "Cancel"}
+        onCancel={() => setConfirmDeleteDomain(null)}
+        onConfirm={async () => {
+          const target = confirmDeleteDomain;
+          setConfirmDeleteDomain(null);
+          if (target) await executeDeleteDomain(target.id, target.domainName);
+        }}
+      />
     </div>
     </div>
   );

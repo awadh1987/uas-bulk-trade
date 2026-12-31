@@ -773,7 +773,7 @@ export function DashboardTab({
         <button
           type="button"
           onClick={() => onSwitchTab("sales")}
-          className="card-surface rounded-2xl p-4 shadow-sm text-right hover:border-emerald-500 transition"
+          className="card-surface rounded-2xl p-4 shadow-sm text-start hover:border-emerald-500 transition"
         >
           <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
             <span>{isAr ? "المبيعات والفواتير" : "Sales & Invoices"}</span>
@@ -792,7 +792,7 @@ export function DashboardTab({
         <button
           type="button"
           onClick={() => onSwitchTab("customers")}
-          className="card-surface rounded-2xl p-4 shadow-sm text-right hover:border-amber-500 transition"
+          className="card-surface rounded-2xl p-4 shadow-sm text-start hover:border-amber-500 transition"
         >
           <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
             <span>{isAr ? "ذمم العملاء (AR)" : "Receivables (AR)"}</span>
@@ -811,7 +811,7 @@ export function DashboardTab({
         <button
           type="button"
           onClick={() => onSwitchTab("inventory")}
-          className="card-surface rounded-2xl p-4 shadow-sm text-right hover:border-sky-500 transition"
+          className="card-surface rounded-2xl p-4 shadow-sm text-start hover:border-sky-500 transition"
         >
           <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
             <span>{isAr ? "المخزون والكتالوج" : "Inventory & Catalog"}</span>
@@ -830,7 +830,7 @@ export function DashboardTab({
         <button
           type="button"
           onClick={() => onSwitchTab("reports")}
-          className="card-surface rounded-2xl p-4 shadow-sm text-right hover:border-indigo-500 transition"
+          className="card-surface rounded-2xl p-4 shadow-sm text-start hover:border-indigo-500 transition"
         >
           <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
             <span>{isAr ? "صافي مراكز التكلفة" : "Cost Center Net P&L"}</span>
@@ -854,7 +854,7 @@ export function DashboardTab({
         <button
           type="button"
           onClick={() => onSwitchTab("treasury")}
-          className="card-surface rounded-2xl p-4 shadow-sm text-right hover:border-emerald-500 transition"
+          className="card-surface rounded-2xl p-4 shadow-sm text-start hover:border-emerald-500 transition"
         >
           <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
             <span>{isAr ? "الخزينة والبنوك" : "Treasury & Banks"}</span>
@@ -872,7 +872,7 @@ export function DashboardTab({
         <button
           type="button"
           onClick={() => onSwitchTab("audit")}
-          className="card-surface rounded-2xl p-4 shadow-sm text-right hover:border-emerald-500 transition"
+          className="card-surface rounded-2xl p-4 shadow-sm text-start hover:border-emerald-500 transition"
         >
           <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
             <span>{isAr ? "سلامة الأستاذ العام" : "GL & Controls Health"}</span>
@@ -1105,7 +1105,7 @@ export function DashboardTab({
               key={item.num}
               type="button"
               onClick={item.onClick}
-              className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-emerald-500 text-right flex items-center justify-between gap-2 transition"
+              className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-emerald-500 text-start flex items-center justify-between gap-2 transition"
             >
               <span>
                 <strong>{item.num}.</strong> {isAr ? item.labelAr : item.labelEn}
@@ -1175,7 +1175,7 @@ export function DashboardTab({
               className="rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 text-xs"
             />
           </div>
-          <table className="w-full text-xs text-right border-collapse">
+          <table className="w-full text-xs text-start border-collapse">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100/70 dark:bg-slate-800/60">
                 <th className="p-2">{isAr ? "المستودع" : "Warehouse"}</th>
@@ -1227,7 +1227,7 @@ export function DashboardTab({
               {isAr ? "التقرير التفصيلي ←" : "Full Report →"}
             </button>
           </div>
-          <table className="w-full text-xs text-right border-collapse">
+          <table className="w-full text-xs text-start border-collapse">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100/70 dark:bg-slate-800/60">
                 <th className="p-2">{isAr ? "مركز التكلفة" : "Cost Center"}</th>

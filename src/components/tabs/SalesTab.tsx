@@ -19,6 +19,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
+import { ConfirmActionModal } from "@/components/ui/ConfirmActionModal";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { QuickMasterCreateModal } from "@/components/QuickMasterCreateModal";
 import { CostCenterSelector } from "@/components/CostCenterSelector";
@@ -238,6 +239,7 @@ export function SalesTab({
   const [refreshing, setRefreshing] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState("");
   const [bulkSalesBusy, setBulkSalesBusy] = useState(false);
+  const [confirmBulkDeleteOpen, setConfirmBulkDeleteOpen] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -671,15 +673,13 @@ export function SalesTab({
     onToast(`✅ تم تصدير ${selectedRows.length} عملية بيع إلى CSV`);
   };
 
-  const handleBulkDeleteSales = async () => {
+  const handleBulkDeleteSales = () => {
     if (salesBulk.selectedIds.length === 0 || readOnly) return;
-    if (
-      !window.confirm(
-        `هل أنت متأكد من حذف / عكس ${salesBulk.selectedIds.length} عملية بيع محددة؟`
-      )
-    ) {
-      return;
-    }
+    setConfirmBulkDeleteOpen(true);
+  };
+
+  const executeBulkDeleteSales = async () => {
+    if (salesBulk.selectedIds.length === 0 || readOnly) return;
     setBulkSalesBusy(true);
     try {
       for (const id of salesBulk.selectedIds) {
@@ -2071,6 +2071,21 @@ export function SalesTab({
           </div>
         </>
       )}
+      <ConfirmActionModal
+        open={confirmBulkDeleteOpen}
+        dir="rtl"
+        tone="danger"
+        busy={bulkSalesBusy}
+        title="تأكيد حذف / عكس المبيعات المحددة"
+        description={`هل أنت متأكد من حذف / عكس ${salesBulk.selectedIds.length} عملية بيع محددة؟`}
+        confirmLabel="حذف / عكس"
+        cancelLabel="إلغاء"
+        onCancel={() => setConfirmBulkDeleteOpen(false)}
+        onConfirm={async () => {
+          setConfirmBulkDeleteOpen(false);
+          await executeBulkDeleteSales();
+        }}
+      />
     </section>
   );
 }

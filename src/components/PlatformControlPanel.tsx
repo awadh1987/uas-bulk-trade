@@ -148,6 +148,9 @@ export interface ControlPanelAuditItem {
   targetEntityType: "TENANT" | "LICENSE" | "DEVICE" | "USER" | "PLATFORM" | "POLICY" | "BROADCAST" | "COMMUNICATIONS";
   targetEntityId: string;
   details: string;
+  reason?: string | null;
+  beforeJson?: string | null;
+  afterJson?: string | null;
 }
 
 interface ConfirmDialogState {
@@ -373,6 +376,15 @@ export function PlatformControlPanel({
   const [platformAuditLogs, setPlatformAuditLogs] = useState<ControlPanelAuditItem[]>([]);
   const [auditSearch, setAuditSearch] = useState("");
   const [auditEntityFilter, setAuditEntityFilter] = useState("ALL");
+  const [auditTenantFilter, setAuditTenantFilter] = useState("");
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditPagination, setAuditPagination] = useState<{ page: number; pageSize: number; total: number; totalPages: number }>({
+    page: 1,
+    pageSize: 50,
+    total: 0,
+    totalPages: 1,
+  });
+  const [auditSource, setAuditSource] = useState<string>("");
   const [loadingAudit, setLoadingAudit] = useState(false);
 
   // Confirm modal & busy state
@@ -480,25 +492,32 @@ export function PlatformControlPanel({
     [isAr, notify]
   );
 
-  const fetchAuditRequest = useCallback(async () => {
+  const fetchAuditRequest = useCallback(async (pageOverride?: number) => {
     const qs = new URLSearchParams();
     if (auditEntityFilter !== "ALL") qs.set("entityType", auditEntityFilter);
+    if (auditTenantFilter.trim()) qs.set("slug", auditTenantFilter.trim());
     if (auditSearch.trim()) qs.set("search", auditSearch.trim());
+    qs.set("page", String(pageOverride ?? auditPage));
+    qs.set("pageSize", "50");
     return safeFetchJson<{
       success?: boolean;
       auditLogs?: ControlPanelAuditItem[];
+      pagination?: { page: number; pageSize: number; total: number; totalPages: number };
+      source?: string;
     }>(`/api/control-panel/audit?${qs.toString()}`, {
       cache: "no-store",
       credentials: "include",
     });
-  }, [auditEntityFilter, auditSearch]);
+  }, [auditEntityFilter, auditTenantFilter, auditSearch, auditPage]);
 
-  const loadPlatformAudit = useCallback(async () => {
+  const loadPlatformAudit = useCallback(async (pageOverride?: number) => {
     setLoadingAudit(true);
     try {
-      const res = await fetchAuditRequest();
+      const res = await fetchAuditRequest(pageOverride);
       if (res.ok && res.data?.success) {
         setPlatformAuditLogs(res.data.auditLogs || []);
+        if (res.data.pagination) setAuditPagination(res.data.pagination);
+        if (res.data.source) setAuditSource(res.data.source);
       }
     } finally {
       setLoadingAudit(false);
@@ -2589,10 +2608,25 @@ export function PlatformControlPanel({
               />
             </div>
 
-            <div className="flex items-center gap-2">
-              <select id={`${formUid}-f17`} name="select_field_17" aria-label="اختيار قيمة"
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                aria-label={isAr ? "تصفية بمعرف المنشأة" : "Filter by tenant slug"}
+                value={auditTenantFilter}
+                onChange={(e) => {
+                  setAuditTenantFilter(e.target.value);
+                  setAuditPage(1);
+                }}
+                placeholder={isAr ? "معرف المنشأة (slug)" : "Tenant slug"}
+                dir="ltr"
+                className="min-h-[38px] w-36 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 text-xs font-mono"
+              />
+              <select id={`${formUid}-f17`} name="select_field_17" aria-label={isAr ? "نوع الكيان" : "Entity Type"}
                 value={auditEntityFilter}
-                onChange={(e) => setAuditEntityFilter(e.target.value)}
+                onChange={(e) => {
+                  setAuditEntityFilter(e.target.value);
+                  setAuditPage(1);
+                }}
                 className="min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 text-xs font-bold"
               >
                 <option value="ALL">{isAr ? "كل الكيانات" : "All Entities"}</option>
@@ -2600,6 +2634,7 @@ export function PlatformControlPanel({
                 <option value="TENANT">{isAr ? "المنشآت" : "Tenants"}</option>
                 <option value="DEVICE">{isAr ? "الأجهزة" : "Devices"}</option>
                 <option value="USER">{isAr ? "المستخدمون" : "Users"}</option>
+                <option value="PLATFORM">{isAr ? "المنصة" : "Platform"}</option>
               </select>
 
               <button
@@ -2614,6 +2649,40 @@ export function PlatformControlPanel({
             </div>
           </div>
 
+          <div className="flex items-center justify-between text-[11px] text-slate-500">
+            <span>
+              {isAr ? "الإجمالي:" : "Total:"} <bdi className="font-mono font-bold">{auditPagination.total}</bdi>
+              {auditSource && <span className="ms-2 px-1.5 py-0.5 rounded bg-emerald-100/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-mono text-[10px]">{auditSource}</span>}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={auditPage <= 1 || loadingAudit}
+                onClick={() => {
+                  const p = Math.max(1, auditPage - 1);
+                  setAuditPage(p);
+                  void loadPlatformAudit(p);
+                }}
+                className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 font-bold disabled:opacity-40"
+              >
+                {isAr ? "السابق" : "Prev"}
+              </button>
+              <span className="font-mono tabular-nums">{auditPagination.page} / {auditPagination.totalPages}</span>
+              <button
+                type="button"
+                disabled={auditPage >= auditPagination.totalPages || loadingAudit}
+                onClick={() => {
+                  const p = Math.min(auditPagination.totalPages, auditPage + 1);
+                  setAuditPage(p);
+                  void loadPlatformAudit(p);
+                }}
+                className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 font-bold disabled:opacity-40"
+              >
+                {isAr ? "التالي" : "Next"}
+              </button>
+            </div>
+          </div>
+
           {platformAuditLogs.length === 0 ? (
             <div className="py-8 text-center text-xs text-slate-500">
               {isAr ? "لا توجد سجلات مطابقة." : "No audit entries found."}
@@ -2623,22 +2692,41 @@ export function PlatformControlPanel({
               {platformAuditLogs.map((a) => (
                 <div
                   key={a.id}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-xs space-y-1.5"
                 >
-                  <div>
-                    <div className="font-bold">
-                      <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[10px] me-2">
-                        {a.actionType}
-                      </span>
-                      <span>{a.details}</span>
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <div>
+                      <div className="font-bold">
+                        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[10px] me-2">
+                          {a.actionType}
+                        </span>
+                        <span>{a.details}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">
+                        {a.actorEmail} · {a.targetTenantSlug || "platform"} · {a.targetEntityType}:{a.targetEntityId}
+                        {a.reason ? ` · ${isAr ? "السبب" : "Reason"}: ${a.reason}` : ""}
+                      </div>
                     </div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">
-                      {a.actorEmail} · {a.targetTenantSlug || "platform"} · {a.targetEntityType}:{a.targetEntityId}
+                    <div dir="ltr" className="font-mono text-[11px] text-slate-400 shrink-0">
+                      {formatDateTime(a.timestamp)}
                     </div>
                   </div>
-                  <div dir="ltr" className="font-mono text-[11px] text-slate-400 shrink-0">
-                    {formatDateTime(a.timestamp)}
-                  </div>
+                  {(a.beforeJson || a.afterJson) && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1.5 border-t border-slate-100 dark:border-slate-800 text-[10px] font-mono">
+                      {a.beforeJson && (
+                        <div className="rounded-lg bg-rose-50/70 dark:bg-rose-950/30 p-2 overflow-x-auto">
+                          <div className="font-sans font-bold text-rose-700 dark:text-rose-300 mb-0.5">{isAr ? "قبل التعديل" : "Before"}</div>
+                          <bdi dir="ltr">{a.beforeJson}</bdi>
+                        </div>
+                      )}
+                      {a.afterJson && (
+                        <div className="rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 p-2 overflow-x-auto">
+                          <div className="font-sans font-bold text-emerald-700 dark:text-emerald-300 mb-0.5">{isAr ? "بعد التعديل" : "After"}</div>
+                          <bdi dir="ltr">{a.afterJson}</bdi>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

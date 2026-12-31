@@ -460,7 +460,7 @@ export function InventoryTab({
         ) : (
           <>
             <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-xs text-right border-collapse">
+              <table className="w-full text-xs text-start border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800/90">
                     <th className="p-2.5">{terms.projectCycleCol}</th>

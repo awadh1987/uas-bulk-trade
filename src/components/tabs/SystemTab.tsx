@@ -74,6 +74,7 @@ import {
 } from "@/lib/branding";
 import { exportOrShareBinaryFile } from "@/lib/nativeBridge";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
+import { ConfirmActionModal } from "@/components/ui/ConfirmActionModal";
 import { AccountingSettingsPanel } from "@/components/AccountingSettingsPanel";
 import { TaxCodesPanel } from "@/components/TaxCodesPanel";
 import { ApprovalRulesMatrixPanel } from "@/components/ApprovalRulesMatrixPanel";
@@ -487,19 +488,15 @@ export function SystemTab({
   const [newPassword, setNewPassword] = useState("");
   const [showArchivedUsers, setShowArchivedUsers] = useState(false);
   const [userLifecycleBusyId, setUserLifecycleBusyId] = useState<string | null>(null);
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    description: string;
+    tone: "danger" | "warning" | "primary";
+    confirmLabel: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
 
-  async function handleArchiveOrRestoreUser(user: UasUser, action: "archive" | "restore") {
-    if (user.id === currentUser.id) return;
-    const confirmText =
-      action === "archive"
-        ? isAr
-          ? `هل تريد أرشفة المستخدم "${user.name}" وإلغاء ربط أجهزته من الترخيص؟`
-          : `Archive user "${user.name}" and release their bound license seats?`
-        : isAr
-          ? `هل تريد استعادة المستخدم المؤرشف "${user.name}" وتفعيل حسابه؟`
-          : `Restore archived user "${user.name}"?`;
-    if (typeof window !== "undefined" && !window.confirm(confirmText)) return;
-
+  async function executeArchiveOrRestoreUser(user: UasUser, action: "archive" | "restore") {
     setUserLifecycleBusyId(user.id);
     try {
       const res = await safeFetchJson<{ success?: boolean; message?: string; error?: string }>(
@@ -538,16 +535,41 @@ export function SystemTab({
     }
   }
 
-  async function handleDeleteUser(user: UasUser) {
+  function handleArchiveOrRestoreUser(user: UasUser, action: "archive" | "restore") {
+    if (user.id === currentUser.id) return;
+    setConfirmState({
+      title: action === "archive" ? (isAr ? "أرشفة المستخدم" : "Archive User") : isAr ? "استعادة المستخدم" : "Restore User",
+      description:
+        action === "archive"
+          ? isAr
+            ? `هل تريد أرشفة المستخدم "${user.name}" وإلغاء ربط أجهزته من الترخيص؟`
+            : `Archive user "${user.name}" and release their bound license seats?`
+          : isAr
+            ? `هل تريد استعادة المستخدم المؤرشف "${user.name}" وتفعيل حسابه؟`
+            : `Restore archived user "${user.name}"?`,
+      tone: action === "archive" ? "warning" : "primary",
+      confirmLabel: action === "archive" ? (isAr ? "أرشفة" : "Archive") : isAr ? "استعادة" : "Restore",
+      onConfirm: () => executeArchiveOrRestoreUser(user, action),
+    });
+  }
+
+  function handleDeleteUser(user: UasUser) {
     if (user.id === currentUser.id) {
       onToast(isAr ? "لا يمكنك حذف حسابك الحالي أثناء تسجيل الدخول به" : "You cannot delete your own active account");
       return;
     }
-    const confirmText = isAr
-      ? `هل تريد حذف المستخدم "${user.name}"؟\nسيتم الحذف النهائي إذا لم توجد سجلات محاسبية أو تدقيقية مرتبطة به، أو أرشفته تلقائياً مع تحرير مقعد الترخيص إذا وُجدت سجلات مرتبطة.`
-      : `Delete user "${user.name}"? Users with no linked records are permanently deleted; users with accounting/audit records are automatically archived and their license seat is released.`;
-    if (typeof window !== "undefined" && !window.confirm(confirmText)) return;
+    setConfirmState({
+      title: isAr ? "حذف المستخدم" : "Delete User",
+      description: isAr
+        ? `هل تريد حذف المستخدم "${user.name}"؟\nسيتم الحذف النهائي إذا لم توجد سجلات محاسبية أو تدقيقية مرتبطة به، أو أرشفته تلقائياً مع تحرير مقعد الترخيص إذا وُجدت سجلات مرتبطة.`
+        : `Delete user "${user.name}"? Users with no linked records are permanently deleted; users with accounting/audit records are automatically archived and their license seat is released.`,
+      tone: "danger",
+      confirmLabel: isAr ? "حذف" : "Delete",
+      onConfirm: () => executeDeleteUser(user),
+    });
+  }
 
+  async function executeDeleteUser(user: UasUser) {
     const activeTenantId = getStoredTenantId() || (currentUser as { tenantId?: string })?.tenantId || "default";
     setUserLifecycleBusyId(user.id);
     try {
@@ -1101,16 +1123,20 @@ export function SystemTab({
     }
   }
 
-  async function handleDeleteSnapshot(filename: string) {
+  function handleDeleteSnapshot(filename: string) {
     if (readOnly) return;
-    if (typeof window !== "undefined") {
-      const ok = window.confirm(
-        isAr
-          ? `هل تريد حذف النسخة الاحتياطية "${filename}" نهائياً؟`
-          : `Permanently delete snapshot "${filename}"?`
-      );
-      if (!ok) return;
-    }
+    setConfirmState({
+      title: isAr ? "حذف النسخة الاحتياطية" : "Delete Backup Snapshot",
+      description: isAr
+        ? `هل تريد حذف النسخة الاحتياطية "${filename}" نهائياً؟`
+        : `Permanently delete snapshot "${filename}"?`,
+      tone: "danger",
+      confirmLabel: isAr ? "حذف نهائي" : "Delete",
+      onConfirm: () => executeDeleteSnapshot(filename),
+    });
+  }
+
+  async function executeDeleteSnapshot(filename: string) {
     setDeletingBackupName(filename);
     try {
       const res = await safeFetchJson<{ ok?: boolean; error?: string }>(
@@ -2075,7 +2101,7 @@ export function SystemTab({
                 </div>
 
                 <div className="flex flex-wrap gap-2" dir="ltr">
-                  <input id={`${formUid}-f38`} name="editable-lan-url-input" aria-label="حقل إدخال"
+                  <input id={`${formUid}-f38`} name="editable-lan-url-input" aria-label={isAr ? "عنوان خادم الشبكة المحلية (LAN URL)" : "Office LAN Server URL"}
                     ref={lanInputRef}
                     data-testid="editable-lan-url-input"
                     type="url"
@@ -2887,7 +2913,7 @@ export function SystemTab({
                   placeholder="البريد أو المعرف"
                   className="rounded-lg border border-slate-300 bg-transparent px-2.5 py-1.5"
                 />
-                <select id={`${formUid}-f43`} name="select_field_43" aria-label="اختيار قيمة"
+                <select id={`${formUid}-f43`} name="new_user_role" aria-label={isAr ? "دور المستخدم الجديد" : "New User Role"}
                   value={newUserRole}
                   onChange={(e) => setNewUserRole(e.target.value)}
                   className="rounded-lg border border-slate-300 bg-transparent px-2.5 py-1.5"
@@ -3504,7 +3530,7 @@ export function SystemTab({
                           : "Using default platform favicon until a custom logo or favicon is uploaded."}
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
-                    <input id={`${formUid}-f51`} name="text_field_51" aria-label="حقل إدخال"
+                    <input id={`${formUid}-f51`} name="favicon_url" aria-label={isAr ? "رابط أيقونة المتصفح (Favicon URL)" : "Favicon URL"}
                       type="text"
                       value={cmsDraft.faviconUrl ?? ""}
                       disabled={readOnly || !canManageCms}
@@ -3682,7 +3708,7 @@ export function SystemTab({
                   onChange={(e) => updateCmsDraft((p) => ({ ...p, brandColor: e.target.value }))}
                   className="w-10 h-9 rounded-lg border border-slate-300 bg-transparent p-0.5 cursor-pointer"
                 />
-                <input id={`${formUid}-f53`} name="text_field_53" aria-label="حقل إدخال"
+                <input id={`${formUid}-f53`} name="brand_color_hex" aria-label={isAr ? "رمز اللون الأساسي للعلامة التجارية (Hex)" : "Brand Color Hex"}
                   type="text"
                   value={cmsDraft.brandColor || "#059669"}
                   disabled={readOnly || !canManageCms}
@@ -4336,6 +4362,21 @@ export function SystemTab({
           </div>,
           document.body
         )}
+      <ConfirmActionModal
+        open={Boolean(confirmState)}
+        dir={isAr ? "rtl" : "ltr"}
+        tone={confirmState?.tone || "warning"}
+        title={confirmState?.title || ""}
+        description={confirmState?.description}
+        confirmLabel={confirmState?.confirmLabel || (isAr ? "تأكيد" : "Confirm")}
+        cancelLabel={isAr ? "إلغاء" : "Cancel"}
+        onCancel={() => setConfirmState(null)}
+        onConfirm={async () => {
+          const action = confirmState?.onConfirm;
+          setConfirmState(null);
+          if (action) await action();
+        }}
+      />
     </section>
   );
 }

@@ -1768,8 +1768,8 @@ export function FinancialReportsTab({
           )}
         </div>
 
-        {/* Sub-Report Switcher */}
-        <div className="no-print">
+        {/* Sub-Report Switcher: 3 Clean Categories (2-Step Selector) */}
+        <div className="no-print space-y-2.5">
           <div className="md:hidden">
             <select id={`${formUid}-f11`} name="financial-report-tab-select"
               data-testid="financial-report-tab-select"
@@ -1778,49 +1778,111 @@ export function FinancialReportsTab({
               onChange={(e) => setReportTab(e.target.value as typeof reportTab)}
               className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-extrabold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
             >
-              <option value="tb">ميزان المراجعة (Trial Balance)</option>
-              <option value="pl">قائمة الدخل (Profit &amp; Loss)</option>
-              <option value="bs">الميزانية العمومية (Balance Sheet)</option>
-              <option value="cf">التدفقات النقدية (Cash Flow IAS 7)</option>
-              <option value="equity">التغيرات في حقوق الملكية</option>
-              <option value="aging">أعمار الذمم (AR/AP Aging)</option>
-              <option value="statements">كشوف الحسابات التفصيلية</option>
-              <option value="tax">ملخص الضرائب (VAT / WHT)</option>
-              <option value="ratios">المؤشرات والنسب المالية</option>
-              <option value="budget">الموازنة مقابل الفعلي (Budget Variance)</option>
-              <option value="cc">تقرير مراكز التكلفة (Cost Center P&amp;L)</option>
-              <option value="disclosures">الإيضاحات المتممة للقوائم المالية</option>
-              <option value="assets">سجل الأصول الثابتة والإهلاك</option>
-              <option value="reconciliation">مطابقة الأستاذ الفرعي والعام</option>
+              <optgroup label="1. القوائم المالية الأساسية">
+                <option value="tb">ميزان المراجعة (Trial Balance)</option>
+                <option value="pl">قائمة الدخل (Profit &amp; Loss)</option>
+                <option value="bs">الميزانية العمومية (Balance Sheet)</option>
+                <option value="cf">التدفقات النقدية (Cash Flow IAS 7)</option>
+                <option value="equity">التغيرات في حقوق الملكية</option>
+              </optgroup>
+              <optgroup label="2. الذمم والأعمار والكشوفات">
+                <option value="aging">أعمار الذمم (AR/AP Aging)</option>
+                <option value="statements">كشوف الحسابات التفصيلية</option>
+                <option value="cc">تقرير مراكز التكلفة (Cost Center P&amp;L)</option>
+                <option value="reconciliation">مطابقة الأستاذ الفرعي والعام</option>
+              </optgroup>
+              <optgroup label="3. الضرائب والأصول والتحليلات">
+                <option value="tax">ملخص الضرائب (VAT / WHT)</option>
+                <option value="ratios">المؤشرات والنسب المالية</option>
+                <option value="budget">الموازنة مقابل الفعلي (Budget Variance)</option>
+                <option value="assets">سجل الأصول الثابتة والإهلاك</option>
+                <option value="disclosures">الإيضاحات المتممة للقوائم المالية</option>
+              </optgroup>
             </select>
           </div>
-          <div className="hidden md:flex flex-wrap gap-2 text-xs">
-            {[
-              { id: "tb" as const, label: "ميزان المراجعة (Trial Balance)" },
-              { id: "pl" as const, label: "قائمة الدخل (Profit & Loss)" },
-              { id: "bs" as const, label: "الميزانية العمومية (Balance Sheet)" },
-              { id: "cf" as const, label: "التدفقات النقدية (Cash Flow IAS 7)" },
-              { id: "equity" as const, label: "التغيرات في حقوق الملكية" },
-              { id: "aging" as const, label: "أعمار الذمم (AR/AP Aging)" },
-              { id: "statements" as const, label: "كشوف الحسابات التفصيلية" },
-              { id: "tax" as const, label: "ملخص الضرائب (VAT / WHT)" },
-              { id: "ratios" as const, label: "المؤشرات والنسب المالية" },
-              { id: "budget" as const, label: "الموازنة مقابل الفعلي (Budget Variance)" },
-              { id: "cc" as const, label: "تقرير مراكز التكلفة (Cost Center P&L)" },
-              { id: "disclosures" as const, label: "الإيضاحات المتممة للقوائم المالية" },
-              { id: "assets" as const, label: "سجل الأصول الثابتة والإهلاك" },
-              { id: "reconciliation" as const, label: "مطابقة الأستاذ الفرعي والعام" },
-            ].map((t) => (
-              <button
-                key={t.id}
-                onClick={() => setReportTab(t.id)}
-                className={`px-3.5 py-2 rounded-xl font-extrabold ${reportTab === t.id ? "accent-bg" : "border border-slate-300"
-                  }`}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
+          {(() => {
+            const groups: Array<{
+              id: string;
+              label: string;
+              items: Array<{ id: FinancialReportTabId; label: string }>;
+            }> = [
+              {
+                id: "core",
+                label: "1. القوائم المالية الأساسية",
+                items: [
+                  { id: "tb", label: "ميزان المراجعة" },
+                  { id: "pl", label: "قائمة الدخل (P&L)" },
+                  { id: "bs", label: "الميزانية العمومية" },
+                  { id: "cf", label: "التدفقات النقدية" },
+                  { id: "equity", label: "حقوق الملكية" },
+                ],
+              },
+              {
+                id: "ledgers",
+                label: "2. الذمم والأعمار والكشوفات",
+                items: [
+                  { id: "aging", label: "أعمار الذمم (AR/AP)" },
+                  { id: "statements", label: "كشوف الحسابات" },
+                  { id: "cc", label: "مراكز التكلفة" },
+                  { id: "reconciliation", label: "مطابقة الأستاذ" },
+                ],
+              },
+              {
+                id: "analytics",
+                label: "3. الضرائب والأصول والتحليلات",
+                items: [
+                  { id: "tax", label: "الضرائب (VAT / WHT)" },
+                  { id: "ratios", label: "النسب المالية" },
+                  { id: "budget", label: "الموازنة التقديرية" },
+                  { id: "assets", label: "الأصول الثابتة" },
+                  { id: "disclosures", label: "الإيضاحات المتممة" },
+                ],
+              },
+            ];
+            const activeGroup =
+              groups.find((g) => g.items.some((it) => it.id === reportTab)) || groups[0];
+            return (
+              <div className="hidden md:block space-y-2 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl w-fit">
+                  {groups.map((g) => {
+                    const isActiveGroup = g.id === activeGroup.id;
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => {
+                          if (!isActiveGroup) setReportTab(g.items[0].id);
+                        }}
+                        className={`px-3 py-1.5 rounded-lg font-extrabold transition ${
+                          isActiveGroup
+                            ? "bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 shadow-sm"
+                            : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                        }`}
+                      >
+                        {g.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {activeGroup.items.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setReportTab(t.id)}
+                      className={`px-3.5 py-2 rounded-xl font-extrabold transition ${
+                        reportTab === t.id
+                          ? "accent-bg shadow-sm"
+                          : "border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         {loading && <div className="py-10 text-center text-xs text-slate-500">جاري احتساب القوائم المالية...</div>}
@@ -1829,7 +1891,7 @@ export function FinancialReportsTab({
         {!loading && reportTab === "cc" && ccReport && (
           <div className="space-y-3" dir="rtl">
             <div className="overflow-x-auto rounded-xl border border-slate-200">
-              <table className="w-full text-right text-xs">
+              <table className="w-full text-start text-xs">
                 <thead className="bg-slate-100 dark:bg-slate-800 font-extrabold">
                   <tr>
                     <th className="px-3 py-2">الرمز / Code</th>
@@ -1888,7 +1950,7 @@ export function FinancialReportsTab({
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-xs text-right border-collapse">
+              <table className="w-full text-xs text-start border-collapse">
                 <thead>
                   <tr className="border-b text-slate-500">
                     <th className="py-2">رقم الحساب</th>
@@ -2153,7 +2215,7 @@ export function FinancialReportsTab({
               </div>
             )}
             <div className="overflow-x-auto">
-              <table className="w-full text-right border-collapse">
+              <table className="w-full text-start border-collapse">
                 <thead>
                   <tr className="border-b text-slate-500">
                     <th className="py-2">الرمز</th>
@@ -2204,7 +2266,7 @@ export function FinancialReportsTab({
                   </span>
                 </div>
                 <div className="overflow-x-auto rounded-xl border border-slate-200">
-                  <table className="w-full text-right border-collapse">
+                  <table className="w-full text-start border-collapse">
                     <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                       <tr>
                         <th className="py-2.5 px-3">رمز القطاع</th>
@@ -2340,7 +2402,7 @@ export function FinancialReportsTab({
               <button onClick={() => setAgingType("AP")} className={`px-3 py-1.5 rounded-xl font-bold ${agingType === "AP" ? "accent-bg" : "border border-slate-300"}`}>أعمار ذمم الموردين (AP)</button>
             </div>
             <div className="overflow-x-auto rounded-xl border border-slate-200">
-              <table className="w-full text-right">
+              <table className="w-full text-start">
                 <thead className="bg-slate-50 font-extrabold border-b">
                   <tr>
                     <th className="p-2.5">الطرف</th>
@@ -2392,7 +2454,7 @@ export function FinancialReportsTab({
                   <span>{statement.code} — {statement.titleAr}</span>
                   <span>الرصيد الافتتاحي: <bdi dir="ltr">{fmtNum(statement.openingBalance)}</bdi> | الختامي: <bdi dir="ltr">{fmtNum(statement.closingBalance)} YER</bdi></span>
                 </div>
-                <table className="w-full text-right">
+                <table className="w-full text-start">
                   <thead className="bg-slate-50 border-b font-extrabold">
                     <tr><th className="p-2">التاريخ</th><th className="p-2">القيد</th><th className="p-2">البيان</th><th className="p-2">مدين</th><th className="p-2">دائن</th><th className="p-2">الرصيد التراكمي</th></tr>
                   </thead>
@@ -2666,7 +2728,7 @@ export function FinancialReportsTab({
             )}
 
             <div className="overflow-x-auto rounded-xl border">
-              <table className="w-full text-right text-xs">
+              <table className="w-full text-start text-xs">
                 <thead className="bg-slate-100 dark:bg-slate-800 font-extrabold">
                   <tr>
                     <th className="p-2.5">الرمز</th>
@@ -2741,7 +2803,7 @@ export function FinancialReportsTab({
                     </button>
                   </div>
                   <div className="overflow-y-auto flex-1">
-                    <table className="w-full text-right text-xs">
+                    <table className="w-full text-start text-xs">
                       <thead className="bg-slate-100 dark:bg-slate-800 font-extrabold">
                         <tr>
                           <th className="p-2">الفترة</th>
@@ -2923,7 +2985,7 @@ export function FinancialReportsTab({
                       </div>
                     )}
                   </div>
-                  <table className="w-full text-right border-collapse">
+                  <table className="w-full text-start border-collapse">
                     <thead className="bg-slate-50 dark:bg-slate-800 border-b font-extrabold">
                       <tr>
                         <th className="p-2">رمز الحساب</th>
@@ -2949,7 +3011,7 @@ export function FinancialReportsTab({
               ) : drilldownLines.length === 0 ? (
                 <div className="py-8 text-center text-slate-500">لا توجد قيود مرحلة ضمن النطاق المحدد.</div>
               ) : (
-                <table className="w-full text-right border-collapse">
+                <table className="w-full text-start border-collapse">
                   <thead className="bg-slate-50 dark:bg-slate-800 border-b font-extrabold">
                     <tr>
                       <th className="p-2">التاريخ</th>

@@ -3418,3 +3418,39 @@ model SystemBroadcast {
 
   @@index([isActive, startsAt])
 }
+
+model PlatformAuditLog {
+  id           String   @id @default(cuid())
+  createdAt    DateTime @default(now())
+  actorEmail   String
+  actorUserId  String?
+  actorRole    String   @default("SUPER_ADMIN")
+  action       String
+  targetType   String
+  targetId     String
+  tenantSlug   String?
+  reason       String?
+  details      String   @default("")
+  beforeJson   String?
+  afterJson    String?
+  ipAddress    String?
+  metadataJson String?
+
+  @@index([createdAt])
+  @@index([tenantSlug, createdAt])
+  @@index([action])
+}
+
+model PlatformGovernanceState {
+  id           String   @id @default(cuid())
+  recordType   String // TENANT | ROTATED_KEY | USER_REVOCATION | DEVICE_REVOCATION
+  recordKey    String
+  tenantSlug   String?
+  payloadJson  String
+  updatedBy    String   @default("system")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([recordType, recordKey])
+  @@index([recordType, tenantSlug])
+}

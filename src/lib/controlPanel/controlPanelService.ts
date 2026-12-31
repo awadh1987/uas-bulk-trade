@@ -945,8 +945,15 @@ export async function updateControlPanelTenantLifecycle(
   const reason = typeof body.reason === "string" ? body.reason.trim() : undefined;
 
   const currentLic = readInstalledTenantUasPayload(slug);
+  const priorGov = getTenantGovernanceRecord(slug);
+  const beforeSnapshot = {
+    status: priorGov?.status || meta.status,
+    plan: priorGov?.planOverride || meta.plan || "enterprise",
+    maxSeats: priorGov?.maxSeatsOverride ?? meta.maxSeats ?? 7,
+    expiresAt: priorGov?.expiresAtOverride || currentLic?.expires_at || null,
+  };
   let targetGovStatus: LicenseGovernanceStatus =
-    getTenantGovernanceRecord(slug)?.status ||
+    priorGov?.status ||
     (meta.status === "SUSPENDED"
       ? "suspended"
       : meta.status === "REVOKED" || meta.status === "ARCHIVED"
@@ -1118,11 +1125,20 @@ export async function updateControlPanelTenantLifecycle(
 
   appendControlPanelAudit({
     actorEmail: actor.email,
+    actorUserId: actor.id,
     actorRole: actor.role,
     actionType: `TENANT_${action.toUpperCase()}`,
     targetTenantSlug: slug,
     targetEntityType: "TENANT",
     targetEntityId: slug,
+    reason: reason || null,
+    beforeJson: JSON.stringify(beforeSnapshot),
+    afterJson: JSON.stringify({
+      status: targetGovStatus,
+      plan: nextPlan,
+      maxSeats: nextMaxSeats,
+      expiresAt: nextExpiresAt,
+    }),
     details: `Tenant ${slug}: action=${action}, status=${targetGovStatus}, plan=${nextPlan}, maxSeats=${nextMaxSeats}${
       reason ? ` (${reason})` : ""
     }`,
@@ -1133,6 +1149,7 @@ export async function updateControlPanelTenantLifecycle(
       maxSeats: nextMaxSeats,
       expiresAt: nextExpiresAt,
       reason,
+      tenantDbSynced,
     },
   });
 

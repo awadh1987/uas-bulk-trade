@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { safeFetchJson } from "@/lib/apiClient";
 import { useProcessing } from "@/components/processing/ProcessingOverlayProvider";
+import { ConfirmActionModal } from "@/components/ui/ConfirmActionModal";
 import { consoleBtnGhost, consoleCard, consoleInput, consoleLabel, isoToLocal } from "./consoleUi";
 
 interface CrossTenantUser {
@@ -25,7 +26,7 @@ interface CrossTenantUser {
 type UserAction = "revoke_access" | "reactivate" | "reset_password";
 
 /** Cross-tenant user & session governance (revoke access / reactivate / password reset). */
-export function UsersSessionsSection({ isAr, onToast }: { isAr: boolean; onToast: (m: string) => void }) {
+export function UsersSessionsSection({ isAr, onToast }: Readonly<{ isAr: boolean; onToast: (_message: string) => void }>) {
   const uid = useId();
   const processing = useProcessing();
   const [users, setUsers] = useState<CrossTenantUser[]>([]);
@@ -37,7 +38,6 @@ export function UsersSessionsSection({ isAr, onToast }: { isAr: boolean; onToast
   const [statusFilter, setStatusFilter] = useState("all");
   const [tempPassword, setTempPassword] = useState<{ who: string; value: string } | null>(null);
   const [confirmModal, setConfirmModal] = useState<{ user: CrossTenantUser; action: UserAction; label: string } | null>(null);
-  const [confirmReason, setConfirmReason] = useState("");
 
   const load = useCallback(async (tenantSlugOverride?: string) => {
     const activeSlug = tenantSlugOverride ?? tenantFilter;
@@ -78,13 +78,12 @@ export function UsersSessionsSection({ isAr, onToast }: { isAr: boolean; onToast
         : action === "reactivate"
           ? isAr ? "إعادة التفعيل" : "reactivate"
           : isAr ? "إعادة تعيين كلمة المرور" : "reset the password";
-    setConfirmReason("");
     setConfirmModal({ user: u, action, label });
   }
 
-  async function submitConfirmedAction() {
+  async function submitConfirmedAction(reasonInput: string) {
     if (!confirmModal) return;
-    const reason = confirmReason.trim();
+    const reason = reasonInput.trim();
     if (reason.length < 5) {
       onToast(isAr ? "السبب مطلوب (5 أحرف على الأقل)" : "A reason of at least 5 characters is required");
       return;
@@ -109,7 +108,6 @@ export function UsersSessionsSection({ isAr, onToast }: { isAr: boolean; onToast
       return;
     }
     setConfirmModal(null);
-    setConfirmReason("");
     if (res.data?.temporaryPassword) setTempPassword({ who: u.email || u.username, value: res.data.temporaryPassword });
     onToast(isAr ? "✅ تم تنفيذ الإجراء وتسجيله في سجل التدقيق" : "✅ Action applied and audited");
     await load();
@@ -231,56 +229,26 @@ export function UsersSessionsSection({ isAr, onToast }: { isAr: boolean; onToast
         )}
       </div>
 
-      {confirmModal && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          data-testid="users-session-confirm-modal"
-        >
-          <div className="max-w-md w-full rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 space-y-4 shadow-2xl text-xs">
-            <h3 className="font-black text-sm">
-              {isAr ? `تأكيد: ${confirmModal.label}` : `Confirm: ${confirmModal.label}`}
-            </h3>
-            <p className="text-slate-600 dark:text-slate-300">
-              <bdi dir="ltr" className="font-mono font-bold">{confirmModal.user.email || confirmModal.user.username}</bdi>
-              {" — "}
-              <bdi dir="ltr" className="font-mono">{confirmModal.user.tenantSlug}</bdi>
-            </p>
-            <div>
-              <label htmlFor={`${uid}-audit-reason`} className={consoleLabel}>
-                {isAr ? "سبب الإجراء (مطلوب للتدقيق — 5 أحرف على الأقل)" : "Audit justification (min 5 characters)"}
-              </label>
-              <textarea
-                id={`${uid}-audit-reason`}
-                rows={3}
-                value={confirmReason}
-                onChange={(e) => setConfirmReason(e.target.value)}
-                placeholder={isAr ? "اكتب سبب الإجراء بوضوح..." : "Enter clear audit reason..."}
-                className={consoleInput}
-              />
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                className={consoleBtnGhost}
-                disabled={busyKey !== null}
-                onClick={() => setConfirmModal(null)}
-              >
-                {isAr ? "إلغاء" : "Cancel"}
-              </button>
-              <button
-                type="button"
-                disabled={busyKey !== null || confirmReason.trim().length < 5}
-                onClick={() => void submitConfirmedAction()}
-                className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-black text-xs disabled:opacity-50"
-              >
-                {busyKey !== null ? (isAr ? "جارٍ التنفيذ..." : "Applying...") : isAr ? "تأكيد وتنفيذ" : "Confirm & Apply"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmActionModal
+        open={Boolean(confirmModal)}
+        dir={isAr ? "rtl" : "ltr"}
+        tone={confirmModal?.action === "revoke_access" ? "danger" : "primary"}
+        busy={busyKey !== null}
+        requireReason
+        minReasonLength={5}
+        title={confirmModal ? (isAr ? `تأكيد: ${confirmModal.label}` : `Confirm: ${confirmModal.label}`) : ""}
+        description={
+          confirmModal
+            ? `${confirmModal.user.email || confirmModal.user.username} — ${confirmModal.user.tenantSlug}`
+            : ""
+        }
+        reasonLabel={isAr ? "سبب الإجراء (مطلوب للتدقيق — 5 أحرف على الأقل)" : "Audit justification (min 5 characters)"}
+        reasonPlaceholder={isAr ? "اكتب سبب الإجراء بوضوح..." : "Enter clear audit reason..."}
+        confirmLabel={isAr ? "تأكيد وتنفيذ" : "Confirm & Apply"}
+        cancelLabel={isAr ? "إلغاء" : "Cancel"}
+        onCancel={() => setConfirmModal(null)}
+        onConfirm={(reason) => submitConfirmedAction(reason)}
+      />
     </section>
   );
 }
