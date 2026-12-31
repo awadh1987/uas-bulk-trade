@@ -3,7 +3,7 @@ import type { NextConfig } from "next";
 const isCapacitorExport = process.env.CAPACITOR_EXPORT === "1";
 
 const nextConfig: NextConfig = {
-  ...(isCapacitorExport ? { output: "export" } : { output: "standalone" }),
+  ...(isCapacitorExport ? { output: "export" } : process.env.UAS_STANDALONE === "1" ? { output: "standalone" } : {}),
   experimental: {
     webpackMemoryOptimizations: true,
   },
