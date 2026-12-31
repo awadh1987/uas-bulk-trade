@@ -30,6 +30,7 @@ import { LiveStoreLauncher } from "@/components/marketplace/LiveStoreLauncher";
 import { useActiveWarehouseScope } from "@/hooks/useActiveWarehouseScope";
 import { resolveBrandDisplayName } from "@/lib/branding";
 import { getBreadcrumb, type CommercialWorkspaceSubTab } from "@/lib/erpNavigation";
+import type { InventorySectionId } from "@/lib/tenant/workspaceRoutes";
 import type { CurrencyCode } from "@/lib/formulas";
 import { getDict } from "@/lib/i18n";
 import { getRoleMeta, isReadOnly } from "@/lib/permissions";
@@ -57,6 +58,7 @@ interface TopCommandBarProps {
   activeTradingSector?: TradingSectorMode;
   customersSection?: string;
   commercialSubTab?: CommercialWorkspaceSubTab;
+  inventorySection?: InventorySectionId;
   projects: UasProject[];
   selectedProjectId: string;
   selectedSubProjectId?: string;
@@ -106,6 +108,7 @@ export function TopCommandBar({
   activeTradingSector = "COMMERCIAL",
   customersSection,
   commercialSubTab,
+  inventorySection,
   currentUser,
   onToggleSidebarCollapse,
   onOpenMobileSidebar,
@@ -137,6 +140,7 @@ export function TopCommandBar({
   const breadcrumb = getBreadcrumb(activeTab, lang, activeTradingSector, {
     customersSection,
     commercialSubTab,
+    inventorySection,
   });
   const roleMeta = getRoleMeta(currentUser);
   const readOnly = isReadOnly(currentUser);

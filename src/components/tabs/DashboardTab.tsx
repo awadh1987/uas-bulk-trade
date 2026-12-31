@@ -209,6 +209,7 @@ interface DashboardTabProps {
   onBatchChange?: (batch: string) => void;
   onExportExcel: () => void;
   onSwitchTab: (tab: TabId) => void;
+  onOpenInventorySection?: (section: "items" | "catalog" | "fulfillment") => void;
   onOpenNotifications?: () => void;
   onRefreshState?: () => Promise<void>;
   onToast: (msg: string) => void;
@@ -229,6 +230,7 @@ export function DashboardTab({
   currentUserRole,
   onExportExcel,
   onSwitchTab,
+  onOpenInventorySection,
   onOpenNotifications,
   onRefreshState,
   onToast,
@@ -432,8 +434,12 @@ export function DashboardTab({
       badgeAr: "كتالوج",
       badgeEn: "Catalog",
       onClick: () => {
-        onSwitchTab("commercial");
-        onToast(isAr ? "تم فتح مساحة التجارة والكتالوج الموحد" : "Opened Commercial Catalog Workspace");
+        if (onOpenInventorySection) {
+          onOpenInventorySection("catalog");
+        } else {
+          onSwitchTab("inventory");
+        }
+        onToast(isAr ? "تم فتح الكتالوج والتسعير الموحد" : "Opened Unified Catalog & Pricing");
       },
     },
     {
@@ -443,8 +449,12 @@ export function DashboardTab({
       badgeAr: "تشغيل",
       badgeEn: "Fulfillment",
       onClick: () => {
-        onSwitchTab("inventory");
-        onToast(isAr ? "تم فتح المخزون والمستودعات" : "Opened Inventory & Warehouses");
+        if (onOpenInventorySection) {
+          onOpenInventorySection("fulfillment");
+        } else {
+          onSwitchTab("inventory");
+        }
+        onToast(isAr ? "تم فتح التجهيز والشحن والمرتجعات" : "Opened Fulfillment & Dispatch");
       },
     },
     {
@@ -999,7 +1009,13 @@ export function DashboardTab({
             </h3>
             <button
               type="button"
-              onClick={() => onSwitchTab("commercial")}
+              onClick={() => {
+                if (onOpenInventorySection) {
+                  onOpenInventorySection("catalog");
+                } else {
+                  onSwitchTab("inventory");
+                }
+              }}
               className="text-[11px] font-bold text-emerald-600 hover:underline"
             >
               {isAr ? "الكتالوج ←" : "Catalog →"}

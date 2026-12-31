@@ -24,7 +24,6 @@ import { clearAllOfflineCaches } from "@/lib/offlineDb";
 const APPROVALS_CHANGED_EVENT = "uas:approvals-changed";
 
 const CoaTreeTab = dynamic(() => import("@/components/CoaTreeTab").then((m) => m.CoaTreeTab), { ssr: false });
-const CommercialSectorWorkspace = dynamic(() => import("@/components/CommercialSectorWorkspace").then((m) => m.CommercialSectorWorkspace), { ssr: false });
 const FinancialReportsTab = dynamic(() => import("@/components/FinancialReportsTab").then((m) => m.FinancialReportsTab), { ssr: false });
 const GeneralLedgerTab = dynamic(() => import("@/components/GeneralLedgerTab").then((m) => m.GeneralLedgerTab), { ssr: false });
 const ProcurementTab = dynamic(() => import("@/components/ProcurementTab").then((m) => m.ProcurementTab), { ssr: false });
@@ -47,7 +46,9 @@ import { resolveCanonicalPortalPath } from "@/lib/clientPortal/portalRoutes";
 import {
   isHashStaleForWorkspaceRoute,
   resolveCanonicalWorkspacePath,
+  resolveLegacyCommercialRedirect,
   resolveWorkspaceRouteSection,
+  type InventorySectionId,
 } from "@/lib/tenant/workspaceRoutes";
 import {
   executeMutation,
@@ -67,7 +68,6 @@ import {
   setStoredTenantSlug,
 } from "@/lib/apiClient";
 import {
-  resolveCommercialHashForSubTab,
   resolveCommercialSubTabFromHash,
   resolveEffectiveTab,
   resolveGroupForTab,
@@ -240,6 +240,7 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
   const [seatPendingNotice, setSeatPendingNotice] = useState<string | null>(null);
   const [quickSheetOpen, setQuickSheetOpen] = useState(false);
   const [activeTradingSector, setActiveTradingSector] = useState<"HARVEST" | "COMMERCIAL">("COMMERCIAL");
+  const [inventorySection, setInventorySection] = useState<InventorySectionId>("items");
   const [commercialSubTab, setCommercialSubTab] = useState<CommercialWorkspaceSubTab>("orders");
   const [voucherModal, setVoucherModal] = useState<VoucherModalPayload | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -528,6 +529,21 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
             if (parts[1]) {
               setActiveChatChannelId(parts[1]);
             }
+          } else if (parts[0] === "commercial") {
+            const redir = resolveLegacyCommercialRedirect(rawHash);
+            targetTab = redir.tab;
+            if (redir.inventorySection) setInventorySection(redir.inventorySection);
+            if (redir.customersSection) {
+              setCustomersInitialSection(redir.customersSection);
+              targetSalesView = "customers";
+            }
+            if (typeof window.history.replaceState === "function") {
+              try {
+                window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+              } catch {
+                // ignore
+              }
+            }
           } else if (!hashIsStale) {
             if (parts[0] === "requests") {
               targetTab = "customers";
@@ -555,9 +571,12 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
             }
           }
         }
-        if (pathRoute) {
+        if (pathRoute && !(rawHash && rawHash.split("/")[0] === "commercial")) {
           hasPathRoute = true;
           targetTab = pathRoute.tab;
+          if (pathRoute.inventorySection) {
+            setInventorySection(pathRoute.inventorySection);
+          }
           if (pathRoute.customersSection) {
             setCustomersInitialSection(pathRoute.customersSection);
           }
@@ -566,6 +585,8 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
           } else if (pathRoute.salesViewMode === "sales" || pathRoute.tab === "sales") {
             targetSalesView = "sales";
           }
+        } else if (pathRoute && rawHash && rawHash.split("/")[0] === "commercial") {
+          hasPathRoute = true;
         }
         if (targetTab === "system" && targetSubTab === "client-portal") {
           targetTab = "customers";
@@ -620,19 +641,36 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
         setActiveTradingSector("COMMERCIAL");
 
         if (targetTab === "commercial") {
-          if (canAccessModule(matchedUser, "commercial")) {
-            setActiveTab("commercial");
+          const redir = resolveLegacyCommercialRedirect(targetSubTab);
+          if (redir.tab === "inventory" && canAccessModule(matchedUser, "inventory")) {
+            if (redir.inventorySection) setInventorySection(redir.inventorySection);
+            setActiveTab("inventory");
+          } else if (canAccessModule(matchedUser, "customers")) {
+            setCustomersInitialSection("portal");
+            setSalesViewMode("customers");
+            setActiveTab("customers");
           } else {
             const fallback = getAccessibleTabs(matchedUser)[0] || "dashboard";
             setActiveTab(fallback);
           }
         } else {
-          const defaultSectorTab = canAccessModule(matchedUser, "commercial")
-            ? ("commercial" as TabId)
+          const defaultSectorTab = canAccessModule(matchedUser, "sales")
+            ? ("sales" as TabId)
             : ("dashboard" as TabId);
           const finalTab = targetTab || (matchedUser.defaultModule as TabId) || defaultSectorTab;
-          if (finalTab === "commercial" && canAccessModule(matchedUser, "commercial")) {
-            setActiveTab("commercial");
+          if (finalTab === "commercial") {
+            const redir = resolveLegacyCommercialRedirect(targetSubTab);
+            if (redir.tab === "inventory" && canAccessModule(matchedUser, "inventory")) {
+              if (redir.inventorySection) setInventorySection(redir.inventorySection);
+              setActiveTab("inventory");
+            } else if (canAccessModule(matchedUser, "customers")) {
+              setCustomersInitialSection("portal");
+              setSalesViewMode("customers");
+              setActiveTab("customers");
+            } else {
+              const fallback = getAccessibleTabs(matchedUser)[0] || "dashboard";
+              setActiveTab(fallback);
+            }
           } else if (finalTab === "customers") {
             if (canAccessModule(matchedUser, "customers")) {
               setActiveTab("customers");
@@ -745,11 +783,11 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
       if (activeTab === "system") {
         const currentSub = window.sessionStorage.getItem("uas_system_subtab") || "branding";
         expectedHash = `#/system/${currentSub}`;
-      } else if (activeTab === "customers" || activeTab === "sales") {
-        // Clean dedicated paths (/sales/portal, /sales/ledgers, /sales/invoices) own their route; no stale #/... hash
+      } else if (activeTab === "customers" || activeTab === "sales" || activeTab === "inventory") {
+        // Clean dedicated paths (/sales/portal, /sales/ledgers, /sales/invoices, /inventory, /inbound-outbound) own their route; no stale #/... hash
         expectedHash = "";
       } else if (activeTab === "commercial") {
-        expectedHash = resolveCommercialHashForSubTab(commercialSubTab);
+        expectedHash = "";
       }
       if (canSyncCleanPath && typeof window.history.replaceState === "function") {
         const currentClean = window.location.pathname.replace(/\/+$/, "") || "/";
@@ -758,6 +796,7 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
           activeTradingSector,
           customersInitialSection,
           salesViewMode,
+          inventorySection,
           currentPath: currentClean,
         });
         if (currentClean !== targetPath || window.location.hash !== expectedHash) {
@@ -810,10 +849,26 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
     activeTradingSector,
     commercialSubTab,
     customersInitialSection,
+    inventorySection,
     salesViewMode,
     viewMode,
     clientPortalInitialSection,
   ]);
+
+  // Keep inventorySection synced when child views dispatch uas:inventory-section
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleInventorySectionEvent = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      if (detail === "items" || detail === "catalog" || detail === "fulfillment") {
+        window.sessionStorage.setItem("uas_inventory_section", detail);
+        setInventorySection(detail);
+        setActiveTab("inventory");
+      }
+    };
+    window.addEventListener("uas:inventory-section", handleInventorySectionEvent);
+    return () => window.removeEventListener("uas:inventory-section", handleInventorySectionEvent);
+  }, []);
 
   // Keep shell commercialSubTab & URL hash synced when child views dispatch uas:commercial-subtab
   useEffect(() => {
@@ -873,17 +928,22 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
         return;
       }
       if (hTab === "commercial") {
-        if (canAccessModule(currentUser, "commercial")) {
-          const resolvedSub = resolveCommercialSubTabFromHash(hSub);
-          window.sessionStorage.setItem("uas_trading_sector", "COMMERCIAL");
-          window.sessionStorage.setItem("uas_commercial_subtab", resolvedSub);
+        const redir = resolveLegacyCommercialRedirect(hSub);
+        if (redir.tab === "inventory" && canAccessModule(currentUser, "inventory")) {
+          if (redir.inventorySection) {
+            setInventorySection(redir.inventorySection);
+            window.sessionStorage.setItem("uas_inventory_section", redir.inventorySection);
+          }
           if (hSub?.toLowerCase() === "dispatch") {
             window.sessionStorage.setItem("uas_core2_subtab", "dispatch");
             window.dispatchEvent(new CustomEvent("uas:core2-subtab", { detail: "dispatch" }));
           }
-          setCommercialSubTab(resolvedSub);
           setActiveTradingSector("COMMERCIAL");
-          setActiveTab("commercial");
+          setActiveTab("inventory");
+        } else if (canAccessModule(currentUser, "customers")) {
+          setCustomersInitialSection("portal");
+          setSalesViewMode("customers");
+          setActiveTab("customers");
         }
         return;
       }
@@ -1393,21 +1453,22 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
         return;
       }
       if (nextTab === "commercial") {
-        if (!canAccessModule(activeUser, "commercial")) {
-          const fallback = getAccessibleTabs(activeUser)[0] || "dashboard";
-          setActiveTab(fallback);
-          showToast(
-            lang === "ar"
-              ? "ليست لديك صلاحية للوصول إلى هذا القسم"
-              : "You do not have permission to access this module"
-          );
+        const redir = resolveLegacyCommercialRedirect(
+          typeof window !== "undefined" ? window.location.hash : ""
+        );
+        if (redir.tab === "inventory" && canAccessModule(activeUser, "inventory")) {
+          if (redir.inventorySection) setInventorySection(redir.inventorySection);
+          setActiveTab("inventory");
           return;
         }
-        if (typeof window !== "undefined") {
-          window.sessionStorage.setItem("uas_trading_sector", "COMMERCIAL");
+        if (canAccessModule(activeUser, "customers")) {
+          setCustomersInitialSection("portal");
+          setSalesViewMode("customers");
+          setActiveTab("customers");
+          return;
         }
-        setActiveTradingSector("COMMERCIAL");
-        setActiveTab("commercial");
+        const fallback = getAccessibleTabs(activeUser)[0] || "dashboard";
+        setActiveTab(fallback);
         return;
       }
       if (nextTab === "customers") {
@@ -1448,11 +1509,11 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
   function openFullClientPortalAdmin(section: "catalog" | "settings" = "settings") {
     if (section === "catalog") {
       if (typeof window !== "undefined") {
-        window.sessionStorage.setItem("uas_commercial_subtab", "warehouse");
+        window.sessionStorage.setItem("uas_inventory_section", "catalog");
       }
-      setCommercialSubTab("warehouse");
+      setInventorySection("catalog");
       setActiveTradingSector("COMMERCIAL");
-      setActiveTab("commercial");
+      setActiveTab("inventory");
       return;
     }
     if (!canAccessModule(activeUser, "customers")) {
@@ -1595,6 +1656,9 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
     if (loginPathRoute) {
       const resolvedPathTab = resolveEffectiveTab(loginPathRoute.tab, u);
       if (canAccessModule(u, resolvedPathTab)) {
+        if (loginPathRoute.inventorySection) {
+          setInventorySection(loginPathRoute.inventorySection);
+        }
         if (loginPathRoute.customersSection) {
           setCustomersInitialSection(loginPathRoute.customersSection);
         }
@@ -1613,17 +1677,16 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
       }
     } else {
       if (!pendingProjectId && !u.defaultModule) {
-        const defaultSec = resolveDefaultTradingSector();
         if (
-          defaultSec === "COMMERCIAL" &&
-          canAccessModule(u, "commercial") &&
+          canAccessModule(u, "sales") &&
           (typeof window === "undefined" || !window.sessionStorage.getItem("uas_active_tab"))
         ) {
           if (typeof window !== "undefined") {
             window.sessionStorage.setItem("uas_trading_sector", "COMMERCIAL");
           }
           setActiveTradingSector("COMMERCIAL");
-          setActiveTab("commercial");
+          setSalesViewMode("sales");
+          setActiveTab("sales");
         }
       }
       if (!canAccessModule(u, activeTab)) {
@@ -1765,6 +1828,10 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
         activeTradingSector={activeTradingSector}
         currentUser={activeUser}
         onNavigate={(tab) => navigateToTab(tab)}
+        onSelectInventorySection={(sec) => {
+          setInventorySection(sec);
+          setActiveTab("inventory");
+        }}
         onOpenTeamChat={() => setTeamChatOpen(true)}
         onSyncNow={handleSyncQueue}
         onSelectProject={(pid) => {
@@ -1881,6 +1948,7 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
             activeTab={activeTab}
             activeTradingSector={activeTradingSector}
             activeCommercialSubTab={commercialSubTab}
+            inventorySection={inventorySection}
             customersSection={customersInitialSection}
             salesViewMode={salesViewMode}
             collapsed={!sidebarPinned}
@@ -1915,13 +1983,21 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
               navigateToTab("commercial");
             }}
             onSelectCommercialSubTab={(sub) => {
-              if (typeof window !== "undefined") {
-                window.sessionStorage.setItem("uas_trading_sector", "COMMERCIAL");
-                window.sessionStorage.setItem("uas_commercial_subtab", sub);
+              if (sub === "warehouse" || sub === "catalog") {
+                setInventorySection("catalog");
+                setActiveTab("inventory");
+              } else if (sub === "core2") {
+                setInventorySection("fulfillment");
+                setActiveTab("inventory");
+              } else {
+                setCustomersInitialSection("portal");
+                setSalesViewMode("customers");
+                setActiveTab("customers");
               }
-              setCommercialSubTab(sub);
-              setActiveTradingSector("COMMERCIAL");
-              navigateToTab("commercial");
+            }}
+            onSelectInventorySection={(sec) => {
+              setInventorySection(sec);
+              setActiveTab("inventory");
             }}
             onOpenLogin={() => setViewMode("login")}
             onLogout={handleLogout}
@@ -1980,6 +2056,7 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
               activeTradingSector={activeTradingSector}
               customersSection={customersInitialSection}
               commercialSubTab={commercialSubTab}
+              inventorySection={inventorySection}
               projects={scopedProjects}
               selectedProjectId={selectedProjectId}
               selectedSubProjectId={selectedSubProjectId}
@@ -2098,26 +2175,6 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
                 </div>
               )}
 
-              {activeTab === "commercial" ? (
-                <CommercialSectorWorkspace
-                  activeSubTab={commercialSubTab}
-                  onSubTabChange={(sub) => {
-                    if (typeof window !== "undefined") {
-                      window.sessionStorage.setItem("uas_commercial_subtab", sub);
-                    }
-                    setCommercialSubTab(sub);
-                  }}
-                  onOpenPortalHub={() => {
-                    setCustomersInitialSection("portal");
-                    setSalesViewMode("customers");
-                    setActiveTab("customers");
-                  }}
-                  readOnly={userReadOnly || !canEdit(currentUser, "inventory")}
-                  onRefreshState={refreshFromServer}
-                  onToast={showToast}
-                />
-              ) : (
-                <>
                   {/* Unified Hub Sub-Tab Bar (hidden on modules that already render their own header/tabs to prevent 3-layer stacking) */}
                   {visibleSubTabs.length > 1 && activeTab !== "system" && activeTab !== "sales" && (
                     <div className="card-surface rounded-2xl p-2 flex flex-col md:flex-row md:flex-wrap md:items-center md:justify-between gap-2 no-print">
@@ -2193,6 +2250,10 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
                           showToast("تم تصدير ملف Excel بنجاح");
                         }}
                         onSwitchTab={navigateToTab}
+                        onOpenInventorySection={(sec) => {
+                          setInventorySection(sec);
+                          setActiveTab("inventory");
+                        }}
                         onOpenNotifications={() => setNotificationsDrawerOpen(true)}
                         onRefreshState={refreshFromServer}
                         onToast={showToast}
@@ -2457,11 +2518,11 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
                         }}
                         onOpenCatalogPricing={() => {
                           if (typeof window !== "undefined") {
-                            window.sessionStorage.setItem("uas_commercial_subtab", "warehouse");
+                            window.sessionStorage.setItem("uas_inventory_section", "catalog");
                           }
-                          setCommercialSubTab("warehouse");
+                          setInventorySection("catalog");
                           setActiveTradingSector("COMMERCIAL");
-                          setActiveTab("commercial");
+                          setActiveTab("inventory");
                         }}
                         onOpenSystemPortalAdmin={
                           canAccessModule(activeUser, "system")
@@ -2652,6 +2713,8 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
                         inventoryBatches={filteredInventoryBatches}
                         sales={state.sales}
                         sector={activeTradingSector}
+                        initialSection={inventorySection}
+                        onSectionChange={setInventorySection}
                         readOnly={userReadOnly}
                         canEditRecords={canEdit(currentUser, "inventory")}
                         onAddInventoryBatch={(payload) =>
@@ -2740,8 +2803,6 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
                       <PromptTab onToast={showToast} />
                     )}
                   </TabErrorBoundary>
-                </>
-              )}
             </main>
           </div>
 

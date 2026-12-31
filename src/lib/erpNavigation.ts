@@ -43,11 +43,10 @@ export const ERP_GROUPS: ErpGroupDef[] = [
     defaultTab: "sales",
     labelAr: "المبيعات ونقاط البيع",
     labelEn: "Sales & POS",
-    descriptionAr: "فواتير المبيعات، فاتورة البيع المباشر، الطابور الحضوري، وطلبات التجارة",
-    descriptionEn: "Sales invoices, direct POS composer, walk-in queue, and commercial orders",
+    descriptionAr: "فواتير المبيعات، فاتورة البيع المباشر، والطابور الحضوري",
+    descriptionEn: "Sales invoices, direct POS composer, and walk-in queue",
     subTabs: [
-      { id: "sales", subdomain: "sales/invoices", labelAr: "المبيعات ونقاط البيع", labelEn: "Sales & POS" },
-      { id: "commercial", subdomain: "commercial", labelAr: "طلبات القطاع التجاري", labelEn: "Commercial Orders" },
+      { id: "sales", subdomain: "sales/invoices", labelAr: "فواتير المبيعات ونقاط البيع", labelEn: "Sales Invoices & POS" },
     ],
   },
   {
@@ -171,6 +170,7 @@ export function resolveEffectiveTab(tab: TabId, user?: UasUser | null): TabId {
 export interface BreadcrumbContext {
   customersSection?: string;
   commercialSubTab?: CommercialWorkspaceSubTab;
+  inventorySection?: "items" | "catalog" | "fulfillment";
 }
 
 export function getBreadcrumb(
@@ -218,7 +218,7 @@ export function getBreadcrumb(
   }
   if (tab === "commercial") {
     const subTab = context?.commercialSubTab;
-    if (subTab === "warehouse") {
+    if (subTab === "warehouse" || subTab === "catalog") {
       return dedupe(
         isAr ? "المخزون والمستودعات" : "Inventory & Warehouses",
         isAr ? "الكتالوج والتسعير" : "Catalog & Pricing"
@@ -231,12 +231,24 @@ export function getBreadcrumb(
       );
     }
     return dedupe(
-      isAr ? "المبيعات ونقاط البيع" : "Sales & POS",
-      isAr ? "طلبات القطاع التجاري" : "Commercial Orders"
+      isAr ? "العملاء وبوابة الطلبات" : "Customers & Client Portal",
+      isAr ? "بوابة الطلبات والمحادثات" : "Client Portal Hub"
     );
   }
   if (tab === "inventory") {
     const group = resolveGroupForTab(tab, sector);
+    if (context?.inventorySection === "catalog") {
+      return dedupe(
+        isAr ? group.labelAr : group.labelEn,
+        isAr ? "الكتالوج والتسعير" : "Catalog & Pricing"
+      );
+    }
+    if (context?.inventorySection === "fulfillment") {
+      return dedupe(
+        isAr ? group.labelAr : group.labelEn,
+        isAr ? "التجهيز والشحن والمرتجعات" : "Fulfillment & Dispatch"
+      );
+    }
     return dedupe(
       isAr ? group.labelAr : group.labelEn,
       isAr ? "الأصناف والمستودعات" : "Items & Warehouses"
@@ -440,13 +452,6 @@ export function getSidebarSectionsForSector(
           requiredModule: "sales",
           testId: "workspace-nav-sales-invoices",
         },
-        {
-          id: "sector_commercial",
-          labelAr: "طلبات القطاع التجاري",
-          labelEn: "Commercial Orders",
-          requiredModule: "commercial",
-          testId: "workspace-sector-tab-commercial",
-        },
       ],
     },
     {
@@ -465,13 +470,15 @@ export function getSidebarSectionsForSector(
           id: "commercial_orders",
           labelAr: "الكتالوج والتسعير",
           labelEn: "Catalog & Pricing",
-          requiredModule: "commercial",
+          requiredModule: "inventory",
+          testId: "workspace-nav-catalog-pricing",
         },
         {
           id: "commercial_dispatch",
           labelAr: "التجهيز والشحن والمرتجعات",
           labelEn: "Fulfillment & Dispatch",
-          requiredModule: "commercial",
+          requiredModule: "inventory",
+          testId: "workspace-nav-fulfillment-dispatch",
         },
       ],
     },

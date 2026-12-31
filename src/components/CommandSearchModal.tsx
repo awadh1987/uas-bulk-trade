@@ -16,6 +16,7 @@ import {
 import { fmtNum } from "@/lib/formulas";
 import { resolveGroupForTab } from "@/lib/erpNavigation";
 import { canAccessModule } from "@/lib/permissions";
+import type { InventorySectionId } from "@/lib/tenant/workspaceRoutes";
 import type { LanguageCode, TabId, UasBootstrapState, UasUser } from "@/types/uas";
 
 import { type TradingSectorMode } from "@/lib/sectorTerminology";
@@ -28,6 +29,7 @@ interface CommandSearchModalProps {
   activeTradingSector?: TradingSectorMode;
   currentUser: UasUser;
   onNavigate: (tab: TabId) => void;
+  onSelectInventorySection?: (section: InventorySectionId) => void;
   onSelectProject: (projectId: string) => void;
   onOpenTeamChat?: () => void;
   onSyncNow?: () => void;
@@ -68,6 +70,7 @@ export function CommandSearchModal({
   activeTradingSector = "COMMERCIAL",
   currentUser,
   onNavigate,
+  onSelectInventorySection,
   onSelectProject,
   onOpenTeamChat,
   onSyncNow,
@@ -239,11 +242,19 @@ export function CommandSearchModal({
       }
     }
 
-    const navTargets: Array<{ tab: TabId; titleAr: string; titleEn: string; groupAr: string; groupEn: string }> = [
+    const navTargets: Array<{
+      tab: TabId;
+      inventorySection?: InventorySectionId;
+      titleAr: string;
+      titleEn: string;
+      groupAr: string;
+      groupEn: string;
+    }> = [
       { tab: "dashboard", titleAr: "لوحة المؤشرات والملخصات", titleEn: "Executive Dashboard & KPIs", groupAr: "الرئيسية والمؤشرات", groupEn: "Overview & KPIs" },
       { tab: "sales", titleAr: "المبيعات ونقاط البيع", titleEn: "Sales & POS", groupAr: "المبيعات ونقاط البيع", groupEn: "Sales & POS" },
-      { tab: "commercial", titleAr: "طلبات القطاع التجاري", titleEn: "Commercial Orders", groupAr: "المبيعات ونقاط البيع", groupEn: "Sales & POS" },
-      { tab: "inventory", titleAr: "المخزون والمستودعات والأصناف", titleEn: "Inventory, Warehouses & Items", groupAr: "المخزون والمستودعات", groupEn: "Inventory & Warehouses" },
+      { tab: "inventory", inventorySection: "items", titleAr: "المخزون والمستودعات والأصناف", titleEn: "Inventory, Warehouses & Items", groupAr: "المخزون والمستودعات", groupEn: "Inventory & Warehouses" },
+      { tab: "inventory", inventorySection: "catalog", titleAr: "الكتالوج والتسعير", titleEn: "Catalog & Pricing", groupAr: "المخزون والمستودعات", groupEn: "Inventory & Warehouses" },
+      { tab: "inventory", inventorySection: "fulfillment", titleAr: "التجهيز والشحن والمرتجعات", titleEn: "Fulfillment & Dispatch", groupAr: "المخزون والمستودعات", groupEn: "Inventory & Warehouses" },
       { tab: "procurement", titleAr: "المشتريات والموردون", titleEn: "Procurement & Suppliers", groupAr: "المشتريات والموردون", groupEn: "Procurement & Suppliers" },
       { tab: "customers", titleAr: "العملاء وبوابة الطلبات", titleEn: "Customers & Client Portal", groupAr: "العملاء وبوابة الطلبات", groupEn: "Customers & Client Portal" },
       { tab: "treasury", titleAr: "الخزينة والبنوك والمحافظ", titleEn: "Treasury, Banks & Wallets", groupAr: "المحاسبة والخزينة", groupEn: "Accounting & Treasury" },
@@ -270,14 +281,18 @@ export function CommandSearchModal({
         namespace.toLowerCase().includes(q)
       ) {
         items.push({
-          id: `nav-${nav.tab}`,
+          id: `nav-${nav.tab}${nav.inventorySection ? `-${nav.inventorySection}` : ""}`,
           category: isAr ? "التنقل السريع" : "Navigation",
           title: isAr ? nav.titleAr : nav.titleEn,
           subtitle: `${isAr ? nav.groupAr : nav.groupEn} • ${namespace}`,
           badge: namespace.toUpperCase(),
           icon: "nav",
           onSelect: () => {
-            onNavigate(nav.tab);
+            if (nav.inventorySection && onSelectInventorySection) {
+              onSelectInventorySection(nav.inventorySection);
+            } else {
+              onNavigate(nav.tab);
+            }
             onClose();
           },
         });
@@ -408,6 +423,7 @@ export function CommandSearchModal({
     vendorItems,
     coaItems,
     onNavigate,
+    onSelectInventorySection,
     onSelectProject,
     onOpenTeamChat,
     onSyncNow,

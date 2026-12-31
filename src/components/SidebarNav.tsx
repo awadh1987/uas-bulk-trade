@@ -26,14 +26,13 @@ import { isPlatformOwnerIdentity } from "@/lib/licensing/platformOwnerAuth";
 import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 import {
   getSidebarSectionsForSector,
-  resolveCommercialSubTabFromHash,
-  resolveSidebarCommercialItemForSubTab,
   type CommercialWorkspaceSubTab,
   type SidebarSectionDef,
   type SidebarSectionId,
   type SidebarSectionItemDef,
   type SidebarSectionItemId,
 } from "@/lib/erpNavigation";
+import type { InventorySectionId } from "@/lib/tenant/workspaceRoutes";
 import { canAccessModule, getRoleMeta, isReadOnly } from "@/lib/permissions";
 import type { ErpGroupId, LanguageCode, TabId, UasEnterpriseProfile, UasUser } from "@/types/uas";
 
@@ -45,6 +44,7 @@ interface SidebarNavProps {
   activeTab: TabId;
   activeTradingSector: "HARVEST" | "COMMERCIAL";
   activeCommercialSubTab?: CommercialWorkspaceSubTab;
+  inventorySection?: InventorySectionId;
   customersSection?: string;
   salesViewMode?: "sales" | "customers";
   collapsed: boolean;
@@ -62,6 +62,7 @@ interface SidebarNavProps {
   onSelectSalesInvoices: () => void;
   onSelectSector: (sector: "HARVEST" | "COMMERCIAL") => void;
   onSelectCommercialSubTab?: (subTab: CommercialWorkspaceSubTab) => void;
+  onSelectInventorySection?: (section: InventorySectionId) => void;
   onOpenLogin: () => void;
   onLogout?: () => void;
   onOpenTeamChat?: () => void;
@@ -85,7 +86,7 @@ export function SidebarNav({
   lang,
   activeTab,
   activeTradingSector,
-  activeCommercialSubTab,
+  inventorySection = "items",
   customersSection,
   salesViewMode,
   collapsed,
@@ -100,8 +101,7 @@ export function SidebarNav({
   onSelectClientPortal,
   onSelectClientLedgers,
   onSelectSalesInvoices,
-  onSelectSector,
-  onSelectCommercialSubTab,
+  onSelectInventorySection,
   onOpenLogin,
   onLogout,
 }: SidebarNavProps) {
@@ -178,20 +178,8 @@ export function SidebarNav({
 
   const router = useRouter();
   const [procSubTab, setProcSubTab] = React.useState<"pos" | "bills" | "payments" | "vendors">("pos");
-  const [commSubTab, setCommSubTab] = React.useState<CommercialWorkspaceSubTab>("orders");
-  const effectiveCommSubTab = activeCommercialSubTab ?? commSubTab;
 
-  React.useEffect(() => {
-    if (typeof window === "undefined") return;
-    const handleCommercialSubTab = (event: Event) => {
-      const detail = (event as CustomEvent<string>).detail;
-      setCommSubTab(resolveCommercialSubTabFromHash(detail));
-    };
-    window.addEventListener("uas:commercial-subtab", handleCommercialSubTab);
-    return () => window.removeEventListener("uas:commercial-subtab", handleCommercialSubTab);
-  }, []);
-
-  const currentContext = `${activeTab}:${activeTradingSector}:${effectiveCommSubTab}`;
+  const currentContext = `${activeTab}:${activeTradingSector}:${inventorySection}`;
   const [sectionToggles, setSectionToggles] = React.useState<
     Partial<Record<SidebarSectionId, { open: boolean; atContext: string }>>
   >({});
@@ -240,11 +228,6 @@ export function SidebarNav({
 
   const isItemActive = (itemId: SidebarSectionItemId): boolean => {
     switch (itemId) {
-      case "sector_commercial":
-        return (
-          activeTab === "commercial" &&
-          resolveSidebarCommercialItemForSubTab(effectiveCommSubTab) === "sector_commercial"
-        );
       case "dashboard":
         return activeTab === "dashboard";
       case "sales_invoices":
@@ -253,11 +236,12 @@ export function SidebarNav({
         return activeTab === "customers" && customersSection !== "portal";
       case "client_portal":
         return activeTab === "customers" && customersSection === "portal";
+      case "inventory":
+        return activeTab === "inventory" && inventorySection === "items";
       case "commercial_orders":
-        return (
-          activeTab === "commercial" &&
-          resolveSidebarCommercialItemForSubTab(effectiveCommSubTab) === "commercial_orders"
-        );
+        return activeTab === "inventory" && inventorySection === "catalog";
+      case "commercial_dispatch":
+        return activeTab === "inventory" && inventorySection === "fulfillment";
       case "proc_pos":
         return activeTab === "procurement" && procSubTab === "pos";
       case "proc_bills":
@@ -266,11 +250,6 @@ export function SidebarNav({
         return activeTab === "procurement" && procSubTab === "payments";
       case "proc_vendors":
         return activeTab === "procurement" && procSubTab === "vendors";
-      case "commercial_dispatch":
-        return (
-          activeTab === "commercial" &&
-          resolveSidebarCommercialItemForSubTab(effectiveCommSubTab) === "commercial_dispatch"
-        );
       case "coa":
         return activeTab === "coa" || activeTab === "accounting";
       case "superadmin_licenses":
@@ -285,15 +264,6 @@ export function SidebarNav({
 
   const handleItemClick = (itemId: SidebarSectionItemId, isMobileDrawer: boolean) => {
     switch (itemId) {
-      case "sector_commercial":
-        setCommSubTab("orders");
-        dispatchSubTabEvent("uas_commercial_subtab", "uas:commercial-subtab", "orders");
-        if (onSelectCommercialSubTab) {
-          onSelectCommercialSubTab("orders");
-        } else {
-          onSelectSector("COMMERCIAL");
-        }
-        break;
       case "dashboard":
         onSelectSubTab("dashboard");
         break;
@@ -306,13 +276,20 @@ export function SidebarNav({
       case "client_portal":
         onSelectClientPortal();
         break;
-      case "commercial_orders":
-        setCommSubTab("warehouse");
-        dispatchSubTabEvent("uas_commercial_subtab", "uas:commercial-subtab", "warehouse");
-        if (onSelectCommercialSubTab) {
-          onSelectCommercialSubTab("warehouse");
+      case "inventory":
+        dispatchSubTabEvent("uas_inventory_section", "uas:inventory-section", "items");
+        if (onSelectInventorySection) {
+          onSelectInventorySection("items");
         } else {
-          onSelectSector("COMMERCIAL");
+          onSelectSubTab("inventory");
+        }
+        break;
+      case "commercial_orders":
+        dispatchSubTabEvent("uas_inventory_section", "uas:inventory-section", "catalog");
+        if (onSelectInventorySection) {
+          onSelectInventorySection("catalog");
+        } else {
+          onSelectSubTab("inventory");
         }
         break;
       case "proc_pos":
@@ -326,13 +303,12 @@ export function SidebarNav({
         break;
       }
       case "commercial_dispatch":
-        setCommSubTab("core2");
         dispatchSubTabEvent("uas_core2_subtab", "uas:core2-subtab", "inbound");
-        dispatchSubTabEvent("uas_commercial_subtab", "uas:commercial-subtab", "core2");
-        if (onSelectCommercialSubTab) {
-          onSelectCommercialSubTab("core2");
+        dispatchSubTabEvent("uas_inventory_section", "uas:inventory-section", "fulfillment");
+        if (onSelectInventorySection) {
+          onSelectInventorySection("fulfillment");
         } else {
-          onSelectSector("COMMERCIAL");
+          onSelectSubTab("inventory");
         }
         break;
       case "superadmin_licenses":

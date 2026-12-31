@@ -25,6 +25,7 @@ import {
 } from "@/components/BulkSelectionActionBar";
 
 interface Core2OpsPanelProps {
+  onOpenCatalogPricing?: () => void;
   onToast: (msg: string) => void;
   onRefreshState?: () => Promise<void>;
 }
@@ -180,7 +181,11 @@ const PO_STATUS_AR: Record<string, string> = {
   cancelled: "ملغى",
 };
 
-export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPanelProps) {
+export function CommercialCore2OpsPanel({
+  onOpenCatalogPricing,
+  onToast,
+  onRefreshState,
+}: Core2OpsPanelProps) {
   const formUid = useId();
   const [showScanner, setShowScanner] = useState(false);
   const [tab, setTab] = useState<Core2SubTab>(() => {
@@ -441,9 +446,13 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
             type="button"
             data-testid="core2-open-catalog-pricing-btn"
             onClick={() => {
+              if (onOpenCatalogPricing) {
+                onOpenCatalogPricing();
+                return;
+              }
               if (typeof window !== "undefined") {
-                window.sessionStorage.setItem("uas_commercial_subtab", "warehouse");
-                window.dispatchEvent(new CustomEvent("uas:commercial-subtab", { detail: "warehouse" }));
+                window.sessionStorage.setItem("uas_inventory_section", "catalog");
+                window.dispatchEvent(new CustomEvent("uas:inventory-section", { detail: "catalog" }));
               }
             }}
             className="px-3 py-2 rounded-xl border border-emerald-400 text-emerald-700 dark:text-emerald-300 font-bold inline-flex items-center gap-1.5 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"

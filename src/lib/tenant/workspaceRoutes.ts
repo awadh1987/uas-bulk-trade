@@ -1,11 +1,14 @@
 import type { TabId } from "@/types/uas";
 import type { SectorType } from "@/lib/clientPortal/portalPolicy";
 
+export type InventorySectionId = "items" | "catalog" | "fulfillment";
+
 export interface WorkspaceRouteSection {
   tab: TabId;
   sector?: SectorType;
   customersSection?: "cards" | "portal" | "ledger" | "both" | "whatsapp";
   salesViewMode?: "sales" | "customers" | "procurement" | "inventory" | "portal";
+  inventorySection?: InventorySectionId;
 }
 
 /**
@@ -13,12 +16,12 @@ export interface WorkspaceRouteSection {
  * Maps Arabic-aligned commercial ERP domains and workspace shortcuts deterministically.
  */
 export const WORKSPACE_ROUTE_SECTIONS: Record<string, WorkspaceRouteSection> = {
-  commercial: { tab: "commercial", sector: "COMMERCIAL" },
-  "inbound-outbound": { tab: "inventory", sector: "COMMERCIAL" },
+  commercial: { tab: "customers", customersSection: "portal", sector: "COMMERCIAL" },
+  "inbound-outbound": { tab: "inventory", inventorySection: "fulfillment", sector: "COMMERCIAL" },
   payments: { tab: "treasury" },
   dashboard: { tab: "dashboard" },
   sales: { tab: "sales", salesViewMode: "sales" },
-  inventory: { tab: "inventory", sector: "COMMERCIAL" },
+  inventory: { tab: "inventory", inventorySection: "items", sector: "COMMERCIAL" },
   harvest: { tab: "dashboard", sector: "COMMERCIAL" },
   customers: { tab: "customers", customersSection: "cards" },
   accounting: { tab: "coa" },
@@ -32,6 +35,41 @@ export const WORKSPACE_ROUTE_SECTIONS: Record<string, WorkspaceRouteSection> = {
   system: { tab: "system" },
   audit: { tab: "audit" },
 };
+
+/**
+ * Resolves any legacy `/commercial` or `#/commercial/...` link/bookmark to its canonical Phase 7 destination:
+ * - warehouse / catalog / catalog-pricing / pricing -> Inventory: Catalog & Pricing
+ * - core2 / dispatch / inbound / outbound / returns -> Inventory: Fulfillment & Dispatch
+ * - /commercial / orders / overview -> Client Portal Hub (/sales/portal)
+ */
+export function resolveLegacyCommercialRedirect(
+  rawHashOrSub?: string | null
+): WorkspaceRouteSection {
+  let token = String(rawHashOrSub || "").trim().toLowerCase();
+  if (token.startsWith("#")) token = token.replace(/^#\/?/, "");
+  if (token.startsWith("commercial/")) token = token.slice("commercial/".length);
+  if (token === "commercial") token = "";
+  const segment = token.split("/")[0] || "";
+  switch (segment) {
+    case "warehouse":
+    case "catalog":
+    case "catalog-pricing":
+    case "catalog_pricing":
+    case "pricing":
+    case "board":
+      return { tab: "inventory", inventorySection: "catalog", sector: "COMMERCIAL" };
+    case "core2":
+    case "dispatch":
+    case "inbound":
+    case "outbound":
+    case "returns":
+      return { tab: "inventory", inventorySection: "fulfillment", sector: "COMMERCIAL" };
+    case "orders":
+    case "overview":
+    default:
+      return { tab: "customers", customersSection: "portal", sector: "COMMERCIAL" };
+  }
+}
 
 export const WORKSPACE_SALES_SUBSECTIONS: Record<string, WorkspaceRouteSection> = {
   portal: { tab: "customers", customersSection: "portal" },
@@ -87,11 +125,9 @@ export function isHashStaleForWorkspaceRoute(
   const route = resolveWorkspaceRouteSection(pathname);
   if (!route) return false;
 
-  if (route.tab === "customers") {
-    // Clean /sales/portal and /sales/ledgers paths own their section directly; any #/... hash is stale
-    return true;
-  }
-  if (route.tab === "sales") {
+  if (route.tab === "customers" || route.tab === "sales" || route.tab === "inventory") {
+    // Clean dedicated paths (/sales/portal, /sales/ledgers, /sales/invoices, /inventory, /inbound-outbound)
+    // own their section directly; any #/... hash (including stale #/commercial/...) should be stripped.
     return true;
   }
   if (route.tab === "system") {
@@ -108,12 +144,13 @@ export function resolveCanonicalWorkspacePath(params: {
   activeTradingSector: SectorType;
   customersInitialSection?: "cards" | "portal" | "ledger" | "both" | "whatsapp";
   salesViewMode?: "sales" | "customers" | "procurement" | "inventory" | "portal";
+  inventorySection?: InventorySectionId;
   preferHarvestPath?: boolean;
   currentPath?: string;
 }): string {
   switch (params.activeTab) {
     case "commercial":
-      return "/commercial";
+      return "/sales/portal";
     case "customers":
       return params.customersInitialSection === "portal"
         ? "/sales/portal"
@@ -125,7 +162,9 @@ export function resolveCanonicalWorkspacePath(params: {
     case "treasury":
       return "/payments";
     case "inventory":
-      return params.currentPath === "/inventory" ? "/inventory" : "/inbound-outbound";
+      return params.inventorySection === "fulfillment"
+        ? "/inbound-outbound"
+        : "/inventory";
     case "coa":
       return params.currentPath === "/coa" ? "/coa" : "/accounting";
     case "ledger":

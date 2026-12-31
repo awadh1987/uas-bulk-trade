@@ -197,12 +197,12 @@ export function MobileBottomNav({
             type="button"
             onClick={() =>
               onSwitchTab(
-                canAccessModule(currentUser, "commercial")
-                  ? "commercial"
-                  : canAccessModule(currentUser, "sales")
+                canAccessModule(currentUser, "sales")
                   ? "sales"
                   : canAccessModule(currentUser, "procurement")
                   ? "procurement"
+                  : canAccessModule(currentUser, "inventory")
+                  ? "inventory"
                   : "dashboard"
               )
             }
