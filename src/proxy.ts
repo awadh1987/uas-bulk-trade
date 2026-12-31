@@ -21,6 +21,47 @@ const TENANT_FAVICON_ROUTES = new Set<string>([
   "/favicon-16x16.png",
 ]);
 
+const PROTECTED_ERP_PREFIXES = [
+  "/dashboard",
+  "/sales",
+  "/inventory",
+  "/customers",
+  "/accounting",
+  "/coa",
+  "/ledger",
+  "/procurement",
+  "/reports",
+  "/projects",
+  "/expenses",
+  "/workers",
+  "/system",
+  "/audit",
+  "/commercial",
+  "/inbound-outbound",
+  "/payments",
+] as const;
+
+function matchesPathPrefix(pathname: string, prefixes: readonly string[]): boolean {
+  return prefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+}
+
+function isSensitiveAdminPath(pathname: string): boolean {
+  return (
+    pathname === "/admin" ||
+    pathname.startsWith("/admin/") ||
+    pathname === "/control-panel" ||
+    pathname.startsWith("/control-panel/") ||
+    pathname === "/superadmin" ||
+    pathname.startsWith("/superadmin/")
+  );
+}
+
+function applySensitiveAdminHeaders(res: NextResponse): NextResponse {
+  res.headers.set("X-Robots-Tag", "noindex, nofollow");
+  res.headers.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  return res;
+}
+
 export function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
   if (!pathname.startsWith("/api/") && (request.headers.has("next-action") || request.method === "POST")) {
@@ -67,18 +108,22 @@ export function proxy(request: NextRequest) {
   }
 
   const isApiRoute = pathname.startsWith("/api/");
+  const sensitiveAdminRoute = isSensitiveAdminPath(pathname);
 
   // Isolated platform admin portal host: only admin/auth surfaces are served; tenant workspaces,
   // client portals and public tenant APIs are not reachable from this hostname.
-  if (isAdminPortalRequestHeaders(request.headers)) {
+  const onAdminPortalHost = isAdminPortalRequestHeaders(request.headers);
+  if (onAdminPortalHost) {
     if (pathname === "/") {
-      return NextResponse.redirect(new URL("/control-panel", request.url));
+      return applySensitiveAdminHeaders(NextResponse.redirect(new URL("/control-panel", request.url)));
     }
     if (!isAdminPortalPathAllowed(pathname)) {
-      return new NextResponse(JSON.stringify({ error: "Not found" }), {
-        status: 404,
-        headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
-      });
+      return applySensitiveAdminHeaders(
+        new NextResponse(JSON.stringify({ error: "Not found" }), {
+          status: 404,
+          headers: { "Content-Type": "application/json" },
+        })
+      );
     }
   }
 
@@ -193,6 +238,66 @@ export function proxy(request: NextRequest) {
     );
   }
 
+  if (!isApiRoute && marketHostInfo.isMarketplaceHost && (pathname === "/admin" || pathname.startsWith("/admin/"))) {
+    const destOrigin = marketHostInfo.tenantSlug
+      ? `https://${marketHostInfo.tenantSlug}.${marketHostInfo.rootDomain}`
+      : `https://${marketHostInfo.rootDomain}`;
+    return applySensitiveAdminHeaders(NextResponse.redirect(`${destOrigin}/admin`, 307));
+  }
+
+  const isTenantPlatformAdminAttempt =
+    !isApiRoute &&
+    Boolean(resolvedSlug) &&
+    (pathname === "/control-panel" ||
+      pathname.startsWith("/control-panel/") ||
+      pathname === "/superadmin" ||
+      pathname.startsWith("/superadmin/"));
+  if (isTenantPlatformAdminAttempt) {
+    return applySensitiveAdminHeaders(
+      new NextResponse("Not Found", {
+        status: 404,
+        headers: { "Content-Type": "text/plain; charset=utf-8", Vary: "Host, X-Forwarded-Host" },
+      })
+    );
+  }
+
+  const sessionCookieVal = request.cookies.get(SESSION_COOKIE_NAME)?.value || null;
+  const sessionCookieTid = readUnverifiedSessionTenantFromCookie(sessionCookieVal);
+
+  // Unauthenticated access to /control-panel or /superadmin on apex/adminportal -> redirect to /admin
+  const isPlatformConsolePath =
+    !isApiRoute &&
+    (onAdminPortalHost || (!resolvedSlug && !marketHostInfo.isMarketplaceHost && isApexCloudHost(effectiveHost))) &&
+    (pathname === "/control-panel" ||
+      pathname.startsWith("/control-panel/") ||
+      pathname === "/superadmin" ||
+      pathname.startsWith("/superadmin/"));
+  if (isPlatformConsolePath) {
+    const hasPlatformSession = Boolean(sessionCookieVal && (!sessionCookieTid || sessionCookieTid === "default"));
+    if (!hasPlatformSession) {
+      return applySensitiveAdminHeaders(NextResponse.redirect(new URL("/admin", request.url), 307));
+    }
+  }
+
+  // Unauthenticated access to protected ERP workspace routes
+  const isProtectedErpPath = !isApiRoute && matchesPathPrefix(pathname, PROTECTED_ERP_PREFIXES);
+  if (isProtectedErpPath) {
+    if (resolvedSlug) {
+      const expectedSlug = resolvedSlug.toLowerCase();
+      const matchesTenant = Boolean(
+        sessionCookieVal &&
+        sessionCookieTid &&
+        sessionCookieTid !== "default" &&
+        sessionCookieTid.replace(/_/g, "-") === expectedSlug
+      );
+      if (!matchesTenant) {
+        return applySensitiveAdminHeaders(NextResponse.redirect(new URL("/admin", request.url), 307));
+      }
+    } else if (!marketHostInfo.isMarketplaceHost && isApexCloudHost(effectiveHost)) {
+      return NextResponse.redirect(new URL("/", request.url), 307);
+    }
+  }
+
   const requestHeaders = new Headers(request.headers);
   const explicitQuerySlug = (request.nextUrl.searchParams.get("slug") || "").trim().toLowerCase();
   const onApexWithoutSubdomain =
@@ -284,6 +389,9 @@ export function proxy(request: NextRequest) {
   response.headers.append("Vary", "Host, X-Forwarded-Host");
   if (resolvedSlug) {
     response.headers.set("x-uas-tenant-slug", resolvedSlug);
+  }
+  if (sensitiveAdminRoute) {
+    applySensitiveAdminHeaders(response);
   }
 
   const shouldClearCrossTenantNavCookies =

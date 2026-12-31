@@ -145,6 +145,11 @@ export default function ControlPanelPage() {
       setStoredSessionToken(null);
       setActorEmail("");
       setAuthState("unauthenticated");
+      if (typeof window !== "undefined") {
+        // Full navigation clears React state and sends cleared HttpOnly cookie to proxy.
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+        window.location.assign(`${window.location.origin}/admin`);
+      }
     }
   }
 

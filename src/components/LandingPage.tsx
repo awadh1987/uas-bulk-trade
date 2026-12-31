@@ -11,7 +11,6 @@ import {
   Download,
   ExternalLink,
   Globe2,
-  Lock,
   MapPin,
   MessageCircle,
   Monitor,
@@ -94,8 +93,8 @@ interface LandingPageProps {
   theme?: ThemeName;
   currentUser?: UasUser | null;
   initialTenantSlug?: string | null;
-  onEnterErp: (tab?: TabId) => void;
-  onOpenLogin: () => void;
+  onEnterErp?: (tab?: TabId) => void;
+  onOpenLogin?: () => void;
   onOpenClientPortal?: (
     initialAuthTab?: "login" | "register",
     initialSection?: ClientPortalEntrySection
@@ -153,10 +152,7 @@ export function LandingPage({
   state,
   lang,
   theme = "emerald",
-  currentUser,
   initialTenantSlug = null,
-  onEnterErp,
-  onOpenLogin,
   onOpenClientPortal,
   onToggleLang,
   onChangeTheme,
@@ -865,16 +861,6 @@ export function LandingPage({
               <Globe2 className="w-3.5 h-3.5 shrink-0" />
               <span>{isAr ? "English" : "العربية"}</span>
             </button>
-
-            <button
-              type="button"
-              data-testid="root-login-cta"
-              onClick={currentUser ? () => onEnterErp("dashboard") : onOpenLogin}
-              className="shrink-0 whitespace-nowrap px-3 sm:px-4 py-2 rounded-xl accent-bg text-xs font-extrabold shadow-sm flex items-center gap-2 hover:opacity-95 transition uas-light-btn"
-            >
-              <Lock className="w-3.5 h-3.5 shrink-0" />
-              <span>{isAr ? "دخول" : "Sign In"}</span>
-            </button>
           </div>
         </div>
       </header>
@@ -918,9 +904,92 @@ export function LandingPage({
               </SlideIn>
             )}
 
+            {/* Public Commercial / Customer-Facing Hero CTAs (zero ERP / admin / sign-in links) */}
+            <div className="flex flex-wrap items-center gap-3 pt-1" data-testid="landing-hero-ctas">
+              {isTenantStoreMode ? (
+                <>
+                  <a
+                    href={marketplaceUrl}
+                    data-testid="hero-tenant-storefront-cta"
+                    className="px-5 py-3 rounded-2xl accent-bg text-xs sm:text-sm font-black shadow-md hover:opacity-95 transition inline-flex items-center gap-2"
+                  >
+                    <ShoppingBag className="w-4 h-4 shrink-0" />
+                    <span>{isAr ? "متجرنا الإلكتروني" : "My Storefront"}</span>
+                  </a>
+                  {onOpenClientPortal ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenClientPortal("login", "new_request")}
+                      data-testid="hero-tenant-portal-cta"
+                      className="px-5 py-3 rounded-2xl border border-emerald-500/40 bg-white/85 dark:bg-slate-900/75 text-emerald-800 dark:text-emerald-200 text-xs sm:text-sm font-extrabold hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition inline-flex items-center gap-2"
+                    >
+                      <Users className="w-4 h-4 shrink-0" />
+                      <span>{isAr ? "بوابة العملاء" : "Client Portal"}</span>
+                    </button>
+                  ) : (
+                    <Link
+                      href="/client/portal/"
+                      data-testid="hero-tenant-portal-cta"
+                      className="px-5 py-3 rounded-2xl border border-emerald-500/40 bg-white/85 dark:bg-slate-900/75 text-emerald-800 dark:text-emerald-200 text-xs sm:text-sm font-extrabold hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition inline-flex items-center gap-2"
+                    >
+                      <Users className="w-4 h-4 shrink-0" />
+                      <span>{isAr ? "بوابة العملاء" : "Client Portal"}</span>
+                    </Link>
+                  )}
+                  <Link
+                    href="/portal/kiosk"
+                    data-testid="hero-tenant-kiosk-cta"
+                    className="px-5 py-3 rounded-2xl border border-indigo-500/40 bg-indigo-50/80 dark:bg-indigo-950/35 text-indigo-800 dark:text-indigo-200 text-xs sm:text-sm font-extrabold hover:bg-indigo-100 dark:hover:bg-indigo-950/60 transition inline-flex items-center gap-2"
+                  >
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                    <span>{isAr ? "بوابة الحضور" : "In-Person Gate"}</span>
+                  </Link>
+                </>
+              ) : (
+                <>
+                  <a
+                    href={marketplaceUrl}
+                    data-testid="hero-marketplace-cta"
+                    className="px-5 py-3 rounded-2xl accent-bg text-xs sm:text-sm font-black shadow-md hover:opacity-95 transition inline-flex items-center gap-2"
+                  >
+                    <ShoppingBag className="w-4 h-4 shrink-0" />
+                    <span>{isAr ? "تصفح السوق التجاري" : "Browse Marketplace"}</span>
+                  </a>
+                  {onOpenClientPortal ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenClientPortal("login", "new_request")}
+                      data-testid="hero-client-portal-cta"
+                      className="px-5 py-3 rounded-2xl border border-emerald-500/40 bg-white/85 dark:bg-slate-900/75 text-emerald-800 dark:text-emerald-200 text-xs sm:text-sm font-extrabold hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition inline-flex items-center gap-2"
+                    >
+                      <Users className="w-4 h-4 shrink-0" />
+                      <span>{isAr ? "بوابة العملاء" : "Client Portal"}</span>
+                    </button>
+                  ) : (
+                    <Link
+                      href="/client/portal/"
+                      data-testid="hero-client-portal-cta"
+                      className="px-5 py-3 rounded-2xl border border-emerald-500/40 bg-white/85 dark:bg-slate-900/75 text-emerald-800 dark:text-emerald-200 text-xs sm:text-sm font-extrabold hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition inline-flex items-center gap-2"
+                    >
+                      <Users className="w-4 h-4 shrink-0" />
+                      <span>{isAr ? "بوابة العملاء" : "Client Portal"}</span>
+                    </Link>
+                  )}
+                  <a
+                    href="#subscribe"
+                    data-testid="hero-free-trial-cta"
+                    className="px-5 py-3 rounded-2xl border border-amber-500/45 bg-amber-50/85 dark:bg-amber-950/35 text-amber-800 dark:text-amber-200 text-xs sm:text-sm font-extrabold hover:bg-amber-100 dark:hover:bg-amber-950/60 transition inline-flex items-center gap-2"
+                  >
+                    <TrendingUp className="w-4 h-4 shrink-0" />
+                    <span>{isAr ? "ابدأ التجربة المجانية" : "Start Free Trial"}</span>
+                  </a>
+                </>
+              )}
+            </div>
+
             {(cmsHeroPrimaryCta || cmsHeroSecondaryCta) && (
               <div className="flex flex-wrap items-center gap-3 pt-1">
-                {cmsHeroPrimaryCta && (
+                {cmsHeroPrimaryCta && !cmsHeroPrimaryCta.url.startsWith("/admin") && (
                   <Link
                     href={cmsHeroPrimaryCta.url}
                     className="px-5 py-2.5 rounded-2xl accent-bg text-xs sm:text-sm font-black shadow-md hover:opacity-95 transition"
@@ -928,7 +997,7 @@ export function LandingPage({
                     {cmsHeroPrimaryCta.label}
                   </Link>
                 )}
-                {cmsHeroSecondaryCta && (
+                {cmsHeroSecondaryCta && !cmsHeroSecondaryCta.url.startsWith("/admin") && (
                   <Link
                     href={cmsHeroSecondaryCta.url}
                     className="px-5 py-2.5 rounded-2xl border border-emerald-500/40 bg-white/80 dark:bg-slate-900/70 text-emerald-800 dark:text-emerald-200 text-xs sm:text-sm font-extrabold hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition"
@@ -1099,7 +1168,7 @@ export function LandingPage({
                           className="min-h-[46px] px-4 py-2.5 rounded-2xl accent-bg text-xs sm:text-sm font-black inline-flex items-center justify-center gap-2 shadow-sm hover:opacity-95 transition"
                         >
                           <Users className="w-4 h-4 shrink-0" />
-                          <span>{isAr ? "دخول بوابة العملاء" : "Client Portal Sign In"}</span>
+                          <span>{isAr ? "دخول بوابة العملاء" : "Open Client Portal"}</span>
                         </button>
 
                         <button
@@ -1160,7 +1229,7 @@ export function LandingPage({
                           className="min-h-[46px] px-4 py-2.5 rounded-2xl accent-bg text-xs sm:text-sm font-black inline-flex items-center justify-center gap-2 shadow-sm hover:opacity-95 transition"
                         >
                           <Users className="w-4 h-4 shrink-0" />
-                          <span>{isAr ? "دخول بوابة العملاء" : "Client Portal Sign In"}</span>
+                          <span>{isAr ? "دخول بوابة العملاء" : "Open Client Portal"}</span>
                         </Link>
 
                         <Link

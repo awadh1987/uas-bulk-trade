@@ -13,7 +13,11 @@ import {
   getUserSessionRevocation,
 } from "@/lib/controlPanel/governanceStore";
 import { isTenantAdminRole } from "@/lib/licensing/seatContext";
+import { isAdminPortalRequestHeaders } from "@/lib/licensing/adminPortalHost";
+import { isPlatformOwnerIdentity } from "@/lib/licensing/platformOwnerAuth";
+import { isApexCloudHost } from "@/lib/tenant/edgeHostRouting";
 import { jsonError } from "@/lib/apiHelpers";
+import { logStructured } from "@/lib/observability/structuredLog";
 import {
   consumeSlidingRateLimit,
   extractTrustedClientIp,
@@ -112,13 +116,67 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         });
 
     // Constant-time anti-enumeration: always run scrypt verification before returning 401
+    const logFailedLogin = async (reason: string, matchedUserId?: string | null) => {
+      logStructured("warn", "auth_login_failed", {
+        reason,
+        tenantId: activeTenantId,
+        identifier: accountKey,
+        ip: clientIp === "unknown" ? null : clientIp,
+      });
+      if (!matchedUserId) return;
+      try {
+        await prisma.auditLog.create({
+          data: {
+            userId: matchedUserId,
+            action: "LOGIN_FAILED",
+            entity: "User",
+            entityId: matchedUserId,
+            details: {
+              identifier: accountKey,
+              reason,
+              tenantId: activeTenantId,
+            },
+            ipAddress: clientIp === "unknown" ? null : clientIp,
+          },
+        });
+      } catch {
+        // Non-fatal audit write fallback
+      }
+    };
+
     if (!user) {
       verifyPassword(password, DUMMY_LOGIN_HASH);
+      await logFailedLogin("USER_NOT_FOUND");
       return invalidCredentialsResponse();
     }
 
     if (!verifyPassword(password, user.passwordHash)) {
+      await logFailedLogin("INVALID_PASSWORD", user.id);
       return invalidCredentialsResponse();
+    }
+
+    // Strict host-to-account scope isolation:
+    // Platform apex / adminportal hosts accept ONLY platform owner accounts.
+    const reqEffectiveHost = req.headers.get("x-forwarded-host") || req.headers.get("host");
+    const isPlatformHostLogin =
+      activeTenantId === "default" &&
+      (isAdminPortalRequestHeaders(req.headers) || isApexCloudHost(reqEffectiveHost));
+    if (
+      isPlatformHostLogin &&
+      !isPlatformOwnerIdentity({
+        role: user.role,
+        email: user.email,
+        username: user.username,
+      })
+    ) {
+      await logFailedLogin("HOST_ROLE_MISMATCH", user.id);
+      return NextResponse.json(
+        {
+          error: "هذا الحساب غير مخول بالدخول إلى لوحة تحكم المنصة / Account not authorized for platform administration",
+          code: "HOST_ROLE_MISMATCH",
+        },
+        { status: 403, headers: { "Cache-Control": "no-store" } }
+      );
     }
 
     // Only disclose account/license/device status AFTER password verification succeeds

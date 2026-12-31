@@ -62,6 +62,7 @@ export function isAdminPortalEnforced(): boolean {
 }
 
 const ADMIN_PORTAL_ALLOWED_PREFIXES = [
+  "/admin",
   "/control-panel",
   "/superadmin",
   "/api/control-panel",

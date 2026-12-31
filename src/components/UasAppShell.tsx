@@ -1643,6 +1643,12 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
     setSearchModalOpen(false);
     setVoucherModal(null);
     setCurrentUser(null);
+    if (typeof window !== "undefined" && !isInstalledClientApp()) {
+      // Full navigation clears React/in-memory tenant state and sends cleared HttpOnly cookie to proxy.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign(`${window.location.origin}/admin`);
+      return;
+    }
     setViewMode("login");
     showToast("تم تسجيل الخروج بنجاح / Logged out successfully");
   }
