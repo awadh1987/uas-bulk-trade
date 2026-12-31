@@ -147,7 +147,11 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
-export function UasAppShell() {
+export interface UasAppShellProps {
+  initialTenantSlug?: string | null;
+}
+
+export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {}) {
   const formUid = useId();
   const isHydrated = useSyncExternalStore(shellNoopSubscribe, () => true, () => false);
   const [state, setState] = useState<UasBootstrapState>(INITIAL_FALLBACK_STATE);
@@ -1728,6 +1732,7 @@ export function UasAppShell() {
           lang={lang}
           theme={theme}
           currentUser={currentUser}
+          initialTenantSlug={initialTenantSlug}
           onChangeTheme={(nextTheme) => setTheme(nextTheme)}
           onEnterErp={(tab) => {
             if (!currentUser) {

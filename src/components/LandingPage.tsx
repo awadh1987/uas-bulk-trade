@@ -45,7 +45,11 @@ import {
 } from "@/lib/commercialLandingCopy";
 import { fmtNum } from "@/lib/formulas";
 import { openExternalOrWhatsApp } from "@/lib/nativeBridge";
-import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
+import {
+  buildMarketplaceHubUrl,
+  buildTenantMarketplaceUrl,
+  extractSubdomainSlugFromHost,
+} from "@/lib/tenant/edgeHostRouting";
 import { isSafeActionUrl, isSafeMediaUrl } from "@/lib/security/safeUrl";
 import type {
   CmsLandingSectionDto,
@@ -89,6 +93,7 @@ interface LandingPageProps {
   lang: LanguageCode;
   theme?: ThemeName;
   currentUser?: UasUser | null;
+  initialTenantSlug?: string | null;
   onEnterErp: (tab?: TabId) => void;
   onOpenLogin: () => void;
   onOpenClientPortal?: (
@@ -149,6 +154,7 @@ export function LandingPage({
   lang,
   theme = "emerald",
   currentUser,
+  initialTenantSlug = null,
   onEnterErp,
   onOpenLogin,
   onOpenClientPortal,
@@ -222,14 +228,24 @@ export function LandingPage({
     welcomeNoticeEn?: string;
     supportEmail?: string;
   } | null>(null);
+  const [tenantStoreStats, setTenantStoreStats] = useState<{
+    publishedItemCount: number;
+    categoryCount: number;
+    loaded: boolean;
+  }>({ publishedItemCount: 0, categoryCount: 0, loaded: false });
+  const normalizedInitialSlug =
+    initialTenantSlug && initialTenantSlug !== "default"
+      ? initialTenantSlug.trim().toLowerCase()
+      : null;
   const displayRootForRender = resolveDisplayRootDomain();
+  const resolvedBootstrapSlug = hydratedHostSlug || normalizedInitialSlug;
   const tenantPortalInfo =
     fetchedTenantPortalInfo ??
-    (hydratedHostSlug
+    (resolvedBootstrapSlug
       ? {
           isTenantWorkspace: true,
-          tenantSlug: hydratedHostSlug,
-          tenantUrl: `https://${hydratedHostSlug}.${displayRootForRender}`,
+          tenantSlug: resolvedBootstrapSlug,
+          tenantUrl: `https://${resolvedBootstrapSlug}.${displayRootForRender}`,
         }
       : null);
 
@@ -406,20 +422,72 @@ export function LandingPage({
     (window.location.hostname === "localhost" ||
       window.location.hostname === "127.0.0.1" ||
       /^\d{1,3}(?:\.\d{1,3}){3}$/.test(window.location.hostname));
-  const buildMarketplaceUrl = (query?: string) => {
-    const suffix = query ? `?${query.replace(/^\?/, "")}` : "";
-    if (isInstalledApp || isLocalHostRuntime) {
-      return `/marketplace${suffix}`;
-    }
-    return `https://market.${displayRootDomain}${suffix}`;
-  };
-  const marketplaceUrl = buildMarketplaceUrl();
-  const marketplaceB2bUrl = buildMarketplaceUrl("mode=b2b");
+  const useLocalMarketplacePaths = isInstalledApp || isLocalHostRuntime;
+  const activeTenantSlugRaw =
+    tenantPortalInfo?.tenantSlug ||
+    effectiveProfile?.tenantSlug ||
+    normalizedInitialSlug ||
+    null;
+  const activeTenantSlug =
+    activeTenantSlugRaw && activeTenantSlugRaw !== "default"
+      ? activeTenantSlugRaw.trim().toLowerCase()
+      : null;
+  const isTenantStoreMode = Boolean(activeTenantSlug && isTenantBranded);
+
+  useEffect(() => {
+    if (!isTenantStoreMode || !activeTenantSlug) return;
+    let active = true;
+    fetch(
+      `/api/public/marketplace?tenant=${encodeURIComponent(activeTenantSlug)}&locked=1&pageSize=1`,
+      { cache: "no-store" }
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          d: {
+            pagination?: { total?: number };
+            categories?: unknown[];
+          } | null
+        ) => {
+          if (!active || !d) return;
+          setTenantStoreStats({
+            publishedItemCount: Number(d.pagination?.total ?? 0),
+            categoryCount: Array.isArray(d.categories) ? d.categories.length : 0,
+            loaded: true,
+          });
+        }
+      )
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, [activeTenantSlug, isTenantStoreMode]);
+
+  const marketplaceUrl = isTenantStoreMode && activeTenantSlug
+    ? buildTenantMarketplaceUrl(activeTenantSlug, displayRootDomain, {
+        isLocalHost: useLocalMarketplacePaths,
+      })
+    : buildMarketplaceHubUrl(displayRootDomain, {
+        isLocalHost: useLocalMarketplacePaths,
+      });
+  const marketplaceB2bUrl = useLocalMarketplacePaths
+    ? isTenantStoreMode && activeTenantSlug
+      ? buildTenantMarketplaceUrl(activeTenantSlug, displayRootDomain, {
+          isLocalHost: true,
+          extraQuery: "mode=b2b",
+        })
+      : buildMarketplaceHubUrl(displayRootDomain, {
+          isLocalHost: true,
+          extraQuery: "mode=b2b",
+        })
+    : `${marketplaceUrl}/?mode=b2b`;
+  const marketplaceHostLabel = isTenantStoreMode && activeTenantSlug
+    ? `market-${activeTenantSlug}.${displayRootDomain}`
+    : `market.${displayRootDomain}`;
   const totalPublishedMarketplaceItems = activeTenants.reduce(
     (sum, t) => sum + (Number(t.publishedItemCount) || 0),
     0
   );
-  const activeTenantSlug = tenantPortalInfo?.tenantSlug || effectiveProfile?.tenantSlug || null;
   const activeTenantUrl =
     tenantPortalInfo?.tenantUrl ||
     (activeTenantSlug ? `https://${activeTenantSlug}.${displayRootDomain}` : null);
@@ -737,16 +805,25 @@ export function LandingPage({
               </div>
             )}
 
+            <a
+              href={marketplaceUrl}
+              data-testid="landing-nav-marketplace-cta"
+              className="shrink-0 whitespace-nowrap px-2.5 sm:px-3.5 py-2 rounded-xl border border-amber-500/50 bg-amber-50 dark:bg-amber-950/35 text-amber-800 dark:text-amber-200 text-xs font-extrabold flex items-center gap-1.5 hover:bg-amber-100 dark:hover:bg-amber-950/60 transition"
+            >
+              <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {isTenantStoreMode
+                  ? isAr
+                    ? "السوق التجاري"
+                    : "Storefront"
+                  : isAr
+                    ? "السوق التجاري"
+                    : "Marketplace"}
+              </span>
+            </a>
+
             {!isTenantBranded && (
               <>
-                <a
-                  href={marketplaceUrl}
-                  data-testid="landing-nav-marketplace-cta"
-                  className="shrink-0 whitespace-nowrap px-2.5 sm:px-3.5 py-2 rounded-xl border border-amber-500/50 bg-amber-50 dark:bg-amber-950/35 text-amber-800 dark:text-amber-200 text-xs font-extrabold flex items-center gap-1.5 hover:bg-amber-100 dark:hover:bg-amber-950/60 transition"
-                >
-                  <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
-                  <span>{isAr ? "السوق التجاري" : "Marketplace"}</span>
-                </a>
                 {onOpenClientPortal ? (
                   <button
                     type="button"
@@ -1266,126 +1343,174 @@ export function LandingPage({
           </section>
         )}
 
-        {/* Clean Live Commercial Marketplace Showcase Banner pointing to market.<domain> */}
-        {!isTenantBranded && (
-          <section
-            id="live-marketplace-showcase"
-            data-testid="landing-marketplace-banner"
-            className="max-w-7xl mx-auto px-4 sm:px-8 py-6 sm:py-8"
-          >
-            <SlideIn direction="curtain-up" durationMs={650}>
-              <div className="relative overflow-hidden rounded-3xl border border-emerald-500/30 dark:border-emerald-400/25 bg-[var(--bg-card)] shadow-xl">
-                {/* Ambient panoramic backdrop layers */}
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -top-24 -start-20 w-80 h-80 rounded-full bg-emerald-500/20 blur-3xl"
-                />
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -bottom-28 -end-20 w-96 h-96 rounded-full bg-amber-500/15 blur-3xl"
-                />
-                <div className="relative grid grid-cols-1 lg:grid-cols-12 gap-6 p-6 sm:p-9 items-center">
-                  <div className="lg:col-span-7 space-y-4">
-                    <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full accent-badge text-xs font-black">
-                      <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                      <Store className="w-3.5 h-3.5" />
-                      <span>
-                        {isAr ? "السوق التجاري المباشر" : "Live Commercial Marketplace"}
-                      </span>
-                      <span className="font-mono text-[10px] opacity-80" dir="ltr">
-                        market.{displayRootDomain}
-                      </span>
-                    </div>
-
-                    <h3 className="text-2xl sm:text-3xl font-black leading-tight tracking-tight text-[var(--text-primary)]">
-                      {isAr
-                        ? "اكتشف عروض الجملة والمخزون المباشر من جميع التجار المعتمدين"
-                        : "Discover Live Wholesale Offers & Verified Merchant Catalogs"}
-                    </h3>
-
-                    <p className="text-sm text-[var(--text-secondary)] leading-relaxed max-w-2xl">
-                      {isAr
-                        ? "منصة سوق مستقلة بواجهة عرض بانورامية، تحويل فوري لوحدات البيع (حبة / شدة / كرتون)، مشاركة إعلانات الأصناف وطلب مباشر عبر واتساب، وسلة مشتريات موحدة للطلبات الفردية وطلبات الشركات B2B."
-                        : "Dedicated panoramic storefront with real-time Multi-UOM pricing (piece / pack / carton), viral product ad sharing, 1-click WhatsApp inquiries, and unified multi-merchant Guest & B2B cart checkout."}
-                    </p>
-
-                    <div className="flex flex-wrap items-center gap-3 pt-1">
-                      <a
-                        href={marketplaceUrl}
-                        data-testid="landing-banner-marketplace-cta"
-                        className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl accent-bg text-sm font-black shadow-lg hover:opacity-95 transition"
-                      >
-                        <ShoppingBag className="w-4 h-4" />
-                        <span>{isAr ? "تصفح السوق التجاري المباشر" : "Open Live Marketplace"}</span>
-                        <ExternalLink className="w-4 h-4" />
-                      </a>
-                      <a
-                        href={marketplaceB2bUrl}
-                        data-testid="landing-banner-b2b-cta"
-                        className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-elevated)] hover:opacity-90 text-xs sm:text-sm font-extrabold text-[var(--text-primary)] transition"
-                      >
-                        <Store className="w-4 h-4 text-[var(--accent)]" />
-                        <span>{isAr ? "طلبات التوريد B2B" : "B2B Wholesale Mode"}</span>
-                      </a>
-                    </div>
+        {/* Live Commercial Marketplace / Dedicated Tenant Storefront Showcase Banner */}
+        <section
+          id="live-marketplace-showcase"
+          data-testid="landing-marketplace-banner"
+          className="max-w-7xl mx-auto px-4 sm:px-8 py-6 sm:py-8"
+        >
+          <SlideIn direction="curtain-up" durationMs={650}>
+            <div className="relative overflow-hidden rounded-3xl border border-emerald-500/30 dark:border-emerald-400/25 bg-[var(--bg-card)] shadow-xl">
+              {/* Ambient panoramic backdrop layers */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-24 -start-20 w-80 h-80 rounded-full bg-emerald-500/20 blur-3xl"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -bottom-28 -end-20 w-96 h-96 rounded-full bg-amber-500/15 blur-3xl"
+              />
+              <div className="relative grid grid-cols-1 lg:grid-cols-12 gap-6 p-6 sm:p-9 items-center">
+                <div className="lg:col-span-7 space-y-4">
+                  <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full accent-badge text-xs font-black">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                    <Store className="w-3.5 h-3.5" />
+                    <span>
+                      {isTenantStoreMode
+                        ? isAr
+                          ? "متجرنا الإلكتروني المباشر"
+                          : "Our Live Storefront"
+                        : isAr
+                          ? "السوق التجاري المباشر"
+                          : "Live Commercial Marketplace"}
+                    </span>
+                    <span className="font-mono text-[10px] opacity-80" dir="ltr">
+                      {marketplaceHostLabel}
+                    </span>
                   </div>
 
-                  <div className="lg:col-span-5 space-y-3">
-                    {/* Live Marketplace Stats */}
+                  <h3 className="text-2xl sm:text-3xl font-black leading-tight tracking-tight text-[var(--text-primary)]">
+                    {isTenantStoreMode
+                      ? isAr
+                        ? `تسوق مباشرة من متجر ${legalName} بواجهة بانورامية`
+                        : `Shop Wholesale & Retail Directly at ${legalName}`
+                      : isAr
+                        ? "اكتشف عروض الجملة والمخزون المباشر من جميع التجار المعتمدين"
+                        : "Discover Live Wholesale Offers & Verified Merchant Catalogs"}
+                  </h3>
+
+                  <p className="text-sm text-[var(--text-secondary)] leading-relaxed max-w-2xl">
+                    {isTenantStoreMode
+                      ? isAr
+                        ? `تصفح كافة أصناف وعروض ${legalName} المحدّثة لحظياً مع تسعير متعدد الوحدات (حبة / شدة / كرتون)، مشاركة سريعة للإعلانات، سلة مشتريات موحدة، وطلب مباشر عبر واتساب.`
+                        : `Browse live published offers from ${legalName} with Multi-UOM wholesale & retail pricing, instant ad sharing, unified cart checkout, and 1-click WhatsApp ordering.`
+                      : isAr
+                        ? "منصة سوق مستقلة بواجهة عرض بانورامية، تحويل فوري لوحدات البيع (حبة / شدة / كرتون)، مشاركة إعلانات الأصناف وطلب مباشر عبر واتساب، وسلة مشتريات موحدة للطلبات الفردية وطلبات الشركات B2B."
+                        : "Dedicated panoramic storefront with real-time Multi-UOM pricing (piece / pack / carton), viral product ad sharing, 1-click WhatsApp inquiries, and unified multi-merchant Guest & B2B cart checkout."}
+                  </p>
+
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    <a
+                      href={marketplaceUrl}
+                      data-testid="landing-banner-marketplace-cta"
+                      className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl accent-bg text-sm font-black shadow-lg hover:opacity-95 transition"
+                    >
+                      <ShoppingBag className="w-4 h-4" />
+                      <span>
+                        {isTenantStoreMode
+                          ? isAr
+                            ? "تصفح متجرنا الإلكتروني"
+                            : "Browse Our Storefront"
+                          : isAr
+                            ? "تصفح السوق التجاري المباشر"
+                            : "Open Live Marketplace"}
+                      </span>
+                      <ExternalLink className="w-4 h-4" />
+                    </a>
+                    <a
+                      href={marketplaceB2bUrl}
+                      data-testid="landing-banner-b2b-cta"
+                      className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-elevated)] hover:opacity-90 text-xs sm:text-sm font-extrabold text-[var(--text-primary)] transition"
+                    >
+                      <Store className="w-4 h-4 text-[var(--accent)]" />
+                      <span>{isAr ? "طلبات التوريد B2B" : "B2B Wholesale Mode"}</span>
+                    </a>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-5 space-y-3">
+                  {/* Live Marketplace / Tenant Storefront Stats */}
+                  {isTenantStoreMode ? (
                     <div className="grid grid-cols-2 gap-3">
                       <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-elevated)]/80 backdrop-blur-md p-4">
                         <div className="text-[11px] font-bold text-[var(--text-secondary)] flex items-center gap-1.5">
-                          <Store className="w-3.5 h-3.5 text-[var(--accent)]" />
-                          {isAr ? "التجار النشطون" : "Active Merchants"}
+                          <Package className="w-3.5 h-3.5 text-[var(--accent)]" />
+                          {isAr ? "الأصناف المعروضة" : "Published Items"}
                         </div>
                         <div className="text-2xl font-black text-[var(--accent)] mt-1">
-                          {activeTenants.length || 3}
+                          {tenantStoreStats.loaded ? fmtNum(tenantStoreStats.publishedItemCount) : "—"}
                         </div>
                       </div>
                       <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-elevated)]/80 backdrop-blur-md p-4">
                         <div className="text-[11px] font-bold text-[var(--text-secondary)] flex items-center gap-1.5">
-                          <Package className="w-3.5 h-3.5 text-amber-500" />
-                          {isAr ? "الأصناف المعروضة" : "Published SKUs"}
+                          <Store className="w-3.5 h-3.5 text-amber-500" />
+                          {isAr ? "التصنيفات النشطة" : "Active Categories"}
                         </div>
                         <div className="text-2xl font-black text-amber-600 dark:text-amber-400 mt-1">
-                          {totalPublishedMarketplaceItems > 0
-                            ? fmtNum(totalPublishedMarketplaceItems)
-                            : "2,900+"}
+                          {tenantStoreStats.loaded ? fmtNum(tenantStoreStats.categoryCount) : "—"}
                         </div>
                       </div>
                     </div>
-
-                    {/* Active Merchant Chips */}
-                    {activeTenants.length > 0 && (
-                      <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-primary)]/70 p-3.5 space-y-2">
-                        <div className="text-[11px] font-extrabold text-[var(--text-secondary)]">
-                          {isAr ? "متاجر مشاركة في السوق:" : "Featured Verified Merchants:"}
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-elevated)]/80 backdrop-blur-md p-4">
+                          <div className="text-[11px] font-bold text-[var(--text-secondary)] flex items-center gap-1.5">
+                            <Store className="w-3.5 h-3.5 text-[var(--accent)]" />
+                            {isAr ? "التجار النشطون" : "Active Merchants"}
+                          </div>
+                          <div className="text-2xl font-black text-[var(--accent)] mt-1">
+                            {activeTenants.length || 3}
+                          </div>
                         </div>
-                        <div className="flex flex-wrap gap-2">
-                          {activeTenants.slice(0, 6).map((t) => (
-                            <a
-                              key={t.slug}
-                              href={buildMarketplaceUrl(`tenant=${encodeURIComponent(t.slug)}`)}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] hover:border-[var(--accent)] text-[11px] font-bold transition max-w-full"
-                            >
-                              <span
-                                className="w-2.5 h-2.5 rounded-full shrink-0"
-                                style={{ backgroundColor: t.brandColor || "#059669" }}
-                              />
-                              <span className="truncate max-w-[160px]">
-                                {isAr ? t.nameAr : t.nameEn || t.nameAr}
-                              </span>
-                            </a>
-                          ))}
+                        <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-elevated)]/80 backdrop-blur-md p-4">
+                          <div className="text-[11px] font-bold text-[var(--text-secondary)] flex items-center gap-1.5">
+                            <Package className="w-3.5 h-3.5 text-amber-500" />
+                            {isAr ? "الأصناف المعروضة" : "Published SKUs"}
+                          </div>
+                          <div className="text-2xl font-black text-amber-600 dark:text-amber-400 mt-1">
+                            {totalPublishedMarketplaceItems > 0
+                              ? fmtNum(totalPublishedMarketplaceItems)
+                              : "2,900+"}
+                          </div>
                         </div>
                       </div>
-                    )}
-                  </div>
+
+                      {/* Active Merchant Storefront Pills */}
+                      {activeTenants.length > 0 && (
+                        <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-primary)]/70 p-3.5 space-y-2">
+                          <div className="text-[11px] font-extrabold text-[var(--text-secondary)]">
+                            {isAr ? "متاجر مشاركة في السوق:" : "Featured Verified Merchants:"}
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {activeTenants.slice(0, 6).map((t) => (
+                              <a
+                                key={t.slug}
+                                href={buildTenantMarketplaceUrl(t.slug, displayRootDomain, {
+                                  isLocalHost: useLocalMarketplacePaths,
+                                })}
+                                data-testid={`landing-merchant-storefront-pill-${t.slug}`}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] hover:border-[var(--accent)] text-[11px] font-bold transition max-w-full"
+                              >
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: t.brandColor || "#059669" }}
+                                />
+                                <span className="truncate max-w-[160px]">
+                                  {isAr ? t.nameAr : t.nameEn || t.nameAr}
+                                </span>
+                              </a>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
                 </div>
               </div>
-            </SlideIn>
-          </section>
-        )}
+            </div>
+          </SlideIn>
+        </section>
 
         {!isTenantBranded && !isInstalledApp && <SubscriptionSignup isAr={isAr} />}
 
