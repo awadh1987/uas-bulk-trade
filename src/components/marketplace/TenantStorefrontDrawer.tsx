@@ -7,12 +7,14 @@ import {
   ExternalLink,
   LogIn,
   LogOut,
+  MessageCircle,
   Minus,
   Plus,
   RefreshCw,
   ShoppingCart,
   Trash2,
   UserCheck,
+  UserPlus,
   Wallet,
   X,
 } from "lucide-react";
@@ -144,9 +146,16 @@ export function TenantStorefrontDrawer({
   const [orders, setOrders] = useState<ClientOrderRecord[]>([]);
   const [ordersLoading, setOrdersLoading] = useState(false);
 
-  // Sign-in form
+  // Sign-in / Quick-Register form
+  const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
+  const [regFullName, setRegFullName] = useState("");
+  const [regTradeName, setRegTradeName] = useState("");
+  const [regPhone, setRegPhone] = useState("");
+  const [regEmail, setRegEmail] = useState("");
+  const [regPassword, setRegPassword] = useState("");
+  const [authNotice, setAuthNotice] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
 
@@ -232,6 +241,66 @@ export function TenantStorefrontDrawer({
       active = false;
     };
   }, [open, refreshClientOrders, refreshClientSession]);
+
+  const handleQuickRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthBusy(true);
+    setAuthError("");
+    setAuthNotice("");
+    try {
+      const res = await fetch("/api/client-portal/register", {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "x-uas-tenant-id": tenantSlug,
+        },
+        body: JSON.stringify({
+          fullName: regFullName.trim(),
+          tradeName: regTradeName.trim() || undefined,
+          phone: regPhone.trim(),
+          email: regEmail.trim(),
+          password: regPassword,
+          preferredPickup: fulfillment === "delivery" ? "delivery" : "branch_pickup",
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        token?: string;
+        account?: ClientAccountInfo;
+        requiresApproval?: boolean;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.success) {
+        setAuthError(
+          data.error || (isAr ? "تعذر إنشاء الحساب الجديد" : "Could not create account")
+        );
+        return;
+      }
+      if (data.token && data.account && data.account.status === "ACTIVE") {
+        writeStoredClientToken(tenantSlug, data.token);
+        setAccount(data.account);
+        setRegPassword("");
+        setAuthNotice(data.message || (isAr ? "تم إنشاء وتفعيل حسابك بنجاح" : "Account created & activated"));
+        await refreshClientSession();
+        await refreshClientOrders();
+      } else {
+        setAuthNotice(
+          data.message ||
+            (isAr
+              ? "تم استلام طلب تسجيلك وهو بانتظار اعتماد المتجر"
+              : "Registration received — pending merchant approval")
+        );
+        setAuthMode("login");
+        setIdentifier(regPhone.trim() || regEmail.trim());
+      }
+    } catch {
+      setAuthError(isAr ? "خطأ في الاتصال بالخادم" : "Network error");
+    } finally {
+      setAuthBusy(false);
+    }
+  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -656,74 +725,168 @@ export function TenantStorefrontDrawer({
                 </>
               )}
 
-              {/* Direct Tenant Client Portal Sign-In Card when unauthenticated */}
+              {/* Direct Tenant Client Portal Sign-In / Inline Quick Registration Card when unauthenticated */}
               {!account && (
-                <form
-                  onSubmit={(e) => void handleLogin(e)}
-                  data-testid="storefront-client-login-form"
-                  className="rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-2.5 bg-slate-50/70 dark:bg-slate-900/50"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-black flex items-center gap-1.5">
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3 bg-slate-50/70 dark:bg-slate-900/50">
+                  <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-200/70 dark:bg-slate-800 p-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode("login");
+                        setAuthError("");
+                      }}
+                      className={`py-1.5 rounded-lg text-[11px] font-black inline-flex items-center justify-center gap-1 transition ${
+                        authMode === "login"
+                          ? "bg-white dark:bg-slate-950 shadow-xs text-slate-900 dark:text-white"
+                          : "text-slate-600 dark:text-slate-300"
+                      }`}
+                    >
                       <LogIn className="w-3.5 h-3.5" style={{ color: brandColor }} />
-                      <span>
-                        {isAr
-                          ? `سجل الدخول بحسابك لدى ${storeName}`
-                          : `Sign in to your ${storeName} account`}
-                      </span>
-                    </span>
+                      <span>{isAr ? "دخول العميل" : "Sign In"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="storefront-quick-register-toggle"
+                      onClick={() => {
+                        setAuthMode("register");
+                        setAuthError("");
+                      }}
+                      className={`py-1.5 rounded-lg text-[11px] font-black inline-flex items-center justify-center gap-1 transition ${
+                        authMode === "register"
+                          ? "bg-white dark:bg-slate-950 shadow-xs text-slate-900 dark:text-white"
+                          : "text-slate-600 dark:text-slate-300"
+                      }`}
+                    >
+                      <UserPlus className="w-3.5 h-3.5" style={{ color: brandColor }} />
+                      <span>{isAr ? "تسجيل سريع" : "Quick Register"}</span>
+                    </button>
                   </div>
-                  <p className="text-[11px] text-slate-500">
-                    {isAr
-                      ? "استخدم رقم الجوال أو البريد الإلكتروني المسجل في بوابة العملاء لإرسال الطلب مباشرة لحسابك."
-                      : "Use your registered Client Portal phone or email to place orders directly under your account."}
-                  </p>
+
+                  {authNotice && (
+                    <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-3 py-2 text-[11px] font-bold text-emerald-800 dark:text-emerald-300">
+                      {authNotice}
+                    </div>
+                  )}
                   {authError && (
                     <div className="text-[11px] font-bold text-rose-600">{authError}</div>
                   )}
-                  <input
-                    type="text"
-                    required
-                    value={identifier}
-                    onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder={isAr ? "رقم الجوال أو البريد الإلكتروني" : "Phone or Email"}
-                    className="w-full px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
-                  />
-                  <input
-                    type="password"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder={isAr ? "كلمة المرور" : "Password"}
-                    className="w-full px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
-                  />
-                  <button
-                    type="submit"
-                    disabled={authBusy}
-                    className="w-full py-2.5 rounded-xl text-white text-xs font-black disabled:opacity-50 transition"
-                    style={{ backgroundColor: brandColor }}
-                  >
-                    {authBusy
-                      ? isAr
-                        ? "جاري التحقق..."
-                        : "Authenticating..."
-                      : isAr
-                        ? "دخول بحساب العميل"
-                        : "Sign In"}
-                  </button>
-                  <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 pt-1">
-                    <a
-                      href={`${tenantPortalUrl}?tab=register`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[11px] font-bold hover:underline"
-                      style={{ color: brandColor }}
+
+                  {authMode === "login" ? (
+                    <form
+                      onSubmit={(e) => void handleLogin(e)}
+                      data-testid="storefront-client-login-form"
+                      className="space-y-2.5"
                     >
-                      {isAr
-                        ? `حساب جديد لدى ${storeName}`
-                        : `Register at ${storeName}`}
-                    </a>
-                    <span className="text-slate-300 dark:text-slate-700">•</span>
+                      <p className="text-[11px] text-slate-500">
+                        {isAr
+                          ? `استخدم رقم الجوال أو البريد المسجل لدى ${storeName} لإرسال الطلب مباشرة لحسابك.`
+                          : `Use your ${storeName} phone or email to place orders directly under your account.`}
+                      </p>
+                      <input
+                        type="text"
+                        required
+                        value={identifier}
+                        onChange={(e) => setIdentifier(e.target.value)}
+                        placeholder={isAr ? "رقم الجوال أو البريد الإلكتروني" : "Phone or Email"}
+                        className="w-full px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                      />
+                      <input
+                        type="password"
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder={isAr ? "كلمة المرور" : "Password"}
+                        className="w-full px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                      />
+                      <button
+                        type="submit"
+                        disabled={authBusy}
+                        className="w-full py-2.5 rounded-xl text-white text-xs font-black disabled:opacity-50 transition"
+                        style={{ backgroundColor: brandColor }}
+                      >
+                        {authBusy
+                          ? isAr
+                            ? "جاري التحقق..."
+                            : "Authenticating..."
+                          : isAr
+                            ? "دخول بحساب العميل"
+                            : "Sign In"}
+                      </button>
+                    </form>
+                  ) : (
+                    <form
+                      onSubmit={(e) => void handleQuickRegister(e)}
+                      data-testid="storefront-quick-register-form"
+                      className="space-y-2"
+                    >
+                      <p className="text-[11px] text-slate-500">
+                        {isAr
+                          ? `أنشئ حساب عميل سريع لدى ${storeName} دون مغادرة المتجر.`
+                          : `Create a quick buyer account with ${storeName} without leaving the storefront.`}
+                      </p>
+                      <input
+                        type="text"
+                        required
+                        minLength={2}
+                        value={regFullName}
+                        onChange={(e) => setRegFullName(e.target.value)}
+                        placeholder={isAr ? "الاسم الكامل *" : "Full name *"}
+                        className="w-full px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                      />
+                      <input
+                        type="text"
+                        value={regTradeName}
+                        onChange={(e) => setRegTradeName(e.target.value)}
+                        placeholder={isAr ? "اسم المحل / المنشأة (اختياري)" : "Shop / Business name (optional)"}
+                        className="w-full px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                      />
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          type="tel"
+                          required
+                          dir="ltr"
+                          value={regPhone}
+                          onChange={(e) => setRegPhone(e.target.value)}
+                          placeholder={isAr ? "رقم الجوال / واتساب *" : "Phone / WhatsApp *"}
+                          className="w-full px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                        />
+                        <input
+                          type="email"
+                          required
+                          dir="ltr"
+                          value={regEmail}
+                          onChange={(e) => setRegEmail(e.target.value)}
+                          placeholder={isAr ? "البريد الإلكتروني *" : "Email *"}
+                          className="w-full px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                        />
+                      </div>
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        value={regPassword}
+                        onChange={(e) => setRegPassword(e.target.value)}
+                        placeholder={isAr ? "كلمة المرور (6 أحرف فأكثر) *" : "Password (6+ chars) *"}
+                        className="w-full px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                      />
+                      <button
+                        type="submit"
+                        disabled={authBusy}
+                        className="w-full py-2.5 rounded-xl text-white text-xs font-black disabled:opacity-50 transition"
+                        style={{ backgroundColor: brandColor }}
+                      >
+                        {authBusy
+                          ? isAr
+                            ? "جاري إنشاء الحساب..."
+                            : "Creating account..."
+                          : isAr
+                            ? "إنشاء الحساب والمتابعة"
+                            : "Create Account & Continue"}
+                      </button>
+                    </form>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 pt-1 border-t border-slate-200/70 dark:border-slate-800">
                     <a
                       href={`${tenantPortalUrl}${tenantPortalUrl.includes("?") ? "&" : "?"}tier=wholesale`}
                       target="_blank"
@@ -733,7 +896,7 @@ export function TenantStorefrontDrawer({
                       {isAr ? "طلبات التوريد والآجل (B2B)" : "B2B Wholesale Portal"}
                     </a>
                   </div>
-                </form>
+                </div>
               )}
             </>
           )}
@@ -785,15 +948,44 @@ export function TenantStorefrontDrawer({
                 </div>
               ) : (
                 <div className="space-y-2">
-                  {orders.map((ord) => (
+                  {orders.map((ord) => {
+                    const st = String(ord.status || "").toUpperCase();
+                    const statusBadge =
+                      st === "DELIVERED" || st === "COMPLETED" || st === "HANDED_OVER"
+                        ? {
+                            label: isAr ? "تم التسليم" : "Delivered",
+                            cls: "bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300",
+                          }
+                        : st === "CONFIRMED" || st === "READY_FOR_PICKUP" || st === "PROCESSING" || st === "DISPATCHED"
+                          ? {
+                              label: isAr ? "مؤكد / قيد التجهيز" : "Confirmed / Preparing",
+                              cls: "bg-sky-100 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300",
+                            }
+                          : st === "CANCELLED" || st === "REJECTED"
+                            ? {
+                                label: isAr ? "ملغي" : "Cancelled",
+                                cls: "bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300",
+                              }
+                            : {
+                                label: isAr ? "قيد المراجعة" : "Pending Review",
+                                cls: "bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300",
+                              };
+                    const waPhone = (storefrontBranding?.whatsappPhone || "").replace(/[^0-9]/g, "");
+                    const waText = isAr
+                      ? `مرحباً ${storeName}، أرجو تأكيد الطلب رقم ${ord.requestNumber}\nالحالة الحالية: ${statusBadge.label}\nعدد الأصناف: ${ord.lines?.length || 0}\nالإجمالي التقديري: ${formatMoney(ord.totalEstimated, ord.currency || currency)}`
+                      : `Hello ${storeName}, please confirm order ${ord.requestNumber}\nStatus: ${statusBadge.label}\nItems: ${ord.lines?.length || 0}\nEstimated Total: ${formatMoney(ord.totalEstimated, ord.currency || currency)}`;
+                    const waHref = waPhone
+                      ? `https://wa.me/${waPhone}?text=${encodeURIComponent(waText)}`
+                      : `https://wa.me/?text=${encodeURIComponent(waText)}`;
+                    return (
                     <div
                       key={ord.id}
-                      className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 space-y-1 text-xs"
+                      className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 space-y-1.5 text-xs"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono font-black">{ord.requestNumber}</span>
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[10px] font-black">
-                          {ord.statusLabelAr || ord.status}
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${statusBadge.cls}`}>
+                          {ord.statusLabelAr || statusBadge.label}
                         </span>
                       </div>
                       <div className="flex items-center justify-between text-[11px] text-slate-500">
@@ -804,8 +996,20 @@ export function TenantStorefrontDrawer({
                           {formatMoney(ord.totalEstimated, ord.currency || currency)}
                         </span>
                       </div>
+                      <div className="pt-1 flex items-center justify-end">
+                        <a
+                          href={waHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#25D366]/15 hover:bg-[#25D366]/25 text-emerald-800 dark:text-emerald-300 text-[10px] font-black transition"
+                        >
+                          <MessageCircle className="w-3 h-3 text-[#16a34a]" />
+                          <span>{isAr ? "تأكيد عبر واتساب" : "Send via WhatsApp"}</span>
+                        </a>
+                      </div>
                     </div>
-                  ))}
+                    );
+                  })}
                   <div className="pt-2 text-center">
                     <a
                       href={tenantPortalUrl}

@@ -165,8 +165,12 @@ export function MarketplacePageClient({
     : hubUrl || `https://market.${displayRootDomain}`;
 
   const storeBrandColor = storefrontBranding?.brandColor || "#059669";
+  const storeAccentColor = storefrontBranding?.accentColor || darkenHex(storeBrandColor, 0.85);
   const storeAccentStyle: CSSProperties | undefined = storefrontBranding
     ? ({
+        "--store-primary": storeBrandColor,
+        "--store-accent": storeAccentColor,
+        "--store-surface": hexToRgba(storeBrandColor, 0.08),
         "--tenant-accent": storeBrandColor,
         "--tenant-accent-hover": darkenHex(storeBrandColor, 0.85),
         "--tenant-accent-soft": hexToRgba(storeBrandColor, 0.14),
@@ -372,6 +376,92 @@ export function MarketplacePageClient({
           </div>
         </div>
       </header>
+
+      {/* Dedicated Per-Tenant Branded Hero Banner (only on market-<tenant>) */}
+      {storefrontBranding && (
+        <section
+          data-testid="storefront-branded-hero"
+          className="border-b border-[var(--border-color)]"
+          style={{
+            background: `linear-gradient(135deg, ${hexToRgba(storeBrandColor, 0.14)} 0%, ${hexToRgba(storeAccentColor, 0.06)} 55%, transparent 100%)`,
+          }}
+        >
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
+            <div className="flex items-start sm:items-center gap-4 min-w-0">
+              <div
+                className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl shadow-lg border-2 border-white/70 dark:border-slate-700 overflow-hidden shrink-0 flex items-center justify-center"
+                style={{ backgroundColor: storefrontBranding.logoUrl ? "#ffffff" : storeBrandColor }}
+              >
+                {storefrontBranding.logoUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={storefrontBranding.logoUrl}
+                    alt={storefrontBranding.nameAr}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <span className="text-white font-black text-2xl">
+                    {storefrontBranding.brandShortMark || storefrontBranding.nameAr.slice(0, 2)}
+                  </span>
+                )}
+              </div>
+              <div className="min-w-0 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg sm:text-2xl font-black text-[var(--text-primary)] truncate">
+                    {isAr ? storefrontBranding.nameAr : storefrontBranding.nameEn}
+                  </h2>
+                  <span
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black text-white shadow-xs"
+                    style={{ backgroundColor: storeBrandColor }}
+                  >
+                    <BadgeCheck className="w-3 h-3" />
+                    <span>{isAr ? "تاجر معتمد" : "Verified Merchant"}</span>
+                  </span>
+                </div>
+                <p className="text-xs sm:text-sm text-[var(--text-secondary)] max-w-2xl leading-relaxed">
+                  {isAr
+                    ? storefrontBranding.descriptionAr || storefrontBranding.taglineAr
+                    : storefrontBranding.descriptionEn || storefrontBranding.taglineEn}
+                </p>
+                {storefrontBranding.contactAddress && (
+                  <p className="text-[11px] font-bold text-[var(--text-secondary)]">
+                    📍 {storefrontBranding.contactAddress}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              {storeWhatsAppHref && (
+                <a
+                  href={storeWhatsAppHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="storefront-hero-whatsapp-btn"
+                  className="px-4 py-2.5 rounded-xl bg-[#25D366] hover:bg-[#1fb858] text-slate-950 text-xs font-black inline-flex items-center gap-2 shadow-sm transition"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>{isAr ? "تواصل مباشر عبر واتساب" : "Direct WhatsApp"}</span>
+                </a>
+              )}
+              <a
+                href={
+                  isLocalBrowser
+                    ? `/portal?slug=${encodeURIComponent(storefrontBranding.tenantSlug)}&tier=wholesale`
+                    : `${storefrontBranding.tenantUrl}/portal?tier=wholesale`
+                }
+                data-testid="storefront-hero-b2b-btn"
+                className="px-4 py-2.5 rounded-xl text-white text-xs font-black inline-flex items-center gap-2 shadow-sm hover:opacity-95 transition"
+                style={{ backgroundColor: storeBrandColor }}
+              >
+                <Store className="w-4 h-4" />
+                <span>{isAr ? "بوابة العملاء والجملة (B2B)" : "Client & B2B Portal"}</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </a>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Main Panoramic Showcase & Catalog */}
       <main className="flex-1">

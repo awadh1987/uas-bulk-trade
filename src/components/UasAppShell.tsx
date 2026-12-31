@@ -2124,6 +2124,7 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
                         lang={lang}
                         sector={activeTradingSector}
                         currency={currency}
+                        currentUserRole={currentUser?.role}
                         selectedProjectId={selectedProjectId}
                         selectedSubProjectId={selectedSubProjectId}
                         selectedBatch={selectedHarvest}

@@ -13,8 +13,6 @@ import {
   UserCheck,
   Wallet,
 } from "lucide-react";
-import { LiveStoreLauncher } from "@/components/marketplace/LiveStoreLauncher";
-import { formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { filterOutSyntheticTestRecords } from "@/lib/testRecordHygiene";
 import type { PaymentPaginationMeta } from "@/components/client-portal/ClientPaymentsSection";
 import type { TenantFormConfig } from "@/lib/clientPortal/portalConfig";
@@ -267,9 +265,9 @@ export function TenantClientPortalAdminPanel({
       ];
 
   return (
-    <div className="space-y-4 text-xs">
+    <div className="space-y-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 max-w-full">
           {navItems.map(({ id, label, Icon }) => (
             <button
               key={id}
@@ -280,7 +278,7 @@ export function TenantClientPortalAdminPanel({
                   window.sessionStorage.setItem("uas_portal_admin_section", id);
                 }
               }}
-              className={`px-3 py-1.5 rounded-xl font-bold inline-flex items-center gap-1.5 transition ${
+              className={`px-3 py-1.5 rounded-xl font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition ${
                 activeSection === id
                   ? "accent-bg shadow-sm"
                   : "border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -292,7 +290,7 @@ export function TenantClientPortalAdminPanel({
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           {isSalesDesk && onOpenFullPortalAdmin && (
             <button
               type="button"
@@ -303,7 +301,6 @@ export function TenantClientPortalAdminPanel({
               <span>إدارة البوابة الكاملة</span>
             </button>
           )}
-          <LiveStoreLauncher />
           <button
             type="button"
             onClick={() => setHideTestRecords((prev) => !prev)}
@@ -324,15 +321,11 @@ export function TenantClientPortalAdminPanel({
             disabled={loading}
             onClick={() => void loadAll(true)}
             className="px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 font-bold inline-flex items-center gap-1 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+            title={lastRefreshedAt ? `آخر تحديث: ${lastRefreshedAt.slice(11, 19)}` : "تحديث"}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
             <span>{loading ? "تحديث..." : "تحديث"}</span>
           </button>
-          {lastRefreshedAt && (
-            <span className="text-[10px] text-slate-500">
-              {formatRefreshTimestamp(lastRefreshedAt)}
-            </span>
-          )}
         </div>
       </div>
 

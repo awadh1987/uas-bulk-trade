@@ -9,6 +9,7 @@ import {
   renderUasPresetSvg,
 } from "@/components/DualLogoBadge";
 import {
+  ExternalLink,
   Eye,
   Globe,
   Info,
@@ -17,6 +18,7 @@ import {
   RotateCcw,
   Save,
   Sparkles,
+  Store,
   Upload,
 } from "lucide-react";
 import {
@@ -864,6 +866,140 @@ export function SystemBrandingSection({
               />
             </div>
           </div>
+
+          {/* Storefront Branding & Live Preview Card */}
+          {(() => {
+            const slug = (enterpriseProfile?.tenantSlug || "").trim().toLowerCase();
+            const hasDedicatedStore = Boolean(slug && slug !== "default");
+            const storeUrl = hasDedicatedStore
+              ? `https://market-${slug}.trading-ye.online`
+              : "https://market.trading-ye.online";
+            const storePrimary = cmsDraft.brandColor || "#059669";
+            const storeTagline = isAr
+              ? cmsDraft.taglineAr || "متجر جملة وتجزئة معتمد • طلب سريع وواتساب"
+              : cmsDraft.taglineEn || "Verified wholesale & retail storefront • Fast cart & WhatsApp";
+            return (
+              <div
+                data-testid="storefront-branding-preview-card"
+                className="rounded-2xl border border-emerald-500/35 p-4 space-y-3"
+                style={{
+                  background: `linear-gradient(135deg, ${storePrimary}18 0%, transparent 65%)`,
+                }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="w-8 h-8 rounded-xl flex items-center justify-center text-white shadow-sm shrink-0"
+                      style={{ backgroundColor: storePrimary }}
+                    >
+                      <Store className="w-4 h-4" />
+                    </span>
+                    <div>
+                      <div className="font-black text-xs text-slate-900 dark:text-white">
+                        {isAr
+                          ? "هوية وألوان المتجر الإلكتروني (معاينة مباشرة)"
+                          : "Storefront Branding & Live Preview"}
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-500" dir="ltr">
+                        {storeUrl.replace(/^https?:\/\//, "")}
+                      </div>
+                    </div>
+                  </div>
+                  <a
+                    href={storeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3 py-1.5 rounded-xl text-white text-[11px] font-black inline-flex items-center gap-1.5 shadow-sm hover:opacity-95 transition"
+                    style={{ backgroundColor: storePrimary }}
+                  >
+                    <span>{isAr ? "معاينة المتجر الحي" : "Open Live Storefront"}</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div>
+                    <label htmlFor={`${formUid}-store-color`} className="block font-bold mb-1">
+                      {isAr ? "لون المتجر الأساسي" : "Storefront Primary Color"}
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id={`${formUid}-store-color`}
+                        type="color"
+                        value={/^#[0-9a-f]{6}$/i.test(storePrimary) ? storePrimary : "#059669"}
+                        disabled={readOnly || !canManageCms}
+                        onChange={(e) =>
+                          updateCmsDraft((p) => ({ ...p, brandColor: e.target.value }))
+                        }
+                        className="w-10 h-9 rounded-lg border border-slate-300 dark:border-slate-700 cursor-pointer bg-transparent"
+                      />
+                      <input
+                        type="text"
+                        dir="ltr"
+                        aria-label={isAr ? "كود لون المتجر" : "Storefront hex color"}
+                        value={storePrimary}
+                        disabled={readOnly || !canManageCms}
+                        onChange={(e) =>
+                          updateCmsDraft((p) => ({ ...p, brandColor: e.target.value }))
+                        }
+                        className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 font-mono"
+                      />
+                    </div>
+                  </div>
+                  <div className="md:col-span-2">
+                    <label htmlFor={`${formUid}-store-tagline`} className="block font-bold mb-1">
+                      {isAr ? "شعار / رسالة البانر في المتجر" : "Storefront Banner Tagline"}
+                    </label>
+                    <input
+                      id={`${formUid}-store-tagline`}
+                      type="text"
+                      value={isAr ? cmsDraft.taglineAr ?? "" : cmsDraft.taglineEn ?? ""}
+                      disabled={readOnly || !canManageCms}
+                      onChange={(e) =>
+                        updateCmsDraft((p) =>
+                          isAr
+                            ? { ...p, taglineAr: e.target.value }
+                            : { ...p, taglineEn: e.target.value }
+                        )
+                      }
+                      placeholder={
+                        isAr
+                          ? "متجر جملة وتجزئة معتمد • طلب سريع وواتساب"
+                          : "Verified wholesale & retail storefront • Fast cart & WhatsApp"
+                      }
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2"
+                    />
+                  </div>
+                </div>
+
+                {/* Live Mini Storefront Preview Strip */}
+                <div className="rounded-xl bg-white/85 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className="w-7 h-7 rounded-lg flex items-center justify-center text-white text-[10px] font-black shrink-0"
+                      style={{ backgroundColor: storePrimary }}
+                    >
+                      {(cmsDraft.legalNameAr || "م").slice(0, 2)}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-black text-slate-900 dark:text-white truncate">
+                        {isAr
+                          ? `متجر ${cmsDraft.legalNameAr || "منشأتك"}`
+                          : `${cmsDraft.legalNameEn || "Your Store"}`}
+                      </div>
+                      <div className="text-[10px] text-slate-500 truncate">{storeTagline}</div>
+                    </div>
+                  </div>
+                  <span
+                    className="px-2 py-0.5 rounded-full text-[10px] font-black text-white"
+                    style={{ backgroundColor: storePrimary }}
+                  >
+                    {isAr ? "تاجر معتمد" : "Verified"}
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
         </form>
         </div>
 

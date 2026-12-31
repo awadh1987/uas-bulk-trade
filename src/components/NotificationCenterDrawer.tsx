@@ -183,11 +183,16 @@ export function NotificationCenterDrawer({
             </button>
             <button
               type="button"
+              disabled={unreadCount === 0 || loading}
               onClick={() => void handleMarkAllRead()}
-              className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 font-bold inline-flex items-center gap-1"
+              className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-emerald-500 font-bold inline-flex items-center gap-1 disabled:opacity-45"
             >
               <CheckCheck className="w-3.5 h-3.5" />
-              <span>{isAr ? "قراءة الكل" : "Mark All Read"}</span>
+              <span>
+                {isAr
+                  ? `تحديد الكل كمقروء${unreadCount > 0 ? ` (${unreadCount})` : ""}`
+                  : `Mark All Read${unreadCount > 0 ? ` (${unreadCount})` : ""}`}
+              </span>
             </button>
           </div>
           <button

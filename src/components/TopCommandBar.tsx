@@ -403,8 +403,15 @@ export function TopCommandBar({
           >
             <Bell className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
             {unreadNotificationsCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black tabular-nums leading-none">
-                {unreadNotificationsCount}
+              <span
+                title={
+                  isAr
+                    ? `${unreadNotificationsCount} إشعار غير مقروء`
+                    : `${unreadNotificationsCount} unread notifications`
+                }
+                className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black tabular-nums leading-none"
+              >
+                {unreadNotificationsCount > 99 ? "99+" : unreadNotificationsCount}
               </span>
             )}
           </button>

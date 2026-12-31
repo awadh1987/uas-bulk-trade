@@ -37,6 +37,7 @@ export function LiveStoreLauncher({
 }: LiveStoreLauncherProps) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [popAlign, setPopAlign] = useState<"left" | "right">(isAr ? "left" : "right");
   const [fetchedSlug, setFetchedSlug] = useState<string | null>(null);
   const [fetchedNameAr, setFetchedNameAr] = useState<string | null>(null);
   const [fetchedNameEn, setFetchedNameEn] = useState<string | null>(null);
@@ -170,7 +171,18 @@ export function LiveStoreLauncher({
         data-testid={testId}
         aria-expanded={open}
         aria-haspopup="menu"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => {
+          if (!open && wrapRef.current && typeof window !== "undefined") {
+            const rect = wrapRef.current.getBoundingClientRect();
+            const popWidth = 288;
+            if (isAr) {
+              setPopAlign(rect.left + popWidth > window.innerWidth - 12 ? "right" : "left");
+            } else {
+              setPopAlign(rect.right - popWidth < 12 ? "left" : "right");
+            }
+          }
+          setOpen((prev) => !prev);
+        }}
         title={
           isAr
             ? "معاينة ومشاركة رابط المتجر الإلكتروني البانورامي"
@@ -189,8 +201,8 @@ export function LiveStoreLauncher({
           role="menu"
           data-testid="live-store-launcher-popover"
           className={`absolute ${
-            isAr ? "left-0" : "right-0"
-          } mt-2 w-72 max-w-[90vw] rounded-2xl glass-drawer shadow-2xl border border-emerald-500/30 p-3 z-50 space-y-2.5`}
+            popAlign === "left" ? "left-0 origin-top-left" : "right-0 origin-top-right"
+          } mt-2 w-72 max-w-[calc(100vw-2rem)] rounded-2xl glass-drawer shadow-2xl border border-emerald-500/30 p-3 z-50 space-y-2.5`}
         >
           <div className="space-y-1 border-b border-slate-200/70 dark:border-slate-700/70 pb-2">
             <div className="flex items-center gap-1.5 text-xs font-black text-slate-900 dark:text-white">

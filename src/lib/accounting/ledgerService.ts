@@ -1247,7 +1247,17 @@ export async function postJournalEntry(input: PostJournalEntryInput) {
       },
     });
 
-    if (finalEntry.status === "POSTED") {
+    // Suppress individual bell floods for bulk imports, opening balances, and automated migrations.
+    const srcUpper = String(finalEntry.sourceType || "").toUpperCase();
+    const isBulkOrSystemPosting =
+      srcUpper.includes("IMPORT") ||
+      srcUpper.includes("MIGRAT") ||
+      srcUpper.includes("OPENING") ||
+      srcUpper.includes("SEED") ||
+      srcUpper.includes("BULK") ||
+      srcUpper.includes("SYNC");
+
+    if (finalEntry.status === "POSTED" && !isBulkOrSystemPosting) {
       await emitNotification(
         {
           eventType: "JOURNAL_POSTED",

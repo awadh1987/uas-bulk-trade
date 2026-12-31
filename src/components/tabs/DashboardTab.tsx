@@ -195,6 +195,7 @@ interface DashboardTabProps {
   lang: LanguageCode;
   sector?: TradingSectorMode;
   currency: CurrencyCode;
+  currentUserRole?: string | null;
   selectedProjectId: string;
   selectedSubProjectId?: string;
   selectedBatch?: string;
@@ -225,6 +226,7 @@ export function DashboardTab({
   state,
   lang,
   currency,
+  currentUserRole,
   onExportExcel,
   onSwitchTab,
   onOpenNotifications,
@@ -620,6 +622,88 @@ export function DashboardTab({
           </span>
         </div>
       )}
+
+      {/* Role-Adaptive Quick-Action Workspace Cards */}
+      {(() => {
+        const r = String(currentUserRole || "SUPER_ADMIN").toUpperCase();
+        type RoleCard = { labelAr: string; labelEn: string; descAr: string; descEn: string; badge: string; onClick: () => void };
+        let headingAr = "إجراءات سريعة حسب دورك الوظيفي";
+        let headingEn = "Role-Adaptive Quick Actions";
+        let cards: RoleCard[];
+
+        if (r === "SALES_COLLECTOR") {
+          headingAr = "مكتب المبيعات والتحصيل السريع";
+          headingEn = "Sales & Collection Desk";
+          cards = [
+            { labelAr: "فاتورة مبيعات جديدة", labelEn: "New Invoice", descAr: "إصدار فاتورة جملة أو تجزئة", descEn: "Create wholesale or retail invoice", badge: "مبيعات", onClick: () => onSwitchTab("sales") },
+            { labelAr: "نقطة البيع (POS)", labelEn: "POS Terminal", descAr: "بيع نقدي سريع وطباعة إيصال", descEn: "Fast cash checkout & receipt", badge: "POS", onClick: () => onSwitchTab("sales") },
+            { labelAr: "سند قبض عميل", labelEn: "Client Receipt", descAr: "تسجيل دفعة أو تحصيل ذمة", descEn: "Record payment or collection", badge: "تحصيل", onClick: () => onSwitchTab("treasury") },
+            { labelAr: "كشوفات العملاء وطابور الطلبات", labelEn: "Customers & Walk-in Queue", descAr: "متابعة الأرصدة والطلبات المفتوحة", descEn: "Balances & walk-in orders", badge: "عملاء", onClick: () => onSwitchTab("customers") },
+          ];
+        } else if (r === "PROCUREMENT_OFFICER") {
+          headingAr = "مكتب المشتريات والتوريد والمخزون";
+          headingEn = "Procurement & Stock Desk";
+          cards = [
+            { labelAr: "أمر شراء جديد (PO)", labelEn: "New Purchase Order", descAr: "إنشاء طلب توريد من مورد", descEn: "Create vendor purchase order", badge: "PO", onClick: () => onSwitchTab("procurement") },
+            { labelAr: "استلام بضاعة (GRN)", labelEn: "Receive Stock", descAr: "تأكيد الوارد للمستودع", descEn: "Post incoming warehouse stock", badge: "GRN", onClick: () => onSwitchTab("inventory") },
+            { labelAr: "فاتورة مورد", labelEn: "Vendor Bill", descAr: "تسجيل فاتورة مشتريات معتمدة", descEn: "Record approved supplier bill", badge: "فواتير", onClick: () => onSwitchTab("procurement") },
+            { labelAr: "أرصدة المخزون", labelEn: "Stock Balances", descAr: "مراجعة المتاح والمنخفض والمنتهي", descEn: "Check available & low stock", badge: "مخزون", onClick: () => onSwitchTab("inventory") },
+          ];
+        } else if (r === "FIELD_ACCOUNTANT" || r === "CHIEF_ACCOUNTANT") {
+          headingAr = "مكتب المحاسبة والخزينة والتقارير";
+          headingEn = "Accounting & Treasury Desk";
+          cards = [
+            { labelAr: "سند قبض / صرف", labelEn: "Receipt / Payment Voucher", descAr: "ترحيل الحركات النقدية والبنكية", descEn: "Post cash & bank vouchers", badge: "خزينة", onClick: () => onSwitchTab("treasury") },
+            { labelAr: "المصروفات التشغيلية", labelEn: "Expenses", descAr: "إدخال ومراجعة مصاريف التشغيل", descEn: "Record operating expenses", badge: "مصاريف", onClick: () => onSwitchTab("expenses") },
+            { labelAr: "دفتر اليومية والأستاذ (GL)", labelEn: "Journal Ledger", descAr: "فحص القيود المزدوجة والتوازن", descEn: "Inspect balanced double-entry GL", badge: "GL", onClick: () => onSwitchTab("ledger") },
+            { labelAr: "التقارير المالية", labelEn: "Financial Reports", descAr: "الميزانية، الدخل وميزان المراجعة", descEn: "Balance sheet, P&L & trial balance", badge: "تقارير", onClick: () => onSwitchTab("reports") },
+          ];
+        } else {
+          headingAr = "ملخص الإدارة التنفيذية والإجراءات الرئيسية";
+          headingEn = "Executive Workspace Shortcuts";
+          cards = [
+            { labelAr: "مؤشرات الأداء التنفيذية", labelEn: "Executive KPIs", descAr: "متابعة المبيعات والذمم والسيولة", descEn: "Sales, AR & liquidity snapshot", badge: "تنفيذي", onClick: () => onSwitchTab("reports") },
+            { labelAr: "فاتورة مبيعات جديدة", labelEn: "New Invoice", descAr: "تسجيل مبيعات جديدة مباشرة", descEn: "Create a new sales invoice", badge: "مبيعات", onClick: () => onSwitchTab("sales") },
+            { labelAr: "استلام بضاعة ومخزون", labelEn: "Receive Stock", descAr: "تحديث الوارد وأرصدة المستودعات", descEn: "Receive goods & check stock", badge: "مخزون", onClick: () => onSwitchTab("inventory") },
+            { labelAr: "طلبات بوابة العملاء", labelEn: "Client Portal Orders", descAr: "فرز واعتماد طلبات المتجر الإلكتروني", descEn: "Triage live storefront orders", badge: "بوابة", onClick: () => onSwitchTab("system") },
+          ];
+        }
+
+        return (
+          <div className="card-surface rounded-2xl p-4 space-y-2.5" data-testid="role-adaptive-dashboard-cards" data-role={r}>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs sm:text-sm font-black">
+                {isAr ? headingAr : headingEn}
+              </h3>
+              <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-mono font-bold">
+                {r}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+              {cards.map((c) => (
+                <button
+                  key={c.labelEn}
+                  type="button"
+                  onClick={c.onClick}
+                  className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/40 hover:border-emerald-500 hover:shadow-sm text-start transition space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-black text-slate-900 dark:text-white truncate">
+                      {isAr ? c.labelAr : c.labelEn}
+                    </span>
+                    <span className="accent-badge px-2 py-0.5 rounded text-[10px] font-bold shrink-0">
+                      {c.badge}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {isAr ? c.descAr : c.descEn}
+                  </p>
+                </button>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Top Executive Command Bar */}
       <div className="card-surface rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
