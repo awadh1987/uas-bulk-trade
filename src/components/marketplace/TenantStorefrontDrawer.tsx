@@ -711,7 +711,7 @@ export function TenantStorefrontDrawer({
                         ? "دخول بحساب العميل"
                         : "Sign In"}
                   </button>
-                  <div className="text-center pt-1">
+                  <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 pt-1">
                     <a
                       href={`${tenantPortalUrl}?tab=register`}
                       target="_blank"
@@ -720,8 +720,17 @@ export function TenantStorefrontDrawer({
                       style={{ color: brandColor }}
                     >
                       {isAr
-                        ? `ليس لديك حساب بعد؟ سجّل في بوابة عملاء ${storeName}`
-                        : `New customer? Register at ${storeName}'s Client Portal`}
+                        ? `حساب جديد لدى ${storeName}`
+                        : `Register at ${storeName}`}
+                    </a>
+                    <span className="text-slate-300 dark:text-slate-700">•</span>
+                    <a
+                      href={`${tenantPortalUrl}${tenantPortalUrl.includes("?") ? "&" : "?"}tier=wholesale`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[11px] font-black text-indigo-600 dark:text-indigo-400 hover:underline"
+                    >
+                      {isAr ? "طلبات التوريد والآجل (B2B)" : "B2B Wholesale Portal"}
                     </a>
                   </div>
                 </form>

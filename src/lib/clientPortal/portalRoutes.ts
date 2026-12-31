@@ -15,10 +15,13 @@ export interface PortalRouteSection {
   tab: PortalRouteTab;
   sector?: SectorType;
   stmtTab?: PortalStmtTab;
+  tier?: "wholesale" | "retail";
 }
 
-/** Path segment (under /client/portal/ or /portal/) → portal tab + optional sector. */
+/** Path segment (under /client/portal/ or /portal/) → portal tab + optional sector/tier. */
 export const CLIENT_PORTAL_ROUTE_SECTIONS: Record<string, PortalRouteSection> = {
+  wholesale: { tab: "catalog", tier: "wholesale" },
+  retail: { tab: "catalog", tier: "retail" },
   commercial: { tab: "new_request", sector: "COMMERCIAL" },
   catalog: { tab: "catalog" },
   orders: { tab: "requests" },

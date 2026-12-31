@@ -22,6 +22,7 @@ export default async function ClientPortalSectionPage({
       initialPortalSection={routeSpec.tab}
       initialSector={routeSpec.sector}
       initialStmtTab={routeSpec.stmtTab}
+      initialTier={routeSpec.tier ?? null}
     />
   );
 }

@@ -509,15 +509,20 @@ export function ClientPortalApp({
   initialPortalSection,
   initialSector,
   initialStmtTab,
+  initialTier = null,
 }: {
   onBackHomeAction?: () => void;
   initialAuthTab?: "login" | "register" | "forgot";
   initialPortalSection?: PortalSectionTab;
   initialSector?: "HARVEST" | "COMMERCIAL";
   initialStmtTab?: "bills" | "receipts" | "ledger" | "notifications";
+  initialTier?: "wholesale" | "retail" | null;
 }) {
   void initialSector;
   const formUid = useId();
+  const [portalTier, setPortalTier] = useState<"wholesale" | "retail" | null>(initialTier);
+  const isWholesaleMode = portalTier === "wholesale";
+  const isRetailMode = portalTier === "retail";
   const [hydrated, setHydrated] = useState(false);
   const [systemPrefersDark, setSystemPrefersDark] = useState(false);
   const [isSubdomainHost, setIsSubdomainHost] = useState(false);
@@ -611,7 +616,9 @@ export function ClientPortalApp({
   const [regPhone, setRegPhone] = useState("");
   const [regEmail, setRegEmail] = useState("");
   const [regPassword, setRegPassword] = useState("");
-  const [regClientType, setRegClientType] = useState("DIRECT_CLIENT");
+  const [regClientType, setRegClientType] = useState(
+    initialTier === "wholesale" ? "WHOLESALE" : "DIRECT_CLIENT"
+  );
   const [regCustomClientType, setRegCustomClientType] = useState("");
   const [regPreferredPickup, setRegPreferredPickup] = useState("السوق");
   const [regCustomFields, setRegCustomFields] = useState<Record<string, string>>({});
@@ -1285,6 +1292,13 @@ export function ClientPortalApp({
       typeof window === "undefined" ||
       !/^https?:$/i.test(window.location.protocol) ||
       isInstalledClientApp()
+    ) {
+      return;
+    }
+    const currentPathLower = window.location.pathname.toLowerCase();
+    if (
+      currentPathLower.endsWith("/wholesale") ||
+      currentPathLower.endsWith("/retail")
     ) {
       return;
     }
@@ -2526,9 +2540,23 @@ export function ClientPortalApp({
             })()}
             <div className="min-w-0">
               <h1 className="text-sm sm:text-base font-black truncate">{tenantNameAr}</h1>
-              <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
+              <div className="text-[11px] text-slate-500 flex items-center gap-1.5 flex-wrap">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span>بوابة العملاء الإلكترونية</span>
+                <span>
+                  {isWholesaleMode
+                    ? "بوابة عملاء الجملة والتوريد (B2B)"
+                    : isRetailMode
+                      ? "بوابة العملاء المباشرين والتجزئة"
+                      : "بوابة العملاء الإلكترونية"}
+                </span>
+                {isWholesaleMode && (
+                  <span
+                    data-testid="portal-wholesale-badge"
+                    className="font-black text-[10px] px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border border-indigo-300/60 dark:border-indigo-700/60"
+                  >
+                    B2B • أسعار الجملة والآجل
+                  </span>
+                )}
                 {tenantSlug !== "default" && (
                   <span className="font-mono text-[10px] px-1.5 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
                     <bdi dir="ltr">{tenantSlug}</bdi>
@@ -2606,6 +2634,79 @@ export function ClientPortalApp({
       )}
 
       <main className="max-w-5xl mx-auto px-4 py-6 space-y-6">
+        {isWholesaleMode && !loadingConfig && (
+          <div
+            data-testid="portal-wholesale-banner"
+            className="rounded-2xl border border-indigo-300/70 dark:border-indigo-800/70 bg-gradient-to-l from-indigo-50/90 via-white to-emerald-50/70 dark:from-indigo-950/45 dark:via-slate-900 dark:to-emerald-950/25 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-xs"
+          >
+            <div className="space-y-1 max-w-2xl">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950 text-indigo-800 dark:text-indigo-200 text-[10px] font-black">
+                <Building2 className="w-3 h-3" />
+                <span>بوابة عملاء الجملة والتوريد (B2B)</span>
+              </div>
+              <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
+                تسعير الجملة والوحدات الكبرى، متابعة الحد الائتماني، وطلبات التوريد الدورية
+              </h2>
+              <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                منصة مخصصة للتجار والمنشآت: عرض تلقائي لوحدات الكرتون والشدة بأسعار الجملة، تتبع لحظي للرصيد والائتمان المتاح، وإعادة طلب سريعة من فواتيرك السابقة.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs shrink-0">
+              {!account ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGuestSection("auth");
+                    setAuthTab("register");
+                    setRegClientType("WHOLESALE");
+                  }}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black inline-flex items-center gap-1.5 transition shadow-xs"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>طلب حساب جملة وتوريد</span>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    data-testid="portal-wholesale-quick-supply-btn"
+                    onClick={() => {
+                      setConfirmedReceipt(null);
+                      setLines((prev) =>
+                        prev.map((l) => ({ ...l, saleMode: "BULK" as const }))
+                      );
+                      setPortalTab("new_request");
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black inline-flex items-center gap-1.5 transition shadow-xs"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>طلب توريد كميات / عرض سعر B2B</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="portal-wholesale-quick-reorder-btn"
+                    onClick={() => {
+                      setPortalTab("new_request");
+                      setShowQuickRepeat(true);
+                    }}
+                    className="px-3.5 py-2 rounded-xl border border-indigo-400/70 bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-200 font-extrabold inline-flex items-center gap-1.5 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>إعادة طلب سريع</span>
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setPortalTier(isWholesaleMode ? "retail" : "wholesale")}
+                className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white/80 dark:bg-slate-900 text-slate-600 dark:text-slate-300 font-bold hover:border-slate-400 transition"
+              >
+                {isWholesaleMode ? "التبديل للتجزئة" : "وضع الجملة B2B"}
+              </button>
+            </div>
+          </div>
+        )}
+
         {loadingConfig ? (
           <div className="card-surface rounded-2xl p-8 text-center text-xs text-slate-500">
             جاري تحميل إعدادات بوابة المنشأة...
@@ -2978,9 +3079,62 @@ export function ClientPortalApp({
                       </div>
                     </div>
 
+                    {/* Prominent Account Type Choice Cards: B2B Wholesale vs Direct Retail */}
+                    <div className="space-y-1.5">
+                      <div className="block font-black text-xs">نوع الحساب المطلوب *</div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          data-testid="register-tier-wholesale-btn"
+                          onClick={() => setRegClientType("WHOLESALE")}
+                          className={`p-3 rounded-2xl border text-start transition space-y-0.5 ${
+                            regClientType === "WHOLESALE"
+                              ? "border-indigo-500 bg-indigo-50/80 dark:bg-indigo-950/40 ring-2 ring-indigo-500/20"
+                              : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-indigo-300"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-black text-xs text-slate-900 dark:text-white inline-flex items-center gap-1.5">
+                              <Building2 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                              <span>عميل جملة وتوريد (منشأة / تاجر)</span>
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 text-[9px] font-black shrink-0">
+                              B2B
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                            أسعار الجملة والوحدات الكبرى، خيار طلب حد ائتماني (آجل)، وطلبات توريد دورية.
+                          </p>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="register-tier-retail-btn"
+                          onClick={() => setRegClientType("DIRECT_CLIENT")}
+                          className={`p-3 rounded-2xl border text-start transition space-y-0.5 ${
+                            regClientType !== "WHOLESALE"
+                              ? "border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/40 ring-2 ring-emerald-500/20"
+                              : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-emerald-300"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-black text-xs text-slate-900 dark:text-white inline-flex items-center gap-1.5">
+                              <User className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                              <span>عميل مباشر (تجزئة)</span>
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[9px] font-black shrink-0">
+                              مباشر
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                            تسجيل سريع للطلبات المباشرة والشخصية مع متابعة الفواتير والاستلام الفوري.
+                          </p>
+                        </button>
+                      </div>
+                    </div>
+
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label htmlFor={`${formUid}-f12`} className="block font-bold mb-1">نوع العميل *</label>
+                        <label htmlFor={`${formUid}-f12`} className="block font-bold mb-1">تصنيف العميل *</label>
                         <select id={`${formUid}-f12`} name="select_field_12"
                           value={regClientType}
                           onChange={(e) => setRegClientType(e.target.value)}
@@ -3158,6 +3312,21 @@ export function ClientPortalApp({
                     <span>الرصيد المستحق: </span>
                     <strong className="tabular-nums">{formatMoney(stmtSummary.totalUnpaid)}</strong>
                   </div>
+                  {isWholesaleMode && stmtSummary.creditLimit > 0 && (
+                    <div
+                      data-testid="portal-wholesale-available-credit"
+                      className="px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
+                    >
+                      <span>الائتمان المتاح: </span>
+                      <strong className="tabular-nums">
+                        {formatMoney(
+                          stmtSummary.creditAvailable !== null
+                            ? stmtSummary.creditAvailable
+                            : Math.max(0, stmtSummary.creditLimit - stmtSummary.totalUnpaid)
+                        )}
+                      </strong>
+                    </div>
+                  )}
                 </div>
               </div>
 

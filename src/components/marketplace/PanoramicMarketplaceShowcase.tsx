@@ -1427,7 +1427,20 @@ export function PanoramicMarketplaceShowcase({
 
             {/* Mode & Cart Action Pills */}
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {!isLockedStore && (
+              {isLockedStore && lockedTenantSlug ? (
+                <a
+                  href={
+                    isLocalBrowser
+                      ? `/portal?tier=wholesale&slug=${encodeURIComponent(lockedTenantSlug)}`
+                      : `https://${lockedTenantSlug}.${displayRootDomain}/portal?tier=wholesale`
+                  }
+                  data-testid="storefront-b2b-wholesale-link"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl text-xs font-black border border-indigo-400/60 bg-indigo-50/85 dark:bg-indigo-950/45 text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100 dark:hover:bg-indigo-950/70 transition"
+                >
+                  <Briefcase className="w-3.5 h-3.5" />
+                  <span>{isAr ? "بوابة الجملة والتوريد B2B" : "B2B Wholesale Portal"}</span>
+                </a>
+              ) : (
                 <button
                   type="button"
                   onClick={() => {

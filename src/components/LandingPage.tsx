@@ -466,17 +466,16 @@ export function LandingPage({
     : buildMarketplaceHubUrl(displayRootDomain, {
         isLocalHost: useLocalMarketplacePaths,
       });
-  const marketplaceB2bUrl = useLocalMarketplacePaths
-    ? isTenantStoreMode && activeTenantSlug
-      ? buildTenantMarketplaceUrl(activeTenantSlug, displayRootDomain, {
+  const marketplaceB2bUrl = isTenantStoreMode && activeTenantSlug
+    ? useLocalMarketplacePaths
+      ? `/portal?tier=wholesale&slug=${encodeURIComponent(activeTenantSlug)}`
+      : `https://${activeTenantSlug}.${displayRootDomain}/portal?tier=wholesale`
+    : useLocalMarketplacePaths
+      ? buildMarketplaceHubUrl(displayRootDomain, {
           isLocalHost: true,
           extraQuery: "mode=b2b",
         })
-      : buildMarketplaceHubUrl(displayRootDomain, {
-          isLocalHost: true,
-          extraQuery: "mode=b2b",
-        })
-    : `${marketplaceUrl}/?mode=b2b`;
+      : `${marketplaceUrl}/?mode=b2b`;
   const marketplaceHostLabel = isTenantStoreMode && activeTenantSlug
     ? `market-${activeTenantSlug}.${displayRootDomain}`
     : `market.${displayRootDomain}`;
@@ -1078,30 +1077,10 @@ export function LandingPage({
                     </div>
                   </div>
 
-                  {/* Full Action Directory inside Client Portal Card */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
+                  {/* Streamlined Quick-Shortcut Pills inside Client Portal Section */}
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 pt-1">
                     {onOpenClientPortal ? (
                       <>
-                        <button
-                          type="button"
-                          data-testid="tenant-portal-login-cta"
-                          onClick={() => onOpenClientPortal("login", "new_request")}
-                          className="min-h-[46px] px-4 py-2.5 rounded-2xl accent-bg text-xs sm:text-sm font-black inline-flex items-center justify-center gap-2 shadow-sm hover:opacity-95 transition"
-                        >
-                          <Users className="w-4 h-4 shrink-0" />
-                          <span>{isAr ? "دخول بوابة العملاء" : "Open Client Portal"}</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          data-testid="tenant-portal-register-cta"
-                          onClick={() => onOpenClientPortal("register", "new_request")}
-                          className={directoryBtnClass}
-                        >
-                          <UserPlus className="w-4 h-4 shrink-0 text-emerald-600" />
-                          <span>{isAr ? "تسجيل عميل جديد" : "New Client Registration"}</span>
-                        </button>
-
                         <button
                           type="button"
                           data-testid="tenant-portal-catalog-cta"
@@ -1109,7 +1088,7 @@ export function LandingPage({
                           className={directoryBtnClass}
                         >
                           <Sparkles className="w-4 h-4 shrink-0 text-amber-600" />
-                          <span>{isAr ? "الكتالوج والأسعار (جملة ومجزأ)" : "Catalog & Bulk/Partial Pricing"}</span>
+                          <span>{isAr ? "الكتالوج والأسعار" : "Catalog & Pricing"}</span>
                         </button>
 
                         <button
@@ -1119,7 +1098,7 @@ export function LandingPage({
                           className={directoryBtnClass}
                         >
                           <Plus className="w-4 h-4 shrink-0 text-emerald-600" />
-                          <span>{isAr ? "تسجيل طلب" : "New Goods Request"}</span>
+                          <span>{isAr ? "تسجيل طلب" : "New Request"}</span>
                         </button>
 
                         <button
@@ -1145,30 +1124,12 @@ export function LandingPage({
                     ) : (
                       <>
                         <Link
-                          href={buildPortalHref()}
-                          data-testid="tenant-portal-login-cta"
-                          className="min-h-[46px] px-4 py-2.5 rounded-2xl accent-bg text-xs sm:text-sm font-black inline-flex items-center justify-center gap-2 shadow-sm hover:opacity-95 transition"
-                        >
-                          <Users className="w-4 h-4 shrink-0" />
-                          <span>{isAr ? "دخول بوابة العملاء" : "Open Client Portal"}</span>
-                        </Link>
-
-                        <Link
-                          href={buildPortalHref("tab=register")}
-                          data-testid="tenant-portal-register-cta"
-                          className={directoryBtnClass}
-                        >
-                          <UserPlus className="w-4 h-4 shrink-0 text-emerald-600" />
-                          <span>{isAr ? "تسجيل عميل جديد" : "New Client Registration"}</span>
-                        </Link>
-
-                        <Link
                           href={buildPortalHref("section=catalog")}
                           data-testid="tenant-portal-catalog-cta"
                           className={directoryBtnClass}
                         >
                           <Sparkles className="w-4 h-4 shrink-0 text-amber-600" />
-                          <span>{isAr ? "الكتالوج والأسعار (جملة ومجزأ)" : "Catalog & Bulk/Partial Pricing"}</span>
+                          <span>{isAr ? "الكتالوج والأسعار" : "Catalog & Pricing"}</span>
                         </Link>
 
                         <Link
@@ -1177,7 +1138,7 @@ export function LandingPage({
                           className={directoryBtnClass}
                         >
                           <Plus className="w-4 h-4 shrink-0 text-emerald-600" />
-                          <span>{isAr ? "تسجيل طلب" : "New Goods Request"}</span>
+                          <span>{isAr ? "تسجيل طلب" : "New Request"}</span>
                         </Link>
 
                         <Link
@@ -1253,27 +1214,27 @@ export function LandingPage({
                         {isAr ? "فتح بوابة العملاء الكاملة" : "Open Full Portal"}
                       </Link>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                       {tenantClientCards.length > 0
                         ? tenantClientCards.slice(0, 6).map((c) => (
                           <Link
                             key={c.id}
                             href={c.loginUrl || buildPortalHref()}
                             data-testid={`tenant-client-card-${c.id}`}
-                            className="p-3 rounded-2xl border border-emerald-500/25 dark:border-emerald-400/20 bg-white/75 dark:bg-emerald-950/45 backdrop-blur-lg hover:border-emerald-400/60 transition flex items-center justify-between gap-2.5 group uas-light-card shadow-sm"
+                            className="p-4 rounded-2xl border border-emerald-500/25 dark:border-emerald-400/20 bg-white/85 dark:bg-emerald-950/45 backdrop-blur-lg hover:border-emerald-400/60 transition flex items-center justify-between gap-3 group uas-light-card shadow-sm"
                           >
-                            <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="flex items-center gap-3 min-w-0">
                               <span
-                                className="w-8 h-8 rounded-xl text-white font-black text-xs flex items-center justify-center shrink-0"
+                                className="w-10 h-10 rounded-xl text-white font-black text-sm flex items-center justify-center shrink-0"
                                 style={{ backgroundColor: c.avatarColor || "#059669" }}
                               >
                                 {c.avatarChar}
                               </span>
                               <div className="min-w-0">
-                                <div className="font-extrabold text-xs truncate">
+                                <div className="font-extrabold text-sm truncate">
                                   {c.displayName}
                                 </div>
-                                <div className="text-[10px] text-slate-500">
+                                <div className="text-[11px] text-slate-500">
                                   {c.clientType === "WHOLESALE"
                                     ? isAr
                                       ? "عميل جملة وتوريد"
@@ -1284,45 +1245,131 @@ export function LandingPage({
                                 </div>
                               </div>
                             </div>
-                            <span className="px-2.5 py-1 rounded-xl accent-badge text-[10px] font-black shrink-0">
+                            <span className="px-3 py-1.5 rounded-xl accent-badge text-[11px] font-black shrink-0">
                               {isAr ? "دخول العميل" : "Client Login"}
                             </span>
                           </Link>
                         ))
-                        : [
-                          {
-                            id: "client-wholesale",
-                            titleAr: "بوابة عملاء الجملة والتوريد",
-                            titleEn: "Wholesale & Trade Clients",
-                            href: buildPortalHref(),
-                          },
-                          {
-                            id: "client-retail",
-                            titleAr: "العملاء المباشرون وطلبات التجزئة",
-                            titleEn: "Direct & Partial Order Clients",
-                            href: buildPortalHref("section=catalog"),
-                          },
-                          {
-                            id: "client-register",
-                            titleAr: "انضم كعميل جديد للمنشأة",
-                            titleEn: "Register New Client Account",
-                            href: buildPortalHref("tab=register"),
-                          },
-                        ].map((card) => (
-                          <Link
-                            key={card.id}
-                            href={card.href}
-                            data-testid={`tenant-client-card-${card.id}`}
-                            className="p-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-emerald-500 transition flex items-center justify-between gap-2.5 uas-light-card"
-                          >
-                            <span className="font-extrabold text-xs">
-                              {isAr ? card.titleAr : card.titleEn}
-                            </span>
-                            <span className="px-2.5 py-1 rounded-xl accent-badge text-[10px] font-black shrink-0">
-                              {isAr ? "دخول" : "Open"}
-                            </span>
-                          </Link>
-                        ))}
+                        : (
+                          <>
+                            {/* Card 1: B2B Wholesale & Supply */}
+                            <div
+                              data-testid="tenant-client-card-client-wholesale"
+                              className="rounded-2xl border border-indigo-200 dark:border-indigo-800/70 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between gap-4 shadow-xs hover:border-indigo-400 hover:shadow-md transition"
+                            >
+                              <div className="space-y-3">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="w-11 h-11 rounded-2xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
+                                    <Building2 className="w-5 h-5" />
+                                  </div>
+                                  <span className="px-2.5 py-1 rounded-full bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 text-[10px] font-black whitespace-nowrap">
+                                    {isAr ? "B2B • أسعار الجملة والآجل" : "B2B • Bulk & Credit"}
+                                  </span>
+                                </div>
+                                <div className="space-y-1">
+                                  <h4 className="font-black text-sm text-slate-900 dark:text-white leading-snug">
+                                    {isAr ? "بوابة عملاء الجملة والتوريد" : "B2B Wholesale & Supply Portal"}
+                                  </h4>
+                                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed line-clamp-2">
+                                    {isAr
+                                      ? "تسعير الجملة للكرتون والشدة، متابعة الحد الائتماني المتاح، وطلبات توريد سريعة من فواتيرك."
+                                      : "Bulk carton/pack pricing, live credit-limit tracking, and rapid supply reorders from past invoices."}
+                                  </p>
+                                </div>
+                              </div>
+                              <Link
+                                href={
+                                  slugQuery
+                                    ? `/portal?tier=wholesale&${slugQuery}`
+                                    : "/portal?tier=wholesale"
+                                }
+                                data-testid="tenant-card-wholesale-cta"
+                                className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 shadow-xs transition"
+                              >
+                                <Building2 className="w-3.5 h-3.5 shrink-0" />
+                                <span>{isAr ? "دخول بوابة الجملة" : "Enter Wholesale Portal"}</span>
+                              </Link>
+                            </div>
+
+                            {/* Card 2: Direct & Retail Clients */}
+                            <div
+                              data-testid="tenant-client-card-client-retail"
+                              className="rounded-2xl border border-emerald-200 dark:border-emerald-800/70 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between gap-4 shadow-xs hover:border-emerald-400 hover:shadow-md transition"
+                            >
+                              <div className="space-y-3">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="w-11 h-11 rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                                    <ShoppingBag className="w-5 h-5" />
+                                  </div>
+                                  <span className="px-2.5 py-1 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 text-[10px] font-black whitespace-nowrap">
+                                    {isAr ? "تجزئة • طلب مباشر" : "Retail • Direct Order"}
+                                  </span>
+                                </div>
+                                <div className="space-y-1">
+                                  <h4 className="font-black text-sm text-slate-900 dark:text-white leading-snug">
+                                    {isAr ? "العملاء المباشرون وطلبات التجزئة" : "Direct & Retail Clients"}
+                                  </h4>
+                                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed line-clamp-2">
+                                    {isAr
+                                      ? "تصفح الأصناف المتاحة والأسعار الفورية، وأرسل طلبك للاستلام المباشر أو التوصيل السريع."
+                                      : "Browse published SKUs and live pricing, and submit orders for fast pickup or delivery."}
+                                  </p>
+                                </div>
+                              </div>
+                              <Link
+                                href={
+                                  slugQuery
+                                    ? `/portal?tier=retail&${slugQuery}`
+                                    : "/portal?tier=retail"
+                                }
+                                data-testid="tenant-card-retail-cta"
+                                className="w-full min-h-[42px] px-4 py-2 rounded-xl accent-bg text-xs font-black inline-flex items-center justify-center gap-1.5 shadow-xs hover:opacity-95 transition"
+                              >
+                                <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+                                <span>{isAr ? "دخول بوابة التجزئة" : "Enter Retail Portal"}</span>
+                              </Link>
+                            </div>
+
+                            {/* Card 3: New Client Onboarding */}
+                            <div
+                              data-testid="tenant-client-card-client-register"
+                              className="rounded-2xl border border-amber-200 dark:border-amber-800/70 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between gap-4 shadow-xs hover:border-amber-400 hover:shadow-md transition"
+                            >
+                              <div className="space-y-3">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="w-11 h-11 rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-300 flex items-center justify-center shrink-0">
+                                    <UserPlus className="w-5 h-5" />
+                                  </div>
+                                  <span className="px-2.5 py-1 rounded-full bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-200 text-[10px] font-black whitespace-nowrap">
+                                    {isAr ? "تسجيل فوري / اعتماد آجل" : "Instant / Credit Onboarding"}
+                                  </span>
+                                </div>
+                                <div className="space-y-1">
+                                  <h4 className="font-black text-sm text-slate-900 dark:text-white leading-snug">
+                                    {isAr ? "انضم كعميل جديد للمنشأة" : "New Client Onboarding"}
+                                  </h4>
+                                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed line-clamp-2">
+                                    {isAr
+                                      ? "أنشئ حساب جملة وتوريد أو حساب تجزئة مباشر مع إمكانية طلب سقف ائتماني معتمد."
+                                      : "Open a new B2B wholesale or retail client account with optional credit-line approval."}
+                                  </p>
+                                </div>
+                              </div>
+                              <Link
+                                href={
+                                  slugQuery
+                                    ? `/portal?tab=register&${slugQuery}`
+                                    : "/portal?tab=register"
+                                }
+                                data-testid="tenant-card-register-cta"
+                                className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-black inline-flex items-center justify-center gap-1.5 shadow-xs transition"
+                              >
+                                <UserPlus className="w-3.5 h-3.5 shrink-0" />
+                                <span>{isAr ? "إنشاء حساب عميل" : "Create Client Account"}</span>
+                              </Link>
+                            </div>
+                          </>
+                        )}
                     </div>
                   </div>
 
