@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useId, useCallback, useEffect, useState } from "react";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import {
   AlertTriangle,
   Archive,
@@ -153,6 +154,7 @@ export function ProjectsManagerTab({
 }: ProjectsManagerTabProps) {
   const formUid = useId();
   const isAr = lang === "ar";
+  const { confirmAction, confirmDialog } = useConfirmAction(isAr ? "rtl" : "ltr");
   const terms = getSectorTerms(sector, lang);
   const [apiProjects, setApiProjects] = useState<ApiProjectItem[]>([]);
   const [vendors, setVendors] = useState<OwnerVendorOption[]>([]);
@@ -305,9 +307,15 @@ export function ProjectsManagerTab({
     async (proj: ApiProjectItem, skipConfirm = false) => {
       if (
         !skipConfirm &&
-        !confirm(
-          `هل أنت متأكد من حذف المشروع (${proj.nameAr})؟ في حال وجود حركات أو قيود أو دورات مرتبطة سيتم أرشفته آلياً حفاظاً على التاريخ المالي.`
-        )
+        !(await confirmAction({
+          title: isAr ? "حذف أو أرشفة المشروع" : "Delete or archive project",
+          description: isAr
+            ? `هل أنت متأكد من حذف المشروع (${proj.nameAr})؟ في حال وجود حركات أو قيود أو دورات مرتبطة سيتم أرشفته آلياً حفاظاً على التاريخ المالي.`
+            : `Delete project (${proj.nameAr})? If linked transactions exist, it will be archived safely.`,
+          confirmLabel: isAr ? "حذف / أرشفة" : "Delete / Archive",
+          cancelLabel: isAr ? "إلغاء" : "Cancel",
+          tone: "danger",
+        }))
       )
         return;
       try {
@@ -325,7 +333,7 @@ export function ProjectsManagerTab({
         onToast(msg);
       }
     },
-    [loadPortfolioData, onRefreshState, onToast]
+    [confirmAction, isAr, loadPortfolioData, onRefreshState, onToast]
   );
 
   useEffect(() => {
@@ -497,10 +505,16 @@ export function ProjectsManagerTab({
 
   async function handleDeleteSubProject() {
     if (!editSubId) return;
-    const confirmMsg = isAr
-      ? "هل أنت متأكد من رغبتك في حذف أو أرشفة هذا القطاع الفرعي؟"
-      : "Are you sure you want to delete or archive this sub-project?";
-    if (!window.confirm(confirmMsg)) return;
+    const confirmed = await confirmAction({
+      title: isAr ? "حذف أو أرشفة القطاع الفرعي" : "Delete or archive sub-project",
+      description: isAr
+        ? "هل أنت متأكد من رغبتك في حذف أو أرشفة هذا القطاع الفرعي؟"
+        : "Are you sure you want to delete or archive this sub-project?",
+      confirmLabel: isAr ? "حذف / أرشفة" : "Delete / Archive",
+      cancelLabel: isAr ? "إلغاء" : "Cancel",
+      tone: "danger",
+    });
+    if (!confirmed) return;
 
     const res = await fetch(`/api/projects/sub-projects?id=${encodeURIComponent(editSubId)}`, {
       method: "DELETE",
@@ -1977,6 +1991,7 @@ export function ProjectsManagerTab({
           </button>
         </form>
       </SlideOverDrawer>
+      {confirmDialog}
     </section>
   );
 }

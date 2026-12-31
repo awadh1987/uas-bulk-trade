@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { CheckCircle2, CreditCard, Download, Landmark, Loader2, Wallet } from "lucide-react";
+import { CheckCircle2, CreditCard, Download, ExternalLink, Landmark, Loader2, ShieldCheck, Store, Wallet } from "lucide-react";
 import { getApiBaseUrl } from "@/lib/apiClient";
 import { generateTenantSlug } from "@/lib/tenant/tenantSlug";
 import { useProcessing } from "@/components/processing/ProcessingOverlayProvider";
@@ -171,6 +171,10 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
   const [proofRef, setProofRef] = useState("");
   const [proofPayer, setProofPayer] = useState("");
   const [uaskey, setUaskey] = useState("");
+  const [slugCheck, setSlugCheck] = useState<{
+    state: "idle" | "checking" | "available" | "unavailable";
+    message?: string;
+  }>({ state: "idle" });
   const proofEdited = useRef<Set<string>>(new Set());
   const processing = useProcessing();
 
@@ -186,6 +190,42 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
       return "your-company";
     }
   }, [preferredSlug, companyName]);
+
+  useEffect(() => {
+    const candidate = preferredSlug.trim().toLowerCase();
+    if (!candidate) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      setSlugCheck({ state: "checking" });
+      void fetch(api(`/api/public/subscriptions/check-slug?slug=${encodeURIComponent(candidate)}`), {
+        cache: "no-store",
+      })
+        .then((r) => r.json())
+        .then(
+          (d: {
+            valid?: boolean;
+            available?: boolean;
+            messageAr?: string;
+            messageEn?: string;
+          }) => {
+            if (d.valid && d.available) {
+              setSlugCheck({
+                state: "available",
+                message: isAr ? d.messageAr : d.messageEn,
+              });
+            } else {
+              setSlugCheck({
+                state: "unavailable",
+                message: isAr ? d.messageAr : d.messageEn,
+              });
+            }
+          }
+        )
+        .catch(() => setSlugCheck({ state: "idle" }));
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [preferredSlug, api, isAr]);
 
   const refresh = useCallback(
     async (id: string, tk: string) => {
@@ -309,6 +349,13 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
 
   async function submitOrder(e: React.FormEvent) {
     e.preventDefault();
+    if (preferredSlug.trim() && slugCheck.state === "unavailable") {
+      setError(
+        slugCheck.message ||
+          (isAr ? "يرجى اختيار عنوان مساحة عمل متاح وغير محجوز" : "Please choose an available, non-reserved workspace address")
+      );
+      return;
+    }
     if (passwordMode === "custom" && adminPassword.length < 8) {
       setError(isAr ? "كلمة المرور 8 أحرف على الأقل" : "Password must be at least 8 characters");
       return;
@@ -791,10 +838,43 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
               </div>
               <div className="sm:col-span-2">
                 <label htmlFor={`${uid}-slug`} className={labelCls}>{isAr ? "عنوان مساحة العمل (اختياري)" : "Workspace address (optional)"}</label>
-                <input id={`${uid}-slug`} name="preferredSlug" dir="ltr" className={inputCls} pattern="[a-z0-9-]{3,32}" maxLength={32} value={preferredSlug} onChange={(e) => setPreferredSlug(e.target.value.toLowerCase())} placeholder="my-company" aria-describedby={`${uid}-slug-hint`} />
-                <p id={`${uid}-slug-hint`} className="text-[11px] mt-1 text-slate-600 dark:text-slate-300" data-testid="slug-preview">
-                  {isAr ? "معاينة:" : "Preview:"} <Bdi mono>{slugPreview}.{ROOT_DOMAIN}</Bdi>
-                </p>
+                <input
+                  id={`${uid}-slug`}
+                  name="preferredSlug"
+                  dir="ltr"
+                  className={inputCls}
+                  pattern="[a-z0-9-]{3,32}"
+                  maxLength={32}
+                  value={preferredSlug}
+                  onChange={(e) => {
+                    const next = e.target.value.toLowerCase();
+                    setPreferredSlug(next);
+                    if (!next.trim()) setSlugCheck({ state: "idle" });
+                  }}
+                  placeholder="my-company"
+                  aria-describedby={`${uid}-slug-hint`}
+                />
+                <div id={`${uid}-slug-hint`} className="text-[11px] mt-1 flex flex-wrap items-center justify-between gap-2 text-slate-600 dark:text-slate-300" data-testid="slug-preview">
+                  <span>
+                    {isAr ? "معاينة:" : "Preview:"} <Bdi mono>{slugPreview}.{ROOT_DOMAIN}</Bdi>
+                  </span>
+                  {preferredSlug.trim() && slugCheck.state === "checking" && (
+                    <span className="inline-flex items-center gap-1 text-slate-500 font-bold">
+                      <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                      {isAr ? "جارٍ التحقق من التوفر..." : "Checking availability..."}
+                    </span>
+                  )}
+                  {preferredSlug.trim() && slugCheck.state === "available" && (
+                    <span data-testid="slug-status-available" className="text-emerald-700 dark:text-emerald-400 font-black">
+                      {slugCheck.message}
+                    </span>
+                  )}
+                  {preferredSlug.trim() && slugCheck.state === "unavailable" && (
+                    <span data-testid="slug-status-unavailable" className="text-rose-700 dark:text-rose-400 font-black">
+                      {slugCheck.message}
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div>
@@ -1019,8 +1099,9 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
         return (
         <div data-testid="subscription-order-card" className="card-surface rounded-3xl p-5 sm:p-7 space-y-4 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-50" aria-live="polite">
           <div className="flex flex-wrap items-center gap-3 text-sm">
-            <span className="font-black">{isAr ? "رقم الطلب" : "Order"}:</span>
+            <span className="font-black">{isAr ? "رقم مرجع الطلب" : "Order Reference"}:</span>
             <Bdi mono>{order.id}</Bdi>
+            <CopyButton value={order.id} label={copyLabel} copiedLabel={copiedLabel} />
             <span data-status={order.status} className={`rounded-full px-3 py-1 text-xs font-bold ${statusMeta.cls}`}>
               {isAr ? statusMeta.ar : statusMeta.en}
             </span>
@@ -1102,7 +1183,7 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
           )}
 
           {order.status === "LICENSE_ISSUED" && (
-            <div className="space-y-3" data-testid="subscription-license-delivery">
+            <div className="space-y-4" data-testid="subscription-license-delivery">
               <p className="flex items-center gap-2 font-black text-emerald-800 dark:text-emerald-300">
                 <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
                 {order.registrationMode === "trial_30d"
@@ -1113,6 +1194,55 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
                     ? "تم الدفع وإصدار الترخيص"
                     : "Payment confirmed — license issued"}
               </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <a
+                  href={`https://${order.slug}.${ROOT_DOMAIN}/admin`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-2xl border-2 border-emerald-600/40 bg-emerald-50/70 dark:bg-emerald-950/30 p-3.5 hover:border-emerald-600 transition space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2 text-emerald-800 dark:text-emerald-300 font-black text-xs">
+                    <span className="inline-flex items-center gap-1.5">
+                      <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                      {isAr ? "لوحة إدارة المنشأة" : "Workspace Admin"}
+                    </span>
+                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                  </div>
+                  <p className="text-[11px] font-mono text-slate-700 dark:text-slate-200 break-all" dir="ltr">
+                    {order.slug}.{ROOT_DOMAIN}/admin
+                  </p>
+                </a>
+
+                <a
+                  href={`https://market-${order.slug}.${ROOT_DOMAIN}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-2xl border border-indigo-500/40 bg-indigo-50/60 dark:bg-indigo-950/30 p-3.5 hover:border-indigo-600 transition space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2 text-indigo-800 dark:text-indigo-300 font-black text-xs">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Store className="w-4 h-4" aria-hidden="true" />
+                      {isAr ? "المتجر الإلكتروني" : "Public Storefront"}
+                    </span>
+                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                  </div>
+                  <p className="text-[11px] font-mono text-slate-700 dark:text-slate-200 break-all" dir="ltr">
+                    market-{order.slug}.{ROOT_DOMAIN}
+                  </p>
+                </a>
+
+                <div className="rounded-2xl border border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 p-3.5 space-y-1">
+                  <div className="text-slate-600 dark:text-slate-300 font-black text-xs">
+                    {isAr ? "مرجع الطلب" : "Order Reference ID"}
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <Bdi mono className="text-[11px] font-bold text-slate-900 dark:text-white break-all">{order.id}</Bdi>
+                    <CopyButton value={order.id} label={copyLabel} copiedLabel={copiedLabel} />
+                  </div>
+                </div>
+              </div>
+
               <div className="text-sm">
                 {order.receiptNo && (
                   <>

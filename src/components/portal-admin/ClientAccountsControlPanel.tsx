@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useCallback, useEffect, useState } from "react";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import type { SectorMode } from "@/lib/clientPortal/portalPolicy";
 import { formatIsoToDmyTime } from "@/lib/uiFormatters";
 import { resolveDefaultCloudUrl } from "@/lib/serverConnection";
@@ -47,6 +48,7 @@ const STATUS_FILTERS = ["ALL", "ACTIVE", "SUSPENDED", "ARCHIVED", "PENDING_APPRO
 /** Tenant-side Sector Access Control Panel + full client account management (إدارة حسابات العملاء). */
 export function ClientAccountsControlPanel({ onToast, signature }: Props) {
   const formUid = useId();
+  const { confirmAction, promptAction, confirmDialog } = useConfirmAction("rtl");
   const [defaultMode, setDefaultMode] = useState<SectorMode>("COMMERCIAL_ONLY");
   const [clients, setClients] = useState<ManagedClient[]>([]);
   const [unlinkedCustomers, setUnlinkedCustomers] = useState<UnlinkedErpCustomer[]>([]);
@@ -122,7 +124,14 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
   }
 
   async function resetPassword(c: ManagedClient) {
-    if (!confirm(`إعادة تعيين كلمة مرور (${c.fullName})؟ سيُطلب منه تغييرها عند الدخول وتُنهى جلساته.`)) return;
+    const confirmed = await confirmAction({
+      title: "إعادة تعيين كلمة مرور العميل",
+      description: `إعادة تعيين كلمة مرور (${c.fullName})؟ سيُطلب منه تغييرها عند الدخول وتُنهى جلساته.`,
+      confirmLabel: "إعادة تعيين",
+      cancelLabel: "إلغاء",
+      tone: "warning",
+    });
+    if (!confirmed) return;
     const data = (await post({ clientAccountId: c.id, action: "RESET_PASSWORD" })) as
       | { temporaryPassword?: string }
       | null;
@@ -427,8 +436,18 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
                           type="button"
                           disabled={busy}
                           onClick={() => {
-                            const v = prompt("الحد الائتماني الجديد", String(c.creditLimit || 0));
-                            if (v !== null) void post({ clientAccountId: c.id, action: "SET_CREDIT_LIMIT", creditLimit: Number(v) });
+                            void (async () => {
+                              const v = await promptAction({
+                                title: "تحديث الحد الائتماني",
+                                description: `العميل: ${c.fullName}`,
+                                label: "الحد الائتماني الجديد",
+                                defaultValue: String(c.creditLimit || 0),
+                                inputType: "number",
+                                confirmLabel: "حفظ",
+                                cancelLabel: "إلغاء",
+                              });
+                              if (v !== null) void post({ clientAccountId: c.id, action: "SET_CREDIT_LIMIT", creditLimit: Number(v) });
+                            })();
                           }}
                           className="px-2 py-1 rounded-lg border border-slate-400 font-bold"
                         >
@@ -449,6 +468,7 @@ export function ClientAccountsControlPanel({ onToast, signature }: Props) {
           </table>
         </div>
       </section>
+      {confirmDialog}
     </div>
   );
 }

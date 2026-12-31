@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useId, useCallback, useEffect, useMemo, useState } from "react";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import {
   Archive,
   Check,
@@ -255,6 +256,7 @@ export function CustomersTab({
   onToast,
 }: CustomersTabProps) {
   const formUid = useId();
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
   const terms = getSectorTerms(sector, "ar");
   const canOpenSystemPortalAdmin = Boolean(
     canEdit(currentUser, "system") ||
@@ -338,7 +340,17 @@ export function CustomersTab({
 
   const handleArchiveCustomer = useCallback(
     async (c: CustomerMasterItem, skipConfirm = false) => {
-      if (!skipConfirm && !confirm(`هل أنت متأكد من أرشفة العميل (${c.nameAr})؟`)) return;
+      if (
+        !skipConfirm &&
+        !(await confirmAction({
+          title: "أرشفة العميل",
+          description: `هل أنت متأكد من أرشفة العميل (${c.nameAr})؟`,
+          confirmLabel: "أرشفة",
+          cancelLabel: "إلغاء",
+          tone: "warning",
+        }))
+      )
+        return;
       try {
         const res = await fetch("/api/system/lifecycle", {
           method: "POST",
@@ -354,7 +366,7 @@ export function CustomersTab({
         onToast?.(msg);
       }
     },
-    [loadCustomers, onToast]
+    [confirmAction, loadCustomers, onToast]
   );
 
   const handleRestoreCustomer = useCallback(
@@ -381,9 +393,13 @@ export function CustomersTab({
     async (c: CustomerMasterItem, skipConfirm = false) => {
       if (
         !skipConfirm &&
-        !confirm(
-          `هل أنت متأكد من حذف العميل (${c.nameAr})؟ في حال وجود حركات مرتبطة سيتم أرشفته آلياً حفاظاً على التاريخ المالي.`
-        )
+        !(await confirmAction({
+          title: "حذف أو أرشفة العميل",
+          description: `هل أنت متأكد من حذف العميل (${c.nameAr})؟ في حال وجود حركات مرتبطة سيتم أرشفته آلياً حفاظاً على التاريخ المالي.`,
+          confirmLabel: "حذف / أرشفة",
+          cancelLabel: "إلغاء",
+          tone: "danger",
+        }))
       )
         return;
       try {
@@ -401,7 +417,7 @@ export function CustomersTab({
         onToast?.(msg);
       }
     },
-    [loadCustomers, onToast]
+    [confirmAction, loadCustomers, onToast]
   );
 
   useEffect(() => {
@@ -1298,6 +1314,7 @@ export function CustomersTab({
           </div>
         )}
       </div>
+      {confirmDialog}
     </section>
   );
 }

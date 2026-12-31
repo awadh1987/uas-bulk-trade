@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -55,6 +56,7 @@ export function CommunicationsConsolePanel({
   onToastAction?: (msg: string) => void;
 }) {
   const isAr = lang === "ar";
+  const { confirmAction, confirmDialog } = useConfirmAction(isAr ? "rtl" : "ltr");
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -441,15 +443,16 @@ export function CommunicationsConsolePanel({
   }
 
   async function deleteGateway(id: string) {
-    if (
-      !window.confirm(
-        isAr
-          ? "هل أنت متأكد من حذف إعداد البوابة هذا؟"
-          : "Permanently delete this communication gateway setting?"
-      )
-    ) {
-      return;
-    }
+    const confirmed = await confirmAction({
+      title: isAr ? "حذف إعداد البوابة" : "Delete gateway setting",
+      description: isAr
+        ? "هل أنت متأكد من حذف إعداد البوابة هذا؟"
+        : "Permanently delete this communication gateway setting?",
+      confirmLabel: isAr ? "حذف" : "Delete",
+      cancelLabel: isAr ? "إلغاء" : "Cancel",
+      tone: "danger",
+    });
+    if (!confirmed) return;
     setBusy(true);
     try {
       const res = await safeFetchJson<{ success?: boolean; error?: string }>(
@@ -907,21 +910,24 @@ export function CommunicationsConsolePanel({
                 key={meta.templateKey}
                 type="button"
                 onClick={() => {
-                  if (
-                    tplDirty &&
-                    activeTplKey !== meta.templateKey &&
-                    !window.confirm(
-                      isAr
-                        ? "لديك تغييرات غير محفوظة في القالب الحالي. هل تريد تجاهلها؟"
-                        : "Discard unsaved changes in the current template?"
-                    )
-                  ) {
-                    return;
-                  }
-                  setActiveTplKey(meta.templateKey);
-                  setTplDraft(match || buildFallbackTemplate(meta.templateKey, tplScope, tplTenantId));
-                  setTplDirty(false);
-                  setPreviewDoc("");
+                  void (async () => {
+                    if (tplDirty && activeTplKey !== meta.templateKey) {
+                      const ok = await confirmAction({
+                        title: isAr ? "تجاهل التغييرات غير المحفوظة" : "Discard unsaved changes",
+                        description: isAr
+                          ? "لديك تغييرات غير محفوظة في القالب الحالي. هل تريد تجاهلها؟"
+                          : "Discard unsaved changes in the current template?",
+                        confirmLabel: isAr ? "تجاهل ومتابعة" : "Discard",
+                        cancelLabel: isAr ? "البقاء" : "Stay",
+                        tone: "warning",
+                      });
+                      if (!ok) return;
+                    }
+                    setActiveTplKey(meta.templateKey);
+                    setTplDraft(match || buildFallbackTemplate(meta.templateKey, tplScope, tplTenantId));
+                    setTplDirty(false);
+                    setPreviewDoc("");
+                  })();
                 }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${
                   activeTplKey === meta.templateKey
@@ -1313,6 +1319,7 @@ export function CommunicationsConsolePanel({
           </div>
         </div>
       )}
+      {confirmDialog}
     </div>
   );
 }

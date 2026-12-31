@@ -1,5 +1,7 @@
 "use client";
 
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
+
 import { CostCenterSelector } from "@/components/CostCenterSelector";
 import { SaveDraftButton } from "@/components/SaveDraftButton";
 import { PhoneContactInput } from "@/components/PhoneContactInput";
@@ -183,6 +185,7 @@ export function ProcurementTab({
   onToast,
 }: ProcurementTabProps) {
   const formUid = useId();
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
   void sector;
   const [subTab, setSubTab] = useState<"pos" | "bills" | "payments" | "vendors">(() => {
     if (typeof window !== "undefined") {
@@ -427,9 +430,13 @@ export function ProcurementTab({
     async (v: VendorItem, skipConfirm = false) => {
       if (
         !skipConfirm &&
-        !confirm(
-          `هل أنت متأكد من حذف المورد (${v.nameAr})؟ في حال وجود حركات أو فواتير مرتبطة سيتم أرشفته آلياً حفاظاً على التاريخ المالي.`
-        )
+        !(await confirmAction({
+          title: "حذف أو أرشفة المورد",
+          description: `هل أنت متأكد من حذف المورد (${v.nameAr})؟ في حال وجود حركات أو فواتير مرتبطة سيتم أرشفته آلياً حفاظاً على التاريخ المالي.`,
+          confirmLabel: "حذف / أرشفة",
+          cancelLabel: "إلغاء",
+          tone: "danger",
+        }))
       )
         return;
       try {
@@ -447,7 +454,7 @@ export function ProcurementTab({
         onToast(msg);
       }
     },
-    [loadAll, onToast]
+    [confirmAction, loadAll, onToast]
   );
 
   useEffect(() => {
@@ -526,9 +533,14 @@ export function ProcurementTab({
           )
       );
       if (isDuplicate) {
-        const proceed = window.confirm(
-          "⚠️ تنبيه بوجود أمر شراء مماثل:\nتم العثور على أمر شراء سابق لنفس المورد بنفس الصنف والسعر.\n\nهل ترغب في المتابعة وتأكيد إصدار أمر الشراء؟"
-        );
+        const proceed = await confirmAction({
+          title: "تنبيه بوجود أمر شراء مماثل",
+          description:
+            "تم العثور على أمر شراء سابق لنفس المورد بنفس الصنف والسعر.\n\nهل ترغب في المتابعة وتأكيد إصدار أمر الشراء؟",
+          confirmLabel: "متابعة وإصدار",
+          cancelLabel: "إلغاء",
+          tone: "warning",
+        });
         if (!proceed) return;
       }
     }
@@ -633,9 +645,13 @@ export function ProcurementTab({
           Math.abs(Number(b.totalAmount) - numericAmt) < 0.01
       );
       if (isDuplicate) {
-        const proceed = window.confirm(
-          `⚠️ تنبيه بوجود فاتورة مورد مماثلة:\nتم العثور على فاتورة سابقة لنفس المورد بنفس المبلغ (${numericAmt.toLocaleString()} ريال).\n\nهل ترغب في المتابعة وتأكيد إصدار الفاتورة؟`
-        );
+        const proceed = await confirmAction({
+          title: "تنبيه بوجود فاتورة مورد مماثلة",
+          description: `تم العثور على فاتورة سابقة لنفس المورد بنفس المبلغ (${numericAmt.toLocaleString()} ريال).\n\nهل ترغب في المتابعة وتأكيد إصدار الفاتورة؟`,
+          confirmLabel: "متابعة وإصدار",
+          cancelLabel: "إلغاء",
+          tone: "warning",
+        });
         if (!proceed) return;
       }
     }
@@ -749,9 +765,13 @@ export function ProcurementTab({
           (payBillId ? p.billId === payBillId : true)
       );
       if (isDuplicate) {
-        const proceed = window.confirm(
-          `⚠️ تنبيه بوجود سند صرف مماثل:\nتم العثور على سند صرف سابق لنفس المورد بنفس المبلغ (${amt.toLocaleString()} ريال).\n\nهل ترغب في المتابعة وتأكيد إصدار السند؟`
-        );
+        const proceed = await confirmAction({
+          title: "تنبيه بوجود سند صرف مماثل",
+          description: `تم العثور على سند صرف سابق لنفس المورد بنفس المبلغ (${amt.toLocaleString()} ريال).\n\nهل ترغب في المتابعة وتأكيد إصدار السند؟`,
+          confirmLabel: "متابعة وإصدار",
+          cancelLabel: "إلغاء",
+          tone: "warning",
+        });
         if (!proceed) return;
       }
     }
@@ -842,9 +862,13 @@ export function ProcurementTab({
       return;
     }
     if (!skipConfirm) {
-      const confirmed = window.confirm(
-        `هل أنت متأكد من حذف فاتورة المورد (${bill.billNumber}) بمبلغ ${Number(bill.totalAmount).toLocaleString()} ${bill.currency}؟ سيتم إلغاء القيد المحاسبي المرتبط بها.`
-      );
+      const confirmed = await confirmAction({
+        title: "حذف فاتورة المورد",
+        description: `هل أنت متأكد من حذف فاتورة المورد (${bill.billNumber}) بمبلغ ${Number(bill.totalAmount).toLocaleString()} ${bill.currency}؟ سيتم إلغاء القيد المحاسبي المرتبط بها.`,
+        confirmLabel: "حذف الفاتورة",
+        cancelLabel: "إلغاء",
+        tone: "danger",
+      });
       if (!confirmed) return;
     }
 
@@ -869,9 +893,13 @@ export function ProcurementTab({
 
   async function handleDeletePayment(payment: PaymentVoucherItem, skipConfirm = false) {
     if (!skipConfirm) {
-      const confirmed = window.confirm(
-        `هل أنت متأكد من حذف سند الصرف (${payment.voucherNumber}) بمبلغ ${Number(payment.amount).toLocaleString()} ${payment.currency}؟ سيتم إعادة رصيد الفاتورة المرتبطة وعكس القيد المحاسبي.`
-      );
+      const confirmed = await confirmAction({
+        title: "حذف سند الصرف",
+        description: `هل أنت متأكد من حذف سند الصرف (${payment.voucherNumber}) بمبلغ ${Number(payment.amount).toLocaleString()} ${payment.currency}؟ سيتم إعادة رصيد الفاتورة المرتبطة وعكس القيد المحاسبي.`,
+        confirmLabel: "حذف السند",
+        cancelLabel: "إلغاء",
+        tone: "danger",
+      });
       if (!confirmed) return;
     }
 
@@ -2356,6 +2384,7 @@ export function ProcurementTab({
         }}
         onToast={onToast}
       />
+      {confirmDialog}
     </section>
   );
 }

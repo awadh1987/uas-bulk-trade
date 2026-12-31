@@ -1,5 +1,7 @@
 "use client";
 
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
+
 import { CostCenterSelector } from "@/components/CostCenterSelector";
 import { SaveDraftButton } from "@/components/SaveDraftButton";
 
@@ -189,6 +191,7 @@ export function MultiUnitInventoryPanel({
   const [customCategoryName, setCustomCategoryName] = useState("");
   const [itemType, setItemType] = useState("STOCKABLE");
   const [customItemType, setCustomItemType] = useState("");
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
   const [grade, setGrade] = useState("درجة أولى");
   const [customGrade, setCustomGrade] = useState("");
   const [origin, setOrigin] = useState("محلي");
@@ -464,9 +467,13 @@ export function MultiUnitInventoryPanel({
     async (item: InventoryItemRecord, skipConfirm = false) => {
       if (
         !skipConfirm &&
-        !confirm(
-          `هل أنت متأكد من حذف الصنف (${item.nameAr})؟ في حال وجود حركات مخزنية أو فواتير مرتبطة سيتم أرشفته آلياً حفاظاً على التاريخ المالي.`
-        )
+        !(await confirmAction({
+          title: "حذف أو أرشفة الصنف",
+          description: `هل أنت متأكد من حذف الصنف (${item.nameAr})؟ في حال وجود حركات مخزنية أو فواتير مرتبطة سيتم أرشفته آلياً حفاظاً على التاريخ المالي.`,
+          confirmLabel: "حذف / أرشفة",
+          cancelLabel: "إلغاء",
+          tone: "danger",
+        }))
       )
         return;
       try {
@@ -483,7 +490,7 @@ export function MultiUnitInventoryPanel({
         notify(msg);
       }
     },
-    [loadAll, notify]
+    [confirmAction, loadAll, notify]
   );
 
   useEffect(() => {
@@ -2352,6 +2359,7 @@ export function MultiUnitInventoryPanel({
           loading={bulkInvBusy}
           onConfirm={handleConfirmBulkDeleteInventory}
         />
+        {confirmDialog}
       </div>
     </div>
   );

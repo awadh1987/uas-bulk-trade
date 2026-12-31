@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -103,6 +104,7 @@ export function CmsMasterSettingsSection({
   onToastAction?: (msg: string) => void;
 }) {
   const isAr = lang === "ar";
+  const { confirmAction, confirmDialog } = useConfirmAction(isAr ? "rtl" : "ltr");
   const defaultTab: CmsTab = mode === "landing-cms" ? "landing" : "master";
   const [tab, setTab] = useState<CmsTab>(defaultTab);
   const [loading, setLoading] = useState(true);
@@ -159,15 +161,19 @@ export function CmsMasterSettingsSection({
   }, []);
 
   const confirmDiscardIfDirty = useCallback(
-    (dirty: boolean) => {
+    async (dirty: boolean) => {
       if (!dirty) return true;
-      return window.confirm(
-        isAr
+      return confirmAction({
+        title: isAr ? "تجاهل التغييرات غير المحفوظة" : "Discard unsaved changes",
+        description: isAr
           ? "لديك تغييرات غير محفوظة. هل تريد المتابعة وتجاهلها؟"
-          : "You have unsaved changes. Continue and discard them?"
-      );
+          : "You have unsaved changes. Continue and discard them?",
+        confirmLabel: isAr ? "تجاهل ومتابعة" : "Discard & Continue",
+        cancelLabel: isAr ? "البقاء" : "Stay",
+        tone: "warning",
+      });
     },
-    [isAr]
+    [confirmAction, isAr]
   );
 
   const applySectionDraft = useCallback(
@@ -345,15 +351,16 @@ export function CmsMasterSettingsSection({
     field: "logoLightUrl" | "logoDarkUrl" | "faviconUrl" | "loginBannerUrl"
   ) {
     if (!settings) return;
-    if (
-      !window.confirm(
-        isAr
-          ? "هل تريد إزالة هذه الصورة والعودة إلى الأصل الافتراضي؟"
-          : "Remove this custom asset and restore the default?"
-      )
-    ) {
-      return;
-    }
+    const confirmed = await confirmAction({
+      title: isAr ? "إزالة الصورة واستعادة الافتراضي" : "Remove custom asset",
+      description: isAr
+        ? "هل تريد إزالة هذه الصورة والعودة إلى الأصل الافتراضي؟"
+        : "Remove this custom asset and restore the default?",
+      confirmLabel: isAr ? "إزالة" : "Remove",
+      cancelLabel: isAr ? "إلغاء" : "Cancel",
+      tone: "warning",
+    });
+    if (!confirmed) return;
     setSaving(true);
     try {
       const res = await safeFetchJson<{
@@ -424,15 +431,16 @@ export function CmsMasterSettingsSection({
   }
 
   async function resetLanding() {
-    if (
-      !window.confirm(
-        isAr
-          ? "هل أنت متأكد من استعادة جميع أقسام الواجهة الرئيسية للقيم الافتراضية؟ سيتم فقدان التعديلات الحالية."
-          : "Reset all landing page CMS sections to defaults? Current customizations will be replaced."
-      )
-    ) {
-      return;
-    }
+    const confirmed = await confirmAction({
+      title: isAr ? "استعادة أقسام الواجهة الرئيسية" : "Reset landing sections",
+      description: isAr
+        ? "هل أنت متأكد من استعادة جميع أقسام الواجهة الرئيسية للقيم الافتراضية؟ سيتم فقدان التعديلات الحالية."
+        : "Reset all landing page CMS sections to defaults? Current customizations will be replaced.",
+      confirmLabel: isAr ? "استعادة الافتراضي" : "Reset to Defaults",
+      cancelLabel: isAr ? "إلغاء" : "Cancel",
+      tone: "danger",
+    });
+    if (!confirmed) return;
     setSaving(true);
     try {
       const res = await safeFetchJson<{
@@ -492,15 +500,16 @@ export function CmsMasterSettingsSection({
   }
 
   async function deletePolicy(slug: string) {
-    if (
-      !window.confirm(
-        isAr
-          ? `هل أنت متأكد من حذف السياسة «${slug}»؟ لا يمكن التراجع عن هذا الإجراء.`
-          : `Delete policy '${slug}'? This action cannot be undone.`
-      )
-    ) {
-      return;
-    }
+    const confirmed = await confirmAction({
+      title: isAr ? "حذف السياسة" : "Delete policy",
+      description: isAr
+        ? `هل أنت متأكد من حذف السياسة «${slug}»؟ لا يمكن التراجع عن هذا الإجراء.`
+        : `Delete policy '${slug}'? This action cannot be undone.`,
+      confirmLabel: isAr ? "حذف نهائي" : "Delete",
+      cancelLabel: isAr ? "إلغاء" : "Cancel",
+      tone: "danger",
+    });
+    if (!confirmed) return;
     setSaving(true);
     try {
       const res = await safeFetchJson<{ success?: boolean; error?: string }>(
@@ -586,15 +595,16 @@ export function CmsMasterSettingsSection({
   }
 
   async function removeBroadcast(id: string) {
-    if (
-      !window.confirm(
-        isAr
-          ? "هل تريد حذف هذا التنبيه نهائياً؟"
-          : "Permanently delete this broadcast?"
-      )
-    ) {
-      return;
-    }
+    const confirmed = await confirmAction({
+      title: isAr ? "حذف التنبيه نهائياً" : "Delete broadcast",
+      description: isAr
+        ? "هل تريد حذف هذا التنبيه نهائياً؟"
+        : "Permanently delete this broadcast?",
+      confirmLabel: isAr ? "حذف نهائي" : "Delete",
+      cancelLabel: isAr ? "إلغاء" : "Cancel",
+      tone: "danger",
+    });
+    if (!confirmed) return;
     const res = await safeFetchJson<{ success?: boolean }>(
       `/api/control-panel/broadcasts?id=${encodeURIComponent(id)}`,
       { method: "DELETE", credentials: "include" }
@@ -660,17 +670,19 @@ export function CmsMasterSettingsSection({
               type="button"
               onClick={() => {
                 if (t.id === tab) return;
-                if (
-                  (tab === "master" || tab === "compliance") &&
-                  t.id !== "master" &&
-                  t.id !== "compliance" &&
-                  !confirmDiscardIfDirty(settingsDirty)
-                ) {
-                  return;
-                }
-                if (tab === "landing" && !confirmDiscardIfDirty(landingDirty)) return;
-                if (tab === "policies" && !confirmDiscardIfDirty(policyDirty)) return;
-                setTab(t.id);
+                void (async () => {
+                  if (
+                    (tab === "master" || tab === "compliance") &&
+                    t.id !== "master" &&
+                    t.id !== "compliance" &&
+                    !(await confirmDiscardIfDirty(settingsDirty))
+                  ) {
+                    return;
+                  }
+                  if (tab === "landing" && !(await confirmDiscardIfDirty(landingDirty))) return;
+                  if (tab === "policies" && !(await confirmDiscardIfDirty(policyDirty))) return;
+                  setTab(t.id);
+                })();
               }}
               className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-black min-h-10 transition border ${
                 tab === t.id
@@ -1297,9 +1309,11 @@ export function CmsMasterSettingsSection({
                 type="button"
                 onClick={() => {
                   if (k === selectedSectionKey) return;
-                  if (!confirmDiscardIfDirty(landingDirty)) return;
-                  setSelectedSectionKey(k);
-                  applySectionDraft(k, selectedLocale, sections);
+                  void (async () => {
+                    if (!(await confirmDiscardIfDirty(landingDirty))) return;
+                    setSelectedSectionKey(k);
+                    applySectionDraft(k, selectedLocale, sections);
+                  })();
                 }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${
                   selectedSectionKey === k
@@ -1317,9 +1331,11 @@ export function CmsMasterSettingsSection({
                   type="button"
                   onClick={() => {
                     if (loc === selectedLocale) return;
-                    if (!confirmDiscardIfDirty(landingDirty)) return;
-                    setSelectedLocale(loc);
-                    applySectionDraft(selectedSectionKey, loc, sections);
+                    void (async () => {
+                      if (!(await confirmDiscardIfDirty(landingDirty))) return;
+                      setSelectedLocale(loc);
+                      applySectionDraft(selectedSectionKey, loc, sections);
+                    })();
                   }}
                   className={`px-3 py-1.5 text-xs font-black flex items-center gap-1 ${
                     selectedLocale === loc ? "bg-emerald-700 text-white" : ""
@@ -1414,8 +1430,9 @@ export function CmsMasterSettingsSection({
                 type="button"
                 className={consoleBtnGhost}
                 onClick={() => {
-                  if (!confirmDiscardIfDirty(policyDirty)) return;
-                  const newSlug = `policy-${Date.now().toString().slice(-4)}`;
+                  void (async () => {
+                    if (!(await confirmDiscardIfDirty(policyDirty))) return;
+                    const newSlug = `policy-${Date.now().toString().slice(-4)}`;
                   const draft: CmsPolicyPageDto = {
                     id: "",
                     tenantSlug: "__platform__",
@@ -1443,6 +1460,7 @@ export function CmsMasterSettingsSection({
                   setActivePolicySlug(newSlug);
                   setPolicyDraft(draft);
                   setPolicyDirty(true);
+                  })();
                 }}
               >
                 <Plus className="w-4 h-4" />
@@ -1469,10 +1487,12 @@ export function CmsMasterSettingsSection({
                     type="button"
                     onClick={() => {
                       if (policyDraft?.slug === p.slug) return;
-                      if (!confirmDiscardIfDirty(policyDirty)) return;
-                      setActivePolicySlug(p.slug);
-                      setPolicyDraft(p);
-                      setPolicyDirty(false);
+                      void (async () => {
+                        if (!(await confirmDiscardIfDirty(policyDirty))) return;
+                        setActivePolicySlug(p.slug);
+                        setPolicyDraft(p);
+                        setPolicyDirty(false);
+                      })();
                     }}
                     className={`px-3 py-1.5 text-xs font-bold ${
                       policyDraft?.slug === p.slug ? "bg-emerald-700 text-white" : ""
@@ -1722,6 +1742,7 @@ export function CmsMasterSettingsSection({
           )}
         </div>
       )}
+      {confirmDialog}
     </section>
   );
 }

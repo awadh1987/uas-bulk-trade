@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useId, useEffect, useMemo, useState } from "react";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import {
   CheckCircle2,
   DollarSign,
@@ -174,6 +175,7 @@ export function SalesTab({
   onToast,
 }: SalesTabProps) {
   const formUid = useId();
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
   const terms = getSectorTerms(sector, "ar");
   const isHarvestMode = sector === "HARVEST";
   const presetGrades = COMMERCIAL_PRESET_GRADES;
@@ -506,9 +508,13 @@ export function SalesTab({
           Math.abs(Number(s.total) - saleTotal) < 0.01
       );
       if (isDuplicate) {
-        const proceed = window.confirm(
-          `⚠️ تنبيه بوجود عملية مبيعات مماثلة:\nتم العثور على عملية سابقة مسجلة لنفس العميل (${customer.trim()}) بنفس المبلغ (${saleTotal.toLocaleString()} ريال).\n\nهل ترغب في المتابعة وتأكيد تسجيل العملية؟`
-        );
+        const proceed = await confirmAction({
+          title: "تنبيه بوجود عملية مبيعات مماثلة",
+          description: `تم العثور على عملية سابقة مسجلة لنفس العميل (${customer.trim()}) بنفس المبلغ (${saleTotal.toLocaleString()} ريال).\n\nهل ترغب في المتابعة وتأكيد تسجيل العملية؟`,
+          confirmLabel: "متابعة وتسجيل",
+          cancelLabel: "إلغاء",
+          tone: "warning",
+        });
         if (!proceed) return;
       }
     }
@@ -2086,6 +2092,7 @@ export function SalesTab({
           await executeBulkDeleteSales();
         }}
       />
+      {confirmDialog}
     </section>
   );
 }

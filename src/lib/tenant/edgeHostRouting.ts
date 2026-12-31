@@ -274,6 +274,8 @@ export const RESERVED_TENANT_SLUGS = new Set<string>([
   "marketplace",
   "qat",
   "uas",
+  "trading-ye",
+  "tradingye",
   "default",
   "public",
   "localhost",

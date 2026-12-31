@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useId, useEffect, useState, useSyncExternalStore } from "react";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -109,6 +110,7 @@ export function LoginView({
     android: false,
   });
   const activeUsers = users.filter((u) => u.active);
+  const { confirmAction, confirmDialog } = useConfirmAction(isAr ? "rtl" : "ltr");
 
   useEffect(() => {
     let active = true;
@@ -352,7 +354,7 @@ export function LoginView({
     }
   }
 
-  function handleApplyServerUrl(urlToApply: string) {
+  async function handleApplyServerUrl(urlToApply: string) {
     const clean = urlToApply.trim().replace(/\/+$/, "");
     if (!clean) {
       const restored = resetApiBaseUrl({
@@ -374,7 +376,13 @@ export function LoginView({
       currentOrigin,
     });
     if (drift.requiresConfirmation && typeof window !== "undefined") {
-      const proceed = window.confirm(isAr ? drift.messageAr : drift.messageEn);
+      const proceed = await confirmAction({
+        title: isAr ? "تأكيد تغيير عنوان الخادم" : "Confirm server endpoint switch",
+        description: isAr ? drift.messageAr : drift.messageEn,
+        confirmLabel: isAr ? "متابعة وتغيير" : "Continue & Switch",
+        cancelLabel: isAr ? "إلغاء" : "Cancel",
+        tone: "warning",
+      });
       if (!proceed) return;
     }
 
@@ -772,7 +780,7 @@ export function LoginView({
                   <div className="flex flex-wrap gap-1.5">
                     <button
                       type="button"
-                      onClick={() => handleApplyServerUrl("")}
+                      onClick={() => void handleApplyServerUrl("")}
                       className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition flex items-center gap-1 ${!customServerUrl
                         ? "bg-emerald-600 text-white border-emerald-600"
                         : "border-slate-300 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-800"
@@ -784,7 +792,7 @@ export function LoginView({
 
                     <button
                       type="button"
-                      onClick={() => handleApplyServerUrl(defaultCloudUrl)}
+                      onClick={() => void handleApplyServerUrl(defaultCloudUrl)}
                       className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition flex items-center gap-1 ${customServerUrl === defaultCloudUrl
                         ? "bg-emerald-600 text-white border-emerald-600"
                         : "border-slate-300 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-800"
@@ -835,7 +843,7 @@ export function LoginView({
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleApplyServerUrl(customServerUrl)}
+                        onClick={() => void handleApplyServerUrl(customServerUrl)}
                         className="px-2.5 py-1.5 rounded-xl accent-bg text-[11px] font-bold shrink-0"
                       >
                         <span>{isAr ? "حفظ" : "Save"}</span>
@@ -1124,6 +1132,7 @@ export function LoginView({
           </div>
         </div>
       )}
+      {confirmDialog}
     </div>
   );
 }

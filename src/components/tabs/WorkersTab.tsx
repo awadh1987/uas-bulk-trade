@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useId, useMemo, useState } from "react";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import {
   Archive,
   Pencil,
@@ -108,6 +109,7 @@ export function WorkersTab({
   onToast,
 }: WorkersTabProps) {
   const formUid = useId();
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
   const terms = getSectorTerms(sector, "ar");
   const [projectId, setProjectId] = useState(projects[0]?.id || "");
   const activeProj = projects.find((p) => p.id === projectId) || projects[0];
@@ -214,9 +216,13 @@ export function WorkersTab({
           Math.abs(Number(w.total) - wageTotal) < 0.01
       );
       if (isDuplicate) {
-        const proceed = window.confirm(
-          `⚠️ تنبيه بوجود سجل أجور مماثل:\nتم العثور على سجل سابق لنفس العامل (${name.trim()}) في هذا المشروع بنفس المبلغ (${wageTotal.toLocaleString()} ريال).\n\nهل ترغب في المتابعة وتأكيد تسجيل السجل؟`
-        );
+        const proceed = await confirmAction({
+          title: "تنبيه بوجود سجل أجور مماثل",
+          description: `تم العثور على سجل سابق لنفس العامل (${name.trim()}) في هذا المشروع بنفس المبلغ (${wageTotal.toLocaleString()} ريال).\n\nهل ترغب في المتابعة وتأكيد تسجيل السجل؟`,
+          confirmLabel: "متابعة وتسجيل",
+          cancelLabel: "إلغاء",
+          tone: "warning",
+        });
         if (!proceed) return;
       }
     }
@@ -338,9 +344,13 @@ export function WorkersTab({
     async (w: WorkerMasterItem, skipConfirm = false) => {
       if (
         !skipConfirm &&
-        !confirm(
-          `هل أنت متأكد من حذف العامل (${w.name})؟ في حال وجود سجلات أجور أو قيود مرتبطة سيتم أرشفته آلياً حفاظاً على التاريخ المالي.`
-        )
+        !(await confirmAction({
+          title: "حذف أو أرشفة العامل",
+          description: `هل أنت متأكد من حذف العامل (${w.name})؟ في حال وجود سجلات أجور أو قيود مرتبطة سيتم أرشفته آلياً حفاظاً على التاريخ المالي.`,
+          confirmLabel: "حذف / أرشفة",
+          cancelLabel: "إلغاء",
+          tone: "danger",
+        }))
       )
         return;
       try {
@@ -358,7 +368,7 @@ export function WorkersTab({
         onToast(msg);
       }
     },
-    [loadMasterWorkers, onToast]
+    [confirmAction, loadMasterWorkers, onToast]
   );
 
   return (
@@ -1035,6 +1045,7 @@ export function WorkersTab({
         }}
         onToast={onToast}
       />
+      {confirmDialog}
     </section>
   );
 }

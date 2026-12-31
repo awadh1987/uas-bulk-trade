@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useId, useRef, useState } from "react";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import { PaymentAttachmentField } from "@/components/payments/PaymentAttachmentField";
 import { applySuggestionsToForm, type PaymentFieldSuggestions } from "@/lib/attachments/paymentAttachment";
 import {
@@ -166,6 +167,7 @@ export function TreasuryTab({
   onToast,
 }: TreasuryTabProps) {
   const formUid = useId();
+  const { confirmAction, confirmDialog } = useConfirmAction("rtl");
   // Installment voucher drawer state
   const [type, setType] = useState<"CUSTOMER_RECEIPT" | "WORKER_PAYOUT">("CUSTOMER_RECEIPT");
   const [targetId, setTargetId] = useState(sales[0]?.id || "");
@@ -475,7 +477,13 @@ export function TreasuryTab({
     if (
       !skipConfirm &&
       action === "SAFE_DELETE" &&
-      !confirm(`هل أنت متأكد من حذف الحساب (${t.nameAr || t.name})؟ إذا كان مرتبطاً بحركات مالية فسيتم أرشفته بأمان لمنع اختلال القيود.`)
+      !(await confirmAction({
+        title: "حذف أو أرشفة الحساب المالي",
+        description: `هل أنت متأكد من حذف الحساب (${t.nameAr || t.name})؟ إذا كان مرتبطاً بحركات مالية فسيتم أرشفته بأمان لمنع اختلال القيود.`,
+        confirmLabel: "حذف / أرشفة",
+        cancelLabel: "إلغاء",
+        tone: "danger",
+      }))
     ) {
       return;
     }
@@ -2084,6 +2092,7 @@ export function TreasuryTab({
         }}
         onToast={onToast}
       />
+      {confirmDialog}
     </section>
   );
 }

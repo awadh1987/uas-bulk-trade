@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useConfirmAction } from "@/components/ui/useConfirmAction";
 import {
   AlertTriangle,
   Archive,
@@ -430,6 +431,7 @@ export function UasAiCopilot({
   );
 
   const isAr = lang === "ar" || (lang !== "en" && docRtl);
+  const { confirmAction, confirmDialog } = useConfirmAction(isAr ? "rtl" : "ltr");
   const [open, setOpen] = useState(false);
   const [activePane, setActivePane] = useState<"copilot" | "threads" | "support" | "manual" | "memory" | "archive">("copilot");
   const [headerActionsOpen, setHeaderActionsOpen] = useState(false);
@@ -1971,11 +1973,15 @@ export function UasAiCopilot({
 
   const handleResetLearnedDialect = async () => {
     if (typeof window !== "undefined") {
-      const ok = window.confirm(
-        isAr
+      const ok = await confirmAction({
+        title: isAr ? "إعادة ضبط اللهجة المكتسبة" : "Reset learned dialect",
+        description: isAr
           ? "هل تريد مسح مفردات وتفضيلات اللهجة المكتسبة لهذا المستخدم وإعادتها للوضع الافتراضي؟ (لن تتأثر قواعد المنشأة المحاسبية)"
-          : "Reset all learned dialect phrases for this user back to default? (Tenant accounting rules remain intact.)"
-      );
+          : "Reset all learned dialect phrases for this user back to default? (Tenant accounting rules remain intact.)",
+        confirmLabel: isAr ? "مسح وإعادة ضبط" : "Reset",
+        cancelLabel: isAr ? "إلغاء" : "Cancel",
+        tone: "warning",
+      });
       if (!ok) return;
     }
 
@@ -5528,6 +5534,7 @@ export function UasAiCopilot({
           )}
         </div>
       )}
+      {confirmDialog}
     </div>
   );
 }
