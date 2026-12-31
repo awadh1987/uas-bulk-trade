@@ -10,6 +10,7 @@ const ALLOWED_CORS_ORIGINS = new Set([
   "capacitor://localhost",
   "https://trading-ye.online",
   "https://www.trading-ye.online",
+  "https://market.trading-ye.online",
   "https://qat.world",
   "https://www.qat.world",
 ]);
@@ -38,12 +39,13 @@ export function isAllowedCorsOrigin(origin: string | null, requestHost?: string 
       return true;
     }
 
-    // Production cloud allows same-host reflection on valid HTTPS tenant subdomains only
+    // Production cloud allows same-host reflection on valid HTTPS tenant subdomains and market host
     if (
       parsed.protocol === "https:" &&
       (host.endsWith(".trading-ye.online") || host.endsWith(".qat.world"))
     ) {
-      if (!extractSubdomainSlugFromHost(parsed.host)) return false;
+      const isMarketSub = host.startsWith("market.");
+      if (!isMarketSub && !extractSubdomainSlugFromHost(parsed.host)) return false;
       if (requestHost) {
         const cleanReqHost = String(requestHost).split(",")[0]?.trim().toLowerCase() || "";
         return cleanReqHost === parsed.host.toLowerCase();

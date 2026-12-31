@@ -24,6 +24,7 @@ export interface MarketplaceMerchantDto {
   taglineEn: string;
   publishedItemCount: number;
   warehouseCount: number;
+  whatsappPhone?: string | null;
 }
 
 export interface MarketplaceItemUnitDto {
@@ -41,6 +42,7 @@ export interface MarketplaceCatalogItemDto {
   tenantNameEn: string;
   tenantLogoUrl: string | null;
   tenantBrandColor: string;
+  tenantWhatsAppPhone?: string | null;
   itemId: string;
   boardItemId: string | null;
   sku: string;
@@ -189,6 +191,8 @@ async function collectTenantMarketplaceData(
               brandColor: true,
               taglineAr: true,
               taglineEn: true,
+              contactWhatsApp: true,
+              phone: true,
             },
           })
           .catch(() => null),
@@ -304,6 +308,8 @@ async function collectTenantMarketplaceData(
       const sector = meta.sector || "GENERAL_TRADING";
       const taglineAr = meta.taglineAr || profile?.taglineAr || "";
       const taglineEn = meta.taglineEn || profile?.taglineEn || "";
+      const rawWa = String(profile?.contactWhatsApp || profile?.phone || "").replace(/[^\d+]/g, "");
+      const whatsappPhone = rawWa.replace(/^\+/, "").length >= 7 ? rawWa.replace(/^\+/, "") : null;
 
       const itemById = new Map(activeItems.map((it) => [it.id, it]));
       const itemBySku = new Map(activeItems.map((it) => [it.sku.trim().toLowerCase(), it]));
@@ -391,6 +397,7 @@ async function collectTenantMarketplaceData(
           tenantNameEn: nameEn,
           tenantLogoUrl: logoUrl,
           tenantBrandColor: brandColor,
+          tenantWhatsAppPhone: whatsappPhone,
           itemId: inv?.id || b.inventoryItemId || b.id,
           boardItemId: b.id,
           sku: b.sku || inv?.sku || b.id,
@@ -456,6 +463,7 @@ async function collectTenantMarketplaceData(
             tenantNameEn: nameEn,
             tenantLogoUrl: logoUrl,
             tenantBrandColor: brandColor,
+            tenantWhatsAppPhone: whatsappPhone,
             itemId: inv.id,
             boardItemId: null,
             sku: inv.sku,
@@ -485,6 +493,7 @@ async function collectTenantMarketplaceData(
         taglineEn,
         publishedItemCount: catalogItems.length,
         warehouseCount,
+        whatsappPhone,
       };
 
       return { merchant, items: catalogItems };
@@ -565,6 +574,34 @@ export async function listMarketplaceMerchantsSummary(
 ): Promise<MarketplaceMerchantDto[]> {
   const snapshot = await getMarketplaceSnapshot(rootDomain, bypassCache);
   return snapshot.merchants;
+}
+
+export async function getPublicMarketplaceItemByKey(params: {
+  rootDomain?: string;
+  itemKey: string;
+  tenantSlug?: string | null;
+  bypassCache?: boolean;
+}): Promise<MarketplaceCatalogItemDto | null> {
+  const cleanKey = String(params.itemKey || "").trim();
+  if (!cleanKey) return null;
+  const rootDomain = (params.rootDomain || "trading-ye.online").trim().toLowerCase();
+  const tenantFilter = String(params.tenantSlug || "").trim().toLowerCase();
+  const snapshot = await getMarketplaceSnapshot(rootDomain, Boolean(params.bypassCache));
+  const lower = cleanKey.toLowerCase();
+
+  const pool = tenantFilter
+    ? snapshot.items.filter((it) => it.tenantSlug === tenantFilter)
+    : snapshot.items;
+
+  return (
+    pool.find(
+      (it) =>
+        it.itemId === cleanKey ||
+        it.boardItemId === cleanKey ||
+        it.sku.toLowerCase() === lower ||
+        (it.barcode && it.barcode.toLowerCase() === lower)
+    ) || null
+  );
 }
 
 export async function queryPublicMarketplace(

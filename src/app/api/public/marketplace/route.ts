@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { jsonError } from "@/lib/apiHelpers";
 import { extractCloudRootDomainFromOriginOrHost } from "@/lib/serverConnection";
-import { queryPublicMarketplace } from "@/lib/marketplace/marketplaceService";
+import {
+  getPublicMarketplaceItemByKey,
+  queryPublicMarketplace,
+} from "@/lib/marketplace/marketplaceService";
 import { consumeSlidingRateLimit, extractTrustedClientIp } from "@/lib/security/clientIp";
 
 export const dynamic = "force-dynamic";
@@ -51,25 +54,37 @@ export async function GET(req: NextRequest) {
     }
 
     const sp = req.nextUrl.searchParams;
+    const rootDomain = resolveRootDomain(req);
     const q = (sp.get("q") || sp.get("search") || "").trim() || null;
-    const tenantSlug = (sp.get("tenantSlug") || sp.get("merchant") || "").trim() || null;
+    const tenantSlug = (sp.get("tenantSlug") || sp.get("tenant") || sp.get("merchant") || "").trim() || null;
     const category = (sp.get("category") || "").trim() || null;
+    const itemKey = (sp.get("item") || "").trim() || null;
     const page = Number.parseInt(sp.get("page") || "1", 10) || 1;
     const pageSize = Number.parseInt(sp.get("pageSize") || sp.get("limit") || "24", 10) || 24;
 
-    const result = await queryPublicMarketplace({
-      rootDomain: resolveRootDomain(req),
-      q,
-      tenantSlug,
-      category,
-      page,
-      pageSize,
-    });
+    const [result, featuredItem] = await Promise.all([
+      queryPublicMarketplace({
+        rootDomain,
+        q,
+        tenantSlug,
+        category,
+        page,
+        pageSize,
+      }),
+      itemKey
+        ? getPublicMarketplaceItemByKey({
+            rootDomain,
+            itemKey,
+            tenantSlug,
+          })
+        : Promise.resolve(null),
+    ]);
 
     return NextResponse.json(
       {
         success: true,
         ...result,
+        ...(itemKey ? { featuredItem } : {}),
       },
       {
         headers: {

@@ -756,6 +756,7 @@ test("Live Kiosk Shadow View, RBAC (401/403), tenant isolation, optimistic takeo
   const viewerVisualJson = (await viewerVisualOpen.json()) as {
     tile: {
       customerMasked: boolean;
+      customerPhone: string;
       visualFeed: { frameDataUrl: string | null; piiRedactedBlocked: boolean };
     };
   };

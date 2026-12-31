@@ -6,7 +6,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
-import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
+import { extractSubdomainSlugFromHost, resolveMarketplaceHostInfo } from "@/lib/tenant/tenantSlug";
 import {
   isUnboundExternalCustomHost,
   resolveActiveCustomDomainSlugSync,
@@ -233,9 +233,11 @@ export function proxy(request: NextRequest) {
   const customDomainSlug =
     resolveActiveCustomDomainSlugSync(forwardedHost) ||
     resolveActiveCustomDomainSlugSync(hostHeader);
-  const subSlug =
-    extractSubdomainSlugFromHost(forwardedHost) ||
-    extractSubdomainSlugFromHost(hostHeader);
+  const marketHostInfo = resolveMarketplaceHostInfo(effectiveHost);
+  const subSlug = marketHostInfo.isMarketplaceHost
+    ? null
+    : extractSubdomainSlugFromHost(forwardedHost) ||
+      extractSubdomainSlugFromHost(hostHeader);
   const resolvedSlug = customDomainSlug || subSlug;
 
   if (isApiRoute && request.method === "OPTIONS") {
@@ -327,9 +329,16 @@ export function proxy(request: NextRequest) {
   const requestHeaders = new Headers(request.headers);
   const explicitQuerySlug = (request.nextUrl.searchParams.get("slug") || "").trim().toLowerCase();
   const onApexWithoutSubdomain =
-    !resolvedSlug && isApexCloudHost(effectiveHost);
+    !resolvedSlug && !marketHostInfo.isMarketplaceHost && isApexCloudHost(effectiveHost);
   const shouldEnforceApexDefault =
     onApexWithoutSubdomain && !isApiRoute && !explicitQuerySlug;
+
+  if (marketHostInfo.isMarketplaceHost) {
+    requestHeaders.set("x-uas-market-host", "1");
+    if (marketHostInfo.tenantSlug) {
+      requestHeaders.set("x-uas-market-tenant", marketHostInfo.tenantSlug);
+    }
+  }
 
   if (resolvedSlug) {
     // Authoritatively bind subdomain or active custom-domain slug from Host/X-Forwarded-Host
@@ -344,9 +353,43 @@ export function proxy(request: NextRequest) {
     requestHeaders.set("x-uas-resolved-tenant", "default");
   }
 
-  const response = NextResponse.next({
-    request: { headers: requestHeaders },
-  });
+  const isMarketStaticAsset =
+    pathname.startsWith("/_next/") ||
+    pathname.startsWith("/icons/") ||
+    pathname.startsWith("/og/") ||
+    pathname.startsWith("/uploads/") ||
+    pathname.startsWith("/downloads/") ||
+    pathname === "/manifest.webmanifest" ||
+    pathname === "/robots.txt" ||
+    pathname === "/sitemap.xml" ||
+    pathname === "/uas-logo.png" ||
+    /\.(?:png|jpg|jpeg|webp|svg|ico|css|js|woff2?|ttf|json|webmanifest|txt|xml)$/i.test(pathname);
+
+  let response: NextResponse;
+  if (
+    marketHostInfo.isMarketplaceHost &&
+    !isApiRoute &&
+    !isMarketStaticAsset &&
+    (pathname === "/" || pathname === "")
+  ) {
+    const rewriteUrl = request.nextUrl.clone();
+    rewriteUrl.protocol = "http:";
+    rewriteUrl.pathname = "/marketplace";
+    if (
+      marketHostInfo.tenantSlug &&
+      !rewriteUrl.searchParams.get("tenant") &&
+      !rewriteUrl.searchParams.get("tenantSlug")
+    ) {
+      rewriteUrl.searchParams.set("tenant", marketHostInfo.tenantSlug);
+    }
+    response = NextResponse.rewrite(rewriteUrl, {
+      request: { headers: requestHeaders },
+    });
+  } else {
+    response = NextResponse.next({
+      request: { headers: requestHeaders },
+    });
+  }
   Object.entries(corsHeaders).forEach(([key, value]) => {
     response.headers.set(key, value);
   });

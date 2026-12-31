@@ -961,8 +961,81 @@ body.mobile-simulator-active #erpAppFrame {
 
 [data-motion-mode="calm"] .sm-modal-pop,
 [data-motion-mode="calm"] .kiosk-panoramic-stage,
-[data-motion-mode="calm"] .kiosk-card-stagger {
+[data-motion-mode="calm"] .kiosk-card-stagger,
+[data-motion-mode="calm"] .mkt-ken-burns-a,
+[data-motion-mode="calm"] .mkt-ken-burns-b,
+[data-motion-mode="calm"] .mkt-ken-burns-c,
+[data-motion-mode="calm"] .mkt-ambient-drift,
+[data-motion-mode="calm"] .mkt-progress-fill {
   animation: none !important;
+}
+
+@keyframes mktKenBurnsA {
+  0% { transform: scale(1.0) translate3d(0, 0, 0); }
+  100% { transform: scale(1.11) translate3d(-1.8%, -1.2%, 0); }
+}
+
+@keyframes mktKenBurnsB {
+  0% { transform: scale(1.08) translate3d(1.5%, -0.8%, 0); }
+  100% { transform: scale(1.01) translate3d(-1.2%, 1.1%, 0); }
+}
+
+@keyframes mktKenBurnsC {
+  0% { transform: scale(1.02) translate3d(-1.2%, 1.0%, 0); }
+  100% { transform: scale(1.12) translate3d(1.6%, -1.0%, 0); }
+}
+
+@keyframes mktAmbientDrift {
+  0%, 100% { transform: scale(1.05) translate3d(0, 0, 0); opacity: 0.72; }
+  50% { transform: scale(1.15) translate3d(2%, -2%, 0); opacity: 0.92; }
+}
+
+@keyframes mktSlideProgress {
+  0% { transform: scaleX(0); }
+  100% { transform: scaleX(1); }
+}
+
+.mkt-ken-burns-a {
+  animation: mktKenBurnsA 6.4s ease-out forwards;
+  will-change: transform;
+}
+
+.mkt-ken-burns-b {
+  animation: mktKenBurnsB 6.4s ease-out forwards;
+  will-change: transform;
+}
+
+.mkt-ken-burns-c {
+  animation: mktKenBurnsC 6.4s ease-out forwards;
+  will-change: transform;
+}
+
+.mkt-ambient-drift {
+  animation: mktAmbientDrift 9s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.mkt-progress-fill {
+  transform-origin: left center;
+  animation: mktSlideProgress 6s linear forwards;
+  will-change: transform;
+}
+
+[dir="rtl"] .mkt-progress-fill {
+  transform-origin: right center;
+}
+
+.mkt-paused {
+  animation-play-state: paused !important;
+}
+
+.mkt-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.mkt-no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -981,7 +1054,12 @@ body.mobile-simulator-active #erpAppFrame {
   }
   .sm-modal-pop,
   .kiosk-panoramic-stage,
-  .kiosk-card-stagger {
+  .kiosk-card-stagger,
+  .mkt-ken-burns-a,
+  .mkt-ken-burns-b,
+  .mkt-ken-burns-c,
+  .mkt-ambient-drift,
+  .mkt-progress-fill {
     animation: none !important;
   }
 }

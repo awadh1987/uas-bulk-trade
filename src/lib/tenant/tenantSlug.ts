@@ -228,6 +228,8 @@ export const RESERVED_TENANT_SLUGS = new Set<string>([
   "platform",
   "superadmin",
   "adminportal",
+  "market",
+  "marketplace",
   "qat",
   "uas",
   "default",
@@ -569,4 +571,62 @@ export function extractSubdomainSlugFromHost(
 
   const validation = validateTenantSlug(candidate);
   return validation.valid ? validation.normalized : null;
+}
+
+/**
+ * Detects whether the incoming Host / X-Forwarded-Host targets the dedicated
+ * commercial marketplace subdomain:
+ * - market.<rootDomain> (e.g. market.trading-ye.online)
+ * - market.localhost[:port]
+ * - market.<tenantSlug>.<rootDomain> (tenant-scoped marketplace view)
+ */
+export function resolveMarketplaceHostInfo(
+  hostHeader?: string | null,
+  rootDomain?: string
+): { isMarketplaceHost: boolean; tenantSlug: string | null; rootDomain: string } {
+  if (!hostHeader) {
+    return { isMarketplaceHost: false, tenantSlug: null, rootDomain: DEFAULT_ROOT_DOMAIN };
+  }
+  const firstHost = hostHeader.split(",")[0]?.trim().toLowerCase() || "";
+  if (!firstHost) {
+    return { isMarketplaceHost: false, tenantSlug: null, rootDomain: DEFAULT_ROOT_DOMAIN };
+  }
+  const hostname = firstHost.startsWith("[")
+    ? firstHost
+    : firstHost.split(":")[0]?.trim() || "";
+  if (!hostname || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname) || hostname.includes(":")) {
+    return { isMarketplaceHost: false, tenantSlug: null, rootDomain: DEFAULT_ROOT_DOMAIN };
+  }
+
+  const supportedRoots = resolveSupportedRootDomains(rootDomain);
+  for (const cleanRoot of supportedRoots) {
+    if (hostname === `market.${cleanRoot}`) {
+      return { isMarketplaceHost: true, tenantSlug: null, rootDomain: cleanRoot };
+    }
+    const suffix = `.${cleanRoot}`;
+    if (hostname.startsWith("market.") && hostname.endsWith(suffix)) {
+      const middle = hostname.slice("market.".length, -suffix.length);
+      if (middle && !middle.includes(".")) {
+        const check = validateTenantSlug(middle);
+        if (check.valid) {
+          return { isMarketplaceHost: true, tenantSlug: check.normalized, rootDomain: cleanRoot };
+        }
+      }
+    }
+  }
+
+  if (hostname === "market.localhost") {
+    return { isMarketplaceHost: true, tenantSlug: null, rootDomain: "localhost" };
+  }
+  if (hostname.startsWith("market.") && hostname.endsWith(".localhost")) {
+    const middle = hostname.slice("market.".length, -".localhost".length);
+    if (middle && !middle.includes(".")) {
+      const check = validateTenantSlug(middle);
+      if (check.valid) {
+        return { isMarketplaceHost: true, tenantSlug: check.normalized, rootDomain: "localhost" };
+      }
+    }
+  }
+
+  return { isMarketplaceHost: false, tenantSlug: null, rootDomain: DEFAULT_ROOT_DOMAIN };
 }

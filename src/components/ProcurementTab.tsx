@@ -927,7 +927,7 @@ export function ProcurementTab({
 
           <div className="flex flex-wrap items-center gap-1.5 text-xs w-full md:w-auto">
             <a
-              href="https://trading-ye.online/?mode=b2b"
+              href="https://market.trading-ye.online/?mode=b2b"
               target="_blank"
               rel="noopener noreferrer"
               data-testid="procurement-b2b-marketplace-link"
