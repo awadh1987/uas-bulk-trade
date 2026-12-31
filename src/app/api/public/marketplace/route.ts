@@ -56,7 +56,11 @@ export async function GET(req: NextRequest) {
     const sp = req.nextUrl.searchParams;
     const rootDomain = resolveRootDomain(req);
     const q = (sp.get("q") || sp.get("search") || "").trim() || null;
-    const tenantSlug = (sp.get("tenantSlug") || sp.get("tenant") || sp.get("merchant") || "").trim() || null;
+    const headerMarketTenant = (req.headers.get("x-uas-market-tenant") || "").trim().toLowerCase() || null;
+    const queryTenantSlug = (sp.get("tenantSlug") || sp.get("tenant") || sp.get("merchant") || "").trim().toLowerCase() || null;
+    const isLocked = Boolean(headerMarketTenant) || sp.get("locked") === "1";
+    const lockedTenantSlug = headerMarketTenant || (isLocked ? queryTenantSlug : null);
+    const tenantSlug = lockedTenantSlug || queryTenantSlug;
     const category = (sp.get("category") || "").trim() || null;
     const itemKey = (sp.get("item") || "").trim() || null;
     const page = Number.parseInt(sp.get("page") || "1", 10) || 1;
@@ -67,6 +71,7 @@ export async function GET(req: NextRequest) {
         rootDomain,
         q,
         tenantSlug,
+        lockedTenantSlug,
         category,
         page,
         pageSize,

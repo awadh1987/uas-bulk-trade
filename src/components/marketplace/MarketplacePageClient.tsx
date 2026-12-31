@@ -1,11 +1,22 @@
 "use client";
 
+import type { CSSProperties } from "react";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { ArrowUpRight, Globe2, ShoppingBag, ShoppingCart, Store } from "lucide-react";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  BadgeCheck,
+  Globe2,
+  MessageCircle,
+  ShoppingBag,
+  ShoppingCart,
+  Store,
+} from "lucide-react";
 import { ThemeSwitcherControl } from "@/components/ThemeSwitcherControl";
 import { MotionModeToggle } from "@/components/SlideMotion";
 import {
   applyThemeToDocument,
+  normalizeThemePreset,
   readStoredThemePreset,
   THEME_STORAGE_KEY,
 } from "@/lib/themeEngine";
@@ -14,11 +25,15 @@ import type {
   MarketplaceCatalogItemDto,
   MarketplaceCategoryFacetDto,
   MarketplaceMerchantDto,
+  TenantStorefrontBrandingDto,
 } from "@/lib/marketplace/marketplaceService";
 import { PanoramicMarketplaceShowcase } from "@/components/marketplace/PanoramicMarketplaceShowcase";
 
 export interface MarketplacePageClientProps {
   displayRootDomain: string;
+  hubUrl?: string;
+  lockedTenantSlug?: string | null;
+  storefrontBranding?: TenantStorefrontBrandingDto | null;
   initialMerchants: MarketplaceMerchantDto[];
   initialCategories: MarketplaceCategoryFacetDto[];
   initialItems: MarketplaceCatalogItemDto[];
@@ -39,8 +54,29 @@ export interface MarketplacePageClientProps {
 
 const noopSubscribe = () => () => {};
 
+function darkenHex(hex: string, factor = 0.85): string {
+  const clean = hex.trim().replace(/^#/, "");
+  if (!/^[0-9a-f]{6}$/i.test(clean)) return "#047857";
+  const r = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(0, 2), 16) * factor)));
+  const g = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(2, 4), 16) * factor)));
+  const b = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(4, 6), 16) * factor)));
+  return `#${r.toString(16).padStart(2, "0")}${g.toString(16).padStart(2, "0")}${b.toString(16).padStart(2, "0")}`;
+}
+
+function hexToRgba(hex: string, alpha = 0.14): string {
+  const clean = hex.trim().replace(/^#/, "");
+  if (!/^[0-9a-f]{6}$/i.test(clean)) return `rgba(5, 150, 105, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 export function MarketplacePageClient({
   displayRootDomain,
+  hubUrl,
+  lockedTenantSlug = null,
+  storefrontBranding = null,
   initialMerchants,
   initialCategories,
   initialItems,
@@ -52,8 +88,19 @@ export function MarketplacePageClient({
   initialFeaturedItem = null,
   initialB2bMode = false,
 }: MarketplacePageClientProps) {
-  const [lang, setLang] = useState<LanguageCode>("ar");
-  const [theme, setTheme] = useState<ThemeName>("emerald");
+  const isLockedStore = Boolean(lockedTenantSlug);
+  const showHubSwitcher = isLockedStore && !storefrontBranding?.whiteLabelEnabled;
+  const themeStorageKey = lockedTenantSlug
+    ? `${THEME_STORAGE_KEY}_store_${lockedTenantSlug}`
+    : THEME_STORAGE_KEY;
+
+  const defaultLangFromStore: LanguageCode = storefrontBranding?.defaultLang || "ar";
+  const defaultThemeFromStore: ThemeName = normalizeThemePreset(
+    storefrontBranding?.defaultTheme || "emerald"
+  );
+
+  const [lang, setLang] = useState<LanguageCode>(defaultLangFromStore);
+  const [theme, setTheme] = useState<ThemeName>(defaultThemeFromStore);
   const [cartCount, setCartCount] = useState(0);
   const [openCartSignal, setOpenCartSignal] = useState(0);
   const isHydrated = useSyncExternalStore(noopSubscribe, () => true, () => false);
@@ -61,9 +108,9 @@ export function MarketplacePageClient({
 
   useEffect(() => {
     Promise.resolve().then(() => {
-      const storedTheme = readStoredThemePreset(THEME_STORAGE_KEY, "emerald");
+      const storedTheme = readStoredThemePreset(themeStorageKey, defaultThemeFromStore);
       setTheme(storedTheme);
-      applyThemeToDocument(storedTheme, null, THEME_STORAGE_KEY);
+      applyThemeToDocument(storedTheme, null, themeStorageKey);
       try {
         const storedLang = window.localStorage.getItem("uas_lang");
         if (storedLang === "en" || storedLang === "ar") {
@@ -74,12 +121,18 @@ export function MarketplacePageClient({
       } catch {
         // Ignore storage errors
       }
+      if (storefrontBranding?.effectiveFaviconUrl) {
+        const existingIcon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+        if (existingIcon) {
+          existingIcon.href = storefrontBranding.effectiveFaviconUrl;
+        }
+      }
     });
-  }, []);
+  }, [defaultThemeFromStore, storefrontBranding?.effectiveFaviconUrl, themeStorageKey]);
 
   const handleChangeTheme = (next: ThemeName) => {
     setTheme(next);
-    applyThemeToDocument(next, null, THEME_STORAGE_KEY);
+    applyThemeToDocument(next, null, themeStorageKey);
   };
 
   const handleToggleLang = () => {
@@ -96,49 +149,174 @@ export function MarketplacePageClient({
     }
   };
 
-  const homeUrl =
+  const isLocalBrowser =
     isHydrated &&
     typeof window !== "undefined" &&
     (window.location.hostname === "localhost" ||
       window.location.hostname === "127.0.0.1" ||
-      /^\d{1,3}(?:\.\d{1,3}){3}$/.test(window.location.hostname))
-      ? "/"
-      : `https://${displayRootDomain}`;
+      /^\d{1,3}(?:\.\d{1,3}){3}$/.test(window.location.hostname));
+
+  const homeUrl = isLocalBrowser
+    ? "/"
+    : storefrontBranding?.tenantUrl || `https://${displayRootDomain}`;
+
+  const effectiveHubUrl = isLocalBrowser
+    ? "/marketplace"
+    : hubUrl || `https://market.${displayRootDomain}`;
+
+  const storeBrandColor = storefrontBranding?.brandColor || "#059669";
+  const storeAccentStyle: CSSProperties | undefined = storefrontBranding
+    ? ({
+        "--tenant-accent": storeBrandColor,
+        "--tenant-accent-hover": darkenHex(storeBrandColor, 0.85),
+        "--tenant-accent-soft": hexToRgba(storeBrandColor, 0.14),
+      } as CSSProperties)
+    : undefined;
+
+  const storeTitle = storefrontBranding
+    ? isAr
+      ? `متجر ${storefrontBranding.nameAr}`
+      : `${storefrontBranding.nameEn} Store`
+    : isAr
+      ? "السوق التجاري المباشر"
+      : "Live Commercial Marketplace";
+
+  const storeSubtitle = storefrontBranding
+    ? isAr
+      ? storefrontBranding.taglineAr || "متجر جملة وتجزئة معتمد • طلب سريع وواتساب"
+      : storefrontBranding.taglineEn || "Verified wholesale & retail storefront • Fast cart & WhatsApp"
+    : isAr
+      ? "تسوق الجملة والتجزئة مباشرة من التجار المعتمدين • طلب سريع وواتساب"
+      : "Direct wholesale & retail from verified merchants • Fast checkout & WhatsApp";
+
+  const storeHostLabel = storefrontBranding
+    ? `market.${storefrontBranding.tenantSlug}.${displayRootDomain}`
+    : `market.${displayRootDomain}`;
+
+  const storeWhatsAppHref = storefrontBranding?.whatsappPhone
+    ? `https://wa.me/${storefrontBranding.whatsappPhone}?text=${encodeURIComponent(
+        isAr
+          ? `مرحباً ${storefrontBranding.nameAr}، أتواصل معكم عبر متجركم الإلكتروني.`
+          : `Hello ${storefrontBranding.nameEn}, contacting you from your online storefront.`
+      )}`
+    : null;
 
   return (
     <div
       dir={isAr ? "rtl" : "ltr"}
+      style={storeAccentStyle}
+      data-testid={isLockedStore ? "branded-tenant-storefront" : "central-marketplace-hub"}
       className="min-h-screen flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] overflow-x-clip"
     >
-      {/* Top Marketplace Navigation Header */}
+      {/* Subtle Top Switcher back to Central Hub (hidden when whiteLabelEnabled) */}
+      {showHubSwitcher && (
+        <div className="bg-slate-900 text-white/90 text-[11px] px-4 py-1.5 border-b border-white/10">
+          <div className="max-w-7xl mx-auto flex items-center justify-between gap-2">
+            <a
+              href={effectiveHubUrl}
+              data-testid="back-to-central-hub-link"
+              className="inline-flex items-center gap-1.5 font-bold hover:text-emerald-300 transition"
+            >
+              <ArrowRight className={`w-3.5 h-3.5 ${isAr ? "" : "rotate-180"}`} />
+              <span>
+                {isAr
+                  ? `العودة للسوق الجامع (market.${displayRootDomain})`
+                  : `Back to Central Hub (market.${displayRootDomain})`}
+              </span>
+            </a>
+            {storefrontBranding && (
+              <span className="hidden sm:inline-flex items-center gap-1 text-emerald-300 font-bold">
+                <BadgeCheck className="w-3.5 h-3.5" />
+                <span>{isAr ? "متجر تاجر معتمد" : "Verified Merchant Store"}</span>
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Top Marketplace / Branded Store Navigation Header */}
       <header className="sticky top-0 z-30 border-b border-[var(--border-color)] bg-[var(--glass-nav)] backdrop-blur-xl shadow-xs">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <a
-              href={homeUrl}
-              className="w-10 h-10 rounded-2xl accent-bg flex items-center justify-center shadow-md shrink-0"
-              aria-label={isAr ? "الصفحة الرئيسية" : "Platform Home"}
+              href={storefrontBranding ? (isLocalBrowser ? `/marketplace?tenant=${encodeURIComponent(storefrontBranding.tenantSlug)}` : storefrontBranding.marketplaceUrl) : homeUrl}
+              className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl flex items-center justify-center shadow-md shrink-0 overflow-hidden border border-white/20"
+              style={
+                storefrontBranding
+                  ? { backgroundColor: storefrontBranding.logoUrl ? "#ffffff" : storeBrandColor }
+                  : undefined
+              }
+              aria-label={storeTitle}
             >
-              <ShoppingBag className="w-5 h-5" />
+              {storefrontBranding?.logoUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={storefrontBranding.logoUrl}
+                  alt={storefrontBranding.nameAr}
+                  className="w-full h-full object-cover"
+                />
+              ) : storefrontBranding ? (
+                <span className="text-white font-black text-sm">
+                  {storefrontBranding.brandShortMark || storefrontBranding.nameAr.slice(0, 2)}
+                </span>
+              ) : (
+                <span className="w-full h-full accent-bg flex items-center justify-center">
+                  <ShoppingBag className="w-5 h-5" />
+                </span>
+              )}
             </a>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h1 className="font-black text-sm sm:text-base truncate">
-                  {isAr ? "السوق التجاري المباشر" : "Live Commercial Marketplace"}
+                <h1 className="font-black text-sm sm:text-base truncate" data-testid="marketplace-store-title">
+                  {storeTitle}
                 </h1>
-                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-black font-mono" dir="ltr">
-                  market.{displayRootDomain}
+                {storefrontBranding && (
+                  <BadgeCheck
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: storeBrandColor }}
+                  />
+                )}
+                <span
+                  className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black font-mono"
+                  style={
+                    storefrontBranding
+                      ? {
+                          backgroundColor: hexToRgba(storeBrandColor, 0.14),
+                          color: storeBrandColor,
+                        }
+                      : undefined
+                  }
+                  dir="ltr"
+                >
+                  {storefrontBranding ? (
+                    storeHostLabel
+                  ) : (
+                    <span className="px-2 py-0.5 -mx-2 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                      {storeHostLabel}
+                    </span>
+                  )}
                 </span>
               </div>
               <p className="text-[11px] text-[var(--text-secondary)] truncate">
-                {isAr
-                  ? "تسوق الجملة والتجزئة مباشرة من التجار المعتمدين • طلب سريع وواتساب"
-                  : "Direct wholesale & retail from verified merchants • Fast checkout & WhatsApp"}
+                {storeSubtitle}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {storeWhatsAppHref && (
+              <a
+                href={storeWhatsAppHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="storefront-header-whatsapp-btn"
+                className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#25D366] hover:bg-[#1fb858] text-slate-950 text-[11px] font-black flex items-center gap-1.5 shadow-sm transition"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{isAr ? "واتساب" : "WhatsApp"}</span>
+              </a>
+            )}
+
             <ThemeSwitcherControl
               theme={theme}
               lang={lang}
@@ -173,14 +351,24 @@ export function MarketplacePageClient({
               )}
             </button>
 
-            <a
-              href={homeUrl}
-              className="hidden md:inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] text-[11px] font-extrabold hover:border-[var(--accent)] transition"
-            >
-              <Store className="w-3.5 h-3.5 text-[var(--accent)]" />
-              <span>{isAr ? "منصة التجارة" : "Trading ERP"}</span>
-              <ArrowUpRight className="w-3.5 h-3.5" />
-            </a>
+            {!storefrontBranding?.whiteLabelEnabled && (
+              <a
+                href={homeUrl}
+                className="hidden md:inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] text-[11px] font-extrabold hover:border-[var(--accent)] transition"
+              >
+                <Store className="w-3.5 h-3.5 text-[var(--accent)]" />
+                <span>
+                  {storefrontBranding
+                    ? isAr
+                      ? "بوابة التاجر"
+                      : "Portal"
+                    : isAr
+                      ? "منصة التجارة"
+                      : "Trading ERP"}
+                </span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </a>
+            )}
           </div>
         </div>
       </header>
@@ -190,11 +378,14 @@ export function MarketplacePageClient({
         <PanoramicMarketplaceShowcase
           isAr={isAr}
           displayRootDomain={displayRootDomain}
+          hubUrl={effectiveHubUrl}
+          lockedTenantSlug={lockedTenantSlug}
+          storefrontBranding={storefrontBranding}
           initialMerchants={initialMerchants}
           initialCategories={initialCategories}
           initialItems={initialItems}
           initialPagination={initialPagination}
-          initialTenantSlug={initialTenantSlug}
+          initialTenantSlug={lockedTenantSlug || initialTenantSlug}
           initialCategory={initialCategory}
           initialQuery={initialQuery}
           initialItemKey={initialItemKey}
@@ -209,20 +400,43 @@ export function MarketplacePageClient({
       <footer className="border-t border-[var(--border-color)] bg-[var(--bg-card)]/70 py-5 px-4 sm:px-6 text-center text-[11px] text-[var(--text-secondary)]">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
           <span className="font-bold">
-            {isAr
-              ? `السوق التجاري المباشر — ${displayRootDomain}`
-              : `Live Commercial Marketplace — ${displayRootDomain}`}
+            {storefrontBranding
+              ? isAr
+                ? `متجر ${storefrontBranding.nameAr}${storefrontBranding.contactAddress ? ` • ${storefrontBranding.contactAddress}` : ""}`
+                : `${storefrontBranding.nameEn} Store${storefrontBranding.contactAddress ? ` • ${storefrontBranding.contactAddress}` : ""}`
+              : isAr
+                ? `السوق التجاري المباشر — ${displayRootDomain}`
+                : `Live Commercial Marketplace — ${displayRootDomain}`}
           </span>
           <div className="flex items-center gap-4 font-bold">
-            <a href={homeUrl} className="hover:text-[var(--accent)] transition">
-              {isAr ? "الرئيسية" : "Home"}
-            </a>
-            <a href={`${homeUrl}/privacy`} className="hover:text-[var(--accent)] transition">
-              {isAr ? "الخصوصية" : "Privacy"}
-            </a>
-            <a href={`${homeUrl}/terms`} className="hover:text-[var(--accent)] transition">
-              {isAr ? "الشروط" : "Terms"}
-            </a>
+            {storeWhatsAppHref && (
+              <a
+                href={storeWhatsAppHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-emerald-600 dark:text-emerald-400 hover:underline transition"
+              >
+                {isAr ? "تواصل عبر واتساب" : "WhatsApp"}
+              </a>
+            )}
+            {showHubSwitcher && (
+              <a href={effectiveHubUrl} className="hover:text-[var(--accent)] transition">
+                {isAr ? "السوق الجامع" : "Central Hub"}
+              </a>
+            )}
+            {!storefrontBranding?.whiteLabelEnabled && (
+              <>
+                <a href={homeUrl} className="hover:text-[var(--accent)] transition">
+                  {isAr ? "الرئيسية" : "Home"}
+                </a>
+                <a href={`${homeUrl}/privacy`} className="hover:text-[var(--accent)] transition">
+                  {isAr ? "الخصوصية" : "Privacy"}
+                </a>
+                <a href={`${homeUrl}/terms`} className="hover:text-[var(--accent)] transition">
+                  {isAr ? "الشروط" : "Terms"}
+                </a>
+              </>
+            )}
           </div>
         </div>
       </footer>

@@ -26,6 +26,7 @@ import {
 import { SvgAvatar } from "@/components/SvgAvatar";
 import { DualLogoBadge } from "@/components/DualLogoBadge";
 import { ThemeGlassCustomizer } from "@/components/ThemeGlassCustomizer";
+import { LiveStoreLauncher } from "@/components/marketplace/LiveStoreLauncher";
 import { resolveBrandDisplayName } from "@/lib/branding";
 import { getBreadcrumb, resolveGroupForTab } from "@/lib/erpNavigation";
 import type { CurrencyCode } from "@/lib/formulas";
@@ -360,6 +361,24 @@ export function TopCommandBar({
             Ctrl+K
           </kbd>
         </button>
+
+        {/* Live Branded Storefront Quick-Share Launcher */}
+        <LiveStoreLauncher
+          tenantSlug={enterpriseProfile?.tenantSlug}
+          storeNameAr={
+            enterpriseProfile?.whiteLabelEnabled
+              ? enterpriseProfile.brandDisplayNameAr || enterpriseProfile.legalNameAr
+              : enterpriseProfile?.legalNameAr
+          }
+          storeNameEn={
+            enterpriseProfile?.whiteLabelEnabled
+              ? enterpriseProfile.brandDisplayNameEn || enterpriseProfile.legalNameEn
+              : enterpriseProfile?.legalNameEn
+          }
+          isAr={isAr}
+          compact
+          testId="topbar-live-store-btn"
+        />
 
         {/* AI Copilot Quick Launch Button */}
         <button

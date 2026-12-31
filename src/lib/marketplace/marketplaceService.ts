@@ -1,13 +1,17 @@
 import { prisma } from "@/lib/prisma";
 import {
+  buildTenantMarketplaceUrl,
   buildTenantWorkspaceUrl,
   isInfraDnsHostSlug,
   isReservedOrInfraTenantSlug,
   listRegisteredTenants,
+  resolveTenantBySlugAsync,
   runWithTenant,
   syncTenantRegistryWithDb,
   type TenantMetadata,
 } from "@/lib/tenant";
+import { resolveEffectiveBrandInfo } from "@/lib/branding";
+import { normalizeCommercialLandingCopy } from "@/lib/commercialLandingCopy";
 import { isSyntheticPublicTenant } from "@/lib/testRecordHygiene";
 import { normalizeCatalogSearchText } from "@/lib/catalog/catalogSearchEngine";
 import { LEGACY_CLOUD_DOMAIN } from "@/lib/serverConnection";
@@ -17,6 +21,7 @@ export interface MarketplaceMerchantDto {
   nameAr: string;
   nameEn: string;
   tenantUrl: string;
+  marketplaceUrl: string;
   logoUrl: string | null;
   brandColor: string;
   sector: string;
@@ -25,6 +30,35 @@ export interface MarketplaceMerchantDto {
   publishedItemCount: number;
   warehouseCount: number;
   whatsappPhone?: string | null;
+}
+
+export interface TenantStorefrontBrandingDto {
+  tenantSlug: string;
+  tenantId: string;
+  nameAr: string;
+  nameEn: string;
+  legalNameAr: string;
+  legalNameEn: string;
+  brandShortMark: string;
+  logoUrl: string | null;
+  effectiveLogoUrl: string;
+  faviconUrl: string | null;
+  effectiveFaviconUrl: string;
+  brandColor: string;
+  accentColor: string;
+  whiteLabelEnabled: boolean;
+  defaultTheme: string;
+  defaultLang: "ar" | "en";
+  taglineAr: string;
+  taglineEn: string;
+  descriptionAr: string;
+  descriptionEn: string;
+  whatsappPhone: string | null;
+  contactPhone: string | null;
+  contactAddress: string | null;
+  supportEmail: string | null;
+  tenantUrl: string;
+  marketplaceUrl: string;
 }
 
 export interface MarketplaceItemUnitDto {
@@ -67,6 +101,7 @@ export interface MarketplaceQueryParams {
   rootDomain?: string;
   q?: string | null;
   tenantSlug?: string | null;
+  lockedTenantSlug?: string | null;
   category?: string | null;
   page?: number;
   pageSize?: number;
@@ -192,6 +227,7 @@ async function collectTenantMarketplaceData(
               taglineAr: true,
               taglineEn: true,
               contactWhatsApp: true,
+              contactPhone: true,
               phone: true,
             },
           })
@@ -308,7 +344,9 @@ async function collectTenantMarketplaceData(
       const sector = meta.sector || "GENERAL_TRADING";
       const taglineAr = meta.taglineAr || profile?.taglineAr || "";
       const taglineEn = meta.taglineEn || profile?.taglineEn || "";
-      const rawWa = String(profile?.contactWhatsApp || profile?.phone || "").replace(/[^\d+]/g, "");
+      const rawWa = String(
+        profile?.contactWhatsApp || profile?.contactPhone || profile?.phone || ""
+      ).replace(/[^\d+]/g, "");
       const whatsappPhone = rawWa.replace(/^\+/, "").length >= 7 ? rawWa.replace(/^\+/, "") : null;
 
       const itemById = new Map(activeItems.map((it) => [it.id, it]));
@@ -486,6 +524,7 @@ async function collectTenantMarketplaceData(
         nameAr,
         nameEn,
         tenantUrl: resolvePublicTenantUrl(meta, rootDomain),
+        marketplaceUrl: buildTenantMarketplaceUrl(slug, rootDomain),
         logoUrl,
         brandColor,
         sector,
@@ -604,13 +643,135 @@ export async function getPublicMarketplaceItemByKey(params: {
   );
 }
 
+export async function resolveTenantStorefrontBranding(
+  rawSlug: string,
+  rootDomain = "trading-ye.online"
+): Promise<TenantStorefrontBrandingDto | null> {
+  const cleanSlug = String(rawSlug || "").trim().toLowerCase();
+  if (!cleanSlug || cleanSlug === "default") return null;
+  if (isInfraDnsHostSlug(cleanSlug) || isReservedOrInfraTenantSlug(cleanSlug)) {
+    return null;
+  }
+
+  await syncTenantRegistryWithDb().catch(() => {});
+  const meta = await resolveTenantBySlugAsync(cleanSlug);
+  if (!meta || meta.status !== "ACTIVE") {
+    return null;
+  }
+
+  const effectiveRoot = String(rootDomain || "trading-ye.online").trim().toLowerCase();
+
+  try {
+    return await runWithTenant(meta.tenantId, async () => {
+      const [rawProfile, settings] = await Promise.all([
+        prisma.enterpriseProfile.findUnique({ where: { id: "default" } }).catch(() => null),
+        prisma.systemSettings
+          .findUnique({
+            where: { id: "default" },
+            select: { defaultTheme: true, defaultLang: true },
+          })
+          .catch(() => null),
+      ]);
+
+      const normalized = normalizeCommercialLandingCopy(rawProfile) || rawProfile;
+      const effectiveSlug = meta.slug || cleanSlug;
+      const brand = resolveEffectiveBrandInfo(normalized, effectiveSlug);
+
+      const rawNameAr =
+        (normalized?.whiteLabelEnabled ? normalized.brandDisplayNameAr : null) ||
+        normalized?.legalNameAr ||
+        meta.nameAr ||
+        meta.companyName ||
+        brand.brandDisplayNameAr ||
+        effectiveSlug;
+      const rawNameEn =
+        (normalized?.whiteLabelEnabled ? normalized.brandDisplayNameEn : null) ||
+        normalized?.legalNameEn ||
+        meta.nameEn ||
+        meta.companyName ||
+        brand.brandDisplayNameEn ||
+        effectiveSlug;
+
+      const rawWa = String(
+        normalized?.contactWhatsApp || normalized?.contactPhone || normalized?.phone || ""
+      ).replace(/[^\d+]/g, "");
+      const whatsappPhone = rawWa.replace(/^\+/, "").length >= 7 ? rawWa.replace(/^\+/, "") : null;
+      const contactPhoneRaw = String(normalized?.contactPhone || normalized?.phone || "").trim();
+      const contactAddressRaw = String(normalized?.contactAddress || normalized?.address || "").trim();
+      const supportEmailRaw = String(normalized?.supportEmail || normalized?.email || "").trim();
+
+      const taglineAr = String(normalized?.taglineAr || meta.taglineAr || "").trim();
+      const taglineEn = String(normalized?.taglineEn || meta.taglineEn || "").trim();
+      const descriptionAr =
+        taglineAr ||
+        String(normalized?.aboutMissionAr || normalized?.heroSubtitleAr || "").trim() ||
+        `تصفح أصناف وعروض ${rawNameAr} المباشرة مع طلب فوري عبر السلة أو واتساب.`;
+      const descriptionEn =
+        taglineEn ||
+        String(normalized?.aboutMissionEn || normalized?.heroSubtitleEn || "").trim() ||
+        `Shop wholesale & retail catalog directly from ${rawNameEn} with fast cart & WhatsApp ordering.`;
+
+      const surfaceTheme = String(normalized?.surfaceThemeDefault || "").trim().toLowerCase();
+      const settingsTheme = String(settings?.defaultTheme || "emerald").trim().toLowerCase();
+      const allowedThemes = new Set(["light", "dark", "emerald", "royal", "system"]);
+      const defaultTheme = allowedThemes.has(surfaceTheme)
+        ? surfaceTheme
+        : allowedThemes.has(settingsTheme)
+          ? settingsTheme
+          : "emerald";
+      const defaultLang: "ar" | "en" = settings?.defaultLang === "en" ? "en" : "ar";
+
+      const safeLogoUrl = toSafePublicLogoUrl(
+        normalized?.logoLightUrl ||
+          normalized?.enterpriseLogoCustomUrl ||
+          normalized?.logoUrl ||
+          meta.logoUrl,
+        effectiveSlug
+      );
+
+      return {
+        tenantSlug: effectiveSlug,
+        tenantId: meta.tenantId,
+        nameAr: rawNameAr,
+        nameEn: rawNameEn,
+        legalNameAr: String(normalized?.legalNameAr || rawNameAr),
+        legalNameEn: String(normalized?.legalNameEn || rawNameEn),
+        brandShortMark: brand.brandShortMark,
+        logoUrl: safeLogoUrl,
+        effectiveLogoUrl: safeLogoUrl || brand.effectiveLogoUrl,
+        faviconUrl: brand.customFaviconUrl,
+        effectiveFaviconUrl: brand.effectiveFaviconUrl,
+        brandColor: brand.primaryColor || meta.brandColor || "#059669",
+        accentColor: brand.accentColor || brand.primaryColor || "#059669",
+        whiteLabelEnabled: Boolean(normalized?.whiteLabelEnabled),
+        defaultTheme,
+        defaultLang,
+        taglineAr,
+        taglineEn,
+        descriptionAr,
+        descriptionEn,
+        whatsappPhone,
+        contactPhone: contactPhoneRaw || null,
+        contactAddress: contactAddressRaw || null,
+        supportEmail: supportEmailRaw || null,
+        tenantUrl: resolvePublicTenantUrl(meta, effectiveRoot),
+        marketplaceUrl: buildTenantMarketplaceUrl(effectiveSlug, effectiveRoot),
+      };
+    });
+  } catch (err) {
+    console.warn(`[Marketplace] Could not resolve storefront branding for "${cleanSlug}":`, err);
+    return null;
+  }
+}
+
 export async function queryPublicMarketplace(
   params: MarketplaceQueryParams = {}
 ): Promise<MarketplaceQueryResult> {
   const rootDomain = (params.rootDomain || "trading-ye.online").trim().toLowerCase();
   const snapshot = await getMarketplaceSnapshot(rootDomain, Boolean(params.bypassCache));
 
-  const tenantFilter = String(params.tenantSlug || "").trim().toLowerCase();
+  const lockedFilter = String(params.lockedTenantSlug || "").trim().toLowerCase();
+  const tenantFilter = lockedFilter || String(params.tenantSlug || "").trim().toLowerCase();
   const categoryFilter = String(params.category || "").trim();
   const rawQuery = String(params.q || "").trim();
   const normQuery = rawQuery ? normalizeCatalogSearchText(rawQuery) : "";
@@ -654,9 +815,12 @@ export async function queryPublicMarketplace(
   const page = Math.min(totalPages, Math.max(1, Number(params.page) || 1));
   const start = (page - 1) * pageSize;
   const pagedItems = filtered.slice(start, start + pageSize);
+  const scopedMerchants = lockedFilter
+    ? snapshot.merchants.filter((m) => m.slug === lockedFilter)
+    : snapshot.merchants;
 
   return {
-    merchants: snapshot.merchants,
+    merchants: scopedMerchants,
     categories,
     items: pagedItems,
     pagination: {

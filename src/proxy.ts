@@ -173,6 +173,8 @@ export function proxy(request: NextRequest) {
       const iconSlug =
         resolveActiveCustomDomainSlugSync(forwardedHost) ||
         resolveActiveCustomDomainSlugSync(hostHeader) ||
+        resolveMarketplaceHostInfo(forwardedHost).tenantSlug ||
+        resolveMarketplaceHostInfo(hostHeader).tenantSlug ||
         extractSubdomainSlugFromHost(forwardedHost) ||
         extractSubdomainSlugFromHost(hostHeader);
       const tenantOverride =

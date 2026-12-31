@@ -56,6 +56,7 @@ import { PhoneContactInput } from "@/components/PhoneContactInput";
 import { SvgAvatar } from "@/components/SvgAvatar";
 import { PortalCatalogBoardAdminSection } from "@/components/portal-admin/PortalCatalogBoardAdminSection";
 import { StaffPortalThreadsSection } from "@/components/portal-admin/StaffPortalThreadsSection";
+import { LiveStoreLauncher } from "@/components/marketplace/LiveStoreLauncher";
 import { groupRequestsByClientAndMonth } from "@/lib/clientPortal/requestGrouping";
 import { filterOutSyntheticTestRecords, isSyntheticTestRecord } from "@/lib/testRecordHygiene";
 import type { AmendmentDiffEntry } from "@/lib/clientPortal/portalTypes";
@@ -1254,6 +1255,11 @@ export function TenantClientPortalAdminPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <LiveStoreLauncher
+            isAr
+            testId="portal-admin-live-store-btn"
+            onToast={onToast}
+          />
           {isSalesDesk && onOpenFullPortalAdmin && (
             <button
               type="button"

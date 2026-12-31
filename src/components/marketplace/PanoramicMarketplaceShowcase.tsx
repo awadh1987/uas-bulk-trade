@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
+  ArrowRight,
   BadgeCheck,
   Briefcase,
   ChevronLeft,
@@ -38,7 +39,9 @@ import type {
   MarketplaceCategoryFacetDto,
   MarketplaceItemUnitDto,
   MarketplaceMerchantDto,
+  TenantStorefrontBrandingDto,
 } from "@/lib/marketplace/marketplaceService";
+import { buildTenantMarketplaceUrl } from "@/lib/tenant/tenantSlug";
 import {
   MARKETPLACE_CART_STORAGE_KEY,
   type MarketplaceCartItem,
@@ -47,10 +50,14 @@ import { MarketplaceHubDrawer } from "@/components/marketplace/MarketplaceHubDra
 
 const SLIDE_INTERVAL_MS = 6000;
 const MAX_PANORAMIC_SLIDES = 12;
+const noopSubscribe = () => () => {};
 
 export interface PanoramicMarketplaceShowcaseProps {
   isAr: boolean;
   displayRootDomain: string;
+  hubUrl?: string;
+  lockedTenantSlug?: string | null;
+  storefrontBranding?: TenantStorefrontBrandingDto | null;
   initialMerchants: MarketplaceMerchantDto[];
   initialCategories: MarketplaceCategoryFacetDto[];
   initialItems: MarketplaceCatalogItemDto[];
@@ -242,19 +249,31 @@ function useDailyCutoffCountdown(): string {
 
 function buildDeepLinkUrl(
   item: MarketplaceCatalogItemDto,
-  displayRootDomain: string
+  displayRootDomain: string,
+  lockedTenantSlug?: string | null
 ): string {
   if (typeof window !== "undefined") {
     const url = new URL(window.location.href);
-    url.pathname =
-      url.hostname.startsWith("market.") ? "/" : "/marketplace";
+    url.pathname = url.hostname.startsWith("market.") ? "/" : "/marketplace";
     url.searchParams.set("item", item.sku || item.itemId);
-    url.searchParams.set("tenant", item.tenantSlug);
+    if (lockedTenantSlug) {
+      if (url.hostname.startsWith(`market.${lockedTenantSlug}.`)) {
+        url.searchParams.delete("tenant");
+      } else {
+        url.searchParams.set("tenant", lockedTenantSlug);
+      }
+    } else {
+      url.searchParams.set("tenant", item.tenantSlug);
+    }
     return url.toString();
   }
-  return `https://market.${displayRootDomain}/?item=${encodeURIComponent(
-    item.sku || item.itemId
-  )}&tenant=${encodeURIComponent(item.tenantSlug)}`;
+  const base = lockedTenantSlug
+    ? buildTenantMarketplaceUrl(lockedTenantSlug, displayRootDomain)
+    : `https://market.${displayRootDomain}`;
+  const sep = base.includes("?") ? "&" : "?";
+  return `${base}${sep}item=${encodeURIComponent(item.sku || item.itemId)}${
+    lockedTenantSlug ? "" : `&tenant=${encodeURIComponent(item.tenantSlug)}`
+  }`;
 }
 
 function buildWhatsAppOrderUrl(params: {
@@ -263,8 +282,9 @@ function buildWhatsAppOrderUrl(params: {
   qty: number;
   deepLink: string;
   isAr: boolean;
+  fallbackPhone?: string | null;
 }): string {
-  const { item, unit, qty, deepLink, isAr } = params;
+  const { item, unit, qty, deepLink, isAr, fallbackPhone } = params;
   const itemName = isAr ? item.nameAr : item.nameEn || item.nameAr;
   const unitName = isAr
     ? unit?.labelAr || item.baseUnit
@@ -274,7 +294,7 @@ function buildWhatsAppOrderUrl(params: {
   const text = isAr
     ? `مرحباً ${item.tenantNameAr}، أرغب في طلب الصنف التالي عبر السوق التجاري:\n• الصنف: ${itemName}\n• الرمز: ${item.sku}\n• الوحدة: ${unitName}\n• الكمية: ${qty}\n• السعر التقديري: ${formatMoney(total, item.currency)}\n• رابط الإعلان: ${deepLink}`
     : `Hello ${item.tenantNameEn}, I would like to inquire/order from the Commercial Marketplace:\n• Item: ${itemName}\n• SKU: ${item.sku}\n• Unit: ${unitName}\n• Quantity: ${qty}\n• Estimated Total: ${formatMoney(total, item.currency)}\n• Listing: ${deepLink}`;
-  const cleanPhone = item.tenantWhatsAppPhone?.replace(/[^\d]/g, "") || "";
+  const cleanPhone = (item.tenantWhatsAppPhone || fallbackPhone || "").replace(/[^\d]/g, "");
   const base = cleanPhone ? `https://wa.me/${cleanPhone}` : "https://wa.me/";
   return `${base}?text=${encodeURIComponent(text)}`;
 }
@@ -282,6 +302,9 @@ function buildWhatsAppOrderUrl(params: {
 export function PanoramicMarketplaceShowcase({
   isAr,
   displayRootDomain,
+  hubUrl,
+  lockedTenantSlug = null,
+  storefrontBranding = null,
   initialMerchants,
   initialCategories,
   initialItems,
@@ -295,6 +318,27 @@ export function PanoramicMarketplaceShowcase({
   externalCartOpenSignal = 0,
   onCartCountChange,
 }: PanoramicMarketplaceShowcaseProps) {
+  const isLockedStore = Boolean(lockedTenantSlug);
+  const isHydrated = useSyncExternalStore(noopSubscribe, () => true, () => false);
+  const isLocalBrowser =
+    isHydrated &&
+    typeof window !== "undefined" &&
+    (window.location.hostname === "localhost" ||
+      window.location.hostname === "127.0.0.1" ||
+      /^\d{1,3}(?:\.\d{1,3}){3}$/.test(window.location.hostname));
+
+  const getMerchantStorefrontHref = useCallback(
+    (slug: string) =>
+      buildTenantMarketplaceUrl(slug, displayRootDomain, {
+        isLocalHost: isLocalBrowser,
+      }),
+    [displayRootDomain, isLocalBrowser]
+  );
+
+  const effectiveHubUrl = isLocalBrowser
+    ? "/marketplace"
+    : hubUrl || `https://market.${displayRootDomain}`;
+
   const catalogSectionRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const swipeStartX = useRef<number | null>(null);
@@ -305,7 +349,7 @@ export function PanoramicMarketplaceShowcase({
   const [pagination, setPagination] = useState(initialPagination);
   const [loading, setLoading] = useState(false);
 
-  const [selectedMerchant, setSelectedMerchant] = useState(initialTenantSlug);
+  const [selectedMerchant, setSelectedMerchant] = useState(lockedTenantSlug || initialTenantSlug);
   const [selectedCategory, setSelectedCategory] = useState(initialCategory);
   const [catalogSearchInput, setCatalogSearchInput] = useState(initialQuery);
   const [catalogQuery, setCatalogQuery] = useState(initialQuery);
@@ -452,9 +496,11 @@ export function PanoramicMarketplaceShowcase({
       return;
     }
     let active = true;
+    const effectiveTenantFilter = lockedTenantSlug || selectedMerchant;
     const qs = new URLSearchParams();
     if (catalogQuery) qs.set("q", catalogQuery);
-    if (selectedMerchant) qs.set("tenantSlug", selectedMerchant);
+    if (effectiveTenantFilter) qs.set("tenantSlug", effectiveTenantFilter);
+    if (lockedTenantSlug) qs.set("locked", "1");
     if (selectedCategory) qs.set("category", selectedCategory);
     if (initialItemKey && !pinnedFeaturedItem) qs.set("item", initialItemKey);
     qs.set("page", String(page));
@@ -495,7 +541,7 @@ export function PanoramicMarketplaceShowcase({
     return () => {
       active = false;
     };
-  }, [catalogQuery, selectedMerchant, selectedCategory, page, initialItemKey, pinnedFeaturedItem]);
+  }, [catalogQuery, lockedTenantSlug, selectedMerchant, selectedCategory, page, initialItemKey, pinnedFeaturedItem]);
 
   // Auto-advance panoramic stage
   const isAutoPaused =
@@ -664,7 +710,7 @@ export function PanoramicMarketplaceShowcase({
   };
 
   const handleShareItem = async (item: MarketplaceCatalogItemDto) => {
-    const shareUrl = buildDeepLinkUrl(item, displayRootDomain);
+    const shareUrl = buildDeepLinkUrl(item, displayRootDomain, lockedTenantSlug);
     const activeUnit = getActiveUnit(item);
     const price = activeUnit?.wholesalePrice || activeUnit?.retailPrice || 0;
     const title = isAr ? item.nameAr : item.nameEn || item.nameAr;
@@ -729,7 +775,8 @@ export function PanoramicMarketplaceShowcase({
         </div>
       )}
 
-      {/* 1. Category Story Rings */}
+      {/* 1. Category Story Rings (hidden if locked store has zero categories & zero items) */}
+      {(categories.length > 0 || items.length > 0 || !isLockedStore) && (
       <section aria-label={isAr ? "فئات السوق" : "Marketplace Categories"} className="max-w-7xl mx-auto px-4 sm:px-6 pt-4">
         <div className="flex items-start gap-3 sm:gap-4 overflow-x-auto mkt-no-scrollbar pb-2">
           {/* "All" Ring */}
@@ -808,6 +855,72 @@ export function PanoramicMarketplaceShowcase({
           })}
         </div>
       </section>
+      )}
+
+      {/* 1b. Central Hub Verified Trader Storefronts Bar (hidden when inside a locked trader store) */}
+      {!isLockedStore && merchants.length > 0 && (
+        <section
+          aria-label={isAr ? "المتاجر المعتمدة" : "Verified Trader Storefronts"}
+          data-testid="verified-storefronts-bar"
+          className="max-w-7xl mx-auto px-4 sm:px-6"
+        >
+          <div className="flex items-center justify-between gap-2 mb-2.5">
+            <h2 className="text-sm sm:text-base font-black text-[var(--text-primary)] flex items-center gap-2">
+              <Store className="w-4 h-4 text-[var(--accent)]" />
+              <span>{isAr ? "المتاجر المعتمدة" : "Verified Trader Storefronts"}</span>
+            </h2>
+            <span className="text-[11px] font-bold text-[var(--text-secondary)]">
+              {isAr
+                ? `${merchants.length} متاجر مباشرة`
+                : `${merchants.length} live storefronts`}
+            </span>
+          </div>
+          <div className="flex items-stretch gap-3 overflow-x-auto mkt-no-scrollbar pb-1">
+            {merchants.map((m) => (
+              <a
+                key={`hub-store-${m.slug}`}
+                href={getMerchantStorefrontHref(m.slug)}
+                data-testid={`hub-storefront-link-${m.slug}`}
+                className="shrink-0 w-64 sm:w-72 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] hover:border-[var(--accent)] hover:shadow-md p-3 flex items-center gap-3 transition group"
+              >
+                {m.logoUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={m.logoUrl}
+                    alt={isAr ? m.nameAr : m.nameEn}
+                    className="w-11 h-11 rounded-2xl object-cover border border-[var(--border-color)] bg-white shrink-0"
+                  />
+                ) : (
+                  <div
+                    className="w-11 h-11 rounded-2xl text-white font-black flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: m.brandColor || "#059669" }}
+                  >
+                    {(isAr ? m.nameAr : m.nameEn).slice(0, 1)}
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1 font-black text-xs text-[var(--text-primary)]">
+                    <span className="truncate group-hover:text-[var(--accent)] transition">
+                      {isAr ? m.nameAr : m.nameEn}
+                    </span>
+                    <BadgeCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                  </div>
+                  <div className="text-[10px] font-bold text-[var(--text-secondary)] flex items-center gap-2 mt-0.5">
+                    <span>
+                      {m.publishedItemCount} {isAr ? "صنف" : "items"}
+                    </span>
+                    <span>•</span>
+                    <span className="font-mono truncate" dir="ltr">
+                      market.{m.slug}
+                    </span>
+                  </div>
+                </div>
+                <ExternalLink className="w-4 h-4 text-[var(--text-secondary)] group-hover:text-[var(--accent)] shrink-0 transition" />
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* 2. Panoramic Ad Stage (16:9 / 21:9 Cinema Viewport) */}
       {activeSlide && (() => {
@@ -820,13 +933,14 @@ export function PanoramicMarketplaceShowcase({
         }`;
         const inCartQty = cart.find((c) => c.key === lineKey)?.qty || 0;
         const badge = getCommercialBadge(activeSlide, safeSlideIdx, isAr);
-        const deepLink = buildDeepLinkUrl(activeSlide, displayRootDomain);
+        const deepLink = buildDeepLinkUrl(activeSlide, displayRootDomain, lockedTenantSlug);
         const whatsappUrl = buildWhatsAppOrderUrl({
           item: activeSlide,
           unit: activeUnit,
           qty: slideQty,
           deepLink,
           isAr,
+          fallbackPhone: storefrontBranding?.whatsappPhone,
         });
         const unitSavings =
           activeUnit && activeUnit.retailPrice > displayPrice && displayPrice > 0
@@ -1033,14 +1147,11 @@ export function PanoramicMarketplaceShowcase({
               {/* Ad Story Overlay Content */}
               <div className="relative z-10 px-5 sm:px-8 pb-6 sm:pb-8 pt-6 lg:pt-8 flex flex-col justify-end h-full">
                 <div className="max-w-2xl space-y-3.5">
-                  {/* Verified Merchant Badge */}
+                  {/* Verified Merchant Badge -> Direct Storefront Link */}
                   <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedMerchant(activeSlide.tenantSlug);
-                        setPage(1);
-                      }}
+                    <a
+                      href={getMerchantStorefrontHref(activeSlide.tenantSlug)}
+                      data-testid="panoramic-merchant-storefront-link"
                       className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/20 text-xs font-extrabold transition"
                     >
                       {activeSlide.tenantLogoUrl ? (
@@ -1060,7 +1171,7 @@ export function PanoramicMarketplaceShowcase({
                       )}
                       <span>{isAr ? activeSlide.tenantNameAr : activeSlide.tenantNameEn}</span>
                       <BadgeCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    </button>
+                    </a>
                     <span className="text-[11px] font-bold text-white/75 px-2.5 py-1 rounded-full bg-black/30">
                       {activeSlide.category}
                     </span>
@@ -1340,8 +1451,8 @@ export function PanoramicMarketplaceShowcase({
             </div>
           </div>
 
-          {/* Merchant Filter Chips */}
-          {merchants.length > 0 && (
+          {/* Merchant Filter Chips (hidden inside a locked trader storefront) */}
+          {!isLockedStore && merchants.length > 0 && (
             <div className="flex items-center gap-2 overflow-x-auto mkt-no-scrollbar pt-1">
               <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[var(--text-secondary)] shrink-0">
                 <Store className="w-3.5 h-3.5" />
@@ -1401,11 +1512,11 @@ export function PanoramicMarketplaceShowcase({
                   ? `عرض ${items.length} من أصل ${pagination.total.toLocaleString("en-US")} صنف`
                   : `Showing ${items.length} of ${pagination.total.toLocaleString("en-US")} items`}
             </span>
-            {(selectedMerchant || selectedCategory || catalogQuery) && (
+            {((!isLockedStore && selectedMerchant) || selectedCategory || catalogQuery) && (
               <button
                 type="button"
                 onClick={() => {
-                  setSelectedMerchant("");
+                  if (!isLockedStore) setSelectedMerchant("");
                   setSelectedCategory("");
                   setCatalogSearchInput("");
                   setCatalogQuery("");
@@ -1432,14 +1543,91 @@ export function PanoramicMarketplaceShowcase({
             ))}
           </div>
         ) : items.length === 0 ? (
-          <div className="rounded-3xl p-12 text-center border border-[var(--border-color)] bg-[var(--bg-card)] space-y-2">
-            <ShoppingBag className="w-10 h-10 text-[var(--text-secondary)] mx-auto opacity-60" />
-            <p className="font-extrabold text-sm text-[var(--text-primary)]">
-              {isAr
-                ? "لا توجد أصناف مطابقة لخيارات البحث الحالية"
-                : "No products match your current filters"}
-            </p>
-          </div>
+          isLockedStore && !catalogQuery && !selectedCategory ? (
+            <div
+              data-testid="empty-branded-store-state"
+              className="rounded-3xl p-10 sm:p-14 text-center border border-[var(--border-color)] bg-[var(--bg-card)] shadow-sm space-y-4 max-w-2xl mx-auto"
+            >
+              <div
+                className="w-16 h-16 rounded-3xl mx-auto flex items-center justify-center shadow-lg overflow-hidden border border-white/20"
+                style={{
+                  backgroundColor: storefrontBranding?.logoUrl
+                    ? "#ffffff"
+                    : storefrontBranding?.brandColor || "#059669",
+                }}
+              >
+                {storefrontBranding?.logoUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={storefrontBranding.logoUrl}
+                    alt={storefrontBranding.nameAr}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <Store className="w-8 h-8 text-white" />
+                )}
+              </div>
+              <div className="space-y-1.5">
+                <h3 className="text-lg sm:text-xl font-black text-[var(--text-primary)]">
+                  {storefrontBranding
+                    ? isAr
+                      ? `متجر ${storefrontBranding.nameAr} — قريباً بأحدث العروض`
+                      : `${storefrontBranding.nameEn} Store — Coming Soon`
+                    : isAr
+                      ? "هذا المتجر غير متاح أو لا توجد به أصناف منشورة"
+                      : "This storefront is unavailable or has no published products"}
+                </h3>
+                <p className="text-xs sm:text-sm text-[var(--text-secondary)] font-semibold max-w-md mx-auto">
+                  {storefrontBranding
+                    ? isAr
+                      ? "لم يتم نشر أصناف للبيع عبر المتجر الإلكتروني حتى الآن. يمكنك التواصل مباشرة عبر واتساب للاستفسار عن التوفر والأسعار."
+                      : "No products are currently published on this storefront. Contact the store directly via WhatsApp for availability and pricing."
+                    : isAr
+                      ? "تأكد من رابط المتجر أو عد لتصفح بقية المتاجر المعتمدة في السوق الجامع."
+                      : "Please verify the storefront URL or return to browse verified stores on the central hub."}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                {storefrontBranding?.whatsappPhone && (
+                  <a
+                    href={`https://wa.me/${storefrontBranding.whatsappPhone}?text=${encodeURIComponent(
+                      isAr
+                        ? `مرحباً ${storefrontBranding.nameAr}، أرغب في الاستفسار عن الأصناف والأسعار المتوفرة لديكم.`
+                        : `Hello ${storefrontBranding.nameEn}, I would like to inquire about your available products and prices.`
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#25D366] hover:bg-[#1fb858] text-slate-950 text-xs font-black shadow-md transition"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    <span>{isAr ? "تواصل عبر واتساب" : "Contact via WhatsApp"}</span>
+                  </a>
+                )}
+                {!storefrontBranding?.whiteLabelEnabled && (
+                  <a
+                    href={effectiveHubUrl}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-elevated)] hover:border-[var(--accent)] text-xs font-extrabold transition"
+                  >
+                    <ArrowRight className={`w-4 h-4 ${isAr ? "" : "rotate-180"}`} />
+                    <span>
+                      {isAr
+                        ? `العودة للسوق الجامع (market.${displayRootDomain})`
+                        : `Back to Central Hub (market.${displayRootDomain})`}
+                    </span>
+                  </a>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-3xl p-12 text-center border border-[var(--border-color)] bg-[var(--bg-card)] space-y-2">
+              <ShoppingBag className="w-10 h-10 text-[var(--text-secondary)] mx-auto opacity-60" />
+              <p className="font-extrabold text-sm text-[var(--text-primary)]">
+                {isAr
+                  ? "لا توجد أصناف مطابقة لخيارات البحث الحالية"
+                  : "No products match your current filters"}
+              </p>
+            </div>
+          )
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {items.map((item, idx) => {
@@ -1451,13 +1639,14 @@ export function PanoramicMarketplaceShowcase({
               }`;
               const inCartQty = cart.find((c) => c.key === lineKey)?.qty || 0;
               const vis = getCategoryVisual(item.category);
-              const deepLink = buildDeepLinkUrl(item, displayRootDomain);
+              const deepLink = buildDeepLinkUrl(item, displayRootDomain, lockedTenantSlug);
               const waUrl = buildWhatsAppOrderUrl({
                 item,
                 unit: activeUnit,
                 qty: 1,
                 deepLink,
                 isAr,
+                fallbackPhone: storefrontBranding?.whatsappPhone,
               });
 
               return (
@@ -1491,12 +1680,20 @@ export function PanoramicMarketplaceShowcase({
                       )}
 
                       {/* Top Badges */}
-                      <span
-                        className="absolute top-2 start-2 px-2 py-0.5 rounded-full text-[10px] font-black text-white shadow-sm max-w-[70%] truncate"
+                      <a
+                        href={getMerchantStorefrontHref(item.tenantSlug)}
+                        data-testid={`card-merchant-link-${item.tenantSlug}`}
+                        title={
+                          isAr
+                            ? `زيارة متجر ${item.tenantNameAr}`
+                            : `Visit ${item.tenantNameEn} storefront`
+                        }
+                        className="absolute top-2 start-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black text-white shadow-sm max-w-[70%] truncate hover:opacity-90 transition"
                         style={{ backgroundColor: item.tenantBrandColor || "#059669" }}
                       >
-                        {isAr ? item.tenantNameAr : item.tenantNameEn}
-                      </span>
+                        <span className="truncate">{isAr ? item.tenantNameAr : item.tenantNameEn}</span>
+                        <BadgeCheck className="w-3 h-3 shrink-0 opacity-90" />
+                      </a>
 
                       <button
                         type="button"
@@ -1671,12 +1868,12 @@ export function PanoramicMarketplaceShowcase({
           </div>
         )}
 
-        {/* Verified Merchants Directory Strip */}
-        {merchants.length > 0 && (
-          <div className="pt-4 space-y-3">
+        {/* Verified Merchants Directory Strip (Central Hub only) */}
+        {!isLockedStore && merchants.length > 0 && (
+          <div className="pt-4 space-y-3" data-testid="verified-merchants-directory">
             <h3 className="text-base sm:text-lg font-black text-[var(--text-primary)] flex items-center gap-2">
               <Store className="w-5 h-5 text-[var(--accent)]" />
-              <span>{isAr ? "التجار المعتمدون في السوق" : "Verified Marketplace Merchants"}</span>
+              <span>{isAr ? "المتاجر المعتمدة في السوق" : "Verified Trader Storefronts"}</span>
             </h3>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {merchants.map((m) => (
@@ -1718,6 +1915,13 @@ export function PanoramicMarketplaceShowcase({
                     </div>
                   </div>
                   <div className="flex items-center gap-2 pt-1 border-t border-[var(--border-color)]">
+                    <a
+                      href={getMerchantStorefrontHref(m.slug)}
+                      className="flex-1 py-1.5 rounded-xl accent-bg text-[11px] font-black text-center inline-flex items-center justify-center gap-1 transition hover:opacity-95"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      <span>{isAr ? "دخول المتجر الإلكتروني" : "Visit Storefront"}</span>
+                    </a>
                     <button
                       type="button"
                       onClick={() => {
@@ -1725,19 +1929,10 @@ export function PanoramicMarketplaceShowcase({
                         setPage(1);
                         catalogSectionRef.current?.scrollIntoView({ behavior: "smooth" });
                       }}
-                      className="flex-1 py-1.5 rounded-xl accent-bg text-[11px] font-black transition"
+                      className="px-3 py-1.5 rounded-xl border border-[var(--border-color)] text-[11px] font-bold text-[var(--text-primary)] hover:border-[var(--accent)] transition"
                     >
-                      {isAr ? "تصفح أصناف التاجر" : "Filter Merchant"}
+                      {isAr ? "تصفية" : "Filter"}
                     </button>
-                    <a
-                      href={m.tenantUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-3 py-1.5 rounded-xl border border-[var(--border-color)] text-[11px] font-bold text-[var(--text-primary)] hover:border-[var(--accent)] inline-flex items-center gap-1 transition"
-                    >
-                      <ExternalLink className="w-3 h-3" />
-                      <span>{isAr ? "المتجر" : "Portal"}</span>
-                    </a>
                   </div>
                 </div>
               ))}

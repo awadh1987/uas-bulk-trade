@@ -22,6 +22,7 @@ import type {
   MarketplaceMerchantDto,
 } from "@/lib/marketplace/marketplaceService";
 import { SlideIn, Tilt3DCard, type SlideDirection } from "@/components/SlideMotion";
+import { buildTenantMarketplaceUrl } from "@/lib/tenant/tenantSlug";
 import { MarketplaceHubDrawer } from "@/components/marketplace/MarketplaceHubDrawer";
 
 export const MARKETPLACE_CART_STORAGE_KEY = "trading_ye_marketplace_cart_v1";
@@ -262,6 +263,7 @@ export function OpenMarketplaceHub({
       nameAr: t.nameAr,
       nameEn: t.nameEn,
       tenantUrl: t.tenantUrl,
+      marketplaceUrl: buildTenantMarketplaceUrl(t.slug, displayRootDomain),
       logoUrl: t.logoUrl ?? null,
       brandColor: t.brandColor || "#059669",
       sector: t.sector || "GENERAL_TRADING",
@@ -270,7 +272,7 @@ export function OpenMarketplaceHub({
       publishedItemCount: t.publishedItemCount ?? 0,
       warehouseCount: 0,
     }));
-  }, [merchants, fallbackTenants]);
+  }, [merchants, fallbackTenants, displayRootDomain]);
 
   const merchantUrlMap = useMemo(() => {
     const map = new Map<string, string>();

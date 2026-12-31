@@ -486,6 +486,47 @@ export function buildTenantWorkspaceUrl(
   return `https://${cleanSlug}.${cleanRoot}`;
 }
 
+export function buildMarketplaceHubUrl(
+  rootDomain: string = DEFAULT_ROOT_DOMAIN,
+  options?: { isLocalHost?: boolean; extraQuery?: string }
+): string {
+  const cleanRoot = String(rootDomain || DEFAULT_ROOT_DOMAIN)
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/.*$/, "");
+  const cleanQuery = options?.extraQuery ? options.extraQuery.replace(/^\?/, "") : "";
+  const suffix = cleanQuery ? `?${cleanQuery}` : "";
+  if (options?.isLocalHost || cleanRoot === "localhost" || cleanRoot === "127.0.0.1") {
+    return `/marketplace${suffix}`;
+  }
+  return `https://market.${cleanRoot}${suffix}`;
+}
+
+export function buildTenantMarketplaceUrl(
+  slug: string,
+  rootDomain: string = DEFAULT_ROOT_DOMAIN,
+  options?: { isLocalHost?: boolean; extraQuery?: string }
+): string {
+  const cleanSlug = String(slug || "").trim().toLowerCase();
+  const cleanRoot = String(rootDomain || DEFAULT_ROOT_DOMAIN)
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/.*$/, "");
+  if (!cleanSlug || cleanSlug === "default") {
+    return buildMarketplaceHubUrl(cleanRoot, options);
+  }
+  if (options?.isLocalHost || cleanRoot === "localhost" || cleanRoot === "127.0.0.1") {
+    const q = new URLSearchParams(options?.extraQuery ? options.extraQuery.replace(/^\?/, "") : "");
+    q.set("tenant", cleanSlug);
+    return `/marketplace?${q.toString()}`;
+  }
+  const cleanQuery = options?.extraQuery ? options.extraQuery.replace(/^\?/, "") : "";
+  const suffix = cleanQuery ? `?${cleanQuery}` : "";
+  return `https://market.${cleanSlug}.${cleanRoot}${suffix}`;
+}
+
 function resolveSupportedRootDomains(explicitRootDomain?: string): string[] {
   const roots = new Set<string>();
   const addRoot = (raw?: string | null) => {
