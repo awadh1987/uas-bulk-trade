@@ -43,6 +43,7 @@ import {
   type AccountingDirectionValue,
 } from "@/components/AccountingDirectionSelector";
 import { computeSaleTotals, fmtNum } from "@/lib/formulas";
+import { useActiveWarehouseScope } from "@/hooks/useActiveWarehouseScope";
 import { evaluateSaleAgainstHarvestStock } from "@/lib/harvestReconciliation";
 import { getSectorTerms, type TradingSectorMode } from "@/lib/sectorTerminology";
 import { formatIsoToDmy, formatRefreshTimestamp } from "@/lib/uiFormatters";
@@ -182,6 +183,7 @@ export function SalesTab({
   const [subProjectId, setSubProjectId] = useState<string>("");
 
   const [catalogItems, setCatalogItems] = useState<UnifiedCatalogPickerItem[]>([]);
+  const [warehouseScope] = useActiveWarehouseScope();
   const [catalogSearch, setCatalogSearch] = useState("");
   const [selectedCatalogItemId, setSelectedCatalogItemId] = useState("");
   const [saleTierMode, setSaleTierMode] = useState<"BULK" | "PARTIAL">("BULK");
@@ -338,9 +340,13 @@ export function SalesTab({
   }, [sales]);
 
   const filteredCatalogPickerItems = useMemo(() => {
+    const scoped =
+      warehouseScope === "ALL"
+        ? catalogItems
+        : catalogItems.filter((it) => !it.defaultWarehouseId || it.defaultWarehouseId === warehouseScope);
     const q = catalogSearch.trim().toLowerCase();
-    if (!q) return catalogItems.slice(0, 120);
-    return catalogItems
+    if (!q) return scoped.slice(0, 120);
+    return scoped
       .filter(
         (it) =>
           it.nameAr.toLowerCase().includes(q) ||
@@ -348,7 +354,7 @@ export function SalesTab({
           (it.barcode || "").toLowerCase().includes(q)
       )
       .slice(0, 120);
-  }, [catalogItems, catalogSearch]);
+  }, [catalogItems, catalogSearch, warehouseScope]);
 
   const selectedCatalogItem = useMemo(
     () => catalogItems.find((it) => it.id === selectedCatalogItemId) || null,
@@ -537,9 +543,14 @@ export function SalesTab({
         ? {
           itemId: selectedCatalogItem.id,
           unitId: selectedCatalogItem.baseUnitId || null,
-          warehouseId: selectedCatalogItem.defaultWarehouseId || null,
+          warehouseId:
+            warehouseScope !== "ALL"
+              ? warehouseScope
+              : selectedCatalogItem.defaultWarehouseId || null,
         }
-        : {}),
+        : warehouseScope !== "ALL"
+          ? { warehouseId: warehouseScope }
+          : {}),
     };
 
     const ok =

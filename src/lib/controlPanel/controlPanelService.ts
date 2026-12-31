@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { prisma } from "@/lib/prisma";
+import { defaultPrisma, prisma } from "@/lib/prisma";
 import { appendAuditLogTx, hashPassword } from "@/lib/serverBootstrap";
 import { readTenantBrandAssetFile } from "@/lib/brandingAssets";
 import { resolveCustomLogoUrl } from "@/lib/branding";
@@ -47,12 +47,14 @@ import {
 } from "@/lib/tenant";
 import {
   appendControlPanelAudit,
+  clearDeviceSessionRevocation,
   clearUserSignInBlock,
   evaluateLicenseGovernance,
   getTenantGovernanceRecord,
   getUserSessionRevocation,
   listControlPanelAudits,
   listRotatedLicenseKeys,
+  recordDeviceSessionRevocation,
   recordRotatedLicenseKey,
   recordUserSessionRevocation,
   setTenantGovernanceRecord,
@@ -82,6 +84,9 @@ export interface ControlPanelTenantSummary extends SuperadminTenantLicenseRow {
   allowedModes: RuntimeMode[];
   logoUrl: string | null;
   hasCustomLogo: boolean;
+  dbHealth: "ok" | "unreachable" | "unprovisioned";
+  customDomainCount: number;
+  primaryCustomDomain: string | null;
 }
 
 export interface ControlPanelDeviceView {
@@ -227,6 +232,7 @@ async function getTenantCountsSafe(tenantId: string, slug: string): Promise<{
   activeUserCount: number;
   logoUrl: string | null;
   hasCustomLogo: boolean;
+  dbHealth: "ok" | "unreachable";
 }> {
   const hasDiskLogo = Boolean(
     readTenantBrandAssetFile(slug, "logo") || readTenantBrandAssetFile(slug, "logo-light")
@@ -257,6 +263,7 @@ async function getTenantCountsSafe(tenantId: string, slug: string): Promise<{
         activeUserCount: activeUsers,
         logoUrl: customLogo,
         hasCustomLogo: Boolean(customLogo),
+        dbHealth: "ok" as const,
       };
     });
   } catch {
@@ -267,11 +274,12 @@ async function getTenantCountsSafe(tenantId: string, slug: string): Promise<{
       activeUserCount: 0,
       logoUrl: diskFallbackUrl,
       hasCustomLogo: hasDiskLogo,
+      dbHealth: "unreachable" as const,
     };
   }
 }
 
-async function mapWithConcurrency<T, R>(
+export async function mapWithConcurrency<T, R>(
   items: T[],
   concurrency: number,
   fn: (item: T) => Promise<R>
@@ -298,6 +306,25 @@ export async function listControlPanelTenants(filters?: {
   plan?: string;
 }): Promise<ControlPanelTenantSummary[]> {
   const baseRows = listSuperadminTenantLicenses();
+  const domainSummaryBySlug = new Map<string, { count: number; primary: string | null }>();
+  try {
+    const domains = await defaultPrisma.tenantCustomDomain.findMany({
+      select: { tenantSlug: true, domain: true, isPrimary: true, status: true },
+      orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }],
+    });
+    for (const d of domains) {
+      const key = d.tenantSlug.trim().toLowerCase();
+      const prev = domainSummaryBySlug.get(key) || { count: 0, primary: null };
+      prev.count += 1;
+      if (!prev.primary || (d.isPrimary && d.status === "ACTIVE")) {
+        prev.primary = d.domain;
+      }
+      domainSummaryBySlug.set(key, prev);
+    }
+  } catch {
+    // Non-fatal fallback when central domain table isn't populated
+  }
+
   const summaries = await mapWithConcurrency(
     baseRows,
     3,
@@ -315,8 +342,13 @@ export async function listControlPanelTenants(filters?: {
               activeUserCount: 0,
               logoUrl: null,
               hasCustomLogo: false,
+              dbHealth: "unprovisioned" as const,
             }
           : await getTenantCountsSafe(row.tenantId, row.slug);
+      const domainSummary = domainSummaryBySlug.get(row.slug.toLowerCase()) || {
+        count: 0,
+        primary: null,
+      };
       const allowedModes: RuntimeMode[] =
         Array.isArray(meta?.allowedModes) && meta.allowedModes.length > 0
           ? meta.allowedModes
@@ -331,6 +363,8 @@ export async function listControlPanelTenants(filters?: {
         governanceReason: reason,
         rotatedKeysCount: rotated.length,
         allowedModes,
+        customDomainCount: domainSummary.count,
+        primaryCustomDomain: domainSummary.primary,
         ...counts,
       };
     }
@@ -594,6 +628,8 @@ export async function rotateControlPanelTenantLicense(
   priorLicenseId: string | null;
   immediatelyRevoked: boolean;
   graceUntil: string | null;
+  tenantDbSynced: boolean;
+  warnings: string[];
 }> {
   const { slug, meta } = resolveExistingTenant(rawSlug);
   if (!hasLicensePrivateKey()) {
@@ -770,6 +806,8 @@ export async function rotateControlPanelTenantLicense(
   });
 
   // Update tenant DB LicenseState (+ optional admin password reset)
+  let tenantDbSynced = true;
+  const warnings: string[] = [];
   try {
     await runWithTenant(meta.tenantId, async () => {
       await prisma.$transaction(async (tx) => {
@@ -834,6 +872,9 @@ export async function rotateControlPanelTenantLicense(
       });
     });
   } catch (err) {
+    tenantDbSynced = false;
+    const msg = err instanceof Error ? err.message : String(err);
+    warnings.push(`Tenant DB sync failed (${slug}): ${msg}`);
     console.warn("[ControlPanel] Notice updating tenant DB on rotation:", err);
   }
 
@@ -889,6 +930,8 @@ export async function rotateControlPanelTenantLicense(
     priorLicenseId,
     immediatelyRevoked: revokePriorKeyImmediately || !graceUntil,
     graceUntil,
+    tenantDbSynced,
+    warnings,
   };
 }
 
@@ -896,7 +939,7 @@ export async function updateControlPanelTenantLifecycle(
   rawSlug: string,
   body: Record<string, unknown>,
   actor: SuperadminActor
-): Promise<{ tenant: ControlPanelTenantSummary }> {
+): Promise<{ tenant: ControlPanelTenantSummary; tenantDbSynced: boolean; warnings: string[] }> {
   const { slug, meta } = resolveExistingTenant(rawSlug);
   const action = String(body.action || "update_config").trim().toLowerCase();
   const reason = typeof body.reason === "string" ? body.reason.trim() : undefined;
@@ -1030,6 +1073,8 @@ export async function updateControlPanelTenantLifecycle(
     reSignedLicenseJson = JSON.stringify(signed);
   }
 
+  let tenantDbSynced = true;
+  const warnings: string[] = [];
   try {
     await runWithTenant(meta.tenantId, async () => {
       await prisma.$transaction(async (tx) => {
@@ -1065,6 +1110,9 @@ export async function updateControlPanelTenantLifecycle(
       });
     });
   } catch (err) {
+    tenantDbSynced = false;
+    const msg = err instanceof Error ? err.message : String(err);
+    warnings.push(`Tenant DB lifecycle sync failed (${slug}): ${msg}`);
     console.warn("[ControlPanel] Tenant DB lifecycle update warning:", err);
   }
 
@@ -1093,7 +1141,7 @@ export async function updateControlPanelTenantLifecycle(
   if (!tenant) {
     throw new ControlPanelError(`Tenant not found (${slug})`, "TENANT_NOT_FOUND", 404);
   }
-  return { tenant };
+  return { tenant, tenantDbSynced, warnings };
 }
 
 export async function controlTenantDeviceFromPanel(
@@ -1159,6 +1207,7 @@ export async function controlTenantDeviceFromPanel(
             data: { active: true, lastSeenAt: now },
           });
         }
+        clearDeviceSessionRevocation(meta.tenantId, deviceId);
       } else if (action === "suspend" || action === "block") {
         if (existingDevice) {
           await tx.tenantDevice.update({
@@ -1166,6 +1215,11 @@ export async function controlTenantDeviceFromPanel(
             data: { status: "SUSPENDED" },
           });
         }
+        recordDeviceSessionRevocation(meta.tenantId, deviceId, {
+          revokedBeforeMs: now.getTime(),
+          reason: reason || `Device ${action} by platform owner`,
+          updatedBy: actor.email,
+        });
       } else if (action === "revoke" || action === "unbind") {
         if (existingDevice) {
           await tx.tenantDevice.update({
@@ -1183,7 +1237,13 @@ export async function controlTenantDeviceFromPanel(
             data: { active: false },
           });
         }
+        recordDeviceSessionRevocation(meta.tenantId, deviceId, {
+          revokedBeforeMs: now.getTime(),
+          reason: reason || `Device ${action} by platform owner`,
+          updatedBy: actor.email,
+        });
       } else if (action === "reset" || action === "re-enroll") {
+        clearDeviceSessionRevocation(meta.tenantId, deviceId);
         if (matchingBindings.length > 0) {
           await tx.licenseDeviceBinding.updateMany({
             where: { id: { in: matchingBindings.map((b) => b.id) } },

@@ -3,13 +3,11 @@
 import React from "react";
 import { useRouter } from "next/navigation";
 import {
-  BarChart3,
   Boxes,
   ChevronDown,
   Landmark,
   LayoutDashboard,
   LogOut,
-  MessageSquare,
   Receipt,
   Settings2,
   ShieldCheck,
@@ -73,11 +71,11 @@ interface SidebarNavProps {
 
 const SECTION_ICONS: Record<SidebarSectionId, React.ComponentType<{ className?: string }>> = {
   overview_sectors: LayoutDashboard,
-  sales_portal: Users,
-  procurement_vendors: Receipt,
+  sales_portal: ShoppingBag,
   inventory_operations: Boxes,
+  procurement_vendors: Receipt,
+  customers_portal: Users,
   finance_accounting: Landmark,
-  reports_audit: BarChart3,
   system_admin: Settings2,
 };
 
@@ -106,9 +104,6 @@ export function SidebarNav({
   onSelectCommercialSubTab,
   onOpenLogin,
   onLogout,
-  onOpenTeamChat,
-  unreadChatCount = 0,
-  teamChatOpen = false,
 }: SidebarNavProps) {
   const isAr = lang === "ar";
   const roleMeta = getRoleMeta(currentUser);
@@ -184,7 +179,6 @@ export function SidebarNav({
   const router = useRouter();
   const [procSubTab, setProcSubTab] = React.useState<"pos" | "bills" | "payments" | "vendors">("pos");
   const [commSubTab, setCommSubTab] = React.useState<CommercialWorkspaceSubTab>("orders");
-  const [sysSubTab, setSysSubTab] = React.useState<"default" | "superadmin-licenses" | "control-panel">("default");
   const effectiveCommSubTab = activeCommercialSubTab ?? commSubTab;
 
   React.useEffect(() => {
@@ -280,15 +274,10 @@ export function SidebarNav({
       case "coa":
         return activeTab === "coa" || activeTab === "accounting";
       case "superadmin_licenses":
-        return activeTab === "system" && sysSubTab === "superadmin-licenses";
       case "control_panel":
-        return activeTab === "system" && sysSubTab === "control-panel";
+        return false;
       case "system":
-        return (
-          activeTab === "system" &&
-          sysSubTab !== "superadmin-licenses" &&
-          sysSubTab !== "control-panel"
-        );
+        return activeTab === "system";
       default:
         return activeTab === itemId;
     }
@@ -353,7 +342,6 @@ export function SidebarNav({
         router.push("/control-panel");
         break;
       case "system":
-        setSysSubTab("default");
         dispatchSubTabEvent("uas_system_subtab", "uas:system-subtab", "branding");
         onSelectSubTab("system");
         break;
@@ -661,75 +649,6 @@ export function SidebarNav({
 
         {/* Navigation Groups */}
         <nav className="flex-1 overflow-y-auto px-2.5 py-3">
-          {onOpenTeamChat &&
-            (isIconRail ? (
-              <button
-                type="button"
-                data-testid="sidebar-team-chat-rail-btn"
-                onClick={onOpenTeamChat}
-                title={isAr ? "محادثات الفريق والمرفقات" : "Team Chat & Attachments"}
-                aria-label={isAr ? "محادثات الفريق والمرفقات" : "Team Chat & Attachments"}
-                className={`mb-2 mx-auto w-11 h-11 relative flex items-center justify-center rounded-xl border transition ${
-                  teamChatOpen
-                    ? "border-indigo-500 bg-indigo-600 text-white shadow-sm"
-                    : "border-indigo-400/50 bg-indigo-50/75 dark:bg-indigo-950/35 hover:bg-indigo-100/80 text-indigo-700 dark:text-indigo-200"
-                }`}
-              >
-                <MessageSquare className="w-4 h-4 shrink-0" />
-                {unreadChatCount > 0 ? (
-                  <span className="absolute -top-1 -end-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-black tabular-nums flex items-center justify-center leading-none">
-                    {unreadChatCount}
-                  </span>
-                ) : (
-                  <span className="absolute top-1.5 end-1.5 w-2 h-2 rounded-full bg-emerald-500" />
-                )}
-              </button>
-            ) : (
-              <button
-                type="button"
-                data-testid="sidebar-team-chat-btn"
-                onClick={() => {
-                  if (isMobileDrawer) onCloseMobile();
-                  onOpenTeamChat();
-                }}
-                className={`mb-2.5 w-full px-3 py-2.5 rounded-2xl border flex items-center justify-between gap-2 text-start transition ${
-                  teamChatOpen
-                    ? "border-indigo-500 bg-indigo-600 text-white shadow-sm"
-                    : "border-indigo-400/50 bg-indigo-50/75 dark:bg-indigo-950/35 hover:bg-indigo-100/80 text-indigo-900 dark:text-indigo-100"
-                }`}
-              >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <span
-                    className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                      teamChatOpen
-                        ? "bg-white/20 text-white"
-                        : "bg-indigo-600 text-white dark:bg-indigo-500"
-                    }`}
-                  >
-                    <MessageSquare className="w-4 h-4" />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-xs font-extrabold truncate">
-                      {isAr ? "محادثات الفريق والمرفقات" : "Team Chat & Files"}
-                    </span>
-                    <span
-                      className={`block text-[10px] truncate ${
-                        teamChatOpen ? "text-indigo-100" : "text-indigo-700/80 dark:text-indigo-300/80"
-                      }`}
-                    >
-                      {isAr ? "قنوات الأقسام، المستندات والرسائل" : "Channels, docs & direct chat"}
-                    </span>
-                  </span>
-                </span>
-                {unreadChatCount > 0 ? (
-                  <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black tabular-nums leading-none shrink-0">
-                    {unreadChatCount}
-                  </span>
-                ) : (
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
-                )}
-              </button>
-            ))}
           <div data-testid="workspace-4part-nav" className="space-y-2">
             {visibleSections.map((section) =>
               renderSection(section, isMobileDrawer, isIconRail)

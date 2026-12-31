@@ -296,7 +296,7 @@ export function CommercialSectorWorkspace({
               onClick={() => selectSubTab("core2")}
               className="px-3 py-1.5 rounded-xl border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 font-bold hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
             >
-              الوارد والصادر (Core 2)
+              التجهيز والشحن
             </button>
           </div>
         </div>
@@ -319,7 +319,7 @@ export function CommercialSectorWorkspace({
             <div className="flex flex-wrap items-center gap-2">
               <Boxes className="w-5 h-5 text-indigo-600" />
               <h2 className="text-base font-black text-slate-900 dark:text-white">
-                الوارد والصادر والإرساليات والمرتجعات (Core 2)
+                التجهيز والشحن والمرتجعات (Fulfillment &amp; Dispatch)
               </h2>
             </div>
             <p className="text-[11px] text-slate-600 dark:text-slate-300">
@@ -363,7 +363,7 @@ export function CommercialSectorWorkspace({
             </h2>
           </div>
           <p className="text-[11px] text-slate-600 dark:text-slate-300">
-            متابعة طلبات العملاء التجارية والكتالوج المنشور في البوابة مع الربط المرجعي للمبيعات (<bdi dir="ltr">linkedSalesRecordId</bdi>)، والوصول السريع إلى شاشتي الكتالوج والتسعير والوارد والصادر (<bdi dir="ltr">Core 2</bdi>).
+            متابعة طلبات العملاء التجارية والكتالوج المنشور في البوابة مع الربط المرجعي للمبيعات، والوصول السريع إلى شاشتي الكتالوج والتسعير والتجهيز والشحن.
           </p>
           {lastRefreshedAt && (
             <div className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold">
@@ -384,7 +384,7 @@ export function CommercialSectorWorkspace({
             onClick={() => selectSubTab("core2")}
             className="px-3 py-1.5 rounded-xl border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 font-bold hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
           >
-            فتح الوارد والصادر (Core 2)
+            فتح التجهيز والشحن
           </button>
           <button
             type="button"

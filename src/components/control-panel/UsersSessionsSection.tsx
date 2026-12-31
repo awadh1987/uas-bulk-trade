@@ -36,9 +36,13 @@ export function UsersSessionsSection({ isAr, onToast }: { isAr: boolean; onToast
   const [tenantFilter, setTenantFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [tempPassword, setTempPassword] = useState<{ who: string; value: string } | null>(null);
+  const [confirmModal, setConfirmModal] = useState<{ user: CrossTenantUser; action: UserAction; label: string } | null>(null);
+  const [confirmReason, setConfirmReason] = useState("");
 
-  const load = useCallback(async () => {
-    const res = await safeFetchJson<{ users?: CrossTenantUser[]; failedTenants?: string[] }>("/api/control-panel/users", {
+  const load = useCallback(async (tenantSlugOverride?: string) => {
+    const activeSlug = tenantSlugOverride ?? tenantFilter;
+    const qs = activeSlug && activeSlug !== "all" ? `?tenant=${encodeURIComponent(activeSlug)}` : "";
+    const res = await safeFetchJson<{ users?: CrossTenantUser[]; failedTenants?: string[] }>(`/api/control-panel/users${qs}`, {
       cache: "no-store",
       credentials: "include",
     });
@@ -47,7 +51,7 @@ export function UsersSessionsSection({ isAr, onToast }: { isAr: boolean; onToast
       setFailed(res.data.failedTenants || []);
     }
     setLoading(false);
-  }, []);
+  }, [tenantFilter]);
 
   useEffect(() => {
     let cancelled = false;
@@ -67,20 +71,25 @@ export function UsersSessionsSection({ isAr, onToast }: { isAr: boolean; onToast
     };
   }, []);
 
-  async function act(u: CrossTenantUser, action: UserAction) {
+  function act(u: CrossTenantUser, action: UserAction) {
     const label =
       action === "revoke_access"
         ? isAr ? "إلغاء الوصول وإنهاء الجلسات" : "revoke access and end sessions"
         : action === "reactivate"
           ? isAr ? "إعادة التفعيل" : "reactivate"
           : isAr ? "إعادة تعيين كلمة المرور" : "reset the password";
-    const reason = window.prompt(
-      isAr ? `سبب الإجراء (${label}) — مطلوب للتدقيق:` : `Reason to ${label} (required for audit):`
-    );
-    if (!reason || reason.trim().length < 5) {
+    setConfirmReason("");
+    setConfirmModal({ user: u, action, label });
+  }
+
+  async function submitConfirmedAction() {
+    if (!confirmModal) return;
+    const reason = confirmReason.trim();
+    if (reason.length < 5) {
       onToast(isAr ? "السبب مطلوب (5 أحرف على الأقل)" : "A reason of at least 5 characters is required");
       return;
     }
+    const { user: u, action } = confirmModal;
     const key = `${u.tenantSlug}:${u.id}:${action}`;
     setBusyKey(key);
     const endOverlay = processing.begin({ ar: "جارٍ تنفيذ إجراء المستخدم…", en: "Applying user action…" });
@@ -90,7 +99,7 @@ export function UsersSessionsSection({ isAr, onToast }: { isAr: boolean; onToast
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, reason: reason.trim() }),
+        body: JSON.stringify({ action, reason }),
       }
     );
     endOverlay();
@@ -99,6 +108,8 @@ export function UsersSessionsSection({ isAr, onToast }: { isAr: boolean; onToast
       onToast(res.data?.error || (isAr ? "تعذر تنفيذ الإجراء" : "Action failed"));
       return;
     }
+    setConfirmModal(null);
+    setConfirmReason("");
     if (res.data?.temporaryPassword) setTempPassword({ who: u.email || u.username, value: res.data.temporaryPassword });
     onToast(isAr ? "✅ تم تنفيذ الإجراء وتسجيله في سجل التدقيق" : "✅ Action applied and audited");
     await load();
@@ -219,6 +230,57 @@ export function UsersSessionsSection({ isAr, onToast }: { isAr: boolean; onToast
           </table>
         )}
       </div>
+
+      {confirmModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          data-testid="users-session-confirm-modal"
+        >
+          <div className="max-w-md w-full rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 space-y-4 shadow-2xl text-xs">
+            <h3 className="font-black text-sm">
+              {isAr ? `تأكيد: ${confirmModal.label}` : `Confirm: ${confirmModal.label}`}
+            </h3>
+            <p className="text-slate-600 dark:text-slate-300">
+              <bdi dir="ltr" className="font-mono font-bold">{confirmModal.user.email || confirmModal.user.username}</bdi>
+              {" — "}
+              <bdi dir="ltr" className="font-mono">{confirmModal.user.tenantSlug}</bdi>
+            </p>
+            <div>
+              <label htmlFor={`${uid}-audit-reason`} className={consoleLabel}>
+                {isAr ? "سبب الإجراء (مطلوب للتدقيق — 5 أحرف على الأقل)" : "Audit justification (min 5 characters)"}
+              </label>
+              <textarea
+                id={`${uid}-audit-reason`}
+                rows={3}
+                value={confirmReason}
+                onChange={(e) => setConfirmReason(e.target.value)}
+                placeholder={isAr ? "اكتب سبب الإجراء بوضوح..." : "Enter clear audit reason..."}
+                className={consoleInput}
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                className={consoleBtnGhost}
+                disabled={busyKey !== null}
+                onClick={() => setConfirmModal(null)}
+              >
+                {isAr ? "إلغاء" : "Cancel"}
+              </button>
+              <button
+                type="button"
+                disabled={busyKey !== null || confirmReason.trim().length < 5}
+                onClick={() => void submitConfirmedAction()}
+                className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-black text-xs disabled:opacity-50"
+              >
+                {busyKey !== null ? (isAr ? "جارٍ التنفيذ..." : "Applying...") : isAr ? "تأكيد وتنفيذ" : "Confirm & Apply"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

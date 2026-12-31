@@ -3,6 +3,7 @@ import { corsOptionsResponse } from "@/lib/apiHelpers";
 import { billingJson } from "@/lib/billing/routeSupport";
 import {
   listTenantUsersForControlPanel,
+  mapWithConcurrency,
   type ControlPanelUserView,
 } from "@/lib/controlPanel/controlPanelService";
 import {
@@ -11,7 +12,7 @@ import {
 } from "@/lib/licensing/superadminLicenseService";
 
 export const dynamic = "force-dynamic";
-const MAX_TENANTS = 60;
+const MAX_TENANTS_SCAN = 200;
 
 export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
@@ -19,26 +20,34 @@ export async function OPTIONS(req: NextRequest) {
 
 /**
  * GET /api/control-panel/users — cross-tenant user & session governance view (platform super-admin).
- * Actions reuse POST /api/control-panel/tenants/[slug]/users/[userId] (revoke_access | reactivate | reset_password).
+ * Supports `?tenant=<slug>` filtering and bounded concurrency across tenant DBs.
  */
 export async function GET(req: NextRequest) {
   const auth = await requireSuperadminRootAuth(req);
   if (!auth.ok) return auth.response;
 
+  const tenantFilter = (req.nextUrl.searchParams.get("tenant") || "").trim().toLowerCase();
   const rows = listSuperadminTenantLicenses()
     .filter((r) => r.provisioned !== false)
-    .slice(0, MAX_TENANTS);
-  const users: Array<ControlPanelUserView & { tenantSlug: string; tenantName: string }> = [];
-  const failures: string[] = [];
+    .filter((r) => !tenantFilter || tenantFilter === "all" || r.slug.toLowerCase() === tenantFilter)
+    .slice(0, MAX_TENANTS_SCAN);
 
-  for (const row of rows) {
+  const failures: string[] = [];
+  const results = await mapWithConcurrency(rows, 3, async (row) => {
     try {
       const list = await listTenantUsersForControlPanel(row.slug);
-      for (const u of list) users.push({ ...u, tenantSlug: row.slug, tenantName: row.companyName });
+      return list.map((u) => ({
+        ...u,
+        tenantSlug: row.slug,
+        tenantName: row.companyName,
+      }));
     } catch {
       failures.push(row.slug);
+      return [] as Array<ControlPanelUserView & { tenantSlug: string; tenantName: string }>;
     }
-  }
+  });
+
+  const users = results.flat();
   return billingJson({
     success: true,
     users,

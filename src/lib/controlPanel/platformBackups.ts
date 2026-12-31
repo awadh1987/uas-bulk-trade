@@ -16,6 +16,16 @@ export interface SnapshotInfo {
   fileName: string;
   sizeBytes: number;
   createdAt: string;
+  sha256: string;
+}
+
+export interface DbBackupSummaryReadOnly {
+  available: boolean;
+  latestDumpFile: string | null;
+  latestDumpAt: string | null;
+  latestDumpBytes: number | null;
+  noteAr: string;
+  noteEn: string;
 }
 
 export interface PlatformBackupStatus {
@@ -29,6 +39,7 @@ export interface PlatformBackupStatus {
   retention: number;
   includedEntries: string[];
   excludes: string[];
+  dbBackupStatus: DbBackupSummaryReadOnly;
 }
 
 export function parseDatabaseName(url: string | undefined | null): string | null {
@@ -50,15 +61,144 @@ function snapshotsDir(dataDir: string): string {
   return dir;
 }
 
+function computeFileSha256(filePath: string): string {
+  const hash = crypto.createHash("sha256");
+  hash.update(fs.readFileSync(/*turbopackIgnore: true*/ filePath));
+  return hash.digest("hex");
+}
+
 function listSnapshots(dir: string): SnapshotInfo[] {
   return fs
     .readdirSync(/*turbopackIgnore: true*/ dir)
     .filter((n) => SNAPSHOT_RE.test(n))
     .map((n) => {
-      const st = fs.statSync(/*turbopackIgnore: true*/ path.join(dir, n));
-      return { fileName: n, sizeBytes: st.size, createdAt: st.mtime.toISOString() };
+      const fullPath = path.join(/*turbopackIgnore: true*/ dir, n);
+      const st = fs.statSync(/*turbopackIgnore: true*/ fullPath);
+      return {
+        fileName: n,
+        sizeBytes: st.size,
+        createdAt: st.mtime.toISOString(),
+        sha256: computeFileSha256(fullPath),
+      };
     })
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+function readScheduledDbBackupStatus(): DbBackupSummaryReadOnly {
+  const baseBackupsDir = path.resolve(/*turbopackIgnore: true*/ process.cwd(), "backups");
+  try {
+    if (!fs.existsSync(/*turbopackIgnore: true*/ baseBackupsDir)) {
+      return {
+        available: false,
+        latestDumpFile: null,
+        latestDumpAt: null,
+        latestDumpBytes: null,
+        noteAr: "تُدار نسخ قواعد بيانات PostgreSQL المجدولة خارج هذه اللوحة عبر النظام (read-only).",
+        noteEn: "Scheduled PostgreSQL backups are managed externally by the server timer (read-only).",
+      };
+    }
+    const candidates = fs
+      .readdirSync(/*turbopackIgnore: true*/ baseBackupsDir)
+      .filter((name) => /\.(sql|sql\.gz|dump|tar\.gz|bak)$/i.test(name))
+      .map((name) => {
+        const st = fs.statSync(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ baseBackupsDir, name));
+        return { name, mtimeMs: st.mtimeMs, iso: st.mtime.toISOString(), size: st.size };
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+    if (candidates.length === 0) {
+      return {
+        available: false,
+        latestDumpFile: null,
+        latestDumpAt: null,
+        latestDumpBytes: null,
+        noteAr: "لا توجد ملفات نسخ قاعدة بيانات مرئية داخل backups/ حالياً.",
+        noteEn: "No PostgreSQL backup archives detected in backups/.",
+      };
+    }
+    const latest = candidates[0];
+    return {
+      available: true,
+      latestDumpFile: latest.name,
+      latestDumpAt: latest.iso,
+      latestDumpBytes: latest.size,
+      noteAr: "حالة آخر نسخة قاعدة بيانات مرئية (قراءة فقط — هذه اللوحة لا تنفذ pg_dump).",
+      noteEn: "Latest detected DB backup archive (read-only — this console creates data/ config snapshots only).",
+    };
+  } catch {
+    return {
+      available: false,
+      latestDumpFile: null,
+      latestDumpAt: null,
+      latestDumpBytes: null,
+      noteAr: "تعذر قراءة حالة مجلد backups/ (قراءة فقط).",
+      noteEn: "Unable to inspect backups/ directory (read-only).",
+    };
+  }
+}
+
+export function resolveSnapshotFilePath(fileName: string): { fileName: string; fullPath: string; sizeBytes: number; createdAt: string; sha256: string } | null {
+  const clean = path.basename(String(fileName || "").trim());
+  if (!SNAPSHOT_RE.test(clean)) return null;
+  const dataDir = resolveLicenseDataDirectory();
+  const dir = snapshotsDir(dataDir);
+  const fullPath = path.join(/*turbopackIgnore: true*/ dir, clean);
+  if (!fs.existsSync(/*turbopackIgnore: true*/ fullPath)) return null;
+  const st = fs.statSync(/*turbopackIgnore: true*/ fullPath);
+  return {
+    fileName: clean,
+    fullPath,
+    sizeBytes: st.size,
+    createdAt: st.mtime.toISOString(),
+    sha256: computeFileSha256(fullPath),
+  };
+}
+
+export async function verifySnapshotIntegrity(fileName: string): Promise<{
+  ok: boolean;
+  fileName: string;
+  sha256: string;
+  sizeBytes: number;
+  encrypted: boolean;
+  entryCount?: number;
+  error?: string;
+} | null> {
+  const info = resolveSnapshotFilePath(fileName);
+  if (!info) return null;
+  const head = fs.readFileSync(/*turbopackIgnore: true*/ info.fullPath).subarray(0, 13).toString("utf8");
+  const encrypted = head === "TYBAK_ENC_V1:";
+  if (encrypted) {
+    return {
+      ok: true,
+      fileName: info.fileName,
+      sha256: info.sha256,
+      sizeBytes: info.sizeBytes,
+      encrypted: true,
+    };
+  }
+  try {
+    const { stdout } = await execFileAsync("tar", ["-tzf", info.fullPath], {
+      timeout: 30_000,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    const entryCount = stdout.split("\n").filter(Boolean).length;
+    return {
+      ok: true,
+      fileName: info.fileName,
+      sha256: info.sha256,
+      sizeBytes: info.sizeBytes,
+      encrypted: false,
+      entryCount,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      fileName: info.fileName,
+      sha256: info.sha256,
+      sizeBytes: info.sizeBytes,
+      encrypted: false,
+      error: err instanceof Error ? err.message : "Archive verification failed",
+    };
+  }
 }
 
 export function getPlatformBackupStatus(): PlatformBackupStatus {
@@ -76,6 +216,7 @@ export function getPlatformBackupStatus(): PlatformBackupStatus {
     retention: PLATFORM_SNAPSHOT_RETENTION,
     includedEntries: PLATFORM_SNAPSHOT_ENTRIES.filter((e) => fs.existsSync(/*turbopackIgnore: true*/ path.join(dataDir, e))),
     excludes: ["billing/.secret", "payment-attachments/", "platform-backups/", "private signing keys"],
+    dbBackupStatus: readScheduledDbBackupStatus(),
   };
 }
 
@@ -127,5 +268,5 @@ export async function createPlatformDataSnapshot(): Promise<SnapshotInfo> {
     }
   }
   const st = fs.statSync(/*turbopackIgnore: true*/ target);
-  return { fileName, sizeBytes: st.size, createdAt: st.mtime.toISOString() };
+  return { fileName, sizeBytes: st.size, createdAt: st.mtime.toISOString(), sha256: computeFileSha256(target) };
 }

@@ -202,7 +202,7 @@ export function InventoryTab({
         >
           <div className="space-y-0.5">
             <h3 className="text-xs font-extrabold text-emerald-900 dark:text-emerald-200">
-              استلام البضائع والتسويات المخزنية مرتبط بمحرك التشغيل التجاري الموحد (Core 2 GRN &amp; Stock Buckets)
+              استلام البضائع والتسويات المخزنية مرتبط بمحرك التجهيز والشحن الموحد (GRN &amp; Stock Buckets)
             </h3>
             <p className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80">
               تم إحالة نموذج الدفعات اليدوية القديم للتقاعد في الوضع التجاري؛ جميع استلامات الوارد (GRN) وتسويات الفاقد والتالف تُرحّل آلياً بأرصدة متوازنة وقيود محاسبية مزدوجة.

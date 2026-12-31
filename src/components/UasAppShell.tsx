@@ -2,7 +2,7 @@
 
 import { useId, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
-import { Eye, Globe, Lock, Receipt, Users } from "lucide-react";
+import { Eye, Lock } from "lucide-react";
 import { useProcessing } from "@/components/processing/ProcessingOverlayProvider";
 import { CommandSearchModal } from "@/components/CommandSearchModal";
 import { ForcePasswordChangeModal } from "@/components/ForcePasswordChangeModal";
@@ -1720,6 +1720,8 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
         activeTradingSector={activeTradingSector}
         currentUser={activeUser}
         onNavigate={(tab) => navigateToTab(tab)}
+        onOpenTeamChat={() => setTeamChatOpen(true)}
+        onSyncNow={handleSyncQueue}
         onSelectProject={(pid) => {
           handleProjectFilterChange(pid);
           navigateToTab("projects");
@@ -1891,7 +1893,7 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
               open={draftsDrawerOpen}
               onClose={() => setDraftsDrawerOpen(false)}
               currentUser={currentUser}
-              onNavigateTab={(tab) => setActiveTab(tab)}
+              onNavigateTab={(tab) => navigateToTab(tab)}
               onToast={showToast}
             />
             <ApprovalsCenter
@@ -2064,8 +2066,8 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
                 />
               ) : (
                 <>
-                  {/* Unified Hub Sub-Tab Bar */}
-                  {visibleSubTabs.length > 0 && (
+                  {/* Unified Hub Sub-Tab Bar (only shown when group has > 1 contextual sub-tab) */}
+                  {visibleSubTabs.length > 1 && (
                     <div className="card-surface rounded-2xl p-2 flex flex-col md:flex-row md:flex-wrap md:items-center md:justify-between gap-2 no-print">
                       {/* Mobile / Narrow Viewport Accessible Sub-Tab Dropdown */}
                       <div className="md:hidden w-full">
@@ -2073,12 +2075,8 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
                           data-testid="app-subtabs-select"
                           aria-label={lang === "ar" ? "القسم الفرعي" : "Module Section"}
                           value={
-                            visibleSubTabs.some(
-                              (sub) => sub.id === activeTab || (sub.id === "sales" && activeTab === "customers")
-                            )
-                              ? activeTab === "customers"
-                                ? "sales"
-                                : activeTab
+                            visibleSubTabs.some((sub) => sub.id === activeTab)
+                              ? activeTab
                               : visibleSubTabs[0]?.id ?? ""
                           }
                           onChange={(e) => navigateToTab(e.target.value as TabId)}
@@ -2095,9 +2093,7 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
                       {/* Desktop Horizontal Sub-Tab Bar */}
                       <div className="hidden md:flex flex-wrap items-center gap-1.5">
                         {visibleSubTabs.map((sub) => {
-                          const isSubActive =
-                            activeTab === sub.id ||
-                            (sub.id === "sales" && activeTab === "customers");
+                          const isSubActive = activeTab === sub.id;
                           return (
                             <button
                               key={sub.id}
@@ -2113,97 +2109,6 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
                           );
                         })}
                       </div>
-
-                      {/* Inner toggle inside Commercial -> Sales & Clients */}
-                      {(activeTab === "sales" || activeTab === "customers") && (
-                        <>
-                          <div className="md:hidden w-full">
-                            <select id={`${formUid}-f2`} name="sales-view-mode-select"
-                              data-testid="sales-view-mode-select"
-                              aria-label={lang === "ar" ? "عرض المبيعات" : "Sales View Mode"}
-                              value={
-                                activeTab === "customers" && customersInitialSection === "portal"
-                                  ? "portal"
-                                  : salesViewMode === "customers" || activeTab === "customers"
-                                    ? "customers"
-                                    : "sales"
-                              }
-                              onChange={(e) => {
-                                const next = e.target.value as "sales" | "customers" | "portal";
-                                if (next === "portal") {
-                                  setCustomersInitialSection("portal");
-                                  setSalesViewMode("customers");
-                                  setActiveTab("customers");
-                                  return;
-                                }
-                                if (next === "customers") {
-                                  setCustomersInitialSection("cards");
-                                }
-                                setSalesViewMode(next);
-                                setActiveTab(next);
-                              }}
-                              className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
-                            >
-                              <option value="sales">
-                                {lang === "ar" ? "🧾 فواتير المبيعات" : "🧾 Sales Invoices"}
-                              </option>
-                              <option value="customers">
-                                {lang === "ar" ? "👥 حسابات العملاء" : "👥 Client Ledgers"}
-                              </option>
-                              <option value="portal">
-                                {lang === "ar" ? "🌐 بوابة العملاء" : "🌐 Client Portal"}
-                              </option>
-                            </select>
-                          </div>
-                          <div className="hidden md:flex items-center gap-1 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl text-[11px] font-bold">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSalesViewMode("sales");
-                                setActiveTab("sales");
-                              }}
-                              className={`px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 transition ${salesViewMode === "sales" && activeTab !== "customers"
-                                ? "bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 shadow-sm"
-                                : "text-slate-500"
-                                }`}
-                            >
-                              <Receipt className="w-3.5 h-3.5" />
-                              <span>{lang === "ar" ? "فواتير المبيعات" : "Sales Invoices"}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCustomersInitialSection("cards");
-                                setSalesViewMode("customers");
-                                setActiveTab("customers");
-                              }}
-                              className={`px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 transition ${(salesViewMode === "customers" || activeTab === "customers") &&
-                                customersInitialSection !== "portal"
-                                ? "bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 shadow-sm"
-                                : "text-slate-500"
-                                }`}
-                            >
-                              <Users className="w-3.5 h-3.5" />
-                              <span>{lang === "ar" ? "حسابات العملاء" : "Client Ledgers"}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCustomersInitialSection("portal");
-                                setSalesViewMode("customers");
-                                setActiveTab("customers");
-                              }}
-                              className={`px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 transition ${activeTab === "customers" && customersInitialSection === "portal"
-                                ? "bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 shadow-sm"
-                                : "text-slate-500"
-                                }`}
-                            >
-                              <Globe className="w-3.5 h-3.5" />
-                              <span>{lang === "ar" ? "بوابة العملاء" : "Client Portal"}</span>
-                            </button>
-                          </div>
-                        </>
-                      )}
                     </div>
                   )}
 
@@ -2769,7 +2674,9 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
                       />
                     )}
 
-                    {activeTab === "prompt" && <PromptTab onToast={showToast} />}
+                    {activeTab === "prompt" && process.env.NODE_ENV === "development" && (
+                      <PromptTab onToast={showToast} />
+                    )}
                   </TabErrorBoundary>
                 </>
               )}

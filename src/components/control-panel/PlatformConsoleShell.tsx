@@ -17,6 +17,7 @@ import {
   PanelLeftOpen,
   ShieldCheck,
   SlidersHorizontal,
+  Store,
   UserCog,
   Users,
 } from "lucide-react";
@@ -28,6 +29,7 @@ import { UsersSessionsSection } from "@/components/control-panel/UsersSessionsSe
 import { BackupsSection } from "@/components/control-panel/BackupsSection";
 import { ProfileSecuritySection } from "@/components/control-panel/ProfileSecuritySection";
 import { CmsMasterSettingsSection } from "@/components/control-panel/CmsMasterSettingsSection";
+import { DomainsMarketplaceSection } from "@/components/control-panel/DomainsMarketplaceSection";
 import { consoleBtnGhost, consoleCard, type ConsoleSection } from "@/components/control-panel/consoleUi";
 import { applyThemeToDocument, readStoredThemePreset, THEME_STORAGE_KEY } from "@/lib/themeEngine";
 import type { ThemeName } from "@/types/uas";
@@ -39,24 +41,64 @@ interface NavItem {
   labelEn: string;
 }
 
-const NAV: NavItem[] = [
-  { id: "overview", icon: <LayoutDashboard className="w-4 h-4" aria-hidden="true" />, labelAr: "نظرة عامة", labelEn: "Overview" },
-  { id: "workspaces", icon: <Building2 className="w-4 h-4" aria-hidden="true" />, labelAr: "المنشآت المسجلة", labelEn: "Registered workspaces" },
-  { id: "governance", icon: <ClipboardCheck className="w-4 h-4" aria-hidden="true" />, labelAr: "الحوكمة وطابور الاعتماد", labelEn: "Governance & approvals" },
-  { id: "users", icon: <Users className="w-4 h-4" aria-hidden="true" />, labelAr: "المستخدمون والجلسات", labelEn: "Users & sessions" },
-  { id: "billing", icon: <Banknote className="w-4 h-4" aria-hidden="true" />, labelAr: "الفوترة والأسعار والعملات", labelEn: "Billing, pricing & currencies" },
-  { id: "master-settings", icon: <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />, labelAr: "الإعدادات الرئيسية للمنصة", labelEn: "Master Settings" },
-  { id: "landing-cms", icon: <LayoutTemplate className="w-4 h-4" aria-hidden="true" />, labelAr: "استوديو الواجهة والسياسات", labelEn: "Landing CMS Studio" },
-  { id: "generator", icon: <KeyRound className="w-4 h-4" aria-hidden="true" />, labelAr: "مولد التراخيص", labelEn: "License generator" },
-  { id: "license", icon: <ShieldCheck className="w-4 h-4" aria-hidden="true" />, labelAr: "حالة وتفعيل الترخيص", labelEn: "License status" },
-  { id: "backups", icon: <DatabaseBackup className="w-4 h-4" aria-hidden="true" />, labelAr: "النسخ الاحتياطي والاستعادة", labelEn: "Backups & recovery" },
-  { id: "audit", icon: <History className="w-4 h-4" aria-hidden="true" />, labelAr: "سجل التدقيق", labelEn: "Audit logs" },
-  { id: "profile", icon: <UserCog className="w-4 h-4" aria-hidden="true" />, labelAr: "ملفي الشخصي والأمان", labelEn: "My profile & security" },
+interface NavGroup {
+  id: string;
+  titleAr: string;
+  titleEn: string;
+  items: NavItem[];
+}
+
+const NAV_GROUPS: NavGroup[] = [
+  {
+    id: "tenants_subscriptions",
+    titleAr: "1. المنشآت والاشتراكات",
+    titleEn: "1. Tenants & Subscriptions",
+    items: [
+      { id: "overview", icon: <LayoutDashboard className="w-4 h-4" aria-hidden="true" />, labelAr: "نظرة عامة", labelEn: "Overview" },
+      { id: "workspaces", icon: <Building2 className="w-4 h-4" aria-hidden="true" />, labelAr: "المنشآت المسجلة", labelEn: "Registered workspaces" },
+      { id: "users", icon: <Users className="w-4 h-4" aria-hidden="true" />, labelAr: "المستخدمون والجلسات", labelEn: "Users & sessions" },
+      { id: "generator", icon: <KeyRound className="w-4 h-4" aria-hidden="true" />, labelAr: "إصدار وتوليد التراخيص", labelEn: "Issue & license generator" },
+      { id: "license", icon: <ShieldCheck className="w-4 h-4" aria-hidden="true" />, labelAr: "حالة وتفعيل الترخيص", labelEn: "License status" },
+    ],
+  },
+  {
+    id: "plans_billing",
+    titleAr: "2. الخطط والفوترة والاعتمادات",
+    titleEn: "2. Plans & Billing",
+    items: [
+      { id: "governance", icon: <ClipboardCheck className="w-4 h-4" aria-hidden="true" />, labelAr: "الاعتمادات والتجاوزات وIFRS 15", labelEn: "Approvals & IFRS 15" },
+      { id: "billing", icon: <Banknote className="w-4 h-4" aria-hidden="true" />, labelAr: "الخطط والأسعار والعملات", labelEn: "Plans, pricing & currencies" },
+    ],
+  },
+  {
+    id: "marketplace_domains",
+    titleAr: "3. السوق والنطاقات والهوية",
+    titleEn: "3. Marketplace & Domains",
+    items: [
+      { id: "domains", icon: <Globe className="w-4 h-4" aria-hidden="true" />, labelAr: "النطاقات المخصصة", labelEn: "Custom Domains" },
+      { id: "marketplace", icon: <Store className="w-4 h-4" aria-hidden="true" />, labelAr: "إشراف السوق المفتوح", labelEn: "Marketplace Moderation" },
+      { id: "master-settings", icon: <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />, labelAr: "الإعدادات الرئيسية والبريد", labelEn: "Master Settings & SMTP" },
+      { id: "landing-cms", icon: <LayoutTemplate className="w-4 h-4" aria-hidden="true" />, labelAr: "الواجهة الرئيسية والسياسات", labelEn: "Landing CMS & Policies" },
+    ],
+  },
+  {
+    id: "security_backups_audit",
+    titleAr: "4. الأمان والنسخ والتدقيق",
+    titleEn: "4. Security, Backups & Audit",
+    items: [
+      { id: "backups", icon: <DatabaseBackup className="w-4 h-4" aria-hidden="true" />, labelAr: "لقطات إعدادات المنصة", labelEn: "Platform Config Snapshots" },
+      { id: "audit", icon: <History className="w-4 h-4" aria-hidden="true" />, labelAr: "سجل التدقيق", labelEn: "Audit logs" },
+      { id: "profile", icon: <UserCog className="w-4 h-4" aria-hidden="true" />, labelAr: "ملفي الشخصي والأمان", labelEn: "My profile & security" },
+    ],
+  },
 ];
+
+const ALL_NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
 
 interface TenantKpi {
   effectiveStatus?: string;
   deviceCount?: number;
+  dbHealth?: "ok" | "unreachable" | "unprovisioned";
 }
 interface BillingKpi {
   pendingApprovals: number;
@@ -76,7 +118,7 @@ const getHydratedServerSnapshot = () => false;
 const getClientConsoleThemeSnapshot = (): ThemeName => readStoredThemePreset();
 const getServerConsoleThemeSnapshot = (): ThemeName => "emerald";
 
-/** Platform super-admin console: collapsible sidebar, top bar, KPI cards and dedicated sections. */
+/** Platform super-admin console: 4 clean domains, collapsible sidebar, KPIs on overview only. */
 export function PlatformConsoleShell({
   lang,
   onLangChangeAction,
@@ -131,6 +173,7 @@ export function PlatformConsoleShell({
   }, [section]);
 
   const activeTenants = tenants ? tenants.filter((t) => t.effectiveStatus === "active").length : null;
+  const unreachableDbs = tenants ? tenants.filter((t) => t.dbHealth === "unreachable").length : 0;
   const devices = tenants ? tenants.reduce((a, t) => a + (t.deviceCount || 0), 0) : null;
   const pending = billing?.pendingApprovals ?? null;
 
@@ -168,34 +211,43 @@ export function PlatformConsoleShell({
             </span>
           )}
         </div>
-        <nav className="flex-1 overflow-y-auto p-2 space-y-1" aria-label={isAr ? "الأقسام" : "Sections"}>
-          {NAV.map((item) => {
-            const active = section === item.id;
-            const label = isAr ? item.labelAr : item.labelEn;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => go(item.id)}
-                aria-current={active ? "page" : undefined}
-                aria-label={label}
-                title={label}
-                data-testid={`console-nav-${item.id}`}
-                className={`w-full min-h-10 rounded-xl px-3 py-2 text-xs font-bold flex items-center gap-2.5 text-start ${active
-                    ? "bg-emerald-700 text-white"
-                    : "text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
-                  }`}
-              >
-                {item.icon}
-                {!collapsed && <span className="flex-1 truncate">{label}</span>}
-                {item.id === "governance" && pending ? (
-                  <span className="rounded-full bg-amber-500 text-slate-900 text-[10px] font-black px-1.5 py-0.5 tabular-nums" aria-label={`${pending} ${isAr ? "بانتظار الاعتماد" : "pending"}`}>
-                    {pending}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
+        <nav className="flex-1 overflow-y-auto p-2 space-y-3" aria-label={isAr ? "الأقسام" : "Sections"}>
+          {NAV_GROUPS.map((group) => (
+            <div key={group.id} className="space-y-1">
+              {!collapsed && (
+                <div className="px-2.5 pt-1 text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  {isAr ? group.titleAr : group.titleEn}
+                </div>
+              )}
+              {group.items.map((item) => {
+                const active = section === item.id;
+                const label = isAr ? item.labelAr : item.labelEn;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => go(item.id)}
+                    aria-current={active ? "page" : undefined}
+                    aria-label={label}
+                    title={label}
+                    data-testid={`console-nav-${item.id}`}
+                    className={`w-full min-h-9 rounded-xl px-3 py-2 text-xs font-bold flex items-center gap-2.5 text-start ${active
+                        ? "bg-emerald-700 text-white"
+                        : "text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      }`}
+                  >
+                    {item.icon}
+                    {!collapsed && <span className="flex-1 truncate">{label}</span>}
+                    {item.id === "governance" && pending ? (
+                      <span className="rounded-full bg-amber-500 text-slate-900 text-[10px] font-black px-1.5 py-0.5 tabular-nums" aria-label={`${pending} ${isAr ? "بانتظار الاعتماد" : "pending"}`}>
+                        {pending}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
       </aside>
       {mobileOpen && (
@@ -231,7 +283,7 @@ export function PlatformConsoleShell({
           </button>
           <h1 className="font-black text-sm sm:text-base flex-1 min-w-0 truncate">
             {(() => {
-              const n = NAV.find((x) => x.id === section);
+              const n = ALL_NAV_ITEMS.find((x) => x.id === section);
               return n ? (isAr ? n.labelAr : n.labelEn) : "";
             })()}
             <bdi dir="ltr" className="ms-3 text-[11px] font-bold text-slate-600 dark:text-slate-300">{actorEmail}</bdi>
@@ -261,55 +313,66 @@ export function PlatformConsoleShell({
         </header>
 
         <main className="flex-1 px-3 sm:px-6 py-5 space-y-5 max-w-7xl w-full mx-auto">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-testid="console-kpis" aria-label={isAr ? "مؤشرات الأداء" : "Key metrics"}>
-            {kpi(isAr ? "المنشآت النشطة" : "Active tenants", activeTenants ?? "…", tenants ? `${isAr ? "من" : "of"} ${tenants.length}` : undefined, "kpi-active-tenants")}
-            {kpi(
-              isAr ? "إيراد الاشتراكات (متعدد العملات)" : "Subscription revenue (multi-currency)",
-              billing ? <bdi dir="ltr">≈ {fmt(billing.revenueUsdEquivalent, "USD")} USD</bdi> : "…",
-              billing ? (
-                <bdi dir="ltr">
-                  USD {fmt(billing.revenueByCurrency.USD, "USD")} • SAR {fmt(billing.revenueByCurrency.SAR, "SAR")} • YER {fmt(billing.revenueByCurrency.YER, "YER")}
-                </bdi>
-              ) : undefined,
-              "kpi-revenue"
-            )}
-            {kpi(isAr ? "الأجهزة المسجلة" : "Registered devices", devices ?? "…", undefined, "kpi-devices")}
-            {kpi(
-              isAr ? "بانتظار الاعتماد" : "Pending approvals",
-              pending ?? "…",
-              billing ? `${isAr ? "تجاوزات بدون دفع:" : "No-payment overrides:"} ${billing.overrideOrders}` : undefined,
-              "kpi-pending"
-            )}
-          </div>
-
           {section === "overview" && (
-            <section className="grid grid-cols-1 md:grid-cols-2 gap-4" data-testid="console-overview">
-              <div className={`${consoleCard} space-y-2 text-xs`}>
-                <h2 className="font-black text-sm">{isAr ? "إجراءات سريعة" : "Quick actions"}</h2>
-                <div className="flex flex-wrap gap-2">
-                  {(["governance", "workspaces", "billing", "master-settings", "landing-cms", "backups"] as ConsoleSection[]).map((id) => {
-                    const n = NAV.find((x) => x.id === id)!;
-                    return (
-                      <button key={id} type="button" className={consoleBtnGhost} onClick={() => go(id)}>
-                        {n.icon}
-                        {isAr ? n.labelAr : n.labelEn}
-                      </button>
-                    );
-                  })}
+            <>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-testid="console-kpis" aria-label={isAr ? "مؤشرات الأداء" : "Key metrics"}>
+                {kpi(
+                  isAr ? "المنشآت النشطة" : "Active tenants",
+                  activeTenants ?? "…",
+                  tenants
+                    ? `${isAr ? "من" : "of"} ${tenants.length}${unreachableDbs > 0 ? ` · ⚠ ${unreachableDbs} DB` : ""}`
+                    : undefined,
+                  "kpi-active-tenants"
+                )}
+                {kpi(
+                  isAr ? "إيراد الاشتراكات (متعدد العملات)" : "Subscription revenue (multi-currency)",
+                  billing ? <bdi dir="ltr">≈ {fmt(billing.revenueUsdEquivalent, "USD")} USD</bdi> : "…",
+                  billing ? (
+                    <bdi dir="ltr">
+                      USD {fmt(billing.revenueByCurrency.USD, "USD")} • SAR {fmt(billing.revenueByCurrency.SAR, "SAR")} • YER {fmt(billing.revenueByCurrency.YER, "YER")}
+                    </bdi>
+                  ) : undefined,
+                  "kpi-revenue"
+                )}
+                {kpi(isAr ? "الأجهزة المسجلة" : "Registered devices", devices ?? "…", undefined, "kpi-devices")}
+                {kpi(
+                  isAr ? "بانتظار الاعتماد" : "Pending approvals",
+                  pending ?? "…",
+                  billing ? `${isAr ? "تجاوزات بدون دفع:" : "No-payment overrides:"} ${billing.overrideOrders}` : undefined,
+                  "kpi-pending"
+                )}
+              </div>
+
+              <section className="grid grid-cols-1 md:grid-cols-2 gap-4" data-testid="console-overview">
+                <div className={`${consoleCard} space-y-2 text-xs`}>
+                  <h2 className="font-black text-sm">{isAr ? "إجراءات سريعة" : "Quick actions"}</h2>
+                  <div className="flex flex-wrap gap-2">
+                    {(["workspaces", "governance", "billing", "domains", "marketplace", "backups"] as ConsoleSection[]).map((id) => {
+                      const n = ALL_NAV_ITEMS.find((x) => x.id === id)!;
+                      return (
+                        <button key={id} type="button" className={consoleBtnGhost} onClick={() => go(id)}>
+                          {n.icon}
+                          {isAr ? n.labelAr : n.labelEn}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-              <div className={`${consoleCard} space-y-1.5 text-xs`}>
-                <h2 className="font-black text-sm">{isAr ? "ملخص الفوترة" : "Billing summary"}</h2>
-                <div>{isAr ? "طلبات مدفوعة:" : "Paid orders:"} <bdi className="font-black">{billing?.paidOrders ?? "…"}</bdi></div>
-                <div>{isAr ? "بانتظار اعتماد التحويل:" : "Awaiting transfer approval:"} <bdi className="font-black">{pending ?? "…"}</bdi></div>
-                <div>{isAr ? "تجاوزات التسجيل بدون دفع:" : "No-payment registrations:"} <bdi className="font-black">{billing?.overrideOrders ?? "…"}</bdi></div>
-              </div>
-            </section>
+                <div className={`${consoleCard} space-y-1.5 text-xs`}>
+                  <h2 className="font-black text-sm">{isAr ? "ملخص الفوترة" : "Billing summary"}</h2>
+                  <div>{isAr ? "طلبات مدفوعة:" : "Paid orders:"} <bdi className="font-black">{billing?.paidOrders ?? "…"}</bdi></div>
+                  <div>{isAr ? "بانتظار اعتماد التحويل:" : "Awaiting transfer approval:"} <bdi className="font-black">{pending ?? "…"}</bdi></div>
+                  <div>{isAr ? "تجاوزات التسجيل بدون دفع:" : "No-payment registrations:"} <bdi className="font-black">{billing?.overrideOrders ?? "…"}</bdi></div>
+                </div>
+              </section>
+            </>
           )}
           {section === "workspaces" && <PlatformControlPanel key="ws" embedded section="tenants" lang={lang} onToast={onToastAction} showStandaloneLinks={false} />}
           {section === "governance" && <PlatformBillingPanel isAr={isAr} parts={{ pricing: false, override: true, orders: true }} />}
           {section === "users" && <UsersSessionsSection isAr={isAr} onToast={onToastAction} />}
           {section === "billing" && <PlatformBillingPanel isAr={isAr} parts={{ pricing: true, override: false, orders: false }} />}
+          {section === "domains" && <DomainsMarketplaceSection key="dom" mode="domains" isAr={isAr} onToast={onToastAction} />}
+          {section === "marketplace" && <DomainsMarketplaceSection key="mkt" mode="marketplace" isAr={isAr} onToast={onToastAction} />}
           {section === "master-settings" && <CmsMasterSettingsSection key="ms" mode="master-settings" lang={lang} onToastAction={onToastAction} />}
           {section === "landing-cms" && <CmsMasterSettingsSection key="lcms" mode="landing-cms" lang={lang} onToastAction={onToastAction} />}
           {section === "generator" && <PlatformControlPanel key="gen" embedded section="issue" lang={lang} onToast={onToastAction} showStandaloneLinks={false} />}

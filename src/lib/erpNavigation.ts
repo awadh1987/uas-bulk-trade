@@ -20,102 +20,104 @@ export interface ErpGroupDef {
   subTabs: ErpSubTabDef[];
 }
 
+const IS_DEV_MODE = process.env.NODE_ENV === "development";
+
+/**
+ * Single canonical source of truth for the 7 operational domains of Trading-YE ERP.
+ * Shared by SidebarNav, TopCommandBar breadcrumbs, and CommandSearchModal (Ctrl+K).
+ */
 export const ERP_GROUPS: ErpGroupDef[] = [
   {
     id: "public",
-    domainPath: "public/dashboard",
+    domainPath: "dashboard",
     defaultTab: "dashboard",
-    labelAr: "لوحة التحكم التجارية التنفيذية",
-    labelEn: "Commercial Executive Dashboard",
-    descriptionAr: "مؤشرات المخزون والمبيعات والوارد والصادر ومراكز التكلفة والخزينة",
-    descriptionEn: "Live Commercial KPIs, Inventory, Core 2 Ops, Cost Centers & Treasury",
-    subTabs: [],
-  },
-  {
-    id: "projects",
-    domainPath: "projects/portfolio",
-    defaultTab: "projects",
-    labelAr: "المشاريع والفروع والدورات",
-    labelEn: "Projects, Branches & Cycles",
-    descriptionAr: "المشاريع الرئيسية والفروع وعقود الاستحواذ وإقفال الفترات",
-    descriptionEn: "Main/Sub Projects, Branches, Acquisitions & Period Locks",
+    labelAr: "الرئيسية والمؤشرات",
+    labelEn: "Overview & KPIs",
+    descriptionAr: "لوحة المؤشرات التنفيذية والمبيعات والمخزون والخزينة",
+    descriptionEn: "Executive KPIs, sales, inventory, and treasury health",
     subTabs: [],
   },
   {
     id: "commercial",
-    domainPath: "commercial/procurement",
+    domainPath: "sales",
     defaultTab: "sales",
-    labelAr: "المبيعات والمشتريات وبوابة العملاء",
-    labelEn: "Sales, Procurement & Client Portal",
-    descriptionAr: "المبيعات وبوابة العملاء والطلبات، كشوفات العملاء، والمشتريات والموردون",
-    descriptionEn: "Sales & Client Portal, Client Ledgers, and Procurement & Vendors",
+    labelAr: "المبيعات ونقاط البيع",
+    labelEn: "Sales & POS",
+    descriptionAr: "فواتير المبيعات، فاتورة البيع المباشر، الطابور الحضوري، وطلبات التجارة",
+    descriptionEn: "Sales invoices, direct POS composer, walk-in queue, and commercial orders",
     subTabs: [
-      { id: "sales", subdomain: "sales/invoices", labelAr: "المبيعات وبوابة العملاء", labelEn: "Sales & Client Portal" },
-      { id: "procurement", subdomain: "procurement", labelAr: "المشتريات والموردون", labelEn: "Procurement & Vendors" },
+      { id: "sales", subdomain: "sales/invoices", labelAr: "المبيعات ونقاط البيع", labelEn: "Sales & POS" },
+      { id: "commercial", subdomain: "commercial", labelAr: "طلبات القطاع التجاري", labelEn: "Commercial Orders" },
     ],
   },
   {
     id: "inventory",
-    domainPath: "commercial/inventory",
+    domainPath: "inventory",
     defaultTab: "inventory",
-    labelAr: "المخزون والمستودعات والأصناف",
-    labelEn: "Inventory, Warehouses & Items",
-    descriptionAr: "إدارة المستودعات والأصناف ومطابقة الدفعات وربطها المباشر بقائمة أسعار العملاء",
-    descriptionEn: "Multi-Unit Warehouses, Batch Reconciliation & Live Catalog Sync",
-    subTabs: [],
+    labelAr: "المخزون والمستودعات",
+    labelEn: "Inventory & Warehouses",
+    descriptionAr: "الأصناف والمستودعات، الكتالوج والتسعير، والتجهيز والشحن والمرتجعات",
+    descriptionEn: "Warehouses, multi-unit items, catalog pricing, fulfillment, dispatch & returns",
+    subTabs: [
+      { id: "inventory", subdomain: "inventory", labelAr: "المخزون والمستودعات", labelEn: "Inventory & Warehouses" },
+    ],
   },
   {
     id: "operations",
-    domainPath: "operations/expenses",
-    defaultTab: "expenses",
-    labelAr: "العمليات الميدانية والعمالة",
-    labelEn: "Field Ops & Labor",
-    descriptionAr: "المصروفات التشغيلية وسجلات العمال والأجور اليومية",
-    descriptionEn: "Operating Expenses & Daily Worker Wages",
+    domainPath: "procurement",
+    defaultTab: "procurement",
+    labelAr: "المشتريات والموردون",
+    labelEn: "Procurement & Suppliers",
+    descriptionAr: "أوامر الشراء والاستلام، فواتير الموردين، وسندات الصرف",
+    descriptionEn: "Purchase orders, goods receipts, vendor bills, and payouts",
     subTabs: [
-      { id: "expenses", subdomain: "operations/expenses", labelAr: "المصروفات التشغيلية", labelEn: "Operating Expenses" },
-      { id: "workers", subdomain: "operations/workers", labelAr: "العمال والأجور اليومية", labelEn: "Workers & Daily Wages" },
+      { id: "procurement", subdomain: "procurement", labelAr: "المشتريات والموردون", labelEn: "Procurement & Suppliers" },
+    ],
+  },
+  {
+    id: "projects",
+    domainPath: "customers",
+    defaultTab: "customers",
+    labelAr: "العملاء وبوابة الطلبات",
+    labelEn: "Customers & Client Portal",
+    descriptionAr: "دليل وكشوفات العملاء، وبوابة الطلبات والمحادثات الموحدة",
+    descriptionEn: "Customer directory, account statements, and unified client portal desk",
+    subTabs: [
+      { id: "customers", subdomain: "customers", labelAr: "العملاء وبوابة الطلبات", labelEn: "Customers & Client Portal" },
     ],
   },
   {
     id: "finance",
-    domainPath: "finance/treasury",
-    defaultTab: "coa",
-    labelAr: "المحاسبة والخزينة والبنوك",
-    labelEn: "Finance, Treasury & Banks",
-    descriptionAr: "شجرة الحسابات الخماسية، دفتر اليومية العام، الصندوق والبنوك والمحافظ",
-    descriptionEn: "5-Tier COA, General Ledger, Vaults, Banks & Digital Wallets",
+    domainPath: "finance",
+    defaultTab: "treasury",
+    labelAr: "المحاسبة والخزينة",
+    labelEn: "Accounting & Treasury",
+    descriptionAr: "الخزينة والبنوك، المصروفات، الأجور، شجرة الحسابات، اليومية، التقارير والتدقيق",
+    descriptionEn: "Treasury, expenses, payroll, COA, general ledger, financial reports & audit trail",
     subTabs: [
-      { id: "coa", subdomain: "finance/coa", labelAr: "شجرة الحسابات (5-Tier COA)", labelEn: "Chart of Accounts (5-Tier)" },
-      { id: "ledger", subdomain: "finance/ledger", labelAr: "دفتر اليومية العام", labelEn: "General Ledger" },
-      { id: "treasury", subdomain: "finance/treasury", labelAr: "الخزينة والبنوك والمحافظ", labelEn: "Treasury, Banks & Wallets" },
-    ],
-  },
-  {
-    id: "intelligence",
-    domainPath: "intelligence/reports",
-    defaultTab: "reports",
-    labelAr: "التقارير والرقابة المالية",
-    labelEn: "Intelligence & Audit",
-    descriptionAr: "القوائم المالية والموازنة وسجل التدقيق غير القابل للتعديل",
-    descriptionEn: "Financial Statements, Budgets & Immutable Audit Trail",
-    subTabs: [
-      { id: "reports", subdomain: "intelligence/reports", labelAr: "القوائم المالية والموازنة", labelEn: "Financial Statements" },
-      { id: "audit", subdomain: "intelligence/audit", labelAr: "الرقابة وسجل التدقيق", labelEn: "Audit Trail & Adjustments" },
+      { id: "treasury", subdomain: "payments", labelAr: "الخزينة والبنوك والمحافظ", labelEn: "Treasury, Banks & Wallets" },
+      { id: "expenses", subdomain: "expenses", labelAr: "المصروفات التشغيلية", labelEn: "Operating Expenses" },
+      { id: "workers", subdomain: "workers", labelAr: "العمال والأجور اليومية", labelEn: "Workers & Daily Wages" },
+      { id: "coa", subdomain: "coa", labelAr: "دليل الحسابات", labelEn: "Chart of Accounts" },
+      { id: "ledger", subdomain: "ledger", labelAr: "دفتر اليومية العام", labelEn: "General Ledger" },
+      { id: "reports", subdomain: "reports", labelAr: "التقارير المالية", labelEn: "Financial Reports" },
+      { id: "audit", subdomain: "audit", labelAr: "الرقابة وسجل التدقيق", labelEn: "Audit & Controls" },
     ],
   },
   {
     id: "admin",
-    domainPath: "admin/system",
+    domainPath: "system",
     defaultTab: "system",
-    labelAr: "إدارة النظام والهوية",
-    labelEn: "Admin, Branding & CMS",
-    descriptionAr: "الهوية المؤسسية، إدارة الصفحة العامة، مصفوفة الصلاحيات، ومزامنة PWA",
-    descriptionEn: "Dual Logo Branding, Landing CMS, RBAC Matrix & Mobile PWA",
+    labelAr: "المتجر الإلكتروني والإعدادات",
+    labelEn: "Online Storefront & Settings",
+    descriptionAr: "إعدادات المتجر والهوية، المستخدمون والصلاحيات، الأجهزة، وتطبيق الجوال",
+    descriptionEn: "Storefront & branding, users & RBAC, devices, security & mobile sync",
     subTabs: [
-      { id: "system", subdomain: "admin/branding", labelAr: "الهوية والصلاحيات وCMS", labelEn: "Branding, RBAC & CMS" },
+      { id: "system", subdomain: "system", labelAr: "الهوية والإعدادات والمتجر", labelEn: "Storefront & Settings" },
       { id: "mobile", subdomain: "admin/mobile", labelAr: "تطبيق الجوال والمزامنة", labelEn: "Mobile App & PWA Sync" },
-      { id: "prompt", subdomain: "admin/prompt", labelAr: "موجه الوكيل الذكي", labelEn: "Agent Prompt" },
+      ...(IS_DEV_MODE
+        ? [{ id: "prompt" as TabId, subdomain: "admin/prompt", labelAr: "موجه الوكيل الذكي (Dev)", labelEn: "Agent Prompt (Dev)" }]
+        : []),
     ],
   },
 ];
@@ -130,11 +132,20 @@ export function resolveGroupForTab(
   sector: TradingSectorMode = "COMMERCIAL"
 ): ErpGroupDef {
   const groups = getErpGroupsForSector(sector);
-  if (tab === "customers") {
-    return groups.find((g) => g.id === "commercial")!;
-  }
   if (tab === "accounting") {
     return groups.find((g) => g.id === "finance")!;
+  }
+  if (tab === "customers") {
+    return groups.find((g) => g.id === "projects")!;
+  }
+  if (tab === "procurement") {
+    return groups.find((g) => g.id === "operations")!;
+  }
+  if (tab === "expenses" || tab === "workers" || tab === "reports" || tab === "audit" || tab === "treasury" || tab === "coa" || tab === "ledger") {
+    return groups.find((g) => g.id === "finance")!;
+  }
+  if (tab === "projects") {
+    return groups.find((g) => g.id === "public")!;
   }
   const direct = groups.find(
     (g) => g.id === tab || g.defaultTab === tab || g.subTabs.some((s) => s.id === tab)
@@ -143,10 +154,12 @@ export function resolveGroupForTab(
 }
 
 export function resolveEffectiveTab(tab: TabId, user?: UasUser | null): TabId {
+  if (tab === "prompt" && !IS_DEV_MODE) {
+    return "dashboard";
+  }
   if (tab === "commercial") {
     return "commercial";
   }
-  // Map group IDs to their default sub-tab (taking user permissions into account)
   const group = ERP_GROUPS.find((g) => g.id === tab);
   if (group && group.subTabs.length > 0) {
     const allowedSub = group.subTabs.find((s) => !user || canAccessModule(user, s.id));
@@ -163,10 +176,10 @@ export function getBreadcrumb(
   const isAr = lang === "ar";
   const group = resolveGroupForTab(tab, sector);
   const groupLabel = isAr ? group.labelAr : group.labelEn;
-  if (tab === "customers") {
+  if (tab === "projects") {
     return {
       groupLabel,
-      subLabel: isAr ? "المبيعات والعملاء — كشوفات العملاء" : "Sales & Clients — Ledgers",
+      subLabel: isAr ? "المشاريع والفروع" : "Projects & Branches",
     };
   }
   const sub = group.subTabs.find((s) => s.id === tab);
@@ -249,10 +262,10 @@ export function resolveSidebarCommercialItemForSubTab(
 export type SidebarSectionId =
   | "overview_sectors"
   | "sales_portal"
-  | "procurement_vendors"
   | "inventory_operations"
+  | "procurement_vendors"
+  | "customers_portal"
   | "finance_accounting"
-  | "reports_audit"
   | "system_admin";
 
 export type SidebarSectionItemId =
@@ -282,14 +295,14 @@ export type SidebarSectionItemId =
   | "mobile"
   | "prompt";
 
-/** Canonical mapping aligning each sidebar section to its parent ERP group(s) so breadcrumbs and sidebar share one IA. */
+/** Canonical 1:1 mapping aligning each of the 7 sidebar domains to its ERP group ID. */
 export const SIDEBAR_SECTION_ERP_GROUP_MAP: Record<SidebarSectionId, ErpGroupId[]> = {
   overview_sectors: ["public"],
   sales_portal: ["commercial"],
-  procurement_vendors: ["commercial"],
-  inventory_operations: ["inventory", "projects", "operations"],
+  inventory_operations: ["inventory"],
+  procurement_vendors: ["operations"],
+  customers_portal: ["projects"],
   finance_accounting: ["finance"],
-  reports_audit: ["intelligence"],
   system_admin: ["admin"],
 };
 
@@ -317,52 +330,62 @@ export function getSidebarSectionsForSector(
   return [
     {
       id: "overview_sectors",
-      labelAr: "نظرة عامة والقطاع التجاري",
-      labelEn: "Overview & Commercial Sector",
+      labelAr: "الرئيسية والمؤشرات",
+      labelEn: "Overview & KPIs",
       defaultExpanded: true,
       items: [
-        {
-          id: "sector_commercial",
-          labelAr: "القطاع التجاري",
-          labelEn: "Commercial Sector",
-          requiredModule: "commercial",
-          testId: "workspace-sector-tab-commercial",
-        },
         {
           id: "dashboard",
           labelAr: "لوحة المؤشرات والملخصات",
           labelEn: "Executive Dashboard",
           requiredModule: "dashboard",
         },
+        ...(isHarvest
+          ? [
+              {
+                id: "projects" as const,
+                labelAr: "المشاريع والفروع والدورات",
+                labelEn: "Projects, Branches & Cycles",
+                requiredModule: "projects" as const,
+              },
+            ]
+          : []),
       ],
     },
     {
       id: "sales_portal",
-      labelAr: "المبيعات وبوابة العملاء",
-      labelEn: "Sales & Client Portal",
+      labelAr: "المبيعات ونقاط البيع",
+      labelEn: "Sales & POS",
       defaultExpanded: true,
       testId: "workspace-part-sales-portal",
       items: [
         {
           id: "sales_invoices",
-          labelAr: "فواتير المبيعات",
-          labelEn: "Sales Invoices",
+          labelAr: "فواتير المبيعات ونقاط البيع",
+          labelEn: "Sales Invoices & POS",
           requiredModule: "sales",
           testId: "workspace-nav-sales-invoices",
         },
         {
-          id: "client_ledgers",
-          labelAr: "حسابات وكشوفات العملاء",
-          labelEn: "Client Ledgers",
-          requiredModule: "customers",
-          testId: "workspace-nav-client-ledgers",
+          id: "sector_commercial",
+          labelAr: "طلبات القطاع التجاري",
+          labelEn: "Commercial Orders",
+          requiredModule: "commercial",
+          testId: "workspace-sector-tab-commercial",
         },
+      ],
+    },
+    {
+      id: "inventory_operations",
+      labelAr: "المخزون والمستودعات",
+      labelEn: "Inventory & Warehouses",
+      defaultExpanded: false,
+      items: [
         {
-          id: "client_portal",
-          labelAr: "بوابة العملاء",
-          labelEn: "Client Portal",
-          requiredModule: "customers",
-          testId: "workspace-nav-client-portal",
+          id: "inventory",
+          labelAr: "المخزون والمستودعات والأصناف",
+          labelEn: "Inventory & Warehouses",
+          requiredModule: "inventory",
         },
         {
           id: "commercial_orders",
@@ -370,12 +393,18 @@ export function getSidebarSectionsForSector(
           labelEn: "Catalog & Pricing",
           requiredModule: "commercial",
         },
+        {
+          id: "commercial_dispatch",
+          labelAr: "التجهيز والشحن والمرتجعات",
+          labelEn: "Fulfillment & Dispatch",
+          requiredModule: "commercial",
+        },
       ],
     },
     {
       id: "procurement_vendors",
       labelAr: "المشتريات والموردون",
-      labelEn: "Procurement & Vendors",
+      labelEn: "Procurement & Suppliers",
       defaultExpanded: false,
       testId: "workspace-part-procurement",
       items: [
@@ -406,33 +435,39 @@ export function getSidebarSectionsForSector(
       ],
     },
     {
-      id: "inventory_operations",
-      labelAr: "المخزون والعمليات التشغيلية",
-      labelEn: "Inventory & Operations",
+      id: "customers_portal",
+      labelAr: "العملاء وبوابة الطلبات",
+      labelEn: "Customers & Client Portal",
       defaultExpanded: false,
       items: [
         {
-          id: "inventory",
-          labelAr: "المخزون والمستودعات والأصناف",
-          labelEn: "Inventory & Warehouses",
-          requiredModule: "inventory",
+          id: "client_ledgers",
+          labelAr: "حسابات وكشوفات العملاء",
+          labelEn: "Client Ledgers",
+          requiredModule: "customers",
+          testId: "workspace-nav-client-ledgers",
         },
         {
-          id: "commercial_dispatch",
-          labelAr: "الوارد والصادر والإرساليات (Core 2)",
-          labelEn: "Inbound, Outbound & Dispatch (Core 2)",
-          requiredModule: "commercial",
+          id: "client_portal",
+          labelAr: "بوابة الطلبات والمحادثات",
+          labelEn: "Client Portal Hub",
+          requiredModule: "customers",
+          testId: "workspace-nav-client-portal",
         },
-        ...(isHarvest
-          ? [
-              {
-                id: "projects" as const,
-                labelAr: "المشاريع والفروع والدورات",
-                labelEn: "Projects, Branches & Cycles",
-                requiredModule: "projects" as const,
-              },
-            ]
-          : []),
+      ],
+    },
+    {
+      id: "finance_accounting",
+      labelAr: "المحاسبة والخزينة",
+      labelEn: "Accounting & Treasury",
+      defaultExpanded: false,
+      items: [
+        {
+          id: "treasury",
+          labelAr: "الخزينة والبنوك والمحافظ",
+          labelEn: "Treasury, Banks & Wallets",
+          requiredModule: "treasury",
+        },
         {
           id: "expenses",
           labelAr: "المصروفات التشغيلية",
@@ -445,18 +480,10 @@ export function getSidebarSectionsForSector(
           labelEn: "Workers & Daily Wages",
           requiredModule: "workers",
         },
-      ],
-    },
-    {
-      id: "finance_accounting",
-      labelAr: "المالية والمحاسبة والخزينة",
-      labelEn: "Finance & Accounting",
-      defaultExpanded: false,
-      items: [
         {
           id: "coa",
-          labelAr: "شجرة الحسابات (5-Tier COA)",
-          labelEn: "Chart of Accounts (5-Tier)",
+          labelAr: "دليل الحسابات",
+          labelEn: "Chart of Accounts",
           requiredModule: "coa",
         },
         {
@@ -466,51 +493,30 @@ export function getSidebarSectionsForSector(
           requiredModule: "ledger",
         },
         {
-          id: "treasury",
-          labelAr: "الخزينة والبنوك والمحافظ",
-          labelEn: "Treasury, Banks & Wallets",
-          requiredModule: "treasury",
-        },
-      ],
-    },
-    {
-      id: "reports_audit",
-      labelAr: "التقارير والرقابة المالية",
-      labelEn: "Reports & Audit",
-      defaultExpanded: false,
-      items: [
-        {
           id: "reports",
-          labelAr: "القوائم المالية والموازنة",
-          labelEn: "Financial Statements",
+          labelAr: "التقارير والقوائم المالية",
+          labelEn: "Financial Reports",
           requiredModule: "reports",
         },
         {
           id: "audit",
           labelAr: "الرقابة وسجل التدقيق",
-          labelEn: "Audit Trail & Adjustments",
+          labelEn: "Audit Trail & Controls",
           requiredModule: "audit",
         },
       ],
     },
     {
       id: "system_admin",
-      labelAr: "النظام والإدارة",
-      labelEn: "System & Admin",
+      labelAr: "المتجر الإلكتروني والإعدادات",
+      labelEn: "Online Storefront & Settings",
       defaultExpanded: false,
       items: [
         {
           id: "system",
-          labelAr: "الهوية والصلاحيات وCMS",
-          labelEn: "Branding, RBAC & CMS",
+          labelAr: "الهوية والمتجر والصلاحيات",
+          labelEn: "Storefront, Branding & RBAC",
           requiredModule: "system",
-        },
-        {
-          id: "superadmin_licenses",
-          labelAr: "مولد التراخيص والمنشآت",
-          labelEn: "Superadmin License Generator",
-          requiredModule: "system",
-          testId: "workspace-nav-superadmin-licenses",
         },
         {
           id: "control_panel",
@@ -520,19 +526,29 @@ export function getSidebarSectionsForSector(
           testId: "workspace-nav-control-panel",
         },
         {
+          id: "superadmin_licenses",
+          labelAr: "مولد التراخيص والمنشآت",
+          labelEn: "Superadmin License Generator",
+          requiredModule: "system",
+          testId: "workspace-nav-superadmin-licenses",
+        },
+        {
           id: "mobile",
           labelAr: "تطبيق الجوال والمزامنة",
           labelEn: "Mobile App & PWA Sync",
           requiredModule: "mobile",
         },
-        {
-          id: "prompt",
-          labelAr: "موجه الوكيل الذكي",
-          labelEn: "Agent Prompt",
-          requiredModule: "prompt",
-        },
+        ...(IS_DEV_MODE
+          ? [
+              {
+                id: "prompt" as const,
+                labelAr: "موجه الوكيل الذكي (Dev)",
+                labelEn: "Agent Prompt (Dev)",
+                requiredModule: "prompt" as const,
+              },
+            ]
+          : []),
       ],
     },
   ];
 }
-

@@ -14,6 +14,8 @@ export type ConsoleSection =
   | "governance"
   | "users"
   | "billing"
+  | "domains"
+  | "marketplace"
   | "master-settings"
   | "landing-cms"
   | "generator"

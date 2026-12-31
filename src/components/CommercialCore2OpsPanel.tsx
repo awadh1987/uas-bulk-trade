@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { BarcodeScannerControl } from "@/components/barcode/BarcodeScannerControl";
 import { fmtNum } from "@/lib/formulas";
+import { useActiveWarehouseScope } from "@/hooks/useActiveWarehouseScope";
 import { formatIsoToDmy, formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { printUasDocument } from "@/lib/print/uasDocumentPrinter";
 import {
@@ -221,10 +222,19 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
   const [triageOrders, setTriageOrders] = useState<TriageOrderView[]>([]);
   const [vendors, setVendors] = useState<Array<{ id: string; code: string; nameAr: string }>>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<InboundPoView[]>([]);
+  const [warehouseScope] = useActiveWarehouseScope();
   const [outboundOrders, setOutboundOrders] = useState<OutboundOrderView[]>([]);
   const [trips, setTrips] = useState<DispatchTripView[]>([]);
   const [readyOutbounds, setReadyOutbounds] = useState<OutboundOrderView[]>([]);
   const [returnsQueue, setReturnsQueue] = useState<OpsReturnView[]>([]);
+
+  const visibleOutboundOrders = useMemo(
+    () =>
+      warehouseScope === "ALL"
+        ? outboundOrders
+        : outboundOrders.filter((o) => !o.warehouseId || o.warehouseId === warehouseScope),
+    [outboundOrders, warehouseScope]
+  );
 
   // Quick PO creation state
   const [poVendorId, setPoVendorId] = useState("");
@@ -256,7 +266,7 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
 
   const triageBulk = useBulkSelection(useMemo(() => triageOrders.map((o) => o.id), [triageOrders]));
   const inboundBulk = useBulkSelection(useMemo(() => purchaseOrders.map((p) => p.id), [purchaseOrders]));
-  const outboundBulk = useBulkSelection(useMemo(() => outboundOrders.map((o) => o.id), [outboundOrders]));
+  const outboundBulk = useBulkSelection(useMemo(() => visibleOutboundOrders.map((o) => o.id), [visibleOutboundOrders]));
   const tripsBulk = useBulkSelection(useMemo(() => trips.map((t) => t.id), [trips]));
 
   const loadCore2 = useCallback(async (manual = false) => {
@@ -457,7 +467,7 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
         {[
           { id: "triage" as const, label: `معالجة طلبات الشراء (${triageOrders.length})`, Icon: ClipboardCheck },
           { id: "inbound" as const, label: `المشتريات والوارد (${purchaseOrders.length})`, Icon: Boxes },
-          { id: "outbound" as const, label: `التجهيز والتجزئة (${outboundOrders.length})`, Icon: PackageCheck },
+          { id: "outbound" as const, label: `التجهيز والتجزئة (${visibleOutboundOrders.length})`, Icon: PackageCheck },
           { id: "dispatch" as const, label: `الرحلات والبيانات (${trips.length})`, Icon: Truck },
           { id: "returns" as const, label: `المرتجعات والخصومات (${returnsQueue.length})`, Icon: RotateCcw },
         ].map(({ id, label, Icon }) => (
@@ -915,9 +925,9 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
 
       {tab === "outbound" && (
         <div className="space-y-3">
-          {outboundOrders.length > 0 && (
+          {visibleOutboundOrders.length > 0 && (
             <BulkSelectMasterBar
-              visibleCount={outboundOrders.length}
+              visibleCount={visibleOutboundOrders.length}
               selectedCount={outboundBulk.selectedCount}
               allVisibleSelected={outboundBulk.allVisibleSelected}
               someVisibleSelected={outboundBulk.someVisibleSelected}
@@ -927,7 +937,7 @@ export function CommercialCore2OpsPanel({ onToast, onRefreshState }: Core2OpsPan
               testIdPrefix="core2-outbound"
             />
           )}
-          {outboundOrders.map((out) => (
+          {visibleOutboundOrders.map((out) => (
             <div
               key={out.id}
               className={`card-surface rounded-2xl p-4 border space-y-2 transition ${outboundBulk.isSelected(out.id)

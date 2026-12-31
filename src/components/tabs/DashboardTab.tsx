@@ -29,6 +29,7 @@ import {
   Truck,
 } from "lucide-react";
 import { fmtNum, formatCurrencyVal, type CurrencyCode } from "@/lib/formulas";
+import { useActiveWarehouseScope } from "@/hooks/useActiveWarehouseScope";
 import { formatRefreshTimestamp } from "@/lib/uiFormatters";
 import { type TradingSectorMode } from "@/lib/sectorTerminology";
 import {
@@ -232,7 +233,7 @@ export function DashboardTab({
 }: DashboardTabProps) {
   const formUid = useId();
   const isAr = lang === "ar";
-  const [warehouseId, setWarehouseId] = useState("ALL");
+  const [warehouseId, setWarehouseId] = useActiveWarehouseScope();
   const [costCenterId, setCostCenterId] = useState("ALL");
   const [period, setPeriod] = useState("ALL");
   const [importBatchId, setImportBatchId] = useState("ALL");
@@ -435,10 +436,10 @@ export function DashboardTab({
     },
     {
       num: 2,
-      labelAr: "الوارد والصادر والتوزيع والمرتجعات (Core 2)",
-      labelEn: "Inbound GRN, Outbound & Dispatch (Core 2)",
+      labelAr: "التجهيز والشحن والوارد والمرتجعات",
+      labelEn: "Fulfillment, Dispatch & Returns",
       badgeAr: "تشغيل",
-      badgeEn: "Core 2",
+      badgeEn: "Fulfillment",
       onClick: () => {
         onSwitchTab("inventory");
         onToast(isAr ? "تم فتح المخزون والمستودعات" : "Opened Inventory & Warehouses");
@@ -633,8 +634,8 @@ export function DashboardTab({
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
             {isAr
-              ? "مؤشرات حية ومباشرة من محركات المخزون والتشغيل (Core 2) والمبيعات ومراكز التكلفة والخزينة"
-              : "Live commercial telemetry wired directly to Stock Buckets, Core 2 Ops, Sales, Cost Centers & Treasury"}
+              ? "مؤشرات حية ومباشرة من محركات المخزون والتجهيز والشحن والمبيعات ومراكز التكلفة والخزينة"
+              : "Live commercial telemetry wired directly to Stock Buckets, Fulfillment & Dispatch, Sales, Cost Centers & Treasury"}
           </p>
         </div>
 
@@ -955,12 +956,12 @@ export function DashboardTab({
           </div>
         </div>
 
-        {/* Module 2: Core 2 Inbound / Outbound / Dispatch / Returns */}
+        {/* Module 2: Fulfillment / Inbound / Outbound / Dispatch / Returns */}
         <div className="card-surface rounded-2xl p-4 space-y-2.5">
           <div className="flex items-center justify-between">
             <h3 className="font-extrabold flex items-center gap-1.5">
               <Truck className="w-4 h-4 text-indigo-600" />
-              <span>{isAr ? "الوارد والصادر والتوزيع (Core 2)" : "Inbound, Outbound & Dispatch"}</span>
+              <span>{isAr ? "التجهيز والشحن والمرتجعات" : "Fulfillment & Dispatch"}</span>
             </h3>
             <Link
               href="/inbound-outbound"

@@ -128,12 +128,14 @@ export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: P
   const [ovrKey, setOvrKey] = useState(() => newKey());
 
   const load = useCallback(async () => {
-    const [cfg, ord] = await Promise.all([
+    const [cfg, ord, saas] = await Promise.all([
       safeFetchJson<{ config?: Config }>("/api/control-panel/pricing", { cache: "no-store", credentials: "include" }),
       safeFetchJson<{ orders?: OrderRow[] }>("/api/control-panel/payments", { cache: "no-store", credentials: "include" }),
+      safeFetchJson<{ totals?: { totalContractBase: number; recognizedBase: number; deferredBalanceBase: number } }>("/api/control-panel/saas-revenue", { cache: "no-store", credentials: "include" }),
     ]);
     if (cfg.ok && cfg.data?.config) setConfig(cfg.data.config);
     if (ord.ok && ord.data?.orders) setOrders(ord.data.orders);
+    if (saas.ok && saas.data?.totals) setSaasSummary(saas.data.totals);
   }, []);
 
   useEffect(() => {
@@ -141,10 +143,12 @@ export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: P
     void Promise.all([
       safeFetchJson<{ config?: Config }>("/api/control-panel/pricing", { cache: "no-store", credentials: "include" }),
       safeFetchJson<{ orders?: OrderRow[] }>("/api/control-panel/payments", { cache: "no-store", credentials: "include" }),
-    ]).then(([cfg, ord]) => {
+      safeFetchJson<{ totals?: { totalContractBase: number; recognizedBase: number; deferredBalanceBase: number } }>("/api/control-panel/saas-revenue", { cache: "no-store", credentials: "include" }),
+    ]).then(([cfg, ord, saas]) => {
       if (cancelled) return;
       if (cfg.ok && cfg.data?.config) setConfig(cfg.data.config);
       if (ord.ok && ord.data?.orders) setOrders(ord.data.orders);
+      if (saas.ok && saas.data?.totals) setSaasSummary(saas.data.totals);
     });
     return () => {
       cancelled = true;
@@ -540,20 +544,41 @@ export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: P
                 try {
                   const res = await safeFetchJson<{
                     ok?: boolean;
+                    success?: boolean;
+                    error?: string;
                     totals?: { totalContractBase: number; recognizedBase: number; deferredBalanceBase: number };
                     recognition?: { recognizedCount: number };
+                    synced?: { syncedCount?: number; errors?: Array<{ orderId: string; error: string }> };
                   }>("/api/control-panel/saas-revenue", {
                     method: "POST",
+                    credentials: "include",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ action: "RECOGNIZE" }),
                   });
+                  if (!res.ok) {
+                    setMsg({
+                      kind: "err",
+                      text: res.data?.error || (isAr ? "فشل مزامنة وترحيل الإيرادات المؤجلة" : "Failed to sync SaaS deferred revenue"),
+                    });
+                    return;
+                  }
                   if (res.data?.totals) setSaasSummary(res.data.totals);
-                  setMsg({
-                    kind: "ok",
-                    text: isAr
-                      ? `✅ تمت مزامنة الفواتير وإثبات ${res.data?.recognition?.recognizedCount ?? 0} قيد إيراد مكتسب (IFRS 15)`
-                      : `✅ Synced orders and recognized ${res.data?.recognition?.recognizedCount ?? 0} IFRS 15 revenue entries`,
-                  });
+                  const syncErrors = res.data?.synced?.errors || [];
+                  if (syncErrors.length > 0) {
+                    setMsg({
+                      kind: "err",
+                      text: isAr
+                        ? `⚠️ تمت المعالجة مع ${syncErrors.length} أخطاء مزامنة: ${syncErrors.map((e) => `${e.orderId} (${e.error})`).join(", ")}`
+                        : `⚠️ Completed with ${syncErrors.length} sync error(s): ${syncErrors.map((e) => `${e.orderId} (${e.error})`).join(", ")}`,
+                    });
+                  } else {
+                    setMsg({
+                      kind: "ok",
+                      text: isAr
+                        ? `✅ تمت مزامنة الفواتير وإثبات ${res.data?.recognition?.recognizedCount ?? 0} قيد إيراد مكتسب (IFRS 15)`
+                        : `✅ Synced orders and recognized ${res.data?.recognition?.recognizedCount ?? 0} IFRS 15 revenue entries`,
+                    });
+                  }
                 } catch (err) {
                   setMsg({ kind: "err", text: err instanceof Error ? err.message : "Failed" });
                 } finally {

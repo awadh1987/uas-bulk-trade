@@ -29,6 +29,8 @@ interface CommandSearchModalProps {
   currentUser: UasUser;
   onNavigate: (tab: TabId) => void;
   onSelectProject: (projectId: string) => void;
+  onOpenTeamChat?: () => void;
+  onSyncNow?: () => void;
 }
 
 interface SearchResultItem {
@@ -67,6 +69,8 @@ export function CommandSearchModal({
   currentUser,
   onNavigate,
   onSelectProject,
+  onOpenTeamChat,
+  onSyncNow,
 }: CommandSearchModalProps) {
   const formUid = useId();
   const isAr = lang === "ar";
@@ -111,22 +115,146 @@ export function CommandSearchModal({
     const q = query.trim().toLowerCase();
     const items: SearchResultItem[] = [];
 
+    const quickActions: Array<{
+      id: string;
+      titleAr: string;
+      titleEn: string;
+      subtitleAr: string;
+      subtitleEn: string;
+      badge: string;
+      icon: SearchResultItem["icon"];
+      requiredModule?: TabId;
+      run: () => void;
+    }> = [
+      {
+        id: "qa-new-sale",
+        titleAr: "إصدار فاتورة مبيعات جديدة",
+        titleEn: "New Sales Invoice",
+        subtitleAr: "إجراء سريع • المبيعات ونقاط البيع",
+        subtitleEn: "Quick Action • Sales & POS",
+        badge: "ACTION",
+        icon: "voucher",
+        requiredModule: "sales",
+        run: () => {
+          onNavigate("sales");
+          onClose();
+        },
+      },
+      {
+        id: "qa-new-receipt",
+        titleAr: "تسجيل سند قبض / دفعة جديدة",
+        titleEn: "New Receipt Voucher",
+        subtitleAr: "إجراء سريع • الخزينة والبنوك",
+        subtitleEn: "Quick Action • Treasury & Banks",
+        badge: "ACTION",
+        icon: "voucher",
+        requiredModule: "treasury",
+        run: () => {
+          onNavigate("treasury");
+          onClose();
+        },
+      },
+      {
+        id: "qa-new-expense",
+        titleAr: "تسجيل مصروف تشغيلي جديد",
+        titleEn: "New Operating Expense",
+        subtitleAr: "إجراء سريع • المحاسبة والخزينة",
+        subtitleEn: "Quick Action • Accounting & Treasury",
+        badge: "ACTION",
+        icon: "voucher",
+        requiredModule: "expenses",
+        run: () => {
+          onNavigate("expenses");
+          onClose();
+        },
+      },
+      {
+        id: "qa-new-po",
+        titleAr: "إنشاء أمر شراء جديد",
+        titleEn: "New Purchase Order",
+        subtitleAr: "إجراء سريع • المشتريات والموردون",
+        subtitleEn: "Quick Action • Procurement & Suppliers",
+        badge: "ACTION",
+        icon: "vendor",
+        requiredModule: "procurement",
+        run: () => {
+          onNavigate("procurement");
+          onClose();
+        },
+      },
+      ...(onOpenTeamChat
+        ? [
+            {
+              id: "qa-team-chat",
+              titleAr: "فتح محادثات الفريق",
+              titleEn: "Open Team Chat",
+              subtitleAr: "إجراء سريع • التواصل والمرفقات",
+              subtitleEn: "Quick Action • Collaboration",
+              badge: "CHAT",
+              icon: "client" as const,
+              run: () => {
+                onOpenTeamChat();
+                onClose();
+              },
+            },
+          ]
+        : []),
+      ...(onSyncNow
+        ? [
+            {
+              id: "qa-sync-now",
+              titleAr: "مزامنة البيانات الآن",
+              titleEn: "Sync Now",
+              subtitleAr: "إجراء سريع • التحديث والمزامنة",
+              subtitleEn: "Quick Action • Offline Sync",
+              badge: "SYNC",
+              icon: "nav" as const,
+              run: () => {
+                onSyncNow();
+                onClose();
+              },
+            },
+          ]
+        : []),
+    ];
+
+    for (const qa of quickActions) {
+      if (qa.requiredModule && !canAccessModule(currentUser, qa.requiredModule)) continue;
+      if (
+        !q ||
+        qa.titleAr.toLowerCase().includes(q) ||
+        qa.titleEn.toLowerCase().includes(q) ||
+        qa.subtitleAr.toLowerCase().includes(q) ||
+        qa.subtitleEn.toLowerCase().includes(q)
+      ) {
+        items.push({
+          id: qa.id,
+          category: isAr ? "إجراءات سريعة" : "Quick Actions",
+          title: isAr ? qa.titleAr : qa.titleEn,
+          subtitle: isAr ? qa.subtitleAr : qa.subtitleEn,
+          badge: qa.badge,
+          icon: qa.icon,
+          onSelect: qa.run,
+        });
+      }
+    }
+
     const navTargets: Array<{ tab: TabId; titleAr: string; titleEn: string; groupAr: string; groupEn: string }> = [
-      { tab: "dashboard", titleAr: "لوحة المشاريع والملخصات", titleEn: "Projects Dashboard & KPIs", groupAr: "الرئيسية", groupEn: "Overview" },
-      { tab: "projects", titleAr: "المشاريع والفروع والموازنة", titleEn: "Projects, Branches & Budgets", groupAr: "المشاريع", groupEn: "Projects" },
-      { tab: "procurement", titleAr: "المشتريات والموردون", titleEn: "Procurement & Vendors", groupAr: "التجارة", groupEn: "Commerce" },
-      { tab: "sales", titleAr: "المبيعات والفواتير", titleEn: "Sales & Invoices", groupAr: "التجارة", groupEn: "Commerce" },
-      { tab: "customers", titleAr: "كشوفات العملاء", titleEn: "Customer Ledgers", groupAr: "التجارة", groupEn: "Commerce" },
-      { tab: "inventory", titleAr: "المخزون والمستودعات والأصناف", titleEn: "Inventory, Warehouses & Items", groupAr: "التجارة", groupEn: "Commerce" },
-      { tab: "expenses", titleAr: "المصروفات التشغيلية", titleEn: "Operating Expenses", groupAr: "العمليات", groupEn: "Operations" },
-      { tab: "workers", titleAr: "العمال والأجور اليومية", titleEn: "Workers & Daily Wages", groupAr: "العمليات", groupEn: "Operations" },
-      { tab: "coa", titleAr: "شجرة الحسابات (5-Tier COA)", titleEn: "5-Tier Chart of Accounts", groupAr: "المحاسبة", groupEn: "Accounting" },
-      { tab: "ledger", titleAr: "دفتر اليومية العام", titleEn: "General Ledger", groupAr: "المحاسبة", groupEn: "Accounting" },
-      { tab: "treasury", titleAr: "الصندوق والبنوك والدفعات", titleEn: "Multi-Currency Treasury & FX", groupAr: "المحاسبة", groupEn: "Accounting" },
-      { tab: "reports", titleAr: "القوائم المالية وميزان المراجعة", titleEn: "Financial Statements & Budgets", groupAr: "التقارير", groupEn: "Reports" },
-      { tab: "audit", titleAr: "الرقابة وسجل التدقيق", titleEn: "Audit Trail & Period Locks", groupAr: "التقارير", groupEn: "Reports" },
-      { tab: "system", titleAr: "إدارة النظام والهوية والصلاحيات", titleEn: "System Settings & RBAC", groupAr: "النظام", groupEn: "System" },
-      { tab: "mobile", titleAr: "تطبيق الجوال والمزامنة Offline PWA", titleEn: "Mobile App & Offline Sync", groupAr: "النظام", groupEn: "System" },
+      { tab: "dashboard", titleAr: "لوحة المؤشرات والملخصات", titleEn: "Executive Dashboard & KPIs", groupAr: "الرئيسية والمؤشرات", groupEn: "Overview & KPIs" },
+      { tab: "sales", titleAr: "المبيعات ونقاط البيع", titleEn: "Sales & POS", groupAr: "المبيعات ونقاط البيع", groupEn: "Sales & POS" },
+      { tab: "commercial", titleAr: "طلبات القطاع التجاري", titleEn: "Commercial Orders", groupAr: "المبيعات ونقاط البيع", groupEn: "Sales & POS" },
+      { tab: "inventory", titleAr: "المخزون والمستودعات والأصناف", titleEn: "Inventory, Warehouses & Items", groupAr: "المخزون والمستودعات", groupEn: "Inventory & Warehouses" },
+      { tab: "procurement", titleAr: "المشتريات والموردون", titleEn: "Procurement & Suppliers", groupAr: "المشتريات والموردون", groupEn: "Procurement & Suppliers" },
+      { tab: "customers", titleAr: "العملاء وبوابة الطلبات", titleEn: "Customers & Client Portal", groupAr: "العملاء وبوابة الطلبات", groupEn: "Customers & Client Portal" },
+      { tab: "treasury", titleAr: "الخزينة والبنوك والمحافظ", titleEn: "Treasury, Banks & Wallets", groupAr: "المحاسبة والخزينة", groupEn: "Accounting & Treasury" },
+      { tab: "expenses", titleAr: "المصروفات التشغيلية", titleEn: "Operating Expenses", groupAr: "المحاسبة والخزينة", groupEn: "Accounting & Treasury" },
+      { tab: "workers", titleAr: "العمال والأجور اليومية", titleEn: "Workers & Daily Wages", groupAr: "المحاسبة والخزينة", groupEn: "Accounting & Treasury" },
+      { tab: "coa", titleAr: "دليل الحسابات", titleEn: "Chart of Accounts", groupAr: "المحاسبة والخزينة", groupEn: "Accounting & Treasury" },
+      { tab: "ledger", titleAr: "دفتر اليومية العام", titleEn: "General Ledger", groupAr: "المحاسبة والخزينة", groupEn: "Accounting & Treasury" },
+      { tab: "reports", titleAr: "التقارير والقوائم المالية", titleEn: "Financial Reports", groupAr: "المحاسبة والخزينة", groupEn: "Accounting & Treasury" },
+      { tab: "audit", titleAr: "الرقابة وسجل التدقيق", titleEn: "Audit Trail & Controls", groupAr: "المحاسبة والخزينة", groupEn: "Accounting & Treasury" },
+      { tab: "system", titleAr: "المتجر الإلكتروني والإعدادات", titleEn: "Online Storefront & Settings", groupAr: "المتجر الإلكتروني والإعدادات", groupEn: "Online Storefront & Settings" },
+      { tab: "mobile", titleAr: "تطبيق الجوال والمزامنة", titleEn: "Mobile App & PWA Sync", groupAr: "المتجر الإلكتروني والإعدادات", groupEn: "Online Storefront & Settings" },
     ];
 
     for (const nav of navTargets) {
@@ -281,6 +409,8 @@ export function CommandSearchModal({
     coaItems,
     onNavigate,
     onSelectProject,
+    onOpenTeamChat,
+    onSyncNow,
     onClose,
   ]);
 

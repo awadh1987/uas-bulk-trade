@@ -76,6 +76,9 @@ export interface ControlPanelTenantItem {
   hasTxtFile: boolean;
   logoUrl?: string | null;
   hasCustomLogo?: boolean;
+  dbHealth?: "ok" | "unreachable" | "unprovisioned";
+  customDomainCount?: number;
+  primaryCustomDomain?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -658,7 +661,12 @@ export function PlatformControlPanel({
     payload: Record<string, unknown>,
     successMsg: string
   ) {
-    const res = await safeFetchJson<{ success?: boolean; error?: string }>(
+    const res = await safeFetchJson<{
+      success?: boolean;
+      error?: string;
+      tenantDbSynced?: boolean;
+      warnings?: string[];
+    }>(
       `/api/control-panel/tenants/${encodeURIComponent(slug)}`,
       {
         method: "PATCH",
@@ -671,7 +679,15 @@ export function PlatformControlPanel({
       notify(res.data?.error || (isAr ? "فشل تحديث حالة المنشأة" : "Failed to update tenant"));
       return;
     }
-    notify(successMsg);
+    if (res.data.tenantDbSynced === false || (res.data.warnings && res.data.warnings.length > 0)) {
+      notify(
+        isAr
+          ? `⚠️ ${successMsg} — تحذير: تعذر مزامنة قاعدة بيانات المنشأة (${res.data.warnings?.join("; ") || "DB unreachable"})`
+          : `⚠️ ${successMsg} — Warning: tenant DB sync failed (${res.data.warnings?.join("; ") || "DB unreachable"})`
+      );
+    } else {
+      notify(successMsg);
+    }
     await Promise.all([loadTenants(), loadTenantDetail(slug)]);
   }
 
@@ -680,6 +696,8 @@ export function PlatformControlPanel({
       success?: boolean;
       license?: IssuedSuperadminLicenseView;
       error?: string;
+      tenantDbSynced?: boolean;
+      warnings?: string[];
     }>(`/api/control-panel/tenants/${encodeURIComponent(slug)}/rotate`, {
       method: "POST",
       credentials: "include",
@@ -705,11 +723,19 @@ export function PlatformControlPanel({
       return;
     }
     setRotatedResult(res.data.license);
-    notify(
-      isAr
-        ? `✅ تم إصدار مفتاح جديد (${res.data.license.licenseId})`
-        : `✅ Rotated license key (${res.data.license.licenseId})`
-    );
+    if (res.data.tenantDbSynced === false || (res.data.warnings && res.data.warnings.length > 0)) {
+      notify(
+        isAr
+          ? `⚠️ تم إصدار مفتاح جديد (${res.data.license.licenseId}) ولكن تعذر مزامنة قاعدة بيانات المنشأة`
+          : `⚠️ Rotated (${res.data.license.licenseId}) — Warning: tenant DB sync failed`
+      );
+    } else {
+      notify(
+        isAr
+          ? `✅ تم إصدار مفتاح جديد (${res.data.license.licenseId})`
+          : `✅ Rotated license key (${res.data.license.licenseId})`
+      );
+    }
     await Promise.all([loadTenants(), loadTenantDetail(slug)]);
   }
 
@@ -1185,7 +1211,19 @@ export function PlatformControlPanel({
                           </div>
                         </td>
                         <td className="py-3 px-3">
-                          <StatusBadge status={t.effectiveStatus} isAr={isAr} />
+                          <div className="flex flex-col items-start gap-1">
+                            <StatusBadge status={t.effectiveStatus} isAr={isAr} />
+                            {t.dbHealth === "unreachable" && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 text-[10px] font-bold">
+                                ⚠ DB
+                              </span>
+                            )}
+                            {t.primaryCustomDomain && (
+                              <span dir="ltr" className="text-[10px] font-mono text-sky-700 dark:text-sky-300">
+                                {t.primaryCustomDomain}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="py-3 px-3">
                           <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-bold uppercase text-[10px]">

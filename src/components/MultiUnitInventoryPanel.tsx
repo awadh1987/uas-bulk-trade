@@ -14,6 +14,7 @@ import {
 } from "@/lib/apiClient";
 import { extractSubdomainSlugFromHost } from "@/lib/tenant/tenantSlug";
 import { fmtNum } from "@/lib/formulas";
+import { useActiveWarehouseScope } from "@/hooks/useActiveWarehouseScope";
 import { ActionOverflowMenu } from "@/components/ActionOverflowMenu";
 import {
   BulkRowCheckbox,
@@ -222,6 +223,12 @@ export function MultiUnitInventoryPanel({
   // Quick Multi-Unit Stock Movement State
   const [movItemId, setMovItemId] = useState("");
   const [movWarehouseId, setMovWarehouseId] = useState("");
+  const handleGlobalWarehouseChange = useCallback((nextWh: string) => {
+    if (nextWh !== "ALL") {
+      setMovWarehouseId(nextWh);
+    }
+  }, []);
+  useActiveWarehouseScope(handleGlobalWarehouseChange);
   const [movCustomWarehouse, setMovCustomWarehouse] = useState("");
   const [movType, setMovType] = useState("PURCHASE_IN");
   const [movUnitId, setMovUnitId] = useState("");
