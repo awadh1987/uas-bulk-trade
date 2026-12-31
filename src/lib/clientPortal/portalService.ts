@@ -267,6 +267,23 @@ export async function findClientAccountByIdentifier(rawIdentifier: string, tenan
   });
 }
 
+export const WHOLESALE_CLIENT_TYPES = new Set([
+  "WHOLESALE",
+  "BULK_WHOLESALE",
+  "VIP_DISTRIBUTOR",
+  "DISTRIBUTOR",
+]);
+
+export function isApprovedWholesaleClient(
+  account: { status?: string | null; clientType?: string | null } | null | undefined
+): boolean {
+  if (!account) return false;
+  return (
+    String(account.status || "").trim().toUpperCase() === "ACTIVE" &&
+    WHOLESALE_CLIENT_TYPES.has(String(account.clientType || "").trim().toUpperCase())
+  );
+}
+
 export async function registerClientPortalAccount(params: {
   fullName: string;
   tradeName?: string;
@@ -303,8 +320,8 @@ export async function registerClientPortalAccount(params: {
   }
 
   const rawPassword = String(params.password || "");
-  if (rawPassword.length < 4) {
-    throw new Error("يرجى تعيين كلمة مرور أو رمز PIN من 4 أحرف/أرقام على الأقل");
+  if (rawPassword.length < 8) {
+    throw new Error("يرجى تعيين كلمة مرور من 8 أحرف على الأقل");
   }
 
   const effectiveSlug = (params.tenantSlug || getActiveTenantSlug() || "default").trim().toLowerCase();
@@ -332,10 +349,23 @@ export async function registerClientPortalAccount(params: {
   }
 
   const formCfg = await getTenantFormConfig();
-  const autoApprove = formCfg.approvalPolicy === "AUTO";
+  const rawClientType = String(params.clientType || "RETAIL").trim().toUpperCase();
+  let clientType: "RETAIL" | "WHOLESALE";
+  if (
+    !rawClientType ||
+    rawClientType === "RETAIL" ||
+    rawClientType === "DIRECT_CLIENT" ||
+    rawClientType === "PARTIAL_RETAIL"
+  ) {
+    clientType = "RETAIL";
+  } else if (WHOLESALE_CLIENT_TYPES.has(rawClientType)) {
+    clientType = "WHOLESALE";
+  } else {
+    throw new Error("تصنيف العميل غير صالح (RETAIL أو WHOLESALE فقط)");
+  }
+  const autoApprove = formCfg.approvalPolicy === "AUTO" && clientType !== "WHOLESALE";
   const passwordHash = hashPassword(rawPassword);
   const tradeName = params.tradeName?.trim() || null;
-  const clientType = String(params.clientType || "DIRECT_CLIENT").trim().toUpperCase();
   const customClientType = params.customClientType?.trim() || null;
   const preferredPickup = String(params.preferredPickup || "السوق").trim() || "السوق";
   const customFieldsJson = JSON.stringify(params.customFields || {});
@@ -671,7 +701,12 @@ interface RawClientRequestLineInput {
 
 async function prepareValidatedRequestLines(
   rawLines: RawClientRequestLineInput[],
-  opts?: { allowProposedPrice?: boolean; allowedLineIds?: Set<string>; sectorType?: TradingSectorMode }
+  opts?: {
+    allowProposedPrice?: boolean;
+    allowedLineIds?: Set<string>;
+    sectorType?: TradingSectorMode;
+    isApprovedWholesale?: boolean;
+  }
 ) {
   if (!Array.isArray(rawLines) || rawLines.length === 0) {
     throw new Error("يرجى إضافة صنف واحد على الأقل للطلب");
@@ -779,7 +814,9 @@ async function prepareValidatedRequestLines(
       });
       if (catItem) {
         itemTitle = itemTitle || catItem.nameAr;
-        const basePrice = Number(catItem.wholesalePrice || catItem.retailPrice || 0);
+        const basePrice = opts?.isApprovedWholesale
+          ? Number(catItem.wholesalePrice || catItem.retailPrice || 0)
+          : Number(catItem.retailPrice || 0);
         unitPrice = basePrice;
         const conv = catItem.conversions.find((c) => c.unit?.code?.toUpperCase() === unitCode);
         if (conv && Number(conv.sellPrice || 0) > 0) {
@@ -798,17 +835,10 @@ async function prepareValidatedRequestLines(
 
     if (opts?.allowProposedPrice && rawPricePresent && Number(raw.unitPrice) > 0) {
       unitPrice = round4(Number(raw.unitPrice));
-    } else if (!boardItem) {
-      if (unitPrice <= 0 && unitOption?.defaultUnitPrice && Number(unitOption.defaultUnitPrice) > 0) {
-        unitPrice = round4(Number(unitOption.defaultUnitPrice));
-      }
-      if (unitPrice <= 0 && raw.unitPrice !== undefined && raw.unitPrice !== null) {
-        const candidatePrice = Number(raw.unitPrice);
-        if (Number.isFinite(candidatePrice) && candidatePrice > 0) {
-          unitPrice = round4(candidatePrice);
-        }
-      }
+    } else if (!boardItem && unitPrice <= 0 && unitOption?.defaultUnitPrice && Number(unitOption.defaultUnitPrice) > 0) {
+      unitPrice = round4(Number(unitOption.defaultUnitPrice));
     }
+    // Unpriced or custom catalog items remain at 0 (pending quote) — never trust client raw.unitPrice.
 
     if (!itemTitle) {
       throw new Error(`يرجى تحديد اسم الصنف في السطر ${i + 1}`);
@@ -917,6 +947,7 @@ export async function createClientGoodsRequest(params: {
   const preparedLines = await prepareValidatedRequestLines(params.lines, {
     allowProposedPrice: submissionType === "client_goods_registration",
     sectorType: isHarvestSector(sectorType) ? "HARVEST" : "COMMERCIAL",
+    isApprovedWholesale: isApprovedWholesaleClient(account),
   });
 
   const totalEstimated = preparedLines.reduce((s, l) => dAdd(s, l.lineTotal, 4), 0);
@@ -1061,8 +1092,9 @@ export async function updatePendingClientRequest(params: {
 
   const allowedLineIds = new Set(existing.lines.map((l) => l.id));
   const preparedLines = await prepareValidatedRequestLines(params.lines, {
-    allowProposedPrice: true,
+    allowProposedPrice: existing.submissionType === "client_goods_registration",
     allowedLineIds,
+    isApprovedWholesale: isApprovedWholesaleClient(existing.clientAccount),
   });
   const totalEstimated = round4(preparedLines.reduce((s, l) => dAdd(s, l.lineTotal, 4), 0));
   const nextPickupType =

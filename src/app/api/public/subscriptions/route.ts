@@ -38,9 +38,6 @@ export async function POST(req: NextRequest) {
     }
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const str = (v: unknown) => (typeof v === "string" ? v : "");
-    const rawAmount = body.payment_amount ?? body.amount;
-    const paymentAmount =
-      typeof rawAmount === "number" && Number.isFinite(rawAmount) && rawAmount > 0 ? rawAmount : undefined;
     const result = await createSubscriptionOrder({
       idempotencyKey: req.headers.get("idempotency-key") || str(body.idempotencyKey),
       registrationMode: str(body.registration_mode) || str(body.registrationMode) || undefined,
@@ -57,7 +54,6 @@ export async function POST(req: NextRequest) {
       adminEmail: str(body.adminEmail) || str(body.email),
       adminName: str(body.adminName) || str(body.owner_name),
       adminPassword: str(body.adminPassword) || str(body.password),
-      paymentAmount,
     });
     let current = result.order;
     const transferReference = (

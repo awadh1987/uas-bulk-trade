@@ -54,9 +54,16 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     const body = (await req.json()) as Record<string, unknown>;
     const auth = await authorizeApiAction(body, req, {
       moduleId: "system",
-      action: "edit",
+      action: "settings",
     });
     if (!auth.ok) return auth.response;
+
+    const actorIdentity = auth.actor.user || auth.actor.userRole;
+    if (!canManageUsers(actorIdentity) && !canManageSettings(actorIdentity)) {
+      return forbiddenError(
+        "⛔ تعديل إعدادات التشغيل محصور بمدير النظام / Modifying runtime configuration requires admin permission"
+      );
+    }
 
     const targetMode = body.mode as RuntimeMode;
 

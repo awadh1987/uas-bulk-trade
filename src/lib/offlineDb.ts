@@ -70,7 +70,7 @@ function generateOfflineKey(): string {
   return `off-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function normalizeTenantKey(tenantId?: string | null): string {
+export function normalizeTenantKey(tenantId?: string | null): string {
   const clean = String(tenantId || "default").trim().toLowerCase();
   return clean || "default";
 }
@@ -174,11 +174,14 @@ export async function getOfflineQueue(tenantId?: string | null): Promise<Offline
   return all.filter((r) => normalizeTenantKey(r.tenantId) === target);
 }
 
-export async function getOfflineQueueCount(): Promise<number> {
+export async function getOfflineQueueCount(tenantId?: string | null): Promise<number> {
   const db = getDb();
   if (!db) return 0;
   try {
-    return await db.queue.count();
+    if (!tenantId) return await db.queue.count();
+    const target = normalizeTenantKey(tenantId);
+    const all = await db.queue.toArray();
+    return all.filter((r) => normalizeTenantKey(r.tenantId) === target).length;
   } catch {
     return 0;
   }

@@ -2,8 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { corsOptionsResponse, jsonError } from "@/lib/apiHelpers";
 import { ensurePortalSchemaReady } from "@/lib/clientPortal/ensurePortalSchema";
-import { resolveRequestTenantScope } from "@/lib/clientPortal/clientAuth";
+import {
+  resolveAuthenticatedClient,
+  resolveRequestTenantScope,
+} from "@/lib/clientPortal/clientAuth";
 import { listPublishedClientCatalogBoardPage } from "@/lib/clientPortal/catalogBoard";
+import { isApprovedWholesaleClient } from "@/lib/clientPortal/portalService";
 import { getTenantFormConfig } from "@/lib/clientPortal/portalConfig";
 import { resolveEffectiveBrandInfo } from "@/lib/branding";
 import { resolveDefaultTradingSector, type TradingSectorMode } from "@/lib/sectorTerminology";
@@ -33,7 +37,8 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     await ensurePortalSchemaReady();
     const scope = resolveRequestTenantScope(req);
     const sectorMeta = resolveRequestPortalSector(req);
-    const [rawFormConfig, profile, catalogItems, publishedBoard] = await Promise.all([
+    const [authRes, rawFormConfig, profile, catalogItems, publishedBoard] = await Promise.all([
+      resolveAuthenticatedClient(req).catch(() => ({ ok: false as const, status: 401, error: "" })),
       getTenantFormConfig({ sector: sectorMeta.sector }),
       prisma.enterpriseProfile.findUnique({ where: { id: "default" } }).catch(() => null),
       prisma.inventoryItem.findMany({
@@ -77,6 +82,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
           }
         : rawFormConfig;
 
+    const isApprovedWholesale = authRes.ok && isApprovedWholesaleClient(authRes.account);
     const brand = resolveEffectiveBrandInfo(profile, scope.tenantSlug === "default" ? null : scope.tenantSlug);
     const filteredBoardItems = publishedBoard.items;
     const filteredCatalogItems =
@@ -89,6 +95,7 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
     return NextResponse.json({
       success: true,
       tenantSlug: scope.tenantSlug,
+      pricingTier: isApprovedWholesale ? "WHOLESALE" : "RETAIL",
       activeSector: sectorMeta.sector,
       tenantNameAr: brand.whiteLabelEnabled ? brand.brandDisplayNameAr : profile?.legalNameAr || "النظام المحاسبي الموحد",
       tenantNameEn: brand.whiteLabelEnabled ? brand.brandDisplayNameEn : profile?.legalNameEn || "Unified Accounting System",
@@ -128,7 +135,9 @@ export const GET = withTenantRoute(async function GET(req: NextRequest) {
       boardCategoryFacets: publishedBoard.categoryFacets,
       boardTemplateFacets: publishedBoard.templateFacets,
       items: filteredCatalogItems.map((it) => {
-        const basePrice = Number(it.wholesalePrice || it.retailPrice || 0);
+        const basePrice = isApprovedWholesale
+          ? Number(it.wholesalePrice || it.retailPrice || 0)
+          : Number(it.retailPrice || 0);
         const unitPrices: Record<string, number> = {};
         if (it.baseUnit?.code && basePrice > 0) {
           unitPrices[it.baseUnit.code.toUpperCase()] = basePrice;

@@ -6,7 +6,10 @@ import {
   getSubscriptionOrder,
   verifyOrderAccessToken,
 } from "@/lib/billing/subscriptionService";
-import { sniffAttachmentMime } from "@/lib/attachments/paymentAttachment";
+import {
+  PAYMENT_ATTACHMENT_MAX_BYTES,
+  sniffAttachmentMime,
+} from "@/lib/attachments/paymentAttachment";
 import {
   AttachmentError,
   getAttachment,
@@ -32,11 +35,32 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ orderId: s
     if (rateLimited(`att:${clientIp(req)}`, 30, 60 * 60 * 1000)) {
       return billingJson({ success: false, error: "Too many requests", code: "RATE_LIMITED" }, 429);
     }
-    const { file, fields } = await readUpload(req);
-    if (!verifyOrderAccessToken(orderId, fields.token)) {
+    const maxMultipartBytes = PAYMENT_ATTACHMENT_MAX_BYTES + 256 * 1024;
+    const rawContentLength = req.headers.get("content-length");
+    if (rawContentLength !== null) {
+      const parsedLength = Number(rawContentLength);
+      if (Number.isFinite(parsedLength) && parsedLength > maxMultipartBytes) {
+        return billingJson(
+          { success: false, error: "Attachment exceeds maximum allowed size", code: "FILE_TOO_LARGE" },
+          413
+        );
+      }
+    }
+    const preToken =
+      req.headers.get("x-order-token")?.trim() ||
+      req.nextUrl.searchParams.get("token")?.trim() ||
+      "";
+    if (!verifyOrderAccessToken(orderId, preToken)) {
       return billingJson({ success: false, error: "Invalid order token" }, 403);
     }
+    const { file, fields } = await readUpload(req);
     if (!file) return billingJson({ success: false, error: "file is required", code: "FILE_REQUIRED" }, 400);
+    if (file.buffer.byteLength > PAYMENT_ATTACHMENT_MAX_BYTES) {
+      return billingJson(
+        { success: false, error: "Attachment exceeds maximum allowed size", code: "FILE_TOO_LARGE" },
+        413
+      );
+    }
     const order = await getSubscriptionOrder(orderId);
     if (!order) return billingJson({ success: false, error: "Order not found" }, 404);
 

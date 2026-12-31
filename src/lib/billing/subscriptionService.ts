@@ -393,6 +393,13 @@ export async function createSubscriptionOrder(
     const orders = readOrders();
     const existing = orders.find((o) => o.idempotencyKey === key);
     if (existing) {
+      if (existing.contactEmail.toLowerCase() !== contactEmail) {
+        throw new SubscriptionError(
+          "Idempotency key is already bound to a different account",
+          "IDEMPOTENCY_CONFLICT",
+          409
+        );
+      }
       return { order: existing, accessToken: computeOrderAccessToken(existing.id), created: false };
     }
 
@@ -426,14 +433,11 @@ export async function createSubscriptionOrder(
     const id = `ORD-${nowMs.toString(36).toUpperCase()}${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     const rates = getPricingConfig().rates;
     const cyclePrice = planPriceFor(plan, billingCycle, currency);
+    if (!Number.isFinite(cyclePrice.amount) || cyclePrice.amount <= 0) {
+      throw new SubscriptionError("Invalid plan pricing configuration", "INVALID_PLAN_PRICE", 400);
+    }
     const isTrial = !internal && registrationMode === "trial_30d";
-    const amount = internal
-      ? 0
-      : isTrial
-        ? 0
-        : typeof input.paymentAmount === "number" && Number.isFinite(input.paymentAmount) && input.paymentAmount > 0
-          ? input.paymentAmount
-          : cyclePrice.amount;
+    const amount = internal ? 0 : isTrial ? 0 : cyclePrice.amount;
     const validityDays = isTrial ? 30 : cyclePrice.validityDays;
     const trialStartedAt = isTrial ? now : null;
     const trialEndsAt = isTrial ? new Date(nowMs + TRIAL_DURATION_MS).toISOString() : null;

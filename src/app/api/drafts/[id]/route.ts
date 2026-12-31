@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady } from "@/lib/sqliteBootstrap";
-import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
+import { authorizeApiAction, forbiddenError, jsonError } from "@/lib/apiHelpers";
 import {
   discardWorkspaceDraft,
   getWorkspaceDraftById,
@@ -22,10 +22,23 @@ export const GET = withTenantRoute(async function GET(
     if (!auth.ok) return auth.response;
 
     const { id } = await context.params;
-    const draft = await getWorkspaceDraftById(id);
+    const draft = await getWorkspaceDraftById(id, undefined, {
+      userId: auth.actor.userId!,
+      userRole: auth.actor.userRole,
+    });
     if (!draft) return jsonError("المسودة غير موجودة", 404);
+    if (
+      draft.visibility === "PRIVATE" &&
+      auth.actor.userRole !== "SUPER_ADMIN" &&
+      draft.createdById !== auth.actor.userId
+    ) {
+      return forbiddenError("هذه المسودة خاصة بمنشئها فقط");
+    }
     return NextResponse.json({ draft });
   } catch (error) {
+    if (error instanceof Error && error.message.startsWith("DRAFT_ACCESS_DENIED")) {
+      return forbiddenError("هذه المسودة خاصة بمنشئها فقط");
+    }
     console.error("GET /api/drafts/[id] error:", error);
     return jsonError("تعذر تحميل المسودة", 500);
   }

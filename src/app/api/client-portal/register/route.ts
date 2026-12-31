@@ -25,13 +25,28 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
 
     const portalUrl = `${resolveTenantCloudUrl(scope.tenantSlug)}/portal`;
 
+    const rawClientType = body.clientType ? String(body.clientType).trim().toUpperCase() : "";
+    let normalizedClientType: "RETAIL" | "WHOLESALE" = "RETAIL";
+    if (!rawClientType || rawClientType === "RETAIL" || rawClientType === "DIRECT_CLIENT" || rawClientType === "PARTIAL_RETAIL") {
+      normalizedClientType = "RETAIL";
+    } else if (
+      rawClientType === "WHOLESALE" ||
+      rawClientType === "BULK_WHOLESALE" ||
+      rawClientType === "DISTRIBUTOR" ||
+      rawClientType === "VIP_DISTRIBUTOR"
+    ) {
+      normalizedClientType = "WHOLESALE";
+    } else {
+      return jsonError("تصنيف العميل غير صالح (RETAIL أو WHOLESALE فقط)", 400);
+    }
+
     const account = await registerClientPortalAccount({
       fullName: String(body.fullName || ""),
       tradeName: body.tradeName ? String(body.tradeName) : undefined,
       phone: String(body.phone || ""),
       email: String(body.email || ""),
       password: String(body.password || ""),
-      clientType: body.clientType ? String(body.clientType) : undefined,
+      clientType: normalizedClientType,
       customClientType: body.customClientType ? String(body.customClientType) : undefined,
       preferredPickup: body.preferredPickup ? String(body.preferredPickup) : undefined,
       customFields:

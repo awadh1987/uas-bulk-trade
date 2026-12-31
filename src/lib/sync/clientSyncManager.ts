@@ -15,6 +15,7 @@ import {
 import { getEndpointSyncPriority } from "@/lib/offlineAndroidStore";
 import {
   getOfflineQueue,
+  normalizeTenantKey,
   getSyncMeta,
   loadOfflineSnapshot,
   removeOfflineQueueItem,
@@ -139,7 +140,7 @@ export async function performManualSyncNow(currentUser: UasUser): Promise<Client
 
   // 1. Heartbeat / Register device
   try {
-    const queueItems = await getOfflineQueue();
+    const queueItems = await getOfflineQueue(tenantId);
     const hbRes = await resilientFetch(
       `${base}/api/devices`,
       {
@@ -200,14 +201,19 @@ export async function performManualSyncNow(currentUser: UasUser): Promise<Client
     // Continue sync attempt even if heartbeat fails transiently
   }
 
-  // 2. Push queued offline mutations in topological dependency order
-  const rawQueueItems = await getOfflineQueue();
+  // 2. Push queued offline mutations in topological dependency order (strictly scoped to active tenant)
+  const normalizedActiveTenant = normalizeTenantKey(tenantId);
+  const rawQueueItems = await getOfflineQueue(tenantId);
   const queueItems = [...rawQueueItems].sort((a, b) => {
     const prioDiff = getEndpointSyncPriority(a.endpoint) - getEndpointSyncPriority(b.endpoint);
     if (prioDiff !== 0) return prioDiff;
     return (a.createdAt || "").localeCompare(b.createdAt || "");
   });
   for (const item of queueItems) {
+    if (normalizeTenantKey(item.tenantId) !== normalizedActiveTenant) {
+      // Never replay queued mutations across tenant boundaries on shared devices.
+      continue;
+    }
     if (item.status === "CONFLICT_PENDING") {
       conflictCount++;
       continue;

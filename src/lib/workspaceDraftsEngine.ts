@@ -177,9 +177,21 @@ export async function createWorkspaceDraft(
   return { ...created, payload: safeParsePayload(created.payloadJson) };
 }
 
-export async function getWorkspaceDraftById(id: string, client: Db = prisma) {
+export async function getWorkspaceDraftById(
+  id: string,
+  client: Db = prisma,
+  actor?: { userId: string; userRole: string }
+) {
   const row = await client.workspaceDraft.findUnique({ where: { id } });
   if (!row) return null;
+  if (
+    actor &&
+    row.visibility === "PRIVATE" &&
+    actor.userRole !== "SUPER_ADMIN" &&
+    row.createdById !== actor.userId
+  ) {
+    throw new Error("DRAFT_ACCESS_DENIED: هذه المسودة خاصة بمنشئها فقط");
+  }
   return { ...row, payload: safeParsePayload(row.payloadJson) };
 }
 

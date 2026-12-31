@@ -521,7 +521,6 @@ export function ClientPortalApp({
   void initialSector;
   const formUid = useId();
   const [portalTier, setPortalTier] = useState<"wholesale" | "retail" | null>(initialTier);
-  const isWholesaleMode = portalTier === "wholesale";
   const isRetailMode = portalTier === "retail";
   const [hydrated, setHydrated] = useState(false);
   const [systemPrefersDark, setSystemPrefersDark] = useState(false);
@@ -578,6 +577,15 @@ export function ClientPortalApp({
   });
 
   const [account, setAccount] = useState<ClientAccountView | null>(null);
+  const isApprovedWholesaleAccount = Boolean(
+    account &&
+      String(account.status || "").toUpperCase() === "ACTIVE" &&
+      ["WHOLESALE", "BULK_WHOLESALE", "VIP_DISTRIBUTOR", "DISTRIBUTOR"].includes(
+        String(account.clientType || "").toUpperCase()
+      )
+  );
+  // Pricing tier is strictly server-verified when authenticated; guests may toggle only the B2B registration view.
+  const isWholesaleMode = account ? isApprovedWholesaleAccount : portalTier === "wholesale";
   const [authTab, setAuthTab] = useState<"login" | "register" | "forgot">(
     initialAuthTab ?? "login"
   );
@@ -2696,13 +2704,15 @@ export function ClientPortalApp({
                   </button>
                 </>
               )}
-              <button
-                type="button"
-                onClick={() => setPortalTier(isWholesaleMode ? "retail" : "wholesale")}
-                className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white/80 dark:bg-slate-900 text-slate-600 dark:text-slate-300 font-bold hover:border-slate-400 transition"
-              >
-                {isWholesaleMode ? "التبديل للتجزئة" : "وضع الجملة B2B"}
-              </button>
+              {!account && (
+                <button
+                  type="button"
+                  onClick={() => setPortalTier(isWholesaleMode ? "retail" : "wholesale")}
+                  className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white/80 dark:bg-slate-900 text-slate-600 dark:text-slate-300 font-bold hover:border-slate-400 transition"
+                >
+                  {isWholesaleMode ? "التبديل للتجزئة" : "وضع الجملة B2B"}
+                </button>
+              )}
             </div>
           </div>
         )}

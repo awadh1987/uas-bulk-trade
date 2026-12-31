@@ -460,7 +460,11 @@ export function SubscriptionSignup({ isAr }: { isAr: boolean }) {
       const form = new FormData();
       form.append("token", token);
       form.append("file", file);
-      const res = await fetch(api(`/api/public/subscriptions/${order.id}/attachment`), { method: "POST", body: form });
+      const res = await fetch(api(`/api/public/subscriptions/${order.id}/attachment`), {
+        method: "POST",
+        headers: { "x-order-token": token },
+        body: form,
+      });
       const data = (await res.json()) as {
         error?: string;
         attachment?: { id: string };

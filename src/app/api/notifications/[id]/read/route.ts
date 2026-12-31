@@ -16,7 +16,11 @@ async function handleMarkRead(
     if (!auth.ok) return auth.response;
     const { id } = await context.params;
     const cleanId = decodeURIComponent(id).trim();
-    const updated = await markNotificationRead(cleanId);
+    const updated = await markNotificationRead(
+      cleanId,
+      undefined,
+      auth.actor.userId || undefined
+    );
     if (!updated) {
       return jsonError("الإشعار غير موجود / Notification not found", 404);
     }

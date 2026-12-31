@@ -282,7 +282,7 @@ describe("subscription payment-proof attachments & landing create-order extensio
     form.append("file", new File([new Uint8Array(file)], name, { type }));
     return new NextRequest(`https://trading-ye.online/api/public/subscriptions/${orderId}/attachment`, {
       method: "POST",
-      headers: { "x-forwarded-for": "10.9.9.9" },
+      headers: { "x-forwarded-for": "10.9.9.9", "x-order-token": token },
       body: form,
     });
   }

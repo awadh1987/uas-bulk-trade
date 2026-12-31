@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma, withTenantRoute } from "@/lib/prisma";
 import { ensureSqliteDatabaseReady, isSqliteRuntime } from "@/lib/sqliteBootstrap";
 import { appendAuditLogTx, getBootstrapState } from "@/lib/serverBootstrap";
-import { authorizeApiAction, jsonError } from "@/lib/apiHelpers";
+import { authorizeApiAction, forbiddenError, jsonError } from "@/lib/apiHelpers";
+import { canManageSettings, canManageUsers } from "@/lib/permissions";
 import {
   clampDiskAlertThresholdPercent,
   CONTROL_ACCOUNT_EXPECTED_TYPES,
@@ -43,10 +44,16 @@ export const dynamic = "force-dynamic";
       const body = (await req.json()) as Record<string, unknown>;
       const auth = await authorizeApiAction(body, req, {
         moduleId: "system",
-        action: "edit",
+        action: "settings",
       });
       if (!auth.ok) return auth.response;
       const actor = auth.actor;
+      const actorIdentity = actor.user || actor.userRole;
+      if (!canManageUsers(actorIdentity) && !canManageSettings(actorIdentity)) {
+        return forbiddenError(
+          "⛔ تعديل إعدادات النظام محصور بمدير النظام / Modifying system settings requires admin permission"
+        );
+      }
 
       const existingRow = await prisma.systemSettings.findUnique({ where: { id: "default" } });
       const current = parseAccountingSettings(existingRow);

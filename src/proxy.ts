@@ -332,6 +332,12 @@ export function proxy(request: NextRequest) {
   }
 
   const requestHeaders = new Headers(request.headers);
+  // Always strip internal proxy-trusted routing headers from inbound requests before setting authoritative values.
+  requestHeaders.delete("x-uas-resolved-tenant");
+  requestHeaders.delete("x-uas-session-tenant");
+  requestHeaders.delete("x-uas-market-host");
+  requestHeaders.delete("x-uas-market-tenant");
+
   const explicitQuerySlug = (request.nextUrl.searchParams.get("slug") || "").trim().toLowerCase();
   const onApexWithoutSubdomain =
     !resolvedSlug && !marketHostInfo.isMarketplaceHost && isApexCloudHost(effectiveHost);
@@ -423,7 +429,11 @@ export function proxy(request: NextRequest) {
   if (resolvedSlug) {
     response.headers.set("x-uas-tenant-slug", resolvedSlug);
   }
-  if (sensitiveAdminRoute) {
+  if (
+    sensitiveAdminRoute ||
+    matchesPathPrefix(pathname, PROTECTED_ERP_PREFIXES) ||
+    (isApiRoute && !pathname.startsWith("/api/public/"))
+  ) {
     applySensitiveAdminHeaders(response);
   }
 
