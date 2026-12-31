@@ -556,28 +556,6 @@ export function LandingPage({
     : [];
   const cmsHeroBadge =
     cmsHero && typeof cmsHero.content?.badge === "string" ? cmsHero.content.badge.trim() : "";
-  const cmsHeroPrimaryCta =
-    cmsHero &&
-    typeof cmsHero.content?.ctaPrimaryLabel === "string" &&
-    typeof cmsHero.content?.ctaPrimaryUrl === "string" &&
-    cmsHero.content.ctaPrimaryLabel.trim() &&
-    isSafeActionUrl(cmsHero.content.ctaPrimaryUrl.trim())
-      ? {
-          label: cmsHero.content.ctaPrimaryLabel.trim(),
-          url: cmsHero.content.ctaPrimaryUrl.trim(),
-        }
-      : null;
-  const cmsHeroSecondaryCta =
-    cmsHero &&
-    typeof cmsHero.content?.ctaSecondaryLabel === "string" &&
-    typeof cmsHero.content?.ctaSecondaryUrl === "string" &&
-    cmsHero.content.ctaSecondaryLabel.trim() &&
-    isSafeActionUrl(cmsHero.content.ctaSecondaryUrl.trim())
-      ? {
-          label: cmsHero.content.ctaSecondaryLabel.trim(),
-          url: cmsHero.content.ctaSecondaryUrl.trim(),
-        }
-      : null;
   const footerCopyright = isAr
     ? (effectiveProfile?.footerCopyrightAr || cmsSettings?.footerCopyrightAr || "").trim()
     : (effectiveProfile?.footerCopyrightEn || cmsSettings?.footerCopyrightEn || "").trim();
@@ -986,27 +964,6 @@ export function LandingPage({
                 </>
               )}
             </div>
-
-            {(cmsHeroPrimaryCta || cmsHeroSecondaryCta) && (
-              <div className="flex flex-wrap items-center gap-3 pt-1">
-                {cmsHeroPrimaryCta && !cmsHeroPrimaryCta.url.startsWith("/admin") && (
-                  <Link
-                    href={cmsHeroPrimaryCta.url}
-                    className="px-5 py-2.5 rounded-2xl accent-bg text-xs sm:text-sm font-black shadow-md hover:opacity-95 transition"
-                  >
-                    {cmsHeroPrimaryCta.label}
-                  </Link>
-                )}
-                {cmsHeroSecondaryCta && !cmsHeroSecondaryCta.url.startsWith("/admin") && (
-                  <Link
-                    href={cmsHeroSecondaryCta.url}
-                    className="px-5 py-2.5 rounded-2xl border border-emerald-500/40 bg-white/80 dark:bg-slate-900/70 text-emerald-800 dark:text-emerald-200 text-xs sm:text-sm font-extrabold hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition"
-                  >
-                    {cmsHeroSecondaryCta.label}
-                  </Link>
-                )}
-              </div>
-            )}
 
           </div>
 

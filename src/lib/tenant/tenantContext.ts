@@ -2,7 +2,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { PrismaClient } from "@prisma/client";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
-import { extractSubdomainSlugFromHost, validateTenantSlug } from "./tenantSlug";
+import {
+  extractSubdomainSlugFromHost,
+  resolveMarketplaceHostInfo,
+  validateTenantSlug,
+} from "./tenantSlug";
 import {
   isUnboundExternalCustomHost,
   resolveActiveCustomDomainSlugAsync,
@@ -109,6 +113,18 @@ export function extractTenantResolutionFromRequest(
       return {
         tenantId: normalizeTenantId(subSlug),
         slug: subSlug,
+        source: "subdomain",
+      };
+    }
+
+    const marketTenantSlug =
+      resolveMarketplaceHostInfo(forwardedHost).tenantSlug ||
+      resolveMarketplaceHostInfo(hostHeader).tenantSlug ||
+      resolveMarketplaceHostInfo(urlHost).tenantSlug;
+    if (marketTenantSlug) {
+      return {
+        tenantId: normalizeTenantId(marketTenantSlug),
+        slug: marketTenantSlug,
         source: "subdomain",
       };
     }
@@ -374,8 +390,10 @@ export function withTenantRoute<Args extends unknown[]>(
       }
     }
 
+    const marketSubSlug = resolveMarketplaceHostInfo(effectiveHost).tenantSlug;
     if (
       !extractedSubSlug &&
+      !marketSubSlug &&
       isUnregisteredReservedPlatformSubdomain(effectiveHost) &&
       !canProvisionOrActivateUnregisteredTenant(pathname)
     ) {

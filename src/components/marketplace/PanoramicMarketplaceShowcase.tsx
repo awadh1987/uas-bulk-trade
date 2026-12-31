@@ -47,6 +47,7 @@ import {
   type MarketplaceCartItem,
 } from "@/components/landing/OpenMarketplaceHub";
 import { MarketplaceHubDrawer } from "@/components/marketplace/MarketplaceHubDrawer";
+import { TenantStorefrontDrawer } from "@/components/marketplace/TenantStorefrontDrawer";
 
 const SLIDE_INTERVAL_MS = 6000;
 const MAX_PANORAMIC_SLIDES = 12;
@@ -83,19 +84,26 @@ function formatMoney(amount: number, currency: string): string {
   return `${safe.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${currency || "YER"}`;
 }
 
-function loadCartFromStorage(): MarketplaceCartItem[] {
+function getCartStorageKey(lockedTenantSlug?: string | null): string {
+  const clean = String(lockedTenantSlug || "").trim().toLowerCase();
+  return clean ? `uas_storefront_cart_${clean}` : MARKETPLACE_CART_STORAGE_KEY;
+}
+
+function loadCartFromStorage(lockedTenantSlug?: string | null): MarketplaceCartItem[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem(MARKETPLACE_CART_STORAGE_KEY);
+    const raw = window.localStorage.getItem(getCartStorageKey(lockedTenantSlug));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
+    const cleanSlug = String(lockedTenantSlug || "").trim().toLowerCase();
     return parsed.filter(
       (entry): entry is MarketplaceCartItem =>
         Boolean(entry) &&
         typeof entry === "object" &&
         typeof entry.key === "string" &&
         typeof entry.tenantSlug === "string" &&
+        (!cleanSlug || entry.tenantSlug.toLowerCase() === cleanSlug) &&
         typeof entry.itemId === "string" &&
         typeof entry.qty === "number" &&
         entry.qty > 0
@@ -427,7 +435,7 @@ export function PanoramicMarketplaceShowcase({
     let active = true;
     Promise.resolve().then(() => {
       if (!active) return;
-      setCart(loadCartFromStorage());
+      setCart(loadCartFromStorage(lockedTenantSlug));
       setCartHydrated(true);
       if (typeof window !== "undefined") {
         const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -442,7 +450,7 @@ export function PanoramicMarketplaceShowcase({
     const onVis = () => setIsDocHidden(document.hidden);
     document.addEventListener("visibilitychange", onVis);
 
-    if (hasErpSessionHint()) {
+    if (!isLockedStore && hasErpSessionHint()) {
       fetch("/api/marketplace/b2b/orders", { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
         .then((d: { buyerTenantSlug?: string } | null) => {
@@ -456,7 +464,7 @@ export function PanoramicMarketplaceShowcase({
       active = false;
       document.removeEventListener("visibilitychange", onVis);
     };
-  }, []);
+  }, [isLockedStore, lockedTenantSlug]);
 
   // External cart trigger from header
   useEffect(() => {
@@ -472,13 +480,13 @@ export function PanoramicMarketplaceShowcase({
   useEffect(() => {
     if (!cartHydrated || typeof window === "undefined") return;
     try {
-      window.localStorage.setItem(MARKETPLACE_CART_STORAGE_KEY, JSON.stringify(cart));
+      window.localStorage.setItem(getCartStorageKey(lockedTenantSlug), JSON.stringify(cart));
     } catch {
       // Ignore storage quota errors
     }
     const units = cart.reduce((sum, c) => sum + c.qty, 0);
     onCartCountChange?.(units);
-  }, [cart, cartHydrated, onCartCountChange]);
+  }, [cart, cartHydrated, lockedTenantSlug, onCartCountChange]);
 
   // Debounce search input
   const firstSearchMount = useRef(true);
@@ -1419,26 +1427,28 @@ export function PanoramicMarketplaceShowcase({
 
             {/* Mode & Cart Action Pills */}
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !b2bMode;
-                  setB2bMode(next);
-                  if (next) {
-                    setDrawerTab("b2b");
-                    setCartOpen(true);
-                  }
-                }}
-                data-testid="marketplace-b2b-toggle-btn"
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl text-xs font-black border transition ${
-                  b2bMode
-                    ? "bg-indigo-600 border-indigo-500 text-white shadow-sm"
-                    : "border-[var(--border-color)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-indigo-500/60"
-                }`}
-              >
-                <Briefcase className="w-3.5 h-3.5" />
-                <span>{isAr ? "وضع مشتريات B2B" : "B2B Buyer Mode"}</span>
-              </button>
+              {!isLockedStore && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !b2bMode;
+                    setB2bMode(next);
+                    if (next) {
+                      setDrawerTab("b2b");
+                      setCartOpen(true);
+                    }
+                  }}
+                  data-testid="marketplace-b2b-toggle-btn"
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl text-xs font-black border transition ${
+                    b2bMode
+                      ? "bg-indigo-600 border-indigo-500 text-white shadow-sm"
+                      : "border-[var(--border-color)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-indigo-500/60"
+                  }`}
+                >
+                  <Briefcase className="w-3.5 h-3.5" />
+                  <span>{isAr ? "وضع مشتريات B2B" : "B2B Buyer Mode"}</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1961,9 +1971,13 @@ export function PanoramicMarketplaceShowcase({
           >
             <ShoppingCart className="w-4 h-4" />
             <span>
-              {isAr
-                ? `سلة السوق (${totalCartUnits} صنف • ${merchantGroupCount} تاجر)`
-                : `Marketplace Cart (${totalCartUnits} items • ${merchantGroupCount} merchants)`}
+              {isLockedStore
+                ? isAr
+                  ? `سلة المشتريات (${totalCartUnits})`
+                  : `Shopping Cart (${totalCartUnits})`
+                : isAr
+                  ? `سلة السوق (${totalCartUnits} صنف • ${merchantGroupCount} تاجر)`
+                  : `Marketplace Cart (${totalCartUnits} items • ${merchantGroupCount} merchants)`}
             </span>
             <span className="px-2.5 py-0.5 rounded-full bg-black/20">
               {formatMoney(totalCartAmount, "YER")}
@@ -1972,21 +1986,36 @@ export function PanoramicMarketplaceShowcase({
         </div>
       )}
 
-      {/* 6. Slide-Out Guest / B2B Cart & Checkout Drawer */}
-      <MarketplaceHubDrawer
-        open={cartOpen}
-        onClose={() => setCartOpen(false)}
-        isAr={isAr}
-        initialTab={drawerTab}
-        b2bMode={b2bMode}
-        onToggleB2bMode={setB2bMode}
-        b2bBuyerSlug={b2bBuyerSlug}
-        onB2bBuyerDetected={setB2bBuyerSlug}
-        cart={cart}
-        onUpdateCartQty={updateCartQty}
-        onRemoveCartLine={removeCartLine}
-        onClearCart={() => setCart([])}
-      />
+      {/* 6. Slide-Out Drawer: Dedicated Tenant Client Portal Drawer OR Central Hub Drawer */}
+      {isLockedStore && lockedTenantSlug ? (
+        <TenantStorefrontDrawer
+          open={cartOpen}
+          onClose={() => setCartOpen(false)}
+          isAr={isAr}
+          tenantSlug={lockedTenantSlug}
+          displayRootDomain={displayRootDomain}
+          storefrontBranding={storefrontBranding}
+          cart={cart}
+          onUpdateCartQty={updateCartQty}
+          onRemoveCartLine={removeCartLine}
+          onClearCart={() => setCart([])}
+        />
+      ) : (
+        <MarketplaceHubDrawer
+          open={cartOpen}
+          onClose={() => setCartOpen(false)}
+          isAr={isAr}
+          initialTab={drawerTab}
+          b2bMode={b2bMode}
+          onToggleB2bMode={setB2bMode}
+          b2bBuyerSlug={b2bBuyerSlug}
+          onB2bBuyerDetected={setB2bBuyerSlug}
+          cart={cart}
+          onUpdateCartQty={updateCartQty}
+          onRemoveCartLine={removeCartLine}
+          onClearCart={() => setCart([])}
+        />
+      )}
     </div>
   );
 }

@@ -61,8 +61,8 @@ export const DEFAULT_LANDING_SECTIONS: CmsLandingSectionDto[] = [
       "كتالوج أصناف متعدد الوحدات (جملة ومجزأ)، إدارة الفروع والمستودعات ورحلات التوصيل، بوابة عملاء ذاتية لطلبات الشراء وكشوف الحساب، ومحاسبة قيد مزدوج لحظية.",
     content: {
       badge: "منصة تجارة الجملة والتجزئة وإدارة المستودعات | UAS Trading",
-      ctaPrimaryLabel: "دخول النظام المحاسبي",
-      ctaPrimaryUrl: "/dashboard",
+      ctaPrimaryLabel: "تصفح السوق التجاري",
+      ctaPrimaryUrl: "https://market.trading-ye.online",
       ctaSecondaryLabel: "بوابة العملاء",
       ctaSecondaryUrl: "/client/portal",
     },
@@ -81,8 +81,8 @@ export const DEFAULT_LANDING_SECTIONS: CmsLandingSectionDto[] = [
       "Multi-unit bulk & partial catalog, multi-warehouse & branch fulfillment, dispatch & POD tracking, self-service client portals, and real-time double-entry accounting.",
     content: {
       badge: "Wholesale & Partial Goods Trading Platform | UAS ERP",
-      ctaPrimaryLabel: "Enter ERP Workspace",
-      ctaPrimaryUrl: "/dashboard",
+      ctaPrimaryLabel: "Browse Marketplace",
+      ctaPrimaryUrl: "https://market.trading-ye.online",
       ctaSecondaryLabel: "Client Portal",
       ctaSecondaryUrl: "/client/portal",
     },
