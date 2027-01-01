@@ -176,6 +176,8 @@ export function DirectSalesInvoiceComposer({
   const [postedSummary, setPostedSummary] = useState<PostedDirectInvoiceSummary | null>(null);
   const [showDrawerSummary, setShowDrawerSummary] = useState(false);
   const [activePosShift, setActivePosShift] = useState<ActivePosShiftSummary | null>(null);
+  const [shiftOfficerNote, setShiftOfficerNote] = useState("");
+  const [shiftLabelNote, setShiftLabelNote] = useState("");
   const [drawerStats, setDrawerStats] = useState<CounterDrawerSessionStats>(() => ({
     invoicesCount: 0,
     cashCollected: 0,
@@ -1736,6 +1738,16 @@ export function DirectSalesInvoiceComposer({
             reason: l.priceOverrideReason.trim() || null,
           })),
           harvest: "مبيعات تجارية مباشرة",
+          salesOfficerTitle:
+            !activePosShift && shiftOfficerNote.trim()
+              ? shiftOfficerNote.trim()
+              : currentUser?.name
+                ? `${currentUser.name} (${currentUser.role || "مسؤول"})`
+                : undefined,
+          dailyBatchLabel:
+            !activePosShift && shiftLabelNote.trim()
+              ? shiftLabelNote.trim()
+              : undefined,
           grade:
             validLines.length === 1
               ? validLines[0].description
@@ -2220,6 +2232,38 @@ export function DirectSalesInvoiceComposer({
               <Printer className="w-3.5 h-3.5" />
               <span>طباعة X-Summary (80mm)</span>
             </button>
+          </div>
+        )}
+
+        {/* Optional Cashier / Shift Label Fallback (shown only when no OPEN POS shift is active) */}
+        {!activePosShift && (
+          <div
+            data-testid="composer-shift-fallback"
+            className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200 dark:border-slate-700 text-[11px]"
+          >
+            <span className="font-bold text-slate-600 dark:text-slate-300 shrink-0">
+              بيانات الوردية (اختياري):
+            </span>
+            <input
+              type="text"
+              value={shiftOfficerNote}
+              onChange={(e) => setShiftOfficerNote(e.target.value)}
+              placeholder={
+                currentUser?.name
+                  ? `مسؤول البيع (افتراضي: ${currentUser.name})`
+                  : "اسم/صفة مسؤول البيع"
+              }
+              aria-label="اسم/صفة مسؤول البيع"
+              className="flex-1 min-w-[160px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-[11px] font-semibold"
+            />
+            <input
+              type="text"
+              value={shiftLabelNote}
+              onChange={(e) => setShiftLabelNote(e.target.value)}
+              placeholder="مسمى الوردية / نقطة البيع (مثال: وردية الصباح)"
+              aria-label="مسمى الوردية / نقطة البيع"
+              className="flex-1 min-w-[180px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-[11px]"
+            />
           </div>
         )}
 

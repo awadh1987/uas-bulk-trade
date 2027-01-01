@@ -433,41 +433,8 @@ export function SalesTab({
 
   function openCreateDrawer() {
     setEditingId(null);
-    const defProj = projects[0];
-    setProjectId(defProj?.id || "");
-    setSubProjectId("");
-    setHarvest(defProj?.harvests[0] || "");
-
-    const year = new Date().getFullYear();
-    const nextSeq = `SO-${year}-${String(sales.length + 1).padStart(4, "0")}`;
-    setSequenceNumber(nextSeq);
-    setDailyBatchLabel("");
-    setBatch(nextSeq);
-
-    const defaultTitle = currentUser?.name
-      ? `${currentUser.name} (${currentUser.role || "مسؤول"})`
-      : "مسؤول المبيعات";
-    setSalesOfficerId(currentUser?.id || "");
-    setSalesOfficerTitle(defaultTitle);
-
-    setRevenueAccountCode("411101");
-    setCustomRevenueAccount(undefined);
-    setTreasuryAccountId(treasuryAccounts[0]?.id || "t1");
-
-    setSelectedGradePreset("صنف جملة ممتاز");
-    setCustomGradeText("");
-    setSelectedCatalogItemId("");
-    setCatalogSearch("");
-    setSaleTierMode("BULK");
-    setCustomer("");
-    setPhone("");
-    setBundles("");
-    setPrice("");
-    setCredit("");
-    setDate(new Date().toISOString().slice(0, 10));
-    setVoucherNo(`RV-${Math.floor(100 + Math.random() * 900)}`);
-    setNotes("");
-    setDrawerOpen(true);
+    setDrawerOpen(false);
+    setSalesSubView("composer");
   }
 
   function openEditDrawer(s: UasSaleTransaction) {
@@ -803,7 +770,7 @@ export function SalesTab({
                 }`}
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>فاتورة بيع مباشر (متعدد الأصناف)</span>
+              <span>بيع جديد / فاتورة مباشر</span>
             </button>
           )}
           <button
@@ -1105,10 +1072,10 @@ export function SalesTab({
             }}
             title={
               editingId
-                ? `تعديل عملية البيع (${sequenceNumber || batch})`
-                : "تسجيل عملية بيع فورية متعددة المسؤولين (Concurrent Sale)"
+                ? `تعديل عملية بيع مسجلة (${sequenceNumber || batch}) / Edit Sale Transaction`
+                : "تعديل عملية بيع مسجلة / Edit Sale Transaction"
             }
-            subtitle="دعم العمليات المفتوحة، الترقيم التسلسلي الآلي، واختيار الحساب الإيرادي والخزينة"
+            subtitle="تعديل بيانات عملية بيع مرحلة مسبقاً (لإنشاء بيع جديد أو متعدد الأصناف استخدم: بيع جديد / فاتورة مباشر)"
           >
             <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
               {/* Multi-Officer Shift & Sequence Banner */}
