@@ -1735,6 +1735,7 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
         "uas_token",
         "uas_auth",
         "uas_user",
+        "uas_tenant_id",
         "uas_view_mode",
         "uas_active_tab",
         "uas_trading_sector",
@@ -1745,10 +1746,40 @@ export function UasAppShell({ initialTenantSlug = null }: UasAppShellProps = {})
         window.localStorage.removeItem(key);
         window.sessionStorage.removeItem(key);
       }
-      // Purge tenant-scoped offline snapshots and Service Worker caches on logout (TYE-HIGH-007)
-      void clearAllOfflineCaches();
+      // Remove all tenant-scoped offline Android / pre-reset caches on logout (HIGH-13)
+      for (const store of [window.localStorage, window.sessionStorage]) {
+        const toRemove: string[] = [];
+        for (let i = 0; i < store.length; i++) {
+          const k = store.key(i);
+          if (
+            k &&
+            (k.startsWith("uas_offline_android_") ||
+              k.startsWith("uas_offline_db_") ||
+              k.startsWith("uas_offline_prereset_") ||
+              k === "uas_offline_sync_queue")
+          ) {
+            toRemove.push(k);
+          }
+        }
+        for (const k of toRemove) {
+          store.removeItem(k);
+        }
+      }
+      // Await IndexedDB wipe & Service Worker auth cache purge before navigating (HIGH-13)
+      await clearAllOfflineCaches().catch(() => {});
       try {
-        navigator.serviceWorker?.controller?.postMessage({ type: "PURGE_AUTH_CACHES" });
+        const sw = navigator.serviceWorker?.controller;
+        if (sw) {
+          await new Promise<void>((resolve) => {
+            const channel = new MessageChannel();
+            const timer = window.setTimeout(resolve, 250);
+            channel.port1.onmessage = () => {
+              window.clearTimeout(timer);
+              resolve();
+            };
+            sw.postMessage({ type: "PURGE_AUTH_CACHES" }, [channel.port2]);
+          });
+        }
       } catch {
         // Non-fatal
       }

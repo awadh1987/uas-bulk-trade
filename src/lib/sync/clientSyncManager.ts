@@ -15,6 +15,7 @@ import {
 import { getEndpointSyncPriority } from "@/lib/offlineAndroidStore";
 import {
   getOfflineQueue,
+  getOfflineQueueCount,
   clearAllOfflineCaches,
   normalizeTenantKey,
   getSyncMeta,
@@ -298,7 +299,14 @@ export async function performManualSyncNow(currentUser: UasUser): Promise<Client
           });
         }
       } else if (res.status === 404) {
-        if (item.id !== undefined) await removeOfflineQueueItem(item.id);
+        // HIGH-14: Preserve queued mutation on HTTP 404 so transient routing/deploy gaps never drop data
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        if (item.id !== undefined) {
+          await updateOfflineQueueItem(item.id, {
+            status: "FAILED",
+            error: errData.error || "HTTP 404: Endpoint or parent record not found (retryable)",
+          });
+        }
         failedCount++;
       } else {
         failedCount++;
@@ -399,6 +407,7 @@ export async function performManualSyncNow(currentUser: UasUser): Promise<Client
   if (syncedCount === 0 && pulledChangesCount === 0) {
     const cachedSnap = await loadOfflineSnapshot(tenantId).catch(() => null);
     if (cachedSnap) {
+      const remainingQueue = await getOfflineQueueCount(tenantId).catch(() => 0);
       return {
         ok: failedCount === 0,
         syncedCount,
@@ -408,7 +417,7 @@ export async function performManualSyncNow(currentUser: UasUser): Promise<Client
         pulledChangesCount,
         latestCursor,
         pendingConflicts,
-        remainingQueue: 0,
+        remainingQueue,
         state: cachedSnap,
         deviceStatus,
         syncMode,

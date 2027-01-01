@@ -5,6 +5,7 @@ from typing import Any, Callable, Dict, Optional
 import shutil
 import subprocess
 import threading
+import time
 
 
 @dataclass
@@ -19,6 +20,9 @@ class PendingActionProposal:
     target: str = "trading-ye"
     impact: str = ""
     risk_level: str = "medium"
+    owner_session_hash: Optional[str] = None
+    owner_operator_id: Optional[str] = None
+    created_at: float = field(default_factory=time.time)
     metadata: Dict[str, Any] = field(default_factory=dict)
 
 
@@ -39,6 +43,7 @@ class TradingYeVoiceCommandGate:
         self._tts_fn = tts_fn
         self._command_handler = command_handler
         self._proposal_lock = threading.Lock()
+        self._pending_proposals: Dict[str, PendingActionProposal] = {}
         self.pending_proposal: Optional[PendingActionProposal] = None
         self.last_reasoning: str = ""
         self.last_status: str = ""
@@ -97,6 +102,8 @@ class TradingYeVoiceCommandGate:
         command_text: str,
         locale: Optional[str] = None,
         proposal: Optional[PendingActionProposal] = None,
+        owner_session_hash: Optional[str] = None,
+        owner_operator_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         lang = "en" if (locale or self.locale).lower().startswith("en") else "ar"
         cmd = (command_text or "").strip()
@@ -121,7 +128,12 @@ class TradingYeVoiceCommandGate:
                 candidate_proposal = handler_result
 
         if candidate_proposal is not None:
+            if owner_session_hash:
+                candidate_proposal.owner_session_hash = owner_session_hash
+            if owner_operator_id:
+                candidate_proposal.owner_operator_id = owner_operator_id
             with self._proposal_lock:
+                self._pending_proposals[candidate_proposal.action_id] = candidate_proposal
                 self.pending_proposal = candidate_proposal
             title = (
                 candidate_proposal.title_ar
@@ -171,16 +183,34 @@ class TradingYeVoiceCommandGate:
             "message": done_msg,
         }
 
-    def approve_pending(self, locale: Optional[str] = None) -> Dict[str, Any]:
+    def approve_pending(
+        self,
+        locale: Optional[str] = None,
+        action_id: Optional[str] = None,
+        caller_session_hash: Optional[str] = None,
+        caller_operator_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         lang = "en" if (locale or self.locale).lower().startswith("en") else "ar"
         with self._proposal_lock:
-            prop = self.pending_proposal
+            if action_id:
+                prop = self._pending_proposals.get(action_id)
+            else:
+                prop = self.pending_proposal
             if prop is None:
                 msg = "لا يوجد إجراء بانتظار الاعتماد." if lang == "ar" else "No pending action to approve."
                 self.last_status = msg
                 return {"status": "no_pending", "message": msg}
+            # HIGH-11: Reject cross-operator approval attempts before clearing/executing
+            if prop.owner_session_hash and prop.owner_session_hash != caller_session_hash:
+                msg = "مرفوض: لا يمكن اعتماد إجراء صادر عن جلسة مشغل آخر." if lang == "ar" else "Forbidden: cannot approve a proposal created by another operator session."
+                return {"status": "forbidden_operator", "message": msg}
+            if prop.owner_operator_id and prop.owner_operator_id != caller_operator_id:
+                msg = "مرفوض: لا يمكن اعتماد إجراء صادر عن مشغل آخر." if lang == "ar" else "Forbidden: cannot approve a proposal created by another operator."
+                return {"status": "forbidden_operator", "message": msg}
             # Clear atomically before executing so concurrent /approve cannot double-execute
-            self.pending_proposal = None
+            self._pending_proposals.pop(prop.action_id, None)
+            if self.pending_proposal is prop:
+                self.pending_proposal = next(iter(self._pending_proposals.values()), None)
 
         title = prop.title_ar if lang == "ar" else prop.title_en
         start_msg = (
@@ -214,15 +244,32 @@ class TradingYeVoiceCommandGate:
             self.speak(err_msg, lang)
             return {"status": "execution_failed", "message": err_msg}
 
-    def reject_pending(self, locale: Optional[str] = None) -> Dict[str, Any]:
+    def reject_pending(
+        self,
+        locale: Optional[str] = None,
+        action_id: Optional[str] = None,
+        caller_session_hash: Optional[str] = None,
+        caller_operator_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         lang = "en" if (locale or self.locale).lower().startswith("en") else "ar"
         with self._proposal_lock:
-            prop = self.pending_proposal
+            if action_id:
+                prop = self._pending_proposals.get(action_id)
+            else:
+                prop = self.pending_proposal
             if prop is None:
                 msg = "لا يوجد إجراء لإلغائه." if lang == "ar" else "No pending action to cancel."
                 self.last_status = msg
                 return {"status": "no_pending", "message": msg}
-            self.pending_proposal = None
+            if prop.owner_session_hash and prop.owner_session_hash != caller_session_hash:
+                msg = "مرفوض: لا يمكن إلغاء إجراء صادر عن جلسة مشغل آخر." if lang == "ar" else "Forbidden: cannot reject a proposal created by another operator session."
+                return {"status": "forbidden_operator", "message": msg}
+            if prop.owner_operator_id and prop.owner_operator_id != caller_operator_id:
+                msg = "مرفوض: لا يمكن إلغاء إجراء صادر عن مشغل آخر." if lang == "ar" else "Forbidden: cannot reject a proposal created by another operator."
+                return {"status": "forbidden_operator", "message": msg}
+            self._pending_proposals.pop(prop.action_id, None)
+            if self.pending_proposal is prop:
+                self.pending_proposal = next(iter(self._pending_proposals.values()), None)
 
         if prop.on_reject is not None:
             prop.on_reject()

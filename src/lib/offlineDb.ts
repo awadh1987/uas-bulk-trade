@@ -126,6 +126,7 @@ export async function clearTenantOfflineCaches(tenantId?: string | null): Promis
   const key = normalizeTenantKey(tenantId);
   try {
     await db.snapshots.delete(snapshotKeyForTenant(key));
+    await db.syncMeta.delete(key);
     const rows = await db.queue.toArray();
     const toDelete = rows
       .filter((r) => normalizeTenantKey(r.tenantId) === key && typeof r.id === "number")
@@ -209,8 +210,9 @@ export async function clearOfflineQueue(): Promise<void> {
 }
 
 export async function getSyncMeta(tenantKey = "default"): Promise<OfflineSyncMetaRow> {
+  const normKey = normalizeTenantKey(tenantKey);
   const fallback: OfflineSyncMetaRow = {
-    key: tenantKey,
+    key: normKey,
     cursor: 0,
     lastSyncAt: null,
     lastError: null,
@@ -220,7 +222,7 @@ export async function getSyncMeta(tenantKey = "default"): Promise<OfflineSyncMet
   const db = getDb();
   if (!db) return fallback;
   try {
-    const row = await db.syncMeta.get(tenantKey);
+    const row = await db.syncMeta.get(normKey);
     return row || fallback;
   } catch {
     return fallback;
@@ -231,11 +233,12 @@ export async function saveSyncMeta(
   patch: Partial<Omit<OfflineSyncMetaRow, "key">>,
   tenantKey = "default"
 ): Promise<OfflineSyncMetaRow> {
-  const current = await getSyncMeta(tenantKey);
+  const normKey = normalizeTenantKey(tenantKey);
+  const current = await getSyncMeta(normKey);
   const next: OfflineSyncMetaRow = {
     ...current,
     ...patch,
-    key: tenantKey,
+    key: normKey,
   };
   const db = getDb();
   if (db) {

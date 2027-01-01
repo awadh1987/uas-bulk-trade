@@ -1,6 +1,7 @@
 "use client";
 
 import { resolveCanonicalPortalPath, resolvePortalRouteSection } from "@/lib/clientPortal/portalRoutes";
+import { clearAllOfflineCaches } from "@/lib/offlineDb";
 import React, { useId, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import * as XLSX from "xlsx";
@@ -1938,6 +1939,31 @@ export function ClientPortalApp({
       headers: resolveClientHeaders(),
     }).catch(() => null);
     storeClientToken("");
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.removeItem("uas_client_token");
+        window.sessionStorage.removeItem("uas_client_token");
+      } catch {
+        // Non-fatal
+      }
+      await clearAllOfflineCaches().catch(() => {});
+      try {
+        const sw = navigator.serviceWorker?.controller;
+        if (sw) {
+          await new Promise<void>((resolve) => {
+            const channel = new MessageChannel();
+            const timer = window.setTimeout(resolve, 250);
+            channel.port1.onmessage = () => {
+              window.clearTimeout(timer);
+              resolve();
+            };
+            sw.postMessage({ type: "PURGE_AUTH_CACHES" }, [channel.port2]);
+          });
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
     setAccount(null);
     setConfirmedReceipt(null);
     setSubAccounts([]);

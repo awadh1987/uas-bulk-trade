@@ -1833,9 +1833,15 @@ export async function restoreFullSchemaJsonBackup(
   const restoredTables: string[] = [];
 
   if (isSqliteRuntime()) {
+    const restoreErrors: Array<{ table: string; stage: string; error: string }> = [];
+    const formatRestoreErr = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
     try {
       await prisma.$executeRawUnsafe("PRAGMA foreign_keys = OFF;");
-    } catch { }
+    } catch (fkOffErr) {
+      console.warn("[BackupService] SQLite PRAGMA foreign_keys = OFF warning:", fkOffErr);
+      restoreErrors.push({ table: "_pragma", stage: "fk_off", error: formatRestoreErr(fkOffErr) });
+    }
     try {
       // 1. Delete rows in REVERSE topological order (children first) — preserve append-only immutableAuditLog!
       const reversedOrder = [...FULL_SCHEMA_TABLE_ORDER].reverse();
@@ -1845,7 +1851,10 @@ export async function restoreFullSchemaJsonBackup(
         if (delegate && typeof delegate.deleteMany === "function") {
           try {
             await delegate.deleteMany();
-          } catch { }
+          } catch (delErr) {
+            console.error(`[BackupService] SQLite restore deleteMany failed for ${tableKey}:`, delErr);
+            restoreErrors.push({ table: tableKey, stage: "deleteMany", error: formatRestoreErr(delErr) });
+          }
         }
       }
 
@@ -1857,30 +1866,62 @@ export async function restoreFullSchemaJsonBackup(
           create?: (arg: { data: unknown }) => Promise<unknown>;
         }>)[tableKey];
         if (Array.isArray(rows) && rows.length > 0 && delegate) {
-          let inserted = false;
+          let insertedCount = 0;
+          let bulkError: unknown = null;
           if (typeof delegate.createMany === "function") {
             try {
               await delegate.createMany({ data: rows });
-              inserted = true;
-            } catch { }
+              insertedCount = rows.length;
+            } catch (cmErr) {
+              bulkError = cmErr;
+            }
           }
-          if (!inserted && typeof delegate.create === "function") {
+          if (insertedCount === 0 && typeof delegate.create === "function") {
             for (const r of rows) {
               try {
                 await delegate.create({ data: r });
-              } catch { }
+                insertedCount += 1;
+              } catch (rowErr) {
+                if (tableKey !== "immutableAuditLog") {
+                  restoreErrors.push({ table: tableKey, stage: "create", error: formatRestoreErr(rowErr) });
+                }
+              }
             }
-            inserted = true;
+          } else if (insertedCount === 0 && bulkError) {
+            restoreErrors.push({ table: tableKey, stage: "createMany", error: formatRestoreErr(bulkError) });
           }
-          if (inserted) {
+
+          if (insertedCount > 0) {
             restoredTables.push(tableKey);
+          }
+          if (insertedCount < rows.length && tableKey !== "immutableAuditLog") {
+            console.error(
+              `[BackupService] SQLite restore incomplete for ${tableKey}: ${insertedCount}/${rows.length} rows restored.`
+            );
           }
         }
       }
     } finally {
       try {
         await prisma.$executeRawUnsafe("PRAGMA foreign_keys = ON;");
-      } catch { }
+      } catch (fkOnErr) {
+        console.warn("[BackupService] SQLite PRAGMA foreign_keys = ON warning:", fkOnErr);
+      }
+    }
+
+    if (restoreErrors.length > 0) {
+      const failedTables = Array.from(new Set(restoreErrors.map((e) => e.table)));
+      const sample = restoreErrors
+        .slice(0, 5)
+        .map((e) => `${e.table}.${e.stage}: ${e.error}`)
+        .join("; ");
+      console.error(
+        `[BackupService] SQLite JSON restore finished with ${restoreErrors.length} error(s) across ${failedTables.join(", ")}:`,
+        sample
+      );
+      throw new Error(
+        `RESTORE_FAILED: تعذر استعادة ${failedTables.length} جدول/جداول (${failedTables.join(", ")}) بدون أخطاء. التفاصيل: ${sample}`
+      );
     }
   } else {
     await prisma.$transaction(
