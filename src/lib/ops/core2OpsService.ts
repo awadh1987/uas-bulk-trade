@@ -3011,6 +3011,35 @@ export async function approveAndSettleReturnRequest(
       throw new Core2OpsError("INVALID_AMOUNT", "المبلغ المعتمد للتسوية يجب أن يكون أكبر من الصفر", 400);
     }
 
+    // CRIT-03: Cap approvedAmount against remaining refundable balance of the original order
+    const orderTotalCap =
+      toDecimalNumber(order.totalConfirmed, 0) > 0
+        ? round2Decimal(toDecimalNumber(order.totalConfirmed, 0))
+        : round2Decimal(toDecimalNumber(order.totalEstimated, 0));
+    if (orderTotalCap > 0) {
+      const priorReturns = await tx.clientReturnRequest.findMany({
+        where: {
+          tenantSlug: actor.tenantSlug,
+          requestId: order.id,
+          id: { not: row.id },
+          status: { in: ["COMPLETED", "APPROVED", "SETTLING"] },
+        },
+        select: { approvedAmount: true },
+      });
+      const priorSettled = priorReturns.reduce(
+        (sum, r) => dAdd(sum, toDecimalNumber(r.approvedAmount, 0), 4),
+        0
+      );
+      const remainingRefundable = round2Decimal(Math.max(0, orderTotalCap - priorSettled));
+      if (approvedAmount > remainingRefundable + 0.005) {
+        throw new Core2OpsError(
+          "EXCEEDS_REFUNDABLE_BALANCE",
+          `المبلغ المعتمد (${approvedAmount}) يتجاوز الرصيد المتبقي القابل للاسترداد للطلب (${remainingRefundable}) / Approved amount exceeds remaining refundable balance`,
+          400
+        );
+      }
+    }
+
     if (!input.skipApprovalCheck) {
       const { tx: _ignoredTx, ...serializableInput } = input;
       void _ignoredTx;
@@ -3030,10 +3059,18 @@ export async function approveAndSettleReturnRequest(
         onlyIfRuleMatches: true,
       });
       if (approval.requiresApproval) {
-        const held = await tx.clientReturnRequest.update({
-          where: { id: row.id },
+        const holdGuard = await tx.clientReturnRequest.updateMany({
+          where: {
+            id: row.id,
+            tenantSlug: actor.tenantSlug,
+            status: { in: allowedStatuses },
+          },
           data: { status: "PENDING_APPROVAL", approvedAmount, staffNotes: input.staffNotes || row.staffNotes },
         });
+        if (holdGuard.count !== 1) {
+          throw new Core2OpsError("ALREADY_SETTLED", `تمت تسوية أو إغلاق الطلب (${row.returnNumber}) مسبقاً`, 409);
+        }
+        const held = await tx.clientReturnRequest.findUniqueOrThrow({ where: { id: row.id } });
         return {
           requiresApproval: true,
           approvalRequest: approval.request,
@@ -3048,6 +3085,24 @@ export async function approveAndSettleReturnRequest(
           }),
         };
       }
+    }
+
+    // CRIT-03: Atomically claim return record BEFORE creating any refund GL entry, credit note, or stock restock
+    const settlementClaim = await tx.clientReturnRequest.updateMany({
+      where: {
+        id: row.id,
+        tenantSlug: actor.tenantSlug,
+        status: { in: allowedStatuses },
+      },
+      data: {
+        status: "SETTLING",
+        approvedAmount,
+        reviewedByName: actor.userDisplay,
+        reviewedAt: new Date(),
+      },
+    });
+    if (settlementClaim.count !== 1) {
+      throw new Core2OpsError("ALREADY_SETTLED", `تمت تسوية أو إغلاق الطلب (${row.returnNumber}) مسبقاً`, 409);
     }
 
     const project = await ensureDefaultCommercialProjectTx(tx);
@@ -3303,8 +3358,8 @@ export async function approveAndSettleReturnRequest(
       const treasury = input.treasuryId
         ? await tx.treasuryAccount.findUnique({ where: { id: input.treasuryId } })
         : await tx.treasuryAccount.findFirst({ where: { isActive: true }, orderBy: { isDefaultPayments: "desc" } });
-      if (!treasury) {
-        throw new Core2OpsError("TREASURY_REQUIRED", "يرجى تحديد الخزينة / الحساب البنكي لصرف الاسترداد", 400);
+      if (!treasury || !treasury.isActive) {
+        throw new Core2OpsError("TREASURY_REQUIRED", "يرجى تحديد خزينة / حساب بنكي نشط لصرف الاسترداد", 400);
       }
       treasuryAccountId = treasury.id;
       const refundTax =

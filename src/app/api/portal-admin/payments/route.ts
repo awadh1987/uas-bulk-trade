@@ -61,14 +61,6 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     if (!auth.ok) return auth.response;
 
     const actorSubject = auth.actor.user || auth.actor.userRole;
-    if (
-      !canApprove(actorSubject) &&
-      !canManageTreasury(actorSubject) &&
-      !canEdit(actorSubject, "sales")
-    ) {
-      return forbiddenError("⛔ ليس لديك صلاحية مراجعة واعتماد إيصالات سداد العملاء");
-    }
-
     const paymentId = String(body.paymentId || body.id || "").trim();
     const actionRaw = String(body.action || "").trim().toUpperCase();
     const action =
@@ -83,6 +75,22 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
         "paymentId و action (APPROVE | RETURN_FOR_CLARIFICATION | REJECT) مطلوبان",
         400
       );
+    }
+
+    // HIGH-02: Enforce Separation of Duties (SoD) — SALES_COLLECTOR / sales-edit-only roles
+    // may return receipts for clarification, but NEVER approve or reject receipts / post to GL.
+    if (action === "APPROVE" || action === "REJECT") {
+      if (!canApprove(actorSubject) && !canManageTreasury(actorSubject)) {
+        return forbiddenError(
+          "⛔ فصل الصلاحيات: اعتماد أو رفض إيصالات سداد العملاء يتطلب صلاحية رئيس الحسابات أو مدير النظام أو إدارة الخزينة"
+        );
+      }
+    } else if (
+      !canApprove(actorSubject) &&
+      !canManageTreasury(actorSubject) &&
+      !canEdit(actorSubject, "sales")
+    ) {
+      return forbiddenError("⛔ ليس لديك صلاحية مراجعة إيصالات سداد العملاء");
     }
 
     const result = await reviewClientPaymentReceipt({
@@ -114,8 +122,12 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "تعذر معالجة إيصال السداد";
-    const status = msg.startsWith("NOT_FOUND:") ? 404 : 400;
-    return jsonError(msg.replace(/^NOT_FOUND:\s*/, ""), status);
+    const status = msg.startsWith("NOT_FOUND:")
+      ? 404
+      : msg.startsWith("FORBIDDEN_SOD:")
+        ? 403
+        : 400;
+    return jsonError(msg.replace(/^(?:NOT_FOUND|FORBIDDEN_SOD):\s*/, ""), status);
   }
   }, { failClosed: true });
 });

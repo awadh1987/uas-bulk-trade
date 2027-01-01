@@ -902,6 +902,22 @@ export async function reviewClientPaymentReceipt(params: {
   }
 
   if (params.action === "APPROVE") {
+    const actorRoleNorm = String(params.actor.userRole || "").trim().toUpperCase();
+    if (actorRoleNorm === "SALES_COLLECTOR" || actorRoleNorm === "EXTERNAL_AUDITOR") {
+      throw new Error(
+        "FORBIDDEN_SOD: فصل الصلاحيات — لا يحق لمحصل المبيعات أو المدقق الخارجي اعتماد إيصال السداد"
+      );
+    }
+    if (
+      params.actor.userId &&
+      existing.reviewedByUserId &&
+      existing.reviewedByUserId === params.actor.userId &&
+      existing.status === "RETURNED_FOR_CLARIFICATION"
+    ) {
+      throw new Error(
+        "FORBIDDEN_SOD: فصل الصلاحيات — لا يجوز للمراجع الذي أعاد الإيصال اعتماده بنفسه"
+      );
+    }
     if (existing.status === "REJECTED") {
       throw new Error("لا يمكن اعتماد إيصال سداد مرفوض مسبقاً");
     }

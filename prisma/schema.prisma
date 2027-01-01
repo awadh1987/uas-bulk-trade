@@ -97,7 +97,7 @@ model JournalEntry {
 model JournalEntryLine {
   id             String       @id @default(cuid())
   journalEntryId String
-  journalEntry   JournalEntry @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
+  journalEntry   JournalEntry @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
   accountId      String
   account        Account      @relation(fields: [accountId], references: [id], onDelete: Restrict)
 
@@ -504,7 +504,7 @@ model GoodsReceipt {
   tenantSlug      String        @default("default")
   grnNumber       String        @unique // e.g. "GRN-2026-0012"
   purchaseOrderId String
-  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
   warehouseId     String?
   journalEntryId  String?
   status          String        @default("grn_posted") // grn_receiving | grn_posted
@@ -815,7 +815,7 @@ model InventoryLot {
   id              String        @id @default(cuid())
   lotNumber       String        @unique
   projectId       String?
-  project         Project?      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project         Project?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
   harvestCycleId  String?
   harvestCycle    HarvestCycle? @relation(fields: [harvestCycleId], references: [id], onDelete: SetNull)
   itemId          String?
@@ -906,7 +906,7 @@ model TreasuryAccount {
 model OperatingExpense {
   id             String        @id @default(cuid())
   projectId      String
-  project        Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project        Project       @relation(fields: [projectId], references: [id], onDelete: Restrict)
   subProjectId   String?
   subProject     SubProject?   @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
   harvestCycleId String?
@@ -950,10 +950,10 @@ model Worker {
 model WorkerWageEntry {
   id             String               @id @default(cuid())
   workerId       String
-  worker         Worker               @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  worker         Worker               @relation(fields: [workerId], references: [id], onDelete: Restrict)
   workerName     String
   projectId      String
-  project        Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project        Project              @relation(fields: [projectId], references: [id], onDelete: Restrict)
   subProjectId   String?
   subProject     SubProject?          @relation(fields: [subProjectId], references: [id], onDelete: SetNull)
   harvestCycleId String?
@@ -991,7 +991,7 @@ model SaleTransaction {
   harvestName      String
   saleBatchLabel   String
   customerId       String
-  customer         Customer             @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  customer         Customer             @relation(fields: [customerId], references: [id], onDelete: Restrict)
   customerName     String
   customerPhone    String
   productGrade     String
@@ -1366,9 +1366,9 @@ model StockBalance {
   id                    String        @id @default(cuid())
   tenantSlug            String        @default("default")
   itemId                String
-  item                  InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  item                  InventoryItem @relation(fields: [itemId], references: [id], onDelete: Restrict)
   warehouseId           String
-  warehouse             Warehouse     @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  warehouse             Warehouse     @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
   qtyOnHandBase         Decimal       @default(0)
   onHandBaseQty         Decimal       @default(0)
   reservedBaseQty       Decimal       @default(0)
@@ -1387,7 +1387,7 @@ model StockBalance {
 model StockMovement {
   id            String        @id @default(cuid())
   itemId        String
-  item          InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  item          InventoryItem @relation(fields: [itemId], references: [id], onDelete: Restrict)
   warehouseId   String
   warehouse     Warehouse     @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
   movementType  String // PURCHASE_IN | SALE_OUT | ADJUSTMENT_IN | ADJUSTMENT_OUT | TRANSFER_IN | TRANSFER_OUT | OPENING
@@ -1482,11 +1482,11 @@ model VariantStockBalance {
   id                    String        @id @default(cuid())
   tenantSlug            String        @default("default")
   itemId                String
-  item                  InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  item                  InventoryItem @relation(fields: [itemId], references: [id], onDelete: Restrict)
   variantId             String
   variant               ItemVariant   @relation(fields: [variantId], references: [id], onDelete: Cascade)
   warehouseId           String
-  warehouse             Warehouse     @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  warehouse             Warehouse     @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
   onHandBaseQty         Decimal       @default(0)
   reservedBaseQty       Decimal       @default(0)
   outboundStagedBaseQty Decimal       @default(0)
@@ -2478,7 +2478,7 @@ model ClientPaymentReceipt {
   submissionNumber       String              @unique
   tenantSlug             String              @default("default")
   clientAccountId        String
-  clientAccount          ClientPortalAccount @relation(fields: [clientAccountId], references: [id], onDelete: Cascade)
+  clientAccount          ClientPortalAccount @relation(fields: [clientAccountId], references: [id], onDelete: Restrict)
   customerId             String?
   channelId              String
   channelCategory        String // WALLET | BANK | CASH_DEPOSIT
@@ -2561,7 +2561,7 @@ model FixedAssetDepreciation {
   id                String     @id @default(cuid())
   tenantSlug        String     @default("default")
   assetId           String
-  asset             FixedAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  asset             FixedAsset @relation(fields: [assetId], references: [id], onDelete: Restrict)
   periodCode        String
   depreciationDate  DateTime
   amount            Decimal
@@ -2789,7 +2789,7 @@ model LandedCostAllocationLine {
   id                String               @id @default(cuid())
   tenantSlug        String               @default("default")
   allocationId      String
-  allocation        LandedCostAllocation @relation(fields: [allocationId], references: [id], onDelete: Cascade)
+  allocation        LandedCostAllocation @relation(fields: [allocationId], references: [id], onDelete: Restrict)
   lotId             String
   itemId            String
   warehouseId       String
@@ -3069,7 +3069,7 @@ model PosShiftTransaction {
   id            String   @id @default(cuid())
   tenantSlug    String   @default("default")
   shiftId       String
-  shift         PosShift @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  shift         PosShift @relation(fields: [shiftId], references: [id], onDelete: Restrict)
   txNumber      String   @unique
   txType        String // SALE | RETURN | CASH_IN | CASH_OUT
   paymentMethod String   @default("CASH") // CASH | CARD | WALLET
@@ -3148,7 +3148,7 @@ model PayrollSlip {
   id               String     @id @default(cuid())
   tenantSlug       String     @default("default")
   payrollRunId     String
-  payrollRun       PayrollRun @relation(fields: [payrollRunId], references: [id], onDelete: Cascade)
+  payrollRun       PayrollRun @relation(fields: [payrollRunId], references: [id], onDelete: Restrict)
   employeeId       String
   employee         HrEmployee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
   basicSalaryBase  Decimal    @default(0)

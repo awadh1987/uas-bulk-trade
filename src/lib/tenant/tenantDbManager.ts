@@ -2070,7 +2070,11 @@ export function resolveTenantDatabaseUrl(
     )
       .trim()
       .toLowerCase();
-    const adminPassword = options?.adminPassword || "123456";
+    const generatedOneTimePassword = !options?.adminPassword
+      ? crypto.randomBytes(18).toString("base64url")
+      : "";
+    const adminPassword = options?.adminPassword || generatedOneTimePassword;
+    const mustChangeGeneratedPassword = Boolean(generatedOneTimePassword);
     const adminName = (options?.adminName || "مدير النظام العام").trim() || "مدير النظام العام";
 
     const activeSuperAdmin = await client.user.findFirst({
@@ -2099,6 +2103,7 @@ export function resolveTenantDatabaseUrl(
           department: "الإدارة العليا",
           active: true,
           isActive: true,
+          mustChangePassword: mustChangeGeneratedPassword,
           avatarChar: adminName.charAt(0) || "م",
           avatarColor: "#059669",
           preferredLang: "ar",
@@ -2141,6 +2146,7 @@ export function resolveTenantDatabaseUrl(
             department: "الإدارة العليا",
             active: true,
             isActive: true,
+            mustChangePassword: mustChangeGeneratedPassword,
             avatarChar: adminName.charAt(0) || "م",
             avatarColor: "#059669",
             preferredLang: "ar",

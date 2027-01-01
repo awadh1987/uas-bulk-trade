@@ -31,9 +31,6 @@
     "cap:android": "npx cap open android",
     "cap:ios": "npx cap open ios"
   },
-  "prisma": {
-    "seed": "tsx prisma/seed.ts"
-  },
   "dependencies": {
     "@capacitor-community/contacts": "^8.0.0",
     "@capacitor/core": "^8.0.0",

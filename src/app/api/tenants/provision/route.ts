@@ -163,9 +163,13 @@ export async function POST(req: NextRequest) {
     const adminPassword = typeof body.adminPassword === "string" ? body.adminPassword : "";
     const adminName = typeof body.adminName === "string" ? body.adminName.trim() : "";
 
-    if (adminPassword && adminPassword.trim().length < 6) {
-      return jsonError("كلمة مرور مدير المنشأة يجب أن تكون 6 أحرف على الأقل / adminPassword must be at least 6 chars", 400);
+    if (adminPassword && adminPassword.trim().length < 12) {
+      return jsonError("كلمة مرور مدير المنشأة يجب أن تكون 12 حرفاً على الأقل / adminPassword must be at least 12 chars", 400);
     }
+    const generatedOneTimePassword = !adminPassword
+      ? crypto.randomBytes(18).toString("base64url")
+      : null;
+    const effectiveAdminPassword = adminPassword || generatedOneTimePassword!;
 
     const existingSlugs = listExistingSlugs();
     const normalizedPreferred = preferredSlug ? preferredSlug.toLowerCase() : undefined;
@@ -194,7 +198,7 @@ export async function POST(req: NextRequest) {
       tenantPrisma = await getTenantPrisma(meta.tenantId, {
         adminUsername: adminUsername || undefined,
         adminEmail: adminEmail || undefined,
-        adminPassword: adminPassword || undefined,
+        adminPassword: effectiveAdminPassword,
         adminName: adminName || undefined,
         forceReinitialize: allowExisting,
       });
@@ -246,6 +250,7 @@ export async function POST(req: NextRequest) {
         collisionAdjusted: generated.collisionAdjusted,
         tenant: { ...meta, maxSeats },
         adminAccount: seededAdmin,
+        ...(generatedOneTimePassword ? { oneTimeAdminPassword: generatedOneTimePassword } : {}),
       },
       { status: 201 }
     );

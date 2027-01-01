@@ -845,10 +845,16 @@ export async function executeFiscalYearCloseAndRollover(
       });
     }
 
-    // Strict decimal balance guard (threshold 0.0001) so Opening Entry is 100% balanced
+    // HIGH-05: Strict bounded decimal balance guard — silent rounding plug capped at <= 0.01 base units
     const openDiff = dSub(openTotalBaseDr, openTotalBaseCr, 4);
-    if (dAbs(openDiff, 4) >= 0.0001 && openingLinesData.length > 0) {
-      const drAdj = openDiff < 0 ? dAbs(openDiff, 4) : 0;
+    const absOpenDiff = dAbs(openDiff, 4);
+    if (absOpenDiff > 0.01) {
+      throw new Error(
+        `OPENING_ENTRY_IMBALANCED: القيد الافتتاحي غير متوازن بفارق ${absOpenDiff} وحدة أساس (الحد الأقصى المسموح للتقريب التلقائي 0.01) / Opening entry imbalanced by ${absOpenDiff} base units (max auto-rounding plug 0.01).`
+      );
+    }
+    if (absOpenDiff >= 0.0001 && openingLinesData.length > 0) {
+      const drAdj = openDiff < 0 ? absOpenDiff : 0;
       const crAdj = openDiff > 0 ? round4Decimal(openDiff) : 0;
       openingLinesData.push({
         accountId: reAccount.id,

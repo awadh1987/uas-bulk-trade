@@ -145,27 +145,42 @@ export async function runDueRecurringJournals(input: {
 
     const runDateYmd = sched.nextRunDate.toISOString().slice(0, 10);
     const idempRef = `${sched.scheduleCode}-${runDateYmd}`;
-
-    // Idempotent check: never double-post the same schedule + target run date
-    const already = await prisma.journalEntry.findFirst({
-      where: {
-        recurringScheduleId: sched.id,
-        reference: idempRef,
-        isReversed: false,
-      },
-      select: { id: true, entryNumber: true },
-    });
-
-    if (already) {
-      skipped.push({ scheduleId: sched.id, scheduleCode: sched.scheduleCode, reason: "ALREADY_GENERATED" });
-      continue;
-    }
-
     const lines = JSON.parse(sched.linesJson) as JournalLineInput[];
     const freq = sched.frequency as "DAILY" | "WEEKLY" | "MONTHLY" | "QUARTERLY" | "ANNUAL";
     const nextDate = advanceRecurringRunDate(sched.nextRunDate, freq);
+    const reachEnd = sched.endDate && nextDate.getTime() > sched.endDate.getTime();
 
+    // HIGH-06: Atomically claim schedule run & check idempotency inside the transaction
     const je = await prisma.$transaction(async (tx) => {
+      const claim = await tx.recurringJournalSchedule.updateMany({
+        where: {
+          id: sched.id,
+          status: "ACTIVE",
+          nextRunDate: sched.nextRunDate,
+        },
+        data: {
+          lastRunAt: new Date(),
+          nextRunDate: nextDate,
+          runCount: { increment: 1 },
+          ...(reachEnd ? { status: "COMPLETED" } : {}),
+        },
+      });
+      if (claim.count !== 1) {
+        return null;
+      }
+
+      const already = await tx.journalEntry.findFirst({
+        where: {
+          recurringScheduleId: sched.id,
+          reference: idempRef,
+          isReversed: false,
+        },
+        select: { id: true, entryNumber: true },
+      });
+      if (already) {
+        return { skipped: true as const };
+      }
+
       const created = await postJournalEntry({
         tx,
         date: sched.nextRunDate,
@@ -182,19 +197,21 @@ export async function runDueRecurringJournals(input: {
         lines,
       });
 
-      const reachEnd = sched.endDate && nextDate.getTime() > sched.endDate.getTime();
       await tx.recurringJournalSchedule.update({
         where: { id: sched.id },
-        data: {
-          lastRunAt: new Date(),
-          lastRunEntryId: created.id,
-          nextRunDate: nextDate,
-          runCount: { increment: 1 },
-          ...(reachEnd ? { status: "COMPLETED" } : {}),
-        },
+        data: { lastRunEntryId: created.id },
       });
       return created;
     });
+
+    if (!je || "skipped" in je) {
+      skipped.push({
+        scheduleId: sched.id,
+        scheduleCode: sched.scheduleCode,
+        reason: je ? "ALREADY_GENERATED" : "CONCURRENT_RUN_CLAIMED",
+      });
+      continue;
+    }
 
     postedEntries.push({
       scheduleId: sched.id,
@@ -234,7 +251,22 @@ export async function executeDueAutoReversingJournals(input: {
   for (const je of dueEntries) {
     const revDate = je.autoReverseDate || asOf;
     try {
+      // HIGH-06: Atomically serialize auto-reversal per entry & re-check inside transaction
       const rev = await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`auto_rev:${je.id}`}))`;
+        const freshJe = await tx.journalEntry.findUnique({
+          where: { id: je.id },
+          select: { id: true, autoReversedByEntryId: true, isReversed: true, status: true, documentStatus: true },
+        });
+        if (
+          !freshJe ||
+          freshJe.autoReversedByEntryId !== null ||
+          freshJe.isReversed ||
+          freshJe.status !== "POSTED" ||
+          freshJe.documentStatus !== "POSTED"
+        ) {
+          return null;
+        }
         const reversedEntry = await reverseJournalEntry({
           tx,
           journalEntryId: je.id,
@@ -244,12 +276,18 @@ export async function executeDueAutoReversingJournals(input: {
           allowSubledgerReversal: true,
           createdById: input.createdById || je.createdById,
         });
-        await tx.journalEntry.update({
-          where: { id: je.id },
+        const markGuard = await tx.journalEntry.updateMany({
+          where: { id: je.id, autoReversedByEntryId: null },
           data: { autoReversedByEntryId: reversedEntry.id },
         });
+        if (markGuard.count !== 1) {
+          throw new Error("CONCURRENT_AUTO_REVERSAL_DETECTED");
+        }
         return reversedEntry;
       });
+      if (!rev) {
+        continue;
+      }
       reversed.push({
         originalId: je.id,
         originalNumber: je.entryNumber,
