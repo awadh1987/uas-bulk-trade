@@ -36,6 +36,7 @@ import {
   printUasDocument,
   resolveLetterheadFromProfile,
 } from "@/lib/print/uasDocumentPrinter";
+import { canAccessModule } from "@/lib/permissions";
 import type {
   LanguageCode,
   TabId,
@@ -43,6 +44,7 @@ import type {
   UasInventoryBatch,
   UasOperatingExpense,
   UasSaleTransaction,
+  UasUser,
   UasWorkerWage,
 } from "@/types/uas";
 
@@ -195,6 +197,7 @@ interface DashboardTabProps {
   lang: LanguageCode;
   sector?: TradingSectorMode;
   currency: CurrencyCode;
+  currentUser?: UasUser | null;
   currentUserRole?: string | null;
   selectedProjectId: string;
   selectedSubProjectId?: string;
@@ -209,6 +212,7 @@ interface DashboardTabProps {
   onBatchChange?: (batch: string) => void;
   onExportExcel: () => void;
   onSwitchTab: (tab: TabId) => void;
+  onOpenClientPortal?: () => void;
   onOpenInventorySection?: (section: "items" | "catalog" | "fulfillment") => void;
   onOpenNotifications?: () => void;
   onRefreshState?: () => Promise<void>;
@@ -227,14 +231,20 @@ export function DashboardTab({
   state,
   lang,
   currency,
+  currentUser,
   currentUserRole,
   onExportExcel,
   onSwitchTab,
+  onOpenClientPortal,
   onOpenInventorySection,
   onOpenNotifications,
   onRefreshState,
   onToast,
 }: DashboardTabProps) {
+  const canAccessClientPortal = canAccessModule(
+    currentUser ?? currentUserRole ?? "SUPER_ADMIN",
+    "customers"
+  );
   const formUid = useId();
   const isAr = lang === "ar";
   const [warehouseId, setWarehouseId] = useActiveWarehouseScope();
@@ -676,7 +686,24 @@ export function DashboardTab({
             { labelAr: "مؤشرات الأداء التنفيذية", labelEn: "Executive KPIs", descAr: "متابعة المبيعات والذمم والسيولة", descEn: "Sales, AR & liquidity snapshot", badge: "تنفيذي", onClick: () => onSwitchTab("reports") },
             { labelAr: "فاتورة مبيعات جديدة", labelEn: "New Invoice", descAr: "تسجيل مبيعات جديدة مباشرة", descEn: "Create a new sales invoice", badge: "مبيعات", onClick: () => onSwitchTab("sales") },
             { labelAr: "استلام بضاعة ومخزون", labelEn: "Receive Stock", descAr: "تحديث الوارد وأرصدة المستودعات", descEn: "Receive goods & check stock", badge: "مخزون", onClick: () => onSwitchTab("inventory") },
-            { labelAr: "طلبات بوابة العملاء", labelEn: "Client Portal Orders", descAr: "فرز واعتماد طلبات المتجر الإلكتروني", descEn: "Triage live storefront orders", badge: "بوابة", onClick: () => onSwitchTab("system") },
+            ...(canAccessClientPortal
+              ? [
+                  {
+                    labelAr: "بوابة الطلبات والمحادثات",
+                    labelEn: "Client Portal Hub",
+                    descAr: "فرز واعتماد طلبات المتجر الإلكتروني والمحادثات",
+                    descEn: "Triage live storefront orders & chats",
+                    badge: "بوابة",
+                    onClick: () => {
+                      if (onOpenClientPortal) {
+                        onOpenClientPortal();
+                      } else {
+                        onSwitchTab("customers");
+                      }
+                    },
+                  },
+                ]
+              : []),
           ];
         }
 
@@ -1110,15 +1137,24 @@ export function DashboardTab({
           <div className="flex items-center justify-between">
             <h3 className="font-extrabold flex items-center gap-1.5">
               <PackageCheck className="w-4 h-4 text-emerald-600" />
-              <span>{isAr ? "بوابة العملاء وفرز الطلبات" : "Client Portal & Triage"}</span>
+              <span>{isAr ? "بوابة الطلبات والمحادثات" : "Client Portal Hub"}</span>
             </h3>
-            <button
-              type="button"
-              onClick={() => onSwitchTab("sales")}
-              className="text-[11px] font-bold text-emerald-600 hover:underline"
-            >
-              {isAr ? "البوابة ←" : "Portal →"}
-            </button>
+            {canAccessClientPortal && (
+              <button
+                type="button"
+                data-testid="dashboard-goto-portal-hub"
+                onClick={() => {
+                  if (onOpenClientPortal) {
+                    onOpenClientPortal();
+                  } else {
+                    onSwitchTab("customers");
+                  }
+                }}
+                className="text-[11px] font-bold text-emerald-600 hover:underline"
+              >
+                {isAr ? "البوابة ←" : "Portal →"}
+              </button>
+            )}
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div className="rounded-xl bg-slate-50 dark:bg-slate-900/50 p-2.5">
