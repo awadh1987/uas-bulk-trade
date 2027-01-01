@@ -791,8 +791,8 @@ export function PanoramicMarketplaceShowcase({
 
       {/* 1. Category Story Rings (hidden if locked store has zero categories & zero items) */}
       {(categories.length > 0 || items.length > 0 || !isLockedStore) && (
-      <section aria-label={isAr ? "فئات السوق" : "Marketplace Categories"} className="max-w-7xl mx-auto px-4 sm:px-6 pt-4">
-        <div className="flex items-start gap-3 sm:gap-4 overflow-x-auto mkt-no-scrollbar pb-2">
+      <section aria-label={isAr ? "فئات السوق" : "Marketplace Categories"} className="max-w-7xl mx-auto px-4 sm:px-6 pt-5">
+        <div className="flex items-start gap-3 sm:gap-4 overflow-x-auto mkt-no-scrollbar pt-2 pb-3 px-1">
           {/* "All" Ring */}
           <button
             type="button"
@@ -983,7 +983,7 @@ export function PanoramicMarketplaceShowcase({
               }}
               aria-roledescription="carousel"
               aria-label={isAr ? "منصة العرض البانورامي للأصناف" : "Panoramic item showcase"}
-              className="relative overflow-hidden rounded-3xl border border-emerald-500/25 shadow-2xl bg-slate-950 text-white select-none focus:outline-none focus:ring-2 focus:ring-[var(--accent)] min-h-[430px] sm:min-h-[440px] lg:aspect-[21/9]"
+              className="relative flex flex-col justify-between overflow-hidden rounded-3xl border border-emerald-500/25 shadow-2xl bg-slate-950 text-white select-none focus:outline-none focus:ring-2 focus:ring-[var(--accent)] min-h-[440px] sm:min-h-[460px] lg:min-h-[490px]"
             >
               {/* Per-slide ambient color-blurred backdrop */}
               <div
@@ -1159,7 +1159,7 @@ export function PanoramicMarketplaceShowcase({
               </div>
 
               {/* Ad Story Overlay Content */}
-              <div className="relative z-10 px-5 sm:px-8 pb-6 sm:pb-8 pt-6 lg:pt-8 flex flex-col justify-end h-full">
+              <div className="relative z-20 px-5 sm:px-8 pb-6 sm:pb-7 pt-6 lg:pt-8 flex flex-col justify-end flex-1">
                 <div className="max-w-2xl space-y-3.5">
                   {/* Verified Merchant Badge -> Direct Storefront Link */}
                   <div className="flex flex-wrap items-center gap-2">
