@@ -60,6 +60,55 @@ function newKey(): string {
   return `ovr_${Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("")}`;
 }
 
+function formatMoney(amount: number, currency: string): string {
+  const cur = String(currency || "YER").toUpperCase();
+  const frac = cur === "YER" ? 0 : 2;
+  const n = Number(amount);
+  if (!Number.isFinite(n)) return `0 ${cur}`;
+  return `${new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: frac,
+    maximumFractionDigits: frac,
+  }).format(n)} ${cur}`;
+}
+
+function renderOrderStatusBadge(status: string, isAr: boolean): { label: string; className: string } {
+  const s = String(status || "").toUpperCase();
+  if (s === "PAID") {
+    return {
+      label: isAr ? "مدفوع" : "Paid",
+      className: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-300/60 dark:border-emerald-700/60",
+    };
+  }
+  if (s === "PENDING_VERIFICATION") {
+    return {
+      label: isAr ? "بانتظار الاعتماد" : "Pending Review",
+      className: "bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 border-amber-300/60 dark:border-amber-700/60",
+    };
+  }
+  if (s === "REJECTED") {
+    return {
+      label: isAr ? "مرفوض" : "Rejected",
+      className: "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border-rose-300/60 dark:border-rose-700/60",
+    };
+  }
+  if (s === "PENDING_PAYMENT" || s === "PENDING") {
+    return {
+      label: isAr ? "بانتظار الدفع" : "Awaiting Payment",
+      className: "bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300 border-sky-300/60 dark:border-sky-700/60",
+    };
+  }
+  if (s === "OVERRIDE") {
+    return {
+      label: isAr ? "تجاوز إداري" : "Admin Override",
+      className: "bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 border-indigo-300/60 dark:border-indigo-700/60",
+    };
+  }
+  return {
+    label: status,
+    className: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border-slate-300/60 dark:border-slate-700/60",
+  };
+}
+
 const inputCls =
   "w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 text-xs min-h-10";
 const labelCls = "block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1";
@@ -111,9 +160,11 @@ export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: P
   const uid = useId();
   const processing = useProcessing();
   const [config, setConfig] = useState<Config | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [orders, setOrders] = useState<OrderRow[]>([]);
   const [saasSummary, setSaasSummary] = useState<{ totalContractBase: number; recognizedBase: number; deferredBalanceBase: number } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [syncingSaas, setSyncingSaas] = useState(false);
   const { confirmAction, confirmDialog } = useConfirmAction(isAr ? "rtl" : "ltr");
   const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
@@ -130,32 +181,50 @@ export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: P
   const [ovrKey, setOvrKey] = useState(() => newKey());
 
   const load = useCallback(async () => {
+    setLoadError(null);
     const [cfg, ord, saas] = await Promise.all([
-      safeFetchJson<{ config?: Config }>("/api/control-panel/pricing", { cache: "no-store", credentials: "include" }),
+      safeFetchJson<{ config?: Config; error?: string }>("/api/control-panel/pricing", { cache: "no-store", credentials: "include" }),
       safeFetchJson<{ orders?: OrderRow[] }>("/api/control-panel/payments", { cache: "no-store", credentials: "include" }),
       safeFetchJson<{ totals?: { totalContractBase: number; recognizedBase: number; deferredBalanceBase: number } }>("/api/control-panel/saas-revenue", { cache: "no-store", credentials: "include" }),
     ]);
-    if (cfg.ok && cfg.data?.config) setConfig(cfg.data.config);
+    if (cfg.ok && cfg.data?.config) {
+      setConfig(cfg.data.config);
+    } else {
+      setLoadError(
+        cfg.data?.error || (isAr ? "تعذر تحميل إعدادات الأسعار والباقات" : "Failed to load pricing configuration")
+      );
+    }
     if (ord.ok && ord.data?.orders) setOrders(ord.data.orders);
     if (saas.ok && saas.data?.totals) setSaasSummary(saas.data.totals);
-  }, []);
+  }, [isAr]);
 
   useEffect(() => {
     let cancelled = false;
     void Promise.all([
-      safeFetchJson<{ config?: Config }>("/api/control-panel/pricing", { cache: "no-store", credentials: "include" }),
+      safeFetchJson<{ config?: Config; error?: string }>("/api/control-panel/pricing", { cache: "no-store", credentials: "include" }),
       safeFetchJson<{ orders?: OrderRow[] }>("/api/control-panel/payments", { cache: "no-store", credentials: "include" }),
       safeFetchJson<{ totals?: { totalContractBase: number; recognizedBase: number; deferredBalanceBase: number } }>("/api/control-panel/saas-revenue", { cache: "no-store", credentials: "include" }),
     ]).then(([cfg, ord, saas]) => {
       if (cancelled) return;
-      if (cfg.ok && cfg.data?.config) setConfig(cfg.data.config);
+      if (cfg.ok && cfg.data?.config) {
+        setConfig(cfg.data.config);
+        setLoadError(null);
+      } else {
+        setLoadError(
+          cfg.data?.error || (isAr ? "تعذر تحميل إعدادات الأسعار والباقات" : "Failed to load pricing configuration")
+        );
+      }
       if (ord.ok && ord.data?.orders) setOrders(ord.data.orders);
       if (saas.ok && saas.data?.totals) setSaasSummary(saas.data.totals);
+    }).catch(() => {
+      if (!cancelled) {
+        setLoadError(isAr ? "تعذر الاتصال بالخادم لتحميل الأسعار" : "Could not reach server to load pricing");
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [isAr]);
 
   async function savePricing() {
     if (!config) return;
@@ -215,7 +284,26 @@ export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: P
     });
     endOverlay();
     setBusy(false);
-    setMsg(res.ok ? { kind: "ok", text: decision } : { kind: "err", text: res.data?.error || "Failed" });
+    setMsg(
+      res.ok
+        ? {
+            kind: "ok",
+            text:
+              decision === "approve"
+                ? isAr
+                  ? "✅ تم اعتماد الدفع وإصدار الترخيص بنجاح"
+                  : "✅ Payment approved and license issued"
+                : isAr
+                  ? "✅ تم رفض طلب الدفع وتسجيله في التدقيق"
+                  : "✅ Payment order rejected and audited",
+          }
+        : {
+            kind: "err",
+            text:
+              res.data?.error ||
+              (isAr ? "تعذر تنفيذ القرار على طلب الدفع" : "Failed to update payment order"),
+          }
+    );
     await load();
   }
 
@@ -260,6 +348,20 @@ export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: P
   }
 
   if (!config) {
+    if (loadError) {
+      return (
+        <div className="rounded-2xl border border-rose-300 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30 p-5 space-y-3 text-xs" role="alert" dir={isAr ? "rtl" : "ltr"}>
+          <p className="font-black text-rose-700 dark:text-rose-300">{loadError}</p>
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="inline-flex items-center gap-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold px-4 py-2 min-h-9"
+          >
+            {isAr ? "إعادة المحاولة" : "Retry"}
+          </button>
+        </div>
+      );
+    }
     return (
       <div className="p-6 text-sm flex items-center gap-2" role="status">
         <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -267,6 +369,10 @@ export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: P
       </div>
     );
   }
+
+  const filteredOrders = orders.filter(
+    (o) => orderFilter === "all" || o.status === "PENDING_VERIFICATION" || (o.status === "PAID" && o.lastError)
+  );
 
   return (
     <div className="space-y-8" dir={isAr ? "rtl" : "ltr"} data-testid="platform-billing-panel">
@@ -501,12 +607,14 @@ export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: P
                 </tr>
               </thead>
               <tbody>
-                {orders.filter((o) => orderFilter === "all" || o.status === "PENDING_VERIFICATION" || (o.status === "PAID" && o.lastError)).map((o) => (
+                {filteredOrders.map((o) => {
+                  const statusBadge = renderOrderStatusBadge(o.status, isAr);
+                  return (
                   <React.Fragment key={o.id}>
                     <tr className="border-t border-slate-200 dark:border-slate-800">
                       <td className="p-2"><bdi dir="ltr" className="font-mono">{o.id}</bdi></td>
                       <td className="p-2">{o.companyName} <bdi dir="ltr" className="text-slate-400">({o.slug})</bdi></td>
-                      <td className="p-2 tabular-nums"><bdi dir="ltr">{o.amount} {o.currency}</bdi> {o.billingCycle === "MONTHLY" ? (isAr ? "(شهري)" : "(monthly)") : ""}</td>
+                      <td className="p-2 tabular-nums"><bdi dir="ltr">{formatMoney(o.amount, o.currency)}</bdi> {o.billingCycle === "MONTHLY" ? (isAr ? "(شهري)" : "(monthly)") : ""}</td>
                       <td className="p-2">{o.method}{o.override ? ` — ${o.override.reason}` : o.proof ? ` — ${o.proof.reference}` : ""}
                         {o.attachments?.map((a) => (
                           <button key={a.id} type="button" aria-expanded={previewKey === `${o.id}:${a.id}`} aria-label={`${isAr ? "معاينة المرفق" : "Preview attachment"} ${a.fileName}`} className="ms-2 underline font-bold" onClick={() => setPreviewKey(previewKey === `${o.id}:${a.id}` ? null : `${o.id}:${a.id}`)}>
@@ -514,16 +622,20 @@ export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: P
                           </button>
                         ))}
                       </td>
-                      <td className="p-2 font-bold">{o.status}</td>
+                      <td className="p-2">
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-black whitespace-nowrap ${statusBadge.className}`}>
+                          {statusBadge.label}
+                        </span>
+                      </td>
                       <td className="p-2">
                         {o.status === "PENDING_VERIFICATION" && (
                           <span className="inline-flex gap-2">
-                            <button type="button" disabled={busy} aria-label={`${isAr ? "اعتماد" : "Approve"} ${o.id}`} className="rounded-lg bg-emerald-600 text-white px-3 py-1.5 min-h-9 font-bold" onClick={() => void decide(o.id, "approve")}>{isAr ? "اعتماد" : "Approve"}</button>
-                            <button type="button" disabled={busy} aria-label={`${isAr ? "رفض" : "Reject"} ${o.id}`} className="rounded-lg bg-rose-600 text-white px-3 py-1.5 min-h-9 font-bold" onClick={() => void decide(o.id, "reject")}>{isAr ? "رفض" : "Reject"}</button>
+                            <button type="button" disabled={busy} aria-label={`${isAr ? "اعتماد" : "Approve"} ${o.id}`} className="rounded-lg bg-emerald-600 text-white px-3 py-1.5 min-h-9 font-bold disabled:opacity-60" onClick={() => void decide(o.id, "approve")}>{isAr ? "اعتماد" : "Approve"}</button>
+                            <button type="button" disabled={busy} aria-label={`${isAr ? "رفض" : "Reject"} ${o.id}`} className="rounded-lg bg-rose-600 text-white px-3 py-1.5 min-h-9 font-bold disabled:opacity-60" onClick={() => void decide(o.id, "reject")}>{isAr ? "رفض" : "Reject"}</button>
                           </span>
                         )}
                         {o.status === "PAID" && o.lastError && (
-                          <button type="button" disabled={busy} aria-label={`${isAr ? "إعادة الإصدار" : "Retry issuance"} ${o.id}`} className="rounded-lg border px-3 py-1.5 min-h-9 font-bold" onClick={() => void decide(o.id, "approve")}>{isAr ? "إعادة الإصدار" : "Retry issuance"}</button>
+                          <button type="button" disabled={busy} aria-label={`${isAr ? "إعادة الإصدار" : "Retry issuance"} ${o.id}`} className="rounded-lg border px-3 py-1.5 min-h-9 font-bold disabled:opacity-60" onClick={() => void decide(o.id, "approve")}>{isAr ? "إعادة الإصدار" : "Retry issuance"}</button>
                         )}
                       </td>
                     </tr>
@@ -535,9 +647,20 @@ export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: P
                       </tr>
                     ))}
                   </React.Fragment>
-                ))}
-                {orders.length === 0 && (
-                  <tr><td colSpan={6} className="p-3 text-slate-400">{isAr ? "لا توجد طلبات" : "No orders yet"}</td></tr>
+                  );
+                })}
+                {filteredOrders.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="p-4 text-center text-slate-500 dark:text-slate-400">
+                      {orderFilter === "pending"
+                        ? isAr
+                          ? "لا توجد طلبات بانتظار الاعتماد حالياً"
+                          : "No orders awaiting approval"
+                        : isAr
+                          ? "لا توجد طلبات"
+                          : "No orders yet"}
+                    </td>
+                  </tr>
                 )}
               </tbody>
             </table>
@@ -555,14 +678,14 @@ export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: P
               {saasSummary && (
                 <p className="text-xs text-slate-500 tabular-nums">
                   {isAr
-                    ? `العقود: ${saasSummary.totalContractBase.toLocaleString()} YER | المحقق: ${saasSummary.recognizedBase.toLocaleString()} YER | المؤجل (213201): ${saasSummary.deferredBalanceBase.toLocaleString()} YER`
-                    : `Contracts: ${saasSummary.totalContractBase} | Recognized: ${saasSummary.recognizedBase} | Deferred (213201): ${saasSummary.deferredBalanceBase} YER`}
+                    ? `العقود: ${saasSummary.totalContractBase.toLocaleString("en-US")} YER | المحقق: ${saasSummary.recognizedBase.toLocaleString("en-US")} YER | المؤجل (213201): ${saasSummary.deferredBalanceBase.toLocaleString("en-US")} YER`
+                    : `Contracts: ${saasSummary.totalContractBase.toLocaleString("en-US")} YER | Recognized: ${saasSummary.recognizedBase.toLocaleString("en-US")} YER | Deferred (213201): ${saasSummary.deferredBalanceBase.toLocaleString("en-US")} YER`}
                 </p>
               )}
             </div>
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || syncingSaas}
               onClick={async () => {
                 const confirmed = await confirmAction({
                   title: isAr ? "تأكيد مزامنة وترحيل الإيرادات المؤجلة (IFRS 15)" : "Confirm IFRS 15 Revenue Recognition",
@@ -575,6 +698,7 @@ export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: P
                 });
                 if (!confirmed) return;
                 setBusy(true);
+                setSyncingSaas(true);
                 try {
                   const res = await safeFetchJson<{
                     ok?: boolean;
@@ -617,10 +741,12 @@ export function PlatformBillingPanel({ isAr, parts }: { isAr: boolean; parts?: P
                   setMsg({ kind: "err", text: err instanceof Error ? err.message : "Failed" });
                 } finally {
                   setBusy(false);
+                  setSyncingSaas(false);
                 }
               }}
-              className="rounded-lg accent-bg px-3 py-1.5 text-xs font-bold min-h-9"
+              className="inline-flex items-center gap-2 rounded-lg accent-bg px-3 py-1.5 text-xs font-bold min-h-9 disabled:opacity-60"
             >
+              {syncingSaas && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
               {isAr ? "مزامنة وترحيل الإيراد المكتسب (IFRS 15)" : "Sync & Recognize SaaS Revenue"}
             </button>
           </div>

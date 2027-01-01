@@ -483,9 +483,7 @@ export function SidebarNav({
       >
         <Icon className="w-4 h-4 shrink-0" />
         <span
-          className={`pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute ${
-            isAr ? "right-full mr-3" : "left-full ml-3"
-          } z-50 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold whitespace-nowrap shadow-lg`}
+          className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute end-full me-3 z-50 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold whitespace-nowrap shadow-lg"
         >
           {label}
         </span>

@@ -168,7 +168,7 @@ export const POST = withTenantRoute(async function POST(req: NextRequest) {
       });
     }
 
-    if (action === "SYNC_FROM_HARVEST") {
+    if (action === "SYNC_FROM_INVENTORY" || action === "SYNC_FROM_HARVEST") {
       const batchIds = Array.isArray(body.batchIds)
         ? body.batchIds.map((x) => String(x || "")).filter(Boolean)
         : undefined;

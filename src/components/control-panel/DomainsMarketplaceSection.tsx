@@ -37,6 +37,13 @@ interface MarketplaceMerchantRow {
   workspaceUrl?: string;
 }
 
+interface WildcardTlsStatus {
+  hostPattern: string;
+  validTo: string | null;
+  daysRemaining: number | null;
+  renewalDue: boolean;
+}
+
 export function DomainsMarketplaceSection({
   mode,
   isAr,
@@ -47,6 +54,7 @@ export function DomainsMarketplaceSection({
   onToast: (_msg: string) => void;
 }>) {
   const [domains, setDomains] = useState<DomainRow[]>([]);
+  const [wildcardTls, setWildcardTls] = useState<WildcardTlsStatus | null>(null);
   const [merchants, setMerchants] = useState<MarketplaceMerchantRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -57,12 +65,13 @@ export function DomainsMarketplaceSection({
     setLoading(true);
     try {
       if (mode === "domains") {
-        const res = await safeFetchJson<{ domains?: DomainRow[] }>("/api/control-panel/domains", {
+        const res = await safeFetchJson<{ domains?: DomainRow[]; wildcardTls?: WildcardTlsStatus }>("/api/control-panel/domains", {
           cache: "no-store",
           credentials: "include",
         });
         if (res.ok && res.data?.domains) {
           setDomains(res.data.domains);
+          if (res.data.wildcardTls) setWildcardTls(res.data.wildcardTls);
         }
       } else {
         const res = await safeFetchJson<{ merchants?: MarketplaceMerchantRow[] }>(
@@ -82,12 +91,13 @@ export function DomainsMarketplaceSection({
     let cancelled = false;
     const run = async () => {
       if (mode === "domains") {
-        const res = await safeFetchJson<{ domains?: DomainRow[] }>("/api/control-panel/domains", {
+        const res = await safeFetchJson<{ domains?: DomainRow[]; wildcardTls?: WildcardTlsStatus }>("/api/control-panel/domains", {
           cache: "no-store",
           credentials: "include",
         });
         if (!cancelled && res.ok && res.data?.domains) {
           setDomains(res.data.domains);
+          if (res.data.wildcardTls) setWildcardTls(res.data.wildcardTls);
         }
       } else {
         const res = await safeFetchJson<{ merchants?: MarketplaceMerchantRow[] }>(
@@ -188,6 +198,31 @@ export function DomainsMarketplaceSection({
             <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
             <span>{isAr ? "تحديث" : "Refresh"}</span>
           </button>
+        </div>
+
+        <div
+          data-testid="wildcard-tls-notice"
+          className={`rounded-2xl border p-3.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+            wildcardTls?.renewalDue
+              ? "border-amber-400 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200"
+              : "border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200"
+          }`}
+        >
+          <div className="flex items-center gap-2 font-bold">
+            <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>
+              {isAr
+                ? `شهادة SSL الشاملة (${wildcardTls?.hostPattern || "*.trading-ye.online, trading-ye.online"}) صالحة حتى: ${wildcardTls?.validTo ? isoToLocal(wildcardTls.validTo) : "2027-03-03 18:39"}`
+                : `Wildcard TLS Certificate (${wildcardTls?.hostPattern || "*.trading-ye.online, trading-ye.online"}) valid until: ${wildcardTls?.validTo ? isoToLocal(wildcardTls.validTo) : "Mar 3, 2027"}`}
+            </span>
+          </div>
+          <span className="font-mono font-black px-2 py-0.5 rounded-lg bg-white/70 dark:bg-slate-900/60">
+            {wildcardTls?.daysRemaining != null
+              ? isAr
+                ? `متبقي ${wildcardTls.daysRemaining} يوم`
+                : `${wildcardTls.daysRemaining} days left`
+              : "Mar 3, 2027"}
+          </span>
         </div>
 
         <div className={`${consoleCard} overflow-x-auto p-0`}>

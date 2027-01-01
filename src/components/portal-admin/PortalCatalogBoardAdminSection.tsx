@@ -332,7 +332,7 @@ export function PortalCatalogBoardAdminSection({
   }
 
   async function handleBatchAction(
-    action: "PUBLISH" | "UNPUBLISH" | "SEED_FROM_INVENTORY" | "SYNC_FROM_HARVEST" | "SYNC_STOCK",
+    action: "PUBLISH" | "UNPUBLISH" | "SEED_FROM_INVENTORY" | "SYNC_FROM_INVENTORY" | "SYNC_FROM_HARVEST" | "SYNC_STOCK",
     ids: string[] = []
   ) {
     setSaving(true);
@@ -590,8 +590,8 @@ export function PortalCatalogBoardAdminSection({
             <button
               type="button"
               disabled={saving}
-              data-testid="staff-catalog-sync-harvest-btn"
-              onClick={() => void handleBatchAction("SYNC_FROM_HARVEST")}
+              data-testid="staff-catalog-sync-inventory-btn"
+              onClick={() => void handleBatchAction("SYNC_FROM_INVENTORY")}
               className="px-3 py-1.5 rounded-xl border border-emerald-500 text-emerald-700 dark:text-emerald-300 font-extrabold inline-flex items-center gap-1 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
             >
               <RefreshCw className="w-3.5 h-3.5" />

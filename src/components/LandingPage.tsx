@@ -8,12 +8,10 @@ import {
   CheckCircle2,
   ClipboardList,
   CreditCard,
-  Download,
   ExternalLink,
   Globe2,
   MapPin,
   MessageCircle,
-  Monitor,
   Package,
   Phone,
   Plus,
@@ -187,10 +185,6 @@ export function LandingPage({
   const [cmsPolicies, setCmsPolicies] = useState<CmsPolicyPageSummaryDto[]>([]);
   const [activeBroadcasts, setActiveBroadcasts] = useState<SystemBroadcastDto[]>([]);
   const [dismissedBroadcastIds, setDismissedBroadcastIds] = useState<string[]>([]);
-  const [downloadsAvail, setDownloadsAvail] = useState<{ windows: boolean; android: boolean }>({
-    windows: false,
-    android: false,
-  });
   const [activeTenants, setActiveTenants] = useState<
     Array<{
       slug: string;
@@ -326,18 +320,6 @@ export function LandingPage({
         if (data.profile && typeof data.profile === "object") {
           setPublicProfile((prev) => prev || (data.profile as Partial<UasEnterpriseProfile>));
         }
-      })
-      .catch(() => null);
-
-    fetch("/api/public/downloads")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!active || !data || !Array.isArray(data.packages)) return;
-        const pkgs = data.packages as Array<{ platform?: string; exists?: boolean }>;
-        setDownloadsAvail({
-          windows: Boolean(pkgs.find((p) => p.platform === "windows")?.exists),
-          android: Boolean(pkgs.find((p) => p.platform === "android")?.exists),
-        });
       })
       .catch(() => null);
 
@@ -732,38 +714,8 @@ export function LandingPage({
             </div>
           </div>
 
-          {/* Top Actions: Downloads (when binary artifacts exist) + Language Switcher + Sign In Button */}
+          {/* Top Actions: Language Switcher + Marketplace + Sign In Button (Official App Downloads live at bottom above footer) */}
           <div className="flex flex-nowrap sm:flex-wrap items-center gap-2 w-full lg:w-auto lg:justify-end overflow-x-auto sm:overflow-visible pb-0.5 sm:pb-0 shrink-0 max-w-full">
-            {!isInstalledApp && !isTenantBranded && (downloadsAvail.windows || downloadsAvail.android) && (
-              <>
-                {downloadsAvail.windows && (
-                  <a
-                    href="/downloads/UAS-Setup-Win64.exe"
-                    download="UAS-Setup-Win64.exe"
-                    className="shrink-0 whitespace-nowrap px-2.5 sm:px-3 py-2 rounded-xl border border-indigo-500/40 hover:border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/30 text-xs font-bold flex items-center gap-1.5 text-indigo-700 dark:text-indigo-300 transition"
-                    title={isAr ? "تحميل نسخة ويندوز المكتبية والشبكية (UAS-Setup-Win64.exe)" : "Download Windows Desktop / LAN Edition"}
-                  >
-                    <Monitor className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                    <span className="hidden sm:inline">{isAr ? "ويندوز (Desktop / LAN)" : "Windows"}</span>
-                    <span className="sm:hidden">.EXE</span>
-                  </a>
-                )}
-
-                {downloadsAvail.android && (
-                  <a
-                    href="/downloads/UAS-Mobile-Release-trading-ye.apk"
-                    download="UAS-Mobile-Release-trading-ye.apk"
-                    className="shrink-0 whitespace-nowrap px-2.5 sm:px-3 py-2 rounded-xl border border-emerald-500/40 hover:border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/30 text-xs font-bold flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 transition"
-                    title={isAr ? "تحميل تطبيق Android APK الميداني" : "Download Android APK"}
-                  >
-                    <Download className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span className="hidden sm:inline">{isAr ? "تطبيق أندرويد" : "Android"}</span>
-                    <span className="sm:hidden">APK</span>
-                  </a>
-                )}
-              </>
-            )}
-
             {onChangeTheme && (
               <div className="shrink-0">
                 <ThemeSwitcherControl

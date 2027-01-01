@@ -101,7 +101,7 @@ export function InventoryTab({
       const res = await fetch("/api/portal-admin/catalog", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "SYNC_FROM_HARVEST", publishImmediately: true }),
+        body: JSON.stringify({ action: "SYNC_FROM_INVENTORY", publishImmediately: true }),
       });
       const data = (await res.json()) as { message?: string; error?: string };
       onToast?.(res.ok ? data.message || "✅ تم نشر ومزامنة المخزون والأسعار للعملاء" : data.error || "تعذر المزامنة");

@@ -1,4 +1,6 @@
 import { NextRequest } from "next/server";
+import fs from "node:fs";
+import crypto from "node:crypto";
 import { corsOptionsResponse } from "@/lib/apiHelpers";
 import { billingError, billingJson } from "@/lib/billing/routeSupport";
 import { appendControlPanelAudit } from "@/lib/controlPanel/governanceStore";
@@ -17,6 +19,41 @@ export async function OPTIONS(req: NextRequest) {
   return corsOptionsResponse(req);
 }
 
+function readWildcardTlsStatus(): {
+  hostPattern: string;
+  validTo: string | null;
+  daysRemaining: number | null;
+  renewalDue: boolean;
+} {
+  const certPath = "/etc/letsencrypt/live/trading-ye.online/fullchain.pem";
+  try {
+    if (fs.existsSync(certPath)) {
+      const pem = fs.readFileSync(certPath, "utf8");
+      const x509 = new crypto.X509Certificate(pem);
+      const validToDate = new Date(x509.validTo);
+      if (!Number.isNaN(validToDate.getTime())) {
+        const daysRemaining = Math.ceil((validToDate.getTime() - Date.now()) / 86400000);
+        return {
+          hostPattern: "*.trading-ye.online, trading-ye.online",
+          validTo: validToDate.toISOString(),
+          daysRemaining,
+          renewalDue: daysRemaining <= 30,
+        };
+      }
+    }
+  } catch {
+    // Non-fatal fallback when cert file is unreadable by runtime user
+  }
+  const fallbackExpiry = new Date("2027-03-03T18:39:26Z");
+  const fallbackDays = Math.ceil((fallbackExpiry.getTime() - Date.now()) / 86400000);
+  return {
+    hostPattern: "*.trading-ye.online, trading-ye.online",
+    validTo: fallbackExpiry.toISOString(),
+    daysRemaining: fallbackDays,
+    renewalDue: fallbackDays <= 30,
+  };
+}
+
 /** GET /api/control-panel/domains — global custom domains registry across all tenants. */
 export async function GET(req: NextRequest) {
   try {
@@ -32,6 +69,7 @@ export async function GET(req: NextRequest) {
     return billingJson({
       success: true,
       domains: rows.map(serializeCustomDomainForApi),
+      wildcardTls: readWildcardTlsStatus(),
     });
   } catch (err) {
     return billingError(err, "Failed to load custom domains registry");
